@@ -7,12 +7,11 @@
  * status, and clickable air-quality KPIs.
  */
 
-import { html, LitElement, nothing, type TemplateResult } from "lit";
+import { html, nothing, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 
 import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
-import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { ROOM_CARD_I18N } from "../../generated/i18n/room.ts";
@@ -31,13 +30,19 @@ import {
 import { showToast } from "../../toast.ts";
 import type { HomeAssistant } from "../../types.ts";
 import {
+  type ConfigResetAction,
+  cleanConfigString,
+  cleanOptionalBoolean,
+  MeltemWidgetCard,
+} from "../base_card.ts";
+import {
   chipToneClass,
   renderAlertRow,
   renderCardChromeState,
   renderEntityChip,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
+import { cardMeta } from "../meta.ts";
 import {
   buildEntityWatchKey,
   type CardTone,
@@ -51,7 +56,6 @@ import {
   navigateToLovelacePath,
   normalizeTargetRef,
   resolveCardLabels,
-  resolveCardLang,
 } from "../shared.ts";
 import {
   airflowToFanPercentage,
@@ -95,7 +99,6 @@ import {
 } from "./room-logic.ts";
 import { ROOM_CARD_STYLES } from "./room-styles.ts";
 
-const _META = cardMeta("meltem-room-card");
 const _CONFIRMED_FLASH_MS = 4_000;
 const _COMMITTED_HOLD_MS = 3_000;
 
@@ -169,7 +172,9 @@ interface RoomRenderView {
   writeAnnouncement: string;
 }
 
-export class MeltemRoomCard extends LitElement {
+export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOverviewPayload> {
+  protected static override _meta = cardMeta("meltem-room-card");
+
   static override styles = [
     MV_TOKENS,
     MV_CARD_CHROME_STYLES,
@@ -182,7 +187,6 @@ export class MeltemRoomCard extends LitElement {
   ];
 
   static override properties = {
-    _config: { state: true },
     _splitOverride: { state: true },
     _previewSupply: { state: true },
     _previewExtract: { state: true },
@@ -191,7 +195,6 @@ export class MeltemRoomCard extends LitElement {
     _showConfirmed: { state: true },
   };
 
-  declare private _config: RoomCardConfig;
   declare private _splitOverride: boolean | null;
   declare private _previewSupply: number | null;
   declare private _previewExtract: number | null;
@@ -209,56 +212,34 @@ export class MeltemRoomCard extends LitElement {
   private _actionGen = 0;
   private _linkToggleGen = 0;
   private _linkToggleInFlight = false;
-  private readonly _widget: WidgetDataController<RoomOverviewPayload>;
 
   constructor() {
-    super();
-    this._config = {};
+    super({
+      subscribeType: "meltem_ventilation/subscribe_room_overview",
+      fallbackType: "meltem_ventilation/room_overview",
+      initialConfig: {},
+    });
     this._splitOverride = null;
     this._previewSupply = null;
     this._previewExtract = null;
     this._committedTarget = null;
     this._busy = false;
     this._showConfirmed = false;
-    this._widget = new WidgetDataController<RoomOverviewPayload>(this, {
-      subscribeType: "meltem_ventilation/subscribe_room_overview",
-      fallbackType: "meltem_ventilation/room_overview",
-      getParams: () => this._wsParams(),
-      getWatchKey: () => this._watchKey(),
-      onData: (payload) => this._onPayload(payload),
-    });
   }
 
-  static getStubConfig(): Record<string, unknown> {
-    return _META.stubConfig();
-  }
-
-  static getConfigForm(): Record<string, unknown> {
-    return _META.configForm?.() ?? {};
-  }
-
-  setConfig(config: RoomCardConfig | null | undefined): void {
-    const raw =
-      config && typeof config === "object" && !Array.isArray(config)
-        ? (config as Record<string, unknown>)
-        : {};
-    const prevUnit = this._config.unit;
-    const prevEntity = this._config.entity;
-    const prevLang = this._config.language;
-    const prevLayout = resolveRoomLayout(this._config);
-    const rawNavPath = typeof raw.navigation_path === "string" ? raw.navigation_path.trim() : "";
-    const normalized: RoomCardConfig = {
-      type: typeof raw.type === "string" ? raw.type.trim() || undefined : undefined,
+  protected override _normalizeConfig(raw: Record<string, unknown>): RoomCardConfig {
+    const rawNavPath = cleanConfigString(raw.navigation_path);
+    return {
+      type: cleanConfigString(raw.type),
       unit: normalizeTargetRef(raw.unit),
       entity: normalizeTargetRef(raw.entity),
       layout:
         raw.layout === "full" || raw.layout === "compact" || raw.layout === "tile"
           ? raw.layout
           : undefined,
-      show_header: typeof raw.show_header === "boolean" ? raw.show_header : undefined,
-      show_profile_badge:
-        typeof raw.show_profile_badge === "boolean" ? raw.show_profile_badge : undefined,
-      show_kpis: typeof raw.show_kpis === "boolean" ? raw.show_kpis : undefined,
+      show_header: cleanOptionalBoolean(raw.show_header),
+      show_profile_badge: cleanOptionalBoolean(raw.show_profile_badge),
+      show_kpis: cleanOptionalBoolean(raw.show_kpis),
       kpi_mode:
         raw.kpi_mode === "all" ||
         raw.kpi_mode === "overview" ||
@@ -267,52 +248,57 @@ export class MeltemRoomCard extends LitElement {
           ? raw.kpi_mode
           : undefined,
       navigation_path: canNavigateRoom(rawNavPath, true) ? rawNavPath : undefined,
-      language: typeof raw.language === "string" ? raw.language.trim() || undefined : undefined,
+      language: cleanConfigString(raw.language),
     };
-    this._config = normalized;
-    const targetChanged = normalized.unit !== prevUnit || normalized.entity !== prevEntity;
-    const langChanged =
-      resolveCardLang(this._widget.hass, prevLang) !==
-      resolveCardLang(this._widget.hass, normalized.language);
-    if (targetChanged) {
+  }
+
+  protected override _configResetAction(
+    prevConfig: RoomCardConfig,
+    nextConfig: RoomCardConfig,
+    hadConfig: boolean,
+  ): ConfigResetAction {
+    if (nextConfig.unit !== prevConfig.unit || nextConfig.entity !== prevConfig.entity) {
+      return "clear";
+    }
+    return super._configResetAction(prevConfig, nextConfig, hadConfig);
+  }
+
+  protected override _onConfigChanged(
+    prevConfig: RoomCardConfig,
+    nextConfig: RoomCardConfig,
+  ): void {
+    if (nextConfig.unit !== prevConfig.unit || nextConfig.entity !== prevConfig.entity) {
       this._resetTransientState(true);
-    } else if (resolveRoomLayout(normalized) !== prevLayout) {
+    } else if (resolveRoomLayout(nextConfig) !== resolveRoomLayout(prevConfig)) {
       this._previewSupply = null;
       this._previewExtract = null;
     }
-    if (targetChanged || langChanged) {
-      this._widget.resetForConfig(targetChanged);
-    }
   }
 
-  set hass(hass: HomeAssistant | undefined) {
-    const prevHass = this._widget.hass;
-    const prevTempSig = this._tempUnitSignature(prevHass);
-    if (!hass) {
+  protected override _cardSizeOptions(): { readonly layout: RoomCardLayout } {
+    return { layout: resolveRoomLayout(this._config) };
+  }
+
+  protected override _hassReactivitySignature(hass: HomeAssistant | null | undefined): string {
+    const data = this._widget.data;
+    if (!hass || !data?.found) return "";
+    const entities = data.entities;
+    return [
+      resolveTemperatureUnit(hass, _cleanEntityId(entities.extract_air_temperature)),
+      resolveTemperatureUnit(hass, _cleanEntityId(entities.supply_air_temperature)),
+      resolveTemperatureUnit(hass, _cleanEntityId(entities.outdoor_air_temperature)),
+    ].join("|");
+  }
+
+  protected override _onHassChanged(
+    _prevHass: HomeAssistant | null | undefined,
+    nextHass: HomeAssistant | null | undefined,
+  ): void {
+    if (!nextHass) {
       this._previewSupply = null;
       this._previewExtract = null;
       this._clearCommittedTarget();
     }
-    this._widget.setHass(hass);
-    if (
-      hass &&
-      this._widget.data?.found &&
-      (!prevHass || this._tempUnitSignature(hass) !== prevTempSig)
-    ) {
-      this.requestUpdate();
-    }
-  }
-
-  get hass(): HomeAssistant | undefined {
-    return this._widget.hass ?? undefined;
-  }
-
-  getCardSize(): number {
-    return resolveCardSize(_META, { layout: resolveRoomLayout(this._config) });
-  }
-
-  getGridOptions(): Record<string, unknown> {
-    return resolveGridOptions(_META, { layout: resolveRoomLayout(this._config) });
   }
 
   override disconnectedCallback(): void {
@@ -337,17 +323,6 @@ export class MeltemRoomCard extends LitElement {
       this._lastNonZero = DEFAULT_RESTORE_AIRFLOW;
       this._lastNonZeroUnitKey = null;
     }
-  }
-
-  private _tempUnitSignature(hass: HomeAssistant | null | undefined): string {
-    const data = this._widget.data;
-    if (!hass || !data?.found) return "";
-    const entities = data.entities;
-    return [
-      resolveTemperatureUnit(hass, _cleanEntityId(entities.extract_air_temperature)),
-      resolveTemperatureUnit(hass, _cleanEntityId(entities.supply_air_temperature)),
-      resolveTemperatureUnit(hass, _cleanEntityId(entities.outdoor_air_temperature)),
-    ].join("|");
   }
 
   private _effectiveData(data: RoomOverviewPayload): RoomOverviewPayload {
@@ -393,16 +368,14 @@ export class MeltemRoomCard extends LitElement {
     this._showConfirmed = false;
   }
 
-  private _wsParams(): Record<string, unknown> {
-    const params: Record<string, unknown> = {
-      language: resolveCardLang(this._widget.hass, this._config.language),
-    };
+  protected override _wsParams(): Record<string, unknown> {
+    const params = super._wsParams();
     if (this._config.unit) params.unit = this._config.unit;
     if (this._config.entity) params.entity_id = this._config.entity;
     return params;
   }
 
-  private _watchKey(): string {
+  protected override _watchKey(): string {
     const data = this._widget.data;
     if (!data?.found) return "";
     const ids: Array<string | null | undefined> = [
@@ -412,7 +385,7 @@ export class MeltemRoomCard extends LitElement {
     return buildEntityWatchKey(this._widget.hass?.states, ids);
   }
 
-  private _onPayload(payload: RoomOverviewPayload): void {
+  protected override _onPayload(payload: RoomOverviewPayload): void {
     if (!payload.found) {
       this._resetTransientState(true);
       return;
@@ -499,10 +472,6 @@ export class MeltemRoomCard extends LitElement {
         this._showConfirmed = false;
       }, _CONFIRMED_FLASH_MS),
     );
-  }
-
-  private _lang(): string {
-    return resolveCardLang(this._widget.hass, this._config.language, this._widget.data?.language);
   }
 
   private async _runAction(action: () => Promise<void>, successToast: string): Promise<boolean> {

@@ -6,11 +6,10 @@
  * units or whole-house totals.
  */
 
-import { html, LitElement, nothing, type TemplateResult } from "lit";
+import { html, nothing, type TemplateResult } from "lit";
 
 import "../../components/tooltip.ts";
 import { CardWidthController } from "../../controllers/card_width.ts";
-import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { formatDecimal } from "../../shared/format.ts";
 import {
   MV_ALERT_STYLES,
@@ -22,12 +21,18 @@ import {
 } from "../../styles/tokens.ts";
 import type { ClimateHistoryMetaPayload, HassEntities, HomeAssistant } from "../../types.ts";
 import {
+  type ConfigResetAction,
+  cleanConfigString,
+  cleanOptionalBoolean,
+  MeltemWidgetCard,
+} from "../base_card.ts";
+import {
   renderAlertRow,
   renderEmptyState,
   renderErrorBox,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { type CardConfigForm, cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
+import { cardMeta } from "../meta.ts";
 import {
   CLIMATE_CHART_SELECT_UNIT_EVENT,
   dispatchMoreInfo,
@@ -71,7 +76,6 @@ import { ChartScrubController } from "./climate-chart-scrub.ts";
 import { ChartSeriesController } from "./climate-chart-series.ts";
 import { CLIMATE_CHART_STYLES, MV_SELECT_STYLES } from "./climate-chart-styles.ts";
 
-const _META = cardMeta("meltem-climate-chart-card");
 const _RANGES: readonly MeltemChartRange[] = ["6h", "24h", "7d", "30d"];
 const _VALID_METRICS: ReadonlySet<string> = new Set<MeltemChartMetric>([
   "airflow",
@@ -93,32 +97,6 @@ function _isValidRange(val: unknown): val is MeltemChartRange {
   return typeof val === "string" && _VALID_RANGES.has(val);
 }
 
-function _normalizeConfig(raw: ClimateChartCardConfig | null | undefined): ClimateChartCardConfig {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const record = raw as Readonly<Record<string, unknown>>;
-  const out: ClimateChartCardConfig = {};
-  if (typeof record.type === "string" && record.type.trim()) out.type = record.type.trim();
-  if (record.scope === "room" || record.scope === "house") out.scope = record.scope;
-  const unit = normalizeTargetRef(record.unit);
-  if (unit) out.unit = unit;
-  const entity = normalizeTargetRef(record.entity);
-  if (entity) out.entity = entity;
-  if (_isValidMetric(record.default_metric)) out.default_metric = record.default_metric;
-  if (_isValidRange(record.default_range)) out.default_range = record.default_range;
-  if (typeof record.show_header === "boolean") out.show_header = record.show_header;
-  if (typeof record.show_unit_selector === "boolean") {
-    out.show_unit_selector = record.show_unit_selector;
-  }
-  if (typeof record.show_profile_badge === "boolean") {
-    out.show_profile_badge = record.show_profile_badge;
-  }
-  if (typeof record.compact_title === "boolean") out.compact_title = record.compact_title;
-  if (typeof record.language === "string" && record.language.trim()) {
-    out.language = record.language.trim();
-  }
-  return out;
-}
-
 function _parseExternalSelectDetail(
   ev: Event,
 ): { readonly unitKey: string; readonly scroll: boolean } | null {
@@ -131,7 +109,12 @@ function _parseExternalSelectDetail(
   return { unitKey, scroll: record.scroll !== false };
 }
 
-export class MeltemClimateChartCard extends LitElement {
+export class MeltemClimateChartCard extends MeltemWidgetCard<
+  ClimateChartCardConfig,
+  ClimateHistoryMetaPayload
+> {
+  protected static override _meta = cardMeta("meltem-climate-chart-card");
+
   static override styles = [
     MV_TOKENS,
     MV_CARD_CHROME_STYLES,
@@ -144,7 +127,6 @@ export class MeltemClimateChartCard extends LitElement {
   ];
 
   static override properties = {
-    _config: { state: true },
     _metric: { state: true },
     _humidityMode: { state: true },
     _range: { state: true },
@@ -156,21 +138,11 @@ export class MeltemClimateChartCard extends LitElement {
     _isWideHeader: { state: true },
   };
 
-  static getStubConfig(): Record<string, unknown> {
-    return _META.stubConfig();
-  }
-
-  static getConfigForm(): CardConfigForm {
-    return _META.configForm!();
-  }
-
   private readonly _svgUid: number;
-  private readonly _ctrl: WidgetDataController<ClimateHistoryMetaPayload>;
   private readonly _series: ChartSeriesController;
   private readonly _scrub: ChartScrubController;
   private _listeningWin: Window | null = null;
   private _lastWatchKey = "";
-  private _hasConfig = false;
   private _metricChosenByUser = false;
   private _cachedMetaRef: ClimateHistoryMetaPayload | null = null;
   private _cachedWatchEntityIds: string[] = [];
@@ -180,7 +152,7 @@ export class MeltemClimateChartCard extends LitElement {
     if (this._config.show_unit_selector !== true) return;
     const parsed = _parseExternalSelectDetail(ev);
     if (!parsed) return;
-    const units = this._ctrl.data?.available_units ?? [];
+    const units = this._widget.data?.available_units ?? [];
     if (!units.some((u) => u.key === parsed.unitKey)) return;
     this._selectTarget(parsed.unitKey);
     if (parsed.scroll && typeof this.scrollIntoView === "function") {
@@ -192,7 +164,6 @@ export class MeltemClimateChartCard extends LitElement {
     }
   };
 
-  declare private _config: ClimateChartCardConfig;
   declare private _metric: MeltemChartMetric;
   declare private _humidityMode: HumidityChartMode;
   declare private _range: MeltemChartRange;
@@ -204,9 +175,12 @@ export class MeltemClimateChartCard extends LitElement {
   declare private _isWideHeader: boolean;
 
   constructor() {
-    super();
+    super({
+      subscribeType: "meltem_ventilation/subscribe_climate_history_meta",
+      fallbackType: "meltem_ventilation/climate_history_meta",
+      initialConfig: {},
+    });
     this._svgUid = ++_chartSvgSeq;
-    this._config = {};
     this._metric = "airflow";
     this._humidityMode = "rh";
     this._range = "24h";
@@ -217,24 +191,16 @@ export class MeltemClimateChartCard extends LitElement {
     this._isNarrowPlot = false;
     this._isWideHeader = false;
 
-    this._ctrl = new WidgetDataController<ClimateHistoryMetaPayload>(this, {
-      subscribeType: "meltem_ventilation/subscribe_climate_history_meta",
-      fallbackType: "meltem_ventilation/climate_history_meta",
-      getParams: () => this._buildWsParams(),
-      getWatchKey: () => this._computeWatchKey(),
-      onData: (payload) => this._handleMetaData(payload),
-    });
-
     this._scrub = new ChartScrubController(this, () => this._isNarrowPlot);
 
     this._series = new ChartSeriesController(this, {
-      getHass: () => this._ctrl.hass,
-      getMeta: () => this._ctrl.data,
+      getHass: () => this._widget.hass,
+      getMeta: () => this._widget.data,
       getMetric: () => this._metric,
       getRange: () => this._range,
       getEffectiveHumidityMode: (meta) => this._effectiveHumidityMode(meta),
       getLang: () => this._lang(),
-      serverNowMs: () => this._ctrl.serverNowMs(),
+      serverNowMs: () => this._widget.serverNowMs(),
       onBeforeFetch: () => this._scrub.clear(false),
       onSeriesChanged: () => {
         this._plotCache = null;
@@ -263,6 +229,19 @@ export class MeltemClimateChartCard extends LitElement {
     return meta.scope === "house" ? HOUSE_SELECTOR_VALUE : (meta.unit_key?.trim() ?? "");
   }
 
+  private _isTargetConfigChange(
+    prev: ClimateChartCardConfig,
+    next: ClimateChartCardConfig,
+  ): boolean {
+    const selectorCleared = next.show_unit_selector !== true && this._selectedTarget !== null;
+    return (
+      selectorCleared ||
+      prev.scope !== next.scope ||
+      prev.unit !== next.unit ||
+      prev.entity !== next.entity
+    );
+  }
+
   override connectedCallback(): void {
     super.connectedCallback();
     const win = this._resolveWindow();
@@ -273,8 +252,8 @@ export class MeltemClimateChartCard extends LitElement {
     }
     if (
       this._selectedTarget !== null &&
-      this._ctrl.hass &&
-      this._metaTargetValue(this._ctrl.data) !== this._selectedTarget
+      this._widget.hass &&
+      this._metaTargetValue(this._widget.data) !== this._selectedTarget
     ) {
       this._switchingTarget = true;
     }
@@ -286,37 +265,55 @@ export class MeltemClimateChartCard extends LitElement {
     this._switchingTarget = false;
   }
 
-  setConfig(config: ClimateChartCardConfig | null | undefined): void {
-    const prev = this._config;
-    const isInitial = !this._hasConfig;
+  protected override _normalizeConfig(raw: Record<string, unknown>): ClimateChartCardConfig {
+    return {
+      type: cleanConfigString(raw.type),
+      scope: raw.scope === "room" || raw.scope === "house" ? raw.scope : undefined,
+      unit: normalizeTargetRef(raw.unit),
+      entity: normalizeTargetRef(raw.entity),
+      default_metric: _isValidMetric(raw.default_metric) ? raw.default_metric : undefined,
+      default_range: _isValidRange(raw.default_range) ? raw.default_range : undefined,
+      show_header: cleanOptionalBoolean(raw.show_header),
+      show_unit_selector: cleanOptionalBoolean(raw.show_unit_selector),
+      show_profile_badge: cleanOptionalBoolean(raw.show_profile_badge),
+      compact_title: cleanOptionalBoolean(raw.compact_title),
+      language: cleanConfigString(raw.language),
+    };
+  }
+
+  protected override _configResetAction(
+    prevConfig: ClimateChartCardConfig,
+    nextConfig: ClimateChartCardConfig,
+    hadConfig: boolean,
+  ): ConfigResetAction {
+    if (this._isTargetConfigChange(prevConfig, nextConfig)) {
+      return "clear";
+    }
+    return super._configResetAction(prevConfig, nextConfig, hadConfig);
+  }
+
+  protected override _onConfigChanged(
+    prevConfig: ClimateChartCardConfig,
+    nextConfig: ClimateChartCardConfig,
+    hadConfig: boolean,
+  ): void {
     const prevMetric = this._metric;
     const prevRange = this._range;
-    const prevWsLang = resolveCardLang(this._ctrl.hass, prev.language);
-    this._hasConfig = true;
-    const nextConfig = _normalizeConfig(config);
-    this._config = nextConfig;
+    const targetChanged = this._isTargetConfigChange(prevConfig, nextConfig);
 
-    const selectorCleared = nextConfig.show_unit_selector !== true && this._selectedTarget !== null;
-    const targetChanged =
-      selectorCleared ||
-      prev.scope !== nextConfig.scope ||
-      prev.unit !== nextConfig.unit ||
-      prev.entity !== nextConfig.entity;
-    const langChanged = resolveCardLang(this._ctrl.hass, nextConfig.language) !== prevWsLang;
-
-    if (isInitial || targetChanged) {
+    if (!hadConfig || targetChanged) {
       this._metric = nextConfig.default_metric ?? "airflow";
       this._range = nextConfig.default_range ?? "24h";
       this._humidityMode = "rh";
       this._metricChosenByUser = false;
       this._hiddenSeries = [];
     } else {
-      if (nextConfig.default_metric !== prev.default_metric) {
+      if (nextConfig.default_metric !== prevConfig.default_metric) {
         this._metric = nextConfig.default_metric ?? "airflow";
         this._metricChosenByUser = false;
         this._hiddenSeries = [];
       }
-      if (nextConfig.default_range !== prev.default_range) {
+      if (nextConfig.default_range !== prevConfig.default_range) {
         this._range = nextConfig.default_range ?? "24h";
       }
     }
@@ -327,12 +324,8 @@ export class MeltemClimateChartCard extends LitElement {
       this._switchingTarget = false;
       this._plotCache = null;
       this._series.reset({ clearTargetKey: true });
-    }
-    if (targetChanged || langChanged) {
-      this._ctrl.resetForConfig(targetChanged);
-    }
-    if (!targetChanged && this._ctrl.data?.found) {
-      const avail = availableMetricsForMeta(this._ctrl.data);
+    } else if (this._widget.data?.found) {
+      const avail = availableMetricsForMeta(this._widget.data);
       if (avail.length > 0 && !avail.includes(this._metric)) {
         this._metric = avail[0];
         this._hiddenSeries = [];
@@ -345,10 +338,11 @@ export class MeltemClimateChartCard extends LitElement {
     }
   }
 
-  set hass(hass: HomeAssistant | null | undefined) {
-    const prevLang = this._lang();
-    this._ctrl.setHass(hass);
-    if (!hass) {
+  protected override _onHassChanged(
+    prevHass: HomeAssistant | null | undefined,
+    nextHass: HomeAssistant | null | undefined,
+  ): void {
+    if (!nextHass) {
       this._lastWatchKey = "";
       this._switchingTarget = false;
       this._plotCache = null;
@@ -358,39 +352,20 @@ export class MeltemClimateChartCard extends LitElement {
       }
       return;
     }
-    const nextWatch = this._computeWatchKey();
+    const prevLang = resolveCardLang(prevHass, this._config.language, this._widget.data?.language);
+    const nextWatch = this._watchKey();
     if (nextWatch !== this._lastWatchKey) {
       this._lastWatchKey = nextWatch;
       this._liveTick += 1;
-      this._series.syncDisplayUnit(hass);
+      this._series.syncDisplayUnit(nextHass);
     } else if (this._lang() !== prevLang) {
       this._plotCache = null;
       this.requestUpdate();
     }
   }
 
-  get hass(): HomeAssistant | null {
-    return this._ctrl.hass;
-  }
-
-  getCardSize(): number {
-    return resolveCardSize(_META);
-  }
-
-  getGridOptions(): Record<string, unknown> {
-    return resolveGridOptions(_META);
-  }
-
-  private _wsLang(): string {
-    return resolveCardLang(this._ctrl.hass, this._config.language);
-  }
-
-  private _lang(): string {
-    return resolveCardLang(this._ctrl.hass, this._config.language, this._ctrl.data?.language);
-  }
-
-  private _buildWsParams(): Record<string, unknown> {
-    const params: Record<string, unknown> = { language: this._wsLang() };
+  protected override _wsParams(): Record<string, unknown> {
+    const params = super._wsParams();
     if (this._selectedTarget === HOUSE_SELECTOR_VALUE) {
       params.scope = "house";
       return params;
@@ -417,7 +392,7 @@ export class MeltemClimateChartCard extends LitElement {
   }
 
   private _watchEntityIds(): readonly string[] {
-    const meta = this._ctrl.data ?? null;
+    const meta = this._widget.data ?? null;
     if (meta !== this._cachedMetaRef) {
       this._cachedMetaRef = meta;
       const seen = new Set<string>();
@@ -441,8 +416,8 @@ export class MeltemClimateChartCard extends LitElement {
     return this._cachedWatchEntityIds;
   }
 
-  private _computeWatchKey(): string {
-    const hass = this._ctrl.hass;
+  protected override _watchKey(): string {
+    const hass = this._widget.hass;
     if (!hass) return "";
     const tempUnit = hass.config?.unit_system?.temperature ?? "";
     const states = hass.states;
@@ -460,9 +435,9 @@ export class MeltemClimateChartCard extends LitElement {
     return key;
   }
 
-  private _handleMetaData(payload: ClimateHistoryMetaPayload): void {
+  protected override _onPayload(payload: ClimateHistoryMetaPayload): void {
     this._switchingTarget = false;
-    this._lastWatchKey = this._computeWatchKey();
+    this._lastWatchKey = this._watchKey();
     if (!payload.found) {
       this._hiddenSeries = [];
       this._plotCache = null;
@@ -602,26 +577,26 @@ export class MeltemClimateChartCard extends LitElement {
   private _selectTarget(val: string): void {
     const nextTarget = val.trim();
     if (!nextTarget) return;
-    const currentEffective = this._selectedTarget ?? this._metaTargetValue(this._ctrl.data);
-    if (nextTarget === currentEffective && !this._ctrl.error) return;
+    const currentEffective = this._selectedTarget ?? this._metaTargetValue(this._widget.data);
+    if (nextTarget === currentEffective && !this._widget.error) return;
     this._scrub.clear();
     this._selectedTarget = nextTarget;
-    this._switchingTarget = Boolean(this._ctrl.hass && this.isConnected);
+    this._switchingTarget = Boolean(this._widget.hass && this.isConnected);
     this._hiddenSeries = [];
     this._plotCache = null;
     this._series.reset({ clearTargetKey: true });
-    this._ctrl.resetForConfig(false, true);
+    this._widget.resetForConfig(false, true);
   }
 
   private _onMetaRetryClick(): void {
     this._series.clearForRetry();
-    this._ctrl.retry();
+    this._widget.retry();
   }
 
   private _onSeriesRetryClick(): void {
     this._series.clearForRetry();
-    if (!this._ctrl.data || this._ctrl.error) {
-      this._ctrl.retry();
+    if (!this._widget.data || this._widget.error) {
+      this._widget.retry();
     } else {
       void this._series.fetchSeries(true);
     }
@@ -925,12 +900,12 @@ export class MeltemClimateChartCard extends LitElement {
 
   override render(): TemplateResult {
     void this._liveTick;
-    const meta = this._ctrl.data;
-    const loading = this._ctrl.loading;
-    const err = this._ctrl.error;
+    const meta = this._widget.data;
+    const loading = this._widget.loading;
+    const err = this._widget.error;
     const text = createChartTextHelper(this._lang());
-    const states = this._ctrl.hass?.states;
-    const fallbackTempUnit = this._ctrl.hass?.config?.unit_system?.temperature;
+    const states = this._widget.hass?.states;
+    const fallbackTempUnit = this._widget.hass?.config?.unit_system?.temperature;
 
     if (loading && !meta) {
       return this._renderLoadingSkeleton(text);
@@ -1044,7 +1019,7 @@ export class MeltemClimateChartCard extends LitElement {
       seriesWindowStartMs: this._series.seriesWindowStartMs,
       seriesWindowEndMs: this._series.seriesWindowEndMs,
       windowEndMs: this._series.windowEndMs,
-      serverNowMs: this._ctrl.serverNowMs(),
+      serverNowMs: this._widget.serverNowMs(),
       liveTick: this._liveTick,
       activeSeries,
       hiddenSeries: this._hiddenSeries,

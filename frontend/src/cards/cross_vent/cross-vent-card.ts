@@ -7,13 +7,12 @@
  * swapping, optional scene presets, and one-click balanced return.
  */
 
-import { html, LitElement, nothing, type TemplateResult } from "lit";
+import { html, nothing, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 
 import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
 import { EscapeController } from "../../controllers/escape.ts";
-import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { CROSS_VENT_CARD_I18N } from "../../generated/i18n/cross_vent.ts";
@@ -39,6 +38,7 @@ import {
 } from "../../styles/tokens.ts";
 import { showToast } from "../../toast.ts";
 import type { HassServiceTarget, HomeAssistant } from "../../types.ts";
+import { type ConfigResetAction, MeltemWidgetCard } from "../base_card.ts";
 import {
   chipToneClass,
   renderAlertRow,
@@ -48,7 +48,7 @@ import {
   renderEntityChip,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
+import { cardMeta } from "../meta.ts";
 import {
   buildEntityWatchKey,
   buildSensorReturnTargets,
@@ -58,7 +58,6 @@ import {
   isSensorCapableUnit,
   planSensorReturn,
   resolveCardLabels,
-  resolveCardLang,
   runSequentialUnitWrites,
 } from "../shared.ts";
 import { CrossVentFavoritesController } from "./cross-vent-favorites.ts";
@@ -92,8 +91,6 @@ import {
   swapRoles,
 } from "./cross-vent-logic.ts";
 import { CROSS_VENT_CARD_STYLES } from "./cross-vent-styles.ts";
-
-const _META = cardMeta("meltem-cross-ventilation-card");
 
 type CrossVentActiveSource =
   | { kind: "preset"; name: string }
@@ -193,7 +190,12 @@ function _presetsEqual(a: CrossVentPresetConfig, b: CrossVentPresetConfig): bool
   );
 }
 
-export class MeltemCrossVentilationCard extends LitElement {
+export class MeltemCrossVentilationCard extends MeltemWidgetCard<
+  CrossVentCardConfig,
+  CrossVentilationPayload
+> {
+  protected static override _meta = cardMeta("meltem-cross-ventilation-card");
+
   static override styles = [
     MV_TOKENS,
     MV_CARD_CHROME_STYLES,
@@ -207,7 +209,6 @@ export class MeltemCrossVentilationCard extends LitElement {
   ];
 
   static override properties = {
-    _config: { state: true },
     _roles: { state: true },
     _airflow: { state: true },
     _airflowPreview: { state: true },
@@ -217,7 +218,6 @@ export class MeltemCrossVentilationCard extends LitElement {
     _actionError: { state: true },
   };
 
-  declare private _config: CrossVentCardConfig;
   declare private _roles: Record<string, CrossVentRole>;
   declare private _airflow: number;
   declare private _airflowPreview: number | null;
@@ -226,17 +226,18 @@ export class MeltemCrossVentilationCard extends LitElement {
   declare private _busyAction: CrossVentBusyAction | null;
   declare private _actionError: string | null;
 
-  private _hasConfig = false;
   private _userDirty = false;
   private _lastEntryId: string | null | undefined = undefined;
   private _actionGen = 0;
-  private readonly _widget: WidgetDataController<CrossVentilationPayload>;
   private readonly _favs: CrossVentFavoritesController;
   private readonly _escape: EscapeController;
 
   constructor() {
-    super();
-    this._config = {};
+    super({
+      subscribeType: "meltem_ventilation/subscribe_cross_ventilation",
+      fallbackType: "meltem_ventilation/cross_ventilation",
+      initialConfig: {},
+    });
     this._roles = {};
     this._airflow = DEFAULT_CROSS_VENT_AIRFLOW;
     this._airflowPreview = null;
@@ -244,15 +245,6 @@ export class MeltemCrossVentilationCard extends LitElement {
     this._activeSource = null;
     this._busyAction = null;
     this._actionError = null;
-    this._widget = new WidgetDataController<CrossVentilationPayload>(this, {
-      subscribeType: "meltem_ventilation/subscribe_cross_ventilation",
-      fallbackType: "meltem_ventilation/cross_ventilation",
-      getParams: () => ({
-        language: resolveCardLang(this._widget.hass, this._config.language),
-      }),
-      getWatchKey: () => this._watchKey(),
-      onData: (payload) => this._onPayload(payload),
-    });
     this._favs = new CrossVentFavoritesController(this, {
       getEntryId: () => (this._widget.data?.found ? this._widget.data.entry_id : undefined),
       getLang: () => this._lang(),
@@ -272,36 +264,45 @@ export class MeltemCrossVentilationCard extends LitElement {
     this._escape = new EscapeController(this);
   }
 
-  static getStubConfig(): Record<string, unknown> {
-    return _META.stubConfig();
+  protected override _normalizeConfig(
+    _raw: Record<string, unknown>,
+    rawInput?: unknown,
+  ): CrossVentCardConfig {
+    return normalizeCrossVentConfig(rawInput);
   }
 
-  static getConfigForm(): Record<string, unknown> {
-    return _META.configForm?.() ?? {};
+  protected override _configResetAction(
+    prevConfig: CrossVentCardConfig,
+    nextConfig: CrossVentCardConfig,
+    hadConfig: boolean,
+  ): ConfigResetAction {
+    if (!hadConfig) {
+      return "refetch";
+    }
+    return super._configResetAction(prevConfig, nextConfig, hadConfig);
   }
 
-  setConfig(config: CrossVentCardConfig): void {
-    const normalized = normalizeCrossVentConfig(config);
-    const prevConfig = this._config;
-    const isFirst = !this._hasConfig;
-    this._hasConfig = true;
-    this._config = normalized;
-
+  protected override _onConfigChanged(
+    prevConfig: CrossVentCardConfig,
+    nextConfig: CrossVentCardConfig,
+    hadConfig: boolean,
+  ): void {
+    const isFirst = !hadConfig;
     const prevAirflow = this._airflow;
     const prevBalance = this._balanceAirflow;
     const unitMax = this._loadedUnitMaxAirflow();
-    if (isFirst || normalized.default_airflow !== prevConfig.default_airflow) {
-      const defaultFlow = normalized.default_airflow ?? DEFAULT_CROSS_VENT_AIRFLOW;
+    if (isFirst || nextConfig.default_airflow !== prevConfig.default_airflow) {
+      const defaultFlow = nextConfig.default_airflow ?? DEFAULT_CROSS_VENT_AIRFLOW;
       this._airflow = unitMax !== null ? Math.min(unitMax, defaultFlow) : defaultFlow;
       this._airflowPreview = null;
     }
-    if (isFirst || normalized.default_balance_airflow !== prevConfig.default_balance_airflow) {
-      this._balanceAirflow = normalized.default_balance_airflow ?? true;
+    if (isFirst || nextConfig.default_balance_airflow !== prevConfig.default_balance_airflow) {
+      this._balanceAirflow = nextConfig.default_balance_airflow ?? true;
     }
 
     const activeSource = this._activeSource;
     if (activeSource?.kind === "preset") {
-      const nextPreset = (normalized.presets ?? []).find((p) => p.name === activeSource.name);
+      const nextPreset = (nextConfig.presets ?? []).find((p) => p.name === activeSource.name);
       const prevPreset = (prevConfig.presets ?? []).find((p) => p.name === activeSource.name);
       if (!nextPreset || (prevPreset && !_presetsEqual(prevPreset, nextPreset))) {
         this._activeSource = null;
@@ -310,16 +311,13 @@ export class MeltemCrossVentilationCard extends LitElement {
     if (this._airflow !== prevAirflow || this._balanceAirflow !== prevBalance) {
       this._activeSource = null;
     }
-
-    const prevLang = resolveCardLang(this._widget.hass, prevConfig.language);
-    const nextLang = resolveCardLang(this._widget.hass, normalized.language);
-    if (isFirst || prevLang !== nextLang) {
-      this._widget.resetForConfig(false);
-    }
   }
 
-  set hass(hass: HomeAssistant | undefined) {
-    if (!hass) {
+  protected override _onHassChanged(
+    _prevHass: HomeAssistant | null | undefined,
+    nextHass: HomeAssistant | null | undefined,
+  ): void {
+    if (!nextHass) {
       this._actionGen += 1;
       this._busyAction = null;
       this._airflowPreview = null;
@@ -327,19 +325,6 @@ export class MeltemCrossVentilationCard extends LitElement {
       this._favs.closeSave();
       this._escape.stop();
     }
-    this._widget.setHass(hass);
-  }
-
-  get hass(): HomeAssistant | undefined {
-    return this._widget.hass ?? undefined;
-  }
-
-  getCardSize(): number {
-    return resolveCardSize(_META);
-  }
-
-  getGridOptions(): Record<string, unknown> {
-    return resolveGridOptions(_META);
   }
 
   override disconnectedCallback(): void {
@@ -397,7 +382,7 @@ export class MeltemCrossVentilationCard extends LitElement {
     return _safeUnitMaxAirflow(data.units);
   }
 
-  private _watchKey(): string {
+  protected override _watchKey(): string {
     const data = this._widget.data;
     if (!data?.found) return "";
     return buildEntityWatchKey(this._widget.hass?.states, [
@@ -409,11 +394,7 @@ export class MeltemCrossVentilationCard extends LitElement {
     ]);
   }
 
-  private _lang(): string {
-    return resolveCardLang(this._widget.hass, this._config.language, this._widget.data?.language);
-  }
-
-  private _onPayload(payload: CrossVentilationPayload): void {
+  protected override _onPayload(payload: CrossVentilationPayload): void {
     if (!payload.found) {
       this._favs.closeSave();
       this._airflowPreview = null;

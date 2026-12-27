@@ -8,13 +8,12 @@
  * expandable custom slider.
  */
 
-import { html, LitElement, nothing, type TemplateResult } from "lit";
+import { html, nothing, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 
 import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
 import { EscapeController } from "../../controllers/escape.ts";
-import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { HOUSE_CARD_I18N } from "../../generated/i18n/house.ts";
@@ -39,6 +38,7 @@ import {
 } from "../../styles/tokens.ts";
 import { showToast } from "../../toast.ts";
 import type { HomeAssistant } from "../../types.ts";
+import { cleanConfigString, cleanOptionalBoolean, MeltemWidgetCard } from "../base_card.ts";
 import {
   renderAlertRow,
   renderCardChromeState,
@@ -47,7 +47,7 @@ import {
   renderEntityChip,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
+import { cardMeta } from "../meta.ts";
 import {
   buildEntityWatchKey,
   buildSensorReturnTargets,
@@ -59,7 +59,6 @@ import {
   navigateToLovelacePath,
   planSensorReturn,
   resolveCardLabels,
-  resolveCardLang,
   runSequentialUnitWrites,
   type SequentialUnitWriteTarget,
 } from "../shared.ts";
@@ -92,7 +91,6 @@ import {
 } from "./house-logic.ts";
 import { HOUSE_CARD_STYLES } from "./house-styles.ts";
 
-const _META = cardMeta("meltem-house-control-card");
 const _COLLAPSED_ALERT_LIMIT = 2;
 const _TEMPLATE_PARAM_RE = /\{([^{}]+)\}/g;
 
@@ -132,7 +130,12 @@ function _toggleAttrs(state: HouseToggleState): { readonly pressed: string; read
   return { pressed: "false", cls: "" };
 }
 
-export class MeltemHouseControlCard extends LitElement {
+export class MeltemHouseControlCard extends MeltemWidgetCard<
+  HouseCardConfig,
+  HouseOverviewPayload
+> {
+  protected static override _meta = cardMeta("meltem-house-control-card");
+
   static override styles = [
     MV_TOKENS,
     MV_CARD_CHROME_STYLES,
@@ -147,7 +150,6 @@ export class MeltemHouseControlCard extends LitElement {
   ];
 
   static override properties = {
-    _config: { state: true },
     _alertsExpanded: { state: true },
     _confirmAllOff: { state: true },
     _customOpen: { state: true },
@@ -158,7 +160,6 @@ export class MeltemHouseControlCard extends LitElement {
     _actionError: { state: true },
   };
 
-  declare private _config: HouseCardConfig;
   declare private _alertsExpanded: boolean;
   declare private _confirmAllOff: boolean;
   declare private _customOpen: boolean;
@@ -169,12 +170,14 @@ export class MeltemHouseControlCard extends LitElement {
   declare private _actionError: string | null;
 
   private _actionGen = 0;
-  private readonly _widget: WidgetDataController<HouseOverviewPayload>;
   private readonly _escape: EscapeController;
 
   constructor() {
-    super();
-    this._config = {};
+    super({
+      subscribeType: "meltem_ventilation/subscribe_house_overview",
+      fallbackType: "meltem_ventilation/house_overview",
+      initialConfig: {},
+    });
     this._alertsExpanded = false;
     this._confirmAllOff = false;
     this._customOpen = false;
@@ -183,68 +186,27 @@ export class MeltemHouseControlCard extends LitElement {
     this._busy = false;
     this._busyTargetCount = 0;
     this._actionError = null;
-    this._widget = new WidgetDataController<HouseOverviewPayload>(this, {
-      subscribeType: "meltem_ventilation/subscribe_house_overview",
-      fallbackType: "meltem_ventilation/house_overview",
-      getParams: () => ({
-        language: resolveCardLang(this._widget.hass, this._config.language),
-      }),
-      getWatchKey: () => this._watchKey(),
-      onData: (payload) => this._onPayload(payload),
-    });
     this._escape = new EscapeController(this);
   }
 
-  static getStubConfig(): Record<string, unknown> {
-    return _META.stubConfig();
-  }
-
-  static getConfigForm(): Record<string, unknown> {
-    return _META.configForm?.() ?? {};
-  }
-
-  setConfig(config: HouseCardConfig | null | undefined): void {
-    const raw =
-      config && typeof config === "object" && !Array.isArray(config)
-        ? (config as Record<string, unknown>)
-        : {};
-    const prevLang = this._config.language;
-    const rawCvPath =
-      typeof raw.cross_ventilation_path === "string" ? raw.cross_ventilation_path.trim() : "";
-    const normalized: HouseCardConfig = {
-      type: typeof raw.type === "string" ? raw.type : undefined,
-      show_header: typeof raw.show_header === "boolean" ? raw.show_header : undefined,
-      room_navigation_enabled:
-        typeof raw.room_navigation_enabled === "boolean" ? raw.room_navigation_enabled : undefined,
+  protected override _normalizeConfig(raw: Record<string, unknown>): HouseCardConfig {
+    const rawCvPath = cleanConfigString(raw.cross_ventilation_path);
+    return {
+      type: cleanConfigString(raw.type),
+      show_header: cleanOptionalBoolean(raw.show_header),
+      room_navigation_enabled: cleanOptionalBoolean(raw.room_navigation_enabled),
       cross_ventilation_path: canNavigateRoom(rawCvPath, true) ? rawCvPath : undefined,
-      language: typeof raw.language === "string" ? raw.language.trim() || undefined : undefined,
+      language: cleanConfigString(raw.language),
     };
-    this._config = normalized;
-    if (
-      resolveCardLang(this._widget.hass, prevLang) !==
-      resolveCardLang(this._widget.hass, normalized.language)
-    ) {
-      this._widget.resetForConfig(false);
-    }
   }
 
-  set hass(hass: HomeAssistant | undefined) {
-    if (!hass) {
+  protected override _onHassChanged(
+    _prevHass: HomeAssistant | null | undefined,
+    nextHass: HomeAssistant | null | undefined,
+  ): void {
+    if (!nextHass) {
       this._closeDrawers();
     }
-    this._widget.setHass(hass);
-  }
-
-  get hass(): HomeAssistant | undefined {
-    return this._widget.hass ?? undefined;
-  }
-
-  getCardSize(): number {
-    return resolveCardSize(_META);
-  }
-
-  getGridOptions(): Record<string, unknown> {
-    return resolveGridOptions(_META);
   }
 
   override disconnectedCallback(): void {
@@ -265,7 +227,7 @@ export class MeltemHouseControlCard extends LitElement {
     );
   }
 
-  private _onPayload(payload: HouseOverviewPayload): void {
+  protected override _onPayload(payload: HouseOverviewPayload): void {
     if (
       !payload.found ||
       !(payload.configured_unit_count > 0) ||
@@ -279,7 +241,7 @@ export class MeltemHouseControlCard extends LitElement {
     }
   }
 
-  private _watchKey(): string {
+  protected override _watchKey(): string {
     const data = this._widget.data;
     if (!data?.found) return "";
     const ids: Array<string | null | undefined> = [
@@ -293,10 +255,6 @@ export class MeltemHouseControlCard extends LitElement {
       ids.push(alert.entity_id);
     }
     return buildEntityWatchKey(this._widget.hass?.states, ids);
-  }
-
-  private _lang(): string {
-    return resolveCardLang(this._widget.hass, this._config.language, this._widget.data?.language);
   }
 
   private _readyHass(data: HouseOverviewPayload): HomeAssistant | null {

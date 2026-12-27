@@ -3,10 +3,9 @@
  * ventilation comparison table (1 row per room) for wall tablets and 4+ units.
  */
 
-import { html, LitElement, nothing, type TemplateResult } from "lit";
+import { html, nothing, type TemplateResult } from "lit";
 
 import "../../components/tooltip.ts";
-import { WidgetDataController } from "../../controllers/widget_data.ts";
 import {
   CLIMATE_MATRIX_CARD_I18N,
   type ClimateMatrixCardI18nKey,
@@ -28,6 +27,7 @@ import {
   MV_TOKENS,
 } from "../../styles/tokens.ts";
 import type { HomeAssistant } from "../../types.ts";
+import { cleanConfigString, cleanOptionalBoolean, MeltemWidgetCard } from "../base_card.ts";
 import {
   chipToneClass,
   renderCardChromeState,
@@ -35,7 +35,7 @@ import {
   renderEntityChip,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { type CardConfigForm, cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
+import { cardMeta } from "../meta.ts";
 import {
   buildEntityWatchKey,
   type ChipTone,
@@ -45,7 +45,6 @@ import {
   formatDehumTooltip,
   handleSpaLinkClick,
   resolveCardLabels,
-  resolveCardLang,
   resolveRoomHref,
   tCard,
 } from "../shared.ts";
@@ -66,7 +65,6 @@ import {
 } from "./climate-matrix-logic.ts";
 import { CLIMATE_MATRIX_CARD_STYLES } from "./climate-matrix-styles.ts";
 
-const _META = cardMeta("meltem-climate-matrix-card");
 const _WS_TYPE = "meltem_ventilation/climate_matrix";
 const _WS_SUB_TYPE = "meltem_ventilation/subscribe_climate_matrix";
 
@@ -112,7 +110,12 @@ function _resolveRoomFallbackEntity(
   return undefined;
 }
 
-export class MeltemClimateMatrixCard extends LitElement {
+export class MeltemClimateMatrixCard extends MeltemWidgetCard<
+  ClimateMatrixCardConfig,
+  ClimateMatrixPayload
+> {
+  protected static override _meta = cardMeta("meltem-climate-matrix-card");
+
   static override styles = [
     MV_TOKENS,
     MV_CARD_CHROME_STYLES,
@@ -121,75 +124,24 @@ export class MeltemClimateMatrixCard extends LitElement {
     CLIMATE_MATRIX_CARD_STYLES,
   ];
 
-  static override properties = {
-    _config: { state: true },
-  };
-
-  declare private _config: ClimateMatrixCardConfig;
-
-  private readonly _widget: WidgetDataController<ClimateMatrixPayload>;
-
   constructor() {
-    super();
-    this._config = {};
-    this._widget = new WidgetDataController<ClimateMatrixPayload>(this, {
+    super({
       subscribeType: _WS_SUB_TYPE,
       fallbackType: _WS_TYPE,
-      getParams: () => ({
-        language: resolveCardLang(this._widget.hass, this._config.language),
-      }),
-      getWatchKey: () => this._watchKey(),
+      initialConfig: {},
     });
   }
 
-  static getStubConfig(): Record<string, unknown> {
-    return _META.stubConfig();
-  }
-
-  static getConfigForm(): CardConfigForm {
-    return _META.configForm!();
-  }
-
-  public setConfig(config: ClimateMatrixCardConfig | null | undefined): void {
-    const raw =
-      config && typeof config === "object" && !Array.isArray(config)
-        ? (config as Record<string, unknown>)
-        : {};
-    const prevLang = resolveCardLang(this._widget.hass, this._config.language);
-    const nextConfig: ClimateMatrixCardConfig = {
-      type: typeof raw.type === "string" ? raw.type.trim() || undefined : undefined,
-      show_header: typeof raw.show_header === "boolean" ? raw.show_header : undefined,
-      room_navigation_enabled:
-        typeof raw.room_navigation_enabled === "boolean" ? raw.room_navigation_enabled : undefined,
-      language: typeof raw.language === "string" ? raw.language.trim() || undefined : undefined,
+  protected override _normalizeConfig(raw: Record<string, unknown>): ClimateMatrixCardConfig {
+    return {
+      type: cleanConfigString(raw.type),
+      show_header: cleanOptionalBoolean(raw.show_header),
+      room_navigation_enabled: cleanOptionalBoolean(raw.room_navigation_enabled),
+      language: cleanConfigString(raw.language),
     };
-    this._config = nextConfig;
-    if (resolveCardLang(this._widget.hass, nextConfig.language) !== prevLang) {
-      this._widget.resetForConfig(false);
-    }
   }
 
-  public set hass(hass: HomeAssistant | null | undefined) {
-    const prevUnitSig = this._tempUnitSignature(this._widget.hass);
-    this._widget.setHass(hass);
-    if (hass && this._tempUnitSignature(hass) !== prevUnitSig) {
-      this.requestUpdate();
-    }
-  }
-
-  public get hass(): HomeAssistant | undefined {
-    return this._widget.hass ?? undefined;
-  }
-
-  public getCardSize(): number {
-    return resolveCardSize(_META);
-  }
-
-  public getGridOptions(): Record<string, unknown> {
-    return resolveGridOptions(_META);
-  }
-
-  private _watchKey(): string {
+  protected override _watchKey(): string {
     const data = this._widget.data;
     if (!data?.found) return "";
     return buildEntityWatchKey(this._widget.hass?.states, [
@@ -198,7 +150,7 @@ export class MeltemClimateMatrixCard extends LitElement {
     ]);
   }
 
-  private _tempUnitSignature(hass: HomeAssistant | null | undefined): string {
+  protected override _hassReactivitySignature(hass: HomeAssistant | null | undefined): string {
     const data = this._widget.data;
     if (!data?.found) return "";
     const parts: string[] = [
@@ -210,10 +162,6 @@ export class MeltemClimateMatrixCard extends LitElement {
       );
     }
     return parts.join("|");
-  }
-
-  private _lang(): string {
-    return resolveCardLang(this._widget.hass, this._config.language, this._widget.data?.language);
   }
 
   private _t(key: ClimateMatrixCardI18nKey, vars?: Record<string, string | number>): string {

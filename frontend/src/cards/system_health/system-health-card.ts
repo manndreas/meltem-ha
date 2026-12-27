@@ -4,11 +4,10 @@
  * admin quick links for Meltem Modbus.
  */
 
-import { html, LitElement, nothing, type TemplateResult } from "lit";
+import { html, nothing, type TemplateResult } from "lit";
 
 import { EscapeController } from "../../controllers/escape.ts";
 import { IntervalController } from "../../controllers/interval.ts";
-import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import {
@@ -37,6 +36,7 @@ import {
 } from "../../styles/tokens.ts";
 import { showToast } from "../../toast.ts";
 import type { HomeAssistant } from "../../types.ts";
+import { cleanConfigString, cleanOptionalBoolean, MeltemWidgetCard } from "../base_card.ts";
 import {
   chipToneClass,
   renderAlertRow,
@@ -46,7 +46,7 @@ import {
   renderEntityChip,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { type CardConfigForm, cardMeta, resolveCardSize, resolveGridOptions } from "../meta.ts";
+import { cardMeta } from "../meta.ts";
 import {
   buildEntityWatchKey,
   type ChipTone,
@@ -55,7 +55,6 @@ import {
   dispatchMoreInfo,
   focusShadowElement,
   handleSpaLinkClick,
-  resolveCardLang,
   resolveRoomHref,
   tCard,
 } from "../shared.ts";
@@ -93,7 +92,6 @@ type LabelSpec =
   | { readonly commonKey: CommonUiI18nKey; readonly cardKey?: never }
   | { readonly cardKey: SystemHealthCardI18nKey; readonly commonKey?: never };
 
-const _META = cardMeta("meltem-system-health-card");
 const _WS_TYPE = "meltem_ventilation/system_health";
 const _WS_SUB_TYPE = "meltem_ventilation/subscribe_system_health";
 const _CLOCK_TICK_MS = 10_000;
@@ -243,7 +241,12 @@ function _connPresentation(connected: boolean | null): {
   return { icon: "mdi:lan-pending", textKey: "conn_unknown" };
 }
 
-export class MeltemSystemHealthCard extends LitElement {
+export class MeltemSystemHealthCard extends MeltemWidgetCard<
+  SystemHealthCardConfig,
+  SystemHealthPayload
+> {
+  protected static override _meta = cardMeta("meltem-system-health-card");
+
   static override styles = [
     MV_TOKENS,
     MV_CARD_CHROME_STYLES,
@@ -259,7 +262,6 @@ export class MeltemSystemHealthCard extends LitElement {
   ];
 
   static override properties = {
-    _config: { state: true },
     _expandedUnits: { state: true },
     _expandedReadGroups: { state: true },
     _cumulativeExpanded: { state: true },
@@ -268,7 +270,6 @@ export class MeltemSystemHealthCard extends LitElement {
     _nowMs: { state: true },
   };
 
-  declare private _config: SystemHealthCardConfig;
   declare private _expandedUnits: ReadonlySet<string>;
   declare private _expandedReadGroups: ReadonlySet<string>;
   declare private _cumulativeExpanded: boolean;
@@ -276,7 +277,6 @@ export class MeltemSystemHealthCard extends LitElement {
   declare private _resetting: boolean;
   declare private _nowMs: number;
 
-  private readonly _widget: WidgetDataController<SystemHealthPayload>;
   private readonly _clock: IntervalController;
   private readonly _escape: EscapeController;
   private _cumulativeUserToggled = false;
@@ -310,33 +310,19 @@ export class MeltemSystemHealthCard extends LitElement {
   };
 
   constructor() {
-    super();
-    this._config = {};
+    super({
+      subscribeType: _WS_SUB_TYPE,
+      fallbackType: _WS_TYPE,
+      initialConfig: {},
+    });
     this._expandedUnits = new Set();
     this._expandedReadGroups = new Set();
     this._cumulativeExpanded = false;
     this._confirmReset = false;
     this._resetting = false;
     this._nowMs = Date.now();
-    this._widget = new WidgetDataController<SystemHealthPayload>(this, {
-      subscribeType: _WS_SUB_TYPE,
-      fallbackType: _WS_TYPE,
-      getParams: () => ({
-        language: resolveCardLang(this._widget.hass, this._config.language),
-      }),
-      getWatchKey: () => this._watchKey(),
-      onData: (payload) => this._onPayload(payload),
-    });
     this._clock = new IntervalController(this);
     this._escape = new EscapeController(this);
-  }
-
-  static getStubConfig(): Record<string, unknown> {
-    return _META.stubConfig();
-  }
-
-  static getConfigForm(): CardConfigForm {
-    return _META.configForm!();
   }
 
   public override connectedCallback(): void {
@@ -358,24 +344,20 @@ export class MeltemSystemHealthCard extends LitElement {
     this._escape.sync(this._isResetConfirmVisible(), this._onConfirmKeyDown);
   }
 
-  public setConfig(config: SystemHealthCardConfig | null | undefined): void {
-    const raw: Readonly<Record<string, unknown>> =
-      config && typeof config === "object" && !Array.isArray(config)
-        ? (config as Readonly<Record<string, unknown>>)
-        : {};
-    const prevLang = resolveCardLang(this._widget.hass, this._config.language);
-    const nextConfig: SystemHealthCardConfig = {
-      type: typeof raw.type === "string" ? raw.type : undefined,
-      show_header: typeof raw.show_header === "boolean" ? raw.show_header : undefined,
-      default_expand_diagnostics:
-        typeof raw.default_expand_diagnostics === "boolean"
-          ? raw.default_expand_diagnostics
-          : undefined,
-      room_navigation_enabled:
-        typeof raw.room_navigation_enabled === "boolean" ? raw.room_navigation_enabled : undefined,
-      language: typeof raw.language === "string" ? raw.language.trim() || undefined : undefined,
+  protected override _normalizeConfig(raw: Record<string, unknown>): SystemHealthCardConfig {
+    return {
+      type: cleanConfigString(raw.type),
+      show_header: cleanOptionalBoolean(raw.show_header),
+      default_expand_diagnostics: cleanOptionalBoolean(raw.default_expand_diagnostics),
+      room_navigation_enabled: cleanOptionalBoolean(raw.room_navigation_enabled),
+      language: cleanConfigString(raw.language),
     };
-    this._config = nextConfig;
+  }
+
+  protected override _onConfigChanged(
+    _prevConfig: SystemHealthCardConfig,
+    nextConfig: SystemHealthCardConfig,
+  ): void {
     const nextDefault = nextConfig.default_expand_diagnostics === true;
     if (!this._cumulativeUserToggled || nextDefault !== this._lastDefaultExpandDiag) {
       this._cumulativeExpanded = nextDefault;
@@ -384,28 +366,15 @@ export class MeltemSystemHealthCard extends LitElement {
         this._confirmReset = false;
       }
     }
-    if (resolveCardLang(this._widget.hass, nextConfig.language) !== prevLang) {
-      this._widget.resetForConfig(false);
-    }
   }
 
-  public set hass(hass: HomeAssistant | null | undefined) {
-    if (!hass) {
+  protected override _onHassChanged(
+    _prevHass: HomeAssistant | null | undefined,
+    nextHass: HomeAssistant | null | undefined,
+  ): void {
+    if (!nextHass) {
       this._resetTransientResetState();
     }
-    this._widget.setHass(hass);
-  }
-
-  public get hass(): HomeAssistant | undefined {
-    return this._widget.hass ?? undefined;
-  }
-
-  public getCardSize(): number {
-    return resolveCardSize(_META);
-  }
-
-  public getGridOptions(): Record<string, unknown> {
-    return resolveGridOptions(_META);
   }
 
   private _resetTransientResetState(): void {
@@ -437,7 +406,7 @@ export class MeltemSystemHealthCard extends LitElement {
     return docActive === null || docActive === this.ownerDocument?.body || docActive === this;
   }
 
-  private _onPayload(payload: SystemHealthPayload): void {
+  protected override _onPayload(payload: SystemHealthPayload): void {
     this._nowMs = Date.now();
     const nextEntryId = payload.found ? _cleanText(payload.entry_id) : null;
     const entryChanged =
@@ -498,7 +467,7 @@ export class MeltemSystemHealthCard extends LitElement {
     return false;
   }
 
-  private _watchKey(): string {
+  protected override _watchKey(): string {
     const data = this._widget.data;
     if (!data?.found) return "";
     const ids: Array<string | null | undefined> = [
@@ -510,10 +479,6 @@ export class MeltemSystemHealthCard extends LitElement {
       ids.push(...Object.values(unit.entities));
     }
     return buildEntityWatchKey(this._widget.hass?.states, ids);
-  }
-
-  private _lang(): string {
-    return resolveCardLang(this._widget.hass, this._config.language, this._widget.data?.language);
   }
 
   private _t(key: SystemHealthCardI18nKey, vars?: Record<string, string | number>): string {
