@@ -17,6 +17,7 @@ import { unrefTimer } from "../shared/timer.ts";
 import { MV_TOKENS } from "../styles/tokens.ts";
 
 const _KEYBOARD_COMMIT_DELAY_MS = 400;
+const _MEASURED_MARKER_MIN_DELTA = 5;
 const _SLIDER_STEP_KEYS = new Set([
   "ArrowLeft",
   "ArrowRight",
@@ -696,7 +697,8 @@ export class MeltemAirflowSlider extends LitElement {
       typeof this.measured === "number" && Number.isFinite(this.measured)
         ? this._clamp(this.measured)
         : null;
-    const showMeasured = clampedMeasured !== null && Math.abs(clampedMeasured - active) >= 2;
+    const showMeasured =
+      clampedMeasured !== null && Math.abs(clampedMeasured - active) >= _MEASURED_MARKER_MIN_DELTA;
     const measuredFrac = showMeasured ? this._percentOf(clampedMeasured) / 100 : 0;
     const ticks = this.showTicks ? this._tickValues() : [];
     const { lo, hi } = this._bounds();

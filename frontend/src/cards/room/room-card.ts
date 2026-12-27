@@ -10,6 +10,7 @@
 import { html, nothing, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 
+import type { AirflowSliderTone } from "../../components/airflow_slider.ts";
 import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
@@ -68,6 +69,7 @@ import {
   computeModeBadge,
   computeRoomCardTone,
   computeRoomHeaderIcon,
+  computeSideMeasuredDivergence,
   computeTileAlert,
   computeWriteBadge,
   coupledSliderValue,
@@ -150,6 +152,8 @@ interface RoomRenderView {
   writeBadge: RoomWriteBadge | null;
   inlineWriteBadge: RoomWriteBadge | null;
   actualMismatch: string | null;
+  supplyDivergence: number | null;
+  extractDivergence: number | null;
   isSensorControlled: boolean;
   isStopped: boolean;
   isRunning: boolean;
@@ -941,7 +945,6 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       headline,
       target,
       inlineWriteBadge,
-      actualMismatch,
       splitMode,
       isPreviewing,
       canControlAirflow,
@@ -1036,29 +1039,14 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
                 })
               : nothing
           }
-          ${
-            actualMismatch
-              ? html`
-                  <span class="mv-hero-actual">
-                    · ${room.measured_actual.replaceAll("{value}", actualMismatch)}
-                  </span>
-                `
-              : nothing
-          }
         </div>
 
         <div class="mv-hero-actions">
-          ${
-            !compact
-              ? html`<mv-tooltip .text=${room.link_tooltip} .label=${room.link_mode_group}></mv-tooltip>`
-              : nothing
-          }
           <button
             type="button"
             class="mv-icon-btn mv-link-toggle ${!splitMode ? "is-linked" : ""}"
             aria-pressed=${!splitMode ? "true" : "false"}
             aria-label=${room.link_toggle_aria}
-            title=${!splitMode ? room.link_coupled : room.link_split}
             ?disabled=${controlsDisabled || !canToggleLink}
             @click=${() => void this._onSetSplitMode(data, !splitMode, splitMode)}
           >
@@ -1116,23 +1104,35 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     view: RoomRenderView,
     opts: {
       side: "supply" | "extract";
+      tone: AirflowSliderTone;
       icon: string;
       label: string;
       preview: number | null;
       target: number | null;
-      otherTarget: number | null;
       measured: number | null;
+      measuredDivergence: number | null;
       showTicks: boolean;
       sliderDisabled: boolean;
       overrideHint: string;
       onPreview: (value: number) => void;
       onCancel: () => void;
-      onCommit: (value: number, otherTarget: number) => void;
+      onCommit: (value: number) => void;
     },
   ): TemplateResult {
-    const { data, common } = view;
-    const disabled = opts.sliderDisabled || opts.otherTarget === null;
+    const { data, room, common, compact } = view;
+    const disabled = opts.sliderDisabled;
     const readout = data.available ? (opts.preview ?? opts.target ?? "—") : "—";
+    const measuredLabel =
+      opts.measuredDivergence !== null
+        ? (compact ? room.measured_short : room.measured_actual).replaceAll(
+            "{value}",
+            String(opts.measuredDivergence),
+          )
+        : null;
+    const measuredAria =
+      opts.measuredDivergence !== null
+        ? `${room.measured_actual.replaceAll("{value}", String(opts.measuredDivergence))} ${common.m3h_unit}`
+        : undefined;
     return html`
       <div class="mv-split-slider-row">
         <span class="mv-split-slider-label is-${opts.side}">
@@ -1144,7 +1144,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
           .value=${live(data.available ? (opts.preview ?? opts.target ?? 0) : 0)}
           .measured=${data.available ? opts.measured : null}
           .max=${data.max_airflow}
-          .tone=${opts.side}
+          .tone=${opts.tone}
           .disabled=${disabled}
           .pending=${view.isPending}
           .autoModulated=${view.isAutoModulated}
@@ -1160,15 +1160,30 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
           @airflow-cancel=${opts.onCancel}
           @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
             const next = _finiteNumber(ev.detail?.value);
-            if (disabled || opts.otherTarget === null || next === null) {
+            if (disabled || next === null) {
               ev.preventDefault();
               opts.onCancel();
               return;
             }
-            opts.onCommit(next, opts.otherTarget);
+            opts.onCommit(next);
           }}
         ></mv-airflow-slider>
-        <span class="mv-split-slider-val" aria-hidden="true">${readout}</span>
+        ${
+          measuredLabel !== null
+            ? html`
+                <span class="mv-split-slider-val has-measured">
+                  <span class="mv-slider-target-val" aria-hidden="true">${readout}</span>
+                  <span
+                    class="mv-slider-measured-val"
+                    title=${room.measured_divergence_hint}
+                    aria-label=${measuredAria ?? nothing}
+                  >
+                    ${measuredLabel}
+                  </span>
+                </span>
+              `
+            : html`<span class="mv-split-slider-val" aria-hidden="true">${readout}</span>`
+        }
       </div>
     `;
   }
@@ -1183,59 +1198,97 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       controlsDisabled,
       canControlAirflow,
       isSensorControlled,
+      supplyDivergence,
+      extractDivergence,
+      sliderTone,
+      compact,
     } = view;
-    const sliderDisabled = controlsDisabled || !canControlAirflow;
+    const baseDisabled = controlsDisabled || !canControlAirflow;
     const overrideHint = isSensorControlled ? room.manual_override_preview : "";
+    const coupledFallback = target.known ? coupledSliderValue(target) : null;
+    const supplyTarget = splitMode ? target.supply : (target.supply ?? coupledFallback);
+    const extractTarget = splitMode ? target.extract : (target.extract ?? coupledFallback);
+    const supplyDisabled = baseDisabled || (splitMode && target.extract === null);
+    const extractDisabled = baseDisabled || (splitMode && target.supply === null);
+    const supplyTone: AirflowSliderTone = sliderTone === "intensive" ? "intensive" : "supply";
+    const extractTone: AirflowSliderTone = sliderTone === "intensive" ? "intensive" : "extract";
+    const hasDivergence = supplyDivergence !== null || extractDivergence !== null;
 
     return html`
-      <div class="mv-slider-group ${splitMode ? "is-split" : ""}">
+      <div class="mv-slider-section">
+        <div class="mv-slider-group ${splitMode ? "is-split" : "is-linked"}">
+          ${this._renderSplitSliderRow(view, {
+            side: "supply",
+            tone: supplyTone,
+            icon: "mdi:arrow-right-circle-outline",
+            label: common.supply,
+            preview: this._previewSupply,
+            target: supplyTarget,
+            measured: data.supply_measured,
+            measuredDivergence: supplyDivergence,
+            showTicks: false,
+            sliderDisabled: supplyDisabled,
+            overrideHint,
+            onPreview: (value) => {
+              this._previewSupply = value;
+              if (!splitMode) this._previewExtract = value;
+            },
+            onCancel: () => {
+              this._previewSupply = null;
+              if (!splitMode) this._previewExtract = null;
+            },
+            onCommit: (value) => {
+              if (!splitMode) {
+                void this._sendAirflow(data, value, value);
+                return;
+              }
+              if (target.extract === null) return;
+              void this._sendAirflow(data, value, target.extract);
+            },
+          })}
+          ${this._renderSplitSliderRow(view, {
+            side: "extract",
+            tone: extractTone,
+            icon: "mdi:arrow-left-circle-outline",
+            label: common.extract,
+            preview: this._previewExtract,
+            target: extractTarget,
+            measured: data.extract_measured,
+            measuredDivergence: extractDivergence,
+            showTicks: true,
+            sliderDisabled: extractDisabled,
+            overrideHint,
+            onPreview: (value) => {
+              this._previewExtract = value;
+              if (!splitMode) this._previewSupply = value;
+            },
+            onCancel: () => {
+              this._previewExtract = null;
+              if (!splitMode) this._previewSupply = null;
+            },
+            onCommit: (value) => {
+              if (!splitMode) {
+                void this._sendAirflow(data, value, value);
+                return;
+              }
+              if (target.supply === null) return;
+              void this._sendAirflow(data, target.supply, value);
+            },
+          })}
+        </div>
         ${
-          splitMode
+          !compact && hasDivergence
             ? html`
-                ${this._renderSplitSliderRow(view, {
-                  side: "supply",
-                  icon: "mdi:arrow-right-circle-outline",
-                  label: common.supply,
-                  preview: this._previewSupply,
-                  target: target.supply,
-                  otherTarget: target.extract,
-                  measured: data.supply_measured,
-                  showTicks: false,
-                  sliderDisabled,
-                  overrideHint,
-                  onPreview: (value) => {
-                    this._previewSupply = value;
-                  },
-                  onCancel: () => {
-                    this._previewSupply = null;
-                  },
-                  onCommit: (value, extractTarget) => {
-                    void this._sendAirflow(data, value, extractTarget);
-                  },
-                })}
-                ${this._renderSplitSliderRow(view, {
-                  side: "extract",
-                  icon: "mdi:arrow-left-circle-outline",
-                  label: common.extract,
-                  preview: this._previewExtract,
-                  target: target.extract,
-                  otherTarget: target.supply,
-                  measured: data.extract_measured,
-                  showTicks: true,
-                  sliderDisabled,
-                  overrideHint,
-                  onPreview: (value) => {
-                    this._previewExtract = value;
-                  },
-                  onCancel: () => {
-                    this._previewExtract = null;
-                  },
-                  onCommit: (value, supplyTarget) => {
-                    void this._sendAirflow(data, supplyTarget, value);
-                  },
-                })}
+                <div class="mv-measured-note">
+                  <ha-icon icon="mdi:information-outline" aria-hidden="true"></ha-icon>
+                  <span>${room.measured_differs_note}</span>
+                  <mv-tooltip
+                    .text=${room.measured_divergence_hint}
+                    .label=${room.measured_differs_note}
+                  ></mv-tooltip>
+                </div>
               `
-            : this._renderCoupledSlider(view, { className: "mv-coupled-slider", showTicks: true })
+            : nothing
         }
       </div>
     `;
@@ -1923,9 +1976,27 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         ? `${common.supply} ${supplySr}, ${common.extract} ${extractSr}`
         : undefined;
     const isPreviewing = this._previewSupply !== null || this._previewExtract !== null;
-    const actualMismatch = inlineWriteBadge
+    const hasInlineWrite = Boolean(inlineWriteBadge);
+    const actualMismatch = hasInlineWrite
       ? null
       : computeActualMismatchText(data, target, splitMode, headline.mode, isPreviewing);
+    const coupledTargetFallback = target.known ? coupledSliderValue(target) : null;
+    const supplyDivergence = computeSideMeasuredDivergence(
+      data,
+      splitMode ? target.supply : (target.supply ?? coupledTargetFallback),
+      data.supply_measured,
+      headline.mode,
+      isPreviewing,
+      hasInlineWrite,
+    );
+    const extractDivergence = computeSideMeasuredDivergence(
+      data,
+      splitMode ? target.extract : (target.extract ?? coupledTargetFallback),
+      data.extract_measured,
+      headline.mode,
+      isPreviewing,
+      hasInlineWrite,
+    );
     const canControlAirflow = Boolean(
       _cleanEntityId(data.device_id) ||
         _cleanEntityId(data.entities.supply_level) ||
@@ -1957,6 +2028,8 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       writeBadge,
       inlineWriteBadge,
       actualMismatch,
+      supplyDivergence,
+      extractDivergence,
       isSensorControlled,
       isStopped,
       isRunning,

@@ -114,8 +114,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   support, isolated SVG definitions across multiple cards on the same view,
   synced live `°C`/`°F` unit changes, capped desktop history metric tab widths,
   unified history toolbar control heights, aligned airflow slider handles flush
-  with the track ends at `0` and `100`, and enforced strict navigation URL
-  validation.
+  with the track ends at `0` and `100`, unified the room card to the same
+  two-slider supply/extract layout in both coupled and split modes with
+  per-direction measured divergence readouts and no redundant link tooltips,
+  and enforced strict navigation URL validation.
 - **Developer tools, metadata & release pipeline:** Hardened
   `tools/deploy_ha.py` with secret redaction, TLS enforcement, redirect-token
   protection, SHA-256 verification and atomic rollback for official GitHub

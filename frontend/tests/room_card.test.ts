@@ -1295,13 +1295,42 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
       { unit: "slave_2", layout: "full" },
       { callService },
     );
-    expect(querySliders(card)).toHaveLength(1);
+    expect(querySliders(card)).toHaveLength(2);
+    expect(shadowOf(card).querySelector(".mv-slider-group.is-linked")).not.toBeNull();
+    expect(shadowOf(card).querySelector(".mv-slider-group.is-split")).toBeNull();
+    expect(shadowOf(card).querySelector(".mv-hero-actions mv-tooltip")).toBeNull();
+    expect(queryButton(card, ".mv-link-toggle").getAttribute("title")).toBeNull();
 
-    // Click Split while balanced: switches immediately to 2 sliders and never flashes disabled/pending.
+    // Dragging or committing the extract slider while linked previews both sliders synchronously and sends balanced airflow.
+    const linkedSliders = querySliders(card);
+    dispatchSlider(linkedSliders[1], "airflow-preview", 65);
+    await card.updateComplete;
+    expect(linkedSliders[0].value).toBe(65);
+    expect(linkedSliders[1].value).toBe(65);
+    dispatchSliderCancel(linkedSliders[1]);
+    await card.updateComplete;
+    expect(linkedSliders[0].value).toBe(50);
+    expect(linkedSliders[1].value).toBe(50);
+    dispatchSlider(linkedSliders[1], "airflow-commit", 60);
+    await settle(card);
+    expect(callService).toHaveBeenLastCalledWith(
+      "meltem_ventilation",
+      "set_airflow",
+      { supply_airflow: 60, extract_airflow: 60 },
+      { device_id: "dev_living" },
+    );
+    queue.shift()?.resolve();
+    await settle(card);
+    document.getElementById("mv-fallback-toast")?.remove();
+    callService.mockClear();
+
+    // Click Split while balanced: switches immediately to independent mode without layout jump or flicker.
     queryButton(card, ".mv-link-toggle").click();
     await card.updateComplete;
     const splitSliders = querySliders(card);
     expect(splitSliders).toHaveLength(2);
+    expect(shadowOf(card).querySelector(".mv-slider-group.is-split")).not.toBeNull();
+    expect(shadowOf(card).querySelector(".mv-slider-group.is-linked")).toBeNull();
     expect(splitSliders.every((s) => !s.disabled && !s.pending)).toBe(true);
 
     // Resolve switch.turn_off and echo airflow_linked=false with balanced 50/50: must stay in Split.
@@ -1317,7 +1346,7 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
       }),
     );
     await card.updateComplete;
-    expect(querySliders(card)).toHaveLength(2);
+    expect(shadowOf(card).querySelector(".mv-slider-group.is-split")).not.toBeNull();
 
     // External toggle turning link_airflow ON still switches back to Coupled cleanly.
     push(
@@ -1330,16 +1359,16 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
       }),
     );
     await card.updateComplete;
-    expect(querySliders(card)).toHaveLength(1);
+    expect(shadowOf(card).querySelector(".mv-slider-group.is-linked")).not.toBeNull();
 
     // Rapid double-toggle while turn_off is still in flight sends turn_on and ignores stale turn_off rejection.
     callService.mockClear();
     queryButton(card, ".mv-link-toggle").click();
     await card.updateComplete;
-    expect(querySliders(card)).toHaveLength(2);
+    expect(shadowOf(card).querySelector(".mv-slider-group.is-split")).not.toBeNull();
     queryButton(card, ".mv-link-toggle").click();
     await card.updateComplete;
-    expect(querySliders(card)).toHaveLength(1);
+    expect(shadowOf(card).querySelector(".mv-slider-group.is-linked")).not.toBeNull();
     expect(callService).toHaveBeenNthCalledWith(1, "switch", "turn_off", {
       entity_id: "switch.living_link",
     });
@@ -1349,16 +1378,16 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
     queue.shift()?.reject(new Error("stale turn_off failed"));
     queue.shift()?.resolve();
     await settle(card);
-    expect(querySliders(card)).toHaveLength(1);
+    expect(shadowOf(card).querySelector(".mv-slider-group.is-linked")).not.toBeNull();
     expect(document.getElementById("mv-fallback-toast")).toBeNull();
 
     // Standalone failed link toggle reverts back to previous mode cleanly and shows error toast.
     queryButton(card, ".mv-link-toggle").click();
     await card.updateComplete;
-    expect(querySliders(card)).toHaveLength(2);
+    expect(shadowOf(card).querySelector(".mv-slider-group.is-split")).not.toBeNull();
     queue.shift()?.reject(new Error("link switch failed"));
     await settle(card);
-    expect(querySliders(card)).toHaveLength(1);
+    expect(shadowOf(card).querySelector(".mv-slider-group.is-linked")).not.toBeNull();
     expect(document.getElementById("mv-fallback-toast")?.textContent).toContain(
       "link switch failed",
     );
@@ -1377,7 +1406,7 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
     await card.updateComplete;
     queryButton(card, ".mv-link-toggle").click();
     await card.updateComplete;
-    expect(querySliders(card)).toHaveLength(2);
+    expect(shadowOf(card).querySelector(".mv-slider-group.is-split")).not.toBeNull();
     expect(callService).not.toHaveBeenCalled();
   });
 
@@ -1467,7 +1496,7 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
       { device_id: "dev_living" },
     );
 
-    // German coupled slider label uses Airflow ("Luftstrom") and balanced split chip avoids "Bilanz Ausgeglichen".
+    // German unified sliders use directional labels ("Zuluft" / "Abluft") and balanced split chip avoids "Bilanz Ausgeglichen".
     const deMount = await mountSubscribedRoomCard(
       {
         language: "de",
@@ -1480,7 +1509,8 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
       },
       { unit: "slave_2", layout: "full", language: "de" },
     );
-    expect(querySlider(deMount.card).label).toBe("Wohnzimmer Luftstrom");
+    const deSliders = querySliders(deMount.card);
+    expect(deSliders.map((s) => s.label)).toEqual(["Wohnzimmer Zuluft", "Wohnzimmer Abluft"]);
 
     queryButton(deMount.card, ".mv-link-toggle").click();
     await settle(deMount.card);
@@ -1555,7 +1585,8 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
       "—",
     );
 
-    // Coupled slider shows average (25) when unit runs extract-only 0/50.
+    // Coupled two-slider layout keeps real per-direction values (0 / 50) visible when extract-only,
+    // while committing from either slider balances both directions.
     sub.push(
       makeRoomPayload({
         airflow_linked: true,
@@ -1566,8 +1597,11 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
       }),
     );
     await card.updateComplete;
-    const coupledSlider = querySlider(card);
-    expect(coupledSlider.value).toBe(25);
+    const coupledSliders = querySliders(card);
+    expect(coupledSliders).toHaveLength(2);
+    expect(coupledSliders[0].value).toBe(0);
+    expect(coupledSliders[1].value).toBe(50);
+    const coupledSlider = coupledSliders[0];
 
     // Non-finite coupled preview/commit events are ignored/prevented without calling service.
     dispatchSlider(coupledSlider, "airflow-preview", Number.NaN);
@@ -2301,11 +2335,17 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
         supply_level: 50,
         extract_level: 50,
         supply_measured: 28,
-        extract_measured: 28,
+        extract_measured: 50,
       }),
     );
     await card.updateComplete;
-    expect(queryRequired(card, ".mv-hero-actual").textContent).toContain("Actual 28");
+    expect(shadowOf(card).querySelector(".mv-hero-actual")).toBeNull();
+    const measuredEls = Array.from(shadowOf(card).querySelectorAll(".mv-slider-measured-val"));
+    expect(measuredEls).toHaveLength(1);
+    expect(measuredEls[0]?.textContent?.trim()).toBe("Measured 28");
+    const note = queryRequired(card, ".mv-measured-note");
+    expect(note.textContent).toContain("Measured airflow differs from target");
+    expect(note.querySelector("mv-tooltip")).not.toBeNull();
   });
 });
 
@@ -2568,10 +2608,11 @@ describe("<meltem-room-card> write lifecycle, timers & races", () => {
     // Silent unit switch in payload resets split override; found: false clears cleanly.
     queryButton(card, ".mv-link-toggle").click();
     await flushFakeTimers(card);
-    expect(querySliders(card)).toHaveLength(2);
+    expect(shadowOf(card).querySelector(".mv-slider-group.is-split")).not.toBeNull();
     push(makeRoomPayload({ unit_key: "slave_3", name: "Bedroom", airflow_linked: true }));
     await card.updateComplete;
-    expect(querySliders(card)).toHaveLength(1);
+    expect(shadowOf(card).querySelector(".mv-slider-group.is-linked")).not.toBeNull();
+    expect(shadowOf(card).querySelector(".mv-slider-group.is-split")).toBeNull();
     push(makeRoomPayload({ found: false }));
     await card.updateComplete;
     expect(shadowOf(card).querySelector(".mv-empty-state")).not.toBeNull();
@@ -2819,8 +2860,21 @@ describe("<meltem-room-card> tile layout & accessibility", () => {
     const splitFlow = queryRequired(card, ".mv-tile-flow.is-split");
     expect(splitFlow.textContent).toContain("55");
     expect(splitFlow.textContent).toContain("30");
-    expect(queryRequired(card, ".mv-tile-actual").textContent).toContain("Actual 45/30");
+    expect(queryRequired(card, ".mv-tile-actual").textContent).toContain("Measured 45/30");
     expect(shadowOf(card).querySelector(".mv-tile-alert")).toBeNull();
+
+    // Tile coupled slider previews, cancels, and ignores non-finite commits cleanly.
+    const tileSlider = querySlider(card, ".mv-tile-slider");
+    dispatchSlider(tileSlider, "airflow-preview", 60);
+    await card.updateComplete;
+    expect(tileSlider.value).toBe(60);
+    dispatchSliderCancel(tileSlider);
+    await card.updateComplete;
+    dispatchSlider(tileSlider, "airflow-preview", Number.NaN);
+    const badTileCommit = dispatchSlider(tileSlider, "airflow-commit", Number.NaN);
+    expect(badTileCommit.defaultPrevented).toBe(true);
+    dispatchSlider(tileSlider, "airflow-commit", 50);
+    await settle(card);
 
     // pending_balanced pulses transition readout; transient write status replaces mode chip cleanly.
     push(

@@ -43,13 +43,13 @@ and exploratory concepts.
 | **P2** | **#6** | History / UX | Whole-house temperature view in the Ventilation & Climate History chart | `M` | `Low` | ex `TODO-13`; data/plumbing mostly exist |
 | **P3** | **#15** | Frontend / UX | Align dashboard look more closely with Home Assistant (applies to both repos) | `M`–`L` | `Medium` | ex `TODO-35`; kraut-control `#53`; combine with `TD-06` |
 | **P3** | **#4** | Frontend / UX | Subtle motion: spinning fan icon and other UX animations | `S`–`M` | `Low` | ex `TODO-11`; kraut-control `#43`; WCAG 1.4.1 / reduced motion |
-| **P3** | **#7** | Frontend / UX | "House in the middle" airflow graphic | `M` | `Low` | ex `TODO-18`; distinct from HRV schematic; related: `#4`, `UX-06` |
+| **P3** | **#7** | Frontend / UX | "House in the middle" airflow graphic | `M` | `Low` | ex `TODO-18`; distinct from HRV schematic; related: `#4` |
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
 | **P3** | **#5** | Dashboard / UX | Dedicated "Settings" dashboard view for dashboard and device settings | `M` | `Low`–`Medium` | ex `TODO-12`; define concrete scope first (after `TD-06`) |
 | **P4** | **#1** | Diagnostics | Raw register diagnostics (`async_read_raw()`) | `S`–`M` | `Medium` | ex `TODO-5`; must exclude gateway `41030..41098` |
 | **P4** | **#2** | Discovery | Discover RTU-over-TCP bridges via mDNS (`_modbus._tcp`) | `S`–`M` | `Low`–`Medium` | ex `TODO-7`; verify HA mDNS reliability |
 | **P4** | **#9** | Cross-vent | Floor/zone awareness for cross-ventilation | `M` | `Low`–`Medium` | ex `TODO-22`; could reuse HA floor/area registries |
-| **P4** | **#12** | Energy | Estimated electrical power per airflow level (datasheet or own measurements) | `M` | `Low` | ex `TODO-29`; clearly label as model; depends on `HW-16` / `UX-04` |
+| **P4** | **#12** | Energy | Estimated electrical power per airflow level (datasheet or own measurements) | `M` | `Low` | ex `TODO-29`; clearly label as model; depends on `HW-16` |
 | **P4** | **#13** | Dashboard / UX | Subtle donation/support links in the dashboard (as in kraut-control) | `S` | `Low` | ex `TODO-30`; kraut-control `UX-22` |
 | **P4** | **#3** | Automation | External sensor coupling and demand control for base units | `L` | `High` | ex `TODO-9`; design plan in `plans/external-sensor-demand-control.md` |
 | **P4** | **#11** | Automation | Cooling and heat-retention automation ("Kühl-Automatik" / "Wärme-Automatik") | `L` | `High` | ex `TODO-28`; overlaps `#3`, `#10`; gateway write limits (`HW-16`) |
@@ -225,7 +225,7 @@ and exploratory concepts.
   already exists. Costs and risks: a new SVG scene, accessibility (direction and
   imbalance must not depend on color or speed alone), CPU load with several
   animated scenes, and keeping it distinct from the technical HRV schematic.
-  Related: `#4`, [UX-06](TECHNICAL_DEBT.md#ux-06--coupled-airflow-mode-same-two-slider-layout-as-split-mode).
+  Related: `#4` and the unified two-slider room card layout.
 
 ### 9. Floor/zone awareness for cross-ventilation (general question)
 
@@ -503,7 +503,7 @@ and exploratory concepts.
     filter loading, extract vs. supply, unbalanced settings) and varies between
     units; a per-level table needs the real airflow/level mapping, which lags and
     does not always follow targets (`HW-16`,
-    [UX-04](TECHNICAL_DEBT.md#ux-04--confusing-target-vs-measured-airflow-display-in-the-room-card));
+    target-to-measured airflow relationship);
     an "estimated" energy sensor that integrates the model over time accumulates
     error and needs clear labeling as a model; many units share one gateway and
     the unit family differs (`II P/E`, `S`, others have no datasheet values at

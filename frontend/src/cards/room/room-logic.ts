@@ -340,6 +340,33 @@ export function isTransientWriteStatus(status: WriteStatusKind | null | undefine
 }
 
 /**
+ * Return the rounded measured airflow for a single direction when it diverges
+ * from that direction's active target by >= 2 m³/h (ramp, frost, or lag).
+ */
+export function computeSideMeasuredDivergence(
+  data: RoomOverviewPayload,
+  sideTarget: number | null,
+  sideMeasured: number | null | undefined,
+  headlineMode: RoomHeadline["mode"],
+  isPreviewing: boolean,
+  hasInlineWriteBadge: boolean,
+): number | null {
+  if (
+    !data.available ||
+    isPreviewing ||
+    hasInlineWriteBadge ||
+    headlineMode === "pending_balanced" ||
+    data.level_source === "measured"
+  ) {
+    return null;
+  }
+  const measured = _finiteRoundedNonNegative(sideMeasured);
+  const target = _finiteNumber(sideTarget);
+  if (measured === null || target === null) return null;
+  return Math.abs(measured - target) >= _MEASURED_MISMATCH_MIN_DELTA ? measured : null;
+}
+
+/**
  * Return a compact measured-flow divergence string (e.g. `"28"` or `"28/35"`) when live
  * measured airflow differs from the displayed target by >= 2 m³/h (ramp, frost, or lag).
  */
