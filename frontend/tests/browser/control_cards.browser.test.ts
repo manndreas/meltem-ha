@@ -225,22 +225,28 @@ describe("Meltem control cards in real Chromium", () => {
 
       assertNoOverflow(haCard, scLabel);
 
-      // Unified split sliders: identical X bounds in LTR & RTL, >= 24px touch height,
-      // and relative height parity with coupled slider group.
-      const splitSliders = Array.from(
+      // Unified dual sliders in BOTH coupled and split modes: identical X bounds in LTR & RTL,
+      // >= 24px touch height, exact height parity between coupled (.is-linked) and split (.is-split),
+      // and no redundant tooltip or title attribute on the link toggle.
+      const linkBtn = card.shadowRoot?.querySelector(".mv-link-toggle");
+      expect(card.shadowRoot?.querySelector(".mv-hero-actions mv-tooltip")).toBeNull();
+      expect(linkBtn?.getAttribute("title")).toBeNull();
+
+      const dualSliders = Array.from(
         card.shadowRoot?.querySelectorAll<HTMLElement>(".mv-split-slider") ?? [],
       );
+      expect(dualSliders, `${scLabel} dual sliders`).toHaveLength(2);
+      const supplyRect = dualSliders[0].getBoundingClientRect();
+      const extractRect = dualSliders[1].getBoundingClientRect();
+      expect(Math.abs(supplyRect.left - extractRect.left)).toBeLessThanOrEqual(1);
+      expect(Math.abs(supplyRect.right - extractRect.right)).toBeLessThanOrEqual(1);
+      expect(supplyRect.height).toBeGreaterThanOrEqual(24);
+      expect(extractRect.height).toBeGreaterThanOrEqual(24);
+
       if (!sc.payload.airflow_linked && sc.payload.available) {
-        expect(splitSliders, `${scLabel} split sliders`).toHaveLength(2);
-        const supplyRect = splitSliders[0].getBoundingClientRect();
-        const extractRect = splitSliders[1].getBoundingClientRect();
-        expect(Math.abs(supplyRect.left - extractRect.left)).toBeLessThanOrEqual(1);
-        expect(Math.abs(supplyRect.right - extractRect.right)).toBeLessThanOrEqual(1);
-        expect(supplyRect.height).toBeGreaterThanOrEqual(24);
-        expect(extractRect.height).toBeGreaterThanOrEqual(24);
         const splitGroup = rectOf(card.shadowRoot, ".mv-slider-group.is-split");
         expect(coupledGroupHeight, `${scLabel} coupled baseline height`).not.toBeNull();
-        expect(Math.abs(splitGroup.height - (coupledGroupHeight ?? 0))).toBeLessThanOrEqual(4);
+        expect(Math.abs(splitGroup.height - (coupledGroupHeight ?? 0))).toBeLessThanOrEqual(1);
         if (sc.layout === "compact") {
           expect(card.shadowRoot?.querySelector(".mv-card-footer")).toBeNull();
           const dehumWrap = requireEl(card.shadowRoot, ".mv-dehum-wrap");
@@ -254,7 +260,7 @@ describe("Meltem control cards in real Chromium", () => {
           ).toBeGreaterThanOrEqual(7);
         }
       } else {
-        expect(splitSliders, `${scLabel} coupled mode has no split sliders`).toHaveLength(0);
+        expect(card.shadowRoot?.querySelector(".mv-slider-group.is-linked")).not.toBeNull();
         if (
           sc.layout === "full" &&
           !sc.rtl &&
@@ -293,38 +299,28 @@ describe("Meltem control cards in real Chromium", () => {
       }
 
       if (sc.width === 360 && !sc.dark && !sc.rtl && sc.layout === "full" && sc.payload.available) {
-        const slider = requireEl(card.shadowRoot, "mv-airflow-slider");
+        const sliderGroup = requireEl(card.shadowRoot, ".mv-slider-group");
         // Title button meets >= 24px touch target floor and polymorphic button.mv-alert-row spans card width.
         expectTouchTarget(rectOf(card.shadowRoot, ".mv-room-title-btn"), 24, "room title button");
         const alertRowBtn = requireEl<HTMLButtonElement>(card.shadowRoot, "button.mv-alert-row");
         expect(getComputedStyle(alertRowBtn).textAlign).toBe("start");
         expect(alertRowBtn.getBoundingClientRect().width).toBeGreaterThanOrEqual(
-          slider.getBoundingClientRect().width - 1,
+          sliderGroup.getBoundingClientRect().width - 1,
         );
-
-        // Hero tooltip halo stays separated from the coupled/split toggle.
-        const heroTip = requireEl(
-          requireEl<MeltemTooltip>(card.shadowRoot, ".mv-hero-actions mv-tooltip").shadowRoot,
-          "button.mv-tip-btn",
-        );
-        const linkToggle = requireEl(card.shadowRoot, ".mv-link-toggle");
-        expect(
-          linkToggle.getBoundingClientRect().left - heroTip.getBoundingClientRect().right,
-        ).toBeGreaterThanOrEqual(7);
 
         // Open inline <mv-tooltip> at 360px -> bubble opens cleanly with zero horizontal overflow.
         await toggleTooltip(card.shadowRoot, "mv-tooltip", true, "room@360 open tooltip");
         assertNoOverflow(haCard, "room@360 open tooltip");
         await toggleTooltip(card.shadowRoot, "mv-tooltip", false, "room@360 close tooltip");
 
-        // Clickable metric items meet >= 28px touch target height and align flush-left with slider.
+        // Clickable metric items meet >= 28px touch target height and align flush-left with the slider group.
         const firstMetricIcon = requireEl(
           card.shadowRoot,
           ".mv-metrics-grid .mv-metric-item ha-icon",
         );
         expect(
           Math.abs(
-            firstMetricIcon.getBoundingClientRect().left - slider.getBoundingClientRect().left,
+            firstMetricIcon.getBoundingClientRect().left - sliderGroup.getBoundingClientRect().left,
           ),
         ).toBeLessThanOrEqual(2);
         const metricBtns = Array.from(
@@ -422,7 +418,7 @@ describe("Meltem control cards in real Chromium", () => {
     expect(Math.abs(toolbarEl.getBoundingClientRect().top - baselineTop)).toBeLessThanOrEqual(1);
     cls.cleanup();
 
-    // Verify split hero baseline alignment at normal card width (45 ↑ / 50 ↓ m³/h [−5 m³/h] · Ist 50/50)
+    // Verify split hero baseline alignment (45 ↑ / 50 ↓ m³/h [−5 m³/h]) and per-row measured readout (Gem. 50)
     const baseline = await mountCard<MeltemRoomCard>({
       tag: "mv-browser-room-card",
       width: 520,
@@ -441,7 +437,7 @@ describe("Meltem control cards in real Chromium", () => {
           alerts: [],
         }),
       ),
-      waitForSelector: ".mv-hero-actual",
+      waitForSelector: ".mv-slider-measured-val",
     });
     const textBottom = (el: Element): number => {
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -459,9 +455,19 @@ describe("Meltem control cards in real Chromium", () => {
     const unitBottom = textBottom(requireEl(baseline.card.shadowRoot, ".mv-hero-unit"));
     const balanceChipEl = requireEl(baseline.card.shadowRoot, ".mv-balance-chip");
     const chipBottom = textBottom(requireEl(balanceChipEl, "span:not(.mv-sr-only)"));
-    const actualBottom = textBottom(requireEl(baseline.card.shadowRoot, ".mv-hero-actual"));
-    expect(Math.abs(actualBottom - unitBottom)).toBeLessThanOrEqual(1.5);
     expect(Math.abs(chipBottom - unitBottom)).toBeLessThanOrEqual(2);
+    expect(baseline.card.shadowRoot?.querySelector(".mv-hero-actual")).toBeNull();
+    const measuredVals = Array.from(
+      baseline.card.shadowRoot?.querySelectorAll<HTMLElement>(".mv-slider-measured-val") ?? [],
+    );
+    expect(measuredVals).toHaveLength(1);
+    expect(measuredVals[0].textContent?.trim()).toBe("Gem. 50");
+    expect(Number.parseFloat(getComputedStyle(measuredVals[0]).fontSize)).toBeGreaterThanOrEqual(
+      12,
+    );
+    // Compact layout omits the extra note row to preserve 0px CLS on Overview cards.
+    expect(baseline.card.shadowRoot?.querySelector(".mv-measured-note")).toBeNull();
+    assertNoOverflow(baseline.haCard, "room-card measured divergence@520");
     baseline.cleanup();
 
     // WCAG 2.1 AA contrast & semantic hover preservation on active controls and toned metric pills.

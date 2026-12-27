@@ -635,12 +635,12 @@ describe("<mv-airflow-slider>", () => {
     await settle(slider);
     expect(slider.shadowRoot?.querySelector(".mv-track-shell.tone-balanced")).not.toBeNull();
 
-    // Measured marker requires >= 2 m³/h difference from active target (clamped to bounds).
+    // Measured marker requires >= 5 m³/h difference from active target so it stays clear of the handle.
     slider.value = 50;
-    slider.measured = 51;
+    slider.measured = 54;
     await settle(slider);
     expect(slider.shadowRoot?.querySelector(".mv-measured-marker")).toBeNull();
-    slider.measured = 52;
+    slider.measured = 55;
     await settle(slider);
     expect(slider.shadowRoot?.querySelector(".mv-measured-marker")).not.toBeNull();
     slider.value = 97;

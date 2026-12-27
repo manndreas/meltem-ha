@@ -133,18 +133,6 @@ export const ROOM_CARD_STYLES = css`
     color: var(--secondary-text-color, #727272);
   }
 
-  .mv-hero-actual {
-    font-size: var(--mv-font-xs);
-    font-weight: 600;
-    line-height: 1.2;
-    color: var(--secondary-text-color, #727272);
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    min-width: 0;
-  }
-
   .mv-hero-write-chip {
     min-width: 0;
     max-width: 100%;
@@ -241,24 +229,35 @@ export const ROOM_CARD_STYLES = css`
     animation: mv-pulse 1.4s ease-in-out infinite;
   }
 
-  .mv-slider-group {
+  .mv-slider-section {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
   }
 
-  .mv-coupled-slider {
-    --mv-slider-height: 60px;
-    --mv-thumb-width: 18px;
-    --mv-thumb-height: 32px;
-    --mv-thumb-radius: 6px;
-  }
-
-  .mv-slider-group.is-split {
+  .mv-slider-group {
+    position: relative;
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: start;
     gap: 4px 8px;
+    padding-inline-start: 10px;
+  }
+
+  .mv-slider-group.is-linked::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: 0;
+    top: 13px;
+    width: 4px;
+    height: 34px;
+    box-sizing: border-box;
+    border-inline-start: 2px solid color-mix(in srgb, var(--mv-primary-accent) 62%, transparent);
+    border-block-start: 2px solid color-mix(in srgb, var(--mv-primary-accent) 62%, transparent);
+    border-block-end: 2px solid color-mix(in srgb, var(--mv-primary-accent) 62%, transparent);
+    border-start-start-radius: 3px;
+    border-end-start-radius: 3px;
+    pointer-events: none;
   }
 
   .mv-split-slider-row {
@@ -310,10 +309,10 @@ export const ROOM_CARD_STYLES = css`
   .mv-split-slider-val {
     box-sizing: border-box;
     display: inline-flex;
-    align-items: center;
-    justify-content: flex-end;
-    height: 28px;
-    padding-top: 2px;
+    flex-direction: column;
+    align-items: flex-end;
+    justify-content: center;
+    min-height: 28px;
     min-width: 2.3ch;
     font-size: var(--mv-font-xs);
     font-weight: 600;
@@ -323,13 +322,56 @@ export const ROOM_CARD_STYLES = css`
     white-space: nowrap;
   }
 
+  .mv-split-slider-val.has-measured {
+    line-height: 1.15;
+  }
+
+  .mv-slider-target-val {
+    font-weight: 700;
+    color: var(--primary-text-color, #212121);
+  }
+
+  .mv-slider-measured-val {
+    font-size: var(--mv-font-xs);
+    font-weight: 500;
+    color: var(--mv-subtle-muted);
+  }
+
+  .mv-measured-note {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--mv-font-xs);
+    font-weight: 500;
+    line-height: 1.3;
+    color: var(--mv-subtle-muted);
+    --mdc-icon-size: 14px;
+  }
+
+  .mv-measured-note ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    line-height: 1;
+    color: var(--mv-primary-accent);
+    flex-shrink: 0;
+  }
+
+  .mv-measured-note mv-tooltip {
+    margin-inline-start: 2px;
+    flex-shrink: 0;
+  }
+
   @media (pointer: coarse) {
-    .mv-coupled-slider {
-      --mv-slider-height: 72px;
+    .mv-slider-group {
+      gap: 8px 8px;
     }
 
-    .mv-slider-group.is-split {
-      gap: 8px 8px;
+    .mv-slider-group.is-linked::before {
+      top: 15px;
+      height: 42px;
     }
 
     .mv-split-slider {
@@ -338,9 +380,12 @@ export const ROOM_CARD_STYLES = css`
       --mv-thumb-height: 20px;
     }
 
-    .mv-split-slider-label,
-    .mv-split-slider-val {
+    .mv-split-slider-label {
       height: 32px;
+    }
+
+    .mv-split-slider-val {
+      min-height: 32px;
     }
   }
 
@@ -983,12 +1028,6 @@ export const ROOM_CARD_STYLES = css`
     .mv-sensor-segmented .mv-seg-btn {
       padding-inline: 7px;
       gap: 4px;
-    }
-  }
-
-  @container (max-width: 350px) {
-    .mv-hero-readout.is-split .mv-hero-actual {
-      display: none;
     }
   }
 

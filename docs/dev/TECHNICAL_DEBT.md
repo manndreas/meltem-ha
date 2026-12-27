@@ -39,13 +39,10 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 
 ## Recommended Next Steps
 
-1. **Trust & room-card UX (`M`):** `UX-04` (confusing `Ist` vs. target airflow
-   display, paired with `HW-16`) together with `UX-06` (two-slider layout in
-   coupled mode) and `UX-03` (redundant link tooltips).
-2. **Holistic dashboard UX review (`M`):** `TD-06` using the responsive &
-   graded debug screenshot matrix (`make screenshots-debug` under
-   `tmp/screenshots-debug/`).
-3. **Tooling & hygiene (`S`–`M`):** `TD-12` (Home Assistant `2027.1`
+1. **Holistic dashboard UX review (`M`):** `TD-06` follow-up polish (alert
+   deduplication between house and room cards, mobile `360px` action-bar
+   wrapping, and 5-unit `full` debug screenshot seeding).
+2. **Tooling & hygiene (`S`–`M`):** `TD-12` (Home Assistant `2027.1`
    frontend/API compatibility review) and the remaining `TD-14` split
    (`climate_chart_card.test.ts`; `test_tools.py` and
    `tools/capture_screenshots.py` are done).
@@ -70,11 +67,7 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 
 ### UX Defects (`UX`)
 
-| ID | Area | Item | Effort | Risk | Notes |
-| --- | --- | --- | --- | --- | --- |
-| [`UX-03`](#ux-03--tooltips-on-the-coupledsplit-airflow-toggle-in-the-room-card) | Room card | Redundant hover tooltips on coupled/split airflow toggle | `S` | Low | ex `TODO-16`; related to `UX-06` |
-| [`UX-04`](#ux-04--confusing-target-vs-measured-airflow-display-in-the-room-card) | Room card | Confusing target vs. measured (`Ist`) airflow display & hidden marker | `M` | Low–Medium | ex `TODO-24`; trust issue; companion to `HW-16` |
-| [`UX-06`](#ux-06--coupled-airflow-mode-same-two-slider-layout-as-split-mode) | Room card | Coupled mode replaces two-slider layout and hides per-direction flows | `M` | Low–Medium | ex `TODO-17`; tightly coupled to `UX-03`, `UX-04` |
+*No open UX defects (`UX-01`–`UX-06` resolved; next free ID: `UX-07`).*
 
 ---
 
@@ -166,9 +159,8 @@ Finding:
   than card-level, and would feed such a review: new tab for dashboard/device
   settings ([IDEAS.md #5](IDEAS.md#5-dedicated-settings-dashboard-view-for-dashboard-and-device-settings)),
   house temperatures in the history chart ([IDEAS.md #6](IDEAS.md#6-whole-house-temperature-view-in-the-ventilation--climate-history-chart)),
-  coupled vs. split room card layout and airflow graphic (`UX-06`,
-  [IDEAS.md #7](IDEAS.md#7-house-in-the-middle-airflow-graphic)), confusing
-  target vs. measured display (`UX-04`), floor-aware presets
+  airflow graphic ([IDEAS.md #7](IDEAS.md#7-house-in-the-middle-airflow-graphic)),
+  floor-aware presets
   ([IDEAS.md #9](IDEAS.md#9-floorzone-awareness-for-cross-ventilation-general-question),
   [IDEAS.md #10](IDEAS.md#10-cross-ventilation-scenarios-guards-and-recommendations-idea-collection)),
   support links placement ([IDEAS.md #13](IDEAS.md#13-subtle-donationsupport-links-in-the-dashboard-as-in-kraut-control)),
@@ -485,121 +477,6 @@ Next step:
 - Split `climate_chart_card.test.ts` along the existing
   `logic`/`series`/`scrub`/`plot`/`card` boundaries (and optionally extract
   card render helpers) when convenient.
-
----
-
-## Open UX Defects (`UX`)
-
-### UX-03 — Tooltips on the coupled/split airflow toggle in the room card
-
-- **Priority:** low · **Effort:** `S` · **Risk:** Low · **Status:** open, trivial UX cleanup *(formerly `TODO-16`)*
-- **Evidence:** `frontend/src/cards/room/room-card.ts` (`mv-hero-actions`)
-
-Finding:
-
-- The room card hero (`frontend/src/cards/room/room-card.ts`, around
-  `mv-hero-actions`) shows the link toggle (`mdi:link-variant` when coupled,
-  `mdi:link-variant-off` when split) with **two** hover texts:
-  1. the native `title` on the button (`link_coupled` / `link_split`, in
-     German "Gekoppelt" / "Getrennt");
-  2. a `?` info bubble (`<mv-tooltip>` with `link_tooltip`: "Switch between
-     one balanced airflow slider and separate supply/extract sliders. Syncs
-     with the 'Link supply and extract air' switch."), rendered only in the
-     non-compact layout.
-- The state is readable without them: the icon changes between linked and
-  unlinked, the pressed state is exposed with `aria-pressed`, and the slider
-  area switches right after the click. The compact layout already hides the
-  `?` bubble.
-
-User request: the tooltip at the "coupled" button can go, the symbol is
-self-explanatory. Ambiguity: it is not certain whether the native `title`, the
-`?` bubble, or both are meant.
-
-Assessment (score `B`): removes clutter and a redundant hover text at almost
-no risk; not essential. Touch devices cannot hover anyway. Related:
-`UX-06`, which changes where the toggle lives.
-
-### UX-04 — Confusing target vs. measured airflow display in the room card
-
-- **Priority:** medium · **Effort:** `M` · **Risk:** Low–Medium · **Status:** open (user report 2026-12-27; companion to `HW-16`) *(formerly `TODO-24`)*
-- **Evidence:** `frontend/src/cards/room/room-logic.ts` (`computeActualMismatchText`, `_MEASURED_MISMATCH_MIN_DELTA`), `room-card.ts`, `frontend/src/components/airflow_slider.ts` (`.mv-measured-marker`)
-
-Finding:
-
-- Report: the living room card shows `20 m³/h · Ist 18`, and the "Ist" value does
-  not change when the slider is moved back and forth, which looks like the
-  slider is broken (probable cause: the unit does not follow small target
-  changes, see `HW-16`).
-- What the card shows in that situation (screenshot of 2026-12-27, `M-WRG-II`,
-  manual mode):
-  - A large target number (`20`) with the unit, followed by a small grey
-    `· Ist 18` (`measured_actual`, "Actual {value}"). "Ist" is jargon for
-    "measured airflow" and is not explained anywhere in the card.
-  - The measured value appears only when it differs from the target by at
-    least `2 m³/h` (`_MEASURED_MISMATCH_MIN_DELTA`) and no write is pending
-    (`computeActualMismatchText()`), so it appears and disappears without
-    warning, and "no Ist shown" means both "equal" and "not available".
-  - On the slider, the measured value is a small white marker
-    (`.mv-measured-marker`) next to the thumb; when target and measured are
-    close, the marker is largely hidden behind the thumb and cannot be told
-    apart from a handle artifact.
-  - There is no statement of what the difference means ("unit has not reached
-    the target", "unit ignores small changes", "measurement is stale"). The
-    write status chip (`Wird gesendet…` while pending, confirmation via Modbus
-    read-back of the target) ends as soon as the target is read back, which
-    only proves the target register, not that the fans moved; the integration
-    does not confirm writes from the measured airflow (`MELTEM.md`).
-  - There is no age or staleness hint for the measured value, and no reaction
-    when the unit keeps the previous airflow after a successful write.
-- In coupled mode the shown `Ist` is an average of supply and extract
-  measurements, which can hide a per-direction difference (see `UX-06`).
-
-User statement: the UI for this is confusing and must be improved.
-
-Assessment (score `A-`): this is a trust problem. A user who cannot tell
-"command accepted, unit did not follow" from "command not sent" will assume the
-integration is broken. Related items: `HW-16` (what the hardware does),
-`UX-06` (slider layout with per-direction measured values), `UX-03`, and
-[IDEAS.md #7](IDEAS.md#7-house-in-the-middle-airflow-graphic) (graphic).
-
-Open questions:
-
-- What should the card communicate: the measured value always, only when it
-  differs, or a three-state status (reached, converging, not following)?
-- How long may a difference last before it is treated as "unit not following"
-  rather than "still ramping"? This depends on measurements from `HW-16`.
-- Should the wording avoid "Ist" in favor of a plain label (for example
-  "measured" / "gemessen")?
-
-### UX-06 — Coupled airflow mode: same two-slider layout as split mode
-
-- **Priority:** medium · **Effort:** `M` · **Risk:** Low–Medium · **Status:** open, design to be decided *(formerly `TODO-17`)*
-- **Evidence:** `frontend/src/cards/room/room-card.ts` (`_renderSliders`), `room-logic.ts` (`averageMeasuredAirflow`)
-
-Finding:
-
-- The room card has two different slider layouts (`_renderSliders()` in
-  `frontend/src/cards/room/room-card.ts`):
-  - **Split:** two rows (`.mv-split-slider-row`): label with icon
-    (`Supply` / `Extract`), one `mv-airflow-slider` each, and the value after
-    it, each with its own measured marker.
-  - **Coupled:** one wide `mv-airflow-slider.mv-coupled-slider` with no side
-    label, no per-side value, and one *averaged* measured marker
-    (`averageMeasuredAirflow()`); the value is shown elsewhere in the hero.
-- Toggling the link therefore changes the whole structure of the control
-  (height, labels, where the number is) instead of only its behavior, and the
-  coupled view hides that supply and extract are separate actual flows that can
-  differ while their targets are equal.
-
-User request: the coupled mode should look exactly like the split mode (label
-in front, two sliders, value behind), only with synchronized sliders, and the
-synchronization should also be visible.
-
-Assessment (score `A-`): the split layout is the better base; one layout with
-two modes is easier to learn and shows both measured flows in coupled mode.
-Points to decide: how the coupling is shown visually, where the toggle lives,
-how to treat linked-but-differing targets, the extra height in coupled mode
-(layout shift when toggling), and what compact/tile layouts do.
 
 ---
 
