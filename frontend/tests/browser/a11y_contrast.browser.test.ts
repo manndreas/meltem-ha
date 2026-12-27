@@ -371,7 +371,7 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
       {
         tag: "mv-browser-hrv-card",
         width: 760,
-        height: 900,
+        height: 2200,
         config: { unit: "slave_2", show_header: true },
         hass: makeBrowserHass(makeBrowserRoomPayload()),
         waitForSelector: ".mv-hrv-stream-flow",
@@ -381,7 +381,7 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
           {
             tag: "mv-browser-room-card",
             width: 360,
-            height: 900,
+            height: 2200,
             config: { unit: "slave_2", show_header: true },
             hass: makeBrowserHass(
               () =>
@@ -418,7 +418,7 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
               {
                 tag: "mv-browser-room-card",
                 width: 360,
-                height: 900,
+                height: 2200,
                 config: { unit: "slave_2", layout: "full", show_header: true },
                 hass: roomSubHass,
                 waitForSelector: ".mv-fan-rotor.is-spinning",
@@ -428,7 +428,7 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
                   {
                     tag: "mv-browser-house-card",
                     width: 480,
-                    height: 900,
+                    height: 2200,
                     config: { show_header: true },
                     hass: makeBrowserHass(makeBrowserHousePayload()),
                     waitForSelector: ".mv-balance-track",
@@ -436,146 +436,158 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
                   async (house) => {
                     const roomRoot = requireShadowRoot(activeRoom.card, "active room");
                     const houseRoot = requireShadowRoot(house.card, "house");
-                    await withMountedCard<MeltemCrossVentilationCard>(
-                      {
-                        tag: "mv-browser-cross-vent-card",
-                        width: 760,
-                        height: 2200,
-                        config: { show_header: true },
-                        hass: makeBrowserHass(makeBrowserCrossVentPayload()),
-                        waitForSelector: ".mv-cv-stage .mv-hf-flow-line",
-                      },
-                      async (cv) => {
-                        const cvRoot = requireShadowRoot(cv.card, "cross_vent");
-                        const rotor = queryRequired(
-                          roomRoot,
-                          ".mv-fan-rotor.is-spinning",
-                          "active room",
-                        );
-                        const pendingChip = queryRequired(
-                          roomRoot,
-                          ".mv-hero-write-chip.mv-pending-pulse",
-                          "active room",
-                        );
-                        const houseFlowFill = queryRequired(
-                          houseRoot,
-                          ".mv-flow-fill.is-supply",
-                          "house",
-                        );
-                        const houseBalFill = queryRequired(
-                          houseRoot,
-                          ".mv-balance-fill.dir-positive",
-                          "house",
-                        );
-                        const houseFlowLines = Array.from(
-                          houseRoot.querySelectorAll<SVGElement>(".mv-hf-flow-line"),
-                        );
-                        expect(
-                          houseFlowLines.length,
-                          "house must render animated airflow lines",
-                        ).toBeGreaterThan(0);
-                        const cvFlowLines = Array.from(
-                          cvRoot.querySelectorAll<SVGElement>(".mv-hf-flow-line"),
-                        );
-                        expect(
-                          cvFlowLines.length,
-                          "cross_vent must render animated airflow lines",
-                        ).toBeGreaterThan(0);
-                        queryRequired<HTMLButtonElement>(
-                          houseRoot,
-                          ".mv-preset-off",
-                          "house",
-                        ).click();
-                        await house.card.updateComplete;
-                        const confirmBar = queryRequired(houseRoot, ".mv-confirm-bar", "house");
-
-                        // Baseline under `no-preference`: animations & transitions are genuinely active.
-                        for (const pathEl of streamFlows) {
-                          expect(getComputedStyle(pathEl).animationName).not.toBe("none");
-                        }
-                        for (const lineEl of [...houseFlowLines, ...cvFlowLines]) {
-                          const style = getComputedStyle(lineEl);
-                          expect(style.animationName).toBe("mv-house-flow");
-                          expect(style.animationPlayState).toBe("running");
-                        }
-                        expect(getComputedStyle(skelBox).animationName).not.toBe("none");
-                        const rotorStyle = getComputedStyle(rotor);
-                        expect(rotorStyle.animationName).toBe("mv-fan-spin");
-                        expect(rotorStyle.animationDuration).toBe("4.4s");
-                        expect(rotorStyle.animationPlayState).toBe("running");
-                        const pendingStyle = getComputedStyle(pendingChip);
-                        expect(pendingStyle.animationName).toBe("mv-pulse");
-                        expect(pendingStyle.animationPlayState).toBe("running");
-                        expect(getComputedStyle(confirmBar).animationName).toBe("mv-panel-in");
-                        expect(getComputedStyle(houseFlowFill).transitionDuration).toBe("0.22s");
-                        expect(getComputedStyle(houseBalFill).transitionDuration).toBe("0.22s");
-
-                        // Under `prefers-reduced-motion: reduce`, all continuous, reveal, confirm, and bar motions stop.
-                        await commands.setReducedMotion("reduce");
-                        try {
-                          expect(
-                            window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-                          ).toBe(true);
-                          for (const pathEl of streamFlows) {
-                            expect(getComputedStyle(pathEl).animationName).toBe("none");
-                          }
-                          for (const lineEl of [...houseFlowLines, ...cvFlowLines]) {
-                            expect(getComputedStyle(lineEl).animationName).toBe("none");
-                          }
-                          expect(getComputedStyle(skelBox).animationName).toBe("none");
-                          expect(getComputedStyle(rotor).animationName).toBe("none");
-                          expect(getComputedStyle(pendingChip).animationName).toBe("none");
-                          expect(getComputedStyle(confirmBar).animationName).toBe("none");
-                          expect(getComputedStyle(houseFlowFill).transitionDuration).toBe("0s");
-                          expect(getComputedStyle(houseBalFill).transitionDuration).toBe("0s");
-
-                          // Opening Custom panel & confirming a room write also keep animationName === "none".
-                          queryRequired<HTMLButtonElement>(
-                            houseRoot,
-                            ".mv-preset-custom",
-                            "house",
-                          ).click();
-                          await house.card.updateComplete;
-                          const customPanel = queryRequired(houseRoot, ".mv-custom-panel", "house");
-                          expect(getComputedStyle(customPanel).animationName).toBe("none");
-
-                          const presetBtn = queryRequired<HTMLButtonElement>(
-                            roomRoot,
-                            ".mv-preset-segmented .mv-seg-btn",
-                            "active room",
-                          );
-                          presetBtn.click();
-                          await vi.waitFor(() => {
-                            expect(presetBtn.disabled).toBe(false);
-                          });
-                          pushActiveRoom(
-                            makeBrowserRoomPayload({
-                              supply_measured: 40,
-                              extract_measured: 40,
-                              max_airflow: 100,
-                              write_status: "confirmed",
-                              write_status_at: "2026-12-22T20:00:02Z",
-                              alerts: [],
-                            }),
-                          );
-                          await activeRoom.card.updateComplete;
-                          const confirmedChip = queryRequired(
-                            roomRoot,
-                            ".mv-hero-write-chip.mv-confirm-enter",
-                            "active room",
-                          );
-                          expect(getComputedStyle(confirmedChip).animationName).toBe("none");
-                        } finally {
-                          await commands.setReducedMotion("no-preference");
-                        }
-                      },
+                    const rotor = queryRequired(
+                      roomRoot,
+                      ".mv-fan-rotor.is-spinning",
+                      "active room",
                     );
+                    const pendingChip = queryRequired(
+                      roomRoot,
+                      ".mv-hero-write-chip.mv-pending-pulse",
+                      "active room",
+                    );
+                    const houseFlowFill = queryRequired(
+                      houseRoot,
+                      ".mv-flow-fill.is-supply",
+                      "house",
+                    );
+                    const houseBalFill = queryRequired(
+                      houseRoot,
+                      ".mv-balance-fill.dir-positive",
+                      "house",
+                    );
+                    const houseFlowLines = Array.from(
+                      houseRoot.querySelectorAll<SVGElement>(".mv-hf-flow-line"),
+                    );
+                    expect(
+                      houseFlowLines.length,
+                      "house must render animated airflow lines",
+                    ).toBeGreaterThan(0);
+                    queryRequired<HTMLButtonElement>(houseRoot, ".mv-preset-off", "house").click();
+                    await house.card.updateComplete;
+                    const confirmBar = queryRequired(houseRoot, ".mv-confirm-bar", "house");
+
+                    // Baseline under `no-preference`: animations & transitions are genuinely active.
+                    await vi.waitFor(() => {
+                      for (const pathEl of streamFlows) {
+                        expect(getComputedStyle(pathEl).animationName).not.toBe("none");
+                      }
+                      for (const lineEl of houseFlowLines) {
+                        const style = getComputedStyle(lineEl);
+                        expect(style.animationName).toBe("mv-house-flow");
+                        expect(style.animationPlayState).toBe("running");
+                      }
+                      expect(getComputedStyle(skelBox).animationName).not.toBe("none");
+                      const rotorStyle = getComputedStyle(rotor);
+                      expect(rotorStyle.animationName).toBe("mv-fan-spin");
+                      expect(rotorStyle.animationDuration).toBe("4.4s");
+                      expect(rotorStyle.animationPlayState).toBe("running");
+                      const pendingStyle = getComputedStyle(pendingChip);
+                      expect(pendingStyle.animationName).toBe("mv-pulse");
+                      expect(pendingStyle.animationPlayState).toBe("running");
+                    });
+                    expect(getComputedStyle(confirmBar).animationName).toBe("mv-panel-in");
+                    expect(getComputedStyle(houseFlowFill).transitionDuration).toBe("0.22s");
+                    expect(getComputedStyle(houseBalFill).transitionDuration).toBe("0.22s");
+
+                    // Under `prefers-reduced-motion: reduce`, all continuous, reveal, confirm, and bar motions stop.
+                    await commands.setReducedMotion("reduce");
+                    try {
+                      expect(window.matchMedia("(prefers-reduced-motion: reduce)").matches).toBe(
+                        true,
+                      );
+                      for (const pathEl of streamFlows) {
+                        expect(getComputedStyle(pathEl).animationName).toBe("none");
+                      }
+                      for (const lineEl of houseFlowLines) {
+                        expect(getComputedStyle(lineEl).animationName).toBe("none");
+                      }
+                      expect(getComputedStyle(skelBox).animationName).toBe("none");
+                      expect(getComputedStyle(rotor).animationName).toBe("none");
+                      expect(getComputedStyle(pendingChip).animationName).toBe("none");
+                      expect(getComputedStyle(confirmBar).animationName).toBe("none");
+                      expect(getComputedStyle(houseFlowFill).transitionDuration).toBe("0s");
+                      expect(getComputedStyle(houseBalFill).transitionDuration).toBe("0s");
+
+                      // Opening Custom panel & confirming a room write also keep animationName === "none".
+                      queryRequired<HTMLButtonElement>(
+                        houseRoot,
+                        ".mv-preset-custom",
+                        "house",
+                      ).click();
+                      await house.card.updateComplete;
+                      const customPanel = queryRequired(houseRoot, ".mv-custom-panel", "house");
+                      expect(getComputedStyle(customPanel).animationName).toBe("none");
+
+                      const presetBtn = queryRequired<HTMLButtonElement>(
+                        roomRoot,
+                        ".mv-preset-segmented .mv-seg-btn",
+                        "active room",
+                      );
+                      presetBtn.click();
+                      await vi.waitFor(() => {
+                        expect(presetBtn.disabled).toBe(false);
+                      });
+                      pushActiveRoom(
+                        makeBrowserRoomPayload({
+                          supply_measured: 40,
+                          extract_measured: 40,
+                          max_airflow: 100,
+                          write_status: "confirmed",
+                          write_status_at: "2026-12-22T20:00:02Z",
+                          alerts: [],
+                        }),
+                      );
+                      await activeRoom.card.updateComplete;
+                      const confirmedChip = queryRequired(
+                        roomRoot,
+                        ".mv-hero-write-chip.mv-confirm-enter",
+                        "active room",
+                      );
+                      expect(getComputedStyle(confirmedChip).animationName).toBe("none");
+                    } finally {
+                      await commands.setReducedMotion("no-preference");
+                    }
                   },
                 );
               },
             );
           },
         );
+      },
+    );
+
+    // Verify cross-ventilation studio architectural house flow independently at top of viewport.
+    await withMountedCard<MeltemCrossVentilationCard>(
+      {
+        tag: "mv-browser-cross-vent-card",
+        width: 760,
+        height: 1200,
+        config: { show_header: true },
+        hass: makeBrowserHass(makeBrowserCrossVentPayload()),
+        waitForSelector: ".mv-cv-stage .mv-hf-flow-line",
+      },
+      async (cv) => {
+        const cvRoot = requireShadowRoot(cv.card, "cross_vent");
+        const cvFlowLines = Array.from(cvRoot.querySelectorAll<SVGElement>(".mv-hf-flow-line"));
+        expect(cvFlowLines.length, "cross_vent must render animated airflow lines").toBeGreaterThan(
+          0,
+        );
+        await vi.waitFor(() => {
+          for (const lineEl of cvFlowLines) {
+            const style = getComputedStyle(lineEl);
+            expect(style.animationName).toBe("mv-house-flow");
+            expect(style.animationPlayState).toBe("running");
+          }
+        });
+        await commands.setReducedMotion("reduce");
+        try {
+          for (const lineEl of cvFlowLines) {
+            expect(getComputedStyle(lineEl).animationName).toBe("none");
+          }
+        } finally {
+          await commands.setReducedMotion("no-preference");
+        }
       },
     );
   });
