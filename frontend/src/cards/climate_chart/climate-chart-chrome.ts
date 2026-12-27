@@ -24,11 +24,17 @@ import {
   computeMultiSeriesBounds,
   findSeriesPeak,
   formatChartValue,
+  formatCompactTempRange,
   formatSignedChartDelta,
   formatTooltipTime,
+  HOUSE_OUTDOOR_TEMP_KEY,
+  HOUSE_TEMP_AVG_KEY,
   type HumidityChartMode,
+  houseTempRoomUnits,
+  isHouseTemperatureView,
   isMultiRoomComparison,
   isStatisticsRange,
+  liveHouseRoomTempSpread,
   type MeltemChartMetric,
   type MeltemChartRange,
   resolveLiveEntityValue,
@@ -175,7 +181,7 @@ function _formatWindowSpan(
 }
 
 function _renderSummaryDot(): TemplateResult {
-  return html`<span class="mc-span-text" aria-hidden="true">·</span>`;
+  return html`<span class="mc-span-text mc-span-dot" aria-hidden="true">·</span>`;
 }
 
 /**
@@ -267,6 +273,24 @@ export function computeTabLiveSummary(opts: TabLiveSummaryOptions): TabLiveSumma
       ? "abs"
       : "rh";
   const unit = resolveMetricDisplayUnit(metric, meta, states, humMode, fallbackTempUnit);
+
+  if (isHouseTemperatureView(metric, meta)) {
+    if (houseTempRoomUnits(meta).length > 0) {
+      const spread = liveHouseRoomTempSpread(meta, states, unit);
+      if (!spread) return { text: "—" };
+      if (spread.count === 1) {
+        return { text: formatChartValue("temp", spread.max, lang, unit) };
+      }
+      return { text: formatCompactTempRange(spread.min, spread.max, lang, unit, true) };
+    }
+    for (const s of seriesForMetric("temp", meta, humMode)) {
+      const val = _asFinite(resolveSeriesLiveValue(s, states, meta, "temp", unit).value);
+      if (val !== null) {
+        return { text: formatChartValue("temp", val, lang, unit) };
+      }
+    }
+    return { text: "—" };
+  }
 
   if (isMultiRoomComparison(metric, meta)) {
     const defs = seriesForMetric(metric, meta, humMode);
@@ -559,6 +583,89 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
   }
   const avgLabel = _rangeAvgLabel(seriesRange, text);
   const avgSuffix = avgLabel ? ` · ${avgLabel}` : "";
+
+  if (isHouseTemperatureView(metric, meta)) {
+    const visibleKeys = new Set(geom.visibleSeries.map((s) => s.key));
+    const tempUnits = houseTempRoomUnits(meta);
+    const hasAvg = visibleKeys.has(HOUSE_TEMP_AVG_KEY);
+    const visibleRoomSeries = geom.visibleSeries.filter((s) => s.key.startsWith("room_"));
+    const roomCount = hasAvg ? tempUnits.length : visibleRoomSeries.length;
+    const parts: TemplateResult[] = [];
+
+    if (roomCount > 0) {
+      parts.push(html`
+        <span class="mc-span-text mc-span-strong">
+          ${
+            roomCount === 1
+              ? text.common("rooms_count_one")
+              : text.common("rooms_count", { count: roomCount })
+          }
+        </span>
+      `);
+    }
+
+    let indoorBounds: SeriesBounds | null = null;
+    if (hasAvg) {
+      indoorBounds = computeMultiSeriesBounds(
+        { avg: geom.effectiveMap[HOUSE_TEMP_AVG_KEY] ?? [] },
+        true,
+      );
+    } else if (visibleRoomSeries.length > 0) {
+      const roomMap: Record<string, readonly (typeof geom.effectiveMap)[string][number][]> = {};
+      for (const s of visibleRoomSeries) {
+        roomMap[s.key] = geom.effectiveMap[s.key] ?? [];
+      }
+      indoorBounds = computeMultiSeriesBounds(roomMap, false);
+    }
+    if (indoorBounds) {
+      parts.push(html`
+        <span class="mc-span-text">
+          <bdi dir="ltr">
+            ${formatCompactTempRange(indoorBounds.min, indoorBounds.max, lang, displayUnit, true)}
+          </bdi>
+        </span>
+      `);
+    }
+
+    if (visibleKeys.has(HOUSE_OUTDOOR_TEMP_KEY)) {
+      const outBounds = computeMultiSeriesBounds(
+        { out: geom.effectiveMap[HOUSE_OUTDOOR_TEMP_KEY] ?? [] },
+        false,
+      );
+      if (outBounds) {
+        parts.push(html`
+          <span class="mc-span-text">
+            ${text.common("outdoor_temp_chip", {
+              temp: formatCompactTempRange(outBounds.min, outBounds.max, lang, displayUnit, true),
+            })}
+          </span>
+        `);
+      }
+    }
+
+    if (parts.length > 0) {
+      if (avgLabel) {
+        parts.push(html`<span class="mc-span-text">${avgLabel}</span>`);
+      }
+      return html`
+        <div class="mc-summary-row">
+          ${parts.map(
+            (part, idx) => html`
+              ${idx > 0 ? _renderSummaryDot() : nothing}
+              ${part}
+            `,
+          )}
+        </div>
+      `;
+    }
+    return html`
+      <div class="mc-summary-row">
+        <span class="mc-span-text">
+          ${_formatWindowSpan(metric, seriesRange, geom.bounds, displayUnit, renderHumidityMode, text)}${avgSuffix}
+        </span>
+      </div>
+    `;
+  }
 
   if (isMultiRoomComparison(metric, meta)) {
     const spanText = _formatWindowSpan(

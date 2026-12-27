@@ -63,6 +63,8 @@ _ROOM_CHART_ENTITY_KEYS: Final[tuple[str, ...]] = (
 
 _COMPARE_UNIT_ENTITY_KEYS: Final[tuple[str, ...]] = (
     "extract_air_temperature",
+    "supply_air_temperature",
+    "outdoor_air_temperature",
     "humidity_extract_air",
     "absolute_humidity_extract_air",
     "co2_extract_air",
@@ -187,6 +189,8 @@ def _build_compare_unit(
     snap = room_climate_snapshot(coordinator, room, state, compare_entities, available=available)
     raw_values: dict[str, float | None] = {
         "extract_air_temperature": snap.extract_air_temperature,
+        "supply_air_temperature": snap.supply_air_temperature,
+        "outdoor_air_temperature": snap.outdoor_air_temperature,
         "humidity_extract_air": float_opt(snap.humidity_extract_air),
         "absolute_humidity_extract_air": snap.absolute_humidity_extract_air,
         "co2_extract_air": float_opt(snap.co2_extract_air),

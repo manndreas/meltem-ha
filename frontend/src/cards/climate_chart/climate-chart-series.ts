@@ -15,10 +15,11 @@ import type {
 } from "../../types.ts";
 import {
   type ChartPoint,
-  type ChartSeriesDescriptor,
   downsampleSeries,
   HISTORY_REFRESH_MS,
+  type HistoryFetchSource,
   type HumidityChartMode,
+  historyFetchSourcesForMetric,
   isRecorderUnavailableError,
   isStatisticsRange,
   MAX_DOWNSAMPLE_BUCKETS,
@@ -30,8 +31,6 @@ import {
   resolveMetricDisplayUnit,
   STATS_GAP_MS,
   STATS_GAP_MS_DAY,
-  seriesEntityId,
-  seriesForMetric,
   statisticsUnitsForMetric,
 } from "./climate-chart-logic.ts";
 
@@ -54,11 +53,6 @@ export interface ChartSeriesHostCallbacks {
 
 export interface ChartSeriesResetOptions {
   readonly clearTargetKey?: boolean;
-}
-
-interface ActiveSeriesPair {
-  readonly descriptor: ChartSeriesDescriptor;
-  readonly entityId: string;
 }
 
 interface DisplayUnitInfo {
@@ -90,7 +84,7 @@ function _buildSeriesKey(
   metric: MeltemChartMetric,
   humidityMode: HumidityChartMode,
   range: MeltemChartRange,
-  activePairs: readonly ActiveSeriesPair[],
+  activeSources: readonly HistoryFetchSource[],
   unitSignature: string,
 ): string {
   return JSON.stringify([
@@ -99,7 +93,7 @@ function _buildSeriesKey(
     metric,
     humidityMode,
     range,
-    activePairs.map((pair) => [pair.descriptor.key, pair.entityId]),
+    activeSources.map((src) => [src.key, src.entityId]),
     unitSignature,
   ]);
 }
@@ -108,10 +102,10 @@ function _prepareSeriesRequest(
   reqRange: MeltemChartRange,
   startMs: number,
   endMs: number,
-  activePairs: readonly ActiveSeriesPair[],
+  activeSources: readonly HistoryFetchSource[],
   statUnits: Readonly<Record<string, string>> | undefined,
 ): PreparedSeriesRequest {
-  const entityIds = [...new Set(activePairs.map((pair) => pair.entityId))];
+  const entityIds = [...new Set(activeSources.map((src) => src.entityId))];
   const startIso = new Date(startMs).toISOString();
   const endIso = new Date(endMs).toISOString();
 
@@ -133,8 +127,8 @@ function _prepareSeriesRequest(
       wsMsg,
       parse: (res) => {
         const nextMap: Record<string, ChartPoint[]> = {};
-        for (const { descriptor, entityId } of activePairs) {
-          nextMap[descriptor.key] = parseStatisticsSeries(res, entityId, gapMs);
+        for (const { key, entityId } of activeSources) {
+          nextMap[key] = parseStatisticsSeries(res, entityId, gapMs);
         }
         return nextMap;
       },
@@ -154,8 +148,8 @@ function _prepareSeriesRequest(
     },
     parse: (res) => {
       const nextMap: Record<string, ChartPoint[]> = {};
-      for (const { descriptor, entityId } of activePairs) {
-        nextMap[descriptor.key] = downsampleSeries(
+      for (const { key, entityId } of activeSources) {
+        nextMap[key] = downsampleSeries(
           parseHistorySeries(res, entityId, startMs),
           MAX_DOWNSAMPLE_BUCKETS,
         );
@@ -390,10 +384,7 @@ export class ChartSeriesController implements ReactiveController {
     const reqMetric = this._cb.getMetric();
     const reqRange = this._cb.getRange();
     const reqHumidityMode = this._cb.getEffectiveHumidityMode(meta);
-    const activeSeries = seriesForMetric(reqMetric, meta, reqHumidityMode);
-    const activePairs = activeSeries
-      .map((descriptor) => ({ descriptor, entityId: seriesEntityId(descriptor, meta) }))
-      .filter((pair): pair is ActiveSeriesPair => Boolean(pair.entityId));
+    const activeSources = historyFetchSourcesForMetric(reqMetric, meta, reqHumidityMode);
 
     const unitKey = meta.unit_key ?? "";
     const reqTargetKey = `${meta.scope}|${unitKey}`;
@@ -413,11 +404,11 @@ export class ChartSeriesController implements ReactiveController {
       reqMetric,
       reqHumidityMode,
       reqRange,
-      activePairs,
+      activeSources,
       signature,
     );
 
-    if (activePairs.length === 0) {
+    if (activeSources.length === 0) {
       if (!force && seriesKey === this._fetchedSeriesKey && !this.loadingSeries) {
         return;
       }
@@ -472,7 +463,7 @@ export class ChartSeriesController implements ReactiveController {
     this._cb.onBeforeFetch();
     this._host.requestUpdate();
 
-    const prepared = _prepareSeriesRequest(reqRange, startMs, endMs, activePairs, statUnits);
+    const prepared = _prepareSeriesRequest(reqRange, startMs, endMs, activeSources, statUnits);
 
     let result:
       | { readonly ok: true; readonly map: Record<string, ChartPoint[]> }

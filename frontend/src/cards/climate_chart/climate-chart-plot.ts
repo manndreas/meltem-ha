@@ -11,6 +11,7 @@ import type { ClimateHistoryMetaPayload, HassEntities } from "../../types.ts";
 import { renderErrorBox } from "../chrome.ts";
 import type { ChartTextHelper } from "./climate-chart-chrome.ts";
 import {
+  aggregateTimeSeries,
   availableMetricsForMeta,
   buildAreaPath,
   buildLinePath,
@@ -24,20 +25,30 @@ import {
   computeMultiSeriesYDomain,
   computeXAxisTicks,
   type DayBoundaryMarker,
+  excludedHouseTempUnits,
   formatChartValue,
+  formatCompactTempRange,
   formatSignedChartDelta,
   formatTooltipTime,
+  HOUSE_OUTDOOR_TEMP_KEY,
+  HOUSE_SUPPLY_AVG_KEY,
+  HOUSE_TEMP_AVG_KEY,
   type HumidityChartMode,
+  houseTempRoomUnits,
   interpolateSeriesAtTimestamp,
+  isHouseTemperatureView,
   isMultiRoomComparison,
   isStatisticsRange,
   isThresholdControlActive,
+  type LiveValueResult,
+  liveHouseRoomTempSpread,
   METRIC_COLORS,
   type MeltemChartMetric,
   type MeltemChartRange,
   mergeAnchorTimeline,
   PLOT_H,
   PLOT_W,
+  resolveCompareUnitLiveValue,
   resolveSeriesLiveValue,
   resolveYTickDecimals,
   type SeriesBounds,
@@ -77,6 +88,7 @@ export interface PlotGeometry {
   readonly thresholdY: number | null;
   readonly thresholdActive: boolean | null;
   readonly showMinMaxEnv: boolean;
+  readonly showHouseRoomBand: boolean;
   readonly yDomain: YDomain;
   readonly yDecimals: number;
   readonly widestTick: string;
@@ -223,6 +235,24 @@ export function visibleSeriesFor(
   return visible.length > 0 ? visible : activeSeries;
 }
 
+function _appendLiveTail(
+  pts: ChartPoint[],
+  liveRes: LiveValueResult,
+  nowMs: number | null,
+  seriesRange: MeltemChartRange,
+  statsGapMs: number,
+): void {
+  if (nowMs === null || pts.length === 0 || liveRes.unavailable) return;
+  const liveVal = _asFinite(liveRes.value);
+  const lastPt = pts[pts.length - 1];
+  if (liveVal === null || !Number.isFinite(lastPt.t)) return;
+  const liveTs = Math.max(nowMs, lastPt.t);
+  if (liveTs - lastPt.t <= 1_000) return;
+  const hasGap =
+    Boolean(lastPt.gapAfter) || (isStatisticsRange(seriesRange) && liveTs - lastPt.t > statsGapMs);
+  pts.push(hasGap ? { t: liveTs, v: liveVal, gapBefore: true } : { t: liveTs, v: liveVal });
+}
+
 function _buildEffectiveSeriesMap(input: PlotGeometryInput): Record<string, ChartPoint[]> {
   const out: Record<string, ChartPoint[]> = {};
   const { meta, states, renderMetric, renderHumidityMode, displayUnit } = input;
@@ -231,24 +261,94 @@ function _buildEffectiveSeriesMap(input: PlotGeometryInput): Record<string, Char
     input.seriesMetric === renderMetric &&
     input.seriesHumidityMode === renderHumidityMode &&
     input.seriesTargetKey === currentTargetKey;
-  const nowMs = _resolveNowMs(input.serverNowMs, input.seriesWindowEndMs);
+  const nowMs = canAppendLive ? _resolveNowMs(input.serverNowMs, input.seriesWindowEndMs) : null;
   const statsGapMs = input.seriesRange === "30d" ? STATS_GAP_MS_DAY : STATS_GAP_MS;
+
+  if (isHouseTemperatureView(renderMetric, meta)) {
+    const roomSeriesList: ChartPoint[][] = [];
+    const supplySeriesList: ChartPoint[][] = [];
+    const outdoorSeriesList: ChartPoint[][] = [];
+    for (const unit of meta.compare_units) {
+      if (unit.entities.extract_air_temperature) {
+        const key = `room_${unit.key}`;
+        const pts = [...(input.seriesMap[key] ?? [])];
+        if (nowMs !== null) {
+          _appendLiveTail(
+            pts,
+            resolveCompareUnitLiveValue(
+              unit,
+              "extract_air_temperature",
+              states,
+              "temp",
+              displayUnit,
+            ),
+            nowMs,
+            input.seriesRange,
+            statsGapMs,
+          );
+        }
+        out[key] = pts;
+        if (pts.length > 0) roomSeriesList.push(pts);
+      }
+      if (unit.entities.supply_air_temperature) {
+        const key = `supply_${unit.key}`;
+        const pts = [...(input.seriesMap[key] ?? [])];
+        if (nowMs !== null) {
+          _appendLiveTail(
+            pts,
+            resolveCompareUnitLiveValue(
+              unit,
+              "supply_air_temperature",
+              states,
+              "temp",
+              displayUnit,
+            ),
+            nowMs,
+            input.seriesRange,
+            statsGapMs,
+          );
+        }
+        out[key] = pts;
+        if (pts.length > 0) supplySeriesList.push(pts);
+      }
+      if (unit.entities.outdoor_air_temperature) {
+        const key = `outdoor_${unit.key}`;
+        const pts = [...(input.seriesMap[key] ?? [])];
+        if (nowMs !== null) {
+          _appendLiveTail(
+            pts,
+            resolveCompareUnitLiveValue(
+              unit,
+              "outdoor_air_temperature",
+              states,
+              "temp",
+              displayUnit,
+            ),
+            nowMs,
+            input.seriesRange,
+            statsGapMs,
+          );
+        }
+        out[key] = pts;
+        if (pts.length > 0) outdoorSeriesList.push(pts);
+      }
+    }
+    out[HOUSE_TEMP_AVG_KEY] = aggregateTimeSeries(roomSeriesList, true);
+    out[HOUSE_SUPPLY_AVG_KEY] = aggregateTimeSeries(supplySeriesList, false);
+    out[HOUSE_OUTDOOR_TEMP_KEY] = aggregateTimeSeries(outdoorSeriesList, false);
+    return out;
+  }
 
   for (const s of input.activeSeries) {
     const pts = [...(input.seriesMap[s.key] ?? [])];
-    if (canAppendLive && nowMs !== null && pts.length > 0) {
-      const liveRes = resolveSeriesLiveValue(s, states, meta, renderMetric, displayUnit);
-      const liveVal = !liveRes.unavailable ? _asFinite(liveRes.value) : null;
-      const lastPt = pts[pts.length - 1];
-      if (liveVal !== null && Number.isFinite(lastPt.t)) {
-        const liveTs = Math.max(nowMs, lastPt.t);
-        if (liveTs - lastPt.t > 1_000) {
-          const hasGap =
-            Boolean(lastPt.gapAfter) ||
-            (isStatisticsRange(input.seriesRange) && liveTs - lastPt.t > statsGapMs);
-          pts.push(hasGap ? { t: liveTs, v: liveVal, gapBefore: true } : { t: liveTs, v: liveVal });
-        }
-      }
+    if (nowMs !== null) {
+      _appendLiveTail(
+        pts,
+        resolveSeriesLiveValue(s, states, meta, renderMetric, displayUnit),
+        nowMs,
+        input.seriesRange,
+        statsGapMs,
+      );
     }
     out[s.key] = pts;
   }
@@ -290,23 +390,30 @@ export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
   const effectiveMap = _buildEffectiveSeriesMap(input);
   const visibleMap: Record<string, ChartPoint[]> = {};
   for (const s of visibleSeries) {
-    visibleMap[s.key] = effectiveMap[s.key];
+    visibleMap[s.key] = effectiveMap[s.key] ?? [];
   }
-  const hasPoints = Object.values(effectiveMap).some((pts) => pts.length > 0);
+  const hasPoints = input.activeSeries.some((s) => (effectiveMap[s.key]?.length ?? 0) > 0);
   const { startMs, endMs } = _resolveWindowBounds(input, effectiveMap, hasPoints);
 
   const stepMode = seriesStepMode(renderMetric, seriesRange);
   const threshold = thresholdForMetric(renderMetric, meta, renderHumidityMode);
   const thresholdActive = isThresholdControlActive(renderMetric, meta);
+  const houseAvgPts = isHouseTemperatureView(renderMetric, meta)
+    ? visibleMap[HOUSE_TEMP_AVG_KEY]
+    : undefined;
+  const showHouseRoomBand = Boolean(houseAvgPts?.some(_hasFiniteEnvelope));
   const primaryPts = visibleSeries.length === 1 ? visibleMap[visibleSeries[0].key] : undefined;
   const showMinMaxEnv =
-    isStatisticsRange(seriesRange) && Boolean(primaryPts?.some(_hasFiniteEnvelope));
+    !showHouseRoomBand &&
+    isStatisticsRange(seriesRange) &&
+    Boolean(primaryPts?.some(_hasFiniteEnvelope));
+  const includeBandInDomain = showHouseRoomBand || showMinMaxEnv;
 
   const yDomain = computeMultiSeriesYDomain(
     renderMetric,
     visibleMap,
     threshold,
-    showMinMaxEnv,
+    includeBandInDomain,
     displayUnit,
     renderHumidityMode,
   );
@@ -337,7 +444,11 @@ export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
     : { gainPath: "", coolingPath: "", avgDelta: null, mode: "none" };
 
   const minMaxPath =
-    showMinMaxEnv && primaryPts ? buildMinMaxBandPath(primaryPts, startMs, endMs, yDomain) : "";
+    showHouseRoomBand && houseAvgPts
+      ? buildMinMaxBandPath(houseAvgPts, startMs, endMs, yDomain)
+      : showMinMaxEnv && primaryPts
+        ? buildMinMaxBandPath(primaryPts, startMs, endMs, yDomain)
+        : "";
 
   const seriesItems: SeriesRenderItem[] = [];
   for (const s of visibleSeries) {
@@ -370,6 +481,7 @@ export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
     thresholdY,
     thresholdActive,
     showMinMaxEnv,
+    showHouseRoomBand,
     yDomain,
     yDecimals,
     widestTick,
@@ -379,8 +491,35 @@ export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
     seriesItems,
     xTicks: computeXAxisTicks(startMs, endMs, seriesRange, lang),
     midnightMarkers: computeMidnightMarkers(startMs, endMs, seriesRange, lang),
-    bounds: hasPoints ? computeMultiSeriesBounds(visibleMap, showMinMaxEnv) : null,
+    bounds: hasPoints ? computeMultiSeriesBounds(visibleMap, includeBandInDomain) : null,
   };
+}
+
+function _computeSeriesSpreadLine(
+  series: readonly ChartSeriesDescriptor[],
+  sample: (key: string) => number | null,
+  renderMetric: MeltemChartMetric,
+  renderHumidityMode: HumidityChartMode,
+  displayUnit: string,
+  text: ChartTextHelper,
+): string {
+  if (series.length < 2) return "";
+  let count = 0;
+  let lo = Number.POSITIVE_INFINITY;
+  let hi = Number.NEGATIVE_INFINITY;
+  for (const s of series) {
+    const v = sample(s.key);
+    if (v !== null) {
+      count += 1;
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+  }
+  const spread = count >= 2 ? _asFinite(hi - lo) : null;
+  if (spread === null) return "";
+  return text.t("tooltip_spread", {
+    delta: formatChartValue(renderMetric, spread, text.lang, displayUnit, renderHumidityMode),
+  });
 }
 
 function _computeCrosshairExtraLine(opts: {
@@ -413,25 +552,75 @@ function _computeCrosshairExtraLine(opts: {
   const multiRoom = isMultiRoomComparison(renderMetric, meta);
   const sample = (key: string): number | null => sampledByKey.get(key) ?? null;
 
-  if (multiRoom && visibleSeries.length >= 2) {
-    let count = 0;
-    let lo = Number.POSITIVE_INFINITY;
-    let hi = Number.NEGATIVE_INFINITY;
-    for (const s of visibleSeries) {
-      const v = sample(s.key);
-      if (v !== null) {
+  if (isHouseTemperatureView(renderMetric, meta)) {
+    const visibleKeys = new Set(visibleSeries.map((s) => s.key));
+    if (visibleKeys.has(HOUSE_TEMP_AVG_KEY)) {
+      let count = 0;
+      let minVal = Number.POSITIVE_INFINITY;
+      let maxVal = Number.NEGATIVE_INFINITY;
+      let minRoom = "";
+      let maxRoom = "";
+      for (const unit of houseTempRoomUnits(meta)) {
+        const val = _asFinite(
+          interpolateSeriesAtTimestamp(
+            effectiveMap[`room_${unit.key}`] ?? [],
+            hoverTimeMs,
+            false,
+            "linear",
+          ),
+        );
+        if (val === null) continue;
+        const label = unit.name.trim() || unit.key;
         count += 1;
-        if (v < lo) lo = v;
-        if (v > hi) hi = v;
+        if (val < minVal) {
+          minVal = val;
+          minRoom = label;
+        }
+        if (val > maxVal) {
+          maxVal = val;
+          maxRoom = label;
+        }
       }
+      if (count >= 2 && maxVal - minVal >= 0.05) {
+        const minFmt = formatChartValue("temp", minVal, lang, displayUnit);
+        const maxFmt = formatChartValue("temp", maxVal, lang, displayUnit);
+        if (minFmt !== maxFmt) {
+          return text.t("tooltip_room_range_named", {
+            min: minFmt,
+            min_room: minRoom,
+            max: maxFmt,
+            max_room: maxRoom,
+          });
+        }
+      }
+    } else {
+      const roomVisible = visibleSeries.filter((s) => s.key.startsWith("room_"));
+      const spreadLine = _computeSeriesSpreadLine(
+        roomVisible,
+        sample,
+        "temp",
+        renderHumidityMode,
+        displayUnit,
+        text,
+      );
+      if (spreadLine) return spreadLine;
     }
-    const spread = count >= 2 ? _asFinite(hi - lo) : null;
-    if (spread !== null) {
-      return text.t("tooltip_spread", {
-        delta: formatChartValue(renderMetric, spread, lang, displayUnit, renderHumidityMode),
-      });
+    const sup = sample(HOUSE_SUPPLY_AVG_KEY);
+    const out = sample(HOUSE_OUTDOOR_TEMP_KEY);
+    const delta = sup !== null && out !== null ? _asFinite(sup - out) : null;
+    if (delta !== null) {
+      const label = delta < -0.2 ? text.common("temp_cooling") : text.common("temp_gain");
+      return `${label}: ${formatSignedChartDelta("temp", delta, lang, displayUnit)}`;
     }
-    return "";
+  } else if (multiRoom && visibleSeries.length >= 2) {
+    return _computeSeriesSpreadLine(
+      visibleSeries,
+      sample,
+      renderMetric,
+      renderHumidityMode,
+      displayUnit,
+      text,
+    );
   }
 
   if (!multiRoom && renderMetric === "airflow") {
@@ -510,12 +699,27 @@ function _buildCrosshairModel(opts: {
   });
 
   if (isMultiRoomComparison(renderMetric, meta)) {
-    rawRows.sort((a, b) => {
-      if (a.val === null && b.val === null) return 0;
-      if (a.val === null) return 1;
-      if (b.val === null) return -1;
-      return b.val - a.val;
-    });
+    const isHouseTemp = isHouseTemperatureView(renderMetric, meta);
+    const sortRows =
+      !isHouseTemp ||
+      geom.visibleSeries.some(
+        (s) =>
+          s.key.startsWith("room_") &&
+          !geom.visibleSeries.some((v) => v.key === HOUSE_SUPPLY_AVG_KEY),
+      );
+    if (sortRows) {
+      rawRows.sort((a, b) => {
+        if (isHouseTemp) {
+          const aRef = a.descriptor.key === HOUSE_OUTDOOR_TEMP_KEY;
+          const bRef = b.descriptor.key === HOUSE_OUTDOOR_TEMP_KEY;
+          if (aRef !== bRef) return aRef ? 1 : -1;
+        }
+        if (a.val === null && b.val === null) return 0;
+        if (a.val === null) return 1;
+        if (b.val === null) return -1;
+        return b.val - a.val;
+      });
+    }
   }
 
   const avgLabel =
@@ -682,10 +886,52 @@ function _legendDensityClass(meta: ClimateHistoryMetaPayload): string {
       seriesForMetric(m, meta, "rh").length,
       m === "humidity" ? seriesForMetric(m, meta, "abs").length : 0,
     );
-    const count = baseCount + (m === "temp" && !isMultiRoomComparison(m, meta) ? 1 : 0);
-    if (count >= 4) return "is-multi-series";
+    const extraTempSwatch =
+      m === "temp" &&
+      (!isMultiRoomComparison(m, meta) ||
+        (isHouseTemperatureView(m, meta) && houseTempRoomUnits(meta).length >= 2))
+        ? 1
+        : 0;
+    const roomsModeCount =
+      m === "temp" && isHouseTemperatureView(m, meta)
+        ? seriesForMetric(m, meta, "rh", "rooms").length
+        : 0;
+    if (Math.max(baseCount + extraTempSwatch, roomsModeCount) >= 4) return "is-multi-series";
   }
   return "";
+}
+
+function _renderExcludedTempHint(
+  meta: ClimateHistoryMetaPayload,
+  renderMetric: MeltemChartMetric,
+  text: ChartTextHelper,
+): TemplateResult | typeof nothing {
+  if (!isHouseTemperatureView(renderMetric, meta)) return nothing;
+  const excluded = excludedHouseTempUnits(meta);
+  if (excluded.length === 0) return nothing;
+  const names = excluded.map((u) => u.name.trim() || u.key).join(", ");
+  if (excluded.length <= 2) {
+    return html`
+      <div class="mc-sensor-hint">
+        <ha-icon icon="mdi:information-outline" aria-hidden="true"></ha-icon>
+        <span class="mc-sensor-hint-text">
+          ${text.t("no_temp_sensor_hint", { units: names })}
+        </span>
+      </div>
+    `;
+  }
+  return html`
+    <div class="mc-sensor-hint">
+      <ha-icon icon="mdi:information-outline" aria-hidden="true"></ha-icon>
+      <span class="mc-sensor-hint-text">
+        <span>${text.t("no_temp_sensor_count", { count: excluded.length })}</span>
+        <mv-tooltip
+          text=${text.t("no_temp_sensor_hint", { units: names })}
+          label=${text.t("no_temp_sensor_tooltip_aria")}
+        ></mv-tooltip>
+      </span>
+    </div>
+  `;
 }
 
 function _renderLegend(opts: {
@@ -701,6 +947,7 @@ function _renderLegend(opts: {
   readonly thresholdActive: boolean | null;
   readonly tempDelta: TempDeltaPolygons;
   readonly hasMinMax: boolean;
+  readonly hasHouseRoomBand: boolean;
   readonly text: ChartTextHelper;
   readonly onToggleSeries: (key: string) => void;
 }): TemplateResult {
@@ -717,6 +964,7 @@ function _renderLegend(opts: {
     thresholdActive,
     tempDelta,
     hasMinMax,
+    hasHouseRoomBand,
     text,
     onToggleSeries,
   } = opts;
@@ -727,6 +975,11 @@ function _renderLegend(opts: {
   const hasTempGain = Boolean(tempDelta.gainPath);
   const hasTempCooling = Boolean(tempDelta.coolingPath);
   const densityCls = _legendDensityClass(meta);
+  const liveSpread = hasHouseRoomBand ? liveHouseRoomTempSpread(meta, states, displayUnit) : null;
+  const liveRangeStr =
+    liveSpread && liveSpread.count >= 2
+      ? formatCompactTempRange(liveSpread.min, liveSpread.max, lang, displayUnit, false)
+      : "";
   const safeThreshold =
     threshold !== null &&
     Number.isFinite(threshold) &&
@@ -747,6 +1000,20 @@ function _renderLegend(opts: {
             ? formatChartValue(renderMetric, liveVal, lang, displayUnit, renderHumidityMode)
             : "";
         const label = text.seriesLabel(s);
+        const rangeItem =
+          hasHouseRoomBand && s.key === HOUSE_TEMP_AVG_KEY
+            ? html`
+                <span class="mc-leg-item">
+                  <span class="mc-swatch-minmax" aria-hidden="true"></span>
+                  <span>${text.t("series_house_room_range")}</span>
+                  ${
+                    liveRangeStr
+                      ? html`<span class="mc-leg-val"><bdi dir="ltr">${liveRangeStr}</bdi></span>`
+                      : nothing
+                  }
+                </span>
+              `
+            : nothing;
 
         if (interactive) {
           const isLastVisible = !isHidden && visibleCount <= 1;
@@ -765,6 +1032,7 @@ function _renderLegend(opts: {
               <span>${label}</span>
               ${liveStr ? html`<span class="mc-leg-val"><bdi dir="ltr">${liveStr}</bdi></span>` : nothing}
             </button>
+            ${rangeItem}
           `;
         }
         return html`
@@ -773,6 +1041,7 @@ function _renderLegend(opts: {
             <span>${label}</span>
             ${liveStr ? html`<span class="mc-leg-val"><bdi dir="ltr">${liveStr}</bdi></span>` : nothing}
           </span>
+          ${rangeItem}
         `;
       })}
       ${
@@ -804,7 +1073,7 @@ function _renderLegend(opts: {
           : nothing
       }
       ${
-        hasMinMax
+        hasMinMax && !hasHouseRoomBand
           ? html`
               <span class="mc-leg-item">
                 <span class="mc-swatch-minmax" aria-hidden="true"></span>
@@ -1219,7 +1488,9 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
   } = opts;
   const lang = text.lang;
   const accent = METRIC_COLORS[renderMetric];
-  const minMaxColor = geom.visibleSeries[0]?.color ?? accent;
+  const minMaxColor = geom.showHouseRoomBand
+    ? "var(--mc-color-extract, var(--mv-extract-color, #f57c00))"
+    : (geom.visibleSeries[0]?.color ?? accent);
 
   if (switchingTarget && hasMetaError) return nothing;
   const isSwitching = switchingTarget && !hasMetaError;
@@ -1437,9 +1708,11 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
         thresholdActive,
         tempDelta,
         hasMinMax: Boolean(minMaxPath),
+        hasHouseRoomBand: geom.showHouseRoomBand && Boolean(minMaxPath),
         text,
         onToggleSeries,
       })}
+      ${_renderExcludedTempHint(meta, renderMetric, text)}
     </div>
   `;
 }

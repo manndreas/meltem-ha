@@ -359,16 +359,15 @@ def _cross_ventilation_view(
 ) -> dict[str, Any]:
     if coordinator is not None and len(coordinator.rooms) >= 2:
         climate_rooms = [room for room in coordinator.rooms if _is_climate_room(room)]
-        if len(climate_rooms) >= 2:
+        if climate_rooms:
             chart_card = _climate_chart_card_config(
                 scope="house", default_metric="temp", show_unit_selector=True
             )
         else:
-            chart_room = climate_rooms[0] if climate_rooms else coordinator.rooms[0]
             chart_card = _climate_chart_card_config(
                 scope="room",
-                unit=chart_room.key,
-                default_metric="temp" if climate_rooms else "airflow",
+                unit=coordinator.rooms[0].key,
+                default_metric="airflow",
                 show_unit_selector=True,
             )
         sections = [
@@ -464,8 +463,8 @@ def _climate_view(
                 ),
                 _grid_section(
                     _climate_chart_card_config(
-                        scope="room",
-                        unit=only_climate.key,
+                        scope="house" if has_multi_rooms else "room",
+                        unit=None if has_multi_rooms else only_climate.key,
                         default_metric="temp",
                         show_unit_selector=has_multi_rooms,
                     )

@@ -1213,9 +1213,23 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     );
 
     await vi.waitFor(() => {
-      expect(el.shadowRoot?.querySelectorAll("button.mc-leg-btn").length).toBe(3);
+      expect(el.shadowRoot?.querySelector(".mc-temp-mode")).not.toBeNull();
+      expect(el.shadowRoot?.querySelector(".mc-plot-svg")).not.toBeNull();
     });
     await el.updateComplete;
+
+    // Default Summary mode shows Room avg + Room range band in legend.
+    expect(el.shadowRoot?.querySelector(".mc-legend")?.textContent).toContain("Room avg");
+    expect(el.shadowRoot?.querySelector(".mc-legend")?.textContent).toContain("Room range");
+
+    // Switching to Rooms mode is instant (zero extra Recorder WS calls) and exposes all 3 room toggle buttons.
+    const wsCountBeforeModeSwitch = wsCalls.length;
+    const tempModeBtns = queryAll<HTMLButtonElement>(el.shadowRoot, ".mc-temp-mode .mv-seg-btn");
+    expect(tempModeBtns).toHaveLength(2);
+    tempModeBtns[1].click();
+    await el.updateComplete;
+    expect(wsCalls.length).toBe(wsCountBeforeModeSwitch);
+    expect(el.shadowRoot?.querySelectorAll("button.mc-leg-btn").length).toBe(3);
 
     // All 3 rooms' temperature sensors were fetched in ONE single batched history WS call!
     const tempHistoryCall = wsCalls.find(
@@ -1569,8 +1583,12 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
       { clientWidth: 760 },
     );
     await vi.waitFor(() => {
-      expect(legEl.shadowRoot?.querySelectorAll("button.mc-leg-btn").length).toBe(8);
+      expect(legEl.shadowRoot?.querySelector(".mc-temp-mode")).not.toBeNull();
     });
+    // Switch to Rooms mode to inspect the 8 per-room legend dash patterns.
+    queryAll<HTMLButtonElement>(legEl.shadowRoot, ".mc-temp-mode .mv-seg-btn")[1].click();
+    await legEl.updateComplete;
+    expect(legEl.shadowRoot?.querySelectorAll("button.mc-leg-btn").length).toBe(8);
     const legBtns = queryAll<HTMLButtonElement>(legEl.shadowRoot, "button.mc-leg-btn");
     const dashes = legBtns.map(
       (btn) => btn.querySelector("svg.mc-swatch-line line")?.getAttribute("stroke-dasharray") ?? "",
@@ -2431,5 +2449,201 @@ describe("MeltemClimateChartCard Shadow DOM", () => {
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
     });
+  });
+
+  it("supports whole-house temperature Summary/Rooms toggle, outdoor default hiding in Rooms mode, and single-climate mixed house hint", async () => {
+    const t0 = TEST_NOW_MS - 7_200_000;
+    const t1 = TEST_NOW_MS - 3_600_000;
+    const wsCalls: Array<Record<string, unknown>> = [];
+
+    const houseTempMeta = makeHouseClimateHistoryMeta({
+      available_units: [
+        { key: "slave_2", name: "Living Room", available: true },
+        { key: "slave_3", name: "Bedroom", available: true },
+        { key: "slave_4", name: "Hallway", available: true },
+      ],
+      compare_units: [
+        makeClimateCompareUnit({
+          key: "slave_2",
+          name: "Living Room",
+          entities: {
+            extract_air_temperature: "sensor.living_ext",
+            supply_air_temperature: "sensor.living_sup",
+            outdoor_air_temperature: "sensor.living_out",
+          },
+          live: {
+            extract_air_temperature: 22.0,
+            supply_air_temperature: 19.6,
+            outdoor_air_temperature: 7.4,
+          },
+        }),
+        makeClimateCompareUnit({
+          key: "slave_3",
+          name: "Bedroom",
+          entities: {
+            extract_air_temperature: "sensor.bed_ext",
+            supply_air_temperature: "sensor.bed_sup",
+            outdoor_air_temperature: "sensor.bed_out",
+          },
+          live: {
+            extract_air_temperature: 19.2,
+            supply_air_temperature: 17.8,
+            outdoor_air_temperature: 7.2,
+          },
+        }),
+      ],
+    });
+
+    const el = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { scope: "house", default_metric: "temp", language: "en" },
+      makeMockHass({
+        callWS: async (msg) => {
+          wsCalls.push(msg as Record<string, unknown>);
+          if (msg.type === "meltem_ventilation/climate_history_meta") return houseTempMeta;
+          if (msg.type === "history/history_during_period") {
+            const out: Record<string, unknown[]> = {};
+            for (const id of (msg.entity_ids as string[]) ?? []) {
+              const v = id.includes("out")
+                ? 7.3
+                : id.includes("sup")
+                  ? 18.6
+                  : id.includes("living")
+                    ? 22.0
+                    : 19.2;
+              out[id] = [
+                { s: String(v - 0.5), lu: t0 / 1000 },
+                { s: String(v), lu: t1 / 1000 },
+              ];
+            }
+            return out;
+          }
+          return {};
+        },
+      }),
+      { clientWidth: 760 },
+    );
+
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelectorAll("button.mc-leg-btn").length).toBe(3);
+    });
+
+    // Summary mode renders Room avg, Supply avg, Outdoor, Room range band, excluded-unit hint,
+    // and hides open-in-new because multi-unit averages have no single backing HA entity.
+    expect(el.shadowRoot?.querySelector(".mc-legend")?.textContent).toContain("Room avg");
+    expect(el.shadowRoot?.querySelector(".mc-legend")?.textContent).toContain("Room range");
+    expect(el.shadowRoot?.querySelector(".mc-legend")?.textContent).toContain("Supply avg");
+    expect(el.shadowRoot?.querySelector(".mc-legend")?.textContent).toContain("Outdoor");
+    expect(el.shadowRoot?.querySelector(".mc-sensor-hint")?.textContent).toContain("Hallway");
+    expect(el.shadowRoot?.querySelector(".mv-icon-btn")).toBeNull();
+
+    const callsBeforeToggle = wsCalls.length;
+    const modeBtns = queryAll<HTMLButtonElement>(el.shadowRoot, ".mc-temp-mode .mv-seg-btn");
+    // Clicking already-active Summary is a no-op.
+    modeBtns[0].click();
+    await el.updateComplete;
+    expect(wsCalls.length).toBe(callsBeforeToggle);
+
+    // Switching to Rooms is instant (no WS call), reveals open-in-new for the primary room sensor,
+    // and starts with Outdoor hidden for zoomed indoor comparison.
+    modeBtns[1].click();
+    await el.updateComplete;
+    expect(wsCalls.length).toBe(callsBeforeToggle);
+    expect(el.shadowRoot?.querySelector(".mv-icon-btn")).not.toBeNull();
+    const roomLegBtns = queryAll<HTMLButtonElement>(el.shadowRoot, "button.mc-leg-btn");
+    expect(roomLegBtns).toHaveLength(3);
+    expect(roomLegBtns[2].textContent).toContain("Outdoor");
+    expect(roomLegBtns[2].classList.contains("is-hidden")).toBe(true);
+    expect(roomLegBtns[2].getAttribute("aria-pressed")).toBe("false");
+
+    // Clicking Outdoor toggles it visible; switching back to Summary resets all summary curves visible.
+    roomLegBtns[2].click();
+    await el.updateComplete;
+    expect(roomLegBtns[2].classList.contains("is-hidden")).toBe(false);
+    modeBtns[0].click();
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelectorAll("button.mc-leg-btn.is-hidden")).toHaveLength(0);
+    el.remove();
+
+    // Live WS push dropping from 2 climate rooms to 1 resets Rooms mode back to Summary and reveals Outdoor.
+    const { hass: dropSubHass, push: pushDropMeta } = makeSubHass(houseTempMeta, {
+      callWS: async (msg) => {
+        if (msg.type === "history/history_during_period") {
+          const out: Record<string, unknown[]> = {};
+          for (const id of (msg.entity_ids as string[]) ?? []) {
+            out[id] = [
+              { s: "20.0", lu: t0 / 1000 },
+              { s: "21.0", lu: t1 / 1000 },
+            ];
+          }
+          return out;
+        }
+        return {};
+      },
+    });
+    const dropEl = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { scope: "house", default_metric: "temp", language: "en" },
+      dropSubHass,
+      { clientWidth: 760 },
+    );
+    await vi.waitFor(() => {
+      expect(dropEl.shadowRoot?.querySelectorAll(".mc-temp-mode .mv-seg-btn").length).toBe(2);
+    });
+    // Switch to Rooms mode (auto-hides Outdoor), push a benign live refresh (must keep Outdoor hidden!),
+    // then drop to 1 climate unit (must reset mode & reveal Outdoor).
+    queryAll<HTMLButtonElement>(dropEl.shadowRoot, ".mc-temp-mode .mv-seg-btn")[1].click();
+    await dropEl.updateComplete;
+    expect(dropEl.shadowRoot?.querySelectorAll("button.mc-leg-btn.is-hidden")).toHaveLength(1);
+    pushDropMeta({ ...houseTempMeta });
+    await dropEl.updateComplete;
+    expect(dropEl.shadowRoot?.querySelectorAll("button.mc-leg-btn.is-hidden")).toHaveLength(1);
+    pushDropMeta({
+      ...houseTempMeta,
+      compare_units: [houseTempMeta.compare_units[0]],
+    });
+    await vi.waitFor(() => {
+      expect(dropEl.shadowRoot?.querySelector(".mc-temp-mode")).toBeNull();
+      expect(dropEl.shadowRoot?.querySelectorAll("button.mc-leg-btn.is-hidden")).toHaveLength(0);
+    });
+    dropEl.remove();
+
+    // 1 climate unit + 1 plain unit in house scope: no Summary/Rooms toggle, shows Room + Supply + Outdoor + hint.
+    const singleClimateHouseMeta = makeHouseClimateHistoryMeta({
+      available_units: [
+        { key: "slave_2", name: "Living Room", available: true },
+        { key: "slave_3", name: "Hallway", available: true },
+      ],
+      compare_units: [houseTempMeta.compare_units[0]],
+    });
+    const singleEl = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { scope: "house", default_metric: "temp", language: "en" },
+      makeMockHass({
+        callWS: async (msg) => {
+          if (msg.type === "meltem_ventilation/climate_history_meta") return singleClimateHouseMeta;
+          if (msg.type === "history/history_during_period") {
+            const out: Record<string, unknown[]> = {};
+            for (const id of (msg.entity_ids as string[]) ?? []) {
+              const v = id.includes("out") ? 7.4 : id.includes("sup") ? 19.6 : 22.0;
+              out[id] = [
+                { s: String(v - 0.4), lu: t0 / 1000 },
+                { s: String(v), lu: t1 / 1000 },
+              ];
+            }
+            return out;
+          }
+          return {};
+        },
+      }),
+      { clientWidth: 760 },
+    );
+    await vi.waitFor(() => {
+      expect(singleEl.shadowRoot?.querySelectorAll("button.mc-leg-btn").length).toBe(3);
+    });
+    expect(singleEl.shadowRoot?.querySelector(".mc-temp-mode")).toBeNull();
+    expect(singleEl.shadowRoot?.querySelector(".mc-sensor-hint")?.textContent).toContain("Hallway");
+    expect(singleEl.shadowRoot?.querySelector(".mc-summary-row")?.textContent).toContain("1 room");
+    singleEl.remove();
   });
 });

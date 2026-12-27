@@ -815,6 +815,7 @@ export function makeBrowserMultiRoomMeta(
       { key: "slave_4", name: "Arbeitszimmer", available: true },
       { key: "slave_5", name: "Kinderzimmer", available: true },
       { key: "slave_6", name: "Gästezimmer", available: true },
+      { key: "slave_7", name: "Flur", available: true },
     ],
     compare_units: [
       {
@@ -823,6 +824,8 @@ export function makeBrowserMultiRoomMeta(
         available: true,
         entities: {
           extract_air_temperature: "sensor.living_t",
+          supply_air_temperature: "sensor.living_sup_t",
+          outdoor_air_temperature: "sensor.living_out_t",
           humidity_extract_air: "sensor.living_rh",
           absolute_humidity_extract_air: "sensor.living_ah",
           co2_extract_air: "sensor.living_co2",
@@ -830,6 +833,8 @@ export function makeBrowserMultiRoomMeta(
         },
         live: {
           extract_air_temperature: 21.8,
+          supply_air_temperature: 19.6,
+          outdoor_air_temperature: 7.4,
           humidity_extract_air: 54,
           absolute_humidity_extract_air: 10.3,
           co2_extract_air: 840,
@@ -842,12 +847,16 @@ export function makeBrowserMultiRoomMeta(
         available: true,
         entities: {
           extract_air_temperature: "sensor.bed_t",
+          supply_air_temperature: "sensor.bed_sup_t",
+          outdoor_air_temperature: "sensor.bed_out_t",
           humidity_extract_air: "sensor.bed_rh",
           absolute_humidity_extract_air: "sensor.bed_ah",
           heat_recovery_efficiency: "sensor.bed_hrv",
         },
         live: {
           extract_air_temperature: 19.2,
+          supply_air_temperature: 17.5,
+          outdoor_air_temperature: 7.3,
           humidity_extract_air: 50,
           absolute_humidity_extract_air: 8.3,
           heat_recovery_efficiency: 85.1,
@@ -859,6 +868,8 @@ export function makeBrowserMultiRoomMeta(
         available: true,
         entities: {
           extract_air_temperature: "sensor.office_t",
+          supply_air_temperature: "sensor.office_sup_t",
+          outdoor_air_temperature: "sensor.office_out_t",
           humidity_extract_air: "sensor.office_rh",
           absolute_humidity_extract_air: "sensor.office_ah",
           co2_extract_air: "sensor.office_co2",
@@ -867,6 +878,8 @@ export function makeBrowserMultiRoomMeta(
         },
         live: {
           extract_air_temperature: 22.9,
+          supply_air_temperature: 20.1,
+          outdoor_air_temperature: 7.5,
           humidity_extract_air: 47,
           absolute_humidity_extract_air: 9.6,
           co2_extract_air: 1240,
@@ -880,12 +893,16 @@ export function makeBrowserMultiRoomMeta(
         available: true,
         entities: {
           extract_air_temperature: "sensor.kids_t",
+          supply_air_temperature: "sensor.kids_sup_t",
+          outdoor_air_temperature: "sensor.kids_out_t",
           humidity_extract_air: "sensor.kids_rh",
           absolute_humidity_extract_air: "sensor.kids_ah",
           heat_recovery_efficiency: "sensor.kids_hrv",
         },
         live: {
           extract_air_temperature: 20.6,
+          supply_air_temperature: 18.8,
+          outdoor_air_temperature: 7.4,
           humidity_extract_air: 52,
           absolute_humidity_extract_air: 9.2,
           heat_recovery_efficiency: 86.0,
@@ -897,12 +914,16 @@ export function makeBrowserMultiRoomMeta(
         available: true,
         entities: {
           extract_air_temperature: "sensor.guest_t",
+          supply_air_temperature: "sensor.guest_sup_t",
+          outdoor_air_temperature: "sensor.guest_out_t",
           humidity_extract_air: "sensor.guest_rh",
           absolute_humidity_extract_air: "sensor.guest_ah",
           heat_recovery_efficiency: "sensor.guest_hrv",
         },
         live: {
           extract_air_temperature: 18.7,
+          supply_air_temperature: 17.1,
+          outdoor_air_temperature: 7.2,
           humidity_extract_air: 48,
           absolute_humidity_extract_air: 7.7,
           heat_recovery_efficiency: 84.5,
