@@ -130,7 +130,7 @@ jobs:
 
       - name: Install ruff from pyproject.toml pin
         run: |
-          RUFF_SPEC="$(python -c "from pathlib import Path; import tomllib; deps = tomllib.loads(Path('pyproject.toml').read_text(encoding='utf-8'))['dependency-groups']['dev']; print(next(d for d in deps if d.startswith('ruff==')))")"
+          RUFF_SPEC="$(python3 -m tools.ci_helpers ruff-spec)"
           python -m pip install --disable-pip-version-check --no-deps "${RUFF_SPEC}"
 
       - name: Run Ruff
@@ -226,9 +226,7 @@ jobs:
 
       - name: Resolve Playwright version
         id: pw-ver
-        run: |
-          PW_VERSION="$(node -e "const v = require('./package-lock.json').packages['node_modules/playwright']?.version ?? ''; if (!/^[0-9A-Za-z._+-]+$/.test(v)) process.exit(1); process.stdout.write(v)")"
-          printf 'version=%s\n' "${PW_VERSION}" >> "${GITHUB_OUTPUT}"
+        run: python3 -m tools.ci_helpers playwright-version
 
       - name: Cache Playwright Chromium headless shell
         id: playwright-cache
@@ -296,59 +294,17 @@ jobs:
       - pytest
     runs-on: ubuntu-slim
     timeout-minutes: 5
+    permissions:
+      contents: read
 
     steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Verify all required CI checks passed
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           REPO_PRIVATE: ${{ github.event.repository.private }}
-        run: |
-          python3 - <<'PY'
-          import json
-          import os
-          import sys
-
-          needs = json.loads(os.environ["NEEDS_JSON"])
-          changes = needs["changes"]
-          outputs = changes.get("outputs") or {}
-          failed = False
-
-          for name, data in needs.items():
-              result = data["result"]
-              print(f"{name}: {result}")
-              if name == "changes":
-                  failed |= result != "success"
-              else:
-                  failed |= result not in ("success", "skipped")
-
-          if changes["result"] == "success":
-              expected_scopes = ("ha_meta", "python", "frontend", "frontend_browser", "docs")
-              for scope in expected_scopes:
-                  value = outputs.get(scope)
-                  if value not in ("true", "false"):
-                      print(f"::error::Missing or invalid changes output '{scope}': {value!r}")
-                      failed = True
-
-              must_run = {
-                  "hassfest": outputs.get("ha_meta") == "true",
-                  "marketplace": (
-                      outputs.get("ha_meta") == "true"
-                      and os.environ.get("REPO_PRIVATE") != "true"
-                  ),
-                  "ruff": outputs.get("python") == "true",
-                  "pytest": outputs.get("python") == "true",
-                  "frontend-js": (
-                      outputs.get("frontend") == "true" or outputs.get("docs") == "true"
-                  ),
-                  "frontend-browser": outputs.get("frontend_browser") == "true",
-              }
-              for job, required in must_run.items():
-                  if required and needs[job]["result"] != "success":
-                      print(
-                          f"::error::Required job '{job}' did not succeed "
-                          f"(result={needs[job]['result']!r})."
-                      )
-                      failed = True
-
-          sys.exit(1 if failed else 0)
-          PY
+        run: python3 -m tools.ci_helpers verify-gate

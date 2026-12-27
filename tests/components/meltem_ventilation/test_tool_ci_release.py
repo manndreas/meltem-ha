@@ -1,0 +1,598 @@
+"""Unit tests for tools/ci_helpers.py and tools/release_helpers.py."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from tools import ci_helpers, release_helpers
+
+_SAMPLE_SHA = "a" * 40
+_OTHER_SHA = "b" * 40
+
+
+def _make_release_repo(root: Path, *, version: str = "6.0.2") -> Path:
+    """Create a minimal valid repository tree for release archive tests."""
+    comp = root / "custom_components" / "meltem_ventilation"
+    comp.mkdir(parents=True)
+    (comp / "manifest.json").write_text(
+        json.dumps({"domain": "meltem_ventilation", "version": version}),
+        encoding="utf-8",
+    )
+    (comp / "__init__.py").write_text('"""Meltem."""\n', encoding="utf-8")
+    (root / "CHANGELOG.md").write_text(
+        "# Changelog\n\n"
+        f"## [{version}] - 2026-12-27\n\n"
+        "### Fixed\n\n"
+        "- Fixed a bug.\n\n"
+        "## [6.0.1] - 2026-12-01\n\n"
+        "- Older release.\n\n"
+        f"[{version}]: https://example.invalid/compare/v6.0.1...v{version}\n",
+        encoding="utf-8",
+    )
+    (root / "LICENSE").write_text("MIT\n", encoding="utf-8")
+    (root / "README.md").write_text("# Meltem\n", encoding="utf-8")
+    (root / "hacs.json").write_text('{"name": "Meltem Modbus"}\n', encoding="utf-8")
+    return root
+
+
+class TestCIHelpers:
+    """Tests for tools/ci_helpers.py."""
+
+    def test_resolve_ruff_spec_reads_repo_and_handles_errors(self, tmp_path: Path) -> None:
+        assert ci_helpers.resolve_ruff_spec().startswith("ruff==")
+
+        missing = tmp_path / "missing.toml"
+        with pytest.raises(ci_helpers.CIHelperError, match="Failed to read"):
+            ci_helpers.resolve_ruff_spec(missing)
+
+        bad_toml = tmp_path / "bad.toml"
+        bad_toml.write_text("not = [valid", encoding="utf-8")
+        with pytest.raises(ci_helpers.CIHelperError, match="Failed to parse"):
+            ci_helpers.resolve_ruff_spec(bad_toml)
+
+        no_groups = tmp_path / "no_groups.toml"
+        no_groups.write_text("[project]\nname = 'x'\n", encoding="utf-8")
+        with pytest.raises(ci_helpers.CIHelperError, match="Missing \\[dependency-groups\\]"):
+            ci_helpers.resolve_ruff_spec(no_groups)
+
+        no_dev = tmp_path / "no_dev.toml"
+        no_dev.write_text("[dependency-groups]\nother = ['ruff==1.0.0']\n", encoding="utf-8")
+        with pytest.raises(ci_helpers.CIHelperError, match="Missing \\[dependency-groups\\]\\.dev"):
+            ci_helpers.resolve_ruff_spec(no_dev)
+
+        no_ruff = tmp_path / "no_ruff.toml"
+        no_ruff.write_text("[dependency-groups]\ndev = ['pytest==9.0.0']\n", encoding="utf-8")
+        with pytest.raises(ci_helpers.CIHelperError, match="No pinned 'ruff==...'"):
+            ci_helpers.resolve_ruff_spec(no_ruff)
+
+        dup_ruff = tmp_path / "dup_ruff.toml"
+        dup_ruff.write_text(
+            "[dependency-groups]\ndev = ['ruff==0.1.0', 'ruff==0.2.0']\n", encoding="utf-8"
+        )
+        with pytest.raises(ci_helpers.CIHelperError, match="Multiple 'ruff==...'"):
+            ci_helpers.resolve_ruff_spec(dup_ruff)
+
+        bad_pin = tmp_path / "bad_pin.toml"
+        bad_pin.write_text("[dependency-groups]\ndev = ['ruff==0.1.0; rm -rf']\n", encoding="utf-8")
+        with pytest.raises(ci_helpers.CIHelperError, match="Invalid ruff version pin"):
+            ci_helpers.resolve_ruff_spec(bad_pin)
+
+    def test_resolve_playwright_version_reads_repo_and_handles_errors(self, tmp_path: Path) -> None:
+        version = ci_helpers.resolve_playwright_version()
+        assert ci_helpers._PLAYWRIGHT_VERSION_RE.fullmatch(version)
+
+        with pytest.raises(ci_helpers.CIHelperError, match="Failed to read"):
+            ci_helpers.resolve_playwright_version(tmp_path / "missing.json")
+
+        bad_json = tmp_path / "bad.json"
+        bad_json.write_text("{", encoding="utf-8")
+        with pytest.raises(ci_helpers.CIHelperError, match="Failed to parse"):
+            ci_helpers.resolve_playwright_version(bad_json)
+
+        non_obj = tmp_path / "list.json"
+        non_obj.write_text("[]", encoding="utf-8")
+        with pytest.raises(ci_helpers.CIHelperError, match="non-object JSON"):
+            ci_helpers.resolve_playwright_version(non_obj)
+
+        no_pkgs = tmp_path / "no_pkgs.json"
+        no_pkgs.write_text("{}", encoding="utf-8")
+        with pytest.raises(ci_helpers.CIHelperError, match="Missing 'packages'"):
+            ci_helpers.resolve_playwright_version(no_pkgs)
+
+        no_pw = tmp_path / "no_pw.json"
+        no_pw.write_text('{"packages": {}}', encoding="utf-8")
+        with pytest.raises(ci_helpers.CIHelperError, match="Missing 'node_modules/playwright'"):
+            ci_helpers.resolve_playwright_version(no_pw)
+
+        bad_ver = tmp_path / "bad_ver.json"
+        bad_ver.write_text(
+            '{"packages": {"node_modules/playwright": {"version": "1.0 bad"}}}', encoding="utf-8"
+        )
+        with pytest.raises(ci_helpers.CIHelperError, match="Missing or invalid Playwright version"):
+            ci_helpers.resolve_playwright_version(bad_ver)
+
+    def test_emit_github_outputs_writes_file_and_rejects_newlines(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        out_file = tmp_path / "gh_out.txt"
+        ci_helpers.emit_github_outputs({"version": "1.66.1"}, out_file)
+        assert out_file.read_text(encoding="utf-8") == "version=1.66.1\n"
+        assert "version=1.66.1" in capsys.readouterr().out
+
+        with pytest.raises(ci_helpers.CIHelperError, match="Invalid newline"):
+            ci_helpers.emit_github_outputs({"version": "1.0\ninjected=1"}, out_file)
+
+        with pytest.raises(ci_helpers.CIHelperError, match="Failed to write GITHUB_OUTPUT"):
+            ci_helpers.emit_github_outputs({"version": "1.0"}, tmp_path / "missing_dir" / "out")
+
+    def test_evaluate_gate_success_and_failure_matrix(self) -> None:
+        all_ok = {
+            "changes": {
+                "result": "success",
+                "outputs": {
+                    "ha_meta": "true",
+                    "python": "true",
+                    "frontend": "true",
+                    "frontend_browser": "true",
+                    "docs": "true",
+                },
+            },
+            "hassfest": {"result": "success"},
+            "marketplace": {"result": "success"},
+            "ruff": {"result": "success"},
+            "frontend-js": {"result": "success"},
+            "frontend-browser": {"result": "success"},
+            "pytest": {"result": "success"},
+        }
+        ev = ci_helpers.evaluate_gate(json.dumps(all_ok))
+        assert ev.ok
+        assert "changes: success" in ev.status_lines
+
+        # Private repo skips marketplace even when ha_meta=true.
+        private_ok = json.loads(json.dumps(all_ok))
+        private_ok["marketplace"] = {"result": "skipped"}
+        assert ci_helpers.evaluate_gate(json.dumps(private_ok), repo_private=True).ok
+        assert not ci_helpers.evaluate_gate(json.dumps(private_ok), repo_private=False).ok
+
+        # Docs-only requires frontend-js (for markdownlint) and permits skipping python/ha_meta.
+        docs_only = {
+            "changes": {
+                "result": "success",
+                "outputs": {
+                    "ha_meta": "false",
+                    "python": "false",
+                    "frontend": "false",
+                    "frontend_browser": "false",
+                    "docs": "true",
+                },
+            },
+            "hassfest": {"result": "skipped"},
+            "marketplace": {"result": "skipped"},
+            "ruff": {"result": "skipped"},
+            "frontend-js": {"result": "success"},
+            "frontend-browser": {"result": "skipped"},
+            "pytest": {"result": "skipped"},
+        }
+        assert ci_helpers.evaluate_gate(json.dumps(docs_only)).ok
+
+        docs_only["frontend-js"] = {"result": "skipped"}
+        ev_skip = ci_helpers.evaluate_gate(json.dumps(docs_only))
+        assert not ev_skip.ok
+        assert any("frontend-js" in err for err in ev_skip.errors)
+
+        # Invalid scope value or missing required job fails gate.
+        bad_scope = json.loads(json.dumps(all_ok))
+        bad_scope["changes"]["outputs"]["python"] = "maybe"
+        del bad_scope["hassfest"]
+        ev_bad = ci_helpers.evaluate_gate(json.dumps(bad_scope))
+        assert not ev_bad.ok
+        assert any("python" in err for err in ev_bad.errors)
+        assert any("hassfest" in err for err in ev_bad.errors)
+
+        # Failed job fails gate even when scope is false.
+        failed_job = json.loads(json.dumps(all_ok))
+        failed_job["pytest"] = {"result": "failure"}
+        ev_fail = ci_helpers.evaluate_gate(json.dumps(failed_job))
+        assert not ev_fail.ok
+        assert any("unexpected result 'failure'" in err for err in ev_fail.errors)
+
+        # Failed changes job fails gate cleanly.
+        failed_changes = {"changes": {"result": "failure"}}
+        ev_chg = ci_helpers.evaluate_gate(json.dumps(failed_changes))
+        assert not ev_chg.ok
+
+        # Malformed payloads raise or report errors.
+        with pytest.raises(ci_helpers.CIHelperError, match="NEEDS_JSON is required"):
+            ci_helpers.evaluate_gate("   ")
+        with pytest.raises(ci_helpers.CIHelperError, match="Failed to parse"):
+            ci_helpers.evaluate_gate("{bad")
+        with pytest.raises(ci_helpers.CIHelperError, match="JSON object"):
+            ci_helpers.evaluate_gate("[]")
+        with pytest.raises(ci_helpers.CIHelperError, match="Missing or malformed 'changes'"):
+            ci_helpers.evaluate_gate("{}")
+
+        malformed_entry = {"changes": {"result": "success", "outputs": "nope"}, "ruff": "bad"}
+        ev_mal = ci_helpers.evaluate_gate(json.dumps(malformed_entry))
+        assert not ev_mal.ok
+        assert any("Malformed job entry 'ruff'" in err for err in ev_mal.errors)
+        assert any("Malformed 'changes.outputs'" in err for err in ev_mal.errors)
+
+    def test_cli_main_subcommands(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        assert ci_helpers.main(["ruff-spec"]) == 0
+        assert capsys.readouterr().out.strip().startswith("ruff==")
+
+        gh_out = tmp_path / "out.txt"
+        assert ci_helpers.main(["playwright-version", "--github-output", str(gh_out)]) == 0
+        assert gh_out.read_text(encoding="utf-8").startswith("version=")
+        capsys.readouterr()
+
+        needs = {
+            "changes": {
+                "result": "success",
+                "outputs": {
+                    "ha_meta": "false",
+                    "python": "false",
+                    "frontend": "false",
+                    "frontend_browser": "false",
+                    "docs": "false",
+                },
+            },
+            "hassfest": {"result": "skipped"},
+            "marketplace": {"result": "skipped"},
+            "ruff": {"result": "skipped"},
+            "frontend-js": {"result": "skipped"},
+            "frontend-browser": {"result": "skipped"},
+            "pytest": {"result": "skipped"},
+        }
+        monkeypatch.setenv("NEEDS_JSON", json.dumps(needs))
+        monkeypatch.setenv("REPO_PRIVATE", "false")
+        assert ci_helpers.main(["verify-gate"]) == 0
+        assert "changes: success" in capsys.readouterr().out
+
+        monkeypatch.setenv("REPO_PRIVATE", "not-a-bool")
+        assert ci_helpers.main(["verify-gate"]) == 1
+        assert "::error::Invalid REPO_PRIVATE" in capsys.readouterr().out
+
+
+class TestReleaseHelpers:
+    """Tests for tools/release_helpers.py."""
+
+    def test_resolve_release_metadata_events_and_validation(self) -> None:
+        stable = release_helpers.resolve_release_metadata(event_name="push", ref_name="v6.0.2")
+        assert stable.tag_name == "v6.0.2"
+        assert stable.zip_name == "meltem-ha-v6.0.2.zip"
+        assert stable.prerelease is False
+        assert stable.to_outputs() == {
+            "tag_name": "v6.0.2",
+            "zip_name": "meltem-ha-v6.0.2.zip",
+            "prerelease": "false",
+        }
+
+        rc = release_helpers.resolve_release_metadata(
+            event_name="workflow_dispatch", input_tag="v6.1.0-rc.1"
+        )
+        assert rc.prerelease is True
+        assert rc.zip_name == "meltem-ha-v6.1.0-rc.1.zip"
+
+        rel = release_helpers.resolve_release_metadata(event_name="release", release_tag="v6.0.3")
+        assert rel.tag_name == "v6.0.3"
+
+        explicit = release_helpers.resolve_release_metadata(tag="v7.0.0-beta.2")
+        assert explicit.prerelease is True
+
+        for invalid in ("", "6.0.2", "v6.0", "v6.0.2+meta", "v6.0.2/bad"):
+            with pytest.raises(release_helpers.ReleaseError, match="Invalid release tag"):
+                release_helpers.resolve_release_metadata(tag=invalid)
+
+    def test_check_manifest_version_validation(self, tmp_path: Path) -> None:
+        repo = _make_release_repo(tmp_path, version="6.1.0")
+        manifest = repo / release_helpers.MANIFEST_REL_PATH
+        assert release_helpers.check_manifest_version("v6.1.0", manifest_path=manifest) == "6.1.0"
+
+        with pytest.raises(release_helpers.ReleaseError, match="disagree"):
+            release_helpers.check_manifest_version("v6.1.1", manifest_path=manifest)
+
+        manifest.write_text(
+            json.dumps({"domain": "other_domain", "version": "6.1.0"}), encoding="utf-8"
+        )
+        with pytest.raises(release_helpers.ReleaseError, match="Unexpected manifest.json domain"):
+            release_helpers.check_manifest_version("v6.1.0", manifest_path=manifest)
+
+        manifest.write_text("[]", encoding="utf-8")
+        with pytest.raises(release_helpers.ReleaseError, match="non-object JSON"):
+            release_helpers.read_manifest_version(manifest)
+
+    def test_classify_ci_runs_and_wait_for_ci(self) -> None:
+        # Fork PR run must never satisfy the main push/workflow_dispatch gate.
+        fork_only = {
+            "workflow_runs": [
+                {
+                    "event": "pull_request",
+                    "head_branch": "main",
+                    "status": "completed",
+                    "conclusion": "success",
+                },
+                {
+                    "event": "push",
+                    "head_branch": "feature",
+                    "status": "completed",
+                    "conclusion": "success",
+                },
+            ]
+        }
+        assert release_helpers.classify_ci_runs(fork_only) == "missing"
+
+        # Pending then success polls once and returns cleanly.
+        responses: list[object] = [
+            {
+                "workflow_runs": [
+                    {
+                        "event": "push",
+                        "head_branch": "main",
+                        "status": "in_progress",
+                        "conclusion": None,
+                    }
+                ]
+            },
+            {
+                "workflow_runs": [
+                    {
+                        "event": "workflow_dispatch",
+                        "head_branch": "main",
+                        "status": "completed",
+                        "conclusion": "success",
+                    }
+                ]
+            },
+        ]
+        slept: list[float] = []
+        release_helpers.wait_for_ci(
+            "manndreas/meltem-ha",
+            _SAMPLE_SHA,
+            max_wait_seconds=60,
+            poll_interval_seconds=10,
+            api_call=lambda _ep: responses.pop(0),
+            sleep=slept.append,
+        )
+        assert slept == [10]
+
+        # Timeout on permanently pending run raises ReleaseError.
+        pending_payload = {
+            "workflow_runs": [
+                {"event": "push", "head_branch": "main", "status": "queued", "conclusion": None}
+            ]
+        }
+        with pytest.raises(release_helpers.ReleaseError, match="still running"):
+            release_helpers.wait_for_ci(
+                "manndreas/meltem-ha",
+                _SAMPLE_SHA,
+                max_wait_seconds=15,
+                poll_interval_seconds=10,
+                api_call=lambda _ep: pending_payload,
+                sleep=lambda _s: None,
+            )
+
+        # Failed run raises ReleaseError.
+        failed_payload = {
+            "workflow_runs": [
+                {
+                    "event": "push",
+                    "head_branch": "main",
+                    "status": "completed",
+                    "conclusion": "failure",
+                }
+            ]
+        }
+        with pytest.raises(release_helpers.ReleaseError, match="without a successful run"):
+            release_helpers.wait_for_ci(
+                "manndreas/meltem-ha",
+                _SAMPLE_SHA,
+                api_call=lambda _ep: failed_payload,
+            )
+
+        with pytest.raises(release_helpers.ReleaseError, match="No push/workflow_dispatch"):
+            release_helpers.wait_for_ci(
+                "manndreas/meltem-ha",
+                _SAMPLE_SHA,
+                api_call=lambda _ep: fork_only,
+            )
+
+        with pytest.raises(release_helpers.ReleaseError, match="Invalid GitHub repository"):
+            release_helpers.wait_for_ci("../bad", _SAMPLE_SHA, api_call=lambda _ep: {})
+
+        with pytest.raises(release_helpers.ReleaseError, match="Unexpected commit SHA"):
+            release_helpers.wait_for_ci("manndreas/meltem-ha", "short", api_call=lambda _ep: {})
+
+    def test_verify_tag_commit_lightweight_annotated_missing_and_mismatch(self) -> None:
+        # Missing tag -> False (will be created).
+        assert (
+            release_helpers.verify_tag_commit(
+                "manndreas/meltem-ha",
+                "v6.0.3",
+                _SAMPLE_SHA,
+                api_call=lambda _ep: [
+                    {"ref": "refs/tags/v6.0.30", "object": {"type": "commit", "sha": _OTHER_SHA}}
+                ],
+            )
+            is False
+        )
+
+        # Annotated tag unwrapped to matching commit -> True.
+        tag_sha = "c" * 40
+
+        def _annotated_api(endpoint: str) -> object:
+            if "matching-refs" in endpoint:
+                return [{"ref": "refs/tags/v6.0.3", "object": {"type": "tag", "sha": tag_sha}}]
+            if endpoint.endswith(f"/git/tags/{tag_sha}"):
+                return {"object": {"type": "commit", "sha": _SAMPLE_SHA}}
+            raise AssertionError(f"Unexpected endpoint: {endpoint}")
+
+        assert (
+            release_helpers.verify_tag_commit(
+                "manndreas/meltem-ha", "v6.0.3", _SAMPLE_SHA, api_call=_annotated_api
+            )
+            is True
+        )
+
+        # Tag pointing to another commit raises ReleaseError.
+        with pytest.raises(release_helpers.ReleaseError, match="already points to"):
+            release_helpers.verify_tag_commit(
+                "manndreas/meltem-ha",
+                "v6.0.3",
+                _SAMPLE_SHA,
+                api_call=lambda _ep: [
+                    {"ref": "refs/tags/v6.0.3", "object": {"type": "commit", "sha": _OTHER_SHA}}
+                ],
+            )
+
+        # Non-commit object raises ReleaseError.
+        with pytest.raises(release_helpers.ReleaseError, match="non-commit object"):
+            release_helpers.verify_tag_commit(
+                "manndreas/meltem-ha",
+                "v6.0.3",
+                _SAMPLE_SHA,
+                api_call=lambda _ep: [
+                    {"ref": "refs/tags/v6.0.3", "object": {"type": "tree", "sha": _SAMPLE_SHA}}
+                ],
+            )
+
+    def test_build_archive_deterministic_filters_and_refuses_symlinks(self, tmp_path: Path) -> None:
+        repo = _make_release_repo(tmp_path)
+        comp = repo / "custom_components" / "meltem_ventilation"
+        pycache = comp / "__pycache__"
+        pycache.mkdir()
+        (pycache / "mod.cpython-314.pyc").write_bytes(b"bytecode")
+        (comp / ".DS_Store").write_bytes(b"junk")
+        (comp / "._appledouble").write_bytes(b"junk")
+        (comp / "stray.pyc").write_bytes(b"junk")
+
+        out1 = tmp_path / "dist" / "first.zip"
+        out2 = tmp_path / "dist" / "second.zip"
+        fake_git = subprocess.CompletedProcess(["git"], 0, "1798371282\n", "")
+        with patch("tools.release_helpers.subprocess.run", return_value=fake_git):
+            res1 = release_helpers.build_archive(output_path=out1, repo_root=repo)
+            res2 = release_helpers.build_archive(output_path=out2, repo_root=repo)
+
+        assert res1.sha256 == res2.sha256
+        assert out1.read_bytes() == out2.read_bytes()
+        assert res1.date_time == (2026, 12, 27, 11, 34, 42)
+        with zipfile.ZipFile(out1, "r") as zf:
+            names = zf.namelist()
+        assert names == sorted(names)
+        assert "custom_components/meltem_ventilation/manifest.json" in names
+        assert "CHANGELOG.md" in names
+        assert not any("__pycache__" in n or ".DS_Store" in n or ".pyc" in n for n in names)
+
+        # Symlink inside custom_components is refused.
+        if os.name == "posix":
+            sym = comp / "bad_link.py"
+            sym.symlink_to(repo / "LICENSE")
+            with pytest.raises(
+                release_helpers.ReleaseError, match="Refusing non-regular file or symlink"
+            ):
+                release_helpers.build_archive(
+                    output_path=tmp_path / "dist" / "fail.zip", repo_root=repo
+                )
+            sym.unlink()
+
+        # Missing required top-level file is refused.
+        (repo / "hacs.json").unlink()
+        with pytest.raises(
+            release_helpers.ReleaseError, match="Missing required release file: hacs.json"
+        ):
+            release_helpers.build_archive(
+                output_path=tmp_path / "dist" / "fail2.zip", repo_root=repo
+            )
+
+    def test_extract_release_notes_prefix_safe_and_clears_stale_file(self, tmp_path: Path) -> None:
+        changelog = tmp_path / "CHANGELOG.md"
+        changelog.write_text(
+            "# Changelog\n\n"
+            "## [6.0.10] - 2026-12-28\n\n"
+            "- Ten release.\n\n"
+            "## [6.0.1] - 2026-12-01\n\n"
+            "- One release.\n\n"
+            "[6.0.10]: https://example.invalid/10\n",
+            encoding="utf-8",
+        )
+        out = tmp_path / "dist" / "release-notes.md"
+
+        body = release_helpers.extract_release_notes(
+            "v6.0.1", changelog_path=changelog, output_path=out
+        )
+        assert body == "- One release."
+        assert out.read_text(encoding="utf-8") == "- One release.\n"
+
+        # Missing section removes stale notes file and returns None.
+        missing = release_helpers.extract_release_notes(
+            "v6.0.99", changelog_path=changelog, output_path=out
+        )
+        assert missing is None
+        assert not out.exists()
+
+    def test_dry_run_and_cli_subcommands(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        repo = _make_release_repo(tmp_path, version="6.2.0")
+        keep_dir = tmp_path / "rehearsal"
+
+        rc = release_helpers.main(
+            ["dry-run", "--repo-root", str(repo), "--output-dir", str(keep_dir)]
+        )
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "Release dry-run succeeded:" in out
+        assert "meltem-ha-v6.2.0.zip" in out
+        assert (keep_dir / "meltem-ha-v6.2.0.zip").is_file()
+        assert (keep_dir / "release-notes.md").is_file()
+
+        # resolve-tag & check-version CLI round-trip.
+        gh_out = tmp_path / "gh_out.txt"
+        assert (
+            release_helpers.main(
+                [
+                    "resolve-tag",
+                    "--event-name",
+                    "workflow_dispatch",
+                    "--input-tag",
+                    "v6.2.0",
+                    "--github-output",
+                    str(gh_out),
+                ]
+            )
+            == 0
+        )
+        assert "tag_name=v6.2.0" in gh_out.read_text(encoding="utf-8")
+        assert (
+            release_helpers.main(
+                [
+                    "check-version",
+                    "--tag",
+                    "v6.2.0",
+                    "--manifest",
+                    str(repo / release_helpers.MANIFEST_REL_PATH),
+                ]
+            )
+            == 0
+        )
+
+        # Invalid archive filename is rejected.
+        assert (
+            release_helpers.main(
+                ["build-archive", "--zip-name", "../escape.zip", "--repo-root", str(repo)]
+            )
+            == 1
+        )
+        assert "::error::Invalid archive filename" in capsys.readouterr().out

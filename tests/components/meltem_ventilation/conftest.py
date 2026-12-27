@@ -5,7 +5,6 @@ from __future__ import annotations
 import socket
 import sys
 import threading
-import time
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -55,9 +54,18 @@ def skip_settle_delays_fixture() -> Iterator[None]:
 def clock_fixture(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """Provide a controllable monotonic clock for coordinator, gateway-read, and overlay tests."""
 
-    clock = SimpleNamespace(now=time.monotonic())
+    # Exact integer baseline avoids IEEE-754 rounding drift on boundary checks
+    # such as ``(start + ROOM_SILENT_AFTER_SECONDS) - start > ROOM_SILENT_AFTER_SECONDS``.
+    clock = SimpleNamespace(now=1000.0)
     fake_time = SimpleNamespace(monotonic=lambda: clock.now)
-    for module in ("coordinator", "gateway_reads", "overlay"):
+    for module in (
+        "coordinator",
+        "gateway_reads",
+        "modbus_client",
+        "overlay",
+        "read_health",
+        "write_confirmation",
+    ):
         monkeypatch.setattr(f"custom_components.meltem_ventilation.{module}.time", fake_time)
     return clock
 

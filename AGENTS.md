@@ -33,7 +33,7 @@
 - `custom_components/meltem_ventilation/i18n.py`, `locale/{en,de}.json`: zero-dependency runtime localization for dashboard headings and frontend cards (synced into per-card `frontend/src/generated/i18n/*.ts`)
 - `frontend/` (repo root) & `custom_components/meltem_ventilation/frontend/`: TypeScript + Lit Lovelace strategies, design system, and custom cards compiled via `esbuild` into `bundle/meltem-ventilation-strategy.js` + `bundle/chunks/`, backed by Python Lovelace builders (`dashboard.py`), widget payload builders (`widgets.py` facade over `widgets_overview.py`, `widgets_climate.py`, `widgets_maintenance.py`, `_widget_common.py`), sidebar panel (`panel.py`), WS commands (`ws_api.py`), typed WS schemas (`schemas.py` → `frontend/src/generated/ws_types.ts`), and coalesced push subscriptions (`subscriptions.py`)
 - `docs/dev/UI_STYLE_GUIDE.md`: Home Assistant–first visual, accessibility, and Modbus-safe UX guide for all custom cards and dashboard views
-- `tools/`: scripts for a live gateway and local developer workflows, run as modules from the repository root (`python -m tools.<name>`); gateway link settings are in `tools/_link.py`, `tools/check_changed.py` drives CI path filtering and repository hygiene, and `tools/deploy_ha.py` (backed by `tools/_ha_deploy/`) installs/updates the local integration or restores official releases on a Home Assistant instance using local `.env` credentials (template in `.env.example`)
+- `tools/`: scripts for a live gateway and local developer workflows, run as modules from the repository root (`python -m tools.<name>`); gateway link settings are in `tools/_link.py`, `tools/check_changed.py` drives CI path filtering and repository hygiene, `tools/ci_helpers.py` and `tools/release_helpers.py` back CI gate and release-workflow checks (including local `dry-run` rehearsal), and `tools/deploy_ha.py` (backed by `tools/_ha_deploy/`) installs/updates the local integration or restores official releases on a Home Assistant instance using local `.env` credentials (template in `.env.example`)
 - `docs/`: user-facing integration and automation documentation
 - `docs/dev/reference/`: manufacturer reference extracted from the original Meltem documents (originals in gitignored `docs/meltem/`)
 - `docs/dev/MELTEM.md`: observed register behavior, gateway quirks, and traced app writes
@@ -43,6 +43,7 @@
 - `docs/dev/SETTING_RE_BACKLOG.md`: parked reverse engineering of app settings, with its measurement log
 - `docs/dev/TECHNICAL_DEBT.md`: living register of architectural/tooling/CI/protocol debt (`TD-xx`) and verified UI/UX defects (`UX-xx`)
 - `docs/dev/IDEAS.md`: living backlog of open feature ideas and exploratory concepts (`#1..`)
+- `docs/dev/RELEASING.md`: end-to-end maintainer and agent release checklist, local dry-run rehearsal, and rollback procedure
 - `CHANGELOG.md`: release history
 - `tests/components/meltem_ventilation/common.py`: shared test doubles (`mock_coordinator`, `FakeCoordinatorClient`) and the helpers that drive single scheduler steps
 
@@ -107,7 +108,9 @@
   `dynamic`, `package.json` has none; `test_metadata_and_translations.py` enforces
   this). Bump it together with `CHANGELOG.md` via a release PR
   (`chore(release): …`). After the release PR is merged and the `CI` run on
-  `main` is green (`gh run list --branch main --limit 3`), tag and push `vX.Y.Z`
-  on `main`; `release.yml` rejects tags that disagree with `manifest.json` or
-  whose `main` CI run has not passed, and extracts release notes directly from
-  `CHANGELOG.md`.
+  `main` is green (`gh run list --branch main --workflow CI --limit 3`), tag and
+  push `vX.Y.Z` on `main`; `release.yml` rejects tags that disagree with
+  `manifest.json` or whose `main` CI run has not passed, and extracts release
+  notes directly from `CHANGELOG.md`. Follow
+  [docs/dev/RELEASING.md](docs/dev/RELEASING.md) for the full pre-release,
+  rehearsal, tagging, and post-release/rollback checklist.
