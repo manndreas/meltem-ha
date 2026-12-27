@@ -3,8 +3,8 @@
 This folder collects the manufacturer facts from the original Meltem
 documents that matter for developing this integration, now or later. The
 original PDFs are **not** part of the repository (`docs/meltem/` is
-gitignored). Every document listed below can be downloaded from the
-manufacturer's website.
+gitignored). Every collected Meltem document listed below can be downloaded from
+the manufacturer's website.
 
 Observed hardware behaviour, reverse-engineering results and gateway quirks
 are kept separate:
@@ -38,9 +38,9 @@ are kept separate:
   for example "supply air (Zuluft)".
 - Every fact names its source as `<source ID> <section>`, for example
   `MB-II 16.5`. For slide decks and data sheets the slide or page is given.
-- Each topic file ends with **Relevance for this integration** and **Open
-  questions and contradictions**. Mismatches with the code are only
-  documented there; the code was not changed.
+- Each topic file ends with **Relevance for this integration** and, where
+  applicable, **Open questions and contradictions**. Mismatches with the code
+  are only documented there; the code was not changed.
 - Statements marked as inference are not written in any document.
 
 ## Source index
@@ -165,8 +165,9 @@ installation manuals `2400253` (`M-WRG-II`) and `2400269` (`M-WRG-S`),
 
 ## Findings relevant to open backlog items
 
-These are cross-references only. Decisions remain with the next hardware
-session.
+These are cross-references only; current item status and hardware decisions live
+in [../HARDWARE_BACKLOG.md](../HARDWARE_BACKLOG.md), [../TODO.md](../TODO.md),
+and [../SETTING_RE_BACKLOG.md](../SETTING_RE_BACKLOG.md).
 
 | Item | What the documents say | Details |
 | --- | --- | --- |
@@ -174,8 +175,8 @@ session.
 | HW-2 write settle time | Gateway and units communicate over 868.3 MHz radio. No timing guidance beyond the RTU frame rules. Observed: [MELTEM.md](../MELTEM.md#target-readback-and-measured-airflow). | [gateway.md](gateway.md), [modbus.md](modbus.md#frame-requirements) |
 | HW-3 encoding above 200 | Supply-only and extract-only airflows are stored device parameters (IDs 42-47; `M-WRG-II` defaults 50 / 0). No raw encoding is documented. | [device-parameters.md](device-parameters.md) |
 | HW-4 five-register mode block | Reading `41120..41124` is not documented at all. | [modbus.md](modbus.md#not-documented) |
-| TODO 1 shortcut configuration | The app stores airflows for "Abluftbetrieb" / "Zuluftbetrieb"; InControl uses IDs 42-47. | [app.md](app.md), [device-parameters.md](device-parameters.md) |
-| TODO 2 `PRODUCT_ID` decoding | `116852` / `VMD-22RPS44` match no article number or text in any document. | [models.md](models.md#article-numbers) |
+| TODO-1 shortcut configuration | The app stores airflows for "Abluftbetrieb" / "Zuluftbetrieb"; InControl uses IDs 42-47. | [app.md](app.md), [device-parameters.md](device-parameters.md) |
+| TODO-2 `PRODUCT_ID` decoding | `116852` / `VMD-22RPS44` match no article number or text in any document. | [models.md](models.md#article-numbers) |
 | Setting RE: intensive and keypad families | Documented as persistent device parameters 11-15 and 44-45, without a Modbus mapping. | [device-parameters.md](device-parameters.md#relevance-for-this-integration) |
 
 ## Discrepancies between documents and the integration
@@ -187,7 +188,9 @@ Documented only; no code was changed.
 - The CO2 starting point is `500..1200` ppm in the Modbus manual and
   `400..1400` ppm in the data sheets and the remote control. The integration
   uses the Modbus range.
-- Register `41013` (VOC) and the `O/VOC-AUL` option are not in any collected
-  document.
+- Registers `41013` (supply VOC), `41008` (extract VOC, disabled by default),
+  and `41012` (supply CO2, disabled by default), as well as the `O/VOC-AUL`
+  option, are not in any collected document. See
+  [modbus.md](modbus.md#open-questions-and-contradictions).
 - `M-WRG-S` has no constant airflow control (`SYS-S`). Actual airflow may
   deviate more from the target than on `M-WRG-II`.

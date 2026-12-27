@@ -7,10 +7,12 @@ the coordinator, entities, and Modbus client can share a stable contract.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, fields, replace
 from datetime import datetime
-from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final, Literal, NamedTuple, Never, Protocol
 
+from .coercion import is_finite_number
 from .const import (
     CO2_PROFILES,
     DATA_HEALTH_ENTITY_KEY,
@@ -21,6 +23,7 @@ from .const import (
     OPERATION_MODE_CO2_CONTROL,
     OPERATION_MODE_HUMIDITY_CONTROL,
     READ_FAILURE_THRESHOLD,
+    READ_GROUP_ENTITY_KEYS,
     LevelWriteFallback,
 )
 
@@ -35,6 +38,9 @@ type WriteValue = str | int | bool | tuple[int, int]
 type WriteStatus = Literal[
     "pending", "confirmed", "mismatch", "unconfirmed", "unverifiable", "failed", "superseded"
 ]
+
+_EMPTY_MAPPING: Final[Mapping[str, Never]] = MappingProxyType({})
+_MISSING: Final = object()
 
 
 @dataclass(slots=True, frozen=True)
@@ -82,7 +88,9 @@ class RoomConfig:
     def supports_any(self, entity_keys: Iterable[str]) -> bool:
         """Return whether this unit has any of these entities."""
 
-        return any(self.supports(key) for key in entity_keys)
+        if self.supported_entity_keys is None:
+            return next(iter(entity_keys), _MISSING) is not _MISSING
+        return not self.supported_entity_keys.isdisjoint(entity_keys)
 
 
 def room_has_entity(room: RoomConfig, entity_key: str) -> bool:
@@ -119,7 +127,7 @@ def gateway_connected(
     """Return whether the gateway answered recently based on transport diagnostics."""
 
     age = transport_diagnostics.get("seconds_since_any_answer")
-    if not isinstance(age, (int, float)):
+    if not is_finite_number(age):
         return None
     return age <= GATEWAY_SILENT_AFTER_SECONDS
 
@@ -165,7 +173,7 @@ class ReadJobOutcome:
     # Groups whose read health this read updated, as a success or a failure.
     recorded_groups: frozenset[str] = frozenset()
     # First error of each recorded group that failed.
-    errors: Mapping[str, str] = field(default_factory=dict)
+    errors: Mapping[str, str] = _EMPTY_MAPPING
     # Whether any request got a valid response, including an exception response.
     answered: bool = False
     # Groups that yielded a usable value from the unit itself.
@@ -175,6 +183,14 @@ class ReadJobOutcome:
     # Sensor fields that answered with a "no sensor" placeholder, and ones with a value.
     missing_sensor_values: frozenset[str] = frozenset()
     sensor_values: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.errors, MappingProxyType):
+            object.__setattr__(
+                self,
+                "errors",
+                MappingProxyType(dict(self.errors)) if self.errors else _EMPTY_MAPPING,
+            )
 
 
 @dataclass(slots=True, frozen=True)
@@ -296,7 +312,15 @@ class RoomState:
     def with_read_health(self, group_key: str, health: ReadHealth) -> RoomState:
         """Return a copy with one group's health replaced."""
 
-        group_health = {**dict(self.group_read_health), group_key: health}
+        return self.with_read_health_updates({group_key: health})
+
+    def with_read_health_updates(self, updates: Mapping[str, ReadHealth]) -> RoomState:
+        """Return a copy with multiple groups' health replaced in one pass."""
+
+        if not updates:
+            return self
+        group_health = dict(self.group_read_health)
+        group_health.update(updates)
         return replace(self, group_read_health=tuple(sorted(group_health.items())))
 
 
@@ -340,14 +364,35 @@ class RefreshPlan:
     refresh_control_settings: bool = True
 
     @classmethod
-    def only(cls, **kwargs: bool) -> RefreshPlan:
+    def only(
+        cls,
+        *,
+        refresh_airflow: bool = False,
+        refresh_temperatures: bool = False,
+        refresh_environment: bool = False,
+        refresh_status: bool = False,
+        refresh_filter: bool = False,
+        refresh_operating_hours: bool = False,
+        refresh_rf_diagnostics: bool = False,
+        refresh_control_settings: bool = False,
+    ) -> RefreshPlan:
         """Return a plan that refreshes only the specified groups.
 
         Example::
 
             RefreshPlan.only(refresh_airflow=True)
         """
-        return replace(_EMPTY_REFRESH_PLAN, **kwargs)
+
+        return cls(
+            refresh_airflow=refresh_airflow,
+            refresh_temperatures=refresh_temperatures,
+            refresh_environment=refresh_environment,
+            refresh_status=refresh_status,
+            refresh_filter=refresh_filter,
+            refresh_operating_hours=refresh_operating_hours,
+            refresh_rf_diagnostics=refresh_rf_diagnostics,
+            refresh_control_settings=refresh_control_settings,
+        )
 
     def read_groups(self) -> tuple[str, ...]:
         """Return the read-health groups this plan refreshes."""
@@ -371,10 +416,14 @@ class RefreshPlan:
             groups.append("control_settings")
         return tuple(groups)
 
+    def read_groups_for(self, room: RoomConfig) -> tuple[str, ...]:
+        """Return the read-health groups of this plan that ``room`` supports."""
 
-_EMPTY_REFRESH_PLAN = RefreshPlan(
-    **dict.fromkeys((field.name for field in fields(RefreshPlan)), False)
-)
+        return tuple(
+            group_key
+            for group_key in self.read_groups()
+            if room.supports_any(READ_GROUP_ENTITY_KEYS[group_key])
+        )
 
 
 @dataclass(slots=True)
@@ -383,7 +432,7 @@ class MeltemRuntimeData:
 
     coordinator: MeltemDataUpdateCoordinator
     # The port and units setup used; a change to them needs a reload.
-    setup_snapshot: Mapping[str, object] = field(default_factory=dict)
+    setup_snapshot: Mapping[str, object] = _EMPTY_MAPPING
     reload_scheduled: bool = False
 
 
@@ -417,7 +466,7 @@ class CoordinatorClient(Protocol):
 
     def read_quarantined(self, slave: int) -> bool: ...
 
-    def transport_diagnostics(self) -> dict[str, float | int | None]: ...
+    def transport_diagnostics(self) -> Mapping[str, float | int | None]: ...
 
     async def discover_gateway_units(
         self, start: int, end: int, *, strict: bool = False

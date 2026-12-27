@@ -5,7 +5,7 @@ from __future__ import annotations
 from math import isfinite
 
 from modbus_connection import ModbusProtocolError, ModbusUnit
-from modbus_connection.model import Component, Device, ManualComponent, raw_register
+from modbus_connection.model import Device, ManualComponent, raw_register
 
 from ..const import (
     EXTERNAL_INPUT_REGISTERS,
@@ -38,6 +38,7 @@ from .components import (
     ControlSettings,
     ExtractAirQuality,
     GatewayMac,
+    GatewayRfStatisticsBlock,
     ModeBlock,
     ModeStatus,
     Register,
@@ -48,14 +49,16 @@ from .components import (
     Uint32Register,
     WritableRegister,
 )
-from .components import GatewayRfStatistics as GatewayRfStatisticsComponent
 
 _MAX_NODE_ADDRESS_READ = 125
 
 
-def _only[C: Component](component: C, *fields: str) -> C:
-    component.restrict_fields(fields)
-    return component
+def _valid_rf_load(value: float | None) -> float | None:
+    """Return a finite 0..100 RF load percentage, canonicalizing -0.0 to 0.0."""
+
+    if value is None or not isfinite(value) or not 0 <= value <= 100:
+        return None
+    return value + 0.0
 
 
 async def _async_read_app_setup_code(register: Uint32Register) -> str | None:
@@ -63,9 +66,9 @@ async def _async_read_app_setup_code(register: Uint32Register) -> str | None:
 
     await register.async_update()
     value = register.value
-    if value is None or not 1 <= int(value) <= 0xFFFFFF:
+    if value is None or not 1 <= value <= 0xFFFFFF:
         return None
-    return f"R{int(value):06X}"
+    return f"R{value:06X}"
 
 
 class MeltemRoomDevice(Device):
@@ -76,14 +79,14 @@ class MeltemRoomDevice(Device):
         unit: ModbusUnit,
         *,
         exhaust_temperature_only: bool,
-        has_co2: bool = True,
+        has_co2: bool,
     ) -> None:
         super().__init__(unit)
         self.airflow = Airflow(unit)
         self.temperatures = Temperatures(unit)
         if exhaust_temperature_only:
             # Plain units only expose the exhaust temperature (unit matrix).
-            _only(self.temperatures, "exhaust_temperature")
+            self.temperatures.restrict_fields(("exhaust_temperature",))
         self.supply_temperature = SupplyTemperature(unit)
         # Only the O/VOC-AUL profile reads the merged block. -F and -FC read
         # just the registers of their sensors, since an M-WRG-S/Z-T-F refused
@@ -91,7 +94,7 @@ class MeltemRoomDevice(Device):
         self.air_quality = AirQuality(unit)
         self.extract_air_quality = ExtractAirQuality(unit)
         if not has_co2:
-            _only(self.extract_air_quality, "humidity_extract_air")
+            self.extract_air_quality.restrict_fields(("humidity_extract_air",))
         self.supply_air_quality = Register(unit, base_offset=REGISTER_HUMIDITY_SUPPLY_AIR)
         self.status = Status(unit)
         self.days_until_filter_change = Register(
@@ -103,11 +106,13 @@ class MeltemRoomDevice(Device):
         self.app_setup_code = Uint32Register(unit, base_offset=REGISTER_APP_SETUP_CODE)
         self.control_settings = ControlSettings(unit)
         if not has_co2:
-            _only(
-                self.control_settings,
-                "humidity_starting_point",
-                "humidity_min_level",
-                "humidity_max_level",
+            # -F units have no CO2 sensor, so avoid reading 42003..42005.
+            self.control_settings.restrict_fields(
+                (
+                    "humidity_starting_point",
+                    "humidity_min_level",
+                    "humidity_max_level",
+                )
             )
         self.rf_comm_status = Register(unit, base_offset=REGISTER_RF_COMM_STATUS)
         self.device_fault = Register(unit, base_offset=REGISTER_DEVICE_FAULT)
@@ -163,7 +168,7 @@ class MeltemGateway(Device):
         self.mac = GatewayMac(unit)
         self.uptime = Uint32Register(unit, base_offset=REGISTER_GATEWAY_UPTIME)
         self.utc_clock = Uint32Register(unit, base_offset=REGISTER_GATEWAY_UTC_CLOCK)
-        self.rf_statistics = GatewayRfStatisticsComponent(unit)
+        self.rf_statistics = GatewayRfStatisticsBlock(unit)
 
     async def async_read_rf_statistics(self) -> GatewayRfStatistics:
         """Read RF statistics without rescaling the reported percentages."""
@@ -173,15 +178,11 @@ class MeltemGateway(Device):
         previous = self.rf_statistics.messages_previous_hour
         if current is None or previous is None:
             raise ModbusProtocolError("The gateway RF counters returned no value")
-
-        def valid_load(value: float | None) -> float | None:
-            return value if value is not None and isfinite(value) and 0 <= value <= 100 else None
-
         return GatewayRfStatistics(
-            messages_current_hour=int(current),
-            messages_previous_hour=int(previous),
-            load_current_hour=valid_load(self.rf_statistics.load_current_hour),
-            load_previous_hour=valid_load(self.rf_statistics.load_previous_hour),
+            messages_current_hour=current,
+            messages_previous_hour=previous,
+            load_current_hour=_valid_rf_load(self.rf_statistics.load_current_hour),
+            load_previous_hour=_valid_rf_load(self.rf_statistics.load_previous_hour),
         )
 
     async def async_read_mac(self) -> str:
@@ -209,17 +210,19 @@ class MeltemGateway(Device):
         """Read the 32-bit gateway uptime counter in seconds."""
 
         await self.uptime.async_update()
-        if self.uptime.value is None:
+        value = self.uptime.value
+        if value is None:
             raise ModbusProtocolError("The gateway uptime register returned no value")
-        return int(self.uptime.value)
+        return value
 
     async def async_read_node_count(self) -> int:
         """Read how many units the gateway is configured for."""
 
         await self.node_count.async_update()
-        if self.node_count.value is None:
+        value = self.node_count.value
+        if value is None:
             raise ModbusProtocolError("The gateway node count register returned no value")
-        return int(self.node_count.value)
+        return value
 
     async def async_read_utc_clock(self) -> int:
         """Read the gateway's UTC clock as Unix epoch seconds."""
@@ -228,7 +231,7 @@ class MeltemGateway(Device):
         value = self.utc_clock.value
         if value is None or value in {0, 0xFFFFFFFF}:
             raise ModbusProtocolError("The gateway UTC clock returned no valid time")
-        return int(value)
+        return value
 
     async def async_read_node_addresses(self, count: int) -> list[int]:
         """Read the configured unit addresses in one block."""

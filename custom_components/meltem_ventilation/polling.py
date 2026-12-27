@@ -13,6 +13,8 @@ import operator
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Final
 
 from .const import (
     CONTROL_SETTINGS_REFRESH_SECONDS,
@@ -23,25 +25,30 @@ from .const import (
     READ_GROUP_ENTITY_KEYS,
     STATUS_REFRESH_SECONDS,
     TEMPERATURE_REFRESH_SECONDS,
+    TRANSPORT_READ_RECOVERY_SECONDS,
 )
 from .models import EMPTY_ROOM_STATE, RefreshPlan, RoomConfig, RoomState
 
 _LOGGER = logging.getLogger(__name__)
 
-AIRFLOW_REFRESH_PLAN = RefreshPlan.only(refresh_airflow=True)
-CONTROL_SETTINGS_REFRESH_PLAN = RefreshPlan.only(refresh_control_settings=True)
+AIRFLOW_REFRESH_PLAN: Final = RefreshPlan.only(refresh_airflow=True)
+CONTROL_SETTINGS_REFRESH_PLAN: Final = RefreshPlan.only(refresh_control_settings=True)
 
-TRANSPORT_BACKOFF_AFTER_FAILURES = 3
-TRANSPORT_BACKOFF_START_SECONDS = 5.0
-TRANSPORT_BACKOFF_MAX_SECONDS = 60.0
+TRANSPORT_BACKOFF_AFTER_FAILURES: Final = 3
+TRANSPORT_BACKOFF_START_SECONDS: Final = 5.0
+TRANSPORT_BACKOFF_MAX_SECONDS: Final = 60.0
+_MAX_BACKOFF_EXPONENT: Final = math.ceil(
+    math.log2(TRANSPORT_BACKOFF_MAX_SECONDS / TRANSPORT_BACKOFF_START_SECONDS)
+)
+_MIN_SCHEDULER_RATE: Final = 0.1
 # Every unanswered read costs several timeouts, so silent units are polled
 # rarely to keep the shared bus free for the units that still respond.
-SILENT_ROOM_POLL_SECONDS = 60
+SILENT_ROOM_POLL_SECONDS: Final = 60
 # First retry of a group that never answered; later retries wait as long as
 # the integration has been running, so the extra reads stay few.
-UNREAD_GROUP_RETRY_SECONDS = 60.0
+UNREAD_GROUP_RETRY_SECONDS: Final = 60.0
 # Fallback wake-up for the degenerate case of a gateway without any poll job.
-IDLE_TICK_SECONDS = 60.0
+IDLE_TICK_SECONDS: Final = 60.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +68,7 @@ class JobGroup:
         )
 
 
-JOB_GROUPS: tuple[JobGroup, ...] = (
+JOB_GROUPS: Final[tuple[JobGroup, ...]] = (
     JobGroup("flow", FLOW_REFRESH_SECONDS, AIRFLOW_REFRESH_PLAN),
     JobGroup("status", STATUS_REFRESH_SECONDS, RefreshPlan.only(refresh_status=True)),
     JobGroup("rf", STATUS_REFRESH_SECONDS, RefreshPlan.only(refresh_rf_diagnostics=True)),
@@ -87,11 +94,13 @@ JOB_GROUPS: tuple[JobGroup, ...] = (
     ),
 )
 
-READ_GROUP_INTERVAL_SECONDS: dict[str, int] = {
-    group_key: job_group.interval_seconds
-    for job_group in JOB_GROUPS
-    for group_key in job_group.refresh_plan.read_groups()
-}
+READ_GROUP_INTERVAL_SECONDS: Final[Mapping[str, int]] = MappingProxyType(
+    {
+        group_key: job_group.interval_seconds
+        for job_group in JOB_GROUPS
+        for group_key in job_group.refresh_plan.read_groups()
+    }
+)
 
 
 @dataclass(slots=True)
@@ -105,14 +114,14 @@ class PollJob:
     next_due: float
 
     def never_read(self, room: RoomConfig, states: Mapping[str, RoomState]) -> bool:
-        """Return whether a group of this job has no successful read yet."""
+        """Return whether an expected group of this job has no successful read yet.
+
+        Optional diagnostic groups only count when the job covers nothing else
+        and the group has not been refused with a Modbus exception.
+        """
 
         state = states.get(self.room_key, EMPTY_ROOM_STATE)
-        groups = tuple(
-            group_key
-            for group_key in self.refresh_plan.read_groups()
-            if room.supports_any(READ_GROUP_ENTITY_KEYS[group_key])
-        )
+        groups = self.refresh_plan.read_groups_for(room)
         primary_groups = tuple(
             group_key for group_key in groups if group_key not in OPTIONAL_DIAGNOSTIC_READ_GROUPS
         )
@@ -134,7 +143,7 @@ class PollJob:
         never_read: bool = False,
         room_silent: bool = False,
     ) -> float:
-        """Return the job interval, stretched while its unit stays silent."""
+        """Return the job interval, shortened while unread and stretched while silent."""
 
         interval = float(self.interval_seconds)
         if never_read:
@@ -205,12 +214,21 @@ def backoff_seconds(consecutive_failures: int) -> float | None:
         return None
     exponent = min(
         consecutive_failures - TRANSPORT_BACKOFF_AFTER_FAILURES,
-        math.ceil(math.log2(TRANSPORT_BACKOFF_MAX_SECONDS / TRANSPORT_BACKOFF_START_SECONDS)),
+        _MAX_BACKOFF_EXPONENT,
     )
     return min(
         TRANSPORT_BACKOFF_MAX_SECONDS,
-        float(TRANSPORT_BACKOFF_START_SECONDS * (2**exponent)),
+        TRANSPORT_BACKOFF_START_SECONDS * (2**exponent),
     )
+
+
+def _tick_seconds(max_requests_per_second: float) -> float:
+    """Return the minimum job-start spacing for a configured read request rate."""
+
+    rate = (
+        max_requests_per_second if math.isfinite(max_requests_per_second) else _MIN_SCHEDULER_RATE
+    )
+    return 1.0 / max(_MIN_SCHEDULER_RATE, rate)
 
 
 class PollScheduler:
@@ -230,7 +248,7 @@ class PollScheduler:
         self.startup_jobs: list[PollJob] | None = None
         self._startup_turn = True
         self.last_read_started: float | None = None
-        self.tick_seconds = 1.0 / max(0.1, max_requests_per_second)
+        self.tick_seconds = _tick_seconds(max_requests_per_second)
         self.consecutive_transport_failures = 0
         self.backoff_seconds: float | None = None
 
@@ -242,9 +260,12 @@ class PollScheduler:
         if self.read_spacing_remaining(now) > 0:
             return None, False
         if self.startup_jobs:
-            due = select_due_job((job for job in self.jobs if job not in self.startup_jobs), now)
-            if due is None or self._startup_turn:
+            if self._startup_turn:
                 self._startup_turn = False
+                return self.startup_jobs.pop(0), True
+            pending_ids = {id(job) for job in self.startup_jobs}
+            due = select_due_job((job for job in self.jobs if id(job) not in pending_ids), now)
+            if due is None:
                 return self.startup_jobs.pop(0), True
             self._startup_turn = True
             return due, False
@@ -256,17 +277,18 @@ class PollScheduler:
         if self.last_read_started is None:
             return 0.0
         current = self._now() if now is None else now
-        return self.last_read_started + self.tick_seconds - current
+        return max(0.0, self.last_read_started + self.tick_seconds - current)
 
     def mark_read_started(self, now: float | None = None) -> None:
         """Record when the latest read job or optional read started."""
 
         self.last_read_started = self._now() if now is None else now
 
-    def elapsed_since_start(self) -> float:
+    def elapsed_since_start(self, now: float | None = None) -> float:
         """Return monotonic seconds elapsed since this scheduler was created."""
 
-        return self._now() - self._started_at
+        current = self._now() if now is None else now
+        return current - self._started_at
 
     def job_interval(
         self,
@@ -274,31 +296,80 @@ class PollScheduler:
         *,
         never_read: bool = False,
         room_silent: bool = False,
+        now: float | None = None,
     ) -> float:
-        """Return the job interval, stretched while its unit stays silent."""
+        """Return the job interval, shortened while unread and stretched while silent."""
 
         return job.interval(
-            elapsed_since_start=self.elapsed_since_start(),
+            elapsed_since_start=self.elapsed_since_start(now),
             never_read=never_read,
             room_silent=room_silent,
         )
 
-    def restore_room_cadence(self, room_key: str, now: float) -> None:
+    def start_job(
+        self,
+        job: PollJob,
+        now: float,
+        *,
+        room_silent: bool = False,
+    ) -> float | None:
+        """Advance ``job`` before running it and return the prior read-start stamp."""
+
+        previous_read_started = self.last_read_started
+        job.next_due = now + self.job_interval(job, room_silent=room_silent, now=now)
+        self.last_read_started = now
+        return previous_read_started
+
+    def finish_job(
+        self,
+        job: PollJob,
+        *,
+        attempted: bool,
+        quarantined: bool,
+        startup: bool,
+        never_read: bool,
+        was_silent: bool,
+        room_silent: bool,
+        completed_at: float | None = None,
+        recovery_delay: float = TRANSPORT_READ_RECOVERY_SECONDS,
+    ) -> None:
+        """Adjust job due times after one poll job completes."""
+
+        finished_at = self._now() if completed_at is None else completed_at
+        if not attempted and quarantined:
+            job.next_due = min(job.next_due, finished_at + max(0.0, recovery_delay))
+        elif startup or never_read:
+            job.next_due = finished_at + self.job_interval(
+                job,
+                never_read=never_read,
+                room_silent=room_silent,
+                now=finished_at,
+            )
+        if was_silent and not room_silent:
+            self.restore_room_cadence(job.room_key, finished_at)
+
+    def restore_room_cadence(self, room_key: str, now: float | None = None) -> bool:
         """Clamp stretched jobs of a unit that just recovered from silence."""
 
+        current = self._now() if now is None else now
+        changed = False
         for room_job in self.jobs:
             if room_job.room_key == room_key:
-                room_job.next_due = min(room_job.next_due, now + room_job.interval_seconds)
+                due_at = current + room_job.interval_seconds
+                if room_job.next_due > due_at:
+                    room_job.next_due = due_at
+                    changed = True
+        return changed
 
     def reschedule_readback_job(
         self,
         room_key: str,
         refresh_plan: RefreshPlan,
-        delay: float,
+        delay: float = TRANSPORT_READ_RECOVERY_SECONDS,
     ) -> bool:
         """Move a skipped readback's poll job earlier; return whether it moved."""
 
-        due_at = self._now() + delay
+        due_at = self._now() + max(0.0, delay)
         changed = False
         for job in self.jobs:
             if (
@@ -310,7 +381,10 @@ class PollScheduler:
                 changed = True
         return changed
 
-    def next_tick_delay(self, optional_due_fn: Callable[[float, float], float]) -> float | None:
+    def next_tick_delay(
+        self,
+        optional_due_fn: Callable[[float, float], float] | None = None,
+    ) -> float | None:
         """Return the delay until the next wake-up, or ``None`` during backoff."""
 
         if self.backoff_seconds is not None:
@@ -321,6 +395,8 @@ class PollScheduler:
             tick_seconds=self.tick_seconds,
             now=self._now(),
         )
+        if optional_due_fn is None:
+            return seconds
         return optional_due_fn(seconds, self.tick_seconds)
 
     def on_transport_success(self) -> bool:
@@ -360,5 +436,5 @@ class PollScheduler:
     def update_request_rate(self, max_requests_per_second: float) -> bool:
         """Update the tick spacing; return whether polling is not backed off."""
 
-        self.tick_seconds = 1.0 / max(0.1, max_requests_per_second)
+        self.tick_seconds = _tick_seconds(max_requests_per_second)
         return self.backoff_seconds is None

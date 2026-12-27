@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Final, Literal
 
 from modbus_connection import ModbusSerialParams, ModbusTcpParams
 
@@ -14,6 +15,7 @@ from .coercion import is_strict_int
 from .const import (
     CONF_CONNECTION_TYPE,
     CONF_HOST,
+    CONF_MODBUS_TCP_PORT,
     CONF_NETWORK_PORT,
     CONF_PORT,
     CONNECTION_MODBUS_TCP,
@@ -29,15 +31,31 @@ from .const import (
     NETWORK_TIMEOUT,
 )
 
+type ConnectionType = Literal["serial", "rtu_over_tcp", "modbus_tcp"]
+
+# Keys managed by a gateway connection, including the split MBAP form key.
+CONNECTION_DATA_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        CONF_PORT,
+        CONF_CONNECTION_TYPE,
+        CONF_HOST,
+        CONF_NETWORK_PORT,
+        CONF_MODBUS_TCP_PORT,
+    }
+)
+
 _HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 _IPV6_SCOPE = re.compile(r"[A-Za-z0-9_.-]+\Z")
 _SOCKET_BAUDRATE = 115200
+_INVALID_HOST_MESSAGE = "Invalid gateway hostname or IP address"
 
 
 def _normalize_host(host: str) -> str:
     """Normalize an IP literal or DNS hostname without resolving it."""
 
     host = host.strip()
+    if not host:
+        raise ValueError(_INVALID_HOST_MESSAGE)
     bracketed = host.startswith("[") and host.endswith("]")
     if bracketed:
         host = host[1:-1]
@@ -45,31 +63,30 @@ def _normalize_host(host: str) -> str:
         address = ipaddress.ip_address(host)
     except ValueError:
         if bracketed:
-            raise ValueError("Invalid gateway hostname or IP address") from None
+            raise ValueError(_INVALID_HOST_MESSAGE) from None
     else:
         if bracketed and not isinstance(address, ipaddress.IPv6Address):
-            raise ValueError("Invalid gateway hostname or IP address")
+            raise ValueError(_INVALID_HOST_MESSAGE)
         if (
             isinstance(address, ipaddress.IPv6Address)
             and address.scope_id is not None
             and not _IPV6_SCOPE.fullmatch(address.scope_id)
         ):
-            raise ValueError("Invalid gateway hostname or IP address")
+            raise ValueError(_INVALID_HOST_MESSAGE)
         return str(address)
 
     try:
         hostname = host.encode("idna").decode("ascii").lower()
     except UnicodeError as err:
-        raise ValueError("Invalid gateway hostname or IP address") from err
+        raise ValueError(_INVALID_HOST_MESSAGE) from err
     labels = hostname[:-1] if hostname.endswith(".") else hostname
     parts = labels.split(".")
     if (
-        not labels
-        or len(labels) > 253
+        len(labels) > 253
         or parts[-1].isdigit()
         or any(not _HOST_LABEL.fullmatch(label) for label in parts)
     ):
-        raise ValueError("Invalid gateway hostname or IP address")
+        raise ValueError(_INVALID_HOST_MESSAGE)
     return hostname
 
 
@@ -79,11 +96,13 @@ class SerialGatewayConnection:
 
     port: str
 
+    connection_type: ClassVar[Literal["serial"]] = CONNECTION_SERIAL
+
     def __post_init__(self) -> None:
         if not isinstance(self.port, str):
             raise ValueError("Serial device path must be a string")
         port = self.port.strip()
-        if not port or "://" in port:
+        if not port or "://" in port or not port.isprintable():
             raise ValueError("Serial device path must be a non-empty device path")
         object.__setattr__(self, "port", port)
 
@@ -109,13 +128,13 @@ class SerialGatewayConnection:
 
 
 @dataclass(frozen=True, slots=True)
-class _NetworkGatewayConnection:
+class NetworkGatewayConnection(ABC):
     """A gateway reached over TCP; each subclass sets its framing and default port."""
 
     host: str
     port: int
 
-    _CONNECTION_TYPE: ClassVar[str]
+    connection_type: ClassVar[Literal["rtu_over_tcp", "modbus_tcp"]]
     _SCHEME: ClassVar[str]
 
     def __post_init__(self) -> None:
@@ -142,19 +161,23 @@ class _NetworkGatewayConnection:
         # Both network types store their port under ``network_port``; only the
         # flow form splits it into two fields, so each keeps its own default.
         return {
-            CONF_CONNECTION_TYPE: self._CONNECTION_TYPE,
+            CONF_CONNECTION_TYPE: self.connection_type,
             CONF_HOST: self.host,
             CONF_NETWORK_PORT: self.port,
         }
 
+    @abstractmethod
+    def modbus_params(self) -> ModbusSerialParams | ModbusTcpParams:
+        """Build the ``modbus-connection`` parameters for this network link."""
+
 
 @dataclass(frozen=True, slots=True)
-class RtuTcpGatewayConnection(_NetworkGatewayConnection):
+class RtuTcpGatewayConnection(NetworkGatewayConnection):
     """A gateway reached through raw RTU frames on a TCP connection."""
 
     port: int = DEFAULT_NETWORK_PORT
 
-    _CONNECTION_TYPE: ClassVar[str] = CONNECTION_RTU_OVER_TCP
+    connection_type: ClassVar[Literal["rtu_over_tcp"]] = CONNECTION_RTU_OVER_TCP
     _SCHEME: ClassVar[str] = "rtu-over-tcp"
 
     def modbus_params(self) -> ModbusSerialParams:
@@ -166,12 +189,12 @@ class RtuTcpGatewayConnection(_NetworkGatewayConnection):
 
 
 @dataclass(frozen=True, slots=True)
-class ModbusTcpGatewayConnection(_NetworkGatewayConnection):
+class ModbusTcpGatewayConnection(NetworkGatewayConnection):
     """A gateway reached through Modbus TCP with MBAP framing."""
 
     port: int = DEFAULT_MODBUS_TCP_PORT
 
-    _CONNECTION_TYPE: ClassVar[str] = CONNECTION_MODBUS_TCP
+    connection_type: ClassVar[Literal["modbus_tcp"]] = CONNECTION_MODBUS_TCP
     _SCHEME: ClassVar[str] = "modbus-tcp"
 
     def modbus_params(self) -> ModbusTcpParams:
@@ -183,14 +206,55 @@ type GatewayConnection = (
 )
 
 
+def _require_field(data: Mapping[str, Any], key: str) -> Any:
+    if key not in data:
+        raise ValueError(f"Missing gateway connection field: {key!r}")
+    return data[key]
+
+
 def gateway_connection_from_data(data: Mapping[str, Any]) -> GatewayConnection:
     """Read an entry; entries predating connection types are serial."""
 
     connection_type = data.get(CONF_CONNECTION_TYPE, CONNECTION_SERIAL)
     if connection_type == CONNECTION_SERIAL:
-        return SerialGatewayConnection(data[CONF_PORT])
+        return SerialGatewayConnection(_require_field(data, CONF_PORT))
     if connection_type == CONNECTION_RTU_OVER_TCP:
-        return RtuTcpGatewayConnection(data[CONF_HOST], data[CONF_NETWORK_PORT])
+        return RtuTcpGatewayConnection(
+            _require_field(data, CONF_HOST), _require_field(data, CONF_NETWORK_PORT)
+        )
     if connection_type == CONNECTION_MODBUS_TCP:
-        return ModbusTcpGatewayConnection(data[CONF_HOST], data[CONF_NETWORK_PORT])
+        return ModbusTcpGatewayConnection(
+            _require_field(data, CONF_HOST), _require_field(data, CONF_NETWORK_PORT)
+        )
     raise ValueError(f"Unknown gateway connection type: {connection_type!r}")
+
+
+def gateway_connection_from_user_input(data: Mapping[str, Any]) -> GatewayConnection:
+    """Build and validate a connection from config-flow form input.
+
+    Unlike stored entry data, the form keeps separate port fields for
+    RTU-over-TCP and Modbus TCP so each remembers its own default.
+    """
+
+    connection_type = data.get(CONF_CONNECTION_TYPE, CONNECTION_SERIAL)
+    if connection_type == CONNECTION_SERIAL:
+        return SerialGatewayConnection(data.get(CONF_PORT, ""))
+    if connection_type == CONNECTION_RTU_OVER_TCP:
+        return RtuTcpGatewayConnection(
+            data.get(CONF_HOST, ""), data.get(CONF_NETWORK_PORT, DEFAULT_NETWORK_PORT)
+        )
+    if connection_type == CONNECTION_MODBUS_TCP:
+        return ModbusTcpGatewayConnection(
+            data.get(CONF_HOST, ""), data.get(CONF_MODBUS_TCP_PORT, DEFAULT_MODBUS_TCP_PORT)
+        )
+    raise ValueError(f"Unknown gateway connection type: {connection_type!r}")
+
+
+def replace_connection_data(
+    data: Mapping[str, Any], connection: GatewayConnection
+) -> dict[str, Any]:
+    """Return a copy of ``data`` with all connection fields replaced by ``connection``."""
+
+    return {
+        key: value for key, value in data.items() if key not in CONNECTION_DATA_KEYS
+    } | connection.as_data()

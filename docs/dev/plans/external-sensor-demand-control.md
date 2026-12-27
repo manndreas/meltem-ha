@@ -83,8 +83,11 @@ control behavior should respect Meltem's ventilation physics and the
 ### Gateway and 868.3 MHz RF protection
 
 Every Modbus write through `M-WRG-GW` travels over the 868.3 MHz radio link
-and blocks the gateway during write settle and confirmation
-([gateway.md](../reference/gateway.md#relevance-for-this-integration)). A
+and holds the serialized gateway lock while committing the write sequence
+(with balanced airflow writes also adding a follow-up `41121` confirmation
+read on subsequent airflow polls, and mode/setting writes additionally
+holding the lock through settle and immediate readback;
+[gateway.md](../reference/gateway.md#relevance-for-this-integration)). A
 controller must avoid frequent fine-grained writes:
 
 - **Step quantization:** Round computed targets to coarse steps (5 or
@@ -157,9 +160,10 @@ Make external sensors an opt-in feature of the integration:
   - Reuse `absolute_humidity()` and `dehumidification_possible()` from
     `environment.py`.
   - Send targets through `coordinator.async_set_airflow(...)` so gateway
-    locking, rate limiting, write confirmation, and read-health diagnostics
-    apply automatically, while allowing writes across multiple rooms to be
-    staggered centrally.
+    locking, transport frame spacing and retries, write confirmation, and
+    read-health diagnostics apply automatically (the `max_requests_per_second`
+    cap only throttles reads, not writes), while allowing writes across
+    multiple rooms to be staggered centrally.
 - **Entities and UI (created only when external sensors are configured):**
   - `switch` to enable/disable external demand control.
   - `number` entities for thresholds and min/max airflow (mirroring

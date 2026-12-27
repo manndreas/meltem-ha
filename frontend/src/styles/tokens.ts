@@ -2,8 +2,9 @@
  * Shared Meltem Modbus Design-System Tokens & CSS Primitives.
  *
  * Aligns all Meltem Lit cards with Home Assistant's native theme variables
- * while adding semantic air-stream colors (supply, extract, outdoor, exhaust,
- * frost protection, heat recovery) verified for WCAG AA contrast in Light & Dark.
+ * while adding semantic air-stream and HVAC colors (supply, extract, outdoor,
+ * exhaust, heat recovery, intensive, CO₂, VOC) verified for WCAG 2.1 AA
+ * contrast in Light & Dark themes.
  */
 
 import { css } from "lit";
@@ -28,7 +29,11 @@ export const MV_TOKENS = css`
     --mv-radius-pill: 999px;
 
     --mv-divider: var(--divider-color, rgba(127, 127, 127, 0.24));
-    --mv-border-strong: var(--divider-color, rgba(127, 127, 127, 0.36));
+    --mv-border-strong: color-mix(
+      in srgb,
+      var(--mv-divider) 84%,
+      var(--primary-text-color, #212121)
+    );
     --mv-surface-card: var(--ha-card-background, var(--card-background-color, #fff));
     --mv-surface-subtle: color-mix(
       in srgb,
@@ -36,14 +41,31 @@ export const MV_TOKENS = css`
       var(--mv-surface-card)
     );
     --mv-hover-bg: color-mix(in srgb, var(--primary-color, #03a9f4) 7%, transparent);
-    --mv-focus-ring: 2px solid var(--primary-color, #03a9f4);
     /* WCAG 2.1 AA accent & muted tokens: darken bright HA accents on light cards, brighten on dark cards. */
-    --mv-warn-accent: color-mix(in srgb, var(--warning-color, #ffa600) 64%, var(--primary-text-color));
-    --mv-primary-accent: color-mix(in srgb, var(--primary-color, #03a9f4) 68%, var(--primary-text-color));
-    --mv-primary-ink: color-mix(in srgb, var(--primary-color, #03a9f4) 60%, var(--primary-text-color));
+    --mv-warn-accent: color-mix(
+      in srgb,
+      var(--warning-color, #ffa600) 64%,
+      var(--primary-text-color, #212121)
+    );
+    --mv-primary-accent: color-mix(
+      in srgb,
+      var(--primary-color, #03a9f4) 68%,
+      var(--primary-text-color, #212121)
+    );
+    --mv-primary-ink: color-mix(
+      in srgb,
+      var(--primary-color, #03a9f4) 60%,
+      var(--primary-text-color, #212121)
+    );
+    /* WCAG 2.1 SC 1.4.11 >= 3.0:1 focus ring in both Light (4.56:1) and Dark (7.81:1) themes. */
+    --mv-focus-ring: 2px solid var(--mv-primary-accent);
     /* Primary filled CTA surface: >= 4.5:1 with white text AND >= 3.0:1 vs both Light and Dark card surfaces. */
     --mv-primary-fill: color-mix(in srgb, var(--primary-color, #03a9f4) 74%, #000);
-    --mv-subtle-muted: color-mix(in srgb, var(--secondary-text-color) 70%, var(--primary-text-color));
+    --mv-subtle-muted: color-mix(
+      in srgb,
+      var(--secondary-text-color, #727272) 70%,
+      var(--primary-text-color, #212121)
+    );
 
     /* Meltem semantic air-stream & HVAC accents */
     --mv-supply-color: var(--info-color, #0288d1);
@@ -55,13 +77,41 @@ export const MV_TOKENS = css`
     --mv-co2-color: #8b5cf6;
     --mv-voc-color: #db2777;
     /* WCAG 2.1 AA graphical/icon mixes (>= 3.0:1 on both Light & Dark card and subtle surfaces). */
-    --mv-supply-accent: color-mix(in srgb, var(--mv-supply-color, #0288d1) 78%, var(--primary-text-color));
-    --mv-extract-accent: color-mix(in srgb, var(--mv-extract-color, #f57c00) 76%, var(--primary-text-color));
-    --mv-outdoor-accent: color-mix(in srgb, var(--mv-outdoor-color, #26a69a) 76%, var(--primary-text-color));
-    --mv-exhaust-accent: color-mix(in srgb, var(--mv-exhaust-color, #78909c) 78%, var(--primary-text-color));
-    --mv-recovery-accent: color-mix(in srgb, var(--mv-recovery-color, #10b981) 72%, var(--primary-text-color));
-    --mv-co2-accent: color-mix(in srgb, var(--mv-co2-color, #8b5cf6) 84%, var(--primary-text-color));
-    --mv-voc-accent: color-mix(in srgb, var(--mv-voc-color, #db2777) 82%, var(--primary-text-color));
+    --mv-supply-accent: color-mix(
+      in srgb,
+      var(--mv-supply-color, #0288d1) 78%,
+      var(--primary-text-color, #212121)
+    );
+    --mv-extract-accent: color-mix(
+      in srgb,
+      var(--mv-extract-color, #f57c00) 76%,
+      var(--primary-text-color, #212121)
+    );
+    --mv-outdoor-accent: color-mix(
+      in srgb,
+      var(--mv-outdoor-color, #26a69a) 76%,
+      var(--primary-text-color, #212121)
+    );
+    --mv-exhaust-accent: color-mix(
+      in srgb,
+      var(--mv-exhaust-color, #78909c) 78%,
+      var(--primary-text-color, #212121)
+    );
+    --mv-recovery-accent: color-mix(
+      in srgb,
+      var(--mv-recovery-color, #10b981) 72%,
+      var(--primary-text-color, #212121)
+    );
+    --mv-co2-accent: color-mix(
+      in srgb,
+      var(--mv-co2-color, #8b5cf6) 84%,
+      var(--primary-text-color, #212121)
+    );
+    --mv-voc-accent: color-mix(
+      in srgb,
+      var(--mv-voc-color, #db2777) 82%,
+      var(--primary-text-color, #212121)
+    );
   }
 
   /* Elevate active card above grid siblings so floating tooltips & menus never clip under neighbors. */
@@ -106,6 +156,8 @@ export const MV_ALERT_STYLES = css`
   }
 
   .mv-alert-row {
+    box-sizing: border-box;
+    --mv-alert-color: var(--info-color, #0288d1);
     display: flex;
     align-items: flex-start;
     flex-wrap: wrap;
@@ -113,11 +165,32 @@ export const MV_ALERT_STYLES = css`
     padding: 8px 10px;
     border-radius: var(--mv-radius-s, 6px);
     border: 1px solid color-mix(in srgb, var(--mv-alert-color) 40%, transparent);
-    border-inline-start: 3px solid var(--mv-alert-color);
+    border-inline-start: 3px solid var(--mv-alert-icon-color, var(--mv-alert-color));
     background: color-mix(in srgb, var(--mv-alert-color) 11%, transparent);
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
+  }
+
+  button.mv-alert-row {
+    appearance: none;
+    width: 100%;
+    margin: 0;
+    font-family: inherit;
+    text-align: start;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+  }
+
+  button.mv-alert-row:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--mv-alert-color) 17%, transparent);
+    border-block-color: color-mix(in srgb, var(--mv-alert-color) 65%, transparent);
+    border-inline-end-color: color-mix(in srgb, var(--mv-alert-color) 65%, transparent);
+  }
+
+  button.mv-alert-row:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
 
   /* Single 3px accent stripe hierarchy: suppress inner 3px bar when ha-card::before is active. */
@@ -130,12 +203,12 @@ export const MV_ALERT_STYLES = css`
   }
 
   .mv-alert-row.sev-warning {
-    --mv-alert-color: var(--warning-color, #f59e0b);
+    --mv-alert-color: var(--warning-color, #ffa600);
     --mv-alert-icon-color: var(--mv-warn-accent);
   }
 
   .mv-alert-row.sev-info {
-    --mv-alert-color: var(--info-color, #039be5);
+    --mv-alert-color: var(--info-color, #0288d1);
     --mv-alert-icon-color: var(--mv-supply-accent);
   }
 
@@ -164,7 +237,7 @@ export const MV_ALERT_STYLES = css`
     font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: var(--mv-lh-tight);
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     overflow-wrap: anywhere;
   }
 
@@ -173,6 +246,12 @@ export const MV_ALERT_STYLES = css`
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
     overflow-wrap: anywhere;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    button.mv-alert-row {
+      transition: none;
+    }
   }
 `;
 
@@ -184,7 +263,7 @@ export const MV_CARD_CHROME_STYLES = css`
     position: relative;
     overflow: visible;
     padding: 14px 16px;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     background: var(--mv-surface-card);
   }
 
@@ -208,7 +287,7 @@ export const MV_CARD_CHROME_STYLES = css`
     height: var(--mdc-icon-size, 12px);
     --mdc-icon-size: 12px;
     line-height: 1;
-    color: var(--secondary-text-color);
+    color: var(--secondary-text-color, #727272);
     opacity: 0.78;
     flex-shrink: 0;
     transition: opacity 0.15s ease, color 0.15s ease;
@@ -239,7 +318,7 @@ export const MV_CARD_CHROME_STYLES = css`
     align-items: center;
     flex-wrap: wrap;
     gap: 7px;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     min-width: 0;
     max-width: 100%;
     overflow-wrap: anywhere;
@@ -286,7 +365,19 @@ export const MV_CARD_CHROME_STYLES = css`
     gap: 8px;
     font-size: var(--mv-font-m);
     line-height: var(--mv-lh-normal);
-    color: var(--secondary-text-color);
+    color: var(--secondary-text-color, #727272);
+    overflow-wrap: anywhere;
+  }
+
+  .mv-empty-state ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    --mdc-icon-size: 18px;
+    line-height: 1;
+    flex-shrink: 0;
   }
 
   .mv-error-box {
@@ -302,7 +393,7 @@ export const MV_CARD_CHROME_STYLES = css`
     border-inline-start: 3px solid var(--error-color, #e53935);
     font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
   }
 
   ha-card:is(.tone-blue, .tone-amber, .tone-red, .tone-grey):not(.is-chrome-state) .mv-error-box {
@@ -319,35 +410,61 @@ export const MV_CARD_CHROME_STYLES = css`
   }
 
   .mv-error-msg ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
     --mdc-icon-size: 18px;
+    line-height: 1;
     color: var(--error-color, #e53935);
     flex-shrink: 0;
   }
 
   .mv-retry-btn {
     appearance: none;
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 5px;
+    margin: 0;
     padding: 6px 10px 4px;
     min-height: 30px;
     border-radius: var(--mv-radius-s, 6px);
     border: 1px solid var(--mv-border-strong);
     background: var(--mv-surface-card);
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font-family: inherit;
     font-size: var(--mv-font-xs);
     font-weight: 600;
     line-height: 1.2;
     cursor: pointer;
     flex-shrink: 0;
+    --mdc-icon-size: 15px;
     transition: border-color 0.15s ease, background-color 0.15s ease;
   }
 
-  .mv-retry-btn:hover {
+  .mv-retry-btn ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--mdc-icon-size, 15px);
+    height: var(--mdc-icon-size, 15px);
+    line-height: 1;
+    transform: translateY(-1px);
+    flex-shrink: 0;
+  }
+
+  .mv-retry-btn:hover:not(:disabled) {
     border-color: var(--primary-color, #03a9f4);
     background: var(--mv-hover-bg);
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
+  }
+
+  .mv-retry-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -426,7 +543,7 @@ export const MV_BUTTON_STYLES = css`
     border-radius: var(--mv-radius-pill);
     border: 1px solid color-mix(in srgb, var(--primary-color, #03a9f4) 48%, transparent);
     background: color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent);
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font-family: inherit;
     font-size: var(--mv-font-s);
     font-weight: 600;
@@ -459,7 +576,7 @@ export const MV_BUTTON_STYLES = css`
     border-radius: var(--mv-radius-pill);
     border: 1px solid var(--mv-border-strong);
     background: var(--mv-surface-subtle);
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font-family: inherit;
     font-size: var(--mv-font-xs);
     font-weight: 600;
@@ -474,10 +591,11 @@ export const MV_BUTTON_STYLES = css`
     text-decoration: none;
   }
 
+  /* Keep zero-specificity :where() so card-local active/danger modifiers preserve their colors on hover. */
   .mv-btn-secondary:hover:where(:not(:disabled)) {
     border-color: var(--primary-color, #03a9f4);
     background: var(--mv-hover-bg);
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
   }
 
   .mv-icon-btn {
@@ -493,7 +611,7 @@ export const MV_BUTTON_STYLES = css`
     border-radius: var(--mv-radius-m, 10px);
     border: 1px solid var(--mv-divider);
     background: var(--mv-surface-subtle);
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     vertical-align: middle;
     cursor: pointer;
     flex-shrink: 0;
@@ -504,7 +622,7 @@ export const MV_BUTTON_STYLES = css`
   .mv-icon-btn:hover:where(:not(:disabled)) {
     border-color: var(--primary-color, #03a9f4);
     background: var(--mv-hover-bg);
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
   }
 
   .mv-btn-secondary.is-danger {
@@ -515,7 +633,7 @@ export const MV_BUTTON_STYLES = css`
   .mv-btn-secondary.is-danger:hover:where(:not(:disabled)) {
     border-color: var(--error-color, #e53935);
     background: color-mix(in srgb, var(--error-color, #e53935) 18%, transparent);
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
   }
 
   .mv-btn-primary:disabled,
@@ -563,13 +681,18 @@ export const MV_SEGMENTED_STYLES = css`
     border-radius: calc(var(--mv-radius-m, 10px) - 2px);
     border: 1px solid transparent;
     background: transparent;
-    color: color-mix(in srgb, var(--primary-text-color) 74%, var(--secondary-text-color));
+    color: color-mix(
+      in srgb,
+      var(--primary-text-color, #212121) 74%,
+      var(--secondary-text-color, #727272)
+    );
     font-family: inherit;
     font-size: var(--mv-font-xs);
     font-weight: 600;
     line-height: 1.2;
     font-variant-numeric: tabular-nums;
     vertical-align: middle;
+    max-width: 100%;
     cursor: pointer;
     --mdc-icon-size: 15px;
     transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
@@ -586,8 +709,9 @@ export const MV_SEGMENTED_STYLES = css`
     flex-shrink: 0;
   }
 
+  /* Declared before active states at equal specificity so hovering active segments stays steady. */
   .mv-seg-btn:hover:where(:not(:disabled)) {
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     background: var(--mv-hover-bg);
   }
 
@@ -595,7 +719,7 @@ export const MV_SEGMENTED_STYLES = css`
   .mv-seg-btn[aria-selected="true"],
   .mv-seg-btn[aria-pressed="true"] {
     background: var(--mv-surface-card);
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     border-color: var(--mv-divider);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
   }
@@ -619,18 +743,20 @@ export const MV_CONFIRM_BAR_STYLES = css`
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 8px 10px;
+    min-width: 0;
     padding: 9px 11px;
     border-radius: var(--mv-radius-m);
     border: 1px solid color-mix(in srgb, var(--primary-color, #03a9f4) 42%, transparent);
     background: color-mix(in srgb, var(--primary-color, #03a9f4) 10%, transparent);
     font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
+    overflow-wrap: break-word;
   }
 
   .mv-confirm-bar.is-warn {
-    border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 45%, transparent);
-    background: color-mix(in srgb, var(--warning-color, #f59e0b) 12%, transparent);
+    border-color: color-mix(in srgb, var(--warning-color, #ffa600) 45%, transparent);
+    background: color-mix(in srgb, var(--warning-color, #ffa600) 12%, transparent);
   }
 
   .mv-confirm-bar.is-danger {
@@ -647,7 +773,9 @@ export const MV_CONFIRM_BAR_STYLES = css`
   .mv-confirm-actions {
     display: inline-flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
+    max-width: 100%;
     flex-shrink: 0;
     margin-inline-start: auto;
   }
@@ -670,7 +798,7 @@ export const MV_CHIP_STYLES = css`
     line-height: 1.2;
     font-variant-numeric: tabular-nums;
     vertical-align: middle;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     background: var(--mv-surface-subtle);
     border: 1px solid var(--mv-divider);
     --mdc-icon-size: 14px;
@@ -701,9 +829,13 @@ export const MV_CHIP_STYLES = css`
     width: var(--mdc-icon-size, 14px);
     height: var(--mdc-icon-size, 14px);
     line-height: 1;
-    color: var(--secondary-text-color);
+    color: var(--secondary-text-color, #727272);
     transform: translateY(-1px);
     flex-shrink: 0;
+  }
+
+  :host(:dir(rtl)) .mv-chip .mv-drill-icon[icon="mdi:chevron-right"] {
+    transform: translateY(-1px) scaleX(-1);
   }
 
   button.mv-chip {
@@ -713,11 +845,17 @@ export const MV_CHIP_STYLES = css`
     transition: border-color 0.15s ease, background-color 0.15s ease;
   }
 
+  button.mv-chip:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
   /* WCAG 2.5.8 >= 24px interactive target floor for clickable compact chips. */
   button.mv-chip.is-compact {
     min-height: 24px;
   }
 
+  /* Declared before semantic modifiers at equal specificity so toned chips keep their status colors on hover. */
   .mv-chip:hover:where(button:not(:disabled)) {
     border-color: var(--primary-color, #03a9f4);
     background: var(--mv-hover-bg);
@@ -734,8 +872,8 @@ export const MV_CHIP_STYLES = css`
   }
 
   .mv-chip.is-warn {
-    background: color-mix(in srgb, var(--warning-color, #f59e0b) 13%, transparent);
-    border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 42%, transparent);
+    background: color-mix(in srgb, var(--warning-color, #ffa600) 13%, transparent);
+    border-color: color-mix(in srgb, var(--warning-color, #ffa600) 42%, transparent);
   }
 
   .mv-chip.is-warn ha-icon {
@@ -788,7 +926,7 @@ export const MV_KPI_TILE_STYLES = css`
     border-radius: var(--mv-radius-m);
     border: 1px solid var(--mv-divider);
     background: var(--mv-kpi-bg, var(--mv-surface-subtle));
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font-family: inherit;
     font-size: var(--mv-font-xs);
     line-height: 1.25;
@@ -804,14 +942,15 @@ export const MV_KPI_TILE_STYLES = css`
     cursor: default;
   }
 
+  /* Declared before .is-warn/.is-error at equal specificity so warning/error tiles keep their status colors on hover. */
   .mv-kpi-tile:hover:where(button:not(:disabled)) {
     background: var(--mv-hover-bg);
     border-color: color-mix(in srgb, var(--primary-color, #03a9f4) 45%, transparent);
   }
 
   .mv-kpi-tile.is-warn {
-    border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 48%, transparent);
-    background: color-mix(in srgb, var(--warning-color, #f59e0b) 10%, var(--mv-surface-subtle));
+    border-color: color-mix(in srgb, var(--warning-color, #ffa600) 48%, transparent);
+    background: color-mix(in srgb, var(--warning-color, #ffa600) 10%, var(--mv-surface-subtle));
   }
 
   .mv-kpi-tile.is-error {
@@ -823,7 +962,7 @@ export const MV_KPI_TILE_STYLES = css`
     font-size: var(--mv-font-m);
     font-weight: 700;
     line-height: 1.25;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font-variant-numeric: tabular-nums;
   }
 
@@ -861,25 +1000,33 @@ export const MV_DISCLOSURE_STYLES = css`
 
   .mv-disclosure-btn {
     appearance: none;
+    box-sizing: border-box;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
     width: 100%;
+    margin: 0;
     padding: 10px 12px;
     border: none;
     background: transparent;
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
     font-family: inherit;
     font-size: var(--mv-font-s);
     font-weight: 600;
+    line-height: var(--mv-lh-tight);
     cursor: pointer;
     text-align: start;
     transition: border-color 0.15s ease, background-color 0.15s ease;
   }
 
-  .mv-disclosure-btn:hover {
+  .mv-disclosure-btn:hover:not(:disabled) {
     background: var(--mv-hover-bg);
+  }
+
+  .mv-disclosure-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
 
   .mv-disclosure-btn:focus-visible {
@@ -892,11 +1039,18 @@ export const MV_DISCLOSURE_STYLES = css`
     align-items: center;
     gap: 8px;
     min-width: 0;
+    overflow-wrap: break-word;
   }
 
   .mv-disclosure-left > ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
     --mdc-icon-size: 18px;
-    color: var(--secondary-text-color);
+    line-height: 1;
+    color: var(--secondary-text-color, #727272);
     flex-shrink: 0;
   }
 
@@ -947,16 +1101,16 @@ export const MV_STATUS_TONE_STYLES = css`
   }
 
   ha-card.tone-blue {
-    --mv-status-accent: var(--info-color, #0288d1);
+    --mv-status-accent: var(--mv-supply-accent);
   }
   ha-card.tone-amber {
-    --mv-status-accent: var(--warning-color, #f59e0b);
+    --mv-status-accent: var(--mv-warn-accent);
   }
   ha-card.tone-red {
     --mv-status-accent: var(--error-color, #e53935);
   }
   ha-card.tone-grey {
-    --mv-status-accent: var(--disabled-text-color, #9e9e9e);
+    --mv-status-accent: var(--secondary-text-color, #727272);
   }
 `;
 
@@ -971,7 +1125,7 @@ export const MV_CROSS_BANNER_STYLES = css`
     border-radius: var(--mv-radius-m);
     border: 1px solid color-mix(in srgb, var(--mv-supply-color) 42%, transparent);
     background: color-mix(in srgb, var(--mv-supply-color) 10%, transparent);
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
   }
 
   .mv-cross-banner-info {
@@ -983,7 +1137,13 @@ export const MV_CROSS_BANNER_STYLES = css`
   }
 
   .mv-cross-banner-info ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 19px;
+    height: 19px;
     --mdc-icon-size: 19px;
+    line-height: 1;
     color: var(--mv-supply-accent);
     flex-shrink: 0;
     margin-top: 1px;
@@ -1000,7 +1160,8 @@ export const MV_CROSS_BANNER_STYLES = css`
     font-size: var(--mv-font-s);
     font-weight: 700;
     line-height: var(--mv-lh-tight);
-    color: var(--primary-text-color);
+    color: var(--primary-text-color, #212121);
+    overflow-wrap: anywhere;
   }
 
   .mv-cross-banner-flow {

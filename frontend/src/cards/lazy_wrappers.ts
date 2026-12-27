@@ -12,26 +12,103 @@ import { detectLang, isGermanLang } from "../shared/format.ts";
 import type { HomeAssistant } from "../types.ts";
 import {
   CARD_METAS,
+  type CardConfigForm,
   type CardMeta,
   type CardTagName,
   resolveCardSize,
   resolveGridOptions,
 } from "./meta.ts";
 
-interface LovelaceCardElement extends HTMLElement {
-  hass?: HomeAssistant;
+export interface LovelaceCardElement extends HTMLElement {
+  hass?: HomeAssistant | null;
   setConfig(config: Record<string, unknown>): void;
   getCardSize?(): number;
   getGridOptions?(): Record<string, unknown>;
 }
 
-interface LazyCardSpec extends CardMeta {
-  load: () => Promise<CustomElementConstructor>;
+export interface LazyCardSpec extends CardMeta {
+  readonly load: () => Promise<CustomElementConstructor>;
+}
+
+export interface LazyCardConstructor extends CustomElementConstructor {
+  getStubConfig(): Record<string, unknown>;
+  getConfigForm?: () => CardConfigForm;
 }
 
 const _LAZY_RETRY_COOLDOWN_MS = 15_000;
 
-export function createLazyCardClass(spec: LazyCardSpec): CustomElementConstructor {
+const _LAZY_ACCENT =
+  "color-mix(in srgb,var(--primary-color,#03a9f4) 68%,var(--primary-text-color,#212121))";
+
+const _LAZY_ERROR_STYLE =
+  `.mv-lazy-retry:hover:not(:disabled){border-color:${_LAZY_ACCENT};background:color-mix(in srgb,var(--primary-color,#03a9f4) 7%,transparent);}` +
+  `.mv-lazy-retry:focus-visible{outline:2px solid ${_LAZY_ACCENT};outline-offset:2px;}` +
+  ".mv-lazy-retry:disabled{opacity:0.6;cursor:wait;}";
+
+function _formatLoadError(err: unknown, de: boolean): string {
+  const fallback = de ? "Unbekannter Fehler" : "Unknown error";
+  try {
+    if (err instanceof Error) {
+      return err.message.trim() || err.name.trim() || fallback;
+    }
+    if (typeof err === "string") {
+      return err.trim() || fallback;
+    }
+    if (err && typeof err === "object" && "message" in err && typeof err.message === "string") {
+      return err.message.trim() || fallback;
+    }
+  } catch {
+    // Fall back to localized generic copy if error getters throw.
+  }
+  return fallback;
+}
+
+function _containsActiveElement(host: HTMLElement): boolean {
+  const root = host.getRootNode();
+  const active = "activeElement" in root ? root.activeElement : null;
+  return active instanceof Node && host.contains(active);
+}
+
+function _buildLoadErrorCard(
+  cardName: string,
+  err: unknown,
+  de: boolean,
+  onRetry: () => boolean,
+): { cardWrap: HTMLElement; retryBtn: HTMLButtonElement } {
+  const msg = _formatLoadError(err, de);
+  const cardWrap = document.createElement("ha-card");
+  cardWrap.style.cssText =
+    "display:block;box-sizing:border-box;padding:14px 16px;background:var(--ha-card-background,var(--card-background-color,#fff));color:var(--primary-text-color,#212121);";
+  const styleEl = document.createElement("style");
+  styleEl.textContent = _LAZY_ERROR_STYLE;
+  const box = document.createElement("div");
+  box.className = "mv-lazy-error";
+  box.setAttribute("role", "alert");
+  box.style.cssText =
+    "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 10px;border-radius:6px;background:color-mix(in srgb,var(--error-color,#e53935) 10%,transparent);border:1px solid color-mix(in srgb,var(--error-color,#e53935) 40%,transparent);border-inline-start:3px solid var(--error-color,#e53935);color:var(--primary-text-color,#212121);font-size:13px;line-height:1.45;";
+  const text = document.createElement("span");
+  text.style.cssText = "min-width:0;flex:1 1 160px;overflow-wrap:anywhere;";
+  text.textContent = de
+    ? `Laden von ${cardName} fehlgeschlagen: ${msg}`
+    : `Failed to load ${cardName}: ${msg}`;
+  const retryBtn = document.createElement("button");
+  retryBtn.type = "button";
+  retryBtn.className = "mv-lazy-retry";
+  retryBtn.textContent = de ? "Erneut versuchen" : "Retry";
+  retryBtn.style.cssText =
+    "appearance:none;box-sizing:border-box;margin:0;padding:6px 10px 4px;min-height:30px;border-radius:6px;border:1px solid color-mix(in srgb,var(--divider-color,rgba(127,127,127,0.24)) 84%,var(--primary-text-color,#212121));background:var(--ha-card-background,var(--card-background-color,#fff));color:var(--primary-text-color,#212121);font:inherit;font-size:12px;font-weight:600;line-height:1.2;cursor:pointer;flex-shrink:0;";
+  retryBtn.addEventListener("click", () => {
+    if (onRetry()) {
+      retryBtn.disabled = true;
+      retryBtn.setAttribute("aria-busy", "true");
+    }
+  });
+  box.append(text, retryBtn);
+  cardWrap.append(styleEl, box);
+  return { cardWrap, retryBtn };
+}
+
+export function createLazyCardClass(spec: LazyCardSpec): LazyCardConstructor {
   let pendingLoad: Promise<string> | null = null;
   const implTag = `${spec.tagName}-impl`;
 
@@ -40,31 +117,34 @@ export function createLazyCardClass(spec: LazyCardSpec): CustomElementConstructo
       return Promise.resolve(implTag);
     }
     if (!pendingLoad) {
-      pendingLoad = spec
-        .load()
-        .then((LoadedCtor) => {
-          if (!customElements.get(implTag)) {
-            class LazyCardImpl extends LoadedCtor {}
-            defineElementOnce(implTag, LazyCardImpl);
+      pendingLoad = (async () => {
+        try {
+          const LoadedCtor = await spec.load();
+          if (typeof LoadedCtor !== "function") {
+            throw new TypeError(
+              `Lazy card loader for "${spec.tagName}" did not return a constructor`,
+            );
           }
+          class LazyCardImpl extends LoadedCtor {}
+          defineElementOnce(implTag, LazyCardImpl);
           return implTag;
-        })
-        .catch((err: unknown) => {
+        } finally {
           pendingLoad = null;
-          throw err;
-        });
+        }
+      })();
     }
     return pendingLoad;
   };
 
-  const LazyClass = class MeltemLazyCard extends HTMLElement {
+  const LazyClass: LazyCardConstructor = class MeltemLazyCard extends HTMLElement {
     private _inner: LovelaceCardElement | null = null;
     private _config: Record<string, unknown> | undefined;
     private _hasConfig = false;
-    private _hass: HomeAssistant | undefined;
+    private _hass: HomeAssistant | null | undefined;
     private _loading = false;
     private _mountGen = 0;
     private _retryAfterMs = 0;
+    private _focusRetryOnError = false;
 
     static getStubConfig(): Record<string, unknown> {
       return spec.stubConfig();
@@ -77,20 +157,20 @@ export function createLazyCardClass(spec: LazyCardSpec): CustomElementConstructo
       if (this._inner) {
         this._inner.setConfig(config);
       } else {
-        void this._mountInner(true);
+        this._mountInner(true);
       }
     }
 
-    set hass(value: HomeAssistant | undefined) {
+    set hass(value: HomeAssistant | null | undefined) {
       this._hass = value;
       if (this._inner) {
         this._inner.hass = value;
       } else if (value) {
-        void this._mountInner(false);
+        this._mountInner(false);
       }
     }
 
-    get hass(): HomeAssistant | undefined {
+    get hass(): HomeAssistant | null | undefined {
       return this._inner ? this._inner.hass : this._hass;
     }
 
@@ -109,94 +189,89 @@ export function createLazyCardClass(spec: LazyCardSpec): CustomElementConstructo
     }
 
     connectedCallback(): void {
-      this.style.display = "block";
-      this._retryAfterMs = 0;
-      if (!this._inner) {
-        void this._mountInner(true);
+      if (!this.style.display) {
+        this.style.display = "block";
       }
+      this._retryAfterMs = 0;
+      this._mountInner(true);
     }
 
     disconnectedCallback(): void {
       this._mountGen += 1;
       this._loading = false;
+      this._focusRetryOnError = false;
     }
 
-    private async _mountInner(force = false): Promise<void> {
-      if (this._inner || this._loading) return;
-      if (!force && Date.now() < this._retryAfterMs) return;
+    private _mountInner(force: boolean): boolean {
+      if (!this.isConnected || this._inner || this._loading) return false;
+      if (!force && Date.now() < this._retryAfterMs) return false;
+      void this._loadAndMount();
+      return true;
+    }
+
+    private async _loadAndMount(): Promise<void> {
       const gen = ++this._mountGen;
       this._loading = true;
       try {
         const resolvedTag = await ensureImplRegistered();
-        if (this._inner || gen !== this._mountGen || !this.isConnected) return;
+        if (!this.isConnected || gen !== this._mountGen) return;
         const inner = document.createElement(resolvedTag) as LovelaceCardElement;
-        if (this._hasConfig && this._config !== undefined) {
-          inner.setConfig(this._config);
+        if (this._hasConfig) {
+          inner.setConfig(this._config as Record<string, unknown>);
         }
-        this.replaceChildren(inner);
         if (this._hass !== undefined) {
           inner.hass = this._hass;
         }
         this._inner = inner;
+        this.replaceChildren(inner);
         this._retryAfterMs = 0;
+        this._focusRetryOnError = false;
       } catch (err) {
-        if (gen !== this._mountGen || !this.isConnected) return;
+        if (!this.isConnected || gen !== this._mountGen) return;
+        this._inner = null;
         this._retryAfterMs = Date.now() + _LAZY_RETRY_COOLDOWN_MS;
-        const lang = detectLang(
-          this._hass,
-          typeof this._config?.language === "string" ? this._config.language : undefined,
-          undefined,
-          { includeBrowser: true },
-        );
-        const de = isGermanLang(lang);
-        const msg = err instanceof Error ? err.message : String(err);
-        const cardWrap = document.createElement("ha-card");
-        cardWrap.style.cssText =
-          "display:block;padding:12px 14px;background:var(--ha-card-background,var(--card-background-color,#fff));color:var(--primary-text-color);";
-        const styleEl = document.createElement("style");
-        styleEl.textContent =
-          ".mv-lazy-retry:hover{border-color:var(--primary-color,#03a9f4);background:color-mix(in srgb,var(--primary-color,#03a9f4) 7%,transparent);}.mv-lazy-retry:focus-visible{outline:2px solid var(--primary-color,#03a9f4);outline-offset:2px;}";
-        const box = document.createElement("div");
-        box.className = "mv-lazy-error";
-        box.setAttribute("role", "alert");
-        box.style.cssText =
-          "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 10px;border-radius:6px;background:color-mix(in srgb,var(--error-color,#e53935) 10%,transparent);border:1px solid color-mix(in srgb,var(--error-color,#e53935) 40%,transparent);border-inline-start:3px solid var(--error-color,#e53935);color:var(--primary-text-color);font-size:13px;line-height:1.4;";
-        const text = document.createElement("span");
-        text.style.cssText = "min-width:0;flex:1 1 160px;overflow-wrap:anywhere;";
-        const cardName = spec.cardName ? spec.cardName(lang) : spec.card.name;
-        text.textContent = de
-          ? `Laden von ${cardName} fehlgeschlagen: ${msg}`
-          : `Failed to load ${cardName}: ${msg}`;
-        const retryBtn = document.createElement("button");
-        retryBtn.type = "button";
-        retryBtn.className = "mv-lazy-retry";
-        retryBtn.textContent = de ? "Erneut versuchen" : "Retry";
-        retryBtn.style.cssText =
-          "padding:5px 10px;min-height:30px;border-radius:6px;border:1px solid var(--divider-color,rgba(127,127,127,0.36));background:var(--ha-card-background,var(--card-background-color,#fff));color:var(--primary-text-color);font:inherit;font-size:12px;font-weight:600;cursor:pointer;flex-shrink:0;";
-        retryBtn.addEventListener("click", () => {
-          this._retryAfterMs = 0;
-          void this._mountInner(true);
-        });
-        box.append(text, retryBtn);
-        cardWrap.append(styleEl, box);
-        this.replaceChildren(cardWrap);
+        this._renderError(err);
       } finally {
         if (gen === this._mountGen) {
           this._loading = false;
         }
       }
     }
+
+    private _renderError(err: unknown): void {
+      const shouldFocusRetry = this._focusRetryOnError || _containsActiveElement(this);
+      this._focusRetryOnError = false;
+      const lang = detectLang(
+        this._hass,
+        typeof this._config?.language === "string" ? this._config.language : undefined,
+        undefined,
+        { includeBrowser: true },
+      );
+      const de = isGermanLang(lang);
+      const cardName = spec.cardName ? spec.cardName(lang) : spec.card.name;
+      const { cardWrap, retryBtn } = _buildLoadErrorCard(cardName, err, de, () => {
+        this._focusRetryOnError = _containsActiveElement(this);
+        this._retryAfterMs = 0;
+        return this._mountInner(true);
+      });
+      this.replaceChildren(cardWrap);
+      if (shouldFocusRetry) {
+        retryBtn.focus();
+      }
+    }
   };
   if (spec.configForm) {
     const buildForm = spec.configForm;
-    (LazyClass as unknown as { getConfigForm: () => Record<string, unknown> }).getConfigForm = () =>
-      buildForm();
+    LazyClass.getConfigForm = () => buildForm();
   }
   return LazyClass;
 }
 
 export function registerLazyCard(spec: LazyCardSpec): void {
-  defineElementOnce(spec.tagName, createLazyCardClass(spec));
+  const registry = globalThis.customElements;
+  if (registry && !registry.get(spec.tagName)) {
+    defineElementOnce(spec.tagName, createLazyCardClass(spec));
+  }
   registerCustomCard(spec.card);
 }
 

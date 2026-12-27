@@ -6,7 +6,9 @@ Thanks for helping improve the Meltem Home Assistant integration.
 
 - This project talks to real Meltem Modbus hardware via the `M-WRG-GW` gateway.
 - Please be conservative with write behavior, timing, retries, and register handling.
-- Read [docs/dev/DEVELOPER.md](./docs/dev/DEVELOPER.md) for implementation notes.
+- Read [docs/dev/DEVELOPER.md](./docs/dev/DEVELOPER.md) for implementation notes
+  and [docs/dev/UI_STYLE_GUIDE.md](./docs/dev/UI_STYLE_GUIDE.md) before changing
+  dashboard views or custom cards.
 - Read [docs/dev/reference/](./docs/dev/reference/README.md) for the manufacturer reference
   and [docs/dev/MELTEM.md](./docs/dev/MELTEM.md) for observed hardware behavior.
 - Read [docs/dev/HARDWARE_BACKLOG.md](./docs/dev/HARDWARE_BACKLOG.md) before changing
@@ -16,13 +18,15 @@ Thanks for helping improve the Meltem Home Assistant integration.
 
 ## Development setup
 
-The integration targets Python `>= 3.14.2` and Home Assistant `2026.12.3`
-(lockfile-pinned in `uv.lock` via `pyproject.toml` `[dependency-groups]`):
+The integration targets Python `>= 3.14.2`, Node.js `26`, and Home Assistant
+`2026.12.3` (Python dependencies are lockfile-pinned in `uv.lock` via
+`pyproject.toml` `[dependency-groups]`):
 
 ```bash
 uv sync --frozen --group dev
-npm ci                             # Frontend TypeScript + Lit toolchain & Vitest
-source .venv/bin/activate          # Windows: .venv\Scripts\Activate.ps1
+npm ci                                        # Frontend TypeScript + Lit toolchain & Vitest
+npx playwright install --only-shell chromium  # One-time Chromium setup for make test-browser
+source .venv/bin/activate                     # Windows: .venv\Scripts\Activate.ps1
 ```
 
 The official `pytest-homeassistant` test helpers are pinned to the Home
@@ -39,7 +43,9 @@ Those tests are skipped on Windows.
 Run tests, formatting, lint, hygiene, type checks, and frontend checks with
 `make check` (`make check-ai` for compact output, `make check-changed` for
 affected scopes only, `make check-full` to include real-Chromium browser tests,
-or `make pre-push` for the fast 2–3 s sanity gate), or run targets individually:
+or `make pre-push` for the fast 2–3 s sanity gate — run `make install-hooks`
+once to wire it into your local Git `pre-push` hook), or run targets
+individually:
 
 ```bash
 pytest -n auto --dist worksteal
@@ -53,16 +59,25 @@ make docs-lint
 make test-browser
 ```
 
-After changing `frontend/src/`, `custom_components/meltem_ventilation/frontend/schemas.py`, or `locale/*.json` /
-`strings.json`, regenerate all derived artifacts and auto-format with
-`make sync` (runs `ws-types`, `i18n-sync`, `frontend-build`, and `format`).
+After changing `frontend/src/`,
+`custom_components/meltem_ventilation/frontend/schemas.py`, or
+`custom_components/meltem_ventilation/{locale/*.json,strings.json}`, regenerate
+derived artifacts and auto-format with `make sync` (runs `ws-types`,
+`i18n-sync`, `format`, and `frontend-build`). If you update brand artwork in
+`tools/generate_brand_assets.py`, regenerate SVGs and PNGs with
+`make brand-assets` (requires `rsvg-convert` and Pillow; verify with
+`make brand-assets-check`).
 
-CI runs the tests as `uv run --no-sync pytest -n auto --dist worksteal --cov --cov-report=term`,
-which fails below the coverage threshold configured in `pyproject.toml`. CI
-also runs Ruff, repository hygiene, `mypy --strict` across `custom_components`,
-`tests` and `tools`, `Frontend JS` (ws_types, i18n sync, Biome, TypeScript,
-non-mutating `build:check`, Vitest coverage, and Markdownlint), `Frontend Browser (Chromium)`,
-Hassfest, and Marketplace validation, gathered in `CI Gate`.
+CI (`.github/workflows/ci.yml`) runs the tests as
+`uv run --no-sync pytest -n auto --dist worksteal --cov --cov-report=term`,
+which fails below the branch coverage threshold configured in `pyproject.toml`
+(`>= 98%`). CI also runs Ruff, repository hygiene, strict `mypy`
+(`uv run --no-sync mypy` across `custom_components/meltem_ventilation`, `tests`,
+and `tools`), `Frontend JS` (`ws-types-check`, `i18n-check`, Biome, TypeScript,
+non-mutating `build:check`, `check:js-syntax`, Vitest per-file coverage from
+`vitest.config.ts`, and Markdownlint), `Frontend Browser (Chromium)`, Hassfest,
+and `Marketplace Validation`, gathered in `CI Gate` (plus CodeQL in
+`.github/workflows/codeql.yml` on public repositories).
 
 Useful focused test runs:
 
@@ -142,7 +157,7 @@ python -m tools.raw_requests --help
   the baud rate or the Modbus address of a unit.
 - The tools keep their own copy of the link settings in `tools/_link.py`;
   `tests/components/meltem_ventilation/test_tools.py` keeps it in line with
-  `const.py`.
+  `const.py` and `gateway_connection.py`.
 - `tools.raw_requests` continues after failed requests and prints their error
   counts. Its exit code is `1` if any request failed, including a partial
   failure; `0` means all requests succeeded.
@@ -161,6 +176,9 @@ python -m tools.raw_requests --help
   `docs/dev/HARDWARE_BACKLOG.md` or, without an HW item, in `docs/dev/MELTEM.md`;
   other documents summarise it and link there. See "Recording results" in
   [docs/dev/LIVE_GATEWAY_TESTS.md](./docs/dev/LIVE_GATEWAY_TESTS.md#recording-results).
+- Keep translations and card locales in parity (`strings.json`, non-English
+  `translations/*.json`, and `locale/*.json` under
+  `custom_components/meltem_ventilation/`) and run `make sync` afterward.
 - If you change release metadata, keep `custom_components/meltem_ventilation/manifest.json` (single source of truth for the version) and `CHANGELOG.md` in sync.
 
 ## Pull request expectations
@@ -169,19 +187,25 @@ python -m tools.raw_requests --help
   the latest `main`, open a pull request, wait for `CI Gate` to turn green, and
   squash-merge (deleting the branch afterward). CI (repository hygiene, Ruff,
   strict `mypy`, pytest with coverage gate, Frontend JS & Markdownlint,
-  Frontend Browser (Chromium), **Hassfest**, and **Marketplace validation**) runs on
-  every pull request and every push to `main`.
+  Frontend Browser (Chromium), **Hassfest**, and **Marketplace Validation**)
+  runs on every pull request (path-filtered by changed scope) and every push to
+  `main`. Optional helper: `python -m tools.ship_pr` (or `make ship`; pass
+  `--no-auto-merge` on forks or when auto-merge is not wanted) runs local
+  checks, pushes the branch, and opens or updates the PR via `gh`.
 - **One topic per pull request**, based on the latest `main`.
 - **Conventional Commits** for commit messages, for example
   `feat(fan): add airflow preset` or `fix(coordinator): respect request cap`.
 - **Local check:** run `make check-full` (or `make check` plus
   `make test-browser`) before opening the pull request; together they mirror CI.
-- **Tests:** Add or update tests for behavior changes; the coverage gate is in
-  `pyproject.toml`. Review changed snapshots line by line.
-- **Changelog & docs:** Add a user-facing entry to [CHANGELOG.md](./CHANGELOG.md)
-  and update the affected docs.
-- Fill in the pull request template: summary, why, hardware assumptions or
-  test setup, and logs or screenshots if setup, discovery, or entities change.
+- **Tests:** Add or update tests for behavior changes; coverage gates are
+  configured in `pyproject.toml` (Python) and `vitest.config.ts` (frontend).
+  Review changed snapshots line by line.
+- **Changelog & docs:** Add a user-facing entry under `## [Unreleased]` in
+  [CHANGELOG.md](./CHANGELOG.md) and update the affected docs.
+- Fill in the [pull request template](./.github/pull_request_template.md):
+  summary, why, hardware assumptions or test setup, and screenshots or redacted
+  logs (no app setup codes, tokens, or private details) if setup, discovery,
+  entities, or UI change.
 - **Releases** are handled by the maintainer: the version lives only in
   `custom_components/meltem_ventilation/manifest.json` and is bumped together
   with `CHANGELOG.md` via a `chore(release): …` pull request; after `CI` is

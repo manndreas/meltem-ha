@@ -197,6 +197,6 @@ matching names and descriptions; none of the documents states it.
 - **Intensive duration** is configurable from 0 to 240 min (ID 12). Any
   self-clearing of the intensive override (HW-1) therefore depends on this
   parameter, not on a fixed 15 min.
-- **Units for Modbus `42001` / `42002` / `42004` / `42005`**: the remote
-  control lists them in m³/h. On `M-WRG-II` the step is 1 m³/h, while the
-  Modbus manual specifies `%` with step 10.
+- **Units for Modbus `42001` / `42002` / `42004` / `42005` / `42007`**: the
+  remote control lists them in m³/h. On `M-WRG-II` the step is 1 m³/h, while
+  the Modbus manual specifies `%` with step 10.

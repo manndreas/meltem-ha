@@ -3,14 +3,19 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
+    "moduleDetection": "force",
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "strict": true,
+    "noImplicitOverride": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
+    "allowUnreachableCode": false,
+    "allowUnusedLabels": false,
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
     "useDefineForClassFields": false,
     "skipLibCheck": true,
     "isolatedModules": true
@@ -18,6 +23,7 @@
   "include": [
     "frontend/src/**/*.ts",
     "frontend/tests/**/*.ts",
+    "frontend/build.d.mts",
     "vitest.config.ts",
     "vitest.browser.config.ts"
   ]

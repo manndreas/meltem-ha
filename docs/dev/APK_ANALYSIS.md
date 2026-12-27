@@ -1067,8 +1067,8 @@ complex service tags for humidity/CO2 control, two-sensor control, fan
 calibration, frost protection and other functions. Their presence, labels,
 defaults and ranges in the catalog do not establish safe local write
 registers. This integration currently implements the documented local
-`42000..42005` setting writes; it does not implement the app's service-tag
-write protocol.
+`42000..42005` and optional `42007..42009` setting writes; it does not
+implement `42006` or the app's service-tag write protocol.
 
 #### Settings page layout
 
@@ -1754,9 +1754,12 @@ error fields. This has no visible effect once the first error check has run.
 ## Implications and open questions
 
 - Do not add local reads or writes for `409xx`, service tags, `41133`,
-  `42006..42009`, or gateway setup registers simply because they occur in
-  the app. Cloud register names, gateway addresses, tag numbers and
-  room-unit holding registers are different namespaces.
+  `42006`, or gateway setup registers simply because they occur in the
+  app (`42007..42009` are separately documented in
+  [reference/modbus.md](reference/modbus.md) and already exposed as
+  optional external-input `number` entities). Cloud register names,
+  gateway addresses, tag numbers and room-unit holding registers are
+  different namespaces.
 - Never read gateway `41030..41098`: the app writes a credential and the cloud
   binding there. Raw register diagnostics
   ([TODO-5](TODO.md#todo-5--raw-register-diagnostics)) must exclude that range

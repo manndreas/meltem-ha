@@ -18,7 +18,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Final
 
 from modbus_connection import (
     AcknowledgeError,
@@ -64,13 +64,16 @@ from .modbus_helpers import (
 )
 from .mode_codec import (
     CLEAR_INTENSIVE,
+    RAW_AIRFLOW_MAX,
     ModeRead,
+    ModeWrite,
     apply_mode_read,
     operating_mode_writes,
     preset_mode_writes,
     scale_raw_level_to_airflow,
 )
 from .models import (
+    EMPTY_ROOM_STATE,
     GatewayRfStatistics,
     ReadHealth,
     ReadJobOutcome,
@@ -83,24 +86,24 @@ from .models import (
 
 _LOGGER = logging.getLogger(__name__)
 
-_OPTIONAL_READ_BACKOFF_START_SECONDS = 30.0
-_OPTIONAL_READ_BACKOFF_MAX_SECONDS = 300.0
-_OPTIONAL_READ_BACKOFF_MAX_FAILURES = 5
-_COMPONENT_READ_BACKOFF_START_SECONDS = 10.0
-_COMPONENT_READ_BACKOFF_MAX_SECONDS = 60.0
-_COMPONENT_READ_BACKOFF_MAX_FAILURES = 4
+_OPTIONAL_READ_BACKOFF_START_SECONDS: Final = 30.0
+_OPTIONAL_READ_BACKOFF_MAX_SECONDS: Final = 300.0
+_OPTIONAL_READ_BACKOFF_MAX_FAILURES: Final = 5
+_COMPONENT_READ_BACKOFF_START_SECONDS: Final = 10.0
+_COMPONENT_READ_BACKOFF_MAX_SECONDS: Final = 60.0
+_COMPONENT_READ_BACKOFF_MAX_FAILURES: Final = 4
 
-_MODE_GROUPS: tuple[str, ...] = ("flow_control", "intensive")
-_MODE_ENTITY_KEYS: frozenset[str] = (
+_MODE_GROUPS: Final[tuple[str, ...]] = ("flow_control", "intensive")
+_MODE_ENTITY_KEYS: Final[frozenset[str]] = (
     READ_GROUP_ENTITY_KEYS["flow_control"] | READ_GROUP_ENTITY_KEYS["intensive"]
 )
 
 # Fields of 0/1 registers that ``RoomState`` holds as bool.
-_FLAG_FIELDS = frozenset(
+_FLAG_FIELDS: Final[frozenset[str]] = frozenset(
     {"error_status", "filter_change_due", "frost_protection_active", "rf_comm_status"}
 )
 
-_BRIDGE_RF_COMPONENTS = frozenset(
+_BRIDGE_RF_COMPONENTS: Final[frozenset[str]] = frozenset(
     {
         "rf_comm_status",
         "device_fault",
@@ -109,13 +112,15 @@ _BRIDGE_RF_COMPONENTS = frozenset(
         "rf_signal_strength",
     }
 )
-_OPTIONAL_DIAGNOSTIC_COMPONENTS = (_BRIDGE_RF_COMPONENTS - {"rf_comm_status"}) | {"fan_motor_hours"}
+_OPTIONAL_DIAGNOSTIC_COMPONENTS: Final[frozenset[str]] = (
+    _BRIDGE_RF_COMPONENTS - {"rf_comm_status"}
+) | {"fan_motor_hours"}
 
 # Each field with the component the -F and -FC profiles read it from. Those
 # components cover only the registers of the fitted sensors (HW-10). The
 # O/VOC-AUL profile reads every field from the merged ``air_quality`` block,
 # which also carries the two APK-only fields.
-_AIR_QUALITY_FIELDS: tuple[tuple[str, str, frozenset[str]], ...] = (
+_AIR_QUALITY_FIELDS: Final[tuple[tuple[str, str, frozenset[str]], ...]] = (
     ("humidity_extract_air", "extract_air_quality", HUMIDITY_PROFILES),
     ("co2_extract_air", "extract_air_quality", CO2_PROFILES),
     ("voc_extract_air", "air_quality", VOC_PROFILES),
@@ -124,9 +129,14 @@ _AIR_QUALITY_FIELDS: tuple[tuple[str, str, frozenset[str]], ...] = (
     ("voc_supply_air", "air_quality", VOC_PROFILES),
 )
 
+_ABSOLUTE_HUMIDITY_PAIRS: Final[tuple[tuple[str, str, str], ...]] = (
+    ("absolute_humidity_extract_air", "extract_air_temperature", "humidity_extract_air"),
+    ("absolute_humidity_supply_air", "supply_air_temperature", "humidity_supply_air"),
+)
+
 # Sensors that define a profile. Only the app's register map knows the other two
 # (docs/dev/MELTEM.md), so a placeholder there says nothing about the profile.
-PROFILE_SENSORS = frozenset(
+PROFILE_SENSORS: Final[frozenset[str]] = frozenset(
     {"humidity_extract_air", "humidity_supply_air", "co2_extract_air", "voc_supply_air"}
 )
 
@@ -144,7 +154,7 @@ def placeholder_sensors(room: RoomConfig) -> frozenset[str]:
     )
 
 
-_BackoffKey = tuple[int, str]
+type _BackoffKey = tuple[int, str]
 
 
 @dataclass(slots=True, frozen=True)
@@ -158,7 +168,7 @@ class _FieldRead:
 
 @dataclass(slots=True)
 class _ReadJob:
-    """Read errors of one room read, per read-health group."""
+    """Per-group outcome tracking for one room read."""
 
     errors: dict[str, str] = field(default_factory=dict)
     skipped_groups: set[str] = field(default_factory=set)
@@ -166,7 +176,6 @@ class _ReadJob:
     timeouts: set[str] = field(default_factory=set)
     # Set once the unit timed out; the rest of the job is skipped then.
     silent_error: ModbusError | None = None
-    had_answer: bool = False
     attempted_groups: set[str] = field(default_factory=set)
     value_groups: set[str] = field(default_factory=set)
     unit_success_groups: set[str] = field(default_factory=set)
@@ -333,14 +342,17 @@ class MeltemModbusClient:
             )
         return device
 
+    def _ensure_open(self) -> None:
+        if self._policy.closed:
+            raise MeltemConnectionError(f"Meltem gateway client on {self._port} was shut down")
+
     @asynccontextmanager
     async def _gateway_operation(
         self, description: str, *, slave: int | None = None
     ) -> AsyncIterator[None]:
         """Run one gateway operation and translate its errors."""
 
-        if self._policy.closed:
-            raise MeltemConnectionError(f"Meltem gateway client on {self._port} was shut down")
+        self._ensure_open()
         try:
             yield
         except MeltemModbusError:
@@ -360,6 +372,10 @@ class MeltemModbusClient:
             _LOGGER.exception("Unexpected error while %s", description)
             raise
 
+    # ------------------------------------------------------------------
+    #  Gateway operations
+    # ------------------------------------------------------------------
+
     async def _read_gateway[T](
         self, description: str, read: Callable[[MeltemGateway], Awaitable[T]]
     ) -> T:
@@ -372,39 +388,6 @@ class MeltemModbusClient:
         return await self._read_gateway(
             "reading gateway uptime", lambda gateway: gateway.async_read_uptime()
         )
-
-    async def async_read_room_app_setup_code(self, room: RoomConfig) -> str | None:
-        """Read one room's DataMatrix code without adding it to regular polling."""
-
-        async with self._gateway_operation(
-            f"reading app setup code for room {room.key}", slave=room.slave
-        ):
-            return await self._room_device(room).async_read_app_setup_code()
-
-    async def async_read_external_input_setting(self, room: RoomConfig, key: str) -> int:
-        """Read one documented external-input setting without changing it."""
-
-        if key not in EXTERNAL_INPUT_REGISTERS:
-            raise MeltemModbusError(f"Unknown external input setting {key!r}")
-        async with self._gateway_operation(f"reading {key} for room {room.key}", slave=room.slave):
-            register = self._room_device(room).external_input(key)
-            await register.async_update()
-        value = register.value
-        minimum, maximum, _step = EXTERNAL_INPUT_LIMITS[key]
-        if value is None or not minimum <= value <= maximum:
-            raise MeltemModbusError(f"Invalid {key} readback: {value}")
-        return int(value)
-
-    async def async_write_external_input_setting(
-        self, room: RoomConfig, key: str, value: int
-    ) -> int:
-        """Write one documented external-input setting register."""
-
-        stepped = normalize_external_input_setting(key, value)
-        async with self._gateway_operation(f"writing {key} for room {room.key}", slave=room.slave):
-            register = self._room_device(room).external_input(key)
-            await register.write("value", stepped)
-        return stepped
 
     async def async_read_gateway_node_count(self) -> int:
         """Read how many devices are registered with the gateway."""
@@ -441,6 +424,7 @@ class MeltemModbusClient:
         conflicting link configuration surfaces unchanged.
         """
 
+        self._ensure_open()
         gateway = self._gateway()
         async with self._gateway_operation(
             "validating the gateway", slave=DEFAULT_GATEWAY_DEVICE_ID
@@ -482,6 +466,32 @@ class MeltemModbusClient:
         async with self._gateway_operation(f"probing unit {slave}"):
             return await detect_slave_details(self._unit(slave))
 
+    # ------------------------------------------------------------------
+    #  Room reads
+    # ------------------------------------------------------------------
+
+    async def async_read_room_app_setup_code(self, room: RoomConfig) -> str | None:
+        """Read one room's DataMatrix code without adding it to regular polling."""
+
+        async with self._gateway_operation(
+            f"reading app setup code for room {room.key}", slave=room.slave
+        ):
+            return await self._room_device(room).async_read_app_setup_code()
+
+    async def async_read_external_input_setting(self, room: RoomConfig, key: str) -> int:
+        """Read one documented external-input setting without changing it."""
+
+        if key not in EXTERNAL_INPUT_REGISTERS:
+            raise MeltemModbusError(f"Unknown external input setting {key!r}")
+        async with self._gateway_operation(f"reading {key} for room {room.key}", slave=room.slave):
+            register = self._room_device(room).external_input(key)
+            await register.async_update()
+        value = register.value
+        minimum, maximum, _step = EXTERNAL_INPUT_LIMITS[key]
+        if value is None or not minimum <= value <= maximum:
+            raise MeltemModbusError(f"Invalid {key} readback: {value}")
+        return int(value)
+
     async def read_room_state(
         self,
         room: RoomConfig,
@@ -504,38 +514,35 @@ class MeltemModbusClient:
         tick. Values outside the plan are copied forward from ``previous_state``.
         """
 
-        previous_state = previous_state or RoomState()
-        refresh_plan = refresh_plan or RefreshPlan()
+        previous_state = EMPTY_ROOM_STATE if previous_state is None else previous_state
+        refresh_plan = RefreshPlan() if refresh_plan is None else refresh_plan
 
         async with self._gateway_operation(f"reading room {room.key}"):
+            if self._policy.read_delayed(room.slave):
+                return RoomRead(previous_state, ReadJobOutcome())
             device = self._room_device(room)
             job = _ReadJob()
             answered_before = self._policy.answered_requests
-            state = previous_state
-            if self._policy.read_delayed(room.slave):
-                job.skip(refresh_plan.read_groups())
-            else:
-                due = _due_fields(room, refresh_plan)
-                updated = await self._poll(device, _due_reads(due), job, slave=room.slave)
-                state = replace(previous_state, **_fresh_values(device, due, updated, job))
-                if refresh_plan.refresh_airflow:
-                    block = await self._read_mode_block(room, device, job)
-                    if block is not None or "airflow" in updated:
-                        state = apply_mode_read(room, state, block)
-            job.had_answer = self._policy.answered_requests > answered_before
-            group_health, recorded = _updated_read_health(room, previous_state, refresh_plan, job)
-            supported = frozenset(
-                group
-                for group in refresh_plan.read_groups()
-                if room.supports_any(READ_GROUP_ENTITY_KEYS[group])
-            )
+            due = _due_fields(room, refresh_plan)
+            updated = await self._poll(device, _due_reads(due), job, slave=room.slave)
+            fresh = _fresh_values(device, due, updated, job)
+            state = replace(previous_state, **fresh) if fresh else previous_state
+            if refresh_plan.refresh_airflow:
+                block = await self._read_mode_block(room, device, job)
+                if block is not None or "airflow" in updated:
+                    state = apply_mode_read(room, state, block)
+            answered = self._policy.answered_requests > answered_before
+            supported_groups = refresh_plan.read_groups_for(room)
+            health_updates = _updated_read_health(previous_state, supported_groups, job)
+            recorded = frozenset(health_updates)
+            supported = frozenset(supported_groups)
             return RoomRead(
-                replace(state, group_read_health=group_health),
+                state.with_read_health_updates(health_updates),
                 ReadJobOutcome(
                     attempted_groups=frozenset(job.attempted_groups) & supported,
                     recorded_groups=recorded,
                     errors={group: job.errors[group] for group in recorded if group in job.errors},
-                    answered=job.had_answer,
+                    answered=answered,
                     value_groups=frozenset(job.value_groups) & supported,
                     unit_success_groups=frozenset(job.unit_success_groups) & supported,
                     missing_sensor_values=frozenset(job.missing_sensor_values),
@@ -557,7 +564,7 @@ class MeltemModbusClient:
             readback = self._room_device(room).current_level_readback
             await readback.async_update()
             raw_level = readback.value
-        if raw_level is None or not 0 <= raw_level <= 200:
+        if raw_level is None or not 0 <= raw_level <= RAW_AIRFLOW_MAX:
             return None
         return scale_raw_level_to_airflow(room, int(raw_level))
 
@@ -572,15 +579,16 @@ class MeltemModbusClient:
         job: _ReadJob,
         finished_at: float,
     ) -> None:
-        if error is None:
-            if updated:
-                self._component_backoff.clear((slave, component))
-                if component not in _BRIDGE_RF_COMPONENTS:
-                    job.unit_success_groups.update(groups)
+        if updated:
+            job.attempted_groups.update(groups)
+            self._component_backoff.clear((slave, component))
+            if component not in _BRIDGE_RF_COMPONENTS:
+                job.unit_success_groups.update(groups)
             return
-        if isinstance(error, ReadQuarantinedError):
+        if error is None or isinstance(error, ReadQuarantinedError):
             job.skip(groups)
             return
+        job.attempted_groups.update(groups)
         job.record_error(groups, error)
         if isinstance(error, NO_ANSWER_ERRORS):
             job.silent_error = error
@@ -617,8 +625,6 @@ class MeltemModbusClient:
             active_reads[component] = groups
         if not active_reads:
             return set()
-        for groups in active_reads.values():
-            job.attempted_groups.update(groups)
 
         try:
             report = await device.async_poll(list(active_reads))
@@ -630,6 +636,7 @@ class MeltemModbusClient:
             job.silent_error = err
             for component, groups in active_reads.items():
                 self._component_backoff.clear((slave, component))
+                job.attempted_groups.update(groups)
                 job.record_error(groups, err)
             return set()
         finished_at = time.monotonic()
@@ -649,10 +656,21 @@ class MeltemModbusClient:
     #  Writes
     # ------------------------------------------------------------------
 
+    async def async_write_external_input_setting(
+        self, room: RoomConfig, key: str, value: int
+    ) -> int:
+        """Write one documented external-input setting register."""
+
+        stepped = normalize_external_input_setting(key, value)
+        async with self._gateway_operation(f"writing {key} for room {room.key}", slave=room.slave):
+            register = self._room_device(room).external_input(key)
+            await register.write("value", stepped)
+        return stepped
+
     async def write_level(self, room: RoomConfig, level: int) -> None:
         """Write off/manual mode and target level for one room."""
 
-        mode = OPERATION_MODE_OFF if level == 0 else OPERATION_MODE_MANUAL
+        mode = OPERATION_MODE_OFF if level <= 0 else OPERATION_MODE_MANUAL
         await self._write_mode_registers(
             room,
             "writing level",
@@ -729,7 +747,7 @@ class MeltemModbusClient:
         return stepped
 
     async def _write_mode_registers(
-        self, room: RoomConfig, action: str, *writes: tuple[str, int]
+        self, room: RoomConfig, action: str, *writes: ModeWrite
     ) -> None:
         """Write mode registers in order, then activate them with APPLY.
 
@@ -796,12 +814,15 @@ class MeltemModbusClient:
             return None
 
         status = device.mode_status
-        job.attempted_groups.update(_MODE_GROUPS)
         try:
             await status.async_update()
         except ModbusConnectionError:
             raise
+        except ReadQuarantinedError:
+            job.skip(_MODE_GROUPS)
+            return None
         except ModbusError as err:
+            job.attempted_groups.update(_MODE_GROUPS)
             if isinstance(err, NO_ANSWER_ERRORS):
                 job.silent_error = err
             elif isinstance(err, ModbusExceptionError):
@@ -809,6 +830,7 @@ class MeltemModbusClient:
             job.record_error(_MODE_GROUPS, err)
             return None
 
+        job.attempted_groups.update(_MODE_GROUPS)
         if (
             status.mode is None
             or status.current_level is None
@@ -998,10 +1020,7 @@ def _fresh_values(
         values[name] = coerced
         if coerced is not None and source.component not in _BRIDGE_RF_COMPONENTS:
             job.value_groups.add(source.group)
-    for result_key, temperature_key, humidity_key in (
-        ("absolute_humidity_extract_air", "extract_air_temperature", "humidity_extract_air"),
-        ("absolute_humidity_supply_air", "supply_air_temperature", "humidity_supply_air"),
-    ):
+    for result_key, temperature_key, humidity_key in _ABSOLUTE_HUMIDITY_PAIRS:
         temp_source = due.get(temperature_key)
         hum_source = due.get(humidity_key)
         if (temp_source is not None and temp_source.component in updated) or (
@@ -1018,32 +1037,25 @@ def _utcnow() -> datetime:
 
 
 def _updated_read_health(
-    room: RoomConfig,
     previous_state: RoomState,
-    refresh_plan: RefreshPlan,
+    supported_groups: tuple[str, ...],
     job: _ReadJob,
-) -> tuple[tuple[tuple[str, ReadHealth], ...], frozenset[str]]:
-    """Update health only for expected groups selected by this read plan.
+) -> dict[str, ReadHealth]:
+    """Return health updates for the supported groups selected by this read plan."""
 
-    Also returns the groups whose health this read recorded.
-    """
-
-    group_health = dict(previous_state.group_read_health)
-    recorded: set[str] = set()
+    updates: dict[str, ReadHealth] = {}
     now = _utcnow()
-    for group_key in refresh_plan.read_groups():
-        if not room.supports_any(READ_GROUP_ENTITY_KEYS[group_key]):
-            continue
-
+    now_monotonic = time.monotonic()
+    for group_key in supported_groups:
         error = job.errors.get(group_key)
         if error is not None:
-            group_health[group_key] = previous_state.read_health_for(group_key).failed(
+            updates[group_key] = previous_state.read_health_for(group_key).failed(
                 now, error, timed_out=group_key in job.timeouts
             )
-            recorded.add(group_key)
         elif group_key in job.attempted_groups and group_key not in job.skipped_groups:
-            group_health[group_key] = ReadHealth(
-                last_attempt=now, last_successful_read=now, last_success_monotonic=time.monotonic()
+            updates[group_key] = ReadHealth(
+                last_attempt=now,
+                last_successful_read=now,
+                last_success_monotonic=now_monotonic,
             )
-            recorded.add(group_key)
-    return tuple(sorted(group_health.items())), frozenset(recorded)
+    return updates

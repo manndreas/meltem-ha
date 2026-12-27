@@ -12,6 +12,16 @@ indent_size = 2
 indent_size = 4
 max_line_length = 100
 
+[*.{ts,mts,mjs,js}]
+max_line_length = 100
+
+[*.toml]
+indent_size = 4
+
+[Makefile]
+indent_style = tab
+indent_size = tab
+
 [*.md]
 # Two trailing spaces are used as intentional Markdown line breaks.
 trim_trailing_whitespace = false

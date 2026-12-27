@@ -6,16 +6,20 @@
 
 import type { ReactiveController, ReactiveControllerHost } from "lit";
 
-export type CardWidthHost = ReactiveControllerHost &
-  HTMLElement & {
-    readonly renderRoot: HTMLElement | DocumentFragment;
-  };
+/** Default horizontal `<ha-card>` padding (16px left + 16px right from `MV_CARD_CHROME_STYLES`). */
+const _CARD_HORIZONTAL_PADDING_PX = 32;
+
+export type CardWidthHost = ReactiveControllerHost & {
+  readonly clientWidth: number;
+  readonly renderRoot?: ParentNode | null;
+};
 
 export class CardWidthController implements ReactiveController {
   private readonly _host: CardWidthHost;
   private readonly _onWidthChange: (width: number) => void;
   private _observer: ResizeObserver | null = null;
   private _observedCard: Element | null = null;
+  private _connected = false;
   private _width = 0;
 
   constructor(host: CardWidthHost, onWidthChange: (width: number) => void) {
@@ -29,11 +33,8 @@ export class CardWidthController implements ReactiveController {
   }
 
   hostConnected(): void {
-    const hostW = this._host.clientWidth;
-    if (Number.isFinite(hostW) && hostW > 0) {
-      this._width = Math.max(0, hostW - 32);
-      this._onWidthChange(this._width);
-    }
+    this._connected = true;
+    this._applyWidth(this._host.clientWidth - _CARD_HORIZONTAL_PADDING_PX);
     this._syncObserver();
   }
 
@@ -42,32 +43,49 @@ export class CardWidthController implements ReactiveController {
   }
 
   hostDisconnected(): void {
+    this._connected = false;
     this._observer?.disconnect();
     this._observer = null;
     this._observedCard = null;
   }
 
-  private _syncObserver(): void {
-    const card = this._host.renderRoot?.querySelector("ha-card");
-    if (!card || card === this._observedCard) return;
+  private _applyWidth(width: number): void {
+    if (!Number.isFinite(width) || width <= 0 || width === this._width) return;
+    this._width = width;
+    this._onWidthChange(width);
+  }
 
-    if (typeof ResizeObserver === "undefined") {
-      this._observedCard = card;
+  private _handleEntries(entries: readonly ResizeObserverEntry[]): void {
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const entry = entries[i];
+      if (entry.target && entry.target !== this._observedCard) continue;
+      const width = entry.contentBoxSize?.[0]?.inlineSize ?? entry.contentRect?.width ?? 0;
+      this._applyWidth(width);
       return;
     }
+  }
+
+  private _syncObserver(): void {
+    if (!this._connected) return;
+    if (!this._observer && typeof ResizeObserver !== "function") return;
+
+    const card = this._host.renderRoot?.querySelector("ha-card") ?? null;
+    if (card === this._observedCard) return;
+
+    if (this._observer && this._observedCard) {
+      this._observer.unobserve(this._observedCard);
+      this._observedCard = null;
+    }
+    if (!card) return;
 
     if (!this._observer) {
-      this._observer = new ResizeObserver((entries) => {
-        const width = entries[entries.length - 1]?.contentRect.width ?? 0;
-        if (width > 0 && width !== this._width) {
-          this._width = width;
-          this._onWidthChange(width);
-        }
+      const observer = new ResizeObserver((entries) => {
+        if (this._observer !== observer) return;
+        this._handleEntries(entries);
       });
-    } else if (this._observedCard) {
-      this._observer.unobserve(this._observedCard);
+      this._observer = observer;
     }
-    this._observer.observe(card);
     this._observedCard = card;
+    this._observer.observe(card);
   }
 }

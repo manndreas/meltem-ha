@@ -10,65 +10,197 @@ import { detectLang, isGermanLang } from "../shared/format.ts";
 import type { CustomCardRegistration } from "../types.ts";
 
 const _DOCS_URL = "https://github.com/manndreas/meltem-ha/blob/main/docs/DASHBOARD.md";
-const _DEFAULT_GRID_OPTIONS: Readonly<Record<string, unknown>> = {
+
+type BilingualText = {
+  readonly en: string;
+  readonly de: string;
+};
+
+type FieldTextMap = Readonly<Record<string, BilingualText>>;
+
+export type HaFormSelector =
+  | { readonly boolean: Record<string, never> }
+  | { readonly text: Record<string, never> }
+  | {
+      readonly number: {
+        readonly min?: number;
+        readonly max?: number;
+        readonly step?: number;
+        readonly mode?: "box" | "slider";
+        readonly unit_of_measurement?: string;
+      };
+    }
+  | {
+      readonly select: {
+        readonly mode?: "dropdown" | "list";
+        readonly options: Array<{ readonly value: string; readonly label: string }>;
+      };
+    }
+  | {
+      readonly device: {
+        readonly filter?: { readonly integration: string };
+        readonly entity?: { readonly integration: string; readonly domain?: string };
+      };
+    }
+  | {
+      readonly entity: {
+        readonly integration?: string;
+        readonly domain?: string;
+      };
+    };
+
+export type HaFormField = {
+  readonly name: string;
+  readonly selector: HaFormSelector;
+};
+
+export type CardConfigForm = {
+  readonly schema: HaFormField[];
+  readonly computeLabel?: (schema: Readonly<{ name: string }>) => string;
+  readonly computeHelper?: (schema: Readonly<{ name: string }>) => string | undefined;
+};
+
+export type CardGridOptions = {
+  columns?: number | "full";
+  min_columns?: number;
+  max_columns?: number;
+  rows?: number | "auto";
+  min_rows?: number;
+  max_rows?: number;
+};
+
+export interface CardMeta<TTag extends string = string> {
+  readonly tagName: TTag;
+  readonly card: CustomCardRegistration;
+  readonly cardName?: (lang?: string) => string;
+  readonly stubConfig: () => Record<string, unknown>;
+  readonly configForm?: () => CardConfigForm;
+  readonly cardSize: number | ((config?: Readonly<Record<string, unknown>>) => number);
+  readonly gridOptions:
+    | Readonly<Record<string, unknown>>
+    | ((config?: Readonly<Record<string, unknown>>) => Readonly<Record<string, unknown>>);
+}
+
+const _DEFAULT_GRID_OPTIONS: Readonly<CardGridOptions> = Object.freeze({
   columns: "full",
   rows: "auto",
-};
+});
 
-const _UNIT_DEVICE_SELECTOR = {
-  device: {
-    filter: { integration: "meltem_ventilation" },
-    entity: { integration: "meltem_ventilation", domain: "fan" },
+const _TILE_GRID_OPTIONS: Readonly<CardGridOptions> = Object.freeze({
+  columns: 6,
+  min_columns: 6,
+  rows: "auto",
+});
+
+const _COMMON_LABELS: FieldTextMap = Object.freeze({
+  unit: {
+    en: "Ventilation unit (optional)",
+    de: "Lüftungsgerät (optional)",
   },
-};
-const _ENTITY_SELECTOR = { entity: { integration: "meltem_ventilation" } };
+  entity: {
+    en: "Unit entity (optional)",
+    de: "Geräte-Entität (optional)",
+  },
+  show_header: {
+    en: "Show card header",
+    de: "Kartenkopf anzeigen",
+  },
+  show_profile_badge: {
+    en: "Show unit profile",
+    de: "Geräteprofil anzeigen",
+  },
+  show_unit_badge: {
+    en: "Show unit name",
+    de: "Gerätenamen anzeigen",
+  },
+  room_navigation_enabled: {
+    en: "Enable room view links",
+    de: "Links zu Raumansichten aktivieren",
+  },
+});
 
-const _UNIT_FIELD = { name: "unit", selector: _UNIT_DEVICE_SELECTOR };
-const _ENTITY_FIELD = { name: "entity", selector: _ENTITY_SELECTOR };
-
-const _COMMON_LABELS_EN: Readonly<Record<string, string>> = {
-  unit: "Ventilation unit (optional)",
-  entity: "Unit entity (optional)",
-  show_header: "Show card header",
-  show_profile_badge: "Show unit profile",
-  show_unit_badge: "Show unit name",
-  room_navigation_enabled: "Enable room view links",
-};
-
-const _COMMON_LABELS_DE: Readonly<Record<string, string>> = {
-  unit: "Lüftungsgerät (optional)",
-  entity: "Geräte-Entität (optional)",
-  show_header: "Kartenkopf anzeigen",
-  show_profile_badge: "Geräteprofil anzeigen",
-  show_unit_badge: "Gerätenamen anzeigen",
-  room_navigation_enabled: "Links zu Raumansichten aktivieren",
-};
+const _COMMON_HELPERS: FieldTextMap = Object.freeze({
+  unit: {
+    en: "Select a Meltem ventilation unit, or leave blank to use the first configured unit.",
+    de: "Meltem-Lüftungsgerät wählen oder leer lassen, um das erste eingerichtete Gerät zu verwenden.",
+  },
+  entity: {
+    en: "Optional alternative to selecting a unit above — pick any entity belonging to that unit.",
+    de: "Optionale Alternative zur Geräteauswahl oben – beliebige Entität dieses Geräts wählen.",
+  },
+  room_navigation_enabled: {
+    en: "Links open room subviews on the Meltem dashboard. Disable on standalone dashboards to open entity details instead.",
+    de: "Verknüpft mit Raumansichten im Meltem-Dashboard. Auf eigenen Dashboards deaktivieren, um stattdessen Entitätsdetails zu öffnen.",
+  },
+});
 
 function _isEditorGerman(): boolean {
   return isGermanLang(detectLang(undefined, undefined, undefined, { includeBrowser: true }));
 }
 
-function _boolField(name: string): Record<string, unknown> {
+function _resolveBilingual(text: BilingualText, de: boolean): string {
+  return de ? text.de : text.en;
+}
+
+function _lookupFieldText(map: FieldTextMap | undefined, key: string): BilingualText | undefined {
+  return map && Object.hasOwn(map, key) ? map[key] : undefined;
+}
+
+function _unitField(): HaFormField {
+  return {
+    name: "unit",
+    selector: {
+      device: {
+        filter: { integration: "meltem_ventilation" },
+        entity: { integration: "meltem_ventilation", domain: "fan" },
+      },
+    },
+  };
+}
+
+function _entityField(): HaFormField {
+  return {
+    name: "entity",
+    selector: {
+      entity: { integration: "meltem_ventilation" },
+    },
+  };
+}
+
+function _boolField(name: string): HaFormField {
   return { name, selector: { boolean: {} } };
 }
 
-function _textField(name: string): Record<string, unknown> {
+function _textField(name: string): HaFormField {
   return { name, selector: { text: {} } };
+}
+
+function _numberField(
+  name: string,
+  options: {
+    readonly min?: number;
+    readonly max?: number;
+    readonly step?: number;
+    readonly mode?: "box" | "slider";
+    readonly unit_of_measurement?: string;
+  },
+): HaFormField {
+  return { name, selector: { number: { ...options } } };
 }
 
 function _selectField(
   name: string,
-  options: ReadonlyArray<readonly [string, string, string?]>,
+  options: ReadonlyArray<readonly [value: string, label: string | BilingualText]>,
   de: boolean,
-): Record<string, unknown> {
+): HaFormField {
   return {
     name,
     selector: {
       select: {
         mode: "dropdown",
-        options: options.map(([value, enLabel, deLabel]) => ({
+        options: options.map(([value, label]) => ({
           value,
-          label: de ? (deLabel ?? enLabel) : enLabel,
+          label: typeof label === "string" ? label : _resolveBilingual(label, de),
         })),
       },
     },
@@ -76,444 +208,495 @@ function _selectField(
 }
 
 function _makeComputeLabel(
-  enOverrides: Readonly<Record<string, string>> = {},
-  deOverrides: Readonly<Record<string, string>> = {},
-): (schema: { name: string }) => string {
-  return (schema: { name: string }): string => {
-    const de = _isEditorGerman();
-    const overrides = de ? deOverrides : enOverrides;
-    const common = de ? _COMMON_LABELS_DE : _COMMON_LABELS_EN;
-    return overrides[schema.name] ?? common[schema.name] ?? schema.name;
+  overrides?: FieldTextMap,
+): (schema: Readonly<{ name: string }>) => string {
+  return (schema) => {
+    const entry =
+      _lookupFieldText(overrides, schema.name) ?? _lookupFieldText(_COMMON_LABELS, schema.name);
+    return entry ? _resolveBilingual(entry, _isEditorGerman()) : schema.name;
   };
 }
 
-function _cardReg(
-  type: string,
-  enName: string,
-  enDescription: string,
-  deName: string,
-  deDescription: string,
-): CustomCardRegistration {
-  return {
-    type,
-    get name(): string {
-      return _isEditorGerman() ? deName : enName;
-    },
-    get description(): string {
-      return _isEditorGerman() ? deDescription : enDescription;
-    },
-    preview: true,
-    documentationURL: _DOCS_URL,
+function _makeComputeHelper(
+  overrides?: FieldTextMap,
+): (schema: Readonly<{ name: string }>) => string | undefined {
+  return (schema) => {
+    const entry =
+      _lookupFieldText(overrides, schema.name) ?? _lookupFieldText(_COMMON_HELPERS, schema.name);
+    return entry ? _resolveBilingual(entry, _isEditorGerman()) : undefined;
   };
 }
 
-function _cardNameResolver(enName: string, deName: string): (lang?: string) => string {
-  return (lang?: string): string =>
-    (lang !== undefined ? isGermanLang(lang) : _isEditorGerman()) ? deName : enName;
+interface CardMetaSpec<TTag extends string> {
+  readonly tagName: TTag;
+  readonly name: BilingualText;
+  readonly description: BilingualText;
+  readonly stubDefaults: Readonly<Record<string, unknown>>;
+  readonly schema: (de: boolean) => HaFormField[];
+  readonly labels?: FieldTextMap;
+  readonly helpers?: FieldTextMap;
+  readonly cardSize: number | ((config?: Readonly<Record<string, unknown>>) => number);
+  readonly gridOptions?:
+    | Readonly<CardGridOptions>
+    | ((config?: Readonly<Record<string, unknown>>) => Readonly<CardGridOptions>);
 }
 
-export interface CardMeta {
-  tagName: string;
-  card: CustomCardRegistration;
-  cardName?: (lang?: string) => string;
-  stubConfig: () => Record<string, unknown>;
-  configForm?: () => Record<string, unknown>;
-  cardSize: number | ((config?: Record<string, unknown>) => number);
-  gridOptions:
-    | Readonly<Record<string, unknown>>
-    | ((config?: Record<string, unknown>) => Readonly<Record<string, unknown>>);
+function _defineCardMeta<const TTag extends string>(spec: CardMetaSpec<TTag>): CardMeta<TTag> {
+  const { tagName, name, description, stubDefaults, schema, labels, helpers, cardSize } = spec;
+  const gridOptions = spec.gridOptions ?? _DEFAULT_GRID_OPTIONS;
+  const computeLabel = _makeComputeLabel(labels);
+  const computeHelper = _makeComputeHelper(helpers);
+
+  return Object.freeze({
+    tagName,
+    card: {
+      type: tagName,
+      get name(): string {
+        return _resolveBilingual(name, _isEditorGerman());
+      },
+      get description(): string {
+        return _resolveBilingual(description, _isEditorGerman());
+      },
+      preview: true,
+      documentationURL: _DOCS_URL,
+    },
+    cardName: (lang?: string): string => {
+      const trimmed = lang?.trim();
+      return _resolveBilingual(name, trimmed ? isGermanLang(trimmed) : _isEditorGerman());
+    },
+    stubConfig: () => ({
+      type: `custom:${tagName}`,
+      ...stubDefaults,
+    }),
+    configForm: () => ({
+      schema: schema(_isEditorGerman()),
+      computeLabel,
+      computeHelper,
+    }),
+    cardSize,
+    gridOptions,
+  });
+}
+
+function _normalizeConfig(
+  config: object | null | undefined,
+): Readonly<Record<string, unknown>> | undefined {
+  return config && typeof config === "object"
+    ? (config as Readonly<Record<string, unknown>>)
+    : undefined;
 }
 
 /** Resolve card height units for `meta` and optional Lovelace `config`. */
-export function resolveCardSize(meta: CardMeta, config?: object): number {
+export function resolveCardSize(meta: CardMeta, config?: object | null): number {
   return typeof meta.cardSize === "function"
-    ? meta.cardSize(config as Record<string, unknown> | undefined)
+    ? meta.cardSize(_normalizeConfig(config))
     : meta.cardSize;
 }
 
 /** Resolve Sections grid options for `meta` and optional Lovelace `config`. */
-export function resolveGridOptions(meta: CardMeta, config?: object): Record<string, unknown> {
+export function resolveGridOptions(
+  meta: CardMeta,
+  config?: object | null,
+): Record<string, unknown> {
   const opts =
     typeof meta.gridOptions === "function"
-      ? meta.gridOptions(config as Record<string, unknown> | undefined)
+      ? meta.gridOptions(_normalizeConfig(config))
       : meta.gridOptions;
   return { ...opts };
 }
 
-export const CARD_METAS = [
-  {
+export const CARD_METAS = Object.freeze([
+  _defineCardMeta({
     tagName: "meltem-room-card",
-    card: _cardReg(
-      "meltem-room-card",
-      "Meltem Room Ventilation",
-      "Native m³/h airflow control (coupled or split), quick modes, intensive override, sensor control, write-confirmation status, and air-quality metrics for one Meltem M-WRG unit.",
-      "Meltem Raumlüftung",
-      "Luftstromsteuerung in m³/h (gekoppelt oder getrennt), Schnellmodi, Intensivlüftung, Sensorregelung, Befehlsbestätigung und Luftqualitätswerte für ein Meltem-M-WRG-Gerät.",
-    ),
-    cardName: _cardNameResolver("Meltem Room Ventilation", "Meltem Raumlüftung"),
-    stubConfig: () => ({
-      type: "custom:meltem-room-card",
+    name: {
+      en: "Meltem Room Ventilation",
+      de: "Meltem Raumlüftung",
+    },
+    description: {
+      en: "Native m³/h airflow control (coupled or split), quick modes, intensive override, sensor control, write-confirmation status, and air-quality metrics for one Meltem M-WRG unit.",
+      de: "Luftstromsteuerung in m³/h (gekoppelt oder getrennt), Schnellmodi, Intensivlüftung, Sensorregelung, Befehlsbestätigung und Luftqualitätswerte für ein Meltem-M-WRG-Gerät.",
+    },
+    stubDefaults: {
       layout: "full",
       show_header: true,
       show_profile_badge: true,
       kpi_mode: "all",
-    }),
-    configForm: () => {
-      const de = _isEditorGerman();
-      return {
-        schema: [
-          _UNIT_FIELD,
-          _ENTITY_FIELD,
-          _selectField(
-            "layout",
-            [
-              ["full", "Full", "Vollständig"],
-              ["compact", "Compact", "Kompakt"],
-              ["tile", "Tile", "Kachel"],
-            ],
-            de,
-          ),
-          _boolField("show_header"),
-          _boolField("show_profile_badge"),
-          _selectField(
-            "kpi_mode",
-            [
-              ["all", "All metrics", "Alle Werte"],
-              [
-                "overview",
-                "Overview (room, humidity, CO₂/VOC)",
-                "Übersicht (Raum, Feuchte, CO₂/VOC)",
-              ],
-              ["air_quality", "Air quality only (CO₂/VOC)", "Nur Luftqualität (CO₂/VOC)"],
-              ["none", "Hidden", "Ausgeblendet"],
-            ],
-            de,
-          ),
-          _textField("navigation_path"),
+    },
+    schema: (de) => [
+      _unitField(),
+      _entityField(),
+      _selectField(
+        "layout",
+        [
+          ["full", { en: "Full", de: "Vollständig" }],
+          ["compact", { en: "Compact", de: "Kompakt" }],
+          ["tile", { en: "Tile", de: "Kachel" }],
         ],
-        computeLabel: _makeComputeLabel(
-          {
-            layout: "Card layout",
-            kpi_mode: "Air-quality & climate metrics",
-            navigation_path: "Room view path (optional)",
-          },
-          {
-            layout: "Kartenlayout",
-            kpi_mode: "Luftqualitäts- & Temperaturwerte",
-            navigation_path: "Pfad zur Raumansicht (optional)",
-          },
-        ),
-      };
+        de,
+      ),
+      _boolField("show_header"),
+      _boolField("show_profile_badge"),
+      _selectField(
+        "kpi_mode",
+        [
+          ["all", { en: "All metrics", de: "Alle Werte" }],
+          [
+            "overview",
+            {
+              en: "Overview (room, humidity, CO₂/VOC)",
+              de: "Übersicht (Raum, Feuchte, CO₂/VOC)",
+            },
+          ],
+          [
+            "air_quality",
+            {
+              en: "Air quality only (CO₂/VOC)",
+              de: "Nur Luftqualität (CO₂/VOC)",
+            },
+          ],
+          ["none", { en: "Hidden", de: "Ausgeblendet" }],
+        ],
+        de,
+      ),
+      _textField("navigation_path"),
+    ],
+    labels: {
+      layout: { en: "Card layout", de: "Kartenlayout" },
+      kpi_mode: {
+        en: "Air-quality & climate metrics",
+        de: "Luftqualitäts- & Klimawerte",
+      },
+      navigation_path: {
+        en: "Room view path (optional)",
+        de: "Pfad zur Raumansicht (optional)",
+      },
+    },
+    helpers: {
+      show_profile_badge: {
+        en: "Shown in the card header when using the Full layout.",
+        de: "Wird im Kartenkopf im Layout „Vollständig“ angezeigt.",
+      },
+      navigation_path: {
+        en: "Optional dashboard path (e.g. room-slave-2) opened when clicking the room header.",
+        de: "Optionaler Dashboard-Pfad (z.\u00a0B. room-slave-2), der beim Klick auf den Raumtitel geöffnet wird.",
+      },
     },
     cardSize: (config) => (config?.layout === "tile" ? 2 : config?.layout === "compact" ? 3 : 4),
     gridOptions: (config) =>
-      config?.layout === "tile"
-        ? { columns: 6, min_columns: 6, rows: "auto" }
-        : _DEFAULT_GRID_OPTIONS,
-  },
-  {
+      config?.layout === "tile" ? _TILE_GRID_OPTIONS : _DEFAULT_GRID_OPTIONS,
+  }),
+  _defineCardMeta({
     tagName: "meltem-house-control-card",
-    card: _cardReg(
-      "meltem-house-control-card",
-      "Meltem Whole-House Control",
-      "House-wide airflow balance gauge, total supply/extract flows, optional heat recovery summary, active cross-ventilation banner, house alerts, and all-unit quick modes.",
-      "Meltem Gesamtlüftung",
-      "Hausweite Luftstrombilanz, Gesamt-Zu- und Abluft, optionale Wärmerückgewinnung, aktives Querlüftungsbanner, Hinweise und Schnellsteuerung für alle Geräte.",
-    ),
-    cardName: _cardNameResolver("Meltem Whole-House Control", "Meltem Gesamtlüftung"),
-    stubConfig: () => ({
-      type: "custom:meltem-house-control-card",
+    name: {
+      en: "Meltem Whole-House Control",
+      de: "Meltem Gesamtlüftung",
+    },
+    description: {
+      en: "House-wide airflow balance gauge, total supply/extract flows, optional heat recovery summary, active cross-ventilation banner, house alerts, and all-unit quick modes.",
+      de: "Hausweite Luftstrombilanz, Gesamt-Zu- und Abluft, optionale Wärmerückgewinnung, aktives Querlüftungsbanner, Hinweise und Schnellsteuerung für alle Geräte.",
+    },
+    stubDefaults: {
       show_header: true,
-    }),
-    configForm: () => ({
-      schema: [
-        _boolField("show_header"),
-        _textField("cross_ventilation_path"),
-        _boolField("room_navigation_enabled"),
-      ],
-      computeLabel: _makeComputeLabel(
-        {
-          cross_ventilation_path: "Cross-ventilation view path (optional)",
-          room_navigation_enabled: "Enable room view links on alerts",
-        },
-        {
-          cross_ventilation_path: "Pfad zur Querlüftungsansicht (optional)",
-          room_navigation_enabled: "Links zu Raumansichten bei Hinweisen aktivieren",
-        },
-      ),
-    }),
+    },
+    schema: () => [
+      _boolField("show_header"),
+      _textField("cross_ventilation_path"),
+      _boolField("room_navigation_enabled"),
+    ],
+    labels: {
+      cross_ventilation_path: {
+        en: "Cross-ventilation view path (optional)",
+        de: "Pfad zur Querlüftungsansicht (optional)",
+      },
+    },
+    helpers: {
+      cross_ventilation_path: {
+        en: "Optional view path (e.g. cross-ventilation) for the Cross-ventilation Studio shortcut.",
+        de: "Optionaler Ansichtspfad (z.\u00a0B. cross-ventilation) für den Direktlink zum Querlüftungs-Studio.",
+      },
+      room_navigation_enabled: {
+        en: "Links alerts and filter warnings to room subviews on the Meltem dashboard. Disable on standalone dashboards to open entity details instead.",
+        de: "Verknüpft Hinweise und Filterwarnungen mit Raumansichten im Meltem-Dashboard. Auf eigenen Dashboards deaktivieren, um stattdessen Entitätsdetails zu öffnen.",
+      },
+    },
     cardSize: 3,
-    gridOptions: _DEFAULT_GRID_OPTIONS,
-  },
-  {
+  }),
+  _defineCardMeta({
     tagName: "meltem-cross-ventilation-card",
-    card: _cardReg(
-      "meltem-cross-ventilation-card",
-      "Meltem Cross-Ventilation Studio",
-      "Interactive supply/unchanged/extract room assignment with real-time frost-protection guards, live airflow distribution preview, direction swap, scene presets, and one-tap balanced return.",
-      "Meltem Querlüftungs-Studio",
-      "Interaktive Zuordnung von Zuluft, Unverändert und Abluft mit Frostschutzprüfung, Live-Verteilungsvorschau, Richtungsumkehr, Vorlagen und schneller Rückkehr zum ausgeglichenen Betrieb.",
-    ),
-    cardName: _cardNameResolver("Meltem Cross-Ventilation Studio", "Meltem Querlüftungs-Studio"),
-    stubConfig: () => ({
-      type: "custom:meltem-cross-ventilation-card",
+    name: {
+      en: "Meltem Cross-Ventilation Studio",
+      de: "Meltem Querlüftungs-Studio",
+    },
+    description: {
+      en: "Interactive supply/unchanged/extract room assignment with real-time frost-protection guards, live airflow distribution preview, direction swap, scene presets, and one-tap balanced return.",
+      de: "Interaktive Zuordnung von Zuluft, Unverändert und Abluft mit Frostschutzprüfung, Live-Verteilungsvorschau, Richtungsumkehr, Vorlagen und schneller Rückkehr zum ausgeglichenen Betrieb.",
+    },
+    stubDefaults: {
       show_header: true,
       default_airflow: 30,
       default_balance_airflow: true,
-    }),
-    configForm: () => ({
-      schema: [
-        _boolField("show_header"),
-        {
-          name: "default_airflow",
-          selector: { number: { min: 1, max: 100, step: 1, unit_of_measurement: "m³/h" } },
-        },
-        _boolField("default_balance_airflow"),
-      ],
-      computeLabel: _makeComputeLabel(
-        {
-          default_airflow: "Default airflow per unit (m³/h)",
-          default_balance_airflow: "Auto-balance total flow by default",
-        },
-        {
-          default_airflow: "Standard-Luftstrom pro Gerät (m³/h)",
-          default_balance_airflow: "Gesamt-Luftstrom standardmäßig ausgleichen",
-        },
-      ),
-    }),
+    },
+    schema: () => [
+      _boolField("show_header"),
+      _numberField("default_airflow", {
+        min: 1,
+        max: 100,
+        step: 1,
+        unit_of_measurement: "m³/h",
+      }),
+      _boolField("default_balance_airflow"),
+    ],
+    labels: {
+      default_airflow: {
+        en: "Default airflow per unit (m³/h)",
+        de: "Standard-Luftstrom pro Gerät (m³/h)",
+      },
+      default_balance_airflow: {
+        en: "Auto-balance total flow by default",
+        de: "Gesamtluftstrom standardmäßig ausgleichen",
+      },
+    },
+    helpers: {
+      default_balance_airflow: {
+        en: "Automatically balances total supply and extract airflow across uneven room groups.",
+        de: "Gleicht Gesamtzuluft und Gesamtabluft bei ungleich großen Raumgruppen automatisch aus.",
+      },
+    },
     cardSize: 5,
-    gridOptions: _DEFAULT_GRID_OPTIONS,
-  },
-  {
+  }),
+  _defineCardMeta({
     tagName: "meltem-heat-recovery-card",
-    card: _cardReg(
-      "meltem-heat-recovery-card",
-      "Meltem Heat Recovery Schematic",
-      "4-airstream heat exchanger diagram (outdoor, supply, extract, exhaust) with flow-proportional animation, sensible HRV efficiency tooltip, ΔT gain, dehumidification, and optional thermal metrics.",
-      "Meltem Wärmerückgewinnung",
-      "Wärmetauscher-Schema mit vier Luftströmen (Außen, Zuluft, Abluft, Fortluft), luftstromproportionaler Animation, WRG-Wirkungsgrad, Temperaturgewinn, Entfeuchtung und optionalen Wärmewerten.",
-    ),
-    cardName: _cardNameResolver("Meltem Heat Recovery Schematic", "Meltem Wärmerückgewinnung"),
-    stubConfig: () => ({
-      type: "custom:meltem-heat-recovery-card",
+    name: {
+      en: "Meltem Heat Recovery Schematic",
+      de: "Meltem Wärmerückgewinnung",
+    },
+    description: {
+      en: "4-airstream heat exchanger diagram (outdoor, supply, extract, exhaust) with flow-proportional animation, sensible HRV efficiency tooltip, ΔT gain, dehumidification, and optional thermal metrics.",
+      de: "Wärmetauscher-Schema mit vier Luftströmen (Außenluft, Zuluft, Abluft, Fortluft), luftstromproportionaler Animation, WRG-Wirkungsgrad, Temperaturgewinn, Entfeuchtung und optionalen Wärmewerten.",
+    },
+    stubDefaults: {
       show_header: true,
       show_unit_badge: true,
-    }),
-    configForm: () => ({
-      schema: [
-        _UNIT_FIELD,
-        _ENTITY_FIELD,
-        _boolField("show_header"),
-        _boolField("show_unit_badge"),
-        _boolField("room_navigation_enabled"),
-        _boolField("chart_sync_enabled"),
-      ],
-      computeLabel: _makeComputeLabel(
-        {
-          room_navigation_enabled: "Link unit name to room view",
-          chart_sync_enabled: "Show button to focus climate history chart",
-        },
-        {
-          room_navigation_enabled: "Gerätenamen mit Raumansicht verknüpfen",
-          chart_sync_enabled: "Schaltfläche für Klimaverlauf anzeigen",
-        },
-      ),
-    }),
+    },
+    schema: () => [
+      _unitField(),
+      _entityField(),
+      _boolField("show_header"),
+      _boolField("show_unit_badge"),
+      _boolField("room_navigation_enabled"),
+      _boolField("chart_sync_enabled"),
+    ],
+    labels: {
+      room_navigation_enabled: {
+        en: "Link unit name to room view",
+        de: "Gerätenamen mit Raumansicht verknüpfen",
+      },
+      chart_sync_enabled: {
+        en: "Show button to focus climate history chart",
+        de: "Schaltfläche für Klimaverlauf anzeigen",
+      },
+    },
+    helpers: {
+      room_navigation_enabled: {
+        en: "Links the unit name chip to its room subview when Show unit name is enabled.",
+        de: "Verknüpft den Gerätenamen mit der Raumansicht, wenn „Gerätenamen anzeigen“ aktiviert ist.",
+      },
+      chart_sync_enabled: {
+        en: "Shows a header button that selects this unit in a Climate History card on the same view.",
+        de: "Zeigt eine Schaltfläche im Kartenkopf, um dieses Gerät in einer Klimaverlauf-Karte derselben Ansicht auszuwählen.",
+      },
+    },
     cardSize: 4,
-    gridOptions: _DEFAULT_GRID_OPTIONS,
-  },
-  {
+  }),
+  _defineCardMeta({
     tagName: "meltem-climate-chart-card",
-    card: _cardReg(
-      "meltem-climate-chart-card",
-      "Meltem Climate & Ventilation History",
-      "Interactive 6h, 24h, 7d, and 30d Recorder trend charts for airflow, HRV temperatures, multi-room climate comparison, CO₂, VOC, humidity (% RH & g/m³), HRV efficiency, and optional thermal power.",
-      "Meltem Lüftungs- & Klimaverlauf",
-      "Interaktive Recorder-Verlaufsdiagramme (6 Std., 24 Std., 7 Tage, 30 Tage) für Luftstrom, WRG-Temperaturen, Raumklima-Vergleich, CO₂, VOC, Feuchte (% rF & g/m³), WRG-Wirkungsgrad und optionale Wärmeleistung.",
-    ),
-    cardName: _cardNameResolver(
-      "Meltem Climate & Ventilation History",
-      "Meltem Lüftungs- & Klimaverlauf",
-    ),
-    stubConfig: () => ({
-      type: "custom:meltem-climate-chart-card",
+    name: {
+      en: "Meltem Climate & Ventilation History",
+      de: "Meltem Lüftungs- & Klimaverlauf",
+    },
+    description: {
+      en: "Interactive 6h, 24h, 7d, and 30d Recorder trend charts for airflow, HRV temperatures, multi-room climate comparison, CO₂, VOC, humidity (% RH & g/m³), HRV efficiency, and optional thermal power.",
+      de: "Interaktive Recorder-Verlaufsdiagramme (6\u00a0Std., 24\u00a0Std., 7\u00a0Tage, 30\u00a0Tage) für Luftstrom, WRG-Temperaturen, Raumklima-Vergleich, CO₂, VOC, Feuchte (%\u00a0rF & g/m³), WRG-Wirkungsgrad und optionale Wärmeleistung.",
+    },
+    stubDefaults: {
+      scope: "room",
       default_metric: "airflow",
       default_range: "24h",
       show_header: true,
       show_profile_badge: true,
-    }),
-    configForm: () => {
-      const de = _isEditorGerman();
-      return {
-        schema: [
-          _selectField(
-            "scope",
-            [
-              ["room", "Single unit", "Einzelgerät"],
-              ["house", "Whole house", "Gesamtes Haus"],
-            ],
-            de,
-          ),
-          _UNIT_FIELD,
-          _ENTITY_FIELD,
-          _selectField(
-            "default_metric",
-            [
-              ["airflow", "Airflow", "Luftstrom"],
-              ["temp", "HRV temperatures", "WRG-Temperaturen"],
-              ["co2", "CO₂"],
-              ["voc", "VOC"],
-              ["humidity", "Humidity", "Feuchte"],
-              ["hrv", "HRV efficiency", "WRG-Wirkungsgrad"],
-              ["thermal", "Thermal power (optional)", "Wärmeleistung (optional)"],
-            ],
-            de,
-          ),
-          _selectField(
-            "default_range",
-            [
-              ["6h", "6 hours", "6\u00a0Stunden"],
-              ["24h", "24 hours", "24\u00a0Stunden"],
-              ["7d", "7 days", "7\u00a0Tage"],
-              ["30d", "30 days", "30\u00a0Tage"],
-            ],
-            de,
-          ),
-          _boolField("show_unit_selector"),
-          _boolField("show_profile_badge"),
-          _boolField("show_header"),
+    },
+    schema: (de) => [
+      _selectField(
+        "scope",
+        [
+          ["room", { en: "Single unit", de: "Einzelgerät" }],
+          ["house", { en: "Whole house", de: "Gesamtes Haus" }],
         ],
-        computeLabel: _makeComputeLabel(
-          {
-            scope: "Chart scope",
-            default_metric: "Default metric tab",
-            default_range: "Default time range",
-            show_unit_selector: "Show unit switcher in header",
-          },
-          {
-            scope: "Diagrammbereich",
-            default_metric: "Standard-Messwert",
-            default_range: "Standard-Zeitraum",
-            show_unit_selector: "Geräteauswahl im Kartenkopf anzeigen",
-          },
-        ),
-      };
+        de,
+      ),
+      _unitField(),
+      _entityField(),
+      _selectField(
+        "default_metric",
+        [
+          ["airflow", { en: "Airflow", de: "Luftstrom" }],
+          ["temp", { en: "Temperatures", de: "Temperaturen" }],
+          ["co2", "CO₂"],
+          ["voc", "VOC"],
+          ["humidity", { en: "Humidity", de: "Feuchte" }],
+          ["hrv", { en: "HRV efficiency", de: "WRG-Wirkungsgrad" }],
+          [
+            "thermal",
+            {
+              en: "Thermal power (optional)",
+              de: "Wärmeleistung (optional)",
+            },
+          ],
+        ],
+        de,
+      ),
+      _selectField(
+        "default_range",
+        [
+          ["6h", { en: "6 hours", de: "6\u00a0Stunden" }],
+          ["24h", { en: "24 hours", de: "24\u00a0Stunden" }],
+          ["7d", { en: "7 days", de: "7\u00a0Tage" }],
+          ["30d", { en: "30 days", de: "30\u00a0Tage" }],
+        ],
+        de,
+      ),
+      _boolField("show_header"),
+      _boolField("show_unit_selector"),
+      _boolField("show_profile_badge"),
+    ],
+    labels: {
+      scope: { en: "Chart scope", de: "Diagrammbereich" },
+      default_metric: { en: "Default metric tab", de: "Standard-Messwert" },
+      default_range: { en: "Default time range", de: "Standard-Zeitraum" },
+      show_unit_selector: {
+        en: "Show unit switcher",
+        de: "Geräteauswahl anzeigen",
+      },
+    },
+    helpers: {
+      unit: {
+        en: "Used when Chart scope is set to Single unit; leave blank to auto-select the first unit.",
+        de: "Wird bei Diagrammbereich „Einzelgerät“ verwendet; leer lassen für automatische Auswahl.",
+      },
+      show_unit_selector: {
+        en: "Lets you switch between individual units and whole-house view (requires 2+ units).",
+        de: "Ermöglicht den Wechsel zwischen Einzelgeräten und gesamtem Haus (ab 2 Geräten).",
+      },
     },
     cardSize: 4,
-    gridOptions: _DEFAULT_GRID_OPTIONS,
-  },
-  {
+  }),
+  _defineCardMeta({
     tagName: "meltem-climate-matrix-card",
-    card: _cardReg(
-      "meltem-climate-matrix-card",
-      "Meltem Room Climate Matrix",
-      "Compact live room-by-room comparison table showing airflow, temperature, relative humidity, CO₂/VOC, HRV efficiency, and dehumidification status across all configured Meltem M-WRG units.",
-      "Meltem Raumklima-Übersicht",
-      "Kompakte Vergleichstabelle aller eingerichteten Meltem-M-WRG-Geräte mit Luftstrom, Temperatur, relativer Feuchte, CO₂/VOC, WRG-Wirkungsgrad und Entfeuchtungsstatus.",
-    ),
-    cardName: _cardNameResolver("Meltem Room Climate Matrix", "Meltem Raumklima-Übersicht"),
-    stubConfig: () => ({
-      type: "custom:meltem-climate-matrix-card",
+    name: {
+      en: "Meltem Room Climate Matrix",
+      de: "Meltem Raumklima-Übersicht",
+    },
+    description: {
+      en: "Compact live room-by-room comparison table showing airflow, temperature, relative humidity, CO₂/VOC, HRV efficiency, and dehumidification status across all configured Meltem M-WRG units.",
+      de: "Kompakte Vergleichstabelle aller eingerichteten Meltem-M-WRG-Geräte mit Luftstrom, Temperatur, relativer Feuchte, CO₂/VOC, WRG-Wirkungsgrad und Entfeuchtungsstatus.",
+    },
+    stubDefaults: {
       show_header: true,
-    }),
-    configForm: () => ({
-      schema: [_boolField("show_header"), _boolField("room_navigation_enabled")],
-      computeLabel: _makeComputeLabel(),
-    }),
+    },
+    schema: () => [_boolField("show_header"), _boolField("room_navigation_enabled")],
     cardSize: 3,
-    gridOptions: _DEFAULT_GRID_OPTIONS,
-  },
-  {
+  }),
+  _defineCardMeta({
     tagName: "meltem-unit-settings-card",
-    card: _cardReg(
-      "meltem-unit-settings-card",
-      "Meltem Sensor Control & Input",
-      "Visual humidity and CO₂ sensor control curves with live markers, minimum ≤ maximum validation, batched Modbus-safe saving, and optional external 230 V input settings.",
-      "Meltem Sensorregelung & Steuereingang",
-      "Visuelle Feuchte- und CO₂-Regelkurven mit Live-Markierung, Grenzwertprüfung, gebündeltem Speichern über Modbus und optionalen Einstellungen für den externen 230-V-Steuereingang.",
-    ),
-    cardName: _cardNameResolver(
-      "Meltem Sensor Control & Input",
-      "Meltem Sensorregelung & Steuereingang",
-    ),
-    stubConfig: () => ({
-      type: "custom:meltem-unit-settings-card",
+    name: {
+      en: "Meltem Sensor Control & Input",
+      de: "Meltem Sensorregelung & Steuereingang",
+    },
+    description: {
+      en: "Visual humidity and CO₂ sensor control curves with live markers, minimum ≤ maximum validation, batched Modbus-safe saving, and optional external 230 V input settings.",
+      de: "Visuelle Feuchte- und CO₂-Regelkurven mit Live-Markierung, Grenzwertprüfung, gebündeltem Speichern über Modbus und optionalen Einstellungen für den externen 230-V-Steuereingang.",
+    },
+    stubDefaults: {
       show_header: true,
       show_unit_badge: true,
       show_profile_badge: true,
-    }),
-    configForm: () => ({
-      schema: [
-        _UNIT_FIELD,
-        _ENTITY_FIELD,
-        _boolField("show_header"),
-        _boolField("show_unit_badge"),
-        _boolField("show_profile_badge"),
-        _boolField("default_expand_curves"),
-      ],
-      computeLabel: _makeComputeLabel(
-        { default_expand_curves: "Expand control curves by default" },
-        { default_expand_curves: "Regelkurven standardmäßig aufklappen" },
-      ),
-    }),
+    },
+    schema: () => [
+      _unitField(),
+      _entityField(),
+      _boolField("show_header"),
+      _boolField("show_unit_badge"),
+      _boolField("show_profile_badge"),
+      _boolField("default_expand_curves"),
+    ],
+    labels: {
+      default_expand_curves: {
+        en: "Expand control curves by default",
+        de: "Regelkurven standardmäßig aufklappen",
+      },
+    },
+    helpers: {
+      default_expand_curves: {
+        en: "Keep humidity and CO₂ control curves expanded on load instead of starting collapsed.",
+        de: "Feuchte- und CO₂-Regelkurven beim Laden aufgeklappt statt eingeklappt anzeigen.",
+      },
+    },
     cardSize: (config) => (config?.default_expand_curves === true ? 6 : 3),
-    gridOptions: _DEFAULT_GRID_OPTIONS,
-  },
-  {
+  }),
+  _defineCardMeta({
     tagName: "meltem-filter-maintenance-card",
-    card: _cardReg(
-      "meltem-filter-maintenance-card",
-      "Meltem Filter Maintenance",
-      "Urgency-sorted filter replacement countdown with estimated due dates, usage progress bars, and optional operating and fan motor hours across all Meltem M-WRG units.",
-      "Meltem Filterwartung",
-      "Nach Dringlichkeit sortierter Filterwechsel-Countdown mit geschätztem Fälligkeitsdatum, Fortschrittsbalken und optionalen Betriebs- und Lüfterstunden aller Meltem-M-WRG-Geräte.",
-    ),
-    cardName: _cardNameResolver("Meltem Filter Maintenance", "Meltem Filterwartung"),
-    stubConfig: () => ({
-      type: "custom:meltem-filter-maintenance-card",
+    name: {
+      en: "Meltem Filter Maintenance",
+      de: "Meltem Filterwartung",
+    },
+    description: {
+      en: "Urgency-sorted filter replacement countdown with estimated due dates, usage progress bars, and optional operating and fan motor hours across all Meltem M-WRG units.",
+      de: "Nach Dringlichkeit sortierter Filterwechsel-Countdown mit geschätztem Fälligkeitsdatum, Fortschrittsbalken und optionalen Betriebs- und Lüfterstunden aller Meltem-M-WRG-Geräte.",
+    },
+    stubDefaults: {
       show_header: true,
-    }),
-    configForm: () => ({
-      schema: [_boolField("show_header"), _boolField("room_navigation_enabled")],
-      computeLabel: _makeComputeLabel(),
-    }),
+    },
+    schema: () => [_boolField("show_header"), _boolField("room_navigation_enabled")],
     cardSize: 3,
-    gridOptions: _DEFAULT_GRID_OPTIONS,
-  },
-  {
+  }),
+  _defineCardMeta({
     tagName: "meltem-system-health-card",
-    card: _cardReg(
-      "meltem-system-health-card",
-      "Meltem System & Modbus Health",
-      "Gateway Modbus link telemetry, expandable per-unit read-group and command health, optional cumulative diagnostics with confirmation before reset, and admin quick links.",
-      "Meltem System- & Modbus-Status",
-      "Gateway-Verbindungsstatus, aufklappbare Lesegruppen und Befehlsrückmeldungen je Gerät, optionale kumulative Diagnosezähler mit Rücksetzbestätigung sowie Schnelllinks.",
-    ),
-    cardName: _cardNameResolver("Meltem System & Modbus Health", "Meltem System- & Modbus-Status"),
-    stubConfig: () => ({
-      type: "custom:meltem-system-health-card",
+    name: {
+      en: "Meltem System & Modbus Health",
+      de: "Meltem System- & Modbus-Status",
+    },
+    description: {
+      en: "Gateway Modbus link telemetry, expandable per-unit read-group and command health, optional cumulative diagnostics with confirmation before reset, and admin quick links.",
+      de: "Gateway-Verbindungsstatus, aufklappbare Lesegruppen und Befehlsrückmeldungen je Gerät, optionale kumulative Diagnosezähler mit Rücksetzbestätigung sowie Schnelllinks.",
+    },
+    stubDefaults: {
       show_header: true,
-    }),
-    configForm: () => ({
-      schema: [
-        _boolField("show_header"),
-        _boolField("default_expand_diagnostics"),
-        _boolField("room_navigation_enabled"),
-      ],
-      computeLabel: _makeComputeLabel(
-        { default_expand_diagnostics: "Expand cumulative diagnostics by default" },
-        { default_expand_diagnostics: "Kumulative Diagnosezähler standardmäßig aufklappen" },
-      ),
-    }),
+    },
+    schema: () => [
+      _boolField("show_header"),
+      _boolField("default_expand_diagnostics"),
+      _boolField("room_navigation_enabled"),
+    ],
+    labels: {
+      default_expand_diagnostics: {
+        en: "Expand cumulative diagnostics by default",
+        de: "Kumulative Diagnosezähler standardmäßig aufklappen",
+      },
+    },
+    helpers: {
+      default_expand_diagnostics: {
+        en: "Expand the cumulative diagnostics section on load (requires enabled gateway counter entities).",
+        de: "Kumulative Diagnosezähler beim Laden aufklappen (erfordert aktivierte Gateway-Zähler-Entitäten).",
+      },
+    },
     cardSize: 5,
-    gridOptions: _DEFAULT_GRID_OPTIONS,
-  },
-] as const satisfies readonly CardMeta[];
+  }),
+] as const satisfies readonly CardMeta[]);
 
 export type CardTagName = (typeof CARD_METAS)[number]["tagName"];
 
 /** Look up `tagName` in `metas`; throws loudly on drift or typos. */
-export function findCardMeta(metas: readonly CardMeta[], tagName: string): CardMeta {
+export function findCardMeta<T extends CardMeta>(metas: readonly T[], tagName: string): T {
   const meta = metas.find((m) => m.tagName === tagName);
   if (!meta) throw new Error(`Unknown Meltem card tag: ${tagName}`);
   return meta;

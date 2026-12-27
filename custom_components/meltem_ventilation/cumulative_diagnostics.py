@@ -6,7 +6,8 @@ import logging
 import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
-from typing import Any
+from types import MappingProxyType
+from typing import Any, Final, Literal
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
@@ -18,16 +19,27 @@ from .device.transport import RequestOutcome
 
 _LOGGER = logging.getLogger(__name__)
 
-STORAGE_VERSION = 1
-STORAGE_KEY_PREFIX = f"{DOMAIN}_cumulative_diagnostics"
-SAVE_DELAY_SECONDS = 10.0
-SAVE_INTERVAL_SECONDS = 60.0
-REQUEST_FAILURE_CATEGORIES = ("no_answer", "modbus_exception", "other")
-WRITE_ISSUE_CATEGORIES = {
-    "failed": "send_failure",
-    "mismatch": "readback_mismatch",
-    "unconfirmed": "unconfirmed",
-}
+type RequestFailureCategory = Literal["no_answer", "modbus_exception", "other"]
+type WriteIssueCategory = Literal["send_failure", "readback_mismatch", "unconfirmed"]
+type ReadFailureCounters = dict[str, dict[str, int]]
+type WriteIssueCounters = dict[str, dict[str, dict[str, int]]]
+
+STORAGE_VERSION: Final = 1
+STORAGE_KEY_PREFIX: Final = f"{DOMAIN}_cumulative_diagnostics"
+SAVE_DELAY_SECONDS: Final = 10.0
+SAVE_INTERVAL_SECONDS: Final = 60.0
+REQUEST_FAILURE_CATEGORIES: Final[tuple[RequestFailureCategory, ...]] = (
+    "no_answer",
+    "modbus_exception",
+    "other",
+)
+WRITE_ISSUE_CATEGORIES: Final[Mapping[str, WriteIssueCategory]] = MappingProxyType(
+    {
+        "failed": "send_failure",
+        "mismatch": "readback_mismatch",
+        "unconfirmed": "unconfirmed",
+    }
+)
 
 
 class CumulativeDiagnostics:
@@ -48,7 +60,7 @@ class CumulativeDiagnostics:
         stored_failures = transport.get("request_failures")
         if not isinstance(stored_failures, Mapping):
             stored_failures = {}
-        self._request_failures = {
+        self._request_failures: dict[RequestFailureCategory, int] = {
             category: _count(stored_failures.get(category))
             for category in REQUEST_FAILURE_CATEGORIES
         }
@@ -57,8 +69,10 @@ class CumulativeDiagnostics:
             sum(self._request_failures.values()),
         )
         self._link_recycles = _count(transport.get("link_recycles"))
-        self._read_failures = _nested_counters(data.get("read_failures"))
-        self._write_issues = _nested_counters(data.get("write_issues"), depth=3)
+        self._read_failures: ReadFailureCounters = _load_counter_groups(data.get("read_failures"))
+        self._write_issues: WriteIssueCounters = _load_mapping(
+            data.get("write_issues"), _load_counter_groups
+        )
 
     @staticmethod
     def _create_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
@@ -100,6 +114,10 @@ class CumulativeDiagnostics:
         return sum(self._request_failures.values())
 
     @property
+    def successful_attempts(self) -> int:
+        return max(0, self._request_attempts - self.request_failures)
+
+    @property
     def link_recycles(self) -> int:
         return self._link_recycles
 
@@ -125,7 +143,9 @@ class CumulativeDiagnostics:
             return
         self._request_attempts += 1
         if outcome != "success":
-            category = outcome if outcome in self._request_failures else "other"
+            category: RequestFailureCategory = (
+                outcome if outcome in self._request_failures else "other"
+            )
             self._request_failures[category] += 1
         self._schedule_save()
 
@@ -142,7 +162,8 @@ class CumulativeDiagnostics:
 
         if self._closed:
             return
-        self._increment_nested(self._read_failures, room_key, group_key)
+        groups = self._read_failures.setdefault(room_key, {})
+        groups[group_key] = groups.get(group_key, 0) + 1
         self._schedule_save()
 
     def record_write_issue(self, room_key: str, write_key: str, status: str) -> None:
@@ -153,53 +174,63 @@ class CumulativeDiagnostics:
         category = WRITE_ISSUE_CATEGORIES.get(status)
         if category is None:
             return
-        self._increment_nested(self._write_issues, room_key, category, write_key)
+        commands = self._write_issues.setdefault(room_key, {}).setdefault(category, {})
+        commands[write_key] = commands.get(write_key, 0) + 1
         self._schedule_save()
 
     def sensor_value(self, key: str) -> int:
         """Return a cumulative total for a diagnostic sensor key."""
 
-        return {
-            "gateway_modbus_attempts_total": self.request_attempts,
-            "gateway_modbus_failures_total": self.request_failures,
-            "gateway_link_recycles_total": self.link_recycles,
-            "gateway_failed_read_groups_total": self.failed_read_groups,
-            "gateway_write_issues_total": self.write_issues,
-        }[key]
+        match key:
+            case "gateway_modbus_attempts_total":
+                return self._request_attempts
+            case "gateway_modbus_failures_total":
+                return self.request_failures
+            case "gateway_link_recycles_total":
+                return self._link_recycles
+            case "gateway_failed_read_groups_total":
+                return self.failed_read_groups
+            case "gateway_write_issues_total":
+                return self.write_issues
+            case _:
+                raise KeyError(key)
 
     def sensor_attributes(self, key: str) -> dict[str, object]:
         """Return the breakdown and period metadata for a diagnostic sensor."""
 
         attributes: dict[str, object] = {"period_started_at": self._period_started_at}
-        if key in ("gateway_modbus_attempts_total", "gateway_modbus_failures_total"):
-            attributes["failures_by_category"] = dict(self._request_failures)
-            attributes["successful_attempts"] = max(
-                0, self._request_attempts - self.request_failures
-            )
-        elif key == "gateway_failed_read_groups_total":
-            attributes["by_room_and_group"] = _copy_nested(self._read_failures)
-        elif key == "gateway_write_issues_total":
-            attributes["by_room_category_and_command"] = _copy_nested(self._write_issues)
+        match key:
+            case "gateway_modbus_attempts_total" | "gateway_modbus_failures_total":
+                attributes["failures_by_category"] = dict(self._request_failures)
+                attributes["successful_attempts"] = self.successful_attempts
+            case "gateway_failed_read_groups_total":
+                attributes["by_room_and_group"] = _copy_counter_groups(self._read_failures)
+            case "gateway_write_issues_total":
+                attributes["by_room_category_and_command"] = _copy_write_issues(self._write_issues)
         return attributes
 
     def diagnostics(self) -> dict[str, object]:
         """Return a detached snapshot for the diagnostics download."""
 
+        request_failures = self.request_failures
         return {
             "period_started_at": self._period_started_at,
             "transport": {
                 "request_attempts": self._request_attempts,
-                "request_failures": self.request_failures,
+                "request_failures": request_failures,
                 "request_failures_by_category": dict(self._request_failures),
-                "successful_attempts": max(0, self._request_attempts - self.request_failures),
+                "successful_attempts": max(0, self._request_attempts - request_failures),
                 "link_recycles": self._link_recycles,
             },
-            "read_failures": _copy_nested(self._read_failures),
-            "write_issues": _copy_nested(self._write_issues),
+            "read_failures": _copy_counter_groups(self._read_failures),
+            "write_issues": _copy_write_issues(self._write_issues),
         }
 
     def add_reset_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
         """Call ``listener`` whenever the cumulative counters are reset."""
+
+        if self._closed:
+            return lambda: None
 
         token = object()
         self._reset_listeners[token] = listener
@@ -213,10 +244,13 @@ class CumulativeDiagnostics:
         """Stop accepting late updates or scheduling delayed saves after unload."""
 
         self._closed = True
+        self._reset_listeners.clear()
 
     async def async_reset(self) -> None:
         """Clear all cumulative counters, start a new period, and persist immediately."""
 
+        if self._closed:
+            return
         self._period_started_at = dt_util.utcnow().isoformat()
         self._request_attempts = 0
         self._request_failures = dict.fromkeys(REQUEST_FAILURE_CATEGORIES, 0)
@@ -226,11 +260,17 @@ class CumulativeDiagnostics:
         try:
             await self.async_flush()
         finally:
-            for listener in tuple(self._reset_listeners.values()):
+            self._notify_reset_listeners()
+
+    def _notify_reset_listeners(self) -> None:
+        for listener in tuple(self._reset_listeners.values()):
+            try:
                 listener()
+            except Exception:
+                _LOGGER.exception("Failed to notify cumulative diagnostics reset listener")
 
     async def async_flush(self) -> None:
-        """Persist the latest snapshot during config-entry unload."""
+        """Persist the latest snapshot immediately."""
 
         self._last_save_scheduled_at = time.monotonic()
         await self._store.async_save(self._stored_data())
@@ -264,26 +304,19 @@ class CumulativeDiagnostics:
                 "request_failures": dict(self._request_failures),
                 "link_recycles": self._link_recycles,
             },
-            "read_failures": _copy_nested(self._read_failures),
-            "write_issues": _copy_nested(self._write_issues),
+            "read_failures": _copy_counter_groups(self._read_failures),
+            "write_issues": _copy_write_issues(self._write_issues),
         }
-
-    def _increment_nested(self, counters: dict[str, Any], *keys: str) -> None:
-        current = counters
-        for key in keys[:-1]:
-            current = current.setdefault(key, {})
-        current[keys[-1]] = current.get(keys[-1], 0) + 1
 
     @staticmethod
     def _valid_timestamp(value: object) -> str:
         if isinstance(value, str):
             try:
                 parsed = datetime.fromisoformat(value)
-            except ValueError:
-                pass
-            else:
                 if parsed.tzinfo is not None:
                     return parsed.astimezone(UTC).isoformat()
+            except ValueError, OverflowError:
+                pass
         return dt_util.utcnow().isoformat()
 
 
@@ -291,26 +324,31 @@ def _count(value: object) -> int:
     return value if is_strict_int(value) and value >= 0 else 0
 
 
-def _nested_counters(value: object, *, depth: int = 2) -> dict[str, Any]:
+def _load_mapping[T](value: object, load_value: Callable[[object], T]) -> dict[str, T]:
     if not isinstance(value, Mapping):
         return {}
-    counters: dict[str, Any] = {}
-    for key, item in value.items():
-        if not isinstance(key, str):
-            continue
-        if depth == 1:
-            count = _count(item)
-            if count:
-                counters[key] = count
-        else:
-            nested = _nested_counters(item, depth=depth - 1)
-            if nested:
-                counters[key] = nested
-    return counters
-
-
-def _copy_nested(value: Mapping[str, Any]) -> dict[str, Any]:
     return {
-        key: _copy_nested(item) if isinstance(item, Mapping) else item
+        key: loaded
         for key, item in value.items()
+        if isinstance(key, str) and (loaded := load_value(item))
     }
+
+
+def _load_counts(value: object) -> dict[str, int]:
+    return _load_mapping(value, _count)
+
+
+def _load_counter_groups(value: object) -> ReadFailureCounters:
+    return _load_mapping(value, _load_counts)
+
+
+def _copy_counter_groups(
+    groups: Mapping[str, Mapping[str, int]],
+) -> ReadFailureCounters:
+    return {room_key: dict(entries) for room_key, entries in groups.items()}
+
+
+def _copy_write_issues(
+    issues: Mapping[str, Mapping[str, Mapping[str, int]]],
+) -> WriteIssueCounters:
+    return {room_key: _copy_counter_groups(categories) for room_key, categories in issues.items()}

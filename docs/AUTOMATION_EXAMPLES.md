@@ -1,6 +1,6 @@
 # Automation examples
 
-Replace example entity IDs with the IDs from your Home Assistant instance.
+Replace example entity and device IDs with the IDs from your Home Assistant instance.
 
 ## Run intensive ventilation while a room is occupied
 
@@ -29,14 +29,14 @@ actions:
         sequence:
           - action: switch.turn_on
             target:
-              entity_id: switch.meltem_bathroom_intensive
+              entity_id: switch.meltem_bathroom_intensive_ventilation
       - conditions:
           - condition: trigger
             id: unoccupied
         sequence:
           - action: switch.turn_off
             target:
-              entity_id: switch.meltem_bathroom_intensive
+              entity_id: switch.meltem_bathroom_intensive_ventilation
 mode: single
 ```
 
@@ -86,28 +86,28 @@ mode: single
 The option values in YAML are lowercase (`low`, `medium`); they correspond to
 the `Low` and `Medium` choices shown in Home Assistant.
 
-## Notify when Read health reports a problem
+## Notify when Data health reports a problem
 
-The **Read health** binary sensor reports a problem (`on`) when a read group is
+The **Data health** binary sensor reports a problem (`on`) when a read group is
 stale or a recent command has failed, mismatched, or remained unconfirmed. This
 example waits five minutes before creating a persistent notification to avoid
 notifying on brief problems.
 
 ```yaml
-alias: Notify when Meltem read health needs attention
-description: Alert if Meltem read health reports a problem for five minutes.
+alias: Notify when Meltem data health needs attention
+description: Alert if Meltem data health reports a problem for five minutes.
 triggers:
   - trigger: state
-    entity_id: binary_sensor.meltem_bathroom_read_health
+    entity_id: binary_sensor.meltem_bathroom_data_health
     to: "on"
     for: "00:05:00"
 conditions: []
 actions:
   - action: persistent_notification.create
     data:
-      title: Meltem read health
+      title: Meltem data health
       message: >-
-        Read health has reported a problem for five minutes. Check the entity
+        Data health has reported a problem for five minutes. Check the entity
         attributes and download the integration diagnostics.
 mode: single
 ```
@@ -170,12 +170,13 @@ mode: single
 ## Quiet bathroom switch trigger overnight
 
 If a bathroom light switch is wired to the unit's external control input,
-enable the **External control input airflow** number entity on that device to
-lower the triggered airflow overnight and restore it in the morning.
+enable the **External control input level** number entity (`10–100 %`, step
+`10 %`) on that device to lower the triggered level overnight and restore it in
+the morning.
 
 ```yaml
-alias: Quiet external switch airflow at night
-description: Reduce external control input airflow overnight.
+alias: Quiet external switch level at night
+description: Reduce external control input level overnight.
 triggers:
   - trigger: time
     at: "22:30:00"
@@ -192,7 +193,7 @@ actions:
         sequence:
           - action: number.set_value
             target:
-              entity_id: number.meltem_bathroom_external_control_input_airflow
+              entity_id: number.meltem_bathroom_external_control_input_level
             data:
               value: 20
       - conditions:
@@ -201,7 +202,7 @@ actions:
         sequence:
           - action: number.set_value
             target:
-              entity_id: number.meltem_bathroom_external_control_input_airflow
+              entity_id: number.meltem_bathroom_external_control_input_level
             data:
               value: 60
 mode: single

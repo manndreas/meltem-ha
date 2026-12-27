@@ -6,16 +6,32 @@ constants without pulling in Home Assistant at runtime.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import Final
+
 from homeassistant.const import Platform
 
-from .const import ENTITY_DOMAIN_BY_KEY, GATEWAY_ENTITY_DOMAIN_BY_KEY, PLATFORM_DOMAINS
+from . import const
 
-PLATFORMS: list[Platform] = [Platform(domain) for domain in PLATFORM_DOMAINS]
+__all__ = [
+    "ENTITY_PLATFORM_BY_KEY",
+    "GATEWAY_ENTITY_PLATFORM_BY_KEY",
+    "PLATFORMS",
+]
 
-GATEWAY_ENTITY_PLATFORM_BY_KEY: dict[str, Platform] = {
-    key: Platform(domain) for key, domain in GATEWAY_ENTITY_DOMAIN_BY_KEY.items()
-}
+_PLATFORM_BY_DOMAIN: Final[Mapping[const.EntityDomain, Platform]] = MappingProxyType(
+    {domain: Platform(domain) for domain in const.PLATFORM_DOMAINS}
+)
 
-ENTITY_PLATFORM_BY_KEY: dict[str, Platform] = {
-    key: Platform(domain) for key, domain in ENTITY_DOMAIN_BY_KEY.items()
-}
+PLATFORMS: Final[tuple[Platform, ...]] = tuple(
+    _PLATFORM_BY_DOMAIN[domain] for domain in const.PLATFORM_DOMAINS
+)
+
+GATEWAY_ENTITY_PLATFORM_BY_KEY: Final[Mapping[str, Platform]] = MappingProxyType(
+    {key: _PLATFORM_BY_DOMAIN[domain] for key, domain in const.GATEWAY_ENTITY_DOMAIN_BY_KEY.items()}
+)
+
+ENTITY_PLATFORM_BY_KEY: Final[Mapping[str, Platform]] = MappingProxyType(
+    {key: _PLATFORM_BY_DOMAIN[domain] for key, domain in const.ENTITY_DOMAIN_BY_KEY.items()}
+)

@@ -3,59 +3,118 @@
  *
  * Primarily dispatches Home Assistant's native `hass-notification` event so
  * confirmations appear in HA's own snackbar. Outside HA's shell, renders a
- * lightweight floating fallback toast in `document.body`.
+ * lightweight floating fallback toast in the host's document.
  */
 
 import { unrefTimer } from "./shared/timer.ts";
 
-type ToastKind = "info" | "success" | "warning" | "error";
+export type ToastKind = "info" | "success" | "warning" | "error";
 
-interface ToastOptions {
+export interface ToastOptions {
   durationMs?: number;
   host?: EventTarget | null;
   kind?: ToastKind;
   disableFallback?: boolean;
 }
 
-const DEFAULT_TOAST_DURATION_MS = 4000;
-const FALLBACK_TOAST_ID = "mv-fallback-toast";
-
-let _fallbackTimer: ReturnType<typeof setTimeout> | null = null;
-
-function _hasHomeAssistantShell(): boolean {
-  if (typeof document === "undefined") return false;
-  return Boolean(document.querySelector("home-assistant"));
+export interface HassNotificationDetail {
+  message: string;
+  duration: number;
 }
 
-export function dismissFallbackToast(): void {
+const DEFAULT_TOAST_DURATION_MS = 4000;
+const FALLBACK_TOAST_ID = "mv-fallback-toast";
+const DOCUMENT_NODE = 9;
+
+/**
+ * WCAG 2.1 AA accent mixes aligned with `MV_TOKENS` (`styles/tokens.ts`):
+ * darken bright HA accents on light surfaces and brighten them on dark surfaces.
+ */
+const TOAST_ACCENTS: Readonly<Record<ToastKind, string>> = {
+  info: "color-mix(in srgb, var(--primary-color, #03a9f4) 68%, var(--primary-text-color, #f5f5f5))",
+  success:
+    "color-mix(in srgb, var(--success-color, #10b981) 72%, var(--primary-text-color, #f5f5f5))",
+  warning:
+    "color-mix(in srgb, var(--warning-color, #ffa600) 64%, var(--primary-text-color, #f5f5f5))",
+  error: "var(--error-color, #e53935)",
+};
+
+let _fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+let _activeToastEl: HTMLDivElement | null = null;
+let _cleanupKeydown: (() => void) | null = null;
+
+function _isNode(target: EventTarget): target is Node {
+  const candidate = target as Partial<Node>;
+  return typeof candidate.nodeType === "number" && typeof candidate.isConnected === "boolean";
+}
+
+function _resolveHostDocument(host: EventTarget | null | undefined): Document | null {
+  if (host) {
+    if (_isNode(host)) {
+      return host.nodeType === DOCUMENT_NODE ? (host as Document) : host.ownerDocument;
+    }
+    const doc = (host as Partial<Window>).document;
+    if (doc && typeof doc.querySelector === "function") {
+      return doc;
+    }
+  }
+  return typeof document !== "undefined" ? document : null;
+}
+
+function _resolveCustomEventCtor(targetWindow: Window | null): typeof CustomEvent | null {
+  const winCtor = (targetWindow as { CustomEvent?: typeof CustomEvent } | null)?.CustomEvent;
+  if (typeof winCtor === "function") return winCtor;
+  return typeof CustomEvent === "function" ? CustomEvent : null;
+}
+
+function _hasHomeAssistantShell(doc: Document | null): boolean {
+  if (doc?.querySelector("home-assistant")) return true;
+  if (typeof document !== "undefined" && doc !== document) {
+    return Boolean(document.querySelector("home-assistant"));
+  }
+  return false;
+}
+
+function _dismissFallbackToast(extraDoc?: Document | null): void {
   if (_fallbackTimer !== null) {
     clearTimeout(_fallbackTimer);
     _fallbackTimer = null;
   }
-  if (typeof document !== "undefined") {
+  if (_cleanupKeydown !== null) {
+    _cleanupKeydown();
+    _cleanupKeydown = null;
+  }
+  if (_activeToastEl !== null) {
+    _activeToastEl.remove();
+    _activeToastEl = null;
+  }
+  extraDoc?.getElementById(FALLBACK_TOAST_ID)?.remove();
+  if (typeof document !== "undefined" && extraDoc !== document) {
     document.getElementById(FALLBACK_TOAST_ID)?.remove();
   }
 }
 
-function _renderFallbackToast(message: string, kind: ToastKind, durationMs: number): void {
-  if (typeof document === "undefined" || !document.body) return;
-  dismissFallbackToast();
+export function dismissFallbackToast(): void {
+  _dismissFallbackToast();
+}
 
-  const el = document.createElement("div");
+function _renderFallbackToast(
+  doc: Document | null,
+  message: string,
+  kind: ToastKind,
+  durationMs: number,
+): void {
+  if (!doc?.body) return;
+  _dismissFallbackToast(doc);
+
+  const el = doc.createElement("div");
+  const isError = kind === "error";
   el.id = FALLBACK_TOAST_ID;
   el.className = `mv-fallback-toast is-${kind}`;
-  el.setAttribute("role", "status");
-  el.setAttribute("aria-live", "polite");
+  el.setAttribute("role", isError ? "alert" : "status");
+  el.setAttribute("aria-live", isError ? "assertive" : "polite");
+  el.setAttribute("aria-atomic", "true");
   el.textContent = message;
-
-  const accent =
-    kind === "success"
-      ? "var(--success-color, #2e7d32)"
-      : kind === "warning"
-        ? "var(--warning-color, #ed6c02)"
-        : kind === "error"
-          ? "var(--error-color, #d32f2f)"
-          : "var(--primary-color, #03a9f4)";
 
   el.style.cssText = [
     "position: fixed",
@@ -63,26 +122,101 @@ function _renderFallbackToast(message: string, kind: ToastKind, durationMs: numb
     "left: 50%",
     "transform: translateX(-50%)",
     "z-index: 9999",
+    "box-sizing: border-box",
     "max-width: min(92vw, 460px)",
     "padding: 10px 16px",
     "border-radius: 10px",
-    "background: var(--card-background-color, #1f242c)",
+    "background: var(--ha-card-background, var(--card-background-color, #1f242c))",
     "color: var(--primary-text-color, #f5f5f5)",
-    `border-inline-start: 4px solid ${accent}`,
+    "border-width: 1px",
+    "border-style: solid",
+    "border-color: var(--divider-color, rgba(255, 255, 255, 0.14))",
+    `border-inline-start: 4px solid ${TOAST_ACCENTS[kind]}`,
     "box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28)",
-    "font-size: 0.875rem",
-    "line-height: 1.4",
+    "font-size: var(--ha-font-size-m, 0.875rem)",
+    "line-height: var(--ha-line-height-normal, 1.45)",
+    "overflow-wrap: anywhere",
     "pointer-events: auto",
+    "cursor: pointer",
   ].join("; ");
 
-  document.body.appendChild(el);
+  const dismissIfCurrent = (): void => {
+    if (_activeToastEl === el) {
+      _dismissFallbackToast(doc);
+    }
+  };
 
-  if (durationMs > 0 && typeof setTimeout === "function") {
-    _fallbackTimer = setTimeout(() => {
-      _fallbackTimer = null;
-      el.remove();
-    }, durationMs);
-    unrefTimer(_fallbackTimer);
+  el.addEventListener("click", dismissIfCurrent);
+
+  const onKeyDown = (ev: KeyboardEvent): void => {
+    if (
+      ev.key !== "Escape" ||
+      ev.defaultPrevented ||
+      ev.isComposing ||
+      ev.repeat ||
+      ev.altKey ||
+      ev.ctrlKey ||
+      ev.metaKey ||
+      ev.shiftKey
+    ) {
+      return;
+    }
+    dismissIfCurrent();
+  };
+
+  doc.body.appendChild(el);
+  _activeToastEl = el;
+  doc.addEventListener("keydown", onKeyDown);
+  _cleanupKeydown = () => {
+    doc.removeEventListener("keydown", onKeyDown);
+  };
+
+  if (durationMs > 0) {
+    _fallbackTimer = unrefTimer(setTimeout(dismissIfCurrent, durationMs));
+  }
+}
+
+function _dispatchNotification(
+  host: EventTarget | null | undefined,
+  targetWindow: Window | null,
+  detail: HassNotificationDetail,
+): void {
+  const EventCtor = _resolveCustomEventCtor(targetWindow);
+  if (!EventCtor) return;
+
+  const makeEvent = (): CustomEvent<HassNotificationDetail> =>
+    new EventCtor<HassNotificationDetail>("hass-notification", {
+      bubbles: true,
+      composed: true,
+      detail,
+    });
+
+  let reachedWindow = false;
+  if (host && typeof host.dispatchEvent === "function") {
+    const ev = makeEvent();
+    if (host === targetWindow) {
+      host.dispatchEvent(ev);
+      reachedWindow = true;
+    } else if (targetWindow && typeof targetWindow.addEventListener === "function") {
+      // A capture-phase probe on `targetWindow` fires before target/bubble listeners
+      // (even if `<home-assistant>` calls `stopPropagation()`), accurately detecting
+      // whether `host` bubbles to `targetWindow` across Shadow DOM and sub-documents.
+      const onCapture = (incoming: Event): void => {
+        if (incoming === ev) reachedWindow = true;
+      };
+      targetWindow.addEventListener("hass-notification", onCapture, true);
+      try {
+        host.dispatchEvent(ev);
+      } finally {
+        targetWindow.removeEventListener("hass-notification", onCapture, true);
+      }
+    } else {
+      host.dispatchEvent(ev);
+    }
+  }
+
+  if (!reachedWindow && targetWindow && typeof targetWindow.dispatchEvent === "function") {
+    targetWindow.dispatchEvent(makeEvent());
   }
 }
 
@@ -94,45 +228,18 @@ export function showToast(message: string, options: ToastOptions = {}): void {
     typeof options.durationMs === "number" &&
     Number.isFinite(options.durationMs) &&
     options.durationMs >= 0
-      ? options.durationMs
+      ? options.durationMs + 0
       : DEFAULT_TOAST_DURATION_MS;
   const kind: ToastKind = options.kind ?? "info";
+  const detail: HassNotificationDetail = { message: clean, duration: durationMs };
 
-  const makeEvent = (): Event | null => {
-    if (typeof CustomEvent === "undefined") return null;
-    return new CustomEvent("hass-notification", {
-      bubbles: true,
-      composed: true,
-      detail: {
-        message: clean,
-        duration: durationMs,
-      },
-    });
-  };
-
-  let dispatchedToWindow = false;
   const host = options.host;
-  if (host && typeof host.dispatchEvent === "function") {
-    const ev = makeEvent();
-    if (ev) {
-      host.dispatchEvent(ev);
-      if (typeof Node !== "undefined" && host instanceof Node && host.isConnected) {
-        dispatchedToWindow = true;
-      }
-    }
-  }
-  if (
-    !dispatchedToWindow &&
-    typeof window !== "undefined" &&
-    typeof window.dispatchEvent === "function"
-  ) {
-    const ev = makeEvent();
-    if (ev) {
-      window.dispatchEvent(ev);
-    }
-  }
+  const doc = _resolveHostDocument(host);
+  const targetWindow = doc?.defaultView ?? (typeof window !== "undefined" ? window : null);
 
-  if (!options.disableFallback && !_hasHomeAssistantShell()) {
-    _renderFallbackToast(clean, kind, durationMs);
+  _dispatchNotification(host, targetWindow, detail);
+
+  if (!options.disableFallback && !_hasHomeAssistantShell(doc)) {
+    _renderFallbackToast(doc, clean, kind, durationMs);
   }
 }

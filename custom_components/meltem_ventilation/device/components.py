@@ -96,7 +96,7 @@ class GatewayMac(Component):
     word_3 = raw_register(REGISTER_GATEWAY_MAC_START + 2)
 
 
-class GatewayRfStatistics(Component):
+class GatewayRfStatisticsBlock(Component):
     """Hourly RF counters and low-word-first load percentages."""
 
     register_ranges = (

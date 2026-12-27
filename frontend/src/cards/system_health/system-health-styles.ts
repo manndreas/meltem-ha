@@ -1,3 +1,11 @@
+/**
+ * Scoped styles for `custom:meltem-system-health-card`.
+ *
+ * Responsive 1-column / 2-column gateway & unit layout using nested
+ * `@container` contexts, logical CSS properties, RTL arrow mirroring,
+ * WCAG 2.1 AA Light & Dark contrast, and `prefers-reduced-motion` guards.
+ */
+
 import { css } from "lit";
 
 export const SYSTEM_HEALTH_CARD_STYLES = css`
@@ -5,6 +13,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     display: flex;
     flex-direction: column;
     gap: 12px;
+    min-width: 0;
   }
 
   .sh-col-gateway,
@@ -40,13 +49,14 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   }
 
   .sh-post-error {
-    margin-bottom: 10px;
+    margin-block-end: 10px;
   }
 
   .sh-section {
     display: flex;
     flex-direction: column;
     gap: 8px;
+    min-width: 0;
   }
 
   .sh-section-head {
@@ -55,13 +65,17 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     justify-content: space-between;
     gap: 8px;
     flex-wrap: wrap;
+    min-width: 0;
   }
 
   .sh-section-title {
     margin: 0;
     font-size: var(--mv-font-s);
     font-weight: 600;
-    color: var(--primary-text-color);
+    line-height: var(--mv-lh-tight);
+    color: var(--primary-text-color, #212121);
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .sh-gateway-head-badges {
@@ -69,6 +83,8 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     align-items: center;
     gap: 6px;
     flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
   }
 
   @container (min-width: 480px) {
@@ -90,7 +106,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     font-weight: 600;
     line-height: 1.25;
     color: var(--mv-subtle-muted);
-    overflow-wrap: break-word;
+    overflow-wrap: anywhere;
     max-width: 100%;
   }
 
@@ -132,8 +148,10 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
 
   .sh-kpi-sub {
     font-size: var(--mv-font-xs);
+    line-height: 1.25;
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
   }
 
   .sh-callout-live.is-empty.is-start {
@@ -157,23 +175,34 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   }
 
   .sh-unit-summary {
+    appearance: none;
+    box-sizing: border-box;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 6px 8px;
     width: 100%;
+    margin: 0;
     padding: 10px 12px;
     border: none;
     background: transparent;
-    color: var(--primary-text-color);
-    font: inherit;
+    color: var(--primary-text-color, #212121);
+    font-family: inherit;
+    font-size: var(--mv-font-s);
+    line-height: var(--mv-lh-tight);
     cursor: pointer;
     text-align: start;
     transition: background-color 120ms ease;
   }
 
-  .sh-unit-summary:hover {
+  .sh-unit-summary:hover:not(:disabled) {
     background: var(--mv-hover-bg);
+  }
+
+  .sh-unit-summary:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
 
   .sh-unit-summary:focus-visible {
@@ -186,7 +215,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     align-items: center;
     gap: 8px;
     min-width: 0;
-    flex: 1 1 auto;
+    flex: 1 1 120px;
   }
 
   .sh-dot {
@@ -194,7 +223,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     height: 9px;
     border-radius: 50%;
     flex-shrink: 0;
-    background: var(--secondary-text-color);
+    background: var(--secondary-text-color, #727272);
   }
 
   .sh-dot.ok {
@@ -213,32 +242,40 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   .sh-unit-text {
     display: flex;
     flex-direction: column;
+    gap: 2px;
     min-width: 0;
   }
 
   .sh-unit-name-line {
     display: flex;
     align-items: baseline;
-    gap: 6px;
+    gap: 2px 6px;
     flex-wrap: wrap;
+    min-width: 0;
   }
 
   .sh-unit-name {
     font-size: var(--mv-font-s);
     font-weight: 600;
-    color: var(--primary-text-color);
+    line-height: var(--mv-lh-tight);
+    color: var(--primary-text-color, #212121);
+    overflow-wrap: anywhere;
   }
 
   .sh-unit-slave {
     font-size: var(--mv-font-xs);
+    line-height: var(--mv-lh-tight);
     font-variant-numeric: tabular-nums;
-    color: var(--secondary-text-color);
+    color: var(--mv-subtle-muted);
+    overflow-wrap: anywhere;
   }
 
   .sh-unit-sub {
     font-size: var(--mv-font-xs);
-    color: var(--secondary-text-color);
+    line-height: var(--mv-lh-tight);
+    color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
   }
 
   .sh-unit-right {
@@ -248,11 +285,20 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     flex-shrink: 0;
     flex-wrap: wrap;
     justify-content: flex-end;
+    max-width: 100%;
+    margin-inline-start: auto;
   }
 
   .sh-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
     --mdc-icon-size: 18px;
-    color: var(--secondary-text-color);
+    line-height: 1;
+    color: var(--secondary-text-color, #727272);
+    flex-shrink: 0;
     transition: transform 160ms ease;
   }
 
@@ -264,15 +310,23 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     display: flex;
     flex-direction: column;
     gap: 10px;
+    min-width: 0;
     padding: 10px 12px 12px;
     background: var(--mv-surface-subtle);
-    border-top: 1px solid var(--mv-divider);
+    border-block-start: 1px solid var(--mv-divider);
+  }
+
+  /* Lift neutral chips inside subtle unit drawers while keeping zero extra specificity for hover & semantic tones. */
+  :where(.sh-unit-details > .sh-chip-row, .sh-groups-head-right)
+    > .mv-chip:where(:not(.is-ok):not(.is-warn):not(.is-error):not(.is-info)) {
+    background: var(--mv-surface-card);
   }
 
   .sh-groups-block {
     display: flex;
     flex-direction: column;
     gap: 6px;
+    min-width: 0;
   }
 
   .sh-groups-head {
@@ -281,6 +335,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     justify-content: space-between;
     gap: 8px;
     flex-wrap: wrap;
+    min-width: 0;
   }
 
   .sh-groups-head-right {
@@ -288,18 +343,25 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .sh-groups-toggle {
     gap: 3px;
-    background: var(--mv-surface-card);
     --mdc-icon-size: 15px;
   }
 
   .sh-subhead {
     font-size: var(--mv-font-xs);
     font-weight: 600;
+    line-height: 1.25;
     color: var(--mv-subtle-muted);
+  }
+
+  .sh-subhead + .sh-writes-list,
+  .sh-subhead + .sh-hint {
+    margin-block-start: 6px;
   }
 
   .sh-group-grid {
@@ -308,7 +370,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     gap: 4px;
   }
 
-  @container (min-width: 440px) {
+  @container (min-width: 480px) {
     .sh-group-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 4px 10px;
@@ -319,6 +381,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     display: flex;
     flex-direction: column;
     gap: 2px;
+    min-width: 0;
     padding: 5px 8px;
     border-radius: var(--mv-radius-s);
     background: var(--mv-surface-card);
@@ -326,8 +389,8 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   }
 
   .sh-group-row.is-warn {
-    border-color: color-mix(in srgb, var(--warning-color, #f59e0b) 45%, transparent);
-    background: color-mix(in srgb, var(--warning-color, #f59e0b) 8%, var(--mv-surface-card));
+    border-color: color-mix(in srgb, var(--mv-warn-accent) 52%, var(--mv-divider));
+    background: color-mix(in srgb, var(--warning-color, #ffa600) 8%, var(--mv-surface-card));
   }
 
   .sh-group-top {
@@ -335,12 +398,18 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     align-items: center;
     justify-content: space-between;
     gap: 6px;
+    min-width: 0;
+  }
+
+  .sh-group-top > .mv-chip {
+    flex-shrink: 0;
   }
 
   .sh-group-name {
     font-size: var(--mv-font-xs);
     font-weight: 600;
-    color: var(--primary-text-color);
+    line-height: 1.25;
+    color: var(--primary-text-color, #212121);
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -350,41 +419,50 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   .sh-group-age {
     margin-inline-start: auto;
     font-size: var(--mv-font-xs);
-    color: var(--secondary-text-color);
+    line-height: 1.25;
+    color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .sh-group-meta {
     font-size: var(--mv-font-xs);
-    color: var(--secondary-text-color);
+    line-height: var(--mv-lh-normal);
+    color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
-    word-break: break-word;
+    overflow-wrap: anywhere;
   }
 
   .sh-writes-list {
     display: flex;
     flex-direction: column;
     gap: 4px;
+    min-width: 0;
   }
 
   .sh-write-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 4px 8px;
     flex-wrap: wrap;
+    min-width: 0;
     padding: 5px 8px;
     border-radius: var(--mv-radius-s);
     background: var(--mv-surface-card);
     border: 1px solid var(--mv-divider);
+    color: var(--primary-text-color, #212121);
     font-size: var(--mv-font-xs);
+    line-height: 1.3;
+    overflow-wrap: anywhere;
   }
 
   .sh-write-err {
     width: 100%;
-    color: var(--secondary-text-color);
-    word-break: break-word;
+    line-height: var(--mv-lh-normal);
+    color: var(--mv-subtle-muted);
+    overflow-wrap: anywhere;
   }
 
   .sh-detail-actions {
@@ -393,8 +471,12 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     gap: 8px;
   }
 
-  :where(.sh-detail-actions) .mv-btn-secondary {
+  :where(.sh-detail-actions, .mv-disclosure-body) .mv-btn-secondary:where(:not(.is-danger)) {
     background: var(--mv-surface-card);
+  }
+
+  :where(.sh-detail-actions, .sh-links-footer, .mv-disclosure-body) .mv-btn-secondary {
+    max-width: 100%;
   }
 
   :host(:dir(rtl)) .sh-detail-actions ha-icon[icon="mdi:arrow-right"] {
@@ -404,16 +486,17 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   .sh-hint {
     margin: 0;
     font-size: var(--mv-font-xs);
-    line-height: 1.45;
+    line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
+    overflow-wrap: anywhere;
   }
 
   .sh-links-footer {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    padding-top: 10px;
-    border-top: 1px solid var(--mv-divider);
+    padding-block-start: 10px;
+    border-block-start: 1px solid var(--mv-divider);
   }
 
   @media (prefers-reduced-motion: reduce) {

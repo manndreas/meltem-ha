@@ -5,11 +5,15 @@ import type { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cros
 import type { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
 import type { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
 import type { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
+import type { MeltemTooltip } from "../../src/components/tooltip.ts";
 import type { RoomOverviewPayload } from "../../src/generated/ws_types.ts";
+import { makeActiveCrossVentilation, makeAlertItem } from "../helpers/fixtures.ts";
 import { makeSubHass } from "../helpers/hass.ts";
 import {
   applyHaTheme,
   assertNoOverflow,
+  compositeOver,
+  contrastRatio,
   makeBrowserCrossVentPayload,
   makeBrowserHass,
   makeBrowserHealthPayload,
@@ -17,10 +21,116 @@ import {
   makeBrowserRoomPayload,
   mountCard,
   parseRgba,
+  type RgbColor,
   setupBrowserSuite,
 } from "./browser_helpers.ts";
 
 setupBrowserSuite();
+
+function requireEl<T extends Element = HTMLElement>(
+  root: ParentNode | null | undefined,
+  selector: string,
+): T {
+  if (!root) {
+    throw new Error(`Expected query root to exist for "${selector}"`);
+  }
+  const el = root.querySelector<T>(selector);
+  if (!el) {
+    throw new Error(`Expected element matching "${selector}"`);
+  }
+  return el;
+}
+
+function rectOf(root: ParentNode | null | undefined, selector: string): DOMRect {
+  return requireEl(root, selector).getBoundingClientRect();
+}
+
+function expectTouchTarget(target: Element | DOMRect, minPx = 24, label?: string): void {
+  const rect = target instanceof Element ? target.getBoundingClientRect() : target;
+  expect(rect.height, label ? `${label} height` : undefined).toBeGreaterThanOrEqual(minPx);
+  expect(rect.width, label ? `${label} width` : undefined).toBeGreaterThanOrEqual(minPx);
+}
+
+function resolvedBg(el: Element, parentBg: RgbColor): RgbColor {
+  return compositeOver(parseRgba(getComputedStyle(el).backgroundColor), parentBg);
+}
+
+function resolvedFg(el: Element, bg: RgbColor): RgbColor {
+  return compositeOver(parseRgba(getComputedStyle(el).color), bg);
+}
+
+function expectPrimaryBlueHoverBorder(el: Element, borderBefore: string, label: string): void {
+  const borderAfter = getComputedStyle(el).borderColor;
+  expect(borderAfter, `${label} hover border changed`).not.toBe(borderBefore);
+  const [r, g, b, a] = parseRgba(borderAfter);
+  expect(a, `${label} hover border alpha`).toBeGreaterThan(0);
+  expect(r, `${label} hover border red`).toBeLessThan(30);
+  expect(g, `${label} hover border green`).toBeGreaterThan(140);
+  expect(b, `${label} hover border blue`).toBeGreaterThan(220);
+}
+
+async function withHover<T>(el: HTMLElement, fn: () => T | Promise<T>, label?: string): Promise<T> {
+  el.style.transition = "none";
+  expect(el.matches(":hover"), label ? `${label} should not start hovered` : undefined).toBe(false);
+  await userEvent.hover(el);
+  try {
+    expect(el.matches(":hover"), label ? `${label} should match :hover` : undefined).toBe(true);
+    return await fn();
+  } finally {
+    await userEvent.unhover(el);
+  }
+}
+
+async function assertHoverPreservesStyles(
+  el: HTMLElement,
+  label: string,
+  opts: { checkBorder?: boolean } = {},
+): Promise<void> {
+  const checkBorder = opts.checkBorder ?? true;
+  el.style.transition = "none";
+  const bgBefore = getComputedStyle(el).backgroundColor;
+  const borderBefore = checkBorder ? getComputedStyle(el).borderColor : null;
+  await withHover(
+    el,
+    () => {
+      expect(getComputedStyle(el).backgroundColor, `${label} hover background`).toBe(bgBefore);
+      if (borderBefore !== null) {
+        expect(getComputedStyle(el).borderColor, `${label} hover border`).toBe(borderBefore);
+      }
+    },
+    label,
+  );
+}
+
+async function withRemovedCssVar<T>(name: string, fn: () => T | Promise<T>): Promise<T> {
+  const rootStyle = document.documentElement.style;
+  const prevValue = rootStyle.getPropertyValue(name);
+  const prevPriority = rootStyle.getPropertyPriority(name);
+  rootStyle.removeProperty(name);
+  try {
+    return await fn();
+  } finally {
+    if (prevValue) {
+      rootStyle.setProperty(name, prevValue, prevPriority);
+    } else {
+      rootStyle.removeProperty(name);
+    }
+  }
+}
+
+async function toggleTooltip(
+  root: ParentNode | null | undefined,
+  selector: string,
+  expectedOpen: boolean,
+  label: string,
+): Promise<HTMLElement> {
+  const tip = requireEl<MeltemTooltip>(root, selector);
+  requireEl<HTMLButtonElement>(tip.shadowRoot, "button.mv-tip-btn").click();
+  await tip.updateComplete;
+  const bubble = requireEl<HTMLElement>(tip.shadowRoot, '[role="tooltip"]');
+  expect(bubble.classList.contains("is-open"), `${label} open state`).toBe(expectedOpen);
+  return bubble;
+}
 
 describe("Meltem control cards in real Chromium", () => {
   it("meltem-room-card renders full, compact, split, unavailable, RTL, tooltip, and 0px CLS cleanly across viewports", async () => {
@@ -96,6 +206,7 @@ describe("Meltem control cards in real Chromium", () => {
     let coupledGroupHeight: number | null = null;
 
     for (const sc of scenarios) {
+      const scLabel = `room@${sc.width}:${sc.layout}${sc.rtl ? ":rtl" : ""}${sc.dark ? ":dark" : ""}`;
       const { card, haCard, cleanup } = await mountCard<MeltemRoomCard>({
         tag: "mv-browser-room-card",
         width: sc.width,
@@ -112,110 +223,122 @@ describe("Meltem control cards in real Chromium", () => {
         waitForSelector: ".mv-room-name",
       });
 
-      assertNoOverflow(haCard, `room@${sc.width}`);
+      assertNoOverflow(haCard, scLabel);
 
       // Unified split sliders: identical X bounds in LTR & RTL, >= 24px touch height,
       // and relative height parity with coupled slider group.
       const splitSliders = Array.from(
         card.shadowRoot?.querySelectorAll<HTMLElement>(".mv-split-slider") ?? [],
       );
-      if (splitSliders.length === 2) {
+      if (!sc.payload.airflow_linked && sc.payload.available) {
+        expect(splitSliders, `${scLabel} split sliders`).toHaveLength(2);
         const supplyRect = splitSliders[0].getBoundingClientRect();
         const extractRect = splitSliders[1].getBoundingClientRect();
         expect(Math.abs(supplyRect.left - extractRect.left)).toBeLessThanOrEqual(1);
         expect(Math.abs(supplyRect.right - extractRect.right)).toBeLessThanOrEqual(1);
         expect(supplyRect.height).toBeGreaterThanOrEqual(24);
-        const splitGroup = card.shadowRoot
-          ?.querySelector<HTMLElement>(".mv-slider-group.is-split")
-          ?.getBoundingClientRect();
-        if (splitGroup && coupledGroupHeight !== null) {
-          expect(Math.abs(splitGroup.height - coupledGroupHeight)).toBeLessThanOrEqual(4);
-        }
+        expect(extractRect.height).toBeGreaterThanOrEqual(24);
+        const splitGroup = rectOf(card.shadowRoot, ".mv-slider-group.is-split");
+        expect(coupledGroupHeight, `${scLabel} coupled baseline height`).not.toBeNull();
+        expect(Math.abs(splitGroup.height - (coupledGroupHeight ?? 0))).toBeLessThanOrEqual(4);
         if (sc.layout === "compact") {
           expect(card.shadowRoot?.querySelector(".mv-card-footer")).toBeNull();
-          const dehumWrap = card.shadowRoot?.querySelector<HTMLElement>(".mv-dehum-wrap");
-          const dehumBtn = dehumWrap?.querySelector<HTMLElement>("button.mv-metric-item");
-          const dehumTip = dehumWrap
-            ?.querySelector("mv-tooltip")
-            ?.shadowRoot?.querySelector<HTMLElement>("button.mv-tip-btn");
-          if (dehumBtn && dehumTip) {
-            expect(
-              dehumTip.getBoundingClientRect().left - dehumBtn.getBoundingClientRect().right,
-            ).toBeGreaterThanOrEqual(7);
-          }
+          const dehumWrap = requireEl(card.shadowRoot, ".mv-dehum-wrap");
+          const dehumBtn = requireEl(dehumWrap, "button.mv-metric-item");
+          const dehumTip = requireEl(
+            requireEl<MeltemTooltip>(dehumWrap, "mv-tooltip").shadowRoot,
+            "button.mv-tip-btn",
+          );
+          expect(
+            dehumTip.getBoundingClientRect().left - dehumBtn.getBoundingClientRect().right,
+          ).toBeGreaterThanOrEqual(7);
         }
-      } else if (sc.layout === "full" && !sc.rtl && sc.payload.available) {
-        const coupledGroup = card.shadowRoot
-          ?.querySelector<HTMLElement>(".mv-slider-group")
-          ?.getBoundingClientRect();
-        if (coupledGroup && coupledGroupHeight === null) {
-          coupledGroupHeight = coupledGroup.height;
+      } else {
+        expect(splitSliders, `${scLabel} coupled mode has no split sliders`).toHaveLength(0);
+        if (
+          sc.layout === "full" &&
+          !sc.rtl &&
+          sc.payload.available &&
+          coupledGroupHeight === null
+        ) {
+          coupledGroupHeight = rectOf(card.shadowRoot, ".mv-slider-group").height;
         }
       }
 
       // Slider preview in sensor-controlled mode causes 0px vertical CLS.
       if (sc.width === 360 && !sc.dark && !sc.rtl && sc.payload.available && !sc.kpiMode) {
-        const slider = card.shadowRoot?.querySelector("mv-airflow-slider") as HTMLElement | null;
-        const toolbar = card.shadowRoot?.querySelector<HTMLElement>(".mv-room-toolbar");
-        if (slider && toolbar) {
-          const sliderTopBefore = slider.getBoundingClientRect().top;
-          const toolbarTopBefore = toolbar.getBoundingClientRect().top;
-          slider.dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 65 } }));
-          await card.updateComplete;
-          expect(
-            Math.abs(slider.getBoundingClientRect().top - sliderTopBefore),
-          ).toBeLessThanOrEqual(1);
-          expect(
-            Math.abs(toolbar.getBoundingClientRect().top - toolbarTopBefore),
-          ).toBeLessThanOrEqual(1);
-          slider.dispatchEvent(new CustomEvent("airflow-cancel"));
-          await card.updateComplete;
-        }
+        const slider = requireEl(card.shadowRoot, "mv-airflow-slider");
+        const toolbar = requireEl(card.shadowRoot, ".mv-room-toolbar");
+        const readout = requireEl(card.shadowRoot, ".mv-hero-readout");
+        const sliderTopBefore = slider.getBoundingClientRect().top;
+        const toolbarTopBefore = toolbar.getBoundingClientRect().top;
+        slider.dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 65 } }));
+        await card.updateComplete;
+        expect(readout.textContent).toContain("65");
+        expect(Math.abs(slider.getBoundingClientRect().top - sliderTopBefore)).toBeLessThanOrEqual(
+          1,
+        );
+        expect(
+          Math.abs(toolbar.getBoundingClientRect().top - toolbarTopBefore),
+        ).toBeLessThanOrEqual(1);
+        slider.dispatchEvent(new CustomEvent("airflow-cancel"));
+        await card.updateComplete;
+        expect(readout.textContent).not.toContain("65");
+        expect(Math.abs(slider.getBoundingClientRect().top - sliderTopBefore)).toBeLessThanOrEqual(
+          1,
+        );
+        expect(
+          Math.abs(toolbar.getBoundingClientRect().top - toolbarTopBefore),
+        ).toBeLessThanOrEqual(1);
       }
 
       if (sc.width === 360 && !sc.dark && !sc.rtl && sc.layout === "full" && sc.payload.available) {
-        const slider = card.shadowRoot?.querySelector("mv-airflow-slider") as HTMLElement | null;
+        const slider = requireEl(card.shadowRoot, "mv-airflow-slider");
+        // Title button meets >= 24px touch target floor and polymorphic button.mv-alert-row spans card width.
+        expectTouchTarget(rectOf(card.shadowRoot, ".mv-room-title-btn"), 24, "room title button");
+        const alertRowBtn = requireEl<HTMLButtonElement>(card.shadowRoot, "button.mv-alert-row");
+        expect(getComputedStyle(alertRowBtn).textAlign).toBe("start");
+        expect(alertRowBtn.getBoundingClientRect().width).toBeGreaterThanOrEqual(
+          slider.getBoundingClientRect().width - 1,
+        );
+
         // Hero tooltip halo stays separated from the coupled/split toggle.
-        const heroTip = card.shadowRoot
-          ?.querySelector(".mv-hero-actions mv-tooltip")
-          ?.shadowRoot?.querySelector<HTMLElement>("button.mv-tip-btn");
-        const linkToggle = card.shadowRoot?.querySelector<HTMLElement>(".mv-link-toggle");
-        if (heroTip && linkToggle) {
-          expect(
-            linkToggle.getBoundingClientRect().left - heroTip.getBoundingClientRect().right,
-          ).toBeGreaterThanOrEqual(7);
-        }
-        // Open inline <mv-tooltip> at 360px -> zero horizontal overflow.
-        const tipBtn = card.shadowRoot
-          ?.querySelector("mv-tooltip")
-          ?.shadowRoot?.querySelector<HTMLButtonElement>("button.mv-tip-btn");
-        if (tipBtn) {
-          tipBtn.click();
-          await card.updateComplete;
-          assertNoOverflow(haCard, "room@360 open tooltip");
-          tipBtn.click();
-          await card.updateComplete;
-        }
+        const heroTip = requireEl(
+          requireEl<MeltemTooltip>(card.shadowRoot, ".mv-hero-actions mv-tooltip").shadowRoot,
+          "button.mv-tip-btn",
+        );
+        const linkToggle = requireEl(card.shadowRoot, ".mv-link-toggle");
+        expect(
+          linkToggle.getBoundingClientRect().left - heroTip.getBoundingClientRect().right,
+        ).toBeGreaterThanOrEqual(7);
+
+        // Open inline <mv-tooltip> at 360px -> bubble opens cleanly with zero horizontal overflow.
+        await toggleTooltip(card.shadowRoot, "mv-tooltip", true, "room@360 open tooltip");
+        assertNoOverflow(haCard, "room@360 open tooltip");
+        await toggleTooltip(card.shadowRoot, "mv-tooltip", false, "room@360 close tooltip");
+
         // Clickable metric items meet >= 28px touch target height and align flush-left with slider.
-        const firstMetricIcon = card.shadowRoot?.querySelector<HTMLElement>(
+        const firstMetricIcon = requireEl(
+          card.shadowRoot,
           ".mv-metrics-grid .mv-metric-item ha-icon",
         );
-        if (slider && firstMetricIcon) {
-          expect(
-            Math.abs(
-              firstMetricIcon.getBoundingClientRect().left - slider.getBoundingClientRect().left,
-            ),
-          ).toBeLessThanOrEqual(2);
-        }
-        for (const btn of Array.from(
+        expect(
+          Math.abs(
+            firstMetricIcon.getBoundingClientRect().left - slider.getBoundingClientRect().left,
+          ),
+        ).toBeLessThanOrEqual(2);
+        const metricBtns = Array.from(
           card.shadowRoot?.querySelectorAll<HTMLElement>("button.mv-metric-item") ?? [],
-        )) {
+        );
+        expect(metricBtns.length, `${scLabel} clickable metrics`).toBeGreaterThan(0);
+        for (const btn of metricBtns) {
           expect(btn.getBoundingClientRect().height).toBeGreaterThanOrEqual(28);
         }
       }
 
       cleanup();
     }
+    expect(coupledGroupHeight).not.toBeNull();
 
     // Wrapped .mv-hero-actions stays right-aligned at 360px split layout.
     const mobSplit = await mountCard<MeltemRoomCard>({
@@ -233,12 +356,8 @@ describe("Meltem control cards in real Chromium", () => {
       ),
       waitForSelector: ".mv-hero-actions",
     });
-    const heroRowRect = mobSplit.card
-      .shadowRoot!.querySelector<HTMLElement>(".mv-hero-row")!
-      .getBoundingClientRect();
-    const heroActRect = mobSplit.card
-      .shadowRoot!.querySelector<HTMLElement>(".mv-hero-actions")!
-      .getBoundingClientRect();
+    const heroRowRect = rectOf(mobSplit.card.shadowRoot, ".mv-hero-row");
+    const heroActRect = rectOf(mobSplit.card.shadowRoot, ".mv-hero-actions");
     expect(Math.abs(heroActRect.right - heroRowRect.right)).toBeLessThanOrEqual(2);
     mobSplit.cleanup();
 
@@ -260,7 +379,7 @@ describe("Meltem control cards in real Chromium", () => {
       hass: clsHass,
       waitForSelector: ".mv-room-toolbar",
     });
-    const toolbarEl = cls.card.shadowRoot!.querySelector<HTMLElement>(".mv-room-toolbar")!;
+    const toolbarEl = requireEl(cls.card.shadowRoot, ".mv-room-toolbar");
     const baselineTop = toolbarEl.getBoundingClientRect().top;
     pushRoom(
       makeBrowserRoomPayload({
@@ -272,6 +391,7 @@ describe("Meltem control cards in real Chromium", () => {
       }),
     );
     await cls.card.updateComplete;
+    expect(cls.card.shadowRoot?.querySelector(".mv-hero-write-chip")).not.toBeNull();
     expect(Math.abs(toolbarEl.getBoundingClientRect().top - baselineTop)).toBeLessThanOrEqual(1);
     pushRoom(
       makeBrowserRoomPayload({
@@ -285,8 +405,22 @@ describe("Meltem control cards in real Chromium", () => {
       }),
     );
     await cls.card.updateComplete;
+    expect(cls.card.shadowRoot?.querySelector(".mv-slider-group.is-split")).not.toBeNull();
     expect(Math.abs(toolbarEl.getBoundingClientRect().top - baselineTop)).toBeLessThanOrEqual(1);
     assertNoOverflow(cls.haCard, "room-cls@360");
+    pushRoom(
+      makeBrowserRoomPayload({
+        name: "Wohn-/Esszimmer",
+        write_status: null,
+        operation_mode: "manual",
+        airflow_linked: true,
+        alerts: [],
+      }),
+    );
+    await cls.card.updateComplete;
+    expect(cls.card.shadowRoot?.querySelector(".mv-slider-group.is-split")).toBeNull();
+    expect(Math.abs(toolbarEl.getBoundingClientRect().top - baselineTop)).toBeLessThanOrEqual(1);
+    cls.cleanup();
 
     // Verify split hero baseline alignment at normal card width (45 ↑ / 50 ↓ m³/h [−5 m³/h] · Ist 50/50)
     const baseline = await mountCard<MeltemRoomCard>({
@@ -315,34 +449,81 @@ describe("Meltem control cards in real Chromium", () => {
       while (node && !(node.textContent ?? "").trim()) {
         node = walker.nextNode();
       }
-      expect(node).not.toBeNull();
+      if (!node) {
+        throw new Error(`Expected non-empty text node inside <${el.tagName.toLowerCase()}>`);
+      }
       const range = document.createRange();
-      range.selectNodeContents(node!);
+      range.selectNodeContents(node);
       return range.getBoundingClientRect().bottom;
     };
-    const unitEl = baseline.card.shadowRoot!.querySelector(".mv-hero-unit")!;
-    const balanceChipEl = baseline.card.shadowRoot!.querySelector(".mv-balance-chip")!;
-    const actualEl = baseline.card.shadowRoot!.querySelector(".mv-hero-actual")!;
-    const unitBottom = textBottom(unitEl);
-    const chipTextSpan = balanceChipEl.querySelector("span:not(.mv-sr-only)")!;
-    const chipBottom = textBottom(chipTextSpan);
-    const actualBottom = textBottom(actualEl);
+    const unitBottom = textBottom(requireEl(baseline.card.shadowRoot, ".mv-hero-unit"));
+    const balanceChipEl = requireEl(baseline.card.shadowRoot, ".mv-balance-chip");
+    const chipBottom = textBottom(requireEl(balanceChipEl, "span:not(.mv-sr-only)"));
+    const actualBottom = textBottom(requireEl(baseline.card.shadowRoot, ".mv-hero-actual"));
     expect(Math.abs(actualBottom - unitBottom)).toBeLessThanOrEqual(1.5);
     expect(Math.abs(chipBottom - unitBottom)).toBeLessThanOrEqual(2);
     baseline.cleanup();
 
-    pushRoom(
-      makeBrowserRoomPayload({
-        name: "Wohn-/Esszimmer",
-        write_status: null,
-        operation_mode: "manual",
-        airflow_linked: true,
-        alerts: [],
-      }),
-    );
-    await cls.card.updateComplete;
-    expect(Math.abs(toolbarEl.getBoundingClientRect().top - baselineTop)).toBeLessThanOrEqual(1);
-    cls.cleanup();
+    // WCAG 2.1 AA contrast & semantic hover preservation on active controls and toned metric pills.
+    for (const dark of [false, true] as const) {
+      const mode = dark ? "Dark" : "Light";
+      const styled = await mountCard<MeltemRoomCard>({
+        tag: "mv-browser-room-card",
+        width: 560,
+        height: 900,
+        dark,
+        config: { unit: "slave_2", layout: "full", show_header: true },
+        hass: makeBrowserHass(
+          makeBrowserRoomPayload({
+            operation_mode: "co2_control",
+            intensive_active: true,
+            co2_extract_air: 1050,
+            alerts: [],
+          }),
+        ),
+        waitForSelector: ".mv-intensive-btn.is-active",
+      });
+
+      const segBg = resolvedBg(
+        requireEl(styled.card.shadowRoot, ".mv-sensor-segmented"),
+        styled.cardBg,
+      );
+      const activeSensorBtn = requireEl(
+        styled.card.shadowRoot,
+        ".mv-sensor-segmented .mv-seg-btn.is-active",
+      );
+      const sensorBtnBg = resolvedBg(activeSensorBtn, segBg);
+      expect(
+        contrastRatio(resolvedFg(requireEl(activeSensorBtn, "ha-icon"), sensorBtnBg), sensorBtnBg),
+        `${mode} active sensor icon`,
+      ).toBeGreaterThanOrEqual(3.0);
+
+      const intensiveBtn = requireEl(styled.card.shadowRoot, ".mv-intensive-btn.is-active");
+      const intensiveBg = resolvedBg(intensiveBtn, styled.cardBg);
+      expect(
+        contrastRatio(resolvedFg(requireEl(intensiveBtn, "ha-icon"), intensiveBg), intensiveBg),
+        `${mode} active intensive icon`,
+      ).toBeGreaterThanOrEqual(3.0);
+
+      const warnMetric = requireEl<HTMLButtonElement>(
+        styled.card.shadowRoot,
+        "button.mv-metric-item.is-warn",
+      );
+      const warnMetricBg = resolvedBg(warnMetric, styled.cardBg);
+      expect(
+        contrastRatio(
+          resolvedFg(requireEl(warnMetric, ".mv-kpi-chip-label"), warnMetricBg),
+          warnMetricBg,
+        ),
+        `${mode} warn metric label`,
+      ).toBeGreaterThanOrEqual(4.5);
+
+      if (!dark) {
+        await assertHoverPreservesStyles(warnMetric, "Light warn metric");
+      }
+
+      styled.cleanup();
+    }
   });
 
   it("meltem-room-card tile layout renders compactly across 360px, 2-up widths, Light/Dark, and RTL with 0px overflow and 0px write CLS", async () => {
@@ -410,6 +591,7 @@ describe("Meltem control cards in real Chromium", () => {
     let overviewTileHeight = 0;
 
     for (const sc of scenarios) {
+      const scLabel = `tile@${sc.hostWidth}${sc.rtl ? ":rtl" : ""}${sc.dark ? ":dark" : ""}`;
       const { card, haCard, cleanup } = await mountCard<MeltemRoomCard>({
         tag: "mv-browser-room-card",
         width: sc.viewportWidth,
@@ -427,7 +609,7 @@ describe("Meltem control cards in real Chromium", () => {
         waitForSelector: ".mv-room-card.is-tile",
       });
 
-      assertNoOverflow(haCard, `tile@${sc.hostWidth}`);
+      assertNoOverflow(haCard, scLabel);
 
       const tileHeight = haCard.getBoundingClientRect().height;
       if (sc.hostWidth >= 248) {
@@ -435,32 +617,38 @@ describe("Meltem control cards in real Chromium", () => {
         if (sc.hostWidth === 344 && !sc.dark && !sc.rtl && sc.kpiMode !== "none") {
           overviewTileHeight = tileHeight;
         }
-        if (sc.kpiMode === "none" && overviewTileHeight > 0) {
+        if (sc.kpiMode === "none") {
+          expect(overviewTileHeight, `${scLabel} overview baseline height`).toBeGreaterThan(0);
           expect(tileHeight).toBeLessThan(overviewTileHeight);
         }
       }
 
-      // WCAG 2.5.8 >= 24px touch target floor on interactive tile controls
-      expect(
-        card.shadowRoot!.querySelector<HTMLElement>(".mv-tile-power")!.getBoundingClientRect()
-          .height,
-      ).toBeGreaterThanOrEqual(24);
-      const alertBtn = card.shadowRoot?.querySelector<HTMLElement>(".mv-tile-alert");
-      if (alertBtn) expect(alertBtn.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
-      for (const kpiBtn of Array.from(
+      // WCAG 2.5.8 >= 24x24px touch target floor on interactive tile controls
+      expectTouchTarget(rectOf(card.shadowRoot, ".mv-tile-power"), 24, `${scLabel} power`);
+      if (sc.payload.available && sc.payload.alerts.length > 0) {
+        expectTouchTarget(rectOf(card.shadowRoot, ".mv-tile-alert"), 24, `${scLabel} alert`);
+      }
+      const kpiBtns = Array.from(
         card.shadowRoot?.querySelectorAll<HTMLElement>("button.mv-tile-kpi-item") ?? [],
-      )) {
-        expect(kpiBtn.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+      );
+      if (sc.payload.available && sc.kpiMode !== "none") {
+        expect(kpiBtns.length, `${scLabel} tile KPI buttons`).toBeGreaterThan(0);
+      }
+      for (const kpiBtn of kpiBtns) {
+        expectTouchTarget(kpiBtn, 24, `${scLabel} KPI`);
+      }
+
+      // Narrow tile breakpoint (<= 290px) scales .mv-tile-icon ha-icon cleanly to 17x17px.
+      if (sc.hostWidth === 248) {
+        const iconRect = rectOf(card.shadowRoot, ".mv-tile-icon ha-icon");
+        expect(Math.round(iconRect.width)).toBe(17);
+        expect(Math.round(iconRect.height)).toBe(17);
       }
 
       // RTL mirroring: actions sit on the left side of the main header block
       if (sc.rtl) {
-        const mainRect = card
-          .shadowRoot!.querySelector<HTMLElement>(".mv-tile-main")!
-          .getBoundingClientRect();
-        const actionsRect = card
-          .shadowRoot!.querySelector<HTMLElement>(".mv-tile-actions")!
-          .getBoundingClientRect();
+        const mainRect = rectOf(card.shadowRoot, ".mv-tile-main");
+        const actionsRect = rectOf(card.shadowRoot, ".mv-tile-actions");
         expect(actionsRect.right).toBeLessThanOrEqual(mainRect.left + 1);
       }
 
@@ -482,18 +670,22 @@ describe("Meltem control cards in real Chromium", () => {
       cards.push(c);
     }
     document.body.appendChild(grid);
-    for (const c of cards) {
-      await vi.waitFor(() => {
-        expect(c.shadowRoot?.querySelector(".mv-room-card.is-tile")).not.toBeNull();
-      });
-      await c.updateComplete;
-      assertNoOverflow(c.shadowRoot!.querySelector<HTMLElement>("ha-card")!, "2-up tile");
+    try {
+      for (const c of cards) {
+        await vi.waitFor(() => {
+          expect(c.shadowRoot?.querySelector(".mv-room-card.is-tile")).not.toBeNull();
+        });
+        await c.updateComplete;
+        assertNoOverflow(requireEl(c.shadowRoot, "ha-card"), "2-up tile");
+      }
+      const r0 = rectOf(cards[0].shadowRoot, "ha-card");
+      const r1 = rectOf(cards[1].shadowRoot, "ha-card");
+      expect(Math.abs(r0.top - r1.top)).toBeLessThanOrEqual(1);
+      expect(Math.abs(r0.height - r1.height)).toBeLessThanOrEqual(1);
+      expect(r0.right).toBeLessThanOrEqual(r1.left);
+    } finally {
+      grid.remove();
     }
-    const r0 = cards[0].shadowRoot!.querySelector("ha-card")!.getBoundingClientRect();
-    const r1 = cards[1].shadowRoot!.querySelector("ha-card")!.getBoundingClientRect();
-    expect(Math.abs(r0.top - r1.top)).toBeLessThanOrEqual(1);
-    expect(Math.abs(r0.height - r1.height)).toBeLessThanOrEqual(1);
-    grid.remove();
 
     // Transient write status causes 0px vertical CLS on tile slider.
     const { hass: tileHass, push: pushTile } = makeSubHass(
@@ -507,24 +699,110 @@ describe("Meltem control cards in real Chromium", () => {
       hass: tileHass,
       waitForSelector: ".mv-tile-slider",
     });
-    const tileSliderEl = clsTile.card.shadowRoot!.querySelector<HTMLElement>(".mv-tile-slider")!;
+    const tileSliderEl = requireEl(clsTile.card.shadowRoot, ".mv-tile-slider");
     const sliderBaseTop = tileSliderEl.getBoundingClientRect().top;
     pushTile(
       makeBrowserRoomPayload({ write_status: "pending", operation_mode: "manual", alerts: [] }),
     );
     await clsTile.card.updateComplete;
+    expect(clsTile.card.shadowRoot?.querySelector(".mv-tile-mode-chip.is-write")).not.toBeNull();
     expect(Math.abs(tileSliderEl.getBoundingClientRect().top - sliderBaseTop)).toBeLessThanOrEqual(
       1,
     );
     pushTile(makeBrowserRoomPayload({ write_status: null, operation_mode: "manual", alerts: [] }));
     await clsTile.card.updateComplete;
+    expect(clsTile.card.shadowRoot?.querySelector(".mv-tile-mode-chip.is-write")).toBeNull();
     expect(Math.abs(tileSliderEl.getBoundingClientRect().top - sliderBaseTop)).toBeLessThanOrEqual(
       1,
     );
     clsTile.cleanup();
+
+    // Tile tone-blue / is-info WCAG 2.1 AA contrast & semantic hover border on error badge.
+    for (const dark of [false, true] as const) {
+      const mode = dark ? "Dark" : "Light";
+      const blueTile = await mountCard<MeltemRoomCard>({
+        tag: "mv-browser-room-card",
+        width: 360,
+        height: 400,
+        dark,
+        config: { unit: "slave_2", layout: "tile", kpi_mode: "none" },
+        hass: makeBrowserHass(
+          makeBrowserRoomPayload({
+            frost_protection_active: true,
+            write_status: null,
+            alerts: [
+              makeAlertItem({
+                code: "unit_info",
+                severity: "info",
+                title: "Hinweis",
+                detail: "Info",
+                unit_key: "slave_2",
+                entity_id: "binary_sensor.living_frost",
+              }),
+            ],
+          }),
+        ),
+        waitForSelector: ".mv-room-card.is-tile.tone-blue",
+      });
+
+      const tileIcon = requireEl(blueTile.card.shadowRoot, ".mv-tile-icon");
+      const iconBg = resolvedBg(tileIcon, blueTile.cardBg);
+      expect(
+        contrastRatio(resolvedFg(tileIcon, iconBg), iconBg),
+        `${mode} tile tone-blue icon`,
+      ).toBeGreaterThanOrEqual(3.0);
+
+      const infoAlert = requireEl(blueTile.card.shadowRoot, ".mv-tile-alert.is-info");
+      const infoBg = resolvedBg(infoAlert, blueTile.cardBg);
+      expect(
+        contrastRatio(resolvedFg(requireEl(infoAlert, "ha-icon"), infoBg), infoBg),
+        `${mode} tile is-info alert icon`,
+      ).toBeGreaterThanOrEqual(3.0);
+      blueTile.cleanup();
+    }
+
+    const errTile = await mountCard<MeltemRoomCard>({
+      tag: "mv-browser-room-card",
+      width: 360,
+      height: 400,
+      dark: false,
+      config: { unit: "slave_2", layout: "tile", kpi_mode: "none" },
+      hass: makeBrowserHass(
+        makeBrowserRoomPayload({
+          write_status: null,
+          alerts: [
+            makeAlertItem({
+              code: "unit_error",
+              severity: "error",
+              title: "Gerätefehler",
+              detail: "Fehler",
+              unit_key: "slave_2",
+              entity_id: "binary_sensor.living_error",
+            }),
+          ],
+        }),
+      ),
+      waitForSelector: "button.mv-tile-alert.is-error",
+    });
+    const errAlertBtn = requireEl<HTMLButtonElement>(
+      errTile.card.shadowRoot,
+      "button.mv-tile-alert.is-error",
+    );
+    await withHover(
+      errAlertBtn,
+      () => {
+        const [er, eg, eb, ea] = parseRgba(getComputedStyle(errAlertBtn).borderColor);
+        expect(ea).toBeGreaterThan(0);
+        expect(er).toBeGreaterThan(180);
+        expect(er).toBeGreaterThan(eb * 2);
+        expect(eg).toBeLessThan(120);
+      },
+      "tile error alert",
+    );
+    errTile.cleanup();
   });
 
-  it("meltem-house-control-card renders desktop 2-zone split, mobile 2+1 flow strip, full-width drawers, filter-soon chip, tooltip, and RTL cleanly", async () => {
+  it("meltem-house-control-card renders desktop 2-zone split, mobile 2+1 flow strip, full-width drawers, filter-soon chip, tooltip, RTL, and 0px CLS cleanly", async () => {
     const housePayload = makeBrowserHousePayload();
     for (const [width, dark, rtl] of [
       [360, false, false],
@@ -535,6 +813,7 @@ describe("Meltem control cards in real Chromium", () => {
       [1280, true, false],
       [1280, false, true],
     ] as const) {
+      const scLabel = `house@${width}${rtl ? ":rtl" : ""}${dark ? ":dark" : ""}`;
       const { card, haCard, cleanup } = await mountCard<MeltemHouseControlCard>({
         tag: "mv-browser-house-card",
         width,
@@ -550,16 +829,14 @@ describe("Meltem control cards in real Chromium", () => {
         waitForSelector: ".mv-cross-banner",
       });
 
-      assertNoOverflow(haCard, `house@${width}`);
+      assertNoOverflow(haCard, scLabel);
 
-      const kpisEl = card.shadowRoot!.querySelector<HTMLElement>(".mv-house-kpis")!;
-      const actionsEl = card.shadowRoot!.querySelector<HTMLElement>(".mv-actions-block")!;
       const flowCells = Array.from(
         card.shadowRoot?.querySelectorAll<HTMLElement>(".mv-flow-cell") ?? [],
       );
       expect(flowCells).toHaveLength(3);
-      const kpisRect = kpisEl.getBoundingClientRect();
-      const actionsRect = actionsEl.getBoundingClientRect();
+      const kpisRect = rectOf(card.shadowRoot, ".mv-house-kpis");
+      const actionsRect = rectOf(card.shadowRoot, ".mv-actions-block");
       const supplyRect = flowCells[0].getBoundingClientRect();
       const balanceRect = flowCells[2].getBoundingClientRect();
 
@@ -575,101 +852,142 @@ describe("Meltem control cards in real Chromium", () => {
         expect(actionsRect.top).toBeGreaterThanOrEqual(kpisRect.bottom - 1);
       }
 
-      // Cross-vent link meets >= 24px WCAG 2.5.8 touch target floor
-      const cvLink = card.shadowRoot!.querySelector<HTMLElement>(".mv-house-cv-link")!;
-      expect(cvLink.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+      // Cross-vent link meets >= 24x24px WCAG 2.5.8 touch target floor
+      expectTouchTarget(rectOf(card.shadowRoot, ".mv-house-cv-link"), 24, `${scLabel} cv-link`);
 
       // Balance track center tick & active fill stay bounded in LTR and RTL
-      const track = card.shadowRoot?.querySelector<HTMLElement>(".mv-balance-track");
-      const center = card.shadowRoot?.querySelector<HTMLElement>(".mv-balance-center");
-      const fill = card.shadowRoot?.querySelector<HTMLElement>(".mv-balance-fill");
-      if (track && center) {
-        const trackRect = track.getBoundingClientRect();
-        const centerRect = center.getBoundingClientRect();
-        expect(
-          Math.abs(centerRect.left + centerRect.width / 2 - (trackRect.left + trackRect.width / 2)),
-        ).toBeLessThanOrEqual(1.5);
-        if (fill) {
-          const fillRect = fill.getBoundingClientRect();
-          expect(fillRect.left).toBeGreaterThanOrEqual(trackRect.left - 1);
-          expect(fillRect.right).toBeLessThanOrEqual(trackRect.right + 1);
-        }
-      }
+      const trackRect = rectOf(card.shadowRoot, ".mv-balance-track");
+      const centerRect = rectOf(card.shadowRoot, ".mv-balance-center");
+      expect(
+        Math.abs(centerRect.left + centerRect.width / 2 - (trackRect.left + trackRect.width / 2)),
+      ).toBeLessThanOrEqual(1.5);
+      const fillRect = rectOf(card.shadowRoot, ".mv-balance-fill");
+      expect(fillRect.left).toBeGreaterThanOrEqual(trackRect.left - 1);
+      expect(fillRect.right).toBeLessThanOrEqual(trackRect.right + 1);
 
       // Open All Off confirm bar & Custom slider panel -> zero overflow + full-width below desktop split
-      card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-preset-off")!.click();
+      requireEl<HTMLButtonElement>(card.shadowRoot, ".mv-preset-off").click();
       await card.updateComplete;
-      assertNoOverflow(haCard, `house@${width} confirm bar`);
-      const confirmBar = card.shadowRoot?.querySelector<HTMLElement>(".mv-confirm-bar");
-      if (width >= 900 && confirmBar) {
+      const confirmBar = requireEl(card.shadowRoot, ".mv-confirm-bar");
+      assertNoOverflow(haCard, `${scLabel} confirm bar`);
+      if (width >= 900) {
         expect(confirmBar.getBoundingClientRect().width).toBeGreaterThan(actionsRect.width);
       }
 
-      card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-preset-custom")!.click();
+      requireEl<HTMLButtonElement>(card.shadowRoot, ".mv-preset-custom").click();
       await card.updateComplete;
-      assertNoOverflow(haCard, `house@${width} custom panel`);
-      const customPanel = card.shadowRoot?.querySelector<HTMLElement>(".mv-custom-panel");
-      if (width >= 900 && customPanel) {
+      const customPanel = requireEl(card.shadowRoot, ".mv-custom-panel");
+      assertNoOverflow(haCard, `${scLabel} custom panel`);
+      if (width >= 900) {
         expect(customPanel.getBoundingClientRect().width).toBeGreaterThan(actionsRect.width);
       }
 
       cleanup();
     }
 
-    // Incomplete totals tooltip + filter-soon chip at 360px
-    const inc = await mountCard<MeltemHouseControlCard>({
-      tag: "mv-browser-house-card",
-      width: 360,
-      height: 900,
-      config: {
-        show_header: true,
-        cross_ventilation_path: "cross-ventilation",
-        room_navigation_enabled: true,
-      },
-      hass: makeBrowserHass(
-        makeBrowserHousePayload({
-          alerts: [],
-          totals_complete: false,
-          total_supply_air_flow: null,
-          total_extract_air_flow: null,
-          total_airflow_balance: null,
-          unknown_units: ["Bad"],
-          units: makeBrowserHousePayload().units.map((u) =>
-            u.key === "slave_4"
-              ? { ...u, filter_change_due: false, days_until_filter_change: 22 }
-              : u,
-          ),
-        }),
-      ),
-      waitForSelector: ".mv-incomplete-wrap mv-tooltip",
-    });
-    const filterSoonBtn = inc.card.shadowRoot?.querySelector<HTMLButtonElement>(
-      ".mv-house-header-end button.mv-chip.is-warn",
-    );
-    expect(filterSoonBtn?.getBoundingClientRect().height ?? 0).toBeGreaterThanOrEqual(24);
-    inc.card.shadowRoot
-      ?.querySelector(".mv-incomplete-wrap mv-tooltip")
-      ?.shadowRoot?.querySelector<HTMLButtonElement>("button")
-      ?.click();
-    await inc.card.updateComplete;
-    assertNoOverflow(inc.haCard, "house@360 incomplete tooltip");
-    inc.cleanup();
+    // Incomplete totals tooltip + filter-soon chip + write issue badge at 360px & 900px split-edge
+    for (const incWidth of [360, 900] as const) {
+      const incLabel = `house@${incWidth} incomplete`;
+      const inc = await mountCard<MeltemHouseControlCard>({
+        tag: "mv-browser-house-card",
+        width: incWidth,
+        height: 900,
+        config: {
+          show_header: true,
+          cross_ventilation_path: "cross-ventilation",
+          room_navigation_enabled: true,
+        },
+        hass: makeBrowserHass(
+          makeBrowserHousePayload({
+            alerts: [],
+            totals_complete: false,
+            total_supply_air_flow: null,
+            total_extract_air_flow: null,
+            total_airflow_balance: null,
+            unknown_units: ["Bad"],
+            write_issue_unit_count: 1,
+            units: housePayload.units.map((u) =>
+              u.key === "slave_4"
+                ? {
+                    ...u,
+                    filter_change_due: false,
+                    days_until_filter_change: 22,
+                    write_status: "mismatch" as const,
+                    write_status_detail: "Readback differed.",
+                  }
+                : u,
+            ),
+          }),
+        ),
+        waitForSelector: ".mv-incomplete-wrap mv-tooltip",
+      });
+      expectTouchTarget(
+        rectOf(inc.card.shadowRoot, ".mv-house-header-end button.mv-chip.is-warn"),
+        24,
+        `${incLabel} filter-soon`,
+      );
+      requireEl(inc.card.shadowRoot, ".mv-house-status-live .mv-chip.is-warn");
+      const balanceCellRect = rectOf(inc.card.shadowRoot, ".mv-balance-cell");
+      const incompleteWrapRect = rectOf(inc.card.shadowRoot, ".mv-incomplete-wrap");
+      expect(incompleteWrapRect.right).toBeLessThanOrEqual(balanceCellRect.right + 1);
+      await toggleTooltip(
+        inc.card.shadowRoot,
+        ".mv-incomplete-wrap mv-tooltip",
+        true,
+        `${incLabel} tooltip`,
+      );
+      assertNoOverflow(inc.haCard, `${incLabel} tooltip`);
+      inc.cleanup();
+    }
+
+    // Zero-CLS across mobile & desktop when a single room enters pending/unbalanced state.
+    for (const width of [360, 480, 640, 920, 1200] as const) {
+      const baseHouse = makeBrowserHousePayload({
+        language: "de",
+        total_supply_air_flow: 240,
+        total_extract_air_flow: 240,
+        total_airflow_balance: 0,
+        pending_unit_count: 0,
+      });
+      const { hass: subHass, push: pushHouse } = makeSubHass(baseHouse);
+      const mountedHouse = await mountCard<MeltemHouseControlCard>({
+        tag: "mv-browser-house-card",
+        width,
+        height: 400,
+        dark: true,
+        config: { cross_ventilation_path: "cross-ventilation" },
+        hass: subHass,
+        waitForSelector: ".mv-actions-head",
+      });
+      const restHeight = mountedHouse.haCard.getBoundingClientRect().height;
+
+      pushHouse({
+        ...baseHouse,
+        total_supply_air_flow: 270,
+        total_extract_air_flow: 240,
+        total_airflow_balance: 30,
+        pending_unit_count: 1,
+      });
+      await mountedHouse.card.updateComplete;
+      expect(
+        mountedHouse.card.shadowRoot?.querySelector(".mv-house-status-live .mv-chip"),
+      ).not.toBeNull();
+      expect(
+        Math.abs(mountedHouse.haCard.getBoundingClientRect().height - restHeight),
+      ).toBeLessThanOrEqual(0.5);
+      assertNoOverflow(mountedHouse.haCard, `house-cls@${width}`);
+      mountedHouse.cleanup();
+    }
   });
 
-  it("meltem-house-control-card preserves semantic active preset colors and danger hover tint", async () => {
-    const parseRgb = (cssColor: string): [number, number, number] => {
-      const m = cssColor.match(/rgba?\(\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)/);
-      expect(m, `expected rgb() color, got ${cssColor}`).not.toBeNull();
-      return [Number(m![1]), Number(m![2]), Number(m![3])];
-    };
-
+  it("meltem-house-control-card preserves semantic active preset colors, WCAG AA contrast, and danger hover tint", async () => {
     const baseUnits = makeBrowserHousePayload().units;
     const { hass, push } = makeSubHass(
       makeBrowserHousePayload({
         units: baseUnits.map((u) => ({ ...u, intensive_active: true })),
       }),
     );
-    const { card, cleanup } = await mountCard<MeltemHouseControlCard>({
+    const { card, cardBg, cleanup } = await mountCard<MeltemHouseControlCard>({
       tag: "mv-browser-house-card",
       width: 960,
       height: 900,
@@ -679,17 +997,61 @@ describe("Meltem control cards in real Chromium", () => {
       waitForSelector: ".mv-preset-intensive.is-active",
     });
 
-    // Active Intensive stays orange (#ef6c00), not primary blue.
-    const intensiveBtn = card.shadowRoot!.querySelector<HTMLButtonElement>(
-      ".mv-preset-intensive.is-active",
-    )!;
-    const intensiveIcon = intensiveBtn.querySelector<HTMLElement>("ha-icon")!;
-    const [ir, ig, ib] = parseRgb(getComputedStyle(intensiveIcon).color);
-    expect(ir).toBeGreaterThan(200);
-    expect(ig).toBeGreaterThan(80);
-    expect(ib).toBeLessThan(30);
+    // Flow strip supply icon, fill bars, and balance center tick meet WCAG 1.4.11 (>= 3.0:1) on Light cards.
+    const subtleBg = resolvedBg(requireEl(card.shadowRoot, ".mv-house-kpis"), cardBg);
+    const supplyIcon = requireEl(card.shadowRoot, ".mv-flow-head.is-supply ha-icon");
+    expect(
+      contrastRatio(resolvedFg(supplyIcon, subtleBg), subtleBg),
+      "Light supply head icon contrast",
+    ).toBeGreaterThanOrEqual(3.0);
 
-    // Active Sensor uses --mv-supply-color / --info-color (#039be5).
+    const trackBg = resolvedBg(requireEl(card.shadowRoot, ".mv-flow-track"), subtleBg);
+    expect(
+      contrastRatio(
+        resolvedBg(requireEl(card.shadowRoot, ".mv-flow-fill.is-supply"), trackBg),
+        trackBg,
+      ),
+      "Light supply fill contrast",
+    ).toBeGreaterThanOrEqual(3.0);
+    expect(
+      contrastRatio(resolvedBg(requireEl(card.shadowRoot, ".mv-balance-center"), trackBg), trackBg),
+      "Light balance center tick contrast",
+    ).toBeGreaterThanOrEqual(3.0);
+    expect(
+      contrastRatio(
+        resolvedBg(requireEl(card.shadowRoot, ".mv-balance-fill.dir-positive"), trackBg),
+        trackBg,
+      ),
+      "Light positive balance fill contrast",
+    ).toBeGreaterThanOrEqual(3.0);
+
+    // Active Intensive stays warm orange with >= 3.0:1 contrast and keeps its tint on hover.
+    const intensiveBtn = requireEl<HTMLButtonElement>(
+      card.shadowRoot,
+      ".mv-preset-intensive.is-active",
+    );
+    const intensiveBg = resolvedBg(intensiveBtn, cardBg);
+    const intensiveRgb = resolvedFg(requireEl(intensiveBtn, "ha-icon"), intensiveBg);
+    expect(intensiveRgb[0]).toBeGreaterThan(170);
+    expect(intensiveRgb[1]).toBeGreaterThan(70);
+    expect(intensiveRgb[2]).toBeLessThan(30);
+    expect(
+      contrastRatio(intensiveRgb, intensiveBg),
+      "Light intensive icon contrast",
+    ).toBeGreaterThanOrEqual(3.0);
+    await withHover(
+      intensiveBtn,
+      () => {
+        const [ihr, , ihb] = compositeOver(
+          parseRgba(getComputedStyle(intensiveBtn).borderColor),
+          cardBg,
+        );
+        expect(ihr).toBeGreaterThan(ihb * 2);
+      },
+      "house intensive preset",
+    );
+
+    // Active Sensor uses WCAG-safe supply accent (--mv-supply-accent) and keeps blue tint on hover.
     push(
       makeBrowserHousePayload({
         units: baseUnits.map((u) => ({
@@ -702,12 +1064,27 @@ describe("Meltem control cards in real Chromium", () => {
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-preset-sensor.is-active")).not.toBeNull();
     });
-    const sensorIcon = card.shadowRoot!.querySelector<HTMLElement>(
-      ".mv-preset-sensor.is-active ha-icon",
-    )!;
-    expect(parseRgb(getComputedStyle(sensorIcon).color)).toEqual([3, 155, 229]);
+    const sensorBtn = requireEl<HTMLButtonElement>(card.shadowRoot, ".mv-preset-sensor.is-active");
+    const sensorBg = resolvedBg(sensorBtn, cardBg);
+    const sensorRgb = resolvedFg(requireEl(sensorBtn, "ha-icon"), sensorBg);
+    expect(sensorRgb[2]).toBeGreaterThan(150);
+    expect(sensorRgb[2]).toBeGreaterThan(sensorRgb[0] * 4);
+    expect(contrastRatio(sensorRgb, sensorBg), "Light sensor icon contrast").toBeGreaterThanOrEqual(
+      3.0,
+    );
+    await withHover(
+      sensorBtn,
+      () => {
+        const [shr, , shb] = compositeOver(
+          parseRgba(getComputedStyle(sensorBtn).borderColor),
+          cardBg,
+        );
+        expect(shb).toBeGreaterThan(shr);
+      },
+      "house sensor preset",
+    );
 
-    // Active All-Off uses neutral grey (--secondary-text-color = #727272).
+    // Active All-Off uses neutral grey (--secondary-text-color = #727272) and avoids IACVT without HA vars.
     push(
       makeBrowserHousePayload({
         units: baseUnits.map((u) => ({
@@ -721,27 +1098,40 @@ describe("Meltem control cards in real Chromium", () => {
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-preset-off.is-active")).not.toBeNull();
     });
-    const offBtn = card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-preset-off.is-active")!;
-    const offIcon = offBtn.querySelector<HTMLElement>("ha-icon")!;
-    expect(parseRgb(getComputedStyle(offIcon).color)).toEqual([114, 114, 114]);
+    const offBtn = requireEl<HTMLButtonElement>(card.shadowRoot, ".mv-preset-off.is-active");
+    const offBg = resolvedBg(offBtn, cardBg);
+    const offRgb = resolvedFg(requireEl(offBtn, "ha-icon"), offBg);
+    expect(offRgb).toEqual([114, 114, 114]);
+    expect(contrastRatio(offRgb, offBg), "Light all-off icon contrast").toBeGreaterThanOrEqual(3.0);
+    await withRemovedCssVar("--secondary-text-color", () => {
+      expect(parseRgba(getComputedStyle(offBtn).borderColor)[3]).toBeGreaterThan(0);
+      expect(parseRgba(getComputedStyle(offBtn).backgroundColor)[3]).toBeGreaterThan(0);
+    });
 
     // Hovering a destructive .mv-btn-secondary.is-danger button stays red (#db4437), not primary blue.
     push(makeBrowserHousePayload());
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-preset-off.is-active")).toBeNull();
     });
-    card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-preset-off")!.click();
+    requireEl<HTMLButtonElement>(card.shadowRoot, ".mv-preset-off").click();
     await card.updateComplete;
-    const dangerBtn = card.shadowRoot!.querySelector<HTMLButtonElement>(
+    const dangerBtn = requireEl<HTMLButtonElement>(
+      card.shadowRoot,
       ".mv-confirm-bar .mv-btn-secondary.is-danger",
-    )!;
-    dangerBtn.style.transition = "none";
-    await userEvent.hover(dangerBtn);
-    await card.updateComplete;
-    const [dr, dg, db] = parseRgb(getComputedStyle(dangerBtn).borderColor);
-    expect(dr).toBeGreaterThan(180);
-    expect(dr).toBeGreaterThan(db * 2);
-    expect(dg).toBeLessThan(120);
+    );
+    await withHover(
+      dangerBtn,
+      () => {
+        const [dr, dg, db] = compositeOver(
+          parseRgba(getComputedStyle(dangerBtn).borderColor),
+          cardBg,
+        );
+        expect(dr).toBeGreaterThan(180);
+        expect(dr).toBeGreaterThan(db * 2);
+        expect(dg).toBeLessThan(120);
+      },
+      "house danger confirm button",
+    );
 
     cleanup();
   });
@@ -753,8 +1143,10 @@ describe("Meltem control cards in real Chromium", () => {
       [360, true, false],
       [360, false, true],
       [760, false, false],
+      [880, false, false],
       [1280, false, false],
     ] as const) {
+      const scLabel = `cross-vent@${width}${rtl ? ":rtl" : ""}${dark ? ":dark" : ""}`;
       const { card, haCard, cleanup } = await mountCard<MeltemCrossVentilationCard>({
         tag: "mv-browser-cross-vent-card",
         width,
@@ -778,26 +1170,33 @@ describe("Meltem control cards in real Chromium", () => {
       });
 
       // Apply preset to exercise capacity warning + quick-fix wrapping + preview pills & arrow
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-preset-btn")?.click();
+      requireEl<HTMLButtonElement>(card.shadowRoot, ".mv-cv-preset-btn").click();
       await card.updateComplete;
 
       // Persistent empty live region collapses to 0px height
-      const emptyBanner = card.shadowRoot?.querySelector<HTMLElement>(
-        ".mv-cv-live-region.is-empty",
+      expect(rectOf(card.shadowRoot, ".mv-cv-live-region.is-empty").height).toBeLessThanOrEqual(
+        0.5,
       );
-      if (emptyBanner) expect(emptyBanner.getBoundingClientRect().height).toBeLessThanOrEqual(0.5);
 
-      // Open balance tooltip -> zero overflow
-      card.shadowRoot
-        ?.querySelector(".mv-cv-balance-wrap mv-tooltip")
-        ?.shadowRoot?.querySelector<HTMLButtonElement>("button.mv-tip-btn")
-        ?.click();
-      await card.updateComplete;
+      // Open balance tooltip -> zero overflow, then close cleanly before subsequent interactions
+      await toggleTooltip(
+        card.shadowRoot,
+        ".mv-cv-balance-wrap mv-tooltip",
+        true,
+        `${scLabel} open balance tooltip`,
+      );
+      assertNoOverflow(haCard, `${scLabel} balance tooltip`);
+      await toggleTooltip(
+        card.shadowRoot,
+        ".mv-cv-balance-wrap mv-tooltip",
+        false,
+        `${scLabel} close balance tooltip`,
+      );
 
       // Switch thumb stays strictly inside its track in both ON and OFF states (no sleep needed)
-      const balanceBtn = card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-cv-balance-btn")!;
-      const track = card.shadowRoot!.querySelector<HTMLElement>(".mv-cv-switch-track")!;
-      const thumb = card.shadowRoot!.querySelector<HTMLElement>(".mv-cv-switch-thumb")!;
+      const balanceBtn = requireEl<HTMLButtonElement>(card.shadowRoot, ".mv-cv-balance-btn");
+      const track = requireEl(card.shadowRoot, ".mv-cv-switch-track");
+      const thumb = requireEl(card.shadowRoot, ".mv-cv-switch-thumb");
       thumb.style.transition = "none";
       const assertThumbInsideTrack = (): void => {
         const trackRect = track.getBoundingClientRect();
@@ -814,47 +1213,61 @@ describe("Meltem control cards in real Chromium", () => {
 
       // Keyboard :focus-visible outline renders visibly on <mv-airflow-slider>
       if (width === 760 && !rtl) {
-        card.shadowRoot
-          ?.querySelector<HTMLButtonElement>('[data-unit-key="slave_4"] .role-extract')
-          ?.focus();
+        requireEl<HTMLButtonElement>(
+          card.shadowRoot,
+          '[data-unit-key="slave_4"] .role-extract',
+        ).focus();
         await userEvent.tab();
-        const trackShell = card.shadowRoot
-          ?.querySelector("mv-airflow-slider")
-          ?.shadowRoot?.querySelector<HTMLElement>(".mv-track-shell");
-        expect(trackShell).not.toBeNull();
-        expect(getComputedStyle(trackShell!).outlineStyle).not.toBe("none");
+        const trackShell = requireEl(
+          requireEl(card.shadowRoot, "mv-airflow-slider").shadowRoot,
+          ".mv-track-shell",
+        );
+        const outlineStyle = getComputedStyle(trackShell);
+        expect(outlineStyle.outlineStyle).not.toBe("none");
+        expect(Number.parseFloat(outlineStyle.outlineWidth)).toBeGreaterThanOrEqual(2);
       }
 
       // Preview arrow stays coupled on the same line as first extract pill at 360px
       if (width === 360 && !dark && !rtl) {
-        const arrowRect = card
-          .shadowRoot!.querySelector<HTMLElement>(".mv-cv-preview-arrow")!
-          .getBoundingClientRect();
-        const firstExtractRect = card
-          .shadowRoot!.querySelector<HTMLElement>(".mv-cv-flow-pill.is-extract")!
-          .getBoundingClientRect();
+        const arrowRect = rectOf(card.shadowRoot, ".mv-cv-preview-arrow");
+        const firstExtractRect = rectOf(card.shadowRoot, ".mv-cv-flow-pill.is-extract");
         expect(Math.abs(arrowRect.top - firstExtractRect.top)).toBeLessThan(16);
+      }
+
+      // Split-edge 880px: both nested columns <= 440px -> role group spans column width and footer returns stack cleanly
+      if (width === 880) {
+        const unitsCol = rectOf(card.shadowRoot, ".mv-cv-units-col");
+        const roleGroup = rectOf(card.shadowRoot, ".mv-cv-role-group");
+        expect(roleGroup.width).toBeGreaterThanOrEqual(unitsCol.width - 2);
+        const returnsStyle = getComputedStyle(requireEl(card.shadowRoot, ".mv-cv-footer-returns"));
+        expect(returnsStyle.display).toBe("flex");
+        expect(returnsStyle.flexDirection).toBe("column");
       }
 
       // Desktop 2-col footer stacks cleanly with start-edge alignment
       if (width === 1280) {
-        const startRect = card
-          .shadowRoot!.querySelector<HTMLElement>(".mv-cv-start-btn")!
-          .getBoundingClientRect();
-        const returnsRect = card
-          .shadowRoot!.querySelector<HTMLElement>(".mv-cv-footer-returns")!
-          .getBoundingClientRect();
+        const startRect = rectOf(card.shadowRoot, ".mv-cv-start-btn");
+        const returnsRect = rectOf(card.shadowRoot, ".mv-cv-footer-returns");
         expect(Math.abs(startRect.left - returnsRect.left)).toBeLessThanOrEqual(2);
       }
 
       if (rtl) {
-        const arrow = card.shadowRoot!.querySelector<HTMLElement>(".mv-cv-preview-arrow")!;
-        expect(getComputedStyle(arrow).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
+        expect(getComputedStyle(requireEl(card.shadowRoot, ".mv-cv-preview-arrow")).transform).toBe(
+          "matrix(-1, 0, 0, 1, 0, 0)",
+        );
+        expect(
+          getComputedStyle(requireEl(card.shadowRoot, ".mv-cv-role-btn.role-supply ha-icon"))
+            .transform,
+        ).toBe("matrix(-1, 0, 0, 1, 0, -1)");
+        expect(
+          getComputedStyle(requireEl(card.shadowRoot, ".mv-cv-role-btn.role-extract ha-icon"))
+            .transform,
+        ).toBe("matrix(-1, 0, 0, 1, 0, -1)");
       }
 
       expect(card.shadowRoot?.querySelector(".mv-cv-sensor-btn")).not.toBeNull();
       expect(card.shadowRoot?.querySelector(".mv-cv-unit-cap")).toBeNull();
-      assertNoOverflow(haCard, `cross-vent@${width}`);
+      assertNoOverflow(haCard, scLabel);
       cleanup();
     }
 
@@ -862,14 +1275,8 @@ describe("Meltem control cards in real Chromium", () => {
     const summerAqPayload = makeBrowserCrossVentPayload({
       entry_id: "browser_cross_vent_favorites",
       outdoor_air_temperature: 17.4,
-      active_cross_ventilation: {
-        active: false,
-        supply_units: [],
-        extract_units: [],
-        supply_flow: 0,
-        extract_flow: 0,
-      },
-      units: makeBrowserCrossVentPayload().units.map((u, idx) =>
+      active_cross_ventilation: makeActiveCrossVentilation(),
+      units: cvPayload.units.map((u, idx) =>
         idx === 0
           ? {
               ...u,
@@ -906,6 +1313,7 @@ describe("Meltem control cards in real Chromium", () => {
       [360, false, true],
       [1280, false, false],
     ] as const) {
+      const scLabel = `cross-vent-favs@${width}${rtl ? ":rtl" : ""}${dark ? ":dark" : ""}`;
       window.localStorage.clear();
       const { card, haCard, cleanup } = await mountCard<MeltemCrossVentilationCard>({
         tag: "mv-browser-cross-vent-card",
@@ -928,33 +1336,127 @@ describe("Meltem control cards in real Chromium", () => {
         waitForSelector: ".mv-cv-suggestion-btn",
       });
 
-      card.shadowRoot
-        ?.querySelector<HTMLButtonElement>('[data-suggestion-kind="summer_cooling"]')
-        ?.click();
+      requireEl<HTMLButtonElement>(
+        card.shadowRoot,
+        '[data-suggestion-kind="summer_cooling"]',
+      ).click();
       await card.updateComplete;
 
       // Open save bar -> 0px overflow while open
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-trigger")?.click();
+      requireEl<HTMLButtonElement>(card.shadowRoot, ".mv-cv-save-trigger").click();
       await card.updateComplete;
-      expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).not.toBeNull();
-      assertNoOverflow(haCard, `cross-vent save-bar@${width}`);
+      requireEl(card.shadowRoot, ".mv-cv-save-bar");
+      assertNoOverflow(haCard, `${scLabel} save-bar`);
 
-      // Save favorite -> WCAG >= 24px touch targets + RTL mirroring + 0px overflow
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".mv-cv-save-confirm")?.click();
+      // Save favorite -> WCAG >= 24x24px touch targets + RTL mirroring + 0px overflow
+      requireEl<HTMLButtonElement>(card.shadowRoot, ".mv-cv-save-confirm").click();
       await card.updateComplete;
-      const favApply = card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-cv-fav-apply")!;
-      const favDelete = card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-cv-fav-delete")!;
-      const applyR = favApply.getBoundingClientRect();
-      const delR = favDelete.getBoundingClientRect();
-      expect(applyR.height).toBeGreaterThanOrEqual(24);
-      expect(delR.height).toBeGreaterThanOrEqual(24);
-      expect(delR.width).toBeGreaterThanOrEqual(24);
+      const applyR = rectOf(card.shadowRoot, ".mv-cv-fav-apply");
+      const delR = rectOf(card.shadowRoot, ".mv-cv-fav-delete");
+      expectTouchTarget(applyR, 24, `${scLabel} fav-apply`);
+      expectTouchTarget(delR, 24, `${scLabel} fav-delete`);
       if (rtl) {
         expect(delR.right).toBeLessThanOrEqual(applyR.left + 1);
       } else {
         expect(applyR.right).toBeLessThanOrEqual(delR.left + 1);
       }
-      assertNoOverflow(haCard, `cross-vent favorites@${width}`);
+      assertNoOverflow(haCard, `${scLabel} favorites`);
+      cleanup();
+    }
+
+    // WCAG 2.1 AA contrast (Light & Dark), standalone IACVT switch resilience, and semantic hover preservation
+    const errorContextPayload = makeBrowserCrossVentPayload({
+      entry_id: "browser_cross_vent_contrast",
+      units: cvPayload.units.map((u, idx) =>
+        idx === 0
+          ? {
+              ...u,
+              write_status: "failed" as const,
+              write_status_detail: "Modbus timeout",
+            }
+          : u,
+      ),
+    });
+
+    for (const dark of [false, true] as const) {
+      window.localStorage.clear();
+      const mode = dark ? "Dark" : "Light";
+      const { card, cardBg, cleanup } = await mountCard<MeltemCrossVentilationCard>({
+        tag: "mv-browser-cross-vent-card",
+        width: 1280,
+        dark,
+        config: { show_header: true },
+        hass: makeBrowserHass(errorContextPayload),
+        waitForSelector: ".mv-divider-item.is-error .mv-cv-unit-context",
+      });
+
+      // Unit context metadata on .is-error tinted row meets >= 4.5:1 AA contrast
+      const errRow = requireEl(card.shadowRoot, ".mv-divider-item.is-error");
+      const errRowBg = resolvedBg(errRow, cardBg);
+      expect(
+        contrastRatio(resolvedFg(requireEl(errRow, ".mv-cv-unit-context"), errRowBg), errRowBg),
+        `${mode} is-error unit context`,
+      ).toBeGreaterThanOrEqual(4.5);
+
+      // Preview section heading over --mv-surface-subtle meets >= 4.5:1 AA contrast
+      const previewEl = requireEl(card.shadowRoot, ".mv-cv-preview");
+      const previewBg = resolvedBg(previewEl, cardBg);
+      expect(
+        contrastRatio(
+          resolvedFg(requireEl(previewEl, ".mv-cv-section-label"), previewBg),
+          previewBg,
+        ),
+        `${mode} preview section label`,
+      ).toBeGreaterThanOrEqual(4.5);
+
+      // Selected favorite delete button maintains >= 3.0:1 icon contrast on hover in both themes
+      requireEl<HTMLButtonElement>(card.shadowRoot, ".mv-cv-save-trigger").click();
+      await card.updateComplete;
+      requireEl<HTMLButtonElement>(card.shadowRoot, ".mv-cv-save-confirm").click();
+      await card.updateComplete;
+      const selectedFavPill = requireEl(card.shadowRoot, ".mv-cv-fav-pill.is-selected");
+      const favPillBg = resolvedBg(selectedFavPill, cardBg);
+      const selectedFavDel = requireEl<HTMLButtonElement>(selectedFavPill, ".mv-cv-fav-delete");
+      await withHover(
+        selectedFavDel,
+        () => {
+          const delHoverBg = resolvedBg(selectedFavDel, favPillBg);
+          expect(
+            contrastRatio(resolvedFg(selectedFavDel, delHoverBg), delHoverBg),
+            `${mode} selected favorite delete hover icon`,
+          ).toBeGreaterThanOrEqual(3.0);
+        },
+        `${mode} selected favorite delete`,
+      );
+
+      // Hovering active balance switch & active supply role button preserves semantic background tints
+      if (!dark) {
+        const balanceBtn = requireEl<HTMLButtonElement>(
+          card.shadowRoot,
+          ".mv-cv-balance-btn.is-active",
+        );
+        await assertHoverPreservesStyles(balanceBtn, "Light active balance switch", {
+          checkBorder: false,
+        });
+
+        const supplyBtn = requireEl<HTMLButtonElement>(
+          card.shadowRoot,
+          ".mv-cv-role-btn.role-supply.is-active",
+        );
+        await assertHoverPreservesStyles(supplyBtn, "Light active supply role");
+
+        // Standalone IACVT resilience: removing --primary-text-color keeps OFF & ON switch track visible
+        const swTrack = requireEl(card.shadowRoot, ".mv-cv-switch-track");
+        swTrack.style.transition = "none";
+        await withRemovedCssVar("--primary-text-color", async () => {
+          expect(parseRgba(getComputedStyle(swTrack).borderColor)[3]).toBeGreaterThan(0);
+          balanceBtn.click();
+          await card.updateComplete;
+          expect(parseRgba(getComputedStyle(swTrack).backgroundColor)[3]).toBeGreaterThan(0);
+          expect(parseRgba(getComputedStyle(swTrack).borderColor)[3]).toBeGreaterThan(0);
+        });
+      }
+
       cleanup();
     }
   });
@@ -980,92 +1482,54 @@ describe("Meltem control cards in real Chromium", () => {
       waitForSelector: ".mv-power-btn.is-on",
     });
 
-    const powerOnBtn =
-      room.card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-power-btn.is-on")!;
-    const linkOnBtn = room.card.shadowRoot!.querySelector<HTMLButtonElement>(
+    const powerOnBtn = requireEl<HTMLButtonElement>(room.card.shadowRoot, ".mv-power-btn.is-on");
+    const linkOnBtn = requireEl<HTMLButtonElement>(
+      room.card.shadowRoot,
       ".mv-link-toggle.is-linked",
-    )!;
-    const navBtn = room.card.shadowRoot!.querySelector<HTMLButtonElement>(".mv-nav-btn")!;
-    const activeSeg = room.card.shadowRoot!.querySelector<HTMLButtonElement>(
+    );
+    const navBtn = requireEl<HTMLButtonElement>(room.card.shadowRoot, ".mv-nav-btn");
+    const activeSeg = requireEl<HTMLButtonElement>(
+      room.card.shadowRoot,
       ".mv-preset-segmented .mv-seg-btn.is-active",
-    )!;
-    const idleSeg = room.card.shadowRoot!.querySelector<HTMLButtonElement>(
+    );
+    const idleSeg = requireEl<HTMLButtonElement>(
+      room.card.shadowRoot,
       ".mv-preset-segmented .mv-seg-btn:not(.is-active)",
-    )!;
+    );
 
-    for (const el of [powerOnBtn, linkOnBtn, navBtn, activeSeg, idleSeg]) {
-      el.style.transition = "none";
-    }
+    await assertHoverPreservesStyles(powerOnBtn, "room active power button");
+    await assertHoverPreservesStyles(linkOnBtn, "room active link button");
 
-    const powerBgBefore = getComputedStyle(powerOnBtn).backgroundColor;
-    const powerBorderBefore = getComputedStyle(powerOnBtn).borderColor;
-    await userEvent.hover(powerOnBtn);
-    expect(getComputedStyle(powerOnBtn).backgroundColor).toBe(powerBgBefore);
-    expect(getComputedStyle(powerOnBtn).borderColor).toBe(powerBorderBefore);
+    navBtn.style.transition = "none";
+    const navBorderBefore = getComputedStyle(navBtn).borderColor;
+    await withHover(
+      navBtn,
+      () => {
+        expectPrimaryBlueHoverBorder(navBtn, navBorderBefore, "room nav button");
+      },
+      "room nav button",
+    );
 
-    const linkBgBefore = getComputedStyle(linkOnBtn).backgroundColor;
-    const linkBorderBefore = getComputedStyle(linkOnBtn).borderColor;
-    await userEvent.hover(linkOnBtn);
-    expect(getComputedStyle(linkOnBtn).backgroundColor).toBe(linkBgBefore);
-    expect(getComputedStyle(linkOnBtn).borderColor).toBe(linkBorderBefore);
+    expect(parseRgba(getComputedStyle(activeSeg).backgroundColor).slice(0, 3)).toEqual([
+      255, 255, 255,
+    ]);
+    await assertHoverPreservesStyles(activeSeg, "room active preset segment", {
+      checkBorder: false,
+    });
 
-    await userEvent.hover(navBtn);
-    const [nr, ng, nb] = parseRgba(getComputedStyle(navBtn).borderColor);
-    expect(nr).toBeLessThan(30);
-    expect(ng).toBeGreaterThan(140);
-    expect(nb).toBeGreaterThan(220);
-
-    const activeSegBgBefore = getComputedStyle(activeSeg).backgroundColor;
-    expect(parseRgba(activeSegBgBefore).slice(0, 3)).toEqual([255, 255, 255]);
-    await userEvent.hover(activeSeg);
-    expect(getComputedStyle(activeSeg).backgroundColor).toBe(activeSegBgBefore);
-
+    idleSeg.style.transition = "none";
     const idleSegBgBefore = getComputedStyle(idleSeg).backgroundColor;
-    await userEvent.hover(idleSeg);
-    expect(getComputedStyle(idleSeg).backgroundColor).not.toBe(idleSegBgBefore);
+    await withHover(
+      idleSeg,
+      () => {
+        expect(getComputedStyle(idleSeg).backgroundColor).not.toBe(idleSegBgBefore);
+      },
+      "room idle preset segment",
+    );
     room.cleanup();
 
-    // 2. Zero-CLS on meltem-house-control-card across mobile & desktop when a single room enters pending/unbalanced state.
-    for (const width of [360, 480, 640, 920, 1200]) {
-      const baseHouse = makeBrowserHousePayload({
-        language: "de",
-        total_supply_air_flow: 240,
-        total_extract_air_flow: 240,
-        total_airflow_balance: 0,
-        pending_unit_count: 0,
-      });
-      const { hass: subHass, push: pushHouse } = makeSubHass(baseHouse);
-      const mountedHouse = await mountCard<MeltemHouseControlCard>({
-        tag: "mv-browser-house-card",
-        width,
-        height: 400,
-        dark: true,
-        config: { cross_ventilation_path: "cross-ventilation" },
-        hass: subHass,
-        waitForSelector: ".mv-actions-head",
-      });
-      const houseHaCard = mountedHouse.card.shadowRoot!.querySelector<HTMLElement>("ha-card")!;
-      const restHeight = houseHaCard.getBoundingClientRect().height;
-
-      pushHouse({
-        ...baseHouse,
-        total_supply_air_flow: 270,
-        total_extract_air_flow: 240,
-        total_airflow_balance: 30,
-        pending_unit_count: 1,
-      });
-      await mountedHouse.card.updateComplete;
-      expect(
-        mountedHouse.card.shadowRoot?.querySelector(".mv-house-status-live .mv-chip"),
-      ).not.toBeNull();
-      expect(Math.abs(houseHaCard.getBoundingClientRect().height - restHeight)).toBeLessThanOrEqual(
-        0.5,
-      );
-      assertNoOverflow(houseHaCard, `house-cls@${width}`);
-      mountedHouse.cleanup();
-    }
-
-    // 3. House card: status chips (button.mv-chip.is-warn & .is-error) vs neutral button.mv-chip
+    // 2. House card: status chips (button.mv-chip.is-warn & .is-error) vs neutral button.mv-chip
+    const baseHouseUnits = makeBrowserHousePayload().units;
     const house = await mountCard<MeltemHouseControlCard>({
       tag: "mv-browser-house-card",
       width: 960,
@@ -1077,7 +1541,7 @@ describe("Meltem control cards in real Chromium", () => {
           gateway_connected: false,
           outdoor_air_temperature: 6.2,
           outdoor_temperature_entity_id: "sensor.outdoor_temp",
-          units: makeBrowserHousePayload().units.map((u) =>
+          units: baseHouseUnits.map((u) =>
             u.key === "slave_4"
               ? { ...u, filter_change_due: false, days_until_filter_change: 22 }
               : u,
@@ -1087,48 +1551,47 @@ describe("Meltem control cards in real Chromium", () => {
       waitForSelector: "button.mv-chip.is-warn",
     });
 
-    const warnChip =
-      house.card.shadowRoot!.querySelector<HTMLButtonElement>("button.mv-chip.is-warn")!;
-    const errorChip =
-      house.card.shadowRoot!.querySelector<HTMLButtonElement>("button.mv-chip.is-error")!;
-    const neutralChip = house.card.shadowRoot!.querySelector<HTMLButtonElement>(
+    const warnChip = requireEl<HTMLButtonElement>(house.card.shadowRoot, "button.mv-chip.is-warn");
+    const errorChip = requireEl<HTMLButtonElement>(
+      house.card.shadowRoot,
+      "button.mv-chip.is-error",
+    );
+    const neutralChip = requireEl<HTMLButtonElement>(
+      house.card.shadowRoot,
       ".mv-house-header-end button.mv-chip:not(.is-warn):not(.is-error):not(.is-ok):not(.is-info)",
-    )!;
+    );
 
-    for (const el of [warnChip, errorChip, neutralChip]) {
-      el.style.transition = "none";
-    }
-
-    const warnChipBg = getComputedStyle(warnChip).backgroundColor;
-    const warnChipBorder = getComputedStyle(warnChip).borderColor;
-    const [wr, wg, wb] = parseRgba(warnChipBorder);
+    const [wr, wg, wb, wa] = parseRgba(getComputedStyle(warnChip).borderColor);
+    expect(wa).toBeGreaterThan(0);
     expect(wr).toBeGreaterThan(200);
     expect(wg).toBeGreaterThan(120);
     expect(wb).toBeLessThan(40);
-    await userEvent.hover(warnChip);
-    expect(getComputedStyle(warnChip).backgroundColor).toBe(warnChipBg);
-    expect(getComputedStyle(warnChip).borderColor).toBe(warnChipBorder);
+    await assertHoverPreservesStyles(warnChip, "house warn chip");
 
-    const errChipBg = getComputedStyle(errorChip).backgroundColor;
-    const errChipBorder = getComputedStyle(errorChip).borderColor;
-    const [er, eg, eb] = parseRgba(errChipBorder);
+    const [er, eg, eb, ea] = parseRgba(getComputedStyle(errorChip).borderColor);
+    expect(ea).toBeGreaterThan(0);
     expect(er).toBeGreaterThan(180);
     expect(eg).toBeLessThan(100);
     expect(eb).toBeLessThan(80);
-    await userEvent.hover(errorChip);
-    expect(getComputedStyle(errorChip).backgroundColor).toBe(errChipBg);
-    expect(getComputedStyle(errorChip).borderColor).toBe(errChipBorder);
+    await assertHoverPreservesStyles(errorChip, "house error chip");
 
-    await userEvent.hover(neutralChip);
-    const [cr, cg, cb] = parseRgba(getComputedStyle(neutralChip).borderColor);
-    expect(cr).toBeLessThan(30);
-    expect(cg).toBeGreaterThan(140);
-    expect(cb).toBeGreaterThan(220);
+    neutralChip.style.transition = "none";
+    const neutralChipBorderBefore = getComputedStyle(neutralChip).borderColor;
+    await withHover(
+      neutralChip,
+      () => {
+        expectPrimaryBlueHoverBorder(neutralChip, neutralChipBorderBefore, "house neutral chip");
+      },
+      "house neutral chip",
+    );
     house.cleanup();
 
     // 3. System Health card: button.mv-kpi-tile.is-warn vs neutral button.mv-kpi-tile
     const healthBase = makeBrowserHealthPayload();
-    const healthGateway = healthBase.gateway!;
+    const healthGateway = healthBase.gateway;
+    if (!healthGateway) {
+      throw new Error("Expected browser health payload fixture to include gateway data");
+    }
     const health = await mountCard<MeltemSystemHealthCard>({
       tag: "mv-browser-system-health-card",
       width: 960,
@@ -1150,35 +1613,37 @@ describe("Meltem control cards in real Chromium", () => {
       waitForSelector: "button.mv-kpi-tile.is-warn",
     });
 
-    const warnTile = health.card.shadowRoot!.querySelector<HTMLButtonElement>(
+    const warnTile = requireEl<HTMLButtonElement>(
+      health.card.shadowRoot,
       "button.mv-kpi-tile.is-warn",
-    )!;
-    const neutralTile = health.card.shadowRoot!.querySelector<HTMLButtonElement>(
+    );
+    const neutralTile = requireEl<HTMLButtonElement>(
+      health.card.shadowRoot,
       "button.mv-kpi-tile:not(.is-warn):not(.is-error)",
-    )!;
+    );
 
-    warnTile.style.transition = "none";
-    neutralTile.style.transition = "none";
-
-    const warnTileBg = getComputedStyle(warnTile).backgroundColor;
-    const warnTileBorder = getComputedStyle(warnTile).borderColor;
-    const [tr, tg, tb] = parseRgba(warnTileBorder);
+    const [tr, tg, tb, ta] = parseRgba(getComputedStyle(warnTile).borderColor);
+    expect(ta).toBeGreaterThan(0);
     expect(tr).toBeGreaterThan(200);
     expect(tg).toBeGreaterThan(120);
     expect(tb).toBeLessThan(40);
-    await userEvent.hover(warnTile);
-    expect(getComputedStyle(warnTile).backgroundColor).toBe(warnTileBg);
-    expect(getComputedStyle(warnTile).borderColor).toBe(warnTileBorder);
+    await assertHoverPreservesStyles(warnTile, "system health warn tile");
 
-    const neutralTileBg = getComputedStyle(neutralTile).backgroundColor;
-    const neutralTileBorder = getComputedStyle(neutralTile).borderColor;
-    await userEvent.hover(neutralTile);
-    expect(getComputedStyle(neutralTile).backgroundColor).not.toBe(neutralTileBg);
-    expect(getComputedStyle(neutralTile).borderColor).not.toBe(neutralTileBorder);
-    const [ntr, ntg, ntb] = parseRgba(getComputedStyle(neutralTile).borderColor);
-    expect(ntr).toBeLessThan(30);
-    expect(ntg).toBeGreaterThan(140);
-    expect(ntb).toBeGreaterThan(220);
+    neutralTile.style.transition = "none";
+    const neutralTileBgBefore = getComputedStyle(neutralTile).backgroundColor;
+    const neutralTileBorderBefore = getComputedStyle(neutralTile).borderColor;
+    await withHover(
+      neutralTile,
+      () => {
+        expect(getComputedStyle(neutralTile).backgroundColor).not.toBe(neutralTileBgBefore);
+        expectPrimaryBlueHoverBorder(
+          neutralTile,
+          neutralTileBorderBefore,
+          "system health neutral tile",
+        );
+      },
+      "system health neutral tile",
+    );
     health.cleanup();
   });
 });

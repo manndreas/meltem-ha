@@ -38,12 +38,14 @@ entry identifies a specific exchanger, sensor equipment, or exact model
 variant. In particular, tested P and E units shared the same product fields.
 
 The integration shows the family from matching catalog entries during setup,
-and warns when the selected profile belongs to a different family. The warning
-can be confirmed because the older-family mapping is unverified. Unknown IDs
-do not trigger a warning. The product identifier is also used as the Home
-Assistant device's model identifier, retaining the raw numeric ID as hardware
-version. The selected profile still determines the device model and supported
-entities; even the series is not automatically selected from the catalog.
+preselects an `M-WRG-S` default profile for `116819` (and `M-WRG-II`
+otherwise), and warns when the selected profile belongs to a different family.
+The warning can be confirmed because the older-family mapping is unverified.
+Unknown IDs do not trigger a warning. The product identifier is also used as
+the Home Assistant device's model identifier, retaining the raw numeric ID as
+hardware version. The user-confirmed profile still determines the device model
+and supported entities; the catalog only provides the preselected default and
+mismatch warning rather than applying a profile automatically.
 
 To confirm the M-WRG entry, compare `40002` and `40011` on an M-WRG-S unit
 with its type plate, as described in
@@ -97,9 +99,10 @@ No further change to the detection thresholds is justified by the bundle: its
 exclusive humidity limits differ from the integration's plausibility policy
 and are not confirmed as manufacturer limits. Keep communication errors and
 other implausible values distinct from a confirmed missing sensor, and retain
-manual profile confirmation. A runtime capability UI or repair hint would be
-a separate feature and should use fresh read-health data rather than changing
-the configured profile or entity set from one poll.
+manual profile confirmation. At runtime, repeated implausible readings on
+profile-expected sensors raise a fixable repair issue after three consecutive
+polls (`missing_sensors.py`, `repairs.py`) rather than changing the configured
+profile or entity set from one poll.
 
 ## Register and mode leads
 

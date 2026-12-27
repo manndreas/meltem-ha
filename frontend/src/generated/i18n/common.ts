@@ -134,7 +134,7 @@ export const COMMON_UI_I18N = {
     "filter_days": "Filter: {days} T.",
     "balance_delta": "Bilanz {delta}",
     "heat_recovery": "Wärmerückgewinnung",
-    "recovered_heat": "Rückgewonnene Wärme",
+    "recovered_heat": "Zurückgewonnene Wärme",
     "heat_loss": "Wärmeverlust",
     "temp_gain": "Temp.-Gewinn (ΔT)",
     "temp_cooling": "Kühlung (ΔT)",
@@ -144,7 +144,7 @@ export const COMMON_UI_I18N = {
     "toast_sensor_sent": "Sensorregelung an alle Geräte gesendet",
     "toast_sensor_sent_partial": "Sensorregelung an {count}/{total} Geräte gesendet",
     "toast_sensor_already_active": "Sensorregelung ist bereits aktiv",
-    "toast_sensor_mixed": "Sensorregelung ({sensor_count}×) und ausgeglichen mit {value} m³/h ({plain_count}× ohne Sensoren) gesendet",
+    "toast_sensor_mixed": "Sensorregelung ({sensor_count}×) und ausgeglichene Lüftung ({value} m³/h, {plain_count}× ohne Sensoren) gesendet",
     "field_external_input_level": "Schaltstufe",
     "field_external_input_on_delay": "Einschaltverzögerung",
     "field_external_input_run_on": "Nachlaufzeit"

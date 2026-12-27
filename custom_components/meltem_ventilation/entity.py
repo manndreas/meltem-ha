@@ -37,6 +37,7 @@ from .models import room_has_entity as room_has_entity
 from .platforms import ENTITY_PLATFORM_BY_KEY, GATEWAY_ENTITY_PLATFORM_BY_KEY
 
 
+@callback
 def async_add_room_entities(
     coordinator: MeltemDataUpdateCoordinator,
     async_add_entities: AddConfigEntryEntitiesCallback,
@@ -128,7 +129,7 @@ class MeltemGatewayEntity(
     MeltemGatewayBaseEntity,
     CoordinatorEntity[MeltemDataUpdateCoordinator],
 ):
-    """Gateway diagnostics that remain visible when communication fails."""
+    """Gateway entities driven by coordinator updates and the local refresh timer."""
 
     def __init__(self, coordinator: MeltemDataUpdateCoordinator, entry_id: str, key: str) -> None:
         super().__init__(entry_id, key, coordinator)
@@ -174,8 +175,11 @@ class MeltemEntity(CoordinatorEntity[MeltemDataUpdateCoordinator]):
                 else f"{INTEGRATION_NAME} {self.room.name}"
             ),
             hw_version=self._hw_version,
-            sw_version=self._sw_version,
         )
+        # Software version comes from the hourly hours read; leave it unset
+        # until known so reloads preserve the persisted device-registry value.
+        if (sw_version := self._sw_version) is not None:
+            info.sw_version = sw_version
         if (gateway_device_id := self.coordinator.gateway_device_id) is not None:
             info.via_device_id = gateway_device_id
         return info
@@ -215,6 +219,7 @@ class MeltemEntity(CoordinatorEntity[MeltemDataUpdateCoordinator]):
         self._async_update_device_registry_versions()
         super()._handle_coordinator_update()
 
+    @callback
     def _async_update_device_registry_versions(self) -> None:
         """Push late-discovered version fields into the device registry."""
 

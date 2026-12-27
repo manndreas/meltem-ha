@@ -15,16 +15,26 @@ concurrency:
   group: codeql-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-permissions:
-  actions: read
-  contents: read
-  security-events: write
+permissions: {}
 
 jobs:
   analyze:
-    name: Analyze Python
+    name: Analyze (${{ matrix.language }})
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        language:
+          - actions
+          - javascript-typescript
+          - python
 
     steps:
       - name: Check out repository
@@ -36,8 +46,14 @@ jobs:
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           build-mode: none
-          languages: python
+          languages: ${{ matrix.language }}
           queries: security-extended
+          # Exclude compiled/minified esbuild bundles; authored JS/TS lives under frontend/.
+          config: |
+            paths-ignore:
+              - "custom_components/meltem_ventilation/frontend/bundle/**"
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: "/language:${{ matrix.language }}"

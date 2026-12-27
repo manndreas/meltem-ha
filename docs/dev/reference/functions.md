@@ -326,9 +326,10 @@ Sources: `MB-II` 14, `MB-S` 14, `T-S` 14.
 
 - **Intensive ventilation ends on its own** after the configured duration
   (default 15 min, configurable 0-240 min); the previous program then resumes.
-  This supports the self-clearing hypothesis in
-  [../HARDWARE_BACKLOG.md](../HARDWARE_BACKLOG.md) (HW-1). The documents do not
-  say how this shows up in `41120..41124`.
+  The documents do not say how this shows up in `41120..41124`. On a power-off
+  write, however, `41123` / `41124` did not self-clear in live testing, so
+  this integration clears them explicitly when switching off
+  ([HW-1](../HARDWARE_BACKLOG.md#w-8-measurement-on-2026-11-02)).
 - **"Off" via Modbus vs. standby**: the Modbus manual only has "Aus"
   (`41120 = 1`). The other controls describe "Standby" (unit powered, flaps
   closed). The documents do not say whether Modbus "Aus" equals standby.

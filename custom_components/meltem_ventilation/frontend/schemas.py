@@ -2,17 +2,59 @@
 
 This module is the single source of truth for WebSocket wire contracts and is
 compiled into ``frontend/src/generated/ws_types.ts`` by
-``tools/generate_ws_types.py``.
+``tools/generate_ws_types.py``. Because that code generator parses this file
+with the standard-library AST (without importing Home Assistant), every type
+alias referenced by a ``TypedDict`` here must be declared locally in this
+module.
 """
 
 from __future__ import annotations
 
 from typing import Literal, TypedDict
 
+__all__ = [
+    "ActiveCrossVentilationPayload",
+    "AlertItemPayload",
+    "AlertSeverity",
+    "ClimateChartScope",
+    "ClimateCompareUnitPayload",
+    "ClimateHistoryMetaPayload",
+    "ClimateHistoryUnitOptionPayload",
+    "ClimateMatrixPayload",
+    "ClimateMatrixUnitPayload",
+    "ConnectionKind",
+    "CrossVentilationPayload",
+    "CrossVentilationUnitPayload",
+    "FilterMaintenanceItemPayload",
+    "FilterMaintenancePayload",
+    "HeatRecoveryStatusKind",
+    "HouseOverviewPayload",
+    "HouseUnitSummaryPayload",
+    "LevelSourceKind",
+    "RoomOverviewPayload",
+    "SettingFieldPayload",
+    "SettingUnitKind",
+    "SystemHealthCumulativeCountersPayload",
+    "SystemHealthGatewayPayload",
+    "SystemHealthPayload",
+    "SystemHealthReadGroupPayload",
+    "SystemHealthUnitPayload",
+    "SystemHealthWriteItemPayload",
+    "UnitSettingsPayload",
+    "WriteStatusKind",
+]
+
 type AlertSeverity = Literal["error", "warning", "info"]
 type ClimateChartScope = Literal["room", "house"]
 type ConnectionKind = Literal["serial", "rtu_over_tcp", "modbus_tcp"]
+type HeatRecoveryStatusKind = Literal[
+    "ok",
+    "missing_readings",
+    "fans_stopped",
+    "temperature_spread_too_small",
+]
 type LevelSourceKind = Literal["pending", "target", "measured"]
+type SettingUnitKind = Literal["%", "ppm", "min"]
 type WriteStatusKind = Literal[
     "pending",
     "confirmed",
@@ -148,7 +190,7 @@ class RoomOverviewPayload(TypedDict):
     voc_supply_air: int | None
     voc_extract_air: int | None
     heat_recovery_efficiency: float | None
-    heat_recovery_status: str | None
+    heat_recovery_status: HeatRecoveryStatusKind | None
     heat_recovery_power_w: float | None
     heat_recovery_energy_kwh: float | None
     heat_loss_power_w: float | None
@@ -284,7 +326,7 @@ class SettingFieldPayload(TypedDict):
     min_value: int
     max_value: int
     step: int
-    unit: str
+    unit: SettingUnitKind
     write_status: WriteStatusKind | None
     write_status_detail: str | None
 

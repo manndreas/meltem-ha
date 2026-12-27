@@ -18,9 +18,9 @@ The dashboard adapts automatically to your configured units and profiles:
 | --- | --- | --- | --- |
 | **Overview** | `overview` | Always | For `>= 2` units: whole-house balance, quick-preset, and **Auto** sensor-control cockpit (`meltem-house-control-card`, with a one-tap link/banner to **Cross-ventilation**) + responsive grid of directly operable `meltem-room-card` cards (`compact` with calm `overview` KPIs, or `tile` layout automatically at `>= 7` units). For a single unit (`1` unit): renders the balanced 2-column room cockpit directly on Overview with no extra subview click. |
 | **Climate & HRV** *(or **History**)* | `climate` | `>= 2` units | Full-width multi-room climate comparison chart (`meltem-climate-chart-card`, defaulting to `scope: house` at `>= 2` climate units), automatic compact room-comparison matrix (`meltem-climate-matrix-card`) at `>= 4` climate units, and 4-airstream HRV schematics (`meltem-heat-recovery-card`) in a 2- or 3-column grid (`3` columns at `>= 3` climate units). On plain-unit-only setups (`>= 2` units without humidity sensors), adapts to a **History** tab showing whole-house and per-unit airflow trends. |
-| **Maintenance & System** | `maintenance` | Always | Balanced 2-column layout pairing urgency-sorted filter countdown & opt-in operating hours (`meltem-filter-maintenance-card`) + a 24 h native HA system `logbook` on the left with gateway Modbus link telemetry, expandable per-unit read-group & write health, opt-in cumulative counters, and admin quick links (`meltem-system-health-card`) on the right. |
+| **Maintenance & system** | `maintenance` | Always | Balanced 2-column layout pairing urgency-sorted filter countdown & opt-in operating hours (`meltem-filter-maintenance-card`) + a 24 h native HA system `logbook` on the left with gateway Modbus link telemetry, expandable per-unit read-group & write health, opt-in cumulative counters, and admin quick links (`meltem-system-health-card`) on the right. |
 | **Cross-ventilation** *(subview)* | `cross-ventilation` | `>= 2` units *(via House card)* | Interactive Supply / Unchanged / Extract studio (`meltem-cross-ventilation-card`) with smart 1-click draft suggestions and saved browser favorites, paired beside a multi-room climate comparison chart (`meltem-climate-chart-card`). |
-| **Room detail** *(subview)* | `room-<unit_key>` | Per configured unit *(when `>= 2` units)* | Balanced 2-column view with full `meltem-room-card` and sensor control curves (`meltem-unit-settings-card`) on the left, and 4-airstream HRV schematic (`meltem-heat-recovery-card`) plus room history chart (`meltem-climate-chart-card`) on the right. |
+| **Room detail** *(subview)* | `room-<unit-slug>` *(e.g. `room-slave-2`)* | Per configured unit *(when `>= 2` units)* | Balanced 2-column view with full `meltem-room-card` and sensor control curves (`meltem-unit-settings-card`) on the left, and 4-airstream HRV schematic (`meltem-heat-recovery-card`) plus room history chart (`meltem-climate-chart-card`) on the right. |
 
 ## Four ways to use the Meltem frontend
 
@@ -32,7 +32,7 @@ The dashboard adapts automatically to your configured units and profiles:
    existing dashboard:
 
    ```yaml
-   # Example: embed the Maintenance & System tab as a view in another dashboard
+   # Example: embed the Maintenance & system tab as a view in another dashboard
    strategy:
      type: custom:meltem-ventilation
      view: maintenance
@@ -43,16 +43,18 @@ The dashboard adapts automatically to your configured units and profiles:
    native Home Assistant device picker filtered to your Meltem ventilation
    units (excluding the gateway).
 4. **Editable YAML / JSON export:** Call `meltem_ventilation.export_dashboard_config`
-   in **Developer Tools** → **Actions** to export the entire dashboard (or one
-   view) as plain YAML or JSON that you can customize freely — without issuing
-   any Modbus requests:
+   in **Developer Tools** → **Actions** (with localized dropdown selectors and a
+   Meltem unit device picker for single-room exports) to export the entire
+   dashboard or one view as plain YAML or JSON that you can customize freely —
+   without issuing any Modbus requests:
 
    ```yaml
    action: meltem_ventilation.export_dashboard_config
    data:
      format: yaml # yaml | json
-     language: en # optional: en | de
-     view: overview # optional: omit for the complete multi-view dashboard
+     language: en # optional: en | de (defaults to Home Assistant's language)
+     view: overview # optional: overview | cross-ventilation | climate | maintenance | room (omit for full dashboard)
+     # unit: slave_2 # optional with view: room (unit device picker in UI, or device ID / unit key / name)
    ```
 
 ## Built-in custom cards
@@ -100,7 +102,7 @@ a centered bidirectional balance gauge, a capability-gated outdoor temperature
 chip in the header (in-memory, zero extra Modbus reads), a compact filter-soon
 chip whenever any unit's filter is within `30` days of replacement, optional
 thermal recovery/loss chips (when enabled), an active cross-ventilation banner
-with one-tap return to balanced airflow or **Sensor auto** (when sensor-capable
+with one-tap return to balanced airflow or **Sensor control** (when sensor-capable
 units are configured), collapsible house alerts (opening native `more-info`
 dialogs on standalone dashboards, or jumping to room subviews when
 `room_navigation_enabled: true`), aggregate pending/write-issue confirmation
@@ -110,7 +112,7 @@ whole-house **Auto** sensor-control button (switching `-FC`/`O/VOC-AUL` units
 to `automatic` and `-F` units to `humidity_control` while honestly skipping
 plain or offline units), whole-house **Intensive** override (with partial-state
 support), a full-width expandable **Custom `m³/h`** (`1–max`) slider, and
-**All Off** with inline confirmation.
+**All off** with inline confirmation.
 
 ```yaml
 type: custom:meltem-house-control-card
@@ -133,7 +135,7 @@ balancing, capacity warnings with a one-tap max-value shortcut, an
 **Auto-balance total flow** switch, **Swap direction**, read-only YAML scene
 `presets` plus up to 5 saved per-browser local favorites (`localStorage`,
 scoped per config entry), and one-tap return to balanced airflow or **Sensor
-auto** (for sensor-capable setups). Reached from the **Cross-ventilation**
+control** (for sensor-capable setups). Reached from the **Cross-vent**
 button or active banner in `meltem-house-control-card` on the built-in sidebar
 dashboard when two or more units are configured.
 
@@ -212,7 +214,7 @@ studio, and in every room detail view.
 ```yaml
 type: custom:meltem-climate-chart-card
 scope: house # room | house
-unit: slave_2 # optional when scope: house
+unit: slave_2 # used when scope: room (ignored when scope: house)
 default_metric: temp # airflow | temp | co2 | voc | humidity | hrv | thermal
 default_range: 24h # 6h | 24h | 7d | 30d
 show_unit_selector: true
@@ -257,7 +259,7 @@ type: custom:meltem-unit-settings-card
 unit: slave_2
 show_header: true
 show_unit_badge: true # set false automatically in room detail subviews
-show_profile_badge: true
+show_profile_badge: true # set false automatically in room detail subviews
 default_expand_curves: false
 ```
 
@@ -269,7 +271,7 @@ usage bars (`0%` new → `100%` due, `≤ 30 d` warning, healthy) with estimated
 due dates, strictly opt-in device and fan-motor operating hours, and one-tap
 `more-info` drill-down (or room subview navigation when
 `room_navigation_enabled: true`). Shown on the left column of the
-**Maintenance & System** tab and designed to drop cleanly into any general
+**Maintenance & system** tab and designed to drop cleanly into any general
 Home Assistant maintenance dashboard.
 
 ```yaml
@@ -297,7 +299,7 @@ troubleshooting:
 - **Cumulative diagnostics & admin quick links:** collapsible section showing
   enabled persistent cumulative counters with an inline-confirmed **Reset
   counters** button (`gateway_reset_diagnostics`), plus admin-only shortcuts to
-  Integration options, Repairs, and Gateway diagnostics.
+  Integration options, Repairs, and Gateway & diagnostics.
 
 ```yaml
 type: custom:meltem-system-health-card
@@ -312,7 +314,7 @@ If you prefer building a dashboard purely from built-in Home Assistant cards
 (`tile`, `entities`, and `grid`), replace the example entity and device IDs
 below with the IDs from your Home Assistant instance.
 
-## Room ventilation card
+### Room ventilation card
 
 This section combines balanced/directional fan control, the **Link supply and
 extract air** switch, quick mode, intensive ventilation, and key room sensors
@@ -372,7 +374,7 @@ cards:
         name: Dehumidification possible
 ```
 
-## Whole-house overview card
+### Whole-house overview card
 
 This card shows the gateway's whole-house airflow totals, connection status,
 and quick actions for balanced night ventilation or cross ventilation.
@@ -486,7 +488,7 @@ Full size: [Light](./images/screenshots/dashboard-climate-light.webp) · [Dark](
   </picture>
 </a>
 
-### Maintenance & System (`meltem-filter-maintenance-card` & `meltem-system-health-card`)
+### Maintenance & system (`meltem-filter-maintenance-card` & `meltem-system-health-card`)
 
 Full size: [Light](./images/screenshots/dashboard-maintenance-light.webp) · [Dark](./images/screenshots/dashboard-maintenance-dark.webp)
 

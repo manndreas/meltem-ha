@@ -91,19 +91,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unchanged profile in the repair flow displays an inline hint instead of
   silently clearing and re-raising the notice.
 - **Services and automation targets:** Excluded the gateway device from the
-  **Filter change due** trigger and condition pickers, lowered the
-  `set_cross_ventilation` default airflow from `50` to `30 m³/h` with a
-  calculation example, and reported already-updated units when a multi-unit
-  service write fails mid-way.
+  **Filter change due** trigger and condition pickers, switched the
+  `export_dashboard_config` unit field to a filtered Meltem unit picker with
+  a localized format selector (while still accepting a unit name or key in
+  YAML), lowered the `set_cross_ventilation` default airflow from `50` to
+  `30 m³/h` with a calculation example, and reported already-updated units
+  when a multi-unit service write fails mid-way.
 - **Entities, icons, and translations:** Used each unit's renamed Home
   Assistant device name across gateway aggregate attributes and System Health;
   moved **Sensor control** from Configuration to primary Controls; grouped
   **Filter change due** with **Days until filter change** under Diagnostics;
   exposed `calculation_status` on **Heat recovery efficiency**; switched coarse
   10 % control-level numbers to slider mode; added state-aware icons for
-  **Dehumidification possible**, **Quick mode**, and **Sensor control**;
-  aligned **Total airflow balance** naming and improved English/German phrasing
-  and DIN 5008 number/unit typography.
+  **Dehumidification possible**, **Frost protection active**, **Quick mode**,
+  and **Sensor control**; aligned **Total airflow balance** naming and improved
+  English/German phrasing and DIN 5008 number/unit typography.
+- **Dashboard accessibility, live permissions & UX:** Re-evaluated admin
+  permissions live on every WebSocket push update, eliminated sidebar flicker
+  and leftover panels during integration reloads, hardened WCAG 2.1 AA contrast
+  across focus rings, status stripes, and alert bars, expanded keyboard
+  navigation (with IME/modifier guards and focus restoration) and RTL layout
+  support, isolated SVG definitions across multiple cards on the same view,
+  synced live `°C`/`°F` unit changes, and enforced strict navigation URL
+  validation.
+- **Developer tools, metadata & release pipeline:** Hardened
+  `tools/deploy_ha.py` with secret redaction, TLS enforcement, redirect-token
+  protection, SHA-256 verification and atomic rollback for official GitHub
+  Releases, bounded HTTP streaming, backup archive sanitization, and an
+  `ha core logs` fallback on Home Assistant OS; improved
+  `tools/mock_gateway.py` and standalone live-gateway CLI error recovery and
+  bounds checks; updated integration connectivity and HACS metadata; and
+  hardened CI, CodeQL, and deterministic release workflows.
 
 ### Removed
 
@@ -114,10 +132,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Rescans, repairs & service errors:** Prevented duplicate Modbus address
-  assignments during gateway rescans, hardened repair-issue cleanup across
-  profile updates, and localized service error messages when no valid
-  ventilation units are targeted.
+- **Modbus polling, command confirmation & startup resilience:** Preserved
+  gateway outage and startup-recovery state across failed post-write readbacks,
+  stopped quarantined readbacks from consuming request-rate slots, skipped
+  unnecessary mode-status reads on plain units, preserved base mode state when
+  a mode read fails during intensive ventilation, prevented premature or lost
+  command confirmations during intensive ventilation, and detected humidity
+  profiles from either extract or supply humidity sensors during probes.
+- **Entities, controls & thermal calculations:** Preserved each unit's stored
+  firmware version in the device registry across reloads until the next hourly
+  read, kept **Link supply and extract air** intact across reloads and in-place
+  entity ID renames while uncoupling when the switch is disabled or deleted,
+  guarded against non-positive fan turn-on percentages, validated
+  control-setting ranges, select options, and profile-supported sensor modes
+  before writing to Modbus, and guarded thermal energy integration against
+  non-finite values and float overflow.
+- **Setup, rescans, repairs, automations & services:** Prevented duplicate
+  Modbus address assignments during gateway rescans, hardened repair-issue
+  cleanup across profile updates, preserved ignored missing-sensor repair
+  notices across restarts, and reactivated new-unit notices cleanly; handled
+  USB symlink collisions, duplicate discovery reloads, mid-flow unit removals,
+  retry-safe config-entry migrations, and setup-failure rollbacks; fixed
+  `entity_id: all`, label/entity/gateway exclusions, colliding room export
+  filenames, and localized empty-target errors in ventilation services; and
+  tightened **Filter change due** trigger and condition entity matching.
+- **Diagnostics, privacy & dashboard stability:** Guaranteed strictly valid
+  JSON in diagnostics downloads, hardened IPv6 and whitespace-padded endpoint
+  and secret redaction in diagnostics and System Health, fixed cross-entry
+  entity/device resolution and offline optimistic overlay leaks in dashboard
+  payloads, and prevented stale subscriptions, detached listener leaks, or
+  stale write-status banners across reconnects, unit switches, and partial
+  outages.
 
 ## [6.0.2] - 2026-12-18
 

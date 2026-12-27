@@ -90,9 +90,11 @@ assumptions or replace this plan.
 3. Restore the state from the snapshot, see [Appendix A](#appendix-a--restoring-a-unit).
 4. Check:
    `& $py -m tools.capture_setting_family --port $port --slave $s --family all_known --label after-<ID> --output-dir $out\captures --compare-latest`.
-   Expected differences: counters in `511xx` / `520xx` (see
-   [R-11](#r-11--shadow-ranges-and-their-noise)) and `41020/41021` while the
-   fans still settle. Recheck `41020/41021` after 2 minutes.
+   Expected differences in the `all_known` diff: counters in `511xx` / `520xx`
+   (see [R-11](#r-11--shadow-ranges-and-their-noise)). `41020/41021` are
+   outside `all_known`; read them separately (for example with
+   `raw_requests --read 41020:2`) and recheck after 2 minutes once the fans
+   have settled.
 
 The integration-like write benchmarks attempt an airflow restore even after
 an error or cancellation, and print restore errors separately. This cannot
@@ -291,7 +293,9 @@ Run R on every unit unless the test says otherwise.
   `M-WRG-S` from `M-WRG-II`.
 - **Type:** R
 - **Run:** per unit
-  `& $py -m tools.capture_setting_family --port $port --slave $s --family all_known --label baseline --output-dir $out\captures`
+  `& $py -m tools.capture_setting_family --port $port --slave $s --family keypad --label baseline --output-dir $out\captures`
+  (the `keypad` family includes `40000..40025`, `41000..41029`, and
+  `41100..41113` in addition to the `all_known` ranges).
 - **Evaluate:** decode `40002/40003` and `40021/40022` as UINT32, low word
   first; decode `40011..40020` as ASCII in both byte orders.
 - **Pass:** values match the documented ones, or the difference is recorded
@@ -340,8 +344,10 @@ Run R on every unit unless the test says otherwise.
   (`word_order="little"` in [components.py](../../custom_components/meltem_ventilation/device/components.py));
   the manuals do not say.
 - **Type:** R
-- **Run:** evaluate the R-1 captures: `41000`, `41002`, `41004`, `41009` as
-  Float32 and `41030`, `41032`, `40002` as UINT32, each in both word orders.
+- **Run:** evaluate the R-1 captures (`41000`, `41002`, `41004`, `41009` as
+  Float32 and `40002` as UINT32), plus `41030` and `41032` read with
+  `raw_requests --read 41030:4` (outside `keypad`'s `41000..41029` range),
+  each in both word orders.
 - **Pass:** low word first gives plausible values (temperatures −30..60 °C,
   hours below 200 000, product ID `116852`), high word first does not.
 
@@ -459,9 +465,9 @@ Run R on every unit unless the test says otherwise.
   Record firmware/profile, intensive status if observed, and any read
   exception; this is observed status-map behavior, not manufacturer-guaranteed
   readback. Report any unbalanced slot above `210` (for example `[4, 0, 228]`
-  on slave `4`) and any sensor-mode subcode other than `48`, `112`, or `176`
-  together with the app state and `41020/41021`; the client cannot decode them
-  (HW-3, HW-4).
+  on slave `4`) and any sensor-mode subcode other than `16`, `48`, `80`, `112`,
+  `144`, `176`, or `208` together with the app state and `41020/41021`; the
+  client cannot decode them (HW-3, HW-4).
 
 ## T — Transport and timing
 
@@ -596,8 +602,8 @@ Run R on every unit unless the test says otherwise.
   `TestSharedModbusConnection` in [test_init.py](../../tests/components/meltem_ventilation/test_init.py),
   without patching `ModbusConnection`, with the real port and the discovered
   rooms. After the unload, P-3 must succeed.
-- **Limits:** the configured harness uses HA `2026.11.0` with
-  `modbus-connection 4.12.7`, but it is not a separate live HA deployment. If
+- **Limits:** the configured harness uses HA `2026.12.3` with
+  `modbus-connection 4.12.8`, but it is not a separate live HA deployment. If
   the harness's checks for lingering
   tasks or threads fail on the serial backend, mark the test as blocked;
   [H-9](#h-9--real-home-assistant-instance) covers it.
@@ -617,7 +623,7 @@ Run R on every unit unless the test says otherwise.
   ```
 
   The CSV has one line per job (time, slave, plan, result, requests,
-  latency); the log has `client.transport_diagnostics()` every 5 minutes.
+  `latency_ms`); the log has `client.transport_diagnostics()` every 5 minutes.
   This is a long-running read-only client test, not a real Home Assistant
   coordinator soak; [H-9](#h-9--real-home-assistant-instance) covers the
   installed integration. Record any app/keypad/manual operation with its time
@@ -696,7 +702,7 @@ Run R on every unit unless the test says otherwise.
 - **Type:** R; needs an approved gateway and a unit that can be read over USB
   serial for comparison.
 - **Before:** Follow the
-  [safety rules](#before-and-after-every-w-test), use only one client at a
+  [safety rules](#safety-rules), use only one client at a
   time, and record which endpoint/bridge firmware is being tested. Do not reset
   or reconfigure the gateway.
 - **Run:** Configure Home Assistant with **Modbus TCP (MBAP)** and perform
@@ -865,13 +871,13 @@ Notes on the tools:
   candidate (A, C, D) fits.
 - **Type:** W, requires current-state reads from R-12
 - **Run:**
-  - **Run A, current behavior:** write `41123=3`, `41124=227`, `41132=0`; after
+  - **Run A, pre-HW-1 sequence:** write `41123=3`, `41124=227`, `41132=0`; after
     30 s read `41100..41102`, `41123/41124`, and `41020/41021`. Then write
-    `41120=1`, `41121=0`, `41132=0` (what `write_level(0)` does); read the
+    `41120=1`, `41121=0`, `41132=0` (without clearing `41123/41124`); read the
     same values after 5, 30 and 60 s.
-  - **Run B, candidate A:** intensive on again, then
-    `41123=0`, `41124=0`, `41120=1`, `41121=0`, `41132=0` as one sequence;
-    read the same way.
+  - **Run B, candidate A (current `write_level(0)` behavior):** intensive on
+    again, then `41123=0`, `41124=0`, `41120=1`, `41121=0`, `41132=0` as one
+    sequence; read the same way.
   - **Run C, manual write during intensive:** intensive on, then `41120=3`,
     `41121=<raw>`, `41132=0`; read the same way (relevant for candidate B).
   - After each run, run the client decode (`intensive_active`,
@@ -951,8 +957,9 @@ Notes on the tools:
   `41132=0`; after 10 s read `41100..41102` and run the client decode.
 - **Pass:** status decodes the selected mode; `operation_mode` is
   `humidity_control`, `co2_control`, or `automatic`. Record raw `41101`: the
-  client expects the read-side codes `112`, `176`, and `48` from the ioBroker
-  decode (HW-4), which have not been observed on hardware yet.
+  client maps the read-side codes `112` (humidity), `144`/`176`/`208` (CO2),
+  and `16`/`48`/`80` (automatic) from the ioBroker decode and Meltem app
+  catalog (HW-4), which have not been observed on hardware yet.
 
 ### W-14 — Airflow scaling
 
@@ -965,7 +972,7 @@ Notes on the tools:
   Read `41020/41021` after 60 s each.
 - **Pass:** `M-WRG-II` shows 35 and 50. `M-WRG-S` shows 40 and 100
   (`raw / 2`) or 39 and 97 (`× 97 / 200`); the result decides
-  `_scale_airflow_to_raw`.
+  `scale_airflow_to_raw`.
 
 ### W-15 — Control settings
 
@@ -975,7 +982,7 @@ Notes on the tools:
 - **Type:** W
 - **Run:**
   1. `42000`: original → original + 1 → original, with
-     `capture_setting_family --family humidity --compare-latest` after each step.
+     `capture_setting_family --family humidity --label <step> --compare-latest` after each step.
   2. Optional, `-FC` units only: `42003 = 1300` (inside the remote control
      range), read back, restore at once. This is the one write outside the
      Modbus limits allowed by this plan.
@@ -1537,7 +1544,7 @@ slave, including retries.
 - `--diagnostics-every N`: print `client.transport_diagnostics()` and the
   request counts every N rounds
 - `--csv FILE`: append one line per job (time, slave, plan, result, requests,
-  latency)
+  `latency_ms`)
 
 Tests with their own sequence (W-3, W-16) import the module in a script:
 
@@ -1575,8 +1582,8 @@ Building blocks for the tests:
 - plans: `cr.PLANS[name]`, `bil.RefreshPlan()` (everything) or
   `bil.RefreshPlan.only(...)` with
   `refresh_airflow`, `refresh_temperatures`, `refresh_environment`,
-  `refresh_status`, `refresh_filter`,
-  `refresh_operating_hours`, `refresh_control_settings`
+  `refresh_status`, `refresh_filter`, `refresh_operating_hours`,
+  `refresh_rf_diagnostics`, `refresh_control_settings`
 - probe: `await bil.detect_slave_details(bil.prepare_unit(link.for_unit(s), s, bil.new_transport_policy()))`
 - writes: `client.write_level`, `write_unbalanced_levels`,
   `write_operating_mode`, `write_preset_mode`, `clear_intensive`,

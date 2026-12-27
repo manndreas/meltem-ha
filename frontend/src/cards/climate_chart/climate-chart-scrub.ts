@@ -8,33 +8,73 @@ import type { ReactiveController, ReactiveControllerHost } from "lit";
 
 import { type ChartPoint, findNearestPointIndex } from "./climate-chart-logic.ts";
 
-type ChartScrubHost = ReactiveControllerHost &
-  HTMLElement & {
-    readonly shadowRoot: ShadowRoot | null;
-  };
+const _TOOLTIP_MARGIN_PX = 4;
+const _TOOLTIP_GAP_PX = 10;
+const _TOOLTIP_FLIP_PCT = 55;
+const _KEYBOARD_SHIFT_STEP = 10;
+
+export type ChartScrubHost = ReactiveControllerHost & {
+  readonly shadowRoot: ParentNode | null;
+  readonly ownerDocument?: Document | null;
+  readonly isConnected?: boolean;
+};
+
+function _getPointerId(ev: PointerEvent): number | null {
+  return typeof ev.pointerId === "number" && Number.isFinite(ev.pointerId) ? ev.pointerId : null;
+}
+
+function _isIgnoredTrustedNonPrimary(ev: PointerEvent): boolean {
+  return ev.isTrusted && !ev.isPrimary;
+}
+
+function _isNode(value: unknown): value is Node {
+  return typeof value === "object" && value !== null && "nodeType" in value;
+}
+
+function _isInsideElement(ev: Event, el: Element | null): boolean {
+  if (!el) return false;
+  if (typeof ev.composedPath === "function") {
+    const path = ev.composedPath();
+    if (path.length > 0) {
+      return path.includes(el);
+    }
+  }
+  return _isNode(ev.target) && el.contains(ev.target);
+}
+
+interface PointerCaptureState {
+  readonly target: Element;
+  readonly pointerId: number;
+}
 
 export class ChartScrubController implements ReactiveController {
   private readonly _host: ChartScrubHost;
   private readonly _isNarrowPlot: () => boolean;
 
-  public hoverIdx: number | null = null;
-  public hoverPinnedByTouch = false;
-  public hoverAnnounceLive = false;
+  private _hoverIdx: number | null = null;
+  private _hoverTimeMs: number | null = null;
+  private _hoverPinnedByTouch = false;
+  private _hoverAnnounceLive = false;
 
   private _touchTapCandidateIdx: number | null = null;
-  private _outsideListening = false;
+  private _activePointerId: number | null = null;
+  private _capture: PointerCaptureState | null = null;
+  private _listeningDoc: Document | null = null;
+  private _listeningWin: Window | null = null;
+  private _connected: boolean;
 
-  private readonly _onOutsidePointerDown = (ev: Event): void => {
-    const plotWrap = this._host.shadowRoot?.querySelector(".mc-plot-wrap");
-    const scrubDock = this._host.shadowRoot?.querySelector(".mc-scrub-dock");
-    const path = typeof ev.composedPath === "function" ? ev.composedPath() : [];
-    if ((!plotWrap || !path.includes(plotWrap)) && (!scrubDock || !path.includes(scrubDock))) {
+  private readonly _onOutsidePointerDown = (ev: PointerEvent): void => {
+    if (_isIgnoredTrustedNonPrimary(ev)) return;
+    const root = this._host.shadowRoot;
+    const plotWrap = root?.querySelector(".mc-plot-wrap") ?? null;
+    const scrubDock = root?.querySelector(".mc-scrub-dock") ?? null;
+    if (!_isInsideElement(ev, plotWrap) && !_isInsideElement(ev, scrubDock)) {
       this.clear();
     }
   };
 
   private readonly _onWindowResize = (): void => {
-    if (this.hoverIdx !== null && !this._isNarrowPlot()) {
+    if (!this._isNarrowPlot()) {
       this.syncTooltipPosition();
     }
   };
@@ -42,31 +82,58 @@ export class ChartScrubController implements ReactiveController {
   constructor(host: ChartScrubHost, isNarrowPlot: () => boolean) {
     this._host = host;
     this._isNarrowPlot = isNarrowPlot;
+    this._connected = typeof host.isConnected === "boolean" ? host.isConnected : true;
     host.addController(this);
   }
 
+  get hoverIdx(): number | null {
+    return this._hoverIdx;
+  }
+
+  get hoverTimeMs(): number | null {
+    return this._hoverTimeMs;
+  }
+
+  get hoverPinnedByTouch(): boolean {
+    return this._hoverPinnedByTouch;
+  }
+
+  get hoverAnnounceLive(): boolean {
+    return this._hoverAnnounceLive;
+  }
+
+  hostConnected(): void {
+    this._connected = true;
+    this._syncGlobalListeners();
+  }
+
   hostUpdated(): void {
-    if (this.hoverIdx !== null && !this._isNarrowPlot()) {
+    if (this._hoverIdx === null) return;
+    const root = this._host.shadowRoot;
+    if (root && !root.querySelector(".mc-plot-wrap")) {
+      this.clear(false);
+      return;
+    }
+    if (!this._isNarrowPlot()) {
       this.syncTooltipPosition();
     }
   }
 
   hostDisconnected(): void {
+    this._connected = false;
     this.clear(false);
   }
 
   public clear(requestUpdate = true): void {
-    const changed =
-      this.hoverIdx !== null ||
-      this.hoverPinnedByTouch ||
-      this.hoverAnnounceLive ||
-      this._touchTapCandidateIdx !== null;
-    this.hoverIdx = null;
-    this.hoverPinnedByTouch = false;
-    this.hoverAnnounceLive = false;
+    const wasActive = this._hoverIdx !== null;
+    this._hoverIdx = null;
+    this._hoverTimeMs = null;
+    this._hoverPinnedByTouch = false;
+    this._hoverAnnounceLive = false;
     this._touchTapCandidateIdx = null;
-    this._removeOutsideListeners();
-    if (changed && requestUpdate) {
+    this._releasePointerCapture();
+    this._syncGlobalListeners();
+    if (wasActive && requestUpdate) {
       this._host.requestUpdate();
     }
   }
@@ -77,22 +144,28 @@ export class ChartScrubController implements ReactiveController {
     startMs: number,
     endMs: number,
   ): void {
-    const idx = this._resolvePointerIndex(ev, anchorPoints, startMs, endMs);
-    if (idx === null) return;
-    if (ev.pointerType === "touch") {
-      this._touchTapCandidateIdx = this.hoverPinnedByTouch && this.hoverIdx === idx ? idx : null;
-      this.hoverPinnedByTouch = true;
-      this.hoverAnnounceLive = true;
-      this.hoverIdx = idx;
-      this._addOutsideListeners();
-    } else {
-      this.hoverPinnedByTouch = false;
-      this.hoverAnnounceLive = false;
-      this._touchTapCandidateIdx = null;
-      this._removeOutsideListeners();
-      this.hoverIdx = idx;
+    if (_isIgnoredTrustedNonPrimary(ev) || ev.button !== 0) return;
+    const pointerId = _getPointerId(ev);
+    if (this._isOtherActivePointer(pointerId)) return;
+    if (anchorPoints.length === 0) {
+      this.clear();
+      return;
     }
-    this._host.requestUpdate();
+    const el = this._resolvePlotElement(ev);
+    if (!el) return;
+    const idx = this._resolvePointerIndex(ev, el, anchorPoints, startMs, endMs);
+    if (idx === null) return;
+
+    if (pointerId !== null) {
+      this._acquirePointerCapture(el, pointerId);
+    }
+    if (ev.pointerType === "touch") {
+      this._touchTapCandidateIdx = this._hoverPinnedByTouch && this._hoverIdx === idx ? idx : null;
+      this._setHoverState(idx, anchorPoints, true, true);
+    } else {
+      this._touchTapCandidateIdx = null;
+      this._setHoverState(idx, anchorPoints, false, false);
+    }
   }
 
   public handlePointerMove(
@@ -101,18 +174,45 @@ export class ChartScrubController implements ReactiveController {
     startMs: number,
     endMs: number,
   ): void {
-    if (ev.pointerType === "touch" && ev.buttons === 0) return;
-    const idx = this._resolvePointerIndex(ev, anchorPoints, startMs, endMs);
-    if (idx === null) return;
-    if (ev.pointerType === "touch" && idx !== this._touchTapCandidateIdx) {
-      this._touchTapCandidateIdx = null;
+    if (_isIgnoredTrustedNonPrimary(ev)) return;
+    const pointerId = _getPointerId(ev);
+    if (this._isOtherActivePointer(pointerId)) return;
+    const isTouch = ev.pointerType === "touch";
+    if (isTouch) {
+      if (ev.buttons === 0) return;
+    } else {
+      if (ev.buttons > 0 && (ev.buttons & 1) === 0) {
+        return;
+      }
+      if (ev.buttons === 0 && this._activePointerId !== null) {
+        this._releasePointerCapture();
+      }
     }
-    this.hoverAnnounceLive = false;
-    this.hoverIdx = idx;
-    this._host.requestUpdate();
+    if (anchorPoints.length === 0) {
+      this.clear();
+      return;
+    }
+    const el = this._resolvePlotElement(ev);
+    if (!el) return;
+    const idx = this._resolvePointerIndex(ev, el, anchorPoints, startMs, endMs);
+    if (idx === null) return;
+
+    if (isTouch) {
+      if (idx !== this._touchTapCandidateIdx) {
+        this._touchTapCandidateIdx = null;
+      }
+      this._setHoverState(idx, anchorPoints, true, false);
+    } else {
+      this._touchTapCandidateIdx = null;
+      this._setHoverState(idx, anchorPoints, false, false);
+    }
   }
 
   public handlePointerUp(ev: PointerEvent): void {
+    if (_isIgnoredTrustedNonPrimary(ev)) return;
+    const pointerId = _getPointerId(ev);
+    if (this._isOtherActivePointer(pointerId)) return;
+    this._releasePointerCapture();
     if (ev.pointerType === "touch" && this._touchTapCandidateIdx !== null) {
       this.clear();
       return;
@@ -120,111 +220,238 @@ export class ChartScrubController implements ReactiveController {
     this._touchTapCandidateIdx = null;
   }
 
-  public handlePointerLeave(ev: PointerEvent): void {
-    if (ev.pointerType !== "touch") {
-      this.clear();
+  public handlePointerCancel(ev?: PointerEvent): void {
+    if (ev) {
+      if (_isIgnoredTrustedNonPrimary(ev)) return;
+      const pointerId = _getPointerId(ev);
+      if (this._isOtherActivePointer(pointerId)) return;
     }
+    this.clear();
+  }
+
+  public handlePointerLeave(ev: PointerEvent): void {
+    if (ev.pointerType === "touch") return;
+    const pointerId = _getPointerId(ev);
+    if (this._isOtherActivePointer(pointerId)) return;
+    this.clear();
   }
 
   public handleBlur(): void {
-    if (!this.hoverPinnedByTouch) {
+    if (!this._hoverPinnedByTouch) {
       this.clear();
     }
   }
 
   public handlePlotKeydown(ev: KeyboardEvent, anchorPoints: readonly ChartPoint[]): void {
-    if (anchorPoints.length === 0) return;
+    if (ev.defaultPrevented || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey) {
+      return;
+    }
     if (ev.key === "Escape") {
+      if (!ev.shiftKey && this._hoverIdx !== null) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.clear();
+      }
+      return;
+    }
+    if (anchorPoints.length === 0) {
       this.clear();
       return;
     }
-    if (ev.key === "Home") {
-      ev.preventDefault();
-      this.hoverAnnounceLive = true;
-      this.hoverIdx = 0;
-      this._host.requestUpdate();
-      return;
-    }
-    if (ev.key === "End") {
-      ev.preventDefault();
-      this.hoverAnnounceLive = true;
-      this.hoverIdx = anchorPoints.length - 1;
-      this._host.requestUpdate();
-      return;
-    }
-    const step = ev.shiftKey ? 10 : 1;
-    if (ev.key === "ArrowLeft") {
-      ev.preventDefault();
-      this.hoverAnnounceLive = true;
-      this.hoverIdx =
-        this.hoverIdx === null ? anchorPoints.length - 1 : Math.max(0, this.hoverIdx - step);
-      this._host.requestUpdate();
+
+    const lastIdx = anchorPoints.length - 1;
+    const currentIdx = this._hoverIdx !== null && this._hoverIdx <= lastIdx ? this._hoverIdx : null;
+
+    let nextIdx: number | null = null;
+    if (ev.key === "Home" && !ev.shiftKey) {
+      nextIdx = 0;
+    } else if (ev.key === "End" && !ev.shiftKey) {
+      nextIdx = lastIdx;
+    } else if (ev.key === "ArrowLeft") {
+      const step = ev.shiftKey ? _KEYBOARD_SHIFT_STEP : 1;
+      nextIdx = currentIdx === null ? lastIdx : Math.max(0, currentIdx - step);
     } else if (ev.key === "ArrowRight") {
-      ev.preventDefault();
-      this.hoverAnnounceLive = true;
-      this.hoverIdx =
-        this.hoverIdx === null ? 0 : Math.min(anchorPoints.length - 1, this.hoverIdx + step);
-      this._host.requestUpdate();
+      const step = ev.shiftKey ? _KEYBOARD_SHIFT_STEP : 1;
+      nextIdx = currentIdx === null ? 0 : Math.min(lastIdx, currentIdx + step);
     }
+    if (nextIdx === null) return;
+
+    ev.preventDefault();
+    this._touchTapCandidateIdx = null;
+    this._releasePointerCapture();
+    this._setHoverState(nextIdx, anchorPoints, false, true);
   }
 
   public syncTooltipPosition(): void {
-    const plotWrap = this._host.shadowRoot?.querySelector<HTMLElement>(".mc-plot-wrap");
-    const tooltip = this._host.shadowRoot?.querySelector<HTMLElement>(".mc-tooltip");
+    const root = this._host.shadowRoot;
+    const plotWrap = root?.querySelector<HTMLElement>(".mc-plot-wrap");
+    const tooltip = root?.querySelector<HTMLElement>(".mc-tooltip");
     if (!plotWrap || !tooltip) return;
     const plotW = plotWrap.getBoundingClientRect().width;
     const tipW = tooltip.getBoundingClientRect().width;
-    if (plotW <= 0 || tipW <= 0) return;
-    const hoverXPct = Number(tooltip.dataset.hoverX ?? "0");
-    if (!Number.isFinite(hoverXPct)) return;
-    const margin = 4;
-    const gap = 10;
+    if (!Number.isFinite(plotW) || plotW <= 0 || !Number.isFinite(tipW) || tipW <= 0) return;
+    const rawHoverX = tooltip.dataset.hoverX?.trim() ?? "";
+    if (!rawHoverX) return;
+    const parsedHoverX = Number(rawHoverX);
+    if (!Number.isFinite(parsedHoverX)) return;
+    const hoverXPct = Math.max(0, Math.min(100, parsedHoverX));
     const xPx = (hoverXPct / 100) * plotW;
-    const maxOffset = Math.max(margin, plotW - tipW - margin);
-    if (hoverXPct > 55) {
-      const desiredRight = plotW - xPx + gap;
-      const clampedRight = Math.max(margin, Math.min(maxOffset, desiredRight));
-      tooltip.style.right = `${Math.round(clampedRight)}px`;
+    const maxOffset = Math.max(0, Math.floor(plotW - tipW - _TOOLTIP_MARGIN_PX));
+    const minOffset = Math.min(_TOOLTIP_MARGIN_PX, maxOffset);
+    if (hoverXPct > _TOOLTIP_FLIP_PCT) {
+      const desiredRight = Math.round(plotW - xPx + _TOOLTIP_GAP_PX);
+      const clampedRight = Math.max(minOffset, Math.min(maxOffset, desiredRight));
+      tooltip.style.right = `${clampedRight}px`;
       tooltip.style.left = "auto";
     } else {
-      const desiredLeft = xPx + gap;
-      const clampedLeft = Math.max(margin, Math.min(maxOffset, desiredLeft));
-      tooltip.style.left = `${Math.round(clampedLeft)}px`;
+      const desiredLeft = Math.round(xPx + _TOOLTIP_GAP_PX);
+      const clampedLeft = Math.max(minOffset, Math.min(maxOffset, desiredLeft));
+      tooltip.style.left = `${clampedLeft}px`;
       tooltip.style.right = "auto";
     }
   }
 
+  private _isOtherActivePointer(pointerId: number | null): boolean {
+    return (
+      this._activePointerId !== null && pointerId !== null && pointerId !== this._activePointerId
+    );
+  }
+
+  private _setHoverState(
+    idx: number,
+    anchorPoints: readonly ChartPoint[],
+    pinnedByTouch: boolean,
+    announceLive: boolean,
+  ): void {
+    const timeMs = anchorPoints[idx].t;
+    const changed =
+      this._hoverIdx !== idx ||
+      this._hoverTimeMs !== timeMs ||
+      this._hoverPinnedByTouch !== pinnedByTouch ||
+      this._hoverAnnounceLive !== announceLive;
+    this._hoverIdx = idx;
+    this._hoverTimeMs = timeMs;
+    this._hoverPinnedByTouch = pinnedByTouch;
+    this._hoverAnnounceLive = announceLive;
+    this._syncGlobalListeners();
+    if (changed) {
+      this._host.requestUpdate();
+    }
+  }
+
+  private _resolvePlotElement(ev: PointerEvent): Element | null {
+    const current = ev.currentTarget;
+    if (current && typeof (current as Element).getBoundingClientRect === "function") {
+      return current as Element;
+    }
+    return this._host.shadowRoot?.querySelector(".mc-plot-wrap") ?? null;
+  }
+
   private _resolvePointerIndex(
     ev: PointerEvent,
+    el: Element,
     anchorPoints: readonly ChartPoint[],
     startMs: number,
     endMs: number,
   ): number | null {
-    if (anchorPoints.length === 0) return null;
-    const el = ev.currentTarget as HTMLElement | null;
-    if (!el) return null;
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) {
+      return null;
+    }
     const rect = el.getBoundingClientRect();
-    if (rect.width <= 0) return null;
+    if (
+      !Number.isFinite(rect.width) ||
+      rect.width <= 0 ||
+      !Number.isFinite(rect.left) ||
+      !Number.isFinite(ev.clientX)
+    ) {
+      return null;
+    }
     const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
     const targetMs = startMs + frac * (endMs - startMs);
+    if (!Number.isFinite(targetMs)) return null;
     return findNearestPointIndex(anchorPoints, targetMs);
   }
 
-  private _addOutsideListeners(): void {
-    if (this._outsideListening || typeof document === "undefined") return;
-    this._outsideListening = true;
-    document.addEventListener("pointerdown", this._onOutsidePointerDown, true);
-    if (typeof window !== "undefined") {
-      window.addEventListener("resize", this._onWindowResize, { passive: true });
+  private _acquirePointerCapture(target: Element, pointerId: number): void {
+    if (this._capture?.target === target && this._capture.pointerId === pointerId) {
+      return;
+    }
+    this._releasePointerCapture();
+    this._activePointerId = pointerId;
+    if (typeof target.setPointerCapture !== "function") return;
+    try {
+      target.setPointerCapture(pointerId);
+      this._capture = { target, pointerId };
+    } catch {
+      this._capture = null;
     }
   }
 
-  private _removeOutsideListeners(): void {
-    if (!this._outsideListening || typeof document === "undefined") return;
-    this._outsideListening = false;
-    document.removeEventListener("pointerdown", this._onOutsidePointerDown, true);
-    if (typeof window !== "undefined") {
-      window.removeEventListener("resize", this._onWindowResize);
+  private _releasePointerCapture(): void {
+    const capture = this._capture;
+    this._capture = null;
+    this._activePointerId = null;
+    if (!capture) return;
+    const { target, pointerId } = capture;
+    try {
+      const hasCapture =
+        typeof target.hasPointerCapture === "function" ? target.hasPointerCapture(pointerId) : true;
+      if (hasCapture && typeof target.releasePointerCapture === "function") {
+        target.releasePointerCapture(pointerId);
+      }
+    } catch {
+      // Ignore DOMException if pointer is no longer active or element detached.
+    }
+  }
+
+  private _resolveDocument(): Document | null {
+    return this._host.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+  }
+
+  private _resolveWindow(doc: Document | null): Window | null {
+    return doc?.defaultView ?? (typeof window !== "undefined" ? window : null);
+  }
+
+  private _detachOutsidePointerListener(): void {
+    const doc = this._listeningDoc;
+    if (!doc) return;
+    this._listeningDoc = null;
+    doc.removeEventListener("pointerdown", this._onOutsidePointerDown, true);
+  }
+
+  private _detachResizeListener(): void {
+    const win = this._listeningWin;
+    if (!win) return;
+    this._listeningWin = null;
+    win.removeEventListener("resize", this._onWindowResize);
+  }
+
+  private _syncGlobalListeners(): void {
+    if (!this._connected) {
+      this._detachOutsidePointerListener();
+      this._detachResizeListener();
+      return;
+    }
+    const doc = this._resolveDocument();
+    if (this._hoverPinnedByTouch && doc) {
+      if (this._listeningDoc !== doc) {
+        this._detachOutsidePointerListener();
+        doc.addEventListener("pointerdown", this._onOutsidePointerDown, true);
+        this._listeningDoc = doc;
+      }
+    } else {
+      this._detachOutsidePointerListener();
+    }
+
+    const win = this._hoverIdx !== null ? this._resolveWindow(doc) : null;
+    if (win) {
+      if (this._listeningWin !== win) {
+        this._detachResizeListener();
+        win.addEventListener("resize", this._onWindowResize, { passive: true });
+        this._listeningWin = win;
+      }
+    } else {
+      this._detachResizeListener();
     }
   }
 }

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping
-from typing import NamedTuple
+from typing import Final, NamedTuple
 
 from homeassistant.util import dt as dt_util
 
@@ -15,14 +15,26 @@ from .const import (
     READ_GROUP_ENTITY_KEYS,
 )
 from .modbus_helpers import MeltemModbusError
-from .models import ReadHealth, ReadJobOutcome, RefreshPlan, RoomConfig, RoomState
+from .models import (
+    EMPTY_READ_HEALTH,
+    ReadHealth,
+    ReadJobOutcome,
+    RefreshPlan,
+    RoomConfig,
+    RoomState,
+)
 from .polling import READ_GROUP_INTERVAL_SECONDS
 
-_ENTITY_READ_GROUP: dict[str, str] = {
+_ENTITY_READ_GROUP: Final[dict[str, str]] = {
     entity_key: group_key
     for group_key, entity_keys in READ_GROUP_ENTITY_KEYS.items()
     for entity_key in entity_keys
 }
+_READ_GROUP_STALE_AFTER_SECONDS: Final[dict[str, int]] = {
+    group_key: AIRFLOW_STALE_AFTER_SECONDS if group_key == "flow" else interval_seconds * 3
+    for group_key, interval_seconds in READ_GROUP_INTERVAL_SECONDS.items()
+}
+_SECONDARY_AIRFLOW_GROUPS: Final[frozenset[str]] = frozenset({"flow_control", "intensive"})
 
 
 def read_group_for_entity(entity_key: str) -> str | None:
@@ -40,30 +52,30 @@ def read_too_old(group_key: str, health: ReadHealth) -> bool:
     to the wall clock.
     """
 
-    stale_after = (
-        AIRFLOW_STALE_AFTER_SECONDS
-        if group_key == "flow"
-        else READ_GROUP_INTERVAL_SECONDS[group_key] * 3
-    )
-    if health.last_success_monotonic is not None:
-        return time.monotonic() - health.last_success_monotonic > stale_after
+    stale_after = _READ_GROUP_STALE_AFTER_SECONDS[group_key]
     if health.last_successful_read is None:
         return True
+    if health.last_success_monotonic is not None:
+        return time.monotonic() - health.last_success_monotonic > stale_after
     return (dt_util.utcnow() - health.last_successful_read).total_seconds() > stale_after
+
+
+def _last_attempt_succeeded(health: ReadHealth) -> bool:
+    """Return whether a group's most recent read attempt succeeded."""
+
+    return (
+        health.last_successful_read is not None
+        and health.last_successful_read == health.last_attempt
+        and health.consecutive_failures == 0
+        and health.last_error is None
+    )
 
 
 def group_fresh(state: RoomState, group_key: str) -> bool:
     """Return whether the group's most recent attempt succeeded recently."""
 
     health = state.read_health_for(group_key)
-    if (
-        health.last_successful_read is None
-        or health.last_successful_read != health.last_attempt
-        or health.consecutive_failures != 0
-        or health.last_error is not None
-    ):
-        return False
-    return not read_too_old(group_key, health)
+    return _last_attempt_succeeded(health) and not read_too_old(group_key, health)
 
 
 def group_available(state: RoomState, group_key: str) -> bool:
@@ -84,10 +96,7 @@ def _unsupported_optional_group(group_key: str, health: ReadHealth) -> bool:
     )
 
 
-def group_stale(state: RoomState, group_key: str) -> bool | None:
-    """Return whether a group's last successful read is stale, or ``None`` if unknown."""
-
-    health = state.read_health_for(group_key)
+def _health_stale(group_key: str, health: ReadHealth) -> bool | None:
     if health.last_attempt is None or _unsupported_optional_group(group_key, health):
         return None
     if health.consecutive_failures >= READ_FAILURE_THRESHOLD:
@@ -98,6 +107,20 @@ def group_stale(state: RoomState, group_key: str) -> bool | None:
         # timeout says nothing about the unit and waits for the threshold.
         return True if health.last_error is not None and not health.last_error_timed_out else None
     return read_too_old(group_key, health)
+
+
+def group_stale(state: RoomState, group_key: str) -> bool | None:
+    """Return whether a group's last successful read is stale, or ``None`` if unknown."""
+
+    return _health_stale(group_key, state.read_health_for(group_key))
+
+
+def any_group_stale(state: RoomState) -> bool:
+    """Return whether any recorded read group of ``state`` is stale."""
+
+    return any(
+        _health_stale(group_key, health) is True for group_key, health in state.group_read_health
+    )
 
 
 def record_read_failures(
@@ -111,15 +134,15 @@ def record_read_failures(
     """Record a failed read for the groups of a plan that the room has."""
 
     attempted_at = dt_util.utcnow()
-    for group_key in refresh_plan.read_groups():
-        if room.supports_any(READ_GROUP_ENTITY_KEYS[group_key]):
-            state = state.with_read_health(
-                group_key,
-                state.read_health_for(group_key).failed(
-                    attempted_at, str(error), timed_out=timed_out
-                ),
+    message = str(error)
+    return state.with_read_health_updates(
+        {
+            group_key: state.read_health_for(group_key).failed(
+                attempted_at, message, timed_out=timed_out
             )
-    return state
+            for group_key in refresh_plan.read_groups_for(room)
+        }
+    )
 
 
 def mode_read_since(state: RoomState, baseline: ReadHealth) -> bool:
@@ -130,18 +153,18 @@ def mode_read_since(state: RoomState, baseline: ReadHealth) -> bool:
     """
 
     health = state.read_health_for("flow_control")
-    return (
-        health.last_error is None
-        and health.last_successful_read is not None
-        and (health.last_successful_read, health.last_success_monotonic)
-        != (baseline.last_successful_read, baseline.last_success_monotonic)
-    )
+    return _last_attempt_succeeded(health) and health != baseline
 
 
 def read_since(state: RoomState, group_key: str, baseline: ReadHealth) -> bool:
     """Return whether a group has a fresh successful read made after ``baseline``."""
 
-    return group_fresh(state, group_key) and state.read_health_for(group_key) != baseline
+    health = state.read_health_for(group_key)
+    return (
+        health != baseline
+        and _last_attempt_succeeded(health)
+        and not read_too_old(group_key, health)
+    )
 
 
 class JobReadFailure(NamedTuple):
@@ -172,10 +195,7 @@ def job_read_attempted(
 ) -> bool:
     """Return whether any supported group was actually read during this job."""
 
-    return any(
-        group in outcome.attempted_groups and room.supports_any(READ_GROUP_ENTITY_KEYS[group])
-        for group in refresh_plan.read_groups()
-    )
+    return not outcome.attempted_groups.isdisjoint(refresh_plan.read_groups_for(room))
 
 
 def job_read_unanswered(
@@ -191,7 +211,7 @@ def job_read_received_values(
 ) -> bool:
     """Return whether an attempted primary group yielded a usable value."""
 
-    return bool(outcome.value_groups.intersection(_job_read_groups(room, refresh_plan)))
+    return not outcome.value_groups.isdisjoint(_job_read_groups(room, refresh_plan))
 
 
 def job_read_succeeded(
@@ -199,24 +219,22 @@ def job_read_succeeded(
 ) -> bool:
     """Return whether a primary group had a successful read during this job."""
 
-    return job_read_received_values(room, outcome, refresh_plan) or any(
+    groups = _job_read_groups(room, refresh_plan)
+    return not outcome.value_groups.isdisjoint(groups) or any(
         group in outcome.unit_success_groups
         and group in outcome.recorded_groups
         and group not in outcome.errors
-        for group in _job_read_groups(room, refresh_plan)
+        for group in groups
     )
 
 
 def _job_read_groups(room: RoomConfig, refresh_plan: RefreshPlan) -> tuple[str, ...]:
     """Return the groups whose failures determine the outcome of one job."""
 
-    if refresh_plan.refresh_airflow and room.supports_any(READ_GROUP_ENTITY_KEYS["flow"]):
-        return ("flow",)
-    return tuple(
-        group_key
-        for group_key in refresh_plan.read_groups()
-        if room.supports_any(READ_GROUP_ENTITY_KEYS[group_key])
-    )
+    groups = refresh_plan.read_groups_for(room)
+    if "flow" in groups:
+        return tuple(group for group in groups if group not in _SECONDARY_AIRFLOW_GROUPS)
+    return groups
 
 
 def data_health_stale(
@@ -226,16 +244,16 @@ def data_health_stale(
 
     if state is None:
         return None
-    if any(group_stale(state, group_key) is True for group_key, _ in state.group_read_health):
-        return True
     if writes_unhealthy:
         return True
-    if (
-        any(group_stale(state, group_key) is False for group_key, _ in state.group_read_health)
-        or has_writes
-    ):
-        return False
-    return None
+    has_fresh_group = False
+    for group_key, health in state.group_read_health:
+        stale = _health_stale(group_key, health)
+        if stale is True:
+            return True
+        if stale is False:
+            has_fresh_group = True
+    return False if (has_fresh_group or has_writes) else None
 
 
 def data_health_attributes(
@@ -247,11 +265,12 @@ def data_health_attributes(
 ) -> dict[str, dict[str, object]]:
     """Return per-group read health and write outcomes for one room."""
 
+    health_by_group = dict(state.group_read_health)
     attributes: dict[str, dict[str, object]] = {}
     for group_key, entity_keys in READ_GROUP_ENTITY_KEYS.items():
         if not room.supports_any(entity_keys):
             continue
-        health = state.read_health_for(group_key)
+        health = health_by_group.get(group_key, EMPTY_READ_HEALTH)
         last_error = health.last_error if redact_error is None else redact_error(health.last_error)
         attributes[group_key] = {
             "last_attempt": health.last_attempt.isoformat() if health.last_attempt else None,
@@ -260,7 +279,7 @@ def data_health_attributes(
             else None,
             "consecutive_failures": health.consecutive_failures,
             "last_error": last_error,
-            "stale": group_stale(state, group_key),
+            "stale": _health_stale(group_key, health),
         }
     attributes["writes"] = dict(write_attributes)
     return attributes

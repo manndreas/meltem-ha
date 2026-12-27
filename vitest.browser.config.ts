@@ -2,7 +2,7 @@ import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
 import type { BrowserCommand } from "vitest/node";
 
-const setReducedMotion: BrowserCommand<[mode: "reduce" | "no-preference" | null]> = async (
+const setReducedMotion: BrowserCommand<[mode: "reduce" | "no-preference" | null], void> = async (
   ctx,
   mode,
 ) => {
@@ -11,7 +11,7 @@ const setReducedMotion: BrowserCommand<[mode: "reduce" | "no-preference" | null]
 
 export default defineConfig({
   optimizeDeps: {
-    include: ["lit", "lit/directives/live.js"],
+    include: ["lit", "lit/directive.js", "lit/directives/live.js"],
   },
   test: {
     include: ["frontend/tests/browser/**/*.browser.test.ts"],

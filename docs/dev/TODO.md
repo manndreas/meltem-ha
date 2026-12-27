@@ -51,16 +51,23 @@ Status: open
 
 Finding:
 
-- `40002 PRODUCT_ID` is read and shown as a raw value in the device
-  information. The app catalog suggests series and product identifiers for two
-  values; the M-WRG-II entry also matches the observed product name.
-- The older-series entry has not been checked on hardware, and a mapping to
-  concrete model variants is not known. See [APP_CATALOG.md](APP_CATALOG.md).
+- `40002 PRODUCT_ID` is read and shown as the raw hardware version in the
+  device information. For the two app-catalog values (`116852` / `116819`),
+  the integration already maps the product identifier (`VMD-22RPS44` /
+  `VMD-22RES22`) to the device `model_id`, shows the series hint during setup,
+  preselects an `M-WRG-S` default profile for `116819`, and warns (with
+  confirmation) on series mismatches; the M-WRG-II entry also matches the
+  observed product name.
+- The older-series entry (`116819` / `VMD-22RES22`) has not been checked on
+  hardware, unknown IDs remain raw, and a mapping to concrete model variants
+  is not known. See [APP_CATALOG.md](APP_CATALOG.md).
 
 Next step:
 
 - Collect values and type-plate details from more units, especially M-WRG-S,
-  before inferring series or variants automatically.
+  to verify the `116819` mapping on real hardware and determine whether other
+  IDs or concrete model variants can be identified without manual
+  confirmation.
 - The manufacturer documents contain neither `116852` nor `VMD-22RPS44`; the
   article numbers do not match, see `docs/dev/reference/models.md`.
 

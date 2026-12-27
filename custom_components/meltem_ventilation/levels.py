@@ -17,6 +17,7 @@ from .const import (
     OPERATION_MODE_UNBALANCED,
     PRESET_MODE_TO_RAW_CODE,
     SENSOR_OPERATION_MODES,
+    Direction,
     LevelSource,
     LevelWriteFallback,
 )
@@ -31,11 +32,19 @@ BALANCED_LEVEL_TOLERANCE = 1
 type LevelPair = tuple[int | None, int | None]
 
 
+def _levels_within(level: int, other: int, tolerance: int) -> bool:
+    """Return whether two levels match within ``tolerance`` without crossing off/on."""
+
+    if level == other:
+        return True
+    return level > 0 and other > 0 and abs(level - other) <= tolerance
+
+
 def levels_reached(confirmed: LevelPair, expected: tuple[int, int]) -> bool:
     """Return whether both directions reached their pending target."""
 
     return all(
-        actual is not None and abs(actual - target) <= LEVEL_CONFIRM_TOLERANCE
+        actual is not None and _levels_within(actual, target, LEVEL_CONFIRM_TOLERANCE)
         for actual, target in zip(confirmed, expected, strict=True)
     )
 
@@ -43,9 +52,17 @@ def levels_reached(confirmed: LevelPair, expected: tuple[int, int]) -> bool:
 def levels_balanced(level: int, other: int) -> bool:
     """Return whether two direction levels should run as one balanced level."""
 
-    if level == other:
-        return True
-    return level > 0 and other > 0 and abs(level - other) <= BALANCED_LEVEL_TOLERANCE
+    return _levels_within(level, other, BALANCED_LEVEL_TOLERANCE)
+
+
+def pending_operation_mode(supply: int, extract: int) -> str:
+    """Return the operating mode implied by a pending supply/extract target pair."""
+
+    if supply == 0 and extract == 0:
+        return OPERATION_MODE_OFF
+    if supply != extract:
+        return OPERATION_MODE_UNBALANCED
+    return OPERATION_MODE_MANUAL
 
 
 def first_known(*values: int | None) -> int | None:
@@ -69,26 +86,25 @@ def target_levels(state: RoomState, *, airflow_is_fresh: bool) -> LevelPair:
             first_known(state.extract_target_level, state.extract_air_flow),
         )
 
-    if state.operation_mode in SENSOR_OPERATION_MODES:
-        # The unit picks the airflow itself and exposes no target register.
+    if state.operation_mode == OPERATION_MODE_MANUAL:
+        # Balanced manual mode drives both fans from one register; in quick
+        # modes, target_level is derived from measured airflow rather than a register.
+        if state.preset_mode in PRESET_MODE_TO_RAW_CODE:
+            common = state.target_level if airflow_is_fresh else None
+        else:
+            common = first_known(state.balanced_target_readback, state.target_level)
+        if common is not None:
+            return common, common
         if airflow_is_fresh:
-            return state.supply_air_flow, state.extract_air_flow
+            return (
+                first_known(state.supply_air_flow, state.extract_air_flow),
+                first_known(state.extract_air_flow, state.supply_air_flow),
+            )
         return None, None
 
-    # Balanced modes drive both fans from a single register; in preset modes,
-    # target_level is derived from measured airflow rather than a register.
-    preset_active = state.preset_mode in PRESET_MODE_TO_RAW_CODE
-    common = first_known(
-        state.balanced_target_readback,
-        None if preset_active and not airflow_is_fresh else state.target_level,
-    )
-    if common is not None:
-        return common, common
+    # Sensor-control and unknown modes expose no target register.
     if airflow_is_fresh:
-        return (
-            first_known(state.supply_air_flow, state.extract_air_flow),
-            first_known(state.extract_air_flow, state.supply_air_flow),
-        )
+        return state.supply_air_flow, state.extract_air_flow
     return None, None
 
 
@@ -97,7 +113,7 @@ def reported_levels(state: RoomState) -> tuple[LevelPair | None, LevelSource | N
 
     airflow_is_fresh = group_fresh(state, "flow")
     source: LevelSource
-    if not group_fresh(state, "flow_control") or state.operation_mode is None:
+    if not group_fresh(state, "flow_control"):
         if not airflow_is_fresh:
             return None, None
         levels: LevelPair = (state.supply_air_flow, state.extract_air_flow)
@@ -119,8 +135,15 @@ def mode_write_levels(state: RoomState, effective: LevelPair) -> LevelPair:
     """Resolve balanced and extract airflow levels for an operating-mode write."""
 
     supply, extract = effective
+    balanced_readback = (
+        state.balanced_target_readback
+        if state.operation_mode == OPERATION_MODE_MANUAL
+        and state.preset_mode not in PRESET_MODE_TO_RAW_CODE
+        else None
+    )
     balanced_level = first_known(
         supply,
+        balanced_readback,
         state.target_level,
         state.supply_air_flow,
         state.extract_air_flow,
@@ -139,7 +162,7 @@ def plan_direction_write(
     state: RoomState,
     levels: LevelPair,
     source: LevelSource | None,
-    direction: str,
+    direction: Direction,
     level: int,
     *,
     unit_name: str | None = None,
@@ -148,15 +171,10 @@ def plan_direction_write(
     """Plan a directional fan write as either one balanced level or a pair."""
 
     supply, extract = levels
-    operation_mode = state.operation_mode if group_fresh(state, "flow_control") else None
     if source == LEVEL_SOURCE_PENDING and supply is not None and extract is not None:
-        operation_mode = (
-            OPERATION_MODE_OFF
-            if supply == extract == 0
-            else OPERATION_MODE_MANUAL
-            if levels_balanced(supply, extract)
-            else OPERATION_MODE_UNBALANCED
-        )
+        operation_mode: str | None = pending_operation_mode(supply, extract)
+    else:
+        operation_mode = state.operation_mode if group_fresh(state, "flow_control") else None
     fallback: LevelWriteFallback | None = (
         LEVEL_WRITE_FALLBACK_UNKNOWN_MODE if operation_mode is None else None
     )
@@ -178,9 +196,7 @@ def plan_direction_write(
         source == LEVEL_SOURCE_MEASURED
         and supply is not None
         and extract is not None
-        and supply > 0
-        and extract > 0
-        and abs(supply - extract) <= LEVEL_CONFIRM_TOLERANCE
+        and _levels_within(supply, extract, LEVEL_CONFIRM_TOLERANCE)
     ):
         # Measured airflow jitters around one balanced target.
         other = round((supply + extract) / 2)

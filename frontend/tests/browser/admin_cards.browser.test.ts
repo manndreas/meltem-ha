@@ -4,20 +4,212 @@ import { userEvent } from "vitest/browser";
 import type { MeltemFilterMaintenanceCard } from "../../src/cards/filters/filter-maintenance-card.ts";
 import type { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
 import type { MeltemUnitSettingsCard } from "../../src/cards/unit_settings/unit-settings-card.ts";
+import type { MeltemTooltip } from "../../src/components/tooltip.ts";
+import { makeSystemHealthReadGroup, makeSystemHealthWriteItem } from "../helpers/fixtures.ts";
 import {
   assertNoOverflow,
+  type BrowserCardElement,
+  compositeOver,
+  contrastRatio,
+  type MountCardOptions,
+  type MountedCard,
   makeBrowserFilterPayload,
   makeBrowserHass,
   makeBrowserHealthPayload,
   makeBrowserUnitSettingsPayload,
   mountCard,
+  parseRgba,
+  type RgbColor,
   setupBrowserSuite,
 } from "./browser_helpers.ts";
 
 setupBrowserSuite();
 
+function requireShadow(host: Element, label: string): ShadowRoot {
+  const root = host.shadowRoot;
+  expect(root, `${label}: shadowRoot must exist`).not.toBeNull();
+  if (!root) {
+    throw new Error(`${label}: missing shadowRoot`);
+  }
+  return root;
+}
+
+function requireEl<T extends Element = HTMLElement>(
+  root: ParentNode,
+  selector: string,
+  label: string,
+): T {
+  const el = root.querySelector<T>(selector);
+  expect(el, `${label}: expected "${selector}"`).not.toBeNull();
+  if (!el) {
+    throw new Error(`${label}: missing "${selector}"`);
+  }
+  return el;
+}
+
+function requireClosest<T extends Element = HTMLElement>(
+  el: Element,
+  selector: string,
+  label: string,
+): T {
+  const match = el.closest<T>(selector);
+  expect(match, `${label}: expected ancestor "${selector}"`).not.toBeNull();
+  if (!match) {
+    throw new Error(`${label}: missing ancestor "${selector}"`);
+  }
+  return match;
+}
+
+function requireAll<T extends Element = HTMLElement>(
+  root: ParentNode,
+  selector: string,
+  label: string,
+  count: number | { min: number } = { min: 1 },
+): T[] {
+  const els = Array.from(root.querySelectorAll<T>(selector));
+  if (typeof count === "number") {
+    expect(els, `${label}: expected ${count} "${selector}"`).toHaveLength(count);
+  } else {
+    expect(
+      els.length,
+      `${label}: expected at least ${count.min} "${selector}"`,
+    ).toBeGreaterThanOrEqual(count.min);
+  }
+  return els;
+}
+
+async function withMountedCard<T extends BrowserCardElement, R = void>(
+  opts: MountCardOptions,
+  fn: (mounted: MountedCard<T> & { root: ShadowRoot }) => Promise<R> | R,
+): Promise<R> {
+  const mounted = await mountCard<T>(opts);
+  try {
+    const root = requireShadow(mounted.card, `${opts.tag}@${opts.width}`);
+    return await fn({ ...mounted, root });
+  } finally {
+    mounted.cleanup();
+  }
+}
+
+function verticalMid(rect: DOMRect): number {
+  return rect.top + rect.height / 2;
+}
+
+function resolveColorOver(cssColor: string, bg: RgbColor): RgbColor {
+  return compositeOver(parseRgba(cssColor), bg);
+}
+
+function expectGridColumns(el: Element, expected: number, label: string): void {
+  const style = getComputedStyle(el);
+  expect(style.display, `${label}: display`).toBe("grid");
+  const cols = style.gridTemplateColumns.trim();
+  const count = cols === "" || cols === "none" ? 0 : cols.split(/\s+/).length;
+  expect(count, `${label}: grid columns (${cols})`).toBe(expected);
+}
+
+function assertVisibleFocusRing(el: Element, label: string, expectedOffset?: string): void {
+  const style = getComputedStyle(el);
+  expect(style.outlineStyle, `${label}: focus outlineStyle`).not.toBe("none");
+  expect(
+    Number.parseFloat(style.outlineWidth),
+    `${label}: focus outlineWidth >= 2px`,
+  ).toBeGreaterThanOrEqual(2);
+  if (expectedOffset !== undefined) {
+    expect(style.outlineOffset, `${label}: focus outlineOffset`).toBe(expectedOffset);
+  }
+}
+
+function assertTouchTargets(
+  root: ShadowRoot,
+  selector: string,
+  label: string,
+  minCount: number,
+): void {
+  for (const ctrl of requireAll(root, selector, label, { min: minCount })) {
+    const rect = ctrl.getBoundingClientRect();
+    const desc = `<${ctrl.tagName.toLowerCase()} class="${ctrl.className}">`;
+    expect(rect.width, `${label}: ${desc} width >= 24px`).toBeGreaterThanOrEqual(24);
+    expect(rect.height, `${label}: ${desc} height >= 24px`).toBeGreaterThanOrEqual(24);
+  }
+}
+
+function assertCurveSvgLayout(
+  svg: SVGSVGElement,
+  label: string,
+  opts: {
+    expectedLevelCount: number;
+    minXLabels: number;
+    expectLiveDot: boolean;
+  },
+): void {
+  const rect = svg.getBoundingClientRect();
+  expect(rect.width, `${label}: SVG width`).toBeGreaterThan(120);
+  expect(rect.height, `${label}: SVG height`).toBeGreaterThan(40);
+  expect(getComputedStyle(svg).direction, `${label}: SVG direction`).toBe("ltr");
+
+  const vbWidth = svg.viewBox.baseVal.width;
+  const vbHeight = svg.viewBox.baseVal.height;
+  expect(vbWidth, `${label}: SVG viewBox width`).toBeGreaterThan(0);
+  expect(vbHeight, `${label}: SVG viewBox height`).toBeGreaterThan(0);
+
+  const scale = Math.min(rect.width / vbWidth, rect.height / vbHeight);
+  const texts = requireAll<SVGTextElement>(svg, "text", label, { min: 5 });
+  for (const textEl of texts) {
+    const textContent = textEl.textContent?.trim() ?? "";
+    expect(
+      Number.parseFloat(getComputedStyle(textEl).fontSize) * scale,
+      `${label}: SVG text "${textContent}" effective font size >= 12px`,
+    ).toBeGreaterThanOrEqual(12);
+
+    const r = textEl.getBoundingClientRect();
+    expect(r.left, `${label}: SVG label "${textContent}" left`).toBeGreaterThanOrEqual(
+      rect.left - 1,
+    );
+    expect(r.right, `${label}: SVG label "${textContent}" right`).toBeLessThanOrEqual(
+      rect.right + 1,
+    );
+    expect(r.top, `${label}: SVG label "${textContent}" top`).toBeGreaterThanOrEqual(rect.top - 1);
+    expect(r.bottom, `${label}: SVG label "${textContent}" bottom`).toBeLessThanOrEqual(
+      rect.bottom + 1,
+    );
+  }
+
+  const xAxisY = vbHeight - 5;
+  const xLabels = texts
+    .filter((t) => Math.abs(Number.parseFloat(t.getAttribute("y") ?? "0") - xAxisY) < 2)
+    .map((t) => t.getBoundingClientRect())
+    .sort((a, b) => a.left - b.left);
+  expect(xLabels.length, `${label}: X-axis label count`).toBeGreaterThanOrEqual(opts.minXLabels);
+  for (let i = 1; i < xLabels.length; i += 1) {
+    expect(xLabels[i].left, `${label}: X-axis labels overlap`).toBeGreaterThanOrEqual(
+      xLabels[i - 1].right - 0.5,
+    );
+  }
+
+  const levelRects = requireAll<SVGTextElement>(
+    svg,
+    ".us-svg-level",
+    label,
+    opts.expectedLevelCount,
+  )
+    .map((t) => t.getBoundingClientRect())
+    .sort((a, b) => a.top - b.top);
+  for (let i = 1; i < levelRects.length; i += 1) {
+    expect(levelRects[i].top, `${label}: level labels overlap`).toBeGreaterThanOrEqual(
+      levelRects[i - 1].bottom - 0.5,
+    );
+  }
+
+  if (opts.expectLiveDot) {
+    const liveDot = requireEl<SVGCircleElement>(svg, "circle", label);
+    const fill = getComputedStyle(liveDot).fill;
+    expect(fill, `${label}: live marker fill`).not.toBe("none");
+    expect(parseRgba(fill)[3], `${label}: live marker alpha`).toBeGreaterThan(0);
+  }
+}
+
 describe("Meltem admin & maintenance cards in real Chromium", () => {
-  it("meltem-unit-settings-card renders curves, steppers, 2-col 1+2 stacking, SVG floor, focus ring, and hidden badge cleanly", async () => {
+  it("meltem-unit-settings-card renders curves, steppers, 2-col 1+2 stacking, SVG floor, focus ring, and WCAG AA contrast cleanly", async () => {
     const settingsPayload = makeBrowserUnitSettingsPayload();
 
     for (const [width, dark, rtl] of [
@@ -29,109 +221,394 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
       [840, false, true],
       [1280, false, false],
     ] as const) {
-      const { card, haCard, cleanup } = await mountCard<MeltemUnitSettingsCard>({
-        tag: "mv-browser-unit-settings-card",
-        width,
-        dark,
-        rtl,
-        config: { unit: "slave_2", show_header: true },
-        hass: makeBrowserHass(settingsPayload),
-        waitForSelector: ".us-disclosure-btn",
-      });
+      const ctxLabel = `unit-settings@${width}${dark ? " dark" : ""}${rtl ? " rtl" : ""}`;
+      await withMountedCard<MeltemUnitSettingsCard>(
+        {
+          tag: "mv-browser-unit-settings-card",
+          width,
+          dark,
+          rtl,
+          config: { unit: "slave_2", show_header: true },
+          hass: makeBrowserHass(settingsPayload),
+          waitForSelector: ".us-disclosure-btn",
+        },
+        async ({ card, haCard, root, cardBg }) => {
+          // Default collapsed state: curves compact, zero horizontal overflow
+          expect(root.querySelectorAll(".us-curve-svg")).toHaveLength(0);
+          assertNoOverflow(haCard, `${ctxLabel} collapsed`);
+          const disclosures = requireAll<HTMLButtonElement>(
+            root,
+            ".us-disclosure-btn",
+            ctxLabel,
+            3,
+          );
+          for (const btn of disclosures) {
+            expect(btn.getAttribute("aria-expanded")).toBe("false");
+            assertNoOverflow(btn, `${ctxLabel} disclosure`);
+          }
+          const collapsedHeight = haCard.getBoundingClientRect().height;
 
-      // Default collapsed state: curves compact, zero horizontal overflow
-      expect(card.shadowRoot?.querySelectorAll(".us-curve-svg")).toHaveLength(0);
-      assertNoOverflow(haCard, `unit-settings collapsed@${width}`);
-      for (const btn of Array.from(
-        card.shadowRoot?.querySelectorAll<HTMLElement>(".us-disclosure-btn") ?? [],
-      )) {
-        assertNoOverflow(btn, `unit-settings disclosure@${width}`);
-      }
-      const collapsedHeight = haCard.getBoundingClientRect().height;
+          // Expand all disclosures and trigger dirty save bar
+          for (const btn of disclosures) {
+            btn.click();
+          }
+          await card.updateComplete;
+          const svgs = requireAll<SVGSVGElement>(root, ".us-curve-svg", ctxLabel, 2);
+          expect(haCard.getBoundingClientRect().height).toBeGreaterThan(collapsedHeight + 150);
 
-      // Expand all disclosures and trigger dirty save bar
-      for (const btn of Array.from(
-        card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".us-disclosure-btn") ?? [],
-      )) {
-        btn.click();
-      }
-      await card.updateComplete;
-      expect(card.shadowRoot?.querySelectorAll(".us-curve-svg")).toHaveLength(2);
-      expect(haCard.getBoundingClientRect().height).toBeGreaterThan(collapsedHeight + 150);
-      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".us-step-btn")[1]?.click();
-      await card.updateComplete;
+          const stepBtns = requireAll<HTMLButtonElement>(root, ".us-step-btn", ctxLabel, 12);
+          stepBtns[1].click();
+          await card.updateComplete;
+          const saveBar = requireEl(root, ".mv-confirm-bar", ctxLabel);
+          assertNoOverflow(saveBar, `${ctxLabel} save bar`);
+          requireEl(root, ".us-field.is-dirty", ctxLabel);
 
-      // Verify SVG text stays >= 12px effective rendered size even on 360px mobile
-      const svg = card.shadowRoot!.querySelector<SVGSVGElement>(".us-curve-svg")!;
-      const rect = svg.getBoundingClientRect();
-      expect(rect.width).toBeGreaterThan(120);
-      expect(rect.height).toBeGreaterThan(40);
-      const svgLabel = card.shadowRoot!.querySelector<SVGTextElement>(".us-svg-level")!;
-      const scale = Math.min(
-        rect.width / (svg.viewBox.baseVal.width || 300),
-        rect.height / (svg.viewBox.baseVal.height || 128),
+          // Verify SVG text stays >= 12px effective rendered size, keeps LTR axes in RTL,
+          // and renders every SVG label inside viewBox bounds with zero overlap.
+          for (const [idx, svg] of svgs.entries()) {
+            assertCurveSvgLayout(svg, `${ctxLabel} svg#${idx}`, {
+              expectedLevelCount: 2,
+              minXLabels: 3,
+              expectLiveDot: true,
+            });
+          }
+
+          assertNoOverflow(haCard, `${ctxLabel} expanded`);
+          for (const el of requireAll(root, ".us-field, .us-stepper", ctxLabel, { min: 12 })) {
+            assertNoOverflow(el, `${ctxLabel} field`);
+          }
+
+          // Verify nested @container breakpoints across 760px (1-col curves, 3-col fields),
+          // 840px (2-col curves, each < 480px so 1+2 field stacking), and 1280px (2-col curves, 3-col fields)
+          const curvesGrid = requireEl(root, ".us-curves-grid", ctxLabel);
+          const fieldsGrid = requireEl(root, ".us-fields-grid", ctxLabel);
+          if (width === 760) {
+            expect(getComputedStyle(curvesGrid).display).toBe("flex");
+            expectGridColumns(fieldsGrid, 3, `${ctxLabel} fields`);
+          } else if (width === 840) {
+            expectGridColumns(curvesGrid, 2, `${ctxLabel} curves`);
+            expectGridColumns(fieldsGrid, 2, `${ctxLabel} fields`);
+            const fields = requireAll(fieldsGrid, ".us-field", ctxLabel, 3);
+            const [firstRect, secondRect, thirdRect] = fields.map((f) => f.getBoundingClientRect());
+            expect(firstRect.width, `${ctxLabel}: 1+2 full-span first field`).toBeGreaterThan(
+              secondRect.width * 1.5,
+            );
+            expect(
+              Math.abs(secondRect.top - thirdRect.top),
+              `${ctxLabel}: 1+2 paired second row`,
+            ).toBeLessThanOrEqual(2);
+            expect(secondRect.top, `${ctxLabel}: second row below first`).toBeGreaterThanOrEqual(
+              firstRect.bottom - 1,
+            );
+          } else if (width === 1280) {
+            expectGridColumns(curvesGrid, 2, `${ctxLabel} curves`);
+            expectGridColumns(fieldsGrid, 3, `${ctxLabel} fields`);
+          }
+
+          expect(getComputedStyle(requireEl(root, ".us-num-inner", ctxLabel)).alignItems).toBe(
+            "baseline",
+          );
+
+          if (rtl) {
+            const rtlDrillIcon = requireEl(
+              root,
+              '.us-field-label-btn .mv-drill-icon[icon="mdi:chevron-right"]',
+              ctxLabel,
+            );
+            expect(getComputedStyle(rtlDrillIcon).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
+          }
+
+          // Keyboard Tab focus onto number input shows a visible >= 2px focus ring on .us-num-wrap
+          if (width === 760 && !dark) {
+            const firstMinus = stepBtns[0];
+            expect(firstMinus.disabled).toBe(false);
+            const firstWrap = requireEl(root, ".us-num-wrap", ctxLabel);
+            const firstInput = requireEl<HTMLInputElement>(
+              firstWrap,
+              "input.us-num-input",
+              ctxLabel,
+            );
+            firstMinus.focus();
+            await userEvent.tab();
+            expect(root.activeElement).toBe(firstInput);
+            assertVisibleFocusRing(firstWrap, `${ctxLabel} .us-num-wrap`);
+          }
+
+          // Verify SVG axis labels and subtle-surface field/dirty/write colors meet WCAG 2.1 AA
+          if (width === 360 && !rtl) {
+            const mode = dark ? "Dark" : "Light";
+
+            const curveWrap = requireEl(root, ".us-curve-wrap", ctxLabel);
+            const curveBg = resolveColorOver(getComputedStyle(curveWrap).backgroundColor, cardBg);
+            const svgLabelFill = resolveColorOver(
+              getComputedStyle(requireEl<SVGTextElement>(curveWrap, ".us-svg-label", ctxLabel))
+                .fill,
+              curveBg,
+            );
+            expect(
+              contrastRatio(svgLabelFill, curveBg),
+              `${mode} .us-svg-label`,
+            ).toBeGreaterThanOrEqual(4.5);
+
+            const dirtyField = requireEl(root, ".us-field.is-dirty", ctxLabel);
+            const dirtyFieldBg = resolveColorOver(
+              getComputedStyle(dirtyField).backgroundColor,
+              cardBg,
+            );
+            const fieldLabelFg = resolveColorOver(
+              getComputedStyle(requireEl(dirtyField, ".us-field-label-btn", ctxLabel)).color,
+              dirtyFieldBg,
+            );
+            expect(
+              contrastRatio(fieldLabelFg, dirtyFieldBg),
+              `${mode} .us-field-label-btn`,
+            ).toBeGreaterThanOrEqual(4.5);
+
+            const fieldFootFg = resolveColorOver(
+              getComputedStyle(requireEl(dirtyField, ".us-field-foot", ctxLabel)).color,
+              dirtyFieldBg,
+            );
+            expect(
+              contrastRatio(fieldFootFg, dirtyFieldBg),
+              `${mode} .us-field-foot`,
+            ).toBeGreaterThanOrEqual(4.5);
+
+            const dirtyDotRgb = resolveColorOver(
+              getComputedStyle(requireEl(dirtyField, ".us-dirty-dot", ctxLabel)).backgroundColor,
+              dirtyFieldBg,
+            );
+            expect(
+              contrastRatio(dirtyDotRgb, dirtyFieldBg),
+              `${mode} .us-dirty-dot`,
+            ).toBeGreaterThanOrEqual(3.0);
+
+            const confirmedRgb = resolveColorOver(
+              getComputedStyle(requireEl(dirtyField, ".us-write-tag.is-confirmed", ctxLabel)).color,
+              dirtyFieldBg,
+            );
+            expect(
+              contrastRatio(confirmedRgb, dirtyFieldBg),
+              `${mode} .us-write-tag.is-confirmed`,
+            ).toBeGreaterThanOrEqual(3.0);
+
+            const humDisclosure = requireEl(
+              root,
+              '.us-disclosure-btn[data-curve="humidity"]',
+              ctxLabel,
+            );
+            const humDiscBg = resolveColorOver(
+              getComputedStyle(humDisclosure).backgroundColor,
+              cardBg,
+            );
+            const curveIconRgb = resolveColorOver(
+              getComputedStyle(requireEl(humDisclosure, ".us-curve-icon", ctxLabel)).color,
+              humDiscBg,
+            );
+            expect(
+              contrastRatio(curveIconRgb, humDiscBg),
+              `${mode} humidity .us-curve-icon`,
+            ).toBeGreaterThanOrEqual(3.0);
+
+            const unitChip = requireEl(root, ".us-unit-name", ctxLabel);
+            const unitChipBg = resolveColorOver(getComputedStyle(unitChip).backgroundColor, cardBg);
+            const unitChipFg = resolveColorOver(getComputedStyle(unitChip).color, unitChipBg);
+            expect(
+              contrastRatio(unitChipFg, unitChipBg),
+              `${mode} .us-unit-name`,
+            ).toBeGreaterThanOrEqual(4.5);
+          }
+        },
       );
-      expect(Number.parseFloat(getComputedStyle(svgLabel).fontSize) * scale).toBeGreaterThanOrEqual(
-        12,
-      );
-
-      assertNoOverflow(haCard, `unit-settings expanded@${width}`);
-      for (const el of Array.from(
-        card.shadowRoot?.querySelectorAll<HTMLElement>(".us-field, .us-stepper") ?? [],
-      )) {
-        assertNoOverflow(el, `unit-settings field@${width}`);
-      }
-
-      // At 840px (2-col curves), each .us-section is < 480px so .us-fields-grid stacks 1+2
-      if (width === 840) {
-        const grid = card.shadowRoot!.querySelector<HTMLElement>(".us-fields-grid")!;
-        expect(getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(2);
-      }
-
-      expect(
-        getComputedStyle(card.shadowRoot!.querySelector<HTMLElement>(".us-num-inner")!).alignItems,
-      ).toBe("baseline");
-
-      // Keyboard Tab focus onto number input shows a visible >= 2px focus ring on .us-num-wrap
-      if (width === 760 && !dark) {
-        const firstMinus = card.shadowRoot!.querySelector<HTMLButtonElement>(".us-step-btn")!;
-        const firstWrap = card.shadowRoot!.querySelector<HTMLElement>(".us-num-wrap")!;
-        firstMinus.focus();
-        await userEvent.tab();
-        const style = getComputedStyle(firstWrap);
-        expect(style.outlineStyle).not.toBe("none");
-        expect(Number.parseFloat(style.outlineWidth)).toBeGreaterThanOrEqual(2);
-      }
-
-      cleanup();
     }
+  });
 
+  it("meltem-unit-settings-card handles hidden badges, boundary curves, write-status tooltip, German 230V inputs, and invalid hover cleanly", async () => {
     // Hidden unit/profile badges render cleanly without overflow at 360px & 1280px
     for (const width of [360, 1280] as const) {
-      const { card, haCard, cleanup } = await mountCard<MeltemUnitSettingsCard>({
-        tag: "mv-browser-unit-settings-card",
-        width,
-        height: 900,
-        config: {
-          unit: "slave_2",
-          show_header: true,
-          show_unit_badge: false,
-          show_profile_badge: false,
+      const ctxLabel = `unit-settings hidden-badge@${width}`;
+      await withMountedCard<MeltemUnitSettingsCard>(
+        {
+          tag: "mv-browser-unit-settings-card",
+          width,
+          height: 900,
+          config: {
+            unit: "slave_2",
+            show_header: true,
+            show_unit_badge: false,
+            show_profile_badge: false,
+          },
+          hass: makeBrowserHass(
+            makeBrowserUnitSettingsPayload({
+              operation_mode: "manual",
+              supports_co2_control: false,
+              co2_extract_air: null,
+              co2_settings: [],
+            }),
+          ),
+          waitForSelector: ".mv-card-header",
         },
-        hass: makeBrowserHass(
-          makeBrowserUnitSettingsPayload({
-            operation_mode: "manual",
-            supports_co2_control: false,
-            co2_extract_air: null,
-            co2_settings: [],
-          }),
-        ),
-        waitForSelector: ".mv-card-header",
-      });
-      expect(card.shadowRoot?.querySelector(".us-unit-name")).toBeNull();
-      assertNoOverflow(haCard, `unit-settings hidden-badge@${width}`);
-      cleanup();
+        ({ haCard, root }) => {
+          expect(root.querySelector(".us-unit-name")).toBeNull();
+          const headerChips = requireAll(root, ".us-header-meta .mv-chip", ctxLabel, 1);
+          expect(headerChips[0].classList.contains("us-mode-chip")).toBe(true);
+          assertNoOverflow(haCard, ctxLabel);
+        },
+      );
     }
+
+    // Boundary curve values (start === rampEnd, loPct === hiPct, live at edges, wide CO2 trigger)
+    // keep every SVG label inside the plot viewBox with zero overlap at 360px mobile.
+    const baseSettings = makeBrowserUnitSettingsPayload();
+    const boundaryPayload = makeBrowserUnitSettingsPayload({
+      humidity_extract_air: 35,
+      co2_extract_air: 1600,
+      humidity_settings: [
+        {
+          ...baseSettings.humidity_settings[0],
+          value: 95,
+          write_status: "mismatch",
+          write_status_detail: "Readback differed from target.",
+        },
+        { ...baseSettings.humidity_settings[1], value: 100 },
+        { ...baseSettings.humidity_settings[2], value: 100 },
+      ],
+      co2_settings: [
+        { ...baseSettings.co2_settings[0], value: 1080 },
+        ...baseSettings.co2_settings.slice(1),
+      ],
+      external_input_enabled: true,
+      external_input_settings: baseSettings.external_input_settings.map((field, idx) => ({
+        ...field,
+        entity_id: `number.living_ext_${idx}`,
+        enabled: true,
+        value: idx === 0 ? 100 : 240,
+      })),
+    });
+
+    await withMountedCard<MeltemUnitSettingsCard>(
+      {
+        tag: "mv-browser-unit-settings-card",
+        width: 360,
+        height: 900,
+        config: { unit: "slave_2", default_expand_curves: true },
+        hass: makeBrowserHass(boundaryPayload, "de"),
+        waitForSelector: ".us-curve-svg",
+      },
+      async ({ card, haCard, root, cardBg }) => {
+        const ctxLabel = "unit-settings boundary@360";
+        assertNoOverflow(haCard, ctxLabel);
+
+        const svgs = requireAll<SVGSVGElement>(root, ".us-curve-svg", ctxLabel, 2);
+        // Humidity collapses identical min/max=100% into a single level label; CO2 keeps both.
+        assertCurveSvgLayout(svgs[0], `${ctxLabel} humidity`, {
+          expectedLevelCount: 1,
+          minXLabels: 2,
+          expectLiveDot: true,
+        });
+        assertCurveSvgLayout(svgs[1], `${ctxLabel} co2`, {
+          expectedLevelCount: 2,
+          minXLabels: 2,
+          expectLiveDot: true,
+        });
+
+        // Write-status tooltip keeps >= 0.5px separation beyond its -7px halo and elevates its .us-section on open
+        const writeTip = requireEl<MeltemTooltip>(root, "mv-tooltip.us-write-tip", ctxLabel);
+        const writeTipRoot = requireShadow(writeTip, `${ctxLabel} write-tip`);
+        const writeTipBtn = requireEl<HTMLButtonElement>(
+          writeTipRoot,
+          "button",
+          `${ctxLabel} write-tip`,
+        );
+        const tipField = requireClosest(writeTip, ".us-field", ctxLabel);
+        const stepBtnsInField = requireAll<HTMLButtonElement>(
+          tipField,
+          ".us-step-btn",
+          ctxLabel,
+          2,
+        );
+        const tipTopHalo = writeTipBtn.getBoundingClientRect().top - 7;
+        for (const btn of stepBtnsInField) {
+          expect(tipTopHalo, "write-tip -7px halo clears stepper button").toBeGreaterThanOrEqual(
+            btn.getBoundingClientRect().bottom + 0.5,
+          );
+        }
+
+        const tipSection = requireClosest(writeTip, ".us-section", ctxLabel);
+        writeTipBtn.click();
+        await writeTip.updateComplete;
+        expect(getComputedStyle(tipSection).zIndex).toBe("25");
+        writeTipBtn.click();
+        await writeTip.updateComplete;
+        expect(getComputedStyle(tipSection).zIndex).toBe("auto");
+
+        // German 230V external input fields (240 Min.) fit 360px 1+2 grid even while focused
+        requireEl<HTMLButtonElement>(
+          root,
+          '.us-disclosure-btn[data-section="external_input"]',
+          ctxLabel,
+        ).click();
+        await card.updateComplete;
+        const extInputs = requireAll<HTMLInputElement>(
+          root,
+          '[id$="-ext-body"] input.us-num-input',
+          ctxLabel,
+          3,
+        );
+        const extUnits = requireAll(root, '[id$="-ext-body"] .us-num-unit', ctxLabel, 3).map((u) =>
+          u.textContent?.trim(),
+        );
+        expect(extUnits).toContain("Min.");
+        extInputs[1].focus();
+        await card.updateComplete;
+        assertNoOverflow(haCard, `${ctxLabel} external-input focused`);
+        for (const el of requireAll(
+          root,
+          '[id$="-ext-body"] .us-field, [id$="-ext-body"] .us-stepper, [id$="-ext-body"] .us-num-wrap',
+          ctxLabel,
+          9,
+        )) {
+          assertNoOverflow(el, `${ctxLabel} external-input field`);
+        }
+
+        // Invalid curve disclosure preserves its red error border on hover (never turns blue)
+        const humStartInput = requireEl<HTMLInputElement>(root, "input.us-num-input", ctxLabel);
+        humStartInput.value = "96";
+        humStartInput.dispatchEvent(new Event("change", { bubbles: true }));
+        await card.updateComplete;
+        const invalidDisc = requireEl<HTMLButtonElement>(
+          root,
+          '.us-disclosure-btn[data-curve="humidity"]',
+          ctxLabel,
+        );
+        expect(invalidDisc.classList.contains("is-invalid")).toBe(true);
+        try {
+          await userEvent.hover(invalidDisc);
+          await expect
+            .poll(() => getComputedStyle(invalidDisc).borderTopColor)
+            .toBe("rgb(219, 68, 55)");
+        } finally {
+          await userEvent.unhover(invalidDisc);
+        }
+
+        const invalidNumWrap = requireEl(root, ".us-field.is-invalid .us-num-wrap", ctxLabel);
+        const validNumWrap = requireEl(root, ".us-field:not(.is-invalid) .us-num-wrap", ctxLabel);
+        const invalidBorderRgb = resolveColorOver(
+          getComputedStyle(invalidNumWrap).borderTopColor,
+          cardBg,
+        );
+        const validBorderRgb = resolveColorOver(
+          getComputedStyle(validNumWrap).borderTopColor,
+          cardBg,
+        );
+        expect(invalidBorderRgb).not.toEqual(validBorderRgb);
+        expect(invalidBorderRgb[0], `${ctxLabel}: invalid border stays red-tinted`).toBeGreaterThan(
+          invalidBorderRgb[1] + 60,
+        );
+        expect(invalidBorderRgb[0], `${ctxLabel}: invalid border stays red-tinted`).toBeGreaterThan(
+          invalidBorderRgb[2] + 60,
+        );
+      },
+    );
   });
 
   it("meltem-filter-maintenance-card renders without overflow, with vertical alignment, touch hitboxes, and RTL chevron flip", async () => {
@@ -144,53 +621,161 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
       [760, false, true],
       [1280, false, false],
     ] as const) {
-      const { card, haCard, cleanup } = await mountCard<MeltemFilterMaintenanceCard>({
-        tag: "mv-browser-filter-maintenance-card",
-        width,
-        height: 900,
-        dark,
-        rtl,
-        config: { show_header: true, room_navigation_enabled: true },
-        hass: makeBrowserHass(sampleFilters),
-        waitForSelector: ".mv-bordered-list",
-      });
+      const ctxLabel = `filters@${width}${dark ? " dark" : ""}${rtl ? " rtl" : ""}`;
+      await withMountedCard<MeltemFilterMaintenanceCard>(
+        {
+          tag: "mv-browser-filter-maintenance-card",
+          width,
+          height: 900,
+          dark,
+          rtl,
+          config: { show_header: true, room_navigation_enabled: true },
+          hass: makeBrowserHass(sampleFilters),
+          waitForSelector: ".mv-bordered-list",
+        },
+        ({ haCard, root, cardBg }) => {
+          assertNoOverflow(haCard, ctxLabel);
+          expect(haCard.classList.contains("tone-red")).toBe(true);
+          expect(getComputedStyle(haCard, "::before").display).toBe("block");
 
-      assertNoOverflow(haCard, `filters@${width}`);
-      expect(haCard.classList.contains("tone-red")).toBe(true);
-      expect(getComputedStyle(haCard, "::before").display).toBe("block");
+          const profileTag = requireEl(root, ".fm-profile-tag", ctxLabel);
+          if (width === 360) {
+            expect(getComputedStyle(profileTag).display).toBe("none");
+          }
 
-      if (width === 1280) {
-        const filterTop = card.shadowRoot!.querySelector<HTMLElement>(".fm-filter-top")!;
-        const nameBtn = filterTop.querySelector<HTMLElement>(".fm-filter-name-btn")!;
-        const nameText = nameBtn.querySelector<HTMLElement>(".fm-filter-name-text")!;
-        const drillIcon = nameBtn.querySelector<HTMLElement>(".mv-drill-icon")!;
-        const statusChip = filterTop.querySelector<HTMLElement>(".fm-filter-status")!;
-        expect(getComputedStyle(nameBtn).alignItems).toBe("center");
-        expect(getComputedStyle(nameText).alignItems).toBe("baseline");
-        const mid = (r: DOMRect) => r.top + r.height / 2;
-        const textMid = mid(nameText.getBoundingClientRect());
-        expect(Math.abs(textMid - mid(drillIcon.getBoundingClientRect()))).toBeLessThanOrEqual(2);
-        expect(Math.abs(textMid - mid(statusChip.getBoundingClientRect()))).toBeLessThanOrEqual(2);
-      }
+          if (width === 1280) {
+            expect(getComputedStyle(profileTag).display).not.toBe("none");
+            const filterTop = requireEl(root, ".fm-filter-top", ctxLabel);
+            const nameBtn = requireEl(filterTop, ".fm-filter-name-btn", ctxLabel);
+            const nameText = requireEl(nameBtn, ".fm-filter-name-text", ctxLabel);
+            const drillIcon = requireEl(nameBtn, ".mv-drill-icon", ctxLabel);
+            const statusChip = requireEl(filterTop, ".fm-filter-status", ctxLabel);
+            expect(getComputedStyle(nameBtn).alignItems).toBe("center");
+            expect(getComputedStyle(nameText).alignItems).toBe("baseline");
+            const textMid = verticalMid(nameText.getBoundingClientRect());
+            expect(
+              Math.abs(textMid - verticalMid(drillIcon.getBoundingClientRect())),
+            ).toBeLessThanOrEqual(2);
+            expect(
+              Math.abs(textMid - verticalMid(statusChip.getBoundingClientRect())),
+            ).toBeLessThanOrEqual(2);
+          }
 
-      if (width === 360 && !dark && !rtl) {
-        for (const ctrl of Array.from(
-          card.shadowRoot?.querySelectorAll<HTMLElement>(
-            "button.mv-chip, .fm-filter-name-btn, .fm-meta-link",
-          ) ?? [],
-        )) {
-          expect(ctrl.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
-        }
-      }
+          if (width === 360 && !dark && !rtl) {
+            assertTouchTargets(
+              root,
+              "button.mv-chip, .fm-filter-name-btn, .fm-meta-link",
+              ctxLabel,
+              6,
+            );
+          }
 
-      if (rtl) {
-        const rtlDrillIcon = card.shadowRoot!.querySelector<HTMLElement>(
-          '.fm-filter-name-btn .mv-drill-icon[icon="mdi:chevron-right"]',
-        )!;
-        expect(getComputedStyle(rtlDrillIcon).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
-      }
+          if (rtl) {
+            const rtlDrillIcon = requireEl(
+              root,
+              '.fm-filter-name-btn .mv-drill-icon[icon="mdi:chevron-right"]',
+              ctxLabel,
+            );
+            expect(getComputedStyle(rtlDrillIcon).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
+          }
 
-      cleanup();
+          // Progress track stays visibly delineated from the card surface in both Light & Dark themes
+          const trackStyle = getComputedStyle(requireEl(root, ".fm-bar-track", ctxLabel));
+          expect(resolveColorOver(trackStyle.backgroundColor, cardBg)).not.toEqual(cardBg);
+          expect(trackStyle.boxShadow).not.toBe("none");
+        },
+      );
+    }
+  });
+
+  it("meltem-filter-maintenance-card matches polymorphic link/button heights, wraps long names, and shows keyboard focus rings", async () => {
+    const sampleFilters = makeBrowserFilterPayload();
+    const edgePayload = makeBrowserFilterPayload({
+      filters: [
+        {
+          ...sampleFilters.filters[0],
+          name: "Hauswirtschaftsraum_Obergeschoss_Nordseite",
+          profile_label: "M-WRG-II (-F/-CO2)",
+          fan_motor_hours_entity_id: null,
+        },
+        sampleFilters.filters[1],
+      ],
+    });
+
+    for (const width of [360, 440] as const) {
+      const ctxLabel = `filters edge@${width}`;
+      const linkHeight = await withMountedCard<MeltemFilterMaintenanceCard, number>(
+        {
+          tag: "mv-browser-filter-maintenance-card",
+          width,
+          height: 900,
+          config: { show_header: true, room_navigation_enabled: true },
+          hass: makeBrowserHass(edgePayload),
+          waitForSelector: "a.fm-filter-name-btn",
+        },
+        async ({ haCard, root }) => {
+          assertNoOverflow(haCard, `${ctxLabel} link`);
+          for (const row of requireAll(root, ".fm-filter-row", ctxLabel, 2)) {
+            assertNoOverflow(row, `${ctxLabel} row`);
+          }
+
+          const linkBtns = requireAll(root, "a.fm-filter-name-btn", ctxLabel, 2);
+          const secondLink = linkBtns[1];
+          const height = secondLink.getBoundingClientRect().height;
+          expect(getComputedStyle(secondLink).boxSizing).toBe("border-box");
+          expect(height).toBeGreaterThanOrEqual(28);
+
+          // Mixed interactive hour link + static hour span share the same vertical center on 440px
+          if (width === 440) {
+            const metaLink = requireEl(root, ".fm-meta-link", ctxLabel);
+            const metaSpan = requireEl(root, ".fm-filter-meta > span", ctxLabel);
+            expect(
+              Math.abs(
+                verticalMid(metaLink.getBoundingClientRect()) -
+                  verticalMid(metaSpan.getBoundingClientRect()),
+              ),
+            ).toBeLessThanOrEqual(1);
+
+            // Keyboard Tab produces a visible >= 2px focus ring on both the hour link and name link
+            linkBtns[0].focus();
+            await userEvent.tab();
+            await userEvent.tab();
+            const focusedMeta = root.activeElement;
+            expect(focusedMeta).toBeInstanceOf(HTMLElement);
+            if (!(focusedMeta instanceof HTMLElement)) {
+              throw new Error(`${ctxLabel}: expected focused .fm-meta-link`);
+            }
+            expect(focusedMeta.classList.contains("fm-meta-link")).toBe(true);
+            assertVisibleFocusRing(focusedMeta, `${ctxLabel} .fm-meta-link`);
+
+            await userEvent.tab();
+            expect(root.activeElement).toBe(secondLink);
+            assertVisibleFocusRing(secondLink, `${ctxLabel} a.fm-filter-name-btn`);
+          }
+
+          return height;
+        },
+      );
+
+      await withMountedCard<MeltemFilterMaintenanceCard>(
+        {
+          tag: "mv-browser-filter-maintenance-card",
+          width,
+          height: 900,
+          config: { show_header: true, room_navigation_enabled: false },
+          hass: makeBrowserHass(edgePayload),
+          waitForSelector: "button.fm-filter-name-btn",
+        },
+        ({ haCard, root }) => {
+          assertNoOverflow(haCard, `${ctxLabel} standalone`);
+          const standaloneBtns = requireAll(root, "button.fm-filter-name-btn", ctxLabel, 2);
+          const standaloneBtn = standaloneBtns[1];
+          expect(getComputedStyle(standaloneBtn).boxSizing).toBe("border-box");
+          expect(
+            Math.abs(standaloneBtn.getBoundingClientRect().height - linkHeight),
+          ).toBeLessThanOrEqual(0.5);
+        },
+      );
     }
   });
 
@@ -206,103 +791,216 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
       [880, false, true],
       [1280, false, false],
     ] as const) {
-      const { card, haCard, cleanup } = await mountCard<MeltemSystemHealthCard>({
-        tag: "mv-browser-system-health-card",
-        width,
-        height: 1100,
-        dark,
-        rtl,
-        config: {
-          show_header: true,
-          default_expand_diagnostics: true,
-          room_navigation_enabled: true,
+      const ctxLabel = `system-health@${width}${dark ? " dark" : ""}${rtl ? " rtl" : ""}`;
+      await withMountedCard<MeltemSystemHealthCard>(
+        {
+          tag: "mv-browser-system-health-card",
+          width,
+          height: 1100,
+          dark,
+          rtl,
+          config: {
+            show_header: true,
+            default_expand_diagnostics: true,
+            room_navigation_enabled: true,
+          },
+          hass: makeBrowserHass(sampleHealth),
+          waitForSelector: ".sh-kpi-grid",
         },
-        hass: makeBrowserHass(sampleHealth),
-        waitForSelector: ".sh-kpi-grid",
-      });
+        async ({ card, haCard, root, cardBg }) => {
+          const unitSummaries = requireAll<HTMLButtonElement>(
+            root,
+            ".sh-unit-summary",
+            ctxLabel,
+            2,
+          );
+          unitSummaries[1].click();
+          requireEl<HTMLButtonElement>(root, ".sh-reset-trigger", ctxLabel).click();
+          await card.updateComplete;
+          expect(unitSummaries[1].getAttribute("aria-expanded")).toBe("true");
+          requireEl(root, "#sh-reset-confirm-bar", ctxLabel);
 
-      card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".sh-unit-summary")[1]?.click();
-      card.shadowRoot?.querySelector<HTMLButtonElement>(".sh-reset-trigger")?.click();
-      await card.updateComplete;
+          assertNoOverflow(haCard, ctxLabel);
+          for (const el of requireAll(
+            root,
+            ".sh-unit-summary, .sh-group-row, .sh-write-row",
+            ctxLabel,
+            { min: 4 },
+          )) {
+            assertNoOverflow(el, `${ctxLabel} row`);
+          }
+          expect(haCard.classList.contains("tone-amber")).toBe(true);
+          expect(getComputedStyle(haCard, "::before").display).toBe("block");
 
-      assertNoOverflow(haCard, `system-health@${width}`);
-      expect(haCard.classList.contains("tone-amber")).toBe(true);
-      expect(getComputedStyle(haCard, "::before").display).toBe("block");
+          const openChevron = requireEl(root, ".mv-disclosure-btn .sh-chevron.open", ctxLabel);
+          expect(openChevron.getBoundingClientRect().width).toBe(18);
+          expect(openChevron.getBoundingClientRect().height).toBe(18);
+          expect(getComputedStyle(openChevron).transform).toBe("matrix(-1, 0, 0, -1, 0, 0)");
 
-      if (width === 880) {
-        expect(getComputedStyle(card.shadowRoot!.querySelector(".sh-wrap")!).display).toBe("grid");
-        expect(
-          getComputedStyle(card.shadowRoot!.querySelector(".sh-kpi-grid")!)
-            .gridTemplateColumns.trim()
-            .split(/\s+/),
-        ).toHaveLength(2);
-        expect(
-          getComputedStyle(card.shadowRoot!.querySelector(".sh-group-grid")!)
-            .gridTemplateColumns.trim()
-            .split(/\s+/),
-        ).toHaveLength(1);
-        expect(
-          getComputedStyle(card.shadowRoot!.querySelector(".sh-cum-grid")!)
-            .gridTemplateColumns.trim()
-            .split(/\s+/),
-        ).toHaveLength(2);
-        for (const tile of Array.from(
-          card.shadowRoot?.querySelectorAll<HTMLElement>(".mv-kpi-tile") ?? [],
-        )) {
-          assertNoOverflow(tile, `system-health tile@${width}`);
-        }
-      }
+          const shWrap = requireEl(root, ".sh-wrap", ctxLabel);
+          const kpiGrid = requireEl(root, ".sh-kpi-grid", ctxLabel);
+          const groupGrid = requireEl(root, ".sh-group-grid", ctxLabel);
+          const cumGrid = requireEl(root, ".sh-cum-grid", ctxLabel);
 
-      if (width === 1280) {
-        const kpiGrid = card.shadowRoot!.querySelector<HTMLElement>(".sh-kpi-grid")!;
-        expect(getComputedStyle(kpiGrid).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(4);
-        expect(
-          getComputedStyle(card.shadowRoot!.querySelector(".sh-group-grid")!)
-            .gridTemplateColumns.trim()
-            .split(/\s+/),
-        ).toHaveLength(2);
-        expect(
-          getComputedStyle(card.shadowRoot!.querySelector(".sh-cum-grid")!)
-            .gridTemplateColumns.trim()
-            .split(/\s+/),
-        ).toHaveLength(3);
+          if (width === 760) {
+            expect(getComputedStyle(shWrap).display).toBe("flex");
+            expectGridColumns(kpiGrid, 4, `${ctxLabel} kpi`);
+          }
 
-        const gwKpiVals = Array.from(kpiGrid.querySelectorAll<HTMLElement>(".mv-kpi-val"));
-        expect(gwKpiVals).toHaveLength(4);
-        const firstValTop = gwKpiVals[0].getBoundingClientRect().top;
-        for (const valEl of gwKpiVals.slice(1)) {
-          expect(Math.abs(valEl.getBoundingClientRect().top - firstValTop)).toBeLessThanOrEqual(2);
-        }
+          if (width === 880) {
+            expectGridColumns(shWrap, 2, `${ctxLabel} wrap`);
+            expectGridColumns(kpiGrid, 2, `${ctxLabel} kpi`);
+            expectGridColumns(groupGrid, 1, `${ctxLabel} groups`);
+            expectGridColumns(cumGrid, 2, `${ctxLabel} cumulative`);
+            for (const tile of requireAll(root, ".mv-kpi-tile", ctxLabel, { min: 9 })) {
+              assertNoOverflow(tile, `${ctxLabel} tile`);
+            }
+          }
 
-        const gwHeadChips = Array.from(
-          card.shadowRoot?.querySelectorAll<HTMLElement>(".sh-gateway-head-badges .mv-chip") ?? [],
-        );
-        expect(gwHeadChips).toHaveLength(2);
-        expect(
-          Math.abs(
-            gwHeadChips[0].getBoundingClientRect().height -
-              gwHeadChips[1].getBoundingClientRect().height,
-          ),
-        ).toBeLessThanOrEqual(2);
-      }
+          if (width === 1280) {
+            expectGridColumns(shWrap, 2, `${ctxLabel} wrap`);
+            expectGridColumns(kpiGrid, 4, `${ctxLabel} kpi`);
+            expectGridColumns(groupGrid, 2, `${ctxLabel} groups`);
+            expectGridColumns(cumGrid, 3, `${ctxLabel} cumulative`);
 
-      if (width === 360 && !dark && !rtl) {
-        for (const ctrl of Array.from(
-          card.shadowRoot?.querySelectorAll<HTMLElement>("button.mv-chip, .sh-confirm-cancel") ??
-            [],
-        )) {
-          expect(ctrl.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
-        }
-      }
+            const gwKpiVals = requireAll(kpiGrid, ".mv-kpi-val", ctxLabel, 4);
+            const firstValTop = gwKpiVals[0].getBoundingClientRect().top;
+            for (const valEl of gwKpiVals.slice(1)) {
+              expect(Math.abs(valEl.getBoundingClientRect().top - firstValTop)).toBeLessThanOrEqual(
+                2,
+              );
+            }
 
-      if (rtl && width === 880) {
-        const arrowIcon = card.shadowRoot!.querySelector<HTMLElement>(
-          '.sh-detail-actions ha-icon[icon="mdi:arrow-right"]',
-        )!;
-        expect(getComputedStyle(arrowIcon).transform).toContain("-1");
-      }
+            const gwHeadChips = requireAll(root, ".sh-gateway-head-badges .mv-chip", ctxLabel, 2);
+            expect(
+              Math.abs(
+                gwHeadChips[0].getBoundingClientRect().height -
+                  gwHeadChips[1].getBoundingClientRect().height,
+              ),
+            ).toBeLessThanOrEqual(2);
+          }
 
-      cleanup();
+          if (width === 360 && !dark && !rtl) {
+            assertTouchTargets(root, "button, a[href]", ctxLabel, 5);
+
+            const cancelBtn = requireEl(root, ".sh-confirm-cancel", ctxLabel);
+            const submitBtn = requireEl(root, ".sh-confirm-submit", ctxLabel);
+            expect(resolveColorOver(getComputedStyle(cancelBtn).backgroundColor, cardBg)).toEqual(
+              cardBg,
+            );
+            expect(
+              resolveColorOver(getComputedStyle(submitBtn).backgroundColor, cardBg),
+            ).not.toEqual(cardBg);
+
+            const writesList = requireEl(root, ".sh-writes-list", ctxLabel);
+            const writesHead = writesList.previousElementSibling;
+            expect(writesHead).toBeInstanceOf(HTMLElement);
+            if (!(writesHead instanceof HTMLElement)) {
+              throw new Error(`${ctxLabel}: expected .sh-subhead before .sh-writes-list`);
+            }
+            expect(writesHead.classList.contains("sh-subhead")).toBe(true);
+            expect(
+              writesList.getBoundingClientRect().top - writesHead.getBoundingClientRect().bottom,
+            ).toBeGreaterThanOrEqual(5);
+
+            unitSummaries[0].focus();
+            await userEvent.tab();
+            expect(root.activeElement).toBe(unitSummaries[1]);
+            assertVisibleFocusRing(unitSummaries[1], `${ctxLabel} .sh-unit-summary`, "-2px");
+          }
+
+          if (rtl && width === 880) {
+            const arrowIcon = requireEl(
+              root,
+              '.sh-detail-actions ha-icon[icon="mdi:arrow-right"]',
+              ctxLabel,
+            );
+            expect(getComputedStyle(arrowIcon).transform).toBe("matrix(-1, 0, 0, 1, 0, -1)");
+          }
+        },
+      );
+    }
+  });
+
+  it("meltem-system-health-card handles long names, unsupported read groups, custom write keys, and 480px grid boundary cleanly", async () => {
+    const sampleHealth = makeBrowserHealthPayload();
+    const edgeHealth = makeBrowserHealthPayload({
+      units: [
+        {
+          ...sampleHealth.units[1],
+          name: "Hauswirtschaftsraum_Obergeschoss_Nordseite",
+          read_groups: [
+            makeSystemHealthReadGroup({
+              group: "rf_last_seen",
+              stale: null,
+              consecutive_failures: 1,
+              last_successful_read: null,
+              last_attempt: "2026-12-22T19:59:30Z",
+              last_error: "IllegalDataAddressException_RegisterBlock43000",
+            }),
+            sampleHealth.units[1].read_groups[0],
+          ],
+          recent_writes: [
+            makeSystemHealthWriteItem({
+              write_key: "control_setting:very_long_custom_register_identifier_without_spaces",
+              status: "failed",
+              last_error: "ModbusGatewayBusyError_RetryExhaustedAfter3Attempts",
+            }),
+          ],
+          entities: {
+            connectivity: "binary_sensor.bath_conn",
+            last_successful_update: "sensor.bath_updated",
+          },
+        },
+      ],
+    });
+
+    for (const width of [360, 528] as const) {
+      const ctxLabel = `system-health edge@${width}`;
+      await withMountedCard<MeltemSystemHealthCard>(
+        {
+          tag: "mv-browser-system-health-card",
+          width,
+          height: 1100,
+          config: { show_header: true, room_navigation_enabled: true },
+          hass: makeBrowserHass(edgeHealth),
+          waitForSelector: ".sh-unit-summary",
+        },
+        async ({ card, haCard, root, cardBg }) => {
+          requireEl<HTMLButtonElement>(root, ".sh-unit-summary", ctxLabel).click();
+          await card.updateComplete;
+
+          assertNoOverflow(haCard, ctxLabel);
+          for (const el of requireAll(
+            root,
+            ".sh-unit-summary, .sh-group-row, .sh-write-row",
+            ctxLabel,
+            { min: 4 },
+          )) {
+            assertNoOverflow(el, `${ctxLabel} row`);
+          }
+
+          const groupGrid = requireEl(root, ".sh-group-grid", ctxLabel);
+          expectGridColumns(groupGrid, width === 528 ? 2 : 1, `${ctxLabel} groups`);
+
+          const neutralChip = requireEl(
+            root,
+            ".sh-unit-details > .sh-chip-row > .mv-chip:not(.is-error):not(.is-warn)",
+            ctxLabel,
+          );
+          const errorChip = requireEl(
+            root,
+            ".sh-unit-details > .sh-chip-row > .mv-chip.is-error",
+            ctxLabel,
+          );
+          expect(resolveColorOver(getComputedStyle(neutralChip).backgroundColor, cardBg)).toEqual(
+            cardBg,
+          );
+          expect(resolveColorOver(getComputedStyle(errorChip).backgroundColor, cardBg)).not.toEqual(
+            cardBg,
+          );
+        },
+      );
     }
   });
 });

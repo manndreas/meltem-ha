@@ -207,7 +207,8 @@ resolve which of the two is correct; see
 
 The manuals do **not** document:
 
-- reading back `41120..41132`, or any meaning of `41123` / `41124`
+- the read-only mode status registers `41100..41102`, reading back
+  `41120..41132`, or any meaning of `41123` / `41124`
 - intensive ventilation, standby, filter reset, supply-only or extract-only
   programs as Modbus commands. The data sheets of the `-M` variants advertise
   intensive ventilation, supply-only and extract-only operation and time
@@ -215,8 +216,9 @@ The manuals do **not** document:
   described.
 - access to the device parameters ("Kennzahlen") that the remote control and
   app can change, such as LOW/MEDIUM/HIGH airflows or the intensive duration
-- the product, version and diagnostic registers in `40xxx` or the gateway
-  registers `43901` / `43902..` that this integration reads
+- the identity, product, version and diagnostic registers in `40xxx` or the
+  gateway registers (`41012..41014`, `41015..41016`, `41019..41020`,
+  `42100..42105`, `43901` / `43902..`) that this integration reads
 
 ## Priority of inputs
 
@@ -228,8 +230,8 @@ can be changed via Modbus (`42007..42009`).
 
 - `PROFILE_METADATA.max_airflow` (`97` for `M-WRG-S`, `100` for `M-WRG-II`)
   matches the documented scaling ranges.
-- `CONTROL_SETTING_LIMITS` in `const.py` matches the documented min / max /
-  step of `42000..42005`.
+- `CONTROL_SETTING_LIMITS` and `EXTERNAL_INPUT_LIMITS` in `const.py` match the
+  documented min / max / step of `42000..42005` and `42007..42009`.
 - The register constants in `const.py` follow the documented numbers. The
   extract / exhaust temperature constants are deliberately mapped the other
   way round because of the hardware observation in

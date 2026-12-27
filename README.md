@@ -26,7 +26,7 @@ It communicates locally over USB serial, raw RTU over TCP, or experimental Modbu
 - **Operating modes, sensor curves, and 230 V input:** **Quick mode** (`Low`, `Medium`, `High`), whole-house **Auto** sensor control, temporary **Intensive ventilation** override, capability-gated **Sensor control** (humidity, CO₂, auto), editable humidity and CO₂ curve thresholds, and optional wired 230 V external input parameters.
 - **Climate, 4-stream heat recovery, and energy:** Outdoor, supply, extract, and exhaust temperatures, multi-room climate comparison charts and room matrix, measured airflow and balance, humidity (`% RH` and `g/m³`), CO₂, VOC, psychrometric **Dehumidification possible**, sensible **Heat recovery efficiency** (`%`), and opt-in thermal power (`W`) and energy (`kWh`).
 - **Built-in dashboard and custom cards:** Automatic `/meltem-ventilation` sidebar dashboard, embeddable `custom:meltem-ventilation` Lovelace strategies, 9 standalone Card Picker cards (including native-HA `tile` room cards, responsive from `360 px` to full width), and YAML/JSON export.
-- **Maintenance, health, and repairs:** Filter countdown with **Filter change due** automation trigger and condition, per-unit **Read health** and write-confirmation tracking, gateway link metrics, opt-in operating hours and RF telemetry, and interactive **Repairs** for newly paired units or sensors reporting no value.
+- **Maintenance, health, and repairs:** Filter countdown with **Filter change due** automation trigger and condition, per-unit **Data health** and write-confirmation tracking, gateway link metrics, opt-in operating hours and RF telemetry, and interactive **Repairs** for newly paired units or sensors reporting no value.
 
 ## Architecture and Polling
 
@@ -39,7 +39,7 @@ It communicates locally over USB serial, raw RTU over TCP, or experimental Modbu
 The `M-WRG-GW` gateway relays Modbus requests to each room unit over Meltem's internal radio link. Uncoordinated polling bursts can saturate this bus and cause dropped RF replies. The coordinator therefore serializes all gateway traffic under a shared request-rate cap (`4 req/s` by default, configurable from `0.5` to `10 req/s`), reads registers in grouped blocks, applies per-unit backoff on errors, and schedules register groups by priority:
 
 - **Airflow and operating mode (`10 s`):** Tracks `pending` → `target` / `measured` airflow (`level_source`) and verifies writes via readback.
-- **Temperatures, air quality, and status (`60 s`):** Separate read groups for 4 airstream temperatures, humidity / CO₂ / VOC, device and frost-protection flags, and gateway RF link counters.
+- **Temperatures, air quality, and status (`60 s`):** Separate read groups for 4 airstream temperatures, humidity / CO₂ / VOC, device and frost-protection flags, and per-unit RF diagnostics, plus on-demand gateway status and RF counters when enabled.
 - **Filters, control curves, and operating hours (`1 h`):** Remaining filter days, humidity and CO₂ curve thresholds, firmware and operating hours, plus on-demand 230 V external-input parameters when enabled.
 - **Psychrometrics, heat recovery, and thermal energy (`0` extra bus reads):** Computed locally from existing readings — absolute humidity (`g/m³`), dehumidification margin, sensible heat-recovery efficiency (`%`), and restart-safe `W` / `kWh` totals.
 
@@ -112,7 +112,7 @@ Additional screenshots — including **Climate & HRV**, gateway and unit device 
 3. The setup flow reads the gateway's unit list, probes optional sensors (`rH`, `CO₂`, `VOC`), and displays each unit's App setup code (`R-code`) to match physical labels.
 4. Select the matching [profile](#supported-profiles) from each unit's type plate.
 
-Ongoing changes are managed from **Settings → Devices & services → Meltem Modbus**: **Add unit** (or via **Repairs** when newly paired units appear), **Change profile** or **Delete unit** on any unit subentry, **Reconfigure** to switch USB/TCP endpoints while preserving entity IDs, or **Configure** to adjust the request rate (`0.5–10 req/s`), toggle **Dashboard settings**, or **Rescan gateway units** (missing units are kept by default). See [Setup & Configuration](./docs/SETUP.md) and [Removing the Integration](./docs/REMOVE_INTEGRATION.md).
+Ongoing changes are managed from **Settings → Devices & services → Meltem Modbus**: **Add unit** (or via **Repairs** when newly paired units appear), **Change profile** or **Delete** on any unit subentry, **Reconfigure** to switch USB/TCP endpoints while preserving entity IDs, or **Configure** to adjust the request rate (`0.5–10 req/s`), toggle **Dashboard settings**, or **Rescan gateway units** (missing units are kept by default). See [Setup & Configuration](./docs/SETUP.md) and [Removing the Integration](./docs/REMOVE_INTEGRATION.md).
 
 > [!WARNING]
 > **Network bridges:** **RTU over TCP** and experimental **Modbus TCP (MBAP)** provide no encryption or authentication; use them only on a trusted local network. See [Network Bridges & Protocols](./docs/SETUP.md#network-bridges-and-protocols) for bridge timeouts and MBAP limitations.
@@ -135,11 +135,11 @@ Select the profile matching the unit series and sensor suffix (`-F`, `-FC`, or `
 - `M-WRG-II (O/VOC-AUL)` — `M-WRG-II` with `O/VOC-AUL` option (humidity, CO₂, and VOC sensors)
 
 > [!NOTE]
-> **Manual profile selection and hardware testing status:** While setup probes optional sensors (humidity, CO₂, VOC), it cannot reliably distinguish `M-WRG-S` from `M-WRG-II` automatically; select the matching profile manually during setup.
+> **Profile verification and hardware testing status:** Setup probes optional sensors (humidity, CO₂, VOC) and preselects the series from known product IDs, but because the `M-WRG-S` product-ID mapping is unverified on hardware and unknown IDs default to `M-WRG-II`, always verify the selected profile against each unit's type plate.
 >
 > Direct protocol testing and register-level validation were performed on `M-WRG-II` units. Normal operation has also been reported by a user with one `M-WRG-S/Z-T-F` and seven `M-WRG-S` units without dedicated hardware tests. Other variants and register details remain unverified by direct measurements; hardware observations from other setups are welcome.
 
-### Service Actions, Automations, and Localization
+## Service Actions, Automations, and Localization
 
 - **Service actions:** `meltem_ventilation.set_airflow` for atomic native-`m³/h` supply/extract targets, `meltem_ventilation.set_cross_ventilation` for auto-balanced multi-room cross-ventilation with frost-protection guards, and `meltem_ventilation.export_dashboard_config` for YAML/JSON dashboard export.
 - **Filter trigger and condition:** Native [Filter change due trigger](./docs/TRIGGER_FILTER_CHANGE_DUE.md), [Filter change due condition](./docs/CONDITION_FILTER_CHANGE_DUE.md), and [Automation Examples](./docs/AUTOMATION_EXAMPLES.md).
@@ -150,7 +150,7 @@ Select the profile matching the unit series and sensor suffix (`-F`, `-FC`, or `
 Readings populate progressively after startup through the rate-limited scheduler. See [Polling, Read Health & Diagnostics](./docs/DIAGNOSTICS.md) for refresh intervals, read-group health, write confirmation outcomes, and debug logging.
 
 - **No units found:** Verify that the gateway is powered and reachable over the configured transport, and that all units are paired and configured in the Meltem app.
-- **Single unit unavailable:** Inspect the unit's **Read health** attributes and download diagnostics; see [Unit Availability Troubleshooting](./docs/DIAGNOSTICS.md#a-single-unit-is-unavailable).
+- **Single unit unavailable:** Inspect the unit's **Data health** attributes and download diagnostics; see [Unit Availability Troubleshooting](./docs/DIAGNOSTICS.md#a-single-unit-is-unavailable).
 - **Serial port shared with another integration:** Review shared-port settings and timeout behavior in [Serial-Port Troubleshooting](./docs/DIAGNOSTICS.md#serial-port-shared-with-another-integration).
 - **Collecting logs and diagnostics:** Follow [Log Collection Steps](./docs/DIAGNOSTICS.md#logs) to enable debug logging and download automatically redacted diagnostics.
 
