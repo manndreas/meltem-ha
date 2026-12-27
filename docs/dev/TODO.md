@@ -1329,7 +1329,6 @@ Open questions:
 - Should removal/simplification candidates be turned into entries
   immediately?
 
-
 ## TODO-34 — Own schedules and CO2/RH automations in the integration (independent of the app)
 
 Priority: low
@@ -1452,4 +1451,3 @@ Open questions:
 - Which aspects bother you most (hover, spacing, sizes, other)? Concrete examples
   would help scoping.
 - One cross-repo effort, or card by card within `TODO-31`?
-
