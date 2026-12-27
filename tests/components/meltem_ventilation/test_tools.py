@@ -6853,7 +6853,6 @@ class TestGenerateBrandAssets:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         import io
-        import os
 
         from PIL import Image
 
@@ -6936,13 +6935,13 @@ class TestGenerateBrandAssets:
         assert not untouched_ha.exists()
 
         # Failed atomic rename cleans up the temporary file cleanly.
-        atomic_target = tmp_path / "atomic" / "out.svg"
+        atomic_dir = tmp_path / "atomic"
         with (
-            patch.object(os, "replace", side_effect=OSError("disk full")),
+            patch.object(Path, "replace", side_effect=OSError("disk full")),
             pytest.raises(OSError, match="disk full"),
         ):
-            gba._write_bytes_atomic(atomic_target, b"<svg/>")
-        assert list(atomic_target.parent.iterdir()) == []
+            gba.generate_all(brand_svg_dir=atomic_dir, svg_only=True)
+        assert list(atomic_dir.iterdir()) == []
 
         # CLI main() exit codes when pointed at isolated tmp_path directories.
         monkeypatch.setattr(gba, "DOCS_IMAGES_DIR", docs_dir)

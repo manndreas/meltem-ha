@@ -20,6 +20,8 @@ const repoRoot = path.resolve(import.meta.dirname, "..");
 const entryPoint = path.join(repoRoot, "frontend/src/index.ts");
 const outdir = path.join(repoRoot, "custom_components/meltem_ventilation/frontend/bundle");
 const ENTRY_CHUNK_NAME = "meltem-ventilation-strategy.js";
+/** ECMAScript target passed to esbuild (aligned with `tsconfig.json`). */
+export const ESBUILD_TARGET = Object.freeze(["es2023"]);
 
 const _MARKUP_TAG_NAMES =
   "svg|div|g|defs|linearGradient|radialGradient|clipPath|path|rect|circle|ellipse|polygon|polyline|line|span";
@@ -868,7 +870,7 @@ export async function runBuild({ check = false, targetOutdir = outdir } = {}) {
       chunkNames: "chunks/[name]-[hash]",
       format: "esm",
       platform: "browser",
-      target: ["es2022"],
+      target: [...ESBUILD_TARGET],
       minify: true,
       legalComments: "none",
       metafile: true,

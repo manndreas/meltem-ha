@@ -10,15 +10,14 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
-import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Final, TypeIs
 
+from tools._atomic_io import write_text_atomic
 from tools._link import (
     MAX_REGISTERS_PER_READ,
     ModbusReader,
@@ -268,23 +267,8 @@ def _resolve_unique_output_path(
 def write_json_atomic(path: Path, payload: Mapping[str, object]) -> None:
     """Write ``payload`` as UTF-8 JSON via a same-directory temporary file."""
 
-    path.parent.mkdir(parents=True, exist_ok=True)
     serialized = json.dumps(payload, indent=2, sort_keys=True) + "\n"
-    fd, tmp_name = tempfile.mkstemp(
-        dir=path.parent,
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-    )
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(serialized)
-            handle.flush()
-            os.fsync(handle.fileno())
-        tmp_path.replace(path)
-    except BaseException:
-        tmp_path.unlink(missing_ok=True)
-        raise
+    write_text_atomic(path, serialized)
 
 
 def load_values(path: Path) -> dict[str, int | None]:

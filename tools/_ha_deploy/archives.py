@@ -8,17 +8,17 @@ import hashlib
 import io
 import json
 import lzma
-import os
 import re
 import stat
 import tarfile
-import tempfile
 import zipfile
 import zlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import IO, Any, Final
+
+from tools._atomic_io import write_bytes_atomic
 
 from .models import (
     MAX_ARCHIVE_FILES,
@@ -432,30 +432,15 @@ def safe_extract_tar(
 
 def write_atomic_archive(destination: Path, archive_bytes: bytes) -> None:
     """Atomically write an archive with ``0600`` permissions via a unique ``.part`` sibling."""
-    part_path: Path | None = None
     try:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(
-            prefix=f"{destination.name}.", suffix=".part", dir=destination.parent
+        write_bytes_atomic(
+            destination,
+            archive_bytes,
+            prefix=f"{destination.name}.",
+            suffix=".part",
         )
-        part_path = Path(tmp_name)
-        try:
-            handle = os.fdopen(fd, "wb")
-        except BaseException:
-            os.close(fd)
-            raise
-        with handle:
-            handle.write(archive_bytes)
-            handle.flush()
-            os.fsync(handle.fileno())
-        part_path.replace(destination)
-        part_path = None
     except OSError as err:
         raise DeployRuntimeError(f"Failed to write backup archive {destination}: {err}") from err
-    finally:
-        if part_path is not None:
-            with contextlib.suppress(OSError):
-                part_path.unlink(missing_ok=True)
 
 
 def _read_bounded_member_bytes(src: IO[bytes], tracker: _ExtractionTracker) -> bytes:

@@ -45,8 +45,7 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 2. **UI analysis foundation (`S`–`M`):** `TD-02` (mobile/tablet screenshots)
    and `TD-04` (graded equipment-level fixtures) under `tmp/` to feed `TD-06`
    (holistic dashboard UX review), `UX-01`, `UX-02`, and `UX-05`.
-3. **Tooling & hygiene (`S`–`M`):** `TD-15` (shared `tools/_atomic_io.py`),
-   `TD-14` (`test_tools.py` split), `TD-01` (`ES2023` target/lib alignment),
+3. **Tooling & hygiene (`S`–`M`):** `TD-14` (`test_tools.py` split),
    `TD-03` (extracting non-trivial inline workflow scripts into `tools/`), and
    `TD-12` (Home Assistant `2027.1` frontend/API compatibility review).
 4. **Frontend card architecture (`M`):** `TD-13` (shared `MeltemWidgetCard`
@@ -61,7 +60,6 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 
 | ID | Area | Item | Effort | Risk | Notes |
 | --- | --- | --- | --- | --- | --- |
-| [`TD-01`](#td-01--align-the-jsts-language-level-es2022-target-vs-es2023-lib) | Build / TS | Align JS/TS language level (`ES2022` vs. `ES2023`) | `S` | Low | ex `TODO-10`; kraut-control `TD-39` |
 | [`TD-02`](#td-02--always-capture-mobile-and-tablet-screenshots-for-ui-analysis) | Tooling / UI | Extend responsive mobile/tablet screenshot capture for UI analysis | `S`–`M` | Low | ex `TODO-19`; kraut-control `TD-41` |
 | [`TD-03`](#td-03--non-trivial-scripts-embedded-in-the-github-actions-workflows) | CI / Release | Extract non-trivial inline scripts from GitHub Actions workflows | `M` | Low–Medium | ex `TODO-20`; kraut-control `TD-42` |
 | [`TD-04`](#td-04--screenshot-fixtures-for-different-equipment-levels-debugging-only) | Tooling / UI | Add graded equipment-level screenshot fixtures (debugging only) | `M` | Low | ex `TODO-25`; extends `TD-02`; kraut-control `TD-43` |
@@ -75,7 +73,6 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | [`TD-12`](#td-12--home-assistant-20271-compatibility-review-frontend-state-model--skeleton-overlay) | HA Core / Frontend | Home Assistant `2027.1` review (`set hass()` state model, `ha-skeleton-overlay`, API deprecations) | `S`–`M` | Low–Medium | kraut-control `TD-40` counterpart |
 | [`TD-13`](#td-13--shared-base-class-for-the-9-lit-frontend-cards) | Frontend / Arch | Extract shared `MeltemWidgetCard` base class for duplicated lifecycle, `setConfig`, navigation & `hass` reactivity | `M` | Low–Medium | Deduplicates 9 cards; eases `TD-12` & future cards |
 | [`TD-14`](#td-14--split-oversized-test-and-tooling-monoliths) | Tests / Tooling | Split `test_tools.py` (~7k L) by tool and modularize oversized card/screenshot files opportunistically | `S`–`M` | Low | Improves focus & `pytest -n auto` balance |
-| [`TD-15`](#td-15--unify-atomic-file-write-helpers-in-tools) | Tooling / Security | Consolidate 5 separate atomic-write helpers in `tools/` into a shared `tools/_atomic_io.py` | `S` | Low | Prevents `fsync`/`chmod` & CodeQL drift |
 
 ### UX Defects (`UX`)
 
@@ -91,31 +88,6 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 ---
 
 ## Open Technical Debt (`TD`)
-
-### TD-01 — Align the JS/TS language level (`ES2022` target vs. `ES2023` lib)
-
-- **Priority:** low · **Effort:** `S` · **Risk:** Low · **Status:** open *(formerly `TODO-10`)*
-- **Evidence:** `tsconfig.json`, `frontend/build.mjs` (`target`), `hacs.json`
-
-Finding:
-
-- `tsconfig.json` has `target: ES2022` but `lib: [ES2023, DOM, DOM.Iterable]`,
-  and `frontend/build.mjs` (esbuild) hard-codes `target: ["es2022"]`. The three
-  values are not tied together.
-- `tsc` runs with `noEmit`, so `target` only affects type checking. esbuild
-  lowers almost nothing between `es2022` and `es2025` (no relevant new syntax),
-  so a bump hardly changes the bundle.
-
-Assessment (score `B` for ES2023, `C` for ES2025):
-
-- Aligning `target`, `lib`, and the esbuild target on `ES2023` is a risk-free
-  consistency matter.
-- `ES2025` mostly adds typings (`Set` methods, iterator helpers,
-  `Promise.withResolvers`, `Object.groupBy`) without polyfills, so it needs
-  Safari 17.4+/18.4+ (iOS companion app WebView) and Chrome 122+/Firefox
-  127–131+. The gain is small against the risk for older WebViews.
-- Open: the minimum Home Assistant frontend/WebView baseline behind
-  `hacs.json` (`2026.12.3`). Same finding in kraut-control (`TD-39`).
 
 ### TD-02 — Always capture mobile and tablet screenshots for UI analysis
 
@@ -685,27 +657,6 @@ Next step:
 - Split `climate_chart_card.test.ts` along the existing `logic`/`series`/`scrub`/`plot`/`card`
   boundaries when convenient, and modularize `tools/capture_screenshots.py`
   when implementing `TD-02` / `TD-04`.
-
-### TD-15 — Unify atomic file write helpers in `tools/`
-
-- **Priority:** low · **Effort:** `S` · **Risk:** Low · **Status:** open (emerged from PR #81 CodeQL audit)
-- **Evidence:** `tools/_ha_deploy/archives.py` (`write_atomic_archive`), `tools/capture_setting_family.py` (`write_json_atomic`), `tools/capture_screenshots.py` (`_write_bytes_atomic`), `tools/generate_brand_assets.py` (`_write_bytes_atomic`), `tools/generate_ws_types.py` (`_write_text_atomic`)
-
-Finding:
-
-- Five separate modules under `tools/` each implement their own sibling-temp
-  atomic write helper, with diverging behavior (`tempfile.mkstemp` vs.
-  `NamedTemporaryFile`, `os.fsync` present in some and absent in others, and
-  previously inconsistent `os.chmod` calls that triggered 4 high-severity
-  CodeQL `py/overly-permissive-file` alerts in PR #81).
-
-Next step:
-
-- Extract a small stdlib-only `tools/_atomic_io.py` providing
-  `write_bytes_atomic()` and `write_text_atomic()` (same-directory `mkstemp`
-  with `0o600` permissions, `flush()` + `os.fsync()`, atomic `replace()`, and
-  exception-safe temp cleanup), reuse it across all 5 tools, and cover edge
-  cases once in a focused unit test.
 
 ---
 
