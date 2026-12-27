@@ -26,6 +26,7 @@ export interface HouseCardConfig {
   readonly show_header?: boolean;
   readonly cross_ventilation_path?: string;
   readonly room_navigation_enabled?: boolean;
+  readonly compact_alerts?: boolean;
   readonly language?: string;
 }
 

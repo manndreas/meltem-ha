@@ -1450,6 +1450,82 @@ describe("<meltem-house-control-card> component interactions", () => {
     expect(alertsToggle.getAttribute("aria-expanded")).toBe("true");
     expect(queryAll(card, ".mv-alert-row")).toHaveLength(3);
 
+    // compact_alerts collapses active alerts into a single expandable summary bar and supports Show less.
+    card.setConfig({
+      show_header: true,
+      room_navigation_enabled: true,
+      compact_alerts: true,
+    });
+    alertsToggle.click(); // collapse back first
+    await card.updateComplete;
+    const summaryBtn = requireButton(card, ".mv-house-alerts-summary");
+    expect(summaryBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(summaryBtn.classList.contains("sev-error")).toBe(true);
+    expect(summaryBtn.textContent).toContain("3 active alerts · Bath offline");
+    expect(queryAll(card, ".mv-alert-row")).toHaveLength(1);
+    summaryBtn.click();
+    await card.updateComplete;
+    expect(queryAll(card, ".mv-alert-row")).toHaveLength(3);
+    expect(requireButton(card, ".mv-house-alerts-toggle").textContent?.trim()).toBe("Show less");
+
+    // Also test single-alert compact summary with warning and info severities + Show less collapse.
+    const warnCard = mountCard<MeltemHouseControlCard>(
+      CARD_TAG,
+      { show_header: true, compact_alerts: true },
+      makeSubHass(
+        makeHousePayload({
+          alerts: [
+            {
+              code: "unit_frost",
+              severity: "warning",
+              unit_key: "slave_2",
+              title: "Living frost",
+              detail: "Frost protection active.",
+              entity_id: "binary_sensor.living_frost",
+              navigation_path: null,
+            },
+          ],
+        }),
+      ).hass,
+    );
+    await settle(warnCard);
+    const warnSummary = requireButton(warnCard, ".mv-house-alerts-summary");
+    expect(warnSummary.classList.contains("sev-warning")).toBe(true);
+    expect(warnSummary.textContent).toContain("1 active alert · Living frost");
+    warnSummary.click();
+    await warnCard.updateComplete;
+    requireButton(warnCard, ".mv-house-alerts-toggle").click();
+    await warnCard.updateComplete;
+    expect(requireButton(warnCard, ".mv-house-alerts-summary")).not.toBeNull();
+
+    const infoCard = mountCard<MeltemHouseControlCard>(
+      CARD_TAG,
+      { show_header: true, compact_alerts: true },
+      makeSubHass(
+        makeHousePayload({
+          alerts: [
+            {
+              code: "info_note",
+              severity: "info",
+              unit_key: null,
+              title: "Calibration active",
+              detail: "Info detail.",
+              entity_id: null,
+              navigation_path: null,
+            },
+          ],
+        }),
+      ).hass,
+    );
+    await settle(infoCard);
+    expect(requireButton(infoCard, ".mv-house-alerts-summary").classList.contains("sev-info")).toBe(
+      true,
+    );
+
+    // Reset back to non-compact expanded mode for downstream assertions.
+    card.setConfig({ show_header: true, room_navigation_enabled: true });
+    await card.updateComplete;
+
     // Alert action buttons have unique accessible labels and appropriate icons (nav vs more-info).
     const alertBtns = queryAll<HTMLButtonElement>(card, ".mv-house-alert-action");
     expect(alertBtns).toHaveLength(3);

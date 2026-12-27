@@ -179,6 +179,8 @@
     "cross_vent_studio_btn": "Cross-vent",
     "alerts_more": "+{count} more",
     "alerts_less": "Show less",
+    "alerts_summary_one": "1 active alert · {first}",
+    "alerts_summary_many": "{count} active alerts · {first}",
     "toast_house_sent": "Sent {value} m³/h to all units",
     "toast_house_sent_partial": "Sent {value} m³/h to {count}/{total} units",
     "toast_house_preset_sent": "Sent “{preset}” to all units",

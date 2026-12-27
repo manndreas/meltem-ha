@@ -1562,6 +1562,7 @@ def _run_demo_hass(config_dir: str, iso_timestamp: str) -> int:
         return 1
 
     try:
+        from homeassistant import config_entries as ha_config_entries
         from homeassistant.__main__ import main as ha_main
     except ImportError:
         print(
@@ -1569,6 +1570,11 @@ def _run_demo_hass(config_dir: str, iso_timestamp: str) -> int:
             file=sys.stderr,
         )
         return 1
+
+    # Shorten Home Assistant's 30 s debounced entity-registry auto-reload so enabling
+    # optional entities triggers one immediate reload instead of firing mid-capture.
+    if hasattr(ha_config_entries, "RELOAD_AFTER_UPDATE_DELAY"):
+        setattr(ha_config_entries, "RELOAD_AFTER_UPDATE_DELAY", 0.2)
 
     repo_str = str(REPO_ROOT)
     sys.path[:] = [p for p in sys.path if p not in ("", repo_str)]

@@ -119,6 +119,7 @@ type: custom:meltem-house-control-card
 show_header: true
 cross_ventilation_path: cross-ventilation # optional link to Cross-ventilation Studio subview
 room_navigation_enabled: false # set true automatically on the Meltem sidebar dashboard
+compact_alerts: false # set true automatically on the Meltem Overview tab (collapsible summary bar)
 ```
 
 ### `custom:meltem-cross-ventilation-card`

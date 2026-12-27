@@ -1646,7 +1646,8 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       _cleanEntityId(data.entities.days_until_filter_change) ??
       _cleanEntityId(data.entities.filter_change_due);
 
-    if (compact && hasFilter && filterTone !== "neutral") {
+    const hasFilterAlert = data.alerts.some((a) => a.code === "unit_filter");
+    if (compact && hasFilter && filterTone !== "neutral" && !hasFilterAlert) {
       metrics.push(
         this._renderMetricItem("mdi:air-filter", "", filterLabel, filterEntity, filterTone),
       );
