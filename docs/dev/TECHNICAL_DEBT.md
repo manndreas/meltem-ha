@@ -39,10 +39,8 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 
 ## Recommended Next Steps
 
-1. **Tooling & hygiene (`S`–`M`):** `TD-12` (Home Assistant `2027.1`
-   frontend/API compatibility review) and the remaining `TD-14` split
-   (`climate_chart_card.test.ts`; `test_tools.py` and
-   `tools/capture_screenshots.py` are done).
+1. **HA Core compatibility (`S`–`M`):** `TD-12` (Home Assistant `2027.1`
+   frontend/API compatibility review once `2027.1` ships).
 2. **Product & startup reviews (`S`–`M`):** `TD-08` (low-level feature
    inventory) and `TD-05` (startup timings when user measurements are
    available).
@@ -62,7 +60,6 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | [`TD-10`](#td-10--decode-product_id) | Protocol / Discovery | Verify `116819` / decode unknown `40002 PRODUCT_ID` values | `S` | Low | ex `TODO-2`; needs `M-WRG-S` hardware data |
 | [`TD-11`](#td-11--name-the-app-programs-and-the-time-program-state) | Protocol / State | Decode app programs (`3/226`, `3/231`, `2/224`) & time-program state (`41106`) | `S`–`M` | Low | ex `TODO-8`; waits for `H-13` / `HW-13` |
 | [`TD-12`](#td-12--home-assistant-20271-compatibility-review-frontend-state-model--skeleton-overlay) | HA Core / Frontend | Home Assistant `2027.1` review (`set hass()` state model, `ha-skeleton-overlay`, API deprecations) | `S`–`M` | Low–Medium | kraut-control `TD-40` counterpart |
-| [`TD-14`](#td-14--split-oversized-test-and-tooling-monoliths) | Tests / Tooling | Split `climate_chart_card.test.ts` (~6.7k L) and optional card render splits (`test_tools.py` & `capture_screenshots.py` done) | `S` | Low | `test_tools.py` split into 6 modules; `capture_screenshots.py` into `tools/_screenshots/` |
 
 ### UX Defects (`UX`)
 
@@ -383,34 +380,6 @@ Next step:
   suite and a live/demo smoke test against `2027.1`, verify `ha-skeleton-overlay`
   and `set hass()` behavior, and update `pyproject.toml` / `hacs.json` if
   appropriate.
-
-### TD-14 — Split oversized test and tooling monoliths
-
-- **Priority:** low · **Effort:** `S` · **Risk:** Low · **Status:** open, partially resolved (emerged from full codebase audit)
-- **Evidence:** `frontend/tests/climate_chart_card.test.ts` (`~6,700 L`) *(resolved: `tests/components/meltem_ventilation/test_tools.py` split into 6 per-domain modules; `tools/capture_screenshots.py` modularized into `tools/_screenshots/`)*
-
-Finding:
-
-- `tests/components/meltem_ventilation/test_tools.py` (~7,000 lines) has been
-  split into focused per-domain modules (`test_tools.py` for `tools/_link.py`,
-  `test_tool_benchmarks.py`, `test_tool_register_cli.py`,
-  `test_tool_codegen.py`, `test_tool_workflow.py`, and
-  `test_tool_screenshots.py`, sharing `_tool_helpers.py`), matching
-  `test_mock_gateway.py` and `test_deploy_ha.py`.
-- `tools/capture_screenshots.py` has been modularized into
-  `tools/_screenshots/` (`fixtures.py`, `seeding.py`, and `imaging.py`),
-  leaving `tools/capture_screenshots.py` as a focused CLI entrypoint and
-  Playwright capture orchestrator.
-- `frontend/tests/climate_chart_card.test.ts` (~6,700 lines) still tests 6
-  separate source modules (`logic`, `series`, `scrub`, `plot`, `chrome`,
-  `card`) in one file, alongside optional render-submodule splits for large
-  cards (`room-card.ts`, `cross-vent-card.ts`).
-
-Next step:
-
-- Split `climate_chart_card.test.ts` along the existing
-  `logic`/`series`/`scrub`/`plot`/`card` boundaries (and optionally extract
-  card render helpers) when convenient.
 
 ---
 
