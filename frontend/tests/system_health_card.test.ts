@@ -1489,12 +1489,14 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     expect(stubConfig).toEqual({
       type: "custom:meltem-system-health-card",
       show_header: true,
+      show_support_links: true,
     });
     const form = MeltemSystemHealthCard.getConfigForm();
     expect(form.schema.map((f) => f.name)).toEqual([
       "show_header",
       "default_expand_diagnostics",
       "room_navigation_enabled",
+      "show_support_links",
     ]);
 
     const callWS = mockCallWS(async (msg) =>
@@ -1525,10 +1527,24 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
       show_header: false,
       default_expand_diagnostics: true,
       room_navigation_enabled: true,
+      show_support_links: false,
     });
     await card.updateComplete;
     expect(callWS).toHaveBeenCalledTimes(1);
     expect(query(card, ".mv-card-header")).toBeNull();
+    expect(query(card, ".sh-support-footer")).toBeNull();
+    expect(query(card, "#sh-reset-confirm-bar")).not.toBeNull();
+
+    // Toggling show_support_links back on stays display-only and keeps confirm bar open.
+    card.setConfig({
+      show_header: false,
+      default_expand_diagnostics: true,
+      room_navigation_enabled: true,
+      show_support_links: true,
+    });
+    await card.updateComplete;
+    expect(callWS).toHaveBeenCalledTimes(1);
+    expect(query(card, ".sh-support-footer")).not.toBeNull();
     expect(query(card, "#sh-reset-confirm-bar")).not.toBeNull();
 
     // Changing default_expand_diagnostics from true -> false collapses disclosure and closes confirm bar.
@@ -1551,12 +1567,14 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
       show_header: "false",
       default_expand_diagnostics: "false",
       room_navigation_enabled: "true",
+      show_support_links: "false",
       language: "   ",
     } as unknown as SystemHealthCardConfig);
     await card.updateComplete;
     expect(callWS).toHaveBeenCalledTimes(1);
     expect(query(card, ".mv-card-header")).not.toBeNull();
     expect(query(card, ".mv-disclosure-body")).toBeNull();
+    expect(query(card, ".sh-support-footer")).not.toBeNull();
     mustQuery<HTMLButtonElement>(card, ".sh-unit-summary").click();
     await card.updateComplete;
     expect(query(card, '.sh-detail-actions a[href*="room-slave-2"]')).toBeNull();
@@ -2088,5 +2106,87 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     expect(
       mustQuery<HTMLButtonElement>(card, ".sh-detail-actions button").hasAttribute("aria-label"),
     ).toBe(false);
+  });
+
+  it("renders localized EN/DE project support links and handles all admin × support footer combinations", async () => {
+    const adminPayloadEn = makePayload({ language: "en" });
+    const adminCard = mountHealthCard(
+      { show_header: true },
+      makeMockHass({ language: "en", callWS: async () => adminPayloadEn }),
+    );
+    await vi.waitFor(() => {
+      expect(query(adminCard, ".sh-footer")).not.toBeNull();
+    });
+
+    // 1. Admin + support links (default): shared .sh-footer wraps both quick links and support row.
+    expect(query(adminCard, ".sh-footer > .sh-links-footer")).not.toBeNull();
+    const supportFooterEn = mustQuery(adminCard, ".sh-footer > .sh-support-footer");
+    expect(mustQuery(supportFooterEn, ".sh-support-prefix").textContent?.trim()).toBe(
+      "Meltem Modbus is free & open source · Support development:",
+    );
+    expect(mustQuery(supportFooterEn, ".sh-support-sep").getAttribute("aria-hidden")).toBe("true");
+    const enLinks = queryAll<HTMLAnchorElement>(supportFooterEn, "a.mv-ext-link");
+    expect(enLinks).toHaveLength(2);
+    expect(enLinks.map((a) => a.getAttribute("href"))).toEqual([
+      "https://github.com/sponsors/manndreas",
+      "https://ko-fi.com/manndreas",
+    ]);
+    expect(enLinks.map((a) => a.textContent?.trim())).toEqual(["GitHub Sponsors", "Ko-fi"]);
+    expect(enLinks.map((a) => a.getAttribute("aria-label"))).toEqual([
+      "GitHub Sponsors (opens in a new tab)",
+      "Ko-fi (opens in a new tab)",
+    ]);
+    for (const link of enLinks) {
+      expect(link.getAttribute("target")).toBe("_blank");
+      expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+      const icon = mustQuery(link, "ha-icon.mv-ext-link-icon");
+      expect(icon.getAttribute("icon")).toBe("mdi:open-in-new");
+      expect(icon.getAttribute("aria-hidden")).toBe("true");
+    }
+
+    // 2. Admin + show_support_links: false keeps .sh-footer & .sh-links-footer, omits support row.
+    adminCard.setConfig({ show_header: true, show_support_links: false });
+    await adminCard.updateComplete;
+    expect(query(adminCard, ".sh-footer")).not.toBeNull();
+    expect(query(adminCard, ".sh-links-footer")).not.toBeNull();
+    expect(query(adminCard, ".sh-support-footer")).toBeNull();
+    adminCard.remove();
+
+    // 3. Non-admin + support links (German): renders .sh-footer & German support links without .sh-links-footer.
+    const nonAdminPayloadDe = makePayload({
+      language: "de",
+      integration_url: null,
+      repairs_url: null,
+      gateway: makeSystemHealthGateway({ device_url: null }),
+    });
+    const nonAdminCard = mountHealthCard(
+      { show_header: true, language: "de" },
+      makeMockHass({ language: "de", callWS: async () => nonAdminPayloadDe }),
+    );
+    await vi.waitFor(() => {
+      expect(query(nonAdminCard, ".sh-footer")).not.toBeNull();
+    });
+    expect(query(nonAdminCard, ".sh-links-footer")).toBeNull();
+    const supportFooterDe = mustQuery(nonAdminCard, ".sh-footer > .sh-support-footer");
+    expect(mustQuery(supportFooterDe, ".sh-support-prefix").textContent?.trim()).toBe(
+      "Meltem Modbus ist kostenlos & Open Source · Entwicklung unterstützen:",
+    );
+    const deLinks = queryAll<HTMLAnchorElement>(supportFooterDe, "a.mv-ext-link");
+    expect(deLinks).toHaveLength(2);
+    expect(deLinks.map((a) => a.getAttribute("href"))).toEqual([
+      "https://github.com/sponsors/manndreas",
+      "https://ko-fi.com/manndreas",
+    ]);
+    expect(deLinks.map((a) => a.getAttribute("aria-label"))).toEqual([
+      "GitHub Sponsors (öffnet in neuem Tab)",
+      "Ko-fi (öffnet in neuem Tab)",
+    ]);
+
+    // 4. Non-admin + show_support_links: false omits .sh-footer completely (zero empty divider).
+    nonAdminCard.setConfig({ show_header: true, language: "de", show_support_links: false });
+    await nonAdminCard.updateComplete;
+    expect(query(nonAdminCard, ".sh-footer")).toBeNull();
+    expect(query(nonAdminCard, ".sh-links-footer")).toBeNull();
+    expect(query(nonAdminCard, ".sh-support-footer")).toBeNull();
   });
 });

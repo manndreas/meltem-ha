@@ -2059,7 +2059,11 @@ describe("registry, toast, strategies & lazy wrappers", () => {
       {
         tag: "meltem-system-health-card",
         directClass: MeltemSystemHealthCard,
-        stubMatch: { type: "custom:meltem-system-health-card", show_header: true },
+        stubMatch: {
+          type: "custom:meltem-system-health-card",
+          show_header: true,
+          show_support_links: true,
+        },
         defaultSize: 5,
         enLabel: ["default_expand_diagnostics", "cumulative"],
         deLabel: ["default_expand_diagnostics", "Diagnosezähler"],
@@ -2250,6 +2254,12 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(healthForm.computeHelper({ name: "default_expand_diagnostics" })).toContain(
       "gateway counter entities",
     );
+    expect(healthForm.computeLabel({ name: "show_support_links" })).toBe(
+      "Show project support links",
+    );
+    expect(healthForm.computeHelper({ name: "show_support_links" })).toBe(
+      "Display optional links to support Meltem Modbus development in the card footer.",
+    );
 
     document.documentElement.lang = "de";
     expect(roomForm.computeHelper({ name: "unit" })).toContain("erste eingerichtete Gerät");
@@ -2262,6 +2272,12 @@ describe("registry, toast, strategies & lazy wrappers", () => {
     expect(settingsForm.computeHelper({ name: "default_expand_curves" })).toContain("aufgeklappt");
     expect(healthForm.computeHelper({ name: "default_expand_diagnostics" })).toContain(
       "Gateway-Zähler-Entitäten",
+    );
+    expect(healthForm.computeLabel({ name: "show_support_links" })).toBe(
+      "Projekt-Unterstützungslinks anzeigen",
+    );
+    expect(healthForm.computeHelper({ name: "show_support_links" })).toBe(
+      "Optionale Links zur Unterstützung der Meltem-Modbus-Entwicklung im Kartenfuß anzeigen.",
     );
 
     // Climate chart schema order and German select option labels (including invariant CO₂ / VOC).

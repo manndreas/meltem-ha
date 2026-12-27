@@ -1171,3 +1171,72 @@ export const MV_CROSS_BANNER_STYLES = css`
     overflow-wrap: anywhere;
   }
 `;
+
+export const MV_EXTERNAL_LINK_STYLES = css`
+  .mv-ext-link {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    min-width: 24px;
+    min-height: 24px;
+    max-width: 100%;
+    padding: 2px 3px;
+    border-radius: var(--mv-radius-s);
+    color: inherit;
+    font-size: var(--mv-font-xs);
+    line-height: 1.25;
+    white-space: nowrap;
+    text-decoration: underline dotted;
+    text-underline-offset: 2px;
+    transition: color 120ms ease;
+  }
+
+  .mv-ext-link > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mv-ext-link:hover,
+  .mv-ext-link:focus-visible {
+    color: var(--mv-primary-ink);
+    text-decoration: underline solid;
+  }
+
+  .mv-ext-link:focus-visible {
+    outline: var(--mv-focus-ring);
+    outline-offset: 1px;
+  }
+
+  .mv-ext-link-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 12px;
+    height: 12px;
+    --mdc-icon-size: 12px;
+    line-height: 1;
+    color: currentColor;
+    opacity: 0.82;
+    flex-shrink: 0;
+    transition: opacity 120ms ease, color 120ms ease;
+  }
+
+  .mv-ext-link:hover .mv-ext-link-icon,
+  .mv-ext-link:focus-visible .mv-ext-link-icon {
+    color: var(--mv-primary-accent);
+    opacity: 1;
+  }
+
+  :host(:dir(rtl)) .mv-ext-link-icon {
+    transform: scaleX(-1);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mv-ext-link,
+    .mv-ext-link-icon {
+      transition: none;
+    }
+  }
+`;

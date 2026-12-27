@@ -43,7 +43,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
       border-inline-start: 1px solid var(--mv-divider);
     }
 
-    .sh-wrap > .sh-links-footer {
+    .sh-wrap > .sh-footer {
       grid-column: 1 / -1;
     }
   }
@@ -491,12 +491,48 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     overflow-wrap: anywhere;
   }
 
+  .sh-footer {
+    border-block-start: 1px solid var(--mv-divider);
+    padding-block-start: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+
   .sh-links-footer {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    padding-block-start: 10px;
-    border-block-start: 1px solid var(--mv-divider);
+  }
+
+  .sh-support-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 3px 7px;
+    font-size: var(--mv-font-xs);
+    line-height: var(--mv-lh-normal);
+    color: var(--mv-subtle-muted);
+    min-width: 0;
+  }
+
+  .sh-support-prefix {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .sh-support-links {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-inline-start: -3px;
+    min-width: 0;
+  }
+
+  .sh-support-sep {
+    user-select: none;
   }
 
   @media (prefers-reduced-motion: reduce) {

@@ -51,6 +51,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     estimated due dates and optional operating hours, separated from gateway
     Modbus link KPIs, expandable per-unit read/write health, opt-in cumulative
     diagnostic counters with inline-confirmed reset, and admin quick links.
+  - **Optional project support links in `custom:meltem-system-health-card`:**
+    Subtle footer links to GitHub Sponsors and Ko-fi in the **Maintenance &
+    system** health card (localized in EN/DE, opening safely in a new tab, and
+    hideable via `show_support_links: false` in YAML or the visual card
+    editor).
   - **`meltem_ventilation.export_dashboard_config` action:** Exports the
     generated dashboard or any single view (`overview`, `cross-ventilation`,
     `climate`, `maintenance`, `room`) as editable YAML or JSON without issuing

@@ -686,22 +686,32 @@ export const CARD_METAS = Object.freeze([
     },
     stubDefaults: {
       show_header: true,
+      show_support_links: true,
     },
     schema: () => [
       _boolField("show_header"),
       _boolField("default_expand_diagnostics"),
       _boolField("room_navigation_enabled"),
+      _boolField("show_support_links"),
     ],
     labels: {
       default_expand_diagnostics: {
         en: "Expand cumulative diagnostics by default",
         de: "Kumulative Diagnosezähler standardmäßig aufklappen",
       },
+      show_support_links: {
+        en: "Show project support links",
+        de: "Projekt-Unterstützungslinks anzeigen",
+      },
     },
     helpers: {
       default_expand_diagnostics: {
         en: "Expand the cumulative diagnostics section on load (requires enabled gateway counter entities).",
         de: "Kumulative Diagnosezähler beim Laden aufklappen (erfordert aktivierte Gateway-Zähler-Entitäten).",
+      },
+      show_support_links: {
+        en: "Display optional links to support Meltem Modbus development in the card footer.",
+        de: "Optionale Links zur Unterstützung der Meltem-Modbus-Entwicklung im Kartenfuß anzeigen.",
       },
     },
     cardSize: 5,

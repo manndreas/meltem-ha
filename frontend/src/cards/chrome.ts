@@ -1,7 +1,7 @@
 /**
  * Shared Lit chrome templates for Meltem Modbus Lovelace cards
  * (loading skeleton, empty state, error/dismissible banners, card chrome guard,
- * card headers, alert rows, and polymorphic entity chips).
+ * card headers, alert rows, polymorphic entity chips, and external links).
  */
 
 import { html, nothing, type TemplateResult } from "lit";
@@ -23,6 +23,7 @@ const _CHIP_TONE_CLASSES: Readonly<Record<Exclude<ChipToneOption, "neutral">, st
 
 const _DEFAULT_EMPTY_ICON = "mdi:information-outline";
 const _DEFAULT_SKEL_HEIGHT = 16;
+const _EXT_URL_CONTROL_RE = /\p{Cc}/u;
 
 function _normalizeAlertSeverity(
   severity: AlertSeverity | string | null | undefined,
@@ -349,5 +350,54 @@ export function renderEntityChip(host: EventTarget, opts: EntityChipOptions): Te
     <span class=${cls} title=${title || nothing}>
       ${inner}
     </span>
+  `;
+}
+
+export interface ExternalLinkOptions {
+  readonly href: string;
+  readonly label: string;
+  readonly newTabLabel?: string;
+  readonly extraClass?: string;
+}
+
+function _normalizeSafeExternalUrl(raw: unknown): string | null {
+  if (typeof raw !== "string" || _EXT_URL_CONTROL_RE.test(raw)) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (
+    (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+    !trimmed.slice(parsed.protocol.length).startsWith("//")
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
+/**
+ * Render an accessible external link (`http://` or `https://` only) that opens
+ * in a new tab with `rel="noopener noreferrer"` and a decorative icon.
+ */
+export function renderExternalLink(opts: ExternalLinkOptions): TemplateResult | typeof nothing {
+  const safeHref = _normalizeSafeExternalUrl(opts.href);
+  const trimmedLabel = typeof opts.label === "string" ? opts.label.trim() : "";
+  if (!safeHref || !trimmedLabel) return nothing;
+  const trimmedNewTabLabel = opts.newTabLabel?.trim() || "";
+  const ariaLabel = trimmedNewTabLabel ? `${trimmedLabel} (${trimmedNewTabLabel})` : undefined;
+  const extraClass = opts.extraClass?.trim() || "";
+  const classes = extraClass ? `mv-ext-link ${extraClass}` : "mv-ext-link";
+  return html`
+    <a
+      class=${classes}
+      href=${safeHref}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label=${ariaLabel ?? nothing}
+    ><span>${trimmedLabel}</span><ha-icon class="mv-ext-link-icon" icon="mdi:open-in-new" aria-hidden="true"></ha-icon></a>
   `;
 }

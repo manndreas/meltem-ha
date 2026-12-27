@@ -105,7 +105,8 @@
     "toast_sensor_mixed": "Sensorregelung ({sensor_count}×) und ausgeglichene Lüftung ({value} m³/h, {plain_count}× ohne Sensoren) gesendet",
     "field_external_input_level": "Schaltstufe",
     "field_external_input_on_delay": "Einschaltverzögerung",
-    "field_external_input_run_on": "Nachlaufzeit"
+    "field_external_input_run_on": "Nachlaufzeit",
+    "opens_in_new_tab": "öffnet in neuem Tab"
   },
   "room_card": {
     "power_on_restore": "Lüftung einschalten ({value} m³/h)",
@@ -490,6 +491,9 @@
     "link_integration": "Integrationsoptionen",
     "link_repairs": "Reparaturen",
     "link_gateway": "Gateway & Diagnose",
+    "support_prefix": "Meltem Modbus ist kostenlos & Open Source · Entwicklung unterstützen:",
+    "support_sponsors": "GitHub Sponsors",
+    "support_kofi": "Ko-fi",
     "ago_just_now": "gerade eben",
     "ago_seconds": "vor {value} s",
     "ago_minutes": "vor {value} Min.",

@@ -1,6 +1,6 @@
 import { html, LitElement } from "lit";
 import { describe, expect, it } from "vitest";
-import { commands } from "vitest/browser";
+import { commands, userEvent } from "vitest/browser";
 
 import type { MeltemClimateChartCard } from "../../src/cards/climate_chart/climate-chart-card.ts";
 import type { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cross-vent-card.ts";
@@ -805,7 +805,7 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
         },
       );
 
-      // 3. System health: warn KPI tile text/dot and unit status dots
+      // 3. System health: warn KPI tile text/dot, unit status dots, and support footer prefix/links/icons
       await withMountedCard<MeltemSystemHealthCard>(
         {
           tag: "mv-browser-system-health-card",
@@ -816,7 +816,7 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
           hass: makeBrowserHass(contrastHealthPayload, "en"),
           waitForSelector: ".mv-kpi-tile.is-warn",
         },
-        (sh) => {
+        async (sh) => {
           const root = requireShadowRoot(sh.card, `${mode} system_health`);
           const warnTile = queryRequired(root, ".mv-kpi-tile.is-warn", `${mode} system_health`);
           for (const selector of [".sh-kpi-label", ".mv-kpi-val", ".sh-kpi-sub"] as const) {
@@ -844,6 +844,57 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
               `${mode} .sh-dot.${dotClass}`,
               sh.haCard,
             );
+          }
+
+          const supportPrefix = queryRequired(root, ".sh-support-prefix", `${mode} system_health`);
+          assertTextContrast(supportPrefix, sh.cardBg, `${mode} .sh-support-prefix`, sh.haCard);
+
+          const extLink = queryRequired<HTMLAnchorElement>(
+            root,
+            ".sh-support-footer a.mv-ext-link",
+            `${mode} system_health`,
+          );
+          const extIcon = queryRequired<HTMLElement>(
+            extLink,
+            ".mv-ext-link-icon",
+            `${mode} system_health`,
+          );
+          assertTextContrast(extLink, sh.cardBg, `${mode} .mv-ext-link rest`, sh.haCard);
+          assertVisibleBox(extIcon, getComputedStyle(extIcon), `${mode} .mv-ext-link-icon rest`);
+          const restIconFg = renderedForeground(extIcon, sh.cardBg, sh.haCard);
+          const restIconBg = renderedBackground(extIcon, sh.cardBg, sh.haCard);
+          expect(
+            contrastRatio(restIconFg, restIconBg),
+            `${mode} .mv-ext-link-icon rest`,
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+
+          const restLinkFg = renderedForeground(extLink, sh.cardBg, sh.haCard);
+          await userEvent.hover(extLink);
+          try {
+            await expect
+              .poll(() => {
+                flushCssTransitions(extLink);
+                return renderedForeground(extLink, sh.cardBg, sh.haCard);
+              })
+              .not.toEqual(restLinkFg);
+            flushCssTransitions(extLink);
+            flushCssTransitions(extIcon);
+            assertTextContrast(extLink, sh.cardBg, `${mode} .mv-ext-link hover`, sh.haCard);
+            const hoverIconFg = renderedForeground(extIcon, sh.cardBg, sh.haCard);
+            const hoverIconBg = renderedBackground(extIcon, sh.cardBg, sh.haCard);
+            expect(hoverIconFg, `${mode} .mv-ext-link-icon hover changes appearance`).not.toEqual(
+              restIconFg,
+            );
+            expect(
+              getComputedStyle(extIcon).opacity,
+              `${mode} .mv-ext-link-icon hover opacity`,
+            ).toBe("1");
+            expect(
+              contrastRatio(hoverIconFg, hoverIconBg),
+              `${mode} .mv-ext-link-icon hover`,
+            ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+          } finally {
+            await userEvent.unhover(extLink);
           }
         },
       );

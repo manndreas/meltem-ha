@@ -841,6 +841,104 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           const kpiGrid = requireEl(root, ".sh-kpi-grid", ctxLabel);
           const groupGrid = requireEl(root, ".sh-group-grid", ctxLabel);
           const cumGrid = requireEl(root, ".sh-cum-grid", ctxLabel);
+          const shFooter = requireEl(root, ".sh-footer", ctxLabel);
+          const linksFooter = requireEl(shFooter, ".sh-links-footer", ctxLabel);
+          const supportFooter = requireEl(shFooter, ".sh-support-footer", ctxLabel);
+
+          assertNoOverflow(shFooter, `${ctxLabel} footer`);
+          assertNoOverflow(supportFooter, `${ctxLabel} support footer`);
+          expect(getComputedStyle(shFooter).borderTopWidth, `${ctxLabel} footer divider`).toBe(
+            "1px",
+          );
+          expect(
+            getComputedStyle(linksFooter).borderTopWidth,
+            `${ctxLabel} quick links must not duplicate top divider`,
+          ).toBe("0px");
+
+          const extLinks = requireAll<HTMLAnchorElement>(
+            supportFooter,
+            "a.mv-ext-link",
+            `${ctxLabel} support links`,
+            2,
+          );
+          const supportPrefix = requireEl(supportFooter, ".sh-support-prefix", ctxLabel);
+          const cardRect = haCard.getBoundingClientRect();
+          const prefixRect = supportPrefix.getBoundingClientRect();
+          const focusRingExtent = 3; // 2px focus outline + 1px outline-offset
+          const extRects: DOMRect[] = [];
+          for (const [idx, link] of extLinks.entries()) {
+            const linkLabel = `${ctxLabel} ext-link#${idx}`;
+            const linkRect = link.getBoundingClientRect();
+            extRects.push(linkRect);
+            expect(linkRect.width, `${linkLabel} width >= 24px`).toBeGreaterThanOrEqual(24);
+            expect(linkRect.height, `${linkLabel} height >= 24px`).toBeGreaterThanOrEqual(24);
+            expect(
+              linkRect.left - focusRingExtent,
+              `${linkLabel} left focus ring inside card`,
+            ).toBeGreaterThanOrEqual(cardRect.left - 0.5);
+            expect(
+              linkRect.right + focusRingExtent,
+              `${linkLabel} right focus ring inside card`,
+            ).toBeLessThanOrEqual(cardRect.right + 0.5);
+            expect(
+              linkRect.bottom + focusRingExtent,
+              `${linkLabel} bottom focus ring inside card`,
+            ).toBeLessThanOrEqual(cardRect.bottom + 0.5);
+
+            const textSpan = requireEl<HTMLSpanElement>(link, "span", linkLabel);
+            const extIcon = requireEl<HTMLElement>(link, "ha-icon.mv-ext-link-icon", linkLabel);
+            const spanRect = textSpan.getBoundingClientRect();
+            const iconRect = extIcon.getBoundingClientRect();
+            expect(iconRect.width, `${linkLabel} icon width`).toBe(12);
+            expect(iconRect.height, `${linkLabel} icon height`).toBe(12);
+            expect(
+              Math.abs(verticalMid(spanRect) - verticalMid(iconRect)),
+              `${linkLabel} text/icon vertical mid alignment <= 1.5px`,
+            ).toBeLessThanOrEqual(1.5);
+            // Text and icon must stay on the same single line in reading order.
+            expect(
+              Math.abs(spanRect.top - iconRect.top),
+              `${linkLabel} text and icon share one line`,
+            ).toBeLessThan(Math.max(spanRect.height, iconRect.height));
+            expect(spanRect.height, `${linkLabel} label stays single-line`).toBeLessThanOrEqual(24);
+            if (rtl) {
+              expect(iconRect.right, `${linkLabel} icon precedes text in RTL`).toBeLessThanOrEqual(
+                spanRect.left + 0.5,
+              );
+              expect(getComputedStyle(extIcon).transform, `${linkLabel} RTL icon mirror`).toBe(
+                "matrix(-1, 0, 0, 1, 0, 0)",
+              );
+            } else {
+              expect(iconRect.left, `${linkLabel} icon follows text in LTR`).toBeGreaterThanOrEqual(
+                spanRect.right - 0.5,
+              );
+            }
+          }
+          // Support link hitboxes must never overlap each other (horizontal or wrapped vertical).
+          const [firstLinkRect, secondLinkRect] = extRects;
+          const linksSeparatedHorizontally = rtl
+            ? secondLinkRect.right <= firstLinkRect.left - 0.5
+            : secondLinkRect.left >= firstLinkRect.right - 0.5;
+          const linksSeparatedVertically = secondLinkRect.top >= firstLinkRect.bottom - 0.5;
+          expect(
+            linksSeparatedHorizontally || linksSeparatedVertically,
+            `${ctxLabel} support link hitboxes must not overlap`,
+          ).toBe(true);
+          // Focus ring around the first support link must clear the prefix without overlapping text.
+          if (firstLinkRect.top >= prefixRect.bottom - 0.5) {
+            expect(
+              firstLinkRect.top - prefixRect.bottom,
+              `${ctxLabel} wrapped support link clears prefix focus ring`,
+            ).toBeGreaterThanOrEqual(focusRingExtent - 0.5);
+          } else {
+            const inlineGap = rtl
+              ? prefixRect.left - firstLinkRect.right
+              : firstLinkRect.left - prefixRect.right;
+            expect(
+              inlineGap,
+              `${ctxLabel} inline support link clears prefix focus ring`,
+            ).toBeGreaterThanOrEqual(focusRingExtent - 0.5);
+          }
 
           if (width === 760) {
             expect(getComputedStyle(shWrap).display).toBe("flex");
@@ -852,6 +950,12 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             expectGridColumns(kpiGrid, 2, `${ctxLabel} kpi`);
             expectGridColumns(groupGrid, 1, `${ctxLabel} groups`);
             expectGridColumns(cumGrid, 2, `${ctxLabel} cumulative`);
+            expect(
+              Math.abs(
+                shFooter.getBoundingClientRect().width - shWrap.getBoundingClientRect().width,
+              ),
+              `${ctxLabel} .sh-footer spans full 2-column grid`,
+            ).toBeLessThanOrEqual(1);
             for (const tile of requireAll(root, ".mv-kpi-tile", ctxLabel, { min: 9 })) {
               assertNoOverflow(tile, `${ctxLabel} tile`);
             }
@@ -862,6 +966,12 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             expectGridColumns(kpiGrid, 4, `${ctxLabel} kpi`);
             expectGridColumns(groupGrid, 2, `${ctxLabel} groups`);
             expectGridColumns(cumGrid, 3, `${ctxLabel} cumulative`);
+            expect(
+              Math.abs(
+                shFooter.getBoundingClientRect().width - shWrap.getBoundingClientRect().width,
+              ),
+              `${ctxLabel} .sh-footer spans full 2-column grid`,
+            ).toBeLessThanOrEqual(1);
 
             const gwKpiVals = requireAll(kpiGrid, ".mv-kpi-val", ctxLabel, 4);
             const firstValTop = gwKpiVals[0].getBoundingClientRect().top;
@@ -881,7 +991,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           }
 
           if (width === 360 && !dark && !rtl) {
-            assertTouchTargets(root, "button, a[href]", ctxLabel, 5);
+            assertTouchTargets(root, "button, a[href]", ctxLabel, 7);
 
             const cancelBtn = requireEl(root, ".sh-confirm-cancel", ctxLabel);
             const submitBtn = requireEl(root, ".sh-confirm-submit", ctxLabel);
@@ -907,6 +1017,18 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             await userEvent.tab();
             expect(root.activeElement).toBe(unitSummaries[1]);
             assertVisibleFocusRing(unitSummaries[1], `${ctxLabel} .sh-unit-summary`, "-2px");
+
+            // Tabbing from the last admin quick link lands on the first support link with a visible focus ring.
+            const adminQuickLinks = requireAll<HTMLAnchorElement>(
+              linksFooter,
+              "a[href]",
+              ctxLabel,
+              { min: 1 },
+            );
+            adminQuickLinks.at(-1)?.focus();
+            await userEvent.tab();
+            expect(root.activeElement).toBe(extLinks[0]);
+            assertVisibleFocusRing(extLinks[0], `${ctxLabel} .mv-ext-link`, "1px");
           }
 
           if (rtl && width === 880) {
@@ -920,6 +1042,75 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         },
       );
     }
+
+    // Disabling show_support_links hides the support row while preserving admin links (and removes .sh-footer for non-admins).
+    await withMountedCard<MeltemSystemHealthCard>(
+      {
+        tag: "mv-browser-system-health-card",
+        width: 360,
+        height: 1100,
+        config: { show_header: true, show_support_links: false },
+        hass: makeBrowserHass(sampleHealth),
+        waitForSelector: ".sh-footer",
+      },
+      ({ haCard, root }) => {
+        expect(root.querySelector(".sh-links-footer")).not.toBeNull();
+        expect(root.querySelector(".sh-support-footer")).toBeNull();
+        assertNoOverflow(haCard, "system-health show_support_links=false admin@360");
+      },
+    );
+
+    await withMountedCard<MeltemSystemHealthCard>(
+      {
+        tag: "mv-browser-system-health-card",
+        width: 360,
+        height: 1100,
+        config: { show_header: true, show_support_links: false },
+        hass: makeBrowserHass(
+          makeBrowserHealthPayload({
+            integration_url: null,
+            repairs_url: null,
+            gateway: { ...sampleHealth.gateway!, device_url: null },
+          }),
+        ),
+        waitForSelector: ".sh-kpi-grid",
+      },
+      ({ haCard, root }) => {
+        expect(root.querySelector(".sh-footer")).toBeNull();
+        expect(root.querySelector(".sh-support-footer")).toBeNull();
+        assertNoOverflow(haCard, "system-health show_support_links=false non-admin@360");
+      },
+    );
+
+    // Non-admin with default show_support_links still renders the full-width footer divider + support row without admin quick links.
+    await withMountedCard<MeltemSystemHealthCard>(
+      {
+        tag: "mv-browser-system-health-card",
+        width: 880,
+        height: 1100,
+        config: { show_header: true },
+        hass: makeBrowserHass(
+          makeBrowserHealthPayload({
+            integration_url: null,
+            repairs_url: null,
+            gateway: { ...sampleHealth.gateway!, device_url: null },
+          }),
+        ),
+        waitForSelector: ".sh-footer",
+      },
+      ({ haCard, root }) => {
+        const shWrap = requireEl(root, ".sh-wrap", "non-admin@880");
+        const shFooter = requireEl(root, ".sh-footer", "non-admin@880");
+        expect(root.querySelector(".sh-links-footer")).toBeNull();
+        expect(shFooter.querySelector(".sh-support-footer")).not.toBeNull();
+        expect(getComputedStyle(shFooter).borderTopWidth).toBe("1px");
+        expect(
+          Math.abs(shFooter.getBoundingClientRect().width - shWrap.getBoundingClientRect().width),
+          "non-admin@880 .sh-footer spans full 2-column grid",
+        ).toBeLessThanOrEqual(1);
+        assertNoOverflow(haCard, "system-health show_support_links=default non-admin@880");
+      },
+    );
   });
 
   it("meltem-system-health-card handles long names, unsupported read groups, custom write keys, and 480px grid boundary cleanly", async () => {
