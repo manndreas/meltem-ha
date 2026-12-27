@@ -58,7 +58,14 @@ def clock_fixture(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     # such as ``(start + ROOM_SILENT_AFTER_SECONDS) - start > ROOM_SILENT_AFTER_SECONDS``.
     clock = SimpleNamespace(now=1000.0)
     fake_time = SimpleNamespace(monotonic=lambda: clock.now)
-    for module in ("coordinator", "gateway_reads", "overlay", "read_health", "write_confirmation"):
+    for module in (
+        "coordinator",
+        "gateway_reads",
+        "modbus_client",
+        "overlay",
+        "read_health",
+        "write_confirmation",
+    ):
         monkeypatch.setattr(f"custom_components.meltem_ventilation.{module}.time", fake_time)
     return clock
 
