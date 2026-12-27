@@ -45,9 +45,11 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 2. **UI analysis foundation (`S`–`M`):** `TD-02` (mobile/tablet screenshots)
    and `TD-04` (graded equipment-level fixtures) under `tmp/` to feed `TD-06`
    (holistic dashboard UX review), `UX-01`, `UX-02`, and `UX-05`.
-3. **Tooling & hygiene (`S`–`M`):** `TD-14` (`test_tools.py` split),
-   `TD-03` (extracting non-trivial inline workflow scripts into `tools/`), and
-   `TD-12` (Home Assistant `2027.1` frontend/API compatibility review).
+3. **Tooling & hygiene (`S`–`M`):** `TD-03` (extracting non-trivial inline
+   workflow scripts into `tools/`), `TD-12` (Home Assistant `2027.1`
+   frontend/API compatibility review), and remaining `TD-14` splits
+   (`climate_chart_card.test.ts`, `tools/capture_screenshots.py`; `test_tools.py`
+   is done).
 4. **Frontend card architecture (`M`):** `TD-13` (shared `MeltemWidgetCard`
    base class across all 9 Lit cards to eliminate duplicated lifecycle,
    `setConfig`, navigation, and `hass`-reactivity boilerplate).
@@ -72,7 +74,7 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | [`TD-11`](#td-11--name-the-app-programs-and-the-time-program-state) | Protocol / State | Decode app programs (`3/226`, `3/231`, `2/224`) & time-program state (`41106`) | `S`–`M` | Low | ex `TODO-8`; waits for `H-13` / `HW-13` |
 | [`TD-12`](#td-12--home-assistant-20271-compatibility-review-frontend-state-model--skeleton-overlay) | HA Core / Frontend | Home Assistant `2027.1` review (`set hass()` state model, `ha-skeleton-overlay`, API deprecations) | `S`–`M` | Low–Medium | kraut-control `TD-40` counterpart |
 | [`TD-13`](#td-13--shared-base-class-for-the-9-lit-frontend-cards) | Frontend / Arch | Extract shared `MeltemWidgetCard` base class for duplicated lifecycle, `setConfig`, navigation & `hass` reactivity | `M` | Low–Medium | Deduplicates 9 cards; eases `TD-12` & future cards |
-| [`TD-14`](#td-14--split-oversized-test-and-tooling-monoliths) | Tests / Tooling | Split `test_tools.py` (~7k L) by tool and modularize oversized card/screenshot files opportunistically | `S`–`M` | Low | Improves focus & `pytest -n auto` balance |
+| [`TD-14`](#td-14--split-oversized-test-and-tooling-monoliths) | Tests / Tooling | Split `climate_chart_card.test.ts` (~6.7k L) and modularize `tools/capture_screenshots.py` (`test_tools.py` split done) | `S`–`M` | Low | `test_tools.py` split into 6 per-domain modules |
 
 ### UX Defects (`UX`)
 
@@ -632,31 +634,29 @@ Assessment:
 
 ### TD-14 — Split oversized test and tooling monoliths
 
-- **Priority:** low · **Effort:** `S`–`M` · **Risk:** Low · **Status:** open (emerged from full codebase audit)
-- **Evidence:** `tests/components/meltem_ventilation/test_tools.py` (`~7,000 L`), `frontend/tests/climate_chart_card.test.ts` (`~6,700 L`), `tests/components/meltem_ventilation/test_deploy_ha.py` (`~5,000 L`), `tools/capture_screenshots.py` (`~2,300 L`)
+- **Priority:** low · **Effort:** `S`–`M` · **Risk:** Low · **Status:** open, partially resolved (emerged from full codebase audit)
+- **Evidence:** `frontend/tests/climate_chart_card.test.ts` (`~6,700 L`), `tools/capture_screenshots.py` (`~2,300 L`) *(resolved: `tests/components/meltem_ventilation/test_tools.py` split into 6 per-domain modules)*
 
 Finding:
 
-- `tests/components/meltem_ventilation/test_tools.py` (~7,000 lines) bundles
-  unit tests for ~12 unrelated CLI scripts (`sync_translations`,
-  `generate_ws_types`, `generate_brand_assets`, `capture_screenshots`,
-  `check_changed`, `ship_pr`, `raw_requests`, `scan_register_windows`,
-  `watch_register_changes`, `write_registers`, `capture_setting_family`,
-  `benchmark_*`, `count_requests`), while `test_mock_gateway.py` and
-  `test_deploy_ha.py` already have dedicated files.
-- `frontend/tests/climate_chart_card.test.ts` (~6,700 lines) tests 6 separate
-  source modules (`logic`, `series`, `scrub`, `plot`, `chrome`, `card`) in one
-  file.
-- `tools/capture_screenshots.py` (~2,300 lines) mixes HA demo seeding,
+- `tests/components/meltem_ventilation/test_tools.py` (~7,000 lines) has been
+  split into focused per-domain modules (`test_tools.py` for `tools/_link.py`,
+  `test_tool_benchmarks.py`, `test_tool_register_cli.py`,
+  `test_tool_codegen.py`, `test_tool_workflow.py`, and
+  `test_tool_screenshots.py`, sharing `_tool_helpers.py`), matching
+  `test_mock_gateway.py` and `test_deploy_ha.py`.
+- `frontend/tests/climate_chart_card.test.ts` (~6,700 lines) still tests 6
+  separate source modules (`logic`, `series`, `scrub`, `plot`, `chrome`,
+  `card`) in one file.
+- `tools/capture_screenshots.py` (~2,300 lines) still mixes HA demo seeding,
   Playwright capture orchestration, and image/layout audits in one module.
 
 Next step:
 
-- Split `test_tools.py` into focused per-tool test modules (improves
-  readability, review speed, and `pytest -n auto` worksteal balance).
-- Split `climate_chart_card.test.ts` along the existing `logic`/`series`/`scrub`/`plot`/`card`
-  boundaries when convenient, and modularize `tools/capture_screenshots.py`
-  when implementing `TD-02` / `TD-04`.
+- Split `climate_chart_card.test.ts` along the existing
+  `logic`/`series`/`scrub`/`plot`/`card` boundaries when convenient, and
+  modularize `tools/capture_screenshots.py` when implementing `TD-02` /
+  `TD-04`.
 
 ---
 
