@@ -568,3 +568,525 @@ class TestCaptureScreenshots:
         assert reopt_after <= reopt_before
         assert reopt_audit == ("sample-dark.webp", 40, 20, 15)
         assert not list(tmp_path.glob("*.tmp"))
+
+    def test_fixture_presets_build_valid_mock_gateway_register_maps(self) -> None:
+        from custom_components.meltem_ventilation.const import (
+            MODE_HUMIDITY_CONTROL_VALUE,
+            MODE_MANUAL,
+            MODE_SENSOR_CONTROL,
+            MODE_UNBALANCED,
+            PRESET_MODE_CODE_INTENSIVE,
+            REGISTER_CO2_EXTRACT_AIR,
+            REGISTER_CO2_SUPPLY_AIR,
+            REGISTER_CURRENT_LEVEL,
+            REGISTER_DAYS_UNTIL_FILTER_CHANGE,
+            REGISTER_EXHAUST_AIR_TEMPERATURE,
+            REGISTER_EXTERNAL_INPUT_LEVEL,
+            REGISTER_EXTRACT_AIR_FLOW,
+            REGISTER_EXTRACT_AIR_TARGET_LEVEL,
+            REGISTER_EXTRACT_MODE_STATUS,
+            REGISTER_FILTER_CHANGE_DUE,
+            REGISTER_FROST_PROTECTION_ACTIVE,
+            REGISTER_HUMIDITY_EXTRACT_AIR,
+            REGISTER_MODE_STATUS,
+            REGISTER_PRESET_MODE,
+            REGISTER_PRESET_VALUE,
+            REGISTER_SUPPLY_AIR_FLOW,
+            REGISTER_SUPPLY_MODE_STATUS,
+            REGISTER_VOC_EXTRACT_AIR,
+            REGISTER_VOC_SUPPLY_AIR,
+        )
+        from tools._mock_model import NO_HUMIDITY_VALUE, NO_SENSOR_VALUE, MockGatewayModel
+        from tools._screenshots import fixtures
+
+        assert fixtures.FIXTURE_PRESET_NAMES == ("default", "minimal", "full", "states")
+
+        # Every preset register map (both steady-state and initial_setup) must load cleanly.
+        for name in fixtures.FIXTURE_PRESET_NAMES:
+            preset = fixtures.get_fixture_preset(name)
+            for initial_setup in (False, True):
+                reg_map = fixtures.build_fixture_register_map(name, initial_setup=initial_setup)
+                assert reg_map["format"] == 1
+                model = MockGatewayModel(preset.unit_profiles)
+                model.apply_register_map(reg_map)
+                expected_paired = (
+                    sorted(preset.unit_profiles)
+                    if initial_setup
+                    else [unit.slave for unit in preset.units if unit.paired]
+                )
+                assert model.paired == expected_paired
+
+        # Default preset preserves the exact original README/docs demo register map.
+        default_map = fixtures.build_fixture_register_map("default")
+        assert default_map == capture_screenshots._build_demo_register_map()
+        assert {s: u["profile"] for s, u in default_map["units"].items()} == {
+            "2": "ii_fc",
+            "3": "ii_f",
+            "4": "s_f",
+        }
+        assert default_map["units"]["2"]["registers"][str(REGISTER_CO2_EXTRACT_AIR)] == 685
+        assert default_map["units"]["2"]["registers"][str(REGISTER_SUPPLY_AIR_FLOW)] == 40
+        assert default_map["units"]["2"]["registers"][str(REGISTER_DAYS_UNTIL_FILTER_CHANGE)] == 142
+        assert default_map["units"]["3"]["registers"][str(REGISTER_SUPPLY_AIR_FLOW)] == 25
+        assert default_map["units"]["3"]["registers"][str(REGISTER_DAYS_UNTIL_FILTER_CHANGE)] == 88
+        assert default_map["units"]["4"]["registers"][str(REGISTER_MODE_STATUS)] == (
+            MODE_SENSOR_CONTROL
+        )
+        assert default_map["units"]["4"]["registers"][str(REGISTER_SUPPLY_MODE_STATUS)] == (
+            MODE_HUMIDITY_CONTROL_VALUE
+        )
+        assert default_map["units"]["4"]["registers"][str(REGISTER_DAYS_UNTIL_FILTER_CHANGE)] == 22
+
+        # Minimal preset: single base M-WRG-S without sensors, house card, or cross-vent.
+        minimal_preset = fixtures.get_fixture_preset("minimal")
+        assert minimal_preset.unit_profiles == {2: "s_plain"}
+        assert not minimal_preset.has_house_card
+        assert not minimal_preset.has_cross_ventilation
+        assert not minimal_preset.has_climate_view
+        assert not minimal_preset.has_room_subview
+        minimal_regs = fixtures.build_fixture_register_map("minimal")["units"]["2"]["registers"]
+        assert str(REGISTER_EXHAUST_AIR_TEMPERATURE) in minimal_regs
+        assert minimal_regs[str(REGISTER_HUMIDITY_EXTRACT_AIR)] == NO_HUMIDITY_VALUE
+        assert minimal_regs[str(REGISTER_CO2_EXTRACT_AIR)] == NO_SENSOR_VALUE
+        assert minimal_regs[str(REGISTER_VOC_SUPPLY_AIR)] == NO_SENSOR_VALUE
+
+        # Full preset: 5 units, 4 climate units (crosses matrix threshold), VOC + 230 V + thermal.
+        full_preset = fixtures.get_fixture_preset("full")
+        assert full_preset.unit_profiles == {
+            2: "ii_fc_voc",
+            3: "ii_fc",
+            4: "ii_f",
+            5: "s_f",
+            6: "ii_plain",
+        }
+        assert len(full_preset.climate_units) == 4
+        assert full_preset.has_climate_matrix
+        assert "gateway_heat_recovery_power" in full_preset.gateway_optional_entities
+        assert "external_input_level" in full_preset.primary_unit.optional_entities
+        assert "heat_recovery_energy" in full_preset.primary_unit.optional_entities
+        full_map = fixtures.build_fixture_register_map("full")
+        living_full_regs = full_map["units"]["2"]["registers"]
+        assert living_full_regs[str(REGISTER_VOC_SUPPLY_AIR)] == 315
+        assert living_full_regs[str(REGISTER_VOC_EXTRACT_AIR)] == 345
+        assert living_full_regs[str(REGISTER_CO2_SUPPLY_AIR)] == 430
+        assert living_full_regs[str(REGISTER_EXTERNAL_INPUT_LEVEL)] == 60
+        hallway_regs = full_map["units"]["6"]["registers"]
+        assert hallway_regs[str(REGISTER_HUMIDITY_EXTRACT_AIR)] == NO_HUMIDITY_VALUE
+
+        # States preset: mismatch + intensive (slave 2), frost + split (slave 3), offline + filter (slave 4).
+        states_map = fixtures.build_fixture_register_map("states")
+        states_living = states_map["units"]["2"]["registers"]
+        assert states_map["units"]["2"]["paired"] is True
+        assert states_living[str(REGISTER_CURRENT_LEVEL)] == 140
+        assert states_living[str(REGISTER_SUPPLY_AIR_FLOW)] == 52
+        assert states_living[str(REGISTER_MODE_STATUS)] == MODE_MANUAL
+        assert states_living[str(REGISTER_SUPPLY_MODE_STATUS)] == PRESET_MODE_CODE_INTENSIVE
+        assert states_living[str(REGISTER_PRESET_MODE)] == MODE_MANUAL
+        assert states_living[str(REGISTER_PRESET_VALUE)] == PRESET_MODE_CODE_INTENSIVE
+        states_bedroom = states_map["units"]["3"]["registers"]
+        assert states_bedroom[str(REGISTER_FROST_PROTECTION_ACTIVE)] == 1
+        assert states_bedroom[str(REGISTER_MODE_STATUS)] == MODE_UNBALANCED
+        assert states_bedroom[str(REGISTER_SUPPLY_MODE_STATUS)] == 100
+        assert states_bedroom[str(REGISTER_EXTRACT_MODE_STATUS)] == 50
+        assert states_bedroom[str(REGISTER_SUPPLY_AIR_FLOW)] == 38
+        assert states_bedroom[str(REGISTER_EXTRACT_AIR_FLOW)] == 25
+        assert states_bedroom[str(REGISTER_EXTRACT_AIR_TARGET_LEVEL)] == 50
+        assert states_map["units"]["4"]["paired"] is False
+        states_bath = states_map["units"]["4"]["registers"]
+        assert states_bath[str(REGISTER_FILTER_CHANGE_DUE)] == 1
+        assert states_bath[str(REGISTER_DAYS_UNTIL_FILTER_CHANGE)] == 0
+
+        # Initial-setup variant keeps slave 4 paired and slave 2 at base manual target for discovery.
+        states_init = fixtures.build_fixture_register_map("states", initial_setup=True)
+        assert states_init["units"]["4"]["paired"] is True
+        assert states_init["units"]["2"]["registers"][str(REGISTER_SUPPLY_MODE_STATUS)] == 140
+
+        with pytest.raises(ValueError, match="Unknown fixture preset"):
+            fixtures.get_fixture_preset("unknown-preset")
+
+        with pytest.raises(ValueError, match="Unknown profile"):
+            fixtures.FixtureUnitSpec(
+                key="bad",
+                slave=2,
+                profile="no_such_profile",
+                display_name="Bad",
+                area_name="Bad",
+                area_icon="mdi:fan",
+                registers={},
+            )
+
+        with pytest.raises(ValueError, match="Slave address must be 2..16"):
+            fixtures.FixtureUnitSpec(
+                key="bad",
+                slave=1,
+                profile="s_plain",
+                display_name="Bad",
+                area_name="Bad",
+                area_icon="mdi:fan",
+                registers={},
+            )
+
+        with pytest.raises(ValueError, match="must define at least one unit"):
+            fixtures.FixturePreset(name="empty", description="empty", units=())
+
+        unit_a = fixtures.get_fixture_preset("minimal").units[0]
+        with pytest.raises(ValueError, match="duplicate slave addresses"):
+            fixtures.FixturePreset(name="dup", description="dup", units=(unit_a, unit_a))
+
+        with pytest.raises(ValueError, match="Primary unit slave 9 not found"):
+            fixtures.FixturePreset(
+                name="bad-primary", description="bad", units=(unit_a,), primary_unit_slave=9
+            )
+
+    def test_responsive_breakpoints_validation_and_filtering(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        assert capture_screenshots.RESPONSIVE_BREAKPOINTS == (
+            ("mobile-360", 360),
+            ("mobile-390", 390),
+            ("mobile-412", 412),
+            ("tablet-768", 768),
+            ("tablet-1024", 1024),
+            ("desktop-1280", 1280),
+        )
+        assert capture_screenshots._resolve_breakpoints(None) == (
+            capture_screenshots.RESPONSIVE_BREAKPOINTS
+        )
+        assert capture_screenshots._resolve_breakpoints(
+            "mobile-360, tablet-768, mobile-412, mobile-360"
+        ) == (
+            ("mobile-360", 360),
+            ("tablet-768", 768),
+            ("mobile-412", 412),
+        )
+        with pytest.raises(ValueError, match="must specify at least one breakpoint"):
+            capture_screenshots._resolve_breakpoints(" , ")
+        with pytest.raises(ValueError, match="Unknown --breakpoints"):
+            capture_screenshots._resolve_breakpoints("mobile-360,ultra-4k")
+
+        assert capture_screenshots.main(["--breakpoints", "ultra-4k"]) == 2
+        assert "Unknown --breakpoints" in capsys.readouterr().err
+
+    def test_fixture_output_safety_guardrail_and_responsive_only_cli(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import importlib.util
+
+        # Non-default fixtures must NEVER write into docs/images/screenshots/.
+        for fixture_name in ("minimal", "full", "states"):
+            assert capture_screenshots.main(["--fixture", fixture_name]) == 2
+            assert "cannot write into" in capsys.readouterr().err
+
+            assert (
+                capture_screenshots.main(
+                    [
+                        "--fixture",
+                        fixture_name,
+                        "--out-dir",
+                        str(capture_screenshots.SCREENSHOT_DIR),
+                    ]
+                )
+                == 2
+            )
+            assert "cannot write into" in capsys.readouterr().err
+
+            assert (
+                capture_screenshots.main(
+                    [
+                        "--fixture",
+                        fixture_name,
+                        "--out-dir",
+                        str(capture_screenshots.SCREENSHOT_DIR / "nested"),
+                    ]
+                )
+                == 2
+            )
+            assert "cannot write into" in capsys.readouterr().err
+
+            assert (
+                capture_screenshots.main(
+                    [
+                        "--fixture",
+                        fixture_name,
+                        "--responsive-only",
+                        "--responsive-dir",
+                        str(capture_screenshots.SCREENSHOT_DIR),
+                    ]
+                )
+                == 2
+            )
+            assert "cannot write responsive screenshots into" in capsys.readouterr().err
+
+        # --responsive-only without --responsive-dir fails fast.
+        assert capture_screenshots.main(["--responsive-only"]) == 2
+        assert "--responsive-only requires --responsive-dir" in capsys.readouterr().err
+
+        # --out-dir pointing to a regular file fails fast.
+        regular_file = tmp_path / "not-a-dir.txt"
+        regular_file.write_text("x", encoding="utf-8")
+        assert capture_screenshots.main(["--out-dir", str(regular_file)]) == 2
+        assert "--out-dir is not a directory" in capsys.readouterr().err
+
+        # Allowed: non-default fixture with --responsive-only --responsive-dir outside docs/.
+        debug_dir = tmp_path / "screenshots-debug" / "full"
+        captured_calls: list[dict[str, object]] = []
+
+        async def _fake_run_demo_session(**kwargs: object) -> None:
+            captured_calls.append(kwargs)
+
+        with (
+            patch.object(importlib.util, "find_spec", return_value=object()),
+            patch.object(
+                capture_screenshots, "_run_demo_session", side_effect=_fake_run_demo_session
+            ),
+        ):
+            rc = capture_screenshots.main(
+                [
+                    "--fixture",
+                    "full",
+                    "--responsive-only",
+                    "--responsive-dir",
+                    str(debug_dir),
+                    "--breakpoints",
+                    "mobile-360,tablet-1024,desktop-1280",
+                    "--theme",
+                    "dark",
+                ]
+            )
+        assert rc == 0
+        assert len(captured_calls) == 1
+        assert captured_calls[0]["out_dir"] is None
+        assert captured_calls[0]["responsive_dir"] == debug_dir.resolve()
+        assert captured_calls[0]["selected"] == set()
+        assert captured_calls[0]["breakpoints"] == (
+            ("mobile-360", 360),
+            ("tablet-1024", 1024),
+            ("desktop-1280", 1280),
+        )
+        preset_arg = captured_calls[0]["preset"]
+        assert isinstance(preset_arg, capture_screenshots.FixturePreset)
+        assert preset_arg.name == "full"
+
+        # Allowed: non-default fixture with explicit --out-dir outside docs/.
+        custom_out = tmp_path / "custom-minimal"
+        captured_calls.clear()
+        with (
+            patch.object(importlib.util, "find_spec", return_value=object()),
+            patch.object(
+                capture_screenshots, "_run_demo_session", side_effect=_fake_run_demo_session
+            ),
+        ):
+            rc2 = capture_screenshots.main(
+                ["--fixture", "minimal", "--out-dir", str(custom_out), "--only", "dashboard-*"]
+            )
+        assert rc2 == 0
+        assert captured_calls[0]["out_dir"] == custom_out.resolve()
+        assert captured_calls[0]["responsive_dir"] is None
+
+    def test_adaptive_responsive_views_and_fixture_history_curves(self) -> None:
+        from tools._screenshots import fixtures, seeding
+
+        meta: capture_screenshots._DemoMetadata = {
+            "gatewayId": "gw-1",
+            "unitBySlave": {
+                "2": "dev-2",
+                "3": "dev-3",
+                "4": "dev-4",
+                "5": "dev-5",
+                "6": "dev-6",
+            },
+            "byDevice": {
+                "gw-1": {
+                    "gateway_supply_air_flow": "sensor.gw_supply",
+                    "gateway_extract_air_flow": "sensor.gw_extract",
+                    "gateway_airflow_delta": "sensor.gw_delta",
+                    "gateway_heat_recovery_power": "sensor.gw_hrv_power",
+                    "gateway_heat_loss_power": "sensor.gw_loss_power",
+                },
+                "dev-2": {
+                    "extract_air_temperature": "sensor.living_extract",
+                    "exhaust_temperature": "sensor.living_exhaust",
+                    "supply_air_flow": "sensor.living_supply_flow",
+                    "extract_air_flow": "sensor.living_extract_flow",
+                    "co2_supply_air": "sensor.living_co2_supply",
+                    "voc_supply_air": "sensor.living_voc_supply",
+                    "voc_extract_air": "sensor.living_voc_extract",
+                    "heat_recovery_power": "sensor.living_hrv_power",
+                },
+                "dev-3": {
+                    "extract_air_temperature": "sensor.bed_extract",
+                    "co2_extract_air": "sensor.bed_co2",
+                    "supply_air_flow": "sensor.bed_supply_flow",
+                    "extract_air_flow": "sensor.bed_extract_flow",
+                },
+                "dev-4": {
+                    "extract_air_temperature": "sensor.office_extract",
+                    "supply_air_flow": "sensor.office_supply_flow",
+                    "extract_air_flow": "sensor.office_extract_flow",
+                },
+                "dev-5": {
+                    "extract_air_temperature": "sensor.bath_extract",
+                    "supply_air_flow": "sensor.bath_supply_flow",
+                    "extract_air_flow": "sensor.bath_extract_flow",
+                },
+                "dev-6": {
+                    "exhaust_temperature": "sensor.hall_exhaust",
+                    "supply_air_flow": "sensor.hall_supply_flow",
+                    "extract_air_flow": "sensor.hall_extract_flow",
+                },
+            },
+            "livingPath": "room-slave-2",
+        }
+
+        default_views = capture_screenshots._responsive_views_for_preset(
+            fixtures.get_fixture_preset("default"), meta
+        )
+        assert [v.slug for v in default_views] == [
+            "overview",
+            "room",
+            "cross-vent",
+            "climate",
+            "maintenance",
+        ]
+        assert default_views[3].required_tags == ("meltem-heat-recovery-card",)
+
+        # Single-unit minimal preset skips room, cross-vent, and climate cleanly.
+        minimal_views = capture_screenshots._responsive_views_for_preset(
+            fixtures.get_fixture_preset("minimal"), meta
+        )
+        assert [v.slug for v in minimal_views] == ["overview", "maintenance"]
+
+        # Full preset requires climate matrix card alongside HRV cards on climate view.
+        full_preset = fixtures.get_fixture_preset("full")
+        full_views = capture_screenshots._responsive_views_for_preset(full_preset, meta)
+        assert [v.slug for v in full_views] == [
+            "overview",
+            "room",
+            "cross-vent",
+            "climate",
+            "maintenance",
+        ]
+        assert full_views[3].required_tags == (
+            "meltem-climate-matrix-card",
+            "meltem-heat-recovery-card",
+        )
+
+        # Multi-unit all-plain custom preset falls back to chart/room card tags.
+        plain_a = fixtures.get_fixture_preset("minimal").units[0]
+        plain_b = fixtures.FixtureUnitSpec(
+            key="hallway",
+            slave=3,
+            profile="ii_plain",
+            display_name="Hallway",
+            area_name="Hallway",
+            area_icon="mdi:door",
+            registers={},
+        )
+        all_plain = fixtures.FixturePreset(
+            name="plain-multi", description="plain", units=(plain_a, plain_b)
+        )
+        all_plain_views = capture_screenshots._responsive_views_for_preset(all_plain, meta)
+        assert all_plain_views[1].required_tags == ("meltem-room-card",)
+        assert all_plain_views[3].required_tags == ("meltem-climate-chart-card",)
+
+        # Multi-unit history curves on full preset include VOC, supply CO2, thermal power, and 5-unit totals.
+        full_curves = seeding.build_fixture_history_curves(full_preset, meta, 49)
+        assert full_curves["sensor.living_voc_supply"](48) == 315
+        assert full_curves["sensor.living_voc_extract"](48) == 345
+        assert full_curves["sensor.living_co2_supply"](48) == 430
+        assert full_curves["sensor.hall_exhaust"](48) == 10.4
+        assert full_curves["sensor.gw_supply"](48) == 40 + 25 + 35 + 30 + 20
+        assert full_curves["sensor.gw_extract"](48) == 40 + 25 + 35 + 35 + 20
+        assert full_curves["sensor.gw_delta"](48) == -5
+        assert full_curves["sensor.gw_hrv_power"](48) > 0
+
+        # Minimal preset required entity counts do not wait on humidity/CO2/HRV sensors.
+        minimal_preset = fixtures.get_fixture_preset("minimal")
+        assert dict(seeding._required_initial_entity_counts(minimal_preset)) == {
+            "exhaust_temperature": 1,
+            "total_supply_air_flow": 1,
+        }
+        assert dict(seeding._required_post_config_entity_counts(minimal_preset)) == {
+            "days_until_filter_change": 1,
+        }
+        # Full preset waits for enabled external-input and gateway thermal power entities.
+        full_post_counts = dict(seeding._required_post_config_entity_counts(full_preset))
+        assert full_post_counts["external_control_input_level"] == 1
+        assert full_post_counts["total_heat_recovery_power"] == 1
+
+    async def test_apply_post_setup_fixture_states_transitions_states_preset(self) -> None:
+        from unittest.mock import MagicMock
+
+        from custom_components.meltem_ventilation.const import (
+            PRESET_MODE_CODE_INTENSIVE,
+            REGISTER_SUPPLY_MODE_STATUS,
+        )
+        from tools._screenshots import fixtures, seeding
+        from tools.mock_gateway import RtuTcpMockGateway
+
+        states_preset = fixtures.get_fixture_preset("states")
+        gateway = RtuTcpMockGateway(
+            states_preset.unit_profiles,
+            register_maps=[fixtures.build_fixture_register_map("states", initial_setup=True)],
+        )
+        assert gateway.model.paired == [2, 3, 4]
+        assert gateway.model.peek(2, REGISTER_SUPPLY_MODE_STATUS)[0] == 140
+
+        fake_client = MagicMock()
+        fake_client.http_json = AsyncMock(
+            return_value=[
+                {"entity_id": "switch.living_intensive", "state": "on"},
+                {"entity_id": "binary_sensor.bathroom_reachable", "state": "off"},
+            ]
+        )
+        meta: capture_screenshots._DemoMetadata = {
+            "gatewayId": "gw-1",
+            "unitBySlave": {"2": "dev-2", "3": "dev-3", "4": "dev-4"},
+            "byDevice": {
+                "dev-2": {"intensive": "switch.living_intensive"},
+                "dev-4": {"connectivity": "binary_sensor.bathroom_reachable"},
+            },
+            "livingPath": "room-slave-2",
+        }
+
+        await seeding._apply_post_setup_fixture_states(
+            gateway, fake_client, states_preset, meta, timeout_s=5.0
+        )
+        assert gateway.model.peek(2, REGISTER_SUPPLY_MODE_STATUS)[0] == PRESET_MODE_CODE_INTENSIVE
+        assert gateway.model.paired == [2, 3]
+        assert not gateway.model.answers(4)
+
+        # Default preset has no post-setup transitions and does not poll HA states.
+        fake_client.http_json.reset_mock()
+        await seeding._apply_post_setup_fixture_states(
+            gateway, fake_client, fixtures.get_fixture_preset("default"), meta, timeout_s=5.0
+        )
+        fake_client.http_json.assert_not_awaited()
+
+    def test_modular_imaging_workers_picklable_and_facade_reexports(self) -> None:
+        from tools import _screenshots
+        from tools._screenshots import fixtures, imaging, seeding
+
+        assert capture_screenshots._encode_webp_and_audit_worker is (
+            imaging._encode_webp_and_audit_worker
+        )
+        assert capture_screenshots._reoptimize_webp_and_audit_worker is (
+            imaging._reoptimize_webp_and_audit_worker
+        )
+        assert pickle.loads(pickle.dumps(imaging._encode_webp_and_audit_worker)) is (
+            imaging._encode_webp_and_audit_worker
+        )
+        assert pickle.loads(pickle.dumps(imaging._reoptimize_webp_and_audit_worker)) is (
+            imaging._reoptimize_webp_and_audit_worker
+        )
+
+        # Verify key symbols remain re-exported identically across facade and package.
+        assert capture_screenshots.FixturePreset is fixtures.FixturePreset
+        assert capture_screenshots.FixtureUnitSpec is fixtures.FixtureUnitSpec
+        assert capture_screenshots.build_fixture_register_map is fixtures.build_fixture_register_map
+        assert capture_screenshots._build_demo_register_map is fixtures._build_demo_register_map
+        assert capture_screenshots._DemoClient is seeding._DemoClient
+        assert capture_screenshots._seed_recorder_history is seeding._seed_recorder_history
+        assert capture_screenshots._audit_dark_rgb is imaging._audit_dark_rgb
+        assert _screenshots.build_fixture_register_map is fixtures.build_fixture_register_map
+        assert _screenshots._encode_webp_and_audit_worker is imaging._encode_webp_and_audit_worker

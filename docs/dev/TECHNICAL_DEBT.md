@@ -42,13 +42,14 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 1. **Trust & room-card UX (`M`):** `UX-04` (confusing `Ist` vs. target airflow
    display, paired with `HW-16`) together with `UX-06` (two-slider layout in
    coupled mode) and `UX-03` (redundant link tooltips).
-2. **UI analysis foundation (`S`–`M`):** `TD-02` (mobile/tablet screenshots)
-   and `TD-04` (graded equipment-level fixtures) under `tmp/` to feed `TD-06`
-   (holistic dashboard UX review), `UX-01`, `UX-02`, and `UX-05`.
+2. **Holistic dashboard UX review (`M`):** `TD-06` using the responsive &
+   graded debug screenshot matrix (`make screenshots-debug` under
+   `tmp/screenshots-debug/`) to evaluate `UX-01`, `UX-02`, and `UX-05` in
+   context.
 3. **Tooling & hygiene (`S`–`M`):** `TD-12` (Home Assistant `2027.1`
-   frontend/API compatibility review) and remaining `TD-14` splits
-   (`climate_chart_card.test.ts`, `tools/capture_screenshots.py`; `test_tools.py`
-   is done).
+   frontend/API compatibility review) and the remaining `TD-14` split
+   (`climate_chart_card.test.ts`; `test_tools.py` and
+   `tools/capture_screenshots.py` are done).
 4. **Frontend card architecture (`M`):** `TD-13` (shared `MeltemWidgetCard`
    base class across all 9 Lit cards to eliminate duplicated lifecycle,
    `setConfig`, navigation, and `hass`-reactivity boilerplate).
@@ -61,10 +62,8 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 
 | ID | Area | Item | Effort | Risk | Notes |
 | --- | --- | --- | --- | --- | --- |
-| [`TD-02`](#td-02--always-capture-mobile-and-tablet-screenshots-for-ui-analysis) | Tooling / UI | Extend responsive mobile/tablet screenshot capture for UI analysis | `S`–`M` | Low | ex `TODO-19`; kraut-control `TD-41` |
-| [`TD-04`](#td-04--screenshot-fixtures-for-different-equipment-levels-debugging-only) | Tooling / UI | Add graded equipment-level screenshot fixtures (debugging only) | `M` | Low | ex `TODO-25`; extends `TD-02`; kraut-control `TD-43` |
 | [`TD-05`](#td-05--slow-initialization-on-a-medium-sized-installation) | Runtime / Startup | Investigate slow initialization on medium-sized installations | `S` | Low | ex `TODO-27`; needs user timings; kraut-control `TD-44` |
-| [`TD-06`](#td-06--holistic-dashboard-ux-review) | Dashboard / UX | Holistic dashboard UX review across views and subviews | `M` | Low | ex `TODO-31`; builds on `TD-02`, `TD-04` |
+| [`TD-06`](#td-06--holistic-dashboard-ux-review) | Dashboard / UX | Holistic dashboard UX review across views and subviews | `M` | Low | ex `TODO-31`; use `make screenshots-debug` |
 | [`TD-07`](#td-07--learn-more-about-the-gateway-and-unit-settings-schedules-etc--reverse-engineering-status) | Protocol / RE | Reverse-engineering status for gateway & unit settings (schedules etc.) | `L` | Medium | ex `TODO-32`; see `SETTING_RE_BACKLOG.md` |
 | [`TD-08`](#td-08--low-level-feature-inventory-with-ratings-applies-to-both-repos) | Product / Docs | Pending review task: low-level feature inventory with ratings | `M` | Low | ex `TODO-33`; kraut-control `TD-46` |
 | [`TD-09`](#td-09--shortcut-configuration-in-the-shadow-ranges-511xx--520xx) | Protocol / RE | Shortcut configuration in shadow ranges `511xx` / `520xx` | `S` | Low | ex `TODO-1`; RE interest only |
@@ -72,7 +71,7 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | [`TD-11`](#td-11--name-the-app-programs-and-the-time-program-state) | Protocol / State | Decode app programs (`3/226`, `3/231`, `2/224`) & time-program state (`41106`) | `S`–`M` | Low | ex `TODO-8`; waits for `H-13` / `HW-13` |
 | [`TD-12`](#td-12--home-assistant-20271-compatibility-review-frontend-state-model--skeleton-overlay) | HA Core / Frontend | Home Assistant `2027.1` review (`set hass()` state model, `ha-skeleton-overlay`, API deprecations) | `S`–`M` | Low–Medium | kraut-control `TD-40` counterpart |
 | [`TD-13`](#td-13--shared-base-class-for-the-9-lit-frontend-cards) | Frontend / Arch | Extract shared `MeltemWidgetCard` base class for duplicated lifecycle, `setConfig`, navigation & `hass` reactivity | `M` | Low–Medium | Deduplicates 9 cards; eases `TD-12` & future cards |
-| [`TD-14`](#td-14--split-oversized-test-and-tooling-monoliths) | Tests / Tooling | Split `climate_chart_card.test.ts` (~6.7k L) and modularize `tools/capture_screenshots.py` (`test_tools.py` split done) | `S`–`M` | Low | `test_tools.py` split into 6 per-domain modules |
+| [`TD-14`](#td-14--split-oversized-test-and-tooling-monoliths) | Tests / Tooling | Split `climate_chart_card.test.ts` (~6.7k L) and optional card render splits (`test_tools.py` & `capture_screenshots.py` done) | `S` | Low | `test_tools.py` split into 6 modules; `capture_screenshots.py` into `tools/_screenshots/` |
 
 ### UX Defects (`UX`)
 
@@ -88,101 +87,6 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 ---
 
 ## Open Technical Debt (`TD`)
-
-### TD-02 — Always capture mobile and tablet screenshots for UI analysis
-
-- **Priority:** medium · **Effort:** `S`–`M` · **Risk:** Low · **Status:** open, working agreement plus tooling check *(formerly `TODO-19`)*
-- **Evidence:** `tools/capture_screenshots.py` (`_capture_responsive_views`), `Makefile` (`screenshots`)
-
-Finding:
-
-- Working agreement (user, 2026-12-26, both repositories): UI analysis should
-  always include mobile and tablet screenshots, not only desktop.
-- `tools/capture_screenshots.py` (`make screenshots`) captures desktop
-  viewports (`VIEWPORT_MAIN` 1320, `VIEWPORT_ROOM` 1280, `VIEWPORT_CLIMATE`
-  1320, `VIEWPORT_DEVICE` 1200, `VIEWPORT_DIALOG` 1000, and so on) for the
-  README and docs.
-- A responsive mode already exists but is opt-in: `--responsive-dir DIR`
-  (`_capture_responsive_views()`) captures `mobile-360`, `mobile-390`
-  (only overview and room), and `tablet-768` for the overview, one room,
-  cross-ventilation, climate, and maintenance views, and runs the horizontal
-  overflow audit over the Meltem cards. Gaps for analysis purposes: no
-  412px (common Android width) and no tablet landscape or 10" wall-tablet
-  size (about 1024–1280 wide), no dialogs/lightboxes or card states other than
-  the default demo state (write pending, offline, frost protection, intensive,
-  split vs. coupled), and the output is not part of a regular workflow
-  (`make screenshots` alone produces none).
-- Related open items that depend on width: `UX-01`, `UX-02`, `UX-06`,
-  [IDEAS.md #7](IDEAS.md#7-house-in-the-middle-airflow-graphic), and the
-  history chart layout in general. Counterpart in kraut-control: `TD-41`.
-
-Assessment (score `A-`): high leverage for every future UI item; mostly
-extending an existing mode. The images are for analysis, so they belong in an
-untracked directory (`tmp/` is git-ignored), not in `docs/images/`.
-
-Open questions:
-
-- Which breakpoints are the standard set (360, 390, 412, 768, 1024, 1280)?
-- Should responsive capture become a default (`make screenshots-responsive`)
-  or stay an option?
-- Which states beyond the default demo state must be captured?
-
-### TD-04 — Screenshot fixtures for different equipment levels (debugging only)
-
-- **Priority:** medium · **Effort:** `M` · **Risk:** Low · **Status:** open (extends `TD-02`) *(formerly `TODO-25`)*
-- **Evidence:** `tools/capture_screenshots.py`, `tools/mock_gateway.py`, `const.py` (`PROFILE_METADATA`)
-
-Finding:
-
-- `tools/capture_screenshots.py` runs a deterministic demo with `RtuTcpMockGateway`
-  and three units: living room `ii_fc` (M-WRG-II with humidity and CO2),
-  bedroom `ii_f` (M-WRG-II with humidity), and bathroom `s_f` (M-WRG-S with
-  humidity). All three have at least a humidity sensor, all are paired, and
-  there is one gateway.
-- `PROFILE_METADATA` knows seven profiles: `s_plain`, `s_f`, `s_fc`, `ii_plain`,
-  `ii_f`, `ii_fc`, and `ii_fc_voc`. Not covered by the demo: units without any
-  sensors (`s_plain`, `ii_plain`), the fully equipped unit with VOC
-  (`ii_fc_voc`), a single-unit installation (no house card, no
-  cross-ventilation, no unit selector or house scope in the history chart),
-  installations with 4+ climate units (the matrix card threshold
-  `_CLIMATE_MATRIX_THRESHOLD`, unit pills vs. select in the history chart,
-  see `UX-02`), units without temperature sensors (excluded from the house
-  curves, see [IDEAS.md #6](IDEAS.md#6-whole-house-temperature-view-in-the-ventilation--climate-history-chart)),
-  and optional features such as thermal power/energy entities, 230 V external
-  input, or sensor-controlled modes.
-- Cards show different structures depending on capabilities (metric tabs in
-  the history chart, humidity/CO2 curves in `meltem-unit-settings-card`,
-  sensor-control options, `supports_hrv`), so layout issues such as `UX-01`
-  (tab widths) or `UX-06` can look different on a minimal unit than on the
-  fully equipped one.
-
-User statement (2026-12-27): screenshots with different equipment levels would
-be useful, for example a fully configured device vs. minimal equipment; **for
-debugging only, like the mobile screenshots (`TD-02`), not for the archive**
-(output under the git-ignored `tmp/`, not `docs/images/`).
-
-Follow-up (user, 2026-12-27): several graded equipment levels, not only a
-minimal and a maximal one. Axes along which levels could be graded: *model*
-(`M-WRG-S` vs. `M-WRG-II`, rated maximum `97` vs. `100 m³/h`), *sensors*
-(none, humidity, humidity + CO2, + VOC), *number of units* (1, 2, 3, 4+, 6;
-thresholds for the house card, cross-ventilation, matrix card, unit pills),
-*pairing* (paired vs. unpaired units), *optional entities* (thermal
-power/energy, 230 V external input, sensor-controlled modes), *gateway*
-(single, multiple, offline), and *states* (offline, frost protection,
-intensive, write pending/failed, stale measurements). Counterpart in
-kraut-control: `TD-43`.
-
-Assessment (score `A-`): inexpensive and likely to expose real bugs in the
-most common setup (a single unit or a base model without sensors); variants
-multiply with viewports (`TD-02`) and themes, so the number of fixtures needs
-a deliberate limit.
-
-Open questions:
-
-- Which equipment axes matter most: sensors (none, humidity, CO2, VOC), number
-  of units (1, 3, 6), model (S vs. II), paired vs. unpaired, extra entities?
-- Should variants and states (offline, frost protection, write pending) share
-  one parametrized mechanism with the responsive capture?
 
 ### TD-05 — Slow initialization on a medium-sized installation
 
@@ -278,8 +182,9 @@ Finding:
   [IDEAS.md #10](IDEAS.md#10-cross-ventilation-scenarios-guards-and-recommendations-idea-collection)),
   support links placement ([IDEAS.md #13](IDEAS.md#13-subtle-donationsupport-links-in-the-dashboard-as-in-kraut-control)),
   subtle animation polish ([IDEAS.md #4](IDEAS.md#4-subtle-motion-spinning-fan-icon-and-other-ux-animations)),
-  and mobile/tablet and equipment-level screenshots as an analysis basis
-  (`TD-02`, `TD-04`).
+  and mobile/tablet plus graded equipment-level debug screenshots
+  (`make screenshots-debug` under `tmp/screenshots-debug/`) as an analysis
+  basis.
 
 Assessment (score `B`):
 
@@ -294,10 +199,12 @@ Assessment (score `B`):
 - Cons / risks: broad scope with no clear end unless limited (which user
   scenarios, which setups, which viewports); findings can conflict with
   current per-card decisions; the result is only useful if it leads to a
-  prioritized list; depends on screenshots of different equipment levels and
-  viewports (`TD-02`, `TD-04`) and on real usage by more than one user.
-- Review inputs that exist or are easy to obtain: screenshot tool with
-  responsive mode, UI style guide, tab structure above.
+  prioritized list; depends on reviewing screenshots across equipment levels
+  and viewports (available via `make screenshots-debug` under
+  `tmp/screenshots-debug/`) and on real usage by more than one user.
+- Review inputs that exist or are easy to obtain: `make screenshots-debug`
+  (responsive breakpoints + graded fixtures), UI style guide, tab structure
+  above.
 
 Open questions:
 
@@ -598,8 +505,8 @@ Assessment:
 
 ### TD-14 — Split oversized test and tooling monoliths
 
-- **Priority:** low · **Effort:** `S`–`M` · **Risk:** Low · **Status:** open, partially resolved (emerged from full codebase audit)
-- **Evidence:** `frontend/tests/climate_chart_card.test.ts` (`~6,700 L`), `tools/capture_screenshots.py` (`~2,300 L`) *(resolved: `tests/components/meltem_ventilation/test_tools.py` split into 6 per-domain modules)*
+- **Priority:** low · **Effort:** `S` · **Risk:** Low · **Status:** open, partially resolved (emerged from full codebase audit)
+- **Evidence:** `frontend/tests/climate_chart_card.test.ts` (`~6,700 L`) *(resolved: `tests/components/meltem_ventilation/test_tools.py` split into 6 per-domain modules; `tools/capture_screenshots.py` modularized into `tools/_screenshots/`)*
 
 Finding:
 
@@ -609,18 +516,20 @@ Finding:
   `test_tool_codegen.py`, `test_tool_workflow.py`, and
   `test_tool_screenshots.py`, sharing `_tool_helpers.py`), matching
   `test_mock_gateway.py` and `test_deploy_ha.py`.
+- `tools/capture_screenshots.py` has been modularized into
+  `tools/_screenshots/` (`fixtures.py`, `seeding.py`, and `imaging.py`),
+  leaving `tools/capture_screenshots.py` as a focused CLI entrypoint and
+  Playwright capture orchestrator.
 - `frontend/tests/climate_chart_card.test.ts` (~6,700 lines) still tests 6
   separate source modules (`logic`, `series`, `scrub`, `plot`, `chrome`,
-  `card`) in one file.
-- `tools/capture_screenshots.py` (~2,300 lines) still mixes HA demo seeding,
-  Playwright capture orchestration, and image/layout audits in one module.
+  `card`) in one file, alongside optional render-submodule splits for large
+  cards (`room-card.ts`, `cross-vent-card.ts`).
 
 Next step:
 
 - Split `climate_chart_card.test.ts` along the existing
-  `logic`/`series`/`scrub`/`plot`/`card` boundaries when convenient, and
-  modularize `tools/capture_screenshots.py` when implementing `TD-02` /
-  `TD-04`.
+  `logic`/`series`/`scrub`/`plot`/`card` boundaries (and optionally extract
+  card render helpers) when convenient.
 
 ---
 
