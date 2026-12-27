@@ -91,9 +91,9 @@ independent single-register reads only while enabled and single-register FC06
 writes with post-write settle and readback confirmation, sharing the gateway
 lock and transport rate limit. At most one such room read is added per
 scheduler tick; disabled entities trigger none. Integration service actions
-(`services.py`, `services.yaml`) are registered in `async_setup` and write
-explicit `m³/h` targets in one Mode-1/3/4 commit per unit via
-`coordinator.async_set_airflow`.
+(`services.py`, `services.yaml`) are registered in `async_setup`; the airflow
+actions (`set_airflow`, `set_cross_ventilation`) write explicit `m³/h` targets
+in one Mode-1/3/4 commit per unit via `coordinator.async_set_airflow`.
 The CO2/VOC measurements use ppm and normal air-quality polling. Supply-air
 CO2 (`41012`) and extract-air VOC (`41008`) exist only on the VOC profile,
 where they are decoded from the `41006..41013` block it reads anyway; the
@@ -254,7 +254,8 @@ Assistant's `modbus` integration for one `ModbusUnit` per Modbus address:
   silent unit over TCP can take 5 s per attempt
 - the config flow reads the unit list and probes every unit on one temporary
   link, so the endpoint is opened once per step
-- when changing a loaded network connection, the coordinator holds its gateway
+- when changing a loaded network connection (or switching between serial paths
+  that resolve to the same device), the coordinator holds its gateway
   lock while disconnecting the old link and checking the replacement. This
   lets a single-client bridge accept the check; on failure the unchanged old
   connection is reopened by the next request. The link can be shared with
@@ -288,7 +289,7 @@ instance per gateway link):
 | `ModbusConnectionError` | pause reads for 5 s; for writes wait `TRANSPORT_RETRY_DELAY_SECONDS` (5 s), then retry once |
 | `ClientClosedError` | no retry |
 | other `ModbusExceptionError` | no retry; resets the counter |
-| `TRANSPORT_DISCONNECT_AFTER_TIMEOUTS` timeouts in a row, across all units, and no answer at all for `TRANSPORT_LINK_QUIET_SECONDS` | `disconnect()`; the next request reopens the link, and a new quiet window starts |
+| `TRANSPORT_DISCONNECT_AFTER_TIMEOUTS` timeouts in a row, across all units, and no answer at all for at least `TRANSPORT_LINK_QUIET_SECONDS` (`new_transport_policy` extends this to 20 s on network links) | `disconnect()`; the next request reopens the link, and a new quiet window starts |
 
 Over Modbus TCP through a separate bridge, `0x0A` and `0x0B` usually come from
 the bridge rather than the gateway, so a silent unit or an unplugged gateway
@@ -321,7 +322,8 @@ stale answers remain possible. See HW-7.
 An exception response is not retried immediately by the transport. For a
 polled component, `AcknowledgeError` (`0x05`) starts a per-slave/component
 backoff of 10, 20, 40, then at most 60 seconds. Optional room diagnostics
-(`fan_motor_hours` and the `401xx` RF registers) apply the same component
+(`fan_motor_hours` and the optional `401xx` RF diagnostic registers `40100`,
+`40103`, `40104`, `40109`) apply the same component
 backoff on any `ModbusExceptionError`, including `IllegalDataAddressError`
 (`0x02`), and do not mark `data_health` stale while they have never succeeded.
 The next due read retries the
@@ -395,7 +397,7 @@ How the hardware findings are implemented now:
 | 32-bit values are word-swapped | `word_order="little"` on `float32` and `uint32` fields |
 | Mode writes only take effect after `41132` | `Command` component, written last in every mode and preset sequence |
 | Discovery runs on the gateway's own unit 1 | `MeltemGateway` in `device/device.py` |
-| A silent unit must not drag down the others | per-job skip in `MeltemModbusClient._poll` and `_read_mode_block`, quiet window in `TransportPolicy`, `SILENT_ROOM_POLL_SECONDS` in the coordinator |
+| A silent unit must not drag down the others | per-job skip in `MeltemModbusClient._poll` and `_read_mode_block`, quiet window in `TransportPolicy`, `SILENT_ROOM_POLL_SECONDS` in `polling.py` |
 
 ## Discovery model
 
@@ -416,13 +418,15 @@ The values seen on the tested gateway are in
 
 The integration uses a serialized scheduler with an adjustable maximum
 read-request rate. The shared `TransportPolicy` enforces the limit across
-all units; the coordinator owns the gateway lock, job-start pacing, backoff,
-and write sequences. The parts without Home Assistant state live in their
-own modules:
+all units; the coordinator owns the gateway lock, poll ticks, and state
+dispatch, delegating scheduling, writes, and on-demand reads to focused
+modules:
 
 | Module | Content |
 | --- | --- |
-| `polling.py` | job groups, their intervals, job planning and selection |
+| `polling.py` | job groups, intervals, `PollScheduler` job planning/selection, rate spacing, and gateway backoff |
+| `write_controller.py` | `WriteController` serialized writes, optimistic overlays, and readback orchestration |
+| `gateway_reads.py` | `OnDemandReads` and `OptionalGatewayRead` for optional gateway and room reads |
 | `read_health.py` | freshness, availability, and staleness of a read group |
 | `levels.py` | supply/extract targets of a unit and their tolerances |
 | `overlay.py` | pending values shown until a readback confirms them |
@@ -447,8 +451,8 @@ Current design:
 - setup starts a background refresh as before; startup uses the existing
   compact jobs instead of a full scan of all rooms in one coordinator refresh
 - the first pass reads airflow for each supported room first, followed by
-  status, temperature, filter, hours, and control settings; each job publishes
-  its state immediately, and unattempted groups remain unknown
+  status, RF diagnostics, temperature, filter, hours, and control settings; each
+  job publishes its state immediately, and unattempted groups remain unknown
 - pending first-pass jobs alternate with overdue jobs of already-read groups
   when both are available, so slower startup groups progress without blocking
   all periodic airflow reads; first-pass jobs are rescheduled from completion
@@ -506,22 +510,25 @@ Current design:
   pymodbus client's default `retries=3` had turned one unanswered register
   into about eight timeouts
 
-Current job groups:
+Current job groups (`polling.JOB_GROUPS`):
 
-- `flow`: airflow values
-- `flow_control`: mode and airflow controls
-- `status`: fault, frost, and RF status
-- `temperature`: temperatures, plus humidity, CO2, and VOC values in their
-  own read-health group `air_quality`, so that a refused air-quality read
-  leaves the temperatures available
-- `filter`: filter values
-- `hours`: operating hours and software version
-- `control_settings`: humidity and CO2 settings
+- `flow`: measured airflow (`flow`), plus read-only mode status
+  (`flow_control` and `intensive` read-health groups)
+- `status`: fault, frost, and RF communication status (`status`)
+- `rf`: optional bridge-local RF diagnostics (`rf_last_seen`, `rf_signal`,
+  `device_fault`, and `value_error` read-health groups)
+- `temperature`: temperatures (`temperature`), plus humidity, CO2, and VOC
+  values in their own read-health group `air_quality`, so that a refused
+  air-quality read leaves the temperatures available
+- `filter`: filter values (`filter`)
+- `hours`: operating hours and software version (`hours`), plus optional fan
+  motor hours (`fan_hours`)
+- `control_settings`: humidity and CO2 settings (`control_settings`)
 
 Current target intervals:
 
-- `flow` and `flow_control`: `10s`
-- `temperature` and `status`: `60s`
+- `flow`: `10s` (covers `flow`, `flow_control`, and `intensive`)
+- `status`, `rf`, and `temperature`: `60s`
 - `filter`, `hours`, and `control_settings`: `1h`
 
 These are target intervals, not throughput guarantees: at a low request rate
@@ -542,13 +549,14 @@ group does not clear that failure. Out-of-range hardware sentinels such as
 `239` or `32767` on humidity, CO2, and VOC registers (`PLAUSIBLE_RANGES`) only
 mean that one sensor reports nothing: that field becomes unknown instead of
 keeping a value that no longer tracks the room, it is logged at debug level,
-and the rest of the group stays healthy. When a sensor of the selected profile
-reports such a placeholder `MISSING_SENSOR_ISSUE_AFTER_READS` times in a row
-(about three minutes), `missing_sensors.py` raises a non-persistent fixable
-repair issue for that unit and sensor; `repairs.py` lets the user change the
+and the rest of the group stays healthy. When one or more sensors of the selected profile
+report such a placeholder `MISSING_SENSOR_ISSUE_AFTER_READS` times in a row
+(about three minutes), `missing_sensors.py` raises one grouped non-persistent
+fixable repair issue for that unit; `repairs.py` lets the user change the
 unit's profile directly from Repairs (with the same model-family mismatch
 confirmation as unit reconfigure), and the issue disappears once the unit
-reports a real value or the profile no longer expects the sensor. Only the
+reports real values for the affected sensors or the profile no longer expects
+them. Only the
 sensors that define a profile (`modbus_client.PROFILE_SENSORS`: both
 humidities, extract-air CO2, supply-air VOC) raise one. Supply-air CO2
 (`41012`) and extract-air VOC (`41008`) come only from the app's register map
@@ -572,10 +580,11 @@ alone is not a healthy reading. Existing confirmed failures and stale values
 continue to flag a problem during startup.
 
 Read-only entities are available only while their own group's last successful
-read is fresh. Bridge-local `401xx` RF diagnostic entities (`rf_last_seen`,
-`rf_signal`, `device_fault`, `value_error`) stay available while their
-gateway-side read group is fresh even during unit RF outages, and
-`modbus_slave_id` stays available as static configuration. Airflow uses a
+read is fresh. Bridge-local `401xx` RF diagnostic entities
+(`rf_last_seen_age_seconds`, `rf_signal_strength`, `device_fault`,
+`value_error_status`) stay available while their gateway-side read group is
+fresh even during unit RF outages, and `modbus_slave_id` and `app_setup_code`
+stay available as static/on-demand room sensors. Airflow uses a
 30-second freshness limit; other groups use three
 times their polling interval. Control entities (fans, selects, the intensive
 switch) stay available while the unit answers and report `unknown` values
@@ -613,7 +622,7 @@ during cancellation. After an interrupted flow-control write, directional and
 operating-mode changes that depend on the old state are refused until a later
 successful read of the group the unit's levels come from: the flow-control
 read, or, while the mode status map is not fresh, the airflow read
-(`coordinator._levels_reported_since`, following `levels.reported_levels`).
+(`write_controller._levels_reported_since`, following `levels.reported_levels`).
 Without that fallback a unit that refuses `41100..41102` would stay
 uncontrollable until a reload. An explicit balanced or unbalanced command can
 still be sent. Cancellation while merely waiting for the gateway lock leaves
@@ -637,9 +646,10 @@ again. The freshness limits of the read groups use the monotonic clock as well
 (`ReadHealth.last_success_monotonic`, `read_health.read_too_old`), so a forward
 jump, such as the first NTP sync of a host without a real-time clock, does not
 make every group stale until its next read. Write confirmation timeouts and
-health retention likewise prefer the monotonic clock (`started_monotonic`,
-`completed_monotonic`), falling back to wall-clock timestamps only when
-monotonic timestamps are absent; wall-clock times remain for displayed times.
+health retention likewise prefer the monotonic clock
+(`WriteConfirmation.started_monotonic`), falling back to the wall-clock
+timestamp (`started_at`) only when the monotonic timestamp is absent;
+wall-clock times remain for displayed times.
 
 `MeltemModbusClient.read_room` returns the new state together with a
 `ReadJobOutcome`: the groups it attempted and recorded, their errors, whether
@@ -718,6 +728,8 @@ both directions.
 
 Decision rules, in order:
 
+- airflow linked (`link_airflow` switch enabled): balanced write to both
+  directions
 - opposite direction unknown: a non-zero value is written balanced to both
   directions and reported as `last_write_fallback`; switching a single
   direction off is refused with `opposite_airflow_unknown`
@@ -734,7 +746,8 @@ re-sending the measured level would end a running sensor mode.
 ## Integration-like gateway benchmarks
 
 `tools/benchmark_integration_like.py` and `tools/count_requests.py` share the
-setup probe's two-value result. Supported entity keys follow the selected
+integration bootstrap and `UnitProbeResult` setup probe in
+`tools/_integration.py`. Supported entity keys follow the selected
 profile, including a `--profile` override, just as they do in the integration.
 
 An integration-like polling sample fails when a due group reports an error
@@ -818,9 +831,10 @@ and scales its exact raw value with the profile range. Keeping mismatches eligib
 stale mode/target read; the time limit stops the extra request once the write
 could no longer flag `data_health`. Once `41121` has been read, its exact
 value is carried forward across subsequent airflow polls as long as the unit
-remains in the same manual or off mode without an active preset and the coarse
-status target `41101` does not change, so the displayed fan target does not
-jump back to a 10 m³/h step after the confirmation window ends. While
+remains in manual mode without an active preset, the coarse status target
+`41101` does not change, and measured airflow does not indicate the unit
+returned to the coarse step after converging, so the displayed fan target does
+not jump back to a 10 m³/h step after the confirmation window ends. While
 intensive ventilation hides the base mode, the read is skipped, and an
 `unverifiable` write is judged by the first exact read after the override
 ends, provided that happens within the same window; otherwise it stays
@@ -909,7 +923,7 @@ only now and then.
 A read job changes the state of one unit only, so the listener update after it
 skips the entities of every other unit (`coordinator.room_updated`); gateway
 entities always update. Single-room write and overlay updates likewise notify
-only the affected unit and gateway entities (`_notify_room_updated`), while an
+only the affected unit and gateway entities (`_notify_room_listeners`), while an
 update after a failed coordinator refresh still reaches every entity. Diagnostics
 that age without a read, such as connectivity and the last Modbus answer, share
 one 10-second timer (`async_add_diagnostic_listener`) instead of one per
@@ -949,8 +963,10 @@ The product registers `40002` / `40011` / `40021`
 ([MELTEM.md](MELTEM.md#product-registers-and-readable-islands)) are the best
 current path to improve this. The [app catalog](APP_CATALOG.md#product-entries)
 provides a matching M-WRG-II identifier and an unverified M-WRG candidate.
-The integration displays these as hints and device model IDs but does not use
-them to select a profile.
+The integration displays these as hints and device model IDs, uses them to
+preselect the matching series and warn on a series mismatch
+(`flow_helpers.py`), and still requires user confirmation rather than selecting
+a profile automatically.
 
 That means:
 
@@ -1091,22 +1107,24 @@ instead of taking over the moved unit's subentry, device, and entities.
 
 - `new_units.py`: the coordinator reads the gateway's unit list about five
   minutes after startup and then hourly, as an `OptionalGatewayRead` without an
-  entity consumer, and raises `new_units_found` while the gateway reports
-  addresses that have no unit subentry. The profile cannot be detected
-  reliably, so units are never added without the user. This read uses
-  `discover_gateway_nodes(strict=True)`: a check the gateway does not answer
-  raises instead of returning an empty list, which would delete the issue and
-  with it the user's "Ignore".
+  entity consumer, and raises a fixable `new_units_found` issue (`repairs.py`,
+  `NewUnitsRepairFlow`) while the gateway reports addresses that have no unit
+  subentry. The profile cannot be detected reliably, so units are never added
+  without the user. This read uses `discover_gateway_nodes(strict=True)`: a
+  check the gateway does not answer raises instead of returning an empty list,
+  which would delete the issue and with it the user's "Ignore".
 - `missing_sensors.py`: see
   [Read health and write confirmation](#read-health-and-write-confirmation).
 
-Both are non-persistent and linked to the config entry, so Home Assistant
-removes them with the entry. Unloading the entry keeps them: deleting an issue
-would also delete the user's "Ignore", and reloads are frequent (every unit
-change or rescan). Instead, the first unit-list check after a start updates or
-removes the new-unit issue, and `MissingSensorIssues.restore` deletes
-missing-sensor issues of units or sensors that are no longer configured and
-takes over the active ones until a reading decides about them.
+Both are non-persistent and linked to the config entry (and, for
+`missing_sensors.py`, to the unit's config subentry), so Home Assistant
+removes them with the entry or subentry. Unloading the entry keeps them:
+deleting an issue would also delete the user's "Ignore", and reloads are
+frequent (every unit change or rescan). Instead, `NewUnitIssue.restore` drops
+newly configured addresses on startup before the first unit-list check updates
+or removes the new-unit issue, and `MissingSensorIssues.restore` migrates
+legacy per-sensor issues, deletes issues of units or sensors that are no longer
+configured, and takes over the active ones until a reading decides about them.
 
 ## Built-in Lovelace dashboard and custom cards
 
@@ -1134,10 +1152,13 @@ requiring no external HACS frontend resources:
   `custom_components/meltem_ventilation/frontend/subscriptions.py` coalesces
   coordinator room, overlay, write-confirmation, and diagnostic signals over a
   50 ms window, deduplicates semantic payloads with Blake2b (ignoring volatile
-  `server_now_utc`), and omits unchanged static `labels` after the initial push.
+  `server_now_utc`), and scopes pushes by update topic, config entry, and (for
+  single-room cards) unit key; static card labels live in per-card generated
+  TypeScript bundles rather than WebSocket payloads.
 - **Code-splitting & Card Picker metadata:** `frontend/build.mjs` compiles
   TypeScript + Lit into a tiny uncached strategy/lazy-shell entry bundle
-  (`meltem-ventilation-strategy.js`, ~6 KB, loaded with `?v=<manifest.version>`)
+  (`meltem-ventilation-strategy.js`, ~7.4 KB, loaded with
+  `?v=<manifest.version>-<sha256>`)
   and content-hashed immutable chunks under
   `custom_components/meltem_ventilation/frontend/bundle/chunks/` for all 9
   custom cards (`meltem-room-card`, `meltem-house-control-card`,
@@ -1156,8 +1177,9 @@ requiring no external HACS frontend resources:
   (`locale/{en,de}.json` → `frontend/src/generated/i18n/*.ts`) are kept in
   strict key and placeholder parity by `tools/sync_translations.py`
   (`make i18n-check`). Frontend checks (`make js-check` and `make test-browser`)
-  run Biome, `tsc --noEmit`, esbuild, Vitest (`>= 95 %` statements / `>= 88 %`
-  branches), and real Chromium layout/overflow tests at `360px` and desktop
+  run Biome, `tsc --noEmit`, esbuild, Vitest (per-file `>= 95 %` statements /
+  `>= 88 %` branches, stricter `>= 96 %` / `>= 90 %` on shared and logic
+  modules), and real Chromium layout/overflow tests at `360px` and desktop
   widths in Light and Dark themes. Visual and accessibility standards live in
   [UI_STYLE_GUIDE.md](UI_STYLE_GUIDE.md).
 
@@ -1248,8 +1270,8 @@ scheduler tests drive single steps of a real coordinator through the helpers in
 `common.py` (`run_job`, `run_tick`, `skip_startup`, `allow_next_read`), the one
 place that reaches into its internals for that.
 
-CI (`.github/workflows/ci.yml` and `.github/workflows/codeql.yml`) enforces
-the following jobs behind `CI Gate`:
+CI (`.github/workflows/ci.yml`) enforces the following jobs behind `CI Gate`,
+alongside the separate `.github/workflows/codeql.yml` workflow:
 
 - **Detect Changes & Hygiene:** runs `python3 -m tools.check_changed --hygiene`
   (verifying `codeql.yml`, 40-char commit-SHA pinning on all GitHub Actions,
@@ -1269,23 +1291,24 @@ the following jobs behind `CI Gate`:
   (`vitest.browser.config.ts`) checking Lit layout, RTL, hover states, and
   overflow at mobile and desktop widths.
 - **Hassfest, Marketplace Validation (HACS) & CodeQL:** manifest/translation
-  validation, HACS integration checks, and Python + JavaScript/TypeScript
-  CodeQL static analysis.
+  validation, HACS integration checks, and GitHub Actions, Python, and
+  JavaScript/TypeScript CodeQL static analysis (`codeql.yml`).
 
 ### Developer workflow & tooling
 
 Common local `Makefile` targets:
 
-- `make sync`: regenerates `ws_types.ts`, `translations/en.json`,
-  `frontend/src/generated/i18n/*.ts`, and the frontend bundle, then formats
-  Python and TypeScript.
+- `make sync`: regenerates `ws_types.ts`, `translations/en.json`, and
+  `frontend/src/generated/i18n/*.ts`, formats Python and TypeScript, and
+  rebuilds the frontend bundle.
 - `make check` / `make check-ai` / `make check-changed` / `make check-full`:
   parallel local CI mirrors (`check-ai` uses compact output, `check-changed`
   runs only affected scopes, `check-full` adds real-Chromium browser tests).
 - `make pre-push` / `make install-hooks`: 2–3 s sanity gate (`lint`, `hygiene`,
   `i18n-check`, `ws-types-check`, Biome, `build:check`).
 - `make ws-types` / `make ws-types-check`, `make i18n-sync` / `make i18n-check`,
-  `make hygiene`, `make js-check`, `make test-browser`, `make docs-lint`.
+  `make brand-assets` / `make brand-assets-check`, `make hygiene`,
+  `make js-check`, `make test-browser`, `make docs-lint`.
 - `make deploy-check` / `make deploy` / `make deploy-official`: safe local HA
   deploy, rollback, and official GitHub Release restore via `tools/deploy_ha.py`.
 

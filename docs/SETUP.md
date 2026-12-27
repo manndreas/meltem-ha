@@ -5,7 +5,7 @@ For installation and the initial setup steps, see the [README](../README.md).
 ## Identifying units
 
 During setup, the profile list shows each unit's App setup code when available
-and lists the sensors detected during probing (`rH`, `CO2`, `VOC`, `—` for no
+and lists the sensors detected during probing (`rH`, `CO2`, `VOC`, `–` for no
 optional sensors, or `?` if probing did not answer). Match the App setup code
 in parentheses to the code below the DataMatrix on the unit label (or in the
 Meltem app) to identify which Modbus address belongs to each physical unit.
@@ -28,12 +28,15 @@ when assigning devices to areas. If a code cannot be read, the name contains
 only the model family; duplicate initial names receive a numeric suffix.
 
 Each unit appears as its own entry under the gateway on the integration page.
-Rename devices like any other Home Assistant device; the new name is also
-shown when you change a profile later. Existing device names are not changed.
+Use **Add unit** on the integration page to add an unconfigured unit reported
+by the gateway, or **Change profile** on a unit to update its profile without
+rescanning. Rename devices like any other Home Assistant device; the new name
+is also shown when you change a profile later. Existing device names are not
+changed.
 
 ## Changing the gateway connection
 
-Choose `Reconfigure` in the integration entry menu to change the gateway
+Choose **Reconfigure** in the integration entry menu to change the gateway
 connection or switch between USB serial, RTU over TCP, and experimental Modbus
 TCP (MBAP). For USB serial connections, setup and reconfigure list detected
 local serial paths (preferring stable `/dev/serial/by-id/...` links) and also
@@ -47,27 +50,28 @@ Hostnames, including `.local` names, must be resolvable by the Home Assistant
 host. Raw RTU-over-TCP uses port `5020` by default; Modbus TCP/MBAP uses `502`.
 Automatic network discovery is not supported.
 
-The **RTU over TCP** option uses raw RTU frames; **Modbus TCP (MBAP)** uses
-MBAP framing. They are separate protocols and require a bridge that supports
-the selected one. The M-WRG Modbus bus itself is RTU, and the M-WRG-GW is not
-documented as a native Modbus TCP/MBAP server. A brief read-only MBAP
-comparison with a real gateway returned matching values, but later connections
-were refused; sustained operation and writes remain unverified. The
-integration's MBAP path and simulated bridge are tested in software, not with a
-real bridge in normal operation; see the
+The **RTU over TCP** option uses raw RTU frames; **Modbus TCP (MBAP,
+experimental)** uses MBAP framing. They are separate protocols and require a
+bridge that supports the selected one. The M-WRG Modbus bus itself is RTU, and
+the M-WRG-GW is not documented as a native Modbus TCP/MBAP server. A brief
+read-only MBAP comparison with a real gateway returned matching values, but
+later connections were refused; sustained operation and writes remain
+unverified. The integration's MBAP path and simulated bridge are tested in
+software, not with a real bridge in normal operation; see the
 [hardware notes](./dev/MELTEM.md#read-only-modbus-tcp-comparison-on-2026-11-03).
 On a separate MBAP-to-RTU bridge, set its response timeout to about 1 second;
-see [Diagnostics](DIAGNOSTICS.md#modbus-tcp-through-a-separate-bridge) for why.
-Network connections have no encryption or authentication: use them only on a
-trusted local network. Reports from users who test real bridges are welcome.
+see [Diagnostics](./DIAGNOSTICS.md#modbus-tcp-through-a-separate-bridge) for
+why. Network connections have no encryption or authentication: use them only on
+a trusted local network. Reports from users who test real bridges are welcome.
 
 ## Integration options
 
-Open the options via `Settings` -> `Devices & Services` -> `Meltem Modbus` ->
-`Configure`.
+Open the options via **Settings** → **Devices & services** → **Meltem Modbus** →
+**Configure**.
 
-- **Change request rate** adjusts the shared read-request cap. It defaults to
-  **4 requests per second** and can be set from **0.5 to 10**. See
+- **Change request rate** adjusts the shared read-request cap immediately
+  without reloading. It defaults to **4 requests per second** and can be set
+  from **0.5 to 10** in steps of **0.5**. See
   [polling and diagnostics](./DIAGNOSTICS.md) for details.
 - **Dashboard settings** toggles the built-in **Meltem** Lovelace sidebar
   dashboard on or off immediately without reloading the Modbus connection. See
@@ -75,9 +79,11 @@ Open the options via `Settings` -> `Devices & Services` -> `Meltem Modbus` ->
 - **Rescan gateway units** reads the gateway's unit list again: new units are
   added and moved units are updated, and the profiles of all units can be
   changed in the same step. If previously configured units are no longer
-  reported, you are asked whether to keep them (the safe default, for example
-  when a unit is temporarily switched off) or remove them together with their
-  devices and entities.
+  reported, you are asked whether to keep them (the safe default for unused
+  addresses, for example when a unit is temporarily switched off) or remove
+  them together with their devices and entities; missing units whose Modbus
+  address was reassigned to another detected unit are always removed to avoid
+  duplicate addresses.
 
 ## Screenshots
 

@@ -132,11 +132,19 @@ Source: `GW` 6.
   probes did not find a useful local control service; a later
   [hardware comparison](../MELTEM.md#read-only-modbus-tcp-comparison-on-2026-11-03)
   briefly obtained Modbus TCP reads before the port refused further
-  connections. Reliable local control remains unverified.
-- Gateway and units talk over 868.3 MHz radio. Every Modbus request to a unit
-  behind the gateway is therefore relayed over radio. That is consistent with
-  the slow, sequential gateway behaviour and with the timing questions in
-  [../HARDWARE_BACKLOG.md](../HARDWARE_BACKLOG.md) (HW-2).
+  connections. Reliable local LAN control remains unverified
+  ([../HARDWARE_BACKLOG.md](../HARDWARE_BACKLOG.md#hw-15--verify-reliable-modbus-tcpmbap-operation),
+  HW-15), so the integration marks its Modbus TCP/MBAP connection type as
+  experimental.
+- Gateway and units talk over 868.3 MHz radio. Writes and unit-side data
+  updates behind the gateway therefore cross that radio link, whereas
+  bridge-local `401xx` RF registers are answered by the gateway itself and
+  some reads may be served from a refreshed gateway snapshot
+  ([../MELTEM.md](../MELTEM.md#rf-age-and-potentially-cached-room-responses-on-2026-10-21)).
+  That radio hop is consistent with the slow, sequential gateway behaviour and
+  with the write-settle timing examined in
+  [../HARDWARE_BACKLOG.md](../HARDWARE_BACKLOG.md#hw-2--writes-block-the-whole-gateway-for-several-seconds)
+  (HW-2).
 - Up to 15 units per gateway is the documented upper bound for the unit count
   read from `43901`.
 - Without DHCP the gateway falls back to `192.168.0.207`. This helps when

@@ -24,7 +24,7 @@ Each unit's values are refreshed in groups:
 | --- | ---: |
 | Airflow and operating mode | 10 seconds |
 | Status flags (error, frost protection, RF communication) | 60 seconds |
-| RF last-seen age, RSSI, fault status, and value-error status | 60 seconds |
+| RF last-seen age, RF signal strength (RSSI), fault status, and value-error status | 60 seconds |
 | Temperatures and air-quality sensors (humidity, CO2, VOC) | 60 seconds |
 | Filter status and days until filter change | 1 hour |
 | Device and fan operating hours, firmware version | 1 hour |
@@ -55,8 +55,8 @@ all capable units.
 ## Read health and availability
 
 After three consecutive transport failures (timeouts or lost connections),
-polling backs off from 5 seconds and increases up to 60 seconds. A successful
-read resumes the normal schedule.
+polling backs off from 5 seconds, doubling up to 60 seconds. A valid gateway
+response resumes the normal schedule.
 
 Airflow data is considered stale after 30 seconds without a successful read;
 other groups become stale after three times their normal interval. Read-only
@@ -71,48 +71,49 @@ successful unit response.
 
 ## Diagnostic entities
 
-**Filter change due**, **Days until filter change**, and **Read health** are
+**Filter change due**, **Days until filter change**, and **Data health** are
 enabled diagnostic entities by default. **Operating hours**, **RF communication
-status**, **Modbus slave ID**, and **Modbus endpoint** remain disabled by
-default. **App setup code** is also
+status**, **Modbus slave ID**, and **Modbus endpoint** (on the gateway) remain
+disabled by default. **App setup code** is also
 disabled by default; enabling it reads the two identity registers `40000..40001`
 once for that entity load and exposes the R-code printed below the unit's
 DataMatrix. This is an app-setup identifier, not the manufacturer's serial
 number. It is not polled with room data. Firmware and hardware details are shown
 on the device card instead of as separate version sensors.
 
-**Fan operating hours**, **RF last-seen age**, and **RF RSSI** are also disabled
-by default. Device operating hours and fan operating hours are separate
-counters, both in hours. RF last-seen age reports the gateway's age value in
-seconds since the last RF reception, sampled about once a minute; it is not
-extrapolated locally. RSSI is decoded as a signed 16-bit value. Its displayed
-unit **dBm is provisional**: the upstream register map specifies the signed
-encoding but does not establish the physical unit for this register. See the
-[hardware observations](dev/MELTEM.md) for the measured values.
+**Fan operating hours**, **RF last-seen age**, and **RF signal strength** are
+also disabled by default. Device operating hours and fan operating hours are
+separate counters, both in hours. RF last-seen age reports the gateway's age
+value in seconds since the last RF reception, sampled about once a minute; it is
+not extrapolated locally. RF signal strength (RSSI) is decoded as a signed
+16-bit value. Its displayed unit **dBm is provisional**: the upstream register
+map specifies the signed encoding but does not establish the physical unit for
+this register. See the [hardware observations](dev/MELTEM.md) for the measured
+values.
 
 These RF and operating-hour room diagnostics use separate register reads and
 read-health groups; an unsupported diagnostic does not invalidate the existing
 measurements or controls. Their reads follow the normal supported-profile
 polling even when their entities are disabled; hiding them does not stop those
-reads. Because `401xx` RF diagnostics (**RF last-seen age**, **RF RSSI**,
-**Device fault**, and **Value error**) are served directly by the gateway, they
-stay available during a unit RF outage as long as the gateway keeps returning
-fresh reads for them; **Modbus slave ID** likewise stays available as static
-configuration.
+reads. Because `401xx` RF diagnostics (**RF last-seen age**, **RF signal
+strength**, **Device fault**, and **Value error**) are served directly by the
+gateway, they stay available during a unit RF outage as long as the gateway
+keeps returning fresh reads for them; **Modbus slave ID** and **App setup code**
+likewise stay available as static or one-shot diagnostics.
 
-**External control input airflow**, **switch-on delay**, and **run-on time**
-are configurable `number` entities for the unit's physical external control
-input. The manufacturer describes this as a mains-voltage input for a
-compatible switch, timer, motion detector, or similar accessory; an active
-input takes priority over Modbus commands. These entities read and write the
-configured parameters, **not** whether the input is currently active, and they
-do not switch the input itself.
+**External control input level**, **External control input switch-on delay**,
+and **External control input run-on time** are configurable `number` entities
+for the unit's physical external control input. The manufacturer describes this
+as a mains-voltage input for a compatible switch, timer, motion detector, or
+similar accessory; an active input takes priority over Modbus commands. These
+entities read and write the configured parameters, **not** whether the input is
+currently active, and they do not switch the input itself.
 
 The entities are disabled by default; enabling one reads only its own documented
 register (`42007`, `42008`, or `42009`), approximately once per hour, and
-writing a value normalizes it to the manufacturer step (`10 %` for airflow,
+writing a value normalizes it to the manufacturer step (`10 %` for the level,
 `1 min` for delays) and reads back the stored register. Disabling
-it stops those reads. Airflow is shown in percent and the delays in minutes;
+it stops those reads. The level is shown in percent and the delays in minutes;
 values outside the manufacturer register ranges are rejected. A failed or
 unsupported read does not make the room or other entities unavailable. A
 failed read is retried after one minute, then after two, four, and so on, up to
@@ -156,16 +157,19 @@ that unit itself (excluding bridge-local `401xx` RF diagnostics), not the time
 another unit was polled. It stays at the last successful
 time during an outage; it does not promise that every group is current.
 
-**Read health** stays available even when a unit or individual read group is
+**Data health** stays available even when a unit or individual read group is
 unavailable. It turns on when a read group is stale (three consecutive failed
-read jobs or its stale interval has elapsed), when the unit refused a group it
-has never delivered (for example a mode status the unit does not support), or
-while a recent command has
-failed, mismatched, or remained unconfirmed. Its attributes show details per
-group and for recent commands. It refreshes locally every 10 seconds, without
-extra Modbus requests, so stale readings, confirmation deadlines, and expired
-command warnings are reflected even while polling is paused. Before any unit
-state is known, it reports unknown rather than unavailable.
+read jobs or its stale interval has elapsed), when the unit refused a required
+group it has never delivered (for example a mode status the unit does not
+support; unsupported optional RF and fan-hour diagnostics do not trigger it), or
+while a recent command has failed, mismatched, or remained unconfirmed (pending
+commands become unconfirmed after 30 seconds, and unhealthy command outcomes
+flag **Data health** for 10 minutes). Its attributes show details per group and
+for recent commands and are excluded from the recorder. It refreshes locally
+every 10 seconds, without extra Modbus requests, so stale readings, confirmation
+deadlines, and expired command warnings are reflected even while polling is
+paused. Before any unit state is known, it reports unknown rather than
+unavailable.
 
 An interrupted command may already have reached the unit. It is marked
 unconfirmed, and direction or operating-mode changes that depend on the old
@@ -175,7 +179,7 @@ the next successful airflow read ends the refusal.
 
 ### Diagnostics download privacy
 
-The diagnostics download, System Health, and **Read health** error attributes
+The diagnostics download, System Health, and **Data health** error attributes
 redact the configured serial port or network host and R-codes, including
 R-codes in legacy unit previews and error messages. This does not change the
 saved configuration, device registry, or optional app setup code entity. Review
@@ -187,10 +191,13 @@ profile, and identity. Under `coordinator`, `next_poll_delay_seconds` is the
 time the scheduler waits after its current tick, `poll_scheduled` shows that
 the next tick is planned, and `write_confirmations` lists recent command
 outcomes per unit. Each room state also includes the last raw mode-status
-registers `41100..41102`, before mode decoding. Their `fresh` flag
-distinguishes a current successful mode read from retained older values; the
-accompanying flow-control read health records its last successful time. This
-adds no register reads.
+registers `41100..41102`, before mode decoding, without adding extra register
+reads during polling. Their `fresh` flag distinguishes a current successful mode
+read from retained older values; the accompanying flow-control read health
+records its last successful time. Generating the download itself also performs
+one live gateway unit-list scan for `coordinator.gateway_units` (bounded by a
+10-second timeout); if the scan fails or times out, the error is recorded under
+`coordinator.gateway_probe_error` and the download still completes.
 
 ### Repair notices
 
@@ -206,7 +213,8 @@ reload or check.
   to probe the new units and assign their profiles in one step (or use **Add
   unit** / **Rescan gateway units** on the integration page). The notice
   disappears once every reported unit is set up. A check the gateway does not
-  answer keeps the notice as it is and is repeated after a minute.
+  answer keeps the notice as it is and is retried after one minute, doubling up
+  to the hourly interval.
 - **Sensors of a unit are not reported**: the selected profile includes a
   humidity, extract-air CO2, or supply-air VOC sensor, but the unit reports
   that it has no reading for about three minutes in a row. Multiple missing
@@ -214,8 +222,8 @@ reload or check.
   sensor shows unknown meanwhile instead of its last value. Open the repair
   notice (or **Change profile** on the unit) to choose the profile matching the
   type plate; if the profile is already correct, close the dialog and ignore
-  the notice (the sensor may be faulty). The notice disappears with the next
-  real value.
+  the notice (the sensor may be faulty). The notice disappears once the affected
+  sensors report real values again.
 
 ### Gateway diagnostics
 
@@ -252,9 +260,13 @@ The gateway device provides these overview and diagnostic entities:
 Except for the connected-device count, RF statistics, uptime, and UTC clock reads described
 below, these entities use existing runtime data and do not send additional
 Modbus requests or discover units. Runtime diagnostics refresh locally every
-10 seconds as well as on coordinator updates, including during polling backoff.
-They remain visible when communication fails; the separately read count,
-RF statistics, uptime, and UTC clock become unavailable when stale.
+10 seconds as well as on coordinator updates, including during polling backoff
+(the cumulative counters refresh locally once a minute and on reset). Most
+runtime diagnostics remain visible when communication fails; the separately read
+count, RF statistics, uptime, and UTC clock become unavailable when stale, and
+**Total recovered heat energy** and **Total lost heat energy** become
+unavailable when no capable unit has available temperature and airflow data or
+when the latest coordinator update failed.
 
 **Modbus connection** detects recent gateway responses, not whether every unit behind
 it is reachable. A valid Modbus error response also proves that the link
@@ -279,9 +291,11 @@ and filter-change entities remain unchanged.
 
 ### Airflow totals
 
-The three gateway airflow aggregates expose `complete` and `unknown_units`. A missing,
+The three gateway airflow aggregates expose `complete` and `unknown_units` (and
+**Total heat recovery power** and **Total heat loss power** use the same
+attributes across capable `-F`, `-FC`, and `O/VOC-AUL` units). A missing,
 unavailable, or stale required value makes the total unknown, not zero or a
-partial sum. A known zero airflow is included. These attributes are excluded
+partial sum. A known zero airflow is included. Only `unknown_units` is excluded
 from the recorder.
 
 The totals use only configured units and their supported, available read
@@ -409,9 +423,9 @@ same scheduled job succeeds, only the failed group is counted. **Write command
 issues** counts a command once if it fails to send, has a mismatching readback,
 or remains unconfirmed; later status changes for the same command do not count
 it again. Attributes identify affected rooms, groups, issue types, and command
-keys. A component skipped during its `0x05` backoff keeps its previous read
-health and does not add another failed-group count until the next actual read
-attempt.
+keys. A component skipped during its backoff (such as after `0x05` or a refused
+optional or mode block) keeps its previous read health and does not add another
+failed-group count until the next actual read attempt.
 
 Counters are stored per config entry and include `period_started_at`. They are
 saved periodically and flushed when the entry unloads or Home Assistant stops.
@@ -419,8 +433,9 @@ A hard power loss can lose changes since the latest save. Enabling and pressing
 the gateway's **Reset diagnostic counters** button (or removing and re-adding
 the config entry) clears the counters and starts a new counter period. **Modbus
 link recycles** counts forced connection disconnects after at least three
-consecutive no-answer errors and at least ten seconds without any valid link
-response; it does not mean the physical gateway rebooted.
+consecutive timeouts or protocol errors (no-answer errors) and at least ten
+seconds for USB serial (twenty seconds for network connections) without any
+valid link response; it does not mean the physical gateway rebooted.
 
 ## A single unit is unavailable
 
@@ -428,7 +443,7 @@ After 120 seconds without a successful read, airflow polling for that unit is
 spaced to 60 seconds to reduce its load on the shared link; other units
 continue to be polled. The unit becomes available automatically after a
 successful read. Check its power supply and radio link to the gateway. The
-**Read health** attributes and diagnostics download show which reads failed.
+**Data health** attributes and diagnostics download show which reads failed.
 Home Assistant's system information page lists the last read error of each
 unit with its time under **Last read error per unit**; the diagnostics
 download has the same under `last_room_errors`. Both keep the error of a unit
@@ -480,7 +495,7 @@ With the `Terminal & SSH` add-on:
 ha core logs | grep meltem_ventilation
 ```
 
-The serial link itself is handled by Home Assistant's Modbus integration. To
+The Modbus link itself is handled by Home Assistant's Modbus integration. To
 see its traffic, enable debug logging in `configuration.yaml`:
 
 ```yaml

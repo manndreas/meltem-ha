@@ -18,8 +18,8 @@ not imply corresponding local Modbus registers.
 
 The original raw captures for the March/April 2026 experiments were local
 working files and are not archived in this repository. Their recorded
-measurements and interpretations are retained below. Selected October 2026
-evidence is preserved under [`measurements/`](measurements/).
+measurements and interpretations are retained below. Selected October and
+November 2026 evidence is preserved under [`measurements/`](measurements/).
 
 ## Current local conclusion
 
@@ -27,7 +27,10 @@ What is already clear:
 
 - runtime control over Modbus RTU via USB serial works; RTU over TCP is
   implemented but not yet tested with a real bridge
-  ([HW-11](HARDWARE_BACKLOG.md#hw-11--rtu-over-tcp-through-a-real-bridge))
+  ([HW-11](HARDWARE_BACKLOG.md#hw-11--rtu-over-tcp-through-a-real-bridge)),
+  and Modbus TCP/MBAP is implemented with sustained operation and writes still
+  unverified
+  ([HW-15](HARDWARE_BACKLOG.md#hw-15--verify-reliable-modbus-tcpmbap-operation))
 - app-side settings such as keypad airflow defaults and intensive ventilation
   parameters appear to remain effective offline later on the physical device
 - therefore the effective configuration is very likely persisted locally
@@ -608,7 +611,7 @@ Suggested workflow rules:
 For ranges outside the known families, `capture_setting_family --range`
 reads arbitrary register ranges (repeatable, `start:count` or `start-end`)
 instead of a family; `--compare-latest` then prints only the differences to
-the previous capture of the same ranges. Suggested order when a new clue
+the previous `custom` capture for that slave. Suggested order when a new clue
 justifies a search:
 
 1. higher holding-register windows on gateway `slave 1`

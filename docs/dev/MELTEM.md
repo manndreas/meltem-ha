@@ -1038,10 +1038,12 @@ The ioBroker script decodes sensor control from `41100=2` with subcodes `112`
 well as `0/0`. None of the six units was in sensor control during the captures.
 The app-started BOOST test above saw base mode `0/0/0` together with override
 mode/sub-mode `3/227`. The sensor subcodes fit the write values `112`, `144`,
-and `16` with bit `32` set. The integration additionally accepts `144` as CO2
-control, which ioBroker does not list. Any other subcode decodes to an unknown
-operating mode; the raw status is neither logged nor included in the
-diagnostics. Open checks are listed under HW-4 in
+and `16` with bit `32` set. The integration also accepts the additional
+subcodes listed by the Meltem app (`16` and `80` for automatic; `144` and
+`208` for CO2 control), which ioBroker does not list. Any other subcode decodes
+to an unknown operating mode without logging, while the raw `41100..41102`
+values are included in the diagnostics download as `mode_status_raw`. Open
+checks are listed under HW-4 in
 [HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md#remaining-validation).
 
 A user-authorized app test on slave `2` changed only the intensive run-on time
@@ -1069,7 +1071,9 @@ to see the range.
 
 The manuals only describe writing `41120..41124`. Reading them back is
 unreliable on the tested M-WRG-II units, which is why the integration reads the
-current state from `41100..41102` and uses the set registers for writes only:
+current state from `41100..41102` and uses the set registers for writes, apart
+from a single-register confirmation read of `41121` after a balanced airflow
+write:
 
 - before any write in a session, all six units answered the five-register and
   two-register reads at `41120` and single reads of `41121` / `41122` with

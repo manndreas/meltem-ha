@@ -4,7 +4,7 @@
 
 Many questions are already answered in the documentation:
 
-- **Something behaves unexpectedly:** Check read health, repairs, and
+- **Something behaves unexpectedly:** Check **Data health**, repairs, and
   troubleshooting in [Diagnostics & Polling](./docs/DIAGNOSTICS.md).
 - **Setup, gateway wiring, or profiles:** See the
   [Setup Guide](./docs/SETUP.md) and [Control Behavior](./docs/CONTROLS.md).
@@ -24,8 +24,8 @@ first, then use one of the templates:
 
 Please include enough detail to reproduce the problem:
 
-- Home Assistant and Meltem Modbus versions (shown under **Settings → Devices &
-  services → Meltem Modbus**)
+- Home Assistant version (**Settings → About**) and Meltem Modbus version
+  (**Settings → Devices & services → Meltem Modbus**)
 - Unit series (`M-WRG-S` or `M-WRG-II`) and the selected profile
 - Gateway connection type (USB serial, RTU over TCP, or Modbus TCP/MBAP)
 - Whether the issue happens during setup, discovery, reading, or writing
@@ -34,7 +34,7 @@ Please include enough detail to reproduce the problem:
 - What you expected to happen, what happened instead, whether it is
   reproducible, and whether it started after an update or configuration change
 - A diagnostics download (**Settings → Devices & services → Meltem Modbus → ⋮ →
-  Download diagnostics**). Serial ports, network hostnames, and unit app setup
+  Download diagnostics**). Serial ports, network hosts, and unit app setup
   codes (R-codes) are redacted automatically, but please review the file before
   attaching it.
 - A debug log excerpt covering the problem (see below)

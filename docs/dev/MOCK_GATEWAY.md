@@ -46,9 +46,10 @@ forwards requests to the raw RTU mock:
 ```
 
 The raw RTU endpoint listens on port `55020`; the simulated MBAP endpoint
-listens on port `1502`. In Home Assistant, choose **Modbus TCP (MBAP)** and
-connect to the latter. This exercises the integration's MBAP transport and a
-software RTU-to-MBAP bridge, but does not validate any physical bridge firmware.
+listens on port `1502`. In Home Assistant, choose **Modbus TCP (MBAP,
+experimental)** and connect to the latter. This exercises the integration's
+MBAP transport and a software RTU-to-MBAP bridge, but does not validate any
+physical bridge firmware.
 
 By default, the bridge leaves a request unanswered when the RTU side does not
 reply, so the integration sees a timeout. Most real MBAP-to-RTU bridges answer
@@ -65,10 +66,10 @@ simulation is not evidence that an M-WRG-S unit reports that value.
 
 In Home Assistant, add the integration with **RTU over TCP**, host
 `127.0.0.1`, and the raw endpoint port. With `--mbap-port`, you can instead
-choose **Modbus TCP (MBAP)** and use the MBAP endpoint port. Select the matching
-profile for each unit. The simulator prints each Modbus read, write, and
-injected fault; `Ctrl+C` stops it. The scripts in `tools/` also connect to
-either endpoint with `--port socket://127.0.0.1:55020` or
+choose **Modbus TCP (MBAP, experimental)** and use the MBAP endpoint port.
+Select the matching profile for each unit. The simulator prints each Modbus
+read, write, and injected fault; `Ctrl+C` stops it. The scripts in `tools/`
+also connect to either endpoint with `--port socket://127.0.0.1:55020` or
 `--port tcp://127.0.0.1:1502`.
 
 If Home Assistant runs in a container or on another host, bind to a reachable
@@ -86,13 +87,13 @@ no observation backs are marked as mock choices.
 
 | Behavior | Source |
 | --- | --- |
-| A unit answers only its readable register islands (`40000..40022`, `40024..40033`, `40041`, `40050..40051`, `40071`, `40100..40104`, `40109..40110`, `40120`, `40200..40209`, `41000..41034`, `41100..41113`, `42000..42009`). A block read that touches any other register fails as a whole with `0x02`. | [Product registers and readable islands](MELTEM.md#product-registers-and-readable-islands) |
+| A unit answers only its readable register islands (`40000..40022`, `40024..40033`, `40041`, `40050..40051`, `40071`, `40100..40104`, `40109..40110`, `40120`, `40200..40209`, `41000..41034`, `41100..41113`, `42000..42009`). A block read that touches any other register fails as a whole with `0x02`; writes outside those islands, `41120..41124`, and `41132` also return `0x02`. | [Product registers and readable islands](MELTEM.md#product-registers-and-readable-islands); write restriction is a mock choice |
 | The gateway (address `1`) answers only its MAC, clock, uptime, RF statistics, and unit list; other registers, such as `41998..42001`, return `0x02`. Writes to the gateway return `0x02`. | [Gateway registers and function codes](MELTEM.md#gateway-registers-and-function-codes) |
 | An address without a paired unit gets no reply, so its requests time out. | [Discovery and unit list](MELTEM.md#discovery-and-unit-list) |
 | The set registers `41120..41124` answer reads with `0x05` until they are written in the current gateway session; written ones read back. `41132` is never readable. | [Set-register readback](MELTEM.md#set-register-readback-at-4112041124) |
 | During an RF warm-up (`--warmup-seconds`, `reboot`, `warmup`), units answer `41000..41006`, `41009..41011`, and `41016..41021` with `0x05` while other blocks answer. | [Request pacing and block reads](MELTEM.md#request-pacing-and-block-reads), T-8 |
 | Writing `41132 = 0` commits the set registers to the status map `41100..41102` and the airflow `41020..41021`, optionally after `--settle-ms`. | [Operating mode and set registers](MELTEM.md#operating-mode-and-set-registers) |
-| Intensive (`41123 = 3`, `41124 = 227`) keeps running, also after switching off, until both registers are cleared; its status reads `3/227/227`. An intensive start from the app (`app ADDR intensive`) reads `0/0/0`. | [Read-only mode status](MELTEM.md#read-only-mode-status-at-4110041102), W-8 |
+| Intensive (`41123 = 3`, `41124 = 227`) keeps running, also after switching off, while both registers still hold `3`/`227` (clearing either ends it on commit); its status reads `3/227/227`. An intensive start from the app (`app ADDR intensive`) reads `0/0/0`. | [Read-only mode status](MELTEM.md#read-only-mode-status-at-4110041102), W-8; `3/227/227` is a mock choice |
 | Sensor control reports the written value with bit `32` set (`112`, `176`, `48`). | Community decode, see [Status values without hardware evidence](MELTEM.md#status-values-without-hardware-evidence) |
 | Uptime counts up from `12345` s and restarts at `0` after `reboot`; the UTC clock follows the host clock plus `clock OFFSET_S`. | Mock choice |
 | Quick-mode airflow: LOW 20, MEDIUM 30, HIGH 60, intensive 80 m³/h (capped at the profile maximum). | Mock choice; intensive ran at 80/80 m³/h in W-8 |
@@ -106,14 +107,16 @@ enough to imitate.
 
 ## Suggested smoke sequence
 
-1. Select both units during setup and finish the profile form. Confirm the
-   integration loads and creates sensor, binary sensor, fan, number, select,
-   and switch entities. Unit 2 has the CO2 and VOC entities, with supply-air
-   CO2 and extract-air VOC disabled by default; unit 3 has humidity entities.
+1. Confirm both discovered units appear in the setup profile form and finish
+   setup. Confirm the integration loads and creates sensor, binary sensor,
+   button (disabled by default on the gateway), fan, number, select, and switch
+   entities. Unit 2 has the CO2 and VOC entities, with supply-air CO2 and
+   extract-air VOC disabled by default; unit 3 has humidity entities.
 2. Set a fan level or select an operating mode. Confirm the terminal shows
-   writes to `41120..41124` ending with `41132 = 0`, and the readback of
-   `41121`. The mock commits the mode to `41100..41102` and the airflow to
-   `41020..41021` when it receives that final write.
+   writes to `41120..41124` ending with `41132 = 0`, plus a readback of
+   `41121` after a balanced manual airflow write. The mock commits the mode to
+   `41100..41102` and the airflow to `41020..41021` when it receives that final
+   write.
 3. Change a humidity or CO2 setting on unit 2. Confirm its `42000..42005`
    register write appears in the terminal.
 4. Download diagnostics. The configured host should be redacted. Check the
@@ -227,9 +230,9 @@ this:
 
 Units in the map are added or re-paired with the given profile; `"paired":
 false` keeps a unit configured but unlisted. A value overrides the register and
-makes it readable, even outside the islands above. `null` makes a register
-refuse with `0x02`. The unit list on the gateway always follows the paired
-units.
+makes it readable (and writable on units), even outside the islands above.
+`null` makes a register refuse with `0x02`. The unit list on the gateway always
+follows the paired units.
 
 Captures written by `tools.capture_setting_family`
 (`{"metadata": {"slave": N, ...}, "values": {...}}`) load the same way into the

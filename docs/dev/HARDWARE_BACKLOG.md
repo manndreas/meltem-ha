@@ -97,8 +97,8 @@ Tests: [W-8](LIVE_GATEWAY_TESTS.md#w-8--intensive-and-power-off),
 
 ### Candidate solutions
 
-- **A — clear on off only.** Prepend the `_CLEAR_INTENSIVE` writes to the
-  `off` branch of `write_operating_mode` and to `write_level(0)`. Smallest
+- **A — clear on off only.** Prepend the `mode_codec.CLEAR_INTENSIVE` writes to
+  the `off` branch of `write_operating_mode` and to `write_level(0)`. Smallest
   change, but adds two register writes to every power-off.
 - **B — clear on every direct airflow write.** Also covers manual and
   unbalanced writes. More consistent with `write_preset_mode`, which already
@@ -908,7 +908,7 @@ directions.
 Priority: medium
 Status: open
 Affected code: `modbus_client._read_mode_block`, `device/transport.py`,
-`coordinator._job_interval`
+`polling.PollJob.interval`
 
 ### Observation (HW-6)
 
@@ -1012,8 +1012,8 @@ as they are until measured:
 
 Each measurement is compared with a baseline taken with the pymodbus tools
 from before `4.0.0`
-([P-5](LIVE_GATEWAY_TESTS.md#p-5--baseline-worktree),
-[T-1](LIVE_GATEWAY_TESTS.md#t-1--baseline-with-the-pymodbus-tools)):
+([P-5](LIVE_GATEWAY_TESTS.md#p-5--baseline-worktree-completed),
+[T-1](LIVE_GATEWAY_TESTS.md#t-1--baseline-with-the-pymodbus-tools-completed)):
 
 1. Latency and timeout rate per scenario, compared with the baseline.
 2. Power off one unit: timeout or code 10/11, requests per job, and whether
@@ -1741,7 +1741,7 @@ Priority: medium
 Status: in progress (an `M-WRG-S/Z-T-F` refused the merged block; the user
 reports all sensors working again on 5.1.0, but T-12 validation remains open)
 Affected code: `device/components.AirQuality`, `device/components.ExtractAirQuality`,
-`device/components.SupplyAirQuality`, `device/device.MeltemRoomDevice`,
+`device/device.MeltemRoomDevice` (`supply_air_quality`),
 `modbus_client._due_fields`, `const.READ_GROUP_ENTITY_KEYS`
 
 ### Observation (HW-10)
@@ -1882,8 +1882,8 @@ the merged block on an `O/VOC-AUL` unit (step 1).
   as reliably as the split reads.
 - **B — restore the split reads for the affected variants** with components
   that cover only the registers of the fitted sensors (`ExtractAirQuality`
-  and `SupplyAirQuality`), as 4.6.1 did, if a variant refuses a register in
-  the block. Implemented for `-F` and `-FC` after the
+  and `MeltemRoomDevice.supply_air_quality`), as 4.6.1 did, if a variant
+  refuses a register in the block. Implemented for `-F` and `-FC` after the
   [field report](#field-report-on-2026-11-06).
 
 ---
@@ -2154,7 +2154,7 @@ Tests: [H-14](LIVE_GATEWAY_TESTS.md#h-14--silent-unit-and-40101).
   control entities unavailable and log it once, as for a unit that does not
   answer. This uses the existing status read and adds no request.
 - **C — B plus an `40100` age limit** (for example 10 minutes) as an earlier
-  warning in **Read health**, if `40100` proves to be a reliable age.
+  warning in **Data health**, if `40100` proves to be a reliable age.
 - **D — enable RF communication status by default** if B is not adopted, so
   users can at least see the condition.
 
