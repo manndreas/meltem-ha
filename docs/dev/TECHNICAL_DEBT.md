@@ -18,7 +18,7 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 
 - **ID namespaces (strictly monotonic — never reuse retired IDs):**
   - `TD-xx` — Architecture, tooling, CI, protocol decoding, reverse-engineering
-    status, and review tasks *(next free: `TD-12`)*
+    status, and review tasks *(next free: `TD-16`)*
   - `UX-xx` — Verified user-facing UI/UX defects and layout polish *(next free:
     `UX-07`)*
   - *(Items migrated from the retired `docs/dev/TODO.md` note their former
@@ -45,8 +45,13 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 2. **UI analysis foundation (`S`–`M`):** `TD-02` (mobile/tablet screenshots)
    and `TD-04` (graded equipment-level fixtures) under `tmp/` to feed `TD-06`
    (holistic dashboard UX review), `UX-01`, `UX-02`, and `UX-05`.
-3. **Tooling & hygiene (`S`–`M`):** `TD-01` (`ES2023` target/lib alignment) and
-   `TD-03` (extracting non-trivial inline workflow scripts into `tools/`).
+3. **Tooling & hygiene (`S`–`M`):** `TD-15` (shared `tools/_atomic_io.py`),
+   `TD-14` (`test_tools.py` split), `TD-01` (`ES2023` target/lib alignment),
+   `TD-03` (extracting non-trivial inline workflow scripts into `tools/`), and
+   `TD-12` (Home Assistant `2027.1` frontend/API compatibility review).
+4. **Frontend card architecture (`M`):** `TD-13` (shared `MeltemWidgetCard`
+   base class across all 9 Lit cards to eliminate duplicated lifecycle,
+   `setConfig`, navigation, and `hass`-reactivity boilerplate).
 
 ---
 
@@ -67,6 +72,10 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | [`TD-09`](#td-09--shortcut-configuration-in-the-shadow-ranges-511xx--520xx) | Protocol / RE | Shortcut configuration in shadow ranges `511xx` / `520xx` | `S` | Low | ex `TODO-1`; RE interest only |
 | [`TD-10`](#td-10--decode-product_id) | Protocol / Discovery | Verify `116819` / decode unknown `40002 PRODUCT_ID` values | `S` | Low | ex `TODO-2`; needs `M-WRG-S` hardware data |
 | [`TD-11`](#td-11--name-the-app-programs-and-the-time-program-state) | Protocol / State | Decode app programs (`3/226`, `3/231`, `2/224`) & time-program state (`41106`) | `S`–`M` | Low | ex `TODO-8`; waits for `H-13` / `HW-13` |
+| [`TD-12`](#td-12--home-assistant-20271-compatibility-review-frontend-state-model--skeleton-overlay) | HA Core / Frontend | Home Assistant `2027.1` review (`set hass()` state model, `ha-skeleton-overlay`, API deprecations) | `S`–`M` | Low–Medium | kraut-control `TD-40` counterpart |
+| [`TD-13`](#td-13--shared-base-class-for-the-9-lit-frontend-cards) | Frontend / Arch | Extract shared `MeltemWidgetCard` base class for duplicated lifecycle, `setConfig`, navigation & `hass` reactivity | `M` | Low–Medium | Deduplicates 9 cards; eases `TD-12` & future cards |
+| [`TD-14`](#td-14--split-oversized-test-and-tooling-monoliths) | Tests / Tooling | Split `test_tools.py` (~7k L) by tool and modularize oversized card/screenshot files opportunistically | `S`–`M` | Low | Improves focus & `pytest -n auto` balance |
+| [`TD-15`](#td-15--unify-atomic-file-write-helpers-in-tools) | Tooling / Security | Consolidate 5 separate atomic-write helpers in `tools/` into a shared `tools/_atomic_io.py` | `S` | Low | Prevents `fsync`/`chmod` & CodeQL drift |
 
 ### UX Defects (`UX`)
 
@@ -575,6 +584,128 @@ Next step:
   [HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105)
   candidate B (block `41100..41106`, benchmarked in T-13) instead of adding a
   separate request.
+
+### TD-12 — Home Assistant `2027.1` compatibility review (frontend state model & skeleton overlay)
+
+- **Priority:** medium · **Effort:** `S`–`M` · **Risk:** Low–Medium · **Status:** open (counterpart to kraut-control `TD-40`)
+- **Evidence:** `frontend/src/cards/*/*-card.ts` (`set hass`), `frontend/src/cards/lazy_wrappers.ts`, `frontend/src/cards/chrome.ts` (`.mv-skeleton`), `frontend/src/controllers/widget_data.ts`, `pyproject.toml`, `hacs.json`
+
+Finding:
+
+- Home Assistant `2027.1` introduces frontend runtime changes tracked in
+  kraut-control `TD-40` that also affect `meltem-ha`'s custom cards:
+  1. **State-update model (`frontend#57067`):** HA stops rebuilding the root
+     `hass` object on every state change while keeping a compatibility boundary
+     through the public `set hass()` setter for custom cards. All 9 Meltem
+     cards plus `lazy_wrappers.ts` use `set hass()` and read `hass.states` in
+     `_watchKey()` / render paths, which should remain compatible on standard
+     dashboards, but needs verification against real `2027.1` (especially
+     `WidgetDataController` watch keys, unit/locale reactivity, and cards
+     mounted in dialogs or popups).
+  2. **Card skeleton overlay (`#56106`):** HA wraps cards in
+     `ha-skeleton-overlay`, remembering previous dimensions. Interaction with
+     our lazy-loaded custom-element wrappers (`lazy_wrappers.ts`), our own
+     `.mv-skeleton` (`chrome.ts`), `getGridOptions()`, and screenshot captures
+     is unverified.
+  3. **Backend & platform APIs:** Static check confirms `meltem-ha` does **not**
+     import deprecated `climate` platform constants and only uses `<ha-card>`
+     and `<ha-icon>` (no private `<ha-*>` elements such as
+     `<ha-camera-stream>`). Still verify final `2027.1` release notes against
+     `homeassistant.components.modbus`, `lovelace`, `repairs`, and
+     `modbus-connection`.
+
+Next step:
+
+- Once Home Assistant `2027.1` ships, run the full Python + Vitest + Chromium
+  suite and a live/demo smoke test against `2027.1`, verify `ha-skeleton-overlay`
+  and `set hass()` behavior, and update `pyproject.toml` / `hacs.json` if
+  appropriate.
+
+### TD-13 — Shared base class for the 9 Lit frontend cards
+
+- **Priority:** medium · **Effort:** `M` · **Risk:** Low–Medium · **Status:** open (emerged from full codebase audit)
+- **Evidence:** `frontend/src/cards/*/*-card.ts`, `frontend/src/cards/shared.ts`, `frontend/src/cards/chrome.ts`, `frontend/src/controllers/{widget_data,card_width,escape}.ts`
+
+Finding:
+
+- Across the 9 Lit custom cards (`room`, `house`, `cross_vent`, `hrv`,
+  `climate_matrix`, `climate_chart`, `unit_settings`, `filters`,
+  `system_health`), identical lifecycle, reactivity, and safety boilerplate is
+  duplicated in every card:
+  - display-only `setConfig()` guards so layout-only YAML changes do not
+    trigger unnecessary WebSocket resubscriptions;
+  - `set hass()` forwarding, connection/language/temperature-unit reactivity,
+    and disconnect cleanup;
+  - safe internal navigation (`_safeInternalUrl` / `canNavigateRoom`);
+  - wiring of `WidgetDataController`, `CardWidthController`, `EscapeController`,
+    and `renderCardChromeState()`.
+- During the full codebase audit, the same defensive fixes had to be applied
+  7–9 times across individual cards. Six card files also exceed `1,445–2,057`
+  lines (`room-card.ts` `2,057 L`, `cross-vent-card.ts` `1,804 L`,
+  `climate-chart-logic.ts` `1,763 L`, `unit-settings-card.ts` `1,627 L`,
+  `house-card.ts` `1,536 L`, `system-health-card.ts` `1,501 L`).
+
+Assessment:
+
+- A thin shared base class (e.g. `MeltemWidgetCard<TConfig, TPayload> extends LitElement`)
+  or shared controller composition centralizes `setConfig`, `set hass`,
+  navigation safety, and chrome state handling in one place, reduces per-card
+  drift, and makes HA frontend migrations (`TD-12`) a single-point change.
+- Keep the eager entry bundle (`frontend/src/index.ts`) Lit-free so code
+  splitting into `bundle/chunks/` stays intact (guarded by
+  `build_pipeline.test.ts` and `test_metadata_and_translations.py`).
+- Splitting render submodules out of `room-card.ts` and `cross-vent-card.ts`
+  (following the `climate_chart` pattern) can be done opportunistically while
+  working on `UX-04` / `UX-06`.
+
+### TD-14 — Split oversized test and tooling monoliths
+
+- **Priority:** low · **Effort:** `S`–`M` · **Risk:** Low · **Status:** open (emerged from full codebase audit)
+- **Evidence:** `tests/components/meltem_ventilation/test_tools.py` (`~7,000 L`), `frontend/tests/climate_chart_card.test.ts` (`~6,700 L`), `tests/components/meltem_ventilation/test_deploy_ha.py` (`~5,000 L`), `tools/capture_screenshots.py` (`~2,300 L`)
+
+Finding:
+
+- `tests/components/meltem_ventilation/test_tools.py` (~7,000 lines) bundles
+  unit tests for ~12 unrelated CLI scripts (`sync_translations`,
+  `generate_ws_types`, `generate_brand_assets`, `capture_screenshots`,
+  `check_changed`, `ship_pr`, `raw_requests`, `scan_register_windows`,
+  `watch_register_changes`, `write_registers`, `capture_setting_family`,
+  `benchmark_*`, `count_requests`), while `test_mock_gateway.py` and
+  `test_deploy_ha.py` already have dedicated files.
+- `frontend/tests/climate_chart_card.test.ts` (~6,700 lines) tests 6 separate
+  source modules (`logic`, `series`, `scrub`, `plot`, `chrome`, `card`) in one
+  file.
+- `tools/capture_screenshots.py` (~2,300 lines) mixes HA demo seeding,
+  Playwright capture orchestration, and image/layout audits in one module.
+
+Next step:
+
+- Split `test_tools.py` into focused per-tool test modules (improves
+  readability, review speed, and `pytest -n auto` worksteal balance).
+- Split `climate_chart_card.test.ts` along the existing `logic`/`series`/`scrub`/`plot`/`card`
+  boundaries when convenient, and modularize `tools/capture_screenshots.py`
+  when implementing `TD-02` / `TD-04`.
+
+### TD-15 — Unify atomic file write helpers in `tools/`
+
+- **Priority:** low · **Effort:** `S` · **Risk:** Low · **Status:** open (emerged from PR #81 CodeQL audit)
+- **Evidence:** `tools/_ha_deploy/archives.py` (`write_atomic_archive`), `tools/capture_setting_family.py` (`write_json_atomic`), `tools/capture_screenshots.py` (`_write_bytes_atomic`), `tools/generate_brand_assets.py` (`_write_bytes_atomic`), `tools/generate_ws_types.py` (`_write_text_atomic`)
+
+Finding:
+
+- Five separate modules under `tools/` each implement their own sibling-temp
+  atomic write helper, with diverging behavior (`tempfile.mkstemp` vs.
+  `NamedTemporaryFile`, `os.fsync` present in some and absent in others, and
+  previously inconsistent `os.chmod` calls that triggered 4 high-severity
+  CodeQL `py/overly-permissive-file` alerts in PR #81).
+
+Next step:
+
+- Extract a small stdlib-only `tools/_atomic_io.py` providing
+  `write_bytes_atomic()` and `write_text_atomic()` (same-directory `mkstemp`
+  with `0o600` permissions, `flush()` + `os.fsync()`, atomic `replace()`, and
+  exception-safe temp cleanup), reuse it across all 5 tools, and cover edge
+  cases once in a focused unit test.
 
 ---
 
