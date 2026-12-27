@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import socket
-import sys
-import threading
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -21,25 +18,6 @@ from custom_components.meltem_ventilation.modbus_client import MeltemModbusClien
 from custom_components.meltem_ventilation.units import unit_subentry_data
 
 from .common import TEST_PORT, TEST_STABLE_PORT
-
-if sys.platform == "win32":
-    # The proactor event loop creates an AF_INET socketpair, which the harness's
-    # socket guard blocks. Only that loopback pair is let through; Linux uses a
-    # pipe there, so CI runs with the plain guard.
-    _real_socket = socket.socket
-    _real_socketpair = socket.socketpair
-    _socketpair_lock = threading.Lock()
-
-    def _loopback_socketpair(*args: Any, **kwargs: Any) -> tuple[socket.socket, socket.socket]:
-        with _socketpair_lock:
-            guarded_socket = socket.socket
-            setattr(socket, "socket", _real_socket)
-            try:
-                return _real_socketpair(*args, **kwargs)
-            finally:
-                setattr(socket, "socket", guarded_socket)
-
-    socket.socketpair = _loopback_socketpair
 
 
 @pytest.fixture(name="skip_settle_delays")

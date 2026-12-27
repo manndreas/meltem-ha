@@ -6,7 +6,6 @@ import asyncio
 import json
 from collections.abc import Mapping
 from dataclasses import replace
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -37,6 +36,7 @@ from custom_components.meltem_ventilation.modbus_client import placeholder_senso
 from custom_components.meltem_ventilation.models import ReadJobOutcome, RoomConfig
 from custom_components.meltem_ventilation.repairs import async_create_fix_flow
 from custom_components.meltem_ventilation.units import unit_subentry_data
+from tests._paths import REPO_ROOT
 
 _ROOM = RoomConfig(key="unit_1", name="Unit 1", profile="ii_fc", slave=2)
 _OTHER = RoomConfig(key="unit_2", name="Unit 2", profile="ii_f", slave=3)
@@ -80,9 +80,7 @@ def strings_issues_fixture() -> dict[str, object]:
     """Load the ``issues`` translation section from ``strings.json`` once per module."""
 
     strings = json.loads(
-        (Path(__file__).parents[3] / "custom_components" / DOMAIN / "strings.json").read_text(
-            encoding="utf-8"
-        )
+        (REPO_ROOT / "custom_components" / DOMAIN / "strings.json").read_text(encoding="utf-8")
     )
     issues_section = strings["issues"]
     assert isinstance(issues_section, dict)

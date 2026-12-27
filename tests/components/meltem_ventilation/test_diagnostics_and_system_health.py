@@ -9,7 +9,6 @@ from contextlib import asynccontextmanager
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from types import MappingProxyType
 from unittest.mock import MagicMock, create_autospec
 
@@ -55,15 +54,11 @@ from custom_components.meltem_ventilation.system_health import (
     system_health_info,
 )
 from custom_components.meltem_ventilation.units import unit_subentry_data
+from tests._paths import REPO_ROOT
 
 from .common import mock_coordinator
 
-_STRINGS = (
-    Path(__file__).resolve().parents[3]
-    / "custom_components"
-    / "meltem_ventilation"
-    / "strings.json"
-)
+_STRINGS = REPO_ROOT / "custom_components" / "meltem_ventilation" / "strings.json"
 _SECRET = "secret-device"
 _PORT = f"/dev/serial/by-id/{_SECRET}"
 

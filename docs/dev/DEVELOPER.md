@@ -1389,7 +1389,7 @@ since `4.0.0`; any earlier commit has the pymodbus versions):
   unit, including retries
 
 The tools run without Home Assistant and keep their own copy of the link
-settings in `tools/_link.py`; `tests/components/meltem_ventilation/test_tools.py` keeps it in line with
+settings in `tools/_link.py`; `tests/tooling/test_tools.py` keeps it in line with
 `const.py`. Run them as modules from the repository root, e.g.
 `python -m tools.raw_requests --help`. `tools/write_registers.py` stops at the
 first failed write unless `--keep-going` is given, so a trailing apply never

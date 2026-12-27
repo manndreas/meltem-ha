@@ -46,6 +46,7 @@
 - `docs/dev/RELEASING.md`: end-to-end maintainer and agent release checklist, local dry-run rehearsal, and rollback procedure
 - `CHANGELOG.md`: release history
 - `tests/components/meltem_ventilation/common.py`: shared test doubles (`mock_coordinator`, `FakeCoordinatorClient`) and the helpers that drive single scheduler steps
+- Test layout: `tests/components/meltem_ventilation/` holds the integration tests (including the end-to-end `test_mock_gateway.py`), `tests/tooling/` the tests of the developer tools in `tools/`, and `tests/test_code_hygiene.py` the repository-wide hygiene checks; `tests/_paths.py` provides `REPO_ROOT`
 
 ## Working rules
 
@@ -57,8 +58,8 @@
 - Be conservative with Modbus timing and grouped reads; gateway behavior is sensitive
 - Keep the `register_ranges` of the components unchanged unless a gateway benchmark backs the change; `TestRequestShapes` in `tests/components/meltem_ventilation/test_modbus_client.py` guards them
 - Do not remove or rewrite observed hardware quirks without checking `docs/dev/MELTEM.md` and `docs/dev/DEVELOPER.md`
-- Keep the link settings in `tools/_link.py` in line with `const.py` and `gateway_connection.py`; `tests/components/meltem_ventilation/test_tools.py` checks them
-- Never leave internal review, backlog, or roadmap tracking IDs in code, comments, or test names (`tests/components/meltem_ventilation/test_code_hygiene.py` enforces this across `custom_components/`, `frontend/`, `tools/`, `tests/`, and root JS/TS configs); write "why" comments instead
+- Keep the link settings in `tools/_link.py` in line with `const.py` and `gateway_connection.py`; `tests/tooling/test_tools.py` checks them
+- Never leave internal review, backlog, or roadmap tracking IDs in code, comments, or test names (`tests/test_code_hygiene.py` enforces this across `custom_components/`, `frontend/`, `tools/`, `tests/`, and root JS/TS configs); write "why" comments instead
 - When changing versioned release metadata, update `custom_components/meltem_ventilation/manifest.json` (single source of truth; `pyproject.toml` declares `dynamic = ["version"]`) and `CHANGELOG.md`; the release workflow rejects a tag that differs from `manifest.json` (see Git, PR & release workflow)
 
 ## Validation
