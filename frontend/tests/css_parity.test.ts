@@ -24,6 +24,7 @@ import type { CSSResult, CSSResultGroup } from "lit";
 import { describe, expect, it } from "vitest";
 
 import * as chromeHelpers from "../src/cards/chrome.ts";
+import { MV_HOUSE_FLOW_STYLES } from "../src/cards/house_flow/house-flow-styles.ts";
 import * as tokenStyles from "../src/styles/tokens.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
@@ -1298,6 +1299,43 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
     expect(refs.length).toBeGreaterThan(0);
 
     expect(findMissingPrefixedClasses(refs, allTokenCss, jsHooks)).toEqual([]);
+  });
+
+  it("house-flow-svg.ts only emits prefixed classes defined in MV_HOUSE_FLOW_STYLES / MV_TOKENS and cards calling renderHouseFlowSvg load MV_HOUSE_FLOW_STYLES", async () => {
+    const houseFlowCssText = `${tokenStyles.MV_TOKENS.cssText}\n${MV_HOUSE_FLOW_STYLES.cssText}`;
+    const houseFlowClasses = extractCssClasses(houseFlowCssText);
+    const svgFile = path.join(CARDS_DIR, "house_flow/house-flow-svg.ts");
+    const { refs, jsHooks } = analyzeFileCached(svgFile);
+    expect(refs.length).toBeGreaterThan(0);
+    expect(findMissingPrefixedClasses(refs, houseFlowClasses, jsHooks)).toEqual([]);
+
+    // Fallback-less var(--mv-*) references across house_flow/* must resolve in MV_TOKENS + MV_HOUSE_FLOW_STYLES.
+    const definedVars = collectRegexGroup(
+      stripCssNonCode(houseFlowCssText),
+      CHECKED_CSS_VAR_DEF_RE,
+    );
+    const svgCode = stripJsComments(readSourceCached(svgFile));
+    for (const prop of collectRegexGroup(svgCode, CHECKED_CSS_VAR_DEF_RE)) definedVars.add(prop);
+    const referencedVars = extractFallbacklessCssVarRefs(MV_HOUSE_FLOW_STYLES.cssText);
+    for (const prop of collectRegexGroup(svgCode, CHECKED_CSS_VAR_FALLBACKLESS_RE)) {
+      referencedVars.add(prop);
+    }
+    const missingVars = [...referencedVars].filter((v) => !definedVars.has(v));
+    expect(missingVars).toEqual([]);
+
+    // Every card calling renderHouseFlowSvg() must include MV_HOUSE_FLOW_STYLES in runtime static styles.
+    const callers: string[] = [];
+    for (const target of cardTargets) {
+      const allSrc = target.sourceFiles.map((f) => stripJsComments(readSourceCached(f))).join("\n");
+      if (!/\brenderHouseFlowSvg\s*\(/.test(allSrc)) continue;
+      callers.push(target.name);
+      const { sheets } = await loadElementStyleInfo(target.elementFile);
+      expect(
+        sheets,
+        `${target.name} calls renderHouseFlowSvg() without loading MV_HOUSE_FLOW_STYLES`,
+      ).toContain(MV_HOUSE_FLOW_STYLES);
+    }
+    expect(callers.sort()).toEqual(["cross_vent", "house"]);
   });
 
   it("extracts class tokens from Lit bindings, chains, helper props, and validates CSS rules", () => {

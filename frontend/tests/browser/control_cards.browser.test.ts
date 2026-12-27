@@ -851,7 +851,7 @@ describe("Meltem control cards in real Chromium", () => {
     errTile.cleanup();
   });
 
-  it("meltem-house-control-card renders desktop 2-zone split, mobile 2+1 flow strip, full-width drawers, filter-soon chip, tooltip, RTL, and 0px CLS cleanly", async () => {
+  it("meltem-house-control-card renders desktop 2-zone split, architectural house strip, mobile stacked layout, full-width drawers, filter-soon chip, tooltip, RTL, and 0px CLS cleanly", async () => {
     const housePayload = makeBrowserHousePayload();
     for (const [width, dark, rtl] of [
       [360, false, false],
@@ -884,21 +884,93 @@ describe("Meltem control cards in real Chromium", () => {
         card.shadowRoot?.querySelectorAll<HTMLElement>(".mv-flow-cell") ?? [],
       );
       expect(flowCells).toHaveLength(3);
+      for (const cell of flowCells) {
+        expectTouchTarget(cell, 24, `${scLabel} flow cell`);
+      }
+
+      const houseSvg = requireEl<SVGSVGElement>(card.shadowRoot, ".mv-hf-svg");
+      expect(houseSvg.querySelectorAll("text")).toHaveLength(0);
+      const wallsRect = requireEl<SVGElement>(houseSvg, ".mv-hf-walls").getBoundingClientRect();
+      const houseValEl = requireEl(card.shadowRoot, ".mv-hf-val");
+      const houseDirEl = requireEl(card.shadowRoot, ".mv-hf-dir");
+      const houseValRowRect = rectOf(card.shadowRoot, ".mv-hf-val-row");
+      const houseDirRect = houseDirEl.getBoundingClientRect();
+      expect(Number.parseFloat(getComputedStyle(houseValEl).fontSize)).toBeGreaterThanOrEqual(12);
+      expect(Number.parseFloat(getComputedStyle(houseDirEl).fontSize)).toBeGreaterThanOrEqual(12);
+      // Overlaid HTML readout stays strictly inside the house walls (never crossing ports or arrows).
+      expect(houseValRowRect.left, `${scLabel} val left >= wall`).toBeGreaterThanOrEqual(
+        wallsRect.left - 0.5,
+      );
+      expect(houseValRowRect.right, `${scLabel} val right <= wall`).toBeLessThanOrEqual(
+        wallsRect.right + 0.5,
+      );
+      expect(houseDirRect.left, `${scLabel} dir left >= wall`).toBeGreaterThanOrEqual(
+        wallsRect.left - 0.5,
+      );
+      expect(houseDirRect.right, `${scLabel} dir right <= wall`).toBeLessThanOrEqual(
+        wallsRect.right + 0.5,
+      );
+      const houseChevron = houseSvg.querySelector<SVGElement>(".mv-hf-chevron");
+      if (houseChevron) {
+        expect(
+          houseValRowRect.top,
+          `${scLabel} house balance text stays below cross-flow chevron`,
+        ).toBeGreaterThanOrEqual(houseChevron.getBoundingClientRect().bottom + 1);
+      }
+
+      // Extract capacity bar anchors to outer edge in horizontal 3-col strip and inner start edge on stacked 360px mobile.
+      const extractTrackRect = rectOf(card.shadowRoot, ".mv-flow-cell.is-extract .mv-flow-track");
+      const extractFillRect = rectOf(
+        card.shadowRoot,
+        ".mv-flow-cell.is-extract .mv-flow-fill.is-extract",
+      );
+      if (extractFillRect.width > 0) {
+        if (width >= 480) {
+          if (rtl) {
+            expect(Math.abs(extractFillRect.left - extractTrackRect.left)).toBeLessThanOrEqual(1.5);
+          } else {
+            expect(Math.abs(extractFillRect.right - extractTrackRect.right)).toBeLessThanOrEqual(
+              1.5,
+            );
+          }
+        } else if (rtl) {
+          expect(Math.abs(extractFillRect.right - extractTrackRect.right)).toBeLessThanOrEqual(1.5);
+        } else {
+          expect(Math.abs(extractFillRect.left - extractTrackRect.left)).toBeLessThanOrEqual(1.5);
+        }
+      }
+
       const kpisRect = rectOf(card.shadowRoot, ".mv-house-kpis");
       const actionsRect = rectOf(card.shadowRoot, ".mv-actions-block");
-      const supplyRect = flowCells[0].getBoundingClientRect();
-      const balanceRect = flowCells[2].getBoundingClientRect();
+      const supplyRect = rectOf(card.shadowRoot, ".mv-flow-cell.is-supply");
+      const balanceRect = rectOf(card.shadowRoot, ".mv-balance-cell.mv-hf-center");
+      const extractRect = rectOf(card.shadowRoot, ".mv-flow-cell.is-extract");
 
       if (width >= 900) {
         if (rtl) {
           expect(actionsRect.right).toBeLessThanOrEqual(kpisRect.left + 1);
+          expect(extractRect.right).toBeLessThanOrEqual(balanceRect.left + 1);
+          expect(balanceRect.right).toBeLessThanOrEqual(supplyRect.left + 1);
         } else {
           expect(kpisRect.right).toBeLessThanOrEqual(actionsRect.left + 1);
+          expect(supplyRect.right).toBeLessThanOrEqual(balanceRect.left + 1);
+          expect(balanceRect.right).toBeLessThanOrEqual(extractRect.left + 1);
         }
         expect(Math.abs(supplyRect.top - balanceRect.top)).toBeLessThanOrEqual(2);
-      } else if (width <= 480) {
-        expect(balanceRect.top).toBeGreaterThanOrEqual(supplyRect.bottom - 1);
+        expect(Math.abs(extractRect.top - balanceRect.top)).toBeLessThanOrEqual(2);
+      } else if (width >= 480) {
+        expect(supplyRect.right).toBeLessThanOrEqual(balanceRect.left + 1);
+        expect(balanceRect.right).toBeLessThanOrEqual(extractRect.left + 1);
+        expect(Math.abs(supplyRect.top - balanceRect.top)).toBeLessThanOrEqual(2);
         expect(actionsRect.top).toBeGreaterThanOrEqual(kpisRect.bottom - 1);
+      } else {
+        // 360px mobile stacks house hero above side-by-side Supply and Extract cells.
+        expect(supplyRect.top).toBeGreaterThanOrEqual(balanceRect.bottom - 1);
+        expect(Math.abs(supplyRect.top - extractRect.top)).toBeLessThanOrEqual(2);
+        expect(actionsRect.top).toBeGreaterThanOrEqual(kpisRect.bottom - 1);
+      }
+
+      if (width <= 480) {
         // Secondary presets form a balanced 2-column grid (Auto/Intensive on row 2, Custom/All off on row 3).
         const sensorBtn = requireEl(card.shadowRoot, ".mv-preset-sensor").getBoundingClientRect();
         const intensiveBtn = requireEl(
@@ -910,6 +982,13 @@ describe("Meltem control cards in real Chromium", () => {
         expect(Math.abs(sensorBtn.top - intensiveBtn.top)).toBeLessThanOrEqual(1);
         expect(Math.abs(customBtn.top - offBtn.top)).toBeLessThanOrEqual(1);
         expect(Math.abs(customBtn.width - offBtn.width)).toBeLessThanOrEqual(1.5);
+      }
+
+      if (rtl) {
+        expect(getComputedStyle(houseSvg).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
+        expect(getComputedStyle(requireEl(card.shadowRoot, ".mv-hf-overlay")).transform).toBe(
+          "none",
+        );
       }
 
       // Cross-vent link meets >= 24x24px WCAG 2.5.8 touch target floor
@@ -1016,8 +1095,14 @@ describe("Meltem control cards in real Chromium", () => {
       );
       requireEl(inc.card.shadowRoot, ".mv-house-status-live .mv-chip.is-warn");
       const balanceCellRect = rectOf(inc.card.shadowRoot, ".mv-balance-cell");
+      const incompleteStageRect = rectOf(inc.card.shadowRoot, ".mv-balance-cell .mv-hf-stage");
       const incompleteWrapRect = rectOf(inc.card.shadowRoot, ".mv-incomplete-wrap");
+      expect(incompleteWrapRect.left).toBeGreaterThanOrEqual(balanceCellRect.left - 1);
       expect(incompleteWrapRect.right).toBeLessThanOrEqual(balanceCellRect.right + 1);
+      expect(
+        incompleteWrapRect.top,
+        `${incLabel} incomplete chip+tooltip sits cleanly below house SVG`,
+      ).toBeGreaterThanOrEqual(incompleteStageRect.bottom - 1);
       await toggleTooltip(
         inc.card.shadowRoot,
         ".mv-incomplete-wrap mv-tooltip",
@@ -1026,6 +1111,54 @@ describe("Meltem control cards in real Chromium", () => {
       );
       assertNoOverflow(inc.haCard, `${incLabel} tooltip`);
       inc.cleanup();
+    }
+
+    // Normal (non-cross-vent) mode across mobile, desktop split-edge, and wide desktop keeps
+    // large signed balance values ("−120 m³/h" / "Ausgeglichen") strictly inside the house walls.
+    for (const width of [360, 910, 1280] as const) {
+      const normalLabel = `house-normal@${width}`;
+      const normal = await mountCard<MeltemHouseControlCard>({
+        tag: "mv-browser-house-card",
+        width,
+        height: 600,
+        config: { show_header: true },
+        hass: makeBrowserHass(
+          makeBrowserHousePayload({
+            language: "de",
+            total_supply_air_flow: 80,
+            total_extract_air_flow: 200,
+            total_airflow_balance: -120,
+            active_cross_ventilation: {
+              active: false,
+              supply_units: [],
+              extract_units: [],
+              supply_flow: 0,
+              extract_flow: 0,
+            },
+          }),
+        ),
+        waitForSelector: ".mv-hf-walls",
+      });
+      const wallsRect = requireEl<SVGElement>(
+        normal.card.shadowRoot,
+        ".mv-hf-walls",
+      ).getBoundingClientRect();
+      const valRowRect = rectOf(normal.card.shadowRoot, ".mv-hf-val-row");
+      const dirRect = rectOf(normal.card.shadowRoot, ".mv-hf-dir");
+      expect(valRowRect.left, `${normalLabel} val left >= wall`).toBeGreaterThanOrEqual(
+        wallsRect.left - 0.5,
+      );
+      expect(valRowRect.right, `${normalLabel} val right <= wall`).toBeLessThanOrEqual(
+        wallsRect.right + 0.5,
+      );
+      expect(dirRect.left, `${normalLabel} dir left >= wall`).toBeGreaterThanOrEqual(
+        wallsRect.left - 0.5,
+      );
+      expect(dirRect.right, `${normalLabel} dir right <= wall`).toBeLessThanOrEqual(
+        wallsRect.right + 0.5,
+      );
+      assertNoOverflow(normal.haCard, normalLabel);
+      normal.cleanup();
     }
 
     // Zero-CLS across mobile & desktop when a single room enters pending/unbalanced state.
@@ -1287,8 +1420,10 @@ describe("Meltem control cards in real Chromium", () => {
       [360, false, false],
       [360, true, false],
       [360, false, true],
+      [450, false, false],
       [760, false, false],
       [880, false, false],
+      [900, false, false],
       [1280, false, false],
     ] as const) {
       const scLabel = `cross-vent@${width}${rtl ? ":rtl" : ""}${dark ? ":dark" : ""}`;
@@ -1372,11 +1507,66 @@ describe("Meltem control cards in real Chromium", () => {
         expect(Number.parseFloat(outlineStyle.outlineWidth)).toBeGreaterThanOrEqual(2);
       }
 
-      // Preview arrow stays coupled on the same line as first extract pill at 360px
+      // Architectural cross-section stage & aligned room chips across viewports
+      const stageSvg = requireEl<SVGSVGElement>(card.shadowRoot, ".mv-cv-stage .mv-hf-svg");
+      expect(stageSvg.querySelectorAll("text")).toHaveLength(0);
+      const stageWallsRect = requireEl<SVGElement>(
+        stageSvg,
+        ".mv-hf-walls",
+      ).getBoundingClientRect();
+      const stageValRowRect = rectOf(card.shadowRoot, ".mv-cv-stage-house .mv-hf-val-row");
+      const stageDirRect = rectOf(card.shadowRoot, ".mv-cv-stage-house .mv-hf-dir");
+      const stageChevron = requireEl<SVGElement>(stageSvg, ".mv-hf-chevron");
+      expect(
+        stageValRowRect.top,
+        `${scLabel} studio balance text stays below cross-flow chevron`,
+      ).toBeGreaterThanOrEqual(stageChevron.getBoundingClientRect().bottom + 1);
+      expect(stageValRowRect.left, `${scLabel} studio val left >= wall`).toBeGreaterThanOrEqual(
+        stageWallsRect.left - 0.5,
+      );
+      expect(stageValRowRect.right, `${scLabel} studio val right <= wall`).toBeLessThanOrEqual(
+        stageWallsRect.right + 0.5,
+      );
+      expect(stageDirRect.left, `${scLabel} studio dir left >= wall`).toBeGreaterThanOrEqual(
+        stageWallsRect.left - 0.5,
+      );
+      expect(stageDirRect.right, `${scLabel} studio dir right <= wall`).toBeLessThanOrEqual(
+        stageWallsRect.right + 0.5,
+      );
+      for (const sel of [
+        ".mv-cv-stage-label",
+        ".mv-cv-stage-val",
+        ".mv-cv-stage-house .mv-hf-val",
+        ".mv-cv-stage-house .mv-hf-dir",
+      ]) {
+        expect(
+          Number.parseFloat(getComputedStyle(requireEl(card.shadowRoot, sel)).fontSize),
+          `${scLabel} ${sel} >= 12px`,
+        ).toBeGreaterThanOrEqual(12);
+      }
+      const supplyGroupRect = rectOf(
+        card.shadowRoot,
+        ".mv-cv-preview-chips .mv-cv-flow-group.is-supply",
+      );
+      const extractGroupRect = rectOf(
+        card.shadowRoot,
+        ".mv-cv-preview-chips .mv-cv-flow-group.is-extract",
+      );
+      if (width >= 760 && width !== 880 && width !== 900) {
+        expect(Math.abs(supplyGroupRect.top - extractGroupRect.top)).toBeLessThanOrEqual(2);
+      } else {
+        const sameRow = Math.abs(supplyGroupRect.top - extractGroupRect.top) <= 2;
+        const wrappedBelow = extractGroupRect.top >= supplyGroupRect.bottom - 1;
+        expect(sameRow || wrappedBelow, `${scLabel} chip groups stay non-overlapping`).toBe(true);
+      }
+
+      // 360px mobile stacks house above side-by-side Supply/Extract totals
       if (width === 360 && !dark && !rtl) {
-        const arrowRect = rectOf(card.shadowRoot, ".mv-cv-preview-arrow");
-        const firstExtractRect = rectOf(card.shadowRoot, ".mv-cv-flow-pill.is-extract");
-        expect(Math.abs(arrowRect.top - firstExtractRect.top)).toBeLessThan(16);
+        const houseRect = rectOf(card.shadowRoot, ".mv-cv-stage-house");
+        const stageSupRect = rectOf(card.shadowRoot, ".mv-cv-stage-side.is-supply");
+        const stageExtRect = rectOf(card.shadowRoot, ".mv-cv-stage-side.is-extract");
+        expect(stageSupRect.top).toBeGreaterThanOrEqual(houseRect.bottom - 1);
+        expect(Math.abs(stageSupRect.top - stageExtRect.top)).toBeLessThanOrEqual(2);
       }
 
       // Split-edge 880px: both nested columns <= 440px -> role group spans column width and footer returns stack cleanly
@@ -1389,17 +1579,24 @@ describe("Meltem control cards in real Chromium", () => {
         expect(returnsStyle.flexDirection).toBe("column");
       }
 
-      // Desktop 2-col footer stacks cleanly with start-edge alignment
+      // Desktop 2-col footer stacks cleanly with start-edge alignment & 3-column horizontal stage
       if (width === 1280) {
         const startRect = rectOf(card.shadowRoot, ".mv-cv-start-btn");
         const returnsRect = rectOf(card.shadowRoot, ".mv-cv-footer-returns");
         expect(Math.abs(startRect.left - returnsRect.left)).toBeLessThanOrEqual(2);
+        const stageSupRect = rectOf(card.shadowRoot, ".mv-cv-stage-side.is-supply");
+        const houseRect = rectOf(card.shadowRoot, ".mv-cv-stage-house");
+        const stageExtRect = rectOf(card.shadowRoot, ".mv-cv-stage-side.is-extract");
+        expect(stageSupRect.right).toBeLessThanOrEqual(houseRect.left + 1);
+        expect(houseRect.right).toBeLessThanOrEqual(stageExtRect.left + 1);
       }
 
       if (rtl) {
-        expect(getComputedStyle(requireEl(card.shadowRoot, ".mv-cv-preview-arrow")).transform).toBe(
-          "matrix(-1, 0, 0, 1, 0, 0)",
-        );
+        expect(getComputedStyle(stageSvg).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
+        expect(
+          getComputedStyle(requireEl(card.shadowRoot, ".mv-cv-stage-house .mv-hf-overlay"))
+            .transform,
+        ).toBe("none");
         expect(
           getComputedStyle(requireEl(card.shadowRoot, ".mv-cv-role-btn.role-supply ha-icon"))
             .transform,
@@ -1554,6 +1751,30 @@ describe("Meltem control cards in real Chromium", () => {
         `${mode} preview section label`,
       ).toBeGreaterThanOrEqual(4.5);
 
+      // Unbalanced overpressure preview (auto-balance OFF on 2:1 draft) maintains >= 4.5:1 text contrast
+      requireEl<HTMLButtonElement>(card.shadowRoot, ".mv-cv-balance-btn").click();
+      await card.updateComplete;
+      const unbalPreview = requireEl(card.shadowRoot, ".mv-cv-preview.is-unbalanced");
+      const unbalBg = resolvedBg(unbalPreview, cardBg);
+      expect(
+        contrastRatio(resolvedFg(requireEl(unbalPreview, ".mv-hf-val"), unbalBg), unbalBg),
+        `${mode} unbalanced preview delta text`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(resolvedFg(requireEl(unbalPreview, ".mv-hf-dir"), unbalBg), unbalBg),
+        `${mode} unbalanced preview pressure label`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(
+          resolvedFg(requireEl(unbalPreview, ".mv-cv-imbalance-note"), unbalBg),
+          unbalBg,
+        ),
+        `${mode} unbalanced auto-balance-off note`,
+      ).toBeGreaterThanOrEqual(4.5);
+      // Restore auto-balance ON for downstream hover check
+      requireEl<HTMLButtonElement>(card.shadowRoot, ".mv-cv-balance-btn").click();
+      await card.updateComplete;
+
       // Selected favorite delete button maintains >= 3.0:1 icon contrast on hover in both themes
       requireEl<HTMLButtonElement>(card.shadowRoot, ".mv-cv-save-trigger").click();
       await card.updateComplete;
@@ -1603,6 +1824,56 @@ describe("Meltem control cards in real Chromium", () => {
       }
 
       cleanup();
+    }
+
+    // Multi-room (4+4) cross-ventilation preview renders with 0px overflow at 360px & 1280px.
+    const multiRoomPayload = makeBrowserCrossVentPayload({
+      entry_id: "browser_cross_vent_multiroom",
+      active_cross_ventilation: makeActiveCrossVentilation({
+        active: true,
+        supply_units: [
+          "Wohnzimmer Süd",
+          "Schlafzimmer Obergeschoss",
+          "Arbeitszimmer",
+          "Kinderzimmer",
+        ],
+        extract_units: ["Badezimmer Haupt", "Gäste-WC", "Hauswirtschaftsraum", "Küche"],
+        supply_flow: 120,
+        extract_flow: 120,
+      }),
+      units: [
+        "Wohnzimmer Süd",
+        "Schlafzimmer Obergeschoss",
+        "Arbeitszimmer",
+        "Kinderzimmer",
+        "Badezimmer Haupt",
+        "Gäste-WC",
+        "Hauswirtschaftsraum",
+        "Küche",
+      ].map((name, idx) => ({
+        ...cvPayload.units[0],
+        key: `slave_${idx + 2}`,
+        device_id: `dev_${idx + 2}`,
+        name,
+        frost_protection_active: false,
+        supply_air_flow: idx < 4 ? 30 : 0,
+        extract_air_flow: idx < 4 ? 0 : 30,
+      })),
+    });
+    for (const width of [360, 1280] as const) {
+      const multi = await mountCard<MeltemCrossVentilationCard>({
+        tag: "mv-browser-cross-vent-card",
+        width,
+        config: { show_header: true },
+        hass: makeBrowserHass(multiRoomPayload),
+        waitForSelector: ".mv-cv-preview-chips",
+      });
+      expect(multi.card.shadowRoot?.querySelectorAll(".mv-cv-flow-pill.is-supply")).toHaveLength(4);
+      expect(multi.card.shadowRoot?.querySelectorAll(".mv-cv-flow-pill.is-extract")).toHaveLength(
+        4,
+      );
+      assertNoOverflow(multi.haCard, `cross-vent-4x4@${width}`);
+      multi.cleanup();
     }
   });
 

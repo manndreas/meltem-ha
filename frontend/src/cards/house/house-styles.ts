@@ -108,17 +108,30 @@ export const HOUSE_CARD_STYLES = css`
     min-width: 0;
   }
 
-  /* ── Unified Airflow & Balance Strip ────────────────────────────────────── */
+  /* ── Unified Architectural House Airflow & Balance Strip ────────────────── */
   .mv-house-kpis {
     container-type: inline-size;
     container-name: mv-house-kpis;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.25fr);
+    display: block;
     min-width: 0;
     border-radius: var(--mv-radius-m);
     border: 1px solid var(--mv-divider);
     background: var(--mv-surface-subtle);
     overflow: visible;
+  }
+
+  .mv-house-kpis-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(192px, 48cqi, 232px) minmax(0, 1fr);
+    grid-template-areas: "supply center extract";
+    align-items: stretch;
+    min-width: 0;
+    height: 100%;
+  }
+
+  .mv-house-kpis.is-crossvent {
+    border-color: color-mix(in srgb, var(--info-color, #0288d1) 42%, var(--mv-divider));
+    background: color-mix(in srgb, var(--info-color, #0288d1) 4%, var(--mv-surface-subtle));
   }
 
   /* Lift the KPI strip above following drawers/confirm bars when its incomplete-totals tooltip opens. */
@@ -134,13 +147,12 @@ export const HOUSE_CARD_STYLES = css`
     flex-direction: column;
     justify-content: space-between;
     align-items: stretch;
-    gap: 5px;
+    gap: 4px;
     min-width: 0;
-    min-height: 76px;
+    min-height: 90px;
     margin: 0;
     padding: 9px 11px;
     border: none;
-    border-inline-start: 1px solid var(--mv-divider);
     background: transparent;
     color: var(--primary-text-color, #212121);
     font-family: inherit;
@@ -151,15 +163,53 @@ export const HOUSE_CARD_STYLES = css`
     transition: background-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
-  .mv-flow-cell:first-child {
-    border-inline-start: none;
+  .mv-flow-cell.is-supply {
+    grid-area: supply;
     border-start-start-radius: calc(var(--mv-radius-m) - 1px);
     border-end-start-radius: calc(var(--mv-radius-m) - 1px);
   }
 
-  .mv-balance-cell {
+  .mv-balance-cell.mv-hf-center {
+    grid-area: center;
+    justify-content: center;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 4px;
+    border-radius: 0;
+  }
+
+  .mv-hf-center .mv-hf-stage {
+    max-width: 232px;
+  }
+
+  .mv-hf-center .mv-balance-track {
+    width: min(64px, 76%);
+    height: 4px;
+    margin-top: 2px;
+  }
+
+  .mv-flow-cell.is-extract {
+    grid-area: extract;
+    align-items: flex-end;
+    text-align: end;
     border-start-end-radius: calc(var(--mv-radius-m) - 1px);
     border-end-end-radius: calc(var(--mv-radius-m) - 1px);
+  }
+
+  .mv-flow-cell.is-extract .mv-flow-head {
+    flex-direction: row-reverse;
+  }
+
+  .mv-flow-cell.is-extract .mv-flow-val-row {
+    justify-content: flex-end;
+  }
+
+  .mv-flow-cell.is-extract .mv-flow-meta-wrap {
+    align-items: flex-end;
+  }
+
+  .mv-flow-cell.is-extract .mv-flow-fill.is-extract {
+    margin-inline-start: auto;
   }
 
   button.mv-flow-cell {
@@ -182,7 +232,8 @@ export const HOUSE_CARD_STYLES = css`
     align-items: center;
     gap: 5px;
     min-width: 0;
-    padding-top: 2px;
+    max-width: 100%;
+    padding-top: 1px;
     font-size: var(--mv-font-xs);
     font-weight: 600;
     line-height: 1.25;
@@ -201,6 +252,10 @@ export const HOUSE_CARD_STYLES = css`
     flex-shrink: 0;
   }
 
+  :host(:dir(rtl)) .mv-flow-head ha-icon {
+    transform: translateY(-1px) scaleX(-1);
+  }
+
   .mv-flow-label {
     min-width: 0;
     overflow: hidden;
@@ -216,16 +271,13 @@ export const HOUSE_CARD_STYLES = css`
     color: var(--mv-extract-accent);
   }
 
-  .mv-flow-head.is-balance ha-icon {
-    color: var(--mv-primary-accent);
-  }
-
   .mv-flow-val-row {
     display: flex;
     align-items: baseline;
-    justify-content: space-between;
+    justify-content: flex-start;
     flex-wrap: nowrap;
     gap: 2px 6px;
+    width: 100%;
     min-width: 0;
     min-height: 24px;
   }
@@ -239,9 +291,9 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .mv-flow-num {
-    font-size: 1.28rem;
+    font-size: 1.25rem;
     font-weight: 700;
-    line-height: 1.15;
+    line-height: 1.12;
     letter-spacing: -0.02em;
     color: var(--primary-text-color, #212121);
     font-variant-numeric: tabular-nums;
@@ -258,6 +310,15 @@ export const HOUSE_CARD_STYLES = css`
     color: var(--mv-subtle-muted);
   }
 
+  .mv-flow-meta-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    width: 100%;
+    min-width: 0;
+  }
+
   .mv-flow-meta {
     font-size: var(--mv-font-xs);
     font-weight: 500;
@@ -268,6 +329,7 @@ export const HOUSE_CARD_STYLES = css`
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;
+    max-width: 100%;
   }
 
   .mv-flow-track,
@@ -275,8 +337,7 @@ export const HOUSE_CARD_STYLES = css`
     display: block;
     position: relative;
     width: 100%;
-    height: 5px;
-    margin-top: 2px;
+    height: 4px;
     border-radius: var(--mv-radius-pill);
     background: color-mix(in srgb, var(--mv-divider) 78%, transparent);
     overflow: hidden;
@@ -333,11 +394,11 @@ export const HOUSE_CARD_STYLES = css`
   .mv-incomplete-wrap {
     display: inline-flex;
     align-items: center;
-    flex-wrap: wrap;
+    justify-content: center;
+    flex-wrap: nowrap;
     gap: 8px;
     min-width: 0;
     max-width: 100%;
-    margin-block-start: auto;
   }
 
   .mv-thermal-row {
@@ -595,18 +656,70 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   /* ── Nested Strip Compact Density (narrow split-edge column) ────────────── */
-  @container mv-house-kpis (max-width: 430px) {
-    .mv-flow-cell {
+  @container mv-house-kpis (max-width: 440px) {
+    .mv-flow-cell:not(.mv-hf-center) {
       padding: 8px 9px;
-      min-height: 72px;
+      min-height: 82px;
     }
 
     .mv-flow-num {
-      font-size: 1.18rem;
+      font-size: 1.15rem;
     }
   }
 
-  /* ── Narrow / Mobile / 1-Column Layout ──────────────────────────────────── */
+  /* ── Stacked Mobile Architectural House Strip (<= 390px strip width) ────── */
+  @container mv-house-kpis (max-width: 390px) {
+    .mv-house-kpis-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-areas:
+        "center center"
+        "supply extract";
+    }
+
+    .mv-balance-cell.mv-hf-center {
+      min-height: 0;
+      padding: 6px 10px 4px;
+      border-start-start-radius: calc(var(--mv-radius-m) - 1px);
+      border-start-end-radius: calc(var(--mv-radius-m) - 1px);
+    }
+
+    .mv-hf-center .mv-hf-stage {
+      max-width: 240px;
+    }
+
+    .mv-flow-cell.is-supply {
+      border-block-start: 1px solid var(--mv-divider);
+      border-start-start-radius: 0;
+      border-end-start-radius: calc(var(--mv-radius-m) - 1px);
+    }
+
+    .mv-flow-cell.is-extract {
+      align-items: stretch;
+      text-align: start;
+      border-block-start: 1px solid var(--mv-divider);
+      border-inline-start: 1px solid var(--mv-divider);
+      border-start-end-radius: 0;
+      border-end-end-radius: calc(var(--mv-radius-m) - 1px);
+    }
+
+    .mv-flow-cell.is-extract .mv-flow-head {
+      flex-direction: row;
+    }
+
+    .mv-flow-cell.is-extract .mv-flow-val-row {
+      justify-content: flex-start;
+    }
+
+    .mv-flow-cell.is-extract .mv-flow-meta-wrap {
+      align-items: stretch;
+    }
+
+    .mv-flow-cell.is-extract .mv-flow-fill.is-extract {
+      margin-inline-start: 0;
+    }
+  }
+
+  /* ── Narrow / Mobile / 1-Column Card Controls ───────────────────────────── */
   @container mv-house-card (max-width: 480px) {
     .mv-house-header-end {
       margin-inline-start: 0;
@@ -616,27 +729,6 @@ export const HOUSE_CARD_STYLES = css`
     .mv-house-header-end .mv-chip {
       min-height: 24px;
       padding: 3px 7px 1px;
-    }
-
-    .mv-house-kpis {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .mv-flow-cell:first-child {
-      border-end-start-radius: 0;
-    }
-
-    .mv-flow-cell:nth-child(2) {
-      border-start-end-radius: calc(var(--mv-radius-m) - 1px);
-    }
-
-    .mv-balance-cell {
-      grid-column: 1 / -1;
-      border-inline-start: none;
-      border-top: 1px solid var(--mv-divider);
-      border-start-end-radius: 0;
-      border-end-start-radius: calc(var(--mv-radius-m) - 1px);
-      border-end-end-radius: calc(var(--mv-radius-m) - 1px);
     }
 
     .mv-presets-row {

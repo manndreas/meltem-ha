@@ -12,6 +12,7 @@ import { live } from "lit/directives/live.js";
 
 import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
+import { AnimationVisibilityController } from "../../controllers/animation_visibility.ts";
 import { EscapeController } from "../../controllers/escape.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
@@ -48,6 +49,13 @@ import {
   renderEntityChip,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
+import {
+  computeCrossVentPressureSummary,
+  computeHouseFlowAnimationDurations,
+  computeImbalanceStrokeWidths,
+} from "../house_flow/house-flow-logic.ts";
+import { MV_HOUSE_FLOW_STYLES } from "../house_flow/house-flow-styles.ts";
+import { nextHouseFlowSvgUid, renderHouseFlowSvg } from "../house_flow/house-flow-svg.ts";
 import { cardMeta } from "../meta.ts";
 import {
   buildEntityWatchKey,
@@ -205,6 +213,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     MV_SEGMENTED_STYLES,
     MV_STATUS_TONE_STYLES,
     MV_CROSS_BANNER_STYLES,
+    MV_HOUSE_FLOW_STYLES,
     CROSS_VENT_CARD_STYLES,
   ];
 
@@ -229,6 +238,8 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
   private _userDirty = false;
   private _lastEntryId: string | null | undefined = undefined;
   private _actionGen = 0;
+  private readonly _svgUid: number;
+  private readonly _animVis: AnimationVisibilityController;
   private readonly _favs: CrossVentFavoritesController;
   private readonly _escape: EscapeController;
 
@@ -238,6 +249,8 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
       fallbackType: "meltem_ventilation/cross_ventilation",
       initialConfig: {},
     });
+    this._svgUid = nextHouseFlowSvgUid();
+    this._animVis = new AnimationVisibilityController(this);
     this._roles = {};
     this._airflow = DEFAULT_CROSS_VENT_AIRFLOW;
     this._airflowPreview = null;
@@ -1044,7 +1057,11 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
                         ${
                           writeSummary.activePending
                             ? html`
-                                <span class="mv-chip is-info mv-cv-banner-pending mv-pending-pulse">
+                                <span
+                                  class="mv-chip is-info mv-cv-banner-pending mv-pending-pulse${
+                                    this._animVis.paused ? " is-paused" : ""
+                                  }"
+                                >
                                   <ha-icon icon="mdi:progress-clock" aria-hidden="true"></ha-icon>
                                   <span>${labels.active_banner_pending}</span>
                                 </span>
@@ -1331,7 +1348,47 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     controlsBusy: boolean,
   ): TemplateResult {
     const hasBothSides = plan.supplyAssignments.length > 0 && plan.extractAssignments.length > 0;
+    if (!hasBothSides) {
+      return html`
+        <div class="mv-cv-preview" role="region" aria-label=${labels.preview_heading}>
+          <div class="mv-cv-preview-head">
+            <span class="mv-cv-section-label">${labels.preview_heading}</span>
+          </div>
+          <span class="mv-cv-preview-empty">${labels.preview_empty}</span>
+        </div>
+      `;
+    }
+
     const atFavoriteLimit = this._favs.favorites.length >= MAX_LOCAL_FAVORITES;
+    const pressure = computeCrossVentPressureSummary(plan.totalSupply, plan.totalExtract);
+    const unbalanced = pressure.kind !== "balanced";
+    const pressureLabel =
+      pressure.kind === "balanced"
+        ? common.balanced
+        : pressure.kind === "overpressure"
+          ? labels.preview_overpressure
+          : labels.preview_underpressure;
+    const sumSideCapacity = (assignments: CrossVentPlan["supplyAssignments"]): number =>
+      assignments.reduce(
+        (sum, entry) =>
+          sum +
+          (_isFiniteNumber(entry.unit.max_airflow)
+            ? Math.max(0, Math.floor(entry.unit.max_airflow))
+            : 0),
+        0,
+      );
+    const { supplyDur, extractDur, interiorDur } = computeHouseFlowAnimationDurations({
+      supplyFlow: plan.totalSupply,
+      extractFlow: plan.totalExtract,
+      supplyMax: sumSideCapacity(plan.supplyAssignments),
+      extractMax: sumSideCapacity(plan.extractAssignments),
+      active: data.gateway_connected !== false,
+    });
+    const { supplyWidth, extractWidth } = computeImbalanceStrokeWidths(
+      plan.totalSupply,
+      plan.totalExtract,
+      unbalanced,
+    );
     const pillSrText = (
       unitName: string,
       roleLabel: string,
@@ -1348,126 +1405,180 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     };
 
     return html`
-      <div class="mv-cv-preview" role="region" aria-label=${labels.preview_heading}>
+      <div
+        class="mv-cv-preview ${unbalanced ? "is-unbalanced" : ""}"
+        role="region"
+        aria-label=${labels.preview_heading}
+      >
         <div class="mv-cv-preview-head">
           <span class="mv-cv-section-label">${labels.preview_heading}</span>
+          <span class="mv-chip ${unbalanced ? "is-warn" : "is-ok"}">
+            <ha-icon
+              icon=${unbalanced ? "mdi:alert-outline" : "mdi:check-circle-outline"}
+              aria-hidden="true"
+            ></ha-icon>
+            <span>
+              ${
+                unbalanced
+                  ? labels.preview_unbalanced
+                      .replaceAll("{delta}", pressure.deltaText)
+                      .replaceAll("{pressure}", pressureLabel)
+                  : labels.preview_balanced.replaceAll("{total}", String(plan.totalSupply))
+              }
+            </span>
+          </span>
+        </div>
+
+        <div class="mv-cv-stage">
+          <div class="mv-cv-stage-side is-supply">
+            <span class="mv-cv-stage-label is-supply">
+              <ha-icon icon="mdi:arrow-right-circle-outline" aria-hidden="true"></ha-icon>
+              <span>${common.supply}</span>
+            </span>
+            <span class="mv-cv-stage-val-row">
+              <span class="mv-cv-stage-val">${plan.totalSupply}</span>
+              <span class="mv-cv-stage-unit">${common.m3h_unit}</span>
+            </span>
+          </div>
+
+          <div class="mv-cv-stage-house">
+            <span class="mv-hf-stage">
+              ${renderHouseFlowSvg({
+                uid: this._svgUid,
+                variant: "cross_vent",
+                crossVent: true,
+                unbalanced,
+                supplyDur,
+                extractDur,
+                interiorDur,
+                supplyWidth,
+                extractWidth,
+                paused: this._animVis.paused,
+              })}
+              <span class="mv-hf-overlay">
+                <span class="mv-hf-val-row">
+                  <span class="mv-hf-val">${pressure.deltaText}</span>
+                  <span class="mv-hf-unit">${common.m3h_unit}</span>
+                </span>
+                <span class="mv-hf-dir" title=${pressureLabel}>${pressureLabel}</span>
+              </span>
+            </span>
+          </div>
+
+          <div class="mv-cv-stage-side is-extract">
+            <span class="mv-cv-stage-label is-extract">
+              <ha-icon icon="mdi:arrow-left-circle-outline" aria-hidden="true"></ha-icon>
+              <span>${common.extract}</span>
+            </span>
+            <span class="mv-cv-stage-val-row">
+              <span class="mv-cv-stage-val">${plan.totalExtract}</span>
+              <span class="mv-cv-stage-unit">${common.m3h_unit}</span>
+            </span>
+          </div>
+        </div>
+
+        <div class="mv-cv-preview-chips">
+          <span class="mv-cv-flow-group is-supply" role="group" aria-label=${common.supply}>
+            ${plan.supplyAssignments.map(
+              (entry) => html`
+                <span
+                  class="mv-chip mv-cv-flow-pill is-supply ${
+                    entry.exceedsMax ? "is-overloaded" : ""
+                  }"
+                  title=${entry.unit.name}
+                >
+                  <span class="mv-cv-flow-pill-name" aria-hidden="true">${entry.unit.name}</span>
+                  <span class="mv-cv-flow-pill-val" aria-hidden="true">${entry.flow} ↑</span>
+                  <span class="mv-sr-only">
+                    ${pillSrText(
+                      entry.unit.name,
+                      common.supply,
+                      entry.flow,
+                      entry.unit.max_airflow,
+                      entry.exceedsMax,
+                    )}
+                  </span>
+                </span>
+              `,
+            )}
+          </span>
+          <span class="mv-cv-flow-group is-extract" role="group" aria-label=${common.extract}>
+            ${plan.extractAssignments.map(
+              (entry) => html`
+                <span
+                  class="mv-chip mv-cv-flow-pill is-extract ${
+                    entry.exceedsMax ? "is-overloaded" : ""
+                  }"
+                  title=${entry.unit.name}
+                >
+                  <span class="mv-cv-flow-pill-name" aria-hidden="true">${entry.unit.name}</span>
+                  <span class="mv-cv-flow-pill-val" aria-hidden="true">${entry.flow} ↓</span>
+                  <span class="mv-sr-only">
+                    ${pillSrText(
+                      entry.unit.name,
+                      common.extract,
+                      entry.flow,
+                      entry.unit.max_airflow,
+                      entry.exceedsMax,
+                    )}
+                  </span>
+                </span>
+              `,
+            )}
+          </span>
+        </div>
+
+        <div class="mv-cv-preview-footer">
           ${
-            hasBothSides
+            atFavoriteLimit
               ? html`
-                  <span class="mv-chip ${plan.balanced ? "is-ok" : "is-info"}">
-                    ${
-                      plan.balanced
-                        ? labels.preview_balanced.replaceAll("{total}", String(plan.totalSupply))
-                        : labels.preview_unbalanced
-                            .replaceAll("{supply}", String(plan.totalSupply))
-                            .replaceAll("{extract}", String(plan.totalExtract))
-                    }
+                  <span class="mv-cv-save-limit">
+                    ${labels.favorite_limit_reached.replaceAll(
+                      "{max}",
+                      String(MAX_LOCAL_FAVORITES),
+                    )}
+                  </span>
+                `
+              : html`
+                  <button
+                    type="button"
+                    class="mv-btn-secondary mv-cv-save-trigger"
+                    aria-expanded=${saveBarOpen ? "true" : "false"}
+                    aria-controls=${saveBarOpen ? "mv-cv-save-bar" : nothing}
+                    ?disabled=${controlsBusy}
+                    @click=${() =>
+                      this._favs.saveOpen
+                        ? this._favs.cancelSave()
+                        : this._favs.openSave(data, this._roles)}
+                  >
+                    <ha-icon icon="mdi:star-plus-outline" aria-hidden="true"></ha-icon>
+                    <span>${labels.favorite_save_btn}</span>
+                  </button>
+                `
+          }
+          ${
+            unbalanced
+              ? html`
+                  <span class="mv-cv-imbalance-note">
+                    <ha-icon icon="mdi:scale-unbalanced" aria-hidden="true"></ha-icon>
+                    <span>${labels.preview_auto_balance_off}</span>
+                  </span>
+                `
+              : nothing
+          }
+          ${
+            neutralUnbalancedUnits.length > 0
+              ? html`
+                  <span class="mv-cv-neutral-note">
+                    ${labels.neutral_unbalanced_note.replaceAll(
+                      "{units}",
+                      neutralUnbalancedUnits.join(", "),
+                    )}
                   </span>
                 `
               : nothing
           }
         </div>
-
-        ${
-          hasBothSides
-            ? html`
-                <div class="mv-cv-preview-flow">
-                  <span class="mv-cv-flow-group" role="group" aria-label=${common.supply}>
-                    ${plan.supplyAssignments.map(
-                      (entry) => html`
-                        <span
-                          class="mv-chip mv-cv-flow-pill is-supply ${
-                            entry.exceedsMax ? "is-overloaded" : ""
-                          }"
-                        >
-                          <span aria-hidden="true">${entry.unit.name} ${entry.flow} ↑</span>
-                          <span class="mv-sr-only">
-                            ${pillSrText(
-                              entry.unit.name,
-                              common.supply,
-                              entry.flow,
-                              entry.unit.max_airflow,
-                              entry.exceedsMax,
-                            )}
-                          </span>
-                        </span>
-                      `,
-                    )}
-                  </span>
-                  <span class="mv-cv-extract-flow">
-                    <ha-icon
-                      class="mv-cv-preview-arrow"
-                      icon="mdi:arrow-right"
-                      aria-hidden="true"
-                    ></ha-icon>
-                    <span class="mv-cv-flow-group" role="group" aria-label=${common.extract}>
-                      ${plan.extractAssignments.map(
-                        (entry) => html`
-                          <span
-                            class="mv-chip mv-cv-flow-pill is-extract ${
-                              entry.exceedsMax ? "is-overloaded" : ""
-                            }"
-                          >
-                            <span aria-hidden="true">${entry.unit.name} ${entry.flow} ↓</span>
-                            <span class="mv-sr-only">
-                              ${pillSrText(
-                                entry.unit.name,
-                                common.extract,
-                                entry.flow,
-                                entry.unit.max_airflow,
-                                entry.exceedsMax,
-                              )}
-                            </span>
-                          </span>
-                        `,
-                      )}
-                    </span>
-                  </span>
-                </div>
-                <div class="mv-cv-preview-footer">
-                  ${
-                    neutralUnbalancedUnits.length > 0
-                      ? html`
-                          <span class="mv-cv-neutral-note">
-                            ${labels.neutral_unbalanced_note.replaceAll(
-                              "{units}",
-                              neutralUnbalancedUnits.join(", "),
-                            )}
-                          </span>
-                        `
-                      : nothing
-                  }
-                  ${
-                    atFavoriteLimit
-                      ? html`
-                          <span class="mv-cv-save-limit">
-                            ${labels.favorite_limit_reached.replaceAll(
-                              "{max}",
-                              String(MAX_LOCAL_FAVORITES),
-                            )}
-                          </span>
-                        `
-                      : html`
-                          <button
-                            type="button"
-                            class="mv-btn-secondary mv-cv-save-trigger"
-                            aria-expanded=${saveBarOpen ? "true" : "false"}
-                            aria-controls=${saveBarOpen ? "mv-cv-save-bar" : nothing}
-                            ?disabled=${controlsBusy}
-                            @click=${() =>
-                              this._favs.saveOpen
-                                ? this._favs.cancelSave()
-                                : this._favs.openSave(data, this._roles)}
-                          >
-                            <ha-icon icon="mdi:star-plus-outline" aria-hidden="true"></ha-icon>
-                            <span>${labels.favorite_save_btn}</span>
-                          </button>
-                        `
-                  }
-                </div>
-              `
-            : html`<span class="mv-cv-preview-empty">${labels.preview_empty}</span>`
-        }
       </div>
     `;
   }

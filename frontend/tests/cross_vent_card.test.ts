@@ -2562,13 +2562,19 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     const errorLive = queryRequired(card, '.mv-cv-live-region[role="alert"]');
     expect(errorLive.classList.contains("is-empty")).toBe(true);
 
-    // Assign supply + extract -> preview arrow sits inside .mv-cv-extract-flow alongside extract group.
+    // Assign supply + extract -> architectural stage & aligned supply/extract chip groups mount.
     await setUnitRole(card, "slave_2", "supply");
     await setUnitRole(card, "slave_3", "extract");
 
-    const extractFlow = queryRequired(card, ".mv-cv-extract-flow");
-    expect(extractFlow.querySelector(".mv-cv-preview-arrow")).not.toBeNull();
-    expect(extractFlow.querySelector('.mv-cv-flow-group[aria-label="Extract"]')).not.toBeNull();
+    const stage = queryRequired(card, ".mv-cv-stage");
+    expect(stage.querySelector(".mv-hf-svg")).not.toBeNull();
+    const chipsGrid = queryRequired(card, ".mv-cv-preview-chips");
+    expect(
+      chipsGrid.querySelector('.mv-cv-flow-group.is-supply[aria-label="Supply"]'),
+    ).not.toBeNull();
+    expect(
+      chipsGrid.querySelector('.mv-cv-flow-group.is-extract[aria-label="Extract"]'),
+    ).not.toBeNull();
 
     // Cancel Save favorite -> focus returns to .mv-cv-save-trigger.
     clickButton(card, ".mv-cv-save-trigger");
@@ -3267,6 +3273,207 @@ describe("MeltemCrossVentilationCard DOM & service interactions", () => {
     const livingCtx = queryRequired(card, '[data-unit-key="slave_2"] .mv-cv-unit-context');
     expect(livingCtx.textContent).toContain("22.4\u00a0°C");
     expect(livingCtx.querySelector('ha-icon[icon="mdi:fan"]')).toBeNull();
+  });
+
+  it("renders architectural preview across balanced, overpressure, underpressure, 4+4 multi-room, offline, unique UID, and visibility-paused states", async () => {
+    const ioCallbacks: IntersectionObserverCallback[] = [];
+    class FakeIntersectionObserver {
+      constructor(cb: IntersectionObserverCallback) {
+        ioCallbacks.push(cb);
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+
+    const activePayload = makePayload({
+      entry_id: "stage_house",
+      active_cross_ventilation: makeActiveCrossVentilation({
+        active: true,
+        supply_units: ["Living Room", "Bedroom"],
+        extract_units: ["Bath"],
+        supply_flow: 60,
+        extract_flow: 60,
+      }),
+      units: [
+        makeUnit({
+          key: "slave_2",
+          name: "Living Room",
+          supply_air_flow: 30,
+          extract_air_flow: 0,
+          write_status: "pending",
+        }),
+        makeUnit({ key: "slave_3", name: "Bedroom", supply_air_flow: 30, extract_air_flow: 0 }),
+        makeUnit({ key: "slave_4", name: "Bath", supply_air_flow: 0, extract_air_flow: 60 }),
+      ],
+    });
+
+    const { card: cardA, push } = await mountSubCrossVentCard(activePayload, { show_header: true });
+    const { card: cardB } = await mountSubCrossVentCard(activePayload, { show_header: true });
+
+    // Balanced preview renders ok chip, non-unbalanced house SVG (zero <text>), and unique gradient IDs across 2 cards.
+    const svgA = queryRequired<SVGSVGElement>(cardA, ".mv-cv-stage .mv-hf-svg");
+    const svgB = queryRequired<SVGSVGElement>(cardB, ".mv-cv-stage .mv-hf-svg");
+    expect(svgA.querySelectorAll("text")).toHaveLength(0);
+    expect(svgA.getAttribute("viewBox")).toBe("0 0 264 106");
+    expect(svgA.classList.contains("is-unbalanced")).toBe(false);
+    expect(queryRequired(cardA, ".mv-cv-preview-head .mv-chip.is-ok").textContent).toContain(
+      "Total 60 m³/h · Balanced",
+    );
+    expect(queryRequired(cardA, ".mv-cv-stage-house .mv-hf-overlay").textContent).toContain(
+      "Balanced",
+    );
+    expect(cardA.shadowRoot?.querySelector(".mv-cv-imbalance-note")).toBeNull();
+
+    const gradsA = Array.from(svgA.querySelectorAll("linearGradient")).map((el) => el.id);
+    const gradsB = Array.from(svgB.querySelectorAll("linearGradient")).map((el) => el.id);
+    expect(gradsA).toHaveLength(2);
+    expect(gradsB).toHaveLength(2);
+    expect(gradsA[0]).not.toBe(gradsB[0]);
+    expect(gradsA[1]).not.toBe(gradsB[1]);
+
+    // Toggling auto-balance OFF with 2 supply vs 1 extract switches to overpressure warn state + imbalance note.
+    clickButton(cardA, ".mv-cv-balance-btn");
+    await cardA.updateComplete;
+    expect(queryRequired(cardA, ".mv-cv-preview").classList.contains("is-unbalanced")).toBe(true);
+    expect(queryRequired(cardA, ".mv-hf-svg").classList.contains("is-unbalanced")).toBe(true);
+    expect(queryRequired(cardA, ".mv-cv-preview-head .mv-chip.is-warn").textContent).toContain(
+      "+30 m³/h · Overpressure",
+    );
+    expect(queryRequired(cardA, ".mv-cv-stage-house .mv-hf-overlay").textContent).toContain(
+      "Overpressure",
+    );
+    expect(queryRequired(cardA, ".mv-cv-imbalance-note").textContent).toContain("Auto-balance off");
+
+    // Swapping direction switches to underpressure (−30 m³/h · Underpressure).
+    clickButton(cardA, ".mv-cv-swap-btn");
+    await cardA.updateComplete;
+    expect(queryRequired(cardA, ".mv-cv-preview-head .mv-chip.is-warn").textContent).toContain(
+      "\u221230 m³/h · Underpressure",
+    );
+    expect(queryRequired(cardA, ".mv-cv-stage-house .mv-hf-overlay").textContent).toContain(
+      "Underpressure",
+    );
+    expect(queryRequired(cardA, ".mv-cv-stage-house .mv-hf-dir").getAttribute("title")).toBe(
+      "Underpressure",
+    );
+    expect(queryRequired(cardA, ".mv-cv-flow-pill.is-supply").getAttribute("title")).toBe("Bath");
+
+    // Auto-balance OFF with equal supply/extract groups (delta === 0) stays balanced with no warning note.
+    await setUnitRole(cardA, "slave_2", "neutral");
+    expect(queryRequired(cardA, ".mv-cv-preview").classList.contains("is-unbalanced")).toBe(false);
+    expect(cardA.shadowRoot?.querySelector(".mv-cv-imbalance-note")).toBeNull();
+
+    // Unbalanced draft alongside an already-unbalanced unchanged unit renders BOTH footer notes together.
+    push(
+      makePayload({
+        entry_id: "stage_house",
+        units: [
+          makeUnit({
+            key: "slave_2",
+            name: "Living Room",
+            supply_air_flow: 45,
+            extract_air_flow: 20,
+          }),
+          makeUnit({ key: "slave_3", name: "Bedroom", supply_air_flow: 30, extract_air_flow: 30 }),
+          makeUnit({ key: "slave_4", name: "Bath", supply_air_flow: 30, extract_air_flow: 30 }),
+          makeUnit({ key: "slave_5", name: "Kitchen", supply_air_flow: 30, extract_air_flow: 30 }),
+        ],
+      }),
+    );
+    await cardA.updateComplete;
+    await setUnitRole(cardA, "slave_5", "extract");
+    expect(queryRequired(cardA, ".mv-cv-preview").classList.contains("is-unbalanced")).toBe(true);
+    expect(queryRequired(cardA, ".mv-cv-imbalance-note").textContent).toContain("Auto-balance off");
+    expect(queryRequired(cardA, ".mv-cv-neutral-note").textContent).toContain("Living Room");
+
+    // Restore original active payload (with pending banner) before visibility pause checks.
+    push(activePayload);
+    await cardA.updateComplete;
+    await setUnitRole(cardA, "slave_2", "supply");
+    await setUnitRole(cardA, "slave_3", "supply");
+    await setUnitRole(cardA, "slave_4", "extract");
+
+    // IntersectionObserver & document visibilitychange pause both the stage SVG and pending banner chip.
+    expect(queryRequired(cardA, ".mv-hf-svg").classList.contains("is-paused")).toBe(false);
+    expect(queryRequired(cardA, ".mv-cv-banner-pending").classList.contains("is-paused")).toBe(
+      false,
+    );
+    ioCallbacks[0]?.(
+      [{ isIntersecting: false } as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+    await cardA.updateComplete;
+    expect(queryRequired(cardA, ".mv-hf-svg").classList.contains("is-paused")).toBe(true);
+    expect(queryRequired(cardA, ".mv-cv-banner-pending").classList.contains("is-paused")).toBe(
+      true,
+    );
+    ioCallbacks[0]?.(
+      [{ isIntersecting: true } as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+    await cardA.updateComplete;
+    expect(queryRequired(cardA, ".mv-hf-svg").classList.contains("is-paused")).toBe(false);
+
+    const origHidden = Object.getOwnPropertyDescriptor(document, "hidden");
+    try {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      await cardA.updateComplete;
+      expect(queryRequired(cardA, ".mv-hf-svg").classList.contains("is-paused")).toBe(true);
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+      document.dispatchEvent(new Event("visibilitychange"));
+      await cardA.updateComplete;
+      expect(queryRequired(cardA, ".mv-hf-svg").classList.contains("is-paused")).toBe(false);
+    } finally {
+      if (origHidden) {
+        Object.defineProperty(document, "hidden", origHidden);
+      } else {
+        Reflect.deleteProperty(document, "hidden");
+      }
+    }
+
+    // Gateway offline switches preview SVG arrows to static idle lines.
+    push({ ...activePayload, gateway_connected: false });
+    await cardA.updateComplete;
+    expect(cardA.shadowRoot?.querySelectorAll(".mv-hf-flow-line")).toHaveLength(0);
+    expect(cardA.shadowRoot?.querySelectorAll(".mv-hf-idle")).toHaveLength(3);
+
+    // Multi-room 4+4 assignment renders all 4 supply and 4 extract room chips in aligned groups.
+    const eightUnits = Array.from({ length: 8 }, (_, idx) =>
+      makeUnit({
+        key: `slave_${idx + 2}`,
+        name: `Room ${idx + 1}`,
+        supply_air_flow: idx < 4 ? 25 : 0,
+        extract_air_flow: idx < 4 ? 0 : 25,
+      }),
+    );
+    const { card: bigCard } = await mountSubCrossVentCard(
+      makePayload({
+        entry_id: "big_house",
+        active_cross_ventilation: makeActiveCrossVentilation({
+          active: true,
+          supply_units: ["Room 1", "Room 2", "Room 3", "Room 4"],
+          extract_units: ["Room 5", "Room 6", "Room 7", "Room 8"],
+          supply_flow: 100,
+          extract_flow: 100,
+        }),
+        units: eightUnits,
+      }),
+      { show_header: true },
+    );
+    expect(bigCard.shadowRoot?.querySelectorAll(".mv-cv-flow-pill.is-supply")).toHaveLength(4);
+    expect(bigCard.shadowRoot?.querySelectorAll(".mv-cv-flow-pill.is-extract")).toHaveLength(4);
+    expect(queryRequired(bigCard, ".mv-cv-stage-side.is-supply .mv-cv-stage-val").textContent).toBe(
+      "100",
+    );
+    expect(
+      queryRequired(bigCard, ".mv-cv-stage-side.is-extract .mv-cv-stage-val").textContent,
+    ).toBe("100");
+
+    cardB.remove();
+    bigCard.remove();
   });
 });
 

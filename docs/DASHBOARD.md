@@ -99,15 +99,20 @@ navigation_path: room-slave-2 # optional link to a room detail subview
 ### `custom:meltem-house-control-card`
 
 Provides a compact whole-house ventilation command bar (2-zone side-by-side
-layout on desktop, stacked on mobile): a unified supply/extract/balance strip
-with house capacity utilization bars (plus an explanatory capacity tooltip) and
-a centered bidirectional balance gauge, a capability-gated outdoor temperature
-chip in the header (in-memory, zero extra Modbus reads), a compact filter-soon
-chip whenever any unit's filter is within `30` days of replacement, optional
-thermal recovery/loss chips (when enabled), an active cross-ventilation banner
-with one-tap return to balanced airflow or **Sensor control** (when sensor-capable
-units are configured), collapsible house alerts (opening native `more-info`
-dialogs on standalone dashboards, or jumping to room subviews when
+layout on desktop, stacked on mobile): an architectural house cross-section
+airflow strip framing **Total supply** and **Total extract** around a centered
+house graphic with flow-proportional intake/exhaust arrows (automatically paused
+off-screen or in background tabs and static under `prefers-reduced-motion`),
+house capacity utilization bars (plus an explanatory capacity tooltip), a
+centered bidirectional balance readout and micro-bar, and — whenever
+cross-ventilation is active — a curved interior cross-flow streamline with
+compact per-side room breakdowns. Also includes a capability-gated outdoor
+temperature chip in the header (in-memory, zero extra Modbus reads), a compact
+filter-soon chip whenever any unit's filter is within `30` days of replacement,
+optional thermal recovery/loss chips (when enabled), an active cross-ventilation
+banner with one-tap return to balanced airflow or **Sensor control** (when
+sensor-capable units are configured), collapsible house alerts (opening native
+`more-info` dialogs on standalone dashboards, or jumping to room subviews when
 `room_navigation_enabled: true`), aggregate pending/write-issue confirmation
 badges, whole-house Meltem quick presets (**Low**, **Medium**, **High**
 applying each online unit's configured Meltem quick mode sequentially), a
@@ -134,8 +139,10 @@ guards, per-unit Modbus write-confirmation status badges, smart 1-click
 **draft-only suggestions** derived purely from live values (for summer night
 cooling and CO₂/humidity air-quality relief — respecting frost and offline
 locks and never sending Modbus commands automatically), a visual slider
-capacity limit and live airflow distribution preview matching backend
-balancing, capacity warnings with a one-tap max-value shortcut, an
+capacity limit and an architectural house cross-section distribution preview
+matching backend balancing (with flow-proportional intake, interior, and exhaust
+streamlines, balanced vs. overpressure/underpressure cues, and aligned Supply
+and Extract room chips), capacity warnings with a one-tap max-value shortcut, an
 **Auto-balance total flow** switch, **Swap direction**, read-only YAML scene
 `presets` plus up to 5 saved per-browser local favorites (`localStorage`,
 scoped per config entry), and one-tap return to balanced airflow or **Sensor

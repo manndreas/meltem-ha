@@ -2679,10 +2679,11 @@ describe("<meltem-house-control-card> component interactions", () => {
       expect(queryEl(card, ".mv-house-kpis")).not.toBeNull();
     });
 
-    const flowCells = queryAll(card, ".mv-flow-cell");
-    expect(flowCells[0].getAttribute("title")).toBe("32% of 297 m³/h total installed capacity");
-    expect(flowCells[1].getAttribute("title")).toBe("34% of 297 m³/h total installed capacity");
-    expect(flowCells[0].querySelector(".mv-sr-only")?.textContent).toBe(
+    const supplyCell = requireEl(card, ".mv-flow-cell.is-supply");
+    const extractCell = requireEl(card, ".mv-flow-cell.is-extract");
+    expect(supplyCell.getAttribute("title")).toBe("32% of 297 m³/h total installed capacity");
+    expect(extractCell.getAttribute("title")).toBe("34% of 297 m³/h total installed capacity");
+    expect(supplyCell.querySelector(".mv-sr-only")?.textContent).toBe(
       "32% of 297 m³/h total installed capacity",
     );
 
@@ -3059,5 +3060,217 @@ describe("<meltem-house-control-card> component interactions", () => {
       );
       expect(callWS.mock.calls.length).toBeGreaterThan(callsBeforePartial);
     });
+  });
+
+  it("renders architectural house airflow graphic across normal, cross-vent, idle, offline, multi-card UID, and visibility-paused states", async () => {
+    const ioCallbacks: IntersectionObserverCallback[] = [];
+    class FakeIntersectionObserver {
+      constructor(cb: IntersectionObserverCallback) {
+        ioCallbacks.push(cb);
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+
+    const crossVentPayload = makeHouseWithUnits(
+      [
+        makeHouseUnit({
+          key: "slave_2",
+          name: "Living",
+          supply_air_flow: 30,
+          extract_air_flow: 0,
+          operation_mode: "unbalanced",
+        }),
+        makeHouseUnit({
+          key: "slave_3",
+          name: "Bedroom",
+          supply_air_flow: 30,
+          extract_air_flow: 0,
+          operation_mode: "unbalanced",
+        }),
+        makeHouseUnit({
+          key: "slave_4",
+          name: "Bath",
+          max_airflow: 97,
+          supply_air_flow: 0,
+          extract_air_flow: 60,
+          operation_mode: "unbalanced",
+        }),
+      ],
+      {
+        total_supply_air_flow: 60,
+        total_extract_air_flow: 60,
+        total_airflow_balance: 0,
+        pending_unit_count: 1,
+        active_cross_ventilation: makeActiveCrossVentilation({
+          active: true,
+          supply_units: ["Living", "Bedroom"],
+          extract_units: ["Bath"],
+          supply_flow: 60,
+          extract_flow: 60,
+        }),
+      },
+    );
+
+    const { hass: hassA, push } = makeSubHass(crossVentPayload);
+    const cardA = mountHouse({ show_header: true }, hassA);
+    const cardB = mountHouse({ show_header: true }, makeSubHass(crossVentPayload).hass);
+
+    await vi.waitFor(() => {
+      expect(queryEl(cardA, ".mv-house-kpis.is-crossvent")).not.toBeNull();
+      expect(queryEl(cardB, ".mv-house-kpis.is-crossvent")).not.toBeNull();
+    });
+
+    // Pure-geometry SVG with zero <text> nodes and unique per-instance gradient IDs across 2 cards.
+    const svgA = requireEl<SVGSVGElement>(cardA, ".mv-hf-svg");
+    const svgB = requireEl<SVGSVGElement>(cardB, ".mv-hf-svg");
+    expect(svgA.querySelectorAll("text")).toHaveLength(0);
+    expect(svgA.getAttribute("aria-hidden")).toBe("true");
+    const gradsA = Array.from(svgA.querySelectorAll("linearGradient")).map((el) => el.id);
+    const gradsB = Array.from(svgB.querySelectorAll("linearGradient")).map((el) => el.id);
+    expect(gradsA).toHaveLength(2);
+    expect(gradsB).toHaveLength(2);
+    expect(gradsA[0]).not.toBe(gradsB[0]);
+    expect(gradsA[1]).not.toBe(gradsB[1]);
+
+    // Active cross-ventilation shows interior streamline + compact per-side room breakdowns.
+    expect(svgA.querySelector(".mv-hf-flow-line.is-interior")).not.toBeNull();
+    expect(requireEl(cardA, ".mv-flow-cell.is-supply .mv-flow-meta").textContent).toBe(
+      "Bedroom 30 · Living 30",
+    );
+    expect(requireEl(cardA, ".mv-flow-cell.is-extract .mv-flow-meta").textContent).toBe("Bath 60");
+    expect(requireEl(cardA, ".mv-hf-overlay").textContent).toContain("Balanced");
+
+    // IntersectionObserver & document visibilitychange pause both the house SVG and pending status chip.
+    const pendingChip = requireEl(cardA, ".mv-pending-pulse");
+    expect(svgA.classList.contains("is-paused")).toBe(false);
+    expect(pendingChip.classList.contains("is-paused")).toBe(false);
+
+    ioCallbacks[0]?.(
+      [{ isIntersecting: false } as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+    await cardA.updateComplete;
+    expect(requireEl(cardA, ".mv-hf-svg").classList.contains("is-paused")).toBe(true);
+    expect(requireEl(cardA, ".mv-pending-pulse").classList.contains("is-paused")).toBe(true);
+
+    ioCallbacks[0]?.(
+      [{ isIntersecting: true } as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+    await cardA.updateComplete;
+    expect(requireEl(cardA, ".mv-hf-svg").classList.contains("is-paused")).toBe(false);
+
+    const origHidden = Object.getOwnPropertyDescriptor(document, "hidden");
+    try {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      await cardA.updateComplete;
+      expect(requireEl(cardA, ".mv-hf-svg").classList.contains("is-paused")).toBe(true);
+
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+      document.dispatchEvent(new Event("visibilitychange"));
+      await cardA.updateComplete;
+      expect(requireEl(cardA, ".mv-hf-svg").classList.contains("is-paused")).toBe(false);
+    } finally {
+      if (origHidden) {
+        Object.defineProperty(document, "hidden", origHidden);
+      } else {
+        Reflect.deleteProperty(document, "hidden");
+      }
+    }
+
+    // Stopped 0/0 renders static idle arrows with zero animated flow lines.
+    push(
+      makeHousePayload({
+        total_supply_air_flow: 0,
+        total_extract_air_flow: 0,
+        total_airflow_balance: 0,
+      }),
+    );
+    await cardA.updateComplete;
+    expect(queryAll(cardA, ".mv-hf-flow-line")).toHaveLength(0);
+    expect(queryAll(cardA, ".mv-hf-idle")).toHaveLength(2);
+
+    // Incomplete totals render static idle arrows, muted dash inside the house, and tooltip outside any <button>.
+    push(
+      makeHousePayload({
+        totals_complete: false,
+        total_supply_air_flow: null,
+        total_extract_air_flow: null,
+        total_airflow_balance: null,
+        unknown_units: ["Bath"],
+      }),
+    );
+    await cardA.updateComplete;
+    expect(queryAll(cardA, ".mv-hf-flow-line")).toHaveLength(0);
+    expect(queryEl(cardA, "div.mv-balance-cell.mv-hf-center")).not.toBeNull();
+    expect(queryEl(cardA, "button.mv-balance-cell")).toBeNull();
+    expect(queryEl(cardA, ".mv-hf-stage .mv-hf-val.is-muted")?.textContent).toBe("—");
+    expect(queryEl(cardA, ".mv-hf-stage .mv-incomplete-wrap")).toBeNull();
+    expect(queryEl(cardA, ".mv-incomplete-wrap mv-tooltip")).not.toBeNull();
+
+    // Gateway offline or zero available units freeze animated streams into static idle arrows even with non-zero totals.
+    push(
+      makeHousePayload({
+        gateway_connected: false,
+        total_supply_air_flow: 90,
+        total_extract_air_flow: 90,
+        total_airflow_balance: 0,
+      }),
+    );
+    await cardA.updateComplete;
+    expect(queryAll(cardA, ".mv-hf-flow-line")).toHaveLength(0);
+    expect(queryAll(cardA, ".mv-hf-idle")).toHaveLength(2);
+
+    push(
+      makeHousePayload({
+        gateway_connected: true,
+        available_unit_count: 0,
+        total_supply_air_flow: 90,
+        total_extract_air_flow: 90,
+        total_airflow_balance: 0,
+      }),
+    );
+    await cardA.updateComplete;
+    expect(queryAll(cardA, ".mv-hf-flow-line")).toHaveLength(0);
+    expect(queryAll(cardA, ".mv-hf-idle")).toHaveLength(2);
+
+    // Unbalanced active cross-ventilation marks house SVG .is-unbalanced with asymmetric arrow widths.
+    push(
+      makeHousePayload({
+        available_unit_count: 2,
+        total_supply_air_flow: 80,
+        total_extract_air_flow: 50,
+        total_airflow_balance: 30,
+        active_cross_ventilation: {
+          active: true,
+          supply_units: ["Living"],
+          extract_units: ["Bath"],
+          supply_flow: 80,
+          extract_flow: 50,
+        },
+      }),
+    );
+    await cardA.updateComplete;
+    expect(requireEl(cardA, ".mv-hf-svg").classList.contains("is-unbalanced")).toBe(true);
+    expect(requireEl(cardA, ".mv-hf-flow-line.is-supply").getAttribute("stroke-width")).toBe("3.1");
+    expect(requireEl(cardA, ".mv-hf-flow-line.is-extract").getAttribute("stroke-width")).toBe("2");
+
+    // Fallback houseMax when units array is empty still animates active totals cleanly.
+    push(
+      makeHousePayload({
+        units: [],
+        total_supply_air_flow: 60,
+        total_extract_air_flow: 60,
+        total_airflow_balance: 0,
+      }),
+    );
+    await cardA.updateComplete;
+    expect(queryAll(cardA, ".mv-hf-flow-line")).toHaveLength(2);
+
+    cardB.remove();
   });
 });
