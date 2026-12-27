@@ -81,6 +81,10 @@ export interface CardMeta<TTag extends string = string> {
     | ((config?: Readonly<Record<string, unknown>>) => Readonly<Record<string, unknown>>);
 }
 
+export interface WidgetCardMeta<TTag extends string = string> extends CardMeta<TTag> {
+  readonly configForm: () => CardConfigForm;
+}
+
 const _DEFAULT_GRID_OPTIONS: Readonly<CardGridOptions> = Object.freeze({
   columns: "full",
   rows: "auto",
@@ -241,7 +245,9 @@ interface CardMetaSpec<TTag extends string> {
     | ((config?: Readonly<Record<string, unknown>>) => Readonly<CardGridOptions>);
 }
 
-function _defineCardMeta<const TTag extends string>(spec: CardMetaSpec<TTag>): CardMeta<TTag> {
+function _defineCardMeta<const TTag extends string>(
+  spec: CardMetaSpec<TTag>,
+): WidgetCardMeta<TTag> {
   const { tagName, name, description, stubDefaults, schema, labels, helpers, cardSize } = spec;
   const gridOptions = spec.gridOptions ?? _DEFAULT_GRID_OPTIONS;
   const computeLabel = _makeComputeLabel(labels);
@@ -703,8 +709,8 @@ export function findCardMeta<T extends CardMeta>(metas: readonly T[], tagName: s
 }
 
 /** Return the metadata for `tagName`; throws on unknown tags so drift fails loudly in tests. */
-export function cardMeta(tagName: CardTagName): CardMeta;
-export function cardMeta(tagName: string): CardMeta;
-export function cardMeta(tagName: string): CardMeta {
+export function cardMeta(tagName: CardTagName): WidgetCardMeta;
+export function cardMeta(tagName: string): WidgetCardMeta;
+export function cardMeta(tagName: string): WidgetCardMeta {
   return findCardMeta(CARD_METAS, tagName);
 }

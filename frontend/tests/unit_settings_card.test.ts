@@ -1835,6 +1835,10 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
         ".mv-card-header .mv-chip:not(.us-unit-name):not(.us-mode-chip)",
       ),
     ).not.toBeNull();
+
+    // Detaching hass resets the getter to undefined cleanly.
+    el.hass = null;
+    expect(el.hass).toBeUndefined();
   });
 
   it("enforces writability parity, safe device URLs, non-finite live guards, DIN 5008 CO2 grouping, and write tag variants", async () => {

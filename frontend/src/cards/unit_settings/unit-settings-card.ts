@@ -152,12 +152,6 @@ function _safeDomId(key: string): string {
   return key.replace(/[^a-zA-Z0-9_-]/g, "_");
 }
 
-function _cleanString(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const trimmed = value.trim();
-  return trimmed || undefined;
-}
-
 function _finiteOrNull(value: number | null | undefined): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
@@ -580,7 +574,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     this._editingRaw = {};
     for (const [key, raw] of entries) {
       const field = findField(data, key);
-      if (!field?.enabled || !_cleanString(field.entity_id)) continue;
+      if (!field?.enabled || !cleanConfigString(field.entity_id)) continue;
       const trimmed = raw.trim();
       const parsed = Number(trimmed);
       if (trimmed !== "" && Number.isFinite(parsed)) {
@@ -818,7 +812,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     }
     const spec = _WRITE_TAG_SPECS[status];
     const statusText = this._common(status);
-    const cleanDetail = _cleanString(detail);
+    const cleanDetail = cleanConfigString(detail);
     if ((status === "confirmed" || status === "pending") && !cleanDetail) {
       return html`
         <span
@@ -951,7 +945,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const isInvalid = invalidKeys.has(field.key);
     const label = this._fieldLabel(field.key);
     const scopedLabel = this._scopedFieldLabel(field.key);
-    const entityId = _cleanString(field.entity_id) ?? null;
+    const entityId = cleanConfigString(field.entity_id) ?? null;
     const isDisabled = disabled || !field.enabled || !entityId || this._saving;
     const approxM3h = _PERCENT_AIRFLOW_KEYS.has(field.key)
       ? percentToApproxAirflow(val, maxAirflow)
@@ -1088,8 +1082,9 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       ? this._t("curve_live_badge", { value: liveShortText })
       : "";
     const liveEntityId =
-      _cleanString(isCo2 ? data.entities?.co2_extract_air : data.entities?.humidity_extract_air) ??
-      null;
+      cleanConfigString(
+        isCo2 ? data.entities?.co2_extract_air : data.entities?.humidity_extract_air,
+      ) ?? null;
     const ariaLabel = this._t(isCo2 ? "curve_aria_co2" : "curve_aria_humidity", {
       start: formatInteger(startVal, lang),
       min: formatInteger(minVal, lang),
@@ -1467,7 +1462,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       (resolvedData.supports_humidity_control && this._expandedCurves.has("humidity")) ||
       (resolvedData.supports_co2_control && this._expandedCurves.has("co2"));
     const alertId = `${this._uid}-validation-alert`;
-    const opMode = _cleanString(resolvedData.operation_mode) ?? null;
+    const opMode = cleanConfigString(resolvedData.operation_mode) ?? null;
     const isManualMode = opMode === "manual" || opMode === "unbalanced";
     const isOffMode = opMode === "off" || opMode === "inactive";
     const curvesIdle =

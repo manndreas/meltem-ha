@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -20,7 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, Literal
 
-from tools._atomic_io import write_text_atomic
+from tools._atomic_io import write_bytes_atomic, write_text_atomic
 
 REPO_ROOT: Final = Path(__file__).resolve().parent.parent
 MANIFEST_REL_PATH: Final = Path("custom_components/meltem_ventilation/manifest.json")
@@ -459,18 +460,10 @@ def build_archive(
             f"Failed to create output directory {output_path.parent}: {exc}"
         ) from exc
 
-    tmp_path: Path | None = None
     try:
-        fd, tmp_name = tempfile.mkstemp(
-            prefix=f".{output_path.name}.",
-            suffix=".tmp",
-            dir=output_path.parent,
-        )
-        os.close(fd)
-        tmp_path = Path(tmp_name)
-
+        buf = io.BytesIO()
         with zipfile.ZipFile(
-            tmp_path,
+            buf,
             "w",
             compression=zipfile.ZIP_DEFLATED,
             compresslevel=9,
@@ -482,25 +475,20 @@ def build_archive(
                 info.external_attr = (stat.S_IFREG | 0o644) << 16
                 zf.writestr(info, src_path.read_bytes())
 
-        with zipfile.ZipFile(tmp_path, "r") as zf:
+        archive_bytes = buf.getvalue()
+        with zipfile.ZipFile(io.BytesIO(archive_bytes), "r") as zf:
             if (bad := zf.testzip()) is not None:
                 raise ReleaseError(f"Corrupt ZIP member detected: {bad}")
             if MANIFEST_REL_PATH.as_posix() not in zf.namelist():
                 raise ReleaseError(f"Archive is missing {MANIFEST_REL_PATH.as_posix()}")
 
-        archive_bytes = tmp_path.read_bytes()
         digest = hashlib.sha256(archive_bytes).hexdigest()
         size_bytes = len(archive_bytes)
-        tmp_path.replace(output_path)
-        tmp_path = None
+        write_bytes_atomic(output_path, archive_bytes)
     except ReleaseError:
         raise
     except (OSError, zipfile.BadZipFile) as exc:
         raise ReleaseError(f"Failed to build release archive {output_path}: {exc}") from exc
-    finally:
-        if tmp_path is not None:
-            with contextlib.suppress(OSError):
-                tmp_path.unlink(missing_ok=True)
 
     return ArchiveResult(
         path=output_path,
@@ -509,6 +497,51 @@ def build_archive(
         sha256=digest,
         date_time=date_time,
     )
+
+
+_FENCE_OPEN_RE: Final = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})")
+_LINK_DEF_RE: Final = re.compile(r"^\[[^\]]+\]:")
+
+
+def _extract_version_section(text: str, version: str) -> str:
+    """Return the Markdown body under ``## [<version>]`` or ``## <version>``.
+
+    Tracks fenced code blocks (```` ``` ```` / ``~~~``) so ``## `` headings or
+    link-reference definitions inside code examples do not truncate the notes.
+    """
+    heading_re = re.compile(rf"^## (?:\[{re.escape(version)}\]|{re.escape(version)})(?:[ \t].*)?$")
+    lines = text.splitlines()
+    body_lines: list[str] = []
+    in_section = False
+    fence_char = ""
+    fence_len = 0
+
+    for line in lines:
+        if not in_section:
+            if heading_re.match(line):
+                in_section = True
+            continue
+
+        if fence_char:
+            close_re = re.compile(rf"^[ \t]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$")
+            if close_re.match(line):
+                fence_char = ""
+                fence_len = 0
+            body_lines.append(line)
+            continue
+
+        if fence_match := _FENCE_OPEN_RE.match(line):
+            marker = fence_match.group(1)
+            fence_char = marker[0]
+            fence_len = len(marker)
+            body_lines.append(line)
+            continue
+
+        if line.startswith("## ") or _LINK_DEF_RE.match(line):
+            break
+        body_lines.append(line)
+
+    return "\n".join(body_lines).strip()
 
 
 def extract_release_notes(
@@ -529,14 +562,7 @@ def extract_release_notes(
     except (OSError, UnicodeDecodeError) as exc:
         raise ReleaseError(f"Failed to read {changelog_path}: {exc}") from exc
 
-    escaped = re.escape(version)
-    pattern = re.compile(
-        rf"^## (?:\[{escaped}\]|{escaped})(?:[ \t][^\r\n]*)?\r?\n"
-        r"(.*?)(?=^## |^\[[^\]]+\]:|\Z)",
-        re.MULTILINE | re.DOTALL,
-    )
-    match = pattern.search(text)
-    body = match.group(1).strip() if match else ""
+    body = _extract_version_section(text, version)
     if body:
         try:
             write_text_atomic(output_path, body + "\n")
@@ -572,7 +598,12 @@ def run_dry_run(
             work_dir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="meltem-rel-")))
         else:
             work_dir = output_dir
-            work_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                work_dir.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise ReleaseError(
+                    f"Failed to create dry-run output directory {work_dir}: {exc}"
+                ) from exc
 
         archive = build_archive(output_path=work_dir / meta.zip_name, repo_root=repo_root)
         notes = extract_release_notes(

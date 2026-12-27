@@ -38,7 +38,6 @@ import {
   dispatchMoreInfo,
   focusShadowElement,
   normalizeTargetRef,
-  resolveCardLang,
 } from "../shared.ts";
 import {
   type ChartTextHelper,
@@ -143,6 +142,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
   private readonly _scrub: ChartScrubController;
   private _listeningWin: Window | null = null;
   private _lastWatchKey = "";
+  private _lastLang: string | null = null;
   private _metricChosenByUser = false;
   private _cachedMetaRef: ClimateHistoryMetaPayload | null = null;
   private _cachedWatchEntityIds: string[] = [];
@@ -336,14 +336,26 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
         void this._series.fetchSeries(false);
       }
     }
+    this._syncEffectiveLang();
+  }
+
+  private _syncEffectiveLang(): boolean {
+    const nextLang = this._lang();
+    const changed = this._lastLang !== null && nextLang !== this._lastLang;
+    this._lastLang = nextLang;
+    if (changed) {
+      this._plotCache = null;
+    }
+    return changed;
   }
 
   protected override _onHassChanged(
-    prevHass: HomeAssistant | null | undefined,
+    _prevHass: HomeAssistant | null | undefined,
     nextHass: HomeAssistant | null | undefined,
   ): void {
     if (!nextHass) {
       this._lastWatchKey = "";
+      this._lastLang = null;
       this._switchingTarget = false;
       this._plotCache = null;
       this._scrub.clear(false);
@@ -352,14 +364,13 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
       }
       return;
     }
-    const prevLang = resolveCardLang(prevHass, this._config.language, this._widget.data?.language);
+    const langChanged = this._syncEffectiveLang();
     const nextWatch = this._watchKey();
     if (nextWatch !== this._lastWatchKey) {
       this._lastWatchKey = nextWatch;
       this._liveTick += 1;
       this._series.syncDisplayUnit(nextHass);
-    } else if (this._lang() !== prevLang) {
-      this._plotCache = null;
+    } else if (langChanged) {
       this.requestUpdate();
     }
   }
@@ -438,6 +449,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
   protected override _onPayload(payload: ClimateHistoryMetaPayload): void {
     this._switchingTarget = false;
     this._lastWatchKey = this._watchKey();
+    this._syncEffectiveLang();
     if (!payload.found) {
       this._hiddenSeries = [];
       this._plotCache = null;

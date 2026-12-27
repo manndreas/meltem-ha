@@ -542,6 +542,141 @@ class TestReleaseHelpers:
         assert missing is None
         assert not out.exists()
 
+    def test_extract_release_notes_fenced_blocks_prerelease_and_eof(self, tmp_path: Path) -> None:
+        changelog = tmp_path / "CHANGELOG.md"
+        changelog.write_text(
+            "# Changelog\n\n"
+            "## [7.0.0-rc.1] - 2027-01-01\n\n"
+            "- Supports fenced examples:\n\n"
+            "```markdown\n"
+            "## Not a release heading\n"
+            "[fake-ref]: https://example.invalid/inside-fence\n"
+            "```\n\n"
+            "~~~yaml\n"
+            "## YAML comment inside tilde fence\n"
+            "~~~\n\n"
+            "- Trailing bullet after fences.\n\n"
+            "## 6.0.2 - 2026-12-20\n\n"
+            "- Unbracketed final heading terminated by EOF.\n",
+            encoding="utf-8",
+        )
+        out = tmp_path / "dist" / "release-notes.md"
+
+        rc_body = release_helpers.extract_release_notes(
+            "v7.0.0-rc.1", changelog_path=changelog, output_path=out
+        )
+        assert rc_body is not None
+        assert "## Not a release heading" in rc_body
+        assert "[fake-ref]: https://example.invalid/inside-fence" in rc_body
+        assert "## YAML comment inside tilde fence" in rc_body
+        assert "- Trailing bullet after fences." in rc_body
+        assert "Unbracketed final heading" not in rc_body
+
+        eof_body = release_helpers.extract_release_notes(
+            "v6.0.2", changelog_path=changelog, output_path=out
+        )
+        assert eof_body == "- Unbracketed final heading terminated by EOF."
+
+    def test_dry_run_mkdir_error_and_extra_cli_paths(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        repo = _make_release_repo(tmp_path, version="6.2.0")
+        blocking_file = tmp_path / "blocked"
+        blocking_file.write_text("file", encoding="utf-8")
+
+        with pytest.raises(
+            release_helpers.ReleaseError, match="Failed to create dry-run output directory"
+        ):
+            release_helpers.run_dry_run(output_dir=blocking_file / "nested", repo_root=repo)
+
+        # Cancelled job fails CI gate evaluation.
+        cancelled_needs = json.dumps(
+            {
+                "changes": {"result": "success"},
+                "ruff": {"result": "cancelled"},
+                "pytest": {"result": "success"},
+                "frontend-js": {"result": "success"},
+                "frontend-browser": {"result": "success"},
+                "hassfest": {"result": "success"},
+                "marketplace": {"result": "success"},
+            }
+        )
+        gate_eval = ci_helpers.evaluate_gate(cancelled_needs, repo_private=False)
+        assert not gate_eval.ok
+        assert any("ruff" in err and "cancelled" in err for err in gate_eval.errors)
+
+        # Deep/cyclic annotated tag chains stop after MAX_TAG_HOPS and fail as non-commit.
+        def _fake_api(endpoint: str) -> object:
+            if endpoint.endswith("git/matching-refs/tags/v6.2.0"):
+                return [
+                    {
+                        "ref": "refs/tags/v6.2.0",
+                        "object": {"type": "tag", "sha": "a" * 40},
+                    }
+                ]
+            if endpoint.endswith(f"git/tags/{'a' * 40}"):
+                return {"object": {"type": "tag", "sha": "a" * 40}}
+            raise AssertionError(f"Unexpected endpoint: {endpoint}")
+
+        with pytest.raises(release_helpers.ReleaseError, match="non-commit object"):
+            release_helpers.verify_tag_commit(
+                "owner/repo",
+                "v6.2.0",
+                "b" * 40,
+                api_call=_fake_api,
+            )
+
+        # CLI routing for extract-notes, verify-tag-commit, and wait-for-ci.
+        notes_out = tmp_path / "cli-notes.md"
+        assert (
+            release_helpers.main(
+                [
+                    "extract-notes",
+                    "--tag",
+                    "v6.2.0",
+                    "--changelog",
+                    str(repo / release_helpers.CHANGELOG_REL_PATH),
+                    "--output",
+                    str(notes_out),
+                ]
+            )
+            == 0
+        )
+        assert notes_out.is_file()
+
+        with patch.object(release_helpers, "verify_tag_commit", return_value=True) as mock_vtc:
+            assert (
+                release_helpers.main(
+                    [
+                        "verify-tag-commit",
+                        "--repo",
+                        "owner/repo",
+                        "--tag",
+                        "v6.2.0",
+                        "--sha",
+                        "c" * 40,
+                    ]
+                )
+                == 0
+            )
+            mock_vtc.assert_called_once()
+
+        with patch.object(release_helpers, "wait_for_ci") as mock_wait:
+            assert (
+                release_helpers.main(
+                    [
+                        "wait-for-ci",
+                        "--repo",
+                        "owner/repo",
+                        "--sha",
+                        "c" * 40,
+                    ]
+                )
+                == 0
+            )
+            mock_wait.assert_called_once()
+        capsys.readouterr()
+
     def test_dry_run_and_cli_subcommands(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:

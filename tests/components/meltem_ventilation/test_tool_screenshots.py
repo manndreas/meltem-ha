@@ -739,7 +739,7 @@ class TestCaptureScreenshots:
             )
 
     def test_responsive_breakpoints_validation_and_filtering(
-        self, capsys: pytest.CaptureFixture[str]
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         assert capture_screenshots.RESPONSIVE_BREAKPOINTS == (
             ("mobile-360", 360),
@@ -764,13 +764,28 @@ class TestCaptureScreenshots:
         with pytest.raises(ValueError, match="Unknown --breakpoints"):
             capture_screenshots._resolve_breakpoints("mobile-360,ultra-4k")
 
-        assert capture_screenshots.main(["--breakpoints", "ultra-4k"]) == 2
+        assert capture_screenshots.main(["--breakpoints", "mobile-360"]) == 2
+        assert "--breakpoints requires --responsive-dir" in capsys.readouterr().err
+
+        assert (
+            capture_screenshots.main(
+                ["--responsive-dir", str(tmp_path / "resp"), "--breakpoints", "ultra-4k"]
+            )
+            == 2
+        )
         assert "Unknown --breakpoints" in capsys.readouterr().err
 
     def test_fixture_output_safety_guardrail_and_responsive_only_cli(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         import importlib.util
+
+        # Responsive captures must NEVER write into docs/images/screenshots/, even for default.
+        assert (
+            capture_screenshots.main(["--responsive-dir", str(capture_screenshots.SCREENSHOT_DIR)])
+            == 2
+        )
+        assert "Cannot write responsive screenshots into" in capsys.readouterr().err
 
         # Non-default fixtures must NEVER write into docs/images/screenshots/.
         for fixture_name in ("minimal", "full", "states"):
@@ -815,11 +830,69 @@ class TestCaptureScreenshots:
                 )
                 == 2
             )
-            assert "cannot write responsive screenshots into" in capsys.readouterr().err
+            assert "Cannot write responsive screenshots into" in capsys.readouterr().err
 
-        # --responsive-only without --responsive-dir fails fast.
+        # Symlink and samefile (case-insensitive FS) bypasses are blocked.
+        protected = tmp_path / "protected"
+        protected.mkdir()
+        if sys.platform != "win32":
+            link_to_protected = tmp_path / "alias"
+            link_to_protected.symlink_to(protected)
+            assert capture_screenshots._is_within_screenshot_dir(link_to_protected, protected)
+            assert capture_screenshots._is_within_screenshot_dir(
+                link_to_protected / "child", protected
+            )
+
+        # Simulate a case-insensitive filesystem where lexical paths differ in case
+        # while os.path.samefile identifies the same inode.
+        import os
+
+        variant_parent = tmp_path / "OTHER_CASE"
+        variant_parent.mkdir()
+        real_samefile = os.path.samefile
+
+        def _fake_samefile(a: object, b: object) -> bool:
+            if Path(str(a)) == variant_parent.resolve() and Path(str(b)) == protected.resolve():
+                return True
+            return bool(real_samefile(Path(str(a)), Path(str(b))))
+
+        with patch("tools.capture_screenshots.os.path.samefile", side_effect=_fake_samefile):
+            assert capture_screenshots._is_within_screenshot_dir(variant_parent, protected)
+            assert capture_screenshots._is_within_screenshot_dir(
+                variant_parent / "sub" / "nested", protected
+            )
+
+        # Contradictory CLI combinations fail fast.
         assert capture_screenshots.main(["--responsive-only"]) == 2
         assert "--responsive-only requires --responsive-dir" in capsys.readouterr().err
+
+        assert (
+            capture_screenshots.main(
+                [
+                    "--responsive-only",
+                    "--responsive-dir",
+                    str(tmp_path / "resp"),
+                    "--out-dir",
+                    str(tmp_path / "out"),
+                ]
+            )
+            == 2
+        )
+        assert "--responsive-only cannot be combined with --out-dir" in capsys.readouterr().err
+
+        assert (
+            capture_screenshots.main(
+                [
+                    "--responsive-only",
+                    "--responsive-dir",
+                    str(tmp_path / "resp"),
+                    "--only",
+                    "device-unit",
+                ]
+            )
+            == 2
+        )
+        assert "--responsive-only cannot be combined with --only" in capsys.readouterr().err
 
         # --out-dir pointing to a regular file fails fast.
         regular_file = tmp_path / "not-a-dir.txt"
@@ -948,15 +1021,40 @@ class TestCaptureScreenshots:
             "climate",
             "maintenance",
         ]
-        assert default_views[3].required_tags == ("meltem-heat-recovery-card",)
+        assert default_views[0].required_tags == (
+            "meltem-house-control-card",
+            "meltem-room-card",
+        )
+        assert default_views[1].required_tags == (
+            "meltem-room-card",
+            "meltem-unit-settings-card",
+            "meltem-heat-recovery-card",
+            "meltem-climate-chart-card",
+        )
+        assert default_views[2].required_tags == (
+            "meltem-cross-ventilation-card",
+            "meltem-climate-chart-card",
+        )
+        assert default_views[3].required_tags == (
+            "meltem-climate-chart-card",
+            "meltem-heat-recovery-card",
+        )
+        assert default_views[4].required_tags == (
+            "meltem-filter-maintenance-card",
+            "meltem-system-health-card",
+        )
 
         # Single-unit minimal preset skips room, cross-vent, and climate cleanly.
         minimal_views = capture_screenshots._responsive_views_for_preset(
             fixtures.get_fixture_preset("minimal"), meta
         )
         assert [v.slug for v in minimal_views] == ["overview", "maintenance"]
+        assert minimal_views[0].required_tags == (
+            "meltem-room-card",
+            "meltem-climate-chart-card",
+        )
 
-        # Full preset requires climate matrix card alongside HRV cards on climate view.
+        # Full preset requires climate matrix card alongside chart and HRV cards on climate view.
         full_preset = fixtures.get_fixture_preset("full")
         full_views = capture_screenshots._responsive_views_for_preset(full_preset, meta)
         assert [v.slug for v in full_views] == [
@@ -967,11 +1065,12 @@ class TestCaptureScreenshots:
             "maintenance",
         ]
         assert full_views[3].required_tags == (
+            "meltem-climate-chart-card",
             "meltem-climate-matrix-card",
             "meltem-heat-recovery-card",
         )
 
-        # Multi-unit all-plain custom preset falls back to chart/room card tags.
+        # Multi-unit all-plain custom preset omits unit-settings and HRV tags on room/climate views.
         plain_a = fixtures.get_fixture_preset("minimal").units[0]
         plain_b = fixtures.FixtureUnitSpec(
             key="hallway",
@@ -986,7 +1085,10 @@ class TestCaptureScreenshots:
             name="plain-multi", description="plain", units=(plain_a, plain_b)
         )
         all_plain_views = capture_screenshots._responsive_views_for_preset(all_plain, meta)
-        assert all_plain_views[1].required_tags == ("meltem-room-card",)
+        assert all_plain_views[1].required_tags == (
+            "meltem-room-card",
+            "meltem-climate-chart-card",
+        )
         assert all_plain_views[3].required_tags == ("meltem-climate-chart-card",)
 
         # Multi-unit history curves on full preset include VOC, supply CO2, thermal power, and 5-unit totals.
@@ -1090,3 +1192,5 @@ class TestCaptureScreenshots:
         assert capture_screenshots._audit_dark_rgb is imaging._audit_dark_rgb
         assert _screenshots.build_fixture_register_map is fixtures.build_fixture_register_map
         assert _screenshots._encode_webp_and_audit_worker is imaging._encode_webp_and_audit_worker
+        with pytest.raises(AttributeError):
+            _ = getattr(_screenshots, "does_not_exist_attr")

@@ -832,10 +832,6 @@ class TestExternalInputDiagnostics:
             await direct_coordinator.async_shutdown()
 
         # Real transport quarantine: immediate readback is skipped without counting a write issue.
-        monkeypatch.setattr(
-            "custom_components.meltem_ventilation.device.transport.time",
-            SimpleNamespace(monotonic=lambda: clock.now),
-        )
         cumulative = await CumulativeDiagnostics.async_create(hass, "read-pause-entry")
         async with real_client_coordinator(
             hass,

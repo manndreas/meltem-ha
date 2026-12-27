@@ -130,7 +130,10 @@ jobs:
 
       - name: Install ruff from pyproject.toml pin
         run: |
-          RUFF_SPEC="$(python3 -m tools.ci_helpers ruff-spec)"
+          if ! RUFF_SPEC="$(python3 -m tools.ci_helpers ruff-spec)"; then
+            printf '%s\n' "${RUFF_SPEC}"
+            exit 1
+          fi
           python -m pip install --disable-pip-version-check --no-deps "${RUFF_SPEC}"
 
       - name: Run Ruff

@@ -350,53 +350,101 @@ class ResponsiveViewSpec:
     required_tags: tuple[str, ...]
 
 
+def _room_detail_required_tags(unit: FixtureUnitSpec) -> tuple[str, ...]:
+    """Return the custom card tags mounted by ``_room_detail_sections`` for ``unit``."""
+    tags: list[str] = ["meltem-room-card"]
+    if unit.is_climate_unit or unit.has_external_input_enabled:
+        tags.append("meltem-unit-settings-card")
+    if unit.is_climate_unit:
+        tags.append("meltem-heat-recovery-card")
+    tags.append("meltem-climate-chart-card")
+    return tuple(tags)
+
+
+def _overview_required_tags(preset: FixturePreset) -> tuple[str, ...]:
+    """Return the custom card tags mounted on the overview tab for ``preset``."""
+    if preset.has_house_card:
+        return ("meltem-house-control-card", "meltem-room-card")
+    return _room_detail_required_tags(preset.primary_unit)
+
+
+def _climate_required_tags(preset: FixturePreset) -> tuple[str, ...]:
+    """Return the custom card tags mounted on the climate/history tab for ``preset``."""
+    if preset.has_climate_matrix:
+        return (
+            "meltem-climate-chart-card",
+            "meltem-climate-matrix-card",
+            "meltem-heat-recovery-card",
+        )
+    if preset.climate_units:
+        return ("meltem-climate-chart-card", "meltem-heat-recovery-card")
+    return ("meltem-climate-chart-card",)
+
+
 def _responsive_views_for_preset(
     preset: FixturePreset, metadata: _DemoMetadata
 ) -> tuple[ResponsiveViewSpec, ...]:
     """Return the responsive dashboard views that actually exist for ``preset``."""
     views: list[ResponsiveViewSpec] = [
-        ResponsiveViewSpec("overview", "/meltem-ventilation/overview", ("meltem-room-card",)),
+        ResponsiveViewSpec(
+            "overview",
+            "/meltem-ventilation/overview",
+            _overview_required_tags(preset),
+        ),
     ]
     if preset.has_room_subview and (living_path := metadata.get("livingPath")):
-        primary = preset.primary_unit
-        room_tags = (
-            ("meltem-unit-settings-card",)
-            if (primary.is_climate_unit or primary.has_external_input_enabled)
-            else ("meltem-room-card",)
+        views.append(
+            ResponsiveViewSpec(
+                "room",
+                f"/meltem-ventilation/{living_path}",
+                _room_detail_required_tags(preset.primary_unit),
+            )
         )
-        views.append(ResponsiveViewSpec("room", f"/meltem-ventilation/{living_path}", room_tags))
     if preset.has_cross_ventilation:
         views.append(
             ResponsiveViewSpec(
                 "cross-vent",
                 "/meltem-ventilation/cross-ventilation",
-                ("meltem-cross-ventilation-card",),
+                ("meltem-cross-ventilation-card", "meltem-climate-chart-card"),
             )
         )
     if preset.has_climate_view:
-        if preset.has_climate_matrix:
-            climate_tags: tuple[str, ...] = (
-                "meltem-climate-matrix-card",
-                "meltem-heat-recovery-card",
+        views.append(
+            ResponsiveViewSpec(
+                "climate",
+                "/meltem-ventilation/climate",
+                _climate_required_tags(preset),
             )
-        elif preset.climate_units:
-            climate_tags = ("meltem-heat-recovery-card",)
-        else:
-            climate_tags = ("meltem-climate-chart-card",)
-        views.append(ResponsiveViewSpec("climate", "/meltem-ventilation/climate", climate_tags))
+        )
     views.append(
         ResponsiveViewSpec(
-            "maintenance", "/meltem-ventilation/maintenance", ("meltem-system-health-card",)
+            "maintenance",
+            "/meltem-ventilation/maintenance",
+            ("meltem-filter-maintenance-card", "meltem-system-health-card"),
         )
     )
     return tuple(views)
 
 
 def _is_within_screenshot_dir(path: Path, protected_dir: Path = SCREENSHOT_DIR) -> bool:
-    """Return True if ``path`` resolves to ``protected_dir`` or a path inside it."""
+    """Return True if ``path`` resolves to ``protected_dir`` or a path inside it.
+
+    Checks both lexical resolution (covers non-existent target trees) and
+    ``os.path.samefile`` across existing ancestors (prevents case-insensitive
+    filesystem bypasses on macOS/Windows such as ``DOCS/images/screenshots``).
+    """
     resolved_path = path.expanduser().resolve()
     resolved_protected = protected_dir.expanduser().resolve()
-    return resolved_path == resolved_protected or resolved_path.is_relative_to(resolved_protected)
+    if resolved_path == resolved_protected or resolved_path.is_relative_to(resolved_protected):
+        return True
+    if resolved_protected.exists():
+        for candidate in (resolved_path, *resolved_path.parents):
+            try:
+                if candidate.exists() and os.path.samefile(candidate, resolved_protected):
+                    return True
+            except OSError:
+                continue
+    return False
 
 
 def _validate_output_paths(
@@ -407,16 +455,24 @@ def _validate_output_paths(
     responsive_only: bool,
     protected_dir: Path = SCREENSHOT_DIR,
 ) -> tuple[Path | None, Path | None]:
-    """Validate CLI output directories and enforce the non-default fixture safety guardrail."""
+    """Validate CLI output directories and enforce screenshot directory guardrails."""
     responsive_dir = (
         responsive_dir_arg.expanduser().resolve() if responsive_dir_arg is not None else None
     )
-    if responsive_dir is not None and responsive_dir.exists() and not responsive_dir.is_dir():
-        raise ValueError(f"--responsive-dir is not a directory: {responsive_dir}")
+    if responsive_dir is not None:
+        if responsive_dir.exists() and not responsive_dir.is_dir():
+            raise ValueError(f"--responsive-dir is not a directory: {responsive_dir}")
+        if _is_within_screenshot_dir(responsive_dir, protected_dir):
+            raise ValueError(
+                f"Cannot write responsive screenshots into {protected_dir}; "
+                "choose a --responsive-dir outside docs/images/screenshots/."
+            )
 
     if responsive_only:
         if responsive_dir is None:
             raise ValueError("--responsive-only requires --responsive-dir <dir>")
+        if out_dir_arg is not None:
+            raise ValueError("--responsive-only cannot be combined with --out-dir")
         out_dir: Path | None = None
     else:
         out_dir = (
@@ -427,18 +483,16 @@ def _validate_output_paths(
         if out_dir.exists() and not out_dir.is_dir():
             raise ValueError(f"--out-dir is not a directory: {out_dir}")
 
-    if fixture != "default":
-        if out_dir is not None and _is_within_screenshot_dir(out_dir, protected_dir):
-            raise ValueError(
-                f"--fixture {fixture!r} cannot write into {protected_dir}; "
-                "pass --responsive-only --responsive-dir <dir> or --out-dir <dir> "
-                "outside docs/images/screenshots/."
-            )
-        if responsive_dir is not None and _is_within_screenshot_dir(responsive_dir, protected_dir):
-            raise ValueError(
-                f"--fixture {fixture!r} cannot write responsive screenshots into {protected_dir}; "
-                "choose a --responsive-dir outside docs/images/screenshots/."
-            )
+    if (
+        fixture != "default"
+        and out_dir is not None
+        and _is_within_screenshot_dir(out_dir, protected_dir)
+    ):
+        raise ValueError(
+            f"--fixture {fixture!r} cannot write into {protected_dir}; "
+            "pass --responsive-only --responsive-dir <dir> or --out-dir <dir> "
+            "outside docs/images/screenshots/."
+        )
     return out_dir, responsive_dir
 
 
@@ -833,11 +887,7 @@ class _ThemeCapture:
 
 
 async def _capture_climate_view(cap: _ThemeCapture, *, preset: FixturePreset) -> None:
-    climate_tags: tuple[str, ...] = (
-        ("meltem-climate-chart-card", "meltem-climate-matrix-card", "meltem-heat-recovery-card")
-        if preset.has_climate_matrix
-        else ("meltem-climate-chart-card", "meltem-heat-recovery-card")
-    )
+    climate_tags = _climate_required_tags(preset)
     await cap.navigate(
         "/meltem-ventilation/climate",
         width=VIEWPORT_CLIMATE["width"],
@@ -884,11 +934,7 @@ async def _capture_desktop_dashboard_views(
 ) -> None:
     """Capture desktop Meltem dashboard views that exist for ``preset``."""
     if cap.wants("dashboard-overview"):
-        overview_tags: tuple[str, ...] = (
-            ("meltem-house-control-card", "meltem-room-card")
-            if preset.has_house_card
-            else ("meltem-room-card", "meltem-climate-chart-card")
-        )
+        overview_tags = _overview_required_tags(preset)
         await cap.navigate(
             "/meltem-ventilation/overview",
             width=VIEWPORT_MAIN["width"],
@@ -901,12 +947,7 @@ async def _capture_desktop_dashboard_views(
         and preset.has_room_subview
         and (living_path := metadata.get("livingPath"))
     ):
-        room_tags = (
-            "meltem-room-card",
-            "meltem-unit-settings-card",
-            "meltem-heat-recovery-card",
-            "meltem-climate-chart-card",
-        )
+        room_tags = _room_detail_required_tags(preset.primary_unit)
         await cap.navigate(
             f"/meltem-ventilation/{living_path}",
             width=VIEWPORT_ROOM["width"],
@@ -1558,6 +1599,10 @@ def main(argv: list[str] | None = None) -> int:
             responsive_dir_arg=args.responsive_dir,
             responsive_only=args.responsive_only,
         )
+        if args.breakpoints is not None and responsive_dir is None:
+            raise ValueError("--breakpoints requires --responsive-dir <dir>")
+        if args.responsive_only and args.only:
+            raise ValueError("--responsive-only cannot be combined with --only")
         breakpoints = _resolve_breakpoints(args.breakpoints)
         selected = set() if args.responsive_only else _resolve_selected_shots(args.only)
     except ValueError as err:

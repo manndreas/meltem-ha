@@ -1314,7 +1314,8 @@ Common local `Makefile` targets:
 - `make screenshots` / `make screenshots-debug`: regenerate README/docs shots
   (`docs/images/screenshots/`) or capture responsive + graded fixture debug
   shots into git-ignored `tmp/screenshots-debug/<fixture>/` (supports
-  `DEBUG_FIXTURES`, `DEBUG_BREAKPOINTS`, and `DEBUG_THEMES` overrides).
+  space-separated `DEBUG_FIXTURES`, comma-separated `DEBUG_BREAKPOINTS`, and
+  `DEBUG_THEMES` overrides).
 
 Key automation scripts:
 

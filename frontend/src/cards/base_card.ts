@@ -10,7 +10,12 @@ import { LitElement, type PropertyDeclarations } from "lit";
 
 import { WidgetDataController } from "../controllers/widget_data.ts";
 import type { HomeAssistant } from "../types.ts";
-import { type CardConfigForm, type CardMeta, resolveCardSize, resolveGridOptions } from "./meta.ts";
+import {
+  type CardConfigForm,
+  resolveCardSize,
+  resolveGridOptions,
+  type WidgetCardMeta,
+} from "./meta.ts";
 import { resolveCardLang } from "./shared.ts";
 
 /** Normalize an untrusted Lovelace card config into a plain key-value record. */
@@ -41,23 +46,17 @@ export interface WidgetPayloadWithLanguage {
 
 export type ConfigResetAction = "none" | "refetch" | "clear";
 
-export interface WidgetCardOptions<
-  TConfig extends WidgetCardBaseConfig,
-  TPayload extends WidgetPayloadWithLanguage,
-> {
+export interface WidgetCardOptions<TConfig extends WidgetCardBaseConfig> {
   readonly subscribeType: string;
   readonly fallbackType: string;
   readonly initialConfig: TConfig;
-  readonly getParams?: () => Record<string, unknown>;
-  readonly getWatchKey?: () => string;
-  readonly onData?: (payload: TPayload) => void;
 }
 
 export abstract class MeltemWidgetCard<
   TConfig extends WidgetCardBaseConfig,
   TPayload extends WidgetPayloadWithLanguage,
 > extends LitElement {
-  protected static _meta: CardMeta;
+  protected static _meta: WidgetCardMeta;
 
   static override properties: PropertyDeclarations = {
     _config: { state: true },
@@ -70,7 +69,7 @@ export abstract class MeltemWidgetCard<
 
   static getConfigForm(): CardConfigForm {
     // biome-ignore lint/complexity/noThisInStatic: subclasses override static _meta polymorphically
-    return this._meta.configForm!();
+    return this._meta.configForm();
   }
 
   declare protected _config: TConfig;
@@ -78,16 +77,15 @@ export abstract class MeltemWidgetCard<
   protected readonly _widget: WidgetDataController<TPayload>;
   protected _hasConfig = false;
 
-  constructor(options: WidgetCardOptions<TConfig, TPayload>) {
+  constructor(options: WidgetCardOptions<TConfig>) {
     super();
     this._config = options.initialConfig;
     this._widget = new WidgetDataController<TPayload>(this, {
       subscribeType: options.subscribeType,
       fallbackType: options.fallbackType,
-      getParams: options.getParams ?? (() => this._wsParams()),
-      getWatchKey: options.getWatchKey ?? (() => this._watchKey()),
+      getParams: () => this._wsParams(),
+      getWatchKey: () => this._watchKey(),
       onData: (payload) => {
-        options.onData?.(payload);
         this._onPayload(payload);
       },
     });
@@ -114,7 +112,7 @@ export abstract class MeltemWidgetCard<
     const prevSig = this._hassReactivitySignature(prevHass);
     this._widget.setHass(hass);
     this._onHassChanged(prevHass, hass);
-    if (hass && prevSig !== null && this._hassReactivitySignature(hass) !== prevSig) {
+    if (hass && this._hassReactivitySignature(hass) !== prevSig) {
       this.requestUpdate();
     }
   }

@@ -25,6 +25,11 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Final, NamedTuple
 
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from tools._atomic_io import write_text_atomic
+
 REPO_ROOT: Final = Path(__file__).resolve().parent.parent
 COMPONENT_DIR: Final = REPO_ROOT / "custom_components" / "meltem_ventilation"
 STRINGS_PATH: Final = COMPONENT_DIR / "strings.json"
@@ -354,8 +359,7 @@ def _sync_text_file(path: Path, expected: str, *, check_only: bool) -> bool:
         except UnicodeDecodeError:
             pass
     if not check_only:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(expected, encoding="utf-8", newline="\n")
+        write_text_atomic(path, expected)
     return False
 
 
