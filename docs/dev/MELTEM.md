@@ -951,6 +951,18 @@ expose the configured intensive airflow/duration. The separate T-10
 observation on slave `5` used the set-side `41120..41124` block and was
 uncontrolled; it is not needed as evidence for this status-map result.
 
+The unit keeps `41123/41124` after an override has run out on its own. On a
+user installation on 2026-12-27 (M-WRG-II with humidity sensor, observed
+through Home Assistant history, registers not read directly), an intensive
+override started from Home Assistant ended after its 15-minute run-on time.
+About five hours later a humidity-control write (`41120=2`, `41121=112`,
+`41132=0`) started intensive again within about one second: the status map
+reported intensive and the airflow rose from `10` to `100 m³/h`. Further
+humidity-control writes during that override changed nothing; a `Low` quick
+mode, which zeroes `41123/41124`, ended it, and the next humidity-control
+write then took effect. The integration therefore zeroes `41123/41124` with
+the first mode write after it has seen an override end.
+
 #### App-started BOOST override status on 2026-11-03
 
 On slave `4`, the app's BOOST button was tapped while the unit was in manual

@@ -226,6 +226,9 @@ class RoomRuntime:
     level_fallback: tuple[LevelWriteFallback, ReadHealth] | None = None
     # Whether directional fan controls write balanced airflow.
     linked_airflow: bool = False
+    # Whether a read reported intensive ventilation since the integration last
+    # zeroed its registers; the unit keeps them after the override runs out.
+    intensive_registers_set: bool = False
 
 
 @dataclass(slots=True, frozen=True)
@@ -480,14 +483,27 @@ class CoordinatorClient(Protocol):
 
     async def read_balanced_target_readback(self, room: RoomConfig) -> int | None: ...
 
-    async def write_level(self, room: RoomConfig, level: int) -> None: ...
+    async def write_level(
+        self, room: RoomConfig, level: int, *, clear_intensive: bool = False
+    ) -> None: ...
 
     async def write_unbalanced_levels(
-        self, room: RoomConfig, supply_level: int, extract_level: int
+        self,
+        room: RoomConfig,
+        supply_level: int,
+        extract_level: int,
+        *,
+        clear_intensive: bool = False,
     ) -> None: ...
 
     async def write_operating_mode(
-        self, room: RoomConfig, operation_mode: str, balanced_level: int, extract_level: int
+        self,
+        room: RoomConfig,
+        operation_mode: str,
+        balanced_level: int,
+        extract_level: int,
+        *,
+        clear_intensive: bool = False,
     ) -> None: ...
 
     async def write_preset_mode(self, room: RoomConfig, preset_mode: str) -> None: ...

@@ -159,6 +159,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Intensive ventilation restarting by itself:** After an intensive override
+  has run out on its own, the next sensor-control, manual, or unbalanced
+  airflow command no longer starts it again. The unit keeps the intensive
+  registers after the run-on time ends; the first such command after an
+  expired override now zeroes them in the same commit, while a running override
+  is still kept.
 - **Modbus polling, command confirmation & startup resilience:** Preserved
   gateway outage and startup-recovery state across failed post-write readbacks,
   stopped quarantined readbacks from consuming request-rate slots, skipped
