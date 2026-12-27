@@ -148,7 +148,9 @@ export const HRV_CARD_STYLES = css`
     font-size: var(--mv-font-xs);
     line-height: 1.25;
     text-align: start;
-    transition: border-color 0.15s ease, background-color 0.15s ease;
+    transition:
+      border-color var(--mv-dur-normal) var(--mv-ease-standard),
+      background-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   button.mv-hrv-node {
@@ -401,7 +403,9 @@ export const HRV_CARD_STYLES = css`
     background: var(--mv-surface-card);
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
     font-variant-numeric: tabular-nums;
-    transition: border-color 0.15s ease, background-color 0.15s ease;
+    transition:
+      border-color var(--mv-dur-normal) var(--mv-ease-standard),
+      background-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-hrv-core-badge.has-tip {

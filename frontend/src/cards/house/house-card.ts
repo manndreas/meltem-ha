@@ -32,6 +32,7 @@ import {
   MV_CHIP_STYLES,
   MV_CONFIRM_BAR_STYLES,
   MV_CROSS_BANNER_STYLES,
+  MV_DISCLOSURE_STYLES,
   MV_SEGMENTED_STYLES,
   MV_STATUS_TONE_STYLES,
   MV_TOKENS,
@@ -143,6 +144,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     MV_BUTTON_STYLES,
     MV_SEGMENTED_STYLES,
     MV_CONFIRM_BAR_STYLES,
+    MV_DISCLOSURE_STYLES,
     MV_CHIP_STYLES,
     MV_STATUS_TONE_STYLES,
     MV_CROSS_BANNER_STYLES,
@@ -936,16 +938,10 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
         }
       </span>
       <span class="mv-flow-track" aria-hidden="true">
-        ${
-          opts.fillPct > 0
-            ? html`
-                <span
-                  class="mv-flow-fill is-${opts.stream}"
-                  style=${`width: ${opts.fillPct}%;`}
-                ></span>
-              `
-            : nothing
-        }
+        <span
+          class="mv-flow-fill is-${opts.stream}"
+          style=${`width: ${opts.fillPct}%;`}
+        ></span>
       </span>
     `;
     const entityId = opts.entityId?.trim() || "";
@@ -1015,16 +1011,14 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
         </span>
         <span class="mv-balance-track" aria-hidden="true">
           <span class="mv-balance-center"></span>
-          ${
-            gauge.fillWidthPct > 0
-              ? html`
-                  <span
-                    class="mv-balance-fill dir-${gauge.direction}"
-                    style=${`inset-inline-start: ${gauge.fillStartPct}%; width: ${gauge.fillWidthPct}%;`}
-                  ></span>
-                `
-              : nothing
-          }
+          <span
+            class="mv-balance-fill dir-negative"
+            style=${`width: ${gauge.direction === "negative" ? gauge.fillWidthPct : 0}%;`}
+          ></span>
+          <span
+            class="mv-balance-fill dir-positive"
+            style=${`width: ${gauge.direction === "positive" ? gauge.fillWidthPct : 0}%;`}
+          ></span>
         </span>
       `;
       if (balanceEntityId) {
@@ -1209,6 +1203,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                       >`,
                       tone: "info",
                       compact: true,
+                      extraClass: "mv-pending-pulse",
                     })
                   : writeStatus
                     ? html`
@@ -1217,6 +1212,8 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                           label: html`<span class="mv-chip-truncate">${writeStatus.label}</span>`,
                           tone: writeStatus.tone,
                           compact: true,
+                          extraClass:
+                            writeStatus.kind === "pending" ? "mv-pending-pulse" : undefined,
                         })}
                         <mv-tooltip
                           .text=${writeStatus.tooltip}
@@ -1315,8 +1312,8 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
             <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
             <span>${house.preset_custom}</span>
             <ha-icon
-              class="mv-disclosure-chevron"
-              icon=${this._customOpen ? "mdi:chevron-up" : "mdi:chevron-down"}
+              class="mv-disclosure-chevron ${this._customOpen ? "is-open" : ""}"
+              icon="mdi:chevron-down"
               aria-hidden="true"
             ></ha-icon>
           </button>

@@ -834,18 +834,24 @@ describe("MeltemSystemHealthCard DOM & interactions", () => {
     await healthyCard.updateComplete;
     expect(queryAll(healthyCard, ".sh-group-row")).toHaveLength(0);
     const toggleBtn = mustQuery<HTMLButtonElement>(healthyCard, ".sh-groups-toggle");
+    const toggleChevron = mustQuery(toggleBtn, ".mv-disclosure-chevron");
     expect(toggleBtn.textContent).toContain("Show all 5 groups");
     expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
     expect(toggleBtn.hasAttribute("aria-controls")).toBe(false);
+    expect(toggleChevron.getAttribute("icon")).toBe("mdi:chevron-down");
+    expect(toggleChevron.classList.contains("is-open")).toBe(false);
     toggleBtn.click();
     await healthyCard.updateComplete;
     expect(queryAll(healthyCard, ".sh-group-row")).toHaveLength(5);
     expect(toggleBtn.textContent).toContain("Hide healthy groups");
     expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
     expect(toggleBtn.getAttribute("aria-controls")).toBe("sh-unit-groups-slave_2");
+    expect(toggleChevron.getAttribute("icon")).toBe("mdi:chevron-down");
+    expect(toggleChevron.classList.contains("is-open")).toBe(true);
     toggleBtn.click();
     await healthyCard.updateComplete;
     expect(queryAll(healthyCard, ".sh-group-row")).toHaveLength(0);
+    expect(toggleChevron.classList.contains("is-open")).toBe(false);
     healthyCard.remove();
 
     // Offline gateway with configured units highlights both Units and Last-answer KPIs in error tone.

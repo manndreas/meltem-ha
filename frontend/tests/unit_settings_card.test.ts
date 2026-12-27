@@ -683,6 +683,9 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     const co2Btn = getDisclosureBtn(el, "curve", "co2");
     expect(humBtn.getAttribute("aria-expanded")).toBe("false");
     expect(humBtn.getAttribute("aria-controls")).toBeNull();
+    const humChevron = humBtn.querySelector(".us-chevron");
+    expect(humChevron?.getAttribute("icon")).toBe("mdi:chevron-down");
+    expect(humChevron?.classList.contains("is-open")).toBe(false);
     expect(humBtn.querySelector(".us-disclosure-sub")?.textContent).toContain("From 60% · 20–50%");
     expect(humBtn.textContent).toContain("48%");
     expect(co2Btn.querySelector(".us-disclosure-sub")?.textContent).toContain(
@@ -691,10 +694,12 @@ describe("MeltemUnitSettingsCard Shadow DOM", () => {
     expect(co2Btn.textContent).toContain("950\u00a0ppm");
     expect(co2Btn.querySelector(".us-row-issue-icon.is-error")).not.toBeNull();
 
-    // Expanding humidity curve mounts SVG + steppers, shows manual-mode hint, and sets aria-controls.
+    // Expanding humidity curve mounts SVG + steppers, rotates chevron via .is-open, shows manual-mode hint, and sets aria-controls.
     humBtn.click();
     await el.updateComplete;
     expect(humBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(humChevron?.getAttribute("icon")).toBe("mdi:chevron-down");
+    expect(humChevron?.classList.contains("is-open")).toBe(true);
     const humBodyId = humBtn.getAttribute("aria-controls") ?? "";
     expect(humBodyId).toBeTruthy();
     expect(el.shadowRoot?.getElementById(humBodyId)).not.toBeNull();

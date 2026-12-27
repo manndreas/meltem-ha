@@ -10,11 +10,14 @@ import {
   computeAirflowHeadline,
   computeModeBadge,
   computeRoomCardTone,
+  computeRoomFanVisual,
   computeRoomHeaderIcon,
   computeTileAlert,
   computeWriteBadge,
   coupledSliderValue,
+  effectiveFanAirflow,
   effectiveTargetPair,
+  fanSpinDurationSeconds,
   filterChipTone,
   formatDehumidifyTooltip,
   hrvStatusTooltip,
@@ -327,13 +330,221 @@ describe("room-logic pure helpers", () => {
     expect(computeRoomHeaderIcon(makeRoomPayload({ frost_protection_active: true }))).toBe(
       "mdi:snowflake-alert",
     );
-    expect(computeRoomHeaderIcon(makeRoomPayload({ intensive_active: true }))).toBe("mdi:fan-plus");
-    expect(computeRoomHeaderIcon(makeRoomPayload({ operation_mode: "automatic" }))).toBe(
-      "mdi:fan-auto",
-    );
+    // Active flow uses the symmetric spinning rotor; idling/unknown flow falls back to static mode glyphs.
+    expect(computeRoomHeaderIcon(makeRoomPayload({ intensive_active: true }))).toBe("mdi:fan");
+    expect(
+      computeRoomHeaderIcon(
+        makeRoomPayload({ intensive_active: true, supply_measured: 0, extract_measured: 0 }),
+      ),
+    ).toBe("mdi:fan-plus");
+    expect(computeRoomHeaderIcon(makeRoomPayload({ operation_mode: "automatic" }))).toBe("mdi:fan");
+    expect(
+      computeRoomHeaderIcon(
+        makeRoomPayload({ operation_mode: "automatic", supply_measured: 0, extract_measured: 0 }),
+      ),
+    ).toBe("mdi:fan-auto");
     expect(computeRoomHeaderIcon(makeRoomPayload({ supply_level: 0, extract_level: 0 }))).toBe(
       "mdi:fan-off",
     );
+  });
+
+  it("quantizes fan spin duration across 5 buckets and derives honest room fan visuals", () => {
+    // Stopped, non-positive, non-finite, or missing flow produces null (no spin).
+    for (const flow of [null, undefined, 0, -5, Number.NaN, Number.POSITIVE_INFINITY] as const) {
+      expect(fanSpinDurationSeconds(flow, 100)).toBeNull();
+    }
+
+    // All 5 buckets for max_airflow = 100 (including over-cap clamping).
+    expect(fanSpinDurationSeconds(1, 100)).toBe(6.0);
+    expect(fanSpinDurationSeconds(20, 100)).toBe(6.0);
+    expect(fanSpinDurationSeconds(21, 100)).toBe(4.4);
+    expect(fanSpinDurationSeconds(40, 100)).toBe(4.4);
+    expect(fanSpinDurationSeconds(41, 100)).toBe(3.2);
+    expect(fanSpinDurationSeconds(65, 100)).toBe(3.2);
+    expect(fanSpinDurationSeconds(66, 100)).toBe(2.3);
+    expect(fanSpinDurationSeconds(85, 100)).toBe(2.3);
+    expect(fanSpinDurationSeconds(86, 100)).toBe(1.6);
+    expect(fanSpinDurationSeconds(100, 100)).toBe(1.6);
+    expect(fanSpinDurationSeconds(140, 100)).toBe(1.6);
+
+    // All 5 buckets for M-WRG-S (max_airflow = 97) and invalid max_airflow fallback (100).
+    expect(fanSpinDurationSeconds(19, 97)).toBe(6.0);
+    expect(fanSpinDurationSeconds(38, 97)).toBe(4.4);
+    expect(fanSpinDurationSeconds(63, 97)).toBe(3.2);
+    expect(fanSpinDurationSeconds(82, 97)).toBe(2.3);
+    expect(fanSpinDurationSeconds(83, 97)).toBe(1.6);
+    expect(fanSpinDurationSeconds(97, 97)).toBe(1.6);
+    expect(fanSpinDurationSeconds(40, 0)).toBe(4.4);
+    expect(fanSpinDurationSeconds(40, -10)).toBe(4.4);
+    expect(fanSpinDurationSeconds(40, Number.NaN)).toBe(4.4);
+
+    // effectiveFanAirflow: blocks motion on error, frost, unavailable, or stopped rooms.
+    expect(effectiveFanAirflow(makeRoomPayload({ available: false }))).toBeNull();
+    expect(effectiveFanAirflow(makeRoomPayload({ write_status: "failed" }))).toBeNull();
+    expect(
+      effectiveFanAirflow(
+        makeRoomPayload({ alerts: [makeAlertItem({ severity: "error", title: "Fault" })] }),
+      ),
+    ).toBeNull();
+    expect(effectiveFanAirflow(makeRoomPayload({ frost_protection_active: true }))).toBeNull();
+    expect(
+      effectiveFanAirflow(
+        makeRoomPayload({ operation_mode: "off", supply_level: 0, extract_level: 0 }),
+      ),
+    ).toBeNull();
+
+    // At rest, strictly uses fresh measured readings (never fabricates motion for stale/missing flow).
+    expect(
+      effectiveFanAirflow(
+        makeRoomPayload({
+          level_source: "target",
+          supply_level: 50,
+          extract_level: 50,
+          supply_measured: null,
+          extract_measured: null,
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      effectiveFanAirflow(
+        makeRoomPayload({
+          level_source: "target",
+          supply_measured: -5,
+          extract_measured: Number.NaN,
+        }),
+      ),
+    ).toBeNull();
+
+    // Asymmetric & cross-vent flows aggregate with max across available sides.
+    expect(effectiveFanAirflow(makeRoomPayload({ supply_measured: 60, extract_measured: 0 }))).toBe(
+      60,
+    );
+    expect(effectiveFanAirflow(makeRoomPayload({ supply_measured: 0, extract_measured: 60 }))).toBe(
+      60,
+    );
+    expect(
+      effectiveFanAirflow(makeRoomPayload({ supply_measured: 70, extract_measured: 30 })),
+    ).toBe(70);
+    expect(
+      effectiveFanAirflow(makeRoomPayload({ supply_measured: 50, extract_measured: null })),
+    ).toBe(50);
+    expect(
+      effectiveFanAirflow(makeRoomPayload({ supply_measured: null, extract_measured: 50 })),
+    ).toBe(50);
+    expect(
+      effectiveFanAirflow(
+        makeRoomPayload({
+          operation_mode: "automatic",
+          supply_measured: 0,
+          extract_measured: 0,
+        }),
+      ),
+    ).toBe(0);
+
+    // Pending or committed target uses supply_level/extract_level with measured fallback.
+    expect(
+      effectiveFanAirflow(
+        makeRoomPayload({
+          level_source: "pending",
+          supply_level: 80,
+          extract_level: 40,
+          supply_measured: 20,
+          extract_measured: 20,
+        }),
+      ),
+    ).toBe(80);
+    expect(
+      effectiveFanAirflow(
+        makeRoomPayload({
+          level_source: "pending",
+          supply_level: null,
+          extract_level: -1,
+          supply_measured: 35,
+          extract_measured: 45,
+        }),
+      ),
+    ).toBe(45);
+    expect(
+      effectiveFanAirflow(
+        makeRoomPayload({
+          level_source: "target",
+          supply_level: 90,
+          extract_level: 90,
+          supply_measured: 20,
+          extract_measured: 20,
+        }),
+        true,
+      ),
+    ).toBe(90);
+
+    // computeRoomFanVisual covers fault, frost, stopped, active flow, and static fallbacks.
+    expect(computeRoomFanVisual(makeRoomPayload({ available: false }))).toEqual({
+      icon: "mdi:fan-alert",
+      spinDurationS: null,
+    });
+    expect(computeRoomFanVisual(makeRoomPayload({ write_status: "failed" }))).toEqual({
+      icon: "mdi:fan-alert",
+      spinDurationS: null,
+    });
+    expect(
+      computeRoomFanVisual(
+        makeRoomPayload({ alerts: [makeAlertItem({ severity: "error", title: "Fault" })] }),
+      ),
+    ).toEqual({ icon: "mdi:fan-alert", spinDurationS: null });
+    expect(computeRoomFanVisual(makeRoomPayload({ frost_protection_active: true }))).toEqual({
+      icon: "mdi:snowflake-alert",
+      spinDurationS: null,
+    });
+    expect(computeRoomFanVisual(makeRoomPayload({ supply_level: 0, extract_level: 0 }))).toEqual({
+      icon: "mdi:fan-off",
+      spinDurationS: null,
+    });
+    expect(
+      computeRoomFanVisual(makeRoomPayload({ supply_measured: 40, extract_measured: 40 })),
+    ).toEqual({ icon: "mdi:fan", spinDurationS: 4.4 });
+    expect(
+      computeRoomFanVisual(
+        makeRoomPayload({
+          operation_mode: "co2_control",
+          supply_measured: 70,
+          extract_measured: 70,
+        }),
+      ),
+    ).toEqual({ icon: "mdi:fan", spinDurationS: 2.3 });
+    expect(
+      computeRoomFanVisual(
+        makeRoomPayload({ intensive_active: true, supply_measured: 100, extract_measured: 100 }),
+      ),
+    ).toEqual({ icon: "mdi:fan", spinDurationS: 1.6 });
+    expect(
+      computeRoomFanVisual(
+        makeRoomPayload({
+          intensive_active: true,
+          supply_measured: null,
+          extract_measured: null,
+        }),
+      ),
+    ).toEqual({ icon: "mdi:fan-plus", spinDurationS: null });
+    expect(
+      computeRoomFanVisual(
+        makeRoomPayload({
+          operation_mode: "humidity_control",
+          supply_measured: 0,
+          extract_measured: 0,
+        }),
+      ),
+    ).toEqual({ icon: "mdi:fan-auto", spinDurationS: null });
+    expect(
+      computeRoomFanVisual(
+        makeRoomPayload({
+          operation_mode: "manual",
+          supply_level: 40,
+          extract_level: 40,
+          supply_measured: null,
+          extract_measured: null,
+        }),
+      ),
+    ).toEqual({ icon: "mdi:fan", spinDurationS: null });
   });
 
   it("computes mode badges and resolves layout and KPI modes", () => {
@@ -3080,5 +3291,194 @@ describe("<meltem-room-card> tile layout & accessibility", () => {
     expect(staticKpi.hasAttribute("aria-label")).toBe(false);
     expect(staticKpi.querySelector(".mv-sr-only")?.textContent).toContain("Room:");
     expect(staticKpi.querySelector(".mv-kpi-chip-val")?.textContent).toContain("21.5");
+  });
+
+  it("spins fan icon proportionally, ignores drag preview, pauses off-screen/hidden, and animates write confirmation", async () => {
+    vi.useFakeTimers();
+
+    const ioCallbacks: IntersectionObserverCallback[] = [];
+    const ioDisconnect = vi.fn();
+    class FakeIntersectionObserver {
+      constructor(cb: IntersectionObserverCallback) {
+        ioCallbacks.push(cb);
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect = ioDisconnect;
+    }
+    vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+
+    const callService = mockCallService();
+    const { card, push } = await mountSubscribedRoomCard(
+      {
+        supply_level: 40,
+        extract_level: 40,
+        supply_measured: 40,
+        extract_measured: 40,
+        level_source: "target",
+        write_status: null,
+        write_status_at: "2026-12-22T20:00:00Z",
+        alerts: [],
+      },
+      { unit: "slave_2", layout: "full", show_header: true },
+      { callService },
+    );
+
+    const rotor = queryRequired(card, ".mv-fan-rotor");
+    expect(rotor.getAttribute("icon")).toBe("mdi:fan");
+    expect(rotor.classList.contains("is-spinning")).toBe(true);
+    expect(rotor.classList.contains("is-paused")).toBe(false);
+    expect(rotor.getAttribute("style")).toBe("--mv-fan-dur: 4.4s;");
+
+    // Drag preview must NOT alter fan spin speed before commit.
+    const supplySlider = queryRequired<MeltemAirflowSlider>(card, ".mv-split-slider");
+    dispatchSlider(supplySlider, "airflow-preview", 95);
+    await card.updateComplete;
+    expect(queryRequired(card, ".mv-hero-value").textContent).toContain("95");
+    expect(rotor.getAttribute("style")).toBe("--mv-fan-dur: 4.4s;");
+
+    // Committing updates spin immediately via committed target hold.
+    dispatchSlider(supplySlider, "airflow-commit", 95);
+    await vi.advanceTimersByTimeAsync(10);
+    await card.updateComplete;
+    expect(callService).toHaveBeenCalledTimes(1);
+    expect(rotor.getAttribute("style")).toBe("--mv-fan-dur: 1.6s;");
+
+    // Pending state pulses readout & write chip; IntersectionObserver pauses both rotor and pending pulse.
+    push(
+      makeRoomPayload({
+        level_source: "pending",
+        supply_level: 95,
+        extract_level: 95,
+        supply_measured: 40,
+        extract_measured: 40,
+        write_status: "pending",
+        write_status_at: "2026-12-22T20:00:02Z",
+        alerts: [],
+      }),
+    );
+    await card.updateComplete;
+    const pendingHero = queryRequired(card, ".mv-hero-value");
+    const pendingChip = queryRequired(card, ".mv-hero-write-chip");
+    expect(pendingHero.classList.contains("mv-pending-pulse")).toBe(true);
+    expect(pendingChip.classList.contains("mv-pending-pulse")).toBe(true);
+    expect(pendingHero.classList.contains("is-paused")).toBe(false);
+    expect(pendingChip.classList.contains("is-paused")).toBe(false);
+
+    ioCallbacks[0](
+      [{ isIntersecting: false } as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+    await card.updateComplete;
+    expect(rotor.classList.contains("is-paused")).toBe(true);
+    expect(pendingHero.classList.contains("is-paused")).toBe(true);
+    expect(pendingChip.classList.contains("is-paused")).toBe(true);
+
+    // Tile layout also propagates .is-paused to both tile fan icon and tile pending readout/chip.
+    card.setConfig({ unit: "slave_2", layout: "tile", show_header: true });
+    await card.updateComplete;
+    expect(queryRequired(card, ".mv-tile-icon .mv-fan-rotor").classList.contains("is-paused")).toBe(
+      true,
+    );
+    expect(queryRequired(card, ".mv-tile-flow").classList.contains("is-paused")).toBe(true);
+    expect(queryRequired(card, ".mv-tile-mode-chip.is-write").classList.contains("is-paused")).toBe(
+      true,
+    );
+
+    // Scrolling back on-screen resumes animations; hiding document tab pauses them again.
+    card.setConfig({ unit: "slave_2", layout: "full", show_header: true });
+    await card.updateComplete;
+    ioCallbacks[0](
+      [{ isIntersecting: true } as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+    await card.updateComplete;
+    expect(queryRequired(card, ".mv-fan-rotor").classList.contains("is-paused")).toBe(false);
+
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await card.updateComplete;
+    expect(queryRequired(card, ".mv-fan-rotor").classList.contains("is-paused")).toBe(true);
+
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await card.updateComplete;
+    expect(queryRequired(card, ".mv-fan-rotor").classList.contains("is-paused")).toBe(false);
+
+    // Confirmed readback enters with .mv-confirm-enter (no pulse) and clears after flash timer.
+    push(
+      makeRoomPayload({
+        level_source: "target",
+        supply_level: 95,
+        extract_level: 95,
+        supply_measured: 95,
+        extract_measured: 95,
+        write_status: "confirmed",
+        write_status_at: "2026-12-22T20:00:05Z",
+        alerts: [],
+      }),
+    );
+    await card.updateComplete;
+    const confirmedChip = queryRequired(card, ".mv-hero-write-chip");
+    expect(confirmedChip.classList.contains("mv-confirm-enter")).toBe(true);
+    expect(confirmedChip.classList.contains("mv-pending-pulse")).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(4_100);
+    await card.updateComplete;
+    expect(shadowOf(card).querySelector(".mv-hero-write-chip")).toBeNull();
+
+    // Stopped unit renders static mdi:fan-off without .is-spinning.
+    push(
+      makeRoomPayload({
+        operation_mode: "off",
+        supply_level: 0,
+        extract_level: 0,
+        supply_measured: 0,
+        extract_measured: 0,
+        write_status: null,
+        alerts: [],
+      }),
+    );
+    await card.updateComplete;
+    const stoppedRotor = queryRequired(card, ".mv-fan-rotor");
+    expect(stoppedRotor.getAttribute("icon")).toBe("mdi:fan-off");
+    expect(stoppedRotor.classList.contains("is-spinning")).toBe(false);
+
+    // Clicking Power On from off switches immediately to spinning mdi:fan during committed target hold.
+    const powerBtn = queryRequired<HTMLButtonElement>(card, ".mv-power-btn");
+    powerBtn.click();
+    await vi.advanceTimersByTimeAsync(10);
+    await card.updateComplete;
+    const poweredOnRotor = queryRequired(card, ".mv-fan-rotor");
+    expect(poweredOnRotor.getAttribute("icon")).toBe("mdi:fan");
+    expect(poweredOnRotor.classList.contains("is-spinning")).toBe(true);
+
+    // Settled running state, then clicking Power Off switches immediately to static mdi:fan-off
+    // even while residual measured flow (40 m³/h) is still reported during the committed hold.
+    push(
+      makeRoomPayload({
+        operation_mode: "manual",
+        supply_level: 40,
+        extract_level: 40,
+        supply_measured: 40,
+        extract_measured: 40,
+        level_source: "target",
+        write_status: null,
+        alerts: [],
+      }),
+    );
+    await card.updateComplete;
+    expect(queryRequired(card, ".mv-fan-rotor").classList.contains("is-spinning")).toBe(true);
+    queryRequired<HTMLButtonElement>(card, ".mv-power-btn").click();
+    await vi.advanceTimersByTimeAsync(10);
+    await card.updateComplete;
+    const poweredOffRotor = queryRequired(card, ".mv-fan-rotor");
+    expect(poweredOffRotor.getAttribute("icon")).toBe("mdi:fan-off");
+    expect(poweredOffRotor.classList.contains("is-spinning")).toBe(false);
+
+    card.remove();
+    expect(ioDisconnect).toHaveBeenCalledOnce();
   });
 });

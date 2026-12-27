@@ -1044,7 +1044,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
                         ${
                           writeSummary.activePending
                             ? html`
-                                <span class="mv-chip is-info mv-cv-banner-pending">
+                                <span class="mv-chip is-info mv-cv-banner-pending mv-pending-pulse">
                                   <ha-icon icon="mdi:progress-clock" aria-hidden="true"></ha-icon>
                                   <span>${labels.active_banner_pending}</span>
                                 </span>

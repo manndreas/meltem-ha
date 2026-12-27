@@ -13,6 +13,7 @@
 import { html, nothing, type SVGTemplateResult, svg, type TemplateResult } from "lit";
 
 import "../../components/tooltip.ts";
+import { AnimationVisibilityController } from "../../controllers/animation_visibility.ts";
 import { CardWidthController } from "../../controllers/card_width.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { HRV_CARD_I18N } from "../../generated/i18n/hrv.ts";
@@ -210,14 +211,12 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
 
   static override properties = {
     _isNarrow: { state: true },
-    _isOffscreen: { state: true },
   };
 
   declare private _isNarrow: boolean;
-  declare private _isOffscreen: boolean;
 
   private readonly _svgUid: number;
-  private _intersectionObserver: IntersectionObserver | null = null;
+  private readonly _animVis: AnimationVisibilityController;
 
   constructor() {
     super({
@@ -227,32 +226,10 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
     });
     this._svgUid = ++_hrvSvgSeq;
     this._isNarrow = false;
-    this._isOffscreen = false;
     new CardWidthController(this, (width) => {
       this._isNarrow = width <= _NARROW_BREAKPOINT_PX;
     });
-  }
-
-  override connectedCallback(): void {
-    super.connectedCallback();
-    if (typeof IntersectionObserver === "function" && !this._intersectionObserver) {
-      const observer = new IntersectionObserver((entries) => {
-        if (this._intersectionObserver !== observer) return;
-        const entry = entries[entries.length - 1];
-        if (entry) {
-          this._isOffscreen = !entry.isIntersecting;
-        }
-      });
-      this._intersectionObserver = observer;
-      observer.observe(this);
-    }
-  }
-
-  override disconnectedCallback(): void {
-    this._intersectionObserver?.disconnect();
-    this._intersectionObserver = null;
-    this._isOffscreen = false;
-    super.disconnectedCallback();
+    this._animVis = new AnimationVisibilityController(this);
   }
 
   protected override _normalizeConfig(raw: Record<string, unknown>): HrvCardConfig {
@@ -990,7 +967,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
               <div class="mv-hrv-core">
                 ${this._renderExchangerSvg({
                   narrow: this._isNarrow,
-                  paused: this._isOffscreen,
+                  paused: this._animVis.paused,
                   ariaSchematic,
                   gradSupplyId,
                   gradExtractId,

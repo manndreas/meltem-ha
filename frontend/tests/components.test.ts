@@ -16,6 +16,7 @@ import {
   renderEntityChip,
   renderErrorBox,
   renderExternalLink,
+  renderFanIcon,
   renderPostLoadErrorBanner,
 } from "../src/cards/chrome.ts";
 import type { MeltemAirflowSlider } from "../src/components/airflow_slider.ts";
@@ -1608,5 +1609,50 @@ describe("shared card chrome templates", () => {
         label: undefined as unknown as string,
       }),
     ).toBe(nothing);
+  });
+
+  it("renders decorative fan rotor icons for spinning, paused, and static states", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+
+    // Spinning icon applies --mv-fan-dur and optional extraClass cleanly.
+    render(
+      renderFanIcon({
+        icon: "mdi:fan",
+        spinDurationS: 4.4,
+        paused: false,
+        extraClass: "custom-rotor",
+      }),
+      host,
+    );
+    const spinIcon = queryRequired<HTMLElement>(host, "ha-icon.mv-fan-rotor");
+    expect(spinIcon.getAttribute("icon")).toBe("mdi:fan");
+    expect(spinIcon.getAttribute("aria-hidden")).toBe("true");
+    expect(spinIcon.classList.contains("is-spinning")).toBe(true);
+    expect(spinIcon.classList.contains("is-paused")).toBe(false);
+    expect(spinIcon.classList.contains("custom-rotor")).toBe(true);
+    expect(spinIcon.getAttribute("style")).toBe("--mv-fan-dur: 4.4s;");
+
+    // Paused spinning icon attaches .is-paused while keeping its spin duration.
+    render(renderFanIcon({ icon: "mdi:fan", spinDurationS: 2.3, paused: true }), host);
+    expect(spinIcon.classList.contains("is-spinning")).toBe(true);
+    expect(spinIcon.classList.contains("is-paused")).toBe(true);
+    expect(spinIcon.getAttribute("style")).toBe("--mv-fan-dur: 2.3s;");
+
+    // Sub-floor positive durations clamp to 1.6s so rotation stays under WCAG 2.3.1 (3 Hz).
+    render(renderFanIcon({ icon: "mdi:fan", spinDurationS: 0.2 }), host);
+    expect(spinIcon.classList.contains("is-spinning")).toBe(true);
+    expect(spinIcon.getAttribute("style")).toBe("--mv-fan-dur: 1.6s;");
+
+    // Static, non-positive, or non-finite durations omit .is-spinning, .is-paused, and inline duration style.
+    for (const dur of [null, 0, -1.5, Number.NaN, Number.POSITIVE_INFINITY] as const) {
+      render(
+        renderFanIcon({ icon: "mdi:fan-off", spinDurationS: dur, paused: true, extraClass: "   " }),
+        host,
+      );
+      expect(spinIcon.getAttribute("icon")).toBe("mdi:fan-off");
+      expect(spinIcon.className).toBe("mv-fan-rotor");
+      expect(spinIcon.hasAttribute("style")).toBe(false);
+    }
   });
 });

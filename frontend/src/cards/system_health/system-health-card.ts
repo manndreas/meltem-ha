@@ -1106,7 +1106,8 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
                     >
                       <span>${toggleLabel}</span>
                       <ha-icon
-                        icon=${showAll ? "mdi:chevron-up" : "mdi:chevron-down"}
+                        class="mv-disclosure-chevron ${showAll ? "is-open" : ""}"
+                        icon="mdi:chevron-down"
                         aria-hidden="true"
                       ></ha-icon>
                     </button>

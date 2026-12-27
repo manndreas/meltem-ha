@@ -127,7 +127,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     gap: 5px;
     padding: 8px 10px;
     border-block-end: 1px solid var(--mv-divider);
-    transition: background-color 120ms ease;
+    transition: background-color var(--mv-dur-fast) var(--mv-ease-standard);
   }
 
   .cm-row:last-child {
@@ -175,7 +175,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     cursor: pointer;
     text-align: start;
     text-decoration: none;
-    transition: color 120ms ease;
+    transition: color var(--mv-dur-fast) var(--mv-ease-standard);
   }
 
   /* Keep rest drill-icon >= 3.0:1 (WCAG 1.4.11) on Light offline-tinted rows. */
@@ -264,7 +264,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
   .cm-val-btn {
     min-width: 28px;
     cursor: pointer;
-    transition: background-color 120ms ease;
+    transition: background-color var(--mv-dur-fast) var(--mv-ease-standard);
   }
 
   .cm-val-btn:hover:where(:not(:disabled)) {
@@ -291,7 +291,10 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
   .cm-val-main {
     font-weight: 600;
     color: var(--primary-text-color, #212121);
-    transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
+    transition:
+      color var(--mv-dur-fast) var(--mv-ease-standard),
+      background-color var(--mv-dur-fast) var(--mv-ease-standard),
+      border-color var(--mv-dur-fast) var(--mv-ease-standard);
   }
 
   .cm-val-btn:hover:where(:not(:disabled)) .cm-val-main:not(.is-pill) {

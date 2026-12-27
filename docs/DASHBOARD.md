@@ -69,13 +69,16 @@ language):
 ### `custom:meltem-room-card`
 
 Controls a single Meltem unit in native `m³/h` (`0..97` for `M-WRG-S`, `0..100`
-for `M-WRG-II`) with coupled or unified compact inline split native-`m³/h`
-sliders (with floating drag-value preview, clickable scale ticks, hatched
-auto-modulated styling, and one-tap balance equalization) using atomic
-`meltem_ventilation.set_airflow` writes, quick modes (`Low`, `Medium`, `High`),
-intensive ventilation, capability-gated sensor control (`-F`, `-FC`,
-`O/VOC-AUL`), persistent power-on airflow memory, zero-shift inline write
-confirmation feedback, alerts, and clickable climate/air-quality chips.
+for `M-WRG-II`) with an airflow-proportional spinning fan icon (quantized into 5
+calm speeds across active ventilation modes, automatically paused when
+off-screen or in a background tab, and disabled under `prefers-reduced-motion`),
+coupled or unified compact inline split native-`m³/h` sliders (with floating
+drag-value preview, clickable scale ticks, hatched auto-modulated styling, and
+one-tap balance equalization) using atomic `meltem_ventilation.set_airflow`
+writes, quick modes (`Low`, `Medium`, `High`), intensive ventilation,
+capability-gated sensor control (`-F`, `-FC`, `O/VOC-AUL`), persistent power-on
+airflow memory, zero-shift inline write confirmation feedback, alerts, and
+clickable climate/air-quality chips.
 
 Supports three layouts: `full` (complete room controls for room detail views
 and standalone dashboards), `compact` (tighter spacing for multi-room grids),

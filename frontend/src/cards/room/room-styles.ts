@@ -43,7 +43,9 @@ export const ROOM_CARD_STYLES = css`
     font-family: inherit;
     text-align: start;
     cursor: pointer;
-    transition: background-color 0.15s ease, color 0.15s ease;
+    transition:
+      background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-room-title-btn:hover:not(:disabled) {
@@ -223,10 +225,6 @@ export const ROOM_CARD_STYLES = css`
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
-  }
-
-  .mv-pending-pulse {
-    animation: mv-pulse 1.4s ease-in-out infinite;
   }
 
   .mv-slider-section {
@@ -511,7 +509,9 @@ export const ROOM_CARD_STYLES = css`
     font-size: var(--mv-font-xs);
     line-height: 1.2;
     --mdc-icon-size: 14px;
-    transition: background-color 0.15s ease, border-color 0.15s ease;
+    transition:
+      background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      border-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   button.mv-metric-item {
@@ -665,7 +665,7 @@ export const ROOM_CARD_STYLES = css`
     font-family: inherit;
     text-align: start;
     cursor: pointer;
-    transition: background-color 0.15s ease;
+    transition: background-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-tile-main-btn:hover:not(:disabled) {
@@ -833,7 +833,9 @@ export const ROOM_CARD_STYLES = css`
     line-height: 1;
     --mdc-icon-size: 15px;
     flex-shrink: 0;
-    transition: border-color 0.15s ease, background-color 0.15s ease;
+    transition:
+      border-color var(--mv-dur-normal) var(--mv-ease-standard),
+      background-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   button.mv-tile-alert {
@@ -1032,10 +1034,6 @@ export const ROOM_CARD_STYLES = css`
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .mv-pending-pulse {
-      animation: none;
-    }
-
     .mv-room-title-btn,
     .mv-tile-main-btn,
     .mv-tile-alert,

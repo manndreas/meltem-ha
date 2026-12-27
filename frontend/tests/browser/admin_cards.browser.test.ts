@@ -253,6 +253,18 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             btn.click();
           }
           await card.updateComplete;
+          const openUsChevron = requireEl<HTMLElement>(root, ".us-chevron.is-open", ctxLabel);
+          expect(openUsChevron.getAttribute("icon")).toBe("mdi:chevron-down");
+          for (const anim of openUsChevron.getAnimations()) {
+            anim.finish();
+          }
+          expect(getComputedStyle(openUsChevron).transform).toBe("matrix(-1, 0, 0, -1, 0, 0)");
+          const disclosureBody = requireEl<HTMLElement>(root, ".us-disclosure-body", ctxLabel);
+          expect(getComputedStyle(disclosureBody).animationName).toBe("mv-panel-in");
+          for (const anim of disclosureBody.getAnimations()) {
+            anim.finish();
+          }
+          expect(getComputedStyle(disclosureBody).transform).toBe("none");
           const svgs = requireAll<SVGSVGElement>(root, ".us-curve-svg", ctxLabel, 2);
           expect(haCard.getBoundingClientRect().height).toBeGreaterThan(collapsedHeight + 150);
 
@@ -818,7 +830,18 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           requireEl<HTMLButtonElement>(root, ".sh-reset-trigger", ctxLabel).click();
           await card.updateComplete;
           expect(unitSummaries[1].getAttribute("aria-expanded")).toBe("true");
-          requireEl(root, "#sh-reset-confirm-bar", ctxLabel);
+          const unitDetails = requireEl(root, ".sh-unit-details", ctxLabel);
+          expect(getComputedStyle(unitDetails).animationName).toBe("mv-panel-in");
+          for (const anim of unitDetails.getAnimations()) {
+            anim.finish();
+          }
+          expect(getComputedStyle(unitDetails).transform).toBe("none");
+          const resetConfirmBar = requireEl(root, "#sh-reset-confirm-bar", ctxLabel);
+          expect(getComputedStyle(resetConfirmBar).animationName).toBe("mv-panel-in");
+          for (const anim of resetConfirmBar.getAnimations()) {
+            anim.finish();
+          }
+          expect(getComputedStyle(resetConfirmBar).transform).toBe("none");
 
           assertNoOverflow(haCard, ctxLabel);
           for (const el of requireAll(
@@ -1201,5 +1224,58 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         },
       );
     }
+
+    // Verify .sh-groups-toggle chip chevron preserves the -1px optical nudge when collapsed and open.
+    const groupsHealth = makeBrowserHealthPayload({
+      units: [
+        {
+          ...sampleHealth.units[0],
+          read_groups: [
+            makeSystemHealthReadGroup({ group: "flow", stale: false, consecutive_failures: 0 }),
+            makeSystemHealthReadGroup({
+              group: "temperature",
+              stale: false,
+              consecutive_failures: 0,
+            }),
+            makeSystemHealthReadGroup({
+              group: "humidity",
+              stale: false,
+              consecutive_failures: 0,
+            }),
+            makeSystemHealthReadGroup({ group: "co2", stale: false, consecutive_failures: 0 }),
+            makeSystemHealthReadGroup({ group: "filter", stale: false, consecutive_failures: 0 }),
+          ],
+        },
+      ],
+    });
+    await withMountedCard<MeltemSystemHealthCard>(
+      {
+        tag: "mv-browser-system-health-card",
+        width: 528,
+        height: 900,
+        config: { show_header: true },
+        hass: makeBrowserHass(groupsHealth),
+        waitForSelector: ".sh-unit-summary",
+      },
+      async ({ card, root }) => {
+        requireEl<HTMLButtonElement>(root, ".sh-unit-summary", "sh-groups-toggle").click();
+        await card.updateComplete;
+        const toggleBtn = requireEl<HTMLButtonElement>(
+          root,
+          ".sh-groups-toggle",
+          "sh-groups-toggle",
+        );
+        const chevron = requireEl(toggleBtn, ".mv-disclosure-chevron", "sh-groups-toggle");
+        expect(chevron.getAttribute("icon")).toBe("mdi:chevron-down");
+        expect(getComputedStyle(chevron).transform).toBe("matrix(1, 0, 0, 1, 0, -1)");
+
+        toggleBtn.click();
+        await card.updateComplete;
+        for (const anim of chevron.getAnimations()) {
+          anim.finish();
+        }
+        expect(getComputedStyle(chevron).transform).toBe("matrix(-1, 0, 0, -1, 0, -1)");
+      },
+    );
   });
 });

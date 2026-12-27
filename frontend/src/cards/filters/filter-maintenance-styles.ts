@@ -49,7 +49,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     cursor: pointer;
     text-align: start;
     text-decoration: none;
-    transition: color 120ms ease;
+    transition: color var(--mv-dur-fast) var(--mv-ease-standard);
   }
 
   .fm-filter-name-text {
@@ -111,7 +111,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
   .fm-bar-fill {
     height: 100%;
     border-radius: var(--mv-radius-pill);
-    transition: width 220ms ease;
+    transition: width var(--mv-dur-slow) var(--mv-ease-standard);
   }
 
   .fm-bar-fill.ok {
@@ -171,7 +171,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     cursor: pointer;
     text-decoration: underline dotted;
     text-underline-offset: 2px;
-    transition: color 120ms ease;
+    transition: color var(--mv-dur-fast) var(--mv-ease-standard);
   }
 
   .fm-meta-link:hover:not(:disabled) {

@@ -60,21 +60,23 @@ is shared by two or more cards, promote it into
 | `--mv-primary-accent` / `--mv-primary-ink` / `--mv-primary-fill` | `MV_TOKENS` | WCAG 2.1 AA primary tokens: icons (`68%`) and hover/link text (`60%`) mixed toward `--primary-text-color`, plus filled CTA background (`74%` primary mixed with `#000`) |
 | `--mv-subtle-muted` | `MV_TOKENS` | WCAG 2.1 AA muted copy (`70%` `--secondary-text-color` mixed with `--primary-text-color`) over subtle and tinted surfaces |
 | `--mv-*-accent` (`supply`, `extract`, `outdoor`, `exhaust`, `recovery`, `co2`, `voc`) | `MV_TOKENS` | WCAG 2.1 AA graphical/icon/stroke mixes (`>= 3.0:1` on both Light & Dark card and subtle surfaces) |
-| `MV_CARD_CHROME_STYLES` | `tokens.ts` | Standard `<ha-card>` shell, optional header bar (`.mv-card-header`), utilities (`.mv-stack`, `.mv-drill-icon`, `.mv-live-region.is-empty`), pulsing skeleton, empty states, and error-with-retry/dismissible error box (`.mv-error-box`, `.mv-sr-only` lives in `MV_TOKENS`) |
+| `--mv-dur-fast` / `-normal` / `-slow` / `-enter` & `--mv-ease-standard` / `-out` | `MV_TOKENS` | Shared motion timing (`120ms`, `160ms`, `220ms`, `180ms`) and easing curves for consistent transitions and panel reveals |
+| `MV_CARD_CHROME_STYLES` | `tokens.ts` | Standard `<ha-card>` shell, optional header bar (`.mv-card-header`), utilities (`.mv-stack`, `.mv-drill-icon`, `.mv-live-region.is-empty`), pulsing skeleton, pending write pulse (`.mv-pending-pulse` + `.is-paused`), confirmed write enter animation (`.mv-confirm-enter`), empty states, and error-with-retry/dismissible error box (`.mv-error-box`, `.mv-sr-only` lives in `MV_TOKENS`) |
+| `MV_FAN_ICON_STYLES` | `tokens.ts` | Quantized airflow-proportional fan icon rotation (`.mv-fan-rotor`, `.is-spinning`, `.is-paused`) without `will-change` and with `prefers-reduced-motion` guard |
 | `MV_STATUS_TONE_STYLES` | `tokens.ts` | Shared `3px` start status accent strip (`ha-card::before`) using WCAG 2.1 SC 1.4.11 `.tone-*` accents (`--mv-supply-accent`, `--mv-warn-accent`, `--error-color`, `--secondary-text-color`; suppressed on `.tone-green` and `.is-chrome-state`) |
 | `MV_BUTTON_STYLES` | `tokens.ts` | HA-native buttons: `.mv-btn-primary` (single CTA), `.mv-btn-tonal`, `.mv-btn-secondary` (incl. `a.mv-btn-secondary`), `.mv-icon-btn` |
 | `MV_SEGMENTED_STYLES` | `tokens.ts` | Recessed segmented tab/filter track (`.mv-segmented` / `.mv-seg-btn`) for metric, range, and mode switchers |
 | `MV_SELECT_STYLES` | `climate-chart-styles.ts` | Touch-friendly `40px` `<select>` dropdowns (`.mv-select`) with RTL chevron mirroring |
 | `.mv-divider-list` / `.mv-divider-item` | `cross-vent-styles.ts` | Flat divider-separated rows — no box-in-box border soup |
 | `MV_BORDERED_LIST_STYLES` | `tokens.ts` | Rounded bordered list container and rows (`.mv-bordered-list` / `.mv-bordered-row`) |
-| `MV_DISCLOSURE_STYLES` | `tokens.ts` | Collapsible accordion/disclosure container, trigger button, and body (`.mv-disclosure*`) |
+| `MV_DISCLOSURE_STYLES` | `tokens.ts` | Collapsible accordion/disclosure container, trigger button, rotating chevron (`.mv-disclosure-chevron` + `.is-open`), and animated reveal body (`.mv-disclosure-body` via `mv-panel-in`) |
 | `MV_ALERT_STYLES` | `tokens.ts` | Persistent alert-row stacks (`.mv-alert-stack`, `.mv-alert-stack.is-empty`) and polymorphic alert rows (`.mv-alert-row`, `button.mv-alert-row`, `.sev-error`/`.sev-warning`/`.sev-info`, `.mv-alert-row-*`) |
-| `MV_CONFIRM_BAR_STYLES` | `tokens.ts` | Shared inline confirmation bar (`.mv-confirm-bar` + `.is-warn` / `.is-danger`, `.mv-confirm-actions`) |
+| `MV_CONFIRM_BAR_STYLES` | `tokens.ts` | Shared inline confirmation bar (`.mv-confirm-bar` with `mv-panel-in` reveal + `.is-warn` / `.is-danger`, `.mv-confirm-actions`) |
 | `MV_CHIP_STYLES` | `tokens.ts` | Shared status/metadata pills (`.mv-chip`, `.mv-chip.is-compact`, `.mv-chip.is-muted`, `.mv-chip-truncate`, interactive `button.mv-chip`, semantic `.is-ok`/`.is-warn`/`.is-error`/`.is-info`/`.is-subtle`) |
 | `MV_KPI_TILE_STYLES` | `tokens.ts` | Shared responsive KPI grid & polymorphic tile primitives (`.mv-kpi-grid`, `.mv-kpi-tile` + `button.mv-kpi-tile` + `.is-warn`/`.is-error`, `.mv-kpi-val`) |
 | `MV_CROSS_BANNER_STYLES` | `tokens.ts` | Shared active cross-ventilation status banner (`.mv-cross-banner`, `.mv-cross-banner-info`, `.mv-cross-banner-text`, `.mv-cross-banner-title`, `.mv-cross-banner-flow`) |
 | `MV_EXTERNAL_LINK_STYLES` | `tokens.ts` | Shared external link primitive (`.mv-ext-link`, `.mv-ext-link-icon`) with WCAG 2.1 AA rest/hover contrast, `>= 24×24px` target floor, `:focus-visible` ring, RTL icon mirroring, and reduced-motion guard |
-| `renderCardChromeState()` / `renderCardHeader()` / `renderAlertRow()` / `renderEntityChip()` / `renderExternalLink()` / `renderDismissibleErrorBox()` / `renderCardSkeleton()` / `renderErrorBox()` / `renderPostLoadErrorBanner()` / `renderEmptyState()` / `chipToneClass()` / `alertSeverityIcon()` | `chrome.ts` | Shared resilient card chrome, header, alert-row, polymorphic chip, and validated external-link templates and tone/icon helpers |
+| `renderCardChromeState()` / `renderCardHeader()` / `renderAlertRow()` / `renderEntityChip()` / `renderExternalLink()` / `renderFanIcon()` / `renderDismissibleErrorBox()` / `renderCardSkeleton()` / `renderErrorBox()` / `renderPostLoadErrorBanner()` / `renderEmptyState()` / `chipToneClass()` / `alertSeverityIcon()` | `chrome.ts` | Shared resilient card chrome, header, alert-row, polymorphic chip, validated external-link, and spinning fan-icon templates and tone/icon helpers |
 
 ### `ha-card` Baseline & Elevation
 
@@ -413,14 +415,22 @@ Structure cards consistently from highest to lowest urgency:
     fallback) whenever an inline confirmation bar, disclosure bar, or
     dismissible alert closes.
 
-### Reduced Motion & SVG Performance
+### Reduced Motion & Animation Performance
 
+- Use the shared motion tokens from `MV_TOKENS` (`--mv-dur-fast: 120ms`,
+  `--mv-dur-normal: 160ms`, `--mv-dur-slow: 220ms`, `--mv-dur-enter: 180ms`,
+  `--mv-ease-standard`, `--mv-ease-out`) rather than ad-hoc durations/easings.
 - Guard every CSS `transition` and `animation` with
   `@media (prefers-reduced-motion: reduce)` and **match or exceed the animated
-  rule's selector specificity** (e.g., `.mv-track-shell.is-pending .mv-fill`,
-  not just `.mv-fill`).
-- Pause off-screen continuous SVG animations via `IntersectionObserver` and
-  quantize dynamic animation durations to avoid continuous style churn.
+  rule's selector specificity** (e.g., `.mv-track-shell.is-pending .mv-fill` or
+  `.mv-fan-rotor.is-spinning`, not just `.mv-fill` / `.mv-fan-rotor`).
+- Pause continuous animations (such as HRV airstream dashes and the spinning
+  room fan icon from `MV_FAN_ICON_STYLES` / `renderFanIcon()`) whenever a card
+  is scrolled off-screen or its document tab is hidden using the shared
+  `AnimationVisibilityController`
+  ([animation_visibility.ts](../../frontend/src/controllers/animation_visibility.ts)),
+  avoid `will-change` on idle elements, and quantize dynamic animation durations
+  into discrete buckets to prevent continuous style churn.
 
 ---
 

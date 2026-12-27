@@ -124,7 +124,9 @@ export const UNIT_SETTINGS_STYLES = css`
     border-radius: var(--mv-radius-m);
     border: 1px solid var(--mv-divider);
     background: var(--mv-surface-subtle);
-    transition: border-color 0.15s ease, background-color 0.15s ease;
+    transition:
+      border-color var(--mv-dur-normal) var(--mv-ease-standard),
+      background-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .us-field.is-dirty {
@@ -178,7 +180,7 @@ export const UNIT_SETTINGS_STYLES = css`
     line-height: 1.25;
     text-align: start;
     cursor: pointer;
-    transition: color 0.15s ease;
+    transition: color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .us-field-label-text {
@@ -233,7 +235,10 @@ export const UNIT_SETTINGS_STYLES = css`
     cursor: pointer;
     flex-shrink: 0;
     --mdc-icon-size: 16px;
-    transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+    transition:
+      border-color var(--mv-dur-normal) var(--mv-ease-standard),
+      color var(--mv-dur-normal) var(--mv-ease-standard),
+      background-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .us-step-btn ha-icon {
@@ -270,7 +275,7 @@ export const UNIT_SETTINGS_STYLES = css`
     border: 1px solid var(--mv-border-strong);
     background: var(--mv-surface-card);
     cursor: text;
-    transition: border-color 0.15s ease;
+    transition: border-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .us-num-inner {
@@ -543,6 +548,11 @@ export const UNIT_SETTINGS_STYLES = css`
     line-height: 1;
     color: var(--mv-subtle-muted);
     flex-shrink: 0;
+    transition: transform var(--mv-dur-normal) var(--mv-ease-standard);
+  }
+
+  .us-chevron.is-open {
+    transform: rotate(180deg);
   }
 
   .us-disclosure-body {
@@ -550,6 +560,7 @@ export const UNIT_SETTINGS_STYLES = css`
     flex-direction: column;
     gap: 10px;
     padding-block-start: 2px;
+    animation: mv-panel-in var(--mv-dur-enter) var(--mv-ease-out) backwards;
   }
 
   .us-optin-box {
@@ -647,8 +658,13 @@ export const UNIT_SETTINGS_STYLES = css`
     .us-field,
     .us-step-btn,
     .us-num-wrap,
-    .us-field-label-btn {
+    .us-field-label-btn,
+    .us-chevron {
       transition: none;
+    }
+
+    .us-disclosure-body {
+      animation: none;
     }
   }
 `;

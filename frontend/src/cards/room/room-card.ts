@@ -13,6 +13,7 @@ import { live } from "lit/directives/live.js";
 import type { AirflowSliderTone } from "../../components/airflow_slider.ts";
 import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
+import { AnimationVisibilityController } from "../../controllers/animation_visibility.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { ROOM_CARD_I18N } from "../../generated/i18n/room.ts";
@@ -24,6 +25,7 @@ import {
   MV_BUTTON_STYLES,
   MV_CARD_CHROME_STYLES,
   MV_CHIP_STYLES,
+  MV_FAN_ICON_STYLES,
   MV_SEGMENTED_STYLES,
   MV_STATUS_TONE_STYLES,
   MV_TOKENS,
@@ -41,6 +43,7 @@ import {
   renderAlertRow,
   renderCardChromeState,
   renderEntityChip,
+  renderFanIcon,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
 import { cardMeta } from "../meta.ts";
@@ -68,7 +71,7 @@ import {
   computeAirflowHeadline,
   computeModeBadge,
   computeRoomCardTone,
-  computeRoomHeaderIcon,
+  computeRoomFanVisual,
   computeSideMeasuredDivergence,
   computeTileAlert,
   computeWriteBadge,
@@ -87,6 +90,7 @@ import {
   presetOptionLabel,
   type RoomCardConfig,
   type RoomCardLayout,
+  type RoomFanVisual,
   type RoomHeadline,
   type RoomKpiMode,
   type RoomLabels,
@@ -144,7 +148,7 @@ interface RoomRenderView {
   layout: RoomCardLayout;
   compact: boolean;
   tone: CardTone;
-  headerIcon: string;
+  fanVisual: RoomFanVisual;
   modeBadge: ModeBadgeInfo;
   splitMode: boolean;
   target: EffectiveTargetPair;
@@ -182,6 +186,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
   static override styles = [
     MV_TOKENS,
     MV_CARD_CHROME_STYLES,
+    MV_FAN_ICON_STYLES,
     MV_ALERT_STYLES,
     MV_BUTTON_STYLES,
     MV_SEGMENTED_STYLES,
@@ -216,6 +221,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
   private _actionGen = 0;
   private _linkToggleGen = 0;
   private _linkToggleInFlight = false;
+  private readonly _animVis: AnimationVisibilityController;
 
   constructor() {
     super({
@@ -229,6 +235,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     this._committedTarget = null;
     this._busy = false;
     this._showConfirmed = false;
+    this._animVis = new AnimationVisibilityController(this);
   }
 
   protected override _normalizeConfig(raw: Record<string, unknown>): RoomCardConfig {
@@ -785,9 +792,14 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         ? "mv-chip is-compact mv-tile-mode-chip is-write"
         : "mv-chip is-compact mv-hero-write-chip";
     const labelCls = variant === "tile" ? "mv-tile-mode-label" : "mv-hero-write-label";
-    const pulseCls = badge.status === "pending" ? " mv-pending-pulse" : "";
+    const statusAnimCls =
+      badge.status === "pending"
+        ? ` mv-pending-pulse${this._animVis.paused ? " is-paused" : ""}`
+        : badge.status === "confirmed"
+          ? " mv-confirm-enter"
+          : "";
     return html`
-      <span class="${baseCls}${chipToneClass(badge.tone)}${pulseCls}">
+      <span class="${baseCls}${chipToneClass(badge.tone)}${statusAnimCls}">
         <ha-icon icon=${badge.icon} aria-hidden="true"></ha-icon>
         <span class=${labelCls}>${badge.label}</span>
       </span>
@@ -883,7 +895,12 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
   }
 
   private _renderHeader(view: RoomRenderView): TemplateResult {
-    const { data, common, modeBadge, headerIcon, showProfileBadge, navPath } = view;
+    const { data, common, modeBadge, fanVisual, showProfileBadge, navPath } = view;
+    const fanIcon = renderFanIcon({
+      icon: fanVisual.icon,
+      spinDurationS: fanVisual.spinDurationS,
+      paused: this._animVis.paused,
+    });
     return html`
       <div class="mv-card-header">
         <div class="mv-room-header-main">
@@ -895,13 +912,13 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
                     class="mv-card-title mv-room-title-btn"
                     @click=${() => navigateToLovelacePath(navPath, { host: this })}
                   >
-                    <ha-icon icon=${headerIcon} aria-hidden="true"></ha-icon>
+                    ${fanIcon}
                     <span class="mv-room-name">${data.name}</span>
                   </button>
                 `
               : html`
                   <span class="mv-card-title">
-                    <ha-icon icon=${headerIcon} aria-hidden="true"></ha-icon>
+                    ${fanIcon}
                     <span class="mv-room-name">${data.name}</span>
                   </span>
                 `
@@ -986,7 +1003,11 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
                         headline.mode === "unavailable" || headline.mode === "unknown"
                           ? "is-muted"
                           : ""
-                      } ${headline.mode === "pending_balanced" ? "mv-pending-pulse" : ""}"
+                      } ${
+                        headline.mode === "pending_balanced"
+                          ? `mv-pending-pulse${this._animVis.paused ? " is-paused" : ""}`
+                          : ""
+                      }"
                     >
                       ${
                         headline.mode === "unknown"
@@ -1713,7 +1734,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       common,
       lang,
       tone,
-      headerIcon,
+      fanVisual,
       modeBadge,
       headline,
       writeBadge,
@@ -1760,7 +1781,11 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
                 <span
                   class="mv-tile-flow ${
                     headline.mode === "unavailable" || headline.mode === "unknown" ? "is-muted" : ""
-                  } ${headline.mode === "pending_balanced" ? "mv-pending-pulse" : ""}"
+                  } ${
+                    headline.mode === "pending_balanced"
+                      ? `mv-pending-pulse${this._animVis.paused ? " is-paused" : ""}`
+                      : ""
+                  }"
                 >
                   ${
                     headline.mode === "unknown"
@@ -1809,7 +1834,11 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         showHeader
           ? html`
               <span class="mv-tile-icon" aria-hidden="true">
-                <ha-icon icon=${headerIcon}></ha-icon>
+                ${renderFanIcon({
+                  icon: fanVisual.icon,
+                  spinDurationS: fanVisual.spinDurationS,
+                  paused: this._animVis.paused,
+                })}
               </span>
               <span class="mv-tile-info">
                 <span class="mv-tile-name">${data.name}</span>
@@ -2021,7 +2050,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       layout,
       compact,
       tone: computeRoomCardTone(data),
-      headerIcon: computeRoomHeaderIcon(data),
+      fanVisual: computeRoomFanVisual(effectiveData, this._committedTarget !== null),
       modeBadge: computeModeBadge(data, common),
       splitMode,
       target,

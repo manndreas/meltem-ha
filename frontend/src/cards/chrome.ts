@@ -353,6 +353,43 @@ export function renderEntityChip(host: EventTarget, opts: EntityChipOptions): Te
   `;
 }
 
+export interface FanIconOptions {
+  readonly icon: string;
+  readonly spinDurationS: number | null;
+  readonly paused?: boolean;
+  readonly extraClass?: string | null;
+}
+
+/* 4-blade fan at 1.6s = 2.5 Hz blade-pass rate, keeping rotation safely under WCAG 2.3.1 (3 Hz). */
+const _MIN_SAFE_FAN_SPIN_S = 1.6;
+
+/**
+ * Render a decorative fan `<ha-icon>` (`aria-hidden="true"`) with optional
+ * quantized airflow-proportional spin paused when off-screen or tab-hidden.
+ */
+export function renderFanIcon(opts: FanIconOptions): TemplateResult {
+  const spinning =
+    typeof opts.spinDurationS === "number" &&
+    Number.isFinite(opts.spinDurationS) &&
+    opts.spinDurationS > 0;
+  const safeDurationS = spinning ? Math.max(_MIN_SAFE_FAN_SPIN_S, opts.spinDurationS as number) : 0;
+  const parts = ["mv-fan-rotor"];
+  if (spinning) {
+    parts.push("is-spinning");
+    if (opts.paused) parts.push("is-paused");
+  }
+  const extraClass = opts.extraClass?.trim() || "";
+  if (extraClass) parts.push(extraClass);
+  return html`
+    <ha-icon
+      class=${parts.join(" ")}
+      icon=${opts.icon}
+      style=${spinning ? `--mv-fan-dur: ${safeDurationS}s;` : nothing}
+      aria-hidden="true"
+    ></ha-icon>
+  `;
+}
+
 export interface ExternalLinkOptions {
   readonly href: string;
   readonly label: string;

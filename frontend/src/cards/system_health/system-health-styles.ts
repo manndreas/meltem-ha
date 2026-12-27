@@ -193,7 +193,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     line-height: var(--mv-lh-tight);
     cursor: pointer;
     text-align: start;
-    transition: background-color 120ms ease;
+    transition: background-color var(--mv-dur-fast) var(--mv-ease-standard);
   }
 
   .sh-unit-summary:hover:not(:disabled) {
@@ -299,7 +299,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     line-height: 1;
     color: var(--secondary-text-color, #727272);
     flex-shrink: 0;
-    transition: transform 160ms ease;
+    transition: transform var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .sh-chevron.open {
@@ -314,6 +314,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     padding: 10px 12px 12px;
     background: var(--mv-surface-subtle);
     border-block-start: 1px solid var(--mv-divider);
+    animation: mv-panel-in var(--mv-dur-enter) var(--mv-ease-out) backwards;
   }
 
   /* Lift neutral chips inside subtle unit drawers while keeping zero extra specificity for hover & semantic tones. */
@@ -544,6 +545,10 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     .sh-chevron,
     .sh-unit-summary {
       transition: none;
+    }
+
+    .sh-unit-details {
+      animation: none;
     }
   }
 `;

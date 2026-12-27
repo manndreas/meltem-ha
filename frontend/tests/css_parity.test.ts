@@ -1073,6 +1073,92 @@ function findUncoveredMotionRules(cssText: string): string[] {
   return violations;
 }
 
+const CSS_ANIMATION_KEYWORDS = new Set([
+  "none",
+  "initial",
+  "inherit",
+  "unset",
+  "revert",
+  "revert-layer",
+  "linear",
+  "ease",
+  "ease-in",
+  "ease-out",
+  "ease-in-out",
+  "step-start",
+  "step-end",
+  "infinite",
+  "normal",
+  "reverse",
+  "alternate",
+  "alternate-reverse",
+  "forwards",
+  "backwards",
+  "both",
+  "running",
+  "paused",
+  "auto",
+]);
+
+function tokenizeCssValue(raw: string): string[] {
+  const tokens: string[] = [];
+  let i = 0;
+  while (i < raw.length) {
+    while (i < raw.length && /\s/.test(raw[i])) i++;
+    if (i >= raw.length) break;
+    const start = i;
+    let depth = 0;
+    while (i < raw.length) {
+      const ch = raw[i];
+      if (ch === "(") depth++;
+      else if (ch === ")" && depth > 0) depth--;
+      else if (depth === 0 && /\s/.test(ch)) break;
+      i++;
+    }
+    tokens.push(raw.slice(start, i));
+  }
+  return tokens;
+}
+
+function findUnresolvedKeyframes(cssText: string): string[] {
+  const cleaned = stripCssNonCode(cssText);
+  const defined = new Set<string>();
+  for (const m of cleaned.matchAll(/@keyframes\s+([A-Za-z_-][A-Za-z0-9_-]*)\b/gi)) {
+    defined.add(m[1]);
+  }
+  const { normalRules, reducedRules } = partitionCssRulesByReducedMotion(cssText);
+  const violations: string[] = [];
+  const seen = new Set<string>();
+
+  for (const rule of [...normalRules, ...reducedRules]) {
+    const decls = rule.body
+      .split(";")
+      .map((d) => d.trim())
+      .filter((d) => d.length > 0);
+    for (const decl of decls) {
+      const match = /^(animation|animation-name)\s*:\s*(.+)$/i.exec(decl);
+      if (!match) continue;
+      const value = match[2].replace(/!important\s*$/i, "").trim();
+      for (const layer of splitTopLevelCommas(value)) {
+        for (const tok of tokenizeCssValue(layer)) {
+          if (!/^[A-Za-z_-][A-Za-z0-9_-]*$/.test(tok)) continue;
+          if (CSS_ANIMATION_KEYWORDS.has(tok.toLowerCase())) continue;
+          if (!defined.has(tok)) {
+            const key = `${tok}@${rule.selector}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              violations.push(
+                `animation "${tok}" on "${rule.selector.replace(/\s+/g, " ")}" has no @keyframes in element styles`,
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+  return violations;
+}
+
 function findColorMixViolations(cssText: string): string[] {
   const cleaned = stripCssNonCode(cssText);
   const violations: string[] = [];
@@ -1359,6 +1445,7 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
       renderAlertRow: ["MV_ALERT_STYLES", tokenStyles.MV_ALERT_STYLES],
       renderEntityChip: ["MV_CHIP_STYLES", tokenStyles.MV_CHIP_STYLES],
       renderExternalLink: ["MV_EXTERNAL_LINK_STYLES", tokenStyles.MV_EXTERNAL_LINK_STYLES],
+      renderFanIcon: ["MV_FAN_ICON_STYLES", tokenStyles.MV_FAN_ICON_STYLES],
       renderCardHeader: ["MV_CARD_CHROME_STYLES", tokenStyles.MV_CARD_CHROME_STYLES],
       renderCardChromeState: ["MV_CARD_CHROME_STYLES", tokenStyles.MV_CARD_CHROME_STYLES],
       renderErrorBox: ["MV_CARD_CHROME_STYLES", tokenStyles.MV_CARD_CHROME_STYLES],
@@ -1451,6 +1538,9 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
         if (!definedVars.has(varName)) {
           violations.push(`${el.label}: var(${varName}) has no fallback and no definition`);
         }
+      }
+      for (const issue of findUnresolvedKeyframes(cssText)) {
+        violations.push(`${el.label}: ${issue}`);
       }
     }
 
