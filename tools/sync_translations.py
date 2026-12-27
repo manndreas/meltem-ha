@@ -380,11 +380,17 @@ def _dump_ts_json(obj: Any) -> str:
 def _load_locale_catalogs() -> tuple[list[str], dict[str, dict[str, Any]]]:
     """Load and validate all ``locale/*.json`` catalogs, ensuring ``en`` comes first."""
 
-    catalogs: dict[str, dict[str, Any]] = {}
-    for path in sorted(LOCALE_DIR.glob("*.json")):
+    paths = sorted(LOCALE_DIR.glob("*.json"))
+    seen_codes: set[str] = set()
+    for path in paths:
         code = path.stem.lower()
-        if code in catalogs:
+        if code in seen_codes:
             raise ValueError(f"Duplicate locale code {code!r} in {_display_path(LOCALE_DIR)}")
+        seen_codes.add(code)
+
+    catalogs: dict[str, dict[str, Any]] = {}
+    for path in paths:
+        code = path.stem.lower()
         data, load_errors = _load_json_object(path)
         if data is None or load_errors:
             raise ValueError("; ".join(load_errors))

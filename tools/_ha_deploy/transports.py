@@ -159,7 +159,6 @@ class LocalTransport:
             cc_dir.mkdir(parents=True, exist_ok=True)
             staging.mkdir(parents=False, exist_ok=False)
             staging_created = True
-            os.chmod(staging, 0o755)
             safe_extract_tar(io.BytesIO(archive_bytes), staging)
             staged_files = collect_directory_hashes(staging)
             if len(staged_files) != expected_file_count:

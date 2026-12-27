@@ -1749,8 +1749,6 @@ def _write_bytes_atomic(path: Path, data: bytes) -> None:
     try:
         with os.fdopen(tmp_fd, "wb") as handle:
             handle.write(data)
-        with contextlib.suppress(OSError):
-            os.chmod(tmp_path, 0o644)
         tmp_path.replace(path)
     except BaseException:
         with contextlib.suppress(OSError):

@@ -342,7 +342,6 @@ def _write_bytes_atomic(path: Path, data: bytes) -> None:
         ) as handle:
             tmp_path = Path(handle.name)
             handle.write(data)
-        os.chmod(tmp_path, 0o644)
         os.replace(tmp_path, path)
         tmp_path = None
     finally:

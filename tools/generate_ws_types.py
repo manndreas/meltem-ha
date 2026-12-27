@@ -13,7 +13,6 @@ import ast
 import contextlib
 import json
 import os
-import stat
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
@@ -440,12 +439,6 @@ def _write_text_atomic(path: Path, content: str) -> None:
     """Atomically write UTF-8 text with LF newlines via a sibling temporary file."""
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    existing_mode: int | None = None
-    with contextlib.suppress(OSError):
-        st = path.stat()
-        if stat.S_ISREG(st.st_mode):
-            existing_mode = stat.S_IMODE(st.st_mode)
-
     part_path: Path | None = None
     try:
         fd, tmp_name = tempfile.mkstemp(
@@ -463,8 +456,6 @@ def _write_text_atomic(path: Path, content: str) -> None:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
-        if sys.platform != "win32":
-            os.chmod(part_path, existing_mode if existing_mode is not None else 0o644)
         part_path.replace(path)
         part_path = None
     finally:
