@@ -40,7 +40,6 @@ and exploratory concepts.
 
 | Prio | ID | Area | Topic | Effort | Risk | Depends on / Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| **P2** | **#6** | History / UX | Whole-house temperature view in the Ventilation & Climate History chart | `M` | `Low` | ex `TODO-13`; data/plumbing mostly exist |
 | **P3** | **#15** | Frontend / UX | Align dashboard look more closely with Home Assistant (applies to both repos) | `M`–`L` | `Medium` | ex `TODO-35`; kraut-control `#53` |
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
 | **P3** | **#5** | Dashboard / UX | Dedicated "Settings" dashboard view for dashboard and device settings | `M` | `Low`–`Medium` | ex `TODO-12`; define concrete scope first |
@@ -139,36 +138,6 @@ and exploratory concepts.
     only a read-only overview in its Settings Hub (`IDEAS.md #40`).
   - Blocking question: which dashboard preferences and device settings would
     users actually want to change?
-
-### 6. Whole-house temperature view in the Ventilation & Climate History chart
-
-- **Priority:** `P2` · **Effort:** `M` · **Risk:** `Low` · **Status:** open, design to be decided *(formerly `TODO-13`)*
-- **Finding:**
-  - The history card (`custom:meltem-climate-chart-card`, view *Ventilation &
-    Climate*) already has a `house` scope. With two or more climate units,
-    `_multi_climate_sections()` in `frontend/dashboard.py` mounts it with
-    `scope: house` and `default_metric: temp`, and `seriesForMetric()` in
-    `frontend/src/cards/climate_chart/climate-chart-logic.ts` draws **one
-    extract-air (room) temperature curve per unit**, colored from an 8-entry
-    palette (`_MULTI_ROOM_PALETTE`, dashes beyond 4 colors).
-  - Gaps compared with a "whole house" picture:
-    1. No outdoor reference and no supply-air temperatures in `house` scope
-       (they exist only in single-room scope).
-    2. No house aggregate (mean, min/max spread); with 5+ rooms the curves turn
-       into spaghetti and the legend is the only way to tell them apart.
-    3. With exactly one climate unit (plus non-climate units) the view falls back
-       to `room` scope, so there is no house curve at all.
-    4. Units without temperature sensors (`_is_climate_room()` is false) are
-       excluded without a hint.
-- **User request:** show the temperatures of the whole house in the graph; find
-  a nice way to present them.
-- **Assessment (score `A-`):** high value; the data and plumbing mostly exist,
-  the open design question is readability with many rooms and how much context
-  (outdoor, supply, aggregate, comfort range) belongs in the same plot.
-- **Open questions:**
-  - Only Meltem units (data available), or also external HA temperature sensors
-    for rooms without a unit (would need an options-flow entity picker and a new
-    WS meta field)?
 
 ### 9. Floor/zone awareness for cross-ventilation (general question)
 
@@ -332,8 +301,8 @@ and exploratory concepts.
     registers `41050` / `41051` are documented but read only the value `0x02` on
     all six measured units (`MELTEM.md`), so their meaning/usability is unclear.
     Indoor temperatures would have to come from external Home Assistant sensors
-    (or from the room data in the unit). The house temperature display wish is
-    `#6`.
+    (or from the room data in the unit). Whole-house temperature charting is
+    already implemented in `meltem-climate-chart-card`.
   - Physics and device behavior (not verified against this installation):
     - A ventilation unit with heat recovery cannot actively cool; it can only
       bring in outdoor air. "As low as possible" therefore means: ventilate more
@@ -386,7 +355,7 @@ and exploratory concepts.
     it; the goals "cooling" and "heat retention" have different inputs and logic,
     so they are two features, not one; automation can surprise users (unexpected
     high airflow at night); overlaps with `#3` and `#10`.
-  - Related: `#3` (demand control), `#6` (house temperatures), `#9`/`#10`
+  - Related: `#3` (demand control), `#9`/`#10`
     (floors, cross-ventilation scenarios), `HW-16`.
 - **Open questions:**
   - Which of the two vendor-described summer behaviors is wanted: only the

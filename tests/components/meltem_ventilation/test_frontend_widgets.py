@@ -1646,6 +1646,9 @@ class TestClimateChartAndMatrixWidgets:
         ]
         compare_keys = {key for u in house_meta["compare_units"] for key in u["entities"]}
         assert {
+            "extract_air_temperature",
+            "supply_air_temperature",
+            "outdoor_air_temperature",
             "humidity_extract_air",
             "co2_extract_air",
             "voc_supply_air",
@@ -1654,6 +1657,8 @@ class TestClimateChartAndMatrixWidgets:
         assert "heat_recovery_power" not in house_meta["entities"]
         assert "heat_loss_power" not in house_meta["entities"]
         assert house_meta["compare_units"][0]["live"]["extract_air_temperature"] == 21.6
+        assert house_meta["compare_units"][0]["live"]["supply_air_temperature"] == 19.4
+        assert house_meta["compare_units"][0]["live"]["outdoor_air_temperature"] == 4.0
         assert house_meta["compare_units"][0]["live"]["co2_extract_air"] == 840.0
         assert house_meta["compare_units"][2]["live"]["voc_extract_air"] == 390.0
 

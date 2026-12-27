@@ -44,7 +44,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     thermal `W`/`kWh` KPIs.
   - **`custom:meltem-climate-chart-card`:** Interactive `6h` / `24h` / `7d` /
     `30d` history charts for single-room or whole-house airflow, HRV
-    temperatures (with shaded `ΔT`), multi-room climate comparisons, humidity
+    temperatures (with shaded `ΔT`), whole-house temperature **Summary** (room
+    average, min–max room spread corridor with coolest/warmest room hover,
+    average supply, outdoor reference, and omitted-sensor hints) and instant
+    **Rooms** comparison mode (including 1-climate mixed setups), humidity
     (`% RH` / `g/m³`), CO₂, VOC, HRV efficiency, and optional thermal power.
   - **`custom:meltem-climate-matrix-card`:** Compact live room-by-room
     comparison table (mode, airflow, temperature, humidity, CO₂/VOC, HRV

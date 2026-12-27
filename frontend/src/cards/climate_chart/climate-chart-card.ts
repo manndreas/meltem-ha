@@ -53,6 +53,8 @@ import {
   availableMetricsForMeta,
   type ChartSeriesDescriptor,
   type ClimateChartCardConfig,
+  defaultHiddenSeries,
+  type HouseTempMode,
   type HumidityChartMode,
   METRIC_COLORS,
   METRIC_ICONS,
@@ -62,6 +64,7 @@ import {
   seriesEntityId,
   seriesForMetric,
   supportsAbsoluteHumidity,
+  supportsHouseTempViewSwitch,
   supportsRelativeHumidity,
   thresholdForMetric,
 } from "./climate-chart-logic.ts";
@@ -128,6 +131,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
   static override properties = {
     _metric: { state: true },
     _humidityMode: { state: true },
+    _houseTempMode: { state: true },
     _range: { state: true },
     _selectedTarget: { state: true },
     _switchingTarget: { state: true },
@@ -166,6 +170,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
 
   declare private _metric: MeltemChartMetric;
   declare private _humidityMode: HumidityChartMode;
+  declare private _houseTempMode: HouseTempMode;
   declare private _range: MeltemChartRange;
   declare private _selectedTarget: string | null;
   declare private _switchingTarget: boolean;
@@ -183,6 +188,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     this._svgUid = ++_chartSvgSeq;
     this._metric = "airflow";
     this._humidityMode = "rh";
+    this._houseTempMode = "summary";
     this._range = "24h";
     this._selectedTarget = null;
     this._switchingTarget = false;
@@ -305,13 +311,18 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
       this._metric = nextConfig.default_metric ?? "airflow";
       this._range = nextConfig.default_range ?? "24h";
       this._humidityMode = "rh";
+      this._houseTempMode = "summary";
       this._metricChosenByUser = false;
       this._hiddenSeries = [];
     } else {
       if (nextConfig.default_metric !== prevConfig.default_metric) {
         this._metric = nextConfig.default_metric ?? "airflow";
         this._metricChosenByUser = false;
-        this._hiddenSeries = [];
+        this._hiddenSeries = defaultHiddenSeries(
+          this._metric,
+          this._widget.data,
+          this._effectiveHouseTempMode(this._widget.data),
+        );
       }
       if (nextConfig.default_range !== prevConfig.default_range) {
         this._range = nextConfig.default_range ?? "24h";
@@ -328,7 +339,11 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
       const avail = availableMetricsForMeta(this._widget.data);
       if (avail.length > 0 && !avail.includes(this._metric)) {
         this._metric = avail[0];
-        this._hiddenSeries = [];
+        this._hiddenSeries = defaultHiddenSeries(
+          this._metric,
+          this._widget.data,
+          this._effectiveHouseTempMode(this._widget.data),
+        );
       }
       if (this._metric !== prevMetric || this._range !== prevRange) {
         this._plotCache = null;
@@ -402,6 +417,10 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     return "rh";
   }
 
+  private _effectiveHouseTempMode(meta: ClimateHistoryMetaPayload | null): HouseTempMode {
+    return supportsHouseTempViewSwitch(meta) ? this._houseTempMode : "summary";
+  }
+
   private _watchEntityIds(): readonly string[] {
     const meta = this._widget.data ?? null;
     if (meta !== this._cachedMetaRef) {
@@ -459,6 +478,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     }
     const prevMetric = this._metric;
     const prevHumidityMode = this._humidityMode;
+    const prevHouseTempMode = this._houseTempMode;
     const avail = availableMetricsForMeta(payload);
     if (avail.length === 0) {
       this._hiddenSeries = [];
@@ -479,14 +499,22 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     if (this._humidityMode === "abs" && !supportsAbsoluteHumidity(payload)) {
       this._humidityMode = "rh";
     }
-    if (this._metric !== prevMetric || this._humidityMode !== prevHumidityMode) {
-      this._hiddenSeries = [];
+    if (this._houseTempMode === "rooms" && !supportsHouseTempViewSwitch(payload)) {
+      this._houseTempMode = "summary";
+    }
+    const effTempMode = this._effectiveHouseTempMode(payload);
+    if (
+      this._metric !== prevMetric ||
+      this._humidityMode !== prevHumidityMode ||
+      this._houseTempMode !== prevHouseTempMode
+    ) {
+      this._hiddenSeries = defaultHiddenSeries(this._metric, payload, effTempMode);
       this._plotCache = null;
       this._scrub.clear(false);
     } else if (this._hiddenSeries.length > 0) {
       const effHumMode = this._effectiveHumidityMode(payload);
       const activeKeys = new Set(
-        seriesForMetric(this._metric, payload, effHumMode).map((s) => s.key),
+        seriesForMetric(this._metric, payload, effHumMode, effTempMode).map((s) => s.key),
       );
       const pruned = this._hiddenSeries.filter((k) => activeKeys.has(k));
       const nextHidden = pruned.length < activeKeys.size ? pruned : [];
@@ -503,7 +531,11 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     if (this._metric === metric) return;
     this._metric = metric;
     this._metricChosenByUser = true;
-    this._hiddenSeries = [];
+    this._hiddenSeries = defaultHiddenSeries(
+      metric,
+      this._widget.data,
+      this._effectiveHouseTempMode(this._widget.data),
+    );
     this._plotCache = null;
     this._scrub.clear();
     void this._series.fetchSeries(false);
@@ -516,6 +548,14 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     this._plotCache = null;
     this._scrub.clear();
     void this._series.fetchSeries(false);
+  }
+
+  private _selectHouseTempMode(mode: HouseTempMode): void {
+    if (this._houseTempMode === mode) return;
+    this._houseTempMode = mode;
+    this._hiddenSeries = defaultHiddenSeries(this._metric, this._widget.data, mode);
+    this._plotCache = null;
+    this._scrub.clear();
   }
 
   private _selectRange(range: MeltemChartRange): void {
@@ -594,6 +634,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     this._scrub.clear();
     this._selectedTarget = nextTarget;
     this._switchingTarget = Boolean(this._widget.hass && this.isConnected);
+    this._houseTempMode = "summary";
     this._hiddenSeries = [];
     this._plotCache = null;
     this._series.reset({ clearTargetKey: true });
@@ -730,6 +771,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     readonly renderMetric: MeltemChartMetric;
     readonly effHumMode: HumidityChartMode;
     readonly renderHumidityMode: HumidityChartMode;
+    readonly effTempMode: HouseTempMode;
     readonly selectedSeries: readonly ChartSeriesDescriptor[];
     readonly geom: PlotGeometry;
     readonly displayUnit: string;
@@ -746,6 +788,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
       renderMetric,
       effHumMode,
       renderHumidityMode,
+      effTempMode,
       selectedSeries,
       geom,
       displayUnit,
@@ -767,6 +810,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
       selectedMetric === "humidity" &&
       supportsAbsoluteHumidity(meta) &&
       supportsRelativeHumidity(meta);
+    const showTempModeSwitch = selectedMetric === "temp" && supportsHouseTempViewSwitch(meta);
     const singleLive = !hasTabs
       ? computeTabLiveSummary({
           metric: selectedMetric,
@@ -842,6 +886,34 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
                   text,
                   onSelectTarget: (val) => this._selectTarget(val),
                 })
+              : nothing
+          }
+          ${
+            showTempModeSwitch
+              ? html`
+                  <div
+                    class="mv-segmented mc-temp-mode"
+                    role="group"
+                    aria-label=${text.t("temp_mode_aria")}
+                  >
+                    <button
+                      type="button"
+                      class="mv-seg-btn ${effTempMode === "summary" ? "is-active" : ""}"
+                      aria-pressed=${effTempMode === "summary" ? "true" : "false"}
+                      @click=${() => this._selectHouseTempMode("summary")}
+                    >
+                      ${text.t("temp_mode_summary")}
+                    </button>
+                    <button
+                      type="button"
+                      class="mv-seg-btn ${effTempMode === "rooms" ? "is-active" : ""}"
+                      aria-pressed=${effTempMode === "rooms" ? "true" : "false"}
+                      @click=${() => this._selectHouseTempMode("rooms")}
+                    >
+                      ${text.t("temp_mode_rooms")}
+                    </button>
+                  </div>
+                `
               : nothing
           }
           ${
@@ -993,6 +1065,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     const selectedMetric = availMetrics.includes(this._metric) ? this._metric : availMetrics[0];
     const currentTargetKey = `${meta.scope}|${meta.unit_key ?? ""}`;
     const effHumMode = this._effectiveHumidityMode(meta);
+    const effTempMode = this._effectiveHouseTempMode(meta);
     const hasStaleSeriesData =
       this._series.seriesTargetKey === currentTargetKey &&
       Object.values(this._series.seriesMap).some((pts) => pts.length > 0);
@@ -1004,11 +1077,11 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     const renderHumidityMode: HumidityChartMode = useStaleSeries
       ? this._series.seriesHumidityMode
       : effHumMode;
-    const selectedSeries = seriesForMetric(selectedMetric, meta, effHumMode);
+    const selectedSeries = seriesForMetric(selectedMetric, meta, effHumMode, effTempMode);
     const activeSeries =
       renderMetric === selectedMetric && renderHumidityMode === effHumMode
         ? selectedSeries
-        : seriesForMetric(renderMetric, meta, renderHumidityMode);
+        : seriesForMetric(renderMetric, meta, renderHumidityMode, effTempMode);
     const displayUnit = resolveMetricDisplayUnit(
       renderMetric,
       meta,
@@ -1058,6 +1131,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
         renderMetric,
         effHumMode,
         renderHumidityMode,
+        effTempMode,
         selectedSeries,
         geom,
         displayUnit,

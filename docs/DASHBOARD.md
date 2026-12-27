@@ -17,7 +17,7 @@ The dashboard adapts automatically to your configured units and profiles:
 | Tab / Subview | Path | Shown when | Highlights |
 | --- | --- | --- | --- |
 | **Overview** | `overview` | Always | For `>= 2` units: whole-house balance, quick-preset, and **Auto** sensor-control cockpit (`meltem-house-control-card`, with a one-tap link/banner to **Cross-ventilation**) + responsive grid of directly operable `meltem-room-card` cards (`compact` with calm `overview` KPIs, or `tile` layout automatically at `>= 7` units). For a single unit (`1` unit): renders the balanced 2-column room cockpit directly on Overview with no extra subview click. |
-| **Climate & HRV** *(or **History**)* | `climate` | `>= 2` units | Full-width multi-room climate comparison chart (`meltem-climate-chart-card`, defaulting to `scope: house` at `>= 2` climate units), automatic compact room-comparison matrix (`meltem-climate-matrix-card`) at `>= 4` climate units, and 4-airstream HRV schematics (`meltem-heat-recovery-card`) in a 2- or 3-column grid (`3` columns at `>= 3` climate units). On plain-unit-only setups (`>= 2` units without humidity sensors), adapts to a **History** tab showing whole-house and per-unit airflow trends. |
+| **Climate & HRV** *(or **History**)* | `climate` | `>= 2` units | Full-width whole-house climate & temperature history chart (`meltem-climate-chart-card`, defaulting to `scope: house` whenever at least one climate unit is present), automatic compact room-comparison matrix (`meltem-climate-matrix-card`) at `>= 4` climate units, and 4-airstream HRV schematics (`meltem-heat-recovery-card`) in a 2- or 3-column grid (`3` columns at `>= 3` climate units). On plain-unit-only setups (`>= 2` units without humidity sensors), adapts to a **History** tab showing whole-house and per-unit airflow trends. |
 | **Maintenance & system** | `maintenance` | Always | Balanced 2-column layout pairing urgency-sorted filter countdown & opt-in operating hours (`meltem-filter-maintenance-card`) + a 24 h native HA system `logbook` on the left with gateway Modbus link telemetry, expandable per-unit read-group & write health, opt-in cumulative counters, and admin quick links (`meltem-system-health-card`) on the right. |
 | **Cross-ventilation** *(subview)* | `cross-ventilation` | `>= 2` units *(via House card)* | Interactive Supply / Unchanged / Extract studio (`meltem-cross-ventilation-card`) with smart 1-click draft suggestions and saved browser favorites, paired beside a multi-room climate comparison chart (`meltem-climate-chart-card`). |
 | **Room detail** *(subview)* | `room-<unit-slug>` *(e.g. `room-slave-2`)* | Per configured unit *(when `>= 2` units)* | Balanced 2-column view with full `meltem-room-card` and sensor control curves (`meltem-unit-settings-card`) on the left, and 4-airstream HRV schematic (`meltem-heat-recovery-card`) plus room history chart (`meltem-climate-chart-card`) on the right. |
@@ -196,8 +196,14 @@ charts for a single unit or the whole house (`scope: room | house`):
   and extract airflow together with live balance `Δ`
 - **Temps (`°C`):** in `scope: room`, room (extract), supply, outdoor, and
   exhaust temperatures with shaded `ΔT` heating-gain / summer-cooling bands and
-  average `ΔT` summary; in `scope: house`, multi-room extract temperature
-  comparison across all climate-capable rooms with live spread readout
+  average `ΔT` summary; in `scope: house`, defaults to a calm **Summary** view
+  combining the house-wide room mean, a shaded min–max room spread corridor
+  (naming the coolest and warmest rooms on hover), average supply air
+  temperature, and dashed outdoor reference curve — with an instant
+  **`Summary` ↔ `Rooms`** toggle (`>= 2` climate rooms) to switch to zoomed
+  per-room comparison curves plus a one-click outdoor overlay, full support for
+  single-climate mixed installations, and an inline note whenever units without
+  room temperature sensors are omitted
 - **CO₂ (`ppm`), VOC (`ppm`) & Humidity (`% RH` / `g/m³`):** capability-gated
   single-room curves with inline dashed reference lines at the unit's
   configured sensor-control starting points (reflecting active vs. manual

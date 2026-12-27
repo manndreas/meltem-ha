@@ -903,15 +903,14 @@ class TestDashboardLayouts:
 
         _entry, coord = _attach_rooms(hass, [living, bath])
 
-        # 1 climate + 1 plain: 2-col HRV + chart on Climate view; single-room temp chart on Cross-Vent.
+        # 1 climate + 1 plain: 2-col HRV + house-scoped chart on Climate & Cross-Vent views.
         dash_1c = build_dashboard_config(hass, language="en")
         _assert_valid_dashboard(dash_1c)
         dash_1c_climate = _view_by_path(dash_1c["views"], CLIMATE_VIEW_PATH)
         assert dash_1c_climate["max_columns"] == 2
         expected_1c_chart = _expected_card(
             "meltem-climate-chart-card",
-            scope="room",
-            unit="slave_2",
+            scope="house",
             default_metric="temp",
             default_range="24h",
             show_unit_selector=True,
@@ -937,6 +936,20 @@ class TestDashboardLayouts:
         _assert_valid_view(cv_1c)
         assert "subview" not in cv_1c
         assert cv_1c["sections"][1]["cards"] == [expected_1c_chart]
+
+        # Single-unit climate installation (1 room total) stays in room scope.
+        _set_rooms(coord, [living])
+        standalone_single = build_view_config(hass, view=CLIMATE_VIEW_PATH, language="en")
+        _assert_valid_view(standalone_single)
+        assert standalone_single["sections"][1]["cards"] == [
+            _expected_card(
+                "meltem-climate-chart-card",
+                scope="room",
+                unit="slave_2",
+                default_metric="temp",
+                default_range="24h",
+            )
+        ]
 
         # 2 climate rooms: 2-col house temp chart + 2 HRV cards; nav links only in full dashboard.
         _set_rooms(coord, [living, office])

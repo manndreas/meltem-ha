@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  aggregateTimeSeries,
   availableMetricsForMeta,
   buildAreaPath,
   buildLinePath,
@@ -11,17 +12,26 @@ import {
   computeMultiSeriesYDomain,
   computeXAxisTicks,
   convertNativeToDisplayUnit,
+  defaultHiddenSeries,
   downsampleSeries,
+  excludedHouseTempUnits,
   findNearestPointIndex,
   findSeriesPeak,
   formatAxisTime,
   formatChartValue,
   formatSignedChartDelta,
   formatTooltipTime,
+  HOUSE_OUTDOOR_TEMP_KEY,
+  HOUSE_SUPPLY_AVG_KEY,
+  HOUSE_TEMP_AVG_KEY,
+  historyFetchSourcesForMetric,
+  houseTempRoomUnits,
   interpolateSeriesAtTimestamp,
+  isHouseTemperatureView,
   isMultiRoomComparison,
   isRecorderUnavailableError,
   isThresholdControlActive,
+  liveHouseRoomTempSpread,
   mergeAnchorTimeline,
   metricYAxisUnit,
   PLOT_H,
@@ -40,6 +50,7 @@ import {
   splitSeriesSegments,
   statisticsUnitsForMetric,
   supportsAbsoluteHumidity,
+  supportsHouseTempViewSwitch,
   supportsRelativeHumidity,
   thresholdForMetric,
   toEpochMs,
@@ -518,7 +529,7 @@ describe("climate chart pure logic", () => {
       "hrv",
       "thermal",
     ]);
-    const tempSeries = seriesForMetric("temp", houseCompareMeta);
+    const tempSeries = seriesForMetric("temp", houseCompareMeta, "rh", "rooms");
     expect(tempSeries).toHaveLength(3);
     expect(tempSeries.map((s) => s.labelText)).toEqual(["Living room", "Bedroom", "Office"]);
     expect(seriesEntityId(tempSeries[0], houseCompareMeta)).toBe("sensor.living_temp");
@@ -590,6 +601,8 @@ describe("climate chart pure logic", () => {
     const manySeries = seriesForMetric(
       "temp",
       makeHouseClimateHistoryMeta({ compare_units: thirteenUnits }),
+      "rh",
+      "rooms",
     );
     expect(manySeries).toHaveLength(13);
     expect(manySeries[0].dash).toBeUndefined();
@@ -931,5 +944,278 @@ describe("climate chart pure logic", () => {
     expect(fourDay7d.length).toBeGreaterThanOrEqual(3);
     expect(computeXAxisTicks(0, Number.POSITIVE_INFINITY, "30d", "en")).toHaveLength(5);
     expect(computeMidnightMarkers(Number.NaN, noon, "24h", "en")).toEqual([]);
+  });
+
+  it("handles whole-house temperature summary/rooms modes, batched sources, live averages, excluded units, and gap-aware time-series aggregation", () => {
+    const fullHouseTempMeta = makeHouseClimateHistoryMeta({
+      available_units: [
+        { key: "slave_2", name: "Living Room", available: true },
+        { key: "slave_3", name: "Bedroom", available: true },
+        { key: "slave_4", name: "Hallway", available: true },
+      ],
+      compare_units: [
+        makeClimateCompareUnit({
+          key: "slave_2",
+          name: "Living Room",
+          entities: {
+            extract_air_temperature: "sensor.living_ext_t",
+            supply_air_temperature: "sensor.living_sup_t",
+            outdoor_air_temperature: "sensor.living_out_t",
+          },
+          live: {
+            extract_air_temperature: 22.0,
+            supply_air_temperature: 19.6,
+            outdoor_air_temperature: 7.4,
+          },
+        }),
+        makeClimateCompareUnit({
+          key: "slave_3",
+          name: "Bedroom",
+          entities: {
+            extract_air_temperature: "sensor.bed_ext_t",
+            supply_air_temperature: "sensor.bed_sup_t",
+            outdoor_air_temperature: "sensor.bed_out_t",
+          },
+          live: {
+            extract_air_temperature: 19.0,
+            supply_air_temperature: 17.6,
+            outdoor_air_temperature: 7.2,
+          },
+        }),
+      ],
+    });
+
+    expect(isHouseTemperatureView("temp", fullHouseTempMeta)).toBe(true);
+    expect(isHouseTemperatureView("humidity", fullHouseTempMeta)).toBe(false);
+    expect(supportsHouseTempViewSwitch(fullHouseTempMeta)).toBe(true);
+    expect(supportsHouseTempViewSwitch(null)).toBe(false);
+    expect(houseTempRoomUnits(null)).toEqual([]);
+    expect(excludedHouseTempUnits(fullHouseTempMeta).map((u) => u.key)).toEqual(["slave_4"]);
+    expect(excludedHouseTempUnits(null)).toEqual([]);
+
+    // Summary mode returns Room avg, Supply avg, and Outdoor reference.
+    const summarySeries = seriesForMetric("temp", fullHouseTempMeta, "rh", "summary");
+    expect(summarySeries.map((s) => s.key)).toEqual([
+      HOUSE_TEMP_AVG_KEY,
+      HOUSE_SUPPLY_AVG_KEY,
+      HOUSE_OUTDOOR_TEMP_KEY,
+    ]);
+    expect(defaultHiddenSeries("temp", fullHouseTempMeta, "summary")).toEqual([]);
+    expect(defaultHiddenSeries("temp", fullHouseTempMeta, "rooms")).toEqual([
+      HOUSE_OUTDOOR_TEMP_KEY,
+    ]);
+
+    // Rooms mode returns individual rooms plus Outdoor reference.
+    const roomsSeries = seriesForMetric("temp", fullHouseTempMeta, "rh", "rooms");
+    expect(roomsSeries.map((s) => s.key)).toEqual([
+      "room_slave_2",
+      "room_slave_3",
+      HOUSE_OUTDOOR_TEMP_KEY,
+    ]);
+
+    // Batched history fetch sources include extract, supply, and outdoor for every unit.
+    const sources = historyFetchSourcesForMetric("temp", fullHouseTempMeta);
+    expect(sources.map((s) => s.key)).toEqual([
+      "room_slave_2",
+      "supply_slave_2",
+      "outdoor_slave_2",
+      "room_slave_3",
+      "supply_slave_3",
+      "outdoor_slave_3",
+    ]);
+    expect(historyFetchSourcesForMetric("temp", null)).toEqual([]);
+
+    // Live averages & spread across rooms (with partial unavailable fallback + all-unavailable).
+    expect(
+      resolveSeriesLiveValue(summarySeries[0], undefined, fullHouseTempMeta, "temp", "°C"),
+    ).toEqual({ value: 20.5, unavailable: false });
+    expect(
+      resolveSeriesLiveValue(summarySeries[1], undefined, fullHouseTempMeta, "temp", "°C"),
+    ).toEqual({ value: 18.6, unavailable: false });
+    expect(
+      resolveSeriesLiveValue(summarySeries[2], undefined, fullHouseTempMeta, "temp", "°C").value,
+    ).toBeCloseTo(7.3, 4);
+    expect(
+      resolveSeriesLiveValue(
+        summarySeries[0],
+        {
+          "sensor.living_ext_t": { state: "unavailable" },
+          "sensor.bed_ext_t": { state: "66.2" },
+        },
+        fullHouseTempMeta,
+        "temp",
+        "°F",
+      ),
+    ).toEqual({ value: 66.2, unavailable: false });
+    expect(
+      resolveSeriesLiveValue(
+        summarySeries[0],
+        {
+          "sensor.living_ext_t": { state: "unavailable" },
+          "sensor.bed_ext_t": { state: "unknown" },
+        },
+        fullHouseTempMeta,
+        "temp",
+        "°C",
+      ),
+    ).toEqual({ value: null, unavailable: true });
+    expect(liveHouseRoomTempSpread(fullHouseTempMeta, undefined, "°C")).toEqual({
+      min: 19,
+      max: 22,
+      avg: 20.5,
+      count: 2,
+    });
+    expect(
+      liveHouseRoomTempSpread(
+        fullHouseTempMeta,
+        {
+          "sensor.living_ext_t": { state: "unavailable" },
+          "sensor.bed_ext_t": { state: "unavailable" },
+        },
+        "°C",
+      ),
+    ).toBeNull();
+
+    // Single climate room + plain room in house scope: no mode switch, renders Room + Supply + Outdoor.
+    const singleClimateHouse = makeHouseClimateHistoryMeta({
+      available_units: [
+        { key: "slave_2", name: "Living Room", available: true },
+        { key: "slave_3", name: "Hallway", available: true },
+      ],
+      compare_units: [fullHouseTempMeta.compare_units[0]],
+    });
+    expect(supportsHouseTempViewSwitch(singleClimateHouse)).toBe(false);
+    expect(seriesForMetric("temp", singleClimateHouse, "rh", "summary").map((s) => s.key)).toEqual([
+      "room_slave_2",
+      HOUSE_SUPPLY_AVG_KEY,
+      HOUSE_OUTDOOR_TEMP_KEY,
+    ]);
+
+    // Edge case: 0 extract rooms with supply & outdoor enabled (1 vs 2 supply units).
+    const supplyOnlyHouse = makeHouseClimateHistoryMeta({
+      compare_units: [
+        makeClimateCompareUnit({
+          key: "slave_2",
+          name: "Living",
+          entities: {
+            supply_air_temperature: "sensor.living_sup",
+            outdoor_air_temperature: "sensor.living_out",
+          },
+          live: { supply_air_temperature: 19.0, outdoor_air_temperature: 7.0 },
+        }),
+        makeClimateCompareUnit({
+          key: "slave_3",
+          name: "Bed",
+          entities: { supply_air_temperature: "sensor.bed_sup" },
+          live: { supply_air_temperature: 18.0 },
+        }),
+      ],
+    });
+    const supplyOnlySeries = seriesForMetric("temp", supplyOnlyHouse, "rh", "summary");
+    expect(supplyOnlySeries.map((s) => s.key)).toEqual([
+      HOUSE_SUPPLY_AVG_KEY,
+      HOUSE_OUTDOOR_TEMP_KEY,
+    ]);
+    expect(supplyOnlySeries[0].labelKey).toBe("series_house_supply_avg");
+    expect(defaultHiddenSeries("temp", supplyOnlyHouse, "rooms")).toEqual([]);
+
+    const singleSupplyOnly = makeHouseClimateHistoryMeta({
+      compare_units: [supplyOnlyHouse.compare_units[0]],
+    });
+    expect(seriesForMetric("temp", singleSupplyOnly, "rh", "summary")[0].labelKey).toBe("supply");
+
+    // aggregateTimeSeries: empty, single (strips single-sensor min/max when includeSpreadBand=true),
+    // multi-series mean + spread band, midpoint outage gap, trailing gapAfter, and downsampling.
+    expect(aggregateTimeSeries([], true)).toEqual([]);
+    expect(
+      aggregateTimeSeries(
+        [[{ t: 1000, v: 20, min: 19, max: 21, gapBefore: true, gapAfter: true }]],
+        true,
+      ),
+    ).toEqual([{ t: 1000, v: 20, gapBefore: true, gapAfter: true }]);
+    expect(aggregateTimeSeries([[{ t: 1000, v: 20, min: 19, max: 21 }]], false)).toEqual([
+      { t: 1000, v: 20, min: 19, max: 21 },
+    ]);
+
+    const agg = aggregateTimeSeries(
+      [
+        [
+          { t: 1000, v: 20 },
+          { t: 2000, v: 22 },
+          { t: 5000, v: 24, gapBefore: true, gapAfter: true },
+        ],
+        [
+          { t: 1000, v: 18 },
+          { t: 2000, v: 20 },
+          { t: 5000, v: 20, gapBefore: true, gapAfter: true },
+        ],
+      ],
+      true,
+    );
+    expect(agg).toEqual([
+      { t: 1000, v: 19, min: 18, max: 20 },
+      { t: 2000, v: 21, min: 20, max: 22 },
+      { t: 5000, v: 22, min: 20, max: 24, gapBefore: true, gapAfter: true },
+    ]);
+
+    // Dense aggregation (> 180 points) preserves exact envelope min/max extremes even when mean stays flat.
+    const denseA: ChartPoint[] = Array.from({ length: 120 }, (_, i) => ({
+      t: i * 60_000,
+      v: i === 50 ? 27.0 : 20.0,
+    }));
+    const denseB: ChartPoint[] = Array.from({ length: 120 }, (_, i) => ({
+      t: i * 60_000 + 30_000,
+      v: i === 50 ? 13.0 : 20.0,
+    }));
+    const denseAgg = aggregateTimeSeries([denseA, denseB], true);
+    expect(denseAgg.length).toBeLessThanOrEqual(182);
+    expect(Math.min(...denseAgg.map((p) => p.min ?? p.v))).toBeLessThanOrEqual(16.5);
+    expect(Math.max(...denseAgg.map((p) => p.max ?? p.v))).toBeGreaterThanOrEqual(23.5);
+
+    // Negative temperatures and partial-overlap transitions (1 -> 2 -> 1 series) stay accurate.
+    const partialOverlap = aggregateTimeSeries(
+      [
+        [
+          { t: 1000, v: -6.0 },
+          { t: 2000, v: -4.0 },
+        ],
+        [
+          { t: 2000, v: -2.0 },
+          { t: 3000, v: -1.0 },
+        ],
+      ],
+      true,
+    );
+    expect(partialOverlap).toEqual([
+      { t: 1000, v: -6.0 },
+      { t: 2000, v: -3.0, min: -4.0, max: -2.0 },
+      { t: 3000, v: -1.0 },
+    ]);
+
+    // Multi-unit synthesized averages omit single-entity entityId, whereas 1-sensor supply/outdoor keep it.
+    expect(summarySeries[0].entityId).toBeUndefined();
+    expect(summarySeries[1].entityId).toBeUndefined();
+    expect(summarySeries[2].entityId).toBeUndefined();
+    expect(seriesForMetric("temp", singleClimateHouse, "rh", "summary")[1].entityId).toBe(
+      "sensor.living_sup_t",
+    );
+    expect(seriesForMetric("temp", singleClimateHouse, "rh", "summary")[2].entityId).toBe(
+      "sensor.living_out_t",
+    );
+    // 1-supply + 2-extract house labels supply as "supply" (not "Supply avg") and keeps its single entityId.
+    const oneSupplyTwoRoom = makeHouseClimateHistoryMeta({
+      compare_units: [
+        fullHouseTempMeta.compare_units[0],
+        makeClimateCompareUnit({
+          key: "slave_3",
+          name: "Bedroom",
+          entities: { extract_air_temperature: "sensor.bed_ext_t" },
+          live: { extract_air_temperature: 19.0 },
+        }),
+      ],
+    });
+    const oneSupSeries = seriesForMetric("temp", oneSupplyTwoRoom, "rh", "summary");
+    expect(oneSupSeries[1].labelKey).toBe("supply");
+    expect(oneSupSeries[1].entityId).toBe("sensor.living_sup_t");
   });
 });

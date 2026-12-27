@@ -714,7 +714,7 @@ describe("climate-chart-plot helpers", () => {
         }),
       ],
     });
-    const multiSeries = seriesForMetric("temp", multiMeta);
+    const multiSeries = seriesForMetric("temp", multiMeta, "rh", "rooms");
     const partialMultiGeom = computePlotGeometry(
       makeGeomInput({
         meta: multiMeta,
@@ -870,7 +870,7 @@ describe("climate-chart-plot helpers", () => {
         }),
       ),
     });
-    const fiveSeries = seriesForMetric("temp", fiveRoomMeta);
+    const fiveSeries = seriesForMetric("temp", fiveRoomMeta, "rh", "rooms");
     const fiveSeriesMap: Record<string, ChartPoint[]> = {};
     for (const s of fiveSeries) {
       fiveSeriesMap[s.key] = [
@@ -1010,5 +1010,308 @@ describe("climate-chart-plot helpers", () => {
     const humTip = humHost.querySelector(".mc-legend mv-tooltip");
     expect(humTip?.getAttribute("text")).toContain("currently not active");
     expect(humTip?.getAttribute("label")).toBe("Info about humidity starting point");
+  });
+
+  it("renderChartPlot renders whole-house temperature summary band, named min/max hover, ΔT fallback, outdoor-pinned Rooms hover, and excluded-sensor hints", () => {
+    const en = createChartTextHelper("en");
+    const startMs = Date.parse("2026-12-22T06:00:00Z");
+    const endMs = Date.parse("2026-12-22T12:00:00Z");
+    const houseTempMeta = makeHouseClimateHistoryMeta({
+      available_units: [
+        { key: "u1", name: "Living Room", available: true },
+        { key: "u2", name: "Bedroom", available: true },
+        { key: "u3", name: "Hallway", available: true },
+      ],
+      compare_units: [
+        makeClimateCompareUnit({
+          key: "u1",
+          name: "Living Room",
+          entities: {
+            extract_air_temperature: "sensor.u1_ext",
+            supply_air_temperature: "sensor.u1_sup",
+            outdoor_air_temperature: "sensor.u1_out",
+          },
+          live: {
+            extract_air_temperature: 22.4,
+            supply_air_temperature: 19.8,
+            outdoor_air_temperature: 7.4,
+          },
+        }),
+        makeClimateCompareUnit({
+          key: "u2",
+          name: "Bedroom",
+          entities: {
+            extract_air_temperature: "sensor.u2_ext",
+            supply_air_temperature: "sensor.u2_sup",
+            outdoor_air_temperature: "sensor.u2_out",
+          },
+          live: {
+            extract_air_temperature: 19.2,
+            supply_air_temperature: 17.6,
+            outdoor_air_temperature: 7.2,
+          },
+        }),
+      ],
+    });
+
+    const summarySeries = seriesForMetric("temp", houseTempMeta, "rh", "summary");
+    const rawMap: Record<string, ChartPoint[]> = {
+      room_u1: [
+        { t: startMs, v: 21.6 },
+        { t: endMs, v: 22.4 },
+      ],
+      room_u2: [
+        { t: startMs, v: 18.8 },
+        { t: endMs, v: 19.2 },
+      ],
+      supply_u1: [
+        { t: startMs, v: 19.0 },
+        { t: endMs, v: 19.8 },
+      ],
+      supply_u2: [
+        { t: startMs, v: 17.0 },
+        { t: endMs, v: 17.6 },
+      ],
+      outdoor_u1: [
+        { t: startMs, v: 5.0 },
+        { t: endMs, v: 7.4 },
+      ],
+      outdoor_u2: [
+        { t: startMs, v: 4.8 },
+        { t: endMs, v: 7.2 },
+      ],
+    };
+
+    const summaryGeom = computePlotGeometry(
+      makeGeomInput({
+        meta: houseTempMeta,
+        renderMetric: "temp",
+        seriesMetric: "temp",
+        displayUnit: "°C",
+        activeSeries: summarySeries,
+        seriesMap: rawMap,
+        seriesWindowStartMs: startMs,
+        seriesWindowEndMs: endMs,
+      }),
+    );
+    expect(summaryGeom.showHouseRoomBand).toBe(true);
+    expect(summaryGeom.showMinMaxEnv).toBe(false);
+    expect(summaryGeom.minMaxPath).toContain("Z");
+
+    // Hover in Summary mode shows semantic order (Room avg, Supply avg, Outdoor) and named coolest/warmest rooms.
+    const summaryHost = mountTemplate(
+      renderChartPlot(
+        makeRenderOptions({
+          meta: houseTempMeta,
+          renderMetric: "temp",
+          displayUnit: "°C",
+          activeSeries: summarySeries,
+          geom: summaryGeom,
+          scrub: makeScrubDouble({ hoverIdx: 1 }),
+          text: en,
+        }),
+      ),
+    );
+    expect(queryAll(summaryHost, ".mc-tt-name").map((n) => n.textContent?.trim())).toEqual([
+      "Room avg",
+      "Supply avg",
+      "Outdoor",
+    ]);
+    expect(summaryHost.querySelector(".mc-tt-meta")?.textContent?.trim()).toBe(
+      "19.2\u00a0°C (Bedroom) – 22.4\u00a0°C (Living Room)",
+    );
+    expect(summaryHost.querySelector(".mc-legend")?.textContent).toContain("Room range");
+    expect(summaryHost.querySelector(".mc-legend")?.textContent).toContain("19.2–22.4\u00a0°C");
+    // 1 excluded plain unit renders inline hint without tooltip.
+    expect(summaryHost.querySelector(".mc-sensor-hint")?.textContent?.trim()).toBe(
+      "Without room temperature sensor: Hallway",
+    );
+    expect(summaryHost.querySelector(".mc-sensor-hint mv-tooltip")).toBeNull();
+
+    // Hiding Room avg in Summary mode hides the room band and surfaces ΔT gain on hover (Supply vs Outdoor).
+    const noAvgGeom = computePlotGeometry(
+      makeGeomInput({
+        meta: houseTempMeta,
+        renderMetric: "temp",
+        seriesMetric: "temp",
+        displayUnit: "°C",
+        activeSeries: summarySeries,
+        hiddenSeries: ["house_temp_avg"],
+        seriesMap: rawMap,
+        seriesWindowStartMs: startMs,
+        seriesWindowEndMs: endMs,
+      }),
+    );
+    expect(noAvgGeom.showHouseRoomBand).toBe(false);
+    const noAvgHost = mountTemplate(
+      renderChartPlot(
+        makeRenderOptions({
+          meta: houseTempMeta,
+          renderMetric: "temp",
+          displayUnit: "°C",
+          activeSeries: summarySeries,
+          hiddenSeries: ["house_temp_avg"],
+          geom: noAvgGeom,
+          scrub: makeScrubDouble({ hoverIdx: 1 }),
+          text: en,
+        }),
+      ),
+    );
+    expect(noAvgHost.querySelector(".mc-tt-meta")?.textContent).toContain("Temp. gain (ΔT)");
+
+    // Rooms mode with Outdoor toggled on: sorts rooms descending, pins Outdoor at bottom, and computes Spread strictly across rooms.
+    const roomsSeries = seriesForMetric("temp", houseTempMeta, "rh", "rooms");
+    const roomsGeom = computePlotGeometry(
+      makeGeomInput({
+        meta: houseTempMeta,
+        renderMetric: "temp",
+        seriesMetric: "temp",
+        displayUnit: "°C",
+        activeSeries: roomsSeries,
+        seriesMap: rawMap,
+        seriesWindowStartMs: startMs,
+        seriesWindowEndMs: endMs,
+      }),
+    );
+    const roomsHost = mountTemplate(
+      renderChartPlot(
+        makeRenderOptions({
+          meta: houseTempMeta,
+          renderMetric: "temp",
+          displayUnit: "°C",
+          activeSeries: roomsSeries,
+          geom: roomsGeom,
+          scrub: makeScrubDouble({ hoverIdx: 1 }),
+          text: en,
+        }),
+      ),
+    );
+    expect(queryAll(roomsHost, ".mc-tt-name").map((n) => n.textContent?.trim())).toEqual([
+      "Living Room",
+      "Bedroom",
+      "Outdoor",
+    ]);
+    // Indoor spread = 22.4 - 19.2 = 3.2 °C (NOT 15.1 °C including Outdoor!).
+    expect(roomsHost.querySelector(".mc-tt-meta")?.textContent?.trim()).toBe("Spread: 3.2\u00a0°C");
+
+    // 3+ excluded plain units render compact count + tooltip listing all unit names.
+    const manyExcludedMeta = makeHouseClimateHistoryMeta({
+      available_units: [
+        { key: "u1", name: "Living Room", available: true },
+        { key: "u2", name: "Bedroom", available: true },
+        { key: "u3", name: "Hallway", available: true },
+        { key: "u4", name: "Utility", available: true },
+        { key: "u5", name: "", available: true },
+      ],
+      compare_units: houseTempMeta.compare_units,
+    });
+    const manyExcludedHost = mountTemplate(
+      renderChartPlot(
+        makeRenderOptions({
+          meta: manyExcludedMeta,
+          renderMetric: "temp",
+          displayUnit: "°C",
+          activeSeries: summarySeries,
+          geom: summaryGeom,
+          text: en,
+        }),
+      ),
+    );
+    expect(manyExcludedHost.querySelector(".mc-sensor-hint")?.textContent).toContain(
+      "3 units without room temperature sensor",
+    );
+    expect(
+      manyExcludedHost.querySelector(".mc-sensor-hint mv-tooltip")?.getAttribute("text"),
+    ).toContain("Hallway, Utility, u5");
+
+    // Equal rounded room temperatures (19.99 vs 20.04 -> both "20.0 °C") skip redundant named range and fall through to ΔT.
+    const equalRoundedGeom = computePlotGeometry(
+      makeGeomInput({
+        meta: houseTempMeta,
+        renderMetric: "temp",
+        seriesMetric: "temp",
+        displayUnit: "°C",
+        activeSeries: summarySeries,
+        seriesMap: {
+          room_u1: [
+            { t: startMs, v: 20.04 },
+            { t: endMs, v: 20.04 },
+          ],
+          room_u2: [
+            { t: startMs, v: 19.99 },
+            { t: endMs, v: 19.99 },
+          ],
+          supply_u1: [
+            { t: startMs, v: 18.0 },
+            { t: endMs, v: 18.0 },
+          ],
+          outdoor_u1: [
+            { t: startMs, v: 6.0 },
+            { t: endMs, v: 6.0 },
+          ],
+        },
+        seriesWindowStartMs: startMs,
+        seriesWindowEndMs: endMs,
+      }),
+    );
+    const equalRoundedHost = mountTemplate(
+      renderChartPlot(
+        makeRenderOptions({
+          meta: houseTempMeta,
+          renderMetric: "temp",
+          displayUnit: "°C",
+          activeSeries: summarySeries,
+          geom: equalRoundedGeom,
+          scrub: makeScrubDouble({ hoverIdx: 1 }),
+          text: en,
+        }),
+      ),
+    );
+    expect(equalRoundedHost.querySelector(".mc-tt-meta")?.textContent).toContain("Temp. gain (ΔT)");
+
+    // 7d isolated room in Rooms mode preserves hourly Min–max hover readout and legend swatch.
+    const isolatedRoomGeom = computePlotGeometry(
+      makeGeomInput({
+        meta: houseTempMeta,
+        renderMetric: "temp",
+        seriesMetric: "temp",
+        seriesRange: "7d",
+        displayUnit: "°C",
+        activeSeries: roomsSeries,
+        hiddenSeries: ["room_u2", "house_outdoor_temp"],
+        seriesMap: {
+          room_u1: [
+            { t: startMs, v: 21.0, min: 20.1, max: 21.9 },
+            { t: endMs, v: 22.0, min: 21.2, max: 22.8 },
+          ],
+          room_u2: [
+            { t: startMs, v: 19.0, min: 18.5, max: 19.5 },
+            { t: endMs, v: 19.5, min: 19.0, max: 20.0 },
+          ],
+        },
+        seriesWindowStartMs: startMs,
+        seriesWindowEndMs: endMs,
+      }),
+    );
+    expect(isolatedRoomGeom.showMinMaxEnv).toBe(true);
+    const isolatedRoomHost = mountTemplate(
+      renderChartPlot(
+        makeRenderOptions({
+          meta: houseTempMeta,
+          renderMetric: "temp",
+          seriesRange: "7d",
+          displayUnit: "°C",
+          activeSeries: roomsSeries,
+          hiddenSeries: ["room_u2", "house_outdoor_temp"],
+          geom: isolatedRoomGeom,
+          scrub: makeScrubDouble({ hoverIdx: 1 }),
+          text: en,
+        }),
+      ),
+    );
+    expect(isolatedRoomHost.querySelector(".mc-tt-meta")?.textContent).toBe(
+      "Min–max: 21.2\u00a0°C – 22.8\u00a0°C",
+    );
+    expect(isolatedRoomHost.querySelector(".mc-legend")?.textContent).toContain("Hourly min–max");
   });
 });

@@ -10,7 +10,12 @@ import {
   renderSummaryText,
   renderUnitSwitcher,
 } from "../src/cards/climate_chart/climate-chart-chrome.ts";
-import type { ChartSeriesDescriptor } from "../src/cards/climate_chart/climate-chart-logic.ts";
+import {
+  type ChartSeriesDescriptor,
+  HOUSE_OUTDOOR_TEMP_KEY,
+  HOUSE_SUPPLY_AVG_KEY,
+  HOUSE_TEMP_AVG_KEY,
+} from "../src/cards/climate_chart/climate-chart-logic.ts";
 import type { PlotGeometry } from "../src/cards/climate_chart/climate-chart-plot.ts";
 import { mountTemplate, mustQuery } from "./helpers/climate_chart.ts";
 import {
@@ -39,6 +44,7 @@ describe("climate-chart-chrome helpers", () => {
       thresholdY: null,
       thresholdActive: null,
       showMinMaxEnv: false,
+      showHouseRoomBand: false,
       yDomain: { min: 0, max: 100, ticks: [0, 50, 100] },
       yDecimals: 0,
       widestTick: "100",
@@ -909,5 +915,221 @@ describe("climate-chart-chrome helpers", () => {
       }),
     );
     expect(missingPrimaryPtsHost.textContent).not.toContain("Peak");
+  });
+
+  it("computeTabLiveSummary and renderSummaryText format whole-house temperature summaries across Summary, Rooms, single-climate, and outdoor states", () => {
+    const en = createChartTextHelper("en");
+    const houseMeta = makeHouseClimateHistoryMeta({
+      compare_units: [
+        makeClimateCompareUnit({
+          key: "slave_2",
+          name: "Living",
+          entities: {
+            extract_air_temperature: "sensor.living_t",
+            supply_air_temperature: "sensor.living_sup",
+            outdoor_air_temperature: "sensor.living_out",
+          },
+          live: {
+            extract_air_temperature: 22.0,
+            supply_air_temperature: 19.6,
+            outdoor_air_temperature: 7.4,
+          },
+        }),
+        makeClimateCompareUnit({
+          key: "slave_3",
+          name: "Bedroom",
+          entities: {
+            extract_air_temperature: "sensor.bed_t",
+            supply_air_temperature: "sensor.bed_sup",
+            outdoor_air_temperature: "sensor.bed_out",
+          },
+          live: {
+            extract_air_temperature: 19.4,
+            supply_air_temperature: 17.8,
+            outdoor_air_temperature: 7.4,
+          },
+        }),
+      ],
+    });
+
+    // Tab badge strictly reflects indoor room temperatures (never polluted by 7.4 °C outdoor).
+    expect(
+      computeTabLiveSummary({
+        metric: "temp",
+        meta: houseMeta,
+        states: undefined,
+        humidityMode: "rh",
+        text: en,
+      }),
+    ).toEqual({ text: "19.4–22.0\u00a0°C" });
+
+    // Offline indoor sensors return "—" instead of falling back to outdoor temp.
+    expect(
+      computeTabLiveSummary({
+        metric: "temp",
+        meta: houseMeta,
+        states: {
+          "sensor.living_t": { state: "unavailable" },
+          "sensor.bed_t": { state: "unavailable" },
+          "sensor.living_out": { state: "7.4" },
+        },
+        humidityMode: "rh",
+        text: en,
+      }),
+    ).toEqual({ text: "—" });
+
+    // Single finite room temp or negative spread uses single value / spaced dash.
+    expect(
+      computeTabLiveSummary({
+        metric: "temp",
+        meta: houseMeta,
+        states: {
+          "sensor.living_t": { state: "21.0" },
+          "sensor.bed_t": { state: "21.0" },
+        },
+        humidityMode: "rh",
+        text: en,
+      }),
+    ).toEqual({ text: "21.0\u00a0°C" });
+    expect(
+      computeTabLiveSummary({
+        metric: "temp",
+        meta: houseMeta,
+        states: {
+          "sensor.living_t": { state: "-1.0" },
+          "sensor.bed_t": { state: "-4.0" },
+        },
+        humidityMode: "rh",
+        text: en,
+      }),
+    ).toEqual({ text: "−4.0 – −1.0\u00a0°C" });
+
+    // 0 extract sensors (supply + outdoor only): picks Supply live reading, never mixes Supply & Outdoor into a fake spread!
+    const supplyOutdoorOnlyMeta = makeHouseClimateHistoryMeta({
+      compare_units: [
+        makeClimateCompareUnit({
+          key: "slave_2",
+          name: "Living",
+          entities: {
+            supply_air_temperature: "sensor.living_sup",
+            outdoor_air_temperature: "sensor.living_out",
+          },
+          live: { supply_air_temperature: 19.0, outdoor_air_temperature: 7.0 },
+        }),
+      ],
+    });
+    expect(
+      computeTabLiveSummary({
+        metric: "temp",
+        meta: supplyOutdoorOnlyMeta,
+        states: undefined,
+        humidityMode: "rh",
+        text: en,
+      }),
+    ).toEqual({ text: "19.0\u00a0°C" });
+    expect(
+      computeTabLiveSummary({
+        metric: "temp",
+        meta: supplyOutdoorOnlyMeta,
+        states: {
+          "sensor.living_sup": { state: "unavailable" },
+          "sensor.living_out": { state: "unavailable" },
+        },
+        humidityMode: "rh",
+        text: en,
+      }),
+    ).toEqual({ text: "—" });
+
+    // Summary mode toolbar row shows compact room count, indoor span, outdoor span, and 7d avg label without repeating "Rooms".
+    const summaryHost = mountTemplate(
+      renderSummaryText({
+        meta: houseMeta,
+        states: undefined,
+        metric: "temp",
+        seriesRange: "7d",
+        geom: makePlotGeometry({
+          visibleSeries: [
+            { key: HOUSE_TEMP_AVG_KEY, color: "#f57c00", aggregateKind: "house_room_avg" },
+            { key: HOUSE_SUPPLY_AVG_KEY, color: "#0288d1", aggregateKind: "house_supply_avg" },
+            { key: HOUSE_OUTDOOR_TEMP_KEY, color: "#26a69a", aggregateKind: "house_outdoor_avg" },
+          ],
+          effectiveMap: {
+            [HOUSE_TEMP_AVG_KEY]: [
+              { t: 1000, v: 20.5, min: 18.8, max: 22.4 },
+              { t: 2000, v: 20.7, min: 19.4, max: 22.0 },
+            ],
+            [HOUSE_OUTDOOR_TEMP_KEY]: [
+              { t: 1000, v: 4.2 },
+              { t: 2000, v: 7.4 },
+            ],
+          },
+          bounds: { min: 4.2, max: 22.4 },
+        }),
+        seriesMatches: true,
+        renderHumidityMode: "rh",
+        displayUnit: "°C",
+        text: en,
+      }),
+    );
+    expect(summaryHost.textContent).toContain("2 rooms");
+    expect(summaryHost.textContent).toContain("18.8–22.4\u00a0°C");
+    expect(summaryHost.textContent).not.toContain("Rooms 18.8");
+    expect(summaryHost.textContent).toContain("Outdoor 4.2–7.4\u00a0°C");
+    expect(summaryHost.textContent).toContain("Hourly avg");
+
+    // Rooms mode with 1 visible room uses singular "1 room" and compact range.
+    const singleVisibleRoomHost = mountTemplate(
+      renderSummaryText({
+        meta: houseMeta,
+        states: undefined,
+        metric: "temp",
+        seriesRange: "24h",
+        geom: makePlotGeometry({
+          visibleSeries: [{ key: "room_slave_2", color: "#0288d1" }],
+          effectiveMap: {
+            room_slave_2: [
+              { t: 1000, v: 21.0 },
+              { t: 2000, v: 22.0 },
+            ],
+          },
+          bounds: { min: 21.0, max: 22.0 },
+        }),
+        seriesMatches: true,
+        renderHumidityMode: "rh",
+        displayUnit: "°C",
+        text: en,
+      }),
+    );
+    expect(singleVisibleRoomHost.textContent).toContain("1 room");
+    expect(singleVisibleRoomHost.textContent).toContain("21.0–22.0\u00a0°C");
+    expect(singleVisibleRoomHost.textContent).not.toContain("Outdoor");
+
+    // Supply-only visible falls back gracefully to window span WITHOUT printing a bogus "1 room" count.
+    const supplyOnlyHost = mountTemplate(
+      renderSummaryText({
+        meta: houseMeta,
+        states: undefined,
+        metric: "temp",
+        seriesRange: "24h",
+        geom: makePlotGeometry({
+          visibleSeries: [
+            { key: HOUSE_SUPPLY_AVG_KEY, color: "#0288d1", aggregateKind: "house_supply_avg" },
+          ],
+          effectiveMap: {
+            [HOUSE_SUPPLY_AVG_KEY]: [
+              { t: 1000, v: 18.0 },
+              { t: 2000, v: 19.6 },
+            ],
+          },
+          bounds: { min: 18.0, max: 19.6 },
+        }),
+        seriesMatches: true,
+        renderHumidityMode: "rh",
+        displayUnit: "°C",
+        text: en,
+      }),
+    );
+    expect(supplyOnlyHost.textContent).toContain("24h range: 18.0\u00a0°C – 19.6\u00a0°C");
+    expect(supplyOnlyHost.textContent).not.toContain("1 room");
   });
 });

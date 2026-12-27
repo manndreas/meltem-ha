@@ -321,6 +321,10 @@ export const CLIMATE_CHART_STYLES = css`
     flex-shrink: 0;
   }
 
+  .mc-span-dot {
+    flex-shrink: 0;
+  }
+
   .mc-threshold-text {
     display: inline-flex;
     align-items: center;
@@ -344,7 +348,8 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-ranges .mv-seg-btn,
-  .mc-hum-mode .mv-seg-btn {
+  .mc-hum-mode .mv-seg-btn,
+  .mc-temp-mode .mv-seg-btn {
     min-height: var(--mc-seg-btn-height);
     min-width: 40px;
     padding-inline: 8px;
@@ -762,6 +767,7 @@ export const CLIMATE_CHART_STYLES = css`
     font-variant-numeric: tabular-nums;
     padding-block-start: 2px;
     border-block-start: 1px solid var(--mv-divider);
+    overflow-wrap: anywhere;
   }
 
   /* ── Interactive Legend ─────────────────────────────────────────────────── */
@@ -895,6 +901,40 @@ export const CLIMATE_CHART_STYLES = css`
     );
     border: 1px solid var(--mc-minmax-color, var(--mc-accent, var(--mc-color-supply)));
     flex-shrink: 0;
+  }
+
+  .mc-sensor-hint {
+    display: flex;
+    align-items: flex-start;
+    flex-wrap: nowrap;
+    gap: 5px;
+    padding-block-start: 6px;
+    font-size: var(--mv-font-xs);
+    line-height: 1.35;
+    color: var(--mv-subtle-muted);
+  }
+
+  .mc-sensor-hint ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    --mdc-icon-size: 14px;
+    line-height: 1;
+    margin-block-start: 1px;
+    flex-shrink: 0;
+  }
+
+  .mc-sensor-hint-text {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow-wrap: anywhere;
+  }
+
+  .mc-sensor-hint-text mv-tooltip {
+    margin-inline-start: 4px;
+    vertical-align: middle;
   }
 
   .mc-empty-plot {
