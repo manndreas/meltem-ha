@@ -19,7 +19,7 @@ _MAX_REPORTED_HYGIENE_ITEMS: Final = 10
 
 _GLOBAL_RE: Final = re.compile(
     r"^(\.github/workflows/ci\.yml|pyproject\.toml|uv\.lock|"
-    r"package\.json|package-lock\.json|Makefile|tools/check_changed\.py)$"
+    r"package\.json|package-lock\.json|Makefile|tools/check_changed\.py|tools/ci_helpers\.py)$"
 )
 _HA_META_RE: Final = re.compile(r"^(custom_components/|hacs\.json$|README\.md$)")
 _PYTHON_RE: Final = re.compile(

@@ -60,10 +60,15 @@ def clock_fixture(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     fake_time = SimpleNamespace(monotonic=lambda: clock.now)
     for module in (
         "coordinator",
+        "cumulative_diagnostics",
+        "device.transport",
+        "frontend._widget_common",
+        "frontend.widgets_maintenance",
         "gateway_reads",
         "modbus_client",
         "overlay",
         "read_health",
+        "thermal_energy",
         "write_confirmation",
     ):
         monkeypatch.setattr(f"custom_components.meltem_ventilation.{module}.time", fake_time)

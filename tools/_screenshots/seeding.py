@@ -645,7 +645,7 @@ async def _apply_post_setup_fixture_states(
     preset: FixturePreset,
     metadata: _DemoMetadata,
     *,
-    timeout_s: float = 45.0,
+    timeout_s: float = 60.0,
 ) -> None:
     """Apply operational transitions (intensive overrides, unpaired units) after initial sync."""
     expected_intensive: list[str] = []

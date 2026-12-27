@@ -10,6 +10,7 @@ import {
   type WidgetCardBaseConfig,
   type WidgetPayloadWithLanguage,
 } from "../src/cards/base_card.ts";
+import { createLazyCardClass } from "../src/cards/lazy_wrappers.ts";
 import { cardMeta } from "../src/cards/meta.ts";
 import { defineElementOnce } from "../src/registry.ts";
 import type { HomeAssistant } from "../src/types.ts";
@@ -97,36 +98,34 @@ class CustomHooksWidgetCard extends MeltemWidgetCard<CustomConfig, TestPayload> 
   }> = [];
 
   public payloadHookCalls: TestPayload[] = [];
-  public optionDataCalls: TestPayload[] = [];
+  public lifecycleTrace: string[] = [];
   public customParamsCalls = 0;
   public customWatchKey = "k1";
   public customWatchCalls = 0;
   public customSig: ((hass: HomeAssistant | null | undefined) => string | null) | null = (hass) =>
-    hass?.config?.unit_system?.temperature ?? "°C";
+    hass?.config?.unit_system?.temperature ?? null;
 
   constructor() {
-    const capturedDataCalls: TestPayload[] = [];
     super({
       subscribeType: "meltem_ventilation/subscribe_custom",
       fallbackType: "meltem_ventilation/custom",
       initialConfig: {},
-      getParams: () => {
-        this.customParamsCalls += 1;
-        return {
-          language: this._config.language ?? this._widget.hass?.language ?? "en",
-          ...(this._config.unit ? { unit: this._config.unit } : {}),
-        };
-      },
-      getWatchKey: () => {
-        this.customWatchCalls += 1;
-        return this.customWatchKey;
-      },
-      onData: (payload) => {
-        capturedDataCalls.push(payload);
-      },
     });
-    this.optionDataCalls = capturedDataCalls;
     this._localCount = 0;
+  }
+
+  protected override _wsParams(): Record<string, unknown> {
+    this.customParamsCalls += 1;
+    this.lifecycleTrace.push(`wsParams:${this._config.unit ?? ""}`);
+    return {
+      language: this._config.language ?? this._widget.hass?.language ?? "en",
+      ...(this._config.unit ? { unit: this._config.unit } : {}),
+    };
+  }
+
+  protected override _watchKey(): string {
+    this.customWatchCalls += 1;
+    return this.customWatchKey;
   }
 
   public bumpLocalCount(): void {
@@ -180,6 +179,7 @@ class CustomHooksWidgetCard extends MeltemWidgetCard<CustomConfig, TestPayload> 
     nextConfig: CustomConfig,
     hadConfig: boolean,
   ): void {
+    this.lifecycleTrace.push(`onConfigChanged:${nextConfig.unit ?? ""}`);
     this.configChanges.push({
       prev: prevConfig,
       next: nextConfig,
@@ -189,6 +189,7 @@ class CustomHooksWidgetCard extends MeltemWidgetCard<CustomConfig, TestPayload> 
   }
 
   protected override _onPayload(payload: TestPayload): void {
+    this.lifecycleTrace.push(`onPayload:${payload.value}`);
     this.payloadHookCalls.push(payload);
   }
 
@@ -364,12 +365,11 @@ describe("MeltemWidgetCard custom hooks, reset actions, and hass reactivity", ()
       configAlreadyUpdated: true,
     });
 
-    // Attach hass: invokes _onHassChanged, custom getParams, custom getWatchKey, options.onData, and _onPayload.
+    // Attach hass: invokes _onHassChanged, _wsParams, _watchKey, and _onPayload.
     card.hass = sub.hass;
     await settle(card);
     expect(card.customParamsCalls).toBeGreaterThanOrEqual(1);
     expect(card.customWatchCalls).toBeGreaterThanOrEqual(1);
-    expect(card.optionDataCalls).toEqual([{ language: "en", value: "unit-a" }]);
     expect(card.payloadHookCalls).toEqual([{ language: "en", value: "unit-a" }]);
     expect(card.hassChanges).toEqual([{ prev: null, next: sub.hass }]);
     expect(card.shadowRoot?.querySelector(".unit")?.textContent).toBe("slave_2");
@@ -388,24 +388,42 @@ describe("MeltemWidgetCard custom hooks, reset actions, and hass reactivity", ()
     expect(sub.subscribeMessage).toHaveBeenCalledTimes(1);
     expect(card.data).toEqual({ language: "en", value: "unit-a" });
 
-    // Hass reactivity signature change triggers requestUpdate(); identical signature does not.
+    // Hass reactivity signature transitions symmetrically across null <-> string, and stays inert when unchanged.
+    const noUnitHass = { ...sub.hass, config: undefined };
+    card.hass = noUnitHass;
     const reqSpy = vi.spyOn(card, "requestUpdate");
-    const sameUnitHass = { ...sub.hass, config: { unit_system: { temperature: "°C" } } };
-    card.hass = sameUnitHass;
+    // Unchanged null -> null stays inert.
+    card.hass = { ...sub.hass, config: undefined };
     expect(reqSpy).not.toHaveBeenCalled();
 
+    // null -> "°F" triggers requestUpdate().
     const fahrenheitHass = { ...sub.hass, config: { unit_system: { temperature: "°F" } } };
     card.hass = fahrenheitHass;
     expect(reqSpy).toHaveBeenCalledTimes(1);
     reqSpy.mockClear();
 
-    // When signature returns null on prevHass, reactivity guard stays inert.
+    // Identical signature "°F" -> "°F" does not trigger requestUpdate().
+    card.hass = { ...sub.hass, config: { unit_system: { temperature: "°F" } } };
+    expect(reqSpy).not.toHaveBeenCalled();
+
+    // "°F" -> "°C" triggers requestUpdate().
+    card.hass = { ...sub.hass, config: { unit_system: { temperature: "°C" } } };
+    expect(reqSpy).toHaveBeenCalledTimes(1);
+    reqSpy.mockClear();
+
+    // "°C" -> null triggers requestUpdate() symmetrically.
+    card.hass = { ...sub.hass, config: undefined };
+    expect(reqSpy).toHaveBeenCalledTimes(1);
+    reqSpy.mockClear();
+
+    // Unoverridden / always-null signature stays inert (null -> null).
     card.customSig = () => null;
     card.hass = { ...sub.hass, config: { unit_system: { temperature: "K" } } };
     expect(reqSpy).not.toHaveBeenCalled();
     reqSpy.mockRestore();
 
-    // Language change ("refetch" reset): re-subscribes with new language.
+    // Language change ("refetch" reset): _onConfigChanged executes strictly before _wsParams and sync _onPayload.
+    card.lifecycleTrace = [];
     card.setConfig({ unit: "slave_2", layout: "compact", language: "de" });
     await settle(card);
     expect(sub.subscribeMessage).toHaveBeenCalledTimes(2);
@@ -414,8 +432,14 @@ describe("MeltemWidgetCard custom hooks, reset actions, and hass reactivity", ()
       language: "de",
       unit: "slave_2",
     });
+    expect(card.lifecycleTrace).toEqual([
+      "onConfigChanged:slave_2",
+      "wsParams:slave_2",
+      "onPayload:unit-a",
+    ]);
 
-    // Target change ("clear" reset): re-subscribes with new target.
+    // Target change ("clear" reset): _onConfigChanged runs before _wsParams and sync _onPayload.
+    card.lifecycleTrace = [];
     card.setConfig({ unit: "slave_3", layout: "compact", language: "de" });
     await settle(card);
     expect(sub.subscribeMessage).toHaveBeenCalledTimes(3);
@@ -424,13 +448,59 @@ describe("MeltemWidgetCard custom hooks, reset actions, and hass reactivity", ()
       language: "de",
       unit: "slave_3",
     });
+    expect(card.lifecycleTrace).toEqual([
+      "onConfigChanged:slave_3",
+      "wsParams:slave_3",
+      "onPayload:unit-a",
+    ]);
 
     // Detaching hass notifies _onHassChanged without triggering signature requestUpdate().
     const prevHass = card.hass;
-    card.customSig = (h) => h?.config?.unit_system?.temperature ?? "°C";
+    card.customSig = (h) => h?.config?.unit_system?.temperature ?? null;
     card.hass = undefined;
     expect(card.hass).toBeUndefined();
     expect(card.hassChanges.at(-1)).toEqual({ prev: prevHass, next: undefined });
+  });
+
+  it("integrates cleanly behind createLazyCardClass wrapper with static metadata and _config reactivity", async () => {
+    const LAZY_TAG = "mv-test-lazy-wrapped-widget-card";
+    const meta = cardMeta("meltem-room-card");
+    const LazyCtor = createLazyCardClass({
+      ...meta,
+      tagName: LAZY_TAG,
+      load: async () => CustomHooksWidgetCard,
+    });
+    defineElementOnce(LAZY_TAG, LazyCtor);
+
+    expect(LazyCtor.getStubConfig()).toEqual(meta.stubConfig());
+    expect(LazyCtor.getConfigForm?.()).toHaveProperty("schema");
+
+    const sub = makeSubHass<TestPayload>({ language: "en", value: "lazy-ok" });
+    const wrapper = document.createElement(LAZY_TAG) as HTMLElement & {
+      setConfig: (c: CustomConfig) => void;
+      hass: HomeAssistant | undefined;
+      getCardSize: () => number;
+      getGridOptions: () => Record<string, unknown>;
+    };
+    wrapper.setConfig({ unit: "slave_2", layout: "tile" });
+    wrapper.hass = sub.hass;
+    document.body.appendChild(wrapper);
+
+    await vi.waitFor(() => {
+      const inner = wrapper.firstElementChild as CustomHooksWidgetCard | null;
+      expect(inner?.shadowRoot?.querySelector(".val")?.textContent).toBe("lazy-ok");
+    });
+
+    const inner = wrapper.firstElementChild as CustomHooksWidgetCard;
+    expect(wrapper.getCardSize()).toBe(2);
+    expect(wrapper.getGridOptions()).toEqual({ columns: 6, min_columns: 6, rows: "auto" });
+    expect(inner.shadowRoot?.querySelector(".unit")?.textContent).toBe("slave_2");
+
+    wrapper.setConfig({ unit: "slave_3", layout: "compact" });
+    await vi.waitFor(() => {
+      expect(inner.shadowRoot?.querySelector(".unit")?.textContent).toBe("slave_3");
+    });
+    expect(wrapper.getCardSize()).toBe(3);
   });
 
   it("preserves cached data during refetch resets and clears cached data immediately on clear resets", async () => {

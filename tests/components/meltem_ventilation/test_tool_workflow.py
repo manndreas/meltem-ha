@@ -31,6 +31,7 @@ class TestCheckChangedAndHygiene:
             "package-lock.json",
             "Makefile",
             "tools/check_changed.py",
+            "tools/ci_helpers.py",
         ):
             assert check_changed.classify_changes([global_path]) == all_true, global_path
 
