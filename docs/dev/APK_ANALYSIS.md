@@ -880,7 +880,7 @@ at zero the button stays disabled until a slider is moved. What a unit does
 with `[4, 0, 0]` was not checked.
 
 This settles the app side of
-[TODO-1](TODO.md#todo-1--shortcut-configuration-in-the-shadow-ranges-511xx--520xx):
+[TD-09](TECHNICAL_DEBT.md#td-09--shortcut-configuration-in-the-shadow-ranges-511xx--520xx):
 the app's own shortcut airflows live on the phone and are sent with each
 command. Whether the unit treats `200 + n` linearly over the whole range is
 still the open question in
@@ -1762,7 +1762,7 @@ error fields. This has no visible effect once the first error check has run.
   different namespaces.
 - Never read gateway `41030..41098`: the app writes a credential and the cloud
   binding there. Raw register diagnostics
-  ([TODO-5](TODO.md#todo-5--raw-register-diagnostics)) must exclude that range
+  ([IDEAS.md #1](IDEAS.md#1-raw-register-diagnostics)) must exclude that range
   on the gateway.
 - The app's 13-word cloud control request and local serial writes have
   different transport and confirmation semantics. Existing component
@@ -1786,7 +1786,7 @@ error fields. This has no visible effect once the first error check has run.
   `40101` for detecting a silent unit
   ([HW-14](HARDWARE_BACKLOG.md#hw-14--detecting-a-silent-unit-through-40101)),
   the app program codes and `41106`
-  ([TODO-8](TODO.md#todo-8--name-the-app-programs-and-the-time-program-state)),
+  ([TD-11](TECHNICAL_DEBT.md#td-11--name-the-app-programs-and-the-time-program-state)),
   and the settings-page selector hypothesis for `40901`
   ([H-12](LIVE_GATEWAY_TESTS.md#h-12--app-settings-page-and-40901)).
 - Changes already made from this analysis: the tools in `tools/` refuse reads

@@ -7,7 +7,8 @@ the Python tools also run on Linux/POSIX from the repository root with
 Adapt only the shell-specific loops, paths, and process-control commands. The
 plan checks the hardware assumptions the integration relies on and works through
 the open items in [HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md) (HW-1 to HW-15),
-[SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md), and [TODO.md](TODO.md). HW-7
+[SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md), and
+[TECHNICAL_DEBT.md](TECHNICAL_DEBT.md). HW-7
 is the [post-release validation checklist](#hw-7--post-release-tmodbus-validation)
 for the tmodbus transport introduced in `4.0.0`.
 
@@ -289,7 +290,7 @@ Run R on every unit unless the test says otherwise.
 - **Checks:** `40002` PRODUCT_ID = `116852`, `40011` PRODUCT_NAME =
   `VMD-22RPS44`, `40021` = `40002`, `40004` software version `2326` / `2584`
   ([MELTEM.md](MELTEM.md#product-registers-and-readable-islands)). Raw material
-  for decoding the product ID ([TODO-2](TODO.md#todo-2--decode-product_id)) and for telling
+  for decoding the product ID ([TD-10](TECHNICAL_DEBT.md#td-10--decode-product_id)) and for telling
   `M-WRG-S` from `M-WRG-II`.
 - **Type:** R
 - **Run:** per unit
@@ -1225,7 +1226,7 @@ repeats if needed.
 
 - **Checks:** [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md) (families
   `intensive`, `keypad`, `cross_ventilation`, `humidity`, `co2`);
-  [TODO-1](TODO.md#todo-1--shortcut-configuration-in-the-shadow-ranges-511xx--520xx)
+  [TD-09](TECHNICAL_DEBT.md#td-09--shortcut-configuration-in-the-shadow-ranges-511xx--520xx)
   (shortcut configuration in `511xx` / `520xx`).
 - **Run:** follow the capture workflow and stop criteria in
   SETTING_RE_BACKLOG.md: `capture_setting_family --family <f> --label baseline`;
@@ -1368,7 +1369,7 @@ repeats if needed.
 
 - **Checks:** HW-13: what `41103..41105` report while an override is active,
   and whether other overrides also read `0/0` in `41100/41101`.
-  [TODO-8](TODO.md#todo-8--name-the-app-programs-and-the-time-program-state):
+  [TD-11](TECHNICAL_DEBT.md#td-11--name-the-app-programs-and-the-time-program-state):
   the status codes of the app's interval and temperature programs and the
   time-program state in `41106`.
 - **Type:** H, read-only; the person operates the app, the keypad or an
@@ -1393,7 +1394,7 @@ repeats if needed.
 - **Pass:** informational. Record `41100..41106` for every step. HW-13
   candidate B is supported if intensive ventilation reads `3/227` in
   `41103/41104` while `41100/41101` read `0/0`; record the override code of
-  the external input separately. For TODO-8, record whether the interval and
+  the external input separately. For TD-11, record whether the interval and
   temperature programs read `3/231` and `2/224` in `41100/41101`, and the
   `41106` values for an active and an inactive time program.
 
