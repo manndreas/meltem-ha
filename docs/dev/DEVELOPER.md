@@ -691,7 +691,12 @@ that, so it is only judged within `WRITE_HEALTH_RETENTION_SECONDS` of the
 write. Power-off writes (`write_level(0)` and `write_operating_mode("off")`)
 and quick-mode writes clear `41123/41124` in the same commit so an active
 intensive override cannot keep the fans running after the unit is switched off
-(see [HW-1](HARDWARE_BACKLOG.md#w-8-measurement-on-2026-11-02)).
+(see [HW-1](HARDWARE_BACKLOG.md#w-8-measurement-on-2026-11-02)). The unit keeps
+`41123/41124` after an override runs out, so manual (`> 0`), unbalanced, and
+sensor-control writes also clear them once while a fresh status read reports no
+override and no intensive start awaits confirmation: after startup and after
+each override seen on the unit
+(see [HW-1](HARDWARE_BACKLOG.md#field-report-on-2026-12-27-issue-98)).
 
 The set-register block `41120..41124` is used for writes; the only read is
 the single-register confirmation read of `41121` described under

@@ -152,7 +152,33 @@ unreadable before the first write):
 **Decision:** Candidate **A** is implemented in `write_level(0)` and the `off`
 branch of `write_operating_mode`. Non-zero manual and unbalanced writes leave
 `41123/41124` untouched so base-mode changes made during intensive ventilation
-take effect when the override ends.
+take effect when the override ends. This was amended after the field report
+below: the same writes now zero `41123/41124` once the override has ended.
+
+### Field report on 2026-12-27 (issue #98)
+
+A user installation (M-WRG-II with humidity sensor, `ii_f`, via M-WRG-GW,
+integration 6.0.2) answered reason 1 of
+[Why this cannot be fixed blind](#why-this-cannot-be-fixed-blind) in practice.
+It was observed through Home Assistant history; the registers were not read
+directly. An intensive override started from Home Assistant ended after its
+15-minute run-on time. About five hours later a humidity-control write
+(`41120=2`, `41121=112`, `41132=0`) started intensive again within about one
+second: the status map reported intensive and the airflow rose from `10` to
+`100 m³/h`. Further humidity-control writes during that override changed
+nothing; a `Low` quick mode, which zeroes `41123/41124`, ended it, and the next
+humidity-control write then took effect. The firmware therefore does not clear
+`41123/41124` when the override runs out, and any later APPLY that does not
+rewrite them starts the override again. [W-9](LIVE_GATEWAY_TESTS.md#w-9--intensive-ends-by-itself)
+can still confirm this with a direct register read.
+
+**Amended decision:** manual (`> 0`), unbalanced, and sensor-control writes
+prepend `CLEAR_INTENSIVE` once while a fresh status read reports no override
+and no intensive start is still awaiting confirmation (`RoomRuntime.intensive_registers_set`,
+`WriteController._clears_stale_intensive`). The flag starts set, because the
+registers are unknown after a restart, is set again whenever a read reports
+intensive, and is reset by every successful write that zeroes the registers.
+A running override is still kept underneath base-mode writes.
 
 ---
 
