@@ -112,7 +112,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   across focus rings, status stripes, and alert bars, expanded keyboard
   navigation (with IME/modifier guards and focus restoration) and RTL layout
   support, isolated SVG definitions across multiple cards on the same view,
-  synced live `°C`/`°F` unit changes, and enforced strict navigation URL
+  synced live `°C`/`°F` unit changes, capped desktop history metric tab widths,
+  unified history toolbar control heights, aligned airflow slider handles flush
+  with the track ends at `0` and `100`, and enforced strict navigation URL
   validation.
 - **Developer tools, metadata & release pipeline:** Hardened
   `tools/deploy_ha.py` with secret redaction, TLS enforcement, redirect-token

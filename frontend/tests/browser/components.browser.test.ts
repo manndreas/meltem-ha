@@ -283,9 +283,14 @@ describe("Meltem shared Lit components in real Chromium", () => {
       }
     });
 
-    // During active drag (`is-dragging`), width transition is disabled (0ms lag) and the fill
-    // border center aligns pixel-precisely with the native range thumb center across 0..100%
-    // in both LTR & RTL and across coupled (18px) and split (14px) thumb widths.
+    // During active drag (`is-dragging`), width transition is disabled (0ms lag); interior values
+    // align the fill border center pixel-precisely with the native range thumb center across
+    // LTR & RTL and across coupled (18px) and split (14px) thumb widths, while endpoint values
+    // (0 and 100) collapse cleanly to 0px / 100% with zero stray sliver or unfilled tail.
+    const thumbStyle = getComputedStyle(input, "::-webkit-slider-thumb");
+    expect(Number.parseFloat(thumbStyle.borderLeftWidth)).toBe(0);
+    expect(Number.parseFloat(thumbStyle.borderRightWidth)).toBe(0);
+
     for (const [thumbWidth, dir] of [
       [18, "ltr"],
       [14, "ltr"],
@@ -302,15 +307,34 @@ describe("Meltem shared Lit components in real Chromium", () => {
         expect(getComputedStyle(fill).transitionDuration).toBe("0s");
 
         const trackRect = track.getBoundingClientRect();
+        const inputRect = input.getBoundingClientRect();
         const fillRect = fill.getBoundingClientRect();
         const trackWidth = track.clientWidth;
-        const frac = val / 100;
-        const expectedThumbCenter = thumbWidth / 2 + frac * (trackWidth - thumbWidth);
-        // With `box-sizing: border-box` and `border-inline-end: 2px`, the border center sits at `fillWidth - 1`.
-        expect(
-          Math.abs(fillRect.width - 1 - expectedThumbCenter),
-          `thumb=${thumbWidth} dir=${dir} val=${val}`,
-        ).toBeLessThanOrEqual(0.75);
+
+        // Native range input fills the entire inner box of the track so the borderless thumb
+        // rests flush against the 1px track border at both 0 and 100.
+        expect(Math.abs(inputRect.left - (trackRect.left + 1))).toBeLessThanOrEqual(0.5);
+        expect(Math.abs(inputRect.right - (trackRect.right - 1))).toBeLessThanOrEqual(0.5);
+
+        if (val === 0) {
+          expect(fill.classList.contains("is-at-min")).toBe(true);
+          expect(fill.classList.contains("is-at-max")).toBe(false);
+          expect(fillRect.width).toBe(0);
+        } else if (val === 100) {
+          expect(fill.classList.contains("is-at-max")).toBe(true);
+          expect(fill.classList.contains("is-at-min")).toBe(false);
+          expect(Math.abs(fillRect.width - trackWidth)).toBeLessThanOrEqual(0.5);
+        } else {
+          expect(fill.classList.contains("is-at-min")).toBe(false);
+          expect(fill.classList.contains("is-at-max")).toBe(false);
+          const frac = val / 100;
+          const expectedThumbCenter = thumbWidth / 2 + frac * (trackWidth - thumbWidth);
+          // With `box-sizing: border-box` and `border-inline-end: 2px`, the border center sits at `fillWidth - 1`.
+          expect(
+            Math.abs(fillRect.width - 1 - expectedThumbCenter),
+            `thumb=${thumbWidth} dir=${dir} val=${val}`,
+          ).toBeLessThanOrEqual(0.75);
+        }
 
         // Fill anchors to the physical inline-start edge (left in LTR, right in RTL).
         if (dir === "ltr") {

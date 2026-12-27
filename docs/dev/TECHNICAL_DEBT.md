@@ -44,8 +44,7 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
    coupled mode) and `UX-03` (redundant link tooltips).
 2. **Holistic dashboard UX review (`M`):** `TD-06` using the responsive &
    graded debug screenshot matrix (`make screenshots-debug` under
-   `tmp/screenshots-debug/`) to evaluate `UX-01`, `UX-02`, and `UX-05` in
-   context.
+   `tmp/screenshots-debug/`).
 3. **Tooling & hygiene (`S`–`M`):** `TD-12` (Home Assistant `2027.1`
    frontend/API compatibility review) and the remaining `TD-14` split
    (`climate_chart_card.test.ts`; `test_tools.py` and
@@ -73,11 +72,8 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 
 | ID | Area | Item | Effort | Risk | Notes |
 | --- | --- | --- | --- | --- | --- |
-| [`UX-01`](#ux-01--metric-tabs-of-the-history-chart-are-too-wide-on-desktop) | History chart | Metric tabs stretch too wide on desktop (`auto-fit` / `1fr`) | `S` | Low | ex `TODO-14`; visual check needed |
-| [`UX-02`](#ux-02--uneven-size-and-height-of-the-history-chart-controls) | History chart | Uneven width and height (`28px`/`30px`/`34px`) in history toolbar | `S` | Low | ex `TODO-15`; related to `UX-01` |
 | [`UX-03`](#ux-03--tooltips-on-the-coupledsplit-airflow-toggle-in-the-room-card) | Room card | Redundant hover tooltips on coupled/split airflow toggle | `S` | Low | ex `TODO-16`; related to `UX-06` |
 | [`UX-04`](#ux-04--confusing-target-vs-measured-airflow-display-in-the-room-card) | Room card | Confusing target vs. measured (`Ist`) airflow display & hidden marker | `M` | Low–Medium | ex `TODO-24`; trust issue; companion to `HW-16` |
-| [`UX-05`](#ux-05--airflow-slider-handle-does-not-reach-the-track-ends-at-0-and-100) | Airflow slider | Slider handle leaves ~3 px visual gap at track ends (`0` and `100`) | `S` | Low | ex `TODO-26`; needs `1x`/`2x` DPR pixel check |
 | [`UX-06`](#ux-06--coupled-airflow-mode-same-two-slider-layout-as-split-mode) | Room card | Coupled mode replaces two-slider layout and hides per-direction flows | `M` | Low–Medium | ex `TODO-17`; tightly coupled to `UX-03`, `UX-04` |
 
 ---
@@ -170,8 +166,7 @@ Finding:
   than card-level, and would feed such a review: new tab for dashboard/device
   settings ([IDEAS.md #5](IDEAS.md#5-dedicated-settings-dashboard-view-for-dashboard-and-device-settings)),
   house temperatures in the history chart ([IDEAS.md #6](IDEAS.md#6-whole-house-temperature-view-in-the-ventilation--climate-history-chart)),
-  inconsistent control sizes and tab widths (`UX-01`, `UX-02`), coupled vs.
-  split room card layout and airflow graphic (`UX-06`,
+  coupled vs. split room card layout and airflow graphic (`UX-06`,
   [IDEAS.md #7](IDEAS.md#7-house-in-the-middle-airflow-graphic)), confusing
   target vs. measured display (`UX-04`), floor-aware presets
   ([IDEAS.md #9](IDEAS.md#9-floorzone-awareness-for-cross-ventilation-general-question),
@@ -495,61 +490,6 @@ Next step:
 
 ## Open UX Defects (`UX`)
 
-### UX-01 — Metric tabs of the history chart are too wide on desktop
-
-- **Priority:** low · **Effort:** `S` · **Risk:** Low · **Status:** open, cosmetic (static analysis, needs a visual check) *(formerly `TODO-14`)*
-- **Evidence:** `frontend/src/cards/climate_chart/climate-chart-styles.ts` (`.mc-tabs`, `.mc-tab`, `.mc-skel-tabs`)
-
-Finding:
-
-- Interpretation: with a single room selected, the history card shows only the
-  metrics that room has (typically airflow, temperature, relative humidity,
-  plus CO2/VOC/heat-recovery on equipped units) as a row of metric tabs with
-  an icon, a name, and the current value (`.mc-tab`, `.mc-tab-label`,
-  `.mc-tab-val` in `frontend/src/cards/climate_chart/climate-chart-styles.ts`).
-- The row is `.mc-tabs { display: grid; grid-template-columns:
-  repeat(auto-fit, minmax(92px, 1fr)); }`. With `auto-fit` and `1fr`, each tab
-  absorbs the free width, so with 2 to 4 tabs on a wide desktop card
-  (container `>= 680px`) every tab is several hundred pixels wide and holds
-  only a short label and value.
-- The `data-count` rules below `680px` / `580px` / `520px` / `340px` only
-  rebalance narrow layouts; nothing limits the width on desktop. The loading
-  skeleton (`.mc-skel-tabs { repeat(3, 1fr) }`) stretches the same way.
-- Related: unit pills, range buttons, and toggles of the same card have uneven
-  sizes too (`UX-02`).
-
-Assessment (score `B+`): small cosmetic issue with a clear visual impact; the
-narrow and mobile layouts are not affected.
-
-### UX-02 — Uneven size and height of the history chart controls
-
-- **Priority:** low · **Effort:** `S` · **Risk:** Low · **Status:** open, cosmetic (static analysis, needs a visual check) *(formerly `TODO-15`)*
-- **Evidence:** `frontend/src/cards/climate_chart/climate-chart-chrome.ts`, `climate-chart-styles.ts`, `frontend/src/styles/tokens.ts`
-
-Finding:
-
-- The history card header and toolbar combine several controls built on the
-  shared `.mv-segmented` / `.mv-seg-btn` primitive
-  (`frontend/src/styles/tokens.ts`), each sized by its content:
-  - **Unit pills** (`.mc-unit-pills`, rendered by `climate-chart-chrome.ts` when
-    the header is wide, `>= 680px`, and there are `<= 4` units): `House` plus
-    one pill per room, `min-height: 28px`, `max-width: 150px`, ellipsis. Room
-    names of different length give pills of clearly different widths, and
-    `House` + 4 rooms can reach ~750px, which forces the range switcher to
-    wrap.
-  - **Range buttons** (`.mc-ranges`) and the **humidity mode toggle**
-    (`.mc-hum-mode`): `min-height: 30px`, `padding-inline: 8px`.
-  - **Unit `<select>`** fallback (`.mc-unit-select`): `height: 34px`.
-  - **Metric tabs** (`.mc-tab`): see `UX-01`.
-- The same toolbar therefore mixes `28px`, `30px`, and `34px` control heights
-  and content-driven widths, and the switch between pills (`<= 4` units) and a
-  select (`>= 5`) changes the header height and look abruptly.
-
-User observation: buttons/tabs in the history view are sometimes very long and
-irregularly sized.
-
-Assessment (score `B+`): purely visual, confined to the history card.
-
 ### UX-03 — Tooltips on the coupled/split airflow toggle in the room card
 
 - **Priority:** low · **Effort:** `S` · **Risk:** Low · **Status:** open, trivial UX cleanup *(formerly `TODO-16`)*
@@ -630,55 +570,6 @@ Open questions:
   rather than "still ramping"? This depends on measurements from `HW-16`.
 - Should the wording avoid "Ist" in favor of a plain label (for example
   "measured" / "gemessen")?
-
-### UX-05 — Airflow slider handle does not reach the track ends at 0 and 100
-
-- **Priority:** low · **Effort:** `S` · **Risk:** Low · **Status:** open, cosmetic (static analysis, needs a visual check at `1x` and `2x` DPR) *(formerly `TODO-26`)*
-- **Evidence:** `frontend/src/components/airflow_slider.ts` (`.mv-track-shell`, `_innerTrackPos`, `_outerTrackPos`)
-
-Finding:
-
-- User report (2026-12-27): at value 0 the handle does not appear fully at the
-  left end of the track, and at 100 not fully at the right end.
-- `mv-airflow-slider` (`frontend/src/components/airflow_slider.ts`) layers a
-  native `<input type="range">` over a custom track (`.mv-track-shell`). The
-  geometry that explains the gap (static reading, not measured):
-  - `.mv-track-shell` has `border: 1px solid var(--mv-divider)` with
-    `box-sizing: border-box` and `overflow: hidden`; the range input fills the
-    padding box, so the native thumb stops `1px` inside the outer edge at 0 and
-    100.
-  - The thumb (`::-webkit-slider-thumb` / `::-moz-range-thumb`, width
-    `--mv-thumb-w`, `14–18px` depending on the card) has its own
-    `border: 2px solid var(--mv-surface-card)` in the card background color.
-    That ring is meant as a separation outline, but at the track ends it reads
-    as an empty gap: the colored part of the handle starts about `3px` from the
-    outer track edge (`1px` track border + `2px` ring), on both sides.
-  - The track uses a large radius (`--mv-track-radius`, default `10px`, handle
-    height `26px` in a `40px` track), so the rounded corner visually enlarges
-    the gap at the ends.
-  - The fill and measured marker use a thumb-aware formula
-    (`calc((100% - thumb) * frac + thumb / 2 ...)`, `_innerTrackPos`,
-    `_outerTrackPos`), so their positions are consistent with the native thumb;
-    the same offset therefore applies to the fill end and the measured marker
-    at 0 and 100, and the tick labels below the track (`0`, `20`, ... `100`)
-    are positioned with the same travel range, so they sit slightly inside the
-    visual track edge, too.
-- The effect depends on browser and theme (the ring color is the card
-  background, so it is more visible in dark mode), and probably differs
-  between the compact (`14px` thumb), normal (`18px`), and split rows.
-
-Assessment (score `B`): small visual polish with no functional impact; it
-affects the most prominent control of the card on every view. Needs a pixel
-check before deciding what the intended resting position of the handle is
-(flush with the border, or inset by a defined margin).
-
-Open questions:
-
-- Should the handle be flush with the visible track edge at 0 and 100, or is a
-  small uniform inset intended (and then the same inset on both sides, equal
-  in light and dark mode)?
-- Do the fill, the measured marker, the soft-limit zone, and the tick labels
-  need to follow whatever travel range the handle gets?
 
 ### UX-06 — Coupled airflow mode: same two-slider layout as split mode
 

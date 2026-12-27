@@ -607,13 +607,23 @@ describe("<mv-airflow-slider>", () => {
     await settle(slider);
     expect(slider.shadowRoot?.querySelector(".mv-drag-bubble-hint")).toBeNull();
 
-    // Out-of-range commits clamp to model max (97 for M-WRG-S).
+    // Out-of-range commits clamp to model max (97 for M-WRG-S) and mark fill at max; min marks fill at min.
     commits.clear();
     input.value = "120";
     input.dispatchEvent(new Event("change", { bubbles: true }));
     await settle(slider);
     expect(commits.events).toEqual([{ value: 97 }]);
     expect(slider.value).toBe(97);
+    expect(slider.shadowRoot?.querySelector(".mv-fill.is-at-max")).not.toBeNull();
+    expect(slider.shadowRoot?.querySelector(".mv-fill.is-at-min")).toBeNull();
+
+    slider.value = 0;
+    await settle(slider);
+    expect(slider.shadowRoot?.querySelector(".mv-fill.is-at-min")).not.toBeNull();
+    expect(slider.shadowRoot?.querySelector(".mv-fill.is-at-max")).toBeNull();
+
+    slider.value = 97;
+    await settle(slider);
 
     // Every supported tone renders its CSS class; invalid tone attribute falls back to balanced.
     for (const tone of ["balanced", "supply", "extract", "intensive"] as const) {
