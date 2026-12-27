@@ -211,4 +211,5 @@ python -m tools.raw_requests --help
   with `CHANGELOG.md` via a `chore(release): …` pull request; after `CI` is
   green on `main`, the tag `vX.Y.Z` triggers `release.yml`, which verifies the
   CI run and version, extracts notes from `CHANGELOG.md`, and publishes the
-  GitHub release.
+  GitHub release. See [docs/dev/RELEASING.md](./docs/dev/RELEASING.md) for the
+  full pre-release, rehearsal, and post-release checklist.

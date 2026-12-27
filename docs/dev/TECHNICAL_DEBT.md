@@ -45,9 +45,8 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 2. **UI analysis foundation (`S`–`M`):** `TD-02` (mobile/tablet screenshots)
    and `TD-04` (graded equipment-level fixtures) under `tmp/` to feed `TD-06`
    (holistic dashboard UX review), `UX-01`, `UX-02`, and `UX-05`.
-3. **Tooling & hygiene (`S`–`M`):** `TD-03` (extracting non-trivial inline
-   workflow scripts into `tools/`), `TD-12` (Home Assistant `2027.1`
-   frontend/API compatibility review), and remaining `TD-14` splits
+3. **Tooling & hygiene (`S`–`M`):** `TD-12` (Home Assistant `2027.1`
+   frontend/API compatibility review) and remaining `TD-14` splits
    (`climate_chart_card.test.ts`, `tools/capture_screenshots.py`; `test_tools.py`
    is done).
 4. **Frontend card architecture (`M`):** `TD-13` (shared `MeltemWidgetCard`
@@ -63,7 +62,6 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | ID | Area | Item | Effort | Risk | Notes |
 | --- | --- | --- | --- | --- | --- |
 | [`TD-02`](#td-02--always-capture-mobile-and-tablet-screenshots-for-ui-analysis) | Tooling / UI | Extend responsive mobile/tablet screenshot capture for UI analysis | `S`–`M` | Low | ex `TODO-19`; kraut-control `TD-41` |
-| [`TD-03`](#td-03--non-trivial-scripts-embedded-in-the-github-actions-workflows) | CI / Release | Extract non-trivial inline scripts from GitHub Actions workflows | `M` | Low–Medium | ex `TODO-20`; kraut-control `TD-42` |
 | [`TD-04`](#td-04--screenshot-fixtures-for-different-equipment-levels-debugging-only) | Tooling / UI | Add graded equipment-level screenshot fixtures (debugging only) | `M` | Low | ex `TODO-25`; extends `TD-02`; kraut-control `TD-43` |
 | [`TD-05`](#td-05--slow-initialization-on-a-medium-sized-installation) | Runtime / Startup | Investigate slow initialization on medium-sized installations | `S` | Low | ex `TODO-27`; needs user timings; kraut-control `TD-44` |
 | [`TD-06`](#td-06--holistic-dashboard-ux-review) | Dashboard / UX | Holistic dashboard UX review across views and subviews | `M` | Low | ex `TODO-31`; builds on `TD-02`, `TD-04` |
@@ -128,40 +126,6 @@ Open questions:
 - Should responsive capture become a default (`make screenshots-responsive`)
   or stay an option?
 - Which states beyond the default demo state must be captured?
-
-### TD-03 — Non-trivial scripts embedded in the GitHub Actions workflows
-
-- **Priority:** low · **Effort:** `M` · **Risk:** Low–Medium · **Status:** open *(formerly `TODO-20`)*
-- **Evidence:** `.github/workflows/release.yml`, `.github/workflows/ci.yml`, `tools/`
-
-Finding:
-
-- `.github/workflows/release.yml` (380 lines, about half inline script) holds
-  a lot of logic inside `run: |` blocks: *Determine release tag* (24 lines),
-  *Check release version* (23, Python), *Require successful CI run for this
-  commit* (46, `gh`/`jq`), *Ensure release tag does not point to another
-  commit* (57, Python heredoc walking annotated tags through `gh api`),
-  *Build release archive* (70, Python heredoc: deterministic ZIP, symlink and
-  non-regular-file refusal, required files, timestamp from the release commit),
-  *Extract release notes from CHANGELOG.md* (26, Python regex), *Create or
-  update GitHub release* (23).
-- `ci.yml`: *Verify all required CI checks passed* (50 lines of Python over
-  `toJSON(needs)`), *Install ruff from pyproject.toml pin*, *Resolve Playwright
-  version* (inline Node).
-- kraut-control has the same steps in a smaller, partly different form
-  (`TD-42`), so the same logic exists twice and has already diverged (this
-  repo's archive and tag checks are stricter).
-- Precedent for repository scripts called from CI exists: `tools/check_changed.py`
-  (`--github-outputs`, screenshot staleness hints), `tools/ship_pr.py`.
-
-Assessment (score `B+`): inline Python/jq cannot be linted by Ruff or mypy,
-cannot be run or unit-tested locally (the release path is exercised only on a
-real release), and is hard to read with heredocs and environment indirection.
-Counterpoints: one- or two-line steps are fine inline; scripts in the repo add
-no third-party action (the repo pins actions by SHA and checks that in
-`make hygiene`); a shared repository or reusable workflow for only two
-consumers adds versioning overhead; a release path that relies on local scripts
-needs a way to be rehearsed before release day.
 
 ### TD-04 — Screenshot fixtures for different equipment levels (debugging only)
 

@@ -41,7 +41,6 @@ and exploratory concepts.
 | Prio | ID | Area | Topic | Effort | Risk | Depends on / Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | **P2** | **#6** | History / UX | Whole-house temperature view in the Ventilation & Climate History chart | `M` | `Low` | ex `TODO-13`; data/plumbing mostly exist |
-| **P2** | **#8** | Release / DX | Release checklist for maintainers and agents | `S` | `Low` | ex `TODO-21`; kraut-control `#47`; related: `TD-02`, `TD-03` |
 | **P3** | **#15** | Frontend / UX | Align dashboard look more closely with Home Assistant (applies to both repos) | `M`–`L` | `Medium` | ex `TODO-35`; kraut-control `#53`; combine with `TD-06` |
 | **P3** | **#4** | Frontend / UX | Subtle motion: spinning fan icon and other UX animations | `S`–`M` | `Low` | ex `TODO-11`; kraut-control `#43`; WCAG 1.4.1 / reduced motion |
 | **P3** | **#7** | Frontend / UX | "House in the middle" airflow graphic | `M` | `Low` | ex `TODO-18`; distinct from HRV schematic; related: `#4`, `UX-06` |
@@ -227,49 +226,6 @@ and exploratory concepts.
   imbalance must not depend on color or speed alone), CPU load with several
   animated scenes, and keeping it distinct from the technical HRV schematic.
   Related: `#4`, [UX-06](TECHNICAL_DEBT.md#ux-06--coupled-airflow-mode-same-two-slider-layout-as-split-mode).
-
-### 8. Release checklist for maintainers and agents
-
-- **Priority:** `P2` · **Effort:** `S` · **Risk:** `Low` · **Status:** open, idea only (not yet written) *(formerly `TODO-21`)*
-- **Finding:**
-  - User idea (2026-12-26, both repositories): a release checklist the
-    maintainer and agents can follow when a new release is cut: build
-    everything, screenshots, update README / CHANGELOG / other docs, bump the
-    version, create the GitHub release, copy the changelog into the release, and
-    so on. To be recorded as an idea only.
-  - The release process is spread over several places:
-    - `AGENTS.md` ("Git, PR & release workflow"): the version lives only in
-      `custom_components/meltem_ventilation/manifest.json`; bump it together with
-      `CHANGELOG.md` via a `chore(release): …` PR; after merge and a green `CI`
-      run on `main`, tag and push `vX.Y.Z`.
-    - `CONTRIBUTING.md`: "Releases are handled by the maintainer ... after `CI`
-      is green on `main`, the tag `vX.Y.Z` triggers `release.yml`".
-    - `release.yml` (tag push or `workflow_dispatch`) already automates the tag
-      vs. `manifest.json` check, the passed-CI check, the tag-points-to-commit
-      check, the deterministic release ZIP, release-note extraction from
-      `CHANGELOG.md`, and the GitHub release.
-    - Not written down as one sequence: pre-release verification (full check
-      run, frontend bundle in sync), screenshot refresh (`make screenshots`,
-      documented only in `DEVELOPER.md`, with no release trigger, unlike
-      kraut-control's `AGENTS.md`), which docs to re-check (README, `docs/*.md`,
-      `hacs.json` minimum HA version, `HARDWARE_BACKLOG.md` / `TECHNICAL_DEBT.md`
-      / `IDEAS.md` statuses), version-number policy, live-gateway validation
-      expectations before a release, post-release checks (assets,
-      `make deploy-official`), and rollback.
-- **Assessment (score `A-`):** cheap and high leverage; it gives agents an
-  explicit procedure and reduces forgotten steps. Because `release.yml` already
-  does part of the work, the checklist should separate what a human or agent
-  does from what CI does so the two cannot disagree.
-- **Open questions:**
-  - Where should it live (a `docs/dev/RELEASING.md`, a section in `AGENTS.md`,
-    the PR template for release PRs, an agent skill/workflow)?
-  - Shared structure with kraut-control (`IDEAS.md #47`) or repo-specific?
-  - Hardware validation: which live-gateway checks (see `LIVE_GATEWAY_TESTS.md`,
-    `HARDWARE_BACKLOG.md`) must pass before a release?
-  - Interaction with [TD-03](TECHNICAL_DEBT.md#td-03--non-trivial-scripts-embedded-in-the-github-actions-workflows)
-    (release scripts and a dry run) and
-    [TD-02](TECHNICAL_DEBT.md#td-02--always-capture-mobile-and-tablet-screenshots-for-ui-analysis)
-    (screenshots).
 
 ### 9. Floor/zone awareness for cross-ventilation (general question)
 
