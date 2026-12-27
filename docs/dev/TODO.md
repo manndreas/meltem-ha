@@ -1400,3 +1400,56 @@ Open questions:
 - If a controller exists: what is the behaviour on HA restart, gateway outage,
   and parallel app use? (to be thought through before any design)
 
+## TODO-35 — Align the dashboard look more closely with Home Assistant (applies to both repos)
+
+Priority: medium
+Status: open, idea (user wish 2026-12-27; no comparison with native HA cards made yet)
+
+Finding:
+
+- User wish (both repos): the dashboards should lean more on the look of Home
+  Assistant itself, e.g. hover states, paddings/margins, text and icon sizes, and
+  many other adjustment points. The same entry exists in kraut-control
+  (`IDEAS.md` `#53`, with the full analysis).
+- Static analysis of `frontend/src` (no screenshots compared):
+  - Colors mostly come from HA theme variables (`--primary-text-color` 130×,
+    `--primary-color`, `--secondary-text-color`, `--error-color`,
+    `--ha-card-background` via `--mv-surface-card`), so theming works; the
+    differences are geometry and behavior.
+  - `styles/tokens.ts` pins HA values: `--mv-font-xs: max(12px, var(--ha-font-size-s, …))`,
+    `--mv-font-s: max(12.5px, …)` (floor above HA size); radii fixed at `6px` /
+    `10px` / pill instead of HA radius variables; `--mv-hover-bg` is a 7 %
+    primary-color tint (20 uses).
+  - 57 `:hover` rules, mostly the tinted background (20×), some `opacity` and
+    `filter: brightness(0.92)`; native HA controls use a ripple / state layer.
+    Only `<ha-card>` (24) and `<ha-icon>` (105) are used from HA; buttons,
+    sliders, chips, tabs and toggles are custom.
+  - 10 distinct `font-size` values outside the tokens (`12px`, `12.5px`, `13px`,
+    `1.15rem` .. `1.55rem`); `gap` / `padding` values mixed (`2/3/4/5/6/8/10px`);
+    no HA spacing variables; icon size via `--mdc-icon-size` (22 uses).
+  - 407 color literals (partly fallbacks inside `var(--x, #fff)`, not separated).
+  - Not verified which `--ha-space-*` / `--ha-border-radius-*` variables the
+    targeted HA frontend provides.
+- Related: `TODO-31` (holistic dashboard UX review), `TODO-12` (settings tab).
+
+Assessment (score `B`):
+
+- Pros: cards feel native next to other HA cards; better behavior with third-party
+  themes; same token structure in both repos makes a shared change tractable;
+  natural to combine with the dashboard UX review (`TODO-31`).
+- Cons / risks: touches every card and hundreds of rules, so layout regressions
+  are likely; "like HA" is a moving target between HA releases and needs a
+  reference surface; deliberate deviations exist (12px text floor, custom
+  airflow slider, climate chart, house graphic have no HA equivalent); sizes
+  tied to HA variables depend on the user's HA font-size setting; pixel-pinned
+  screenshots/tests need regenerating. Effort medium to large, risk medium.
+
+Open questions:
+
+- Which HA surface is the reference (default dashboard cards, tile card, HA
+  settings pages, more-info dialog)?
+- Is the 12px readability floor more important than matching HA sizes?
+- Which aspects bother you most (hover, spacing, sizes, other)? Concrete examples
+  would help scoping.
+- One cross-repo effort, or card by card within `TODO-31`?
+
