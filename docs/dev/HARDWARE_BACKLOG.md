@@ -2234,3 +2234,52 @@ paired unit and, if the person agrees, while it is unplugged from the gateway.
   unit or gateway. This keeps **Modbus connection** meaningful behind a
   bridge, but only fits if the gateway's own endpoint does not use them for a
   unit it still reaches.
+
+---
+
+## HW-16 — Measured airflow stays unchanged after small target changes
+
+Priority: low
+Status: open (user report 2026-12-27; needs measurement)
+Affected code: none identified; display in `frontend/src/cards/room/room-logic.ts`
+(`computeActualMismatchText()`), measured values from `41020..41021`
+
+### Observation (HW-16)
+
+A user reported that the living room card (M-WRG-II, balanced manual mode,
+target `20 m³/h`) keeps showing `Ist 18` and does not change when the slider is
+moved back and forth. The "Ist" value is the measured airflow
+(`41020` extract / `41021` supply); the card shows it only when it differs from
+the target by `>= 2 m³/h` (`_MEASURED_MISMATCH_MIN_DELTA`) and no write is
+pending.
+
+Existing evidence that matches the report (see
+[Target readback and measured airflow](MELTEM.md#target-readback-and-measured-airflow)
+and the W-1 partial measurement of 2026-10-02 under HW-2): on slave `4`, from a
+`20/20` baseline, targets `16` and `24` m³/h were written and read back at once
+(`41121`), but measured airflow stayed at `20/20` for 60 seconds each, while
+target `40` was reached by the first sample. The integration never confirms
+writes from `41020/41021`.
+
+### Possible explanations (not yet separated)
+
+1. **Dead band or step behavior of the unit:** the fan control may ignore small
+   target changes around low airflows, or hold the previous fan speed until the
+   change exceeds a threshold; the measured value may itself be derived from a
+   fan speed table with a constant offset (`20` target vs. `18` measured).
+2. **Stale measured reads:** if the measured-airflow block fails or returns
+   exception `0x05` (observed on all six units after a USB reconnect on
+   2026-10-09, and on single units after power-up), the last known value could
+   be shown while the target moves.
+3. **Polling latency:** measured flow is read on the integration's flow polling
+   (about 10 s through Home Assistant, with outliers of 27–47 s in the
+   2026-10-14 cycles), so a short slider session may not show a change yet.
+
+### Open questions
+
+- Which target steps does the M-WRG-II follow at low airflows, and does the
+  threshold depend on the previous measured value and on direction?
+- Is `Ist` constantly offset from the target at low airflows (for example
+  `18` vs. `20`) on other units?
+- How does the card behave when the measured block is stale or failing; is a
+  stale measured value visibly marked?
