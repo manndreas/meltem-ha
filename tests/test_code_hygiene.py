@@ -10,7 +10,8 @@ from typing import Final
 
 import pytest
 
-REPO_ROOT: Final = Path(__file__).resolve().parents[3]
+from tests._paths import REPO_ROOT
+
 SELF_PATH: Final = Path(__file__).resolve()
 
 SCAN_ROOTS: Final[tuple[str, ...]] = (

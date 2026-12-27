@@ -41,12 +41,11 @@ from custom_components.meltem_ventilation.models import (
     RoomRead,
     RoomState,
 )
+from tests._paths import REPO_ROOT
 from tools import _integration, _link, benchmark_gateway, count_requests
 from tools import benchmark_integration_like as bil
 
 from ._tool_helpers import fake_open_link as _fake_open_link
-
-_REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 def _benchmark_connection(link: MockModbusConnection) -> ModbusConnection:
@@ -1246,7 +1245,7 @@ def test_benchmark_runs_without_home_assistant() -> None:
             "sys.modules['homeassistant'] = None;"
             "runpy.run_module('tools.benchmark_integration_like', run_name='__main__')",
         ],
-        cwd=_REPO_ROOT,
+        cwd=REPO_ROOT,
         capture_output=True,
         text=True,
         timeout=60,

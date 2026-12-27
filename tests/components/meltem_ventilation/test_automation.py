@@ -6,7 +6,6 @@ import logging
 from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
 
@@ -67,10 +66,9 @@ from custom_components.meltem_ventilation.trigger import (
     async_get_triggers,
 )
 from custom_components.meltem_ventilation.units import unit_subentry_data
+from tests._paths import REPO_ROOT
 
-_COMPONENT_DIR: Final = (
-    Path(__file__).resolve().parents[3] / "custom_components" / "meltem_ventilation"
-)
+_COMPONENT_DIR: Final = REPO_ROOT / "custom_components" / "meltem_ventilation"
 _FILTER_CHANGE_DUE_KEY: Final = f"{DOMAIN}.{FILTER_CHANGE_DUE_ENTITY_KEY}"
 
 
