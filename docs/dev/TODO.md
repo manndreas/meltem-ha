@@ -1329,3 +1329,74 @@ Open questions:
 - Should removal/simplification candidates be turned into entries
   immediately?
 
+
+## TODO-34 — Own schedules and CO2/RH automations in the integration (independent of the app)
+
+Priority: low
+Status: open, idea (user question 2026-12-27; nothing designed)
+
+Finding:
+
+- User question: does it make sense for the integration to offer **its own
+  schedules** and **CO2/RH automations**, independent of the Meltem app?
+- Today the integration has no control logic of its own: it only writes what the
+  user or an external Home Assistant automation requests (`set_airflow`,
+  `set_cross_ventilation`, presets). It has no schedule feature
+  (see `TODO-32` for the state of the device-side weekly schedule: registers
+  known and execution confirmed on one unit, but editing is not exposed).
+- Related, already recorded: `TODO-9` / `docs/dev/plans/external-sensor-demand-control.md`
+  (CO2/RH/temperature-driven airflow for base units from external HA sensors,
+  absolute-humidity gating via `environment.py`), `TODO-28` (cooling /
+  heat-retention automation), `TODO-23` (cross-ventilation scenarios, no
+  duration/automatic return), `docs/AUTOMATION_EXAMPLES.md` (user-built
+  examples such as summer night cross-ventilation).
+- Device side (`reference/models.md`): only `-F` / `-FC` variants have built-in
+  humidity / CO2 / automatic control; base `M-WRG-S` / `M-WRG-II` do not. The
+  data sheets list an adjustable time program only for some operating variants
+  (see the feature tables there). The sensor-control sub-modes are written
+  through `41120` and documented, but none of the test units was ever seen in
+  sensor control (`MELTEM.md`, "Status values without hardware evidence").
+- Home Assistant itself already provides schedules (Schedule helper,
+  time triggers), automations, blueprints and PID/threshold helpers; the
+  integration's own contribution would be device knowledge (frost protection,
+  balance, unit capabilities) that a generic automation does not have.
+- Gateway constraints that apply to any autonomous writer: `HW-2` (writes block
+  for seconds), `HW-8` (interrupted writes leave staged registers), `HW-16`
+  (airflow does not follow small targets, no write confirmation), 868.3 MHz
+  duty-cycle pacing. A control loop that writes periodically would load this
+  bus and can collide with app/user writes.
+
+Assessment (score `C`):
+
+- Pros: the main value is for base units without sensors (the majority of
+  installs), which cannot do demand control at all; schedules and sensor logic
+  without the cloud app match the integration's local-only positioning;
+  device-aware guards (frost protection, balance, rate limiting) are hard to get
+  right in user YAML; results are visible in the dashboard and diagnostics.
+- Cons: HA already offers the generic building blocks, and a bespoke scheduler
+  or control loop duplicates them and brings its own UX (editor, time zones,
+  weekday semantics, conflicts with the device's own schedule and the app);
+  maintenance and safety burden (a bug writes to ventilation hardware
+  continuously); gateway writes are slow and unconfirmed; the control logic
+  could not be validated on sensor variants (`-F` / `-FC`); the integration
+  would change from "bridge" to "controller", with expectations about
+  reliability (what happens when HA restarts or the gateway is unreachable).
+- Split by sub-topic: **own schedules** are the weaker case (HA Schedule helper
+  plus an automation covers it, and the device's own schedule is the more robust
+  option if it becomes writable, `TODO-32`); **CO2/RH demand control** from
+  external sensors is the stronger case, but already recorded as `TODO-9` and
+  is only worth doing if it stays optional and conservative.
+- Effort is large (control loop, options flow, UI, tests, hardware validation);
+  risk medium (continuous hardware writes, user expectations).
+
+Open questions:
+
+- Is the target "convenience feature inside the integration" or "documented
+  blueprints/examples on top of the existing services"? (decision for the user)
+- Should a controller exist at all inside the integration, or stay in HA
+  automations?
+- Which persona is served: users with base units, or also `-F` / `-FC` owners
+  whose units already control themselves?
+- If a controller exists: what is the behaviour on HA restart, gateway outage,
+  and parallel app use? (to be thought through before any design)
+
