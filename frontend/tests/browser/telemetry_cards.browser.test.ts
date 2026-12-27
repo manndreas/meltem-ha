@@ -1046,13 +1046,17 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
           if (msg.type === "history/history_during_period") {
             const res: Record<string, unknown[]> = {};
             readStringList(msg.entity_ids).forEach((id, idx) => {
-              const base = id.endsWith("_t")
-                ? 18.5 + idx * 1.1
-                : id.endsWith("_ah")
-                  ? 7.5 + idx * 0.7
-                  : id.includes("power")
-                    ? 400 - idx * 250
-                    : 50 + idx * 3;
+              const base = id.endsWith("_out_t")
+                ? 7.2 + (idx % 3) * 0.1
+                : id.endsWith("_sup_t")
+                  ? 17.5 + (idx % 5) * 0.6
+                  : id.endsWith("_t")
+                    ? 18.5 + (idx % 5) * 1.1
+                    : id.endsWith("_ah")
+                      ? 7.5 + idx * 0.7
+                      : id.includes("power")
+                        ? 400 - idx * 250
+                        : 50 + idx * 3;
               res[id] = [
                 { s: String(base - 0.5), lu: t0 / 1000 },
                 { s: String(base), lu: t1 / 1000 },
@@ -1069,6 +1073,29 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       const root = requireShadowRoot(card, `multi-room-chart@${width}`);
       assertNoOverflow(haCard, `multi-room-chart@${width}`);
       expect(requireEl(root, ".mc-tabs").getAttribute("data-count")).toBe("7");
+
+      // Whole-house temperature view starts in Summary mode with room-spread band, excluded-sensor hint,
+      // and toggles cleanly to Rooms mode without overflow.
+      const tempModeBtns = Array.from(
+        root.querySelectorAll<HTMLButtonElement>(".mc-temp-mode .mv-seg-btn"),
+      );
+      expect(tempModeBtns, `multi-room-chart@${width} temp mode buttons`).toHaveLength(2);
+      expect(tempModeBtns[0].getAttribute("aria-pressed")).toBe("true");
+      const sensorHint = requireEl(root, ".mc-sensor-hint");
+      expect(sensorHint.textContent).toContain("Flur");
+      // Info icon must remain aligned with line 1 of the hint text even at 360px (never detached onto an orphan row).
+      const hintIconRect = requireEl(sensorHint, "ha-icon").getBoundingClientRect();
+      const hintTextRect = requireEl(sensorHint, ".mc-sensor-hint-text").getBoundingClientRect();
+      expect(
+        Math.abs(hintIconRect.top - hintTextRect.top),
+        `multi-room-chart@${width} sensor-hint icon alignment`,
+      ).toBeLessThanOrEqual(4);
+      tempModeBtns[1].click();
+      await card.updateComplete;
+      expect(tempModeBtns[1].getAttribute("aria-pressed")).toBe("true");
+      assertNoOverflow(haCard, `multi-room-chart@${width} temp-rooms`);
+      tempModeBtns[0].click();
+      await card.updateComplete;
 
       // Balanced 7-tab grid across every width (zero orphan holes)
       if (!dark && !rtl) {
@@ -1115,6 +1142,57 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       });
       assertNoOverflow(haCard, `multi-room-chart@${width} thermal`);
 
+      cleanup();
+    }
+
+    // 3+ excluded units without temperature sensors render count + inline tooltip cleanly at 360px without clipping.
+    {
+      const manyPlainMeta = makeBrowserMultiRoomMeta({
+        available_units: [
+          ...multiRoomMeta.available_units,
+          { key: "slave_8", name: "Hauswirtschaftsraum", available: true },
+          { key: "slave_9", name: "Keller", available: true },
+        ],
+      });
+      const { card, haCard, cleanup } = await mountCard<MeltemClimateChartCard>({
+        tag: "mv-browser-climate-chart-card",
+        width: 360,
+        config: { scope: "house", default_metric: "temp", show_header: true },
+        hass: makeBrowserHass(async (msg) => {
+          if (msg.type === "meltem_ventilation/climate_history_meta") return manyPlainMeta;
+          if (msg.type === "history/history_during_period") {
+            const res: Record<string, unknown[]> = {};
+            for (const id of readStringList(msg.entity_ids)) {
+              res[id] = [
+                { s: id.endsWith("_out_t") ? "6.5" : "20.5", lu: t0 / 1000 },
+                { s: id.endsWith("_out_t") ? "7.4" : "21.4", lu: t2 / 1000 },
+              ];
+            }
+            return res;
+          }
+          return {};
+        }),
+        waitForSelector: ".mc-sensor-hint mv-tooltip",
+      });
+      const root = requireShadowRoot(card, "many-plain-hint@360");
+      const tipHost = requireEl(root, ".mc-sensor-hint mv-tooltip");
+      const tipBtn = requireEl<HTMLButtonElement>(
+        requireShadowRoot(tipHost, "sensor-hint tooltip"),
+        "button.mv-tip-btn",
+      );
+      tipBtn.click();
+      await card.updateComplete;
+      const tipBox = requireEl(
+        requireShadowRoot(tipHost, "sensor-hint tooltip open"),
+        ".mv-tip-bubble.is-open",
+      );
+      expect(tipBox.textContent).toContain("Hauswirtschaftsraum");
+      const tipRect = tipBox.getBoundingClientRect();
+      expect(tipRect.left, "sensor-hint tooltip left inside viewport").toBeGreaterThanOrEqual(0);
+      expect(tipRect.right, "sensor-hint tooltip right inside viewport").toBeLessThanOrEqual(
+        window.innerWidth + 1,
+      );
+      assertNoOverflow(haCard, "many-plain-hint@360");
       cleanup();
     }
 

@@ -15,12 +15,24 @@ import {
   formatPercent,
   formatSignedDecimal,
 } from "../../shared/format.ts";
-import type { ClimateChartScope, ClimateHistoryMetaPayload, HassEntities } from "../../types.ts";
+import type {
+  ClimateChartScope,
+  ClimateCompareUnitPayload,
+  ClimateHistoryMetaPayload,
+  ClimateHistoryUnitOptionPayload,
+  HassEntities,
+} from "../../types.ts";
 
 export type MeltemChartMetric = "airflow" | "temp" | "co2" | "voc" | "humidity" | "hrv" | "thermal";
 export type HumidityChartMode = "rh" | "abs";
+export type HouseTempMode = "summary" | "rooms";
+export type HouseAggregateKind = "house_room_avg" | "house_supply_avg" | "house_outdoor_avg";
 export type MeltemChartRange = "6h" | "24h" | "7d" | "30d";
 export type ChartStepMode = "linear" | "step-after";
+
+export const HOUSE_TEMP_AVG_KEY = "house_temp_avg";
+export const HOUSE_SUPPLY_AVG_KEY = "house_supply_avg";
+export const HOUSE_OUTDOOR_TEMP_KEY = "house_outdoor_temp";
 
 export interface ChartPoint {
   readonly t: number;
@@ -60,6 +72,20 @@ export interface ChartSeriesDescriptor {
   readonly dash?: string;
   readonly strokeWidth?: number;
   readonly areaFill?: boolean;
+  /** Identifies synthesized whole-house aggregate/reference curves. */
+  readonly aggregateKind?: HouseAggregateKind;
+}
+
+export interface HistoryFetchSource {
+  readonly key: string;
+  readonly entityId: string;
+}
+
+export interface LiveTempSpread {
+  readonly min: number;
+  readonly max: number;
+  readonly avg: number;
+  readonly count: number;
 }
 
 export interface YDomain {
@@ -508,6 +534,20 @@ export function splitSeriesSegments(points: readonly ChartPoint[]): ChartPoint[]
   return segments;
 }
 
+function _applyBucketEnvelope(
+  pt: ChartPoint,
+  hasEnv: boolean,
+  envMin: number,
+  envMax: number,
+): ChartPoint {
+  if (!hasEnv) return pt;
+  return {
+    ...pt,
+    min: Math.min(pt.v, envMin),
+    max: Math.max(pt.v, envMax),
+  };
+}
+
 function _downsampleContiguousSegment(
   points: readonly ChartPoint[],
   maxBuckets: number,
@@ -527,16 +567,36 @@ function _downsampleContiguousSegment(
     const endIdx = 1 + Math.floor(((b + 1) * innerCount) / bucketCount);
     let minIdx = startIdx;
     let maxIdx = startIdx;
-    for (let i = startIdx + 1; i < endIdx; i += 1) {
-      if (points[i].v < points[minIdx].v) minIdx = i;
-      if (points[i].v > points[maxIdx].v) maxIdx = i;
+    let hasEnv = false;
+    let envMin = Number.POSITIVE_INFINITY;
+    let envMax = Number.NEGATIVE_INFINITY;
+    for (let i = startIdx; i < endIdx; i += 1) {
+      const pt = points[i];
+      if (pt.v < points[minIdx].v) minIdx = i;
+      if (pt.v > points[maxIdx].v) maxIdx = i;
+      if (
+        pt.min !== undefined &&
+        pt.max !== undefined &&
+        Number.isFinite(pt.min) &&
+        Number.isFinite(pt.max)
+      ) {
+        hasEnv = true;
+        if (pt.min < envMin) envMin = pt.min;
+        if (pt.max > envMax) envMax = pt.max;
+      }
     }
     if (minIdx === maxIdx) {
-      out.push(points[minIdx]);
+      out.push(_applyBucketEnvelope(points[minIdx], hasEnv, envMin, envMax));
     } else if (minIdx < maxIdx) {
-      out.push(points[minIdx], points[maxIdx]);
+      out.push(
+        _applyBucketEnvelope(points[minIdx], hasEnv, envMin, envMax),
+        _applyBucketEnvelope(points[maxIdx], hasEnv, envMin, envMax),
+      );
     } else {
-      out.push(points[maxIdx], points[minIdx]);
+      out.push(
+        _applyBucketEnvelope(points[maxIdx], hasEnv, envMin, envMax),
+        _applyBucketEnvelope(points[minIdx], hasEnv, envMin, envMax),
+      );
     }
   }
   out.push(last);
@@ -598,6 +658,38 @@ export function supportsAbsoluteHumidity(meta: ClimateHistoryMetaPayload | null)
   );
 }
 
+/** Return climate units in `meta` with enabled room (extract) temperature sensors. */
+export function houseTempRoomUnits(
+  meta: ClimateHistoryMetaPayload | null,
+): readonly ClimateCompareUnitPayload[] {
+  if (!meta?.found || meta.scope !== "house") return [];
+  return meta.compare_units.filter((u) => Boolean(u.entities.extract_air_temperature));
+}
+
+/** Return true when whole-house temperature view offers both Summary and Rooms modes (`>= 2` temp rooms). */
+export function supportsHouseTempViewSwitch(meta: ClimateHistoryMetaPayload | null): boolean {
+  return houseTempRoomUnits(meta).length >= 2;
+}
+
+/** Return configured units in `house` scope that lack an enabled room temperature sensor. */
+export function excludedHouseTempUnits(
+  meta: ClimateHistoryMetaPayload | null,
+): readonly ClimateHistoryUnitOptionPayload[] {
+  if (!meta?.found || meta.scope !== "house" || meta.available_units.length === 0) return [];
+  const tempKeys = new Set(houseTempRoomUnits(meta).map((u) => u.key));
+  return meta.available_units.filter((u) => !tempKeys.has(u.key));
+}
+
+/** Return true when `metric` in `meta` renders the whole-house temperature view. */
+export function isHouseTemperatureView(
+  metric: MeltemChartMetric,
+  meta: ClimateHistoryMetaPayload | null,
+): boolean {
+  return Boolean(
+    meta?.found && meta.scope === "house" && metric === "temp" && meta.compare_units.length > 0,
+  );
+}
+
 /** Return true when `metric` in `meta` renders one comparison curve per room. */
 export function isMultiRoomComparison(
   metric: MeltemChartMetric,
@@ -609,6 +701,19 @@ export function isMultiRoomComparison(
       _isMultiRoomMetric(metric) &&
       meta.compare_units.length > 0,
   );
+}
+
+/** Return series keys that should start hidden for a clean initial Y-axis scale. */
+export function defaultHiddenSeries(
+  metric: MeltemChartMetric,
+  meta: ClimateHistoryMetaPayload | null,
+  houseTempMode: HouseTempMode = "summary",
+): readonly string[] {
+  if (!isHouseTemperatureView(metric, meta) || houseTempMode !== "rooms") return [];
+  if (!meta) return [];
+  const hasRoomTemp = meta.compare_units.some((u) => Boolean(u.entities.extract_air_temperature));
+  const hasOutdoor = meta.compare_units.some((u) => Boolean(u.entities.outdoor_air_temperature));
+  return hasRoomTemp && hasOutdoor ? [HOUSE_OUTDOOR_TEMP_KEY] : [];
 }
 
 /** Resolve the underlying Home Assistant entity ID for a series descriptor. */
@@ -638,15 +743,142 @@ function _compareEntityKeyForMetric(
   }
 }
 
+function _houseTempSeries(
+  meta: ClimateHistoryMetaPayload,
+  houseTempMode: HouseTempMode,
+): ChartSeriesDescriptor[] {
+  const compareUnits = meta.compare_units;
+  const tempRooms = compareUnits.filter((u) => Boolean(u.entities.extract_air_temperature));
+  const supplyRooms = compareUnits.filter((u) => Boolean(u.entities.supply_air_temperature));
+  const outdoorRooms = compareUnits.filter((u) => Boolean(u.entities.outdoor_air_temperature));
+  const supplyLabelKey = supplyRooms.length >= 2 ? "series_house_supply_avg" : "supply";
+  const singleSupplyEid =
+    supplyRooms.length === 1 ? supplyRooms[0].entities.supply_air_temperature : undefined;
+  const singleOutdoorEid =
+    outdoorRooms.length === 1 ? outdoorRooms[0].entities.outdoor_air_temperature : undefined;
+  const out: ChartSeriesDescriptor[] = [];
+
+  if (tempRooms.length >= 2 && houseTempMode === "summary") {
+    out.push({
+      key: HOUSE_TEMP_AVG_KEY,
+      labelKey: "series_house_room_avg",
+      color: "var(--mc-color-extract, var(--mv-extract-color, #f57c00))",
+      strokeWidth: 2.5,
+      aggregateKind: "house_room_avg",
+    });
+    if (supplyRooms.length > 0) {
+      out.push({
+        key: HOUSE_SUPPLY_AVG_KEY,
+        labelKey: supplyLabelKey,
+        entityId: singleSupplyEid,
+        color: "var(--mc-color-supply, var(--mv-supply-color, #0288d1))",
+        strokeWidth: 2,
+        aggregateKind: "house_supply_avg",
+      });
+    }
+    if (outdoorRooms.length > 0) {
+      out.push({
+        key: HOUSE_OUTDOOR_TEMP_KEY,
+        labelKey: "outdoor_air",
+        entityId: singleOutdoorEid,
+        color: "var(--mc-color-outdoor, var(--mv-outdoor-color, #26a69a))",
+        dash: "5 4",
+        strokeWidth: 2,
+        aggregateKind: "house_outdoor_avg",
+      });
+    }
+    return out;
+  }
+
+  if (tempRooms.length === 1) {
+    const only = tempRooms[0];
+    out.push({
+      key: `room_${only.key}`,
+      labelText: only.name,
+      entityId: only.entities.extract_air_temperature,
+      unitKey: only.key,
+      liveFallback: only.live.extract_air_temperature ?? null,
+      color: "var(--mc-color-extract, var(--mv-extract-color, #f57c00))",
+      strokeWidth: 2.3,
+    });
+    if (supplyRooms.length > 0) {
+      out.push({
+        key: HOUSE_SUPPLY_AVG_KEY,
+        labelKey: supplyLabelKey,
+        entityId: singleSupplyEid,
+        color: "var(--mc-color-supply, var(--mv-supply-color, #0288d1))",
+        strokeWidth: 2,
+        aggregateKind: "house_supply_avg",
+      });
+    }
+    if (outdoorRooms.length > 0) {
+      out.push({
+        key: HOUSE_OUTDOOR_TEMP_KEY,
+        labelKey: "outdoor_air",
+        entityId: singleOutdoorEid,
+        color: "var(--mc-color-outdoor, var(--mv-outdoor-color, #26a69a))",
+        dash: "5 4",
+        strokeWidth: 2,
+        aggregateKind: "house_outdoor_avg",
+      });
+    }
+    return out;
+  }
+
+  for (let idx = 0; idx < compareUnits.length; idx += 1) {
+    const unit = compareUnits[idx];
+    const eid = unit.entities.extract_air_temperature;
+    if (!eid) continue;
+    const pal = _MULTI_ROOM_PALETTE[idx % _MULTI_ROOM_PALETTE.length];
+    const dash = idx >= _MULTI_ROOM_PALETTE.length ? (pal.dash ? "2 2 6 2" : "5 3") : pal.dash;
+    out.push({
+      key: `room_${unit.key}`,
+      labelText: unit.name,
+      entityId: eid,
+      unitKey: unit.key,
+      liveFallback: unit.live.extract_air_temperature ?? null,
+      color: pal.color,
+      dash,
+      strokeWidth: 2.2,
+    });
+  }
+  if (tempRooms.length === 0 && supplyRooms.length > 0) {
+    out.push({
+      key: HOUSE_SUPPLY_AVG_KEY,
+      labelKey: supplyLabelKey,
+      entityId: singleSupplyEid,
+      color: "var(--mc-color-supply, var(--mv-supply-color, #0288d1))",
+      strokeWidth: 2,
+      aggregateKind: "house_supply_avg",
+    });
+  }
+  if (outdoorRooms.length > 0) {
+    out.push({
+      key: HOUSE_OUTDOOR_TEMP_KEY,
+      labelKey: "outdoor_air",
+      entityId: singleOutdoorEid,
+      color: "var(--mc-color-outdoor, var(--mv-outdoor-color, #26a69a))",
+      dash: "5 4",
+      strokeWidth: 1.9,
+      aggregateKind: "house_outdoor_avg",
+    });
+  }
+  return out;
+}
+
 /** Return the series descriptors backed by enabled entities in `meta`. */
 export function seriesForMetric(
   metric: MeltemChartMetric,
   meta: ClimateHistoryMetaPayload | null,
   humidityMode: HumidityChartMode = "rh",
+  houseTempMode: HouseTempMode = "summary",
 ): ChartSeriesDescriptor[] {
   if (!meta?.found) return [];
   const useAbs = metric === "humidity" && humidityMode === "abs" && supportsAbsoluteHumidity(meta);
   if (meta.scope === "house" && meta.compare_units.length > 0 && _isMultiRoomMetric(metric)) {
+    if (metric === "temp") {
+      return _houseTempSeries(meta, houseTempMode);
+    }
     const compareUnits = meta.compare_units;
     const out: ChartSeriesDescriptor[] = [];
     for (let idx = 0; idx < compareUnits.length; idx += 1) {
@@ -673,6 +905,48 @@ export function seriesForMetric(
     return _ABS_HUMIDITY_SERIES_DEFS.filter((s) => Boolean(meta.entities[s.key]));
   }
   return _METRIC_SERIES_DEFS[metric].filter((s) => Boolean(meta.entities[s.key]));
+}
+
+/**
+ * Return the raw Recorder fetch sources `{ key, entityId }` for `metric`.
+ * In whole-house temperature mode this fetches all per-unit extract, supply, and
+ * outdoor sensors in one batch so switching between Summary and Rooms is instant.
+ */
+export function historyFetchSourcesForMetric(
+  metric: MeltemChartMetric,
+  meta: ClimateHistoryMetaPayload | null,
+  humidityMode: HumidityChartMode = "rh",
+): HistoryFetchSource[] {
+  if (!meta?.found) return [];
+  if (isHouseTemperatureView(metric, meta)) {
+    const sources: HistoryFetchSource[] = [];
+    for (const unit of meta.compare_units) {
+      if (unit.entities.extract_air_temperature) {
+        sources.push({ key: `room_${unit.key}`, entityId: unit.entities.extract_air_temperature });
+      }
+      if (unit.entities.supply_air_temperature) {
+        sources.push({
+          key: `supply_${unit.key}`,
+          entityId: unit.entities.supply_air_temperature,
+        });
+      }
+      if (unit.entities.outdoor_air_temperature) {
+        sources.push({
+          key: `outdoor_${unit.key}`,
+          entityId: unit.entities.outdoor_air_temperature,
+        });
+      }
+    }
+    return sources;
+  }
+  const out: HistoryFetchSource[] = [];
+  for (const descriptor of seriesForMetric(metric, meta, humidityMode)) {
+    const eid = seriesEntityId(descriptor, meta);
+    if (eid) {
+      out.push({ key: descriptor.key, entityId: eid });
+    }
+  }
+  return out;
 }
 
 /** Return all metric tabs that have at least one enabled entity in `meta`. */
@@ -722,9 +996,8 @@ function _firstEntityDisplayUnit(
   humidityMode: HumidityChartMode,
 ): string | null {
   if (!meta || !states) return null;
-  for (const s of seriesForMetric(metric, meta, humidityMode)) {
-    const eid = seriesEntityId(s, meta);
-    const rawUnit = eid ? states[eid]?.attributes?.unit_of_measurement : undefined;
+  for (const src of historyFetchSourcesForMetric(metric, meta, humidityMode)) {
+    const rawUnit = states[src.entityId]?.attributes?.unit_of_measurement;
     if (typeof rawUnit === "string" && rawUnit.trim()) {
       return rawUnit.trim();
     }
@@ -814,7 +1087,66 @@ function _resolveEntityLive(
   return { value: null, unavailable: unavailableFallback };
 }
 
-/** Resolve live reading for one series descriptor (single-room or multi-room compare). */
+function _aggregateEntityKey(kind: HouseAggregateKind): string {
+  switch (kind) {
+    case "house_room_avg":
+      return "extract_air_temperature";
+    case "house_supply_avg":
+      return "supply_air_temperature";
+    case "house_outdoor_avg":
+      return "outdoor_air_temperature";
+  }
+}
+
+/** Resolve live reading for one unit's entity key in `compare_units`. */
+export function resolveCompareUnitLiveValue(
+  unit: ClimateCompareUnitPayload,
+  entityKey: string,
+  states: HassEntities | undefined,
+  metric: MeltemChartMetric,
+  displayUnit?: string,
+): LiveValueResult {
+  return _resolveEntityLive(
+    unit.entities[entityKey],
+    states,
+    unit.live[entityKey],
+    metric,
+    displayUnit,
+    !unit.available,
+  );
+}
+
+/** Compute live indoor extract temperature min, max, and average across climate units. */
+export function liveHouseRoomTempSpread(
+  meta: ClimateHistoryMetaPayload | null,
+  states: HassEntities | undefined,
+  displayUnit?: string,
+): LiveTempSpread | null {
+  const units = houseTempRoomUnits(meta);
+  let count = 0;
+  let sum = 0;
+  let min = Number.POSITIVE_INFINITY;
+  let max = Number.NEGATIVE_INFINITY;
+  for (const unit of units) {
+    const res = resolveCompareUnitLiveValue(
+      unit,
+      "extract_air_temperature",
+      states,
+      "temp",
+      displayUnit,
+    );
+    if (!res.unavailable && res.value !== null && Number.isFinite(res.value)) {
+      count += 1;
+      sum += res.value;
+      if (res.value < min) min = res.value;
+      if (res.value > max) max = res.value;
+    }
+  }
+  if (count === 0) return null;
+  return { min, max, avg: sum / count, count };
+}
+
+/** Resolve live reading for one series descriptor (single-room, compare, or house aggregate). */
 export function resolveSeriesLiveValue(
   descriptor: ChartSeriesDescriptor,
   states: HassEntities | undefined,
@@ -822,6 +1154,26 @@ export function resolveSeriesLiveValue(
   metric: MeltemChartMetric,
   displayUnit?: string,
 ): LiveValueResult {
+  if (descriptor.aggregateKind && meta?.compare_units) {
+    const entityKey = _aggregateEntityKey(descriptor.aggregateKind);
+    let count = 0;
+    let sum = 0;
+    let anyUnavailable = false;
+    for (const unit of meta.compare_units) {
+      if (!unit.entities[entityKey]) continue;
+      const res = resolveCompareUnitLiveValue(unit, entityKey, states, metric, displayUnit);
+      if (res.unavailable) {
+        anyUnavailable = true;
+      } else if (res.value !== null && Number.isFinite(res.value)) {
+        count += 1;
+        sum += res.value;
+      }
+    }
+    if (count > 0) {
+      return { value: sum / count, unavailable: false };
+    }
+    return { value: null, unavailable: anyUnavailable || meta.available === false };
+  }
   const fallback =
     descriptor.liveFallback !== undefined ? descriptor.liveFallback : meta?.live?.[descriptor.key];
   const unit = descriptor.unitKey
@@ -1555,6 +1907,23 @@ export function formatChartValue(
   return formatPercent(value, 0, lang);
 }
 
+/** Format a compact temperature range (`18.4–23.0 °C`, `−4.0 – −1.0 °C`, or single value when equal). */
+export function formatCompactTempRange(
+  lo: number,
+  hi: number,
+  lang: string,
+  displayUnit?: string,
+  collapseEqual = true,
+): string {
+  const loFmt = formatChartValue("temp", lo, lang, displayUnit);
+  const hiFmt = formatChartValue("temp", hi, lang, displayUnit);
+  if (Math.abs(hi - lo) < 0.05 || loFmt === hiFmt) {
+    return collapseEqual ? hiFmt : "";
+  }
+  const sep = hiFmt.startsWith("−") ? " – " : "–";
+  return `${formatDecimal(lo, 1, lang)}${sep}${hiFmt}`;
+}
+
 /** Format a signed airflow balance, temperature delta, or moisture delta (`+5\u00a0m³/h`, `−1.4\u00a0°C`, `−2.1\u00a0g/m³`). */
 export function formatSignedChartDelta(
   metric: "airflow" | "temp" | "abs_humidity",
@@ -1740,6 +2109,91 @@ export function formatTooltipTime(
     return formatDateTime(tsMs, _TOOLTIP_CROSS_DAY_OPTS, lang);
   }
   return formatDateTime(tsMs, _TOOLTIP_TIME_OPTS, lang);
+}
+
+/**
+ * Aggregate multiple sorted time series into a gap-aware mean curve with an
+ * optional cross-series `[min, max]` spread envelope (populated only where at
+ * least two series have concurrent finite readings).
+ */
+export function aggregateTimeSeries(
+  seriesList: ReadonlyArray<readonly ChartPoint[]>,
+  includeSpreadBand = false,
+): ChartPoint[] {
+  const nonEmpty = seriesList.filter((pts) => pts.length > 0);
+  if (nonEmpty.length === 0) return [];
+  if (nonEmpty.length === 1) {
+    return nonEmpty[0].map((pt) => {
+      if (!includeSpreadBand) return { ...pt };
+      const clean: ChartPoint = {
+        t: pt.t,
+        v: pt.v,
+        ...(pt.gapBefore ? { gapBefore: true } : {}),
+        ...(pt.gapAfter ? { gapAfter: true } : {}),
+      };
+      return clean;
+    });
+  }
+
+  const tsSet = new Set<number>();
+  for (const pts of nonEmpty) {
+    for (const pt of pts) {
+      if (Number.isFinite(pt.t)) tsSet.add(pt.t);
+    }
+  }
+  const timestamps = Array.from(tsSet).sort((a, b) => a - b);
+  const out: ChartPoint[] = [];
+  let sawGap = false;
+
+  for (const ts of timestamps) {
+    let count = 0;
+    let sum = 0;
+    let lo = Number.POSITIVE_INFINITY;
+    let hi = Number.NEGATIVE_INFINITY;
+    for (const pts of nonEmpty) {
+      const val = interpolateSeriesAtTimestamp(pts, ts, false, "linear");
+      if (val !== null && Number.isFinite(val)) {
+        count += 1;
+        sum += val;
+        if (val < lo) lo = val;
+        if (val > hi) hi = val;
+      }
+    }
+    if (count === 0) {
+      sawGap = true;
+      continue;
+    }
+    if (out.length > 0 && !sawGap) {
+      const midTs = (out[out.length - 1].t + ts) / 2;
+      const anyAtMid = nonEmpty.some(
+        (pts) => interpolateSeriesAtTimestamp(pts, midTs, false, "linear") !== null,
+      );
+      if (!anyAtMid) {
+        sawGap = true;
+      }
+    }
+    const mean = sum / count;
+    const pt: ChartPoint = {
+      t: ts,
+      v: mean,
+      ...(includeSpreadBand && count >= 2 ? { min: lo, max: hi } : {}),
+      ...(out.length > 0 && sawGap ? { gapBefore: true } : {}),
+    };
+    out.push(pt);
+    sawGap = false;
+  }
+
+  if (
+    out.length > 0 &&
+    (sawGap || nonEmpty.every((pts) => Boolean(pts[pts.length - 1].gapAfter)))
+  ) {
+    const lastIdx = out.length - 1;
+    out[lastIdx] = { ...out[lastIdx], gapAfter: true };
+  }
+
+  return out.length > MAX_DOWNSAMPLE_BUCKETS * 2
+    ? downsampleSeries(out, MAX_DOWNSAMPLE_BUCKETS)
+    : out;
 }
 
 export function mergeAnchorTimeline(
