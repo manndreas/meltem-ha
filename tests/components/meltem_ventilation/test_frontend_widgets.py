@@ -930,7 +930,7 @@ class TestHouseAndCrossVentilationWidgets:
                 == "unbalanced"
             )
 
-        # Shared airflow distribution parity vectors matching frontend/tests/cross_vent_card.test.ts.
+        # Shared airflow distribution parity vectors matching frontend/tests/cross_vent_logic.test.ts.
         assert _distribute_airflow(91, [97, 100]) == [45, 46]
         assert _distribute_airflow(91, [100, 97]) == [46, 45]
         assert _distribute_airflow(100, [97, 97, 97]) == [34, 33, 33]

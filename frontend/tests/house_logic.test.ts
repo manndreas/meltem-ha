@@ -1,0 +1,1193 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  collectIntensiveTargets,
+  collectPresetModeTargets,
+  collectSensorModeTargets,
+  computeActiveHousePreset,
+  computeBalanceGauge,
+  computeHouseAirflowCapacity,
+  computeHouseCardTone,
+  computeHouseFilterSoon,
+  computeHouseIntensiveState,
+  computeHouseSensorState,
+  computeHouseStatusPill,
+  computeHouseWriteStatus,
+  defaultHouseCustomAirflow,
+  HOUSE_QUICK_PRESETS,
+  hasAnyHouseIntensive,
+  hasIntensiveCapableUnits,
+  hasSensorCapableUnits,
+  housePresetLabel,
+  resolveHouseAirflowCap,
+  resolveHouseAirflowTarget,
+  sortHouseAlerts,
+} from "../src/cards/house/house-logic.ts";
+import { isSensorControlledOperationMode, planSensorReturn } from "../src/cards/shared.ts";
+import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
+import { HOUSE_CARD_I18N } from "../src/generated/i18n/house.ts";
+import type { AlertItemPayload } from "../src/types.ts";
+import {
+  makeActiveCrossVentilation,
+  makeAlertItem,
+  makeHousePayload,
+  makeHouseUnit,
+} from "./helpers/fixtures.ts";
+import {
+  makeHouseWithUnits,
+  makeMixedSensorHousePayload,
+  makePlainOnlyHousePayload,
+} from "./helpers/house_card.ts";
+
+describe("house-logic pure helpers", () => {
+  const enHouse = HOUSE_CARD_I18N.en;
+
+  const enCommon = COMMON_UI_I18N.en;
+
+  const deHouse = HOUSE_CARD_I18N.de;
+
+  const deCommon = COMMON_UI_I18N.de;
+
+  it("resolves airflow caps and default custom airflow across valid, incomplete, negative, and non-finite inputs", () => {
+    expect(resolveHouseAirflowCap(makeHousePayload({ max_common_airflow: 97 }))).toBe(97);
+    expect(resolveHouseAirflowCap(makeHousePayload({ max_common_airflow: 96.6 }))).toBe(97);
+    expect(resolveHouseAirflowCap(makeHousePayload({ max_common_airflow: 0 }))).toBe(100);
+    expect(resolveHouseAirflowCap(makeHousePayload({ max_common_airflow: -5 }))).toBe(100);
+    expect(resolveHouseAirflowCap(makeHousePayload({ max_common_airflow: 0.4 }))).toBe(100);
+    expect(resolveHouseAirflowCap(makeHousePayload({ max_common_airflow: Number.NaN }))).toBe(100);
+    expect(
+      resolveHouseAirflowCap(makeHousePayload({ max_common_airflow: Number.POSITIVE_INFINITY })),
+    ).toBe(100);
+
+    expect(defaultHouseCustomAirflow(makeHousePayload())).toBe(35);
+    expect(
+      defaultHouseCustomAirflow(
+        makeHousePayload({ total_supply_air_flow: 0, total_extract_air_flow: 0 }),
+      ),
+    ).toBe(35);
+    expect(defaultHouseCustomAirflow(makeHousePayload({ totals_complete: false }))).toBe(35);
+    expect(
+      defaultHouseCustomAirflow(
+        makeHousePayload({ totals_complete: false, max_common_airflow: 20 }),
+      ),
+    ).toBe(20);
+    expect(
+      defaultHouseCustomAirflow(
+        makeHousePayload({
+          totals_complete: true,
+          total_supply_air_flow: Number.POSITIVE_INFINITY,
+          total_extract_air_flow: 60,
+        }),
+      ),
+    ).toBe(35);
+    expect(
+      defaultHouseCustomAirflow(
+        makeHousePayload({
+          totals_complete: true,
+          configured_unit_count: 2,
+          total_supply_air_flow: -10,
+          total_extract_air_flow: 120,
+        }),
+      ),
+    ).toBe(30);
+    expect(
+      defaultHouseCustomAirflow(
+        makeHousePayload({ totals_complete: false, max_common_airflow: 0.4 }),
+      ),
+    ).toBe(35);
+  });
+
+  it("computes quick preset metadata, localized labels, and unanimous active presets", () => {
+    expect(HOUSE_QUICK_PRESETS.map((p) => p.option)).toEqual(["low", "medium", "high"]);
+    expect(housePresetLabel("off", enHouse, enCommon)).toBe("All off");
+    expect(housePresetLabel("low", enHouse, enCommon)).toBe("Low");
+    expect(housePresetLabel("medium", enHouse, enCommon)).toBe("Medium");
+    expect(housePresetLabel("high", enHouse, enCommon)).toBe("High");
+
+    expect(isSensorControlledOperationMode("humidity_control")).toBe(true);
+    expect(isSensorControlledOperationMode("co2_control")).toBe(true);
+    expect(isSensorControlledOperationMode("automatic")).toBe(true);
+    expect(isSensorControlledOperationMode("manual")).toBe(false);
+    expect(isSensorControlledOperationMode(null)).toBe(false);
+
+    expect(computeActiveHousePreset(makeHousePayload())).toBe("medium");
+    expect(computeActiveHousePreset(makeHousePayload({ configured_unit_count: 0 }))).toBeNull();
+    expect(computeActiveHousePreset(makeHousePayload({ gateway_connected: false }))).toBeNull();
+    expect(
+      computeActiveHousePreset(
+        makeHouseWithUnits([
+          makeHouseUnit({ key: "slave_2", name: "Living", preset_mode: "high" }),
+          makeHouseUnit({ key: "slave_3", name: "Bath", preset_mode: "high" }),
+        ]),
+      ),
+    ).toBe("high");
+
+    // Mixed presets and partial outages never claim a unanimous preset or All Off.
+    expect(
+      computeActiveHousePreset(
+        makeHouseWithUnits([
+          makeHouseUnit({ key: "slave_2", name: "Living", preset_mode: "low" }),
+          makeHouseUnit({ key: "slave_3", name: "Bath", preset_mode: "high" }),
+        ]),
+      ),
+    ).toBeNull();
+    expect(
+      computeActiveHousePreset(
+        makeHouseWithUnits([
+          makeHouseUnit({ key: "slave_2", name: "Living", preset_mode: "low" }),
+          makeHouseUnit({ key: "slave_3", name: "Bedroom", available: false }),
+          makeHouseUnit({ key: "slave_4", name: "Bath", preset_mode: "low" }),
+        ]),
+      ),
+    ).toBeNull();
+
+    // Genuine All Off (unit-level and zero-flow summary fallback).
+    expect(
+      computeActiveHousePreset(
+        makeHouseWithUnits([
+          makeHouseUnit({
+            key: "slave_2",
+            name: "Living",
+            operation_mode: "off",
+            supply_air_flow: 0,
+            extract_air_flow: 0,
+          }),
+        ]),
+      ),
+    ).toBe("off");
+    expect(
+      computeActiveHousePreset(
+        makeHousePayload({
+          units: [],
+          total_supply_air_flow: 0,
+          total_extract_air_flow: 0,
+        }),
+      ),
+    ).toBe("off");
+    expect(computeActiveHousePreset(makeHousePayload({ units: [] }))).toBeNull();
+  });
+
+  it("excludes intensive, sensor, cross-vent, one-sided, and stale-preset units from active house presets", () => {
+    expect(
+      computeActiveHousePreset(
+        makeHouseWithUnits([
+          makeHouseUnit({
+            key: "slave_2",
+            name: "Living",
+            operation_mode: "off",
+            intensive_active: true,
+            supply_air_flow: 97,
+            extract_air_flow: 97,
+          }),
+          makeHouseUnit({
+            key: "slave_3",
+            name: "Bath",
+            operation_mode: "off",
+            intensive_active: true,
+            supply_air_flow: 97,
+            extract_air_flow: 97,
+          }),
+        ]),
+      ),
+    ).toBeNull();
+    expect(
+      computeActiveHousePreset(
+        makeHouseWithUnits(
+          [
+            makeHouseUnit({
+              key: "slave_2",
+              name: "Living",
+              operation_mode: "humidity_control",
+              preset_mode: null,
+              supply_air_flow: 0,
+              extract_air_flow: 0,
+            }),
+          ],
+          { total_supply_air_flow: 0, total_extract_air_flow: 0 },
+        ),
+      ),
+    ).toBeNull();
+    expect(
+      computeActiveHousePreset(
+        makeHouseWithUnits([
+          makeHouseUnit({
+            key: "slave_2",
+            name: "Living",
+            operation_mode: "automatic",
+            preset_mode: "medium",
+          }),
+          makeHouseUnit({
+            key: "slave_3",
+            name: "Bedroom",
+            operation_mode: "humidity_control",
+            preset_mode: "medium",
+          }),
+        ]),
+      ),
+    ).toBeNull();
+    expect(
+      computeActiveHousePreset(
+        makeHousePayload({
+          units: [],
+          total_supply_air_flow: 0,
+          total_extract_air_flow: 0,
+          active_cross_ventilation: makeActiveCrossVentilation({
+            active: true,
+            supply_units: ["Living"],
+            extract_units: ["Bath"],
+            supply_flow: 40,
+            extract_flow: 40,
+          }),
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      computeActiveHousePreset(
+        makeHouseWithUnits([
+          makeHouseUnit({
+            key: "slave_2",
+            name: "Living",
+            operation_mode: "manual",
+            preset_mode: "medium",
+            supply_air_flow: 40,
+            extract_air_flow: 0,
+          }),
+          makeHouseUnit({
+            key: "slave_3",
+            name: "Bath",
+            operation_mode: "manual",
+            preset_mode: "medium",
+            supply_air_flow: 0,
+            extract_air_flow: 40,
+          }),
+        ]),
+      ),
+    ).toBeNull();
+    expect(
+      computeActiveHousePreset(
+        makeHouseWithUnits([
+          makeHouseUnit({
+            key: "slave_2",
+            name: "Living",
+            operation_mode: "manual",
+            preset_mode: "medium",
+            supply_air_flow: 35,
+            extract_air_flow: 35,
+          }),
+          makeHouseUnit({
+            key: "slave_3",
+            name: "Bath",
+            operation_mode: "manual",
+            preset_mode: "medium",
+            supply_air_flow: 0,
+            extract_air_flow: 40,
+          }),
+        ]),
+      ),
+    ).toBeNull();
+    expect(
+      computeActiveHousePreset(
+        makeHouseWithUnits([
+          makeHouseUnit({
+            key: "slave_2",
+            name: "Living",
+            operation_mode: "off",
+            preset_mode: "low",
+            supply_air_flow: 0,
+            extract_air_flow: 0,
+          }),
+          makeHouseUnit({
+            key: "slave_3",
+            name: "Bath",
+            operation_mode: "manual",
+            preset_mode: "low",
+            supply_air_flow: 20,
+            extract_air_flow: 20,
+          }),
+        ]),
+      ),
+    ).toBeNull();
+    expect(
+      computeActiveHousePreset(
+        makeHouseWithUnits([
+          makeHouseUnit({
+            key: "slave_2",
+            name: "Living",
+            operation_mode: "unbalanced",
+            preset_mode: "medium",
+            supply_air_flow: 0,
+            extract_air_flow: 40,
+          }),
+          makeHouseUnit({
+            key: "slave_3",
+            name: "Bath",
+            operation_mode: "manual",
+            preset_mode: "medium",
+          }),
+        ]),
+      ),
+    ).toBeNull();
+  });
+
+  it("collects preset and intensive targets while filtering offline, blank, and already-matching units", () => {
+    const base = makeHousePayload();
+    expect(hasIntensiveCapableUnits(base)).toBe(true);
+    expect(
+      hasIntensiveCapableUnits(
+        makeHousePayload({
+          units: [makeHouseUnit({ key: "slave_2", name: "Living", intensive_entity_id: null })],
+        }),
+      ),
+    ).toBe(false);
+    expect(collectPresetModeTargets(base).map((t) => t.entityId)).toEqual([
+      "select.slave_2_preset_mode",
+      "select.slave_3_preset_mode",
+      "select.slave_4_preset_mode",
+    ]);
+    expect(collectIntensiveTargets(base, true).map((t) => t.entityId)).toEqual([
+      "switch.slave_2_intensive",
+      "switch.slave_3_intensive",
+      "switch.slave_4_intensive",
+    ]);
+
+    const offlineGw = makeHousePayload({ gateway_connected: false });
+    expect(collectPresetModeTargets(offlineGw)).toEqual([]);
+    expect(collectIntensiveTargets(offlineGw, true)).toEqual([]);
+
+    const partialOutage = makeHousePayload({
+      available_unit_count: 2,
+      units: [
+        makeHouseUnit({ key: "slave_2", name: "Living", available: true }),
+        makeHouseUnit({ key: "slave_3", name: "Bedroom", available: false }),
+        makeHouseUnit({ key: "slave_4", name: "Bath", available: true }),
+      ],
+    });
+    expect(collectPresetModeTargets(partialOutage)).toEqual([
+      { entityId: "select.slave_2_preset_mode", unitName: "Living" },
+      { entityId: "select.slave_4_preset_mode", unitName: "Bath" },
+    ]);
+    expect(collectIntensiveTargets(partialOutage, true).map((t) => t.entityId)).toEqual([
+      "switch.slave_2_intensive",
+      "switch.slave_4_intensive",
+    ]);
+
+    // Whitespace-only IDs are ignored and surrounding whitespace is trimmed.
+    const whitespaceIds = makeHouseWithUnits([
+      makeHouseUnit({
+        key: "slave_2",
+        name: "Living",
+        preset_mode_entity_id: " select.living_preset ",
+        intensive_entity_id: "   ",
+      }),
+      makeHouseUnit({
+        key: "slave_3",
+        name: "Bath",
+        preset_mode_entity_id: "   ",
+        intensive_entity_id: null,
+      }),
+    ]);
+    expect(hasIntensiveCapableUnits(whitespaceIds)).toBe(false);
+    expect(collectIntensiveTargets(whitespaceIds, true)).toEqual([]);
+    expect(collectPresetModeTargets(whitespaceIds)).toEqual([
+      { entityId: "select.living_preset", unitName: "Living" },
+    ]);
+
+    // Intensive state classification and smart deduplication (keeping unknown `null` units targeted).
+    expect(hasAnyHouseIntensive(base)).toBe(false);
+    expect(computeHouseIntensiveState(base)).toMatchObject({
+      state: "none",
+      activeCount: 0,
+      allOnlineActive: false,
+    });
+
+    const partialIntensive = makeHousePayload({
+      units: [
+        makeHouseUnit({ key: "slave_2", name: "Living", intensive_active: true }),
+        makeHouseUnit({ key: "slave_3", name: "Bedroom", intensive_active: false }),
+        makeHouseUnit({ key: "slave_4", name: "Bath", intensive_active: false }),
+      ],
+    });
+    expect(hasAnyHouseIntensive(partialIntensive)).toBe(true);
+    expect(computeHouseIntensiveState(partialIntensive)).toMatchObject({
+      state: "partial",
+      activeCount: 1,
+      onlineCapableCount: 3,
+      allOnlineActive: false,
+    });
+    expect(collectIntensiveTargets(partialIntensive, true).map((t) => t.entityId)).toEqual([
+      "switch.slave_3_intensive",
+      "switch.slave_4_intensive",
+    ]);
+
+    const mixedUnknownIntensive = makeHousePayload({
+      units: [
+        makeHouseUnit({ key: "slave_2", name: "Living", intensive_active: true }),
+        makeHouseUnit({ key: "slave_3", name: "Bedroom", intensive_active: false }),
+        makeHouseUnit({ key: "slave_4", name: "Bath", intensive_active: null }),
+      ],
+    });
+    expect(collectIntensiveTargets(mixedUnknownIntensive, false).map((t) => t.entityId)).toEqual([
+      "switch.slave_2_intensive",
+      "switch.slave_4_intensive",
+    ]);
+    expect(collectIntensiveTargets(mixedUnknownIntensive, true).map((t) => t.entityId)).toEqual([
+      "switch.slave_3_intensive",
+      "switch.slave_4_intensive",
+    ]);
+
+    const onlineIntensiveOneOffline = makeHousePayload({
+      available_unit_count: 2,
+      units: [
+        makeHouseUnit({ key: "slave_2", name: "Living", intensive_active: true }),
+        makeHouseUnit({ key: "slave_3", name: "Bedroom", available: false }),
+        makeHouseUnit({ key: "slave_4", name: "Bath", intensive_active: true }),
+      ],
+    });
+    expect(computeHouseIntensiveState(onlineIntensiveOneOffline)).toMatchObject({
+      state: "partial",
+      activeCount: 2,
+      onlineCapableCount: 2,
+      allOnlineActive: true,
+    });
+    expect(
+      collectIntensiveTargets(onlineIntensiveOneOffline, false).map((t) => t.entityId),
+    ).toEqual(["switch.slave_2_intensive", "switch.slave_4_intensive"]);
+
+    const allIntensive = makeHouseWithUnits([
+      makeHouseUnit({ key: "slave_2", name: "Living", intensive_active: true }),
+      makeHouseUnit({ key: "slave_3", name: "Bath", intensive_active: true }),
+    ]);
+    expect(computeHouseIntensiveState(allIntensive).state).toBe("all");
+  });
+
+  it("resolves airflow service targets safely across gateway, partial outage, and missing device IDs", () => {
+    const base = makeHousePayload();
+    expect(resolveHouseAirflowTarget(base)).toEqual({
+      target: { device_id: "dev_gateway" },
+      targetCount: 3,
+    });
+    expect(resolveHouseAirflowTarget(makeHousePayload({ gateway_device_id: null }))).toEqual({
+      target: { device_id: ["dev_slave_2", "dev_slave_3", "dev_slave_4"] },
+      targetCount: 3,
+    });
+    expect(
+      resolveHouseAirflowTarget(
+        makeHouseWithUnits(
+          [
+            makeHouseUnit({ key: "slave_2", name: "Living", device_id: " dev_living " }),
+            makeHouseUnit({ key: "slave_3", name: "Bath", device_id: "   " }),
+          ],
+          { gateway_device_id: "   " },
+        ),
+      ),
+    ).toEqual({
+      target: { device_id: ["dev_living"] },
+      targetCount: 1,
+    });
+
+    // Partial outage targets only online units and never falls back to gateway_device_id.
+    expect(
+      resolveHouseAirflowTarget(
+        makeHousePayload({
+          available_unit_count: 2,
+          units: [
+            makeHouseUnit({ key: "slave_2", name: "Living", available: true }),
+            makeHouseUnit({ key: "slave_3", name: "Bedroom", available: false }),
+            makeHouseUnit({ key: "slave_4", name: "Bath", available: true }),
+          ],
+        }),
+      ),
+    ).toEqual({
+      target: { device_id: ["dev_slave_2", "dev_slave_4"] },
+      targetCount: 2,
+    });
+    expect(
+      resolveHouseAirflowTarget(
+        makeHouseWithUnits(
+          [
+            makeHouseUnit({ key: "slave_2", name: "Living", available: true, device_id: null }),
+            makeHouseUnit({ key: "slave_3", name: "Bath", available: false }),
+          ],
+          { gateway_device_id: "dev_gateway" },
+        ),
+      ),
+    ).toBeNull();
+    // Offline unit inside units[] forces per-unit targeting even if aggregate counts disagree.
+    expect(
+      resolveHouseAirflowTarget(
+        makeHousePayload({
+          gateway_device_id: "dev_gateway",
+          configured_unit_count: 2,
+          available_unit_count: 2,
+          units: [
+            makeHouseUnit({ key: "slave_2", name: "Living", available: true }),
+            makeHouseUnit({ key: "slave_3", name: "Bath", available: false }),
+          ],
+        }),
+      ),
+    ).toEqual({ target: { device_id: ["dev_slave_2"] }, targetCount: 1 });
+
+    // Offline gateway, zero/NaN available units, or all units missing device_id yield null.
+    expect(resolveHouseAirflowTarget(makeHousePayload({ gateway_connected: false }))).toBeNull();
+    expect(resolveHouseAirflowTarget(makeHousePayload({ available_unit_count: 0 }))).toBeNull();
+    expect(
+      resolveHouseAirflowTarget(
+        makeHousePayload({ available_unit_count: Number.NaN, configured_unit_count: 3 }),
+      ),
+    ).toBeNull();
+    expect(
+      resolveHouseAirflowTarget(
+        makeHousePayload({
+          gateway_device_id: null,
+          units: [makeHouseUnit({ key: "slave_2", name: "Living", device_id: null })],
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it("plans whole-house sensor control, cross-vent sensor return, and explicit sensor mode preservation", () => {
+    const plainOnly = makePlainOnlyHousePayload();
+    expect(hasSensorCapableUnits(plainOnly)).toBe(false);
+    expect(computeHouseSensorState(plainOnly)).toEqual({
+      state: "none",
+      activeCount: 0,
+      onlineCapableCount: 0,
+      configuredCapableCount: 0,
+      allOnlineActive: false,
+      allUnitsCapable: false,
+    });
+    expect(collectSensorModeTargets(plainOnly)).toEqual([]);
+    expect(collectSensorModeTargets(makeHousePayload({ gateway_connected: false }))).toEqual([]);
+
+    const mixedHouse = makeMixedSensorHousePayload();
+    expect(hasSensorCapableUnits(mixedHouse)).toBe(true);
+    expect(computeHouseSensorState(mixedHouse)).toEqual({
+      state: "partial",
+      activeCount: 1,
+      onlineCapableCount: 2,
+      configuredCapableCount: 2,
+      allOnlineActive: false,
+      allUnitsCapable: false,
+    });
+    expect(collectSensorModeTargets(mixedHouse)).toEqual([
+      { entityId: "select.slave_2_operation_mode", unitName: "Living", option: "automatic" },
+    ]);
+    expect(planSensorReturn(mixedHouse.units, 35)).toEqual({
+      sensorTargets: [
+        { entityId: "select.slave_2_operation_mode", unitName: "Living", option: "automatic" },
+      ],
+      plainBalancedTargets: [{ deviceId: "dev_slave_4", unitName: "Bath", airflow: 35 }],
+    });
+
+    // Offline sensor unit keeps state partial even when all online sensor units are active.
+    expect(
+      computeHouseSensorState(
+        makeHouseWithUnits([
+          makeHouseUnit({
+            key: "slave_2",
+            name: "Living",
+            available: true,
+            operation_mode: "automatic",
+          }),
+          makeHouseUnit({
+            key: "slave_3",
+            name: "Bedroom",
+            available: false,
+            operation_mode: "manual",
+          }),
+        ]),
+      ),
+    ).toEqual({
+      state: "partial",
+      activeCount: 1,
+      onlineCapableCount: 1,
+      configuredCapableCount: 2,
+      allOnlineActive: true,
+      allUnitsCapable: true,
+    });
+
+    // Offline units, already balanced plain units, missing device_ids, and 0 airflow/max_airflow clamping.
+    expect(
+      planSensorReturn(
+        [
+          makeHouseUnit({
+            key: "slave_2",
+            name: "Living",
+            available: false,
+            operation_mode: "manual",
+          }),
+          makeHouseUnit({
+            key: "slave_3",
+            name: "Hall",
+            operation_mode_entity_id: null,
+            default_sensor_mode: null,
+            supply_air_flow: 30,
+            extract_air_flow: 30,
+          }),
+          makeHouseUnit({
+            key: "slave_4",
+            name: "Storage",
+            device_id: null,
+            operation_mode_entity_id: null,
+            default_sensor_mode: null,
+            supply_air_flow: null,
+            extract_air_flow: null,
+          }),
+          makeHouseUnit({
+            key: "slave_5",
+            name: "WC",
+            max_airflow: 0,
+            operation_mode_entity_id: null,
+            default_sensor_mode: null,
+            supply_air_flow: null,
+            extract_air_flow: null,
+          }),
+        ],
+        0,
+      ),
+    ).toEqual({
+      sensorTargets: [],
+      plainBalancedTargets: [{ deviceId: "dev_slave_5", unitName: "WC", airflow: 1 }],
+    });
+
+    // Units already running co2_control or humidity_control are preserved without redundant writes.
+    const explicitModesHouse = makeHouseWithUnits([
+      makeHouseUnit({
+        key: "slave_2",
+        name: "Living",
+        operation_mode: "co2_control",
+        default_sensor_mode: "automatic",
+      }),
+      makeHouseUnit({
+        key: "slave_3",
+        name: "Bedroom",
+        operation_mode: "humidity_control",
+        default_sensor_mode: "automatic",
+      }),
+      makeHouseUnit({
+        key: "slave_4",
+        name: "Office",
+        operation_mode: "manual",
+        default_sensor_mode: "humidity_control",
+      }),
+      makeHouseUnit({
+        key: "slave_5",
+        name: "Kitchen",
+        operation_mode: "humidity_control",
+        default_sensor_mode: "humidity_control",
+      }),
+    ]);
+    expect(collectSensorModeTargets(explicitModesHouse)).toEqual([
+      {
+        entityId: "select.slave_4_operation_mode",
+        unitName: "Office",
+        option: "humidity_control",
+      },
+    ]);
+    expect(planSensorReturn(explicitModesHouse.units, 35)).toEqual({
+      sensorTargets: [
+        {
+          entityId: "select.slave_4_operation_mode",
+          unitName: "Office",
+          option: "humidity_control",
+        },
+      ],
+      plainBalancedTargets: [],
+    });
+  });
+
+  it("computes card tones, header status pills, and aggregate write status badges", () => {
+    expect(computeHouseCardTone(makeHousePayload())).toBe("green");
+    expect(computeHouseCardTone(makeHousePayload({ gateway_connected: false }))).toBe("red");
+    expect(
+      computeHouseCardTone(
+        makeHousePayload({ alerts: [makeAlertItem({ code: "err", severity: "error" })] }),
+      ),
+    ).toBe("red");
+    expect(
+      computeHouseCardTone(
+        makeHousePayload({ alerts: [makeAlertItem({ code: "warn", severity: "warning" })] }),
+      ),
+    ).toBe("amber");
+    expect(computeHouseCardTone(makeHousePayload({ available_unit_count: 2 }))).toBe("amber");
+    expect(computeHouseCardTone(makeHousePayload({ write_issue_unit_count: 1 }))).toBe("amber");
+    expect(
+      computeHouseCardTone(
+        makeHousePayload({
+          units: [makeHouseUnit({ key: "slave_2", name: "Living", intensive_active: true })],
+        }),
+      ),
+    ).toBe("amber");
+    expect(
+      computeHouseCardTone(
+        makeHousePayload({
+          totals_complete: true,
+          total_supply_air_flow: null,
+          total_extract_air_flow: null,
+        }),
+      ),
+    ).toBe("amber");
+    expect(
+      computeHouseCardTone(
+        makeHousePayload({
+          totals_complete: true,
+          total_supply_air_flow: Number.NaN,
+          total_extract_air_flow: 0,
+        }),
+      ),
+    ).toBe("amber");
+    expect(
+      computeHouseCardTone(
+        makeHousePayload({
+          active_cross_ventilation: makeActiveCrossVentilation({
+            active: true,
+            supply_units: ["Living"],
+            extract_units: ["Bath"],
+            supply_flow: 40,
+            extract_flow: 40,
+          }),
+        }),
+      ),
+    ).toBe("blue");
+    expect(
+      computeHouseCardTone(
+        makeHousePayload({ total_supply_air_flow: 0, total_extract_air_flow: 0 }),
+      ),
+    ).toBe("grey");
+    // Sensor-controlled unit idling at 0/0 m³/h keeps green tone instead of grey.
+    expect(
+      computeHouseCardTone(
+        makeHouseWithUnits(
+          [
+            makeHouseUnit({
+              key: "slave_2",
+              name: "Living",
+              operation_mode: "humidity_control",
+              supply_air_flow: 0,
+              extract_air_flow: 0,
+            }),
+          ],
+          { total_supply_air_flow: 0, total_extract_air_flow: 0 },
+        ),
+      ),
+    ).toBe("green");
+
+    // Total unit outage escalates both card tone and header status pill to error.
+    const totalUnitOutage = makeHousePayload({
+      gateway_connected: true,
+      configured_unit_count: 3,
+      available_unit_count: 0,
+      alerts: [],
+    });
+    expect(computeHouseCardTone(totalUnitOutage)).toBe("red");
+    expect(computeHouseStatusPill(totalUnitOutage, enHouse, enCommon)).toEqual({
+      label: "0/3 online",
+      tone: "error",
+      icon: "mdi:alert-circle-outline",
+    });
+    expect(computeHouseStatusPill(makeHousePayload(), enHouse, enCommon)).toMatchObject({
+      label: "3/3 online",
+      tone: "ok",
+    });
+    expect(
+      computeHouseStatusPill(makeHousePayload({ available_unit_count: 2 }), enHouse, enCommon).tone,
+    ).toBe("warn");
+    expect(
+      computeHouseStatusPill(makeHousePayload({ gateway_connected: false }), enHouse, enCommon)
+        .tone,
+    ).toBe("error");
+
+    // Write status badges: pending, mismatch, unconfirmed, failed escalation, and non-finite counts.
+    expect(computeHouseWriteStatus(makeHousePayload(), enHouse)).toBeNull();
+    expect(
+      computeHouseWriteStatus(
+        makeHousePayload({
+          write_issue_unit_count: Number.NaN,
+          pending_unit_count: Number.POSITIVE_INFINITY,
+        }),
+        enHouse,
+      ),
+    ).toBeNull();
+    expect(
+      computeHouseWriteStatus(makeHousePayload({ pending_unit_count: 1 }), enHouse),
+    ).toMatchObject({ kind: "pending", tone: "info", label: "Confirming 1 unit…" });
+    expect(
+      computeHouseWriteStatus(makeHousePayload({ pending_unit_count: 2 }), enHouse),
+    ).toMatchObject({ kind: "pending", tone: "info", label: "Confirming 2 units…" });
+    expect(
+      computeHouseWriteStatus(
+        makeHousePayload({
+          write_issue_unit_count: 1,
+          units: [
+            makeHouseUnit({
+              key: "slave_2",
+              name: "Living",
+              write_status: "mismatch",
+              write_status_detail: "Read back 20 m³/h",
+            }),
+          ],
+        }),
+        enHouse,
+      ),
+    ).toMatchObject({
+      kind: "issue",
+      tone: "warn",
+      label: "1 write issue",
+      tooltip: "Living: Read back 20 m³/h",
+    });
+    expect(
+      computeHouseWriteStatus(
+        makeHousePayload({
+          write_issue_unit_count: 2,
+          units: [
+            makeHouseUnit({
+              key: "slave_2",
+              name: "Living",
+              write_status: "unconfirmed",
+              write_status_detail: "Timed out",
+            }),
+            makeHouseUnit({
+              key: "slave_3",
+              name: "Bath",
+              write_status: "failed",
+              write_status_detail: "   ",
+            }),
+          ],
+        }),
+        enHouse,
+      ),
+    ).toEqual({
+      kind: "issue",
+      tone: "error",
+      icon: "mdi:alert-circle-outline",
+      label: "2 write issues",
+      tooltip: "Living: Timed out · Bath",
+    });
+    expect(
+      computeHouseWriteStatus(makeHousePayload({ write_issue_unit_count: 1, units: [] }), enHouse)
+        ?.tooltip,
+    ).toBe(enHouse.write_issue_tooltip);
+  });
+
+  it("sorts house alerts by severity without mutating input and places unknown severities last", () => {
+    const basic = [
+      makeAlertItem({ code: "i", severity: "info", title: "I" }),
+      makeAlertItem({ code: "w", severity: "warning", title: "W" }),
+      makeAlertItem({ code: "e", severity: "error", title: "E" }),
+    ];
+    expect(sortHouseAlerts(basic).map((a) => a.severity)).toEqual(["error", "warning", "info"]);
+
+    const mixedAlerts: AlertItemPayload[] = [
+      makeAlertItem({
+        code: "x",
+        severity: "unexpected" as AlertItemPayload["severity"],
+        title: "X",
+      }),
+      makeAlertItem({ code: "i", severity: "info", title: "I" }),
+      makeAlertItem({ code: "e", severity: "error", title: "E" }),
+      makeAlertItem({
+        code: "y",
+        severity: "other" as AlertItemPayload["severity"],
+        title: "Y",
+      }),
+    ];
+    expect(sortHouseAlerts(mixedAlerts).map((a) => a.code)).toEqual(["e", "i", "x", "y"]);
+    expect(mixedAlerts.map((a) => a.code)).toEqual(["x", "i", "e", "y"]);
+  });
+
+  it("computes bidirectional balance gauge geometry and airflow capacity utilization", () => {
+    expect(computeBalanceGauge(makeHousePayload(), enHouse, enCommon)).toMatchObject({
+      known: true,
+      direction: "balanced",
+      fillWidthPct: 0,
+      deltaValue: "0",
+    });
+    expect(
+      computeBalanceGauge(
+        makeHousePayload({ totals_complete: true, total_airflow_balance: -0.2 }),
+        enHouse,
+        enCommon,
+      ),
+    ).toMatchObject({ known: true, direction: "balanced", deltaValue: "0", fillWidthPct: 0 });
+    expect(
+      computeBalanceGauge(
+        makeHousePayload({
+          total_supply_air_flow: 120,
+          total_extract_air_flow: 90,
+          total_airflow_balance: 30,
+        }),
+        enHouse,
+        enCommon,
+      ),
+    ).toMatchObject({
+      direction: "positive",
+      fillStartPct: 50,
+      deltaValue: "+30",
+      directionLabel: "Positive",
+    });
+    expect(
+      computeBalanceGauge(
+        makeHousePayload({
+          total_supply_air_flow: 80,
+          total_extract_air_flow: 110,
+          total_airflow_balance: -30,
+        }),
+        enHouse,
+        enCommon,
+      ),
+    ).toMatchObject({ direction: "negative", deltaValue: "−30", directionLabel: "Negative" });
+    expect(
+      computeBalanceGauge(
+        makeHousePayload({ totals_complete: false, total_airflow_balance: null }),
+        enHouse,
+        enCommon,
+      ),
+    ).toMatchObject({ known: false, deltaValue: "Incomplete", directionLabel: "Incomplete" });
+    expect(
+      computeBalanceGauge(
+        makeHousePayload({ totals_complete: true, total_airflow_balance: Number.NaN }),
+        enHouse,
+        enCommon,
+      ),
+    ).toMatchObject({ known: false, deltaValue: "Incomplete" });
+    expect(
+      computeBalanceGauge(
+        makeHousePayload({
+          totals_complete: true,
+          total_airflow_balance: Number.POSITIVE_INFINITY,
+        }),
+        enHouse,
+        enCommon,
+      ),
+    ).toMatchObject({ known: false, deltaValue: "Incomplete" });
+    expect(
+      computeBalanceGauge(
+        makeHousePayload({
+          totals_complete: true,
+          total_supply_air_flow: Number.NaN,
+          total_extract_air_flow: Number.POSITIVE_INFINITY,
+          total_airflow_balance: 30,
+        }),
+        enHouse,
+        enCommon,
+      ),
+    ).toMatchObject({
+      known: true,
+      direction: "positive",
+      fillStartPct: 50,
+      fillWidthPct: 38,
+      deltaValue: "+30",
+    });
+
+    // Capacity utilization across mixed max_airflows, tiny non-zero flows, incomplete, and invalid values.
+    expect(
+      computeHouseAirflowCapacity(
+        makeHousePayload({
+          total_supply_air_flow: 95,
+          total_extract_air_flow: 100,
+          units: [
+            makeHouseUnit({ key: "slave_2", name: "Living", max_airflow: 100 }),
+            makeHouseUnit({ key: "slave_3", name: "Bedroom", max_airflow: 100 }),
+            makeHouseUnit({ key: "slave_4", name: "Bath", max_airflow: 97 }),
+          ],
+        }),
+      ),
+    ).toEqual({
+      maxTotalAirflow: 297,
+      supplyPct: 32,
+      extractPct: 34,
+      supplyFillPct: 32,
+      extractFillPct: 34,
+    });
+    expect(
+      computeHouseAirflowCapacity(
+        makeHousePayload({ total_supply_air_flow: 0, total_extract_air_flow: 2 }),
+      ),
+    ).toEqual({
+      maxTotalAirflow: 300,
+      supplyPct: 0,
+      extractPct: 1,
+      supplyFillPct: 0,
+      extractFillPct: 3,
+    });
+    expect(
+      computeHouseAirflowCapacity(
+        makeHousePayload({
+          totals_complete: false,
+          total_supply_air_flow: null,
+          total_extract_air_flow: null,
+        }),
+      ),
+    ).toEqual({
+      maxTotalAirflow: 300,
+      supplyPct: null,
+      extractPct: null,
+      supplyFillPct: 0,
+      extractFillPct: 0,
+    });
+    expect(
+      computeHouseAirflowCapacity(makeHousePayload({ units: [], total_supply_air_flow: 0 })),
+    ).toEqual({
+      maxTotalAirflow: 0,
+      supplyPct: null,
+      extractPct: null,
+      supplyFillPct: 0,
+      extractFillPct: 0,
+    });
+    expect(
+      computeHouseAirflowCapacity(
+        makeHousePayload({
+          totals_complete: true,
+          total_supply_air_flow: null,
+          total_extract_air_flow: -15,
+          units: [
+            makeHouseUnit({ key: "slave_2", name: "Living", max_airflow: 100 }),
+            makeHouseUnit({ key: "slave_3", name: "Broken", max_airflow: Number.NaN }),
+            makeHouseUnit({ key: "slave_4", name: "Tiny", max_airflow: 0.4 }),
+          ],
+        }),
+      ),
+    ).toEqual({
+      maxTotalAirflow: 100,
+      supplyPct: null,
+      extractPct: 0,
+      supplyFillPct: 0,
+      extractFillPct: 0,
+    });
+    expect(
+      computeHouseAirflowCapacity(
+        makeHousePayload({
+          totals_complete: true,
+          total_supply_air_flow: 450,
+          total_extract_air_flow: Number.NaN,
+        }),
+      ),
+    ).toEqual({
+      maxTotalAirflow: 300,
+      supplyPct: 100,
+      extractPct: null,
+      supplyFillPct: 100,
+      extractFillPct: 0,
+    });
+  });
+
+  it("summarizes house filters due soon in EN and DE with navigation fallback and locale sorting", () => {
+    expect(computeHouseFilterSoon(makeHousePayload(), enHouse, enCommon, "en")).toBeNull();
+    expect(
+      computeHouseFilterSoon(
+        makeHousePayload({
+          units: [
+            makeHouseUnit({
+              key: "slave_2",
+              name: "Bath",
+              filter_change_due: true,
+              days_until_filter_change: 0,
+            }),
+          ],
+        }),
+        enHouse,
+        enCommon,
+        "en",
+      ),
+    ).toBeNull();
+
+    // Preserves unit navigation_path (including fixture default "room-slave_4") and trims surrounding spaces.
+    const singleSoon = computeHouseFilterSoon(
+      makeHousePayload({
+        units: [
+          makeHouseUnit({ key: "slave_2", name: "Living", days_until_filter_change: 95 }),
+          makeHouseUnit({ key: "slave_4", name: "Bath", days_until_filter_change: 22 }),
+        ],
+      }),
+      enHouse,
+      enCommon,
+      "en",
+    );
+    expect(singleSoon).toMatchObject({
+      count: 1,
+      minDays: 22,
+      label: "Filter: 22 d",
+      navigationPath: "room-slave_4",
+    });
+    expect(singleSoon?.tooltip).toContain("Bath (22\u00a0d)");
+
+    const trimmedPathSoon = computeHouseFilterSoon(
+      makeHousePayload({
+        units: [
+          makeHouseUnit({
+            key: "slave_4",
+            name: "Bath",
+            days_until_filter_change: 12,
+            navigation_path: "  room-slave-4  ",
+          }),
+        ],
+      }),
+      enHouse,
+      enCommon,
+      "en",
+    );
+    expect(trimmedPathSoon?.navigationPath).toBe("room-slave-4");
+
+    const multiSoonDe = computeHouseFilterSoon(
+      makeHousePayload({
+        units: [
+          makeHouseUnit({ key: "slave_2", name: "Wohnzimmer", days_until_filter_change: 28 }),
+          makeHouseUnit({ key: "slave_4", name: "Bad", days_until_filter_change: 14 }),
+        ],
+      }),
+      deHouse,
+      deCommon,
+      "de",
+    );
+    expect(multiSoonDe).toMatchObject({
+      count: 2,
+      minDays: 14,
+      label: "2 Filter bald fällig",
+      navigationPath: "maintenance",
+    });
+    expect(multiSoonDe?.tooltip).toContain("Bad (14\u00a0T.), Wohnzimmer (28\u00a0T.)");
+
+    // Clamps negative days to 0, falls back blank navigation_path to maintenance, ignores NaN, and locale-sorts ties.
+    expect(
+      computeHouseFilterSoon(
+        makeHousePayload({
+          units: [
+            makeHouseUnit({
+              key: "slave_2",
+              name: "Bad",
+              filter_change_due: false,
+              days_until_filter_change: -2,
+              navigation_path: "   ",
+            }),
+            makeHouseUnit({
+              key: "slave_3",
+              name: "Flur",
+              filter_change_due: false,
+              days_until_filter_change: Number.NaN,
+            }),
+          ],
+        }),
+        deHouse,
+        deCommon,
+        "de",
+      ),
+    ).toMatchObject({
+      count: 1,
+      minDays: 0,
+      label: "Filter: 0\u00a0T.",
+      navigationPath: "maintenance",
+    });
+    const tiedSoonDe = computeHouseFilterSoon(
+      makeHousePayload({
+        units: [
+          makeHouseUnit({ key: "slave_2", name: "Zimmer", days_until_filter_change: 15 }),
+          makeHouseUnit({ key: "slave_3", name: "Ärztezimmer", days_until_filter_change: 15 }),
+        ],
+      }),
+      deHouse,
+      deCommon,
+      "de",
+    );
+    expect(tiedSoonDe?.tooltip).toContain("Ärztezimmer (15\u00a0T.), Zimmer (15\u00a0T.)");
+  });
+});
