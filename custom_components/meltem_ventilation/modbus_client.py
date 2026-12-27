@@ -667,25 +667,38 @@ class MeltemModbusClient:
             await register.write("value", stepped)
         return stepped
 
-    async def write_level(self, room: RoomConfig, level: int) -> None:
+    async def write_level(
+        self, room: RoomConfig, level: int, *, clear_intensive: bool = False
+    ) -> None:
         """Write off/manual mode and target level for one room."""
 
         mode = OPERATION_MODE_OFF if level <= 0 else OPERATION_MODE_MANUAL
         await self._write_mode_registers(
             room,
             "writing level",
-            *operating_mode_writes(room, mode, level, level),
+            *operating_mode_writes(room, mode, level, level, clear_intensive=clear_intensive),
         )
 
     async def write_unbalanced_levels(
-        self, room: RoomConfig, supply_level: int, extract_level: int
+        self,
+        room: RoomConfig,
+        supply_level: int,
+        extract_level: int,
+        *,
+        clear_intensive: bool = False,
     ) -> None:
         """Write unbalanced mode with separate supply and extract levels."""
 
         await self._write_mode_registers(
             room,
             "writing unbalanced levels",
-            *operating_mode_writes(room, OPERATION_MODE_UNBALANCED, supply_level, extract_level),
+            *operating_mode_writes(
+                room,
+                OPERATION_MODE_UNBALANCED,
+                supply_level,
+                extract_level,
+                clear_intensive=clear_intensive,
+            ),
         )
 
     async def write_operating_mode(
@@ -694,13 +707,21 @@ class MeltemModbusClient:
         operation_mode: str,
         balanced_level: int,
         extract_level: int,
+        *,
+        clear_intensive: bool = False,
     ) -> None:
         """Write one operating mode using the documented control registers."""
 
         await self._write_mode_registers(
             room,
             "writing operating mode",
-            *operating_mode_writes(room, operation_mode, balanced_level, extract_level),
+            *operating_mode_writes(
+                room,
+                operation_mode,
+                balanced_level,
+                extract_level,
+                clear_intensive=clear_intensive,
+            ),
         )
 
     async def write_preset_mode(

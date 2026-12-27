@@ -2645,3 +2645,92 @@ class TestControlSettingWrites:
         confirmation = _confirmation(coordinator, "control_setting:unknown_setting")
         assert confirmation.status == "failed"
         assert confirmation.expected_value == 50
+
+
+class TestStaleIntensiveRegisters:
+    """A mode write zeroes intensive registers left behind by an expired override."""
+
+    _ALL_FRESH: Final = ("flow", "flow_control", "intensive")
+
+    @staticmethod
+    def _state(intensive_active: bool | None, *groups: str) -> dict[str, RoomState]:
+        state = RoomState(
+            operation_mode="manual", target_level=40, intensive_active=intensive_active
+        )
+        return {"unit_1": _with_fresh_read_groups(state, *groups)}
+
+    def _after_expired_override(
+        self, coordinator: MeltemDataUpdateCoordinator, intensive_now: bool | None = False
+    ) -> None:
+        confirm_pending_writes(coordinator, self._state(True, *self._ALL_FRESH))
+        coordinator.data = self._state(intensive_now, *self._ALL_FRESH)
+        confirm_pending_writes(coordinator, coordinator.data)
+
+    async def test_first_mode_write_after_an_expired_override_clears_it_once(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_F])
+        self._after_expired_override(coordinator)
+        client.next_read_state = RoomState(operation_mode="humidity_control")
+
+        await coordinator.async_set_operation_mode("unit_1", "humidity_control")
+        await coordinator.async_set_operation_mode("unit_1", "humidity_control")
+
+        assert client.clear_intensive_flags == [True, False]
+        assert coordinator.room_runtime("unit_1").intensive_registers_set is False
+
+    @pytest.mark.parametrize(
+        ("seen", "intensive_now", "groups"),
+        [
+            pytest.param(False, False, _ALL_FRESH, id="never-seen"),
+            pytest.param(True, True, _ALL_FRESH, id="still-running"),
+            pytest.param(True, None, _ALL_FRESH, id="unknown"),
+            pytest.param(True, False, ("flow", "flow_control"), id="status-not-fresh"),
+        ],
+    )
+    async def test_sensor_mode_keeps_the_registers_otherwise(
+        self,
+        hass: HomeAssistant,
+        seen: bool,
+        intensive_now: bool | None,
+        groups: tuple[str, ...],
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_F])
+        coordinator.room_runtime("unit_1").intensive_registers_set = seen
+        coordinator.data = self._state(intensive_now, *groups)
+        client.next_read_state = RoomState(operation_mode="humidity_control")
+
+        await coordinator.async_set_operation_mode("unit_1", "humidity_control")
+
+        assert client.write_operating_mode_calls == [("unit_1", "humidity_control")]
+        assert client.clear_intensive_flags == [False]
+        assert coordinator.room_runtime("unit_1").intensive_registers_set is seen
+
+    async def test_airflow_writes_clear_an_expired_override(self, hass: HomeAssistant) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1, _UNIT_2])
+        self._after_expired_override(coordinator)
+        coordinator.data = {
+            **coordinator.data,
+            "unit_2": _with_fresh_read_groups(
+                RoomState(operation_mode="manual", target_level=40, intensive_active=False),
+                *self._ALL_FRESH,
+            ),
+        }
+        coordinator.room_runtime("unit_2").intensive_registers_set = True
+
+        await coordinator.async_set_airflow("unit_1", 50, 50)
+        await coordinator.async_set_airflow("unit_2", 60, 40)
+
+        assert client.write_level_calls == [("unit_1", 50)]
+        assert client.write_unbalanced_calls == [("unit_2", 60, 40)]
+        assert client.clear_intensive_flags == [True, True]
+
+    async def test_switching_off_needs_no_extra_clear(self, hass: HomeAssistant) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        self._after_expired_override(coordinator)
+
+        await coordinator.async_set_airflow("unit_1", 0, 0)
+
+        assert client.write_level_calls == [("unit_1", 0)]
+        assert client.clear_intensive_flags == [False]
+        assert coordinator.room_runtime("unit_1").intensive_registers_set is False

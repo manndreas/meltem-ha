@@ -855,6 +855,43 @@ class TestWriteOperatingMode:
             (REGISTER_APPLY, 0),
         ]
 
+    async def test_clear_intensive_zeroes_a_stale_override_in_the_same_commit(
+        self, client: MeltemModbusClient, link: MockModbusConnection
+    ) -> None:
+        events = _writes(link, _ROOM_F)
+
+        await client.write_operating_mode(_ROOM_F, "humidity_control", 45, 45, clear_intensive=True)
+
+        assert _written(events) == [
+            (REGISTER_PRESET_MODE, 0),
+            (REGISTER_PRESET_VALUE, 0),
+            (REGISTER_MODE, MODE_SENSOR_CONTROL),
+            (REGISTER_CURRENT_LEVEL, MODE_HUMIDITY_CONTROL_VALUE),
+            (REGISTER_APPLY, 0),
+        ]
+
+    async def test_clear_intensive_applies_to_manual_and_unbalanced_writes(
+        self, client: MeltemModbusClient, link: MockModbusConnection
+    ) -> None:
+        events = _writes(link, _ROOM)
+
+        await client.write_level(_ROOM, 30, clear_intensive=True)
+        await client.write_unbalanced_levels(_ROOM, 60, 40, clear_intensive=True)
+
+        assert _written(events) == [
+            (REGISTER_PRESET_MODE, 0),
+            (REGISTER_PRESET_VALUE, 0),
+            (REGISTER_MODE, MODE_MANUAL),
+            (REGISTER_CURRENT_LEVEL, 60),
+            (REGISTER_APPLY, 0),
+            (REGISTER_PRESET_MODE, 0),
+            (REGISTER_PRESET_VALUE, 0),
+            (REGISTER_MODE, MODE_UNBALANCED),
+            (REGISTER_CURRENT_LEVEL, 120),
+            (REGISTER_EXTRACT_AIR_TARGET_LEVEL, 80),
+            (REGISTER_APPLY, 0),
+        ]
+
 
 class TestWritePresetMode:
     @pytest.mark.parametrize(

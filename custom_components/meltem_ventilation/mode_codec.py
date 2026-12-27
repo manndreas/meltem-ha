@@ -85,18 +85,29 @@ def operating_mode_writes(
     operation_mode: str,
     balanced_level: int,
     extract_level: int,
+    *,
+    clear_intensive: bool = False,
 ) -> tuple[ModeWrite, ...]:
-    """Build the mode-block register writes for ``operation_mode``."""
+    """Build the mode-block register writes for ``operation_mode``.
+
+    The unit keeps ``41123/41124`` after an intensive override has run out on
+    its own, and the next APPLY starts that override again. ``clear_intensive``
+    zeroes them in the same commit; callers set it only while the unit reports
+    no running override, so a running one is still kept.
+    """
 
     if operation_mode == OPERATION_MODE_OFF:
         return (*CLEAR_INTENSIVE, ("mode", MODE_OFF), ("current_level", 0))
+    clear = CLEAR_INTENSIVE if clear_intensive else ()
     if operation_mode == OPERATION_MODE_MANUAL:
         return (
+            *clear,
             ("mode", MODE_MANUAL),
             ("current_level", scale_airflow_to_raw(room, balanced_level)),
         )
     if operation_mode == OPERATION_MODE_UNBALANCED:
         return (
+            *clear,
             ("mode", MODE_UNBALANCED),
             ("current_level", scale_airflow_to_raw(room, balanced_level)),
             ("extract_target_level", scale_airflow_to_raw(room, extract_level)),
@@ -106,7 +117,7 @@ def operating_mode_writes(
         raise MeltemModbusError(
             f"Unsupported operating mode {operation_mode!r} for room {room.key}"
         )
-    return (("mode", MODE_SENSOR_CONTROL), ("current_level", sensor_control_value))
+    return (*clear, ("mode", MODE_SENSOR_CONTROL), ("current_level", sensor_control_value))
 
 
 def preset_mode_writes(room: RoomConfig, preset_mode: str) -> tuple[ModeWrite, ...]:

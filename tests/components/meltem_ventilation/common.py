@@ -214,6 +214,7 @@ class FakeCoordinatorClient:
         self.write_level_calls: list[tuple[str, int]] = []
         self.write_unbalanced_calls: list[tuple[str, int, int]] = []
         self.write_operating_mode_calls: list[tuple[str, str]] = []
+        self.clear_intensive_flags: list[bool] = []
         self.write_preset_mode_calls: list[tuple[str, str]] = []
         self.clear_intensive_calls: list[str] = []
         self.write_control_setting_calls: list[tuple[str, str, int]] = []
@@ -353,15 +354,24 @@ class FakeCoordinatorClient:
     def read_quarantined(self, slave: int) -> bool:
         return False
 
-    async def write_level(self, room: RoomConfig, level: int) -> None:
+    async def write_level(
+        self, room: RoomConfig, level: int, *, clear_intensive: bool = False
+    ) -> None:
         self._require_writes()
         self.write_level_calls.append((room.key, level))
+        self.clear_intensive_flags.append(clear_intensive)
 
     async def write_unbalanced_levels(
-        self, room: RoomConfig, supply_level: int, extract_level: int
+        self,
+        room: RoomConfig,
+        supply_level: int,
+        extract_level: int,
+        *,
+        clear_intensive: bool = False,
     ) -> None:
         self._require_writes()
         self.write_unbalanced_calls.append((room.key, supply_level, extract_level))
+        self.clear_intensive_flags.append(clear_intensive)
 
     async def write_operating_mode(
         self,
@@ -369,9 +379,12 @@ class FakeCoordinatorClient:
         operation_mode: str,
         balanced_level: int,
         extract_level: int,
+        *,
+        clear_intensive: bool = False,
     ) -> None:
         self._require_writes()
         self.write_operating_mode_calls.append((room.key, operation_mode))
+        self.clear_intensive_flags.append(clear_intensive)
 
     async def write_preset_mode(self, room: RoomConfig, preset_mode: str) -> None:
         self._require_writes()

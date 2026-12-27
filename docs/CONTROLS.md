@@ -81,7 +81,9 @@ stored value from the gateway.
 override that does not replace the active quick mode. It can be cancelled
 before the runtime configured in the Meltem app has elapsed; switching the unit
 off (`0/0`) or selecting a `Low`, `Medium` or `High` quick mode also ends an
-active intensive override.
+active intensive override. Other airflow and sensor-control commands leave a
+running override in place; once it has run out, the next such command also
+resets the unit's intensive setting so that it does not start again.
 
 ## External control input
 

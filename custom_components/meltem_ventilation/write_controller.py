@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import operator
 from collections.abc import Awaitable, Callable, Mapping
@@ -155,6 +156,16 @@ def _levels_reported_since(
     )
 
 
+def _mode_write_method(
+    write_method: Callable[..., Awaitable[object]], clear_intensive: bool
+) -> Callable[..., Awaitable[object]]:
+    """Return ``write_method``, zeroing the intensive registers in the same commit if asked."""
+
+    if clear_intensive:
+        return functools.partial(write_method, clear_intensive=True)
+    return write_method
+
+
 class WriteController:
     """Coordinate writes, optimistic overlays, and write confirmations per gateway."""
 
@@ -272,6 +283,26 @@ class WriteController:
             return False
         return True
 
+    def _clears_stale_intensive(self, room_key: str) -> bool:
+        """Return whether the next mode write should zero the intensive registers.
+
+        The unit keeps ``41123/41124`` after an intensive override has run out
+        on its own, and the next APPLY that does not rewrite them starts the
+        override again. They are zeroed only after an override was seen on the
+        unit and a fresh read reports it has ended, so a running override is
+        kept and units without one get no extra writes.
+        """
+
+        runtime = self._runtimes.get(room_key)
+        state = self._state_fn(room_key)
+        return (
+            runtime is not None
+            and runtime.intensive_registers_set
+            and state is not None
+            and read_health.group_fresh(state, "intensive")
+            and state.intensive_active is False
+        )
+
     def level_write_fallback(self, room_key: str) -> LevelWriteFallback | None:
         """Return the fallback used by the last fan write until a mode readback follows."""
 
@@ -297,6 +328,8 @@ class WriteController:
             changed |= self.intensive_overlay.settle(room_key, state, state.intensive_active)
             if (runtime := self._runtimes.get(room_key)) is None:
                 continue
+            if state.intensive_active:
+                runtime.intensive_registers_set = True
             if runtime.uncertain_flow is not None and _levels_reported_since(
                 state, *runtime.uncertain_flow
             ):
@@ -546,14 +579,15 @@ class WriteController:
         """Write a balanced level while holding the gateway lock."""
 
         room = self._rooms_by_key[room_key]
+        clear_stale = level > 0 and self._clears_stale_intensive(room_key)
         await self._async_write_with_confirmation_locked(
             room,
             "airflow_levels",
             (level, level),
-            self._client().write_level,
+            _mode_write_method(self._client().write_level, clear_stale),
             room,
             level,
-            clears_intensive=level == 0,
+            clears_intensive=level == 0 or clear_stale,
             level_fallback=level_fallback,
         )
 
@@ -568,14 +602,16 @@ class WriteController:
         """Write separate levels while holding the gateway lock."""
 
         room = self._rooms_by_key[room_key]
+        clear_stale = self._clears_stale_intensive(room_key)
         await self._async_write_with_confirmation_locked(
             room,
             "airflow_levels",
             (supply_level, extract_level),
-            self._client().write_unbalanced_levels,
+            _mode_write_method(self._client().write_unbalanced_levels, clear_stale),
             room,
             supply_level,
             extract_level,
+            clears_intensive=clear_stale,
             level_fallback=level_fallback,
         )
 
@@ -613,17 +649,20 @@ class WriteController:
                 translation_placeholders={"unit": unit_name},
             )
 
+        clear_stale = operation_mode != OPERATION_MODE_OFF and self._clears_stale_intensive(
+            room_key
+        )
         await self._async_write_with_confirmation_locked(
             room,
             "operation_mode",
             operation_mode,
-            self._client().write_operating_mode,
+            _mode_write_method(self._client().write_operating_mode, clear_stale),
             room,
             operation_mode,
             int(balanced_level or 0),
             int(extract_level or 0),
             read_back=True,
-            clears_intensive=operation_mode == OPERATION_MODE_OFF,
+            clears_intensive=operation_mode == OPERATION_MODE_OFF or clear_stale,
         )
 
     async def _async_send_write_locked(
@@ -663,6 +702,8 @@ class WriteController:
             raise
 
         self._on_transport_success()
+        if clears_intensive and (runtime := self._runtimes.get(room.key)) is not None:
+            runtime.intensive_registers_set = False
         confirmed_expected = (
             write_result
             if use_write_result and isinstance(write_result, (str, int, bool))
