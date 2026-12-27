@@ -109,9 +109,9 @@ environment:
   early via `pyproject.toml`) registers minimal in-memory shims on `win32`
   before `pytest-homeassistant` imports Home Assistant.
 - `pytest-socket` blocks `socket.socketpair()` on Windows because it is
-  implemented through a real loopback connection. The integration's
-  `tests/components/meltem_ventilation/conftest.py` contains a narrow
-  workaround that only re-enables `socketpair` and still blocks outbound
+  implemented through a real loopback connection. The same
+  `_windows_shims.py` plugin contains a narrow workaround for every test
+  package that only re-enables `socketpair` and still blocks outbound
   sockets, so do not widen it.
 
 ## Deploying to a Home Assistant instance
@@ -156,7 +156,7 @@ python -m tools.raw_requests --help
   [docs/dev/LIVE_GATEWAY_TESTS.md](./docs/dev/LIVE_GATEWAY_TESTS.md), and never write
   the baud rate or the Modbus address of a unit.
 - The tools keep their own copy of the link settings in `tools/_link.py`;
-  `tests/components/meltem_ventilation/test_tools.py` keeps it in line with
+  `tests/tooling/test_tools.py` keeps it in line with
   `const.py` and `gateway_connection.py`.
 - `tools.raw_requests` continues after failed requests and prints their error
   counts. Its exit code is `1` if any request failed, including a partial

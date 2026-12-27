@@ -5,13 +5,14 @@ from __future__ import annotations
 import ast
 import json
 import re
+import socket
 import struct
 import sys
 import tomllib
 from collections.abc import Iterable, Mapping
 from functools import cache
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, NoReturn
 
 import homeassistant.generated as ha_generated
 import probatio as vol
@@ -64,11 +65,14 @@ from custom_components.meltem_ventilation.thermal_energy import (
     GATEWAY_THERMAL_ENERGY_DESCRIPTIONS,
     THERMAL_ENERGY_DESCRIPTIONS,
 )
-from tests.components.meltem_ventilation._windows_shims import install_windows_posix_shims
+from tests._paths import REPO_ROOT
+from tests.components.meltem_ventilation._windows_shims import (
+    install_windows_posix_shims,
+    install_windows_socketpair_shim,
+)
 
-_REPO_ROOT: Final = Path(__file__).resolve().parents[3]
-_COMPONENT_DIR: Final = _REPO_ROOT / "custom_components" / "meltem_ventilation"
-_FRONTEND_SRC_DIR: Final = _REPO_ROOT / "frontend" / "src"
+_COMPONENT_DIR: Final = REPO_ROOT / "custom_components" / "meltem_ventilation"
+_FRONTEND_SRC_DIR: Final = REPO_ROOT / "frontend" / "src"
 _STRINGS: Final = _COMPONENT_DIR / "strings.json"
 _ICONS: Final = _COMPONENT_DIR / "icons.json"
 _LANGUAGES: Final[tuple[str, ...]] = ("en", "de")
@@ -145,7 +149,7 @@ def _keys(descriptions: Iterable[EntityDescription]) -> set[str]:
 
 def _rel_label(path: Path) -> str:
     """Return a repo-relative POSIX label when possible, else the filename."""
-    return path.relative_to(_REPO_ROOT).as_posix() if path.is_relative_to(_REPO_ROOT) else path.name
+    return path.relative_to(REPO_ROOT).as_posix() if path.is_relative_to(REPO_ROOT) else path.name
 
 
 def _load_json(path: Path) -> dict[str, Any]:
@@ -427,7 +431,7 @@ class TestTranslations:
 
     def test_yaml_files_have_no_duplicate_keys(self) -> None:
         yaml_files = [
-            *sorted((_REPO_ROOT / ".github").rglob("*.y*ml")),
+            *sorted((REPO_ROOT / ".github").rglob("*.y*ml")),
             *sorted(_COMPONENT_DIR.glob("*.y*ml")),
         ]
         assert yaml_files
@@ -750,9 +754,9 @@ class TestReleaseAndTestHarnessMetadata:
     def test_release_versions_match_across_manifest_pyproject_and_changelog(self) -> None:
         manifest_path = _COMPONENT_DIR / "manifest.json"
         manifest_version = _load_json(manifest_path)["version"]
-        pyproject = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        package_json = _load_json(_REPO_ROOT / "package.json")
-        changelog = (_REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        package_json = _load_json(REPO_ROOT / "package.json")
+        changelog = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         heading_match = re.search(
             r"^## \[?(\S+?)\]?\s+-\s+\d{4}-\d{2}-\d{2}$", changelog, re.MULTILINE
         )
@@ -771,8 +775,8 @@ class TestReleaseAndTestHarnessMetadata:
 
     def test_manifest_and_hacs_metadata_follow_hassfest_and_hacs_rules(self) -> None:
         manifest = _load_json(_COMPONENT_DIR / "manifest.json")
-        hacs = _load_json(_REPO_ROOT / "hacs.json")
-        pyproject = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        hacs = _load_json(REPO_ROOT / "hacs.json")
+        pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         dev_deps: list[str] = pyproject["dependency-groups"]["dev"]
 
         keys = list(manifest)
@@ -871,6 +875,32 @@ class TestReleaseAndTestHarnessMetadata:
         install_windows_posix_shims(platform="win32")
         assert fake_modules["fcntl"] is sentinel
         assert fake_modules["resource"] is sentinel
+
+    def test_windows_socketpair_shim_bypasses_the_socket_guard_only_on_win32(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        original_socketpair = socket.socketpair
+        # Re-set the current value so teardown restores it after the shim replaces it.
+        monkeypatch.setattr(socket, "socketpair", original_socketpair)
+
+        install_windows_socketpair_shim(platform="linux")
+        assert socket.socketpair is original_socketpair
+
+        install_windows_socketpair_shim(platform="win32")
+        assert socket.socketpair is not original_socketpair
+
+        def _blocked_socket(*args: object, **kwargs: object) -> NoReturn:
+            raise RuntimeError("socket guard")
+
+        monkeypatch.setattr(socket, "socket", _blocked_socket)
+        left, right = socket.socketpair()
+        try:
+            left.sendall(b"x")
+            assert right.recv(1) == b"x"
+        finally:
+            left.close()
+            right.close()
+        assert socket.socket is _blocked_socket
 
     @pytest.mark.parametrize("const_relpath", ["const.py", "frontend/const.py"])
     def test_every_public_const_is_referenced_in_component(self, const_relpath: str) -> None:

@@ -86,6 +86,7 @@ from custom_components.meltem_ventilation.modbus_helpers import (
 )
 from custom_components.meltem_ventilation.models import RoomConfig
 from custom_components.meltem_ventilation.units import unit_subentry_data
+from tests._paths import REPO_ROOT
 from tools.mock_gateway import (
     DEFAULT_MBAP_BRIDGE_EXCEPTION_TIMEOUT,
     DEFAULT_MBAP_RESPONSE_TIMEOUT,
@@ -106,7 +107,6 @@ from tools.mock_gateway import (
     rtu_frame,
 )
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
 _MOCK_READY = "Mock Meltem gateway listening on 127.0.0.1:"
 _MBAP_READY = "Simulated Modbus TCP/MBAP bridge listening on 127.0.0.1:"
 _HUMIDITY_PDU = b"\x03\x02\x000"
@@ -288,7 +288,7 @@ async def _start_cli_gateway(
         "--port",
         str(port),
         *options,
-        cwd=_REPO_ROOT,
+        cwd=REPO_ROOT,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
@@ -2129,7 +2129,7 @@ async def test_no_units_setup_error_can_retry_against_a_live_cli_mock(
 def test_mock_gateway_cli_help() -> None:
     result = subprocess.run(
         [sys.executable, "-m", "tools.mock_gateway", "--help"],
-        cwd=_REPO_ROOT,
+        cwd=REPO_ROOT,
         capture_output=True,
         check=True,
         text=True,
@@ -2168,7 +2168,7 @@ def test_cli_dumps_and_applies_register_maps(tmp_path: Path) -> None:
             "--dump-register-map",
             str(dump),
         ],
-        cwd=_REPO_ROOT,
+        cwd=REPO_ROOT,
         capture_output=True,
         check=True,
         text=True,
@@ -2185,7 +2185,7 @@ def test_cli_dumps_and_applies_register_maps(tmp_path: Path) -> None:
 
     missing = subprocess.run(
         [sys.executable, "-m", "tools.mock_gateway", "--register-map", str(tmp_path / "x.json")],
-        cwd=_REPO_ROOT,
+        cwd=REPO_ROOT,
         capture_output=True,
         text=True,
     )
