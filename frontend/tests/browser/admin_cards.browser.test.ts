@@ -854,6 +854,10 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             getComputedStyle(linksFooter).borderTopWidth,
             `${ctxLabel} quick links must not duplicate top divider`,
           ).toBe("0px");
+          expect(
+            getComputedStyle(supportFooter).borderTopWidth,
+            `${ctxLabel} support footer separated from admin quick links`,
+          ).toBe("1px");
 
           const extLinks = requireAll<HTMLAnchorElement>(
             supportFooter,
@@ -1101,9 +1105,13 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
       ({ haCard, root }) => {
         const shWrap = requireEl(root, ".sh-wrap", "non-admin@880");
         const shFooter = requireEl(root, ".sh-footer", "non-admin@880");
+        const supportFooter = requireEl(shFooter, ".sh-support-footer", "non-admin@880");
         expect(root.querySelector(".sh-links-footer")).toBeNull();
-        expect(shFooter.querySelector(".sh-support-footer")).not.toBeNull();
         expect(getComputedStyle(shFooter).borderTopWidth).toBe("1px");
+        expect(
+          getComputedStyle(supportFooter).borderTopWidth,
+          "non-admin@880 support footer must not duplicate .sh-footer divider",
+        ).toBe("0px");
         expect(
           Math.abs(shFooter.getBoundingClientRect().width - shWrap.getBoundingClientRect().width),
           "non-admin@880 .sh-footer spans full 2-column grid",

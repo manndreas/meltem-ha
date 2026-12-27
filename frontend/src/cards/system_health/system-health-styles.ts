@@ -496,7 +496,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     padding-block-start: 10px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 12px;
     min-width: 0;
   }
 
@@ -515,6 +515,11 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
     min-width: 0;
+  }
+
+  .sh-links-footer + .sh-support-footer {
+    border-block-start: 1px solid var(--mv-divider);
+    padding-block-start: 10px;
   }
 
   .sh-support-prefix {
