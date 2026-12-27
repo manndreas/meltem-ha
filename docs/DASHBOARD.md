@@ -297,16 +297,19 @@ troubleshooting:
   `unverifiable`, `failed`, `superseded`), redacted error details, optional RF
   signal/age telemetry, and links to the room subview (or `more-info` fallback
   on standalone dashboards) and device page.
-- **Cumulative diagnostics & admin quick links:** collapsible section showing
+- **Cumulative diagnostics & footer links:** collapsible section showing
   enabled persistent cumulative counters with an inline-confirmed **Reset
-  counters** button (`gateway_reset_diagnostics`), plus admin-only shortcuts to
-  Integration options, Repairs, and Gateway & diagnostics.
+  counters** button (`gateway_reset_diagnostics`), admin-only shortcuts to
+  Integration options, Repairs, and Gateway & diagnostics, and optional
+  project support links (GitHub Sponsors & Ko-fi; hideable via
+  `show_support_links: false`).
 
 ```yaml
 type: custom:meltem-system-health-card
 show_header: true
 default_expand_diagnostics: false
 room_navigation_enabled: false # set true automatically on the Meltem sidebar dashboard
+show_support_links: true
 ```
 
 ## Standard Home Assistant card examples

@@ -73,7 +73,8 @@ is shared by two or more cards, promote it into
 | `MV_CHIP_STYLES` | `tokens.ts` | Shared status/metadata pills (`.mv-chip`, `.mv-chip.is-compact`, `.mv-chip.is-muted`, `.mv-chip-truncate`, interactive `button.mv-chip`, semantic `.is-ok`/`.is-warn`/`.is-error`/`.is-info`/`.is-subtle`) |
 | `MV_KPI_TILE_STYLES` | `tokens.ts` | Shared responsive KPI grid & polymorphic tile primitives (`.mv-kpi-grid`, `.mv-kpi-tile` + `button.mv-kpi-tile` + `.is-warn`/`.is-error`, `.mv-kpi-val`) |
 | `MV_CROSS_BANNER_STYLES` | `tokens.ts` | Shared active cross-ventilation status banner (`.mv-cross-banner`, `.mv-cross-banner-info`, `.mv-cross-banner-text`, `.mv-cross-banner-title`, `.mv-cross-banner-flow`) |
-| `renderCardChromeState()` / `renderCardHeader()` / `renderAlertRow()` / `renderEntityChip()` / `renderDismissibleErrorBox()` / `renderCardSkeleton()` / `renderErrorBox()` / `renderPostLoadErrorBanner()` / `renderEmptyState()` / `chipToneClass()` / `alertSeverityIcon()` | `chrome.ts` | Shared resilient card chrome, header, alert-row, and polymorphic chip templates and tone/icon helpers |
+| `MV_EXTERNAL_LINK_STYLES` | `tokens.ts` | Shared external link primitive (`.mv-ext-link`, `.mv-ext-link-icon`) with WCAG 2.1 AA rest/hover contrast, `>= 24×24px` target floor, `:focus-visible` ring, RTL icon mirroring, and reduced-motion guard |
+| `renderCardChromeState()` / `renderCardHeader()` / `renderAlertRow()` / `renderEntityChip()` / `renderExternalLink()` / `renderDismissibleErrorBox()` / `renderCardSkeleton()` / `renderErrorBox()` / `renderPostLoadErrorBanner()` / `renderEmptyState()` / `chipToneClass()` / `alertSeverityIcon()` | `chrome.ts` | Shared resilient card chrome, header, alert-row, polymorphic chip, and validated external-link templates and tone/icon helpers |
 
 ### `ha-card` Baseline & Elevation
 

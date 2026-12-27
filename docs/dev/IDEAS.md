@@ -50,7 +50,6 @@ and exploratory concepts.
 | **P4** | **#2** | Discovery | Discover RTU-over-TCP bridges via mDNS (`_modbus._tcp`) | `S`–`M` | `Low`–`Medium` | ex `TODO-7`; verify HA mDNS reliability |
 | **P4** | **#9** | Cross-vent | Floor/zone awareness for cross-ventilation | `M` | `Low`–`Medium` | ex `TODO-22`; could reuse HA floor/area registries |
 | **P4** | **#12** | Energy | Estimated electrical power per airflow level (datasheet or own measurements) | `M` | `Low` | ex `TODO-29`; clearly label as model; depends on `HW-16` |
-| **P4** | **#13** | Dashboard / UX | Subtle donation/support links in the dashboard (as in kraut-control) | `S` | `Low` | ex `TODO-30`; kraut-control `UX-22` |
 | **P4** | **#3** | Automation | External sensor coupling and demand control for base units | `L` | `High` | ex `TODO-9`; design plan in `plans/external-sensor-demand-control.md` |
 | **P4** | **#11** | Automation | Cooling and heat-retention automation ("Kühl-Automatik" / "Wärme-Automatik") | `L` | `High` | ex `TODO-28`; overlaps `#3`, `#10`; gateway write limits (`HW-16`) |
 | **P4** | **#14** | Automation | Own schedules and CO2/RH automations in the integration (independent of the app) | `L` | `High` | ex `TODO-34`; overlaps `#3`, `TD-07`; bridge vs. controller decision |
@@ -518,53 +517,6 @@ and exploratory concepts.
   - Is an estimate per unit (and total) wanted as a normal sensor (Energy
     dashboard capable) or only as a diagnostic value?
   - Should sensor variants and unbalanced operation be modeled, or ignored?
-
-### 13. Subtle donation/support links in the dashboard (as in kraut-control)
-
-- **Priority:** `P4` · **Effort:** `S` · **Risk:** `Low` · **Status:** open, idea (user wish 2026-12-27) *(formerly `TODO-30`)*
-- **Finding:**
-  - User wish: add subtle donation links in meltem-ha, like in kraut-control.
-  - Current state in meltem-ha: `.github/FUNDING.yml` (GitHub Sponsors and Ko-fi,
-    user `manndreas`, the same as kraut-control) and a closing sentence in
-    `README.md` ("Optional development support: GitHub Sponsors · Ko-fi") exist.
-    There is **no link inside the Home Assistant UI** (`frontend/src` has no
-    sponsor/Ko-fi/footer text).
-  - How kraut-control does it: only the **Field Guide card** has a footer
-    (`cards/field_guide/field-guide-card.ts` ~L766: `kc-card-footer card-footer`
-    with the translated sentence "KrautControl is free & open source · Support
-    development:" and two external links, GitHub Sponsors and Ko-fi, built with
-    the shared `renderExternalLink` helper; texts `footer_prefix`,
-    `footer_sponsors`, `footer_kofi` in `locale/field_guide/{en,de}.json`; link
-    color is the muted secondary color and only turns accent on hover). Other
-    cards have no support links. README and `FUNDING.yml` carry the same links
-    there. (See also `kraut-control` `UX-22`: the external link icon in that
-    footer is not aligned with the text.)
-  - meltem-ha has no equivalent of a guide card; the cards are `room`, `house`,
-    `hrv`, `climate_chart`, `climate_matrix`, `cross_vent`, `filters`,
-    `system_health`, `unit_settings` plus a dashboard strategy (`strategy.ts`).
-    Shared card chrome sits in `cards/chrome.ts` and `styles/`. Where such a
-    footer would live (one card, the dashboard strategy, or the integration's
-    config/system page) is not obvious.
-- **Assessment (score `C`):**
-  - Pros: low effort; gives interested users a visible, optional way to support
-    the project; consistent with kraut-control and with the existing
-    `FUNDING.yml` and README line.
-  - Cons / risks: in a utility dashboard every extra line competes with
-    controls; must stay clearly optional and non-intrusive (no popups, no
-    repeated nudges), also on small mobile screens; a footer on several cards is
-    repetitive, so placement matters; Home Assistant/HACS reviewers and users may
-    react to promotional elements in an integration UI (a strictly small, static,
-    non-tracking link is the norm, but it is a judgment call); texts need
-    translations (en/de) and the external-link handling (new tab, `rel`, aria
-    label suffix) as in kraut-control; marketplace/README exclude markers
-    (`kraut-control` idea `#7` note) may apply to the README line.
-  - Related: kraut-control `UX-22`.
-- **Open questions:**
-  - Where should it appear: one specific card (e.g. system health or unit
-    settings), the dashboard strategy footer, or only in docs?
-  - Same wording and the same two links as in kraut-control, or a
-    Meltem-specific sentence?
-  - Should it be hideable (e.g. an option or a card config flag)?
 
 ### 14. Own schedules and CO2/RH automations in the integration (independent of the app)
 

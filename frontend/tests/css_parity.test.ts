@@ -1358,6 +1358,7 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
     const helperStyleMap: Readonly<Record<string, readonly [string, CSSResult]>> = {
       renderAlertRow: ["MV_ALERT_STYLES", tokenStyles.MV_ALERT_STYLES],
       renderEntityChip: ["MV_CHIP_STYLES", tokenStyles.MV_CHIP_STYLES],
+      renderExternalLink: ["MV_EXTERNAL_LINK_STYLES", tokenStyles.MV_EXTERNAL_LINK_STYLES],
       renderCardHeader: ["MV_CARD_CHROME_STYLES", tokenStyles.MV_CARD_CHROME_STYLES],
       renderCardChromeState: ["MV_CARD_CHROME_STYLES", tokenStyles.MV_CARD_CHROME_STYLES],
       renderErrorBox: ["MV_CARD_CHROME_STYLES", tokenStyles.MV_CARD_CHROME_STYLES],

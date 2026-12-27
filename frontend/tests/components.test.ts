@@ -15,6 +15,7 @@ import {
   renderEmptyState,
   renderEntityChip,
   renderErrorBox,
+  renderExternalLink,
   renderPostLoadErrorBanner,
 } from "../src/cards/chrome.ts";
 import type { MeltemAirflowSlider } from "../src/components/airflow_slider.ts";
@@ -1517,5 +1518,95 @@ describe("shared card chrome templates", () => {
     const iconOnlyChip = queryRequired<HTMLSpanElement>(host, "span.mv-chip");
     expect(iconOnlyChip.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:fan");
     expect(iconOnlyChip.querySelector("span")).toBeNull();
+  });
+
+  it("renders accessible external links with strict http/https URL validation", () => {
+    const host = document.createElement("div");
+
+    // Valid https URL with trimmed fields, newTabLabel aria-label, extraClass, and decorative icon.
+    render(
+      renderExternalLink({
+        href: "  https://github.com/sponsors/manndreas  ",
+        label: "  GitHub Sponsors  ",
+        newTabLabel: "  opens in a new tab  ",
+        extraClass: "  custom-ext  ",
+      }),
+      host,
+    );
+    const httpsLink = queryRequired<HTMLAnchorElement>(host, "a.mv-ext-link.custom-ext");
+    expect(httpsLink.className).toBe("mv-ext-link custom-ext");
+    expect(httpsLink.getAttribute("href")).toBe("https://github.com/sponsors/manndreas");
+    expect(httpsLink.getAttribute("target")).toBe("_blank");
+    expect(httpsLink.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(httpsLink.getAttribute("aria-label")).toBe("GitHub Sponsors (opens in a new tab)");
+    const labelSpan = queryRequired<HTMLSpanElement>(httpsLink, "span");
+    expect(labelSpan.className).toBe("");
+    expect(labelSpan.textContent).toBe("GitHub Sponsors");
+    const extIcon = queryRequired<HTMLElement>(httpsLink, "ha-icon.mv-ext-link-icon");
+    expect(extIcon.getAttribute("icon")).toBe("mdi:open-in-new");
+    expect(extIcon.getAttribute("aria-hidden")).toBe("true");
+
+    // Valid http URL (case-insensitive scheme) without newTabLabel or extraClass omits aria-label.
+    render(
+      renderExternalLink({
+        href: "HTTP://example.com/docs?ref=meltem",
+        label: "Docs",
+      }),
+      host,
+    );
+    const httpLink = queryRequired<HTMLAnchorElement>(host, "a.mv-ext-link");
+    expect(httpLink.className).toBe("mv-ext-link");
+    expect(httpLink.getAttribute("href")).toBe("HTTP://example.com/docs?ref=meltem");
+    expect(httpLink.hasAttribute("aria-label")).toBe(false);
+
+    // Whitespace-only newTabLabel and extraClass are omitted cleanly.
+    render(
+      renderExternalLink({
+        href: "https://ko-fi.com/manndreas",
+        label: "Ko-fi",
+        newTabLabel: "   ",
+        extraClass: "   ",
+      }),
+      host,
+    );
+    const kofiLink = queryRequired<HTMLAnchorElement>(host, "a.mv-ext-link");
+    expect(kofiLink.className).toBe("mv-ext-link");
+    expect(kofiLink.hasAttribute("aria-label")).toBe(false);
+
+    // Reject empty, whitespace, relative, protocol-relative, unsafe schemes, malformed URLs, control chars, and blank labels.
+    const invalidUrls = [
+      "",
+      "   ",
+      "/config/repairs",
+      "room-slave-2",
+      "//github.com/sponsors/manndreas",
+      "javascript:alert(1)",
+      "JAVASCRIPT:void(0)",
+      "java\tscript:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "mailto:test@example.com",
+      "https:no-slashes.example",
+      "https://",
+      "http://:invalid",
+      "https://example.com/\npath",
+      "https://example.com/\r\npath",
+      "https://example.com\t",
+      "\u0000https://example.com",
+      "\u001fhttps://example.com",
+    ];
+    for (const href of invalidUrls) {
+      expect(renderExternalLink({ href, label: "Support" }), `should reject "${href}"`).toBe(
+        nothing,
+      );
+    }
+    expect(renderExternalLink({ href: "https://ko-fi.com/manndreas", label: "" })).toBe(nothing);
+    expect(renderExternalLink({ href: "https://ko-fi.com/manndreas", label: "   " })).toBe(nothing);
+    expect(renderExternalLink({ href: null as unknown as string, label: "Support" })).toBe(nothing);
+    expect(
+      renderExternalLink({
+        href: "https://ko-fi.com/manndreas",
+        label: undefined as unknown as string,
+      }),
+    ).toBe(nothing);
   });
 });

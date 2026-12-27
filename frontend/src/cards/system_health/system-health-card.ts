@@ -1,7 +1,7 @@
 /**
  * `custom:meltem-system-health-card` — Gateway Modbus link telemetry,
- * expandable unit communication health, opt-in cumulative counters, and
- * admin quick links for Meltem Modbus.
+ * expandable unit communication health, opt-in cumulative counters, admin
+ * quick links, and optional project support links for Meltem Modbus.
  */
 
 import { html, nothing, type TemplateResult } from "lit";
@@ -30,6 +30,7 @@ import {
   MV_CHIP_STYLES,
   MV_CONFIRM_BAR_STYLES,
   MV_DISCLOSURE_STYLES,
+  MV_EXTERNAL_LINK_STYLES,
   MV_KPI_TILE_STYLES,
   MV_STATUS_TONE_STYLES,
   MV_TOKENS,
@@ -44,6 +45,7 @@ import {
   renderCardHeader,
   renderEmptyState,
   renderEntityChip,
+  renderExternalLink,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
 import { cardMeta } from "../meta.ts";
@@ -85,6 +87,7 @@ export interface SystemHealthCardConfig {
   show_header?: boolean;
   default_expand_diagnostics?: boolean;
   room_navigation_enabled?: boolean;
+  show_support_links?: boolean;
   language?: string;
 }
 
@@ -96,6 +99,8 @@ const _WS_TYPE = "meltem_ventilation/system_health";
 const _WS_SUB_TYPE = "meltem_ventilation/subscribe_system_health";
 const _CLOCK_TICK_MS = 10_000;
 const _COLLAPSED_READ_GROUP_LIMIT = 4;
+const _SUPPORT_SPONSORS_URL = "https://github.com/sponsors/manndreas";
+const _SUPPORT_KOFI_URL = "https://ko-fi.com/manndreas";
 
 const _OVERALL_PILL_SPEC: Readonly<
   Record<OverallHealthKind, LabelSpec & { readonly tone: ChipTone; readonly icon: string }>
@@ -256,6 +261,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     MV_CHIP_STYLES,
     MV_CONFIRM_BAR_STYLES,
     MV_DISCLOSURE_STYLES,
+    MV_EXTERNAL_LINK_STYLES,
     MV_KPI_TILE_STYLES,
     MV_STATUS_TONE_STYLES,
     SYSTEM_HEALTH_CARD_STYLES,
@@ -350,6 +356,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       show_header: cleanOptionalBoolean(raw.show_header),
       default_expand_diagnostics: cleanOptionalBoolean(raw.default_expand_diagnostics),
       room_navigation_enabled: cleanOptionalBoolean(raw.room_navigation_enabled),
+      show_support_links: cleanOptionalBoolean(raw.show_support_links),
       language: cleanConfigString(raw.language),
     };
   }
@@ -1413,6 +1420,41 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     `;
   }
 
+  private _renderSupportFooter(): TemplateResult | typeof nothing {
+    if (this._config.show_support_links === false) return nothing;
+    const newTabLabel = this._common("opens_in_new_tab");
+    return html`
+      <div class="sh-support-footer">
+        <span class="sh-support-prefix">${this._t("support_prefix")}</span>
+        <span class="sh-support-links">
+          ${renderExternalLink({
+            href: _SUPPORT_SPONSORS_URL,
+            label: this._t("support_sponsors"),
+            newTabLabel,
+          })}
+          <span class="sh-support-sep" aria-hidden="true">·</span>
+          ${renderExternalLink({
+            href: _SUPPORT_KOFI_URL,
+            label: this._t("support_kofi"),
+            newTabLabel,
+          })}
+        </span>
+      </div>
+    `;
+  }
+
+  private _renderFooter(data: SystemHealthPayload): TemplateResult | typeof nothing {
+    const quickLinks = this._renderQuickLinks(data);
+    const supportFooter = this._renderSupportFooter();
+    if (quickLinks === nothing && supportFooter === nothing) return nothing;
+    return html`
+      <div class="sh-footer">
+        ${quickLinks}
+        ${supportFooter}
+      </div>
+    `;
+  }
+
   protected override render(): TemplateResult {
     const lang = this._lang();
     const { data, loading, error } = this._widget;
@@ -1458,7 +1500,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
             }
             ${this._renderCumulativeSection(data)}
           </div>
-          ${this._renderQuickLinks(data)}
+          ${this._renderFooter(data)}
         </div>
       </ha-card>
     `;

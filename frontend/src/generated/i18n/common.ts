@@ -78,7 +78,8 @@ export const COMMON_UI_I18N = {
     "toast_sensor_mixed": "Sent sensor control ({sensor_count}) and balanced {value} m³/h ({plain_count} without sensors)",
     "field_external_input_level": "Trigger level",
     "field_external_input_on_delay": "On delay",
-    "field_external_input_run_on": "Run-on time"
+    "field_external_input_run_on": "Run-on time",
+    "opens_in_new_tab": "opens in a new tab"
   },
   "de": {
     "retry": "Erneut versuchen",
@@ -147,7 +148,8 @@ export const COMMON_UI_I18N = {
     "toast_sensor_mixed": "Sensorregelung ({sensor_count}×) und ausgeglichene Lüftung ({value} m³/h, {plain_count}× ohne Sensoren) gesendet",
     "field_external_input_level": "Schaltstufe",
     "field_external_input_on_delay": "Einschaltverzögerung",
-    "field_external_input_run_on": "Nachlaufzeit"
+    "field_external_input_run_on": "Nachlaufzeit",
+    "opens_in_new_tab": "öffnet in neuem Tab"
   }
 } as const;
 export type CommonUiI18nKey = keyof typeof COMMON_UI_I18N.en;

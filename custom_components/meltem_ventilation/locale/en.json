@@ -105,7 +105,8 @@
     "toast_sensor_mixed": "Sent sensor control ({sensor_count}) and balanced {value} m³/h ({plain_count} without sensors)",
     "field_external_input_level": "Trigger level",
     "field_external_input_on_delay": "On delay",
-    "field_external_input_run_on": "Run-on time"
+    "field_external_input_run_on": "Run-on time",
+    "opens_in_new_tab": "opens in a new tab"
   },
   "room_card": {
     "power_on_restore": "Turn ventilation on ({value} m³/h)",
@@ -490,6 +491,9 @@
     "link_integration": "Integration options",
     "link_repairs": "Repairs",
     "link_gateway": "Gateway & diagnostics",
+    "support_prefix": "Meltem Modbus is free & open source · Support development:",
+    "support_sponsors": "GitHub Sponsors",
+    "support_kofi": "Ko-fi",
     "ago_just_now": "just now",
     "ago_seconds": "{value} s ago",
     "ago_minutes": "{value} min ago",
