@@ -18,7 +18,7 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 
 - **ID namespaces (strictly monotonic — never reuse retired IDs):**
   - `TD-xx` — Architecture, tooling, CI, protocol decoding, reverse-engineering
-    status, and review tasks *(next free: `TD-27`)*
+    status, and review tasks *(next free: `TD-29`)*
   - `UX-xx` — Verified user-facing UI/UX defects and layout polish *(next free:
     `UX-13`)*
   - *(Items migrated from the retired `docs/dev/TODO.md` note their former
@@ -68,8 +68,8 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
    frontend/API compatibility review once `2027.1` ships); `TD-24`
    (scheduled CI against HA beta/dev) makes this proactive.
 8. **Product & startup reviews (`S`–`M`):** `TD-08` (low-level feature
-   inventory) and `TD-05` (startup timings when user measurements are
-   available).
+   inventory), `TD-05` (startup timings when user measurements are
+   available), and `TD-27` (recorder/database footprint).
 
 ---
 
@@ -97,6 +97,8 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | [`TD-24`](#td-24--scheduled-ci-against-home-assistant-beta-and-dev) | CI / HA Core | Scheduled CI run against Home Assistant beta/dev (allowed to fail, opens an issue) | `S`–`M` | Low | both repos pin exactly `homeassistant==2026.12.3`; kraut-control `TD-53` |
 | [`TD-25`](#td-25--security-review-of-the-httpwebsocket-and-rendering-surface) | Security | Security review of WebSocket commands, panel, frontend rendering, and diagnostics redaction | `S`–`M` | Low (review) | kraut-control `TD-54` |
 | [`TD-26`](#td-26--accessibility-audit-wcag-22-aa) | Frontend / a11y | Accessibility audit (WCAG 2.2 AA): keyboard, screen reader, focus, touch targets, reduced motion | `M` | Low | alongside `#15`; kraut-control `TD-55` |
+| [`TD-27`](#td-27--recorder-and-database-footprint-review) | Runtime / Recorder | Measure the recorder/database footprint (rows per day for a 6-unit install) and tune entity defaults and recorder exclusions | `S` | Low | proposal 2026-12-28; kraut-control `TD-57` |
+| [`TD-28`](#td-28--scheduled-link-check-for-docs-and-reference-sources) | Docs / CI | Scheduled link check for user docs and the manufacturer sources in `reference/` | `S` | Low | proposal 2026-12-28; kraut-control `TD-56` |
 
 ### UX Defects (`UX`)
 
@@ -960,6 +962,68 @@ Proposal:
    primitives (roles, labels, focus ring, `24×24`/`44×44` px targets,
    `prefers-reduced-motion`).
 3. Add automated a11y assertions per card to the browser tests.
+
+### TD-27 — Recorder and database footprint review
+
+- **Priority:** medium · **Effort:** `S` · **Risk:** Low · **Status:** open (proposal 2026-12-28; counterpart: kraut-control `TD-57`)
+- **Evidence:** `sensor.py`, `binary_sensor.py`, `thermal_energy.py`,
+  `cumulative_diagnostics.py` (entity descriptions, `entity_registry_enabled_default`,
+  `_unrecorded_attributes`), `polling.py` (refresh intervals),
+  `docs/dev/DEVELOPER.md` (recorder notes)
+
+Finding:
+
+- Each unit creates many entities (airflows, temperatures, humidity/CO2/VOC
+  on sensor units, levels, modes, diagnostics), and airflow values refresh
+  frequently. Some attributes are already excluded from the recorder and
+  some entities are disabled by default, but nobody has measured how much
+  the Home Assistant database grows per day on a typical installation.
+- On SD-card or small-SSD systems (Raspberry Pi), high-frequency state
+  changes inflate the database, slow down history graphs, and wear storage.
+- Assessment (score `B`): small effort, prevents a slow-burning problem that
+  users usually blame on the integration only much later.
+
+Proposal:
+
+1. Measure on a 6-unit installation (live or mock gateway with realistic
+   timing): state changes and attribute writes per entity per day, database
+   growth per day.
+2. Review per entity: needed in history? Right `state_class` for long-term
+   statistics? Suitable default (disabled for diagnostics)? Suppress no-op
+   updates and jitter (e.g. rounding, only write on real change).
+3. Document recommended `recorder` exclusions and the expected footprint in
+   the user docs.
+4. Add a regression check (test) for the number of recorded attributes and
+   default-enabled entities per unit profile.
+
+### TD-28 — Scheduled link check for docs and reference sources
+
+- **Priority:** low · **Effort:** `S` · **Risk:** Low · **Status:** open (proposal 2026-12-28; counterpart: kraut-control `TD-56`)
+- **Evidence:** `docs/dev/reference/` (about 40 external links to Meltem
+  manuals, datasheets, and product pages), `docs/`, `README.md`,
+  `.github/workflows/` (no link check)
+
+Finding:
+
+- The manufacturer facts in `reference/` cite external PDFs and product
+  pages by URL. Manufacturer sites reorganize regularly, so sources rot
+  silently and the traceability of documented facts (filter intervals,
+  parameters, register semantics) degrades.
+- Assessment (score `B-`): small effort, protects the reference base that
+  `#17`, `#18`, and `TD-17` build on.
+
+Proposal:
+
+1. Scheduled link check (e.g. `lychee`) over `docs/` and `README.md`, opening
+   or updating one tracking issue on failures; no hard gate on `main`.
+2. For important manufacturer PDFs, note the retrieval date and document
+   version next to the link (already partly done in `reference/README.md`),
+   so a moved file can be re-found.
+3. Share the workflow with kraut-control (`TD-56`) or fold it into the
+   scheduled CI of `TD-24`.
+
+Risks/costs: false positives from bot protection or rate limits (allowlist,
+retries, cache).
 
 ---
 
