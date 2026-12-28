@@ -22,7 +22,7 @@ endif
 .PHONY: help sync check check-ai check-changed check-full pre-push install-hooks \
 	ship deploy-check deploy deploy-official \
 	lint hygiene format mypy test \
-	frontend-build js-check test-browser \
+	frontend-build js-check test-browser update-visual-baselines \
 	brand-assets brand-assets-check ws-types ws-types-check i18n-sync i18n-check \
 	docs-lint screenshots screenshots-debug
 
@@ -47,6 +47,7 @@ help:
 	@echo "  make frontend-build      Compile frontend/src/ (TypeScript + Lit) into code-split ESM chunks"
 	@echo "  make js-check            Verify ws_types, Biome, tsc, bundle check, JS syntax, and Vitest coverage"
 	@echo "  make test-browser        Run real-Chromium Vitest Browser Mode Lit component tests"
+	@echo "  make update-visual-baselines  Regenerate Chromium visual regression baselines for this platform"
 	@echo "  make brand-assets        Regenerate brand SVGs (docs/images/brand/) and banner/HA brand PNGs"
 	@echo "  make brand-assets-check  Verify brand SVGs and banner/HA brand PNGs are in sync without writing"
 	@echo "  make ws-types            Regenerate frontend/src/generated/ws_types.ts from custom_components/meltem_ventilation/frontend/schemas.py"
@@ -153,6 +154,9 @@ js-check: ws-types-check
 
 test-browser:
 	$(VITEST_BROWSER_CMD)
+
+update-visual-baselines:
+	npx vitest run --config vitest.browser.config.ts frontend/tests/browser/visual_regression.browser.test.ts --update
 
 brand-assets:
 	$(PYTHON) tools/generate_brand_assets.py
