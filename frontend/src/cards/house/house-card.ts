@@ -1,11 +1,12 @@
 /**
  * `custom:meltem-house-control-card` — Whole-house Meltem ventilation cockpit.
  *
- * Displays house-wide supply/extract/balance totals with a bidirectional
- * balance gauge, optional thermal recovery/loss chips (strictly opt-in),
- * active cross-ventilation banner, collapsible house alerts, write-confirmation
- * status, and whole-house presets with inline confirmation for All Off and an
- * expandable custom slider.
+ * Displays house-wide supply/extract/balance totals with a pure-token
+ * architectural house cross-section driven by WAAPI dash motion, paired
+ * opt-in thermal chips, deduplicated active cross-ventilation banner,
+ * collapsible alerts, write-confirmation / live batch progress status, and a
+ * consolidated 5-pill whole-house toolbar (`Preset ▾`, `Intensive`,
+ * `Cross-ventilation`, `Custom value ▾`, `All off`).
  */
 
 import { html, nothing, type TemplateResult } from "lit";
@@ -15,9 +16,11 @@ import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
 import { AnimationVisibilityController } from "../../controllers/animation_visibility.ts";
 import { EscapeController } from "../../controllers/escape.ts";
+import { FlowAnimationController } from "../../controllers/flow_animation.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { HOUSE_CARD_I18N } from "../../generated/i18n/house.ts";
+import { ROOM_CARD_I18N } from "../../generated/i18n/room.ts";
 import type { AlertItemPayload, HouseOverviewPayload } from "../../generated/ws_types.ts";
 import {
   formatDashSep,
@@ -33,29 +36,35 @@ import {
   MV_CHIP_STYLES,
   MV_CONFIRM_BAR_STYLES,
   MV_CROSS_BANNER_STYLES,
-  MV_DISCLOSURE_STYLES,
-  MV_SEGMENTED_STYLES,
-  MV_STATUS_TONE_STYLES,
+  MV_MENU_STYLES,
   MV_TOKENS,
 } from "../../styles/tokens.ts";
 import { showToast } from "../../toast.ts";
 import type { HomeAssistant } from "../../types.ts";
 import { cleanConfigString, cleanOptionalBoolean, MeltemWidgetCard } from "../base_card.ts";
 import {
+  type MenuItemOption,
   renderAlertRow,
   renderCardChromeState,
   renderCardHeader,
-  renderDismissibleErrorBox,
   renderEntityChip,
+  renderLiveRegion,
+  renderMenuPanel,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
 import {
   computeHouseFlowAnimationDurations,
+  computeHouseFlowAnimationRates,
   computeImbalanceStrokeWidths,
   formatCrossVentSideBreakdown,
+  type HouseFlowAnimationRates,
 } from "../house_flow/house-flow-logic.ts";
 import { MV_HOUSE_FLOW_STYLES } from "../house_flow/house-flow-styles.ts";
-import { nextHouseFlowSvgUid, renderHouseFlowSvg } from "../house_flow/house-flow-svg.ts";
+import {
+  nextHouseFlowSvgUid,
+  renderHouseFlowSvg,
+  syncHouseFlowAnimations,
+} from "../house_flow/house-flow-svg.ts";
 import { cardMeta } from "../meta.ts";
 import {
   buildEntityWatchKey,
@@ -78,9 +87,11 @@ import {
   collectSensorModeTargets,
   computeActiveHousePreset,
   computeBalanceGauge,
+  computeEffectiveHouseTotals,
   computeHouseAirflowCapacity,
   computeHouseCardTone,
   computeHouseFilterSoon,
+  computeHouseIconBadgeTone,
   computeHouseIntensiveState,
   computeHouseSensorState,
   computeHouseStatusPill,
@@ -88,20 +99,31 @@ import {
   defaultHouseCustomAirflow,
   HOUSE_QUICK_PRESETS,
   type HouseCardConfig,
+  type HouseCrossVentFavorite,
+  type HouseCrossVentFavoriteResolution,
   type HouseLabels,
   type HouseQuickPresetSpec,
-  type HouseToggleState,
   hasIntensiveCapableUnits,
   hasSensorCapableUnits,
+  houseCrossVentFavoritesStorageKey,
   housePresetLabel,
+  loadHouseCrossVentFavorites,
   resolveHouseAirflowCap,
   resolveHouseAirflowTarget,
+  resolveHouseCrossVentFavorite,
   sortHouseAlerts,
 } from "./house-logic.ts";
 import { HOUSE_CARD_STYLES } from "./house-styles.ts";
 
 const _COLLAPSED_ALERT_LIMIT = 2;
+const _MAINTENANCE_VIEW_PATH = "maintenance";
 const _TEMPLATE_PARAM_RE = /\{([^{}]+)\}/g;
+
+interface PendingRetryBatch {
+  readonly targets: readonly SequentialUnitWriteTarget[];
+  readonly buildSuccessToast: (completedCount: number) => string;
+  readonly priorCompleted: number;
+}
 
 function _isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
@@ -129,14 +151,49 @@ function _formatTargetToast(
   });
 }
 
-function _clampCustomAirflow(value: number, cap: number): number {
-  return Math.min(cap, Math.max(1, Math.round(value)));
+function _clampAirflow(value: number, cap: number): number {
+  return Math.min(cap, Math.max(0, Math.round(value)));
 }
 
-function _toggleAttrs(state: HouseToggleState): { readonly pressed: string; readonly cls: string } {
-  if (state === "all") return { pressed: "true", cls: "is-active" };
-  if (state === "partial") return { pressed: "mixed", cls: "is-partial" };
-  return { pressed: "false", cls: "" };
+function _formatSignedDelta(delta: number): string {
+  const rounded = Math.round(delta);
+  return rounded >= 0 ? `+${rounded}` : `\u2212${Math.abs(rounded)}`;
+}
+
+function _renderCouplingBracketSvg(coupled: boolean): TemplateResult {
+  if (coupled) {
+    return html`
+      <svg
+        class="mv-custom-bracket"
+        viewBox="0 0 18 76"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M 15 14 L 8 14 Q 5 14 5 17 L 5 59 Q 5 62 8 62 L 15 62" />
+        <circle cx="5" cy="38" r="2.2" fill="currentColor" stroke="none" />
+      </svg>
+    `;
+  }
+  return html`
+    <svg
+      class="mv-custom-bracket is-split"
+      viewBox="0 0 18 76"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.7"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M 15 14 L 8 14 Q 5 14 5 17 L 5 29" stroke-dasharray="3 2.5" />
+      <path d="M 5 47 L 5 59 Q 5 62 8 62 L 15 62" stroke-dasharray="3 2.5" />
+      <path d="M 2.5 35.5 L 7.5 40.5 M 7.5 35.5 L 2.5 40.5" stroke-width="1.5" />
+    </svg>
+  `;
 }
 
 export class MeltemHouseControlCard extends MeltemWidgetCard<
@@ -150,11 +207,9 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     MV_CARD_CHROME_STYLES,
     MV_ALERT_STYLES,
     MV_BUTTON_STYLES,
-    MV_SEGMENTED_STYLES,
     MV_CONFIRM_BAR_STYLES,
-    MV_DISCLOSURE_STYLES,
     MV_CHIP_STYLES,
-    MV_STATUS_TONE_STYLES,
+    MV_MENU_STYLES,
     MV_CROSS_BANNER_STYLES,
     MV_HOUSE_FLOW_STYLES,
     HOUSE_CARD_STYLES,
@@ -163,27 +218,54 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
   static override properties = {
     _alertsExpanded: { state: true },
     _confirmAllOff: { state: true },
+    _confirmIntensivePartial: { state: true },
+    _presetMenuOpen: { state: true },
+    _cvMenuOpen: { state: true },
+    _cvFavorites: { state: true },
     _customOpen: { state: true },
-    _customValue: { state: true },
-    _customPreview: { state: true },
+    _customCoupled: { state: true },
+    _customSupply: { state: true },
+    _customExtract: { state: true },
+    _customSupplyPreview: { state: true },
+    _customExtractPreview: { state: true },
     _busy: { state: true },
     _busyTargetCount: { state: true },
+    _busyDoneCount: { state: true },
     _actionError: { state: true },
+    _retryBatch: { state: true },
   };
 
   declare private _alertsExpanded: boolean;
   declare private _confirmAllOff: boolean;
+  declare private _confirmIntensivePartial: boolean;
+  declare private _presetMenuOpen: boolean;
+  declare private _cvMenuOpen: boolean;
+  declare private _cvFavorites: readonly HouseCrossVentFavorite[];
   declare private _customOpen: boolean;
-  declare private _customValue: number;
-  declare private _customPreview: number | null;
+  declare private _customCoupled: boolean;
+  declare private _customSupply: number;
+  declare private _customExtract: number;
+  declare private _customSupplyPreview: number | null;
+  declare private _customExtractPreview: number | null;
   declare private _busy: boolean;
   declare private _busyTargetCount: number;
+  declare private _busyDoneCount: number;
   declare private _actionError: string | null;
+  declare private _retryBatch: PendingRetryBatch | null;
 
   private _actionGen = 0;
   private readonly _svgUid: number;
   private readonly _animVis: AnimationVisibilityController;
+  private readonly _flowAnim: FlowAnimationController;
   private readonly _escape: EscapeController;
+  private _lastFlowRates: HouseFlowAnimationRates = {
+    supplyRate: 0,
+    extractRate: 0,
+    interiorRate: 0,
+  };
+  private _favoritesEntryId: string | null | undefined = undefined;
+  private _storageWindow: Window | null = null;
+  private _outsidePointerDoc: Document | null = null;
 
   constructor() {
     super({
@@ -193,15 +275,25 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     });
     this._svgUid = nextHouseFlowSvgUid();
     this._animVis = new AnimationVisibilityController(this);
+    this._flowAnim = new FlowAnimationController(this);
+    this._escape = new EscapeController(this);
     this._alertsExpanded = false;
     this._confirmAllOff = false;
+    this._confirmIntensivePartial = false;
+    this._presetMenuOpen = false;
+    this._cvMenuOpen = false;
+    this._cvFavorites = [];
     this._customOpen = false;
-    this._customValue = DEFAULT_BALANCED_RETURN_AIRFLOW;
-    this._customPreview = null;
+    this._customCoupled = true;
+    this._customSupply = DEFAULT_BALANCED_RETURN_AIRFLOW;
+    this._customExtract = DEFAULT_BALANCED_RETURN_AIRFLOW;
+    this._customSupplyPreview = null;
+    this._customExtractPreview = null;
     this._busy = false;
     this._busyTargetCount = 0;
+    this._busyDoneCount = 0;
     this._actionError = null;
-    this._escape = new EscapeController(this);
+    this._retryBatch = null;
   }
 
   protected override _normalizeConfig(raw: Record<string, unknown>): HouseCardConfig {
@@ -225,21 +317,47 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     }
   }
 
+  override connectedCallback(): void {
+    super.connectedCallback();
+    this._attachStorageListener();
+    if (this._widget.data?.found) {
+      this._syncCvFavorites(this._widget.data.entry_id);
+    }
+  }
+
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this._actionGen += 1;
     this._busy = false;
     this._busyTargetCount = 0;
+    this._busyDoneCount = 0;
+    this._retryBatch = null;
     this._closeDrawers();
     this._escape.stop();
+    this._detachOutsidePointerListener();
+    this._detachStorageListener();
   }
 
   protected override updated(): void {
     const data = this._widget.data;
     const hasBody = Boolean(data?.found && data.configured_unit_count > 0);
-    this._escape.sync(
-      this.isConnected && hasBody && (this._confirmAllOff || this._customOpen),
-      this._onActionsKeyDown,
+    const hasOpenOverlay =
+      this._confirmAllOff ||
+      this._confirmIntensivePartial ||
+      this._customOpen ||
+      this._presetMenuOpen ||
+      this._cvMenuOpen;
+    this._escape.sync(this.isConnected && hasBody && hasOpenOverlay, this._onActionsKeyDown);
+    if (this.isConnected && hasBody && (this._presetMenuOpen || this._cvMenuOpen)) {
+      this._attachOutsidePointerListener();
+    } else {
+      this._detachOutsidePointerListener();
+    }
+    this._flowAnim.setPaused(this._animVis.paused);
+    syncHouseFlowAnimations(
+      hasBody ? this.shadowRoot : null,
+      this._flowAnim,
+      hasBody ? this._lastFlowRates : { supplyRate: 0, extractRate: 0, interiorRate: 0 },
     );
   }
 
@@ -251,9 +369,20 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       resolveHouseAirflowTarget(payload) === null
     ) {
       this._closeDrawers();
+    } else if (
+      this._confirmIntensivePartial &&
+      computeHouseIntensiveState(payload).state !== "partial"
+    ) {
+      this._confirmIntensivePartial = false;
     }
     if (payload.alerts.length <= _COLLAPSED_ALERT_LIMIT) {
       this._alertsExpanded = false;
+    }
+    if (payload.found) {
+      this._syncCvFavorites(payload.entry_id);
+    } else {
+      this._favoritesEntryId = undefined;
+      this._cvFavorites = [];
     }
   }
 
@@ -273,6 +402,74 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     return buildEntityWatchKey(this._widget.hass?.states, ids);
   }
 
+  private _resolveStorage(): Storage | null {
+    try {
+      return this.ownerDocument?.defaultView?.localStorage ?? globalThis.localStorage ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private _syncCvFavorites(entryId: string | null | undefined): void {
+    this._favoritesEntryId = entryId ?? null;
+    const loaded = loadHouseCrossVentFavorites(entryId, this._resolveStorage());
+    this._cvFavorites = loaded;
+    if (loaded.length === 0 && this._cvMenuOpen) {
+      this._cvMenuOpen = false;
+    }
+  }
+
+  private readonly _onStorage = (ev: StorageEvent): void => {
+    if (this._favoritesEntryId === undefined) return;
+    const storage = this._resolveStorage();
+    if (ev.storageArea !== null && storage !== null && ev.storageArea !== storage) return;
+    if (ev.key !== null && ev.key !== houseCrossVentFavoritesStorageKey(this._favoritesEntryId)) {
+      return;
+    }
+    this._syncCvFavorites(this._favoritesEntryId);
+  };
+
+  private _attachStorageListener(): void {
+    const win = this.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : null);
+    if (!win || this._storageWindow === win) return;
+    this._detachStorageListener();
+    win.addEventListener("storage", this._onStorage);
+    this._storageWindow = win;
+  }
+
+  private _detachStorageListener(): void {
+    const win = this._storageWindow;
+    if (!win) return;
+    this._storageWindow = null;
+    win.removeEventListener("storage", this._onStorage);
+  }
+
+  private readonly _onOutsidePointerDown = (ev: PointerEvent): void => {
+    if (!this._presetMenuOpen && !this._cvMenuOpen) return;
+    const path = typeof ev.composedPath === "function" ? ev.composedPath() : [];
+    const anchor = this._presetMenuOpen
+      ? this.shadowRoot?.querySelector('.mv-menu-anchor[data-menu="preset"]')
+      : this.shadowRoot?.querySelector('.mv-menu-anchor[data-menu="cv"]');
+    if (anchor && path.includes(anchor)) return;
+    this._presetMenuOpen = false;
+    this._cvMenuOpen = false;
+  };
+
+  private _attachOutsidePointerListener(): void {
+    const doc = this.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+    if (!doc || this._outsidePointerDoc === doc) return;
+    this._detachOutsidePointerListener();
+    doc.addEventListener("pointerdown", this._onOutsidePointerDown);
+    this._outsidePointerDoc = doc;
+  }
+
+  private _detachOutsidePointerListener(): void {
+    const doc = this._outsidePointerDoc;
+    if (!doc) return;
+    this._outsidePointerDoc = null;
+    doc.removeEventListener("pointerdown", this._onOutsidePointerDown);
+  }
+
   private _readyHass(data: HouseOverviewPayload): HomeAssistant | null {
     const hass = this._widget.hass;
     if (!hass || this._busy || data.gateway_connected === false) return null;
@@ -281,8 +478,12 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
 
   private _closeDrawers(): void {
     this._confirmAllOff = false;
+    this._confirmIntensivePartial = false;
+    this._presetMenuOpen = false;
+    this._cvMenuOpen = false;
     this._customOpen = false;
-    this._customPreview = null;
+    this._customSupplyPreview = null;
+    this._customExtractPreview = null;
   }
 
   private _shouldRestoreDrawerFocus(): boolean {
@@ -296,19 +497,40 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     focusShadowElement(this, ".mv-preset-off");
   }
 
+  private _cancelConfirmIntensivePartial(): void {
+    if (this._busy) return;
+    this._confirmIntensivePartial = false;
+    focusShadowElement(this, ".mv-preset-intensive");
+  }
+
   private _cancelCustomPanel(): void {
     if (this._busy) return;
     this._customOpen = false;
-    this._customPreview = null;
+    this._customSupplyPreview = null;
+    this._customExtractPreview = null;
     focusShadowElement(this, ".mv-preset-custom");
+  }
+
+  private _closePresetMenu(restoreFocus = false): void {
+    this._presetMenuOpen = false;
+    if (restoreFocus) {
+      focusShadowElement(this, ".mv-preset-menu-trigger");
+    }
+  }
+
+  private _closeCvMenu(restoreFocus = false): void {
+    this._cvMenuOpen = false;
+    if (restoreFocus) {
+      focusShadowElement(this, ".mv-preset-cv");
+    }
   }
 
   private _dismissActionError(): void {
     this._actionError = null;
+    this._retryBatch = null;
     focusShadowElement(this, [
-      ".mv-house-presets-seg .mv-seg-btn",
+      ".mv-preset-menu-trigger",
       ".mv-preset-btn",
-      ".mv-house-cv-link",
       ".mv-card-header button",
       ".mv-house-kpis button",
       ".mv-house-alert-action",
@@ -329,66 +551,147 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     ) {
       return;
     }
-    if (this._confirmAllOff) {
+    if (this._presetMenuOpen) {
+      ev.preventDefault();
+      this._closePresetMenu(true);
+    } else if (this._cvMenuOpen) {
+      ev.preventDefault();
+      this._closeCvMenu(true);
+    } else if (this._confirmAllOff) {
       ev.preventDefault();
       this._cancelConfirmAllOff();
+    } else if (this._confirmIntensivePartial) {
+      ev.preventDefault();
+      this._cancelConfirmIntensivePartial();
     } else if (this._customOpen) {
       ev.preventDefault();
       this._cancelCustomPanel();
     }
   };
 
-  private readonly _onCustomPreview = (ev: CustomEvent<{ value?: unknown }>): void => {
-    const val = ev.detail?.value;
-    if (_isFiniteNumber(val)) {
-      this._customPreview = val;
+  private _onMenuTriggerKeyDown(ev: KeyboardEvent, menu: "preset" | "cv"): void {
+    if (ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+    if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
+    ev.preventDefault();
+    const isOpen = menu === "preset" ? this._presetMenuOpen : this._cvMenuOpen;
+    if (!isOpen) {
+      if (menu === "preset") {
+        this._togglePresetMenu();
+      } else {
+        this._toggleCvMenu();
+      }
     }
-  };
+    const anchorSel =
+      menu === "preset" ? '.mv-menu-anchor[data-menu="preset"]' : '.mv-menu-anchor[data-menu="cv"]';
+    const pickLast = ev.key === "ArrowUp";
+    void this.updateComplete.then(() => {
+      if (!this.isConnected) return;
+      const items = Array.from(
+        this.shadowRoot?.querySelectorAll<HTMLElement>(`${anchorSel} .mv-menu-item`) ?? [],
+      ).filter((el) => !el.hidden && !(el as HTMLButtonElement).disabled);
+      if (items.length === 0) return;
+      const target = pickLast ? items[items.length - 1] : items[0];
+      target.focus();
+    });
+  }
 
-  private readonly _onCustomCommit = (ev: CustomEvent<{ value?: unknown }>): void => {
+  private _onCustomSliderPreview(
+    stream: "supply" | "extract",
+    ev: CustomEvent<{ value?: unknown }>,
+  ): void {
     const val = ev.detail?.value;
-    if (_isFiniteNumber(val)) {
-      this._customValue = val;
-      this._customPreview = null;
-    }
-  };
+    if (!_isFiniteNumber(val)) return;
+    if (this._customCoupled || stream === "supply") this._customSupplyPreview = val;
+    if (this._customCoupled || stream === "extract") this._customExtractPreview = val;
+  }
 
-  private readonly _onCustomCancel = (): void => {
-    this._customPreview = null;
-  };
+  private _onCustomSliderCommit(
+    stream: "supply" | "extract",
+    ev: CustomEvent<{ value?: unknown }>,
+  ): void {
+    const val = ev.detail?.value;
+    if (!_isFiniteNumber(val)) return;
+    if (this._customCoupled || stream === "supply") {
+      this._customSupply = val;
+      this._customSupplyPreview = null;
+    }
+    if (this._customCoupled || stream === "extract") {
+      this._customExtract = val;
+      this._customExtractPreview = null;
+    }
+  }
+
+  private _onCustomSliderCancel(stream: "supply" | "extract"): void {
+    if (this._customCoupled || stream === "supply") this._customSupplyPreview = null;
+    if (this._customCoupled || stream === "extract") this._customExtractPreview = null;
+  }
+
+  private _toggleCustomCoupled(cap: number): void {
+    if (this._busy) return;
+    const next = !this._customCoupled;
+    this._customCoupled = next;
+    this._customSupplyPreview = null;
+    this._customExtractPreview = null;
+    if (next) {
+      const synced =
+        this._customSupply > 0
+          ? _clampAirflow(this._customSupply, cap)
+          : _clampAirflow(Math.max(this._customSupply, this._customExtract), cap);
+      this._customSupply = synced;
+      this._customExtract = synced;
+    }
+  }
 
   private _notifySensorAlreadyActive(common: CommonLabels): void {
     this._actionError = null;
+    this._retryBatch = null;
     this._closeDrawers();
     showToast(common.toast_sensor_already_active, { host: this, kind: "info" });
   }
 
   private async _runUnitWriteBatch(
     targets: readonly SequentialUnitWriteTarget[],
-    buildSuccessToast: () => string,
+    buildSuccessToast: (completedCount: number) => string,
+    priorCompleted = 0,
   ): Promise<void> {
     const gen = ++this._actionGen;
     this._busy = true;
     this._busyTargetCount = targets.length;
+    this._busyDoneCount = 0;
     this._actionError = null;
+    this._retryBatch = null;
     this._closeDrawers();
     try {
       const result = await runSequentialUnitWrites(
         targets,
         this._lang(),
         () => gen === this._actionGen && this.isConnected,
+        (completed) => {
+          if (gen === this._actionGen && this.isConnected) {
+            this._busyDoneCount = completed;
+          }
+        },
       );
       if (result.aborted) return;
       if (!result.ok) {
         const msg = result.errorMessage ?? "";
         this._actionError = msg;
+        const remaining = targets.slice(result.updated.length);
+        this._retryBatch =
+          result.updated.length > 0 && remaining.length > 0
+            ? {
+                targets: remaining,
+                buildSuccessToast,
+                priorCompleted: priorCompleted + result.updated.length,
+              }
+            : null;
         showToast(msg, { host: this, kind: "error" });
         if (result.updated.length > 0 && !this._widget.isSubscribed) {
           void this._widget.refresh();
         }
         return;
       }
-      showToast(buildSuccessToast(), { host: this, kind: "info" });
+      showToast(buildSuccessToast(priorCompleted + targets.length), { host: this, kind: "info" });
       if (!this._widget.isSubscribed) {
         void this._widget.refresh();
       }
@@ -396,17 +699,26 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       if (gen === this._actionGen) {
         this._busy = false;
         this._busyTargetCount = 0;
+        this._busyDoneCount = 0;
       }
     }
   }
 
+  private async _retryRemainingBatch(data: HouseOverviewPayload): Promise<void> {
+    const batch = this._retryBatch;
+    if (!batch || !this._readyHass(data)) return;
+    await this._runUnitWriteBatch(batch.targets, batch.buildSuccessToast, batch.priorCompleted);
+  }
+
   private async _applyHouseAirflow(
     data: HouseOverviewPayload,
-    airflow: number,
+    supplyAirflow: number,
+    extractAirflow: number,
     toastTemplates: { readonly full: string; readonly partial: string },
     options: {
       readonly closeCustomOnStart?: boolean;
       readonly closeCustomOnSuccess?: boolean;
+      readonly forbidAllZero?: boolean;
       readonly restoreFocusSelector?: string;
     } = {},
   ): Promise<boolean> {
@@ -414,17 +726,27 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     const resolved = hass ? resolveHouseAirflowTarget(data) : null;
     if (!hass || !resolved) return false;
     const cap = resolveHouseAirflowCap(data);
-    const clamped = Math.min(cap, Math.max(0, Math.round(airflow)));
+    const clampedSupply = _clampAirflow(supplyAirflow, cap);
+    const clampedExtract = _clampAirflow(extractAirflow, cap);
+    if (options.forbidAllZero && clampedSupply === 0 && clampedExtract === 0) {
+      return false;
+    }
     const gen = ++this._actionGen;
     const closedConfirm = this._confirmAllOff;
     let closedCustom = false;
     this._busy = true;
     this._busyTargetCount = resolved.targetCount;
+    this._busyDoneCount = 0;
     this._actionError = null;
+    this._retryBatch = null;
     this._confirmAllOff = false;
+    this._confirmIntensivePartial = false;
+    this._presetMenuOpen = false;
+    this._cvMenuOpen = false;
     if (options.closeCustomOnStart && this._customOpen) {
       this._customOpen = false;
-      this._customPreview = null;
+      this._customSupplyPreview = null;
+      this._customExtractPreview = null;
       closedCustom = true;
     }
     try {
@@ -433,23 +755,26 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
         "meltem_ventilation",
         "set_airflow",
         {
-          supply_airflow: clamped,
-          extract_airflow: clamped,
+          supply_airflow: clampedSupply,
+          extract_airflow: clampedExtract,
         },
         resolved.target,
       );
       if (gen !== this._actionGen || !this.isConnected) return false;
       if (options.closeCustomOnSuccess && this._customOpen) {
         this._customOpen = false;
-        this._customPreview = null;
+        this._customSupplyPreview = null;
+        this._customExtractPreview = null;
         closedCustom = true;
       }
+      const valueText =
+        clampedSupply === clampedExtract ? clampedSupply : `${clampedSupply}/${clampedExtract}`;
       const message = _formatTargetToast(
         toastTemplates.full,
         toastTemplates.partial,
         resolved.targetCount,
         data.configured_unit_count,
-        { value: clamped },
+        { value: valueText },
       );
       showToast(message, { host: this, kind: "info" });
       if (!this._widget.isSubscribed) {
@@ -466,6 +791,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       if (gen === this._actionGen) {
         this._busy = false;
         this._busyTargetCount = 0;
+        this._busyDoneCount = 0;
         if (
           options.restoreFocusSelector &&
           (closedConfirm || closedCustom) &&
@@ -477,6 +803,54 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     }
   }
 
+  private async _applyCrossVentFavorite(
+    data: HouseOverviewPayload,
+    favorite: HouseCrossVentFavorite,
+    resolved: HouseCrossVentFavoriteResolution,
+    house: HouseLabels,
+  ): Promise<void> {
+    const hass = this._readyHass(data);
+    if (!hass || !resolved.canInvoke) return;
+    const gen = ++this._actionGen;
+    this._busy = true;
+    this._busyTargetCount = resolved.participantCount;
+    this._busyDoneCount = 0;
+    this._actionError = null;
+    this._retryBatch = null;
+    this._closeDrawers();
+    try {
+      await callHaService(hass, "meltem_ventilation", "set_cross_ventilation", {
+        supply_devices: [...resolved.supplyDevices],
+        extract_devices: [...resolved.extractDevices],
+        airflow: favorite.airflow,
+        balance_airflow: favorite.balance_airflow,
+      });
+      if (gen !== this._actionGen || !this.isConnected) return;
+      const message = _formatTargetToast(
+        house.toast_house_preset_sent,
+        house.toast_house_preset_sent_partial,
+        resolved.participantCount,
+        data.configured_unit_count,
+        { preset: favorite.name },
+      );
+      showToast(message, { host: this, kind: "info" });
+      if (!this._widget.isSubscribed) {
+        void this._widget.refresh();
+      }
+    } catch (err: unknown) {
+      if (gen !== this._actionGen || !this.isConnected) return;
+      const msg = extractHaErrorMessage(err, undefined, this._lang());
+      this._actionError = msg;
+      showToast(msg, { host: this, kind: "error" });
+    } finally {
+      if (gen === this._actionGen) {
+        this._busy = false;
+        this._busyTargetCount = 0;
+        this._busyDoneCount = 0;
+      }
+    }
+  }
+
   private async _applyHousePreset(
     data: HouseOverviewPayload,
     preset: HouseQuickPresetSpec,
@@ -484,8 +858,16 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     house: HouseLabels,
   ): Promise<void> {
     const hass = this._readyHass(data);
-    const targets = hass ? collectPresetModeTargets(data) : [];
-    if (!hass || targets.length === 0) return;
+    if (!hass) return;
+    if (computeActiveHousePreset(data) === preset.id) {
+      this._closePresetMenu(true);
+      return;
+    }
+    const targets = collectPresetModeTargets(data, preset.id);
+    if (targets.length === 0) {
+      this._closePresetMenu(true);
+      return;
+    }
     await this._runUnitWriteBatch(
       targets.map((target) => ({
         unitName: target.unitName,
@@ -495,11 +877,11 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
             option: preset.option,
           }),
       })),
-      () =>
+      (completedCount) =>
         _formatTargetToast(
           house.toast_house_preset_sent,
           house.toast_house_preset_sent_partial,
-          targets.length,
+          completedCount,
           data.configured_unit_count,
           { preset: presetLabel },
         ),
@@ -526,11 +908,11 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
             option: target.option,
           }),
       })),
-      () =>
+      (completedCount) =>
         _formatTargetToast(
           common.toast_sensor_sent,
           common.toast_sensor_sent_partial,
-          targets.length,
+          completedCount,
           data.configured_unit_count,
         ),
     );
@@ -593,34 +975,68 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
             entity_id: target.entityId,
           }),
       })),
-      () =>
+      (completedCount) =>
         _formatTargetToast(
           turnOff ? house.toast_house_intensive_off : house.toast_house_intensive_on,
           turnOff
             ? house.toast_house_intensive_off_partial
             : house.toast_house_intensive_on_partial,
-          targets.length,
+          completedCount,
           data.configured_unit_count,
         ),
     );
   }
 
+  private _togglePresetMenu(): void {
+    if (this._busy) return;
+    const next = !this._presetMenuOpen;
+    this._closeDrawers();
+    this._presetMenuOpen = next;
+  }
+
+  private _toggleCvMenu(): void {
+    if (this._busy) return;
+    if (this._widget.data?.found) {
+      this._syncCvFavorites(this._widget.data.entry_id);
+    }
+    const next = !this._cvMenuOpen && this._cvFavorites.length > 0;
+    this._closeDrawers();
+    this._cvMenuOpen = next;
+  }
+
+  private _onIntensiveClick(data: HouseOverviewPayload, house: HouseLabels): void {
+    if (this._busy) return;
+    const intensiveState = computeHouseIntensiveState(data);
+    if (intensiveState.state === "partial") {
+      const next = !this._confirmIntensivePartial;
+      this._closeDrawers();
+      this._confirmIntensivePartial = next;
+      if (next) {
+        focusShadowElement(this, ".mv-confirm-cancel");
+      }
+      return;
+    }
+    void this._toggleHouseIntensive(data, intensiveState.allOnlineActive, house);
+  }
+
   private _toggleCustomSlider(data: HouseOverviewPayload): void {
     if (this._busy) return;
-    this._confirmAllOff = false;
-    this._customPreview = null;
-    if (!this._customOpen) {
-      this._customValue = defaultHouseCustomAirflow(data);
+    const next = !this._customOpen;
+    this._closeDrawers();
+    if (next) {
+      const initial = defaultHouseCustomAirflow(data);
+      this._customCoupled = true;
+      this._customSupply = initial;
+      this._customExtract = initial;
     }
-    this._customOpen = !this._customOpen;
+    this._customOpen = next;
   }
 
   private _toggleConfirmAllOff(): void {
     if (this._busy) return;
     const next = !this._confirmAllOff;
+    this._closeDrawers();
     this._confirmAllOff = next;
-    this._customOpen = false;
-    this._customPreview = null;
     if (next) {
       focusShadowElement(this, ".mv-confirm-cancel");
     }
@@ -648,11 +1064,14 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
           ),
         })
       : null;
+    const canNavMaintenance = canNavigateRoom(_MAINTENANCE_VIEW_PATH, allowRoomNav);
 
     return renderCardHeader({
       icon:
         data.gateway_connected === false ? "mdi:lan-disconnect" : "mdi:home-thermometer-outline",
+      badgeTone: computeHouseIconBadgeTone(data),
       title: house.title,
+      heading: true,
       trailing: html`
         <span class="mv-house-header-end">
           ${
@@ -681,7 +1100,11 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
             icon: statusPill.icon,
             label: statusPill.label,
             tone: statusPill.tone,
-            entityId: data.gateway_entities.gateway_connectivity,
+            muted: statusPill.tone === "subtle",
+            onClick: canNavMaintenance
+              ? () => navigateToLovelacePath(_MAINTENANCE_VIEW_PATH, { host: this })
+              : undefined,
+            entityId: canNavMaintenance ? undefined : data.gateway_entities.gateway_connectivity,
           })}
         </span>
       `,
@@ -689,6 +1112,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
   }
 
   private _renderAlerts(
+    data: HouseOverviewPayload,
     alerts: readonly AlertItemPayload[],
     house: HouseLabels,
     common: CommonLabels,
@@ -748,10 +1172,15 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       >
         ${visible.map((alert) => {
           const actionLabel = `${common.open_details}${formatDashSep(lang)}${alert.title}`;
-          const navPath = canNavigateRoom(alert.navigation_path, allowRoomNav)
-            ? alert.navigation_path
-            : null;
-          const entityId = alert.entity_id?.trim() || "";
+          const rawNavPath =
+            alert.navigation_path ??
+            (alert.code === "gateway_offline" ? _MAINTENANCE_VIEW_PATH : null);
+          const navPath = canNavigateRoom(rawNavPath, allowRoomNav) ? rawNavPath : null;
+          const entityId =
+            alert.entity_id?.trim() ||
+            (alert.code === "gateway_offline"
+              ? data.gateway_entities.gateway_connectivity?.trim() || ""
+              : "");
           const action = navPath
             ? html`
                 <button
@@ -812,22 +1241,23 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     common: CommonLabels,
     controlsDisabled: boolean,
     baseDisabled: boolean,
-  ): TemplateResult | typeof nothing {
+  ): TemplateResult {
     const cv = data.active_cross_ventilation;
-    if (!cv.active) return nothing;
-    const flowLine = _interpolate(common.cross_vent_flow, {
-      supply_units: cv.supply_units.join(", "),
-      supply_flow: cv.supply_flow,
-      extract_units: cv.extract_units.join(", "),
-      extract_flow: cv.extract_flow,
-    });
+    if (!cv.active) {
+      return renderLiveRegion({
+        content: nothing,
+        role: "status",
+        politeness: "polite",
+        extraClass: "mv-house-cv-live",
+      });
+    }
     const cap = resolveHouseAirflowCap(data);
     const returnFlow = Math.min(cap, DEFAULT_BALANCED_RETURN_AIRFLOW);
-    const cvPath = this._config.cross_ventilation_path;
     const showSensor = hasSensorCapableUnits(data);
     const sensorState = computeHouseSensorState(data);
     const promoteSensor = showSensor && sensorState.allUnitsCapable;
     const sensorBannerDisabled = baseDisabled || sensorState.onlineCapableCount === 0;
+    const compactFlowText = `↑ ${Math.round(cv.supply_flow)} · ↓ ${Math.round(cv.extract_flow)}\u00a0${common.m3h_unit}`;
 
     const balancedBtn = html`
       <button
@@ -839,6 +1269,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
         @click=${() =>
           void this._applyHouseAirflow(
             data,
+            returnFlow,
             returnFlow,
             {
               full: house.toast_balanced_restored,
@@ -868,35 +1299,25 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
         `
       : nothing;
 
-    return html`
-      <div class="mv-cross-banner" role="status">
-        <div class="mv-cross-banner-info">
-          <ha-icon icon="mdi:swap-horizontal-bold" aria-hidden="true"></ha-icon>
-          <div class="mv-cross-banner-text">
-            <span class="mv-cross-banner-title">${common.cross_vent_active}</span>
-            <span class="mv-cross-banner-flow">${flowLine}</span>
+    return renderLiveRegion({
+      role: "status",
+      politeness: "polite",
+      extraClass: "mv-house-cv-live",
+      content: html`
+        <div class="mv-cross-banner">
+          <div class="mv-cross-banner-info">
+            <ha-icon icon="mdi:swap-horizontal-bold" aria-hidden="true"></ha-icon>
+            <div class="mv-cross-banner-text">
+              <span class="mv-cross-banner-title">${common.cross_vent_active}</span>
+              <span class="mv-cross-banner-flow">${compactFlowText}</span>
+            </div>
+          </div>
+          <div class="mv-cross-banner-actions">
+            ${promoteSensor ? html`${balancedBtn}${sensorBtn}` : html`${sensorBtn}${balancedBtn}`}
           </div>
         </div>
-        <div class="mv-cross-banner-actions">
-          ${
-            cvPath
-              ? html`
-                  <button
-                    type="button"
-                    class="mv-btn-secondary"
-                    data-action="open-studio"
-                    @click=${() => navigateToLovelacePath(cvPath, { host: this })}
-                  >
-                    <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
-                    <span>${house.cross_vent_open_studio}</span>
-                  </button>
-                `
-              : nothing
-          }
-          ${promoteSensor ? html`${balancedBtn}${sensorBtn}` : html`${sensorBtn}${balancedBtn}`}
-        </div>
-      </div>
-    `;
+      `,
+    });
   }
 
   private _renderFlowStreamCell(opts: {
@@ -904,9 +1325,8 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     icon: string;
     label: string;
     flow: number | null;
-    totalsComplete: boolean;
+    partialCountText: string | null;
     pct: number | null;
-    fillPct: number;
     maxTotalAirflow: number;
     sideBreakdown: string | null;
     entityId: string | undefined;
@@ -914,7 +1334,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     house: HouseLabels;
     common: CommonLabels;
   }): TemplateResult {
-    const knownFlow = opts.totalsComplete && _isFiniteNumber(opts.flow) ? opts.flow : null;
+    const knownFlow = _isFiniteNumber(opts.flow) ? opts.flow : null;
     const pctText = opts.pct !== null ? formatPercent(opts.pct, 0, opts.lang) : null;
     const capTip =
       pctText !== null && opts.maxTotalAirflow > 0
@@ -942,28 +1362,33 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                 `
           }
         </span>
-      </span>
-      <span class="mv-flow-meta-wrap">
         ${
-          opts.sideBreakdown !== null
-            ? html`
-                <span class="mv-flow-meta" title=${opts.sideBreakdown}>${opts.sideBreakdown}</span>
-                ${capTip !== null ? html`<span class="mv-sr-only">${capTip}</span>` : nothing}
-              `
-            : capTip !== null
-              ? html`
-                  <span class="mv-flow-meta" aria-hidden="true">${pctText}</span>
-                  <span class="mv-sr-only">${capTip}</span>
-                `
-              : nothing
+          knownFlow !== null && opts.partialCountText !== null
+            ? html`<span class="mv-flow-partial">(${opts.partialCountText})</span>`
+            : nothing
         }
-        <span class="mv-flow-track" aria-hidden="true">
-          <span
-            class="mv-flow-fill is-${opts.stream}"
-            style=${`width: ${opts.fillPct}%;`}
-          ></span>
-        </span>
       </span>
+      ${
+        opts.sideBreakdown !== null || capTip !== null
+          ? html`
+              <span class="mv-flow-meta-wrap">
+                ${
+                  opts.sideBreakdown !== null
+                    ? html`
+                        <span class="mv-flow-meta" title=${opts.sideBreakdown}
+                          >${opts.sideBreakdown}</span
+                        >
+                        ${capTip !== null ? html`<span class="mv-sr-only">${capTip}</span>` : nothing}
+                      `
+                    : html`
+                        <span class="mv-flow-meta" aria-hidden="true">${pctText}</span>
+                        <span class="mv-sr-only">${capTip}</span>
+                      `
+                }
+              </span>
+            `
+          : nothing
+      }
     `;
     const entityId = opts.entityId?.trim() || "";
     const cellClass = `mv-flow-cell is-${opts.stream}`;
@@ -989,27 +1414,33 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     common: CommonLabels,
   ): TemplateResult {
     const gw = data.gateway_entities;
+    const totals = computeEffectiveHouseTotals(data);
     const gauge = computeBalanceGauge(data, house, common);
     const capacity = computeHouseAirflowCapacity(data);
     const balanceEntityId = gw.gateway_airflow_delta?.trim() || "";
     const isCrossVent = data.active_cross_ventilation.active;
     const isCrossVentUnbalanced = isCrossVent && gauge.known && gauge.direction !== "balanced";
     const canAnimate =
-      data.gateway_connected !== false && data.totals_complete && data.available_unit_count > 0;
+      data.gateway_connected !== false &&
+      data.available_unit_count > 0 &&
+      (totals.complete || totals.partial);
     const houseMax =
       capacity.maxTotalAirflow > 0
         ? capacity.maxTotalAirflow
         : resolveHouseAirflowCap(data) * Math.max(1, data.configured_unit_count);
-    const { supplyDur, extractDur, interiorDur } = computeHouseFlowAnimationDurations({
-      supplyFlow: data.total_supply_air_flow,
-      extractFlow: data.total_extract_air_flow,
+    const flowMotionOpts = {
+      supplyFlow: totals.supply,
+      extractFlow: totals.extract,
       supplyMax: houseMax,
       extractMax: houseMax,
       active: canAnimate,
-    });
+    };
+    const { supplyDur, extractDur, interiorDur } =
+      computeHouseFlowAnimationDurations(flowMotionOpts);
+    this._lastFlowRates = computeHouseFlowAnimationRates(flowMotionOpts);
     const { supplyWidth, extractWidth } = computeImbalanceStrokeWidths(
-      data.total_supply_air_flow,
-      data.total_extract_air_flow,
+      totals.supply,
+      totals.extract,
       isCrossVentUnbalanced,
     );
     const houseSvg = renderHouseFlowSvg({
@@ -1020,46 +1451,99 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       supplyDur,
       extractDur,
       interiorDur,
+      supplyActive: this._lastFlowRates.supplyRate > 0,
+      extractActive: this._lastFlowRates.extractRate > 0,
+      interiorActive: this._lastFlowRates.interiorRate > 0,
       supplyWidth,
       extractWidth,
       paused: this._animVis.paused,
     });
-    const supplyBreakdown =
-      isCrossVent && data.totals_complete
-        ? formatCrossVentSideBreakdown(
-            data.units,
-            "supply",
-            data.active_cross_ventilation.supply_units,
-            lang,
-          )
-        : null;
-    const extractBreakdown =
-      isCrossVent && data.totals_complete
-        ? formatCrossVentSideBreakdown(
-            data.units,
-            "extract",
-            data.active_cross_ventilation.extract_units,
-            lang,
-          )
-        : null;
+    const supplyBreakdown = isCrossVent
+      ? formatCrossVentSideBreakdown(
+          data.units,
+          "supply",
+          data.active_cross_ventilation.supply_units,
+          lang,
+        )
+      : null;
+    const extractBreakdown = isCrossVent
+      ? formatCrossVentSideBreakdown(
+          data.units,
+          "extract",
+          data.active_cross_ventilation.extract_units,
+          lang,
+        )
+      : null;
+    const partialCountText = totals.partial
+      ? _interpolate(house.partial_totals_count, {
+          online: totals.reportingCount,
+          total: totals.totalCount,
+        })
+      : null;
+
+    const renderBalanceTrack = (): TemplateResult => html`
+      <span class="mv-balance-track" aria-hidden="true">
+        <span class="mv-balance-center"></span>
+        <span
+          class="mv-balance-fill dir-negative"
+          style=${`width: ${gauge.direction === "negative" ? gauge.fillWidthPct : 0}%;`}
+        ></span>
+        <span
+          class="mv-balance-fill dir-positive"
+          style=${`width: ${gauge.direction === "positive" ? gauge.fillWidthPct : 0}%;`}
+        ></span>
+      </span>
+    `;
+
+    const isStopped = gauge.known && totals.supply === 0 && totals.extract === 0 && !isCrossVent;
+    const pillLabel =
+      isCrossVent && gauge.direction === "balanced"
+        ? house.cross_vent_studio_btn
+        : isStopped
+          ? common.mode_off
+          : gauge.directionLabel;
+    const pillToneClass =
+      isCrossVent && gauge.direction === "balanced"
+        ? "is-cross"
+        : isStopped
+          ? "is-off"
+          : gauge.direction === "balanced"
+            ? "is-balanced"
+            : "is-imbalance";
 
     const renderBalanceCell = (): TemplateResult => {
-      if (!gauge.known) {
+      if (!totals.complete) {
         const incompleteTip = _interpolate(house.totals_incomplete_tooltip, {
           units: data.unknown_units.join(", "),
         });
+        const incompleteChipLabel = partialCountText
+          ? `${house.totals_incomplete} (${partialCountText})`
+          : house.totals_incomplete;
         return html`
           <div class="mv-flow-cell mv-balance-cell mv-hf-center">
             <span class="mv-hf-stage">
               ${houseSvg}
               <span class="mv-hf-overlay">
                 <span class="mv-sr-only">${house.total_balance}</span>
-                <span class="mv-hf-val is-muted" aria-hidden="true">—</span>
+                ${
+                  gauge.known
+                    ? html`
+                        <span class="mv-hf-val-row">
+                          <span class="mv-hf-val">${gauge.deltaValue}</span>
+                          <span class="mv-hf-unit">${common.m3h_unit}</span>
+                        </span>
+                        <span class="mv-hf-dir ${pillToneClass}" title=${pillLabel}
+                          >${pillLabel}</span
+                        >
+                      `
+                    : html`<span class="mv-hf-val is-muted" aria-hidden="true">—</span>`
+                }
               </span>
             </span>
+            ${gauge.known ? renderBalanceTrack() : nothing}
             <span class="mv-incomplete-wrap">
               ${renderEntityChip(this, {
-                label: house.totals_incomplete,
+                label: incompleteChipLabel,
                 tone: "warn",
                 compact: true,
                 entityId: balanceEntityId || undefined,
@@ -1082,20 +1566,10 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
               <span class="mv-hf-val">${gauge.deltaValue}</span>
               <span class="mv-hf-unit">${common.m3h_unit}</span>
             </span>
-            <span class="mv-hf-dir" title=${gauge.directionLabel}>${gauge.directionLabel}</span>
-            <span class="mv-balance-track" aria-hidden="true">
-              <span class="mv-balance-center"></span>
-              <span
-                class="mv-balance-fill dir-negative"
-                style=${`width: ${gauge.direction === "negative" ? gauge.fillWidthPct : 0}%;`}
-              ></span>
-              <span
-                class="mv-balance-fill dir-positive"
-                style=${`width: ${gauge.direction === "positive" ? gauge.fillWidthPct : 0}%;`}
-              ></span>
-            </span>
+            <span class="mv-hf-dir ${pillToneClass}" title=${pillLabel}>${pillLabel}</span>
           </span>
         </span>
+        ${renderBalanceTrack()}
       `;
       if (balanceEntityId) {
         return html`
@@ -1118,10 +1592,9 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
             stream: "supply",
             icon: "mdi:arrow-right-circle-outline",
             label: house.total_supply,
-            flow: data.total_supply_air_flow,
-            totalsComplete: data.totals_complete,
+            flow: totals.supply,
+            partialCountText,
             pct: capacity.supplyPct,
-            fillPct: capacity.supplyFillPct,
             maxTotalAirflow: capacity.maxTotalAirflow,
             sideBreakdown: supplyBreakdown,
             entityId: gw.gateway_supply_air_flow,
@@ -1134,10 +1607,9 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
             stream: "extract",
             icon: "mdi:arrow-left-circle-outline",
             label: house.total_extract,
-            flow: data.total_extract_air_flow,
-            totalsComplete: data.totals_complete,
+            flow: totals.extract,
+            partialCountText,
             pct: capacity.extractPct,
-            fillPct: capacity.extractFillPct,
             maxTotalAirflow: capacity.maxTotalAirflow,
             sideBreakdown: extractBreakdown,
             entityId: gw.gateway_extract_air_flow,
@@ -1156,64 +1628,113 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     common: CommonLabels,
   ): TemplateResult | typeof nothing {
     const gw = data.gateway_entities;
-    const specs: Array<{
-      readonly value: number | null;
-      readonly decimals: number;
-      readonly unit: string;
+    const pairs: Array<{
+      readonly powerW: number | null;
+      readonly energyKwh: number | null;
       readonly icon: string;
       readonly label: string;
-      readonly entityId: string | undefined;
+      readonly powerEntity: string | undefined;
+      readonly energyEntity: string | undefined;
       readonly tone: "ok" | "warn";
     }> = [
       {
-        value: data.heat_recovery_power_w,
-        decimals: 0,
-        unit: "W",
+        powerW: data.heat_recovery_power_w,
+        energyKwh: data.heat_recovery_energy_kwh,
         icon: "mdi:fire-circle",
         label: common.heat_recovery,
-        entityId: gw.gateway_heat_recovery_power,
+        powerEntity: gw.gateway_heat_recovery_power,
+        energyEntity: gw.gateway_heat_recovery_energy,
         tone: "ok",
       },
       {
-        value: data.heat_recovery_energy_kwh,
-        decimals: 1,
-        unit: "kWh",
-        icon: "mdi:lightning-bolt-outline",
-        label: common.heat_recovery,
-        entityId: gw.gateway_heat_recovery_energy,
-        tone: "ok",
-      },
-      {
-        value: data.heat_loss_power_w,
-        decimals: 0,
-        unit: "W",
+        powerW: data.heat_loss_power_w,
+        energyKwh: data.heat_loss_energy_kwh,
         icon: "mdi:thermometer-minus",
         label: common.heat_loss,
-        entityId: gw.gateway_heat_loss_power,
-        tone: "warn",
-      },
-      {
-        value: data.heat_loss_energy_kwh,
-        decimals: 1,
-        unit: "kWh",
-        icon: "mdi:chart-line-variant",
-        label: common.heat_loss,
-        entityId: gw.gateway_heat_loss_energy,
+        powerEntity: gw.gateway_heat_loss_power,
+        energyEntity: gw.gateway_heat_loss_energy,
         tone: "warn",
       },
     ];
-    const chips = specs
-      .filter((s): s is typeof s & { readonly value: number } => _isFiniteNumber(s.value))
-      .map((s) =>
+    const chips: TemplateResult[] = [];
+    for (const pair of pairs) {
+      const powerVal = _isFiniteNumber(pair.powerW) ? pair.powerW : null;
+      const energyVal = _isFiniteNumber(pair.energyKwh) ? pair.energyKwh : null;
+      if (powerVal === null && energyVal === null) continue;
+      const parts: string[] = [];
+      if (powerVal !== null) {
+        parts.push(`${formatDecimal(powerVal, 0, lang)}\u00a0W`);
+      }
+      if (energyVal !== null) {
+        parts.push(`${formatDecimal(energyVal, 1, lang)}\u00a0kWh`);
+      }
+      const powerEntity = pair.powerEntity?.trim() || undefined;
+      const energyEntity = pair.energyEntity?.trim() || undefined;
+      const entityId =
+        powerVal !== null ? (powerEntity ?? energyEntity) : (energyEntity ?? powerEntity);
+      chips.push(
         renderEntityChip(this, {
-          icon: s.icon,
-          label: `${s.label}: ${formatDecimal(s.value, s.decimals, lang)}\u00a0${s.unit}`,
-          entityId: s.entityId,
-          tone: s.tone,
+          icon: pair.icon,
+          label: `${pair.label}: ${parts.join(" · ")}`,
+          entityId,
+          tone: pair.tone,
         }),
       );
+    }
     if (!chips.length) return nothing;
     return html`<div class="mv-thermal-row">${chips}</div>`;
+  }
+
+  private _renderActionErrorBox(
+    data: HouseOverviewPayload,
+    house: HouseLabels,
+    common: CommonLabels,
+    baseDisabled: boolean,
+  ): TemplateResult {
+    const cleanMessage = this._actionError?.trim() || "";
+    const content = cleanMessage
+      ? html`
+          <div class="mv-error-box">
+            <span class="mv-error-msg">
+              <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
+              <span>${cleanMessage}</span>
+            </span>
+            <span class="mv-house-error-actions">
+              ${
+                this._retryBatch
+                  ? html`
+                      <button
+                        type="button"
+                        class="mv-retry-btn mv-house-retry-remaining"
+                        data-action="retry-remaining"
+                        ?disabled=${baseDisabled}
+                        @click=${() => void this._retryRemainingBatch(data)}
+                      >
+                        <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
+                        <span>${house.retry_remaining}</span>
+                      </button>
+                    `
+                  : nothing
+              }
+              <button
+                type="button"
+                class="mv-retry-btn"
+                data-action="dismiss-error"
+                @click=${() => this._dismissActionError()}
+              >
+                <span>${common.close}</span>
+              </button>
+            </span>
+          </div>
+        `
+      : nothing;
+
+    return renderLiveRegion({
+      content,
+      role: "alert",
+      politeness: "assertive",
+      extraClass: "mv-house-error-live",
+    });
   }
 
   private _renderActions(
@@ -1224,46 +1745,158 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     baseDisabled: boolean,
   ): TemplateResult {
     const activePreset = computeActiveHousePreset(data);
-    const presetTargets = collectPresetModeTargets(data);
+    const anyPresetTargets = collectPresetModeTargets(data);
     const showSensor = hasSensorCapableUnits(data);
     const sensorState = computeHouseSensorState(data);
     const showIntensive = hasIntensiveCapableUnits(data);
     const intensiveState = computeHouseIntensiveState(data);
-    const intensiveTargets = collectIntensiveTargets(data, !intensiveState.allOnlineActive);
-    const presetsDisabled = baseDisabled || presetTargets.length === 0;
+    const intensiveStartTargets = collectIntensiveTargets(data, true);
+    const intensiveStopTargets = collectIntensiveTargets(data, false);
+    const presetsDisabled = baseDisabled || anyPresetTargets.length === 0;
     const sensorDisabled = baseDisabled || sensorState.onlineCapableCount === 0;
-    const intensiveDisabled = baseDisabled || intensiveTargets.length === 0;
+    const presetTriggerDisabled = presetsDisabled && (!showSensor || sensorDisabled);
+    const intensiveDisabled =
+      baseDisabled ||
+      (intensiveState.state === "partial"
+        ? intensiveStartTargets.length === 0 && intensiveStopTargets.length === 0
+        : intensiveState.allOnlineActive
+          ? intensiveStopTargets.length === 0
+          : intensiveStartTargets.length === 0);
     const cvPath = this._config.cross_ventilation_path;
+    const showCrossVentPill =
+      data.configured_unit_count >= 2 && (Boolean(cvPath) || this._cvFavorites.length > 0);
     const writeStatus = computeHouseWriteStatus(data, house);
+    const pulseCls = this._animVis.paused ? "mv-pending-pulse is-paused" : "mv-pending-pulse";
 
     const hintParts: string[] = [house.preset_all_hint];
     if (showSensor) {
       hintParts.push(house.preset_sensor_tooltip);
-      if (sensorState.state === "partial") {
-        hintParts.push(
-          _interpolate(house.preset_sensor_partial_hint, {
-            active: sensorState.activeCount,
-            total: sensorState.onlineCapableCount,
-          }),
-        );
-      }
     }
     if (showIntensive) {
       hintParts.push(house.preset_intensive_tooltip);
-      if (intensiveState.state === "partial") {
-        hintParts.push(
-          _interpolate(house.preset_intensive_partial_hint, {
-            active: intensiveState.activeCount,
-            total: intensiveState.onlineCapableCount,
-          }),
-        );
-      }
     }
     const actionsHint = hintParts.join(" ");
 
-    const sensorAttrs = _toggleAttrs(sensorState.state);
-    const intensiveAttrs = _toggleAttrs(intensiveState.state);
-    const pulseCls = this._animVis.paused ? "mv-pending-pulse is-paused" : "mv-pending-pulse";
+    // Compute Preset ▾ trigger label, icon, and active/partial state.
+    const totalConfigured = Math.max(data.configured_unit_count, data.units.length);
+    let presetTriggerLabel = house.preset_menu_label;
+    let presetTriggerIcon = "mdi:fan";
+    let presetTriggerStateCls = "";
+    if (activePreset === "low" || activePreset === "medium" || activePreset === "high") {
+      const spec = HOUSE_QUICK_PRESETS.find((p) => p.id === activePreset);
+      presetTriggerLabel = housePresetLabel(activePreset, house, common);
+      presetTriggerIcon = spec?.icon ?? "mdi:fan";
+      presetTriggerStateCls = "is-active";
+    } else if (showSensor && sensorState.activeCount > 0) {
+      presetTriggerIcon = "mdi:fan-auto";
+      if (sensorState.state === "all" && sensorState.allUnitsCapable) {
+        presetTriggerLabel = common.mode_automatic;
+        presetTriggerStateCls = "is-active";
+      } else {
+        const autoDenom = totalConfigured > 0 ? totalConfigured : sensorState.onlineCapableCount;
+        presetTriggerLabel = `${common.mode_automatic} (${sensorState.activeCount}/${autoDenom})`;
+        presetTriggerStateCls = "is-partial";
+      }
+    }
+
+    const sensorMenuMeta =
+      sensorState.activeCount > 0 &&
+      (sensorState.state === "partial" || !sensorState.allUnitsCapable)
+        ? `${sensorState.activeCount}/${totalConfigured > 0 ? totalConfigured : sensorState.onlineCapableCount}`
+        : null;
+
+    const presetMenuItems: Array<MenuItemOption | "divider"> = HOUSE_QUICK_PRESETS.map((preset) => {
+      const title = housePresetLabel(preset.id, house, common);
+      return {
+        label: title,
+        icon: preset.icon,
+        active: activePreset === preset.id,
+        disabled: presetsDisabled,
+        role: "menuitemradio",
+        onSelect: () => {
+          this._closePresetMenu();
+          void this._applyHousePreset(data, preset, title, house);
+        },
+      };
+    });
+    if (showSensor) {
+      presetMenuItems.push("divider", {
+        label: common.mode_automatic,
+        icon: "mdi:fan-auto",
+        meta: sensorMenuMeta,
+        active: sensorState.state === "all",
+        disabled: sensorDisabled,
+        role: "menuitemradio",
+        onSelect: () => {
+          this._closePresetMenu();
+          void this._applyHouseSensorMode(data, common);
+        },
+      });
+    }
+
+    // Intensive inline label with partial count e.g. `Intensive (1/6)`.
+    const intensiveDenom = Math.max(
+      intensiveState.onlineCapableCount,
+      intensiveState.configuredCapableCount,
+    );
+    const intensiveLabel =
+      intensiveState.state === "partial"
+        ? `${common.intensive} (${intensiveState.activeCount}/${intensiveDenom})`
+        : common.intensive;
+    const intensiveStateCls =
+      intensiveState.state === "all"
+        ? "is-active"
+        : intensiveState.state === "partial"
+          ? "is-partial"
+          : "";
+
+    // Cross-ventilation menu items when >= 1 local favorite exists.
+    const cvMenuItems: Array<MenuItemOption | "divider"> = this._cvFavorites.map((fav) => {
+      const resolved = resolveHouseCrossVentFavorite(fav, data);
+      const baseMeta = `${fav.supply_units.length}→${fav.extract_units.length} · ${fav.airflow}\u00a0${common.m3h_unit}`;
+      const meta = fav.balance_airflow
+        ? baseMeta
+        : `${baseMeta} · ${house.cross_vent_unbalanced_badge}`;
+      const canRunDirect = resolved.canInvoke && !baseDisabled;
+      const canFallbackStudio = Boolean(cvPath);
+      return {
+        label: fav.name,
+        icon: "mdi:star-outline",
+        meta,
+        extraClass: fav.balance_airflow ? undefined : "mv-house-fav-unbalanced",
+        disabled: this._busy || (!canRunDirect && !canFallbackStudio),
+        role: "menuitem",
+        onSelect: () => {
+          this._closeCvMenu();
+          if (canRunDirect) {
+            void this._applyCrossVentFavorite(data, fav, resolved, house);
+          } else if (cvPath) {
+            navigateToLovelacePath(cvPath, { host: this });
+          }
+        },
+      };
+    });
+    if (cvPath) {
+      cvMenuItems.push("divider", {
+        label: house.cross_vent_open_studio_menu,
+        icon: "mdi:swap-horizontal-bold",
+        role: "menuitem",
+        onSelect: () => {
+          this._closeCvMenu();
+          navigateToLovelacePath(cvPath, { host: this });
+        },
+      });
+    }
+
+    const busyLabel =
+      this._busyDoneCount > 0 && this._busyTargetCount > 1
+        ? _interpolate(house.batch_progress, {
+            done: this._busyDoneCount,
+            total: this._busyTargetCount,
+          })
+        : _interpolate(this._busyTargetCount === 1 ? house.applying_one : house.applying, {
+            count: this._busyTargetCount,
+          });
 
     return html`
       <div class="mv-actions-block">
@@ -1271,17 +1904,17 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
           <div class="mv-actions-head-left">
             <span>${house.quick_actions}</span>
             <mv-tooltip .text=${actionsHint} .label=${house.quick_actions}></mv-tooltip>
-            <span class="mv-house-status-live" role="status" aria-live="polite">
+            <span
+              class="mv-house-status-live"
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            >
               ${
                 this._busy
                   ? renderEntityChip(this, {
                       icon: "mdi:progress-clock",
-                      label: html`<span class="mv-chip-truncate"
-                        >${_interpolate(
-                          this._busyTargetCount === 1 ? house.applying_one : house.applying,
-                          { count: this._busyTargetCount },
-                        )}</span
-                      >`,
+                      label: html`<span class="mv-chip-truncate">${busyLabel}</span>`,
                       tone: "info",
                       compact: true,
                       extraClass: pulseCls,
@@ -1304,83 +1937,128 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
               }
             </span>
           </div>
-          ${
-            cvPath && data.configured_unit_count >= 2
-              ? html`
-                  <button
-                    type="button"
-                    class="mv-house-cv-link"
-                    @click=${() => navigateToLovelacePath(cvPath, { host: this })}
-                  >
-                    <ha-icon icon="mdi:swap-horizontal-bold" aria-hidden="true"></ha-icon>
-                    <span>${house.cross_vent_studio_btn}</span>
-                    <ha-icon
-                      class="mv-house-cv-chevron"
-                      icon="mdi:chevron-right"
-                      aria-hidden="true"
-                    ></ha-icon>
-                  </button>
-                `
-              : nothing
-          }
         </div>
 
         <div class="mv-presets-row" aria-busy=${this._busy ? "true" : nothing}>
-          <div
-            class="mv-segmented mv-house-presets-seg"
-            role="group"
-            aria-label=${house.quick_actions}
-          >
-            ${HOUSE_QUICK_PRESETS.map((preset) => {
-              const title = housePresetLabel(preset.id, house, common);
-              const isActive = activePreset === preset.id;
-              return html`
-                <button
-                  type="button"
-                  class="mv-seg-btn mv-preset-btn ${isActive ? "is-active" : ""}"
-                  aria-pressed=${isActive ? "true" : "false"}
-                  ?disabled=${presetsDisabled}
-                  @click=${() => void this._applyHousePreset(data, preset, title, house)}
-                >
-                  <ha-icon icon=${preset.icon} aria-hidden="true"></ha-icon>
-                  <span>${title}</span>
-                </button>
-              `;
+          <div class="mv-menu-anchor" data-menu="preset">
+            <button
+              type="button"
+              class="mv-btn-secondary mv-preset-btn mv-preset-menu-trigger ${presetTriggerStateCls} ${this._presetMenuOpen ? "is-active" : ""}"
+              aria-haspopup="menu"
+              aria-expanded=${this._presetMenuOpen ? "true" : "false"}
+              ?disabled=${presetTriggerDisabled}
+              @click=${() => this._togglePresetMenu()}
+              @keydown=${(ev: KeyboardEvent) => this._onMenuTriggerKeyDown(ev, "preset")}
+            >
+              <ha-icon icon=${presetTriggerIcon} aria-hidden="true"></ha-icon>
+              <span>${presetTriggerLabel}</span>
+              <ha-icon
+                class="mv-house-chevron ${this._presetMenuOpen ? "is-open" : ""}"
+                icon="mdi:chevron-down"
+                aria-hidden="true"
+              ></ha-icon>
+            </button>
+            ${renderMenuPanel({
+              open: this._presetMenuOpen,
+              items: presetMenuItems,
+              ariaLabel: house.preset_menu_label,
+              align: "start",
+              onClose: () => this._closePresetMenu(true),
+              restoreFocusTo:
+                this.shadowRoot?.querySelector<HTMLElement>(".mv-preset-menu-trigger"),
             })}
           </div>
-          ${
-            showSensor
-              ? html`
-                  <button
-                    type="button"
-                    class="mv-btn-secondary mv-preset-btn mv-preset-sensor ${sensorAttrs.cls}"
-                    aria-pressed=${sensorAttrs.pressed}
-                    ?disabled=${sensorDisabled}
-                    @click=${() => void this._applyHouseSensorMode(data, common)}
-                  >
-                    <ha-icon icon="mdi:fan-auto" aria-hidden="true"></ha-icon>
-                    <span>${common.mode_automatic}</span>
-                  </button>
-                `
-              : nothing
-          }
+
           ${
             showIntensive
               ? html`
                   <button
                     type="button"
-                    class="mv-btn-secondary mv-preset-btn mv-preset-intensive ${intensiveAttrs.cls}"
-                    aria-pressed=${intensiveAttrs.pressed}
+                    class="mv-btn-secondary mv-preset-btn mv-preset-intensive ${intensiveStateCls}"
+                    aria-pressed=${
+                      intensiveState.state === "partial"
+                        ? nothing
+                        : intensiveState.state === "all"
+                          ? "true"
+                          : "false"
+                    }
+                    aria-expanded=${
+                      intensiveState.state === "partial"
+                        ? this._confirmIntensivePartial
+                          ? "true"
+                          : "false"
+                        : nothing
+                    }
+                    aria-controls=${
+                      intensiveState.state === "partial" && this._confirmIntensivePartial
+                        ? "mv-house-intensive-confirm-bar"
+                        : nothing
+                    }
                     ?disabled=${intensiveDisabled}
-                    @click=${() =>
-                      void this._toggleHouseIntensive(data, intensiveState.allOnlineActive, house)}
+                    @click=${() => this._onIntensiveClick(data, house)}
                   >
                     <ha-icon icon="mdi:fan-plus" aria-hidden="true"></ha-icon>
-                    <span>${common.intensive}</span>
+                    <span>${intensiveLabel}</span>
                   </button>
                 `
               : nothing
           }
+
+          ${
+            showCrossVentPill
+              ? this._cvFavorites.length > 0
+                ? html`
+                    <div class="mv-menu-anchor" data-menu="cv">
+                      <button
+                        type="button"
+                        class="mv-btn-secondary mv-preset-btn mv-preset-cv ${data.active_cross_ventilation.active || this._cvMenuOpen ? "is-active" : ""}"
+                        aria-haspopup="menu"
+                        aria-expanded=${this._cvMenuOpen ? "true" : "false"}
+                        ?disabled=${this._busy}
+                        @click=${() => this._toggleCvMenu()}
+                        @keydown=${(ev: KeyboardEvent) => this._onMenuTriggerKeyDown(ev, "cv")}
+                      >
+                        <ha-icon icon="mdi:swap-horizontal-bold" aria-hidden="true"></ha-icon>
+                        <span>${house.cross_vent_studio_btn}</span>
+                        <ha-icon
+                          class="mv-house-chevron ${this._cvMenuOpen ? "is-open" : ""}"
+                          icon="mdi:chevron-down"
+                          aria-hidden="true"
+                        ></ha-icon>
+                      </button>
+                      ${renderMenuPanel({
+                        open: this._cvMenuOpen,
+                        items: cvMenuItems,
+                        ariaLabel: house.cross_vent_favorites_heading,
+                        align: "start",
+                        extraClass: "mv-house-fav-menu",
+                        footer: html`<span>${house.cross_vent_browser_local}</span>`,
+                        onClose: () => this._closeCvMenu(true),
+                        restoreFocusTo:
+                          this.shadowRoot?.querySelector<HTMLElement>(".mv-preset-cv"),
+                      })}
+                    </div>
+                  `
+                : html`
+                    <button
+                      type="button"
+                      class="mv-btn-secondary mv-preset-btn mv-preset-cv ${data.active_cross_ventilation.active ? "is-active" : ""}"
+                      @click=${() => {
+                        if (cvPath) navigateToLovelacePath(cvPath, { host: this });
+                      }}
+                    >
+                      <ha-icon icon="mdi:swap-horizontal-bold" aria-hidden="true"></ha-icon>
+                      <span>${house.cross_vent_studio_btn}</span>
+                      <ha-icon
+                        class="mv-house-chevron"
+                        icon="mdi:chevron-right"
+                        aria-hidden="true"
+                      ></ha-icon>
+                    </button>
+                  `
+              : nothing
+          }
+
           <button
             type="button"
             class="mv-btn-secondary mv-preset-btn mv-preset-custom ${this._customOpen ? "is-active" : ""}"
@@ -1392,15 +2070,15 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
             <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
             <span>${house.preset_custom}</span>
             <ha-icon
-              class="mv-disclosure-chevron ${this._customOpen ? "is-open" : ""}"
+              class="mv-house-chevron ${this._customOpen ? "is-open" : ""}"
               icon="mdi:chevron-down"
               aria-hidden="true"
             ></ha-icon>
           </button>
+
           <button
             type="button"
             class="mv-btn-secondary mv-preset-btn mv-preset-off ${this._confirmAllOff ? "is-confirming" : ""} ${activePreset === "off" ? "is-active" : ""}"
-            aria-pressed=${activePreset === "off" ? "true" : "false"}
             aria-expanded=${this._confirmAllOff ? "true" : "false"}
             aria-controls=${this._confirmAllOff ? "mv-house-confirm-bar" : nothing}
             ?disabled=${controlsDisabled}
@@ -1418,13 +2096,37 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     data: HouseOverviewPayload,
     house: HouseLabels,
     common: CommonLabels,
+    lang: string,
     controlsDisabled: boolean,
+    baseDisabled: boolean,
     airflowTargetCount: number,
   ): TemplateResult | typeof nothing {
-    if (!this._confirmAllOff && !this._customOpen) return nothing;
+    if (!this._confirmAllOff && !this._confirmIntensivePartial && !this._customOpen) {
+      return nothing;
+    }
+    const roomLabels = resolveCardLabels(ROOM_CARD_I18N, lang);
     const cap = resolveHouseAirflowCap(data);
-    const clampedCommitted = _clampCustomAirflow(this._customValue, cap);
-    const clampedDisplay = _clampCustomAirflow(this._customPreview ?? this._customValue, cap);
+    const committedSupply = _clampAirflow(this._customSupply, cap);
+    const committedExtract = _clampAirflow(
+      this._customCoupled ? this._customSupply : this._customExtract,
+      cap,
+    );
+    const displaySupply = _clampAirflow(this._customSupplyPreview ?? committedSupply, cap);
+    const displayExtract = _clampAirflow(
+      this._customCoupled
+        ? (this._customSupplyPreview ?? committedSupply)
+        : (this._customExtractPreview ?? committedExtract),
+      cap,
+    );
+    const isZeroCustom = displaySupply === 0 && displayExtract === 0;
+    const isCustomImbalanced = displaySupply !== displayExtract;
+    const customHeadline =
+      displaySupply === displayExtract
+        ? `${displaySupply}\u00a0${common.m3h_unit}`
+        : `↑ ${displaySupply} · ↓ ${displayExtract}\u00a0${common.m3h_unit}`;
+    const customApplyValue =
+      displaySupply === displayExtract ? displaySupply : `${displaySupply}/${displayExtract}`;
+
     const confirmText =
       airflowTargetCount < data.configured_unit_count
         ? _interpolate(house.confirm_all_off_partial, {
@@ -1432,6 +2134,18 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
             total: data.configured_unit_count,
           })
         : _interpolate(house.confirm_all_off, { count: airflowTargetCount });
+
+    const intensiveState = computeHouseIntensiveState(data);
+    const intensiveStartTargets = collectIntensiveTargets(data, true);
+    const intensiveStopTargets = collectIntensiveTargets(data, false);
+    const intensiveDenom = Math.max(
+      intensiveState.onlineCapableCount,
+      intensiveState.configuredCapableCount,
+    );
+    const intensiveConfirmTitle = _interpolate(house.intensive_partial_title, {
+      active: intensiveState.activeCount,
+      total: intensiveDenom,
+    });
 
     return html`
       ${
@@ -1460,6 +2174,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                       void this._applyHouseAirflow(
                         data,
                         0,
+                        0,
                         {
                           full: house.toast_house_off,
                           partial: house.toast_house_off_partial,
@@ -1475,6 +2190,63 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
           : nothing
       }
       ${
+        this._confirmIntensivePartial && intensiveState.state === "partial"
+          ? html`
+              <div
+                id="mv-house-intensive-confirm-bar"
+                class="mv-confirm-bar is-warn"
+                role="region"
+                aria-label=${intensiveConfirmTitle}
+              >
+                <span>${intensiveConfirmTitle}</span>
+                <div class="mv-confirm-actions">
+                  <button
+                    type="button"
+                    class="mv-btn-secondary mv-confirm-cancel"
+                    @click=${() => this._cancelConfirmIntensivePartial()}
+                  >
+                    ${common.cancel}
+                  </button>
+                  ${
+                    intensiveStopTargets.length > 0
+                      ? html`
+                          <button
+                            type="button"
+                            class="mv-btn-secondary"
+                            data-action="intensive-stop-active"
+                            ?disabled=${baseDisabled}
+                            @click=${() => void this._toggleHouseIntensive(data, true, house)}
+                          >
+                            ${_interpolate(house.intensive_stop_active, {
+                              count: intensiveStopTargets.length,
+                            })}
+                          </button>
+                        `
+                      : nothing
+                  }
+                  ${
+                    intensiveStartTargets.length > 0
+                      ? html`
+                          <button
+                            type="button"
+                            class="mv-btn-tonal"
+                            data-action="intensive-start-remaining"
+                            ?disabled=${baseDisabled}
+                            @click=${() => void this._toggleHouseIntensive(data, false, house)}
+                          >
+                            ${_interpolate(house.intensive_start_remaining, {
+                              count: intensiveStartTargets.length,
+                            })}
+                          </button>
+                        `
+                      : nothing
+                  }
+                </div>
+              </div>
+            `
+          : nothing
+      }
+      ${
         this._customOpen
           ? html`
               <div
@@ -1483,51 +2255,131 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                 role="region"
                 aria-label=${house.custom_panel_label}
               >
-                <mv-airflow-slider
-                  .value=${live(clampedCommitted)}
-                  .min=${1}
-                  .max=${cap}
-                  .tone=${"balanced"}
-                  .disabled=${controlsDisabled}
-                  .label=${house.preset_custom}
-                  .unitLabel=${common.m3h_unit}
-                  @airflow-preview=${this._onCustomPreview}
-                  @airflow-commit=${this._onCustomCommit}
-                  @airflow-cancel=${this._onCustomCancel}
-                ></mv-airflow-slider>
-                <div class="mv-custom-actions">
+                <div class="mv-custom-head">
+                  <span class="mv-custom-headline">${customHeadline}</span>
                   <button
                     type="button"
-                    class="mv-btn-secondary"
-                    ?disabled=${this._busy}
-                    @click=${() => this._cancelCustomPanel()}
-                  >
-                    ${common.cancel}
-                  </button>
-                  <button
-                    type="button"
-                    class="mv-btn-tonal"
+                    class="mv-chip mv-custom-link-chip ${this._customCoupled ? "is-active" : ""}"
+                    role="switch"
+                    aria-checked=${this._customCoupled ? "true" : "false"}
+                    title=${roomLabels.link_toggle_aria}
                     ?disabled=${controlsDisabled}
-                    aria-busy=${this._busy ? "true" : nothing}
-                    @click=${() =>
-                      void this._applyHouseAirflow(
-                        data,
-                        clampedDisplay,
-                        {
-                          full: house.toast_house_sent,
-                          partial: house.toast_house_sent_partial,
-                        },
-                        {
-                          closeCustomOnSuccess: true,
-                          restoreFocusSelector: ".mv-preset-custom",
-                        },
-                      )}
+                    @click=${() => this._toggleCustomCoupled(cap)}
                   >
-                    <ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>
-                    <span>
-                      ${_interpolate(house.custom_apply, { value: clampedDisplay })}
-                    </span>
+                    <ha-icon
+                      icon=${this._customCoupled ? "mdi:link-variant" : "mdi:link-variant-off"}
+                      aria-hidden="true"
+                    ></ha-icon>
+                    <span>${this._customCoupled ? roomLabels.coupled_label : roomLabels.uncoupled_label}</span>
+                    <span class="mv-sr-only"> — ${roomLabels.link_toggle_aria}</span>
                   </button>
+                </div>
+
+                ${renderLiveRegion({
+                  role: "alert",
+                  politeness: "assertive",
+                  extraClass: "mv-custom-warn-live",
+                  content: isCustomImbalanced
+                    ? renderAlertRow({
+                        severity: "warning",
+                        icon: "mdi:alert-outline",
+                        title: _interpolate(house.custom_imbalance_warning, {
+                          delta: _formatSignedDelta(displaySupply - displayExtract),
+                        }),
+                      })
+                    : nothing,
+                })}
+
+                <div class="mv-custom-sliders">
+                  ${_renderCouplingBracketSvg(this._customCoupled)}
+                  <div class="mv-custom-slider-rows">
+                    <div class="mv-custom-slider-row">
+                      <span class="mv-custom-slider-label is-supply">
+                        <ha-icon icon="mdi:arrow-right-circle-outline" aria-hidden="true"></ha-icon>
+                        <span>${common.supply}</span>
+                      </span>
+                      <mv-airflow-slider
+                        data-stream="supply"
+                        .value=${live(displaySupply)}
+                        .min=${0}
+                        .max=${cap}
+                        .tone=${this._customCoupled ? "balanced" : "supply"}
+                        .disabled=${controlsDisabled}
+                        .label=${common.supply}
+                        .unitLabel=${common.m3h_unit}
+                        @airflow-preview=${(ev: CustomEvent<{ value?: unknown }>) =>
+                          this._onCustomSliderPreview("supply", ev)}
+                        @airflow-commit=${(ev: CustomEvent<{ value?: unknown }>) =>
+                          this._onCustomSliderCommit("supply", ev)}
+                        @airflow-cancel=${() => this._onCustomSliderCancel("supply")}
+                      ></mv-airflow-slider>
+                    </div>
+                    <div class="mv-custom-slider-row">
+                      <span class="mv-custom-slider-label is-extract">
+                        <ha-icon icon="mdi:arrow-left-circle-outline" aria-hidden="true"></ha-icon>
+                        <span>${common.extract}</span>
+                      </span>
+                      <mv-airflow-slider
+                        data-stream="extract"
+                        .value=${live(displayExtract)}
+                        .min=${0}
+                        .max=${cap}
+                        .tone=${this._customCoupled ? "balanced" : "extract"}
+                        .disabled=${controlsDisabled}
+                        .label=${common.extract}
+                        .unitLabel=${common.m3h_unit}
+                        @airflow-preview=${(ev: CustomEvent<{ value?: unknown }>) =>
+                          this._onCustomSliderPreview("extract", ev)}
+                        @airflow-commit=${(ev: CustomEvent<{ value?: unknown }>) =>
+                          this._onCustomSliderCommit("extract", ev)}
+                        @airflow-cancel=${() => this._onCustomSliderCancel("extract")}
+                      ></mv-airflow-slider>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="mv-custom-foot">
+                  ${
+                    isZeroCustom
+                      ? html`<span class="mv-custom-guard-hint">${house.custom_use_all_off}</span>`
+                      : nothing
+                  }
+                  <div class="mv-custom-actions">
+                    <button
+                      type="button"
+                      class="mv-btn-secondary"
+                      ?disabled=${this._busy}
+                      @click=${() => this._cancelCustomPanel()}
+                    >
+                      ${common.cancel}
+                    </button>
+                    <button
+                      type="button"
+                      class="mv-btn-tonal"
+                      ?disabled=${controlsDisabled || isZeroCustom}
+                      aria-busy=${this._busy ? "true" : nothing}
+                      @click=${() =>
+                        void this._applyHouseAirflow(
+                          data,
+                          displaySupply,
+                          displayExtract,
+                          {
+                            full: house.toast_house_sent,
+                            partial: house.toast_house_sent_partial,
+                          },
+                          {
+                            closeCustomOnSuccess: true,
+                            forbidAllZero: true,
+                            restoreFocusSelector: ".mv-preset-custom",
+                          },
+                        )}
+                    >
+                      <ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>
+                      <span>
+                        ${_interpolate(house.custom_apply, { value: customApplyValue })}
+                      </span>
+                    </button>
+                  </div>
                 </div>
               </div>
             `
@@ -1571,7 +2423,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
 
         <div class="mv-stack">
           ${renderPostLoadErrorBanner(this._widget.error, common.retry, this._widget.retry)}
-          ${this._renderAlerts(resolvedData.alerts, house, common, lang)}
+          ${this._renderAlerts(resolvedData, resolvedData.alerts, house, common, lang)}
           ${this._renderCrossVentBanner(resolvedData, house, common, controlsDisabled, baseDisabled)}
 
           <div class="mv-house-body" @keydown=${this._onActionsKeyDown}>
@@ -1580,27 +2432,15 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
               ${this._renderActions(resolvedData, house, common, controlsDisabled, baseDisabled)}
             </div>
 
-            <div
-              class="mv-live-region mv-house-error-live ${this._actionError ? "" : "is-empty"}"
-              role="alert"
-            >
-              ${
-                this._actionError
-                  ? renderDismissibleErrorBox(
-                      this._actionError,
-                      common.close,
-                      () => this._dismissActionError(),
-                      null,
-                    )
-                  : nothing
-              }
-            </div>
+            ${this._renderActionErrorBox(resolvedData, house, common, baseDisabled)}
 
             ${this._renderActionDrawers(
               resolvedData,
               house,
               common,
+              lang,
               controlsDisabled,
+              baseDisabled,
               airflowTarget?.targetCount ?? resolvedData.available_unit_count,
             )}
           </div>

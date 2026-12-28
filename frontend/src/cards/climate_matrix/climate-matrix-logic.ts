@@ -120,6 +120,25 @@ export function detectMatrixColumns(units: readonly ClimateMatrixUnitPayload[]):
   return { hasTemp, hasHumidity, hasCo2, hasVoc, hasHrv, hasDehum };
 }
 
+/** Return true when `unit` exposes at least one climate sensor reading or entity. */
+export function hasClimateSensors(unit: ClimateMatrixUnitPayload): boolean {
+  const cols = detectMatrixColumns([unit]);
+  return (
+    cols.hasTemp || cols.hasHumidity || cols.hasCo2 || cols.hasVoc || cols.hasHrv || cols.hasDehum
+  );
+}
+
+/**
+ * Exclude plain sensorless units when at least one climate-equipped unit exists
+ * so mixed setups avoid rows full of `—`, while preserving all units on plain-only setups.
+ */
+export function selectMatrixUnits(
+  units: readonly ClimateMatrixUnitPayload[],
+): readonly ClimateMatrixUnitPayload[] {
+  const climateUnits = units.filter(hasClimateSensors);
+  return climateUnits.length > 0 ? climateUnits : units;
+}
+
 /** Count active columns (Room + Airflow + enabled capability columns). */
 export function countMatrixColumns(cols: MatrixColumns): number {
   let count = _BASE_MATRIX_TRACKS.length;
@@ -173,12 +192,16 @@ export function formatMatrixAirflow(
   };
 }
 
-/** Compact operating/status chip for one room row. */
+/**
+ * Compact operating/status chip for one room row.
+ * Returns `null` for normal balanced manual operation so only non-default or
+ * actionable states render a status pill.
+ */
 export function matrixModeBadge(
   unit: ClimateMatrixUnitPayload,
   labels: ClimateMatrixLabels,
   common: CommonLabels,
-): MatrixModeBadge {
+): MatrixModeBadge | null {
   if (!unit.available) {
     return { label: common.unavailable, tone: "error", icon: "mdi:lan-disconnect" };
   }
@@ -211,7 +234,7 @@ export function matrixModeBadge(
       if (sup !== null && ext !== null && sup !== ext) {
         return { label: common.mode_unbalanced, tone: "info", icon: "mdi:swap-horizontal" };
       }
-      return { label: common.mode_manual, tone: "ok", icon: "mdi:fan" };
+      return null;
     }
   }
 }

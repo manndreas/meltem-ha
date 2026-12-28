@@ -9,9 +9,15 @@ import type { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts
 import type { MeltemHeatRecoveryCard } from "../../src/cards/hrv/hrv-card.ts";
 import type { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
 import type { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
+import type { MeltemAirflowSlider } from "../../src/components/airflow_slider.ts";
 import type { MeltemTooltip } from "../../src/components/tooltip.ts";
 import type { RoomOverviewPayload } from "../../src/generated/ws_types.ts";
 import { defineElementOnce } from "../../src/registry.ts";
+import {
+  fanPlaybackRate,
+  flowPlaybackRate,
+  MAX_SAFE_FAN_RATE,
+} from "../../src/shared/flow_motion.ts";
 import {
   MV_ALERT_STYLES,
   MV_CARD_CHROME_STYLES,
@@ -71,23 +77,60 @@ const IACVT_SENTINEL_RGB: RgbColor = [255, 0, 255];
 const MV_TEXT_TOKENS = ["--mv-primary-ink", "--mv-subtle-muted"] as const;
 const MV_ACCENT_TOKENS = [
   "--mv-warn-accent",
+  "--mv-error-accent",
   "--mv-primary-accent",
+  "--mv-fan-accent",
   "--mv-supply-accent",
   "--mv-extract-accent",
+  "--mv-intensive-accent",
   "--mv-outdoor-accent",
   "--mv-exhaust-accent",
   "--mv-recovery-accent",
   "--mv-co2-accent",
   "--mv-voc-accent",
 ] as const;
+const MV_SLIDER_FILL_TOKENS = [
+  "--mv-slider-fill-balanced",
+  "--mv-slider-fill-supply",
+  "--mv-slider-fill-extract",
+  "--mv-slider-fill-intensive",
+] as const;
 const MV_FALLBACK_TOKENS = [
   "--mv-divider",
   "--mv-border-strong",
+  "--mv-control-border",
   "--mv-surface-card",
   "--mv-surface-subtle",
+  "--mv-surface-tonal",
+  "--mv-surface-tonal-hover",
+  "--mv-surface-recessed",
+  "--mv-active-fill",
+  "--mv-fan-badge-bg",
   "--mv-primary-fill",
   ...MV_TEXT_TOKENS,
   ...MV_ACCENT_TOKENS,
+  ...MV_SLIDER_FILL_TOKENS,
+] as const;
+
+const ICON_BADGE_PROBE_TONES = [
+  ["primary", "", "mdi:fan"],
+  ["fan", "is-fan", "mdi:fan"],
+  ["ok", "is-ok", "mdi:check-circle-outline"],
+  ["info", "is-info", "mdi:snowflake-alert"],
+  ["warn", "is-warn", "mdi:alert-outline"],
+  ["error", "is-error", "mdi:alert-circle-outline"],
+  ["intensive", "is-intensive", "mdi:fan-plus"],
+  ["off", "is-off", "mdi:fan-off"],
+] as const;
+
+const HEADER_CHIP_PROBE_TONES = [
+  ["neutral", "", "mdi:fan", "Manual"],
+  ["active", "is-active", "mdi:fan", "Active"],
+  ["ok", "is-ok", "mdi:check-circle-outline", "Balanced"],
+  ["info", "is-info", "mdi:molecule-co2", "CO2"],
+  ["warn", "is-warn", "mdi:alert-outline", "Warning"],
+  ["error", "is-error", "mdi:lan-disconnect", "Offline"],
+  ["intensive", "is-intensive", "mdi:fan-plus", "Intensive"],
 ] as const;
 
 const ALERT_PROBE_ROWS = [
@@ -112,6 +155,25 @@ class MvTokenProbe extends LitElement {
       <ha-card class="tone-red"></ha-card>
       <ha-card class="tone-grey"></ha-card>
       <ha-card class="tone-green">
+        <div class="mv-badge-probe-row">
+          ${ICON_BADGE_PROBE_TONES.map(
+            ([tone, cls, icon]) => html`
+              <span class="mv-icon-badge ${cls}" data-badge-tone=${tone} aria-hidden="true">
+                <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
+              </span>
+            `,
+          )}
+        </div>
+        <div class="mv-chip-probe-row">
+          ${HEADER_CHIP_PROBE_TONES.map(
+            ([tone, cls, icon, label]) => html`
+              <span class="mv-chip ${cls}" data-chip-tone=${tone}>
+                <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
+                <span class="mv-chip-probe-label">${label}</span>
+              </span>
+            `,
+          )}
+        </div>
         <div class="mv-alert-stack">
           ${ALERT_PROBE_ROWS.map(
             ([sev, icon, title, detail]) => html`
@@ -129,7 +191,7 @@ class MvTokenProbe extends LitElement {
           <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
           <span>Retry</span>
         </button>
-        <button type="button" class="mv-chip">
+        <button type="button" class="mv-chip mv-rtl-probe-chip">
           <span>Unit</span>
           <ha-icon class="mv-drill-icon" icon="mdi:chevron-right" aria-hidden="true"></ha-icon>
         </button>
@@ -293,16 +355,45 @@ function renderedBorderColor(
   return compositeThroughAncestors(parseRgba(cssColor), el, baseBg, stopAt);
 }
 
-function renderedPseudoBackground(
+function getWaapiAnimations(el: Element): Animation[] {
+  return el.getAnimations().filter((anim) => {
+    if (typeof CSSAnimation !== "undefined" && anim instanceof CSSAnimation) return false;
+    if (typeof CSSTransition !== "undefined" && anim instanceof CSSTransition) return false;
+    return true;
+  });
+}
+
+function assertWaapiState(
   el: Element,
-  pseudo: "::before" | "::after",
-  baseBg: Readonly<RgbColor>,
-  stopAt?: Element,
-): RgbColor {
-  const pseudoStyle = getComputedStyle(el, pseudo);
-  const bg = parseRgba(pseudoStyle.backgroundColor);
-  const opacity = parseOpacity(pseudoStyle.opacity);
-  return compositeThroughAncestors([bg[0], bg[1], bg[2], bg[3] * opacity], el, baseBg, stopAt);
+  expectedState: "running" | "paused",
+  label: string,
+  expectedRate?: { readonly exact?: number; readonly max?: number },
+): void {
+  const anims = getWaapiAnimations(el);
+  expect(anims.length, `${label}: expected active WAAPI animation`).toBeGreaterThan(0);
+  for (const anim of anims) {
+    expect(anim.playState, `${label}: WAAPI playState`).toBe(expectedState);
+    expect(anim.playbackRate, `${label}: WAAPI playbackRate > 0`).toBeGreaterThan(0);
+    if (expectedRate?.exact !== undefined) {
+      expect(anim.playbackRate, `${label}: WAAPI playbackRate`).toBeCloseTo(expectedRate.exact, 2);
+    }
+    if (expectedRate?.max !== undefined) {
+      expect(
+        anim.playbackRate,
+        `${label}: WAAPI playbackRate <= ${expectedRate.max}`,
+      ).toBeLessThanOrEqual(expectedRate.max);
+    }
+  }
+  const rateAttr = Number.parseFloat(el.getAttribute("data-mv-rate") ?? "0");
+  expect(rateAttr, `${label}: data-mv-rate > 0`).toBeGreaterThan(0);
+}
+
+function assertWaapiReducedMotionStopped(el: Element, label: string): void {
+  const anims = el.getAnimations();
+  const running = anims.filter((anim) => anim.playState === "running");
+  expect(running.length, `${label}: zero running animations under reduced motion`).toBe(0);
+  expect(getWaapiAnimations(el).length, `${label}: WAAPI animations cancelled`).toBe(0);
+  expect(el.getAttribute("data-mv-rate"), `${label}: data-mv-rate reset to 0`).toBe("0");
 }
 
 function resolveCssTokenRgba(container: ParentNode, token: string, label: string): RgbaColor {
@@ -421,7 +512,7 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
                 height: 2200,
                 config: { unit: "slave_2", layout: "full", show_header: true },
                 hass: roomSubHass,
-                waitForSelector: ".mv-fan-rotor.is-spinning",
+                waitForSelector: ".mv-fan-rotor",
               },
               async (activeRoom) => {
                 await withMountedCard<MeltemHouseControlCard>(
@@ -436,19 +527,15 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
                   async (house) => {
                     const roomRoot = requireShadowRoot(activeRoom.card, "active room");
                     const houseRoot = requireShadowRoot(house.card, "house");
-                    const rotor = queryRequired(
-                      roomRoot,
-                      ".mv-fan-rotor.is-spinning",
-                      "active room",
-                    );
+                    const rotor = queryRequired(roomRoot, ".mv-fan-rotor", "active room");
                     const pendingChip = queryRequired(
                       roomRoot,
                       ".mv-hero-write-chip.mv-pending-pulse",
                       "active room",
                     );
-                    const houseFlowFill = queryRequired(
+                    const houseFlowCell = queryRequired(
                       houseRoot,
-                      ".mv-flow-fill.is-supply",
+                      ".mv-flow-cell.is-supply",
                       "house",
                     );
                     const houseBalFill = queryRequired(
@@ -467,46 +554,51 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
                     await house.card.updateComplete;
                     const confirmBar = queryRequired(houseRoot, ".mv-confirm-bar", "house");
 
-                    // Baseline under `no-preference`: animations & transitions are genuinely active.
+                    const expectedHrvRate = flowPlaybackRate(40, 100);
+                    const expectedFanRate = fanPlaybackRate(40, 100);
+
+                    // Baseline under `no-preference`: WAAPI motion and CSS animations/transitions are active.
                     await vi.waitFor(() => {
                       for (const pathEl of streamFlows) {
-                        expect(getComputedStyle(pathEl).animationName).not.toBe("none");
+                        assertWaapiState(pathEl, "running", "hrv stream flow", {
+                          exact: expectedHrvRate,
+                        });
                       }
                       for (const lineEl of houseFlowLines) {
-                        const style = getComputedStyle(lineEl);
-                        expect(style.animationName).toBe("mv-house-flow");
-                        expect(style.animationPlayState).toBe("running");
+                        assertWaapiState(lineEl, "running", "house flow line");
                       }
                       expect(getComputedStyle(skelBox).animationName).not.toBe("none");
-                      const rotorStyle = getComputedStyle(rotor);
-                      expect(rotorStyle.animationName).toBe("mv-fan-spin");
-                      expect(rotorStyle.animationDuration).toBe("4.4s");
-                      expect(rotorStyle.animationPlayState).toBe("running");
+                      assertWaapiState(rotor, "running", "active room fan rotor", {
+                        exact: expectedFanRate,
+                        max: MAX_SAFE_FAN_RATE,
+                      });
                       const pendingStyle = getComputedStyle(pendingChip);
                       expect(pendingStyle.animationName).toBe("mv-pulse");
                       expect(pendingStyle.animationPlayState).toBe("running");
                     });
                     expect(getComputedStyle(confirmBar).animationName).toBe("mv-panel-in");
-                    expect(getComputedStyle(houseFlowFill).transitionDuration).toBe("0.22s");
+                    expect(getComputedStyle(houseFlowCell).transitionDuration).toBe("0.16s");
                     expect(getComputedStyle(houseBalFill).transitionDuration).toBe("0.22s");
 
-                    // Under `prefers-reduced-motion: reduce`, all continuous, reveal, confirm, and bar motions stop.
+                    // Under `prefers-reduced-motion: reduce`, all WAAPI, reveal, confirm, and bar motions stop.
                     await commands.setReducedMotion("reduce");
                     try {
                       expect(window.matchMedia("(prefers-reduced-motion: reduce)").matches).toBe(
                         true,
                       );
-                      for (const pathEl of streamFlows) {
-                        expect(getComputedStyle(pathEl).animationName).toBe("none");
-                      }
-                      for (const lineEl of houseFlowLines) {
-                        expect(getComputedStyle(lineEl).animationName).toBe("none");
-                      }
+                      await vi.waitFor(() => {
+                        for (const pathEl of streamFlows) {
+                          assertWaapiReducedMotionStopped(pathEl, "hrv stream flow");
+                        }
+                        for (const lineEl of houseFlowLines) {
+                          assertWaapiReducedMotionStopped(lineEl, "house flow line");
+                        }
+                        assertWaapiReducedMotionStopped(rotor, "active room fan rotor");
+                      });
                       expect(getComputedStyle(skelBox).animationName).toBe("none");
-                      expect(getComputedStyle(rotor).animationName).toBe("none");
                       expect(getComputedStyle(pendingChip).animationName).toBe("none");
                       expect(getComputedStyle(confirmBar).animationName).toBe("none");
-                      expect(getComputedStyle(houseFlowFill).transitionDuration).toBe("0s");
+                      expect(getComputedStyle(houseFlowCell).transitionDuration).toBe("0s");
                       expect(getComputedStyle(houseBalFill).transitionDuration).toBe("0s");
 
                       // Opening Custom panel & confirming a room write also keep animationName === "none".
@@ -521,7 +613,7 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
 
                       const presetBtn = queryRequired<HTMLButtonElement>(
                         roomRoot,
-                        ".mv-preset-segmented .mv-seg-btn",
+                        ".mv-controls-row .mv-preset-btn",
                         "active room",
                       );
                       presetBtn.click();
@@ -575,29 +667,35 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
         );
         await vi.waitFor(() => {
           for (const lineEl of cvFlowLines) {
-            const style = getComputedStyle(lineEl);
-            expect(style.animationName).toBe("mv-house-flow");
-            expect(style.animationPlayState).toBe("running");
+            assertWaapiState(lineEl, "running", "cross_vent flow line");
           }
         });
         await commands.setReducedMotion("reduce");
         try {
-          for (const lineEl of cvFlowLines) {
-            expect(getComputedStyle(lineEl).animationName).toBe("none");
-          }
+          await vi.waitFor(() => {
+            for (const lineEl of cvFlowLines) {
+              assertWaapiReducedMotionStopped(lineEl, "cross_vent flow line");
+            }
+          });
         } finally {
           await commands.setReducedMotion("no-preference");
         }
+        await vi.waitFor(() => {
+          for (const lineEl of cvFlowLines) {
+            assertWaapiState(lineEl, "running", "cross_vent flow line resumed");
+          }
+        });
       },
     );
   });
 
-  it("pauses spinning room fan icon and house airflow arrows off-screen via IntersectionObserver and resumes on scroll in real Chromium", async () => {
+  it("pauses WAAPI fan rotor and airflow streamlines off-screen via IntersectionObserver and resumes on scroll in real Chromium", async () => {
     await commands.setReducedMotion("no-preference");
     const spacer = document.createElement("div");
     spacer.style.height = "1500px";
     document.body.appendChild(spacer);
     try {
+      const expectedFanRate = fanPlaybackRate(40, 100);
       await withMountedCard<MeltemRoomCard>(
         {
           tag: "mv-browser-room-card",
@@ -613,21 +711,25 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
               alerts: [],
             }),
           ),
-          waitForSelector: ".mv-fan-rotor.is-spinning",
+          waitForSelector: ".mv-fan-rotor",
         },
         async ({ card }) => {
           const roomRoot = requireShadowRoot(card, "offscreen room");
-          const rotor = queryRequired(roomRoot, ".mv-fan-rotor.is-spinning", "offscreen room");
+          const rotor = queryRequired(roomRoot, ".mv-fan-rotor", "offscreen room");
 
           await vi.waitFor(() => {
-            expect(rotor.classList.contains("is-paused")).toBe(true);
-            expect(getComputedStyle(rotor).animationPlayState).toBe("paused");
+            assertWaapiState(rotor, "paused", "offscreen room rotor", {
+              exact: expectedFanRate,
+              max: MAX_SAFE_FAN_RATE,
+            });
           });
 
           card.scrollIntoView({ behavior: "instant" });
           await vi.waitFor(() => {
-            expect(rotor.classList.contains("is-paused")).toBe(false);
-            expect(getComputedStyle(rotor).animationPlayState).toBe("running");
+            assertWaapiState(rotor, "running", "visible room rotor", {
+              exact: expectedFanRate,
+              max: MAX_SAFE_FAN_RATE,
+            });
           });
         },
       );
@@ -645,20 +747,26 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
         async ({ card }) => {
           const houseRoot = requireShadowRoot(card, "offscreen house");
           const svgEl = queryRequired(houseRoot, ".mv-hf-svg", "offscreen house");
-          const flowLine = queryRequired(houseRoot, ".mv-hf-flow-line", "offscreen house");
+          const flowLines = Array.from(houseRoot.querySelectorAll<SVGElement>(".mv-hf-flow-line"));
+          expect(flowLines.length, "offscreen house flow lines").toBeGreaterThan(0);
 
           await vi.waitFor(() => {
             expect(svgEl.classList.contains("is-paused")).toBe(true);
-            expect(getComputedStyle(flowLine).animationPlayState).toBe("paused");
+            for (const lineEl of flowLines) {
+              assertWaapiState(lineEl, "paused", "offscreen house flow line");
+            }
           });
 
           card.scrollIntoView({ behavior: "instant" });
           await vi.waitFor(() => {
             expect(svgEl.classList.contains("is-paused")).toBe(false);
-            expect(getComputedStyle(flowLine).animationPlayState).toBe("running");
+            for (const lineEl of flowLines) {
+              assertWaapiState(lineEl, "running", "visible house flow line");
+            }
           });
         },
       );
+
       window.scrollTo(0, 0);
       await withMountedCard<MeltemCrossVentilationCard>(
         {
@@ -689,17 +797,61 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
           ).click();
           await card.updateComplete;
           const svgEl = queryRequired(cvRoot, ".mv-hf-svg", "offscreen cross-vent");
-          const flowLine = queryRequired(cvRoot, ".mv-hf-flow-line", "offscreen cross-vent");
+          const flowLines = Array.from(cvRoot.querySelectorAll<SVGElement>(".mv-hf-flow-line"));
+          expect(flowLines.length, "offscreen cross-vent flow lines").toBeGreaterThan(0);
 
           await vi.waitFor(() => {
             expect(svgEl.classList.contains("is-paused")).toBe(true);
-            expect(getComputedStyle(flowLine).animationPlayState).toBe("paused");
+            for (const lineEl of flowLines) {
+              assertWaapiState(lineEl, "paused", "offscreen cross-vent flow line");
+            }
           });
 
           card.scrollIntoView({ behavior: "instant" });
           await vi.waitFor(() => {
             expect(svgEl.classList.contains("is-paused")).toBe(false);
-            expect(getComputedStyle(flowLine).animationPlayState).toBe("running");
+            for (const lineEl of flowLines) {
+              assertWaapiState(lineEl, "running", "visible cross-vent flow line");
+            }
+          });
+        },
+      );
+
+      window.scrollTo(0, 0);
+      await withMountedCard<MeltemHeatRecoveryCard>(
+        {
+          tag: "mv-browser-hrv-card",
+          width: 760,
+          height: 500,
+          config: { unit: "slave_2", show_header: true },
+          hass: makeBrowserHass(makeBrowserRoomPayload()),
+          waitForSelector: ".mv-hrv-stream-flow",
+        },
+        async ({ card }) => {
+          const hrvRoot = requireShadowRoot(card, "offscreen hrv");
+          const svgEl = queryRequired(hrvRoot, ".mv-hrv-svg", "offscreen hrv");
+          const streamFlows = Array.from(
+            hrvRoot.querySelectorAll<SVGElement>(".mv-hrv-stream-flow"),
+          );
+          expect(streamFlows.length, "offscreen hrv stream flows").toBeGreaterThan(0);
+
+          await vi.waitFor(() => {
+            expect(svgEl.classList.contains("is-paused")).toBe(true);
+            for (const pathEl of streamFlows) {
+              assertWaapiState(pathEl, "paused", "offscreen hrv stream flow", {
+                exact: flowPlaybackRate(40, 100),
+              });
+            }
+          });
+
+          card.scrollIntoView({ behavior: "instant" });
+          await vi.waitFor(() => {
+            expect(svgEl.classList.contains("is-paused")).toBe(false);
+            for (const pathEl of streamFlows) {
+              assertWaapiState(pathEl, "running", "visible hrv stream flow", {
+                exact: flowPlaybackRate(40, 100),
+              });
+            }
           });
         },
       );
@@ -758,7 +910,7 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
             }),
           ),
         waitForSelector: ".mv-room-name",
-        minTooltips: 3,
+        minTooltips: 2,
       },
       {
         name: "house",
@@ -794,7 +946,13 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
         name: "hrv",
         tag: "mv-browser-hrv-card",
         config: { unit: "slave_2", show_header: true },
-        makeHass: () => makeBrowserHass(makeBrowserRoomPayload()),
+        makeHass: () =>
+          makeBrowserHass(
+            makeBrowserRoomPayload({
+              heat_recovery_efficiency: null,
+              heat_recovery_status: "temperature_spread_too_small",
+            }),
+          ),
         waitForSelector: ".mv-hrv-svg",
         minTooltips: 2,
       },
@@ -1127,6 +1285,89 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
         },
       );
 
+      // 1c. Room card circular icon badge, header mode trigger, active toggles, and recessed airflow sliders
+      await withMountedCard<MeltemRoomCard>(
+        {
+          tag: "mv-browser-room-card",
+          width: 1280,
+          hostWidth: 420,
+          dark,
+          config: { unit: "slave_2", layout: "full", show_header: true },
+          hass: makeBrowserHass(
+            makeBrowserRoomPayload({
+              language: "en",
+              write_status: null,
+              alerts: [],
+            }),
+            "en",
+          ),
+          waitForSelector: ".mv-room-icon-badge",
+        },
+        async (room) => {
+          const root = requireShadowRoot(room.card, `${mode} room`);
+          const iconBadge = queryRequired(root, ".mv-room-icon-badge.is-fan", `${mode} room`);
+          const rotorIcon = queryRequired(iconBadge, ".mv-fan-rotor", `${mode} room`);
+          const badgeBg = renderedBackground(iconBadge, room.cardBg, room.haCard);
+          const rotorFg = renderedForeground(rotorIcon, room.cardBg, room.haCard);
+          expect(
+            contrastRatio(rotorFg, badgeBg),
+            `${mode} room .mv-room-icon-badge.is-fan icon vs badge`,
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+
+          const modeTrigger = queryRequired(root, ".mv-mode-trigger", `${mode} room`);
+          assertTextContrast(
+            modeTrigger,
+            room.cardBg,
+            `${mode} room .mv-mode-trigger`,
+            room.haCard,
+          );
+          const modeIcon = queryRequired(modeTrigger, "ha-icon", `${mode} room`);
+          expect(
+            contrastRatio(
+              renderedForeground(modeIcon, room.cardBg, room.haCard),
+              renderedBackground(modeTrigger, room.cardBg, room.haCard),
+            ),
+            `${mode} room .mv-mode-trigger icon`,
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+
+          const powerBtn = queryRequired(root, ".mv-power-btn.is-on", `${mode} room`);
+          const powerIcon = queryRequired(powerBtn, "ha-icon", `${mode} room`);
+          expect(
+            contrastRatio(
+              renderedForeground(powerIcon, room.cardBg, room.haCard),
+              renderedBackground(powerBtn, room.cardBg, room.haCard),
+            ),
+            `${mode} room .mv-power-btn.is-on icon`,
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+
+          const linkToggle = queryRequired(root, ".mv-link-toggle.is-linked", `${mode} room`);
+          assertTextContrast(linkToggle, room.cardBg, `${mode} room .mv-link-toggle`, room.haCard);
+
+          const sliders = Array.from(
+            root.querySelectorAll<MeltemAirflowSlider>("mv-airflow-slider"),
+          );
+          expect(sliders.length, `${mode} room sliders`).toBe(2);
+          for (const [idx, slider] of sliders.entries()) {
+            await slider.updateComplete;
+            const sliderRoot = requireShadowRoot(slider, `${mode} room slider #${idx}`);
+            const fill = queryRequired(sliderRoot, ".mv-fill", `${mode} room slider #${idx}`);
+            const handle = queryRequired(sliderRoot, ".mv-handle", `${mode} room slider #${idx}`);
+            assertBoxContrastAgainstBackdrop(
+              fill,
+              room.cardBg,
+              `${mode} room slider #${idx} fill vs recessed track`,
+              room.haCard,
+            );
+            const fillRgb = renderedBackground(fill, room.cardBg, room.haCard);
+            const handleRgb = renderedBackground(handle, room.cardBg, room.haCard);
+            expect(
+              contrastRatio(handleRgb, fillRgb),
+              `${mode} room slider #${idx} handle pill vs fill`,
+            ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+          }
+        },
+      );
+
       // 2. Filter maintenance bars: .due, .soon, and .ok >= 3.0:1 against .fm-bar-track + link/name text
       await withMountedCard<MeltemFilterMaintenanceCard>(
         {
@@ -1311,7 +1552,7 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
     }
   });
 
-  it("resolves MV_TOKENS without HA root vars and enforces WCAG AA contrast on tokens, focus rings, status stripes, alert bars, and strong borders", async () => {
+  it("resolves MV_TOKENS without HA root vars and enforces WCAG AA contrast on tokens, focus rings, icon badges, semantic chips, alert bars, and control borders", async () => {
     const wrap = document.createElement("div");
     wrap.style.cssText = "width: 360px;";
     const probe = document.createElement("mv-browser-token-probe");
@@ -1345,21 +1586,21 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
       expect(alertBtnStyle.cursor).toBe("pointer");
       expect(alertBtn.getBoundingClientRect().width).toBeGreaterThan(300);
 
-      // 3. RTL drill chevron inside .mv-chip keeps both vertical optical offset and horizontal flip
+      // 3. RTL drill chevron inside .mv-chip mirrors horizontally without vertical shift
       wrap.dir = "rtl";
       try {
         await probe.updateComplete;
         const chipChevron = queryRequired(
           probeRoot,
-          '.mv-chip .mv-drill-icon[icon="mdi:chevron-right"]',
+          '.mv-rtl-probe-chip .mv-drill-icon[icon="mdi:chevron-right"]',
           "MvTokenProbe RTL",
         );
-        expect(getComputedStyle(chipChevron).transform).toBe("matrix(-1, 0, 0, 1, 0, -1)");
+        expect(getComputedStyle(chipChevron).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
       } finally {
         wrap.dir = "ltr";
       }
 
-      // 4. Light & Dark WCAG 2.1 AA / SC 1.4.11 contrast for tokens, focus rings, status stripes, alert bars, and strong borders
+      // 4. Light & Dark WCAG 2.1 AA / SC 1.4.11 contrast for tokens, focus rings, icon badges, semantic chips, alert bars, and control borders
       const greenCard = queryRequired(probeRoot, "ha-card.tone-green", "MvTokenProbe");
       for (const dark of [false, true] as const) {
         const mode = dark ? "Dark" : "Light";
@@ -1370,6 +1611,16 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
           resolveCssTokenRgba(probeRoot, "--mv-surface-subtle", `${mode} MV_TOKENS`),
           cardBg,
         );
+        const tonalBg = compositeOver(
+          resolveCssTokenRgba(probeRoot, "--mv-surface-tonal", `${mode} MV_TOKENS`),
+          cardBg,
+        );
+        const recessedBg = compositeOver(
+          resolveCssTokenRgba(probeRoot, "--mv-surface-recessed", `${mode} MV_TOKENS`),
+          cardBg,
+        );
+        expect(subtleBg, `${mode} --mv-surface-subtle aliases --mv-surface-tonal`).toEqual(tonalBg);
+
         const assertTokenOnSurfaces = (token: string, minRatio: number): void => {
           const rgba = resolveCssTokenRgba(probeRoot, token, `${mode} MV_TOKENS`);
           expect(
@@ -1377,8 +1628,8 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
             `${mode} ${token} vs card`,
           ).toBeGreaterThanOrEqual(minRatio);
           expect(
-            contrastRatio(compositeOver(rgba, subtleBg), subtleBg),
-            `${mode} ${token} vs subtle`,
+            contrastRatio(compositeOver(rgba, tonalBg), tonalBg),
+            `${mode} ${token} vs tonal`,
           ).toBeGreaterThanOrEqual(minRatio);
         };
 
@@ -1387,6 +1638,20 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
         }
         for (const accentToken of MV_ACCENT_TOKENS) {
           assertTokenOnSurfaces(accentToken, WCAG_NON_TEXT_RATIO);
+        }
+        for (const sliderToken of MV_SLIDER_FILL_TOKENS) {
+          const sliderRgb = compositeOver(
+            resolveCssTokenRgba(probeRoot, sliderToken, `${mode} MV_TOKENS`),
+            recessedBg,
+          );
+          expect(
+            contrastRatio(sliderRgb, recessedBg),
+            `${mode} ${sliderToken} vs --mv-surface-recessed`,
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+          expect(
+            contrastRatio(WHITE_RGB, sliderRgb),
+            `${mode} white handle pill vs ${sliderToken}`,
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
         }
 
         // Primary CTA fill >= 4.5:1 with white text AND >= 3.0:1 against card background
@@ -1403,7 +1668,7 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
           `${mode} --mv-primary-fill vs card`,
         ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
 
-        // Focus ring: must resolve to solid >= 2px outline AND >= 3.0:1 against card & subtle surfaces
+        // Focus ring: must resolve to solid >= 2px outline AND >= 3.0:1 against card & tonal surfaces
         const focusProbe = document.createElement("button");
         focusProbe.style.outline = "var(--mv-focus-ring)";
         probeRoot.appendChild(focusProbe);
@@ -1421,55 +1686,105 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
             `${mode} --mv-focus-ring vs card`,
           ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
           expect(
-            contrastRatio(compositeOver(focusRgba, subtleBg, focusOpacity), subtleBg),
-            `${mode} --mv-focus-ring vs subtle`,
+            contrastRatio(compositeOver(focusRgba, tonalBg, focusOpacity), tonalBg),
+            `${mode} --mv-focus-ring vs tonal`,
           ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
         } finally {
           focusProbe.remove();
         }
 
-        // --mv-border-strong resolves to a solid border visibly stronger than --mv-divider in both themes
+        // --mv-border-strong > --mv-divider, and --mv-control-border meets WCAG 1.4.11 >= 3.0:1 in Light & Dark
         const dividerProbe = document.createElement("div");
         dividerProbe.style.borderTop = "1px solid var(--mv-divider)";
         const strongProbe = document.createElement("div");
         strongProbe.style.borderTop = "1px solid var(--mv-border-strong)";
-        probeRoot.append(dividerProbe, strongProbe);
+        const controlProbe = document.createElement("div");
+        controlProbe.style.borderTop = "1px solid var(--mv-control-border)";
+        probeRoot.append(dividerProbe, strongProbe, controlProbe);
         try {
           const dividerStyle = getComputedStyle(dividerProbe);
           const strongStyle = getComputedStyle(strongProbe);
+          const controlStyle = getComputedStyle(controlProbe);
           expect(dividerStyle.borderTopStyle, `${mode} --mv-divider style`).toBe("solid");
           expect(strongStyle.borderTopStyle, `${mode} --mv-border-strong style`).toBe("solid");
+          expect(controlStyle.borderTopStyle, `${mode} --mv-control-border style`).toBe("solid");
           const dividerRgba = parseRgba(dividerStyle.borderTopColor);
           const strongRgba = parseRgba(strongStyle.borderTopColor);
+          const controlRgba = parseRgba(controlStyle.borderTopColor);
           expect(dividerRgba[3], `${mode} --mv-divider alpha`).toBeGreaterThan(0);
           expect(strongRgba[3], `${mode} --mv-border-strong alpha`).toBeGreaterThan(0);
+          expect(controlRgba[3], `${mode} --mv-control-border alpha`).toBeGreaterThan(0);
           expect(
             contrastRatio(compositeOver(strongRgba, cardBg), cardBg),
             `${mode} --mv-border-strong > --mv-divider`,
           ).toBeGreaterThan(contrastRatio(compositeOver(dividerRgba, cardBg), cardBg));
+          expect(
+            contrastRatio(compositeOver(controlRgba, cardBg), cardBg),
+            `${mode} --mv-control-border vs card`,
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+          expect(
+            contrastRatio(compositeOver(controlRgba, tonalBg), tonalBg),
+            `${mode} --mv-control-border vs tonal`,
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
         } finally {
           dividerProbe.remove();
           strongProbe.remove();
+          controlProbe.remove();
         }
 
-        // All 4 active ha-card::before status tone stripes are rendered (block, >= 3px) and >= 3.0:1 vs card;
-        // tone-green suppresses the outer stripe.
-        expect(
-          getComputedStyle(greenCard, "::before").display,
-          `${mode} ha-card.tone-green::before suppressed`,
-        ).toBe("none");
-        for (const tone of ["tone-blue", "tone-amber", "tone-red", "tone-grey"] as const) {
-          const card = queryRequired(probeRoot, `ha-card.${tone}`, `${mode} status stripe`);
-          const beforeStyle = getComputedStyle(card, "::before");
-          expect(beforeStyle.display, `${mode} ha-card.${tone}::before display`).toBe("block");
+        // Outer 3px card edge stripes are suppressed across all card tones in favor of circular icon badges + semantic chips.
+        for (const tone of [
+          "tone-blue",
+          "tone-amber",
+          "tone-red",
+          "tone-grey",
+          "tone-green",
+        ] as const) {
+          const card = queryRequired(probeRoot, `ha-card.${tone}`, `${mode} card tone`);
           expect(
-            Number.parseFloat(beforeStyle.width),
-            `${mode} ha-card.${tone}::before width`,
-          ).toBeGreaterThanOrEqual(3);
-          const stripeRgb = renderedPseudoBackground(card, "::before", cardBg, card);
+            getComputedStyle(card, "::before").content,
+            `${mode} ha-card.${tone}::before suppressed`,
+          ).toBe("none");
+        }
+
+        // All 8 circular tinted .mv-icon-badge tones render visibly and meet >= 3.0:1 icon contrast against badge fill.
+        for (const [tone] of ICON_BADGE_PROBE_TONES) {
+          const badge = queryRequired(
+            probeRoot,
+            `.mv-icon-badge[data-badge-tone="${tone}"]`,
+            `${mode} icon badge`,
+          );
+          const badgeStyle = getComputedStyle(badge);
+          assertVisibleBox(badge, badgeStyle, `${mode} .mv-icon-badge (${tone})`);
+          expect(badgeStyle.borderRadius, `${mode} .mv-icon-badge (${tone}) circular`).toBe("50%");
+          const badgeIcon = queryRequired(badge, "ha-icon", `${mode} .mv-icon-badge (${tone})`);
+          const badgeBg = renderedBackground(badge, cardBg, greenCard);
+          const iconRgb = renderedForeground(badgeIcon, cardBg, greenCard);
           expect(
-            contrastRatio(stripeRgb, cardBg),
-            `${mode} ha-card.${tone}::before`,
+            contrastRatio(iconRgb, badgeBg),
+            `${mode} .mv-icon-badge (${tone}) icon vs badge fill`,
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+        }
+
+        // All 7 semantic header .mv-chip tones meet >= 4.5:1 text contrast and >= 3.0:1 icon contrast against chip fill.
+        for (const [tone] of HEADER_CHIP_PROBE_TONES) {
+          const chip = queryRequired(
+            probeRoot,
+            `.mv-chip[data-chip-tone="${tone}"]`,
+            `${mode} header chip`,
+          );
+          const chipBg = renderedBackground(chip, cardBg, greenCard);
+          const chipLabel = queryRequired(
+            chip,
+            ".mv-chip-probe-label",
+            `${mode} .mv-chip (${tone})`,
+          );
+          assertTextContrast(chipLabel, cardBg, `${mode} .mv-chip (${tone}) label`, greenCard);
+          const chipIcon = queryRequired(chip, "ha-icon", `${mode} .mv-chip (${tone})`);
+          const chipIconRgb = renderedForeground(chipIcon, cardBg, greenCard);
+          expect(
+            contrastRatio(chipIconRgb, chipBg),
+            `${mode} .mv-chip (${tone}) icon vs chip fill`,
           ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
         }
 

@@ -988,6 +988,7 @@ class TestDashboardLayouts:
         )
         assert dash_1c_climate["sections"][0]["column_span"] == 2
         assert dash_1c_climate["sections"][0]["cards"] == [expected_1c_chart]
+        assert dash_1c_climate["sections"][1]["column_span"] == 2
         assert dash_1c_climate["sections"][1]["cards"] == [
             _expected_card(
                 "meltem-heat-recovery-card",
@@ -1001,6 +1002,7 @@ class TestDashboardLayouts:
         _assert_valid_view(standalone_1c)
         assert standalone_1c["sections"][0]["column_span"] == 2
         assert standalone_1c["sections"][0]["cards"] == [expected_1c_chart]
+        assert standalone_1c["sections"][1]["column_span"] == 2
         assert standalone_1c["sections"][1]["cards"] == [
             _expected_card("meltem-heat-recovery-card", unit="slave_2", chart_sync_enabled=True)
         ]
@@ -1129,15 +1131,15 @@ class TestDashboardLayouts:
             _expected_card("meltem-climate-matrix-card")
         ]
 
-        # 5 climate rooms: 3 columns, still chart + matrix only (no HRV wall).
+        # 5 climate rooms: stays 2 columns consistently when HRV wall is omitted.
         _set_rooms(coord, [living, bedroom, office, kids, guest])
         dash_5c_full = build_dashboard_config(hass, language="en")
         _assert_valid_dashboard(dash_5c_full)
         dash_5c = _view_by_path(dash_5c_full["views"], CLIMATE_VIEW_PATH)
-        assert dash_5c["max_columns"] == 3
+        assert dash_5c["max_columns"] == 2
         assert len(dash_5c["sections"]) == 2
-        assert dash_5c["sections"][0]["column_span"] == 3
-        assert dash_5c["sections"][1]["column_span"] == 3
+        assert dash_5c["sections"][0]["column_span"] == 2
+        assert dash_5c["sections"][1]["column_span"] == 2
 
     async def test_overview_tile_layout_threshold_at_seven_units(self, hass: HomeAssistant) -> None:
         rooms = [

@@ -159,11 +159,16 @@ describe("<meltem-room-card> tile layout & accessibility", () => {
       { unit: "slave_2", layout: "tile", navigation_path: "room-slave-2" },
     );
 
-    // Unbalanced split flow shows ↑/↓ readout & measured actual divergence.
+    // Unbalanced split flow shows ↑/↓ readout inside <bdi dir="ltr"> & .mv-measured-note with exact numbers + tooltip.
     const splitFlow = queryRequired(card, ".mv-tile-flow.is-split");
     expect(splitFlow.textContent).toContain("55");
     expect(splitFlow.textContent).toContain("30");
-    expect(queryRequired(card, ".mv-tile-actual").textContent).toContain("Measured 45/30");
+    expect(splitFlow.querySelector('bdi[dir="ltr"]')).not.toBeNull();
+    expect(queryRequired(card, ".mv-measured-note").textContent).toContain(
+      "Measured: 45/30\u00a0m³/h",
+    );
+    expect(queryRequired(card, ".mv-measured-note mv-tooltip")).not.toBeNull();
+    expect(querySlider(card, ".mv-tile-slider").measuredText).toBe("Measured 45/30 m³/h");
     expect(shadowOf(card).querySelector(".mv-tile-alert")).toBeNull();
 
     // Tile coupled slider previews, cancels, and ignores non-finite commits cleanly.
@@ -359,7 +364,7 @@ describe("<meltem-room-card> tile layout & accessibility", () => {
     expect(staticKpi.querySelector(".mv-kpi-chip-val")?.textContent).toContain("21.5");
   });
 
-  it("spins fan icon proportionally, ignores drag preview, pauses off-screen/hidden, and animates write confirmation", async () => {
+  it("drives fan rotor via WAAPI FlowAnimationController, ignores drag preview, pauses off-screen/hidden, respects reduced motion, and animates write confirmation", async () => {
     vi.useFakeTimers();
 
     const ioCallbacks: IntersectionObserverCallback[] = [];
@@ -373,6 +378,21 @@ describe("<meltem-room-card> tile layout & accessibility", () => {
       disconnect = ioDisconnect;
     }
     vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+
+    let reducedMotionMatches = false;
+    const mqlListeners = new Set<(ev: MediaQueryListEvent) => void>();
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      media: query,
+      get matches() {
+        return reducedMotionMatches;
+      },
+      addEventListener: (_type: string, cb: (ev: MediaQueryListEvent) => void) => {
+        mqlListeners.add(cb);
+      },
+      removeEventListener: (_type: string, cb: (ev: MediaQueryListEvent) => void) => {
+        mqlListeners.delete(cb);
+      },
+    }));
 
     const callService = mockCallService();
     const { card, push } = await mountSubscribedRoomCard(
@@ -392,25 +412,24 @@ describe("<meltem-room-card> tile layout & accessibility", () => {
 
     const rotor = queryRequired(card, ".mv-fan-rotor");
     expect(rotor.getAttribute("icon")).toBe("mdi:fan");
-    expect(rotor.classList.contains("is-spinning")).toBe(true);
-    expect(rotor.classList.contains("is-paused")).toBe(false);
-    expect(rotor.getAttribute("style")).toBe("--mv-fan-dur: 4.4s;");
+    expect(Number(rotor.getAttribute("data-mv-rate"))).toBeCloseTo(1.21, 2);
+    expect(queryRequired(card, ".mv-room-icon-badge").classList.contains("is-fan")).toBe(true);
 
-    // Drag preview must NOT alter fan spin speed before commit.
+    // Drag preview must NOT alter WAAPI fan playback rate before commit.
     const supplySlider = queryRequired<MeltemAirflowSlider>(card, ".mv-split-slider");
     dispatchSlider(supplySlider, "airflow-preview", 95);
     await card.updateComplete;
     expect(queryRequired(card, ".mv-hero-value").textContent).toContain("95");
-    expect(rotor.getAttribute("style")).toBe("--mv-fan-dur: 4.4s;");
+    expect(Number(rotor.getAttribute("data-mv-rate"))).toBeCloseTo(1.21, 2);
 
-    // Committing updates spin immediately via committed target hold.
+    // Committing updates WAAPI target playback rate immediately via committed target hold.
     dispatchSlider(supplySlider, "airflow-commit", 95);
     await vi.advanceTimersByTimeAsync(10);
     await card.updateComplete;
     expect(callService).toHaveBeenCalledTimes(1);
-    expect(rotor.getAttribute("style")).toBe("--mv-fan-dur: 1.6s;");
+    expect(Number(rotor.getAttribute("data-mv-rate"))).toBeCloseTo(2.393, 2);
 
-    // Pending state pulses readout & write chip; IntersectionObserver pauses both rotor and pending pulse.
+    // Pending state pulses readout, write chip, and sliders; IntersectionObserver pauses animations & sliders.
     push(
       makeRoomPayload({
         level_source: "pending",
@@ -430,22 +449,24 @@ describe("<meltem-room-card> tile layout & accessibility", () => {
     expect(pendingChip.classList.contains("mv-pending-pulse")).toBe(true);
     expect(pendingHero.classList.contains("is-paused")).toBe(false);
     expect(pendingChip.classList.contains("is-paused")).toBe(false);
+    expect(supplySlider.paused).toBe(false);
 
     ioCallbacks[0](
       [{ isIntersecting: false } as IntersectionObserverEntry],
       {} as IntersectionObserver,
     );
     await card.updateComplete;
-    expect(rotor.classList.contains("is-paused")).toBe(true);
     expect(pendingHero.classList.contains("is-paused")).toBe(true);
     expect(pendingChip.classList.contains("is-paused")).toBe(true);
+    expect(supplySlider.paused).toBe(true);
+    expect(rotor.getAnimations()[0]?.playState).toBe("paused");
 
-    // Tile layout also propagates .is-paused to both tile fan icon and tile pending readout/chip.
+    // Tile layout also propagates paused state to tile fan WAAPI animation, slider, and pending readout/chip.
     card.setConfig({ unit: "slave_2", layout: "tile", show_header: true });
     await card.updateComplete;
-    expect(queryRequired(card, ".mv-tile-icon .mv-fan-rotor").classList.contains("is-paused")).toBe(
-      true,
-    );
+    const tileRotor = queryRequired(card, ".mv-tile-icon .mv-fan-rotor");
+    expect(tileRotor.getAnimations()[0]?.playState).toBe("paused");
+    expect(querySlider(card, ".mv-tile-slider").paused).toBe(true);
     expect(queryRequired(card, ".mv-tile-flow").classList.contains("is-paused")).toBe(true);
     expect(queryRequired(card, ".mv-tile-mode-chip.is-write").classList.contains("is-paused")).toBe(
       true,
@@ -459,19 +480,34 @@ describe("<meltem-room-card> tile layout & accessibility", () => {
       {} as IntersectionObserver,
     );
     await card.updateComplete;
-    expect(queryRequired(card, ".mv-fan-rotor").classList.contains("is-paused")).toBe(false);
+    expect(queryRequired(card, ".mv-fan-rotor").getAnimations()[0]?.playState).toBe("running");
 
     Object.defineProperty(document, "hidden", { value: true, configurable: true });
     Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
     document.dispatchEvent(new Event("visibilitychange"));
     await card.updateComplete;
-    expect(queryRequired(card, ".mv-fan-rotor").classList.contains("is-paused")).toBe(true);
+    expect(queryRequired(card, ".mv-fan-rotor").getAnimations()[0]?.playState).toBe("paused");
 
     Object.defineProperty(document, "hidden", { value: false, configurable: true });
     Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
     document.dispatchEvent(new Event("visibilitychange"));
     await card.updateComplete;
-    expect(queryRequired(card, ".mv-fan-rotor").classList.contains("is-paused")).toBe(false);
+    expect(queryRequired(card, ".mv-fan-rotor").getAnimations()[0]?.playState).toBe("running");
+
+    // prefers-reduced-motion cancels WAAPI animation immediately and zeroes data-mv-rate.
+    reducedMotionMatches = true;
+    for (const cb of mqlListeners) {
+      cb({ matches: true } as MediaQueryListEvent);
+    }
+    expect(queryRequired(card, ".mv-fan-rotor").getAttribute("data-mv-rate")).toBe("0");
+    expect(queryRequired(card, ".mv-fan-rotor").getAnimations()).toHaveLength(0);
+    reducedMotionMatches = false;
+    for (const cb of mqlListeners) {
+      cb({ matches: false } as MediaQueryListEvent);
+    }
+    expect(
+      Number(queryRequired(card, ".mv-fan-rotor").getAttribute("data-mv-rate")),
+    ).toBeGreaterThan(0);
 
     // Confirmed readback enters with .mv-confirm-enter (no pulse) and clears after flash timer.
     push(
@@ -495,7 +531,7 @@ describe("<meltem-room-card> tile layout & accessibility", () => {
     await card.updateComplete;
     expect(shadowOf(card).querySelector(".mv-hero-write-chip")).toBeNull();
 
-    // Stopped unit renders static mdi:fan-off without .is-spinning.
+    // Stopped unit renders static mdi:fan-off with data-mv-rate="0".
     push(
       makeRoomPayload({
         operation_mode: "off",
@@ -510,7 +546,7 @@ describe("<meltem-room-card> tile layout & accessibility", () => {
     await card.updateComplete;
     const stoppedRotor = queryRequired(card, ".mv-fan-rotor");
     expect(stoppedRotor.getAttribute("icon")).toBe("mdi:fan-off");
-    expect(stoppedRotor.classList.contains("is-spinning")).toBe(false);
+    expect(stoppedRotor.getAttribute("data-mv-rate")).toBe("0");
 
     // Clicking Power On from off switches immediately to spinning mdi:fan during committed target hold.
     const powerBtn = queryRequired<HTMLButtonElement>(card, ".mv-power-btn");
@@ -519,10 +555,10 @@ describe("<meltem-room-card> tile layout & accessibility", () => {
     await card.updateComplete;
     const poweredOnRotor = queryRequired(card, ".mv-fan-rotor");
     expect(poweredOnRotor.getAttribute("icon")).toBe("mdi:fan");
-    expect(poweredOnRotor.classList.contains("is-spinning")).toBe(true);
+    expect(Number(poweredOnRotor.getAttribute("data-mv-rate"))).toBeGreaterThan(0);
 
     // Settled running state, then clicking Power Off switches immediately to static mdi:fan-off
-    // even while residual measured flow (40 m³/h) is still reported during the committed hold.
+    // with target rate 0 even while residual measured flow (40 m³/h) is still reported.
     push(
       makeRoomPayload({
         operation_mode: "manual",
@@ -536,13 +572,15 @@ describe("<meltem-room-card> tile layout & accessibility", () => {
       }),
     );
     await card.updateComplete;
-    expect(queryRequired(card, ".mv-fan-rotor").classList.contains("is-spinning")).toBe(true);
+    expect(
+      Number(queryRequired(card, ".mv-fan-rotor").getAttribute("data-mv-rate")),
+    ).toBeGreaterThan(0);
     queryRequired<HTMLButtonElement>(card, ".mv-power-btn").click();
     await vi.advanceTimersByTimeAsync(10);
     await card.updateComplete;
     const poweredOffRotor = queryRequired(card, ".mv-fan-rotor");
     expect(poweredOffRotor.getAttribute("icon")).toBe("mdi:fan-off");
-    expect(poweredOffRotor.classList.contains("is-spinning")).toBe(false);
+    expect(poweredOffRotor.getAttribute("data-mv-rate")).toBe("0");
 
     card.remove();
     expect(ioDisconnect).toHaveBeenCalledOnce();

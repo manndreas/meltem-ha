@@ -147,6 +147,8 @@ export class FlowAnimationController implements ReactiveController {
       easing: entry.track.easing ?? "linear",
     });
     _applyPlaybackRate(anim, initialRate);
+    // Suppress unhandled AbortError rejections from strict DOM test shims on cancel().
+    anim.finished?.catch?.(() => {});
     entry.anim = anim;
     entry.currentRate = initialRate;
     if (this._paused) {

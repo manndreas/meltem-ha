@@ -43,6 +43,13 @@ async function saveFavoriteViaUi(card: MeltemCrossVentilationCard, name: string)
   await card.updateComplete;
 }
 
+async function deleteFavoriteViaUi(card: MeltemCrossVentilationCard): Promise<void> {
+  clickButton(card, ".mv-cv-fav-delete");
+  await card.updateComplete;
+  clickButton(card, ".mv-cv-fav-delete-confirm");
+  await card.updateComplete;
+}
+
 describe("MeltemCrossVentilationCard suggestions & local favorites", () => {
   it("renders draft-only smart suggestions without issuing service calls and clamps overloaded airflow", async () => {
     const summerAqPayload = makePayload({
@@ -168,6 +175,9 @@ describe("MeltemCrossVentilationCard suggestions & local favorites", () => {
     expect(queryRequired(card, ".mv-cv-presets .mv-cv-section-label").textContent).toBe(
       "Presets & favorites",
     );
+    expect(queryRequired(card, ".mv-cv-presets .mv-cv-fav-local-note").textContent).toContain(
+      "Saved in this browser",
+    );
     // YAML preset stays read-only first; local favorite pill appears right after with sibling apply + delete buttons.
     expect(card.shadowRoot?.querySelectorAll(".mv-cv-preset-btn")).toHaveLength(1);
     const favPills = card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill");
@@ -178,6 +188,11 @@ describe("MeltemCrossVentilationCard suggestions & local favorites", () => {
     expect(favPills?.[0]?.querySelector(".mv-cv-fav-apply")?.getAttribute("aria-pressed")).toBe(
       "true",
     );
+
+    // Saving again with the same name overwrites in-place instead of spawning "(2)".
+    await saveFavoriteViaUi(card, "Evening purge");
+    expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(1);
+    expect(loadLocalFavorites("house_alpha").map((f) => f.name)).toEqual(["Evening purge"]);
 
     // Mount a second card with same entry_id (and NO YAML presets) -> loads persisted favorite from localStorage.
     const { card: card2 } = await mountSubCrossVentCard(alphaPayload, {}, {}, ".mv-cv-fav-pill");
@@ -210,9 +225,24 @@ describe("MeltemCrossVentilationCard suggestions & local favorites", () => {
     await card.updateComplete;
     expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(1);
 
-    // Delete favorite removes it cleanly from DOM & localStorage while keeping YAML preset untouched.
+    // Delete favorite requires 2-step inline confirmation (Cancel & document Escape keep it; Confirm removes it).
     clickButton(card, ".mv-cv-fav-delete");
     await card.updateComplete;
+    const confirmBar = queryRequired(card, ".mv-cv-fav-confirm");
+    expect(confirmBar.textContent).toContain("Delete favorite “Evening purge”?");
+    expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(1);
+    clickButton(card, ".mv-cv-fav-delete-cancel");
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-cv-fav-confirm")).toBeNull();
+    expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(1);
+
+    clickButton(card, ".mv-cv-fav-delete");
+    await card.updateComplete;
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-cv-fav-confirm")).toBeNull();
+
+    await deleteFavoriteViaUi(card);
     expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(0);
     expect(card.shadowRoot?.querySelectorAll(".mv-cv-preset-btn")).toHaveLength(1);
     expect(loadLocalFavorites("house_alpha")).toEqual([]);
@@ -230,16 +260,14 @@ describe("MeltemCrossVentilationCard suggestions & local favorites", () => {
     vi.spyOn(window.localStorage, "setItem").mockImplementationOnce(() => {
       throw new Error("QuotaExceededError");
     });
-    clickButton(card, ".mv-cv-fav-delete");
-    await card.updateComplete;
+    await deleteFavoriteViaUi(card);
     expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(MAX_LOCAL_FAVORITES);
     expect(toasts.events.map((e) => e.message)).toContain(
       CROSS_VENT_CARD_I18N.en.toast_favorite_storage_error,
     );
 
     // Delete one, then simulate storage write error on save -> shows error toast and keeps count unchanged.
-    clickButton(card, ".mv-cv-fav-delete");
-    await card.updateComplete;
+    await deleteFavoriteViaUi(card);
     expect(card.shadowRoot?.querySelectorAll(".mv-cv-fav-pill")).toHaveLength(
       MAX_LOCAL_FAVORITES - 1,
     );
@@ -449,16 +477,16 @@ describe("MeltemCrossVentilationCard suggestions & local favorites", () => {
       });
     }
 
-    // Delete first favorite -> focus moves to remaining adjacent favorite button.
-    clickButton(card, ".mv-cv-fav-delete");
+    // Confirm delete of first favorite -> focus moves to remaining adjacent favorite button.
+    await deleteFavoriteViaUi(card);
     await vi.waitFor(() => {
       const active = card.shadowRoot?.activeElement;
       expect(active?.classList.contains("mv-cv-fav-apply")).toBe(true);
       expect(active?.textContent).toContain("Fav Two");
     });
 
-    // Delete last favorite -> focus falls back to .mv-cv-save-trigger.
-    clickButton(card, ".mv-cv-fav-delete");
+    // Confirm delete of last favorite -> focus falls back to .mv-cv-save-trigger.
+    await deleteFavoriteViaUi(card);
     await vi.waitFor(() => {
       expect(card.shadowRoot?.activeElement?.classList.contains("mv-cv-save-trigger")).toBe(true);
     });
@@ -569,5 +597,44 @@ describe("MeltemCrossVentilationCard suggestions & local favorites", () => {
         (e) => e.message.includes("Old house") && e.message.includes("2 saved units"),
       ),
     ).toBe(true);
+    // Applying favorite with airflow 100 on an all-M-WRG-S (97 max) house clamps airflow cleanly to 97,
+    // and German delete confirmation renders localized "Löschen" button.
+    saveLocalFavorites("aq_plural_house", [
+      {
+        id: "fav_high_flow",
+        name: "Max flow",
+        supply_units: ["slave_2"],
+        extract_units: ["slave_3"],
+        airflow: 100,
+        balance_airflow: true,
+      },
+    ]);
+    card.setConfig({ show_header: true, language: "de" });
+    push(
+      makePayload({
+        entry_id: "aq_plural_house",
+        language: "de",
+        units: [
+          makeUnit({ key: "slave_2", name: "Bad", profile: "s_f", max_airflow: 97 }),
+          makeUnit({ key: "slave_3", name: "Flur", profile: "s_plain", max_airflow: 97 }),
+        ],
+      }),
+    );
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: localFavoritesStorageKey("aq_plural_house") }),
+    );
+    await card.updateComplete;
+    clickButton(card, ".mv-cv-fav-apply");
+    await card.updateComplete;
+    expect(queryRequired(card, ".mv-cv-slider-val").textContent).toContain("97\u00a0m³/h");
+
+    clickButton(card, ".mv-cv-fav-delete");
+    await card.updateComplete;
+    const deConfirmBar = queryRequired(card, ".mv-cv-fav-confirm");
+    expect(deConfirmBar.textContent).toContain("Favorit „Max flow“ löschen?");
+    expect(queryRequired(card, ".mv-cv-fav-delete-confirm").textContent).toContain("Löschen");
+    deConfirmBar.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-cv-fav-confirm")).toBeNull();
   });
 });

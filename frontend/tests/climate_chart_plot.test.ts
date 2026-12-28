@@ -906,15 +906,19 @@ describe("climate-chart-plot helpers", () => {
         }),
       ),
     );
-    expect(denseHost.querySelector(".mc-legend.is-dense-legend")).not.toBeNull();
+    const denseLegend = denseHost.querySelector(".mc-legend.is-dense-legend");
+    expect(denseLegend).not.toBeNull();
+    expect(denseLegend?.getAttribute("role")).toBe("group");
+    expect(denseLegend?.getAttribute("aria-label")).toBe("Toggle Temperature series");
     const denseBtns = queryAll<HTMLButtonElement>(denseHost, "button.mc-leg-btn");
     expect(denseBtns).toHaveLength(5);
     // Fallback showed all 5 series -> NONE of the buttons may show .is-hidden!
     expect(denseBtns.every((b) => !b.classList.contains("is-hidden"))).toBe(true);
     expect(denseBtns.every((b) => b.getAttribute("aria-pressed") === "true")).toBe(true);
-    // Room 1's 1e308 °C -> °F overflow is omitted cleanly (no dangling "—").
+    // Room 1's 1e308 °C -> °F overflow is omitted cleanly (no dangling "—"), and visible text is the accessible name.
     expect(denseBtns[0].querySelector(".mc-leg-val")).toBeNull();
-    expect(denseBtns[0].getAttribute("aria-label")).toBe("Toggle Room 1 series");
+    expect(denseBtns[0].hasAttribute("aria-label")).toBe(false);
+    expect(denseBtns[0].textContent?.trim()).toBe("Room 1");
     denseBtns[0].click();
     expect(onToggle).toHaveBeenCalledWith("room_u1");
 
@@ -1005,11 +1009,98 @@ describe("climate-chart-plot helpers", () => {
         }),
       ),
     );
-    expect(humHost.querySelector(".mc-legend")?.className.trim()).toBe("mc-legend");
+    const humLegend = humHost.querySelector(".mc-legend");
+    expect(humLegend?.className.trim()).toBe("mc-legend");
+    expect(humLegend?.getAttribute("role")).toBe("group");
+    expect(humLegend?.getAttribute("aria-label")).toBe("Humidity");
     expect(humHost.querySelector(".mc-leg-item .mc-leg-val")).toBeNull();
     const humTip = humHost.querySelector(".mc-legend mv-tooltip");
     expect(humTip?.getAttribute("text")).toContain("currently not active");
     expect(humTip?.getAttribute("label")).toBe("Info about humidity starting point");
+
+    // Single-series metric without threshold or band (e.g. 24h HRV or exhaust-only temp) omits the redundant legend row.
+    const hrvMeta = sampleMeta({
+      entities: {
+        supply_air_flow: "sensor.living_supply_flow",
+        heat_recovery_efficiency: "sensor.living_hrv",
+      },
+      live: { supply_air_flow: 40, heat_recovery_efficiency: 86 },
+    });
+    const hrvSeries = seriesForMetric("hrv", hrvMeta);
+    const hrvGeom = computePlotGeometry(
+      makeGeomInput({
+        meta: hrvMeta,
+        renderMetric: "hrv",
+        seriesMetric: "hrv",
+        displayUnit: "%",
+        activeSeries: hrvSeries,
+        seriesMap: {
+          heat_recovery_efficiency: [
+            { t: startMs, v: 85 },
+            { t: endMs, v: 87 },
+          ],
+        },
+        seriesWindowStartMs: startMs,
+        seriesWindowEndMs: endMs,
+      }),
+    );
+    const hrvHost = mountTemplate(
+      renderChartPlot(
+        makeRenderOptions({
+          meta: hrvMeta,
+          renderMetric: "hrv",
+          displayUnit: "%",
+          activeSeries: hrvSeries,
+          geom: hrvGeom,
+          text: en,
+        }),
+      ),
+    );
+    expect(hrvHost.querySelector(".mc-legend")).toBeNull();
+
+    // Exhaust-only temp plot labels its accessible name with Exhaust / Fortluft and omits the single-series legend on 24h.
+    const exhaustOnlyMeta = sampleMeta({
+      name: "Bath",
+      entities: {
+        supply_air_flow: "sensor.bath_supply_flow",
+        exhaust_temperature: "sensor.bath_exhaust_temp",
+      },
+      live: { supply_air_flow: 30, exhaust_temperature: 11.4 },
+    });
+    const exhaustSeries = seriesForMetric("temp", exhaustOnlyMeta);
+    const exhaustGeom = computePlotGeometry(
+      makeGeomInput({
+        meta: exhaustOnlyMeta,
+        renderMetric: "temp",
+        seriesMetric: "temp",
+        displayUnit: "°C",
+        activeSeries: exhaustSeries,
+        seriesMap: {
+          exhaust_temperature: [
+            { t: startMs, v: 10.5 },
+            { t: endMs, v: 11.4 },
+          ],
+        },
+        seriesWindowStartMs: startMs,
+        seriesWindowEndMs: endMs,
+      }),
+    );
+    const exhaustHost = mountTemplate(
+      renderChartPlot(
+        makeRenderOptions({
+          meta: exhaustOnlyMeta,
+          renderMetric: "temp",
+          displayUnit: "°C",
+          activeSeries: exhaustSeries,
+          geom: exhaustGeom,
+          text: en,
+        }),
+      ),
+    );
+    expect(exhaustHost.querySelector(".mc-legend")).toBeNull();
+    expect(exhaustHost.querySelector(".mc-plot-wrap")?.getAttribute("aria-label")).toContain(
+      "Bath — Exhaust history",
+    );
   });
 
   it("renderChartPlot renders whole-house temperature summary band, named min/max hover, ΔT fallback, outdoor-pinned Rooms hover, and excluded-sensor hints", () => {
@@ -1122,11 +1213,8 @@ describe("climate-chart-plot helpers", () => {
     );
     expect(summaryHost.querySelector(".mc-legend")?.textContent).toContain("Room range");
     expect(summaryHost.querySelector(".mc-legend")?.textContent).toContain("19.2–22.4\u00a0°C");
-    // 1 excluded plain unit renders inline hint without tooltip.
-    expect(summaryHost.querySelector(".mc-sensor-hint")?.textContent?.trim()).toBe(
-      "Without room temperature sensor: Hallway",
-    );
-    expect(summaryHost.querySelector(".mc-sensor-hint mv-tooltip")).toBeNull();
+    // Excluded plain-unit hint is folded into the toolbar room-count tooltip rather than a plot footer.
+    expect(summaryHost.querySelector(".mc-sensor-hint")).toBeNull();
 
     // Hiding Room avg in Summary mode hides the room band and surfaces ΔT gain on hover (Supply vs Outdoor).
     const noAvgGeom = computePlotGeometry(
@@ -1193,36 +1281,6 @@ describe("climate-chart-plot helpers", () => {
     ]);
     // Indoor spread = 22.4 - 19.2 = 3.2 °C (NOT 15.1 °C including Outdoor!).
     expect(roomsHost.querySelector(".mc-tt-meta")?.textContent?.trim()).toBe("Spread: 3.2\u00a0°C");
-
-    // 3+ excluded plain units render compact count + tooltip listing all unit names.
-    const manyExcludedMeta = makeHouseClimateHistoryMeta({
-      available_units: [
-        { key: "u1", name: "Living Room", available: true },
-        { key: "u2", name: "Bedroom", available: true },
-        { key: "u3", name: "Hallway", available: true },
-        { key: "u4", name: "Utility", available: true },
-        { key: "u5", name: "", available: true },
-      ],
-      compare_units: houseTempMeta.compare_units,
-    });
-    const manyExcludedHost = mountTemplate(
-      renderChartPlot(
-        makeRenderOptions({
-          meta: manyExcludedMeta,
-          renderMetric: "temp",
-          displayUnit: "°C",
-          activeSeries: summarySeries,
-          geom: summaryGeom,
-          text: en,
-        }),
-      ),
-    );
-    expect(manyExcludedHost.querySelector(".mc-sensor-hint")?.textContent).toContain(
-      "3 units without room temperature sensor",
-    );
-    expect(
-      manyExcludedHost.querySelector(".mc-sensor-hint mv-tooltip")?.getAttribute("text"),
-    ).toContain("Hallway, Utility, u5");
 
     // Equal rounded room temperatures (19.99 vs 20.04 -> both "20.0 °C") skip redundant named range and fall through to ΔT.
     const equalRoundedGeom = computePlotGeometry(

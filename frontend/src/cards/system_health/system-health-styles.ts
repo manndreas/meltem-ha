@@ -48,7 +48,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     }
   }
 
-  .sh-post-error {
+  .sh-post-error:not(.is-empty) {
     margin-block-end: 10px;
   }
 
@@ -143,7 +143,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   }
 
   .sh-kpi-dot.error {
-    background: var(--error-color, #e53935);
+    background: var(--mv-error-accent);
   }
 
   .sh-kpi-sub {
@@ -174,6 +174,22 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     line-height: var(--mv-lh-normal);
   }
 
+  .sh-unit-list {
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--mv-radius-l);
+    background: var(--mv-surface-tonal);
+    overflow: hidden;
+  }
+
+  .sh-unit-item {
+    border-block-end: 1px solid var(--mv-divider);
+  }
+
+  .sh-unit-item:last-child {
+    border-block-end: none;
+  }
+
   .sh-unit-summary {
     appearance: none;
     box-sizing: border-box;
@@ -184,7 +200,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     gap: 6px 8px;
     width: 100%;
     margin: 0;
-    padding: 10px 12px;
+    padding: 11px 14px;
     border: none;
     background: transparent;
     color: var(--primary-text-color, #212121);
@@ -197,7 +213,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   }
 
   .sh-unit-summary:hover:not(:disabled) {
-    background: var(--mv-hover-bg);
+    background: var(--mv-surface-tonal-hover);
   }
 
   .sh-unit-summary:disabled {
@@ -223,7 +239,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     height: 9px;
     border-radius: 50%;
     flex-shrink: 0;
-    background: var(--secondary-text-color, #727272);
+    background: var(--mv-subtle-muted);
   }
 
   .sh-dot.ok {
@@ -236,7 +252,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
 
   .sh-dot.fault,
   .sh-dot.offline {
-    background: var(--error-color, #e53935);
+    background: var(--mv-error-accent);
   }
 
   .sh-unit-text {
@@ -297,7 +313,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     height: 18px;
     --mdc-icon-size: 18px;
     line-height: 1;
-    color: var(--secondary-text-color, #727272);
+    color: var(--mv-subtle-muted);
     flex-shrink: 0;
     transition: transform var(--mv-dur-normal) var(--mv-ease-standard);
   }
@@ -311,14 +327,14 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     flex-direction: column;
     gap: 10px;
     min-width: 0;
-    padding: 10px 12px 12px;
-    background: var(--mv-surface-subtle);
+    padding: 10px 14px 12px;
+    background: var(--mv-surface-tonal);
     border-block-start: 1px solid var(--mv-divider);
     animation: mv-panel-in var(--mv-dur-enter) var(--mv-ease-out) backwards;
   }
 
-  /* Lift neutral chips inside subtle unit drawers while keeping zero extra specificity for hover & semantic tones. */
-  :where(.sh-unit-details > .sh-chip-row, .sh-groups-head-right)
+  /* Lift neutral chips inside tonal unit rows & drawers while keeping zero extra specificity for hover & semantic tones. */
+  :where(.sh-unit-right, .sh-unit-details > .sh-chip-row, .sh-groups-head-right)
     > .mv-chip:where(:not(.is-ok):not(.is-warn):not(.is-error):not(.is-info)) {
     background: var(--mv-surface-card);
   }
@@ -360,8 +376,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     color: var(--mv-subtle-muted);
   }
 
-  .sh-subhead + .sh-writes-list,
-  .sh-subhead + .sh-hint {
+  .sh-subhead + .sh-writes-list {
     margin-block-start: 6px;
   }
 
@@ -383,15 +398,14 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     flex-direction: column;
     gap: 2px;
     min-width: 0;
-    padding: 5px 8px;
+    padding: 6px 9px;
     border-radius: var(--mv-radius-s);
     background: var(--mv-surface-card);
-    border: 1px solid var(--mv-divider);
+    border: none;
   }
 
   .sh-group-row.is-warn {
-    border-color: color-mix(in srgb, var(--mv-warn-accent) 52%, var(--mv-divider));
-    background: color-mix(in srgb, var(--warning-color, #ffa600) 8%, var(--mv-surface-card));
+    background: var(--mv-tint-warn);
   }
 
   .sh-group-top {
@@ -449,10 +463,10 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     gap: 4px 8px;
     flex-wrap: wrap;
     min-width: 0;
-    padding: 5px 8px;
+    padding: 6px 9px;
     border-radius: var(--mv-radius-s);
     background: var(--mv-surface-card);
-    border: 1px solid var(--mv-divider);
+    border: none;
     color: var(--primary-text-color, #212121);
     font-size: var(--mv-font-xs);
     line-height: 1.3;
@@ -481,7 +495,16 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   }
 
   :host(:dir(rtl)) .sh-detail-actions ha-icon[icon="mdi:arrow-right"] {
-    transform: translateY(-1px) scaleX(-1);
+    transform: scaleX(-1);
+  }
+
+  .sh-disclosure {
+    border: none;
+    background: var(--mv-surface-tonal);
+  }
+
+  .sh-reset-error.is-empty:not(:first-child) {
+    margin-block-start: -10px;
   }
 
   .sh-hint {
@@ -539,6 +562,15 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
 
   .sh-support-sep {
     user-select: none;
+  }
+
+  @media (forced-colors: active) {
+    .sh-unit-list,
+    .sh-group-row,
+    .sh-write-row,
+    .sh-disclosure {
+      border: 1px solid CanvasText;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {

@@ -4,8 +4,11 @@
  */
 
 import type { HouseUnitSummaryPayload } from "../../generated/ws_types.ts";
-import { flowAnimationDurationSeconds } from "../../shared/flow_motion.ts";
+import { flowAnimationDurationSeconds, flowPlaybackRate } from "../../shared/flow_motion.ts";
 import { resolveIntlLocale } from "../../shared/format.ts";
+
+/** Seamless WAAPI `strokeDashoffset` cycle length matching `stroke-dasharray: 7 5` (`2 * 12`). */
+export const HOUSE_FLOW_DASH_PERIOD = 24;
 
 export interface HouseFlowAnimationDurationOptions {
   readonly supplyFlow: number | null;
@@ -19,6 +22,12 @@ export interface HouseFlowAnimationDurations {
   readonly supplyDur: number | null;
   readonly extractDur: number | null;
   readonly interiorDur: number | null;
+}
+
+export interface HouseFlowAnimationRates {
+  readonly supplyRate: number;
+  readonly extractRate: number;
+  readonly interiorRate: number;
 }
 
 export interface ImbalanceStrokeWidths {
@@ -49,6 +58,14 @@ function _positiveCap(value: number): number | null {
   return _isFiniteNumber(value) && value > 0 ? value : null;
 }
 
+function _resolveInteriorMax(supplyMax: number, extractMax: number): number {
+  const supplyCap = _positiveCap(supplyMax);
+  const extractCap = _positiveCap(extractMax);
+  return supplyCap !== null && extractCap !== null
+    ? Math.min(supplyCap, extractCap)
+    : (supplyCap ?? extractCap ?? _DEFAULT_AIRFLOW_CAP);
+}
+
 /**
  * Compute quantized SVG flow animation durations for supply intake, extract
  * exhaust, and interior cross-flow streamlines.
@@ -61,12 +78,7 @@ export function computeHouseFlowAnimationDurations(
   }
   const supplyDur = flowAnimationDurationSeconds(opts.supplyFlow, opts.supplyMax);
   const extractDur = flowAnimationDurationSeconds(opts.extractFlow, opts.extractMax);
-  const supplyCap = _positiveCap(opts.supplyMax);
-  const extractCap = _positiveCap(opts.extractMax);
-  const interiorMax =
-    supplyCap !== null && extractCap !== null
-      ? Math.min(supplyCap, extractCap)
-      : (supplyCap ?? extractCap ?? _DEFAULT_AIRFLOW_CAP);
+  const interiorMax = _resolveInteriorMax(opts.supplyMax, opts.extractMax);
   const interiorDur =
     supplyDur !== null && extractDur !== null
       ? flowAnimationDurationSeconds(
@@ -75,6 +87,29 @@ export function computeHouseFlowAnimationDurations(
         )
       : null;
   return { supplyDur, extractDur, interiorDur };
+}
+
+/**
+ * Compute continuous WAAPI `playbackRate` values for supply intake, extract
+ * exhaust, and interior cross-flow dash streamlines (`0` when stopped/inactive).
+ */
+export function computeHouseFlowAnimationRates(
+  opts: HouseFlowAnimationDurationOptions,
+): HouseFlowAnimationRates {
+  if (!opts.active) {
+    return { supplyRate: 0, extractRate: 0, interiorRate: 0 };
+  }
+  const supplyRate = flowPlaybackRate(opts.supplyFlow, opts.supplyMax);
+  const extractRate = flowPlaybackRate(opts.extractFlow, opts.extractMax);
+  const interiorMax = _resolveInteriorMax(opts.supplyMax, opts.extractMax);
+  const interiorRate =
+    supplyRate > 0 && extractRate > 0
+      ? flowPlaybackRate(
+          Math.min(opts.supplyFlow as number, opts.extractFlow as number),
+          interiorMax,
+        )
+      : 0;
+  return { supplyRate, extractRate, interiorRate };
 }
 
 /**

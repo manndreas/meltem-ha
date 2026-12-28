@@ -99,6 +99,20 @@ describe("climate-chart-chrome helpers", () => {
     expect(deText.metricAriaLabel("temp")).toBe("Temperatur");
     expect(deText.metricAriaLabel("hrv")).toBe("WRG-Wirkungsgrad");
     expect(deText.seriesLabel({ key: "s", labelKey: "supply", color: "#000" })).toBe("Zuluft");
+
+    // Exhaust-only plain unit metadata relabels the temperature tab & ARIA metric label to Exhaust / Fortluft.
+    const exhaustOnlyMeta = sampleMeta({
+      entities: {
+        supply_air_flow: "sensor.bath_supply",
+        exhaust_temperature: "sensor.bath_exhaust",
+      },
+    });
+    expect(enText.metricTabLabel("temp", exhaustOnlyMeta)).toBe("Exhaust");
+    expect(enText.metricAriaLabel("temp", exhaustOnlyMeta)).toBe("Exhaust");
+    expect(deText.metricTabLabel("temp", exhaustOnlyMeta)).toBe("Fortluft");
+    expect(deText.metricAriaLabel("temp", exhaustOnlyMeta)).toBe("Fortluft");
+    expect(enText.metricTabLabel("temp", sampleMeta())).toBe("Temps");
+    expect(enText.metricAriaLabel("temp", sampleMeta())).toBe("Temperature");
   });
 
   it("computeTabLiveSummary formats multi-room ranges, negative spans, humidity normalization, and single-room fallbacks", () => {
@@ -589,10 +603,10 @@ describe("climate-chart-chrome helpers", () => {
     expect(selHeader.querySelector("div.mc-header-right .mc-unit-pills")).not.toBeNull();
     expect(selHeader.querySelector("span.mc-header-right")).toBeNull();
 
-    // Blank room name falls back to chart title; whitespace profile_label omits trailing container entirely.
-    const blankHeader = mountTemplate(
+    // Blank room name falls back to chart title; profile badge defaults to hidden (opt-in via show_profile_badge: true).
+    const defaultProfileHeader = mountTemplate(
       renderChartHeader({
-        meta: sampleMeta({ name: "   ", profile_label: "   " }),
+        meta: sampleMeta({ name: "   ", profile_label: "M-WRG-II (-FC)" }),
         config: {},
         selectedTarget: null,
         isWideHeader: false,
@@ -600,8 +614,52 @@ describe("climate-chart-chrome helpers", () => {
         onSelectTarget: onSelect,
       }),
     );
-    expect(blankHeader.querySelector("h2.mv-card-title")?.textContent?.trim()).toBe(
+    expect(defaultProfileHeader.querySelector("h2.mv-card-title")?.textContent?.trim()).toBe(
       "Ventilation & climate history",
+    );
+    expect(defaultProfileHeader.querySelector(".mc-header-right")).toBeNull();
+    expect(defaultProfileHeader.querySelector(".mv-icon-badge")).not.toBeNull();
+    expect(defaultProfileHeader.querySelector(".mv-icon-badge.is-warn")).toBeNull();
+
+    // Explicit show_profile_badge: true shows the profile chip; unavailable & not-found states tint the icon badge.
+    const optInProfileHeader = mountTemplate(
+      renderChartHeader({
+        meta: sampleMeta({ available: false, profile_label: "M-WRG-II (-FC)" }),
+        config: { show_profile_badge: true },
+        selectedTarget: null,
+        isWideHeader: false,
+        text: en,
+        onSelectTarget: onSelect,
+      }),
+    );
+    expect(optInProfileHeader.querySelector(".mc-header-right .mv-chip")?.textContent?.trim()).toBe(
+      "M-WRG-II (-FC)",
+    );
+    expect(optInProfileHeader.querySelector(".mv-icon-badge.is-warn")).not.toBeNull();
+
+    const notFoundHeader = mountTemplate(
+      renderChartHeader({
+        meta: sampleMeta({ found: false }),
+        config: {},
+        selectedTarget: null,
+        isWideHeader: false,
+        text: en,
+        onSelectTarget: onSelect,
+      }),
+    );
+    expect(notFoundHeader.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    expect(notFoundHeader.querySelector(".mc-header-right")).toBeNull();
+
+    // Whitespace profile_label omits trailing container even when show_profile_badge is true.
+    const blankHeader = mountTemplate(
+      renderChartHeader({
+        meta: sampleMeta({ name: "   ", profile_label: "   " }),
+        config: { show_profile_badge: true },
+        selectedTarget: null,
+        isWideHeader: false,
+        text: en,
+        onSelectTarget: onSelect,
+      }),
     );
     expect(blankHeader.querySelector(".mc-header-right")).toBeNull();
 
@@ -1104,14 +1162,81 @@ describe("climate-chart-chrome helpers", () => {
     expect(singleVisibleRoomHost.textContent).toContain("21.0–22.0\u00a0°C");
     expect(singleVisibleRoomHost.textContent).not.toContain("Outdoor");
 
-    // Supply-only visible falls back gracefully to window span WITHOUT printing a bogus "1 room" count.
-    const supplyOnlyHost = mountTemplate(
+    // Supply-only visible falls back gracefully to window span WITHOUT printing a bogus "1 room" count,
+    // and still mounts the excluded-sensor tooltip when plain units lack a room temperature sensor.
+    const mixedHouseMeta = makeHouseClimateHistoryMeta({
+      available_units: [
+        { key: "slave_2", name: "Living", available: true },
+        { key: "slave_3", name: "Bedroom", available: true },
+        { key: "slave_4", name: "Hallway", available: true },
+        { key: "slave_5", name: "  ", available: true },
+      ],
+      compare_units: houseMeta.compare_units,
+    });
+    const mixedSummaryHost = mountTemplate(
       renderSummaryText({
-        meta: houseMeta,
+        meta: mixedHouseMeta,
         states: undefined,
         metric: "temp",
         seriesRange: "24h",
         geom: makePlotGeometry({
+          meta: mixedHouseMeta,
+          visibleSeries: [
+            { key: HOUSE_TEMP_AVG_KEY, color: "#f57c00", aggregateKind: "house_room_avg" },
+          ],
+          effectiveMap: {
+            [HOUSE_TEMP_AVG_KEY]: [
+              { t: 1000, v: 20.5, min: 19.0, max: 22.0 },
+              { t: 2000, v: 20.7, min: 19.4, max: 22.0 },
+            ],
+          },
+          bounds: { min: 19.0, max: 22.0 },
+        }),
+        seriesMatches: true,
+        renderHumidityMode: "rh",
+        displayUnit: "°C",
+        text: en,
+      }),
+    );
+    const roomTip = mixedSummaryHost.querySelector(".mc-room-count-wrap mv-tooltip");
+    expect(roomTip?.getAttribute("label")).toBe("Units without room temperature sensor");
+    expect(roomTip?.getAttribute("text")).toBe("Without room temperature sensor: Hallway, slave_5");
+
+    const outdoorOnlyMixedHost = mountTemplate(
+      renderSummaryText({
+        meta: mixedHouseMeta,
+        states: undefined,
+        metric: "temp",
+        seriesRange: "24h",
+        geom: makePlotGeometry({
+          meta: mixedHouseMeta,
+          visibleSeries: [
+            { key: HOUSE_OUTDOOR_TEMP_KEY, color: "#26a69a", aggregateKind: "house_outdoor_avg" },
+          ],
+          effectiveMap: {
+            [HOUSE_OUTDOOR_TEMP_KEY]: [
+              { t: 1000, v: 4.2 },
+              { t: 2000, v: 7.4 },
+            ],
+          },
+          bounds: { min: 4.2, max: 7.4 },
+        }),
+        seriesMatches: true,
+        renderHumidityMode: "rh",
+        displayUnit: "°C",
+        text: en,
+      }),
+    );
+    expect(outdoorOnlyMixedHost.querySelector(".mc-summary-row mv-tooltip")).not.toBeNull();
+
+    const supplyOnlyHost = mountTemplate(
+      renderSummaryText({
+        meta: mixedHouseMeta,
+        states: undefined,
+        metric: "temp",
+        seriesRange: "24h",
+        geom: makePlotGeometry({
+          meta: mixedHouseMeta,
           visibleSeries: [
             { key: HOUSE_SUPPLY_AVG_KEY, color: "#0288d1", aggregateKind: "house_supply_avg" },
           ],
@@ -1131,5 +1256,6 @@ describe("climate-chart-chrome helpers", () => {
     );
     expect(supplyOnlyHost.textContent).toContain("24h range: 18.0\u00a0°C – 19.6\u00a0°C");
     expect(supplyOnlyHost.textContent).not.toContain("1 room");
+    expect(supplyOnlyHost.querySelector(".mc-summary-row mv-tooltip")).not.toBeNull();
   });
 });

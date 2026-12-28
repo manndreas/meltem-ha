@@ -15,10 +15,12 @@ import { html, nothing, type SVGTemplateResult, svg, type TemplateResult } from 
 import "../../components/tooltip.ts";
 import { AnimationVisibilityController } from "../../controllers/animation_visibility.ts";
 import { CardWidthController } from "../../controllers/card_width.ts";
+import { createDashFlowTrack, FlowAnimationController } from "../../controllers/flow_animation.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { HRV_CARD_I18N } from "../../generated/i18n/hrv.ts";
 import type { RoomOverviewPayload } from "../../generated/ws_types.ts";
 import {
+  formatDashSep,
   formatDecimal,
   formatPercent,
   formatTemperature,
@@ -30,7 +32,6 @@ import {
   MV_CARD_CHROME_STYLES,
   MV_CHIP_STYLES,
   MV_KPI_TILE_STYLES,
-  MV_STATUS_TONE_STYLES,
   MV_TOKENS,
 } from "../../styles/tokens.ts";
 import {
@@ -40,6 +41,7 @@ import {
   MeltemWidgetCard,
 } from "../base_card.ts";
 import {
+  type IconBadgeTone,
   renderAlertRow,
   renderCardChromeState,
   renderCardHeader,
@@ -61,11 +63,11 @@ import {
   buildSchematicAriaLabel,
   type CommonLabels,
   computeDehumidifyDelta,
-  computeHrvCardTone,
+  computeHrvBadgeTone,
   computeHrvFlowMode,
   computeSupplyRoomDelta,
   computeTempGain,
-  flowAnimationDurationSeconds,
+  flowPlaybackRate,
   formatDehumidifyDeltaLabel,
   formatSignedTemp,
   type HrvCardConfig,
@@ -79,6 +81,7 @@ import {
 import { HRV_CARD_STYLES } from "./hrv-styles.ts";
 
 const _NARROW_BREAKPOINT_PX = 420;
+const _HRV_DASH_TRACK = createDashFlowTrack(20);
 const _WATCH_ENTITY_KEYS = [
   "connectivity",
   "data_health",
@@ -205,7 +208,6 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
     MV_BUTTON_STYLES,
     MV_CHIP_STYLES,
     MV_KPI_TILE_STYLES,
-    MV_STATUS_TONE_STYLES,
     HRV_CARD_STYLES,
   ];
 
@@ -217,6 +219,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
 
   private readonly _svgUid: number;
   private readonly _animVis: AnimationVisibilityController;
+  private readonly _flowAnim: FlowAnimationController;
 
   constructor() {
     super({
@@ -230,6 +233,37 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
       this._isNarrow = width <= _NARROW_BREAKPOINT_PX;
     });
     this._animVis = new AnimationVisibilityController(this);
+    this._flowAnim = new FlowAnimationController(this);
+  }
+
+  protected override updated(changed: Map<PropertyKey, unknown>): void {
+    super.updated(changed);
+    this._syncFlowAnimations();
+  }
+
+  private _syncFlowAnimations(): void {
+    this._flowAnim.setPaused(this._animVis.paused);
+    const data = this._widget.data;
+    const root = this.shadowRoot;
+    if (!data?.found || !data.supports_hrv || !root) {
+      this._flowAnim.prune(new Set());
+      return;
+    }
+    const { supply, extract } = schematicAirflows(data);
+    const supplyRate = flowPlaybackRate(supply, data.max_airflow);
+    const extractRate = flowPlaybackRate(extract, data.max_airflow);
+    const active = new Set<Element>();
+    const supplyPath = root.querySelector(".mv-hrv-stream-flow.is-supply");
+    if (supplyPath) {
+      active.add(supplyPath);
+      this._flowAnim.sync(supplyPath, supplyRate, _HRV_DASH_TRACK);
+    }
+    const extractPath = root.querySelector(".mv-hrv-stream-flow.is-extract");
+    if (extractPath) {
+      active.add(extractPath);
+      this._flowAnim.sync(extractPath, extractRate, _HRV_DASH_TRACK);
+    }
+    this._flowAnim.prune(active);
   }
 
   protected override _normalizeConfig(raw: Record<string, unknown>): HrvCardConfig {
@@ -306,38 +340,37 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
 
   private _renderHeader(opts: {
     data: Readonly<RoomOverviewPayload>;
+    badgeTone: IconBadgeTone;
     showUnitBadge: boolean;
     flowBadge: HrvFlowModeBadge;
     common: CommonLabels;
     labels: HrvLabels;
   }): TemplateResult {
-    const { data, showUnitBadge, flowBadge, common, labels } = opts;
+    const { data, badgeTone, showUnitBadge, flowBadge, common, labels } = opts;
     const unitName = (data.name ?? "").trim();
     const unitKey = (data.unit_key ?? "").trim();
-    const navPath = canNavigateRoom(data.navigation_path, this._config.room_navigation_enabled)
-      ? data.navigation_path
-      : null;
+    const promoteUnitTitle = showUnitBadge && Boolean(unitName);
+    const navPath =
+      promoteUnitTitle &&
+      canNavigateRoom(data.navigation_path, this._config.room_navigation_enabled)
+        ? data.navigation_path
+        : null;
     const showChartSync = this._config.chart_sync_enabled === true && Boolean(unitKey);
+    const navLabel = navPath ? common.open_room.replaceAll("{unit}", unitName) : "";
 
-    const unitBadge =
-      showUnitBadge && unitName
-        ? renderEntityChip(this, {
-            compact: true,
-            extraClass: "mv-hrv-unit-pill",
-            label: html`<span class="mv-chip-truncate">${unitName}</span>`,
-            ariaLabel: navPath ? common.open_room.replaceAll("{unit}", unitName) : undefined,
-            onClick: navPath ? () => navigateToLovelacePath(navPath, { host: this }) : undefined,
-            trailing: navPath
-              ? html`
-                  <ha-icon
-                    class="mv-drill-icon"
-                    icon="mdi:chevron-right"
-                    aria-hidden="true"
-                  ></ha-icon>
-                `
-              : nothing,
-          })
-        : nothing;
+    const roomNavBtn = navPath
+      ? html`
+          <button
+            type="button"
+            class="mv-icon-btn mv-hrv-nav-btn"
+            aria-label=${navLabel}
+            title=${navLabel}
+            @click=${() => navigateToLovelacePath(navPath, { host: this })}
+          >
+            <ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon>
+          </button>
+        `
+      : nothing;
 
     const chartLabel = showChartSync
       ? labels.show_in_chart.replaceAll("{unit}", unitName || unitKey)
@@ -345,8 +378,10 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
 
     return renderCardHeader({
       icon: "mdi:swap-horizontal-circle-outline",
-      title: common.heat_recovery,
-      titleSuffix: unitBadge,
+      badgeTone,
+      title: promoteUnitTitle ? unitName : common.heat_recovery,
+      titleSuffix: roomNavBtn,
+      heading: true,
       trailing: html`
         <span class="mv-hrv-header-actions">
           ${
@@ -408,11 +443,6 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
           <ha-icon icon=${opts.icon} aria-hidden="true"></ha-icon>
           <span>${opts.label}</span>
         </span>
-        ${
-          entityId
-            ? html`<ha-icon class="mv-drill-icon" icon="mdi:chevron-right" aria-hidden="true"></ha-icon>`
-            : nothing
-        }
       </span>
       <span class="mv-hrv-node-temp">${tempText}</span>
       ${
@@ -490,7 +520,6 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
   private _renderKpiTile(opts: {
     entityId?: string;
     extraClass?: string;
-    ariaLabel?: string;
     content: TemplateResult;
   }): TemplateResult {
     const entityId = _cleanEntityId(opts.entityId);
@@ -500,7 +529,6 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
         <button
           type="button"
           class=${cls}
-          aria-label=${opts.ariaLabel || nothing}
           @click=${() => dispatchMoreInfo(this, entityId)}
         >
           ${opts.content}
@@ -545,11 +573,6 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
             <ha-icon icon=${opts.icon} aria-hidden="true"></ha-icon>
             <span>${opts.label}</span>
           </span>
-          ${
-            targetEntity
-              ? html`<ha-icon class="mv-drill-icon" icon="mdi:chevron-right" aria-hidden="true"></ha-icon>`
-              : nothing
-          }
         </span>
         <span class="mv-kpi-val">${primaryText}</span>
         ${
@@ -602,17 +625,9 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
     const outdoorTempEntity = _cleanEntityId(entities.outdoor_air_temperature);
     const tempEntity = supplyTempEntity ?? outdoorTempEntity;
     const tempEntityName = supplyTempEntity ? common.supply : common.outdoor_air;
-    const tempAriaLabel = tempEntity
-      ? labels.aria_temp_gain_open
-          .replaceAll("{label}", tempGainLabel)
-          .replaceAll("{value}", tempGainText)
-          .replaceAll("{entity}", tempEntityName)
-      : undefined;
     const dehumEntity = _cleanEntityId(entities.dehumidification_possible);
-    const dehumTileClasses = [
-      dehumStatus === true ? "is-dehum-yes" : "",
-      dehumTooltip ? "has-tip" : "",
-    ]
+    const isDehumYes = dehumStatus === true;
+    const dehumTileClasses = [isDehumYes ? "is-dehum-yes" : "", dehumTooltip ? "has-tip" : ""]
       .filter(Boolean)
       .join(" ");
 
@@ -620,7 +635,6 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
       <div class="mv-kpi-grid mv-hrv-kpis">
         ${this._renderKpiTile({
           entityId: tempEntity,
-          ariaLabel: tempAriaLabel,
           content: html`
             <span class="mv-hrv-kpi-head">
               <span class="mv-hrv-kpi-head-main">
@@ -630,11 +644,6 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
                 ></ha-icon>
                 <span>${tempGainLabel}</span>
               </span>
-              ${
-                tempEntity
-                  ? html`<ha-icon class="mv-drill-icon" icon="mdi:chevron-right" aria-hidden="true"></ha-icon>`
-                  : nothing
-              }
             </span>
             <span class="mv-hrv-kpi-row">
               <span class="mv-kpi-val">${tempGainText}</span>
@@ -651,10 +660,15 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
                   : nothing
               }
             </span>
+            ${
+              tempEntity
+                ? html`<span class="mv-sr-only">${formatDashSep(lang)}${common.open_details}: ${tempEntityName}</span>`
+                : nothing
+            }
           `,
         })}
 
-        <div class="mv-hrv-kpi-tile-wrap">
+        <div class="mv-hrv-kpi-tile-wrap${isDehumYes ? " is-dehum-yes" : ""}">
           ${this._renderKpiTile({
             entityId: dehumEntity,
             extraClass: dehumTileClasses,
@@ -664,11 +678,6 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
                   <ha-icon icon="mdi:water-minus-outline" aria-hidden="true"></ha-icon>
                   <span>${labels.kpi_dehumidify}</span>
                 </span>
-                ${
-                  dehumEntity && !dehumTooltip
-                    ? html`<ha-icon class="mv-drill-icon" icon="mdi:chevron-right" aria-hidden="true"></ha-icon>`
-                    : nothing
-                }
               </span>
               <span class="mv-hrv-kpi-row">
                 <span class="mv-kpi-val">${dehumStatusText}</span>
@@ -722,9 +731,10 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
     entryArrow: string;
     exitArrow: string;
     gradId: string;
-    dur: number | null;
+    rate: number;
   }): SVGTemplateResult {
-    const idleCls = opts.dur === null ? " is-idle" : "";
+    const active = opts.rate > 0;
+    const idleCls = active ? "" : " is-idle";
     const kindCls = opts.kind === "extract" ? "is-extract" : "is-supply";
     const strokeUrl = `url(#${opts.gradId})`;
 
@@ -733,13 +743,12 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
       <path class="mv-hrv-arrow ${kindCls} is-entry${idleCls}" d=${opts.entryArrow} />
       <path class="mv-hrv-arrow ${kindCls}${idleCls}" d=${opts.exitArrow} />
       ${
-        opts.dur !== null
+        active
           ? svg`
               <path
                 class="mv-hrv-stream-flow ${kindCls}"
                 d=${opts.path}
                 stroke=${strokeUrl}
-                style=${`--mv-flow-dur: ${opts.dur}s`}
               />
             `
           : nothing
@@ -753,8 +762,8 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
     ariaSchematic: string;
     gradSupplyId: string;
     gradExtractId: string;
-    supplyDur: number | null;
-    extractDur: number | null;
+    supplyRate: number;
+    extractRate: number;
   }): TemplateResult {
     const geom = opts.narrow ? _SVG_GEOMETRY.narrow : _SVG_GEOMETRY.wide;
 
@@ -804,7 +813,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
             entryArrow: geom.extractEntryArrow,
             exitArrow: geom.extractArrow,
             gradId: opts.gradExtractId,
-            dur: opts.extractDur,
+            rate: opts.extractRate,
           })}
           ${this._renderSvgStream({
             kind: "supply",
@@ -812,7 +821,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
             entryArrow: geom.supplyEntryArrow,
             exitArrow: geom.supplyArrow,
             gradId: opts.gradSupplyId,
-            dur: opts.supplyDur,
+            rate: opts.supplyRate,
           })}
         </g>
       </svg>
@@ -850,16 +859,16 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
 
     const showHeader = this._config.show_header !== false;
     const showUnitBadge = this._config.show_unit_badge !== false;
-    const tone = computeHrvCardTone(data);
+    const badgeTone = computeHrvBadgeTone(data);
     const flowMode = computeHrvFlowMode(data);
     const { supply, extract } = schematicAirflows(data);
     const balancedFlow = flowMode === "balanced" ? supply : null;
     const flowBadge = hrvFlowModeBadge(flowMode, labels, common, balancedFlow, common.m3h_unit);
     const showNodeFlow = flowMode !== "balanced";
-    const supplyDur = flowAnimationDurationSeconds(supply, data.max_airflow);
-    const extractDur = flowAnimationDurationSeconds(extract, data.max_airflow);
-    const supplyIdle = supplyDur === null;
-    const extractIdle = extractDur === null;
+    const supplyRate = flowPlaybackRate(supply, data.max_airflow);
+    const extractRate = flowPlaybackRate(extract, data.max_airflow);
+    const supplyIdle = supplyRate <= 0;
+    const extractIdle = extractRate <= 0;
 
     const gradSupplyId = `mv-hrv-sup-${this._svgUid}`;
     const gradExtractId = `mv-hrv-ext-${this._svgUid}`;
@@ -873,7 +882,10 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
     const coreSub =
       eff === null ? hrvCoreSubLabel(data.heat_recovery_status, labels, data.available) : "";
     const isGoodHrv = eff !== null && Math.round(eff) >= 70;
-    const hrvTip = hrvExplanationText(data.heat_recovery_status, labels, common, data.available);
+    const hrvTip =
+      eff === null
+        ? hrvExplanationText(data.heat_recovery_status, labels, common, data.available)
+        : "";
     const tempUnit = this._resolveTempUnit(entities);
     const ariaSchematic = buildSchematicAriaLabel(data, labels, lang, tempUnit);
 
@@ -882,11 +894,12 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
     const hasAlerts = showOfflineAlert || showFrostAlert;
 
     return html`
-      <ha-card class="tone-${tone}">
+      <ha-card>
         ${
           showHeader
             ? this._renderHeader({
                 data,
+                badgeTone,
                 showUnitBadge,
                 flowBadge,
                 common,
@@ -971,8 +984,8 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
                   ariaSchematic,
                   gradSupplyId,
                   gradExtractId,
-                  supplyDur,
-                  extractDur,
+                  supplyRate,
+                  extractRate,
                 })}
 
                 ${this._renderCoreBadge({

@@ -74,9 +74,21 @@ describe("<meltem-room-card> lifecycle, config & chrome", () => {
     await settle(card);
     expect(queryRequired(card, ".mv-room-name").textContent).toBe("Living Room");
 
-    // Unsafe navigation_path is stripped: header renders static span, no nav chevron button.
-    expect(shadowOf(card).querySelector(".mv-room-title-btn")).toBeNull();
-    expect(shadowOf(card).querySelector(".mv-nav-btn")).toBeNull();
+    // Unsafe navigation_path is stripped: header wraps title in <h2> and falls back to more-info button with no chevron.
+    expect(queryRequired(card, "h2.mv-room-heading")).not.toBeNull();
+    expect(shadowOf(card).querySelector(".mv-room-title-link")).toBeNull();
+    expect(shadowOf(card).querySelector(".mv-room-title-chevron")).toBeNull();
+    const headerMoreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
+    queryButton(card, ".mv-room-title-btn").click();
+    expect(headerMoreInfo.events.map((e) => e.entityId)).toEqual(["fan.living_supply"]);
+
+    // show_profile_badge defaults to false and renders compact subtitle under room name when opted in.
+    expect(shadowOf(card).querySelector(".mv-room-profile")).toBeNull();
+    card.setConfig({ unit: "slave_2", layout: "full", show_profile_badge: true });
+    await card.updateComplete;
+    expect(queryRequired(card, ".mv-room-title-block .mv-room-profile").textContent?.trim()).toBe(
+      "M-WRG-II (-FC)",
+    );
 
     // Display-only setConfig edits (layout, kpi_mode, external URL rejection) do NOT refetch.
     const callsBefore = callWS.mock.calls.length;
@@ -222,15 +234,23 @@ describe("<meltem-room-card> lifecycle, config & chrome", () => {
 });
 
 describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
-  it("supports quick modes, intensive override, multi/single sensor toggles, and no-op preset guards", async () => {
+  it("supports equal-width quick modes, intensive override, header mode dropdown with keyboard/outside-click, and plain neutral mode chip", async () => {
     const { card, push, callService } = await mountSubscribedRoomCard();
 
-    // Quick mode buttons exclude redundant Off; selecting High calls select.select_option.
-    const presetButtons = Array.from(
-      shadowOf(card).querySelectorAll<HTMLButtonElement>(".mv-preset-segmented .mv-seg-btn"),
+    // Quick mode grid includes Low, Medium, High, and Intensive; bottom sensor row is removed.
+    expect(shadowOf(card).querySelector(".mv-sensor-row")).toBeNull();
+    const controlButtons = Array.from(
+      shadowOf(card).querySelectorAll<HTMLButtonElement>(".mv-controls-row .mv-preset-btn"),
     );
-    expect(presetButtons.map((b) => b.textContent?.trim())).toEqual(["Low", "Medium", "High"]);
-    queryButtonByText(card, ".mv-preset-segmented .mv-seg-btn", "High").click();
+    expect(controlButtons.map((b) => b.textContent?.trim())).toEqual([
+      "Low",
+      "Medium",
+      "High",
+      "Intensive",
+    ]);
+    expect(queryRequired(card, ".mv-controls-row").classList.contains("has-grid-wrap")).toBe(true);
+
+    queryButtonByText(card, ".mv-controls-row .mv-preset-btn", "High").click();
     await settle(card);
     expect(callService).toHaveBeenCalledWith("select", "select_option", {
       entity_id: "select.living_preset",
@@ -240,7 +260,7 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
 
     // Clicking already-active manual preset is a no-op (zero extra Modbus writes).
     const beforeNoOpCalls = callService.mock.calls.length;
-    queryButtonByText(card, ".mv-preset-segmented .mv-seg-btn", "Medium").click();
+    queryButtonByText(card, ".mv-controls-row .mv-preset-btn", "Medium").click();
     await settle(card);
     expect(callService.mock.calls.length).toBe(beforeNoOpCalls);
 
@@ -263,8 +283,13 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     );
     await card.updateComplete;
     expect(
-      shadowOf(card).querySelectorAll(".mv-preset-segmented .mv-seg-btn.is-active"),
+      shadowOf(card).querySelectorAll(
+        ".mv-controls-row .mv-preset-btn:not(.mv-intensive-btn).is-active",
+      ),
     ).toHaveLength(0);
+    expect(queryRequired(card, ".mv-room-icon-badge").classList.contains("is-intensive")).toBe(
+      true,
+    );
 
     queryButton(card, ".mv-intensive-btn").click();
     await settle(card);
@@ -273,10 +298,41 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     });
     expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Intensive stop sent");
 
-    // Multi-option sensor control ON & OFF (toggles back to inactive).
+    // Header mode dropdown on sensor-capable unit: opens on click, lists Manual + sensor modes,
+    // selects CO₂, ignores clicking already-active CO₂, and returns to Manual when Manual is picked.
     push(makeRoomPayload({ operation_mode: "manual", intensive_active: false }));
     await card.updateComplete;
-    queryButtonByText(card, ".mv-sensor-segmented .mv-seg-btn", "CO₂").click();
+    const modeTrigger = queryButton(card, ".mv-mode-trigger");
+    expect(modeTrigger.getAttribute("aria-haspopup")).toBe("menu");
+    expect(modeTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(modeTrigger.hasAttribute("aria-label")).toBe(false);
+    expect(modeTrigger.textContent).toContain("Manual");
+
+    modeTrigger.click();
+    await card.updateComplete;
+    expect(modeTrigger.getAttribute("aria-expanded")).toBe("true");
+    const menuItems = Array.from(
+      shadowOf(card).querySelectorAll<HTMLButtonElement>(".mv-mode-menu .mv-menu-item"),
+    );
+    expect(menuItems.map((el) => el.textContent?.trim())).toEqual([
+      "Manual",
+      "Humidity",
+      "CO₂",
+      "Auto",
+    ]);
+    expect(menuItems[0].getAttribute("aria-checked")).toBe("true");
+
+    // Clicking already-active Manual is a no-op and closes the menu.
+    const callsBeforeManualNoOp = callService.mock.calls.length;
+    menuItems[0].click();
+    await settle(card);
+    expect(callService.mock.calls.length).toBe(callsBeforeManualNoOp);
+    expect(shadowOf(card).querySelector(".mv-mode-menu")).toBeNull();
+
+    // Selecting CO₂ triggers select.select_option and closes the menu.
+    modeTrigger.click();
+    await card.updateComplete;
+    queryButtonByText(card, ".mv-mode-menu .mv-menu-item", "CO₂").click();
     await settle(card);
     expect(callService).toHaveBeenCalledWith("select", "select_option", {
       entity_id: "select.living_mode",
@@ -284,9 +340,22 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     });
     expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Sensor control sent");
 
+    // Picking Manual while in CO₂ control sends option: "inactive".
     push(makeRoomPayload({ operation_mode: "co2_control", level_source: "measured" }));
     await card.updateComplete;
-    queryButtonByText(card, ".mv-sensor-segmented .mv-seg-btn", "CO₂").click();
+    expect(shadowOf(card).textContent).not.toContain("Measured (unit-controlled)");
+    modeTrigger.click();
+    await card.updateComplete;
+    const activeCo2Item = queryButtonByText(card, ".mv-mode-menu .mv-menu-item", "CO₂");
+    expect(activeCo2Item.getAttribute("aria-checked")).toBe("true");
+    const callsBeforeCo2NoOp = callService.mock.calls.length;
+    activeCo2Item.click();
+    await settle(card);
+    expect(callService.mock.calls.length).toBe(callsBeforeCo2NoOp);
+
+    modeTrigger.click();
+    await card.updateComplete;
+    queryButtonByText(card, ".mv-mode-menu .mv-menu-item", "Manual").click();
     await settle(card);
     expect(callService).toHaveBeenCalledWith("select", "select_option", {
       entity_id: "select.living_mode",
@@ -294,32 +363,58 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     });
     expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Manual mode sent");
 
-    // Single-option sensor toggle & manual override preview pill in status strip.
-    push(
-      makeRoomPayload({
-        sensor_control_options: ["humidity_control"],
-        operation_mode: "humidity_control",
-        level_source: "measured",
-      }),
+    // Keyboard navigation (ArrowDown opens, ArrowUp opens last, Escape closes + restores focus) & outside click closes.
+    modeTrigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    await card.updateComplete;
+    expect(modeTrigger.getAttribute("aria-expanded")).toBe("true");
+    const menuPanel = queryRequired(card, ".mv-mode-menu");
+    menuPanel.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
     );
     await card.updateComplete;
-    dispatchSlider(querySlider(card), "airflow-preview", 50);
-    await card.updateComplete;
-    expect(queryRequired(card, ".mv-status-strip").textContent).toContain("→ Manual");
+    expect(modeTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(shadowOf(card).activeElement).toBe(modeTrigger);
 
-    queryButton(card, ".mv-sensor-toggle").click();
-    await settle(card);
-    expect(callService).toHaveBeenCalledWith("select", "select_option", {
-      entity_id: "select.living_mode",
-      option: "inactive",
-    });
+    modeTrigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    await card.updateComplete;
+    expect(modeTrigger.getAttribute("aria-expanded")).toBe("true");
+    document.body.click();
+    await card.updateComplete;
+    expect(modeTrigger.getAttribute("aria-expanded")).toBe("false");
+
+    // Escape directly on trigger while open also closes menu; clicking open trigger toggles closed;
+    // ArrowDown while open focuses first item and Tab closes without trapping focus.
+    modeTrigger.click();
+    await card.updateComplete;
+    modeTrigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    await card.updateComplete;
+    expect(modeTrigger.getAttribute("aria-expanded")).toBe("true");
+    modeTrigger.click();
+    await card.updateComplete;
+    expect(modeTrigger.getAttribute("aria-expanded")).toBe("false");
+
+    modeTrigger.click();
+    await card.updateComplete;
+    modeTrigger.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    await card.updateComplete;
+    expect(modeTrigger.getAttribute("aria-expanded")).toBe("false");
+
+    // Plain unit (no sensor modes) renders clean neutral status chip with no dropdown trigger or chevron.
+    push(makeRoomPayload({ sensor_control_options: [], operation_mode: "manual" }));
+    await card.updateComplete;
+    expect(shadowOf(card).querySelector(".mv-mode-trigger")).toBeNull();
+    expect(shadowOf(card).querySelector(".mv-mode-chevron")).toBeNull();
+    expect(queryRequired(card, ".mv-room-header-end .mv-chip").textContent?.trim()).toBe("Manual");
   });
 
   it("handles power off/restore, sensor-0 and intensive-null power off, and localStorage airflow persistence", async () => {
     const { card, push, callService } = await mountSubscribedRoomCard();
 
-    const powerBtn = queryButton(card, ".mv-power-btn");
+    const powerBtn = queryButton(card, ".mv-room-header-end .mv-power-btn");
     expect(powerBtn.getAttribute("aria-pressed")).toBeNull();
+    expect(powerBtn.getAttribute("title")).toBe("Turn ventilation off");
     powerBtn.click();
     await settle(card);
     expect(callService).toHaveBeenCalledWith(
@@ -331,8 +426,10 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
 
     push(makeRoomPayload({ supply_level: 0, extract_level: 0, airflow_linked: false }));
     await card.updateComplete;
-    const restoreBtn = queryButton(card, ".mv-power-btn");
+    const restoreBtn = queryButton(card, ".mv-room-header-end .mv-power-btn");
     expect(restoreBtn.getAttribute("aria-label")).toContain("40 m³/h");
+    expect(restoreBtn.getAttribute("title")).toBe("Turn on (40 m³/h)");
+    expect(queryRequired(card, ".mv-room-icon-badge").classList.contains("is-off")).toBe(true);
     restoreBtn.click();
     await settle(card);
     expect(callService).toHaveBeenCalledWith(
@@ -431,7 +528,7 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     );
   });
 
-  it("supports KPI modes, inline vs standalone footer, metric tones, and non-finite KPI hardening", async () => {
+  it("supports KPI modes, hides healthy filter chips in full layout, shows urgent filters, and hardens non-finite KPIs", async () => {
     const { card, push } = await mountSubscribedRoomCard(
       {
         days_until_filter_change: 22,
@@ -440,8 +537,7 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       { unit: "slave_3", layout: "compact" },
     );
 
-    // Compact layout omits footer and keeps filter warning & drying tooltip inside metrics grid.
-    expect(shadowOf(card).querySelector(".mv-card-footer")).toBeNull();
+    // Compact layout keeps filter warning & drying tooltip inside metrics grid.
     const compactKpiText = queryRequired(card, ".mv-metrics-grid").textContent ?? "";
     expect(compactKpiText).toContain("Filter: 22 d");
     expect(shadowOf(card).querySelector(".mv-metrics-grid mv-tooltip")).not.toBeNull();
@@ -472,7 +568,8 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     expect(overviewText).not.toContain("86%");
     expect(overviewText).not.toContain("Drying possible");
 
-    // kpi_mode="air_quality" in full mode keeps CO₂/VOC and combines Filter inline (no duplicate footer divider).
+    // In full layout, healthy filter (> 30 d) is omitted (zero healthy filter footer bar);
+    // kpi_mode="air_quality" renders only CO₂/VOC.
     card.setConfig({ unit: "slave_3", layout: "full", kpi_mode: "air_quality" });
     push(
       makeRoomPayload({
@@ -480,25 +577,27 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
         co2_extract_air: 685,
         supports_voc: true,
         voc_supply_air: 310,
+        days_until_filter_change: 95,
       }),
     );
     await card.updateComplete;
     const kpiRow = queryRequired(card, ".mv-kpi-row");
-    expect(kpiRow.classList.contains("is-inline-footer")).toBe(true);
     expect(kpiRow.textContent).toContain("685\u00a0ppm");
     expect(kpiRow.textContent).toContain("310\u00a0ppm");
-    expect(kpiRow.textContent).toContain("Filter: 95 d");
+    expect(kpiRow.textContent).not.toContain("Filter: 95 d");
     expect(kpiRow.textContent).not.toContain("21.5");
-    expect(shadowOf(card).querySelector(".mv-card-footer")).toBeNull();
 
-    // Legacy show_kpis=false maps to kpi_mode="none" (only standalone Filter footer remains).
+    // Legacy show_kpis=false maps to kpi_mode="none" and omits KPI row completely when filter is healthy.
     card.setConfig({ unit: "slave_3", layout: "full", show_kpis: false });
     await card.updateComplete;
     expect(shadowOf(card).querySelector(".mv-kpi-row")).toBeNull();
-    expect(queryRequired(card, ".mv-card-footer").textContent).toContain("Filter: 95 d");
 
-    // Outdoor-only standalone footer renders cleanly when filter metadata is null, and
-    // filter_change_due=true with a unit_filter alert omits the duplicate compact bottom chip.
+    // When filter is <= 30 d with show_kpis=false, urgent filter warning still surfaces cleanly.
+    push(makeRoomPayload({ days_until_filter_change: 18, filter_change_due: false }));
+    await card.updateComplete;
+    expect(queryRequired(card, ".mv-callouts-row .is-warn").textContent).toContain("Filter: 18 d");
+
+    // filter_change_due=true with a unit_filter alert omits duplicate bottom filter chip.
     push(
       makeRoomPayload({
         filter_change_due: true,
@@ -520,11 +619,9 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     expect(shadowOf(card).querySelector(".mv-alert-row")?.textContent).toContain(
       "Filter change due",
     );
-    expect(shadowOf(card).querySelector(".mv-metrics-grid")?.textContent ?? "").not.toContain(
-      "Filter change due",
-    );
+    expect(shadowOf(card).querySelector(".mv-kpi-row")).toBeNull();
 
-    // filter_change_due=true with days=null and no unit_filter alert still displays "Filter change due".
+    // Full layout with kpi_mode="all" shows Outdoor temp inside metrics grid and keeps HRV < 75% neutral.
     card.setConfig({ unit: "slave_3", layout: "full", kpi_mode: "all" });
     push(
       makeRoomPayload({
@@ -535,15 +632,15 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       }),
     );
     await card.updateComplete;
-    const outdoorOnlyFooter = queryRequired(card, ".mv-card-footer");
-    expect(outdoorOnlyFooter.textContent).toContain("6.2");
-    expect(outdoorOnlyFooter.textContent).not.toContain("Filter");
-    // HRV < 75% stays neutral (not .is-ok).
+    const fullMetrics = queryRequired(card, ".mv-metrics-grid");
+    expect(fullMetrics.textContent).toContain("6.2");
+    expect(fullMetrics.textContent).not.toContain("Filter");
     const hrvMetric = Array.from(shadowOf(card).querySelectorAll(".mv-metric-item")).find((el) =>
       el.textContent?.includes("70%"),
     );
     expect(hrvMetric?.classList.contains("is-ok")).toBe(false);
 
+    // filter_change_due=true with days=null and no unit_filter alert displays "Filter change due".
     push(
       makeRoomPayload({
         days_until_filter_change: null,
@@ -632,13 +729,18 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     );
 
     // Single-room alert strips redundant "Living Room: " prefix and renders as a clickable button.
+    // Header title link merges chevron inside <h2> and removes duplicate .mv-nav-btn box.
     expect(queryRequired(card, ".mv-alert-row-title").textContent?.trim()).toBe(
       "Frost protection active",
     );
     expect(shadowOf(card).querySelector("button.mv-alert-row")).not.toBeNull();
-    expect(queryButton(card, ".mv-nav-btn").getAttribute("aria-label")).toBe(
-      "Open room view: Living Room",
+    expect(shadowOf(card).querySelector(".mv-nav-btn")).toBeNull();
+    const titleLink = queryRequired<HTMLAnchorElement>(
+      card,
+      "h2.mv-room-heading a.mv-room-title-link",
     );
+    expect(titleLink.getAttribute("title")).toBe("Open room view: Living Room");
+    expect(titleLink.querySelector(".mv-room-title-chevron")).not.toBeNull();
 
     const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
     const nav = captureEvents(window, "location-changed");
@@ -650,10 +752,18 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       "binary_sensor.living_frost",
     ]);
 
-    queryButton(card, ".mv-room-title-btn").click();
-    queryButton(card, ".mv-nav-btn").click();
-    expect(nav.events).toHaveLength(2);
+    titleLink.click();
+    expect(nav.events).toHaveLength(1);
     expect(window.location.pathname).toContain("room-slave-2");
+
+    // Once already on the room detail pathname, chevron hides and title falls back to more-info.
+    card.requestUpdate();
+    await card.updateComplete;
+    expect(shadowOf(card).querySelector(".mv-room-title-link")).toBeNull();
+    expect(shadowOf(card).querySelector(".mv-room-title-chevron")).toBeNull();
+    expect(
+      shadowOf(card).querySelector("h2.mv-room-heading button.mv-room-title-btn"),
+    ).not.toBeNull();
 
     // VOC KPI drill-down opens voc_extract_air when voc_supply_air is null; compact balance chip opens airflow_balance.
     moreInfo.clear();
@@ -714,25 +824,22 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       ],
     });
 
-    // Offline unit suppresses running/active visual states, blank profile chip, blank alerts, and stale slider readouts.
+    // Offline unit suppresses running/active visual states, blank profile chip, blank alerts, and disables sliders cleanly.
     expect(shadowOf(card).querySelector(".mv-room-profile")).toBeNull();
     expect(queryRequired(card, ".mv-alert-stack").classList.contains("is-empty")).toBe(true);
+    expect(queryRequired(card, ".mv-room-icon-badge").classList.contains("is-error")).toBe(true);
     const powerBtn = queryButton(card, ".mv-power-btn");
     expect(powerBtn.classList.contains("is-on")).toBe(false);
     expect(powerBtn.disabled).toBe(true);
-    expect(shadowOf(card).querySelector(".mv-preset-segmented .is-active")).toBeNull();
-    expect(shadowOf(card).querySelector(".mv-intensive-btn.is-active")).toBeNull();
-    expect(shadowOf(card).querySelector(".mv-sensor-segmented .is-active")).toBeNull();
-    expect(
-      Array.from(shadowOf(card).querySelectorAll(".mv-split-slider-val")).map((el) =>
-        el.textContent?.trim(),
-      ),
-    ).toEqual(["—", "—"]);
+    expect(shadowOf(card).querySelector(".mv-controls-row .is-active")).toBeNull();
+    expect(shadowOf(card).querySelector(".mv-split-slider-val")).toBeNull();
     const offlineSliders = querySliders(card);
-    expect(offlineSliders.every((s) => s.measured === null && s.disabled)).toBe(true);
+    expect(offlineSliders.every((s) => s.measured === null && s.disabled && !s.showTicks)).toBe(
+      true,
+    );
     expect(offlineSliders[0].label).toBe("Supply");
 
-    // Unavailable plain unit omits empty KPI/footer/toolbar and renders muted hero + non-clickable alerts.
+    // Unavailable plain unit omits empty KPI/toolbar and renders muted hero + non-clickable alerts + static title when entities empty.
     push(
       makeRoomPayload({
         available: false,
@@ -750,6 +857,7 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
         days_until_filter_change: null,
         filter_change_due: null,
         write_status: "pending",
+        entities: {},
         alerts: [
           makeAlertItem({
             code: "err",
@@ -764,10 +872,10 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     await card.updateComplete;
     expect(shadowOf(card).querySelector(".mv-room-toolbar")).toBeNull();
     expect(shadowOf(card).querySelector(".mv-kpi-row")).toBeNull();
-    expect(shadowOf(card).querySelector(".mv-card-footer")).toBeNull();
+    expect(shadowOf(card).querySelector(".mv-room-title-btn")).toBeNull();
     expect(shadowOf(card).querySelector(".mv-hero-value.is-muted")).not.toBeNull();
 
-    // Partial toolbar combinations: presets-only, intensive-only, and sensor-only.
+    // Partial toolbar combinations: presets-only and intensive-only.
     push(
       makeRoomPayload({
         preset_options: ["low", "medium", "high"],
@@ -776,9 +884,8 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       }),
     );
     await card.updateComplete;
-    expect(shadowOf(card).querySelector(".mv-preset-segmented")).not.toBeNull();
+    expect(shadowOf(card).querySelectorAll(".mv-controls-row .mv-preset-btn")).toHaveLength(3);
     expect(shadowOf(card).querySelector(".mv-intensive-btn")).toBeNull();
-    expect(shadowOf(card).querySelector(".mv-sensor-row")).toBeNull();
 
     push(
       makeRoomPayload({
@@ -788,23 +895,14 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       }),
     );
     await card.updateComplete;
-    expect(shadowOf(card).querySelector(".mv-preset-segmented")).toBeNull();
-    expect(shadowOf(card).querySelector(".mv-intensive-btn")).not.toBeNull();
-    expect(shadowOf(card).querySelector(".mv-sensor-row")).toBeNull();
-
-    push(
-      makeRoomPayload({
-        preset_options: [],
-        supports_intensive: false,
-        sensor_control_options: ["humidity_control"],
-      }),
+    expect(queryRequired(card, ".mv-controls-row").classList.contains("is-single-control")).toBe(
+      true,
     );
-    await card.updateComplete;
-    expect(shadowOf(card).querySelector(".mv-controls-row")).toBeNull();
-    expect(shadowOf(card).querySelector(".mv-sensor-toggle")).not.toBeNull();
+    expect(shadowOf(card).querySelector(".mv-intensive-btn")).not.toBeNull();
 
-    // pending_balanced renders pulsing arrow transition; measured divergence renders inline Actual text;
-    // persistent write badge without detail omits tooltip.
+    // pending_balanced renders pulsing arrow transition inside <bdi dir="ltr">;
+    // unverifiable write status renders inline without Retry button; measured divergence renders
+    // .mv-measured-note with exact numbers + tooltip AND sets slider .measuredText in full & compact layouts.
     push(
       makeRoomPayload({
         level_source: "pending",
@@ -819,9 +917,10 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     await card.updateComplete;
     const pendingHero = queryRequired(card, ".mv-hero-value");
     expect(pendingHero.textContent?.trim()).toBe("40 → 60");
+    expect(pendingHero.querySelector('bdi[dir="ltr"]')?.textContent).toBe("40 → 60");
     expect(pendingHero.classList.contains("mv-pending-pulse")).toBe(true);
     expect(queryRequired(card, ".mv-status-strip").textContent).toContain("Not verifiable");
-    expect(shadowOf(card).querySelector(".mv-status-strip mv-tooltip")).toBeNull();
+    expect(shadowOf(card).querySelector(".mv-write-retry-btn")).toBeNull();
 
     push(
       makeRoomPayload({
@@ -833,12 +932,20 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       }),
     );
     await card.updateComplete;
-    expect(shadowOf(card).querySelector(".mv-hero-actual")).toBeNull();
-    const measuredEls = Array.from(shadowOf(card).querySelectorAll(".mv-slider-measured-val"));
-    expect(measuredEls).toHaveLength(1);
-    expect(measuredEls[0]?.textContent?.trim()).toBe("Measured 28");
+    const sliders = querySliders(card);
+    expect(sliders[0].measuredText).toBe("Measured 28 m³/h");
+    expect(sliders[1].measuredText).toBe("");
     const note = queryRequired(card, ".mv-measured-note");
-    expect(note.textContent).toContain("Measured airflow differs from target");
+    expect(note.textContent).toContain("Measured: 28/50\u00a0m³/h");
+    expect(note.querySelector('bdi[dir="ltr"]')?.textContent).toBe("28/50\u00a0m³/h");
     expect(note.querySelector("mv-tooltip")).not.toBeNull();
+
+    // Compact layout also renders .mv-measured-note with exact measured summary + tooltip.
+    card.setConfig({ unit: "slave_2", layout: "compact" });
+    await card.updateComplete;
+    expect(queryRequired(card, ".mv-measured-note").textContent).toContain(
+      "Measured: 28/50\u00a0m³/h",
+    );
+    expect(queryRequired(card, ".mv-measured-note mv-tooltip")).not.toBeNull();
   });
 });

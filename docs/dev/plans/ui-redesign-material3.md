@@ -1,13 +1,14 @@
 # UI Redesign: Material 3 Look That Fits Home Assistant
 
-Design plan for [IDEAS.md #15](../IDEAS.md#15-align-the-dashboard-look-more-closely-with-home-assistant-applies-to-both-repos).
-Status: **Phase 2 approved (2026-12-28); Phase 3–4 in progress**. Inputs and
-deliverables: holistic UX audit in
-[ux-review-2026-12.md](ux-review-2026-12.md) (`TD-19`), interactive Phase 1
-workbench in [prototype/index.html](ui-redesign/prototype/index.html), and
-updated standards in [UI_STYLE_GUIDE.md](../UI_STYLE_GUIDE.md). The defects it
-absorbs are `UX-07`–`UX-12` in
-[TECHNICAL_DEBT.md](../TECHNICAL_DEBT.md#ux-defects-ux).
+Design plan for retired `IDEAS.md #15` (see [IDEAS.md](../IDEAS.md)).
+Status: **completed (2026-12-28)** across Phases 0–6. Inputs and
+deliverables: holistic UX audit (`docs/dev/plans/ux-review-2026-12.md`, retired
+`TD-19`), low-level feature inventory (`docs/dev/FEATURE_INVENTORY.md`, retired
+`TD-08`), interactive Phase 1 workbench in
+[prototype/index.html](ui-redesign/prototype/index.html), and updated standards
+in [UI_STYLE_GUIDE.md](../UI_STYLE_GUIDE.md). Resolved the defects
+`UX-07`–`UX-12` plus `TD-08`, `TD-19`, `TD-23`, and `TD-26` in
+[TECHNICAL_DEBT.md](../TECHNICAL_DEBT.md).
 
 ## Goal
 
@@ -184,7 +185,7 @@ updated in Phase 3 to match the approved decisions below:
 
 Recorded after the Phase 2 joint review on **2026-12-28** using
 [prototype/index.html](ui-redesign/prototype/index.html) and the code-verified
-`TD-19` UX audit ([ux-review-2026-12.md](ux-review-2026-12.md)).
+`TD-19` UX audit.
 
 ### Approved Variant Decisions (`V1`–`V10` & House Action Row Consolidation)
 
@@ -203,9 +204,8 @@ Recorded after the Phase 2 joint review on **2026-12-28** using
 
 ### `TD-19` Scope Decisions (2026-12-28)
 
-Based on the code-verified holistic UX review
-([ux-review-2026-12.md](ux-review-2026-12.md)), the following scope boundaries
-are approved for `#15`:
+Based on the code-verified holistic UX review (`TD-19`), the following scope
+boundaries were approved for `#15`:
 
 1. **`IDEAS.md #5` (Dedicated Settings tab) — rejected / deferred:**
    - Keep the 3-tab (`Overview`, `Climate` / `History`, `Maintenance`) +
@@ -264,9 +264,9 @@ are approved for `#15`:
    - *Explicitly kept out of Phase 4 (`[Defer]`):* backend override register
      decode (`TD-16`/`HW-13` — reserve status slot only), server-side HA
      `Store` favorites (`#16` Stage 2 — `V10` menu slot ready), disabled
-     diagnostic polling optimization (`TD-08`), and domain feature backlog
-     items (`#10`, `#12`, `#17`/`#18`/`#34`, `#21`, `#23`, `#30`, `#32`,
-     `TD-11`, `TD-25`).
+     diagnostic polling optimization (`TD-29`, extracted during `TD-08`), and
+     domain feature backlog items (`#10`, `#12`, `#17`/`#18`/`#34`, `#21`,
+     `#23`, `#30`, `#32`, `TD-11`, `TD-25`).
 
 ### Verification & Test Expectations (Phase 3–5)
 
@@ -283,3 +283,33 @@ are approved for `#15`:
 - **Visual regression baselines (`visual_regression.browser.test.ts`):**
   Regenerate and review Chromium baselines deliberately as redesigned cards
   land across Phase 4a–4b.
+
+## Completion Status (2026-12-28)
+
+All planned phases (**Phases 0–6**) are implemented on
+`feat/ui-redesign-material3`:
+
+- **Phase 0–2:** Baseline captured, holistic UX review (`TD-19`) completed,
+  interactive [prototype/index.html](ui-redesign/prototype/index.html) built,
+  and all `V1`–`V10` + 5-pill House action-row decisions approved.
+- **Phase 3:** [UI_STYLE_GUIDE.md](../UI_STYLE_GUIDE.md) updated with
+  Material 3 tonal surface tokens, optical label centering (`text-box:
+  trim-both`), WAAPI motion rules, and the WCAG 2.2 AA contrast/interaction
+  contract.
+- **Phase 4a–4b:** Foundation tokens, shared primitives (`MV_MENU_STYLES`,
+  `.mv-icon-badge`, borderless `<mv-airflow-slider>`, `FlowAnimationController`),
+  dashboard IA (`dashboard.py`), and all 9 custom cards migrated and bundled.
+- **Phase 5:** Shipped **29** Chromium visual regression baselines (`TD-23`,
+  updated via `make update-visual-baselines`) and **12** automated WCAG 2.2 AA
+  Chromium tests (`TD-26`, `a11y_wcag.browser.test.ts` + contrast suite), with
+  **72/72** browser tests passing, CSS parity green, and **98.8%+** unit test
+  coverage.
+- **Phase 6:** [CHANGELOG.md](../../../CHANGELOG.md),
+  [docs/DASHBOARD.md](../../DASHBOARD.md),
+  [TECHNICAL_DEBT.md](../TECHNICAL_DEBT.md) (closed `TD-08`, `TD-19`, `TD-23`,
+  `TD-26`, `UX-07`–`UX-12`; opened `TD-29`), and [IDEAS.md](../IDEAS.md)
+  (closed `#15`; updated `#5`, `#16`, `#20`, `#26`) updated.
+- **Deferred follow-ups:** Refresh README / `docs/DASHBOARD.md` live-instance
+  screenshots via `make screenshots` the next time a local demo Home Assistant
+  instance is running; port the Material 3 token and primitive layer to
+  kraut-control (`#53` / `#62`).

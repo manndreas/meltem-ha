@@ -25,7 +25,6 @@ import {
   computeMultiSeriesYDomain,
   computeXAxisTicks,
   type DayBoundaryMarker,
-  excludedHouseTempUnits,
   formatChartValue,
   formatCompactTempRange,
   formatSignedChartDelta,
@@ -901,39 +900,6 @@ function _legendDensityClass(meta: ClimateHistoryMetaPayload): string {
   return "";
 }
 
-function _renderExcludedTempHint(
-  meta: ClimateHistoryMetaPayload,
-  renderMetric: MeltemChartMetric,
-  text: ChartTextHelper,
-): TemplateResult | typeof nothing {
-  if (!isHouseTemperatureView(renderMetric, meta)) return nothing;
-  const excluded = excludedHouseTempUnits(meta);
-  if (excluded.length === 0) return nothing;
-  const names = excluded.map((u) => u.name.trim() || u.key).join(", ");
-  if (excluded.length <= 2) {
-    return html`
-      <div class="mc-sensor-hint">
-        <ha-icon icon="mdi:information-outline" aria-hidden="true"></ha-icon>
-        <span class="mc-sensor-hint-text">
-          ${text.t("no_temp_sensor_hint", { units: names })}
-        </span>
-      </div>
-    `;
-  }
-  return html`
-    <div class="mc-sensor-hint">
-      <ha-icon icon="mdi:information-outline" aria-hidden="true"></ha-icon>
-      <span class="mc-sensor-hint-text">
-        <span>${text.t("no_temp_sensor_count", { count: excluded.length })}</span>
-        <mv-tooltip
-          text=${text.t("no_temp_sensor_hint", { units: names })}
-          label=${text.t("no_temp_sensor_tooltip_aria")}
-        ></mv-tooltip>
-      </span>
-    </div>
-  `;
-}
-
 function _renderLegend(opts: {
   readonly meta: ClimateHistoryMetaPayload;
   readonly states: HassEntities | undefined;
@@ -950,7 +916,7 @@ function _renderLegend(opts: {
   readonly hasHouseRoomBand: boolean;
   readonly text: ChartTextHelper;
   readonly onToggleSeries: (key: string) => void;
-}): TemplateResult {
+}): TemplateResult | typeof nothing {
   const {
     meta,
     states,
@@ -970,26 +936,43 @@ function _renderLegend(opts: {
   } = opts;
   const lang = text.lang;
   const interactive = activeSeries.length > 1;
-  const visibleKeys = new Set(visibleSeriesFor(activeSeries, hiddenSeries).map((s) => s.key));
-  const visibleCount = visibleKeys.size;
   const hasTempGain = Boolean(tempDelta.gainPath);
   const hasTempCooling = Boolean(tempDelta.coolingPath);
-  const densityCls = _legendDensityClass(meta);
-  const liveSpread = hasHouseRoomBand ? liveHouseRoomTempSpread(meta, states, displayUnit) : null;
-  const liveRangeStr =
-    liveSpread && liveSpread.count >= 2
-      ? formatCompactTempRange(liveSpread.min, liveSpread.max, lang, displayUnit, false)
-      : "";
   const safeThreshold =
     threshold !== null &&
     Number.isFinite(threshold) &&
     (renderMetric === "co2" || renderMetric === "humidity")
       ? threshold
       : null;
+
+  // Omit redundant single-series legend row when no threshold or shaded band is drawn.
+  if (
+    !interactive &&
+    !hasHouseRoomBand &&
+    !hasTempGain &&
+    !hasTempCooling &&
+    !hasMinMax &&
+    safeThreshold === null
+  ) {
+    return nothing;
+  }
+
+  const visibleKeys = new Set(visibleSeriesFor(activeSeries, hiddenSeries).map((s) => s.key));
+  const visibleCount = visibleKeys.size;
+  const densityCls = _legendDensityClass(meta);
+  const liveSpread = hasHouseRoomBand ? liveHouseRoomTempSpread(meta, states, displayUnit) : null;
+  const liveRangeStr =
+    liveSpread && liveSpread.count >= 2
+      ? formatCompactTempRange(liveSpread.min, liveSpread.max, lang, displayUnit, false)
+      : "";
   const thresholdNum = safeThreshold !== null ? formatDecimal(safeThreshold, 0, lang) : "";
+  const metricLabel = text.metricAriaLabel(renderMetric, meta);
+  const legendAriaLabel = interactive
+    ? text.t("series_toggle_aria", { series: metricLabel })
+    : metricLabel;
 
   return html`
-    <div class="mc-legend ${densityCls}">
+    <div class="mc-legend ${densityCls}" role="group" aria-label=${legendAriaLabel}>
       ${activeSeries.map((s) => {
         const isHidden = !visibleKeys.has(s.key);
         const liveVal = _asFinite(
@@ -1017,14 +1000,12 @@ function _renderLegend(opts: {
 
         if (interactive) {
           const isLastVisible = !isHidden && visibleCount <= 1;
-          const toggleAria = text.t("series_toggle_aria", { series: label });
-          const ariaLabel = liveStr ? `${toggleAria}: ${liveStr}` : toggleAria;
           return html`
             <button
               type="button"
               class="mc-leg-btn ${isHidden ? "is-hidden" : ""}"
+              style="--mc-leg-color:${s.color}"
               aria-pressed=${isHidden ? "false" : "true"}
-              aria-label=${ariaLabel}
               ?disabled=${isLastVisible}
               @click=${() => onToggleSeries(s.key)}
             >
@@ -1576,14 +1557,14 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
   const ariaLabel = hasFiniteBounds
     ? text.t("aria_plot_with_bounds", {
         target: targetName,
-        metric: text.metricAriaLabel(renderMetric),
+        metric: text.metricAriaLabel(renderMetric, meta),
         range: text.t(`range_${seriesRange}`),
         min: formatChartValue(renderMetric, bounds.min, lang, displayUnit, renderHumidityMode),
         max: formatChartValue(renderMetric, bounds.max, lang, displayUnit, renderHumidityMode),
       })
     : text.t("aria_plot", {
         target: targetName,
-        metric: text.metricAriaLabel(renderMetric),
+        metric: text.metricAriaLabel(renderMetric, meta),
         range: text.t(`range_${seriesRange}`),
       });
 
@@ -1712,7 +1693,6 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
         text,
         onToggleSeries,
       })}
-      ${_renderExcludedTempHint(meta, renderMetric, text)}
     </div>
   `;
 }

@@ -52,6 +52,7 @@ export interface ClimateChartCardConfig {
   entity?: string;
   default_metric?: MeltemChartMetric;
   default_range?: MeltemChartRange;
+  default_house_temp_mode?: HouseTempMode;
   show_header?: boolean;
   show_unit_selector?: boolean;
   show_profile_badge?: boolean;
@@ -947,6 +948,13 @@ export function historyFetchSourcesForMetric(
     }
   }
   return out;
+}
+
+/** Return true when `temp` history in `meta` exposes only `exhaust_temperature` (plain M-WRG-S units). */
+export function isExhaustOnlyTempMeta(meta: ClimateHistoryMetaPayload | null): boolean {
+  if (!meta?.found) return false;
+  const tempSeries = seriesForMetric("temp", meta, "rh", "rooms");
+  return tempSeries.length === 1 && tempSeries[0].key === "exhaust_temperature";
 }
 
 /** Return all metric tabs that have at least one enabled entity in `meta`. */

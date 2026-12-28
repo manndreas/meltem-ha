@@ -61,28 +61,50 @@ function makeMixedActiveCrossVent(): CrossVentilationPayload {
 }
 
 describe("MeltemCrossVentilationCard Sensor auto & balanced return", () => {
-  it("adapts Sensor auto footer prominence across plain-only, mixed, and pure-sensor setups", async () => {
-    const plainPayload = makePayload({
+  it("hides return actions when idle and adapts active-banner prominence across plain-only, mixed, and pure-sensor setups", async () => {
+    const activePlainPayload = makePayload({
+      active_cross_ventilation: makeActiveCrossVentilation({
+        active: true,
+        supply_units: ["Hall"],
+        extract_units: ["Bath"],
+        supply_flow: 35,
+        extract_flow: 35,
+      }),
       units: [
         makeUnit({ key: "slave_2", name: "Hall", profile: "ii_plain" }),
         makeUnit({ key: "slave_3", name: "Bath", profile: "s_plain" }),
       ],
     });
+    const idlePayload = makePayload({
+      units: [
+        makeUnit({ key: "slave_2", name: "Hall", profile: "ii_fc" }),
+        makeUnit({ key: "slave_3", name: "Bath", profile: "s_f" }),
+      ],
+    });
     const { card, push, callService } = await mountSubCrossVentCard(
-      plainPayload,
+      idlePayload,
       { show_header: true },
       {},
-      ".mv-cv-resume-btn",
+      ".mv-cv-unit-row",
     );
 
-    // Plain-only hides Sensor auto button.
+    // Idle state hides both bulk-return buttons to prevent accidental idle Modbus bursts.
+    expect(card.shadowRoot?.querySelector(".mv-cv-resume-btn")).toBeNull();
     expect(card.shadowRoot?.querySelector(".mv-cv-sensor-btn")).toBeNull();
 
-    // Mixed active setup shows Balanced (primary) + Sensor auto (tonal) and executes sensor + plain balanced sequentially.
+    // Plain-only active setup shows Balanced primary inside Tier-1 Active Banner and hides Sensor auto.
+    push(activePlainPayload);
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-cross-banner .mv-cv-resume-btn")).not.toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-cv-sensor-btn")).toBeNull();
+
+    // Mixed active setup shows Balanced (primary) + Sensor auto (tonal) inside Active Banner and executes sequentially.
     push(makeMixedActiveCrossVent());
     await card.updateComplete;
-    const getSensorBtn = () => queryRequired<HTMLButtonElement>(card, ".mv-cv-sensor-btn");
-    const getResumeBtn = () => queryRequired<HTMLButtonElement>(card, ".mv-cv-resume-btn");
+    const getSensorBtn = () =>
+      queryRequired<HTMLButtonElement>(card, ".mv-cross-banner .mv-cv-sensor-btn");
+    const getResumeBtn = () =>
+      queryRequired<HTMLButtonElement>(card, ".mv-cross-banner .mv-cv-resume-btn");
     expect(getSensorBtn().classList.contains("mv-btn-tonal")).toBe(true);
     expect(getResumeBtn().classList.contains("mv-btn-primary")).toBe(true);
 
@@ -166,8 +188,16 @@ describe("MeltemCrossVentilationCard Sensor auto & balanced return", () => {
 
   it("handles already-active Sensor auto no-op toast, unbalanced plain restore, partial failures, and offline disabling", async () => {
     const toasts = captureEvents<{ message: string }>(window, "hass-notification");
+    const activeCv = makeActiveCrossVentilation({
+      active: true,
+      supply_units: ["Living Room"],
+      extract_units: ["Bath"],
+      supply_flow: 40,
+      extract_flow: 40,
+    });
     const { card, push, callService } = await mountSubCrossVentCard(
       makePayload({
+        active_cross_ventilation: activeCv,
         units: [
           makeUnit({
             key: "slave_2",
@@ -207,13 +237,7 @@ describe("MeltemCrossVentilationCard Sensor auto & balanced return", () => {
     // When sensor units are already in Auto while plain Bath is unbalanced, restores Bath cleanly.
     push(
       makePayload({
-        active_cross_ventilation: makeActiveCrossVentilation({
-          active: true,
-          supply_units: ["Living Room"],
-          extract_units: ["Bath"],
-          supply_flow: 40,
-          extract_flow: 40,
-        }),
+        active_cross_ventilation: activeCv,
         units: [
           makeUnit({
             key: "slave_2",
@@ -273,6 +297,7 @@ describe("MeltemCrossVentilationCard Sensor auto & balanced return", () => {
     // Offline sensor units disable the Sensor auto button cleanly.
     push(
       makePayload({
+        active_cross_ventilation: activeCv,
         units: [
           makeUnit({ key: "slave_2", name: "Living Room", profile: "ii_fc", available: false }),
           makeUnit({ key: "slave_3", name: "Bath", profile: "s_plain" }),
@@ -285,8 +310,16 @@ describe("MeltemCrossVentilationCard Sensor auto & balanced return", () => {
 
   it("filters balanced return to online units during partial outages and toasts partial sensor return counts", async () => {
     const toasts = captureEvents<{ message: string }>(window, "hass-notification");
+    const activeCv = makeActiveCrossVentilation({
+      active: true,
+      supply_units: ["Living Room"],
+      extract_units: ["Bath"],
+      supply_flow: 35,
+      extract_flow: 35,
+    });
     const { card, push, callService } = await mountSubCrossVentCard(
       makePayload({
+        active_cross_ventilation: activeCv,
         units: [
           makeUnit({ key: "slave_2", name: "Living Room", available: true }),
           makeUnit({ key: "slave_3", name: "Bedroom", available: false }),
@@ -317,6 +350,7 @@ describe("MeltemCrossVentilationCard Sensor auto & balanced return", () => {
     toasts.clear();
     push(
       makePayload({
+        active_cross_ventilation: activeCv,
         units: [
           makeUnit({
             key: "slave_2",
@@ -344,6 +378,7 @@ describe("MeltemCrossVentilationCard Sensor auto & balanced return", () => {
     // Partial outage where online unit lacks device_id or all units are offline disables balanced return.
     push(
       makePayload({
+        active_cross_ventilation: activeCv,
         units: [
           makeUnit({ key: "slave_2", name: "Living Room", available: true, device_id: "   " }),
           makeUnit({ key: "slave_3", name: "Bedroom", available: false }),
@@ -358,6 +393,7 @@ describe("MeltemCrossVentilationCard Sensor auto & balanced return", () => {
 
     push(
       makePayload({
+        active_cross_ventilation: activeCv,
         units: [
           makeUnit({ key: "slave_2", name: "Living Room", available: false }),
           makeUnit({ key: "slave_3", name: "Bedroom", available: false }),
@@ -379,6 +415,13 @@ describe("MeltemCrossVentilationCard Sensor auto & balanced return", () => {
       .mockReturnValueOnce(lateStart.promise);
     const fallbackWS = mockCallWS(async () =>
       makePayload({
+        active_cross_ventilation: makeActiveCrossVentilation({
+          active: true,
+          supply_units: ["Living"],
+          extract_units: ["Bath"],
+          supply_flow: 35,
+          extract_flow: 35,
+        }),
         units: [
           makeUnit({ key: "slave_2", name: "Living", profile: "ii_fc", operation_mode: "manual" }),
           makeUnit({ key: "slave_3", name: "Bedroom", profile: "s_f", operation_mode: "manual" }),

@@ -4,14 +4,16 @@
  * Complements `a11y_contrast.browser.test.ts` (color contrast and tooltip
  * halo clearance) and `components.browser.test.ts` (shared component unit
  * geometry) by auditing all 9 Meltem cards (including secondary layouts,
- * disclosures, drawers, and error/validation states) plus `<mv-airflow-slider>`
- * and `<mv-tooltip>` across:
- *   1. Accessible names, ARIA state/relationship, duplicate-ID & landmark semantics (4.1.2, 1.3.1)
+ * menus, disclosures, drawers, and error/validation states) plus
+ * `<mv-airflow-slider>` and `<mv-tooltip>` across:
+ *   1. Accessible names, `<h2>` heading landmarks, Label in Name (2.5.3),
+ *      ARIA state/relationship, prohibited generic `aria-label`, duplicate-ID &
+ *      landmark semantics (4.1.2, 1.3.1, 2.5.3)
  *   2. Keyboard operability, `:focus-visible` outline & contrast (Light/Dark),
  *      roving tabindex (LTR/RTL), focus-not-obscured & Escape dismissal (2.1.1, 2.4.7, 2.4.11)
- *   3. Touch target sizes at mobile (360px) and desktop (1280px) (WCAG 2.2 SC 2.5.8)
- *   4. Reduced motion across all animated cards, SVGs, drawers & pending chips (2.3.3)
- *   5. RTL & 360px reflow with zero horizontal overflow (1.4.10)
+ *   3. Raw DOM touch target sizes (`>= 24×24px`) at mobile (360px) and desktop (1280px) (WCAG 2.2 SC 2.5.8)
+ *   4. Reduced motion across CSS and Web Animations API (WAAPI) animations (2.3.3)
+ *   5. RTL & 320px/360px reflow with zero horizontal overflow (1.4.10)
  */
 
 import { describe, expect, it, vi } from "vitest";
@@ -20,6 +22,7 @@ import { commands, page, userEvent } from "vitest/browser";
 import type { MeltemClimateChartCard } from "../../src/cards/climate_chart/climate-chart-card.ts";
 import type { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cross-vent-card.ts";
 import type { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
+import { houseCrossVentFavoritesStorageKey } from "../../src/cards/house/house-logic.ts";
 import type { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
 import type { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
 import type { MeltemUnitSettingsCard } from "../../src/cards/unit_settings/unit-settings-card.ts";
@@ -73,6 +76,9 @@ const INTERACTIVE_SELECTOR = [
   '[role="switch"]',
   '[role="slider"]',
   '[role="tab"]',
+  '[role="menuitem"]',
+  '[role="menuitemradio"]',
+  '[role="menuitemcheckbox"]',
   '[role="application"]',
   '[tabindex="0"]',
 ].join(", ");
@@ -81,19 +87,6 @@ const VALID_ARIA_BOOLEAN = new Set(["true", "false"]);
 const VALID_ARIA_TRISTATE = new Set(["true", "false", "mixed"]);
 const VALID_ARIA_INVALID = new Set(["true", "false", "grammar", "spelling"]);
 const VALID_ARIA_LIVE = new Set(["off", "polite", "assertive"]);
-
-/**
- * Current baseline exceptions for cards whose visible header title renders as
- * a non-heading element (`<div>`/`<span>`/`<button>`) instead of `<h2>`.
- * Kept explicit so the 5 cards already rendering `<h2>` cannot regress and
- * these remaining cards can be tightened as their headers are upgraded.
- */
-const KNOWN_NON_HEADING_TITLE_CARDS: ReadonlySet<string> = new Set([
-  "room",
-  "house",
-  "cross_vent",
-  "hrv",
-]);
 
 interface CardAuditSpec {
   readonly id: string;
@@ -299,6 +292,52 @@ function extractAccessibleText(node: Node, skipNode?: Node): string {
   return out;
 }
 
+/**
+ * Extract only visually rendered label text from a control (excluding hidden,
+ * `aria-hidden`, zero-opacity, and visually-clipped `.mv-sr-only` nodes) for
+ * WCAG 2.1/2.2 SC 2.5.3 Label in Name verification.
+ */
+function extractVisibleLabelText(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return node.textContent ?? "";
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return "";
+  const el = node as Element;
+  if (el.hasAttribute("hidden") || el.getAttribute("aria-hidden") === "true") return "";
+  const style = getComputedStyle(el);
+  if (
+    style.display === "none" ||
+    style.visibility === "hidden" ||
+    style.visibility === "collapse" ||
+    Number.parseFloat(style.opacity) === 0
+  ) {
+    return "";
+  }
+  const rect = el.getBoundingClientRect();
+  if (isSrOnlyClipped(style, rect)) return "";
+
+  if (el instanceof HTMLSlotElement) {
+    const assigned = el.assignedNodes({ flatten: true });
+    if (assigned.length > 0) {
+      return assigned.map((child) => extractVisibleLabelText(child)).join(" ");
+    }
+  }
+
+  let out = "";
+  for (const child of Array.from(el.childNodes)) {
+    out += ` ${extractVisibleLabelText(child)}`;
+  }
+  return out.replace(/\s+/g, " ").trim();
+}
+
+function normalizeLabelText(text: string): string {
+  return text.normalize("NFKC").replace(/\s+/g, " ").trim().toLocaleLowerCase();
+}
+
+function hasAlphanumericLabel(text: string): boolean {
+  return /[\p{L}\p{N}]/u.test(text);
+}
+
 function resolveIdsText(root: Document | ShadowRoot, idList: string): string {
   const parts: string[] = [];
   for (const id of idList.trim().split(/\s+/)) {
@@ -419,75 +458,48 @@ function findOutlineClipAncestor(ringTarget: Element): string | null {
 /**
  * Verify the focused control (or its focus-delegating wrapper) is not covered by another
  * element at its visual center (WCAG 2.2 SC 2.4.11 Focus Not Obscured).
+ * Returns `null` when unobstructed, or a description of the covering element.
  */
-function isFocusedTargetHitTestable(focused: Element, ringTarget: Element): boolean {
+function findObscuringElement(focused: Element, ringTarget: Element): string | null {
   const rect = ringTarget.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return false;
+  if (rect.width <= 0 || rect.height <= 0) return "zero-area target";
   const cx = Math.min(window.innerWidth - 1, Math.max(1, rect.left + rect.width / 2));
   const cy = Math.min(window.innerHeight - 1, Math.max(1, rect.top + rect.height / 2));
 
   let hit: Element | null = document.elementFromPoint(cx, cy);
+  let lastHit: Element | null = hit;
   while (hit) {
+    lastHit = hit;
     if (
       hit === focused ||
       hit === ringTarget ||
       focused.contains(hit) ||
       ringTarget.contains(hit)
     ) {
-      return true;
+      return null;
+    }
+    const slot = hit.assignedSlot;
+    if (slot && (focused.contains(slot) || ringTarget.contains(slot))) {
+      return null;
     }
     const nextShadowHit: Element | null = hit.shadowRoot?.elementFromPoint(cx, cy) ?? null;
     if (!nextShadowHit || nextShadowHit === hit) break;
     hit = nextShadowHit;
   }
-  return false;
+  return lastHit ? describeElement(lastHit) : "none";
 }
 
 /**
- * Compute effective clickable target dimensions for WCAG 2.2 SC 2.5.8.
- * Accounts for intentional CSS hit-target expansion (`.mv-tip-btn::after` negative inset)
- * and wrapping `<label>` containers for native inputs (`.us-num-wrap`).
+ * Measure raw DOM target box dimensions for WCAG 2.2 SC 2.5.8 (`>= 24×24 CSS px`).
  */
-function measureEffectiveTargetBox(el: Element): {
-  readonly rawWidth: number;
-  readonly rawHeight: number;
-  readonly effectiveWidth: number;
-  readonly effectiveHeight: number;
+function measureRawTargetBox(el: Element): {
+  readonly width: number;
+  readonly height: number;
 } {
   const rect = el.getBoundingClientRect();
-  let effectiveWidth = rect.width;
-  let effectiveHeight = rect.height;
-
-  // Check pseudo-element hit halo expansion (e.g. `mv-tooltip` `.mv-tip-btn::after { inset: -7px }`).
-  const afterStyle = getComputedStyle(el, "::after");
-  if (afterStyle.content && afterStyle.content !== "none" && afterStyle.position === "absolute") {
-    const top = Number.parseFloat(afterStyle.top);
-    const bottom = Number.parseFloat(afterStyle.bottom);
-    const left = Number.parseFloat(afterStyle.left);
-    const right = Number.parseFloat(afterStyle.right);
-    if (Number.isFinite(left) && Number.isFinite(right) && left < 0 && right < 0) {
-      effectiveWidth = Math.max(effectiveWidth, rect.width - left - right);
-    }
-    if (Number.isFinite(top) && Number.isFinite(bottom) && top < 0 && bottom < 0) {
-      effectiveHeight = Math.max(effectiveHeight, rect.height - top - bottom);
-    }
-  }
-
-  // Native form controls wrapped inside a `<label>` inherit the label's clickable target area.
-  if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement) {
-    const label = el.closest("label");
-    if (label) {
-      const labelRect = label.getBoundingClientRect();
-      effectiveWidth = Math.max(effectiveWidth, labelRect.width);
-      effectiveHeight = Math.max(effectiveHeight, labelRect.height);
-    }
-  }
-
   return {
-    rawWidth: rect.width,
-    rawHeight: rect.height,
-    effectiveWidth,
-    effectiveHeight,
+    width: rect.width,
+    height: rect.height,
   };
 }
 
@@ -506,6 +518,41 @@ function isRunningAnimation(style: CSSStyleDeclaration): boolean {
     }
   }
   return false;
+}
+
+/**
+ * Collect every running Web Animation (CSS animation, CSS transition, or WAAPI
+ * animation) across `root` and all nested open ShadowRoots using
+ * `getAnimations({ subtree: true })`.
+ */
+function getRunningSubtreeAnimations(root: ShadowRoot): Animation[] {
+  const seen = new Set<Animation>();
+  for (const sr of collectShadowRoots(root)) {
+    for (const child of Array.from(sr.children)) {
+      if (typeof child.getAnimations === "function") {
+        for (const anim of child.getAnimations({ subtree: true })) {
+          seen.add(anim);
+        }
+      }
+    }
+    if (typeof sr.getAnimations === "function") {
+      for (const anim of sr.getAnimations()) {
+        seen.add(anim);
+      }
+    }
+  }
+  return Array.from(seen).filter((anim) => anim.playState === "running" && anim.playbackRate !== 0);
+}
+
+function describeAnimation(label: string, anim: Animation): string {
+  const effect = anim.effect;
+  const target =
+    effect instanceof KeyframeEffect && effect.target instanceof Element
+      ? describeElement(effect.target)
+      : "unknown-target";
+  const cssName = "animationName" in anim ? String((anim as CSSAnimation).animationName) : "";
+  const kind = cssName ? `CSSAnimation(${cssName})` : anim.constructor.name;
+  return `${label} -> ${target}: ${kind} playState=${anim.playState} playbackRate=${anim.playbackRate}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -772,7 +819,15 @@ function buildAllNineCardSpecs(): readonly CardAuditSpec[] {
       waitForSelector: ".sh-unit-summary",
       afterMount: async (card) => {
         const root = requireShadowRoot(card, "system_health");
-        queryRequired<HTMLButtonElement>(root, ".sh-unit-summary", "system_health").click();
+        const summaries = Array.from(root.querySelectorAll<HTMLButtonElement>(".sh-unit-summary"));
+        expect(summaries.length).toBeGreaterThanOrEqual(2);
+        // Offline/unhealthy units are sorted first and auto-expanded on initial load.
+        expect(summaries[0].getAttribute("aria-expanded")).toBe("true");
+        for (const summary of summaries) {
+          if (summary.getAttribute("aria-expanded") !== "true") {
+            summary.click();
+          }
+        }
         await card.updateComplete;
         expect(
           root.querySelector(".sh-groups-toggle"),
@@ -901,6 +956,50 @@ function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
           }),
         ),
       waitForSelector: ".mv-balance-apply-btn",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "room_split_and_balance_apply");
+        const modeTrigger = queryRequired<HTMLButtonElement>(
+          root,
+          '.mv-mode-trigger[aria-haspopup="menu"]',
+          "room_split_and_balance_apply",
+        );
+        expect(modeTrigger.getAttribute("aria-expanded")).toBe("false");
+        const linkSwitch = queryRequired<HTMLButtonElement>(
+          root,
+          'button.mv-link-toggle[role="switch"]',
+          "room_split_and_balance_apply",
+        );
+        expect(linkSwitch.getAttribute("aria-checked")).toBe("true");
+        expect(computeAccessibleName(linkSwitch)).not.toBe("");
+        // Visible label stays rendered on wide containers (at <= 340px it intentionally collapses to SR-only).
+        if (card.getBoundingClientRect().width > 345) {
+          expect(extractVisibleLabelText(linkSwitch)).not.toBe("");
+        }
+      },
+    },
+    {
+      id: "room_mode_menu",
+      tag: "mv-browser-room-card",
+      config: {
+        unit: "slave_2",
+        layout: "full",
+        show_header: true,
+        show_kpis: true,
+      },
+      makeHass: () => makeBrowserHass(makeBrowserRoomPayload({ write_status: null })),
+      waitForSelector: '.mv-mode-trigger[aria-haspopup="menu"]',
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "room_mode_menu");
+        const modeTrigger = queryRequired<HTMLButtonElement>(
+          root,
+          '.mv-mode-trigger[aria-haspopup="menu"]',
+          "room_mode_menu",
+        );
+        modeTrigger.click();
+        await card.updateComplete;
+        expect(modeTrigger.getAttribute("aria-expanded")).toBe("true");
+        expect(root.querySelector('.mv-mode-menu[role="menu"]')).not.toBeNull();
+      },
     },
     {
       id: "house_drawers",
@@ -909,20 +1008,108 @@ function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
         show_header: true,
         compact_alerts: true,
         room_navigation_enabled: true,
+        cross_ventilation_path: "cross-ventilation",
       },
-      makeHass: () =>
-        makeBrowserHass(
+      makeHass: () => {
+        window.localStorage.setItem(
+          houseCrossVentFavoritesStorageKey("e1_house_drawers"),
+          JSON.stringify([
+            {
+              id: "fav-night",
+              name: "Nachtkühlung",
+              supply_units: ["slave_2", "slave_3"],
+              extract_units: ["slave_4"],
+              airflow: 50,
+              balance_airflow: true,
+            },
+          ]),
+        );
+        return makeBrowserHass(
           makeBrowserHousePayload({
+            entry_id: "e1_house_drawers",
             totals_complete: false,
             unknown_units: ["Bad"],
           }),
-        ),
+        );
+      },
       waitForSelector: ".mv-house-alerts-summary",
       afterMount: async (card) => {
         const root = requireShadowRoot(card, "house_drawers");
+        // Verify consolidated 5-pill row controls are present.
+        expect(root.querySelector('.mv-preset-menu-trigger[aria-haspopup="menu"]')).not.toBeNull();
+        expect(root.querySelector(".mv-preset-intensive")).not.toBeNull();
+        expect(root.querySelector('.mv-preset-cv[aria-haspopup="menu"]')).not.toBeNull();
+        expect(root.querySelector(".mv-preset-custom")).not.toBeNull();
+        expect(root.querySelector(".mv-preset-off")).not.toBeNull();
+
         queryRequired<HTMLButtonElement>(root, ".mv-preset-custom", "house_drawers").click();
         await card.updateComplete;
-        expect(root.querySelector(".mv-custom-panel")).not.toBeNull();
+        const customPanel = queryRequired<HTMLElement>(root, ".mv-custom-panel", "house_drawers");
+        expect(customPanel.querySelectorAll("mv-airflow-slider").length).toBe(2);
+        expect(
+          customPanel.querySelector('button.mv-custom-link-chip[role="switch"]'),
+        ).not.toBeNull();
+      },
+    },
+    {
+      id: "house_preset_menu",
+      tag: "mv-browser-house-card",
+      config: {
+        show_header: true,
+        room_navigation_enabled: true,
+        cross_ventilation_path: "cross-ventilation",
+      },
+      makeHass: () => makeBrowserHass(makeBrowserHousePayload()),
+      waitForSelector: '.mv-preset-menu-trigger[aria-haspopup="menu"]',
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "house_preset_menu");
+        const trigger = queryRequired<HTMLButtonElement>(
+          root,
+          '.mv-preset-menu-trigger[aria-haspopup="menu"]',
+          "house_preset_menu",
+        );
+        trigger.click();
+        await card.updateComplete;
+        expect(trigger.getAttribute("aria-expanded")).toBe("true");
+        expect(root.querySelector('.mv-menu-panel[role="menu"]')).not.toBeNull();
+      },
+    },
+    {
+      id: "house_cv_menu",
+      tag: "mv-browser-house-card",
+      config: {
+        show_header: true,
+        room_navigation_enabled: true,
+        cross_ventilation_path: "cross-ventilation",
+      },
+      makeHass: () => {
+        window.localStorage.setItem(
+          houseCrossVentFavoritesStorageKey("e1_house_cv_menu"),
+          JSON.stringify([
+            {
+              id: "fav-evening",
+              name: "Abendkühlung",
+              supply_units: ["slave_2", "slave_3"],
+              extract_units: ["slave_4"],
+              airflow: 50,
+              balance_airflow: true,
+            },
+          ]),
+        );
+        return makeBrowserHass(makeBrowserHousePayload({ entry_id: "e1_house_cv_menu" }));
+      },
+      waitForSelector: '.mv-preset-cv[aria-haspopup="menu"]',
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "house_cv_menu");
+        const trigger = queryRequired<HTMLButtonElement>(
+          root,
+          '.mv-preset-cv[aria-haspopup="menu"]',
+          "house_cv_menu",
+        );
+        trigger.click();
+        await card.updateComplete;
+        expect(trigger.getAttribute("aria-expanded")).toBe("true");
+        expect(root.querySelector('.mv-house-fav-menu[role="menu"]')).not.toBeNull();
       },
     },
     {
@@ -1018,32 +1205,26 @@ function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
           minInput.dispatchEvent(new Event("change", { bubbles: true }));
           await card.updateComplete;
         }
-        // Also expand the disabled 230V external input opt-in disclosure to audit its device settings link.
-        const extBtn = queryRequired<HTMLButtonElement>(
-          root,
-          '[data-section="external_input"]',
-          "unit_settings_dirty_validation",
-        );
-        if (extBtn.getAttribute("aria-expanded") !== "true") {
-          extBtn.click();
-          await card.updateComplete;
-        }
+        // Verify the compact disabled 230V external input footnote link is rendered and audited.
+        expect(root.querySelector('[data-section="external_input"]')).not.toBeNull();
         expect(root.querySelector('[role="alert"]')).not.toBeNull();
         expect(root.querySelector('input[aria-invalid="true"]')).not.toBeNull();
         expect(root.querySelector(".mv-confirm-bar")).not.toBeNull();
-        expect(root.querySelector("a.mv-btn-secondary")).not.toBeNull();
+        expect(root.querySelector("a.us-ext-footnote-link")).not.toBeNull();
       },
     },
   ];
 }
 
 // ---------------------------------------------------------------------------
-// 1. Accessible Names & ARIA Semantics (WCAG 4.1.2 / 1.3.1)
+// 1. Accessible Names & ARIA Semantics (WCAG 4.1.2 / 1.3.1 / 2.5.3)
 // ---------------------------------------------------------------------------
 
-describe("WCAG 2.2 AA — Accessible Names & ARIA Semantics (4.1.2 / 1.3.1)", () => {
-  it("gives every visible interactive control a non-empty accessible name and valid ARIA attributes across all 9 cards and secondary states", async () => {
-    const specs = [...buildAllNineCardSpecs(), ...buildSecondaryVariantSpecs()];
+describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Semantics (4.1.2 / 1.3.1 / 2.5.3)", () => {
+  it("enforces h2 landmarks, non-empty accessible names, Label in Name, and valid ARIA across all 9 cards and secondary states", async () => {
+    const primarySpecs = buildAllNineCardSpecs();
+    const primaryIds = new Set(primarySpecs.map((s) => s.id));
+    const specs = [...primarySpecs, ...buildSecondaryVariantSpecs()];
     const violations: string[] = [];
 
     for (const spec of specs) {
@@ -1078,19 +1259,13 @@ describe("WCAG 2.2 AA — Accessible Names & ARIA Semantics (4.1.2 / 1.3.1)", ()
             }
           }
 
-          // 1b. Semantic card heading check for primary cards (guarding against regressions).
-          if (
-            !spec.id.includes("_") ||
-            spec.id === "cross_vent" ||
-            spec.id === "climate_chart" ||
-            spec.id === "climate_matrix" ||
-            spec.id === "filter_maintenance" ||
-            spec.id === "system_health" ||
-            spec.id === "unit_settings"
-          ) {
-            const hasHeading = root.querySelector("h1, h2, h3, h4, h5, h6, [role='heading']");
-            if (!hasHeading && !KNOWN_NON_HEADING_TITLE_CARDS.has(spec.id)) {
-              violations.push(`${spec.id}: card header missing semantic heading element`);
+          // 1b. Strict semantic <h2> heading landmark check for all 9 primary cards.
+          if (primaryIds.has(spec.id)) {
+            const heading = root.querySelector("h2");
+            if (!heading || !isElementVisible(heading) || !computeAccessibleName(heading)) {
+              violations.push(
+                `${spec.id}: card header must render a visible non-empty semantic <h2> heading landmark`,
+              );
             }
           }
 
@@ -1148,13 +1323,14 @@ describe("WCAG 2.2 AA — Accessible Names & ARIA Semantics (4.1.2 / 1.3.1)", ()
               }
             }
 
-            // 1e. Named ARIA landmarks/widgets (region, table, progressbar, tablist) expose labels & required attrs.
+            // 1e. Named ARIA landmarks/widgets (region, table, progressbar, tablist, menu) expose labels & required attrs.
             const role = el.getAttribute("role");
             if (
               (role === "region" ||
                 role === "table" ||
                 role === "progressbar" ||
-                role === "tablist") &&
+                role === "tablist" ||
+                role === "menu") &&
               isElementVisible(el)
             ) {
               if (!computeAccessibleName(el)) {
@@ -1191,7 +1367,18 @@ describe("WCAG 2.2 AA — Accessible Names & ARIA Semantics (4.1.2 / 1.3.1)", ()
               violations.push(`${desc}: <button> missing explicit type="button"`);
             }
 
-            // 1h. Every visible interactive control must have a non-empty accessible name and must not be aria-hidden.
+            // 1h. Prohibited naming on generic role: <span>/<div> must not carry aria-label without an explicit ARIA role.
+            if (
+              (tag === "span" || tag === "div") &&
+              el.hasAttribute("aria-label") &&
+              !role?.trim()
+            ) {
+              violations.push(
+                `${desc}: generic <${tag}> must not have aria-label without an explicit ARIA role`,
+              );
+            }
+
+            // 1i. Every visible interactive control must have a non-empty accessible name and must not be aria-hidden.
             if (el.matches(INTERACTIVE_SELECTOR) && isElementVisible(el)) {
               interactiveCount += 1;
               const name = computeAccessibleName(el);
@@ -1203,9 +1390,22 @@ describe("WCAG 2.2 AA — Accessible Names & ARIA Semantics (4.1.2 / 1.3.1)", ()
                   `${desc}: enabled interactive control is inside aria-hidden="true"`,
                 );
               }
+
+              // 1j. WCAG 2.5.3 Label in Name: visible <button>/<a> controls with aria-label must include their visible text label.
+              if ((tag === "button" || tag === "a") && el.getAttribute("aria-label")?.trim()) {
+                const visibleLabel = extractVisibleLabelText(el);
+                if (
+                  hasAlphanumericLabel(visibleLabel) &&
+                  !normalizeLabelText(name).includes(normalizeLabelText(visibleLabel))
+                ) {
+                  violations.push(
+                    `${desc}: WCAG 2.5.3 Label in Name violation — visible text "${visibleLabel}" not contained in accessible name "${name}"`,
+                  );
+                }
+              }
             }
 
-            // 1i. Embedded <mv-airflow-slider> inputs must always expose meaningful aria-valuetext.
+            // 1k. Embedded <mv-airflow-slider> inputs must always expose meaningful aria-valuetext.
             if (el.matches("input.mv-range-input") && isElementVisible(el)) {
               const valueText = el.getAttribute("aria-valuetext")?.trim() ?? "";
               if (!valueText || !/\d/.test(valueText)) {
@@ -1227,7 +1427,7 @@ describe("WCAG 2.2 AA — Accessible Names & ARIA Semantics (4.1.2 / 1.3.1)", ()
     expect(violations, `ARIA / accessible-name violations:\n${violations.join("\n")}`).toEqual([]);
   });
 
-  it("verifies shared <mv-airflow-slider> and <mv-tooltip> ARIA semantics across states", async () => {
+  it("verifies shared <mv-airflow-slider> and <mv-tooltip> ARIA semantics and raw DOM target sizes across states", async () => {
     const wrap = document.createElement("div");
     wrap.style.cssText = "width: 360px; padding: 16px; box-sizing: border-box;";
 
@@ -1235,6 +1435,7 @@ describe("WCAG 2.2 AA — Accessible Names & ARIA Semantics (4.1.2 / 1.3.1)", ()
     expect(slider).toBeInstanceOf(MeltemAirflowSlider);
     slider.value = 45;
     slider.measured = 30;
+    slider.measuredText = "Measured 30 m³/h";
     slider.min = 0;
     slider.max = 100;
     slider.label = "Living room airflow";
@@ -1251,58 +1452,76 @@ describe("WCAG 2.2 AA — Accessible Names & ARIA Semantics (4.1.2 / 1.3.1)", ()
     document.body.appendChild(wrap);
     await nextFrame(slider, tip);
 
-    // Slider ARIA attributes and live aria-valuetext updates.
+    // Slider ARIA attributes, showTicks default=false, and measuredText in aria-valuetext.
     const sliderRoot = requireShadowRoot(slider, "mv-airflow-slider");
     const input = queryRequired<HTMLInputElement>(sliderRoot, "input.mv-range-input", "slider");
     expect(computeAccessibleName(input)).toBe("Living room airflow");
-    expect(input.getAttribute("aria-valuetext")).toBe("45 m³/h");
+    expect(input.getAttribute("aria-valuetext")).toBe("45 m³/h (Measured 30 m³/h)");
     expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(input.getAttribute("aria-describedby")).toBe("mv-slider-desc");
     expect(sliderRoot.getElementById("mv-slider-desc")?.textContent?.trim()).toBe(
       "Maximum balanced airflow is 80 m³/h.",
     );
+    expect(slider.showTicks).toBe(false);
+    expect(sliderRoot.querySelectorAll(".mv-tick").length).toBe(0);
 
-    // Drag preview updates aria-valuetext immediately.
+    // Drag preview updates aria-valuetext immediately while preserving measuredText when divergent.
     input.value = "72";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     await nextFrame(slider);
-    expect(input.getAttribute("aria-valuetext")).toBe("72 m³/h");
+    expect(input.getAttribute("aria-valuetext")).toBe("72 m³/h (Measured 30 m³/h)");
 
-    // Scale tick buttons carry full accessible names.
+    // When active value matches measured airflow (< 2 m³/h delta), measuredText is omitted.
+    input.value = "30";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await nextFrame(slider);
+    expect(input.getAttribute("aria-valuetext")).toBe("30 m³/h");
+
+    // Opt-in scale tick buttons carry full accessible names containing the visible numeric label.
+    slider.showTicks = true;
+    await nextFrame(slider);
     const ticks = Array.from(sliderRoot.querySelectorAll<HTMLButtonElement>(".mv-tick"));
     expect(ticks.length).toBeGreaterThanOrEqual(2);
     for (const tick of ticks) {
-      expect(computeAccessibleName(tick)).toContain("Living room airflow");
+      const tickName = computeAccessibleName(tick);
+      const visibleTick = extractVisibleLabelText(tick);
+      expect(tickName).toContain("Living room airflow");
+      expect(normalizeLabelText(tickName)).toContain(normalizeLabelText(visibleTick));
     }
 
-    // Empty unitLabel still exposes numeric aria-valuetext.
+    // Empty unitLabel still exposes numeric aria-valuetext cleanly.
     slider.unitLabel = "";
+    slider.measured = null;
+    slider.measuredText = "";
     slider.value = 60;
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await nextFrame(slider);
     expect(input.getAttribute("aria-valuetext")).toBe("60");
 
-    // Tooltip closed -> open -> closed ARIA state transitions.
+    // Tooltip static aria-describedby, raw >= 24×24px DOM hitbox, and closed -> open -> closed state transitions.
     const tipRoot = requireShadowRoot(tip, "mv-tooltip");
     const trigger = queryRequired<HTMLButtonElement>(tipRoot, "button.mv-tip-btn", "tooltip");
     const bubble = queryRequired<HTMLElement>(tipRoot, "#mv-tip-bubble", "tooltip");
+    const tipBox = measureRawTargetBox(trigger);
+    expect(tipBox.width).toBeGreaterThanOrEqual(WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX);
+    expect(tipBox.height).toBeGreaterThanOrEqual(WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX);
     expect(computeAccessibleName(trigger)).toBe("Heat recovery details");
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    expect(trigger.getAttribute("aria-describedby")).toBeNull();
+    expect(trigger.getAttribute("aria-describedby")).toBe("mv-tip-bubble");
     expect(bubble.getAttribute("role")).toBe("tooltip");
-    expect(bubble.getAttribute("aria-hidden")).toBe("true");
+    expect(bubble.classList.contains("is-open")).toBe(false);
 
     trigger.click();
     await nextFrame(tip);
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(trigger.getAttribute("aria-describedby")).toBe("mv-tip-bubble");
-    expect(bubble.getAttribute("aria-hidden")).toBe("false");
+    expect(bubble.classList.contains("is-open")).toBe(true);
 
     await userEvent.keyboard("{Escape}");
     await nextFrame(tip);
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    expect(trigger.getAttribute("aria-describedby")).toBeNull();
-    expect(bubble.getAttribute("aria-hidden")).toBe("true");
+    expect(trigger.getAttribute("aria-describedby")).toBe("mv-tip-bubble");
+    expect(bubble.classList.contains("is-open")).toBe(false);
   });
 
   it("exposes accessible alert, retry button, and status semantics in error and empty chrome states", async () => {
@@ -1474,10 +1693,13 @@ describe("WCAG 2.2 AA — Keyboard Operability & Focus Visibility (2.1.1 / 2.4.7
               focusViolations.push(
                 `${spec.id} -> ${describeElement(active)}: focused element is outside viewport`,
               );
-            } else if (!isFocusedTargetHitTestable(active, ringTarget)) {
-              focusViolations.push(
-                `${spec.id} -> ${describeElement(active)}: focused element is obscured at center`,
-              );
+            } else {
+              const obscuredBy = findObscuringElement(active, ringTarget);
+              if (obscuredBy !== null) {
+                focusViolations.push(
+                  `${spec.id} -> ${describeElement(active)}: focused element is obscured at center by ${obscuredBy}`,
+                );
+              }
             }
           }
 
@@ -1511,7 +1733,7 @@ describe("WCAG 2.2 AA — Keyboard Operability & Focus Visibility (2.1.1 / 2.4.7
     });
   }
 
-  it("supports roving tabindex on climate chart tabs (LTR and RTL) and Space/Enter toggle on cross-vent switch", async () => {
+  it("supports roving tabindex on climate chart tabs (LTR and RTL) and Space/Enter toggle on room and cross-vent switches", async () => {
     const chartMeta = makeBrowserChartMeta();
     const chartHistory = makeSampleChartHistory();
 
@@ -1595,20 +1817,98 @@ describe("WCAG 2.2 AA — Keyboard Operability & Focus Visibility (2.1.1 / 2.4.7
         expect(sw.getAttribute("aria-checked")).toBe("true");
       },
     );
+
+    // 3. Room card labeled coupling chip role="switch": toggles cleanly via keyboard Space & Enter.
+    await withMountedCard<MeltemRoomCard>(
+      {
+        tag: "mv-browser-room-card",
+        width: 480,
+        config: { unit: "slave_2", layout: "full", show_header: true },
+        hass: makeBrowserHass(
+          makeBrowserRoomPayload({
+            airflow_linked: true,
+            frost_protection_active: false,
+            write_status: null,
+          }),
+        ),
+        waitForSelector: 'button.mv-link-toggle[role="switch"]',
+      },
+      async ({ card }) => {
+        const root = requireShadowRoot(card, "room link switch");
+        const sw = queryRequired<HTMLButtonElement>(
+          root,
+          'button.mv-link-toggle[role="switch"]',
+          "room",
+        );
+        expect(sw.getAttribute("aria-checked")).toBe("true");
+        expect(extractVisibleLabelText(sw)).not.toBe("");
+        sw.focus();
+        await userEvent.keyboard(" ");
+        await nextFrame(card);
+        expect(sw.getAttribute("aria-checked")).toBe("false");
+        await userEvent.keyboard("{Enter}");
+        await nextFrame(card);
+        expect(sw.getAttribute("aria-checked")).toBe("true");
+      },
+    );
   });
 
-  it("dismisses tooltips, inline confirm bars, custom panels, save drawers, and chart scrubs with Escape", async () => {
-    // 1. House card: All-Off inline confirm bar and Custom airflow panel dismiss on Escape and restore focus.
+  it("dismisses dropdown menus, tooltips, inline confirm bars, custom panels, save drawers, and chart scrubs with Escape", async () => {
+    // 1. House card: Preset dropdown menu, Cross-Vent favorites menu, All-Off confirm bar, and 2-slider Custom panel dismiss on Escape and restore focus.
+    window.localStorage.setItem(
+      houseCrossVentFavoritesStorageKey("e1_escape"),
+      JSON.stringify([
+        {
+          id: "fav-escape",
+          name: "Nachtkühlung",
+          supply_units: ["slave_2", "slave_3"],
+          extract_units: ["slave_4"],
+          airflow: 50,
+          balance_airflow: true,
+        },
+      ]),
+    );
     await withMountedCard<MeltemHouseControlCard>(
       {
         tag: "mv-browser-house-card",
         width: 960,
-        config: { show_header: true },
-        hass: makeBrowserHass(makeBrowserHousePayload()),
+        config: { show_header: true, cross_ventilation_path: "cross-ventilation" },
+        hass: makeBrowserHass(makeBrowserHousePayload({ entry_id: "e1_escape" })),
         waitForSelector: ".mv-preset-off",
       },
       async ({ card }) => {
         const root = requireShadowRoot(card, "house escape");
+
+        const presetBtn = queryRequired<HTMLButtonElement>(
+          root,
+          '.mv-preset-menu-trigger[aria-haspopup="menu"]',
+          "house preset menu",
+        );
+        presetBtn.click();
+        await nextFrame(card);
+        expect(root.querySelector('.mv-menu-panel[role="menu"]')).not.toBeNull();
+        expect(presetBtn.getAttribute("aria-expanded")).toBe("true");
+        await userEvent.keyboard("{Escape}");
+        await nextFrame(card);
+        expect(root.querySelector('.mv-menu-panel[role="menu"]')).toBeNull();
+        expect(presetBtn.getAttribute("aria-expanded")).toBe("false");
+        expect(root.activeElement).toBe(presetBtn);
+
+        const cvBtn = queryRequired<HTMLButtonElement>(
+          root,
+          '.mv-preset-cv[aria-haspopup="menu"]',
+          "house cv menu",
+        );
+        cvBtn.click();
+        await nextFrame(card);
+        expect(root.querySelector('.mv-house-fav-menu[role="menu"]')).not.toBeNull();
+        expect(cvBtn.getAttribute("aria-expanded")).toBe("true");
+        await userEvent.keyboard("{Escape}");
+        await nextFrame(card);
+        expect(root.querySelector('.mv-house-fav-menu[role="menu"]')).toBeNull();
+        expect(cvBtn.getAttribute("aria-expanded")).toBe("false");
+        expect(root.activeElement).toBe(cvBtn);
+
         const offBtn = queryRequired<HTMLButtonElement>(root, ".mv-preset-off", "house");
         offBtn.click();
         await nextFrame(card);
@@ -1624,7 +1924,8 @@ describe("WCAG 2.2 AA — Keyboard Operability & Focus Visibility (2.1.1 / 2.4.7
         const customBtn = queryRequired<HTMLButtonElement>(root, ".mv-preset-custom", "house");
         customBtn.click();
         await nextFrame(card);
-        expect(root.querySelector(".mv-custom-panel")).not.toBeNull();
+        const customPanel = queryRequired<HTMLElement>(root, ".mv-custom-panel", "house");
+        expect(customPanel.querySelectorAll("mv-airflow-slider").length).toBe(2);
         expect(customBtn.getAttribute("aria-expanded")).toBe("true");
 
         await userEvent.keyboard("{Escape}");
@@ -1690,7 +1991,7 @@ describe("WCAG 2.2 AA — Keyboard Operability & Focus Visibility (2.1.1 / 2.4.7
       },
     );
 
-    // 4. Room card: embedded <mv-tooltip> and embedded <mv-airflow-slider> keyboard draft dismiss on Escape.
+    // 4. Room card: header mode dropdown, embedded <mv-tooltip>, and embedded <mv-airflow-slider> keyboard draft dismiss on Escape.
     await withMountedCard<MeltemRoomCard>(
       {
         tag: "mv-browser-room-card",
@@ -1706,6 +2007,24 @@ describe("WCAG 2.2 AA — Keyboard Operability & Focus Visibility (2.1.1 / 2.4.7
       },
       async ({ card }) => {
         const root = requireShadowRoot(card, "room tooltip escape");
+
+        // Header mode dropdown opens on ArrowDown/click and dismisses on Escape restoring focus.
+        const modeTrigger = queryRequired<HTMLButtonElement>(
+          root,
+          '.mv-mode-trigger[aria-haspopup="menu"]',
+          "room mode trigger",
+        );
+        modeTrigger.focus();
+        await userEvent.keyboard("{ArrowDown}");
+        await nextFrame(card);
+        expect(modeTrigger.getAttribute("aria-expanded")).toBe("true");
+        expect(root.querySelector('.mv-mode-menu[role="menu"]')).not.toBeNull();
+        await userEvent.keyboard("{Escape}");
+        await nextFrame(card);
+        expect(modeTrigger.getAttribute("aria-expanded")).toBe("false");
+        expect(root.querySelector('.mv-mode-menu[role="menu"]')).toBeNull();
+        expect(root.activeElement).toBe(modeTrigger);
+
         const tip = queryRequired<MeltemTooltip>(root, "mv-tooltip", "room tooltip");
         await tip.updateComplete;
         const tipBtn = queryRequired<HTMLButtonElement>(
@@ -1803,11 +2122,13 @@ describe("WCAG 2.2 AA — Keyboard Operability & Focus Visibility (2.1.1 / 2.4.7
 // 3. Touch Target Size (WCAG 2.2 SC 2.5.8)
 // ---------------------------------------------------------------------------
 
-describe("WCAG 2.2 AA — Touch Target Size >= 24×24 CSS px (SC 2.5.8)", () => {
+describe("WCAG 2.2 AA — Raw DOM Touch Target Size >= 24×24 CSS px (SC 2.5.8)", () => {
   for (const width of [360, 1280] as const) {
-    it(`enforces >= 24×24px interactive targets across all 9 cards and secondary states at ${width}px`, async () => {
+    it(`enforces raw DOM >= 24×24px interactive targets (including mv-tooltip and us-num-input) across all 9 cards and secondary states at ${width}px`, async () => {
       const specs = [...buildAllNineCardSpecs(), ...buildSecondaryVariantSpecs()];
       const violations: string[] = [];
+      let measuredTooltipButtons = 0;
+      let measuredUnitSettingsInputs = 0;
 
       for (const spec of specs) {
         await withMountedCard(
@@ -1859,13 +2180,19 @@ describe("WCAG 2.2 AA — Touch Target Size >= 24×24 CSS px (SC 2.5.8)", () => 
             ).toBeGreaterThan(0);
 
             for (const el of controls) {
-              const box = measureEffectiveTargetBox(el);
+              if (el.matches("button.mv-tip-btn")) {
+                measuredTooltipButtons += 1;
+              }
+              if (el.matches("input.us-num-input")) {
+                measuredUnitSettingsInputs += 1;
+              }
+              const box = measureRawTargetBox(el);
               if (
-                box.effectiveWidth < WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX ||
-                box.effectiveHeight < WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX
+                box.width < WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX ||
+                box.height < WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX
               ) {
                 violations.push(
-                  `${spec.id}@${width} -> ${describeElement(el)}: effective ${box.effectiveWidth.toFixed(1)}×${box.effectiveHeight.toFixed(1)}px (raw ${box.rawWidth.toFixed(1)}×${box.rawHeight.toFixed(1)}px) < ${WCAG_MIN_TARGET_PX}×${WCAG_MIN_TARGET_PX}px`,
+                  `${spec.id}@${width} -> ${describeElement(el)}: raw ${box.width.toFixed(1)}×${box.height.toFixed(1)}px < ${WCAG_MIN_TARGET_PX}×${WCAG_MIN_TARGET_PX}px`,
                 );
               }
             }
@@ -1874,8 +2201,16 @@ describe("WCAG 2.2 AA — Touch Target Size >= 24×24 CSS px (SC 2.5.8)", () => 
       }
 
       expect(
+        measuredTooltipButtons,
+        `expected visible <mv-tooltip> .mv-tip-btn targets audited at ${width}px`,
+      ).toBeGreaterThan(0);
+      expect(
+        measuredUnitSettingsInputs,
+        `expected visible input.us-num-input targets audited at ${width}px`,
+      ).toBeGreaterThan(0);
+      expect(
         violations,
-        `WCAG 2.5.8 touch target violations at ${width}px:\n${violations.join("\n")}`,
+        `WCAG 2.5.8 raw DOM touch target violations at ${width}px:\n${violations.join("\n")}`,
       ).toEqual([]);
     });
   }
@@ -1886,24 +2221,91 @@ describe("WCAG 2.2 AA — Touch Target Size >= 24×24 CSS px (SC 2.5.8)", () => 
 // ---------------------------------------------------------------------------
 
 describe("WCAG 2.2 AA — Reduced Motion (2.3.3)", () => {
-  it("stops all CSS animations across animated cards, SVGs, drawers, pending chips, and sliders under prefers-reduced-motion: reduce", async () => {
-    await commands.setReducedMotion("reduce");
+  it("cancels and blocks all CSS and WAAPI animations across animated cards, SVGs, drawers, pending chips, and sliders under prefers-reduced-motion: reduce", async () => {
+    const runningAnimations: string[] = [];
+    const assertNoRunningAnimationsInRoot = (label: string, root: ShadowRoot): void => {
+      for (const anim of getRunningSubtreeAnimations(root)) {
+        runningAnimations.push(describeAnimation(label, anim));
+      }
+      for (const el of walkComposedElements(root)) {
+        const style = getComputedStyle(el);
+        if (isRunningAnimation(style)) {
+          runningAnimations.push(
+            `${label} -> ${describeElement(el)}: CSS animationName=${style.animationName}, duration=${style.animationDuration}, playState=${style.animationPlayState}`,
+          );
+        }
+      }
+    };
+
     try {
+      // 4.0 Live matchMedia toggle: verify WAAPI animations run under no-preference and cancel immediately under reduce.
+      await commands.setReducedMotion("no-preference");
+      expect(window.matchMedia("(prefers-reduced-motion: reduce)").matches).toBe(false);
+
+      await withMountedCard<MeltemRoomCard>(
+        {
+          tag: "mv-browser-room-card",
+          width: 480,
+          height: 1200,
+          config: { unit: "slave_2", layout: "full", show_header: true },
+          hass: makeBrowserHass(
+            makeBrowserRoomPayload({
+              supply_level: 60,
+              extract_level: 60,
+              supply_measured: 60,
+              extract_measured: 60,
+              max_airflow: 100,
+              write_status: null,
+              alerts: [],
+            }),
+          ),
+          waitForSelector: ".mv-fan-rotor",
+        },
+        async ({ card }) => {
+          const root = requireShadowRoot(card, "room live reduced-motion toggle");
+          await nextFrame(card);
+          const rotor = queryRequired<HTMLElement>(root, ".mv-fan-rotor", "room fan rotor");
+          expect(Number(rotor.getAttribute("data-mv-rate"))).toBeGreaterThan(0);
+          expect(
+            getRunningSubtreeAnimations(root).length,
+            "room: expected active WAAPI fan animation under no-preference",
+          ).toBeGreaterThan(0);
+
+          await commands.setReducedMotion("reduce");
+          await nextFrame(card);
+          expect(rotor.getAttribute("data-mv-rate")).toBe("0");
+          assertNoRunningAnimationsInRoot("room(live-toggle->reduce)", root);
+        },
+      );
+
+      await commands.setReducedMotion("no-preference");
+      await withMountedCard<MeltemHouseControlCard>(
+        {
+          tag: "mv-browser-house-card",
+          width: 960,
+          height: 1200,
+          config: { show_header: true },
+          hass: makeBrowserHass(makeBrowserHousePayload()),
+          waitForSelector: ".mv-hf-flow-line",
+        },
+        async ({ card }) => {
+          const root = requireShadowRoot(card, "house live reduced-motion toggle");
+          await nextFrame(card);
+          expect(
+            getRunningSubtreeAnimations(root).length,
+            "house: expected active WAAPI flow animations under no-preference",
+          ).toBeGreaterThan(0);
+
+          await commands.setReducedMotion("reduce");
+          await nextFrame(card);
+          assertNoRunningAnimationsInRoot("house(live-toggle->reduce)", root);
+        },
+      );
+
+      await commands.setReducedMotion("reduce");
       expect(window.matchMedia("(prefers-reduced-motion: reduce)").matches).toBe(true);
 
-      const runningAnimations: string[] = [];
-      const assertNoRunningAnimationsInRoot = (label: string, root: ShadowRoot): void => {
-        for (const el of walkComposedElements(root)) {
-          const style = getComputedStyle(el);
-          if (isRunningAnimation(style)) {
-            runningAnimations.push(
-              `${label} -> ${describeElement(el)}: animationName=${style.animationName}, duration=${style.animationDuration}, playState=${style.animationPlayState}`,
-            );
-          }
-        }
-      };
-
-      // 4a. Room card: spinning fan rotor, pending write chip, pending slider fill, and confirmed chip.
+      // 4a. Room card: fan rotor, pending write chip, pending slider fill, and confirmed chip.
       const { hass: roomSubHass, push: pushRoom } = makeSubHass(
         makeBrowserRoomPayload({
           supply_measured: 40,
@@ -1923,15 +2325,17 @@ describe("WCAG 2.2 AA — Reduced Motion (2.3.3)", () => {
           height: 1200,
           config: { unit: "slave_2", layout: "full", show_header: true },
           hass: roomSubHass,
-          waitForSelector: ".mv-fan-rotor.is-spinning",
+          waitForSelector: ".mv-fan-rotor",
         },
         async ({ card }) => {
           const root = requireShadowRoot(card, "room reduced motion");
-          assertNoRunningAnimationsInRoot("room(pending+spinning)", root);
+          const rotor = queryRequired<HTMLElement>(root, ".mv-fan-rotor", "room fan rotor");
+          expect(rotor.getAttribute("data-mv-rate")).toBe("0");
+          assertNoRunningAnimationsInRoot("room(pending+fan)", root);
 
           const presetBtn = queryRequired<HTMLButtonElement>(
             root,
-            ".mv-preset-segmented .mv-seg-btn",
+            ".mv-controls-row .mv-preset-btn",
             "room preset",
           );
           presetBtn.click();
@@ -1953,7 +2357,7 @@ describe("WCAG 2.2 AA — Reduced Motion (2.3.3)", () => {
         },
       );
 
-      // 4b. House card: architectural flow SVG, inline confirm bar, custom panel, pending write chip.
+      // 4b. House card: architectural flow SVG, Preset menu, inline confirm bar, custom panel, pending write chip.
       await withMountedCard<MeltemHouseControlCard>(
         {
           tag: "mv-browser-house-card",
@@ -1972,6 +2376,14 @@ describe("WCAG 2.2 AA — Reduced Motion (2.3.3)", () => {
         async ({ card }) => {
           const root = requireShadowRoot(card, "house reduced motion");
           assertNoRunningAnimationsInRoot("house(flow+pending)", root);
+
+          queryRequired<HTMLButtonElement>(
+            root,
+            '.mv-preset-menu-trigger[aria-haspopup="menu"]',
+            "house",
+          ).click();
+          await nextFrame(card);
+          assertNoRunningAnimationsInRoot("house(preset-menu)", root);
 
           queryRequired<HTMLButtonElement>(root, ".mv-preset-off", "house").click();
           await nextFrame(card);
@@ -2076,7 +2488,7 @@ describe("WCAG 2.2 AA — Reduced Motion (2.3.3)", () => {
 
       expect(
         runningAnimations,
-        `Active CSS animations found under prefers-reduced-motion: reduce:\n${runningAnimations.join("\n")}`,
+        `Active CSS/WAAPI animations found under prefers-reduced-motion: reduce:\n${runningAnimations.join("\n")}`,
       ).toEqual([]);
     } finally {
       await commands.setReducedMotion("no-preference");
@@ -2085,58 +2497,62 @@ describe("WCAG 2.2 AA — Reduced Motion (2.3.3)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 5. RTL & 360px Reflow (WCAG 1.4.10)
+// 5. RTL & 320px / 360px Reflow (WCAG 1.4.10)
 // ---------------------------------------------------------------------------
 
-describe("WCAG 2.2 AA — RTL & 360px Reflow (1.4.10)", () => {
-  it("renders all 9 cards, secondary states, and shared components under dir=rtl at 360px with zero horizontal overflow", async () => {
-    const specs = [...buildAllNineCardSpecs(), ...buildSecondaryVariantSpecs()];
-    document.documentElement.dir = "rtl";
+describe("WCAG 2.2 AA — RTL & 320px / 360px Reflow (1.4.10)", () => {
+  for (const width of [320, 360] as const) {
+    it(`renders all 9 cards, secondary states, and shared components under dir=rtl at ${width}px with zero horizontal overflow`, async () => {
+      const specs = [...buildAllNineCardSpecs(), ...buildSecondaryVariantSpecs()];
+      const hostWidth = width - 16;
+      document.documentElement.dir = "rtl";
 
-    for (const spec of specs) {
-      await withMountedCard(
-        {
-          tag: spec.tag,
-          width: 360,
-          height: 1600,
-          hostWidth: 344,
-          rtl: true,
-          config: spec.config,
-          hass: spec.makeHass(),
-          waitForSelector: spec.waitForSelector,
-        },
-        async ({ card, haCard, wrap }) => {
-          if (spec.afterMount) {
-            await spec.afterMount(card);
-          }
-          await settleNestedLitComponents(requireShadowRoot(card, `${spec.id} RTL@360`));
+      for (const spec of specs) {
+        await withMountedCard(
+          {
+            tag: spec.tag,
+            width,
+            height: 1600,
+            hostWidth,
+            rtl: true,
+            config: spec.config,
+            hass: spec.makeHass(),
+            waitForSelector: spec.waitForSelector,
+          },
+          async ({ card, haCard, wrap }) => {
+            if (spec.afterMount) {
+              await spec.afterMount(card);
+            }
+            await settleNestedLitComponents(requireShadowRoot(card, `${spec.id} RTL@${width}`));
 
-          expect(getComputedStyle(haCard).direction, `${spec.id} RTL direction`).toBe("rtl");
-          assertNoOverflow(haCard, `${spec.id} ha-card RTL@360`);
-          assertNoOverflow(wrap, `${spec.id} wrap RTL@360`);
-          assertNoOverflow(document.documentElement, `${spec.id} documentElement RTL@360`);
-        },
-      );
-    }
+            expect(getComputedStyle(haCard).direction, `${spec.id} RTL direction`).toBe("rtl");
+            assertNoOverflow(haCard, `${spec.id} ha-card RTL@${width}`);
+            assertNoOverflow(wrap, `${spec.id} wrap RTL@${width}`);
+            assertNoOverflow(document.documentElement, `${spec.id} documentElement RTL@${width}`);
+          },
+        );
+      }
 
-    // Shared components standalone under dir="rtl" at 360px.
-    await page.viewport(360, 720);
-    const wrap = document.createElement("div");
-    wrap.dir = "rtl";
-    wrap.style.cssText = "width: 344px; margin: 8px; box-sizing: border-box;";
-    const slider = document.createElement("mv-airflow-slider") as MeltemAirflowSlider;
-    slider.value = 50;
-    slider.measured = 75;
-    slider.softMax = 80;
-    slider.label = "Airflow";
-    const tip = document.createElement("mv-tooltip") as MeltemTooltip;
-    tip.label = "Info";
-    tip.text = "Tooltip reflow check under RTL at 360px width.";
-    wrap.append(slider, tip);
-    document.body.appendChild(wrap);
-    await nextFrame(slider, tip);
-    assertNoOverflow(wrap, "shared components RTL@360");
-    assertNoOverflow(document.documentElement, "shared components documentElement RTL@360");
-    wrap.remove();
-  });
+      // Shared components standalone under dir="rtl" at 320px/360px.
+      await page.viewport(width, 720);
+      const wrap = document.createElement("div");
+      wrap.dir = "rtl";
+      wrap.style.cssText = `width: ${hostWidth}px; margin: 8px; box-sizing: border-box;`;
+      const slider = document.createElement("mv-airflow-slider") as MeltemAirflowSlider;
+      slider.value = 50;
+      slider.measured = 75;
+      slider.softMax = 80;
+      slider.showTicks = true;
+      slider.label = "Airflow";
+      const tip = document.createElement("mv-tooltip") as MeltemTooltip;
+      tip.label = "Info";
+      tip.text = `Tooltip reflow check under RTL at ${width}px width.`;
+      wrap.append(slider, tip);
+      document.body.appendChild(wrap);
+      await nextFrame(slider, tip);
+      assertNoOverflow(wrap, `shared components RTL@${width}`);
+      assertNoOverflow(document.documentElement, `shared components documentElement RTL@${width}`);
+      wrap.remove();
+    });
+  }
 });

@@ -673,7 +673,7 @@ export const MV_CARD_CHROME_STYLES = css`
   }
 
   @supports (text-box: trim-both cap alphabetic) {
-    .mv-retry-btn > span:not(.mv-sr-only):not(.mv-chip-truncate) {
+    :where(.mv-retry-btn) > span:where(:not(.mv-sr-only):not(.mv-chip-truncate)) {
       text-box: trim-both cap alphabetic;
     }
   }
@@ -926,9 +926,8 @@ export const MV_BUTTON_STYLES = css`
   }
 
   @supports (text-box: trim-both cap alphabetic) {
-    .mv-btn-primary > span:not(.mv-sr-only):not(.mv-chip-truncate),
-    .mv-btn-tonal > span:not(.mv-sr-only):not(.mv-chip-truncate),
-    .mv-btn-secondary > span:not(.mv-sr-only):not(.mv-chip-truncate) {
+    :where(.mv-btn-primary, .mv-btn-tonal, .mv-btn-secondary)
+      > span:where(:not(.mv-sr-only):not(.mv-chip-truncate)) {
       text-box: trim-both cap alphabetic;
     }
   }
@@ -1029,7 +1028,7 @@ export const MV_SEGMENTED_STYLES = css`
   }
 
   @supports (text-box: trim-both cap alphabetic) {
-    .mv-seg-btn > span:not(.mv-sr-only):not(.mv-chip-truncate) {
+    :where(.mv-seg-btn) > span:where(:not(.mv-sr-only):not(.mv-chip-truncate)) {
       text-box: trim-both cap alphabetic;
     }
   }
@@ -1085,6 +1084,16 @@ export const MV_CONFIRM_BAR_STYLES = css`
     max-width: 100%;
     flex-shrink: 0;
     margin-inline-start: auto;
+  }
+
+  /* Lift tonal buttons off the blue confirm bar so their pill outline stays distinct in Light & Dark. */
+  .mv-confirm-bar .mv-btn-tonal {
+    background: var(--mv-surface-card);
+    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
+  }
+
+  .mv-confirm-bar .mv-btn-tonal:hover:where(:not(:disabled)) {
+    background: var(--mv-active-fill-hover);
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -1225,7 +1234,7 @@ export const MV_CHIP_STYLES = css`
   }
 
   @supports (text-box: trim-both cap alphabetic) {
-    .mv-chip > span:not(.mv-sr-only):not(.mv-chip-truncate) {
+    :where(.mv-chip) > span:where(:not(.mv-sr-only):not(.mv-chip-truncate)) {
       text-box: trim-both cap alphabetic;
     }
   }
@@ -1365,7 +1374,7 @@ export const MV_MENU_STYLES = css`
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 6px 10px 4px;
+    padding: 6px 10px;
     border-top: 1px solid var(--mv-divider);
     margin-top: 2px;
     font-size: var(--mv-font-xs);
@@ -1373,7 +1382,7 @@ export const MV_MENU_STYLES = css`
   }
 
   @supports (text-box: trim-both cap alphabetic) {
-    .mv-menu-item > span:not(.mv-sr-only):not(.mv-chip-truncate) {
+    :where(.mv-menu-item) > span:where(:not(.mv-sr-only):not(.mv-chip-truncate)) {
       text-box: trim-both cap alphabetic;
     }
   }
@@ -1642,6 +1651,16 @@ export const MV_CROSS_BANNER_STYLES = css`
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
+  }
+
+  /* Lift tonal buttons off the tinted banner so their pill silhouette stays >= 3:1 in Light & Dark. */
+  .mv-cross-banner .mv-btn-tonal {
+    background: var(--mv-surface-card);
+    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
+  }
+
+  .mv-cross-banner .mv-btn-tonal:hover:where(:not(:disabled)) {
+    background: var(--mv-active-fill-hover);
   }
 `;
 

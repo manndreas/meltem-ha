@@ -244,19 +244,23 @@ describe("MeltemCrossVentilationCard telemetry & airflow preview", () => {
     const { card: cardA, push } = await mountSubCrossVentCard(activePayload, { show_header: true });
     const { card: cardB } = await mountSubCrossVentCard(activePayload, { show_header: true });
 
-    // Balanced preview renders ok chip, non-unbalanced house SVG (zero <text>), and unique gradient IDs across 2 cards.
+    // Balanced preview omits duplicate header pill while house SVG overlay shows exact delta & Balanced,
+    // has zero <text> nodes, unique gradient IDs across 2 cards, and active WAAPI flow rates.
     const svgA = queryRequired<SVGSVGElement>(cardA, ".mv-cv-stage .mv-hf-svg");
     const svgB = queryRequired<SVGSVGElement>(cardB, ".mv-cv-stage .mv-hf-svg");
     expect(svgA.querySelectorAll("text")).toHaveLength(0);
     expect(svgA.getAttribute("viewBox")).toBe("0 0 264 106");
     expect(svgA.classList.contains("is-unbalanced")).toBe(false);
-    expect(queryRequired(cardA, ".mv-cv-preview-head .mv-chip.is-ok").textContent).toContain(
-      "Total 60 m³/h · Balanced",
-    );
+    expect(cardA.shadowRoot?.querySelector(".mv-cv-preview-head .mv-chip")).toBeNull();
     expect(queryRequired(cardA, ".mv-cv-stage-house .mv-hf-overlay").textContent).toContain(
       "Balanced",
     );
     expect(cardA.shadowRoot?.querySelector(".mv-cv-imbalance-note")).toBeNull();
+    const flowLines = Array.from(svgA.querySelectorAll(".mv-hf-flow-line"));
+    expect(flowLines).toHaveLength(3);
+    for (const line of flowLines) {
+      expect(Number(line.getAttribute("data-mv-rate"))).toBeGreaterThan(0);
+    }
 
     const gradsA = Array.from(svgA.querySelectorAll("linearGradient")).map((el) => el.id);
     const gradsB = Array.from(svgB.querySelectorAll("linearGradient")).map((el) => el.id);
@@ -265,24 +269,24 @@ describe("MeltemCrossVentilationCard telemetry & airflow preview", () => {
     expect(gradsA[0]).not.toBe(gradsB[0]);
     expect(gradsA[1]).not.toBe(gradsB[1]);
 
-    // Toggling auto-balance OFF with 2 supply vs 1 extract switches to overpressure warn state + imbalance note.
+    // Toggling auto-balance OFF with 2 supply vs 1 extract switches to overpressure warn state + imbalance note + fireplace warning.
     clickButton(cardA, ".mv-cv-balance-btn");
     await cardA.updateComplete;
     expect(queryRequired(cardA, ".mv-cv-preview").classList.contains("is-unbalanced")).toBe(true);
     expect(queryRequired(cardA, ".mv-hf-svg").classList.contains("is-unbalanced")).toBe(true);
-    expect(queryRequired(cardA, ".mv-cv-preview-head .mv-chip.is-warn").textContent).toContain(
-      "+30 m³/h · Overpressure",
-    );
+    expect(cardA.shadowRoot?.querySelector(".mv-cv-preview-head .mv-chip")).toBeNull();
+    expect(queryRequired(cardA, ".mv-cv-stage-house .mv-hf-overlay").textContent).toContain("+30");
     expect(queryRequired(cardA, ".mv-cv-stage-house .mv-hf-overlay").textContent).toContain(
       "Overpressure",
     );
     expect(queryRequired(cardA, ".mv-cv-imbalance-note").textContent).toContain("Auto-balance off");
+    expect(queryRequired(cardA, ".mv-cv-unbalanced-warning").textContent).toContain("+30 m³/h");
 
     // Swapping direction switches to underpressure (−30 m³/h · Underpressure).
     clickButton(cardA, ".mv-cv-swap-btn");
     await cardA.updateComplete;
-    expect(queryRequired(cardA, ".mv-cv-preview-head .mv-chip.is-warn").textContent).toContain(
-      "\u221230 m³/h · Underpressure",
+    expect(queryRequired(cardA, ".mv-cv-stage-house .mv-hf-overlay").textContent).toContain(
+      "\u221230",
     );
     expect(queryRequired(cardA, ".mv-cv-stage-house .mv-hf-overlay").textContent).toContain(
       "Underpressure",
@@ -290,12 +294,16 @@ describe("MeltemCrossVentilationCard telemetry & airflow preview", () => {
     expect(queryRequired(cardA, ".mv-cv-stage-house .mv-hf-dir").getAttribute("title")).toBe(
       "Underpressure",
     );
+    expect(queryRequired(cardA, ".mv-cv-unbalanced-warning").textContent).toContain(
+      "\u221230 m³/h",
+    );
     expect(queryRequired(cardA, ".mv-cv-flow-pill.is-supply").getAttribute("title")).toBe("Bath");
 
-    // Auto-balance OFF with equal supply/extract groups (delta === 0) stays balanced with no warning note.
+    // Auto-balance OFF with equal supply/extract groups (delta === 0) stays balanced with no warning note or safety alert.
     await setUnitRole(cardA, "slave_2", "neutral");
     expect(queryRequired(cardA, ".mv-cv-preview").classList.contains("is-unbalanced")).toBe(false);
     expect(cardA.shadowRoot?.querySelector(".mv-cv-imbalance-note")).toBeNull();
+    expect(cardA.shadowRoot?.querySelector(".mv-cv-unbalanced-warning")).toBeNull();
 
     // Unbalanced draft alongside an already-unbalanced unchanged unit renders BOTH footer notes together.
     push(
@@ -327,7 +335,9 @@ describe("MeltemCrossVentilationCard telemetry & airflow preview", () => {
     await setUnitRole(cardA, "slave_3", "supply");
     await setUnitRole(cardA, "slave_4", "extract");
 
-    // IntersectionObserver & document visibilitychange pause both the stage SVG and pending banner chip.
+    // IntersectionObserver & document visibilitychange pause stage SVG, WAAPI animations, slider, and pending banner chip.
+    const sliderA = queryRequired<{ paused: boolean } & Element>(cardA, "mv-airflow-slider");
+    expect(sliderA.paused).toBe(false);
     expect(queryRequired(cardA, ".mv-hf-svg").classList.contains("is-paused")).toBe(false);
     expect(queryRequired(cardA, ".mv-cv-banner-pending").classList.contains("is-paused")).toBe(
       false,
@@ -337,6 +347,7 @@ describe("MeltemCrossVentilationCard telemetry & airflow preview", () => {
       {} as IntersectionObserver,
     );
     await cardA.updateComplete;
+    expect(sliderA.paused).toBe(true);
     expect(queryRequired(cardA, ".mv-hf-svg").classList.contains("is-paused")).toBe(true);
     expect(queryRequired(cardA, ".mv-cv-banner-pending").classList.contains("is-paused")).toBe(
       true,
@@ -346,6 +357,7 @@ describe("MeltemCrossVentilationCard telemetry & airflow preview", () => {
       {} as IntersectionObserver,
     );
     await cardA.updateComplete;
+    expect(sliderA.paused).toBe(false);
     expect(queryRequired(cardA, ".mv-hf-svg").classList.contains("is-paused")).toBe(false);
 
     const origHidden = Object.getOwnPropertyDescriptor(document, "hidden");
@@ -353,10 +365,12 @@ describe("MeltemCrossVentilationCard telemetry & airflow preview", () => {
       Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
       document.dispatchEvent(new Event("visibilitychange"));
       await cardA.updateComplete;
+      expect(sliderA.paused).toBe(true);
       expect(queryRequired(cardA, ".mv-hf-svg").classList.contains("is-paused")).toBe(true);
       Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
       document.dispatchEvent(new Event("visibilitychange"));
       await cardA.updateComplete;
+      expect(sliderA.paused).toBe(false);
       expect(queryRequired(cardA, ".mv-hf-svg").classList.contains("is-paused")).toBe(false);
     } finally {
       if (origHidden) {
@@ -371,6 +385,43 @@ describe("MeltemCrossVentilationCard telemetry & airflow preview", () => {
     await cardA.updateComplete;
     expect(cardA.shadowRoot?.querySelectorAll(".mv-hf-flow-line")).toHaveLength(0);
     expect(cardA.shadowRoot?.querySelectorAll(".mv-hf-idle")).toHaveLength(3);
+
+    // prefers-reduced-motion: reduce cancels WAAPI flow animations (data-mv-rate="0") cleanly.
+    const origMatchMedia = window.matchMedia;
+    try {
+      let reduced = true;
+      const listeners = new Set<(ev: MediaQueryListEvent) => void>();
+      window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes("prefers-reduced-motion") ? reduced : false,
+        media: query,
+        onchange: null,
+        addEventListener: (_type: string, cb: (ev: MediaQueryListEvent) => void) => {
+          listeners.add(cb);
+        },
+        removeEventListener: (_type: string, cb: (ev: MediaQueryListEvent) => void) => {
+          listeners.delete(cb);
+        },
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => true,
+      })) as unknown as typeof window.matchMedia;
+
+      const { card: rmCard } = await mountSubCrossVentCard(activePayload, { show_header: true });
+      for (const line of rmCard.shadowRoot?.querySelectorAll(".mv-hf-flow-line") ?? []) {
+        expect(line.getAttribute("data-mv-rate")).toBe("0");
+      }
+      reduced = false;
+      for (const cb of listeners) {
+        cb({ matches: false } as MediaQueryListEvent);
+      }
+      await rmCard.updateComplete;
+      for (const line of rmCard.shadowRoot?.querySelectorAll(".mv-hf-flow-line") ?? []) {
+        expect(Number(line.getAttribute("data-mv-rate"))).toBeGreaterThan(0);
+      }
+      rmCard.remove();
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
 
     // Multi-room 4+4 assignment renders all 4 supply and 4 extract room chips in aligned groups.
     const eightUnits = Array.from({ length: 8 }, (_, idx) =>

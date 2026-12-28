@@ -705,7 +705,12 @@ function _disambiguateFavoriteName(
   }
 }
 
-/** Create a new local favorite from the current studio draft, enforcing max cap and non-empty sides. */
+/**
+ * Create or overwrite a local favorite from the current studio draft.
+ *
+ * Matching an existing favorite name (case-insensitive) updates that entry
+ * in-place while preserving its ID; new names enforce `MAX_LOCAL_FAVORITES`.
+ */
 export function createLocalFavorite(
   name: string,
   units: readonly CrossVentilationUnitPayload[],
@@ -713,14 +718,43 @@ export function createLocalFavorite(
   airflow: number,
   balanceAirflow: boolean,
   existing: readonly CrossVentLocalFavorite[],
-): { readonly favorite: CrossVentLocalFavorite; readonly next: CrossVentLocalFavorite[] } | null {
-  if (existing.length >= MAX_LOCAL_FAVORITES) return null;
-  const cleanedName = _disambiguateFavoriteName(name, existing);
+): {
+  readonly favorite: CrossVentLocalFavorite;
+  readonly next: CrossVentLocalFavorite[];
+  readonly overwritten: boolean;
+} | null {
+  const cleanedName = name.trim().slice(0, MAX_FAVORITE_NAME_LENGTH).trimEnd();
   if (!cleanedName) return null;
 
   const supplyUnits = units.filter((u) => roles[u.key] === "supply").map((u) => u.key);
   const extractUnits = units.filter((u) => roles[u.key] === "extract").map((u) => u.key);
   if (supplyUnits.length === 0 || extractUnits.length === 0) return null;
+
+  const safeAirflow = _isFiniteNumber(airflow)
+    ? _clampConfiguredAirflow(airflow)
+    : DEFAULT_CROSS_VENT_AIRFLOW;
+
+  const existingIdx = existing.findIndex(
+    (f) => f.name.trim().toLowerCase() === cleanedName.toLowerCase(),
+  );
+  if (existingIdx !== -1) {
+    const prev = existing[existingIdx];
+    const updated: CrossVentLocalFavorite = {
+      id: prev.id,
+      name: cleanedName,
+      supply_units: supplyUnits,
+      extract_units: extractUnits,
+      airflow: safeAirflow,
+      balance_airflow: balanceAirflow,
+    };
+    return {
+      favorite: updated,
+      next: existing.map((item, idx) => (idx === existingIdx ? updated : item)),
+      overwritten: true,
+    };
+  }
+
+  if (existing.length >= MAX_LOCAL_FAVORITES) return null;
 
   const existingIds = new Set(existing.map((f) => f.id));
   const baseId = `fav_${Date.now().toString(36)}`;
@@ -731,10 +765,6 @@ export function createLocalFavorite(
     suffix += 1;
   }
 
-  const safeAirflow = _isFiniteNumber(airflow)
-    ? _clampConfiguredAirflow(airflow)
-    : DEFAULT_CROSS_VENT_AIRFLOW;
-
   const favorite: CrossVentLocalFavorite = {
     id,
     name: cleanedName,
@@ -743,7 +773,7 @@ export function createLocalFavorite(
     airflow: safeAirflow,
     balance_airflow: balanceAirflow,
   };
-  return { favorite, next: [...existing, favorite] };
+  return { favorite, next: [...existing, favorite], overwritten: false };
 }
 
 /** Return a copy of `favorites` without the entry matching `id`. */
@@ -807,7 +837,7 @@ function _appendOfflineIssue(
   if (offlineUnits.length > 0) {
     issues.push({
       kind: "offline",
-      blocking: false,
+      blocking: true,
       severity: "warning",
       units: offlineUnits,
     });
@@ -979,7 +1009,7 @@ export function summarizeCrossVentWriteState(
   };
 }
 
-/** Outer card status stripe tone for the cross-ventilation studio (UI Style Guide §3). */
+/** Semantic status tone for the cross-ventilation studio header icon badge. */
 export function computeCrossVentCardTone(
   data: CrossVentilationPayload,
   plan: CrossVentPlan,
@@ -1001,13 +1031,13 @@ export function computeCrossVentCardTone(
   return "green";
 }
 
-/** Header status pill reflecting gateway health, active state, or draft readiness. */
+/** Header status pill shown only for actionable states (offline, active, or blocked selection). */
 export function computeCrossVentStatusPill(
   data: CrossVentilationPayload,
   plan: CrossVentPlan,
   labels: CrossVentLabels,
   common: CrossVentCommonLabels,
-): CrossVentStatusPill {
+): CrossVentStatusPill | null {
   if (data.gateway_connected === false) {
     return {
       label: common.gateway_offline,
@@ -1029,16 +1059,5 @@ export function computeCrossVentStatusPill(
       icon: "mdi:alert-outline",
     };
   }
-  if (plan.canStart) {
-    return {
-      label: labels.status_ready,
-      tone: "ok",
-      icon: "mdi:check-circle-outline",
-    };
-  }
-  return {
-    label: labels.status_idle,
-    tone: "neutral",
-    icon: "mdi:tune-variant",
-  };
+  return null;
 }

@@ -19,6 +19,7 @@ import {
 } from "./helpers/hass.ts";
 import {
   CARD_TAG,
+  clickPresetMenuOption,
   makeHouseWithUnits,
   makeRichHousePayload,
   mountHouse,
@@ -34,7 +35,7 @@ const WS_HOUSE_SUB_TYPE = "meltem_ventilation/subscribe_house_overview";
 defineElementOnce(CARD_TAG, MeltemHouseControlCard);
 
 describe("<meltem-house-control-card> rendering & navigation", () => {
-  it("renders loading skeleton, WS error with retry recovery, empty state, and card metadata", async () => {
+  it("renders loading skeleton, WS error with retry recovery, empty state, and Material 3 header landmark", async () => {
     expect(MeltemHouseControlCard.getStubConfig()).toMatchObject({
       type: "custom:meltem-house-control-card",
       show_header: true,
@@ -65,7 +66,12 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
       expect(queryEl(card, ".mv-house-kpis")).not.toBeNull();
     });
     expect(callWS).toHaveBeenCalledTimes(2);
-    expect(requireEl(card, "ha-card").classList.contains("tone-green")).toBe(true);
+    expect(requireEl(card, "h2.mv-card-title").textContent?.trim()).toBe("Whole-house ventilation");
+    expect(requireEl(card, ".mv-icon-badge")).not.toBeNull();
+
+    // Healthy 3/3 online chip uses softened subtle muted tone (not bright green).
+    const statusChip = requireEl(card, ".mv-house-header-end .mv-chip.is-subtle.is-muted");
+    expect(statusChip.textContent).toContain("3/3 online");
 
     // Empty state when no units are configured.
     card.hass = makeSubHass(makeHousePayload({ found: false, configured_unit_count: 0 })).hass;
@@ -74,9 +80,9 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     });
   });
 
-  it("renders rich KPIs, balance fill, thermal chips, expandable alerts, and drill-downs", async () => {
+  it("renders paired thermal chips, deduplicated cross-vent banner, expandable alerts, and maintenance/room drill-downs", async () => {
     window.history.replaceState(null, "", "/meltem-ventilation/overview");
-    const { hass, subscribeMessage } = makeSubHass(makeRichHousePayload());
+    const { hass, subscribeMessage, push } = makeSubHass(makeRichHousePayload());
     const card = mountHouse({ show_header: true, room_navigation_enabled: true }, hass);
     expect(card.hass).toBe(hass);
 
@@ -87,9 +93,21 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
       type: WS_HOUSE_SUB_TYPE,
       language: "en",
     });
-    expect(requireEl(card, "ha-card").classList.contains("tone-red")).toBe(true);
+    expect(requireEl(card, ".mv-icon-badge").classList.contains("is-error")).toBe(true);
 
-    // Balance track is aria-hidden inside interactive button; center-anchored positive half is active.
+    // Deduplicated cross-vent banner omits Studio link and room breakdown, wrapped in persistent live region.
+    expect(requireEl(card, ".mv-house-cv-live").getAttribute("role")).toBe("status");
+    expect(queryEl(card, '.mv-cross-banner [data-action="open-studio"]')).toBeNull();
+    expect(requireEl(card, ".mv-cross-banner-flow").textContent).toBe("↑ 60 · ↓ 60\u00a0m³/h");
+
+    // 4 thermal readings condense into 2 paired W · kWh chips (matching HRV style).
+    const thermalChips = queryAll<HTMLButtonElement>(card, ".mv-thermal-row button.mv-chip");
+    expect(thermalChips).toHaveLength(2);
+    expect(thermalChips[0].textContent).toContain("Heat recovery: 380\u00a0W · 14.2\u00a0kWh");
+    expect(thermalChips[1].textContent).toContain("Heat loss: 55\u00a0W · 2.1\u00a0kWh");
+
+    // Mini capacity progress bars are removed while balance track remains beneath the house SVG.
+    expect(queryEl(card, ".mv-flow-track")).toBeNull();
     expect(requireEl(card, ".mv-balance-track").getAttribute("aria-hidden")).toBe("true");
     const posFill = requireEl(card, ".mv-balance-fill.dir-positive");
     const negFill = requireEl(card, ".mv-balance-fill.dir-negative");
@@ -111,7 +129,7 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
       room_navigation_enabled: true,
       compact_alerts: true,
     });
-    alertsToggle.click(); // collapse back first
+    alertsToggle.click();
     await card.updateComplete;
     const summaryBtn = requireButton(card, ".mv-house-alerts-summary");
     expect(summaryBtn.getAttribute("aria-expanded")).toBe("false");
@@ -123,7 +141,7 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     expect(queryAll(card, ".mv-alert-row")).toHaveLength(3);
     expect(requireButton(card, ".mv-house-alerts-toggle").textContent?.trim()).toBe("Show less");
 
-    // Also test single-alert compact summary with warning and info severities + Show less collapse.
+    // Single-alert compact summaries for warning and info severities.
     const warnCard = mountCard<MeltemHouseControlCard>(
       CARD_TAG,
       { show_header: true, compact_alerts: true },
@@ -177,11 +195,10 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
       true,
     );
 
-    // Reset back to non-compact expanded mode for downstream assertions.
+    // Reset back to non-compact expanded mode for drill-down checks.
     card.setConfig({ show_header: true, room_navigation_enabled: true });
     await card.updateComplete;
 
-    // Alert action buttons have unique accessible labels and appropriate icons (nav vs more-info).
     const alertBtns = queryAll<HTMLButtonElement>(card, ".mv-house-alert-action");
     expect(alertBtns).toHaveLength(3);
     expect(alertBtns[0].getAttribute("aria-label")).toBe("Open details — Bath offline");
@@ -194,34 +211,60 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
 
     for (const btn of queryAll<HTMLButtonElement>(
       card,
-      ".mv-house-kpis button, .mv-card-header button, .mv-thermal-row button",
+      ".mv-house-kpis button, .mv-thermal-row button",
     )) {
       btn.click();
     }
+    // Header outdoor chip opens more-info; X/Y online chip navigates to maintenance when room_navigation_enabled is true.
+    const headerBtns = queryAll<HTMLButtonElement>(card, ".mv-card-header button");
+    headerBtns[0].click(); // Outdoor temp
+    headerBtns[1].click(); // 3/3 online -> maintenance
+    expect(window.location.pathname).toBe("/meltem-ventilation/maintenance");
+
+    window.history.replaceState(null, "", "/meltem-ventilation/overview");
     alertBtns[0].click();
     expect(window.location.pathname).toBe("/meltem-ventilation/room-slave-4");
     alertBtns[1].click();
     alertBtns[2].click();
     expect(window.location.pathname).toBe("/meltem-ventilation/room-slave-3");
 
-    expect(nav.events).toHaveLength(2);
+    expect(nav.events).toHaveLength(3);
     expect(moreInfo.events.map((e) => e.entityId)).toEqual(
       expect.arrayContaining([
         "sensor.meltem_hrv_w",
-        "sensor.meltem_hrv_kwh",
         "sensor.meltem_loss_w",
-        "sensor.meltem_loss_kwh",
         "sensor.meltem_total_supply",
         "sensor.meltem_total_extract",
         "sensor.meltem_total_delta",
         "sensor.living_outdoor_temp",
-        "binary_sensor.meltem_gw_conn",
         "binary_sensor.living",
       ]),
     );
+
+    // Energy-only thermal reading falls back to energy entity for more-info.
+    moreInfo.clear();
+    push(
+      makeHousePayload({
+        heat_recovery_power_w: null,
+        heat_recovery_energy_kwh: 9.5,
+        heat_loss_power_w: 40,
+        heat_loss_energy_kwh: null,
+      }),
+    );
+    await card.updateComplete;
+    const partialThermal = queryAll<HTMLButtonElement>(card, ".mv-thermal-row button.mv-chip");
+    expect(partialThermal).toHaveLength(2);
+    expect(partialThermal[0].textContent).toContain("Heat recovery: 9.5\u00a0kWh");
+    expect(partialThermal[1].textContent).toContain("Heat loss: 40\u00a0W");
+    partialThermal[0].click();
+    partialThermal[1].click();
+    expect(moreInfo.events.map((e) => e.entityId)).toEqual([
+      "sensor.meltem_hrv_kwh",
+      "sensor.meltem_loss_w",
+    ]);
   });
 
-  it("handles non-entity fallbacks, outdoor chip visibility, incomplete totals, and non-finite telemetry", async () => {
+  it("handles non-entity fallbacks, outdoor chip visibility, partial totals, fully unknown totals, and non-finite telemetry", async () => {
     const { hass, push } = makeSubHass(
       makeHousePayload({
         gateway_entities: {},
@@ -242,7 +285,7 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     );
     expect(queryEl(card, ".mv-thermal-row span.mv-chip")).not.toBeNull();
 
-    // Entity-backed outdoor chip dispatches more-info; null or NaN outdoor temp omits it.
+    // Entity-backed outdoor chip and standalone X/Y online chip dispatch more-info.
     const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
     push(
       makeHousePayload({
@@ -251,10 +294,14 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
       }),
     );
     await card.updateComplete;
-    const outdoorBtn = requireButton(card, ".mv-house-header-end button.mv-chip");
-    expect(outdoorBtn.textContent).toContain("Outdoor 7.4");
-    outdoorBtn.click();
-    expect(moreInfo.events.map((e) => e.entityId)).toEqual(["sensor.living_outdoor_temp"]);
+    const headerBtns = queryAll<HTMLButtonElement>(card, ".mv-house-header-end button.mv-chip");
+    expect(headerBtns[0].textContent).toContain("Outdoor 7.4");
+    headerBtns[0].click();
+    headerBtns[1].click();
+    expect(moreInfo.events.map((e) => e.entityId)).toEqual([
+      "sensor.living_outdoor_temp",
+      "binary_sensor.meltem_gw_conn",
+    ]);
 
     push(
       makeHousePayload({
@@ -289,21 +336,49 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     await card.updateComplete;
     expect(queryEl(card, ".mv-card-header")).toBeNull();
 
-    // Incomplete totals in DE show localized outdoor chip, missing-units tooltip, and balance more-info click.
+    // Partial outage (2 of 3 units reporting): displays partial sums + (2/3) indicator instead of blanking to —.
     card.setConfig({ show_header: true, language: "de" });
     push(
-      makeHousePayload({
-        language: "de",
-        outdoor_air_temperature: 7.4,
-        totals_complete: false,
-        total_supply_air_flow: null,
-        total_extract_air_flow: null,
-        total_airflow_balance: null,
-        unknown_units: ["Bad"],
-      }),
+      makeHouseWithUnits(
+        [
+          makeHouseUnit({
+            key: "slave_2",
+            name: "Wohnzimmer",
+            supply_air_flow: 40,
+            extract_air_flow: 35,
+          }),
+          makeHouseUnit({
+            key: "slave_3",
+            name: "Schlafzimmer",
+            supply_air_flow: 30,
+            extract_air_flow: 30,
+          }),
+          makeHouseUnit({
+            key: "slave_4",
+            name: "Bad",
+            available: false,
+            supply_air_flow: null,
+            extract_air_flow: null,
+          }),
+        ],
+        {
+          language: "de",
+          outdoor_air_temperature: 7.4,
+          totals_complete: false,
+          total_supply_air_flow: null,
+          total_extract_air_flow: null,
+          total_airflow_balance: null,
+          unknown_units: ["Bad"],
+        },
+      ),
     );
     await card.updateComplete;
-    expect(card.shadowRoot?.textContent).toContain("Unvollständig");
+    expect(requireEl(card, ".mv-flow-cell.is-supply").textContent).toContain("70");
+    expect(requireEl(card, ".mv-flow-cell.is-supply .mv-flow-partial").textContent).toBe("(2/3)");
+    expect(requireEl(card, ".mv-flow-cell.is-extract").textContent).toContain("65");
+    expect(requireEl(card, ".mv-flow-cell.is-extract .mv-flow-partial").textContent).toBe("(2/3)");
+    expect(requireEl(card, ".mv-hf-overlay").textContent).toContain("+5");
+    expect(requireEl(card, ".mv-incomplete-wrap").textContent).toContain("Unvollständig (2/3)");
     expect(requireEl(card, ".mv-house-header-end").textContent).toContain("Außen 7,4");
     const incompleteTip = requireEl<MeltemTooltip>(card, ".mv-incomplete-wrap mv-tooltip");
     expect(incompleteTip.text).toContain("Bad");
@@ -312,25 +387,47 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     requireButton(card, ".mv-incomplete-wrap button.mv-chip").click();
     expect(moreInfo.events.map((e) => e.entityId)).toEqual(["sensor.meltem_total_delta"]);
 
-    // Non-entity incomplete supply/extract cells render sr-only Unavailable text.
+    // Fully unknown totals (zero reporting units) blank to — with sr-only Unavailable text.
     card.setConfig({ show_header: true, language: "en" });
     push(
-      makeHousePayload({
-        gateway_entities: {},
-        totals_complete: false,
-        total_supply_air_flow: null,
-        total_extract_air_flow: null,
-        total_airflow_balance: null,
-      }),
+      makeHouseWithUnits(
+        [
+          makeHouseUnit({
+            key: "slave_2",
+            name: "Living",
+            supply_air_flow: null,
+            extract_air_flow: null,
+          }),
+        ],
+        {
+          gateway_entities: {},
+          totals_complete: false,
+          total_supply_air_flow: null,
+          total_extract_air_flow: null,
+          total_airflow_balance: null,
+          unknown_units: ["Living"],
+        },
+      ),
     );
     await card.updateComplete;
     expect(requireEl(card, ".mv-flow-cell .mv-sr-only").textContent).toBe("Unavailable");
+    expect(requireEl(card, ".mv-hf-stage .mv-hf-val.is-muted").textContent).toBe("—");
   });
 
-  it("gates relative room alert navigation behind room_navigation_enabled and allows absolute paths", async () => {
+  it("routes Filter due-soon, X/Y online, and gateway_offline alert to Maintenance with standalone more-info fallback", async () => {
     window.history.replaceState(null, "", "/meltem-ventilation/overview");
     const payload = makeHousePayload({
+      gateway_connected: false,
       alerts: [
+        makeAlertItem({
+          code: "gateway_offline",
+          severity: "error",
+          title: "Gateway offline",
+          detail: "No Modbus response",
+          unit_key: null,
+          entity_id: null,
+          navigation_path: null,
+        }),
         makeAlertItem({
           code: "unit_filter",
           severity: "warning",
@@ -348,28 +445,71 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
           navigation_path: "/lovelace/ventilation",
         }),
       ],
+      units: [
+        makeHouseUnit({ key: "slave_2", name: "Living", max_airflow: 100 }),
+        makeHouseUnit({
+          key: "slave_4",
+          name: "Bath",
+          max_airflow: 97,
+          days_until_filter_change: 22,
+        }),
+      ],
     });
     const card = mountHouse({ show_header: true }, makeSubHass(payload).hass);
     await vi.waitFor(() => {
       expect(queryAll(card, ".mv-house-alert-action")).toHaveLength(2);
     });
 
+    // Expand alerts so all 3 are visible.
+    requireButton(card, ".mv-house-alerts-toggle").click();
+    await card.updateComplete;
+
     const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
     const nav = captureEvents<{ replace: boolean }>(window, "location-changed");
+
+    // Standalone card (room_navigation_enabled=false):
+    // - Filter due-soon chip renders as non-interactive span (no dead click).
+    const staticFilterChip = requireEl(card, ".mv-house-header-end span.mv-chip.is-warn");
+    expect(staticFilterChip.textContent).toContain("Filter: 22 d");
+    // - Status chip falls back to gateway_connectivity more-info.
+    requireButton(card, ".mv-house-header-end button.mv-chip.is-error").click();
+    // - gateway_offline alert falls back to gateway_connectivity more-info.
     const btns = queryAll<HTMLButtonElement>(card, ".mv-house-alert-action");
-
-    // Standalone card falls back from relative room-slave-4 to hass-more-info.
     btns[0].click();
-    expect(moreInfo.events.map((e) => e.entityId)).toEqual(["binary_sensor.bath_filter"]);
-    expect(nav.events).toHaveLength(0);
-
-    // Absolute path still navigates cleanly.
+    // - Relative unit_filter alert falls back to entity more-info.
     btns[1].click();
+    // - Absolute custom path navigates directly.
+    btns[2].click();
+    expect(moreInfo.events.map((e) => e.entityId)).toEqual([
+      "binary_sensor.meltem_gw_conn",
+      "binary_sensor.meltem_gw_conn",
+      "binary_sensor.bath_filter",
+    ]);
     expect(nav.events).toHaveLength(1);
     expect(window.location.pathname).toBe("/lovelace/ventilation");
+
+    // Enabling room_navigation_enabled routes Filter chip, X/Y online chip, AND gateway_offline alert to Maintenance.
+    card.setConfig({ show_header: true, room_navigation_enabled: true });
+    await card.updateComplete;
+    nav.clear();
+    moreInfo.clear();
+
+    window.history.replaceState(null, "", "/meltem-ventilation/overview");
+    requireButton(card, ".mv-house-header-end button.mv-chip.is-warn").click();
+    expect(window.location.pathname).toBe("/meltem-ventilation/maintenance");
+
+    window.history.replaceState(null, "", "/meltem-ventilation/overview");
+    requireButton(card, ".mv-house-header-end button.mv-chip.is-error").click();
+    expect(window.location.pathname).toBe("/meltem-ventilation/maintenance");
+
+    window.history.replaceState(null, "", "/meltem-ventilation/overview");
+    queryAll<HTMLButtonElement>(card, ".mv-house-alert-action")[0].click();
+    expect(window.location.pathname).toBe("/meltem-ventilation/maintenance");
+    expect(nav.events).toHaveLength(3);
+    expect(moreInfo.events).toHaveLength(0);
   });
 
-  it("navigates to cross-ventilation studio from action and banner links and hides link for a single unit", async () => {
+  it("navigates to cross-ventilation studio from the consolidated pill and hides it for a single unit", async () => {
     window.history.replaceState(null, "", "/meltem-ventilation/overview");
     const { hass, push } = makeSubHass(makeRichHousePayload());
     const card = mountHouse(
@@ -377,28 +517,22 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
       hass,
     );
     await vi.waitFor(() => {
-      expect(queryEl(card, ".mv-house-cv-link")).not.toBeNull();
+      expect(queryEl(card, ".mv-preset-cv")).not.toBeNull();
     });
 
     const nav = captureEvents<{ replace: boolean }>(window, "location-changed");
-    requireButton(card, ".mv-house-cv-link").click();
+    requireButton(card, ".mv-preset-cv").click();
     expect(nav.events).toHaveLength(1);
     expect(window.location.pathname).toBe("/meltem-ventilation/cross-ventilation");
 
-    window.history.replaceState(null, "", "/meltem-ventilation/overview");
-    requireButton(card, '.mv-cross-banner [data-action="open-studio"]').click();
-    expect(nav.events).toHaveLength(2);
-    expect(window.location.pathname).toBe("/meltem-ventilation/cross-ventilation");
-
-    // Single configured unit hides .mv-house-cv-link even when cross_ventilation_path is configured.
+    // Single configured unit hides .mv-preset-cv even when cross_ventilation_path is configured.
     push(makeHouseWithUnits([makeHouseUnit({ key: "slave_2", name: "Living" })]));
     await card.updateComplete;
-    expect(queryEl(card, ".mv-house-cv-link")).toBeNull();
+    expect(queryEl(card, ".mv-preset-cv")).toBeNull();
   });
 
-  it("renders filter-soon chip navigation and capacity utilization tooltips cleanly", async () => {
-    window.history.replaceState(null, "", "/meltem-ventilation/overview");
-    const { hass, push } = makeSubHass(
+  it("renders capacity utilization tooltips and sublabels cleanly without mini progress bars", async () => {
+    const { hass } = makeSubHass(
       makeHousePayload({
         total_supply_air_flow: 95,
         total_extract_air_flow: 100,
@@ -424,42 +558,15 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     const extractCell = requireEl(card, ".mv-flow-cell.is-extract");
     expect(supplyCell.getAttribute("title")).toBe("32% of 297 m³/h total installed capacity");
     expect(extractCell.getAttribute("title")).toBe("34% of 297 m³/h total installed capacity");
+    expect(supplyCell.querySelector(".mv-flow-meta")?.textContent).toBe("32%");
+    expect(extractCell.querySelector(".mv-flow-meta")?.textContent).toBe("34%");
     expect(supplyCell.querySelector(".mv-sr-only")?.textContent).toBe(
       "32% of 297 m³/h total installed capacity",
     );
-
-    // Standalone card renders filter-soon chip as static span (no dead relative link).
-    const staticFilterChip = requireEl(card, ".mv-house-header-end span.mv-chip.is-warn");
-    expect(staticFilterChip.textContent).toContain("Filter: 22 d");
-    expect(staticFilterChip.getAttribute("title")).toContain("Bath (22\u00a0d)");
-
-    // Enabling room_navigation_enabled upgrades chip to a button navigating to unit/maintenance view.
-    card.setConfig({ show_header: true, room_navigation_enabled: true });
-    await card.updateComplete;
-    const nav = captureEvents<{ replace: boolean }>(window, "location-changed");
-    const navFilterBtn = requireButton(card, ".mv-house-header-end button.mv-chip.is-warn");
-    expect(navFilterBtn.textContent).toContain("Filter: 22 d");
-    navFilterBtn.click();
-    expect(nav.events).toHaveLength(1);
-    expect(window.location.pathname).toBe("/meltem-ventilation/room-slave_4");
-
-    push(
-      makeHousePayload({
-        units: [
-          makeHouseUnit({ key: "slave_2", name: "Living", days_until_filter_change: 18 }),
-          makeHouseUnit({ key: "slave_4", name: "Bath", days_until_filter_change: 22 }),
-        ],
-      }),
-    );
-    await card.updateComplete;
-    const multiBtn = requireButton(card, ".mv-house-header-end button.mv-chip.is-warn");
-    expect(multiBtn.textContent).toContain("2 filters due soon");
-    multiBtn.click();
-    expect(nav.events).toHaveLength(2);
-    expect(window.location.pathname).toBe("/meltem-ventilation/maintenance");
+    expect(queryEl(card, ".mv-flow-track")).toBeNull();
   });
 
-  it("keeps alert and error live regions persistently mounted with .is-empty and restores focus when dismissing _actionError", async () => {
+  it("keeps alert, cross-vent, and error live regions persistently mounted with .is-empty and restores focus on dismiss", async () => {
     const payload = makeHousePayload({ alerts: [] });
     const card = mountHouse(
       { show_header: true },
@@ -476,21 +583,24 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     });
     await card.updateComplete;
 
-    const alertStack = requireEl(card, '.mv-alert-stack[role="status"]');
-    expect(alertStack.classList.contains("is-empty")).toBe(true);
-
+    expect(requireEl(card, '.mv-alert-stack[role="status"]').classList.contains("is-empty")).toBe(
+      true,
+    );
+    expect(requireEl(card, '.mv-house-cv-live[role="status"]').classList.contains("is-empty")).toBe(
+      true,
+    );
     const errorLive = requireEl(card, '.mv-house-error-live[role="alert"]');
     expect(errorLive.classList.contains("is-empty")).toBe(true);
     expect(queryEl(card, ".mv-error-box")).toBeNull();
 
-    // Triggering action error activates error live region; dismissing restores focus to an enabled button.
-    requireButton(card, ".mv-house-presets-seg .mv-seg-btn").click();
+    // Triggering a preset action error activates the persistent error live region.
+    await clickPresetMenuOption(card, "Low");
     await vi.waitFor(() => {
       expect(queryEl(card, ".mv-error-box")).not.toBeNull();
     });
     expect(errorLive.classList.contains("is-empty")).toBe(false);
 
-    const closeBtn = requireButton(card, ".mv-error-box .mv-retry-btn");
+    const closeBtn = requireButton(card, '.mv-error-box [data-action="dismiss-error"]');
     closeBtn.focus();
     closeBtn.click();
     await card.updateComplete;
@@ -506,7 +616,7 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     });
   });
 
-  it("renders architectural house airflow graphic across normal, cross-vent, idle, offline, multi-card UID, and visibility-paused states", async () => {
+  it("drives architectural house airflow graphic with WAAPI FlowAnimationController across normal, cross-vent, idle, offline, multi-card UID, and visibility-paused states", async () => {
     const ioCallbacks: IntersectionObserverCallback[] = [];
     class FakeIntersectionObserver {
       constructor(cb: IntersectionObserverCallback) {
@@ -567,7 +677,7 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
       expect(queryEl(cardB, ".mv-house-kpis.is-crossvent")).not.toBeNull();
     });
 
-    // Pure-geometry SVG with zero <text> nodes and unique per-instance gradient IDs across 2 cards.
+    // Pure-geometry SVG with zero <text> nodes, unique gradient IDs, and WAAPI rates.
     const svgA = requireEl<SVGSVGElement>(cardA, ".mv-hf-svg");
     const svgB = requireEl<SVGSVGElement>(cardB, ".mv-hf-svg");
     expect(svgA.querySelectorAll("text")).toHaveLength(0);
@@ -579,15 +689,21 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     expect(gradsA[0]).not.toBe(gradsB[0]);
     expect(gradsA[1]).not.toBe(gradsB[1]);
 
-    // Active cross-ventilation shows interior streamline + compact per-side room breakdowns.
-    expect(svgA.querySelector(".mv-hf-flow-line.is-interior")).not.toBeNull();
+    // Active cross-ventilation shows arched interior streamline (no inner fanning streams), WAAPI data-mv-rate, and side breakdowns.
+    const interiorLine = requireEl(cardA, ".mv-hf-flow-line.is-interior");
+    expect(Number(interiorLine.getAttribute("data-mv-rate"))).toBeGreaterThan(0);
+    expect(svgA.querySelectorAll(".mv-hf-inner-stream")).toHaveLength(0);
     expect(requireEl(cardA, ".mv-flow-cell.is-supply .mv-flow-meta").textContent).toBe(
       "Bedroom 30 · Living 30",
     );
     expect(requireEl(cardA, ".mv-flow-cell.is-extract .mv-flow-meta").textContent).toBe("Bath 60");
-    expect(requireEl(cardA, ".mv-hf-overlay").textContent).toContain("Balanced");
+    expect(requireEl(cardA, ".mv-hf-overlay .mv-hf-dir.is-cross").textContent).toBe("Cross-vent");
 
-    // IntersectionObserver & document visibilitychange pause both the house SVG and pending status chip.
+    // Balance track sits cleanly beneath the house SVG stage (outside .mv-hf-stage).
+    expect(queryEl(cardA, ".mv-hf-stage .mv-balance-track")).toBeNull();
+    expect(queryEl(cardA, ".mv-balance-cell > .mv-balance-track")).not.toBeNull();
+
+    // IntersectionObserver & document visibilitychange pause both the house SVG/WAAPI and pending status chip.
     const pendingChip = requireEl(cardA, ".mv-pending-pulse");
     expect(svgA.classList.contains("is-paused")).toBe(false);
     expect(pendingChip.classList.contains("is-paused")).toBe(false);
@@ -626,7 +742,7 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
       }
     }
 
-    // Stopped 0/0 renders static idle arrows with zero animated flow lines.
+    // Stopped 0/0 renders static idle arrows, zero animated flow lines, hidden inner streams, and Off pill.
     push(
       makeHousePayload({
         total_supply_air_flow: 0,
@@ -637,16 +753,27 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     await cardA.updateComplete;
     expect(queryAll(cardA, ".mv-hf-flow-line")).toHaveLength(0);
     expect(queryAll(cardA, ".mv-hf-idle")).toHaveLength(2);
+    expect(requireEl(cardA, ".mv-hf-overlay .mv-hf-dir.is-off").textContent).toBe("Off");
 
-    // Incomplete totals render static idle arrows, muted dash inside the house, and tooltip outside any <button>.
+    // Fully unknown incomplete totals render static idle arrows, muted dash, and tooltip outside any <button>.
     push(
-      makeHousePayload({
-        totals_complete: false,
-        total_supply_air_flow: null,
-        total_extract_air_flow: null,
-        total_airflow_balance: null,
-        unknown_units: ["Bath"],
-      }),
+      makeHouseWithUnits(
+        [
+          makeHouseUnit({
+            key: "slave_2",
+            name: "Bath",
+            supply_air_flow: null,
+            extract_air_flow: null,
+          }),
+        ],
+        {
+          totals_complete: false,
+          total_supply_air_flow: null,
+          total_extract_air_flow: null,
+          total_airflow_balance: null,
+          unknown_units: ["Bath"],
+        },
+      ),
     );
     await cardA.updateComplete;
     expect(queryAll(cardA, ".mv-hf-flow-line")).toHaveLength(0);
@@ -703,7 +830,7 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     expect(requireEl(cardA, ".mv-hf-flow-line.is-supply").getAttribute("stroke-width")).toBe("3.1");
     expect(requireEl(cardA, ".mv-hf-flow-line.is-extract").getAttribute("stroke-width")).toBe("2");
 
-    // Fallback houseMax when units array is empty still animates active totals cleanly.
+    // Normal balanced active overview renders outer + compact inward fanning streams (4 animated paths total).
     push(
       makeHousePayload({
         units: [],
@@ -713,7 +840,9 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
       }),
     );
     await cardA.updateComplete;
-    expect(queryAll(cardA, ".mv-hf-flow-line")).toHaveLength(2);
+    expect(queryAll(cardA, ".mv-hf-flow-line")).toHaveLength(4);
+    expect(queryAll(cardA, ".mv-hf-inner-stream")).toHaveLength(2);
+    expect(requireEl(cardA, ".mv-hf-overlay .mv-hf-dir.is-balanced").textContent).toBe("Balanced");
 
     cardB.remove();
   });

@@ -61,8 +61,12 @@ export function makeResetCumulative(
 ): SystemHealthCumulativeCountersPayload {
   return makeSystemHealthCumulative({
     any_enabled: true,
+    modbus_attempts_total: 100,
     reset_button_entity_id: "button.gw_reset",
-    entities: { gateway_reset_diagnostics: "button.gw_reset" },
+    entities: {
+      gateway_modbus_attempts_total: "sensor.gw_attempts",
+      gateway_reset_diagnostics: "button.gw_reset",
+    },
     ...overrides,
   });
 }

@@ -18,7 +18,7 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 
 - **ID namespaces (strictly monotonic — never reuse retired IDs):**
   - `TD-xx` — Architecture, tooling, CI, protocol decoding, reverse-engineering
-    status, and review tasks *(next free: `TD-29`)*
+    status, and review tasks *(next free: `TD-30`)*
   - `UX-xx` — Verified user-facing UI/UX defects and layout polish *(next free:
     `UX-13`)*
   - *(Items migrated from the retired `docs/dev/TODO.md` note their former
@@ -46,30 +46,24 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 2. **Safety net from the `TD-16` lesson (`S`–`M`):** `TD-21` (end-to-end
    control-sequence tests against the mock gateway, written together with the
    `TD-16` fix), `TD-22` (mandatory hardware smoke checklist before every
-   release), and `TD-20` (flaky MBAP recovery test). Add `TD-25` (security
-   review of the HTTP/WebSocket and rendering surface) as a short, separate
-   pass.
-3. **Holistic UX review, then redesign:** `TD-19` (content and information
-   architecture of all dashboards) first, results feed the `#15` prototype;
-   `TD-23` (visual regression tests) before the `#15` implementation starts;
-   `TD-26` (accessibility audit) alongside the redesign, not afterwards.
-4. **UX defects via the redesign (`L`):** `UX-07`–`UX-12` are absorbed by
-   [IDEAS.md #15](./IDEAS.md#15-align-the-dashboard-look-more-closely-with-home-assistant-applies-to-both-repos)
-   ([plans/ui-redesign-material3.md](plans/ui-redesign-material3.md)); do not
-   fix them separately beforehand, since they touch the primitives the redesign
-   replaces.
-5. **App parity review (`M`, needs the user):** `TD-17` (side-by-side
-   feature check against the official Meltem app; best done together with
-   the `TD-16` diagnosis and as input for `TD-08`).
-6. **Cross-repo alignment (`M` analysis):** `TD-18` (deep comparison with
+   release), and `TD-20` (flaky MBAP recovery test).
+3. **Security, bus efficiency & proactive CI (`S`–`M`):** `TD-25` (security
+   review of the HTTP/WebSocket, panel permissions, frontend rendering, and
+   diagnostics redaction surface), `TD-27` (recorder/database footprint review
+   on a 6-unit installation), `TD-29` (skip unconditional polling of 7
+   disabled-by-default room diagnostic & operating-hours entities), and `TD-24`
+   (scheduled CI against Home Assistant beta/dev).
+4. **App parity review (`M`, needs the user):** `TD-17` (side-by-side
+   feature check against the official Meltem app; best done together with the
+   `TD-16` diagnosis).
+5. **Cross-repo alignment (`M` analysis):** `TD-18` (deep comparison with
    kraut-control; parallel read-only subagents, then consolidated `TD`
-   entries in both repos).
-7. **HA Core compatibility (`S`–`M`):** `TD-12` (Home Assistant `2027.1`
-   frontend/API compatibility review once `2027.1` ships); `TD-24`
-   (scheduled CI against HA beta/dev) makes this proactive.
-8. **Product & startup reviews (`S`–`M`):** `TD-08` (low-level feature
-   inventory), `TD-05` (startup timings when user measurements are
-   available), and `TD-27` (recorder/database footprint).
+   entries in both repos, including porting the shipped Material 3 tokens and
+   primitives to kraut-control `#53`).
+6. **HA Core compatibility & lower-priority hygiene (`S`–`M`):** `TD-12` (Home
+   Assistant `2027.1` frontend/API compatibility review once `2027.1` ships),
+   `TD-05` (startup timings when user measurements are available), and `TD-28`
+   (scheduled link check for docs and manufacturer references).
 
 ---
 
@@ -81,37 +75,25 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | --- | --- | --- | --- | --- | --- |
 | [`TD-05`](#td-05--slow-initialization-on-a-medium-sized-installation) | Runtime / Startup | Investigate slow initialization on medium-sized installations | `S` | Low | ex `TODO-27`; needs user timings; kraut-control `TD-44` |
 | [`TD-07`](#td-07--learn-more-about-the-gateway-and-unit-settings-schedules-etc--reverse-engineering-status) | Protocol / RE | Reverse-engineering status for gateway & unit settings (schedules etc.) | `L` | Medium | ex `TODO-32`; see `SETTING_RE_BACKLOG.md` |
-| [`TD-08`](#td-08--low-level-feature-inventory-with-ratings-applies-to-both-repos) | Product / Docs | Pending review task: low-level feature inventory with ratings | `M` | Low | ex `TODO-33`; kraut-control `TD-46` |
 | [`TD-09`](#td-09--shortcut-configuration-in-the-shadow-ranges-511xx--520xx) | Protocol / RE | Shortcut configuration in shadow ranges `511xx` / `520xx` | `S` | Low | ex `TODO-1`; RE interest only |
 | [`TD-10`](#td-10--decode-product_id) | Protocol / Discovery | Verify `116819` / decode unknown `40002 PRODUCT_ID` values | `S` | Low | ex `TODO-2`; needs `M-WRG-S` hardware data |
 | [`TD-11`](#td-11--name-the-app-programs-and-the-time-program-state) | Protocol / State | Decode app programs (`3/226`, `3/231`, `2/224`) & time-program state (`41106`) | `S`–`M` | Low | ex `TODO-8`; waits for `H-13` / `HW-13` |
 | [`TD-12`](#td-12--home-assistant-20271-compatibility-review-frontend-state-model--skeleton-overlay) | HA Core / Frontend | Home Assistant `2027.1` review (`set hass()` state model, `ha-skeleton-overlay`, API deprecations) | `S`–`M` | Low–Medium | kraut-control `TD-40` counterpart |
 | [`TD-16`](#td-16--intensive-ventilation-cannot-be-switched-off-quick-modes-have-no-effect) | Protocol / Writes | **Bug:** intensive cannot be switched off ("expected off, unit reports on"); `Low` shown as active but the unit keeps running at 80 m³/h | `S` + `M` | Medium | user report 2026-12-28; **did not occur in `v6.0.2`** (regression window `v6.0.2..main`); `HW-13` suspected |
-| [`TD-17`](#td-17--side-by-side-functional-review-against-the-official-meltem-app) | Review / Protocol | Side-by-side functional review against the official Meltem app (every app function ↔ registers ↔ HA state ↔ cards) | `M` | Low–Medium | user proposal 2026-12-28; feeds `TD-16`, `TD-08`, `TD-07`/`TD-11`, `HW-13` |
+| [`TD-17`](#td-17--side-by-side-functional-review-against-the-official-meltem-app) | Review / Protocol | Side-by-side functional review against the official Meltem app (every app function ↔ registers ↔ HA state ↔ cards) | `M` | Low–Medium | user proposal 2026-12-28; feeds `TD-16`, `TD-07`/`TD-11`, `HW-13` |
 | [`TD-18`](#td-18--cross-repo-alignment-with-kraut-control-analysis-plan) | Cross-repo / Quality | Deep cross-repo alignment analysis with kraut-control (recent changes, code, tools, CI, tests, docs): bring both to the same high standard | `M` (analysis) + `L` (follow-ups) | Low (analysis) | user request 2026-12-28; plan only, not started; kraut-control `TD-47` |
-| [`TD-19`](#td-19--holistic-ux-review-of-all-dashboards-plan-only) | Review / UX | Holistic UX review of all dashboards: question everything (information, placement, controls, clarity, missing cards, layout/content changes) | `M` | Low (review only) | user request 2026-12-28; run **before** the `#15` prototype; kraut-control `TD-48` |
 | [`TD-20`](#td-20--flaky-mbap-recovery-test-under-parallel-runs) | Tests / CI | Flaky `test_mbap_bridge_single_client_recovers_when_gateway_idle_wait_times_out`: fails under parallel `make check-changed`, passes alone | `S` | Low | seen during PR #106 |
 | [`TD-21`](#td-21--end-to-end-control-sequence-tests-against-the-mock-gateway) | Tests / Writes | End-to-end control-sequence tests against the mock gateway (intensive on → off → `Low`, off → preset, cross-vent start/stop) asserting register sequence and final state | `M` | Low | lesson from `TD-16`; complements its decode tests |
 | [`TD-22`](#td-22--mandatory-hardware-smoke-checklist-before-every-release) | Release / Process | Mandatory short hardware smoke checklist on a live gateway before **every** release, not only for Modbus changes | `S` | Low | lesson from `TD-16`; extends `RELEASING.md` §3 |
-| [`TD-23`](#td-23--visual-regression-tests-for-the-cards) | Tests / Frontend | Visual regression tests (screenshot diff against baselines) for the cards in CI | `M` | Low | safety net for `#15`; would have caught `UX-07`–`UX-12` early |
 | [`TD-24`](#td-24--scheduled-ci-against-home-assistant-beta-and-dev) | CI / HA Core | Scheduled CI run against Home Assistant beta/dev (allowed to fail, opens an issue) | `S`–`M` | Low | both repos pin exactly `homeassistant==2026.12.3`; kraut-control `TD-53` |
 | [`TD-25`](#td-25--security-review-of-the-httpwebsocket-and-rendering-surface) | Security | Security review of WebSocket commands, panel, frontend rendering, and diagnostics redaction | `S`–`M` | Low (review) | kraut-control `TD-54` |
-| [`TD-26`](#td-26--accessibility-audit-wcag-22-aa) | Frontend / a11y | Accessibility audit (WCAG 2.2 AA): keyboard, screen reader, focus, touch targets, reduced motion | `M` | Low | alongside `#15`; kraut-control `TD-55` |
 | [`TD-27`](#td-27--recorder-and-database-footprint-review) | Runtime / Recorder | Measure the recorder/database footprint (rows per day for a 6-unit install) and tune entity defaults and recorder exclusions | `S` | Low | proposal 2026-12-28; kraut-control `TD-57` |
 | [`TD-28`](#td-28--scheduled-link-check-for-docs-and-reference-sources) | Docs / CI | Scheduled link check for user docs and the manufacturer sources in `reference/` | `S` | Low | proposal 2026-12-28; kraut-control `TD-56` |
+| [`TD-29`](#td-29--skip-unconditional-polling-of-disabled-by-default-diagnostic-and-operating-hours-entities) | Runtime / Polling | Skip polling 7 disabled-by-default room diagnostic & operating-hours entities when disabled in the entity registry | `S`–`M` | Low–Medium | verified 2026-12-28 (`polling.py:72-95`; ~30 bridge-local req/min on 6 units + 2 hourly req/unit) |
 
 ### UX Defects (`UX`)
 
-*`UX-01`–`UX-06` resolved. All open items below were reported on 2026-12-28 and are absorbed by `IDEAS.md #15`.*
-
-| ID | Area | Item | Effort | Risk | Notes |
-| --- | --- | --- | --- | --- | --- |
-| [`UX-07`](#ux-07--text-and-icons-sit-optically-off-center-in-chips-and-buttons) | Primitives / Room | Text/icon vertical misalignment in chips and buttons (`Ausgeglichen`, `Manuell`, presets, `Intensiv`) | `S`–`M` | Low–Medium | likely one root cause (optical `+1px` shift); plan `V7` |
-| [`UX-08`](#ux-08--room-card-headline-shifts-when-transient-chips-appear) | Room card | Headline airflow readout jumps when transient chips appear while dragging coupled sliders | `S` | Low | layout shift |
-| [`UX-09`](#ux-09--slider-handle-does-not-reach-the-track-ends) | Slider | Handle does not reach the track ends (center should sit over the outer edge at 0/max) | `S`–`M` | Medium | conflicts with M3 handle pattern; plan `V1` |
-| [`UX-10`](#ux-10--climate-chart-legend-divider-too-close-to-the-plot) | Climate chart | Divider under the plot sits too close to the graph | `S` | Low | solved by plan `D11` |
-| [`UX-11`](#ux-11--house-card-all-units-label-detached-from-its-controls) | House card | "Alle Geräte" label detached from the preset row on desktop | `S` | Low | proximity |
-| [`UX-12`](#ux-12--house-card-custom-value-panel-too-wide-and-single-slider) | House card | "Eigener Wert" panel too wide on desktop, only one slider | `M` | Medium | plan `D9` |
+*UX-01–UX-12 resolved. No open UX defects.*
 
 ---
 
@@ -264,45 +246,6 @@ Open questions:
   (all weekdays, several points) before anything else?
 - Is contact with the manufacturer for the Modbus table of the missing
   parameters an option?
-
-### TD-08 — Low-level feature inventory with ratings (applies to both repos)
-
-- **Priority:** medium · **Effort:** `M` · **Risk:** Low · **Status:** open (user request 2026-12-27; recorded as a planned action, **not created yet**, no findings) *(formerly `TODO-33`)*
-- **Evidence:** `custom_components/meltem_ventilation/`, `frontend/src/cards/`, `docs/CONTROLS.md`, `docs/DASHBOARD.md`, `README.md`, `docs/dev/reference/`
-
-Finding:
-
-- User request: create an overview of **all features** of the integration down to
-  a low level and rate each one for usefulness, usability, potential usability
-  after improvements, whether it should be kept, and other interesting metrics.
-  The same request exists for kraut-control (`TD-46` in its
-  `docs/dev/TECHNICAL_DEBT.md`).
-- Intended granularity for meltem-ha: from top-level areas (gateway/transport,
-  unit discovery and profiles, airflow control and presets, cross-ventilation,
-  sensor and air-quality entities, heat recovery/loss estimates, filter and
-  operating-hours maintenance, diagnostics/data health, repairs, services and
-  automation triggers/conditions, dashboard strategy and cards, configuration
-  and options flows, translations) down to single entities, services, options,
-  card functions.
-- Sources for the inventory (not analyzed now): `custom_components/meltem_ventilation/`
-  (platforms, `services.yaml`, `strings.json`, translations), `frontend/src/cards/`,
-  `docs/CONTROLS.md`, `docs/DASHBOARD.md`, `README.md`, `docs/dev/reference/`,
-  [IDEAS.md](./IDEAS.md), and this file.
-- Rating dimensions proposed so far: usefulness (value to users, how often needed), usability today, potential usability after improvements, keep / simplify / merge / remove recommendation, user segment (beginner ... expert), maturity (stable / experimental / unverified on hardware), maintenance cost (code size, tests, translations, docs), risk (safety, data loss, hardware/bus load), dependencies (other features, HA versions, external hardware), discoverability (is it findable in UI and docs), test and documentation coverage, uniqueness versus plain Home Assistant, evidence of real use (own use vs. reports), and effort to improve.
-
-Assessment (score `B`): a feature map is a good base for pending
-product decisions ([IDEAS.md #5](IDEAS.md#5-dedicated-settings-dashboard-view-for-dashboard-and-device-settings)
-settings tab) and for deciding what to simplify; a rating done by one person is
-subjective, so it needs the user's correction. Effort is large unless the
-granularity is capped; risk is low (documentation only).
-
-Open questions:
-
-- Format and location of the result (table in `docs/dev/`, spreadsheet, or
-  generated from code), and the scale (S–F as used here or numeric).
-- Should the agent rate first and the user correct, or the other way round?
-- Should removal/simplification candidates be turned into entries
-  immediately?
 
 ### TD-09 — Shortcut configuration in the shadow ranges `511xx` / `520xx`
 
@@ -527,7 +470,7 @@ Next step:
 ### TD-17 — Side-by-side functional review against the official Meltem app
 
 - **Priority:** medium–high · **Effort:** `M` (prep `S`, 1–2 sessions of 2–3 h with the user, evaluation `S`–`M`) · **Risk:** Low–Medium (writes on real units via the app and HA) · **Status:** open, proposal (user idea 2026-12-28)
-- **Evidence:** [LIVE_GATEWAY_TESTS.md](LIVE_GATEWAY_TESTS.md) (safety rules, `H-4`–`H-7`, `H-11`–`H-14`, `W-9`), [APK_ANALYSIS.md](APK_ANALYSIS.md), [APP_CATALOG.md](APP_CATALOG.md), [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md), [MELTEM.md](MELTEM.md) (app tests of 2026-11-03), `tools/watch_register_changes.py`, `tools/capture_setting_family.py`, `TD-07`, `TD-08`, `TD-11`, `TD-16`, [HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105)
+- **Evidence:** [LIVE_GATEWAY_TESTS.md](LIVE_GATEWAY_TESTS.md) (safety rules, `H-4`–`H-7`, `H-11`–`H-14`, `W-9`), [APK_ANALYSIS.md](APK_ANALYSIS.md), [APP_CATALOG.md](APP_CATALOG.md), [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md), [MELTEM.md](MELTEM.md) (app tests of 2026-11-03), `tools/watch_register_changes.py`, `tools/capture_setting_family.py`, `TD-07`, `TD-11`, `TD-16`, [HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105)
 
 Finding:
 
@@ -573,7 +516,7 @@ plus the reverse direction HA → app display):
 6. **Link failure:** unit off at the mains / RF loss (`H-1`, `HW-14`): what do
    the app and HA show?
 7. **Feature gaps:** everything the app can do and the integration cannot (and
-   the other way round) goes as a gap list into `TD-08` and `IDEAS.md`.
+   the other way round) goes as a gap list into `IDEAS.md`.
 
 Guardrails: the safety rules of `LIVE_GATEWAY_TESTS.md` apply (released test
 unit, write pacing, abort criteria, snapshot/restore). **Never open the app's
@@ -586,10 +529,10 @@ Assessment (score `A-`):
 - Worth it, if scoped and recorded systematically. The app is the only
   reference for the manufacturer's intended semantics; the open bug `TD-16` and
   the hypotheses in `HW-13`/`TD-11` can only be settled with such a comparison,
-  and it produces the parity part of `TD-08` as a side effect. The largest
-  benefit is in states the integration does not model yet (override sources,
-  programs, parallel use), not in re-checking the basics already covered by
-  tests.
+  and it surfaces concrete parity gaps for `IDEAS.md` as a side effect. The
+  largest benefit is in states the integration does not model yet (override
+  sources, programs, parallel use), not in re-checking the basics already
+  covered by tests.
 - Costs: needs the user's time at the device and app; the exclusive serial
   port forces two passes; app and cloud latency make the timing fuzzy; every
   persistent setting needs a careful restore.
@@ -602,8 +545,8 @@ Next step:
 2. Session 1 (priority): items 1, 2, and 5 (also covers `TD-16`). Session 2:
    items 3, 4, and 6.
 3. Record the results under `docs/dev/measurements/<date>/` and in `MELTEM.md`,
-   turn findings into `TD`/`UX`/`HW` entries, and turn gaps into the `TD-08`
-   inventory.
+   turn findings into `TD`/`UX`/`HW` entries, and record parity gaps in
+   `IDEAS.md`.
 
 ### TD-18 — Cross-repo alignment with kraut-control (analysis plan)
 
@@ -661,8 +604,9 @@ Analysis plan (parallel, read-only subagents):
       contract and type generation, i18n generation, errors/toasts, registry,
       build pipeline.
    7. Frontend primitives & style guide: `tokens.ts`, chrome helpers,
-      `UI_STYLE_GUIDE.md` section by section (coordinate with the redesign
-      `IDEAS.md #15` / kraut-control `#53` so nothing is aligned twice).
+      `UI_STYLE_GUIDE.md` section by section (align kraut-control `#53` with
+      the shipped Material 3 tokens and primitives in
+      [plans/ui-redesign-material3.md](plans/ui-redesign-material3.md)).
    8. Frontend tests: Vitest, browser tests, CSS parity, contrast/a11y tests,
       helpers.
    9. Docs & process: README, user docs, `DEVELOPER.md`, `AGENTS.md`, backlog
@@ -705,56 +649,15 @@ Note (2026-12-28, shared developer tooling):
   submodule), a repository template (e.g. Copier) with periodic updates, or a
   drift-check script that flags diverging copies in CI.
 - Also consider the other mirrored cross-repo items as alignment inputs:
-  `TD-23`/kraut-control `TD-50` (visual regression), `TD-25`/`TD-54`
-  (security), `TD-26`/`TD-55` (accessibility), and `IDEAS.md #26`/`#62`
-  (shared design tokens and primitives).
+  kraut-control `TD-50` (visual regression, already shipped in meltem-ha),
+  `TD-25`/`TD-54` (security), kraut-control `TD-55` (WCAG 2.2 AA accessibility
+  suite, already shipped in meltem-ha), and `IDEAS.md #26`/`#62` (shared design
+  tokens and primitives).
 
 Next step:
 
 - Decide on the kraut-control audit branch (merge first or include), then
   start Phase 0/1.
-
-### TD-19 — Holistic UX review of all dashboards (plan only)
-
-- **Priority:** high (before the redesign) · **Effort:** `M` · **Risk:** Low (review only) · **Status:** open, **plan only, not started** (user request 2026-12-28; counterpart: kraut-control `TD-48`)
-- **Evidence:** `frontend/src/cards/`, `custom_components/meltem_ventilation/frontend/` (dashboard builders, `_overview_view`, `_climate_view`, `_maintenance_view`, `_room_subview`), `docs/DASHBOARD.md`, `docs/images/screenshots/`, `tools/capture_screenshots.py` (`make screenshots-debug`), `IDEAS.md #5`, `#15`, `TD-08`
-
-Finding:
-
-- User request: another holistic UX review of the dashboards in which
-  **everything may be questioned**. Are the right pieces of information
-  shown? Are they in the right place and presented correctly? Are the
-  controls easy to use, is the UI clear, are whole cards missing that should
-  be added? Should any card change in layout or content? Think it through
-  thoroughly; use subagents (user preference: Neon, xhigh).
-- Assessment (score `A-`): high leverage, because it decides *what* the
-  dashboards show before the redesign (`IDEAS.md #15`) decides *how* it looks.
-  Otherwise the redesign polishes cards that should be merged, moved, or
-  removed. **Recommended order: this review first, results feed the `#15`
-  prototype.**
-
-Proposed method:
-
-1. **Baseline:** screenshots of every view and card in Light/Dark at `360`,
-   `412`, `880`, and `1280` px and with different equipment levels (base
-   unit, `-F`, `-FC`, 1 vs. 6 units; `make screenshots-debug`), plus a card and
-   entity inventory (overlap with `TD-08`).
-2. **Parallel review agents by angle:** information audit per card (shown,
-   duplicated, missing, wrong tier); task flows (daily glance, change airflow
-   in one room / the whole house, react to a fault or due filter, start
-   cross-ventilation, check air quality/history, maintenance); control
-   usability (touch targets, feedback, write confirmation, error recovery);
-   navigation and information architecture across views (overview, climate,
-   maintenance, room subviews, cross-vent subview; `#5` settings view);
-   comparison with native HA patterns and comparable integrations; missing
-   cards.
-3. **Verification:** one agent removes duplicates and weak findings.
-4. **Report:** concrete proposals (merge/move/remove/new cards, layout and
-   content changes) for a joint review; then `UX`/`IDEAS` entries and input
-   for the `#15` prototype.
-
-Risks/costs: subjective without the user's correction; static screenshots
-miss interaction, so key flows need browser walkthroughs; time-box per view.
 
 ### TD-20 — Flaky MBAP recovery test under parallel runs
 
@@ -846,40 +749,6 @@ Proposal:
    today. Once `TD-21` exists, the checklist can shrink to what the mock
    cannot reproduce (radio timing, real firmware behavior).
 
-### TD-23 — Visual regression tests for the cards
-
-- **Priority:** medium (before the `#15` implementation) · **Effort:** `M` · **Risk:** Low · **Status:** open (proposal 2026-12-28)
-- **Evidence:** `frontend/tests/browser/` (browser tests incl.
-  `a11y_contrast`, no pixel comparison), `tools/capture_screenshots.py`,
-  `tests/tooling/test_tool_screenshots.py`, CI step
-  `check_changed --screenshot-staleness` (only flags possibly stale README
-  screenshots), `UX-07`–`UX-12`, `IDEAS.md #15`
-
-Finding:
-
-- The browser tests check behavior and contrast, and the screenshot tooling
-  produces README images, but nothing compares rendered cards against
-  approved baselines. Pixel-level defects such as `UX-07` (off-center text),
-  `UX-08` (layout shift), or `UX-09` (handle travel) are only found by eye.
-- Assessment (score `B+`): the `#15` redesign will touch every card; a
-  baseline diff makes unintended changes visible per PR and documents
-  intended ones as reviewed image updates.
-
-Proposal:
-
-1. Render each card with fixed mock data in the existing browser test
-   setup, Light/Dark, at two or three widths (e.g. `412`, `880`, `1280` px),
-   with animations disabled and fonts pinned.
-2. Compare against committed baselines with a small tolerance; upload the
-   diff images as CI artifacts on failure; update baselines only via an
-   explicit command.
-3. Set up the baselines **before** the `#15` implementation, then update them
-   deliberately per redesigned card.
-
-Risks/costs: font and antialiasing differences between local machines and
-CI (render in CI or a pinned container only); baseline churn during the
-redesign; repository size (keep images small, limit the matrix).
-
 ### TD-24 — Scheduled CI against Home Assistant beta and dev
 
 - **Priority:** medium · **Effort:** `S`–`M` · **Risk:** Low · **Status:** open (cross-repo proposal 2026-12-28; counterpart: kraut-control `TD-53`)
@@ -937,31 +806,6 @@ Proposal:
 4. Verify diagnostics redaction (serial paths, host names, gateway data; never
    the cloud range `41030..41098`).
 5. Record findings as `TD` items; add regression tests for any fix.
-
-### TD-26 — Accessibility audit (WCAG 2.2 AA)
-
-- **Priority:** medium (alongside `#15`) · **Effort:** `M` · **Risk:** Low · **Status:** open (cross-repo proposal 2026-12-28; counterpart: kraut-control `TD-55`)
-- **Evidence:** `frontend/tests/browser/a11y_contrast.browser.test.ts`
-  (contrast only), `frontend/src/cards/`, `docs/dev/UI_STYLE_GUIDE.md`,
-  `IDEAS.md #15`
-
-Finding:
-
-- Automated checks cover color contrast only. Keyboard operation of sliders,
-  chips, dialogs, and the house card, screen-reader labels and live updates,
-  focus order and visibility, touch target sizes, and reduced-motion handling
-  of the fan and airflow animations are not audited.
-- Assessment (score `B`): the `#15` redesign rebuilds all primitives, which
-  is the cheapest moment to bake accessibility in instead of retrofitting it.
-
-Proposal:
-
-1. Audit the current cards against WCAG 2.2 AA (manual keyboard and screen
-   reader pass plus an automated checker such as axe in the browser tests).
-2. Turn findings into requirements in `UI_STYLE_GUIDE.md` for the `#15`
-   primitives (roles, labels, focus ring, `24×24`/`44×44` px targets,
-   `prefers-reduced-motion`).
-3. Add automated a11y assertions per card to the browser tests.
 
 ### TD-27 — Recorder and database footprint review
 
@@ -1025,133 +869,47 @@ Proposal:
 Risks/costs: false positives from bot protection or rate limits (allowlist,
 retries, cache).
 
----
+### TD-29 — Skip unconditional polling of disabled-by-default diagnostic and operating-hours entities
 
-## Open UX Defects (`UX`)
-
-All items below were reported by the user on 2026-12-28 (screenshots in
-[plans/ui-redesign/](plans/ui-redesign/)), verified against the code, and are
-absorbed by [IDEAS.md #15](./IDEAS.md) /
-[plans/ui-redesign-material3.md](plans/ui-redesign-material3.md).
-
-### UX-07 — Text and icons sit optically off-center in chips and buttons
-
-- **Priority:** medium · **Effort:** `S`–`M` · **Risk:** Low–Medium (every pill/button) · **Status:** open, absorbed by `#15` (plan `V7`)
-- **Evidence:** `frontend/src/styles/tokens.ts` (`.mv-chip` `4px 9px 2px`, `.mv-seg-btn` `5px 10px 3px`, `<ha-icon>` `translateY(-1px)`), `frontend/src/cards/room/room-styles.ts` (local `4px 8px 2px` / `3px 7px 1px` + `translateY(-1px)`), `docs/dev/UI_STYLE_GUIDE.md` §2 "Optical vertical centering"
+- **Priority:** medium · **Effort:** `S`–`M` · **Risk:** Low–Medium (scheduler & diagnostic availability) · **Status:** open (verified 2026-12-28 during feature inventory)
+- **Evidence:** `custom_components/meltem_ventilation/polling.py` (`JOB_GROUPS`, lines `72–95`), `custom_components/meltem_ventilation/const.py` (`READ_GROUP_ENTITY_KEYS`, `OPTIONAL_DIAGNOSTIC_READ_GROUPS`, `STATUS_REFRESH_SECONDS`, `OPERATING_HOURS_REFRESH_SECONDS`), `custom_components/meltem_ventilation/modbus_client.py` (`_BRIDGE_RF_COMPONENTS`, `operating_hours`, `fan_motor_hours`), `custom_components/meltem_ventilation/sensor.py`, `custom_components/meltem_ventilation/binary_sensor.py`
 
 Finding:
 
-- Room card: in the `Ausgeglichen` chip the text and icon are not at the same
-  height; the text of the `Manuell` mode chip sits too low; the labels of the
-  preset buttons and `Intensiv` sit about 1px too low.
-- Likely one root cause: the style guide prescribes a fixed `+1px`/`-1px`
-  optical padding shift (calibrated for Roboto at 12px) **plus**
-  `translateY(-1px)` on icons. The text moves 1px down and the icon 1px up, a
-  2px delta, which matches the "icon and text not aligned" observation. For
-  larger labels (presets) or a different HA font, the fixed shift overcorrects.
-  *(Hypothesis, not yet measured.)*
+- Seven room diagnostic and operating-hours entities are disabled by default in
+  Home Assistant (`entity_registry_enabled_default=False`), yet `JOB_GROUPS` in
+  `polling.py:72–95` still schedules and executes their Modbus read groups
+  unconditionally for every configured unit:
+  - `rf_comm_status` (polled every `60 s` in the `status` group)
+  - `device_fault`, `value_error_status`, `rf_last_seen_age_seconds`, and
+    `rf_signal_strength` (polled every `60 s` in the `rf` group — 4
+    bridge-local requests/min per unit; together with `rf_comm_status`, ~30
+    bridge-local requests/min on a 6-unit installation)
+  - `operating_hours` and `fan_motor_hours` (polled every `3600 s` in the
+    `hours` group — 2 hourly requests/unit)
+- Although gateway-local RF registers do not consume 868.3 MHz radio airtime,
+  they still share the serialized Modbus gateway lock and
+  `max_requests_per_second` token bucket (`HW-2`, `HW-6`), slowing startup
+  (`TD-05`) and competing with airflow polls and user commands even when all 7
+  entities remain disabled.
+- Note that the `status` group also carries enabled entities (`error_status`,
+  `frost_protection_active`) and `hours` carries firmware reads; gating must
+  skip only disabled individual components or jobs whose entities are all
+  disabled, while preserving `TestRequestShapes` register ranges and opt-in
+  payload semantics in `system_health` and `filter_maintenance`.
 
-Next step:
+Proposal:
 
-- Measure glyph ink boxes in Chromium (screenshot pixel analysis in a browser
-  test, Light/Dark, 1×/2× DPR) and replace the fixed px shifts by
-  `text-box: trim-both cap alphabetic` with the current padding as fallback, or
-  by size-dependent offsets. Update style guide §2.
-
-### UX-08 — Room card headline shifts when transient chips appear
-
-- **Priority:** medium · **Effort:** `S` · **Risk:** Low · **Status:** open, absorbed by `#15`
-- **Evidence:** `frontend/src/cards/room/room-card.ts` `_renderHero()` (conditional inline write chip, `mv-balance-apply-btn`, `mv-balance-chip` inside `.mv-hero-readout`), `frontend/src/cards/room/room-styles.ts`
-
-Finding:
-
-- When the coupled sliders are moved, the airflow readout on the left shifts
-  over the bar, because chips are inserted conditionally into the same flex
-  row as the readout (write status, "balance" apply/delta chip) and change its
-  height or wrapping.
-
-Next step:
-
-- Give the hero row a fixed single-line slot (reserved `min-height`, no wrap;
-  chips in a fixed-width end slot or overlay). Add a Chromium regression test
-  that compares the readout's `getBoundingClientRect()` before and during the
-  preview.
-
-### UX-09 — Slider handle does not reach the track ends
-
-- **Priority:** medium · **Effort:** `S`–`M` · **Risk:** Medium (slider used in all cards) · **Status:** open, absorbed by `#15` (plan `D4`, decision `V1`)
-- **Evidence:** `frontend/src/components/airflow_slider.ts` (`_outerTrackPos()` / `_innerTrackPos()`: `(100% - var(--mv-thumb-w)) * frac + var(--mv-thumb-w) / 2`, `--mv-thumb-w: 18px`, native `<input type="range">` thumb)
-
-Finding:
-
-- The handles still do not go all the way to the left/right. Wish: at the
-  minimum, the center of the handle sits over the outer left track edge (right
-  edge analogous at the maximum).
-- Cause: a native range thumb always stays fully inside the input box, so the
-  center travels only between `thumb-w/2` and `100% - thumb-w/2`. Fill, drag
-  bubble, ticks, measured marker, and soft limit use the same math.
-- Conflict: the M3/HA control-slider pattern from the mockups places the
-  indicator *inside* the fill with an inset. Decide in the prototype (`V1`)
-  before implementing.
-
-Next step:
-
-- If `V1 = b`: widen the input box by `thumb-w/2` on both sides (negative
-  inline margins, visual track inset), adapt all position helpers and RTL, and
-  keep the hit area at the edges; browser test for the handle center at 0/max.
-
-### UX-10 — Climate chart legend divider too close to the plot
-
-- **Priority:** low · **Effort:** `S` · **Risk:** Low · **Status:** open, absorbed by `#15` (plan `D11`)
-- **Evidence:** `frontend/src/cards/climate_chart/climate-chart-styles.ts` `.mc-legend` (`border-block-start: 1px solid var(--mv-divider)`, `padding-block-start: 10px`, no `margin-block-start`)
-
-Finding:
-
-- The divider under the graph in "Lüftungs- & Klimaverlauf" sits too close to
-  the plot / x-axis labels.
-
-Next step:
-
-- Drop the divider in favor of legend chips (mockup 02) or add
-  `margin-block-start`.
-
-### UX-11 — House card "all units" label detached from its controls
-
-- **Priority:** low · **Effort:** `S` · **Risk:** Low · **Status:** open, absorbed by `#15`
-- **Evidence:** `frontend/src/cards/house/house-card.ts` (`.mv-actions-head`, label `quick_actions` = "Alle Geräte"), `frontend/src/cards/house/house-styles.ts` (`@container mv-house-card (min-width: 860px)` → `.mv-actions-block { justify-content: space-between }`)
-
-Finding:
-
-- In "Gesamtlüftung" on desktop, the "Alle Geräte" label sits at the top of
-  the action column while the preset row is pushed to the bottom, so the label
-  looks detached from what it labels (screenshot 03).
-
-Next step:
-
-- Group label and preset row (proximity), e.g. label directly above the
-  presets with the "Querlüftung" link in the same row, and center the group
-  vertically against the flow panel.
-
-### UX-12 — House card custom-value panel too wide and single slider
-
-- **Priority:** medium · **Effort:** `M` · **Risk:** Medium (bulk writes) · **Status:** open, absorbed by `#15` (plan `D9`, decision `V9`)
-- **Evidence:** `frontend/src/cards/house/house-card.ts` (`.mv-custom-panel` with one balanced `<mv-airflow-slider>`, `_applyHouseAirflow()`), `frontend/src/cards/house/house-styles.ts` (`.mv-custom-panel`, full width), `custom_components/meltem_ventilation/services.yaml` (`set_airflow` takes `supply_airflow` + `extract_airflow`)
-
-Finding:
-
-- "Alle Geräte → Eigener Wert" opens a panel that spans the full card width on
-  desktop and offers only one coupled slider, while the room cards have
-  separate supply/extract sliders with coupling.
-- The backend already supports split values per unit, so this is frontend-only.
-  Risks: units with an active `link_airflow` switch need per-unit handling (as
-  in the room card), and a house-wide imbalance means under/overpressure
-  (fireplace, cf. `IDEAS.md #10`).
-
-Next step:
-
-- Two sliders + coupling toggle (same component as the room card), coupled by
-  default, imbalance warning when split, `max-width` (about 480px) or an
-  anchored popover; tests for bulk split writes and offline filtering.
+1. Check the Home Assistant entity registry before scheduling optional
+   diagnostic/hours jobs or adding individual optional components in
+   `modbus_client.py` (mirroring how the 230 V external-input entities are
+   already gated).
+2. Trigger a targeted refresh when a user enables one of these entities in the
+   UI via the existing entity-registry listener, and stop polling it again if
+   later disabled.
+3. Add coordinator/scheduler unit tests covering disabled vs. enabled
+   transitions and verify zero regressions in `TestRequestShapes` and
+   `system_health` / `filter_maintenance` card payloads.
 
 ---
 

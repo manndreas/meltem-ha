@@ -88,7 +88,11 @@ describe("MeltemSystemHealthCard cumulative counter reset", () => {
     });
     expect(toasts.events.map((e) => e.message)).toEqual(["Cumulative diagnostic counters reset"]);
 
-    // Failure keeps confirm bar open, re-enables submit button, and emits error toast.
+    // Persistent reset-error live region is mounted empty prior to any error.
+    const resetErrorRegion = mustQuery(card, '.sh-reset-error[role="alert"]');
+    expect(resetErrorRegion.classList.contains("is-empty")).toBe(true);
+
+    // Failure keeps confirm bar open, re-enables submit button, emits error toast, and shows inline dismissible error box.
     toasts.clear();
     shouldFail = true;
     mustQuery<HTMLButtonElement>(card, ".sh-reset-trigger").click();
@@ -97,11 +101,25 @@ describe("MeltemSystemHealthCard cumulative counter reset", () => {
     submitBtn.click();
     await vi.waitFor(() => {
       expect(toasts.events.map((e) => e.message)).toEqual(["Reset failed"]);
+      expect(resetErrorRegion.classList.contains("is-empty")).toBe(false);
     });
     await card.updateComplete;
     expect(callService).toHaveBeenCalledTimes(2);
     expect(query(card, ".mv-confirm-bar")).not.toBeNull();
     expect(mustQuery<HTMLButtonElement>(card, ".sh-confirm-submit").disabled).toBe(false);
+    const inlineErrorBox = mustQuery(resetErrorRegion, ".mv-error-box");
+    expect(inlineErrorBox.textContent).toContain("Reset failed");
+
+    // Dismissing inline reset error closes it cleanly and restores focus onto confirm bar when focused inside error box.
+    const dismissBtn = mustQuery<HTMLButtonElement>(inlineErrorBox, ".mv-retry-btn");
+    expect(dismissBtn.textContent?.trim()).toBe("Close");
+    dismissBtn.focus();
+    dismissBtn.click();
+    await card.updateComplete;
+    expect(resetErrorRegion.classList.contains("is-empty")).toBe(true);
+    expect(query(resetErrorRegion, ".mv-error-box")).toBeNull();
+    await settle(card);
+    expect(card.shadowRoot?.activeElement?.classList.contains("sh-confirm-submit")).toBe(true);
   });
 
   it("supports Escape/focus on reset confirm, pending double-click guard, and fallback refresh on reset", async () => {
@@ -123,9 +141,6 @@ describe("MeltemSystemHealthCard cumulative counter reset", () => {
       expect(query(card, ".sh-reset-trigger")).not.toBeNull();
     });
     expect(callWS).toHaveBeenCalledTimes(1);
-    expect(mustQuery(card, ".mv-disclosure-body .sh-hint").textContent).toContain(
-      "No cumulative counter sensors",
-    );
 
     // Escape dismisses confirm bar and restores focus onto reset trigger.
     mustQuery<HTMLButtonElement>(card, ".sh-reset-trigger").click();
@@ -210,7 +225,7 @@ describe("MeltemSystemHealthCard cumulative counter reset", () => {
     await card.updateComplete;
     expect(query(card, ".mv-confirm-bar")).toBeNull();
 
-    // Restoring reset button; rejecting with empty object emits German fallback toast.
+    // Restoring reset button; rejecting with empty object emits German fallback toast + inline error box.
     push(withResetPayload);
     await card.updateComplete;
     mustQuery<HTMLButtonElement>(card, ".sh-reset-trigger").click();
@@ -218,7 +233,11 @@ describe("MeltemSystemHealthCard cumulative counter reset", () => {
     mustQuery<HTMLButtonElement>(card, ".sh-confirm-submit").click();
     await vi.waitFor(() => {
       expect(toasts.events.map((e) => e.message)).toContain("Unbekannter Fehler");
+      expect(mustQuery(card, ".sh-reset-error .mv-error-box").textContent).toContain(
+        "Unbekannter Fehler",
+      );
     });
+    expect(mustQuery(card, ".sh-reset-error .mv-retry-btn").textContent?.trim()).toBe("Schließen");
 
     // Disconnecting mid-flight suppresses late rejection toast cleanly.
     toasts.clear();
@@ -228,6 +247,59 @@ describe("MeltemSystemHealthCard cumulative counter reset", () => {
     pendingReset.reject(new Error("late failure"));
     await settle(card);
     expect(toasts.events).toEqual([]);
+  });
+
+  it("hides reset control when no cumulative counter sensors are enabled and clears inline error on entity removal or collapse", async () => {
+    const callService = mockCallService(async () => {
+      throw new Error("Reset timeout");
+    });
+    const noCountersPayload = makePayload({
+      cumulative: makeResetCumulative({ modbus_attempts_total: null }),
+    });
+    const { hass, push } = makeSubHass(noCountersPayload, { callService });
+    const card = mountHealthCard({ show_header: true, default_expand_diagnostics: true }, hass);
+
+    await vi.waitFor(() => {
+      expect(query(card, ".mv-disclosure-body")).not.toBeNull();
+    });
+    expect(mustQuery(card, ".mv-disclosure-body .sh-hint").textContent).toContain(
+      "No cumulative counter sensors",
+    );
+    expect(query(card, ".sh-reset-trigger")).toBeNull();
+
+    // Enabling a counter sensor reveals the reset control; failed reset shows inline error which clears when counters disappear.
+    const withCounterPayload = makePayload({
+      cumulative: makeResetCumulative({ modbus_attempts_total: 42 }),
+    });
+    push(withCounterPayload);
+    await card.updateComplete;
+    mustQuery<HTMLButtonElement>(card, ".sh-reset-trigger").click();
+    await card.updateComplete;
+    mustQuery<HTMLButtonElement>(card, ".sh-confirm-submit").click();
+    await vi.waitFor(() => {
+      expect(mustQuery(card, ".sh-reset-error .mv-error-box").textContent).toContain(
+        "Reset timeout",
+      );
+    });
+
+    // Collapsing disclosure clears inline reset error cleanly.
+    mustQuery<HTMLButtonElement>(card, ".mv-disclosure-btn").click();
+    await card.updateComplete;
+    mustQuery<HTMLButtonElement>(card, ".mv-disclosure-btn").click();
+    await card.updateComplete;
+    expect(mustQuery(card, ".sh-reset-error").classList.contains("is-empty")).toBe(true);
+
+    // Trigger inline error again, then push payload with no counters -> clears both confirm bar and inline error.
+    mustQuery<HTMLButtonElement>(card, ".sh-reset-trigger").click();
+    await card.updateComplete;
+    mustQuery<HTMLButtonElement>(card, ".sh-confirm-submit").click();
+    await vi.waitFor(() => {
+      expect(query(card, ".sh-reset-error .mv-error-box")).not.toBeNull();
+    });
+    push(noCountersPayload);
+    await card.updateComplete;
+    expect(query(card, "#sh-reset-confirm-bar")).toBeNull();
+    expect(mustQuery(card, ".sh-reset-error").classList.contains("is-empty")).toBe(true);
   });
 
   it("dismisses reset confirm bar on document-level Escape even when focus moved outside, ignoring while resetting", async () => {

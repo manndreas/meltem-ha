@@ -99,6 +99,10 @@ function _isValidRange(val: unknown): val is MeltemChartRange {
   return typeof val === "string" && _VALID_RANGES.has(val);
 }
 
+function _isValidHouseTempMode(val: unknown): val is HouseTempMode {
+  return val === "summary" || val === "rooms";
+}
+
 function _parseExternalSelectDetail(
   ev: Event,
 ): { readonly unitKey: string; readonly scroll: boolean } | null {
@@ -148,6 +152,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
   private _lastWatchKey = "";
   private _lastLang: string | null = null;
   private _metricChosenByUser = false;
+  private _hiddenSeriesInitialized = false;
   private _cachedMetaRef: ClimateHistoryMetaPayload | null = null;
   private _cachedWatchEntityIds: string[] = [];
   private _plotCache: PlotGeometry | null = null;
@@ -279,6 +284,9 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
       entity: normalizeTargetRef(raw.entity),
       default_metric: _isValidMetric(raw.default_metric) ? raw.default_metric : undefined,
       default_range: _isValidRange(raw.default_range) ? raw.default_range : undefined,
+      default_house_temp_mode: _isValidHouseTempMode(raw.default_house_temp_mode)
+        ? raw.default_house_temp_mode
+        : undefined,
       show_header: cleanOptionalBoolean(raw.show_header),
       show_unit_selector: cleanOptionalBoolean(raw.show_unit_selector),
       show_profile_badge: cleanOptionalBoolean(raw.show_profile_badge),
@@ -311,18 +319,31 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
       this._metric = nextConfig.default_metric ?? "airflow";
       this._range = nextConfig.default_range ?? "24h";
       this._humidityMode = "rh";
-      this._houseTempMode = "summary";
+      this._houseTempMode = nextConfig.default_house_temp_mode ?? "summary";
       this._metricChosenByUser = false;
+      this._hiddenSeriesInitialized = false;
       this._hiddenSeries = [];
     } else {
-      if (nextConfig.default_metric !== prevConfig.default_metric) {
+      const metricChanged = nextConfig.default_metric !== prevConfig.default_metric;
+      const tempModeChanged =
+        nextConfig.default_house_temp_mode !== prevConfig.default_house_temp_mode;
+      if (tempModeChanged) {
+        this._houseTempMode = nextConfig.default_house_temp_mode ?? "summary";
+      }
+      if (metricChanged) {
         this._metric = nextConfig.default_metric ?? "airflow";
         this._metricChosenByUser = false;
+      }
+      if (metricChanged || tempModeChanged) {
         this._hiddenSeries = defaultHiddenSeries(
           this._metric,
           this._widget.data,
           this._effectiveHouseTempMode(this._widget.data),
         );
+        if (tempModeChanged) {
+          this._plotCache = null;
+          this._scrub.clear();
+        }
       }
       if (nextConfig.default_range !== prevConfig.default_range) {
         this._range = nextConfig.default_range ?? "24h";
@@ -471,6 +492,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     this._syncEffectiveLang();
     if (!payload.found) {
       this._hiddenSeries = [];
+      this._hiddenSeriesInitialized = false;
       this._plotCache = null;
       this._scrub.clear(false);
       this._series.reset({ clearTargetKey: true });
@@ -482,6 +504,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     const avail = availableMetricsForMeta(payload);
     if (avail.length === 0) {
       this._hiddenSeries = [];
+      this._hiddenSeriesInitialized = false;
       this._plotCache = null;
       this._scrub.clear(false);
       this._series.reset({ clearTargetKey: true });
@@ -504,11 +527,13 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     }
     const effTempMode = this._effectiveHouseTempMode(payload);
     if (
+      !this._hiddenSeriesInitialized ||
       this._metric !== prevMetric ||
       this._humidityMode !== prevHumidityMode ||
       this._houseTempMode !== prevHouseTempMode
     ) {
       this._hiddenSeries = defaultHiddenSeries(this._metric, payload, effTempMode);
+      this._hiddenSeriesInitialized = true;
       this._plotCache = null;
       this._scrub.clear(false);
     } else if (this._hiddenSeries.length > 0) {
@@ -634,7 +659,8 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     this._scrub.clear();
     this._selectedTarget = nextTarget;
     this._switchingTarget = Boolean(this._widget.hass && this.isConnected);
-    this._houseTempMode = "summary";
+    this._houseTempMode = this._config.default_house_temp_mode ?? "summary";
+    this._hiddenSeriesInitialized = false;
     this._hiddenSeries = [];
     this._plotCache = null;
     this._series.reset({ clearTargetKey: true });
@@ -744,7 +770,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
             >
               <span class="mc-tab-label">
                 <ha-icon icon=${METRIC_ICONS[m]} aria-hidden="true"></ha-icon>
-                <span class="mc-tab-name">${text.metricTabLabel(m)}</span>
+                <span class="mc-tab-name">${text.metricTabLabel(m, meta)}</span>
               </span>
               <span class="mc-tab-val ${summary.text === "—" ? "is-muted" : ""}">
                 ${
@@ -902,7 +928,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
                       aria-pressed=${effTempMode === "summary" ? "true" : "false"}
                       @click=${() => this._selectHouseTempMode("summary")}
                     >
-                      ${text.t("temp_mode_summary")}
+                      <span>${text.t("temp_mode_summary")}</span>
                     </button>
                     <button
                       type="button"
@@ -910,7 +936,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
                       aria-pressed=${effTempMode === "rooms" ? "true" : "false"}
                       @click=${() => this._selectHouseTempMode("rooms")}
                     >
-                      ${text.t("temp_mode_rooms")}
+                      <span>${text.t("temp_mode_rooms")}</span>
                     </button>
                   </div>
                 `
@@ -930,7 +956,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
                       aria-pressed=${effHumMode === "rh" ? "true" : "false"}
                       @click=${() => this._selectHumidityMode("rh")}
                     >
-                      ${text.t("humidity_mode_rh")}
+                      <span>${text.t("humidity_mode_rh")}</span>
                     </button>
                     <button
                       type="button"
@@ -938,7 +964,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
                       aria-pressed=${effHumMode === "abs" ? "true" : "false"}
                       @click=${() => this._selectHumidityMode("abs")}
                     >
-                      ${text.t("humidity_mode_abs")}
+                      <span>${text.t("humidity_mode_abs")}</span>
                     </button>
                   </div>
                 `
@@ -957,7 +983,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
                   aria-pressed=${this._range === r ? "true" : "false"}
                   @click=${() => this._selectRange(r)}
                 >
-                  ${text.t(`range_${r}`)}
+                  <span>${text.t(`range_${r}`)}</span>
                 </button>
               `,
             )}

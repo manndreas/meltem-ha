@@ -4,7 +4,7 @@
 
 import type { FilterMaintenanceItemPayload } from "../../generated/ws_types.ts";
 import { formatDateTime, formatDecimal } from "../../shared/format.ts";
-import type { CardTone } from "../shared.ts";
+import type { IconBadgeTone } from "../chrome.ts";
 
 // Meltem `41027` (`days_until_filter_change`) counts down from a one-year runtime cycle.
 const _FILTER_SCALE_DAYS = 365;
@@ -50,14 +50,18 @@ export function filterUrgency(item: Readonly<FilterMaintenanceItemPayload>): Fil
   return item.available ? "unknown" : "unavailable";
 }
 
-/** Monotonic filter usage percentage (`0` new -> `100` due), or `null` when unknown/unavailable. */
+/**
+ * Filter bar fill percentage: remaining filter life (`100` fresh at 365 d ->
+ * shrinks toward `0` as replacement approaches) for `ok` / `soon`, full-width
+ * `100` alert bar when `due`, or `null` when unknown / unavailable.
+ */
 export function filterBarPercent(item: Readonly<FilterMaintenanceItemPayload>): number | null {
   if (item.filter_change_due === true) return 100;
   const days = _finiteDays(item.days_until_filter_change);
   if (days === null) return null;
   if (days <= 0) return 100;
-  const usedRatio = Math.max(0, 1 - days / _FILTER_SCALE_DAYS);
-  return Math.round(usedRatio * 100);
+  const remainingRatio = Math.min(1, Math.max(0, days / _FILTER_SCALE_DAYS));
+  return Math.round(remainingRatio * 100);
 }
 
 /** Count units in each filter urgency bucket across the maintenance list. */
@@ -91,14 +95,34 @@ export function summarizeFilters(
   return { due, soon, ok, unavailable, unknown, total: filters.length };
 }
 
-/** Map aggregate filter urgency counts to the outer `<ha-card>` status stripe tone. */
-export function filterCardTone(summary: FilterSummaryCounts): CardTone {
-  if (summary.due > 0) return "red";
-  if (summary.soon > 0) return "amber";
-  if (summary.total > 0 && summary.unavailable === summary.total) return "grey";
-  if (summary.unavailable > 0 || summary.unknown > 0) return "blue";
-  if (summary.ok > 0) return "green";
-  return "grey";
+/** Map aggregate filter urgency counts to the circular header icon badge tone. */
+export function filterBadgeTone(summary: FilterSummaryCounts): IconBadgeTone {
+  if (summary.due > 0) return "error";
+  if (summary.soon > 0) return "warn";
+  if (summary.total > 0 && summary.unavailable === summary.total) return "off";
+  if (summary.unavailable > 0 || summary.unknown > 0) return "info";
+  if (summary.ok > 0) return "primary";
+  return "off";
+}
+
+/**
+ * Return true when units span at least two distinct non-empty profiles (mixed
+ * filter kits). Uniform single-profile installations omit repeated row tags.
+ */
+export function hasMixedFilterProfiles(
+  filters: readonly Readonly<FilterMaintenanceItemPayload>[],
+): boolean {
+  let firstProfile: string | null = null;
+  for (const item of filters) {
+    const label = item.profile_label.trim();
+    if (!label) continue;
+    if (firstProfile === null) {
+      firstProfile = label;
+    } else if (label !== firstProfile) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Format operating hours as decimal years once `>= 1` year (`8,760 h`), else `null`. */

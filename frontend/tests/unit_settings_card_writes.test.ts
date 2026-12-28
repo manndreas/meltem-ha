@@ -11,6 +11,7 @@ import {
   getNumInput,
   getNumInputs,
   getSaveBtn,
+  getValidationAlert,
   mountSettingsCard,
   requireEl,
 } from "./helpers/unit_settings.ts";
@@ -53,7 +54,7 @@ describe("MeltemUnitSettingsCard editing & writes", () => {
 
     // Raise humidity_min_level to 60 (exceeds max=50) -> validation error disables Save.
     await commitInput(el, getNumInput(el, 1), "60");
-    expect(requireEl(el, '[role="alert"]').textContent).toContain("cannot exceed");
+    expect(getValidationAlert(el).textContent).toContain("cannot exceed");
     expect(getSaveBtn(el).disabled).toBe(true);
 
     // Raise humidity_max_level to 80 -> valid; clicking Save writes max FIRST, then min.
@@ -67,6 +68,20 @@ describe("MeltemUnitSettingsCard editing & writes", () => {
         "Modbus bus busy",
       );
     });
+    // Action error box mounts inside a persistent .mv-live-region directly ABOVE the Save bar (not at card top).
+    const errorBox = requireEl(el, ".mv-error-box");
+    const errorLiveRegion = errorBox.closest(".mv-live-region");
+    const saveBar = requireEl(el, ".mv-confirm-bar");
+    const saveLiveRegion = saveBar.closest(".mv-live-region");
+    const curvesGrid = requireEl(el, ".us-curves-grid");
+    expect(errorLiveRegion?.getAttribute("role")).toBe("alert");
+    expect(
+      Boolean(curvesGrid.compareDocumentPosition(errorBox) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
+    expect(
+      Boolean(errorBox.compareDocumentPosition(saveBar) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
+    expect(errorLiveRegion?.nextElementSibling).toBe(saveLiveRegion);
     expect(callService).toHaveBeenCalledTimes(2);
     expect(callService.mock.calls[0]).toEqual([
       "number",
@@ -110,7 +125,7 @@ describe("MeltemUnitSettingsCard editing & writes", () => {
     // Out-of-range edit + CO2 min > max alert + Discard button.
     await commitInput(el, getNumInput(el, 0), "95"); // humidity_starting_point out of 40..80
     await commitInput(el, getNumInput(el, 4), "90"); // co2_min_level > co2_max_level (80)
-    const alertText = requireEl(el, '[role="alert"]').textContent ?? "";
+    const alertText = getValidationAlert(el).textContent ?? "";
     expect(alertText).toContain("between 40 and 80%.");
     expect(alertText).toContain("Humidity control curve: Starting point");
     expect(alertText).toContain("CO₂");
@@ -584,7 +599,7 @@ describe("MeltemUnitSettingsCard editing & writes", () => {
     expect(el.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
   });
 
-  it("supports Enter/Escape keyboard editing, flushes pending raw edits on save, exposes aria-busy, and restores focus", async () => {
+  it("updates dirty state and SVG curve live while typing, validates invalid partials, supports Enter/Escape, exposes aria-busy, and restores focus", async () => {
     let pendingSave = createDeferred<void>();
     let failWrite = false;
     const callService = mockCallService(() => {
@@ -611,14 +626,19 @@ describe("MeltemUnitSettingsCard editing & writes", () => {
     await el.updateComplete;
     expect(el.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
 
-    // Pressing Enter commits raw typing immediately without requiring blur.
+    // Typing a valid numeric string updates _drafts, Save bar, and SVG control curve LIVE before blur or Enter.
     await typeInput(el, humStart, "68");
+    expect(requireEl(el, ".mv-confirm-bar").textContent).toContain("1 unsaved change");
+    expect(requireEl(el, "svg.us-curve-svg .us-svg-trigger").textContent?.trim()).toBe("68%");
+
+    // Pressing Enter commits raw typing cleanly without losing the draft.
     humStart.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await el.updateComplete;
     expect(requireEl(el, ".mv-confirm-bar").textContent).toContain("1 unsaved change");
 
-    // Pressing Escape while actively typing cancels only the raw keystroke and restores the draft (68).
+    // Pressing Escape while actively typing cancels only the in-flight keystroke and restores the previous draft (68).
     await typeInput(el, humStart, "99");
+    expect(getValidationAlert(el).textContent).toContain("between 40 and 80%.");
     const cancelEv = new KeyboardEvent("keydown", {
       key: "Escape",
       bubbles: true,
@@ -628,6 +648,7 @@ describe("MeltemUnitSettingsCard editing & writes", () => {
     await el.updateComplete;
     expect(cancelEv.defaultPrevented).toBe(true);
     expect(humStart.value).toBe("68");
+    expect(getValidationAlert(el).classList.contains("is-empty")).toBe(true);
 
     // Pressing Escape with modifiers or when not actively typing leaves event unhandled.
     humStart.dispatchEvent(
@@ -641,22 +662,46 @@ describe("MeltemUnitSettingsCard editing & writes", () => {
     humStart.dispatchEvent(passthroughEv);
     expect(passthroughEv.defaultPrevented).toBe(false);
 
-    // Uncommitted raw text reverting back to live baseline clears dirtyKeys cleanly with zero writes.
+    // Typing back to live baseline (60) clears dirty state and closes Save bar LIVE without blur.
     await typeInput(el, humStart, "60");
-    getSaveBtn(el).click();
+    expect(el.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+    humStart.dispatchEvent(new Event("blur"));
     await el.updateComplete;
     expect(callService).not.toHaveBeenCalled();
-    expect(el.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
 
-    // Uncommitted out-of-range raw text blocks Save instead of being silently ignored.
+    // Out-of-range typing and invalid partial strings (e.g. non-finite or badInput) show live validation feedback & block Save.
     await commitInput(el, humStart, "68");
     await typeInput(el, co2Start, "2500");
-    getSaveBtn(el).click();
-    await el.updateComplete;
-    expect(callService).not.toHaveBeenCalled();
-    expect(requireEl(el, '[role="alert"]').textContent).toContain("between 500 and 1,200\u00a0ppm");
+    expect(getValidationAlert(el).textContent).toContain("between 500 and 1,200\u00a0ppm");
+    expect(getSaveBtn(el).disabled).toBe(true);
 
-    // Discard clears drafts and restores focus to an expanded disclosure button.
+    // Non-finite numeric string (e.g. "1e999") stays in _editingRaw with live validation feedback and restores on blur.
+    await typeInput(el, co2Start, "1e999");
+    expect(co2Start.value).toBe("1e999");
+    expect(getValidationAlert(el).textContent).toContain("between 500 and 1,200\u00a0ppm");
+    expect(getSaveBtn(el).disabled).toBe(true);
+    co2Start.dispatchEvent(new Event("blur"));
+    await el.updateComplete;
+    expect(co2Start.value).toBe("800");
+    expect(getValidationAlert(el).classList.contains("is-empty")).toBe(true);
+    expect(getSaveBtn(el).disabled).toBe(false);
+
+    // Native browser badInput (value === "" with validity.badInput === true, e.g. typing "-" or "1e") triggers live validation feedback.
+    const badInputDesc = Object.getOwnPropertyDescriptor(co2Start, "validity");
+    Object.defineProperty(co2Start, "validity", {
+      configurable: true,
+      value: { badInput: true },
+    });
+    await typeInput(el, co2Start, "");
+    expect(getValidationAlert(el).textContent).toContain("between 500 and 1,200\u00a0ppm");
+    expect(getSaveBtn(el).disabled).toBe(true);
+    if (badInputDesc) {
+      Object.defineProperty(co2Start, "validity", badInputDesc);
+    } else {
+      Reflect.deleteProperty(co2Start, "validity");
+    }
+
+    // Discard clears drafts, invalid raw state, and restores focus to an expanded disclosure button.
     const discardBtn = getDiscardBtn(el);
     discardBtn.focus();
     discardBtn.click();
@@ -665,9 +710,9 @@ describe("MeltemUnitSettingsCard editing & writes", () => {
     expect(el.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
     expect(el.shadowRoot?.activeElement?.classList.contains("us-disclosure-btn")).toBe(true);
 
-    // In-flight save sets aria-busy, exposes polite live summary, disables controls, and ignores late input/change events.
+    // In-flight save sets aria-busy, mounts inside persistent polite live region, disables controls, and ignores late events.
     await commitInput(el, humStart, "66");
-    // Uncommitted empty raw text on another input is ignored during flush without blocking the valid save.
+    // Uncommitted empty raw text on another input restores its pre-edit draft without blocking the valid save.
     await typeInput(el, co2Start, "   ");
     const saveBtn = getSaveBtn(el);
     saveBtn.click();
@@ -678,8 +723,9 @@ describe("MeltemUnitSettingsCard editing & writes", () => {
       true,
     );
     const summaryEl = requireEl(el, ".us-save-summary");
-    expect(summaryEl.getAttribute("role")).toBe("status");
-    expect(summaryEl.getAttribute("aria-live")).toBe("polite");
+    const saveRegion = summaryEl.closest(".mv-live-region");
+    expect(saveRegion?.getAttribute("role")).toBe("status");
+    expect(saveRegion?.getAttribute("aria-live")).toBe("polite");
     expect(summaryEl.textContent).toContain("Saving 0/1");
 
     // Late input / change events dispatched while saving are ignored.
@@ -724,16 +770,20 @@ describe("MeltemUnitSettingsCard editing & writes", () => {
     expect(el.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
     expect(el.shadowRoot?.activeElement?.classList.contains("us-disclosure-btn")).toBe(true);
 
-    // Pressing Escape while typing into a field with null live value resets the input back to "".
+    // Pressing Escape while typing into a field with null live value resets the input back to "" and clears its live draft.
     const nullCo2Start = sampleSettings();
+    nullCo2Start.humidity_settings[0] = { ...nullCo2Start.humidity_settings[0], value: 71 };
     nullCo2Start.co2_settings[0] = { ...nullCo2Start.co2_settings[0], value: null };
     push(nullCo2Start);
     await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
     await typeInput(el, co2Start, "950");
+    expect(requireEl(el, ".mv-confirm-bar").textContent).toContain("1 unsaved change");
     co2Start.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
     );
     await el.updateComplete;
     expect(co2Start.value).toBe("");
+    expect(el.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
   });
 });

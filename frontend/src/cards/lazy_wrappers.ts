@@ -96,7 +96,7 @@ function _buildLoadErrorCard(
   retryBtn.className = "mv-lazy-retry";
   retryBtn.textContent = de ? "Erneut versuchen" : "Retry";
   retryBtn.style.cssText =
-    "appearance:none;box-sizing:border-box;margin:0;padding:6px 10px 4px;min-height:30px;border-radius:6px;border:1px solid color-mix(in srgb,var(--divider-color,rgba(127,127,127,0.24)) 84%,var(--primary-text-color,#212121));background:var(--ha-card-background,var(--card-background-color,#fff));color:var(--primary-text-color,#212121);font:inherit;font-size:12px;font-weight:600;line-height:1.2;cursor:pointer;flex-shrink:0;";
+    "appearance:none;box-sizing:border-box;margin:0;padding:5px 10px;min-height:30px;border-radius:6px;border:1px solid color-mix(in srgb,var(--divider-color,rgba(127,127,127,0.24)) 84%,var(--primary-text-color,#212121));background:var(--ha-card-background,var(--card-background-color,#fff));color:var(--primary-text-color,#212121);font:inherit;font-size:12px;font-weight:600;line-height:1.2;cursor:pointer;flex-shrink:0;";
   retryBtn.addEventListener("click", () => {
     if (onRetry()) {
       retryBtn.disabled = true;

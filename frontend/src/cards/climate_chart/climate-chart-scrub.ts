@@ -6,6 +6,7 @@
 
 import type { ReactiveController, ReactiveControllerHost } from "lit";
 
+import { EscapeController } from "../../controllers/escape.ts";
 import { type ChartPoint, findNearestPointIndex } from "./climate-chart-logic.ts";
 
 const _TOOLTIP_MARGIN_PX = 4;
@@ -50,6 +51,7 @@ interface PointerCaptureState {
 export class ChartScrubController implements ReactiveController {
   private readonly _host: ChartScrubHost;
   private readonly _isNarrowPlot: () => boolean;
+  private readonly _escape: EscapeController;
 
   private _hoverIdx: number | null = null;
   private _hoverTimeMs: number | null = null;
@@ -60,17 +62,34 @@ export class ChartScrubController implements ReactiveController {
   private _activePointerId: number | null = null;
   private _capture: PointerCaptureState | null = null;
   private _listeningDoc: Document | null = null;
+  private _listeningShadow: EventTarget | null = null;
   private _listeningWin: Window | null = null;
   private _connected: boolean;
 
   private readonly _onOutsidePointerDown = (ev: PointerEvent): void => {
     if (_isIgnoredTrustedNonPrimary(ev)) return;
-    const root = this._host.shadowRoot;
-    const plotWrap = root?.querySelector(".mc-plot-wrap") ?? null;
-    const scrubDock = root?.querySelector(".mc-scrub-dock") ?? null;
-    if (!_isInsideElement(ev, plotWrap) && !_isInsideElement(ev, scrubDock)) {
+    if (!this._isEventInsidePlotOrDock(ev)) {
       this.clear();
     }
+  };
+
+  private readonly _onOutsideFocusIn = (ev: FocusEvent): void => {
+    if (!this._isEventInsidePlotOrDock(ev)) {
+      this.clear();
+    }
+  };
+
+  private readonly _onPinnedEscape = (ev: KeyboardEvent): void => {
+    if (!this._hoverPinnedByTouch) return;
+    const root = this._host.shadowRoot;
+    const scrubDock = root?.querySelector(".mc-scrub-dock") ?? null;
+    const plotWrap = _isInsideElement(ev, scrubDock)
+      ? (root?.querySelector<HTMLElement>(".mc-plot-wrap") ?? null)
+      : null;
+    ev.preventDefault();
+    ev.stopPropagation();
+    this.clear();
+    plotWrap?.focus();
   };
 
   private readonly _onWindowResize = (): void => {
@@ -83,6 +102,7 @@ export class ChartScrubController implements ReactiveController {
     this._host = host;
     this._isNarrowPlot = isNarrowPlot;
     this._connected = typeof host.isConnected === "boolean" ? host.isConnected : true;
+    this._escape = new EscapeController(host);
     host.addController(this);
   }
 
@@ -412,11 +432,25 @@ export class ChartScrubController implements ReactiveController {
     return doc?.defaultView ?? (typeof window !== "undefined" ? window : null);
   }
 
-  private _detachOutsidePointerListener(): void {
+  private _isEventInsidePlotOrDock(ev: Event): boolean {
+    const root = this._host.shadowRoot;
+    const plotWrap = root?.querySelector(".mc-plot-wrap") ?? null;
+    const scrubDock = root?.querySelector(".mc-scrub-dock") ?? null;
+    return _isInsideElement(ev, plotWrap) || _isInsideElement(ev, scrubDock);
+  }
+
+  private _detachPinnedDocListeners(): void {
     const doc = this._listeningDoc;
-    if (!doc) return;
-    this._listeningDoc = null;
-    doc.removeEventListener("pointerdown", this._onOutsidePointerDown, true);
+    if (doc) {
+      this._listeningDoc = null;
+      doc.removeEventListener("pointerdown", this._onOutsidePointerDown, true);
+      doc.removeEventListener("focusin", this._onOutsideFocusIn, true);
+    }
+    const shadow = this._listeningShadow;
+    if (shadow) {
+      this._listeningShadow = null;
+      shadow.removeEventListener("focusin", this._onOutsideFocusIn as EventListener, true);
+    }
   }
 
   private _detachResizeListener(): void {
@@ -428,20 +462,28 @@ export class ChartScrubController implements ReactiveController {
 
   private _syncGlobalListeners(): void {
     if (!this._connected) {
-      this._detachOutsidePointerListener();
+      this._detachPinnedDocListeners();
       this._detachResizeListener();
+      this._escape.sync(this._hoverPinnedByTouch, this._onPinnedEscape);
       return;
     }
     const doc = this._resolveDocument();
+    const shadow = this._host.shadowRoot;
     if (this._hoverPinnedByTouch && doc) {
-      if (this._listeningDoc !== doc) {
-        this._detachOutsidePointerListener();
+      if (this._listeningDoc !== doc || this._listeningShadow !== shadow) {
+        this._detachPinnedDocListeners();
         doc.addEventListener("pointerdown", this._onOutsidePointerDown, true);
+        doc.addEventListener("focusin", this._onOutsideFocusIn, true);
         this._listeningDoc = doc;
+        if (shadow) {
+          shadow.addEventListener("focusin", this._onOutsideFocusIn as EventListener, true);
+          this._listeningShadow = shadow;
+        }
       }
     } else {
-      this._detachOutsidePointerListener();
+      this._detachPinnedDocListeners();
     }
+    this._escape.sync(this._hoverPinnedByTouch, this._onPinnedEscape);
 
     const win = this._hoverIdx !== null ? this._resolveWindow(doc) : null;
     if (win) {

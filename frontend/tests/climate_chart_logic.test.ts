@@ -27,6 +27,7 @@ import {
   historyFetchSourcesForMetric,
   houseTempRoomUnits,
   interpolateSeriesAtTimestamp,
+  isExhaustOnlyTempMeta,
   isHouseTemperatureView,
   isMultiRoomComparison,
   isRecorderUnavailableError,
@@ -1217,5 +1218,68 @@ describe("climate chart pure logic", () => {
     const oneSupSeries = seriesForMetric("temp", oneSupplyTwoRoom, "rh", "summary");
     expect(oneSupSeries[1].labelKey).toBe("supply");
     expect(oneSupSeries[1].entityId).toBe("sensor.living_sup_t");
+  });
+
+  it("detects exhaust-only temperature metadata cleanly across room and house scopes", () => {
+    expect(isExhaustOnlyTempMeta(null)).toBe(false);
+    expect(isExhaustOnlyTempMeta(sampleMeta({ found: false }))).toBe(false);
+    expect(isExhaustOnlyTempMeta(sampleMeta())).toBe(false);
+
+    // Plain unit with airflow + exhaust_temperature only.
+    expect(
+      isExhaustOnlyTempMeta(
+        sampleMeta({
+          entities: {
+            supply_air_flow: "sensor.bath_supply",
+            extract_air_flow: "sensor.bath_extract",
+            exhaust_temperature: "sensor.bath_exhaust",
+          },
+        }),
+      ),
+    ).toBe(true);
+
+    // Plain-only house scope with no compare units and exhaust_temperature only.
+    expect(
+      isExhaustOnlyTempMeta(
+        makeHouseClimateHistoryMeta({
+          entities: { exhaust_temperature: "sensor.house_exhaust" },
+          compare_units: [],
+        }),
+      ),
+    ).toBe(true);
+
+    // Unit with outdoor + exhaust or no temperature sensors is not exhaust-only.
+    expect(
+      isExhaustOnlyTempMeta(
+        sampleMeta({
+          entities: {
+            outdoor_air_temperature: "sensor.bath_outdoor",
+            exhaust_temperature: "sensor.bath_exhaust",
+          },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isExhaustOnlyTempMeta(
+        sampleMeta({
+          entities: { supply_air_flow: "sensor.bath_supply" },
+        }),
+      ),
+    ).toBe(false);
+
+    // House scope with climate compare units is not exhaust-only.
+    expect(
+      isExhaustOnlyTempMeta(
+        makeHouseClimateHistoryMeta({
+          compare_units: [
+            makeClimateCompareUnit({
+              key: "slave_2",
+              name: "Living",
+              entities: { extract_air_temperature: "sensor.living_ext" },
+            }),
+          ],
+        }),
+      ),
+    ).toBe(false);
   });
 });

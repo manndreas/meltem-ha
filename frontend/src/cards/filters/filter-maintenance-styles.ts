@@ -5,16 +5,31 @@
 import { css } from "lit";
 
 export const FILTER_MAINTENANCE_CARD_STYLES = css`
-  .fm-post-error {
+  .fm-post-error:not(.is-empty) {
     margin-block-end: 10px;
+  }
+
+  .fm-filter-list {
+    display: flex;
+    flex-direction: column;
   }
 
   .fm-filter-row {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 6px;
     min-width: 0;
-    padding: 10px 12px;
+    padding: 12px 6px;
+    border-block-end: 1px solid var(--mv-divider);
+  }
+
+  .fm-filter-row:first-child {
+    padding-block-start: 4px;
+  }
+
+  .fm-filter-row:last-child {
+    padding-block-end: 2px;
+    border-block-end: none;
   }
 
   .fm-filter-top {
@@ -35,9 +50,9 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     min-width: 0;
     max-width: 100%;
     min-height: 28px;
-    padding: 3px 4px;
+    padding: 3px 6px;
     margin-block: -3px;
-    margin-inline: -4px 0;
+    margin-inline: -6px 0;
     border: none;
     border-radius: var(--mv-radius-s);
     background: transparent;
@@ -49,7 +64,9 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     cursor: pointer;
     text-align: start;
     text-decoration: none;
-    transition: color var(--mv-dur-fast) var(--mv-ease-standard);
+    transition:
+      background-color var(--mv-dur-fast) var(--mv-ease-standard),
+      color var(--mv-dur-fast) var(--mv-ease-standard);
   }
 
   .fm-filter-name-text {
@@ -74,6 +91,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
   }
 
   .fm-filter-name-btn:hover:not(:disabled) {
+    background: var(--mv-state-hover);
     color: var(--mv-primary-ink);
   }
 
@@ -90,21 +108,77 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
   .fm-profile-tag {
     font-size: var(--mv-font-xs);
     font-weight: 500;
-    color: var(--secondary-text-color, #727272);
+    color: var(--mv-subtle-muted);
   }
 
-  @container (max-width: 390px) {
-    .fm-profile-tag {
-      display: none;
-    }
+  .fm-status-readout {
+    box-sizing: border-box;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 1px;
+    margin: 0;
+    margin-inline-start: auto;
+    max-width: 100%;
+    text-align: end;
+    line-height: 1.25;
+  }
+
+  button.fm-status-readout {
+    appearance: none;
+    min-width: 24px;
+    min-height: 28px;
+    padding: 3px 6px;
+    margin-block: -3px;
+    margin-inline: auto -6px;
+    border: none;
+    border-radius: var(--mv-radius-s);
+    background: transparent;
+    color: inherit;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background-color var(--mv-dur-fast) var(--mv-ease-standard);
+  }
+
+  button.fm-status-readout:hover:not(:disabled) {
+    background: var(--mv-state-hover);
+  }
+
+  button.fm-status-readout:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .fm-status-primary {
+    font-size: var(--mv-font-s);
+    font-weight: 600;
+    line-height: 1.25;
+    color: var(--primary-text-color, #212121);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .fm-status-secondary {
+    font-size: var(--mv-font-xs);
+    font-weight: 400;
+    line-height: 1.25;
+    color: var(--mv-subtle-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .fm-status-readout.is-muted {
+    min-height: 24px;
+  }
+
+  .fm-filter-top > .mv-chip {
+    margin-inline-start: auto;
   }
 
   .fm-bar-track {
     width: 100%;
     height: 6px;
     border-radius: var(--mv-radius-pill);
-    background: color-mix(in srgb, var(--primary-text-color, #212121) 8%, var(--mv-surface-card));
-    box-shadow: inset 0 0 0 1px var(--mv-border-strong);
+    background: var(--mv-surface-recessed);
     overflow: hidden;
   }
 
@@ -119,11 +193,12 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
   }
 
   .fm-bar-fill.soon {
+    min-width: 6px;
     background: var(--mv-warn-accent);
   }
 
   .fm-bar-fill.due {
-    background: var(--error-color, #e53935);
+    background: var(--mv-error-accent);
   }
 
   .fm-filter-meta {
@@ -134,7 +209,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     margin-inline: -4px;
     font-size: var(--mv-font-xs);
     line-height: 1.25;
-    color: var(--secondary-text-color, #727272);
+    color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
   }
 
@@ -160,7 +235,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     border: none;
     border-radius: var(--mv-radius-s);
     background: transparent;
-    color: var(--secondary-text-color, #727272);
+    color: var(--mv-subtle-muted);
     font-family: inherit;
     font-size: var(--mv-font-xs);
     font-weight: inherit;
@@ -183,9 +258,26 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     cursor: not-allowed;
   }
 
+  @media (pointer: coarse) {
+    button.fm-status-readout {
+      min-height: 40px;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .fm-bar-track {
+      border: 1px solid CanvasText;
+    }
+
+    .fm-bar-fill {
+      background: Highlight;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .fm-bar-fill,
     .fm-filter-name-btn,
+    .fm-status-readout,
     .fm-meta-link {
       transition: none;
     }

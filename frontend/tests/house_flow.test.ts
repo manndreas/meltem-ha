@@ -1,16 +1,19 @@
 import { render } from "lit";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   computeCrossVentPressureSummary,
   computeHouseFlowAnimationDurations,
+  computeHouseFlowAnimationRates,
   computeImbalanceStrokeWidths,
   formatCrossVentSideBreakdown,
+  HOUSE_FLOW_DASH_PERIOD,
 } from "../src/cards/house_flow/house-flow-logic.ts";
 import {
   type HouseFlowSvgOptions,
   nextHouseFlowSvgUid,
   renderHouseFlowSvg,
+  syncHouseFlowAnimations,
 } from "../src/cards/house_flow/house-flow-svg.ts";
 import { flowAnimationDurationSeconds } from "../src/shared/flow_motion.ts";
 import { makeHouseUnit } from "./helpers/fixtures.ts";
@@ -139,6 +142,52 @@ describe("shared flow motion & house-flow pure helpers", () => {
     ).toEqual({ supplyDur: 1.8, extractDur: 1.8, interiorDur: 1.8 });
   });
 
+  it("computes continuous WAAPI playback rates for active, asymmetric, one-sided, and inactive flows", () => {
+    expect(HOUSE_FLOW_DASH_PERIOD).toBe(24);
+    expect(
+      computeHouseFlowAnimationRates({
+        supplyFlow: 100,
+        extractFlow: 100,
+        supplyMax: 200,
+        extractMax: 200,
+        active: false,
+      }),
+    ).toEqual({ supplyRate: 0, extractRate: 0, interiorRate: 0 });
+
+    const balanced = computeHouseFlowAnimationRates({
+      supplyFlow: 100,
+      extractFlow: 100,
+      supplyMax: 200,
+      extractMax: 200,
+      active: true,
+    });
+    expect(balanced.supplyRate).toBeCloseTo(1.425, 3);
+    expect(balanced.extractRate).toBeCloseTo(1.425, 3);
+    expect(balanced.interiorRate).toBeCloseTo(1.425, 3);
+
+    const oneSided = computeHouseFlowAnimationRates({
+      supplyFlow: 80,
+      extractFlow: 0,
+      supplyMax: 100,
+      extractMax: 100,
+      active: true,
+    });
+    expect(oneSided.supplyRate).toBeGreaterThan(1.5);
+    expect(oneSided.extractRate).toBe(0);
+    expect(oneSided.interiorRate).toBe(0);
+
+    const asym = computeHouseFlowAnimationRates({
+      supplyFlow: 200,
+      extractFlow: 50,
+      supplyMax: 200,
+      extractMax: 100,
+      active: true,
+    });
+    expect(asym.supplyRate).toBeCloseTo(2.5, 3);
+    expect(asym.extractRate).toBeCloseTo(1.425, 3);
+    expect(asym.interiorRate).toBeCloseTo(1.425, 3);
+  });
+
   it("computes asymmetric stroke widths only when unbalanced with distinct finite flows", () => {
     expect(computeImbalanceStrokeWidths(80, 60, false)).toEqual({
       supplyWidth: 2.4,
@@ -247,7 +296,7 @@ describe("architectural house airflow SVG renderer", () => {
     expect(b).toBeGreaterThan(a);
   });
 
-  it("renders normal overview house with unobstructed body cavity, animated arrows, and zero <text> nodes", () => {
+  it("renders redesigned overview house with double roof beam, wall ducts, louvers, conditional inner streams, WAAPI tags, and zero <text> or hardcoded colors", () => {
     const uid = nextHouseFlowSvgUid();
     const svgEl = renderSvgToDom({
       uid,
@@ -262,21 +311,51 @@ describe("architectural house airflow SVG renderer", () => {
       paused: false,
     });
 
-    expect(svgEl.getAttribute("viewBox")).toBe("0 0 232 96");
+    expect(svgEl.getAttribute("viewBox")).toBe("0 0 240 110");
     expect(svgEl.getAttribute("direction")).toBe("ltr");
     expect(svgEl.getAttribute("aria-hidden")).toBe("true");
     expect(svgEl.querySelectorAll("text")).toHaveLength(0);
+    expect(svgEl.outerHTML).not.toMatch(/#[0-9a-fA-F]{3,6}\b/);
     expect(svgEl.querySelector("defs")).toBeNull();
+    expect(svgEl.querySelector(".mv-hf-roof-back")).not.toBeNull();
+    expect(svgEl.querySelector(".mv-hf-roof-front")).not.toBeNull();
+    expect(svgEl.querySelectorAll("rect.mv-hf-port")).toHaveLength(2);
+    expect(svgEl.querySelectorAll("line.mv-hf-louver")).toHaveLength(2);
     expect(svgEl.querySelector(".mv-hf-interior-halo")).toBeNull();
 
-    const supplyFlow = svgEl.querySelector(".mv-hf-flow-line.is-supply");
-    const extractFlow = svgEl.querySelector(".mv-hf-flow-line.is-extract");
-    expect(supplyFlow?.getAttribute("style")).toBe("--mv-hf-dur: 1.8s;");
-    expect(extractFlow?.getAttribute("style")).toBe("--mv-hf-dur: 1.3s;");
+    // Active normal overview shows outer + compact inward fanning streams without CSS duration styles.
+    const supplyFlows = svgEl.querySelectorAll(".mv-hf-flow-line.is-supply");
+    const extractFlows = svgEl.querySelectorAll(".mv-hf-flow-line.is-extract");
+    expect(supplyFlows).toHaveLength(2);
+    expect(extractFlows).toHaveLength(2);
+    expect(svgEl.querySelectorAll(".mv-hf-inner-stream")).toHaveLength(2);
+    for (const el of [...supplyFlows, ...extractFlows]) {
+      expect(el.getAttribute("style")).toBeNull();
+      expect(el.getAttribute("data-mv-flow-stream")).toBeTruthy();
+    }
     expect(svgEl.classList.contains("is-paused")).toBe(false);
+
+    // At 0 m³/h (idle), inward fanning streams are hidden cleanly.
+    const idleSvg = renderSvgToDom({
+      uid: nextHouseFlowSvgUid(),
+      variant: "overview",
+      crossVent: false,
+      unbalanced: false,
+      supplyDur: null,
+      extractDur: null,
+      interiorDur: null,
+      supplyWidth: 2.4,
+      extractWidth: 2.4,
+      paused: false,
+    });
+    expect(idleSvg.querySelectorAll(".mv-hf-flow-line")).toHaveLength(0);
+    expect(idleSvg.querySelectorAll(".mv-hf-inner-stream")).toHaveLength(0);
+    expect(idleSvg.querySelectorAll(".mv-hf-idle")).toHaveLength(2);
+    expect(idleSvg.querySelectorAll(".mv-hf-port.is-idle")).toHaveLength(2);
+    expect(idleSvg.querySelectorAll(".mv-hf-louver.is-idle")).toHaveLength(2);
   });
 
-  it("renders overview cross-vent house with unique gradient IDs, CSS stop classes, wash, interior streamline, and paused class", () => {
+  it("renders overview cross-vent house with unique gradient IDs, CSS stop classes, wash, arched interior streamline, no inner fanning streams, and paused class", () => {
     const uidA = nextHouseFlowSvgUid();
     const uidB = nextHouseFlowSvgUid();
     const svgA = renderSvgToDom({
@@ -305,6 +384,7 @@ describe("architectural house airflow SVG renderer", () => {
     });
 
     expect(svgA.querySelectorAll("text")).toHaveLength(0);
+    expect(svgA.querySelectorAll(".mv-hf-inner-stream")).toHaveLength(0);
     expect(svgA.classList.contains("is-paused")).toBe(true);
     expect(svgA.querySelector(`#mv-hf-grad-${uidA}`)).not.toBeNull();
     expect(svgA.querySelector(`#mv-hf-wash-${uidA}`)).not.toBeNull();
@@ -388,5 +468,46 @@ describe("architectural house airflow SVG renderer", () => {
     expect(idleSvg.querySelectorAll(".mv-hf-arrow.is-idle")).toHaveLength(2);
     expect(idleSvg.querySelectorAll(".mv-hf-port.is-idle")).toHaveLength(2);
     expect(idleSvg.querySelector(".mv-hf-chevron.is-idle")).not.toBeNull();
+  });
+
+  it("syncs WAAPI dash streams by stream attribute, tolerates unknown streams and null roots, and prunes inactive elements", () => {
+    const svgEl = renderSvgToDom({
+      uid: nextHouseFlowSvgUid(),
+      variant: "overview",
+      crossVent: true,
+      unbalanced: false,
+      supplyDur: 1.8,
+      extractDur: 1.3,
+      interiorDur: 1.8,
+      supplyWidth: 2.4,
+      extractWidth: 2.4,
+      paused: false,
+    });
+    const extraUnknown = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    extraUnknown.setAttribute("class", "mv-hf-flow-line");
+    extraUnknown.setAttribute("data-mv-flow-stream", "other");
+    svgEl.appendChild(extraUnknown);
+
+    const sync = vi.fn();
+    const prune = vi.fn();
+    syncHouseFlowAnimations(
+      svgEl,
+      { sync, prune },
+      { supplyRate: 1.2, extractRate: 1.8, interiorRate: 1.1 },
+    );
+    expect(sync).toHaveBeenCalledTimes(4);
+    expect(sync.mock.calls.map((c) => c[1])).toEqual([1.2, 1.1, 1.8, 0]);
+    expect(prune).toHaveBeenCalledTimes(1);
+
+    // Null root still prunes safely with an empty active set.
+    sync.mockClear();
+    prune.mockClear();
+    syncHouseFlowAnimations(
+      null,
+      { sync, prune },
+      { supplyRate: 1, extractRate: 1, interiorRate: 1 },
+    );
+    expect(sync).not.toHaveBeenCalled();
+    expect(prune).toHaveBeenCalledWith(new Set());
   });
 });

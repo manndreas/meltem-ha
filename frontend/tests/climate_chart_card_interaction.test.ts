@@ -403,6 +403,42 @@ describe("MeltemClimateChartCard interaction & accessibility", () => {
     await narrowEl.updateComplete;
     expect(narrowEl.shadowRoot?.querySelector(".mc-scrub-dock")).not.toBeNull();
     expect(narrowEl.shadowRoot?.querySelector(".mc-tooltip")).toBeNull();
+
+    // Touch-pinned narrow scrub dock dismisses via Escape even when focus is on .mc-scrub-dismiss,
+    // and auto-dismisses when focus moves into .mc-toolbar so reverse-tabbed controls are never obscured.
+    vi.spyOn(plot, "getBoundingClientRect").mockReturnValue(makeRect(0, 260));
+    plot.dispatchEvent(
+      new PointerEvent("pointerdown", { clientX: 120, pointerType: "touch", bubbles: true }),
+    );
+    await narrowEl.updateComplete;
+    const dismissBtn = mustQuery<HTMLButtonElement>(narrowEl.shadowRoot, ".mc-scrub-dismiss");
+    const plotFocusSpy = vi.spyOn(plot, "focus");
+    dismissBtn.focus();
+    dismissBtn.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        composed: true,
+        cancelable: true,
+      }),
+    );
+    await narrowEl.updateComplete;
+    expect(narrowEl.shadowRoot?.querySelector(".mc-scrub-dock")).toBeNull();
+    expect(plotFocusSpy).toHaveBeenCalledTimes(1);
+
+    // Re-pin via touch, then simulate reverse-Tab moving focus to a range button in .mc-toolbar.
+    plot.dispatchEvent(
+      new PointerEvent("pointerdown", { clientX: 120, pointerType: "touch", bubbles: true }),
+    );
+    await narrowEl.updateComplete;
+    expect(narrowEl.shadowRoot?.querySelector(".mc-scrub-dock.is-pinned")).not.toBeNull();
+    const toolbarBtn = mustQuery<HTMLButtonElement>(
+      narrowEl.shadowRoot,
+      ".mc-toolbar .mc-ranges .mv-seg-btn",
+    );
+    toolbarBtn.dispatchEvent(new FocusEvent("focusin", { bubbles: true, composed: true }));
+    await narrowEl.updateComplete;
+    expect(narrowEl.shadowRoot?.querySelector(".mc-scrub-dock")).toBeNull();
   });
 
   it("marks chrome states with is-chrome-state and status role, tints single-metric live icon, formats toolbar thresholds, and provides headerless recovery", async () => {

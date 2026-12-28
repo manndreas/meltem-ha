@@ -17,6 +17,7 @@ import {
 } from "./helpers/hass.ts";
 import {
   CARD_TAG,
+  clickPresetMenuOption,
   makeHouseWithUnits,
   makeRichHousePayload,
   mountHouse,
@@ -25,6 +26,7 @@ import {
   requireButton,
   requireButtonByText,
   requireEl,
+  seedCrossVentFavorites,
   WS_HOUSE_TYPE,
 } from "./helpers/house_card.ts";
 
@@ -108,7 +110,7 @@ describe("<meltem-house-control-card> outages, lifecycle & data refresh", () => 
       "Living: CRC error",
     );
 
-    // Total unit outage (available_unit_count === 0 while gateway is connected) escalates tone and disables controls.
+    // Total unit outage (available_unit_count === 0 while gateway is connected) escalates badge to error and disables controls.
     push(
       makeHousePayload({
         gateway_connected: true,
@@ -120,7 +122,7 @@ describe("<meltem-house-control-card> outages, lifecycle & data refresh", () => 
       }),
     );
     await card.updateComplete;
-    expect(requireEl(card, "ha-card").classList.contains("tone-red")).toBe(true);
+    expect(requireEl(card, ".mv-icon-badge").classList.contains("is-error")).toBe(true);
     const presetBtns = queryAll<HTMLButtonElement>(card, ".mv-preset-btn");
     expect(presetBtns.length).toBeGreaterThan(0);
     for (const btn of presetBtns) {
@@ -242,10 +244,9 @@ describe("<meltem-house-control-card> outages, lifecycle & data refresh", () => 
       makeSubHass(makeHousePayload(), { callService: batchService }).hass,
     );
     await vi.waitFor(() => {
-      expect(queryEl(card1, ".mv-house-presets-seg")).not.toBeNull();
+      expect(queryEl(card1, ".mv-preset-menu-trigger")).not.toBeNull();
     });
-    requireButton(card1, ".mv-house-presets-seg .mv-preset-btn").click();
-    await card1.updateComplete;
+    await clickPresetMenuOption(card1, "Low");
     expect(batchService).toHaveBeenCalledTimes(1);
     card1.remove();
     unit1Write.resolve();
@@ -255,7 +256,7 @@ describe("<meltem-house-control-card> outages, lifecycle & data refresh", () => 
 
     document.body.appendChild(card1);
     await card1.updateComplete;
-    expect(requireButton(card1, ".mv-house-presets-seg .mv-preset-btn").disabled).toBe(false);
+    expect(requireButton(card1, ".mv-preset-menu-trigger").disabled).toBe(false);
     card1.remove();
 
     // 2) Airflow write resolving after disconnect emits no stale toast.
@@ -289,6 +290,55 @@ describe("<meltem-house-control-card> outages, lifecycle & data refresh", () => 
     await card3.updateComplete;
     card3.remove();
     errWrite.reject(new Error("late failure"));
+    await settle();
+    expect(toasts.events).toHaveLength(0);
+
+    // 4) Cross-vent favorite resolving/rejecting after disconnect emits no stale toast.
+    seedCrossVentFavorites("entry_1", [
+      {
+        id: "fav_abort",
+        name: "Night Flush",
+        supply_units: ["slave_2"],
+        extract_units: ["slave_4"],
+        airflow: 35,
+        balance_airflow: true,
+      },
+    ]);
+    const favOk = createDeferred<void>();
+    const card4 = mountHouse(
+      { show_header: true, cross_ventilation_path: "cross-ventilation" },
+      makeSubHass(makeHousePayload({ entry_id: "entry_1" }), {
+        callService: mockCallService(() => favOk.promise),
+      }).hass,
+    );
+    await vi.waitFor(() => {
+      expect(queryEl(card4, ".mv-preset-cv")).not.toBeNull();
+    });
+    requireButton(card4, ".mv-preset-cv").click();
+    await card4.updateComplete;
+    requireButtonByText(card4, '[data-menu="cv"] .mv-menu-item', "Night Flush").click();
+    await card4.updateComplete;
+    card4.remove();
+    favOk.resolve();
+    await settle();
+    expect(toasts.events).toHaveLength(0);
+
+    const favErr = createDeferred<void>();
+    const card5 = mountHouse(
+      { show_header: true, cross_ventilation_path: "cross-ventilation" },
+      makeSubHass(makeHousePayload({ entry_id: "entry_1" }), {
+        callService: mockCallService(() => favErr.promise),
+      }).hass,
+    );
+    await vi.waitFor(() => {
+      expect(queryEl(card5, ".mv-preset-cv")).not.toBeNull();
+    });
+    requireButton(card5, ".mv-preset-cv").click();
+    await card5.updateComplete;
+    requireButtonByText(card5, '[data-menu="cv"] .mv-menu-item', "Night Flush").click();
+    await card5.updateComplete;
+    card5.remove();
+    favErr.reject(new Error("late fav fail"));
     await settle();
     expect(toasts.events).toHaveLength(0);
   });
@@ -338,7 +388,7 @@ describe("<meltem-house-control-card> outages, lifecycle & data refresh", () => 
 
     // Post-action fallback refresh failure shows error banner while keeping live KPIs visible, and Retry recovers.
     shouldFail = true;
-    requireButtonByText(card, ".mv-preset-btn", "Low").click();
+    await clickPresetMenuOption(card, "Low");
     await vi.waitFor(() => {
       expect(requireEl(card, ".mv-error-box").textContent).toContain("refresh lost");
     });
@@ -371,14 +421,13 @@ describe("<meltem-house-control-card> outages, lifecycle & data refresh", () => 
     });
 
     // Unsafe cross_ventilation_path schemes/protocol-relative URLs are rejected.
-    expect(queryEl(card, ".mv-house-cv-link")).toBeNull();
-    expect(queryEl(card, '[data-action="open-studio"]')).toBeNull();
+    expect(queryEl(card, ".mv-preset-cv")).toBeNull();
     card.setConfig({ show_header: true, cross_ventilation_path: "https://evil.example/cv" });
     await card.updateComplete;
-    expect(queryEl(card, ".mv-house-cv-link")).toBeNull();
+    expect(queryEl(card, ".mv-preset-cv")).toBeNull();
     card.setConfig({ show_header: true, cross_ventilation_path: "//evil.example/cv" });
     await card.updateComplete;
-    expect(queryEl(card, ".mv-house-cv-link")).toBeNull();
+    expect(queryEl(card, ".mv-preset-cv")).toBeNull();
 
     // Display-only setConfig (including null/array/blank inputs) must not refetch or close an open confirm bar.
     const callsAfterInit = callWS.mock.calls.length;
@@ -411,12 +460,34 @@ describe("<meltem-house-control-card> outages, lifecycle & data refresh", () => 
     });
     await settle(card);
 
+    // Fallback 1-tap Cross-vent favorite also triggers post-action WS refresh.
+    seedCrossVentFavorites(payload.entry_id, [
+      {
+        id: "fav_fallback",
+        name: "Quick Flush",
+        supply_units: ["slave_2"],
+        extract_units: ["slave_4"],
+        airflow: 35,
+        balance_airflow: true,
+      },
+    ]);
+    window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    await card.updateComplete;
+    const callsBeforeFav = callWS.mock.calls.length;
+    requireButton(card, ".mv-preset-cv").click();
+    await card.updateComplete;
+    requireButtonByText(card, '[data-menu="cv"] .mv-menu-item', "Quick Flush").click();
+    await vi.waitFor(() => {
+      expect(callWS.mock.calls.length).toBeGreaterThan(callsBeforeFav);
+    });
+    await settle(card);
+
     // Fallback partial sequential batch failure also refreshes so unit #1's updated state is reflected.
     const callsBeforePartial = callWS.mock.calls.length;
     callService.mockReset();
     callService.mockResolvedValueOnce(undefined);
     callService.mockRejectedValueOnce(new Error("unit 2 offline"));
-    requireButton(card, ".mv-house-presets-seg .mv-preset-btn").click();
+    await clickPresetMenuOption(card, "Niedrig");
     await vi.waitFor(() => {
       expect(requireEl(card, ".mv-error-box").textContent).toContain(
         "Bereits aktualisiert: Living",

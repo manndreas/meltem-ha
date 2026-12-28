@@ -32,7 +32,7 @@ import {
 } from "../src/cards/cross_vent/cross-vent-logic.ts";
 import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
 import { CROSS_VENT_CARD_I18N } from "../src/generated/i18n/cross_vent.ts";
-import { makeSeedFavorites, withLocalStorageDescriptor } from "./helpers/cross_vent.ts";
+import { withLocalStorageDescriptor } from "./helpers/cross_vent.ts";
 import {
   makeActiveCrossVentilation,
   makeCrossVentPayload as makePayload,
@@ -329,15 +329,28 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
       "offline",
     ]);
 
-    // Offline warning alone allows starting with amber card tone
+    // Offline assigned unit blocks starting with amber card tone so batch writes cannot partially fail
     const offlineOnlyPlan = computeCrossVentPlan(
       [{ ...living, available: false }, bedroom],
       { slave_2: "supply", slave_3: "extract" },
       30,
       true,
     );
-    expect(offlineOnlyPlan.canStart).toBe(true);
+    expect(offlineOnlyPlan.canStart).toBe(false);
+    expect(offlineOnlyPlan.issues.find((i) => i.kind === "offline")).toMatchObject({
+      blocking: true,
+      severity: "warning",
+      units: ["Living Room"],
+    });
     expect(computeCrossVentCardTone(payload, offlineOnlyPlan)).toBe("amber");
+    expect(
+      computeCrossVentStatusPill(
+        payload,
+        offlineOnlyPlan,
+        CROSS_VENT_CARD_I18N.en,
+        COMMON_UI_I18N.en,
+      ),
+    ).toMatchObject({ label: "Check setup", tone: "warn" });
 
     // Non-finite airflow, NaN max_airflow, 0-unit list, and whitespace device_id stay safe.
     expect(computeCrossVentPlan([], {}, Number.NaN, true)).toMatchObject({
@@ -383,25 +396,23 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     );
 
     expect(computeCrossVentCardTone(payload, okPlan)).toBe("green");
-    expect(
-      computeCrossVentStatusPill(payload, okPlan, CROSS_VENT_CARD_I18N.en, common),
-    ).toMatchObject({ label: "Ready", tone: "ok" });
+    expect(computeCrossVentStatusPill(payload, okPlan, CROSS_VENT_CARD_I18N.en, common)).toBeNull();
     expect(computeCrossVentCardTone(payload, capPlan)).toBe("amber");
-    expect(computeCrossVentStatusPill(payload, capPlan, CROSS_VENT_CARD_I18N.en, common).tone).toBe(
-      "warn",
-    );
+    expect(
+      computeCrossVentStatusPill(payload, capPlan, CROSS_VENT_CARD_I18N.en, common)?.tone,
+    ).toBe("warn");
     expect(computeCrossVentCardTone(payload, singleSideGuarded)).toBe("red");
     expect(
-      computeCrossVentStatusPill(payload, singleSideGuarded, CROSS_VENT_CARD_I18N.en, common).tone,
+      computeCrossVentStatusPill(payload, singleSideGuarded, CROSS_VENT_CARD_I18N.en, common)?.tone,
     ).toBe("warn");
 
-    // Idle empty plan -> green card tone (no resting grey stripe) & neutral "Select rooms" pill
+    // Idle empty plan -> green card tone and omitted noise status pill
     const emptyPlan = computeCrossVentPlan(payload.units, {}, 30, true);
     expect(emptyPlan.canStart).toBe(false);
     expect(computeCrossVentCardTone(payload, emptyPlan)).toBe("green");
     expect(
       computeCrossVentStatusPill(payload, emptyPlan, CROSS_VENT_CARD_I18N.en, common),
-    ).toMatchObject({ label: "Select rooms", tone: "neutral" });
+    ).toBeNull();
 
     const activeCv = makeActiveCrossVentilation({
       active: true,
@@ -429,7 +440,7 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
     const activePayload = makePayload({ active_cross_ventilation: activeCv });
     expect(computeCrossVentCardTone(activePayload, emptyPlan)).toBe("blue");
     expect(
-      computeCrossVentStatusPill(activePayload, emptyPlan, CROSS_VENT_CARD_I18N.en, common).tone,
+      computeCrossVentStatusPill(activePayload, emptyPlan, CROSS_VENT_CARD_I18N.en, common)?.tone,
     ).toBe("info");
 
     // Write failures/mismatches also elevate card tone
@@ -1112,7 +1123,7 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
       ).length,
     ).toBeLessThanOrEqual(MAX_FAVORITE_NAME_LENGTH);
 
-    // Case-insensitive disambiguation and multi-suffix skipping + non-finite airflow fallback
+    // Saving with an existing name (case-insensitive) overwrites in-place instead of spawning "(2)"
     const firstFav = createLocalFavorite(
       "Summer Night",
       units,
@@ -1122,15 +1133,27 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
       [],
     );
     expect(firstFav?.favorite.name).toBe("Summer Night");
-    const dupFav = createLocalFavorite(
+    expect(firstFav?.overwritten).toBe(false);
+    const overwrittenFav = createLocalFavorite(
       "summer night",
       units,
-      { slave_2: "supply", slave_4: "extract" },
-      40,
-      true,
+      { slave_3: "supply", slave_4: "extract" },
+      55,
+      false,
       firstFav?.next ?? [],
     );
-    expect(dupFav?.favorite.name).toBe("summer night (2)");
+    expect(overwrittenFav?.overwritten).toBe(true);
+    expect(overwrittenFav?.next).toHaveLength(1);
+    expect(overwrittenFav?.favorite).toMatchObject({
+      id: firstFav?.favorite.id,
+      name: "summer night",
+      supply_units: ["slave_3"],
+      extract_units: ["slave_4"],
+      airflow: 55,
+      balance_airflow: false,
+    });
+
+    // Default favorite names still disambiguate cleanly across numbered suffixes
     expect(
       buildDefaultFavoriteName(units, { slave_2: "supply", slave_4: "extract" }, [
         {
@@ -1141,25 +1164,30 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
           airflow: 35,
           balance_airflow: true,
         },
+        {
+          id: "f_default_2",
+          name: "Living Room → Bath (2)",
+          supply_units: ["slave_2"],
+          extract_units: ["slave_4"],
+          airflow: 35,
+          balance_airflow: true,
+        },
       ]),
-    ).toBe("Living Room → Bath (2)");
+    ).toBe("Living Room → Bath (3)");
 
-    const existingNumbered: CrossVentLocalFavorite[] = [
-      { ...makeSeedFavorites(1, "Night")[0], id: "1", name: "Night", airflow: 30 },
-      { ...makeSeedFavorites(1, "Night")[0], id: "2", name: "Night (2)", airflow: 30 },
-    ];
-    const thirdFav = createLocalFavorite(
+    // Non-finite airflow falls back to DEFAULT_CROSS_VENT_AIRFLOW on new or overwritten entries
+    const nanFallbackFav = createLocalFavorite(
       "Night",
       units,
       { slave_2: "supply", slave_3: "extract" },
       Number.NaN,
       false,
-      existingNumbered,
+      [],
     );
-    expect(thirdFav?.favorite.name).toBe("Night (3)");
-    expect(thirdFav?.favorite.airflow).toBe(30);
+    expect(nanFallbackFav?.favorite.name).toBe("Night");
+    expect(nanFallbackFav?.favorite.airflow).toBe(30);
 
-    // Validation, max cap, removeLocalFavorite, and entry_id isolation
+    // Validation, max cap, overwrite-at-cap, removeLocalFavorite, and entry_id isolation
     expect(
       createLocalFavorite("   ", units, { slave_2: "supply", slave_3: "extract" }, 35, true, []),
     ).toBeNull();
@@ -1189,6 +1217,23 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
         list,
       ),
     ).toBeNull();
+    // Overwriting an existing favorite at max capacity updates in-place without exceeding MAX_LOCAL_FAVORITES
+    const overwriteAtCap = createLocalFavorite(
+      "Fav 2",
+      units,
+      { slave_3: "supply", slave_4: "extract" },
+      45,
+      false,
+      list,
+    );
+    expect(overwriteAtCap?.overwritten).toBe(true);
+    expect(overwriteAtCap?.next).toHaveLength(MAX_LOCAL_FAVORITES);
+    expect(overwriteAtCap?.next[1]).toMatchObject({
+      id: list[1].id,
+      name: "Fav 2",
+      airflow: 45,
+      balance_airflow: false,
+    });
 
     expect(saveLocalFavorites("entry_a", list, memStorage)).toBe(true);
     expect(loadLocalFavorites("entry_a", memStorage)).toEqual(list);

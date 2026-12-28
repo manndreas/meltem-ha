@@ -493,7 +493,8 @@ def _climate_view(
                             only_climate,
                             room_navigation_enabled=allow_room_nav,
                             chart_sync_enabled=True,
-                        )
+                        ),
+                        column_span=max_columns,
                     ),
                 ]
             else:
@@ -515,7 +516,11 @@ def _climate_view(
                     ),
                 ]
         else:
-            max_columns = _grid_columns(len(climate_rooms))
+            max_columns = (
+                _grid_columns(len(climate_rooms))
+                if len(climate_rooms) <= _CLIMATE_HRV_GRID_MAX_ROOMS
+                else 2
+            )
             sections = _multi_climate_sections(
                 climate_rooms,
                 max_columns=max_columns,

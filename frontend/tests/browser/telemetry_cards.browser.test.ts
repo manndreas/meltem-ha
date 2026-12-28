@@ -73,6 +73,55 @@ function expectContrastAtLeast(
   expect(contrastRatio(fgRgb, bg), label).toBeGreaterThanOrEqual(minRatio);
 }
 
+function extractCssColor(raw: string, label: string): string {
+  const match = /(?:rgba?|color)\([^)]+\)/.exec(raw);
+  if (!match) {
+    throw new Error(`Expected CSS color inside "${raw}" (${label})`);
+  }
+  return match[0];
+}
+
+function collectRowInteractiveTargets(row: HTMLElement): HTMLElement[] {
+  const targets: HTMLElement[] = [];
+  for (const el of row.querySelectorAll<HTMLElement>(
+    "a.cm-room-link, button.cm-room-link, button.cm-val-btn",
+  )) {
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) targets.push(el);
+  }
+  for (const tip of row.querySelectorAll<HTMLElement>("mv-tooltip")) {
+    const btn = tip.shadowRoot?.querySelector<HTMLElement>("button.mv-tip-btn");
+    if (!btn) continue;
+    const r = btn.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) targets.push(btn);
+  }
+  return targets;
+}
+
+function assertNonOverlappingTargets(targets: readonly HTMLElement[], label: string): void {
+  const boxes = targets.map((el) => ({ el, rect: el.getBoundingClientRect() }));
+  for (const { el, rect } of boxes) {
+    const desc = `<${el.tagName.toLowerCase()} class="${el.className}">`;
+    expect(rect.width, `${label} ${desc} width >= 24px`).toBeGreaterThanOrEqual(24);
+    expect(rect.height, `${label} ${desc} height >= 24px`).toBeGreaterThanOrEqual(24);
+  }
+  for (let i = 0; i < boxes.length; i += 1) {
+    for (let j = i + 1; j < boxes.length; j += 1) {
+      const a = boxes[i].rect;
+      const b = boxes[j].rect;
+      const overlaps =
+        a.left < b.right - 0.5 &&
+        a.right > b.left + 0.5 &&
+        a.top < b.bottom - 0.5 &&
+        a.bottom > b.top + 0.5;
+      expect(
+        overlaps,
+        `${label}: targets <${boxes[i].el.className}> and <${boxes[j].el.className}> must not overlap`,
+      ).toBe(false);
+    }
+  }
+}
+
 function readStringList(value: unknown): string[] {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string")
@@ -227,7 +276,9 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         const extArrow = requireEl<SVGElement>(root, ".mv-hrv-arrow.is-extract:not(.is-entry)");
         expect(parseRgba(getComputedStyle(extArrow).stroke)[3]).toBeGreaterThan(0);
         const node = requireEl(root, ".mv-hrv-node-extract");
-        expect(parseRgba(getComputedStyle(node).borderInlineStartColor)[3]).toBeGreaterThan(0);
+        expect(parseRgba(getComputedStyle(node).backgroundColor)[3]).toBeGreaterThan(0);
+        const nodeIcon = requireEl(node, ".mv-hrv-node-head-main ha-icon");
+        expect(parseRgba(getComputedStyle(nodeIcon).color)[3]).toBeGreaterThan(0);
       },
     );
 
@@ -274,7 +325,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       expect(root.querySelectorAll(".mv-hrv-stream-flow")).toHaveLength(2);
       assertNoOverflow(haCard, `hrv@${sc.hostWidth}`);
 
-      // Verify Light & Dark WCAG 2.1 AA contrast on stream borders, SVG stops/arrows, drill chevrons, and core badge
+      // Verify Light & Dark WCAG 2.1 AA contrast on tonal stream nodes, SVG stops/arrows, and core badge
       if (sc.width === 360 && !sc.rtl) {
         const mode = sc.dark ? "Dark" : "Light";
         const boxBg = compositeCssOver(
@@ -311,18 +362,15 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         expect(nodes, `${mode} HRV schematic nodes`).toHaveLength(4);
         for (const node of nodes) {
           const st = getComputedStyle(node);
+          expect(st.borderTopStyle, `${mode} tonal HRV node is borderless`).toBe("none");
           const nodeBg = compositeCssOver(st.backgroundColor, cardBg);
+          const iconSt = getComputedStyle(requireEl(node, ".mv-hrv-node-head-main ha-icon"));
           expectContrastAtLeast(
-            st.borderInlineStartColor,
-            cardBg,
-            3.0,
-            `${mode} node start stripe vs card`,
-          );
-          expectContrastAtLeast(
-            st.borderInlineStartColor,
+            iconSt.color,
             nodeBg,
             3.0,
-            `${mode} node start stripe vs node`,
+            `${mode} node stream icon`,
+            parseComputedOpacity(iconSt.opacity),
           );
           const headSt = getComputedStyle(requireEl(node, ".mv-hrv-node-head"));
           expectContrastAtLeast(
@@ -332,11 +380,18 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
             `${mode} node head text`,
             parseComputedOpacity(headSt.opacity),
           );
-          const drill = requireEl(node, ".mv-drill-icon", `${mode} node drill chevron`);
-          const drillSt = getComputedStyle(drill);
-          const drillOp = parseComputedOpacity(drillSt.opacity);
-          expect(drillOp, `${mode} node drill chevron opacity`).toBeGreaterThanOrEqual(0.75);
-          expectContrastAtLeast(drillSt.color, nodeBg, 3.0, `${mode} node drill chevron`, drillOp);
+          const tempSt = getComputedStyle(requireEl(node, ".mv-hrv-node-temp"));
+          expectContrastAtLeast(
+            tempSt.color,
+            nodeBg,
+            4.5,
+            `${mode} node temp text`,
+            parseComputedOpacity(tempSt.opacity),
+          );
+          expect(
+            node.querySelector(".mv-drill-icon"),
+            `${mode} tonal HRV node omits drill chevron`,
+          ).toBeNull();
         }
 
         const coreBadge = requireEl(root, ".mv-hrv-core-badge.is-good");
@@ -359,8 +414,9 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       }
 
       if (sc.width === 360 && !sc.dark && !sc.rtl) {
+        expect(root.querySelector(".mv-hrv-core-badge mv-tooltip")).toBeNull();
         const tooltips = Array.from(root.querySelectorAll<MeltemTooltip>("mv-tooltip"));
-        expect(tooltips.length).toBeGreaterThanOrEqual(2);
+        expect(tooltips.length).toBeGreaterThanOrEqual(1);
         let kpiTooltipCount = 0;
         for (const tip of tooltips) {
           const btn = requireEl<HTMLButtonElement>(
@@ -379,7 +435,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
           await tip.updateComplete;
           expect(tip.hasAttribute("data-open")).toBe(false);
         }
-        expect(kpiTooltipCount).toBeGreaterThanOrEqual(1);
+        expect(kpiTooltipCount).toBe(1);
       }
 
       cleanup();
@@ -409,12 +465,13 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         expect(root.querySelector(".mv-hrv-svg")?.classList.contains("is-narrow")).toBe(true);
       });
       assertNoOverflow(haCard, `hrv-3col@${hostWidth}`);
-      expect(
-        requireEl(root, "button.mv-hrv-unit-pill").getBoundingClientRect().height,
-      ).toBeGreaterThanOrEqual(24);
-      expect(
-        requireEl(root, "button.mv-hrv-chart-btn").getBoundingClientRect().height,
-      ).toBeGreaterThanOrEqual(24);
+      expect(requireEl(root, ".mv-card-title").textContent).toContain("Schlafzimmer Obergeschoss");
+      const navRect = requireEl(root, "button.mv-hrv-nav-btn").getBoundingClientRect();
+      expect(navRect.width).toBeGreaterThanOrEqual(24);
+      expect(navRect.height).toBeGreaterThanOrEqual(24);
+      const chartBtnRect = requireEl(root, "button.mv-hrv-chart-btn").getBoundingClientRect();
+      expect(chartBtnRect.width).toBeGreaterThanOrEqual(24);
+      expect(chartBtnRect.height).toBeGreaterThanOrEqual(24);
       cleanup();
     }
   });
@@ -456,8 +513,11 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         const sel = requireEl<HTMLSelectElement>(root, "select.mv-select.mc-unit-select");
         expect(parseRgba(getComputedStyle(sel).borderTopColor)[3]).toBeGreaterThan(0);
         const activeTab = requireEl(root, ".mc-tab.is-active");
-        expect(parseRgba(getComputedStyle(activeTab).borderTopColor)[3]).toBeGreaterThan(0);
-        expect(parseRgba(getComputedStyle(activeTab).backgroundColor)[3]).toBeGreaterThan(0);
+        const activeTabSt = getComputedStyle(activeTab);
+        expect(parseRgba(activeTabSt.backgroundColor)[3]).toBeGreaterThan(0);
+        expect(
+          parseRgba(extractCssColor(activeTabSt.boxShadow, "unstyled active tab ring"))[3],
+        ).toBeGreaterThan(0);
         const swatch = requireEl(root, ".mc-swatch-area");
         expect(parseRgba(getComputedStyle(swatch).borderTopColor)[3]).toBeGreaterThan(0);
       },
@@ -581,22 +641,29 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         }
       }
 
-      // Light & Dark WCAG 2.1 AA contrast checks for tabs, axes, legend (active + hidden), and area swatches
+      // Light & Dark WCAG 2.1 AA contrast checks for tabs, floating plot, axes, tonal legend chips, and area swatches
       if ((width === 360 || width === 760) && !rtl) {
         const activeTab = requireEl(root, ".mc-tab.is-active");
         const activeTabSt = getComputedStyle(activeTab);
+        expect(activeTabSt.borderTopStyle, `${mode} .mc-tab.is-active uses inset ring`).toBe(
+          "none",
+        );
         const activeTabBg = compositeCssOver(activeTabSt.backgroundColor, cardBg);
-        expectContrastAtLeast(
-          activeTabSt.borderTopColor,
-          cardBg,
-          3.0,
-          `${mode} .mc-tab.is-active border vs card`,
+        const activeTabRingColor = extractCssColor(
+          activeTabSt.boxShadow,
+          `${mode} .mc-tab.is-active inset ring`,
         );
         expectContrastAtLeast(
-          activeTabSt.borderTopColor,
+          activeTabRingColor,
+          cardBg,
+          3.0,
+          `${mode} .mc-tab.is-active ring vs card`,
+        );
+        expectContrastAtLeast(
+          activeTabRingColor,
           activeTabBg,
           3.0,
-          `${mode} .mc-tab.is-active border vs tint`,
+          `${mode} .mc-tab.is-active ring vs tint`,
         );
         const activeIconSt = getComputedStyle(requireEl(activeTab, ".mc-tab-label ha-icon"));
         expectContrastAtLeast(
@@ -621,6 +688,13 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
           parseComputedOpacity(inactiveLblSt.opacity),
         );
 
+        // Borderless floating plot sits directly on card surface without box border or tinted fill
+        const plotSvgSt = getComputedStyle(svg);
+        expect(plotSvgSt.borderTopStyle, `${mode} .mc-plot-svg is borderless`).toBe("none");
+        expect(parseRgba(plotSvgSt.backgroundColor)[3], `${mode} .mc-plot-svg is transparent`).toBe(
+          0,
+        );
+
         for (const cls of [".mc-y-unit", ".mc-y-tick", ".mc-x-axis"] as const) {
           const elSt = getComputedStyle(requireEl(root, cls));
           expectContrastAtLeast(
@@ -640,12 +714,32 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
           `${mode} .mc-swatch-area border`,
         );
 
+        // Tonal legend chips sit cleanly below the X-axis with no top divider rule
+        const legendEl = requireEl(root, ".mc-legend");
+        const legendSt = getComputedStyle(legendEl);
+        expect(legendSt.borderTopStyle, `${mode} .mc-legend has no top divider`).toBe("none");
+        expect(legendSt.borderTopWidth, `${mode} .mc-legend top border width`).toBe("0px");
+
         const legBtns = Array.from(root.querySelectorAll<HTMLButtonElement>("button.mc-leg-btn"));
         expect(legBtns.length, `${mode} legend toggle buttons`).toBeGreaterThanOrEqual(2);
         const activeLegSt = getComputedStyle(legBtns[0]);
+        expect(activeLegSt.borderTopStyle, `${mode} active legend chip borderless`).toBe("none");
+        expect(
+          Number.parseFloat(activeLegSt.borderTopLeftRadius),
+          `${mode} active legend chip pill radius`,
+        ).toBeGreaterThanOrEqual(999);
+        expect(
+          parseRgba(activeLegSt.backgroundColor)[3],
+          `${mode} active legend chip tonal fill`,
+        ).toBeGreaterThan(0);
+        const activeLegBg = compositeCssOver(activeLegSt.backgroundColor, cardBg);
         const activeLegRatio = contrastRatio(
-          compositeCssOver(activeLegSt.color, cardBg, parseComputedOpacity(activeLegSt.opacity)),
-          cardBg,
+          compositeCssOver(
+            activeLegSt.color,
+            activeLegBg,
+            parseComputedOpacity(activeLegSt.opacity),
+          ),
+          activeLegBg,
         );
         expect(activeLegRatio, `${mode} active legend label`).toBeGreaterThanOrEqual(4.5);
 
@@ -658,6 +752,10 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
           expect(getComputedStyle(hiddenLeg).color).toBe(hiddenTargetColor);
         });
         const hiddenLegSt = getComputedStyle(hiddenLeg);
+        expect(
+          parseRgba(hiddenLegSt.backgroundColor)[3],
+          `${mode} hidden legend chip transparent`,
+        ).toBe(0);
         const hiddenLegRatio = contrastRatio(
           compositeCssOver(hiddenLegSt.color, cardBg, parseComputedOpacity(hiddenLegSt.opacity)),
           cardBg,
@@ -678,7 +776,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         expect(getComputedStyle(haCard).overflow).toBe("visible");
         expect(getComputedStyle(requireEl(root, ".mc-tabs")).overflow).toBe("visible");
         expect(getComputedStyle(requireEl(root, ".mc-plot-wrap")).overflow).toBe("visible");
-        expect(getComputedStyle(requireEl(root, ".mc-legend")).overflow).toBe("visible");
+        expect(getComputedStyle(legendEl).overflow).toBe("visible");
         // Restore hidden series before scrub & tab-switch CLS assertions
         hiddenLeg.click();
         await card.updateComplete;
@@ -741,19 +839,22 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         assertNoOverflow(haCard, `chart@${width} scrub`);
       }
 
-      // Touch tap pins readout across pointerleave and dismisses on outside tap (also clears dock before CLS check)
+      // Touch tap pins readout across pointerleave and dismisses on Escape, outside focusin, and outside tap
       const scrubSelector = isNarrowPlot ? ".mc-scrub-dock" : ".mc-tooltip";
-      plotWrap.dispatchEvent(
-        new PointerEvent("pointerdown", {
-          clientX: plotRect.left + plotRect.width * 0.4,
-          pointerType: "touch",
-          bubbles: true,
-        }),
-      );
-      plotWrap.dispatchEvent(
-        new PointerEvent("pointerleave", { pointerType: "touch", bubbles: true }),
-      );
-      await card.updateComplete;
+      const pinTouchReadout = async (): Promise<void> => {
+        plotWrap.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            clientX: plotRect.left + plotRect.width * 0.4,
+            pointerType: "touch",
+            bubbles: true,
+          }),
+        );
+        plotWrap.dispatchEvent(
+          new PointerEvent("pointerleave", { pointerType: "touch", bubbles: true }),
+        );
+        await card.updateComplete;
+      };
+      await pinTouchReadout();
       expect(root.querySelector(scrubSelector)).not.toBeNull();
       if (width === 360 && !rtl) {
         const pinnedDock = requireEl(root, ".mc-scrub-dock.is-pinned");
@@ -771,13 +872,14 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         expect(dismissRect.width).toBeGreaterThanOrEqual(28);
         expect(dismissRect.height).toBeGreaterThanOrEqual(28);
         const dismissSt = getComputedStyle(dismissBtn);
-        const dismissBg = compositeCssOver(dismissSt.backgroundColor, dockBg);
-        expectContrastAtLeast(
-          dismissSt.borderTopColor,
-          dockBg,
-          3.0,
-          `${mode} .mc-scrub-dismiss border`,
+        expect(dismissSt.borderTopStyle, `${mode} .mc-scrub-dismiss borderless tonal button`).toBe(
+          "none",
         );
+        expect(
+          parseRgba(dismissSt.backgroundColor)[3],
+          `${mode} .mc-scrub-dismiss tonal fill`,
+        ).toBeGreaterThan(0);
+        const dismissBg = compositeCssOver(dismissSt.backgroundColor, dockBg);
         expectContrastAtLeast(
           dismissSt.color,
           dismissBg,
@@ -785,6 +887,32 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
           `${mode} .mc-scrub-dismiss icon`,
           parseComputedOpacity(dismissSt.opacity),
         );
+
+        // Pressing Escape from inside the pinned narrow dock dismisses it and returns focus to .mc-plot-wrap
+        dismissBtn.focus();
+        await userEvent.keyboard("{Escape}");
+        await card.updateComplete;
+        expect(root.querySelector(".mc-scrub-dock")).toBeNull();
+        expect(root.activeElement).toBe(plotWrap);
+
+        // Moving focus outside the card dismisses the pinned narrow dock via outside focusin
+        await pinTouchReadout();
+        expect(root.querySelector(".mc-scrub-dock.is-pinned")).not.toBeNull();
+        const outsideBtn = document.createElement("button");
+        outsideBtn.type = "button";
+        outsideBtn.textContent = "Outside";
+        document.body.appendChild(outsideBtn);
+        try {
+          outsideBtn.focus();
+          await card.updateComplete;
+          expect(root.querySelector(".mc-scrub-dock")).toBeNull();
+        } finally {
+          outsideBtn.remove();
+        }
+
+        // Re-pin so the shared outside-pointerdown check below also verifies pointer dismissal at 360px
+        await pinTouchReadout();
+        expect(root.querySelector(".mc-scrub-dock.is-pinned")).not.toBeNull();
       }
       document.body.dispatchEvent(
         new PointerEvent("pointerdown", { bubbles: true, composed: true }),
@@ -1074,22 +1202,46 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       assertNoOverflow(haCard, `multi-room-chart@${width}`);
       expect(requireEl(root, ".mc-tabs").getAttribute("data-count")).toBe("7");
 
-      // Whole-house temperature view starts in Summary mode with room-spread band, excluded-sensor hint,
-      // and toggles cleanly to Rooms mode without overflow.
+      // Whole-house temperature view starts in Summary mode with room-spread band, excluded-sensor tooltip
+      // next to the room count summary (no footer banner), and toggles cleanly to Rooms mode without overflow.
       const tempModeBtns = Array.from(
         root.querySelectorAll<HTMLButtonElement>(".mc-temp-mode .mv-seg-btn"),
       );
       expect(tempModeBtns, `multi-room-chart@${width} temp mode buttons`).toHaveLength(2);
       expect(tempModeBtns[0].getAttribute("aria-pressed")).toBe("true");
-      const sensorHint = requireEl(root, ".mc-sensor-hint");
-      expect(sensorHint.textContent).toContain("Flur");
-      // Info icon must remain aligned with line 1 of the hint text even at 360px (never detached onto an orphan row).
-      const hintIconRect = requireEl(sensorHint, "ha-icon").getBoundingClientRect();
-      const hintTextRect = requireEl(sensorHint, ".mc-sensor-hint-text").getBoundingClientRect();
+      expect(root.querySelector(".mc-sensor-hint")).toBeNull();
+      const roomCountWrap = requireEl(root, ".mc-summary-row .mc-room-count-wrap");
+      const excludedTip = requireEl<MeltemTooltip>(roomCountWrap, "mv-tooltip");
+      expect(excludedTip.text).toContain("Flur");
+      const countRect = requireEl(roomCountWrap, ".mc-span-strong").getBoundingClientRect();
+      const excludedBtn = requireEl<HTMLButtonElement>(
+        requireShadowRoot(excludedTip, `multi-room-chart@${width} excluded-sensor tooltip`),
+        "button.mv-tip-btn",
+      );
+      const excludedBtnRect = excludedBtn.getBoundingClientRect();
+      expect(excludedBtnRect.width).toBeGreaterThanOrEqual(24);
+      expect(excludedBtnRect.height).toBeGreaterThanOrEqual(24);
       expect(
-        Math.abs(hintIconRect.top - hintTextRect.top),
-        `multi-room-chart@${width} sensor-hint icon alignment`,
-      ).toBeLessThanOrEqual(4);
+        Math.abs(
+          countRect.top + countRect.height / 2 - (excludedBtnRect.top + excludedBtnRect.height / 2),
+        ),
+        `multi-room-chart@${width} excluded-sensor tooltip stays inline with room count`,
+      ).toBeLessThanOrEqual(6);
+      if (width === 360 && !dark && !rtl) {
+        excludedBtn.click();
+        await excludedTip.updateComplete;
+        const openTip = requireEl(
+          requireShadowRoot(excludedTip, "multi-room-chart@360 open excluded tooltip"),
+          ".mv-tip-bubble.is-open",
+        );
+        expect(openTip.textContent).toContain("Flur");
+        const openRect = openTip.getBoundingClientRect();
+        expect(openRect.left).toBeGreaterThanOrEqual(0);
+        expect(openRect.right).toBeLessThanOrEqual(window.innerWidth + 1);
+        assertNoOverflow(haCard, "multi-room-chart@360 open excluded tooltip");
+        excludedBtn.click();
+        await excludedTip.updateComplete;
+      }
       tempModeBtns[1].click();
       await card.updateComplete;
       expect(tempModeBtns[1].getAttribute("aria-pressed")).toBe("true");
@@ -1172,21 +1324,28 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
           }
           return {};
         }),
-        waitForSelector: ".mc-sensor-hint mv-tooltip",
+        waitForSelector: ".mc-summary-row mv-tooltip",
       });
       const root = requireShadowRoot(card, "many-plain-hint@360");
-      const tipHost = requireEl(root, ".mc-sensor-hint mv-tooltip");
+      expect(root.querySelector(".mc-sensor-hint")).toBeNull();
+      const tipHost = requireEl<MeltemTooltip>(
+        root,
+        ".mc-summary-row .mc-room-count-wrap mv-tooltip",
+      );
       const tipBtn = requireEl<HTMLButtonElement>(
         requireShadowRoot(tipHost, "sensor-hint tooltip"),
         "button.mv-tip-btn",
       );
       tipBtn.click();
+      await tipHost.updateComplete;
       await card.updateComplete;
       const tipBox = requireEl(
         requireShadowRoot(tipHost, "sensor-hint tooltip open"),
         ".mv-tip-bubble.is-open",
       );
+      expect(tipBox.textContent).toContain("Flur");
       expect(tipBox.textContent).toContain("Hauswirtschaftsraum");
+      expect(tipBox.textContent).toContain("Keller");
       const tipRect = tipBox.getBoundingClientRect();
       expect(tipRect.left, "sensor-hint tooltip left inside viewport").toBeGreaterThanOrEqual(0);
       expect(tipRect.right, "sensor-hint tooltip right inside viewport").toBeLessThanOrEqual(
@@ -1401,15 +1560,16 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
     skelMount.cleanup();
   });
 
-  it("meltem-climate-matrix-card enforces zero overflow across 7-col/8-col breakpoint boundaries, RTL mirroring, and >= 24px targets", async () => {
+  it("meltem-climate-matrix-card enforces zero overflow across 7-col/8-col breakpoint boundaries, RTL mirroring, and >= 24px non-overlapping targets", async () => {
     const matrixPayload = makeBrowserMatrixPayload();
 
-    // Desktop, tablet, mobile, Dark, and RTL checks
+    // Desktop, tablet, mobile, Dark, and RTL checks (8-col compact <= 639px container, grid >= 640px)
     for (const [width, dark, rtl] of [
       [360, false, false],
       [360, true, false],
       [360, false, true],
       [680, false, false],
+      [700, false, false],
       [1280, true, false],
       [1280, false, true],
     ] as const) {
@@ -1426,17 +1586,18 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       const root = requireShadowRoot(card, `matrix@${width}`);
       assertNoOverflow(haCard, `matrix@${width}`);
       const headStyle = getComputedStyle(requireEl(root, ".cm-head"));
-      expect(headStyle.display).toBe(width >= 680 ? "grid" : "none");
+      // 8-column table switches to desktop grid once ha-card content box >= 640px (viewport >= 700px).
+      expect(headStyle.display).toBe(haCard.clientWidth - 32 >= 640 ? "grid" : "none");
 
-      const interactiveTargets = Array.from(
-        root.querySelectorAll<HTMLElement>("a.cm-room-link, button.cm-val-btn"),
-      );
-      expect(interactiveTargets.length, `matrix@${width} interactive targets`).toBeGreaterThan(0);
-      for (const btn of interactiveTargets) {
-        expect(btn.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+      const rows = Array.from(root.querySelectorAll<HTMLElement>(".cm-row"));
+      expect(rows.length, `matrix@${width} rows`).toBeGreaterThan(0);
+      for (const [idx, row] of rows.entries()) {
+        const targets = collectRowInteractiveTargets(row);
+        expect(targets.length, `matrix@${width} row ${idx} interactive targets`).toBeGreaterThan(0);
+        assertNonOverlappingTargets(targets, `matrix@${width} row ${idx}`);
       }
 
-      if (rtl && width >= 680) {
+      if (rtl && width >= 700) {
         const firstRow = requireEl(root, ".cm-row");
         const roomRect = requireEl(firstRow, ".cm-room-cell").getBoundingClientRect();
         const flowRect = requireEl(firstRow, ".cm-cell-airflow").getBoundingClientRect();
@@ -1488,7 +1649,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       ["8col", matrix8Col],
       ["7col", matrix7Col],
     ] as const) {
-      for (const width of [360, 580, 600, 620, 680, 1280] as const) {
+      for (const width of [360, 580, 600, 620, 640, 680, 700, 1280] as const) {
         const { card, haCard, cleanup } = await mountCard<MeltemClimateMatrixCard>({
           tag: "mv-browser-climate-matrix-card",
           width,
@@ -1506,8 +1667,8 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       }
     }
 
-    // Exact @container boundary transitions (8-col: 619/620, 7-col: 579/580, 6-col: 559/560),
-    // long unlinked static room wrapping, rounded offline row corners, and polymorphic height parity.
+    // Exact @container boundary transitions (8-col: 639/640, 7-col: 599/600, 6-col: 559/560),
+    // long unlinked static room wrapping, rounded offline row corners, and non-overlapping cell targets.
     const unitWorst = makeClimateMatrixUnit({
       key: "slave_2",
       name: "Wohnzimmer",
@@ -1570,10 +1731,10 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       unitLongStaticOffline,
     ];
     const boundaryCases = [
-      { label: "8col@619", hostWidth: 651, expectCols: 8, expectGrid: false, units: units8 },
-      { label: "8col@620", hostWidth: 652, expectCols: 8, expectGrid: true, units: units8 },
-      { label: "7col@579", hostWidth: 611, expectCols: 7, expectGrid: false, units: units7 },
-      { label: "7col@580", hostWidth: 612, expectCols: 7, expectGrid: true, units: units7 },
+      { label: "8col@639", hostWidth: 671, expectCols: 8, expectGrid: false, units: units8 },
+      { label: "8col@640", hostWidth: 672, expectCols: 8, expectGrid: true, units: units8 },
+      { label: "7col@599", hostWidth: 631, expectCols: 7, expectGrid: false, units: units7 },
+      { label: "7col@600", hostWidth: 632, expectCols: 7, expectGrid: true, units: units7 },
       { label: "6col@559", hostWidth: 591, expectCols: 6, expectGrid: false, units: units6 },
       { label: "6col@560", hostWidth: 592, expectCols: 6, expectGrid: true, units: units6 },
     ];
@@ -1611,8 +1772,12 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       }
       const rows = Array.from(root.querySelectorAll<HTMLElement>(".cm-row"));
       expect(rows, `${bc.label} rows`).toHaveLength(bc.units.length);
-      for (const row of rows) {
+      for (const [idx, row] of rows.entries()) {
         assertNoOverflow(row, `${bc.label} .cm-row`);
+        assertNonOverlappingTargets(
+          collectRowInteractiveTargets(row),
+          `${bc.label} row ${idx} targets`,
+        );
       }
       const offlineRow = requireEl(root, ".cm-row.is-offline", bc.label);
       expect(offlineRow.querySelectorAll("mv-tooltip"), `${bc.label} offline tooltip`).toHaveLength(
@@ -1624,7 +1789,18 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       cleanup();
     }
 
-    // Light & Dark WCAG 2.1 AA contrast across headers, warning/error pills, offline rows, and dehumidification icons
+    // Light & Dark WCAG 2.1 AA contrast across headers, warning/error pills, offline rows, and dehumidification icons.
+    // Give the offline unit a registered climate sensor entity so selectMatrixUnits keeps it alongside climate rooms.
+    const matrixContrastPayload = makeBrowserMatrixPayload({
+      units: matrixPayload.units.map((u) =>
+        u.available
+          ? u
+          : {
+              ...u,
+              entities: { ...u.entities, extract_air_temperature: "sensor.bath_t" },
+            },
+      ),
+    });
     for (const dark of [false, true] as const) {
       const mode = dark ? "Dark" : "Light";
       const { card, cardBg, cleanup } = await mountCard<MeltemClimateMatrixCard>({
@@ -1633,7 +1809,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         hostWidth: 960,
         dark,
         config: { show_header: true, room_navigation_enabled: true },
-        hass: makeBrowserHass(matrixPayload),
+        hass: makeBrowserHass(matrixContrastPayload),
         waitForSelector: ".cm-row.is-offline",
       });
 

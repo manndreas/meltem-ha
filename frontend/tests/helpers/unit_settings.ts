@@ -45,6 +45,10 @@ export function getSaveBtn(card: MeltemUnitSettingsCard): HTMLButtonElement {
   return requireEl<HTMLButtonElement>(card, ".mv-confirm-bar .mv-btn-tonal");
 }
 
+export function getValidationAlert(card: HTMLElement): HTMLElement {
+  return requireEl<HTMLElement>(card, '[id$="-validation-alert"]');
+}
+
 export async function commitInput(
   card: MeltemUnitSettingsCard,
   input: HTMLInputElement,
