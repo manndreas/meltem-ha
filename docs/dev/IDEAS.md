@@ -15,7 +15,7 @@ and exploratory concepts.
 
 ## How to Use This Backlog
 
-- **IDs are permanent and monotonic** (`#1..#18`; *next free ID: `#19`*) so
+- **IDs are permanent and monotonic** (`#1..#25`; *next free ID: `#26`*) so
   cross-references in [TECHNICAL_DEBT.md](./TECHNICAL_DEBT.md),
   [HARDWARE_BACKLOG.md](./HARDWARE_BACKLOG.md), design plans, and git history
   stay valid. *(Items migrated from the retired `docs/dev/TODO.md` note their
@@ -42,8 +42,13 @@ and exploratory concepts.
 | --- | --- | --- | --- | --- | --- | --- |
 | **P1** | **#15** | Frontend / UX | Material 3 design refresh that fits Home Assistant (absorbs `UX-07`–`UX-12`; applies to both repos) | `L` | `Medium` | ex `TODO-35`; plan in `plans/ui-redesign-material3.md`; kraut-control `#53` |
 | **P2** | **#16** | House / Cross-vent | Start saved cross-ventilation favorites from the "Gesamtlüftung" card ("Alle Geräte" area) | `S`–`M` / `M` | `Low`–`Medium` | Stage 1 frontend-only (per browser); Stage 2 server-side favorites; links `#10` (4), `#15` |
+| **P2** | **#19** | Automation / Docs | Ship Home Assistant automation blueprints (bathroom humidity boost, away mode, filter/fault notifications, window open → room off) | `S`–`M` | `Low` | proposal 2026-12-28; uses existing services/triggers; low-risk stepping stone before `#14` / `#3` |
 | **P3** | **#17** | Maintenance | Half-year filter check reminder (DIN 1946-6: change every 6 months, at the latest after 1 year) | `S`–`M` | `Low` | derived from `41027`, no Modbus traffic; Meltem documents no filter *cleaning* |
 | **P3** | **#18** | Docs / UX | Bring small, helpful facts from the official Meltem documentation into the integration (e.g. filter change info) | `S`–`M` (open) | `Low` | idea only, not analyzed; related `#17`, `reference/` |
+| **P3** | **#20** | Frontend / HA fit | Tile card features: quick controls (presets, airflow) inside HA's native tile card | `M` | `Low` | proposal 2026-12-28; fits `#15` ("fit perfectly into HA") |
+| **P3** | **#21** | Climate / Health | Dew point and mold risk per room from extract-air temperature and humidity (`-F`/`-FC` units) | `S`–`M` | `Low` | proposal 2026-12-28; read-only, derived; optional ventilation hint |
+| **P3** | **#23** | Scenes | Away mode with snapshot/restore of all units | `M` | `Medium` | proposal 2026-12-28; check `scene.create` snapshots first; overlaps `#10` |
+| **P3** | **#25** | Ecosystem | Exposure check for HomeKit Bridge, Google/Alexa (Nabu Casa) and Matter bridges | `S` | `Low` | proposal 2026-12-28; review task, may yield entity tweaks or docs |
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
 | **P3** | **#5** | Dashboard / UX | Dedicated "Settings" dashboard view for dashboard and device settings | `M` | `Low`–`Medium` | ex `TODO-12`; define concrete scope first |
 | **P4** | **#1** | Diagnostics | Raw register diagnostics (`async_read_raw()`) | `S`–`M` | `Medium` | ex `TODO-5`; must exclude gateway `41030..41098` |
@@ -53,6 +58,8 @@ and exploratory concepts.
 | **P4** | **#3** | Automation | External sensor coupling and demand control for base units | `L` | `High` | ex `TODO-9`; design plan in `plans/external-sensor-demand-control.md` |
 | **P4** | **#11** | Automation | Cooling and heat-retention automation ("Kühl-Automatik" / "Wärme-Automatik") | `L` | `High` | ex `TODO-28`; overlaps `#3`, `#10`; gateway write limits (`HW-16`) |
 | **P4** | **#14** | Automation | Own schedules and CO2/RH automations in the integration (independent of the app) | `L` | `High` | ex `TODO-34`; overlaps `#3`, `TD-07`; bridge vs. controller decision |
+| **P4** | **#22** | Voice | Assist voice control for presets, intensive and cross-ventilation | `S`–`M` | `Low` | proposal 2026-12-28; built-in fan intents cover speed only |
+| **P4** | **#24** | Architecture | Support more than one gateway (drop `single_config_entry`) | `L` | `High` | proposal 2026-12-28; only for large installations; touches config flow, services, frontend panel |
 
 ---
 
@@ -721,3 +728,145 @@ and exploratory concepts.
 - **Next step:**
   - Collect candidates from `reference/` and decide where they fit (tooltips,
     filter card, repairs, entity descriptions, docs), then rate them.
+
+### 19. Ship Home Assistant automation blueprints
+
+- **Priority:** `P2` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open (proposal 2026-12-28)
+- **Idea:**
+  - Ship a few ready-made blueprints (`blueprints/automation/meltem_ventilation/`,
+    importable via "My Home Assistant" links from the README) on top of the
+    existing services, triggers, and conditions:
+    - **Bathroom humidity boost:** humidity rise or threshold (unit sensor or
+      any external HA sensor) → higher level or intensive for N minutes →
+      back to the previous mode.
+    - **Away / vacation:** person/zone or input_boolean → all units `Low`
+      (or off) → restore on return (simple variant of `#23`).
+    - **Notifications:** filter change due, unit offline/silent, error status
+      → notify service of choice.
+    - **Window open → room off:** window/door contact → room unit off after a
+      delay, restore when closed.
+- **Assessment (score `A-`):**
+  - Pros: high user value for little code; no new autonomous logic inside the
+    integration (the user owns the automation); covers the most common
+    requests and serves as a low-risk stepping stone before `#14` / `#3`;
+    good documentation material.
+  - Cons / risks: blueprints are public API (input names must stay stable);
+    each needs a short test (blueprint schema validation in CI); write
+    bursts on the radio link if users combine many automations (document
+    sensible delays, `HW-2`).
+- **Open questions:**
+  - Which three to start with?
+  - Repository location and validation (`hass --script check_config` or a
+    schema test)?
+
+### 20. Tile card features for Meltem units
+
+- **Priority:** `P3` · **Effort:** `M` · **Risk:** `Low` · **Status:** open (proposal 2026-12-28)
+- **Idea:**
+  - Register custom tile card features (`window.customCardFeatures`) so users
+    can control a unit directly from HA's native tile card: quick-mode chips
+    (`Low`/`Medium`/`High`/`Intensive`), a combined airflow slider, and
+    possibly a balance indicator.
+  - Users who prefer their own HA dashboards get Meltem controls without the
+    custom cards.
+- **Assessment (score `B`):**
+  - Pros: strongest possible "fits perfectly into Home Assistant" signal
+    (goal of `#15`); reuses the existing frontend services and write
+    confirmation; small surface.
+  - Cons / risks: the tile-feature API is a frontend contract that changed
+    between HA releases (watch `TD-12`); another bundle entry point; must
+    respect the same write-confirmation and deviation feedback as the cards.
+- **Next step:** decide during the `#15` design phase whether tile features
+  are part of the redesign scope.
+
+### 21. Dew point and mold risk per room
+
+- **Priority:** `P3` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open (proposal 2026-12-28)
+- **Idea:**
+  - Derive the dew point (and absolute humidity) from extract-air temperature
+    and relative humidity on humidity-equipped units (`-F`, `-FC`,
+    `O/VOC-AUL`), as read-only sensors.
+  - Optional mold-risk indicator (e.g. sustained RH above about 70–80 % or a
+    small dew point margin against an optional user-supplied surface/wall
+    temperature sensor) with a hint such as "increase ventilation".
+- **Assessment (score `B`):**
+  - Pros: pure derivation without extra Modbus traffic; useful in bathrooms
+    and bedrooms; good input for `#19` (humidity boost) and `#11`.
+  - Cons / risks: extract-air values approximate the room air only while the
+    unit runs; real mold risk depends on the coldest surface, which the unit
+    does not measure (label clearly as an estimate); avoid alarmist wording.
+- **Open questions:**
+  - Sensors only, or also a card hint / repair issue?
+  - Support an optional external surface temperature sensor?
+
+### 22. Assist voice control for presets, intensive and cross-ventilation
+
+- **Priority:** `P4` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open (proposal 2026-12-28)
+- **Idea:**
+  - Make sentences such as "Lüftung im Wohnzimmer auf hoch", "Intensivlüftung
+    im Bad", or "Querlüftung starten" work with Home Assistant Assist.
+  - The built-in fan intents cover on/off and speed percentage, but not
+    Meltem quick modes, intensive, or cross-ventilation.
+- **Assessment (score `B-`):**
+  - Pros: natural control path for voice satellites; maps onto existing
+    services.
+  - Cons / risks: custom integrations cannot ship sentences to the default
+    agent the same way core does; options are registered intents plus
+    documented custom sentences (`config/custom_sentences/`), or sentence
+    triggers in blueprints (`#19`). Needs a German and English sentence set.
+- **Next step:** check the current mechanism for integration-provided
+  intents/sentences, then decide between built-in support and documented
+  examples.
+
+### 23. Away mode with snapshot and restore of all units
+
+- **Priority:** `P3` · **Effort:** `M` · **Risk:** `Medium` · **Status:** open (proposal 2026-12-28)
+- **Idea:**
+  - One action stores the current state of all units (mode, supply/extract
+    targets, on/off), switches them to an away profile (e.g. all `Low`), and a
+    second action restores the stored state.
+- **Assessment (score `B-`):**
+  - Pros: common real-world need (vacation, longer absence); restoring
+    unbalanced custom values by hand is tedious.
+  - Cons / risks: first check whether HA's `scene.create` with
+    `snapshot_entities` already restores the directional fan and mode
+    entities correctly (reproduce state); if yes, a blueprint (`#19`) or
+    documentation may be enough. A built-in version needs persistent storage
+    and burst-safe restore writes across all units (`HW-2`); overlaps the
+    timed scenes in `#10`.
+- **Next step:** test `scene.create` snapshot/restore on the mock gateway
+  and on hardware before deciding on built-in support.
+
+### 24. Support more than one gateway
+
+- **Priority:** `P4` · **Effort:** `L` · **Risk:** `High` · **Status:** open (proposal 2026-12-28)
+- **Idea:**
+  - Allow several config entries (one per `M-WRG-GW` / serial bus), e.g. for
+    large houses, separate buildings, or installations beyond one gateway's
+    radio range.
+- **Assessment (score `C+`):**
+  - Pros: removes an architectural limit early, before more code assumes a
+    single entry.
+  - Cons / risks: `single_config_entry: true` is assumed in several places
+    (services resolving the entry, frontend panel, dashboard widgets, repairs,
+    missing-sensor checks, unique IDs and identifiers); cross-ventilation and
+    house totals would have to span gateways. Demand is unclear.
+- **Next step:** wait for a real user request; until then, avoid adding new
+  single-entry assumptions and note them where they exist.
+
+### 25. Exposure check for HomeKit, Google, Alexa and Matter bridges
+
+- **Priority:** `P3` · **Effort:** `S` · **Risk:** `Low` · **Status:** open (proposal 2026-12-28; review task)
+- **Idea:**
+  - Check how the Meltem entities appear through HA's HomeKit Bridge,
+    Google Assistant / Alexa (Nabu Casa or manual), and Matter bridges: room
+    fan with modes vs. two directional fans, intensive, off, sensors.
+- **Assessment (score `B`):**
+  - Pros: many users control ventilation from phone or voice ecosystems; a
+    short review can reveal confusing duplicates (supply and extract as two
+    separate fans) or missing controls.
+  - Cons / risks: results may require entity changes that affect existing
+    users (keep compatibility) or just documentation ("expose these
+    entities").
+- **Next step:** expose one unit per ecosystem, document what appears, and
+  derive concrete entity or documentation tweaks.
