@@ -5,7 +5,11 @@ import type { MeltemFilterMaintenanceCard } from "../../src/cards/filters/filter
 import type { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
 import type { MeltemUnitSettingsCard } from "../../src/cards/unit_settings/unit-settings-card.ts";
 import type { MeltemTooltip } from "../../src/components/tooltip.ts";
-import { makeSystemHealthReadGroup, makeSystemHealthWriteItem } from "../helpers/fixtures.ts";
+import {
+  makeSystemHealthCumulative,
+  makeSystemHealthReadGroup,
+  makeSystemHealthWriteItem,
+} from "../helpers/fixtures.ts";
 import {
   assertNoOverflow,
   type BrowserCardElement,
@@ -174,7 +178,7 @@ function assertCurveSvgLayout(
     );
   }
 
-  const xAxisY = vbHeight - 5;
+  const xAxisY = vbHeight - 4;
   const xLabels = texts
     .filter((t) => Math.abs(Number.parseFloat(t.getAttribute("y") ?? "0") - xAxisY) < 2)
     .map((t) => t.getBoundingClientRect())
@@ -209,10 +213,11 @@ function assertCurveSvgLayout(
 }
 
 describe("Meltem admin & maintenance cards in real Chromium", () => {
-  it("meltem-unit-settings-card renders curves, steppers, 2-col 1+2 stacking, SVG floor, focus ring, and WCAG AA contrast cleanly", async () => {
+  it("meltem-unit-settings-card renders curves, steppers, 2-col 1+2 stacking, SVG floor, live typing, focus ring, and WCAG AA contrast cleanly", async () => {
     const settingsPayload = makeBrowserUnitSettingsPayload();
 
     for (const [width, dark, rtl] of [
+      [320, false, false],
       [360, false, false],
       [360, true, false],
       [360, false, true],
@@ -233,6 +238,19 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           waitForSelector: ".us-disclosure-btn",
         },
         async ({ card, haCard, root, cardBg }) => {
+          // Shortened title when external input is disabled; compact 1-line admin footnote instead of a 3rd disclosure
+          expect(requireEl(root, ".mv-card-title", ctxLabel).textContent?.trim()).toBe(
+            "Sensorregelung",
+          );
+          const extFootnote = requireEl(root, ".us-ext-footnote", ctxLabel);
+          const extFootnoteLink = requireEl<HTMLAnchorElement>(
+            extFootnote,
+            "a.us-ext-footnote-link",
+            ctxLabel,
+          );
+          assertNoOverflow(extFootnote, `${ctxLabel} external-input footnote`);
+          expect(extFootnoteLink.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+
           // Default collapsed state: curves compact, zero horizontal overflow
           expect(root.querySelectorAll(".us-curve-svg")).toHaveLength(0);
           assertNoOverflow(haCard, `${ctxLabel} collapsed`);
@@ -240,7 +258,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             root,
             ".us-disclosure-btn",
             ctxLabel,
-            3,
+            2,
           );
           for (const btn of disclosures) {
             expect(btn.getAttribute("aria-expanded")).toBe("false");
@@ -248,11 +266,14 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           }
           const collapsedHeight = haCard.getBoundingClientRect().height;
 
-          // Expand all disclosures and trigger dirty save bar
+          // Expand both curve disclosures and trigger dirty save bar
           for (const btn of disclosures) {
             btn.click();
           }
           await card.updateComplete;
+          expect(root.querySelector(".us-field-label-btn")).toBeNull();
+          requireAll(root, ".us-field-label", ctxLabel, 6);
+
           const openUsChevron = requireEl<HTMLElement>(root, ".us-chevron.is-open", ctxLabel);
           expect(openUsChevron.getAttribute("icon")).toBe("mdi:chevron-down");
           for (const anim of openUsChevron.getAnimations()) {
@@ -268,6 +289,20 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           const svgs = requireAll<SVGSVGElement>(root, ".us-curve-svg", ctxLabel, 2);
           expect(haCard.getBoundingClientRect().height).toBeGreaterThan(collapsedHeight + 150);
 
+          // Live typing updates drafts immediately so the Save bar appears before blur/change
+          if (width === 760 && !dark) {
+            const liveInput = requireEl<HTMLInputElement>(root, "input.us-num-input", ctxLabel);
+            expect(root.querySelector(".mv-confirm-bar")).toBeNull();
+            liveInput.value = "65";
+            liveInput.dispatchEvent(new Event("input", { bubbles: true }));
+            await card.updateComplete;
+            const liveSaveBar = requireEl(root, ".mv-confirm-bar", `${ctxLabel} live typing`);
+            assertNoOverflow(liveSaveBar, `${ctxLabel} live save bar`);
+            requireEl<HTMLButtonElement>(liveSaveBar, ".mv-btn-secondary", ctxLabel).click();
+            await card.updateComplete;
+            expect(root.querySelector(".mv-confirm-bar")).toBeNull();
+          }
+
           const stepBtns = requireAll<HTMLButtonElement>(root, ".us-step-btn", ctxLabel, 12);
           stepBtns[1].click();
           await card.updateComplete;
@@ -275,12 +310,13 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           assertNoOverflow(saveBar, `${ctxLabel} save bar`);
           requireEl(root, ".us-field.is-dirty", ctxLabel);
 
-          // Verify SVG text stays >= 12px effective rendered size, keeps LTR axes in RTL,
+          // Verify SVG text stays >= 12px effective rendered size (even at 320px), keeps LTR axes in RTL,
           // and renders every SVG label inside viewBox bounds with zero overlap.
+          // At 14.5px, humidity keeps all 3 X-axis ticks while CO₂ (800 ppm) hides the nearby 400 tick.
           for (const [idx, svg] of svgs.entries()) {
             assertCurveSvgLayout(svg, `${ctxLabel} svg#${idx}`, {
               expectedLevelCount: 2,
-              minXLabels: 3,
+              minXLabels: idx === 0 ? 3 : 2,
               expectLiveDot: true,
             });
           }
@@ -318,16 +354,22 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           }
 
           expect(getComputedStyle(requireEl(root, ".us-num-inner", ctxLabel)).alignItems).toBe(
-            "baseline",
+            "center",
+          );
+          const sampleNumInput = requireEl<HTMLInputElement>(root, "input.us-num-input", ctxLabel);
+          const numInputRect = sampleNumInput.getBoundingClientRect();
+          expect(numInputRect.width, `${ctxLabel} input width >= 24px`).toBeGreaterThanOrEqual(24);
+          expect(numInputRect.height, `${ctxLabel} input height >= 24px`).toBeGreaterThanOrEqual(
+            24,
           );
 
           if (rtl) {
-            const rtlDrillIcon = requireEl(
-              root,
-              '.us-field-label-btn .mv-drill-icon[icon="mdi:chevron-right"]',
+            const rtlExternalIcon = requireEl(
+              extFootnoteLink,
+              'ha-icon[icon="mdi:open-in-new"]',
               ctxLabel,
             );
-            expect(getComputedStyle(rtlDrillIcon).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
+            expect(getComputedStyle(rtlExternalIcon).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
           }
 
           // Keyboard Tab focus onto number input shows a visible >= 2px focus ring on .us-num-wrap
@@ -346,7 +388,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             assertVisibleFocusRing(firstWrap, `${ctxLabel} .us-num-wrap`);
           }
 
-          // Verify SVG axis labels and subtle-surface field/dirty/write colors meet WCAG 2.1 AA
+          // Verify SVG axis labels and tonal-surface field/dirty/write colors meet WCAG 2.1 AA
           if (width === 360 && !rtl) {
             const mode = dark ? "Dark" : "Light";
 
@@ -368,12 +410,12 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
               cardBg,
             );
             const fieldLabelFg = resolveColorOver(
-              getComputedStyle(requireEl(dirtyField, ".us-field-label-btn", ctxLabel)).color,
+              getComputedStyle(requireEl(dirtyField, ".us-field-label", ctxLabel)).color,
               dirtyFieldBg,
             );
             expect(
               contrastRatio(fieldLabelFg, dirtyFieldBg),
-              `${mode} .us-field-label-btn`,
+              `${mode} .us-field-label`,
             ).toBeGreaterThanOrEqual(4.5);
 
             const fieldFootFg = resolveColorOver(
@@ -435,7 +477,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
   });
 
   it("meltem-unit-settings-card handles hidden badges, boundary curves, write-status tooltip, German 230V inputs, and invalid hover cleanly", async () => {
-    // Hidden unit/profile badges render cleanly without overflow at 360px & 1280px
+    // Hidden unit/profile badges and non-admin disabled external input render cleanly without overflow at 360px & 1280px
     for (const width of [360, 1280] as const) {
       const ctxLabel = `unit-settings hidden-badge@${width}`;
       await withMountedCard<MeltemUnitSettingsCard>(
@@ -451,6 +493,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           },
           hass: makeBrowserHass(
             makeBrowserUnitSettingsPayload({
+              device_url: null,
               operation_mode: "manual",
               supports_co2_control: false,
               co2_extract_air: null,
@@ -460,9 +503,13 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           waitForSelector: ".mv-card-header",
         },
         ({ haCard, root }) => {
+          expect(requireEl(root, ".mv-card-title", ctxLabel).textContent?.trim()).toBe(
+            "Sensorregelung",
+          );
           expect(root.querySelector(".us-unit-name")).toBeNull();
-          const headerChips = requireAll(root, ".us-header-meta .mv-chip", ctxLabel, 1);
-          expect(headerChips[0].classList.contains("us-mode-chip")).toBe(true);
+          expect(root.querySelector(".us-header-meta")).toBeNull();
+          expect(root.querySelector(".us-ext-footnote")).toBeNull();
+          expect(root.querySelector('[data-section="external_input"]')).toBeNull();
           assertNoOverflow(haCard, ctxLabel);
         },
       );
@@ -508,6 +555,9 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
       },
       async ({ card, haCard, root, cardBg }) => {
         const ctxLabel = "unit-settings boundary@360";
+        expect(requireEl(root, ".mv-card-title", ctxLabel).textContent?.trim()).toBe(
+          "Sensorregelung & Steuereingang",
+        );
         assertNoOverflow(haCard, ctxLabel);
 
         const svgs = requireAll<SVGSVGElement>(root, ".us-curve-svg", ctxLabel, 2);
@@ -523,7 +573,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           expectLiveDot: true,
         });
 
-        // Write-status tooltip keeps >= 0.5px separation beyond its -7px halo and elevates its .us-section on open
+        // Write-status tooltip keeps >= 24px hitbox clearing stepper buttons and elevates its .us-section on open
         const writeTip = requireEl<MeltemTooltip>(root, "mv-tooltip.us-write-tip", ctxLabel);
         const writeTipRoot = requireShadow(writeTip, `${ctxLabel} write-tip`);
         const writeTipBtn = requireEl<HTMLButtonElement>(
@@ -538,9 +588,11 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           ctxLabel,
           2,
         );
-        const tipTopHalo = writeTipBtn.getBoundingClientRect().top - 7;
+        const tipBtnRect = writeTipBtn.getBoundingClientRect();
+        expect(tipBtnRect.width, "write-tip hitbox width >= 24px").toBeGreaterThanOrEqual(24);
+        expect(tipBtnRect.height, "write-tip hitbox height >= 24px").toBeGreaterThanOrEqual(24);
         for (const btn of stepBtnsInField) {
-          expect(tipTopHalo, "write-tip -7px halo clears stepper button").toBeGreaterThanOrEqual(
+          expect(tipBtnRect.top, "write-tip hitbox clears stepper button").toBeGreaterThanOrEqual(
             btn.getBoundingClientRect().bottom + 0.5,
           );
         }
@@ -554,6 +606,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         expect(getComputedStyle(tipSection).zIndex).toBe("auto");
 
         // German 230V external input fields (240 Min.) fit 360px 1+2 grid even while focused
+        requireAll<HTMLButtonElement>(root, ".us-disclosure-btn", ctxLabel, 3);
         requireEl<HTMLButtonElement>(
           root,
           '.us-disclosure-btn[data-section="external_input"]',
@@ -582,7 +635,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           assertNoOverflow(el, `${ctxLabel} external-input field`);
         }
 
-        // Invalid curve disclosure preserves its red error border on hover (never turns blue)
+        // Invalid curve disclosure preserves its red error tint and inset ring on hover (never turns blue)
         const humStartInput = requireEl<HTMLInputElement>(root, "input.us-num-input", ctxLabel);
         humStartInput.value = "96";
         humStartInput.dispatchEvent(new Event("change", { bubbles: true }));
@@ -593,11 +646,44 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           ctxLabel,
         );
         expect(invalidDisc.classList.contains("is-invalid")).toBe(true);
+        for (const anim of invalidDisc.getAnimations()) {
+          anim.finish();
+        }
+        const restDiscBg = resolveColorOver(getComputedStyle(invalidDisc).backgroundColor, cardBg);
         try {
           await userEvent.hover(invalidDisc);
           await expect
-            .poll(() => getComputedStyle(invalidDisc).borderTopColor)
-            .toBe("rgb(219, 68, 55)");
+            .poll(() => {
+              for (const anim of invalidDisc.getAnimations()) {
+                anim.finish();
+              }
+              return resolveColorOver(getComputedStyle(invalidDisc).backgroundColor, cardBg);
+            })
+            .not.toEqual(restDiscBg);
+          const hoveredStyle = getComputedStyle(invalidDisc);
+          const hoveredBg = resolveColorOver(hoveredStyle.backgroundColor, cardBg);
+          expect(hoveredBg[0], `${ctxLabel}: hovered invalid bg stays red-tinted`).toBeGreaterThan(
+            hoveredBg[1] + 20,
+          );
+          expect(hoveredBg[0], `${ctxLabel}: hovered invalid bg stays red-tinted`).toBeGreaterThan(
+            hoveredBg[2] + 20,
+          );
+          expect(hoveredStyle.boxShadow, `${ctxLabel}: invalid inset ring kept on hover`).toContain(
+            "inset",
+          );
+          const ringColorMatch = hoveredStyle.boxShadow.match(
+            /(?:rgba?\([^)]+\)|color\([^)]+\)|#[0-9a-f]{3,8})/i,
+          );
+          expect(ringColorMatch, `${ctxLabel}: invalid inset ring color`).not.toBeNull();
+          if (ringColorMatch) {
+            const ringRgb = resolveColorOver(ringColorMatch[0], cardBg);
+            expect(ringRgb[0], `${ctxLabel}: invalid ring stays red-tinted`).toBeGreaterThan(
+              ringRgb[1] + 60,
+            );
+            expect(ringRgb[0], `${ctxLabel}: invalid ring stays red-tinted`).toBeGreaterThan(
+              ringRgb[2] + 60,
+            );
+          }
         } finally {
           await userEvent.unhover(invalidDisc);
         }
@@ -643,20 +729,36 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           rtl,
           config: { show_header: true, room_navigation_enabled: true },
           hass: makeBrowserHass(sampleFilters),
-          waitForSelector: ".mv-bordered-list",
+          waitForSelector: ".fm-filter-list",
         },
         ({ haCard, root, cardBg }) => {
           assertNoOverflow(haCard, ctxLabel);
-          expect(haCard.classList.contains("tone-red")).toBe(true);
-          expect(getComputedStyle(haCard, "::before").display).toBe("block");
+          const headerBadge = requireEl(root, ".mv-icon-badge.is-error", ctxLabel);
+          expect(
+            resolveColorOver(getComputedStyle(headerBadge).backgroundColor, cardBg),
+          ).not.toEqual(cardBg);
 
-          const profileTag = requireEl(root, ".fm-profile-tag", ctxLabel);
-          if (width === 360) {
-            expect(getComputedStyle(profileTag).display).toBe("none");
+          // Mixed profiles keep row profile tags visible at every viewport width
+          const profileTags = requireAll(root, ".fm-profile-tag", ctxLabel, 2);
+          for (const tag of profileTags) {
+            expect(getComputedStyle(tag).display).not.toBe("none");
           }
 
+          // Due row uses semantic error pill with 100% alert bar; healthy row uses 2-line readout and remaining-life bar (142/365 -> 39%)
+          const dueStatus = requireEl(root, '.fm-filter-status[data-urgency="due"]', ctxLabel);
+          expect(dueStatus.classList.contains("mv-chip")).toBe(true);
+          expect(dueStatus.classList.contains("is-error")).toBe(true);
+          const okStatus = requireEl(root, '.fm-filter-status[data-urgency="ok"]', ctxLabel);
+          expect(okStatus.classList.contains("fm-status-readout")).toBe(true);
+          expect(okStatus.classList.contains("mv-chip")).toBe(false);
+          requireEl(okStatus, ".fm-status-primary", ctxLabel);
+          requireEl(okStatus, ".fm-status-secondary", ctxLabel);
+
+          const bars = requireAll(root, '.fm-bar-track[role="progressbar"]', ctxLabel, 2);
+          expect(bars[0].getAttribute("aria-valuenow")).toBe("100");
+          expect(bars[1].getAttribute("aria-valuenow")).toBe("39");
+
           if (width === 1280) {
-            expect(getComputedStyle(profileTag).display).not.toBe("none");
             const filterTop = requireEl(root, ".fm-filter-top", ctxLabel);
             const nameBtn = requireEl(filterTop, ".fm-filter-name-btn", ctxLabel);
             const nameText = requireEl(nameBtn, ".fm-filter-name-text", ctxLabel);
@@ -676,7 +778,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           if (width === 360 && !dark && !rtl) {
             assertTouchTargets(
               root,
-              "button.mv-chip, .fm-filter-name-btn, .fm-meta-link",
+              "button.mv-chip, button.fm-status-readout, .fm-filter-name-btn, .fm-meta-link",
               ctxLabel,
               6,
             );
@@ -694,10 +796,28 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           // Progress track stays visibly delineated from the card surface in both Light & Dark themes
           const trackStyle = getComputedStyle(requireEl(root, ".fm-bar-track", ctxLabel));
           expect(resolveColorOver(trackStyle.backgroundColor, cardBg)).not.toEqual(cardBg);
-          expect(trackStyle.boxShadow).not.toBe("none");
         },
       );
     }
+
+    // Uniform single-profile installations hide redundant per-row profile tags
+    const uniformFilters = makeBrowserFilterPayload({
+      filters: sampleFilters.filters.map((item) => ({ ...item, profile_label: "M-WRG-II (-FC)" })),
+    });
+    await withMountedCard<MeltemFilterMaintenanceCard>(
+      {
+        tag: "mv-browser-filter-maintenance-card",
+        width: 360,
+        height: 900,
+        config: { show_header: true, room_navigation_enabled: true },
+        hass: makeBrowserHass(uniformFilters),
+        waitForSelector: ".fm-filter-list",
+      },
+      ({ haCard, root }) => {
+        expect(root.querySelectorAll(".fm-profile-tag")).toHaveLength(0);
+        assertNoOverflow(haCard, "filters uniform-profile@360");
+      },
+    );
   });
 
   it("meltem-filter-maintenance-card matches polymorphic link/button heights, wraps long names, and shows keyboard focus rings", async () => {
@@ -727,8 +847,21 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         },
         async ({ haCard, root }) => {
           assertNoOverflow(haCard, `${ctxLabel} link`);
+          const cardRect = haCard.getBoundingClientRect();
           for (const row of requireAll(root, ".fm-filter-row", ctxLabel, 2)) {
-            assertNoOverflow(row, `${ctxLabel} row`);
+            const nameEl = requireEl(row, ".fm-filter-name-btn", `${ctxLabel} row name`);
+            const statusEl = requireEl(row, ".fm-filter-status", `${ctxLabel} row status`);
+            assertNoOverflow(nameEl, `${ctxLabel} name`);
+            assertNoOverflow(statusEl, `${ctxLabel} status`);
+            for (const item of [nameEl, statusEl]) {
+              const itemRect = item.getBoundingClientRect();
+              expect(itemRect.left, `${ctxLabel} stays inside card left`).toBeGreaterThanOrEqual(
+                cardRect.left - 0.5,
+              );
+              expect(itemRect.right, `${ctxLabel} stays inside card right`).toBeLessThanOrEqual(
+                cardRect.right + 0.5,
+              );
+            }
           }
 
           const linkBtns = requireAll(root, "a.fm-filter-name-btn", ctxLabel, 2);
@@ -748,7 +881,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
               ),
             ).toBeLessThanOrEqual(1);
 
-            // Keyboard Tab produces a visible >= 2px focus ring on both the hour link and name link
+            // Keyboard Tab produces a visible >= 2px focus ring on hour link, name link, and healthy status readout
             linkBtns[0].focus();
             await userEvent.tab();
             await userEvent.tab();
@@ -763,6 +896,15 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             await userEvent.tab();
             expect(root.activeElement).toBe(secondLink);
             assertVisibleFocusRing(secondLink, `${ctxLabel} a.fm-filter-name-btn`);
+
+            await userEvent.tab();
+            const focusedReadout = requireEl(
+              root,
+              'button.fm-status-readout[data-urgency="ok"]',
+              ctxLabel,
+            );
+            expect(root.activeElement).toBe(focusedReadout);
+            assertVisibleFocusRing(focusedReadout, `${ctxLabel} button.fm-status-readout`);
           }
 
           return height;
@@ -826,11 +968,31 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             ctxLabel,
             2,
           );
+          // Unhealthy unit is urgency-sorted first, auto-expanded on initial load, and shows its write-issue badge
+          expect(requireEl(unitSummaries[0], ".sh-unit-name", ctxLabel).textContent?.trim()).toBe(
+            "Badezimmer",
+          );
+          expect(unitSummaries[0].getAttribute("aria-expanded")).toBe("true");
+          const unit0Badges = requireAll(unitSummaries[0], ".sh-unit-right .mv-chip", ctxLabel, {
+            min: 2,
+          }).map((chip) => chip.textContent?.trim());
+          expect(unit0Badges).toContain("Schreibfehler");
+          expect(requireEl(unitSummaries[1], ".sh-unit-name", ctxLabel).textContent?.trim()).toBe(
+            "Wohnzimmer",
+          );
+          expect(unitSummaries[1].getAttribute("aria-expanded")).toBe("false");
+
+          // Duplicate RF chips are omitted from unit details (RSSI/age live on .sh-unit-sub)
+          expect(
+            root.querySelector('#sh-unit-panel-slave_4 ha-icon[icon="mdi:signal-variant"]'),
+          ).toBeNull();
+
+          // Expand the healthy unit and open the reset confirm bar
           unitSummaries[1].click();
           requireEl<HTMLButtonElement>(root, ".sh-reset-trigger", ctxLabel).click();
           await card.updateComplete;
           expect(unitSummaries[1].getAttribute("aria-expanded")).toBe("true");
-          const unitDetails = requireEl(root, ".sh-unit-details", ctxLabel);
+          const unitDetails = requireEl(root, "#sh-unit-panel-slave_2", ctxLabel);
           expect(getComputedStyle(unitDetails).animationName).toBe("mv-panel-in");
           for (const anim of unitDetails.getAnimations()) {
             anim.finish();
@@ -852,8 +1014,10 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           )) {
             assertNoOverflow(el, `${ctxLabel} row`);
           }
-          expect(haCard.classList.contains("tone-amber")).toBe(true);
-          expect(getComputedStyle(haCard, "::before").display).toBe("block");
+          const headerBadge = requireEl(root, ".mv-icon-badge.is-warn", ctxLabel);
+          expect(
+            resolveColorOver(getComputedStyle(headerBadge).backgroundColor, cardBg),
+          ).not.toEqual(cardBg);
 
           const openChevron = requireEl(root, ".mv-disclosure-btn .sh-chevron.open", ctxLabel);
           expect(openChevron.getBoundingClientRect().width).toBe(18);
@@ -862,6 +1026,15 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
 
           const shWrap = requireEl(root, ".sh-wrap", ctxLabel);
           const kpiGrid = requireEl(root, ".sh-kpi-grid", ctxLabel);
+          // Uptime is combined into the Last Answer KPI tile rather than rendered as a separate chip
+          const gwTiles = requireAll(kpiGrid, ".mv-kpi-tile", ctxLabel, 4);
+          expect(requireEl(gwTiles[3], ".sh-kpi-sub", ctxLabel).textContent?.trim()).toContain(
+            "14,2",
+          );
+          expect(
+            root.querySelector('.sh-col-gateway ha-icon[icon="mdi:timer-outline"]'),
+          ).toBeNull();
+
           const groupGrid = requireEl(root, ".sh-group-grid", ctxLabel);
           const cumGrid = requireEl(root, ".sh-cum-grid", ctxLabel);
           const shFooter = requireEl(root, ".sh-footer", ctxLabel);
@@ -1040,6 +1213,10 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
               writesList.getBoundingClientRect().top - writesHead.getBoundingClientRect().bottom,
             ).toBeGreaterThanOrEqual(5);
 
+            // Collapse the auto-expanded first unit so Tab moves directly to the second unit summary
+            unitSummaries[0].click();
+            await card.updateComplete;
+            expect(unitSummaries[0].getAttribute("aria-expanded")).toBe("false");
             unitSummaries[0].focus();
             await userEvent.tab();
             expect(root.activeElement).toBe(unitSummaries[1]);
@@ -1064,7 +1241,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
               '.sh-detail-actions ha-icon[icon="mdi:arrow-right"]',
               ctxLabel,
             );
-            expect(getComputedStyle(arrowIcon).transform).toBe("matrix(-1, 0, 0, 1, 0, -1)");
+            expect(getComputedStyle(arrowIcon).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
           }
         },
       );
@@ -1087,6 +1264,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
       },
     );
 
+    // Disabled cumulative diagnostics are hidden completely (no disclosure row)
     await withMountedCard<MeltemSystemHealthCard>(
       {
         tag: "mv-browser-system-health-card",
@@ -1098,11 +1276,13 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             integration_url: null,
             repairs_url: null,
             gateway: { ...sampleHealth.gateway!, device_url: null },
+            cumulative: makeSystemHealthCumulative({ any_enabled: false }),
           }),
         ),
         waitForSelector: ".sh-kpi-grid",
       },
       ({ haCard, root }) => {
+        expect(root.querySelector(".sh-disclosure")).toBeNull();
         expect(root.querySelector(".sh-footer")).toBeNull();
         expect(root.querySelector(".sh-support-footer")).toBeNull();
         assertNoOverflow(haCard, "system-health show_support_links=false non-admin@360");
@@ -1188,9 +1368,10 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           hass: makeBrowserHass(edgeHealth),
           waitForSelector: ".sh-unit-summary",
         },
-        async ({ card, haCard, root, cardBg }) => {
-          requireEl<HTMLButtonElement>(root, ".sh-unit-summary", ctxLabel).click();
-          await card.updateComplete;
+        async ({ haCard, root, cardBg }) => {
+          // Faulted/offline unit is auto-expanded on initial load without requiring a click
+          const summaryBtn = requireEl<HTMLButtonElement>(root, ".sh-unit-summary", ctxLabel);
+          expect(summaryBtn.getAttribute("aria-expanded")).toBe("true");
 
           assertNoOverflow(haCard, ctxLabel);
           for (const el of requireAll(
@@ -1205,6 +1386,10 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           const groupGrid = requireEl(root, ".sh-group-grid", ctxLabel);
           expectGridColumns(groupGrid, width === 528 ? 2 : 1, `${ctxLabel} groups`);
 
+          // Duplicate RF chips are omitted from details while neutral & error telemetry chips stay visually separated
+          expect(
+            root.querySelector('.sh-unit-details ha-icon[icon="mdi:signal-variant"]'),
+          ).toBeNull();
           const neutralChip = requireEl(
             root,
             ".sh-unit-details > .sh-chip-row > .mv-chip:not(.is-error):not(.is-warn)",
@@ -1225,11 +1410,12 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
       );
     }
 
-    // Verify .sh-groups-toggle chip chevron preserves the -1px optical nudge when collapsed and open.
+    // Verify empty recent_writes is omitted and .sh-groups-toggle chevron rotates cleanly on expand.
     const groupsHealth = makeBrowserHealthPayload({
       units: [
         {
           ...sampleHealth.units[0],
+          recent_writes: [],
           read_groups: [
             makeSystemHealthReadGroup({ group: "flow", stale: false, consecutive_failures: 0 }),
             makeSystemHealthReadGroup({
@@ -1258,8 +1444,17 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         waitForSelector: ".sh-unit-summary",
       },
       async ({ card, root }) => {
-        requireEl<HTMLButtonElement>(root, ".sh-unit-summary", "sh-groups-toggle").click();
+        const summaryBtn = requireEl<HTMLButtonElement>(
+          root,
+          ".sh-unit-summary",
+          "sh-groups-toggle",
+        );
+        expect(summaryBtn.getAttribute("aria-expanded")).toBe("false");
+        summaryBtn.click();
         await card.updateComplete;
+        expect(root.querySelector(".sh-writes-list")).toBeNull();
+        expect(root.querySelector(".sh-unit-details .sh-hint")).toBeNull();
+
         const toggleBtn = requireEl<HTMLButtonElement>(
           root,
           ".sh-groups-toggle",
@@ -1267,14 +1462,14 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         );
         const chevron = requireEl(toggleBtn, ".mv-disclosure-chevron", "sh-groups-toggle");
         expect(chevron.getAttribute("icon")).toBe("mdi:chevron-down");
-        expect(getComputedStyle(chevron).transform).toBe("matrix(1, 0, 0, 1, 0, -1)");
+        expect(getComputedStyle(chevron).transform).toBe("none");
 
         toggleBtn.click();
         await card.updateComplete;
         for (const anim of chevron.getAnimations()) {
           anim.finish();
         }
-        expect(getComputedStyle(chevron).transform).toBe("matrix(-1, 0, 0, -1, 0, -1)");
+        expect(getComputedStyle(chevron).transform).toBe("matrix(-1, 0, 0, -1, 0, 0)");
       },
     );
   });

@@ -18,12 +18,7 @@ function _compactMatrixRules(maxWidth: number, scope = ""): CSSResult {
         flex-wrap: wrap;
         align-items: center;
         gap: 8px 12px;
-        padding: 9px 10px;
-      }
-
-      ${p}.cm-row:first-child {
-        border-start-start-radius: calc(var(--mv-radius-m) - 1px);
-        border-start-end-radius: calc(var(--mv-radius-m) - 1px);
+        padding: 10px 12px;
       }
 
       ${p}.cm-room-cell {
@@ -71,15 +66,17 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     max-width: 100%;
   }
 
-  .cm-post-error {
+  .cm-post-error:not(.is-empty) {
     margin-block-end: 10px;
+  }
+
+  .cm-post-error.is-empty {
+    margin-block-end: 0;
   }
 
   .cm-table {
     display: flex;
     flex-direction: column;
-    border: 1px solid var(--mv-divider);
-    border-radius: var(--mv-radius-m);
     overflow: visible;
   }
 
@@ -87,12 +84,8 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     display: grid;
     grid-template-columns: var(--cm-cols, minmax(124px, 1.5fr) minmax(68px, 0.85fr));
     align-items: center;
-    gap: 5px;
-    padding: 7px 10px;
-    background: var(--mv-surface-subtle);
-    border-block-end: 1px solid var(--mv-divider);
-    border-start-start-radius: calc(var(--mv-radius-m) - 1px);
-    border-start-end-radius: calc(var(--mv-radius-m) - 1px);
+    gap: 8px;
+    padding: 2px 12px 8px;
   }
 
   .cm-col-head {
@@ -118,26 +111,23 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
   .cm-body {
     display: flex;
     flex-direction: column;
+    gap: 6px;
   }
 
+  /* Calm borderless Material 3 tonal rows with generous column gap preventing target overlap. */
   .cm-row {
     display: grid;
     grid-template-columns: var(--cm-cols, minmax(124px, 1.5fr) minmax(68px, 0.85fr));
     align-items: center;
-    gap: 5px;
-    padding: 8px 10px;
-    border-block-end: 1px solid var(--mv-divider);
+    gap: 8px;
+    padding: 9px 12px;
+    border-radius: var(--mv-radius-m);
+    background: var(--mv-surface-tonal);
     transition: background-color var(--mv-dur-fast) var(--mv-ease-standard);
   }
 
-  .cm-row:last-child {
-    border-block-end: none;
-    border-end-start-radius: calc(var(--mv-radius-m) - 1px);
-    border-end-end-radius: calc(var(--mv-radius-m) - 1px);
-  }
-
   .cm-row.is-offline {
-    background: color-mix(in srgb, var(--error-color, #e53935) 6%, transparent);
+    background: color-mix(in srgb, var(--error-color, #e53935) 7%, var(--mv-surface-card));
   }
 
   .cm-room-cell {
@@ -221,6 +211,11 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     flex-shrink: 0;
   }
 
+  /* Keep neutral status pills (Off / Unknown) visually distinct over tonal rows. */
+  .cm-mode-chip:not(.is-ok):not(.is-warn):not(.is-error):not(.is-info):not(.is-intensive) {
+    background: var(--mv-surface-recessed);
+  }
+
   .cm-cell {
     display: flex;
     align-items: center;
@@ -232,6 +227,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     justify-content: center;
   }
 
+  /* Clamped -2px inline margin paired with 8px column gap guarantees zero target overlap. */
   .cm-val-btn,
   .cm-val-static {
     appearance: none;
@@ -241,7 +237,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     justify-content: flex-end;
     min-height: 28px;
     padding: 2px 4px;
-    margin: -2px -4px;
+    margin: -2px -2px;
     border: none;
     border-radius: var(--mv-radius-s);
     background: transparent;
@@ -268,7 +264,7 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
   }
 
   .cm-val-btn:hover:where(:not(:disabled)) {
-    background: var(--mv-hover-bg);
+    background: var(--mv-surface-tonal-hover);
   }
 
   /* Keep warning/error pill buttons free of blue hover wash; the pill itself deepens on hover. */
@@ -311,32 +307,37 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     min-height: 22px;
-    /* +1px top / -1px bottom optical offset matching .mv-chip.is-compact. */
-    padding: 3px 7px 1px;
+    padding: 2px 8px;
     border-radius: var(--mv-radius-pill);
     font-size: var(--mv-font-xs);
-    border: 1px solid var(--mv-divider);
+    border: 1px solid transparent;
+  }
+
+  @supports (text-box: trim-both cap alphabetic) {
+    .cm-val-main.is-pill {
+      text-box: trim-both cap alphabetic;
+    }
   }
 
   /* Pill borders carry warning/error state without an icon: enforce WCAG 1.4.11 >= 3.0:1. */
   .cm-val-main.is-pill.is-warn {
-    background: color-mix(in srgb, var(--warning-color, #ffa600) 14%, transparent);
-    border-color: color-mix(in srgb, var(--mv-warn-accent) 90%, transparent);
+    background: var(--mv-tint-warn);
+    border-color: var(--mv-warn-accent);
   }
 
   .cm-val-btn:hover:where(:not(:disabled)) .cm-val-main.is-pill.is-warn {
-    background: color-mix(in srgb, var(--warning-color, #ffa600) 22%, transparent);
+    background: color-mix(in srgb, var(--warning-color, #ffa600) 22%, var(--mv-surface-card));
     border-color: var(--mv-warn-accent);
   }
 
   .cm-val-main.is-pill.is-error {
-    background: color-mix(in srgb, var(--error-color, #e53935) 14%, transparent);
-    border-color: color-mix(in srgb, var(--error-color, #e53935) 90%, transparent);
+    background: var(--mv-tint-error);
+    border-color: var(--mv-error-accent);
   }
 
   .cm-val-btn:hover:where(:not(:disabled)) .cm-val-main.is-pill.is-error {
-    background: color-mix(in srgb, var(--error-color, #e53935) 22%, transparent);
-    border-color: var(--error-color, #e53935);
+    background: color-mix(in srgb, var(--error-color, #e53935) 22%, var(--mv-surface-card));
+    border-color: var(--mv-error-accent);
   }
 
   .cm-val-sub {
@@ -373,8 +374,8 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
   }
 
   /* Compact stacked 2-line room layout matched to actual column-count track minima */
-  ${_compactMatrixRules(619, '.cm-table[data-cols="8"]')}
-  ${_compactMatrixRules(579, '.cm-table[data-cols="7"]')}
+  ${_compactMatrixRules(639, '.cm-table[data-cols="8"]')}
+  ${_compactMatrixRules(599, '.cm-table[data-cols="7"]')}
   ${_compactMatrixRules(559)}
 
   @media (prefers-reduced-motion: reduce) {

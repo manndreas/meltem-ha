@@ -76,6 +76,10 @@ describe("MeltemSystemHealthCard updates, lifecycle & accessibility", () => {
       expect(query(card, ".sh-unit-summary")).not.toBeNull();
     });
 
+    // Persistent post-load alert region stays mounted with .is-empty when healthy, then announces refresh failures.
+    const postErrorLive = mustQuery(card, '.sh-post-error[role="alert"]');
+    expect(postErrorLive.classList.contains("is-empty")).toBe(true);
+
     // Watched entity change triggers fallback refresh; post-load error banner recovers on Retry.
     shouldFailWs = true;
     card.hass = {
@@ -83,6 +87,7 @@ describe("MeltemSystemHealthCard updates, lifecycle & accessibility", () => {
       states: { "binary_sensor.living_error": { state: "on" } },
     };
     await vi.waitFor(() => {
+      expect(postErrorLive.classList.contains("is-empty")).toBe(false);
       expect(mustQuery(card, ".sh-post-error .mv-error-box").textContent).toContain(
         "Refresh timeout",
       );
@@ -90,7 +95,8 @@ describe("MeltemSystemHealthCard updates, lifecycle & accessibility", () => {
     shouldFailWs = false;
     mustQuery<HTMLButtonElement>(card, ".sh-post-error .mv-retry-btn").click();
     await vi.waitFor(() => {
-      expect(query(card, ".sh-post-error")).toBeNull();
+      expect(postErrorLive.classList.contains("is-empty")).toBe(true);
+      expect(query(card, ".sh-post-error .mv-error-box")).toBeNull();
     });
 
     // 10s interval ticks pause while document is hidden and immediately refresh on visibilitychange.
@@ -130,7 +136,7 @@ describe("MeltemSystemHealthCard updates, lifecycle & accessibility", () => {
       type: WS_SUB_TYPE,
       language: "en",
     });
-    expect(mustQuery(card, "ha-card").classList.contains("tone-blue")).toBe(true);
+    expect(query(card, ".mv-icon-badge.is-info")).not.toBeNull();
 
     push(
       makePayload({
@@ -139,9 +145,11 @@ describe("MeltemSystemHealthCard updates, lifecycle & accessibility", () => {
       }),
     );
     await vi.waitFor(() => {
-      expect(mustQuery(card, "ha-card").classList.contains("tone-red")).toBe(true);
+      expect(query(card, ".mv-icon-badge.is-error")).not.toBeNull();
     });
     expect(mustQuery(card, ".sh-kpi-grid .mv-kpi-tile").classList.contains("is-error")).toBe(true);
+    // Newly offline unit auto-expands when the user had not manually toggled it.
+    expect(mustQuery(card, ".sh-unit-summary").getAttribute("aria-expanded")).toBe("true");
 
     card.remove();
     expect(unsubscribe).toHaveBeenCalledTimes(1);
@@ -282,7 +290,8 @@ describe("MeltemSystemHealthCard updates, lifecycle & accessibility", () => {
     expect(query(card, ".mv-card-header")).not.toBeNull();
     expect(query(card, ".mv-disclosure-body")).toBeNull();
     expect(query(card, ".sh-support-footer")).not.toBeNull();
-    mustQuery<HTMLButtonElement>(card, ".sh-unit-summary").click();
+    // Living Room is at index 1 (after urgency-sorted Bathroom); expanding confirms relative link stays disabled.
+    queryAll<HTMLButtonElement>(card, ".sh-unit-summary")[1].click();
     await card.updateComplete;
     expect(query(card, '.sh-detail-actions a[href*="room-slave-2"]')).toBeNull();
 
@@ -711,52 +720,56 @@ describe("MeltemSystemHealthCard updates, lifecycle & accessibility", () => {
       "—",
     ]);
 
-    // Sections expose landmark headings and lists expose list/listitem semantics.
+    // Sections expose landmark headings and tonal unit list exposes list/listitem semantics.
     expect(query(card, 'section[aria-labelledby="sh-gateway-heading"]')).not.toBeNull();
     expect(query(card, 'section[aria-labelledby="sh-units-heading"]')).not.toBeNull();
-    expect(query(card, '.mv-bordered-list[role="list"]')).not.toBeNull();
-    expect(queryAll(card, '.mv-bordered-row[role="listitem"]')).toHaveLength(3);
+    expect(query(card, '.sh-unit-list[role="list"]')).not.toBeNull();
+    expect(queryAll(card, '.sh-unit-item[role="listitem"]')).toHaveLength(3);
 
-    // Unknown + stale unit displays [Veraltet] + [Wartet]; offline + fault displays [Störung] + [Offline].
+    // Urgency sort places Bad (offline+fault) at index 0, Wohnzimmer (stale+unknown) at index 1, Flur (ok) at index 2.
+    // Offline and stale units auto-expand on initial load; expand healthy Flur at index 2 as well.
     const summaries = queryAll<HTMLButtonElement>(card, ".sh-unit-summary");
     expect(
       queryAll(summaries[0], ".mv-chip.is-compact").map((el) => el.textContent?.trim()),
-    ).toEqual(["Veraltet", "Wartet"]);
-    expect(query(summaries[0], ".sh-unit-slave")).toBeNull();
-    expect(query(summaries[0], ".sh-unit-sub")).toBeNull();
+    ).toEqual(["Störung", "Offline"]);
+    expect(mustQuery(summaries[0], ".sh-unit-sub").textContent?.trim()).toBe("−60\u00a0dBm");
+    expect(summaries[0].getAttribute("aria-expanded")).toBe("true");
     expect(
       queryAll(summaries[1], ".mv-chip.is-compact").map((el) => el.textContent?.trim()),
-    ).toEqual(["Störung", "Offline"]);
-    expect(mustQuery(summaries[1], ".sh-unit-sub").textContent?.trim()).toBe("−60\u00a0dBm");
+    ).toEqual(["Veraltet", "Wartet"]);
+    expect(query(summaries[1], ".sh-unit-slave")).toBeNull();
+    expect(query(summaries[1], ".sh-unit-sub")).toBeNull();
+    expect(summaries[1].getAttribute("aria-expanded")).toBe("true");
     expect(mustQuery(summaries[2], ".sh-unit-sub").textContent?.trim()).toBe("Funk 1\u00a0Min.");
+    expect(summaries[2].getAttribute("aria-expanded")).toBe("false");
 
-    // Expand all 3 units to check sanitized details, DIN 5008 failure count, lists, and WCAG 2.5.3 labels.
-    for (const s of summaries) s.click();
+    // Expand healthy Flur so all 3 details panels are visible.
+    summaries[2].click();
     await card.updateComplete;
 
     const details = queryAll(card, ".sh-unit-details");
     expect(details).toHaveLength(3);
-    // Unit 1: blank errors omitted, unsafe device_url omitted, scoped German link label, list roles.
-    expect(query(details[0], ".sh-callout")).toBeNull();
-    expect(query(details[0], ".sh-chip-row")).toBeNull();
-    expect(query(details[0], ".sh-write-err")).toBeNull();
-    expect(query(details[0], '.sh-group-grid[role="list"]')).not.toBeNull();
-    expect(query(details[0], '.sh-writes-list[role="list"]')).not.toBeNull();
-    expect(mustQuery(details[0], ".sh-group-meta").textContent?.trim()).toBe("Timeout");
-    const unit1Links = queryAll<HTMLAnchorElement>(details[0], "a");
-    expect(unit1Links).toHaveLength(1);
-    expect(unit1Links[0].getAttribute("aria-label")).toBe("Raum öffnen – Wohnzimmer");
-
-    // Unit 2: offline connectivity chip (error), unknown data_health chip, scoped labels on chips & link.
-    const unit2ChipLabels = queryAll<HTMLButtonElement>(details[1], ".sh-chip-row button").map(
-      (b) => b.getAttribute("aria-label"),
+    // Panel 0 (Bad): offline connectivity chip (error), unknown data_health chip, scoped labels on chips & link.
+    const badChipLabels = queryAll<HTMLButtonElement>(details[0], ".sh-chip-row button").map((b) =>
+      b.getAttribute("aria-label"),
     );
-    expect(unit2ChipLabels).toContain("Getrennt – Bad");
-    expect(unit2ChipLabels).toContain("Datenstatus – Bad");
-    const unit2DeviceLink = queryAll<HTMLAnchorElement>(details[1], ".sh-detail-actions a")[1];
-    expect(unit2DeviceLink.getAttribute("aria-label")).toBe("Geräteseite – Bad");
+    expect(badChipLabels).toContain("Getrennt – Bad");
+    expect(badChipLabels).toContain("Datenstatus – Bad");
+    const badDeviceLink = queryAll<HTMLAnchorElement>(details[0], ".sh-detail-actions a")[1];
+    expect(badDeviceLink.getAttribute("aria-label")).toBe("Geräteseite – Bad");
 
-    // Unit 3: no telemetry chips, no detail actions, DIN 5008 grouped failure count ("1.234 Fehler").
+    // Panel 1 (Wohnzimmer): blank errors omitted, unsafe device_url omitted, scoped German link label, list roles.
+    expect(query(details[1], ".sh-callout")).toBeNull();
+    expect(query(details[1], ".sh-chip-row")).toBeNull();
+    expect(query(details[1], ".sh-write-err")).toBeNull();
+    expect(query(details[1], '.sh-group-grid[role="list"]')).not.toBeNull();
+    expect(query(details[1], '.sh-writes-list[role="list"]')).not.toBeNull();
+    expect(mustQuery(details[1], ".sh-group-meta").textContent?.trim()).toBe("Timeout");
+    const livingLinks = queryAll<HTMLAnchorElement>(details[1], "a");
+    expect(livingLinks).toHaveLength(1);
+    expect(livingLinks[0].getAttribute("aria-label")).toBe("Raum öffnen – Wohnzimmer");
+
+    // Panel 2 (Flur): no telemetry chips, no detail actions, DIN 5008 grouped failure count ("1.234 Fehler").
     expect(query(details[2], ".sh-detail-actions")).toBeNull();
     expect(mustQuery(details[2], ".sh-group-meta").textContent?.trim()).toBe("1.234 Fehler");
 

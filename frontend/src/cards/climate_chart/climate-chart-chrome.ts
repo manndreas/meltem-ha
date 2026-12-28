@@ -14,7 +14,7 @@ import {
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import { formatDecimal } from "../../shared/format.ts";
 import type { ClimateHistoryMetaPayload, HassEntities } from "../../types.ts";
-import { renderCardHeader } from "../chrome.ts";
+import { type IconBadgeTone, renderCardHeader } from "../chrome.ts";
 import { tCard } from "../shared.ts";
 import {
   airflowDecimals,
@@ -22,6 +22,7 @@ import {
   type ChartSeriesDescriptor,
   type ClimateChartCardConfig,
   computeMultiSeriesBounds,
+  excludedHouseTempUnits,
   findSeriesPeak,
   formatChartValue,
   formatCompactTempRange,
@@ -31,6 +32,7 @@ import {
   HOUSE_TEMP_AVG_KEY,
   type HumidityChartMode,
   houseTempRoomUnits,
+  isExhaustOnlyTempMeta,
   isHouseTemperatureView,
   isMultiRoomComparison,
   isStatisticsRange,
@@ -53,8 +55,8 @@ export interface ChartTextHelper {
   readonly lang: string;
   t(key: ClimateChartCardI18nKey, params?: Readonly<Record<string, string | number>>): string;
   common(key: CommonUiI18nKey, params?: Readonly<Record<string, string | number>>): string;
-  metricTabLabel(metric: MeltemChartMetric): string;
-  metricAriaLabel(metric: MeltemChartMetric): string;
+  metricTabLabel(metric: MeltemChartMetric, meta?: ClimateHistoryMetaPayload | null): string;
+  metricAriaLabel(metric: MeltemChartMetric, meta?: ClimateHistoryMetaPayload | null): string;
   seriesLabel(descriptor: ChartSeriesDescriptor): string;
 }
 
@@ -216,12 +218,15 @@ export function createChartTextHelper(lang: string): ChartTextHelper {
     params?: Readonly<Record<string, string | number>>,
   ): string => tCard(COMMON_UI_I18N, lang, key, params);
 
-  const metricTabLabel = (metric: MeltemChartMetric): string => {
+  const metricTabLabel = (
+    metric: MeltemChartMetric,
+    meta?: ClimateHistoryMetaPayload | null,
+  ): string => {
     switch (metric) {
       case "airflow":
         return common("airflow");
       case "temp":
-        return t("tab_temp");
+        return isExhaustOnlyTempMeta(meta ?? null) ? t("metric_exhaust_temp") : t("tab_temp");
       case "co2":
         return common("co2");
       case "voc":
@@ -235,10 +240,15 @@ export function createChartTextHelper(lang: string): ChartTextHelper {
     }
   };
 
-  const metricAriaLabel = (metric: MeltemChartMetric): string => {
-    if (metric === "temp") return common("temperature");
+  const metricAriaLabel = (
+    metric: MeltemChartMetric,
+    meta?: ClimateHistoryMetaPayload | null,
+  ): string => {
+    if (metric === "temp") {
+      return isExhaustOnlyTempMeta(meta ?? null) ? t("metric_exhaust_temp") : common("temperature");
+    }
     if (metric === "hrv") return t("series_hrv");
-    return metricTabLabel(metric);
+    return metricTabLabel(metric, meta);
   };
 
   const seriesLabel = (descriptor: ChartSeriesDescriptor): string => {
@@ -505,7 +515,7 @@ export function renderChartHeader(opts: ChartHeaderOptions): TemplateResult | ty
   const { meta, config, selectedTarget, isWideHeader, text, onSelectTarget } = opts;
   if (config.show_header === false) return nothing;
   const showSelector = config.show_unit_selector === true && meta.available_units.length >= 2;
-  const showProfileBadge = config.show_profile_badge !== false;
+  const showProfileBadge = config.show_profile_badge === true;
   const profileLabel = meta.profile_label.trim();
   const houseTitle =
     meta.compare_units.length > 0 ? text.t("title_house_compare") : text.t("title_house");
@@ -524,8 +534,11 @@ export function renderChartHeader(opts: ChartHeaderOptions): TemplateResult | ty
       ? html`<span class="mv-chip">${profileLabel}</span>`
       : null;
 
+  const badgeTone: IconBadgeTone = !meta.found ? "off" : meta.available ? "primary" : "warn";
+
   return renderCardHeader({
     icon: "mdi:chart-areaspline",
+    badgeTone,
     title,
     heading: true,
     trailing: trailingContent
@@ -579,7 +592,7 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
     !Number.isFinite(geom.bounds.min) ||
     !Number.isFinite(geom.bounds.max)
   ) {
-    return html`<span class="mc-span-text">${text.metricTabLabel(metric)}</span>`;
+    return html`<span class="mc-span-text">${text.metricTabLabel(metric, meta)}</span>`;
   }
   const avgLabel = _rangeAvgLabel(seriesRange, text);
   const avgSuffix = avgLabel ? ` · ${avgLabel}` : "";
@@ -590,16 +603,31 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
     const hasAvg = visibleKeys.has(HOUSE_TEMP_AVG_KEY);
     const visibleRoomSeries = geom.visibleSeries.filter((s) => s.key.startsWith("room_"));
     const roomCount = hasAvg ? tempUnits.length : visibleRoomSeries.length;
+    const excluded = excludedHouseTempUnits(meta);
+    const excludedTip =
+      excluded.length > 0
+        ? html`
+            <mv-tooltip
+              text=${text.t("no_temp_sensor_hint", {
+                units: excluded.map((u) => u.name.trim() || u.key).join(", "),
+              })}
+              label=${text.t("no_temp_sensor_tooltip_aria")}
+            ></mv-tooltip>
+          `
+        : nothing;
     const parts: TemplateResult[] = [];
 
     if (roomCount > 0) {
       parts.push(html`
-        <span class="mc-span-text mc-span-strong">
-          ${
-            roomCount === 1
-              ? text.common("rooms_count_one")
-              : text.common("rooms_count", { count: roomCount })
-          }
+        <span class="mc-room-count-wrap">
+          <span class="mc-span-text mc-span-strong">
+            ${
+              roomCount === 1
+                ? text.common("rooms_count_one")
+                : text.common("rooms_count", { count: roomCount })
+            }
+          </span>
+          ${excludedTip}
         </span>
       `);
     }
@@ -655,6 +683,7 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
               ${part}
             `,
           )}
+          ${roomCount === 0 ? excludedTip : nothing}
         </div>
       `;
     }
@@ -663,6 +692,7 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
         <span class="mc-span-text">
           ${_formatWindowSpan(metric, seriesRange, geom.bounds, displayUnit, renderHumidityMode, text)}${avgSuffix}
         </span>
+        ${excludedTip}
       </div>
     `;
   }

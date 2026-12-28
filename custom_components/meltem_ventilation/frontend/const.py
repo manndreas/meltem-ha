@@ -30,7 +30,7 @@ FRONTEND_STATIC_URL: Final = f"/{DOMAIN}_static/meltem-ventilation-strategy.js"
 FRONTEND_CHUNKS_STATIC_URL: Final = f"/{DOMAIN}_static/chunks"
 
 DASHBOARD_URL_PATH: Final = "meltem-ventilation"
-DASHBOARD_ICON: Final = "mdi:air-filter"
+DASHBOARD_ICON: Final = "mdi:fan"
 
 OVERVIEW_VIEW_PATH: Final = "overview"
 CROSS_VENTILATION_VIEW_PATH: Final = "cross-ventilation"

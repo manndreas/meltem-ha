@@ -23,10 +23,6 @@ export const UNIT_SETTINGS_STYLES = css`
     max-width: min(160px, 100%);
   }
 
-  .us-mode-chip {
-    white-space: nowrap;
-  }
-
   .us-mode-hint-text {
     font-size: var(--mv-font-xs);
     font-weight: 500;
@@ -59,9 +55,9 @@ export const UNIT_SETTINGS_STYLES = css`
   /* ── Visual Control Curve SVG ───────────────────────────────────────────── */
   .us-curve-wrap {
     border-radius: var(--mv-radius-m);
-    border: 1px solid var(--mv-divider);
-    background: color-mix(in srgb, var(--mv-surface-subtle) 75%, transparent);
-    padding: 6px 8px 4px;
+    border: none;
+    background: var(--mv-surface-recessed);
+    padding: 8px 8px 6px;
   }
 
   .us-curve-plot-head {
@@ -76,18 +72,19 @@ export const UNIT_SETTINGS_STYLES = css`
     display: block;
     width: 100%;
     height: auto;
-    max-height: 136px;
+    max-height: 140px;
   }
 
+  /* 14.5px within viewBox="0 0 300 132" stays >= 12px even at 320px viewport width. */
   .us-svg-label {
-    font-size: 12.5px;
+    font-size: 14.5px;
     fill: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
   }
 
   .us-svg-trigger,
   .us-svg-level {
-    font-size: 12.5px;
+    font-size: 14.5px;
     font-weight: 700;
     fill: var(--primary-text-color, #212121);
     font-variant-numeric: tabular-nums;
@@ -99,13 +96,15 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-live-dot {
-    width: 7px;
-    height: 7px;
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
     flex-shrink: 0;
-    box-shadow: inset 0 0 0 1px
-      color-mix(in srgb, var(--primary-text-color, #212121) 28%, transparent);
-    transform: translateY(-1px);
+    background: var(--mv-outdoor-accent);
+  }
+
+  .us-live-dot.is-active {
+    background: var(--mv-warn-accent);
   }
 
   /* ── Stepper Controls Grid ──────────────────────────────────────────────── */
@@ -120,23 +119,23 @@ export const UNIT_SETTINGS_STYLES = css`
     flex-direction: column;
     gap: 8px;
     min-width: 0;
-    padding: 8px 9px;
+    padding: 9px 10px;
     border-radius: var(--mv-radius-m);
-    border: 1px solid var(--mv-divider);
-    background: var(--mv-surface-subtle);
+    border: none;
+    background: var(--mv-surface-tonal);
     transition:
-      border-color var(--mv-dur-normal) var(--mv-ease-standard),
-      background-color var(--mv-dur-normal) var(--mv-ease-standard);
+      background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      box-shadow var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .us-field.is-dirty {
-    border-color: color-mix(in srgb, var(--mv-primary-accent) 82%, transparent);
-    background: color-mix(in srgb, var(--primary-color, #03a9f4) 7%, var(--mv-surface-subtle));
+    background: var(--mv-active-fill);
+    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
   }
 
   .us-field.is-invalid {
-    border-color: color-mix(in srgb, var(--error-color, #e53935) 75%, transparent);
-    background: color-mix(in srgb, var(--error-color, #e53935) 7%, var(--mv-surface-subtle));
+    background: var(--mv-tint-error);
+    box-shadow: inset 0 0 0 1.5px var(--mv-error-accent);
   }
 
   .us-field-head {
@@ -150,57 +149,14 @@ export const UNIT_SETTINGS_STYLES = css`
   .us-field-label {
     display: block;
     min-width: 0;
-    min-height: 24px;
+    min-height: 20px;
     font-size: var(--mv-font-xs);
     font-weight: 600;
     color: var(--mv-subtle-muted);
-    line-height: 24px;
+    line-height: 20px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .us-field-label-btn {
-    appearance: none;
-    box-sizing: border-box;
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    min-width: 0;
-    min-height: 24px;
-    margin: 0;
-    padding: 0;
-    border: none;
-    border-radius: var(--mv-radius-s);
-    background: transparent;
-    color: var(--mv-subtle-muted);
-    font-family: inherit;
-    font-size: var(--mv-font-xs);
-    font-weight: 600;
-    line-height: 1.25;
-    text-align: start;
-    cursor: pointer;
-    transition: color var(--mv-dur-normal) var(--mv-ease-standard);
-  }
-
-  .us-field-label-text {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .us-field-label-btn:hover:not(:disabled) {
-    color: var(--mv-primary-ink);
-  }
-
-  .us-field-label-btn:hover:not(:disabled) .mv-drill-icon {
-    opacity: 1;
-    color: var(--mv-primary-accent);
-  }
-
-  .us-field-label-btn:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
   }
 
   .us-dirty-dot {
@@ -229,14 +185,13 @@ export const UNIT_SETTINGS_STYLES = css`
     margin: 0;
     padding: 0;
     border-radius: var(--mv-radius-s);
-    border: 1px solid var(--mv-border-strong);
-    background: var(--mv-surface-card);
+    border: none;
+    background: var(--mv-surface-recessed);
     color: var(--primary-text-color, #212121);
     cursor: pointer;
     flex-shrink: 0;
     --mdc-icon-size: 16px;
     transition:
-      border-color var(--mv-dur-normal) var(--mv-ease-standard),
       color var(--mv-dur-normal) var(--mv-ease-standard),
       background-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
@@ -251,9 +206,8 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-step-btn:hover:not(:disabled) {
-    border-color: var(--mv-primary-accent);
     color: var(--primary-text-color, #212121);
-    background: var(--mv-hover-bg);
+    background: var(--mv-surface-tonal-hover);
   }
 
   .us-step-btn:disabled {
@@ -261,6 +215,7 @@ export const UNIT_SETTINGS_STYLES = css`
     cursor: not-allowed;
   }
 
+  /* Retain >= 3:1 control border for WCAG 2.1 SC 1.4.11 numeric input boundary. */
   .us-num-wrap {
     position: relative;
     box-sizing: border-box;
@@ -272,7 +227,7 @@ export const UNIT_SETTINGS_STYLES = css`
     height: 30px;
     padding-inline: 6px;
     border-radius: var(--mv-radius-s);
-    border: 1px solid var(--mv-border-strong);
+    border: 1px solid var(--mv-control-border);
     background: var(--mv-surface-card);
     cursor: text;
     transition: border-color var(--mv-dur-normal) var(--mv-ease-standard);
@@ -280,9 +235,10 @@ export const UNIT_SETTINGS_STYLES = css`
 
   .us-num-inner {
     display: inline-flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: center;
     gap: 3px;
+    height: 100%;
     max-width: 100%;
     min-width: 0;
   }
@@ -294,15 +250,15 @@ export const UNIT_SETTINGS_STYLES = css`
   .us-num-wrap:has(.us-num-input:focus-visible) {
     border-color: var(--mv-primary-accent);
     outline: var(--mv-focus-ring);
-    outline-offset: 1px;
+    outline-offset: 2px;
   }
 
   .us-field.is-invalid .us-num-wrap {
-    border-color: color-mix(in srgb, var(--error-color, #e53935) 75%, transparent);
+    border-color: var(--mv-error-accent);
   }
 
   .us-field.is-invalid .us-num-wrap:focus-within {
-    border-color: var(--error-color, #e53935);
+    border-color: var(--mv-error-accent);
   }
 
   .us-num-wrap:has(.us-num-input:disabled) {
@@ -313,13 +269,15 @@ export const UNIT_SETTINGS_STYLES = css`
     opacity: 0.55;
   }
 
+  /* Explicit >= 24px min-height/min-width so raw DOM rect passes WCAG 2.2 SC 2.5.8 directly. */
   .us-num-input {
     box-sizing: border-box;
     width: 4.4ch;
     max-width: 100%;
-    min-width: 2.2ch;
+    min-width: max(24px, 2.6ch);
+    min-height: 24px;
+    height: 100%;
     flex: 0 1 auto;
-    height: auto;
     margin: 0;
     padding: 0;
     border: none;
@@ -436,43 +394,49 @@ export const UNIT_SETTINGS_STYLES = css`
     color: var(--error-color, #e53935);
   }
 
-  /* ── Collapsible Curve & 230V Disclosure Rows (layered onto MV_DISCLOSURE_STYLES) ── */
+  /* ── Collapsible Curve & 230V Disclosure Rows (Material 3 tonal surfaces) ── */
   .us-disclosure-btn {
     flex-wrap: wrap;
     gap: 6px 8px;
-    padding: 9px 11px;
+    padding: 10px 12px;
     border-radius: var(--mv-radius-m);
-    border: 1px solid var(--mv-divider);
-    background: var(--mv-surface-subtle);
+    border: none;
+    background: var(--mv-surface-tonal);
+    transition:
+      background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      box-shadow var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .us-disclosure-btn:hover:not(:disabled) {
-    border-color: var(--mv-primary-accent);
-    background: color-mix(in srgb, var(--primary-color, #03a9f4) 7%, var(--mv-surface-subtle));
+    background: var(--mv-surface-tonal-hover);
   }
 
   .us-disclosure-btn.is-dirty {
-    border-color: color-mix(in srgb, var(--mv-primary-accent) 82%, transparent);
-    background: color-mix(in srgb, var(--primary-color, #03a9f4) 7%, var(--mv-surface-subtle));
+    background: var(--mv-active-fill);
+    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
   }
 
   .us-disclosure-btn.is-dirty:hover:not(:disabled) {
-    border-color: var(--mv-primary-accent);
-    background: color-mix(in srgb, var(--primary-color, #03a9f4) 12%, var(--mv-surface-subtle));
+    background: var(--mv-active-fill-hover);
   }
 
   .us-disclosure-btn.is-invalid {
-    border-color: color-mix(in srgb, var(--error-color, #e53935) 75%, transparent);
-    background: color-mix(in srgb, var(--error-color, #e53935) 7%, var(--mv-surface-subtle));
+    background: var(--mv-tint-error);
+    box-shadow: inset 0 0 0 1.5px var(--mv-error-accent);
   }
 
   .us-disclosure-btn.is-invalid:hover:not(:disabled) {
-    border-color: var(--error-color, #e53935);
-    background: color-mix(in srgb, var(--error-color, #e53935) 12%, var(--mv-surface-subtle));
+    background: color-mix(in srgb, var(--error-color, #e53935) 20%, var(--mv-surface-card));
   }
 
   .us-disclosure-btn .mv-chip:not(.is-ok):not(.is-warn):not(.is-info):not(.is-error) {
     background: var(--mv-surface-card);
+  }
+
+  .us-unsaved-chip {
+    background: var(--mv-surface-card);
+    color: var(--primary-text-color, #212121);
+    box-shadow: inset 0 0 0 1px var(--mv-primary-accent);
   }
 
   .us-disclosure-left {
@@ -571,8 +535,8 @@ export const UNIT_SETTINGS_STYLES = css`
     gap: 8px 12px;
     padding: 10px 12px;
     border-radius: var(--mv-radius-m);
-    border: 1px dashed var(--mv-border-strong);
-    background: color-mix(in srgb, var(--mv-surface-subtle) 65%, transparent);
+    border: none;
+    background: var(--mv-surface-tonal);
     font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
@@ -582,6 +546,68 @@ export const UNIT_SETTINGS_STYLES = css`
     flex: 1 1 200px;
     min-width: 0;
     overflow-wrap: anywhere;
+  }
+
+  /* Compact 1-line admin footnote when 230 V external input is disabled. */
+  .us-ext-footnote {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    padding: 2px 4px;
+    font-size: var(--mv-font-xs);
+    line-height: var(--mv-lh-normal);
+    color: var(--mv-subtle-muted);
+  }
+
+  .us-ext-footnote-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    --mdc-icon-size: 15px;
+  }
+
+  .us-ext-footnote-label ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 15px;
+    height: 15px;
+    line-height: 1;
+    flex-shrink: 0;
+  }
+
+  .us-ext-footnote-link {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 2px 4px;
+    border-radius: var(--mv-radius-s);
+    color: var(--mv-primary-ink);
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    text-decoration: none;
+    --mdc-icon-size: 14px;
+  }
+
+  .us-ext-footnote-link ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    line-height: 1;
+    flex-shrink: 0;
+  }
+
+  .us-ext-footnote-link:hover,
+  .us-ext-footnote-link:focus-visible {
+    text-decoration: underline;
   }
 
   .us-error-actions {
@@ -658,7 +684,7 @@ export const UNIT_SETTINGS_STYLES = css`
     .us-field,
     .us-step-btn,
     .us-num-wrap,
-    .us-field-label-btn,
+    .us-disclosure-btn,
     .us-chevron {
       transition: none;
     }

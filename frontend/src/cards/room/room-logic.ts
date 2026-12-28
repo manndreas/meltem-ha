@@ -14,7 +14,9 @@ import type {
   RoomOverviewPayload,
   WriteStatusKind,
 } from "../../generated/ws_types.ts";
+import { fanPlaybackRate } from "../../shared/flow_motion.ts";
 import { formatAirflow, formatPercent, formatTemperature } from "../../shared/format.ts";
+import type { ChipToneOption, IconBadgeTone } from "../chrome.ts";
 import {
   type CardTone,
   type ChipTone,
@@ -28,13 +30,14 @@ import {
 
 export interface ModeBadgeInfo {
   readonly label: string;
-  readonly tone: ChipTone;
+  readonly tone: ChipToneOption;
   readonly icon: string;
 }
 
 export interface RoomFanVisual {
   readonly icon: string;
   readonly spinDurationS: number | null;
+  readonly playbackRate: number;
 }
 
 export interface RoomHeadline {
@@ -267,7 +270,16 @@ function _hasRoomErrorState(data: RoomOverviewPayload): boolean {
   );
 }
 
-/** Compute the outer `<ha-card>` semantic status stripe tone. */
+/** Return true when active frost protection blocks an unbalanced airflow write (`supply !== extract`). */
+export function isFrostSplitBlocked(
+  data: Pick<RoomOverviewPayload, "available" | "frost_protection_active">,
+  supply: number,
+  extract: number,
+): boolean {
+  return data.available && data.frost_protection_active === true && supply !== extract;
+}
+
+/** Compute the outer `<ha-card>` semantic status tone. */
 export function computeRoomCardTone(data: RoomOverviewPayload): CardTone {
   if (_hasRoomErrorState(data)) {
     return "red";
@@ -287,6 +299,30 @@ export function computeRoomCardTone(data: RoomOverviewPayload): CardTone {
     return "grey";
   }
   return "green";
+}
+
+/** Compute the circular Material 3 header icon-badge tone (`"fan"` when running normally). */
+export function computeRoomBadgeTone(data: RoomOverviewPayload): IconBadgeTone {
+  if (_hasRoomErrorState(data)) {
+    return "error";
+  }
+  if (data.frost_protection_active === true) {
+    return "info";
+  }
+  if (data.intensive_active === true) {
+    return "intensive";
+  }
+  if (
+    isTerminalWriteIssue(data.write_status) ||
+    data.filter_change_due === true ||
+    data.alerts.some((a) => a.severity === "warning")
+  ) {
+    return "warn";
+  }
+  if (isRoomStopped(data)) {
+    return "off";
+  }
+  return "fan";
 }
 
 /**
@@ -337,7 +373,8 @@ export function fanSpinDurationSeconds(
 }
 
 /**
- * Compute the room card fan icon and quantized spin duration.
+ * Compute the room card fan icon, quantized spin duration, and continuous WAAPI
+ * playback rate.
  *
  * Uses the symmetric `mdi:fan` rotor whenever air is actively moving across any
  * normal or sensor-controlled mode (while the mode pill conveys mode identity),
@@ -348,26 +385,27 @@ export function computeRoomFanVisual(
   hasCommittedTarget = false,
 ): RoomFanVisual {
   if (_hasRoomErrorState(data)) {
-    return { icon: "mdi:fan-alert", spinDurationS: null };
+    return { icon: "mdi:fan-alert", spinDurationS: null, playbackRate: 0 };
   }
   if (data.frost_protection_active === true) {
-    return { icon: "mdi:snowflake-alert", spinDurationS: null };
+    return { icon: "mdi:snowflake-alert", spinDurationS: null, playbackRate: 0 };
   }
   if (isRoomStopped(data)) {
-    return { icon: "mdi:fan-off", spinDurationS: null };
+    return { icon: "mdi:fan-off", spinDurationS: null, playbackRate: 0 };
   }
   const flow = effectiveFanAirflow(data, hasCommittedTarget);
   const spinDurationS = fanSpinDurationSeconds(flow, data.max_airflow);
-  if (spinDurationS !== null) {
-    return { icon: "mdi:fan", spinDurationS };
+  const playbackRate = fanPlaybackRate(flow, data.max_airflow);
+  if (spinDurationS !== null && playbackRate > 0) {
+    return { icon: "mdi:fan", spinDurationS, playbackRate };
   }
   if (data.intensive_active) {
-    return { icon: "mdi:fan-plus", spinDurationS: null };
+    return { icon: "mdi:fan-plus", spinDurationS: null, playbackRate: 0 };
   }
   if (isSensorControlledMode(data.operation_mode)) {
-    return { icon: "mdi:fan-auto", spinDurationS: null };
+    return { icon: "mdi:fan-auto", spinDurationS: null, playbackRate: 0 };
   }
-  return { icon: "mdi:fan", spinDurationS: null };
+  return { icon: "mdi:fan", spinDurationS: null, playbackRate: 0 };
 }
 
 /** Pick the dynamic MDI icon for the room card header. */
@@ -381,7 +419,7 @@ export function computeModeBadge(data: RoomOverviewPayload, common: CommonLabels
     return { label: common.unavailable, tone: "error", icon: "mdi:lan-disconnect" };
   }
   if (data.intensive_active) {
-    return { label: common.intensive, tone: "warn", icon: "mdi:fan-plus" };
+    return { label: common.intensive, tone: "intensive", icon: "mdi:fan-plus" };
   }
   switch (data.operation_mode?.trim()) {
     case "humidity_control":
@@ -405,7 +443,7 @@ export function computeModeBadge(data: RoomOverviewPayload, common: CommonLabels
       if (known && supply !== extract) {
         return { label: common.mode_unbalanced, tone: "info", icon: "mdi:swap-horizontal" };
       }
-      return { label: common.mode_manual, tone: "ok", icon: "mdi:fan" };
+      return { label: common.mode_manual, tone: "neutral", icon: "mdi:fan" };
     }
   }
 }
@@ -490,6 +528,32 @@ export function computeActualMismatchText(
     targetExtract !== null &&
     Math.abs(measuredExtract - targetExtract) >= _MEASURED_MISMATCH_MIN_DELTA;
   if (!supplyDiff && !extractDiff) return null;
+  const s = measuredSupply !== null ? String(measuredSupply) : "—";
+  const e = measuredExtract !== null ? String(measuredExtract) : "—";
+  return `${s}/${e}`;
+}
+
+/**
+ * Format the compact measured-airflow value string (e.g. `"28"` or `"28/50"`)
+ * whenever either side or the overall mismatch diverges from target.
+ */
+export function computeMeasuredSummaryValue(
+  data: RoomOverviewPayload,
+  actualMismatch: string | null,
+  supplyDivergence: number | null,
+  extractDivergence: number | null,
+): string | null {
+  if (actualMismatch !== null) {
+    return actualMismatch;
+  }
+  if (supplyDivergence === null && extractDivergence === null) {
+    return null;
+  }
+  const measuredSupply = _finiteRoundedNonNegative(data.supply_measured);
+  const measuredExtract = _finiteRoundedNonNegative(data.extract_measured);
+  if (measuredSupply !== null && measuredExtract !== null && measuredSupply === measuredExtract) {
+    return String(measuredSupply);
+  }
   const s = measuredSupply !== null ? String(measuredSupply) : "—";
   const e = measuredExtract !== null ? String(measuredExtract) : "—";
   return `${s}/${e}`;

@@ -9,11 +9,16 @@ import {
   overallSystemHealth,
   partitionReadGroups,
   readGroupLabel,
+  sortUnitsByUrgency,
   successRateTone,
-  systemHealthCardTone,
+  systemHealthBadgeTone,
   transportLabelKey,
   unitHasFault,
+  unitHasWriteIssue,
   unitHealthStatus,
+  unitNeedsAttention,
+  unitUrgencyRank,
+  unitWriteIssueTone,
   writeStatusBadge,
 } from "../src/cards/system_health/system-health-logic.ts";
 import type { WriteStatusKind } from "../src/generated/ws_types.ts";
@@ -22,6 +27,7 @@ import {
   makeSystemHealthReadGroup as makeReadGroup,
   makeSystemHealthGateway,
   makeSystemHealthUnit as makeUnit,
+  makeSystemHealthWriteItem as makeWriteItem,
   TEST_NOW_ISO as NOW_ISO,
   TEST_NOW_MS as NOW_MS,
 } from "./helpers/fixtures.ts";
@@ -164,10 +170,33 @@ describe("system-health-logic pure helpers", () => {
       ),
     ).toBe("healthy");
 
-    expect(systemHealthCardTone("offline")).toBe("red");
-    expect(systemHealthCardTone("attention")).toBe("amber");
-    expect(systemHealthCardTone("waiting")).toBe("blue");
-    expect(systemHealthCardTone("healthy")).toBe("green");
+    // Terminal write issues escalate overall health to attention while confirmed/pending stay healthy.
+    expect(
+      overallSystemHealth(
+        makePayload({
+          units: [makeUnit({ recent_writes: [makeWriteItem({ status: "failed" })] })],
+        }),
+      ),
+    ).toBe("attention");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          units: [makeUnit({ recent_writes: [makeWriteItem({ status: "mismatch" })] })],
+        }),
+      ),
+    ).toBe("attention");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          units: [makeUnit({ recent_writes: [makeWriteItem({ status: "confirmed" })] })],
+        }),
+      ),
+    ).toBe("healthy");
+
+    expect(systemHealthBadgeTone("offline")).toBe("error");
+    expect(systemHealthBadgeTone("attention")).toBe("warn");
+    expect(systemHealthBadgeTone("waiting")).toBe("info");
+    expect(systemHealthBadgeTone("healthy")).toBe("primary");
 
     expect(successRateTone(null)).toBe("muted");
     expect(successRateTone(undefined)).toBe("muted");
@@ -201,6 +230,108 @@ describe("system-health-logic pure helpers", () => {
     expect(unitHealthStatus(makeUnit({ value_error_status: true }))).toBe("fault");
     expect(unitHealthStatus(makeUnit({ rf_comm_status: true }))).toBe("fault");
     expect(unitHealthStatus(makeUnit())).toBe("ok");
+  });
+
+  it("classifies unit write issues, triage attention, and stable urgency sort order", () => {
+    const okA = makeUnit({ key: "slave_2", name: "Living" });
+    const okB = makeUnit({ key: "slave_3", name: "Bedroom" });
+    const unknownUnit = makeUnit({
+      key: "slave_4",
+      name: "Waiting",
+      available: false,
+      connectivity: null,
+    });
+    const staleA = makeUnit({ key: "slave_5", name: "Stale A", data_health_stale: true });
+    const staleUnknown = makeUnit({
+      key: "slave_6",
+      name: "Stale Unknown",
+      available: false,
+      connectivity: null,
+      data_health_stale: true,
+    });
+    const writeWarn = makeUnit({
+      key: "slave_7",
+      name: "Write Mismatch",
+      recent_writes: [makeWriteItem({ status: "mismatch" })],
+    });
+    const writeUnconfirmed = makeUnit({
+      key: "slave_8",
+      name: "Write Unconfirmed",
+      recent_writes: [makeWriteItem({ status: "unconfirmed" })],
+    });
+    const writeFailed = makeUnit({
+      key: "slave_9",
+      name: "Write Failed",
+      recent_writes: [makeWriteItem({ status: "mismatch" }), makeWriteItem({ status: "failed" })],
+    });
+    const faultUnit = makeUnit({ key: "slave_10", name: "Fault", device_fault: true });
+    const offlineUnit = makeUnit({
+      key: "slave_11",
+      name: "Offline",
+      available: false,
+      connectivity: false,
+    });
+
+    expect(unitHasWriteIssue(okA)).toBe(false);
+    expect(unitWriteIssueTone(okA)).toBeNull();
+    expect(
+      unitHasWriteIssue(
+        makeUnit({
+          recent_writes: [
+            makeWriteItem({ status: "confirmed" }),
+            makeWriteItem({ status: "pending" }),
+            makeWriteItem({ status: "unverifiable" }),
+            makeWriteItem({ status: "superseded" }),
+          ],
+        }),
+      ),
+    ).toBe(false);
+    expect(unitHasWriteIssue(writeWarn)).toBe(true);
+    expect(unitWriteIssueTone(writeWarn)).toBe("warn");
+    expect(unitHasWriteIssue(writeUnconfirmed)).toBe(true);
+    expect(unitWriteIssueTone(writeUnconfirmed)).toBe("warn");
+    expect(unitHasWriteIssue(writeFailed)).toBe(true);
+    expect(unitWriteIssueTone(writeFailed)).toBe("error");
+
+    expect(unitNeedsAttention(okA)).toBe(false);
+    expect(unitNeedsAttention(unknownUnit)).toBe(false);
+    expect(unitNeedsAttention(staleA)).toBe(true);
+    expect(unitNeedsAttention(staleUnknown)).toBe(true);
+    expect(unitNeedsAttention(writeWarn)).toBe(true);
+    expect(unitNeedsAttention(faultUnit)).toBe(true);
+    expect(unitNeedsAttention(offlineUnit)).toBe(true);
+
+    expect(unitUrgencyRank(offlineUnit)).toBe(0);
+    expect(unitUrgencyRank(faultUnit)).toBe(1);
+    expect(unitUrgencyRank(writeWarn)).toBe(2);
+    expect(unitUrgencyRank(staleA)).toBe(3);
+    expect(unitUrgencyRank(staleUnknown)).toBe(3);
+    expect(unitUrgencyRank(unknownUnit)).toBe(4);
+    expect(unitUrgencyRank(okA)).toBe(5);
+
+    // Preserves relative order within the same severity tier while promoting higher urgency first.
+    const sorted = sortUnitsByUrgency([
+      okA,
+      staleA,
+      unknownUnit,
+      writeWarn,
+      okB,
+      faultUnit,
+      staleUnknown,
+      writeFailed,
+      offlineUnit,
+    ]);
+    expect(sorted.map((u) => u.key)).toEqual([
+      "slave_11", // offline (0)
+      "slave_10", // fault (1)
+      "slave_7", // write issue (2, first)
+      "slave_9", // write issue (2, second)
+      "slave_5", // stale (3, first)
+      "slave_6", // stale unknown (3, second)
+      "slave_4", // unknown (4)
+      "slave_2", // ok (5, first)
+      "slave_3", // ok (5, second)
+    ]);
   });
 
   it("classifies read groups and partitions them into issue, waiting, and healthy buckets", () => {

@@ -573,7 +573,7 @@ describe("Meltem cards visual regression baselines", () => {
       width: 412,
       config: { show_header: true, room_navigation_enabled: true },
       hass: () => makeBrowserHass(makeBrowserFilterPayload()),
-      waitForSelector: ".mv-bordered-list",
+      waitForSelector: ".fm-filter-list",
     },
     {
       name: "filter-maintenance-dark-1280",
@@ -582,7 +582,7 @@ describe("Meltem cards visual regression baselines", () => {
       width: 1280,
       config: { show_header: true, room_navigation_enabled: true },
       hass: () => makeBrowserHass(makeBrowserFilterPayload()),
-      waitForSelector: ".mv-bordered-list",
+      waitForSelector: ".fm-filter-list",
     },
   ];
 

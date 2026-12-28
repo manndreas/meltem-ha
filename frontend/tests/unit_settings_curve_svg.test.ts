@@ -27,6 +27,7 @@ describe("renderControlCurveSvg", () => {
       ariaLabel: "Humidity control curve",
       lang: "de",
     });
+    expect(humSvg.getAttribute("viewBox")).toBe("0 0 300 132");
     expect(humSvg.getAttribute("direction")).toBe("ltr");
     expect(humSvg.getAttribute("role")).toBe("img");
     expect(humSvg.getAttribute("aria-label")).toBe("Humidity control curve");
@@ -60,7 +61,8 @@ describe("renderControlCurveSvg", () => {
     const co2EnLabels = Array.from(co2En.querySelectorAll(".us-svg-label")).map((el) =>
       el.textContent?.trim(),
     );
-    expect(co2EnLabels).toEqual(["0%", "50%", "100%", "400", "1,600\u00a0ppm"]);
+    // At 14.5px readable SVG font size, 1,000 ppm hides the nearby 1,600 ppm max tick to avoid overlap.
+    expect(co2EnLabels).toEqual(["0%", "50%", "100%", "400"]);
 
     const co2De = renderSvg({
       kind: "co2",
@@ -78,7 +80,8 @@ describe("renderControlCurveSvg", () => {
     const co2DeLabels = Array.from(co2De.querySelectorAll(".us-svg-label")).map((el) =>
       el.textContent?.trim(),
     );
-    expect(co2DeLabels).toEqual(["0\u00a0%", "50\u00a0%", "100\u00a0%", "400", "1.600\u00a0ppm"]);
+    // At 14.5px readable SVG font size, 800 ppm hides the nearby 400 min tick while keeping 1.600 ppm clear.
+    expect(co2DeLabels).toEqual(["0\u00a0%", "50\u00a0%", "100\u00a0%", "1.600\u00a0ppm"]);
     expect(co2De.querySelector("circle")).toBeNull();
   });
 
@@ -100,7 +103,7 @@ describe("renderControlCurveSvg", () => {
       `url(#${leftGradId})`,
     );
     const leftTrigger = co2Left.querySelector(".us-svg-trigger");
-    expect(leftTrigger?.getAttribute("x")).toBe("44.0");
+    expect(leftTrigger?.getAttribute("x")).toBe("50.0");
     expect(leftTrigger?.getAttribute("text-anchor")).toBe("start");
     const leftAxisTexts = Array.from(co2Left.querySelectorAll(".us-svg-label")).map((el) =>
       el.textContent?.trim(),
@@ -125,7 +128,7 @@ describe("renderControlCurveSvg", () => {
     const rightGradId = co2Right.querySelector("linearGradient")?.getAttribute("id") ?? "";
     expect(rightGradId).toMatch(/^us-curve-co2-\d+$/);
     const rightTrigger = co2Right.querySelector(".us-svg-trigger");
-    expect(rightTrigger?.getAttribute("x")).toBe("254.0");
+    expect(rightTrigger?.getAttribute("x")).toBe("248.0");
     expect(rightTrigger?.getAttribute("text-anchor")).toBe("end");
     const rightAxisTexts = Array.from(co2Right.querySelectorAll(".us-svg-label")).map((el) =>
       el.textContent?.trim(),
@@ -209,7 +212,7 @@ describe("renderControlCurveSvg", () => {
       lang: "en",
     });
     const dot = clampedLiveSvg.querySelector("circle");
-    expect(dot?.getAttribute("cx")).toBe("44.0");
-    expect(dot?.getAttribute("cy")).toBe("104.0");
+    expect(dot?.getAttribute("cx")).toBe("50.0");
+    expect(dot?.getAttribute("cy")).toBe("106.0");
   });
 });

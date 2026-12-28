@@ -1,9 +1,10 @@
 /**
  * Shared Meltem Modbus Design-System Tokens & CSS Primitives.
  *
- * Aligns all Meltem Lit cards with Home Assistant's native theme variables
- * while adding semantic air-stream and HVAC colors (supply, extract, outdoor,
- * exhaust, heat recovery, intensive, CO₂, VOC) verified for WCAG 2.1 AA
+ * Aligns all Meltem Lit cards with Home Assistant's native Material 3 theme
+ * variables using tonal surface ramps derived via `color-mix()`, plus semantic
+ * air-stream and HVAC accents (supply, extract, outdoor, exhaust, heat
+ * recovery, intensive, CO₂, VOC) verified for WCAG 2.1 AA / WCAG 2.2 AA
  * contrast in Light & Dark themes.
  */
 
@@ -18,33 +19,96 @@ export const MV_TOKENS = css`
     --mv-font-s: max(12.5px, var(--ha-font-size-s, 0.8125rem));
     --mv-font-m: var(--ha-font-size-m, 0.875rem);
     --mv-font-l: var(--ha-font-size-l, 1rem);
+    --mv-font-kpi: 1.25rem;
+    --mv-font-hero: 1.5rem;
     --mv-card-title-size: var(--ha-font-size-l, 1rem);
 
     --mv-lh-tight: var(--ha-line-height-condensed, 1.28);
     --mv-lh-normal: var(--ha-line-height-normal, 1.45);
 
-    /* Radii, surfaces & borders */
-    --mv-radius-s: 6px;
-    --mv-radius-m: 10px;
-    --mv-radius-pill: 999px;
+    /* Spacing, badge & elevation tokens */
+    --mv-space-1: 4px;
+    --mv-space-2: 8px;
+    --mv-space-3: 12px;
+    --mv-space-4: 16px;
+    --mv-space-5: 20px;
+    --mv-card-pad: 16px;
+    --mv-badge-size: 36px;
+    --mv-shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.22);
 
+    /* Material 3 radii aligned with HA public border-radius tokens */
+    --mv-radius-s: var(--ha-border-radius-md, 8px);
+    --mv-radius-m: var(--ha-border-radius-lg, 12px);
+    --mv-radius-l: var(--ha-border-radius-xl, 16px);
+    --mv-radius-card: var(--ha-card-border-radius, var(--ha-border-radius-lg, 12px));
+    --mv-radius-pill: var(--ha-border-radius-pill, 9999px);
+
+    /* Dividers & form control borders */
     --mv-divider: var(--divider-color, rgba(127, 127, 127, 0.24));
     --mv-border-strong: color-mix(
       in srgb,
       var(--mv-divider) 84%,
       var(--primary-text-color, #212121)
     );
-    --mv-surface-card: var(--ha-card-background, var(--card-background-color, #fff));
-    --mv-surface-subtle: color-mix(
+    /* WCAG 2.1 SC 1.4.11 >= 3.0:1 form control boundary (Light ~3.59:1, Dark ~4.68:1). */
+    --mv-control-border: color-mix(
       in srgb,
-      var(--secondary-background-color, rgba(127, 127, 127, 0.08)) 50%,
+      var(--primary-text-color, #212121) 54%,
       var(--mv-surface-card)
     );
-    --mv-hover-bg: color-mix(in srgb, var(--primary-color, #03a9f4) 7%, transparent);
+
+    /* Theme-safe Material 3 tonal surface ramp derived from public HA variables */
+    --mv-surface-card: var(--ha-card-background, var(--card-background-color, #fff));
+    --mv-surface-tonal: color-mix(
+      in srgb,
+      var(--primary-text-color, #212121) 6%,
+      var(--mv-surface-card)
+    );
+    --mv-surface-tonal-hover: color-mix(
+      in srgb,
+      var(--primary-text-color, #212121) 11%,
+      var(--mv-surface-card)
+    );
+    --mv-surface-recessed: color-mix(
+      in srgb,
+      var(--primary-text-color, #212121) 9%,
+      var(--mv-surface-card)
+    );
+    --mv-state-hover: color-mix(in srgb, var(--primary-text-color, #212121) 6%, transparent);
+    --mv-state-pressed: color-mix(in srgb, var(--primary-text-color, #212121) 10%, transparent);
+    --mv-active-fill: color-mix(
+      in srgb,
+      var(--primary-color, #03a9f4) 15%,
+      var(--mv-surface-card)
+    );
+    --mv-active-fill-hover: color-mix(
+      in srgb,
+      var(--primary-color, #03a9f4) 22%,
+      var(--mv-surface-card)
+    );
+
+    /* Backward-compatible surface & hover aliases */
+    --mv-surface-subtle: var(--mv-surface-tonal);
+    --mv-hover-bg: var(--mv-state-hover);
+
+    /* HA fan theme hooks */
+    --mv-fan-color: var(--state-fan-active-color, var(--primary-color, #03a9f4));
+    --mv-fan-accent: color-mix(
+      in srgb,
+      var(--mv-fan-color) 68%,
+      var(--primary-text-color, #212121)
+    );
+    --mv-fan-badge-bg: color-mix(in srgb, var(--mv-fan-color) 16%, var(--mv-surface-card));
+
     /* WCAG 2.1 AA accent & muted tokens: darken bright HA accents on light cards, brighten on dark cards. */
     --mv-warn-accent: color-mix(
       in srgb,
       var(--warning-color, #ffa600) 64%,
+      var(--primary-text-color, #212121)
+    );
+    --mv-error-accent: color-mix(
+      in srgb,
+      var(--error-color, #e53935) 80%,
       var(--primary-text-color, #212121)
     );
     --mv-primary-accent: color-mix(
@@ -76,7 +140,19 @@ export const MV_TOKENS = css`
     --mv-intensive-color: #ef6c00;
     --mv-co2-color: #8b5cf6;
     --mv-voc-color: #db2777;
-    /* WCAG 2.1 AA graphical/icon mixes (>= 3.0:1 on both Light & Dark card and subtle surfaces). */
+
+    /* Semantic tinted surface fills (14% semantic color into card surface) */
+    --mv-tint-ok: color-mix(in srgb, var(--success-color, #10b981) 14%, var(--mv-surface-card));
+    --mv-tint-info: color-mix(in srgb, var(--mv-supply-color, #0288d1) 14%, var(--mv-surface-card));
+    --mv-tint-warn: color-mix(in srgb, var(--warning-color, #ffa600) 14%, var(--mv-surface-card));
+    --mv-tint-error: color-mix(in srgb, var(--error-color, #e53935) 14%, var(--mv-surface-card));
+    --mv-tint-intensive: color-mix(
+      in srgb,
+      var(--mv-intensive-color, #ef6c00) 14%,
+      var(--mv-surface-card)
+    );
+
+    /* WCAG 2.1 AA graphical/icon mixes (>= 3.0:1 on both Light & Dark card and tonal surfaces). */
     --mv-supply-accent: color-mix(
       in srgb,
       var(--mv-supply-color, #0288d1) 78%,
@@ -85,6 +161,11 @@ export const MV_TOKENS = css`
     --mv-extract-accent: color-mix(
       in srgb,
       var(--mv-extract-color, #f57c00) 76%,
+      var(--primary-text-color, #212121)
+    );
+    --mv-intensive-accent: color-mix(
+      in srgb,
+      var(--mv-intensive-color, #ef6c00) 76%,
       var(--primary-text-color, #212121)
     );
     --mv-outdoor-accent: color-mix(
@@ -113,6 +194,12 @@ export const MV_TOKENS = css`
       var(--primary-text-color, #212121)
     );
 
+    /* Solid Material 3 slider fills: >= 3.09:1 vs --mv-surface-recessed AND >= 3.80:1 vs #fff pill indicator. */
+    --mv-slider-fill-balanced: color-mix(in srgb, var(--primary-color, #03a9f4) 81%, #000);
+    --mv-slider-fill-supply: color-mix(in srgb, var(--mv-supply-color, #0288d1) 84%, #000);
+    --mv-slider-fill-extract: color-mix(in srgb, var(--mv-extract-color, #f57c00) 82%, #000);
+    --mv-slider-fill-intensive: color-mix(in srgb, var(--mv-intensive-color, #ef6c00) 84%, #000);
+
     /* Shared motion durations & easing curves */
     --mv-dur-fast: 120ms;
     --mv-dur-normal: 160ms;
@@ -139,6 +226,17 @@ export const MV_TOKENS = css`
   :host(:has(mv-tooltip[data-open])) {
     position: relative;
     z-index: 20;
+  }
+
+  /* Centralized RTL mirroring for directional Material Design Icons. */
+  :host(:dir(rtl))
+    ha-icon:is(
+      [icon="mdi:open-in-new"],
+      [icon="mdi:arrow-right-circle-outline"],
+      [icon="mdi:arrow-left-circle-outline"],
+      [icon="mdi:chevron-right"]
+    ) {
+    transform: scaleX(-1);
   }
 
   :focus-visible {
@@ -182,7 +280,7 @@ export const MV_ALERT_STYLES = css`
     flex-wrap: wrap;
     gap: 8px;
     padding: 8px 10px;
-    border-radius: var(--mv-radius-s, 6px);
+    border-radius: var(--mv-radius-s);
     border: 1px solid color-mix(in srgb, var(--mv-alert-color) 40%, transparent);
     border-inline-start: 3px solid var(--mv-alert-icon-color, var(--mv-alert-color));
     background: color-mix(in srgb, var(--mv-alert-color) 11%, transparent);
@@ -214,13 +312,9 @@ export const MV_ALERT_STYLES = css`
     cursor: not-allowed;
   }
 
-  /* Single 3px accent stripe hierarchy: suppress inner 3px bar when ha-card::before is active. */
-  ha-card:is(.tone-blue, .tone-amber, .tone-red, .tone-grey):not(.is-chrome-state) .mv-alert-row {
-    border-inline-start-width: 1px;
-  }
-
   .mv-alert-row.sev-error {
     --mv-alert-color: var(--error-color, #e53935);
+    --mv-alert-icon-color: var(--mv-error-accent);
   }
 
   .mv-alert-row.sev-warning {
@@ -283,7 +377,7 @@ export const MV_CARD_CHROME_STYLES = css`
     container-type: inline-size;
     position: relative;
     overflow: visible;
-    padding: 14px 16px;
+    padding: var(--mv-card-pad, 16px);
     color: var(--primary-text-color, #212121);
     background: var(--mv-surface-card);
   }
@@ -292,6 +386,10 @@ export const MV_CARD_CHROME_STYLES = css`
     height: 0;
     overflow: hidden;
     pointer-events: none;
+  }
+
+  .mv-stack > .mv-live-region.is-empty:not(:only-child) {
+    margin-block-end: calc(-1 * var(--mv-stack-gap, 12px));
   }
 
   .mv-stack {
@@ -308,28 +406,95 @@ export const MV_CARD_CHROME_STYLES = css`
     height: var(--mdc-icon-size, 12px);
     --mdc-icon-size: 12px;
     line-height: 1;
-    color: var(--secondary-text-color, #727272);
-    opacity: 0.78;
+    color: var(--mv-subtle-muted);
+    opacity: 1;
     flex-shrink: 0;
-    transition:
-      opacity var(--mv-dur-normal) var(--mv-ease-standard),
-      color var(--mv-dur-normal) var(--mv-ease-standard);
-  }
-
-  :host(:dir(rtl)) .mv-drill-icon[icon="mdi:chevron-right"] {
-    transform: scaleX(-1);
+    transition: color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-card-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     flex-wrap: wrap;
-    min-height: 30px;
-    margin-bottom: 10px;
-    padding-bottom: 8px;
-    border-bottom: 1px solid var(--mv-divider);
+    min-height: var(--mv-badge-size, 36px);
+    margin-block-end: var(--mv-space-3, 12px);
+    padding-block-end: 10px;
+    border-block-end: 1px solid var(--mv-divider);
+  }
+
+  .mv-card-header-start {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  /* Circular 36x36px tinted Material 3 icon badge */
+  .mv-icon-badge {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--mv-badge-size, 36px);
+    height: var(--mv-badge-size, 36px);
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--mv-active-fill);
+    color: var(--mv-primary-accent);
+    --mdc-icon-size: 20px;
+    transition:
+      background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      color var(--mv-dur-normal) var(--mv-ease-standard);
+  }
+
+  .mv-icon-badge ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--mdc-icon-size, 20px);
+    height: var(--mdc-icon-size, 20px);
+    line-height: 1;
+    color: currentColor;
+    flex-shrink: 0;
+  }
+
+  .mv-icon-badge.is-fan {
+    background: var(--mv-fan-badge-bg);
+    color: var(--mv-fan-accent);
+  }
+
+  .mv-icon-badge.is-ok {
+    background: var(--mv-tint-ok);
+    color: var(--mv-recovery-accent);
+  }
+
+  .mv-icon-badge.is-info {
+    background: var(--mv-tint-info);
+    color: var(--mv-supply-accent);
+  }
+
+  .mv-icon-badge.is-warn {
+    background: var(--mv-tint-warn);
+    color: var(--mv-warn-accent);
+  }
+
+  .mv-icon-badge.is-error {
+    background: var(--mv-tint-error);
+    color: var(--mv-error-accent);
+  }
+
+  .mv-icon-badge.is-intensive {
+    background: var(--mv-tint-intensive);
+    color: var(--mv-intensive-accent);
+  }
+
+  .mv-icon-badge.is-off {
+    background: var(--mv-surface-tonal);
+    color: var(--mv-subtle-muted);
   }
 
   .mv-card-title {
@@ -367,8 +532,8 @@ export const MV_CARD_CHROME_STYLES = css`
 
   .mv-skel-box {
     height: 16px;
-    border-radius: var(--mv-radius-s, 6px);
-    background: var(--mv-surface-subtle);
+    border-radius: var(--mv-radius-s);
+    background: var(--mv-surface-tonal);
     animation: mv-pulse 1.5s ease-in-out infinite;
   }
 
@@ -411,7 +576,7 @@ export const MV_CARD_CHROME_STYLES = css`
     gap: 8px;
     font-size: var(--mv-font-m);
     line-height: var(--mv-lh-normal);
-    color: var(--secondary-text-color, #727272);
+    color: var(--mv-subtle-muted);
     overflow-wrap: anywhere;
   }
 
@@ -433,17 +598,13 @@ export const MV_CARD_CHROME_STYLES = css`
     gap: 10px;
     flex-wrap: wrap;
     padding: 8px 10px;
-    border-radius: var(--mv-radius-s, 6px);
-    background: color-mix(in srgb, var(--error-color, #e53935) 10%, transparent);
+    border-radius: var(--mv-radius-s);
+    background: var(--mv-tint-error);
     border: 1px solid color-mix(in srgb, var(--error-color, #e53935) 40%, transparent);
-    border-inline-start: 3px solid var(--error-color, #e53935);
+    border-inline-start: 3px solid var(--mv-error-accent);
     font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
     color: var(--primary-text-color, #212121);
-  }
-
-  ha-card:is(.tone-blue, .tone-amber, .tone-red, .tone-grey):not(.is-chrome-state) .mv-error-box {
-    border-inline-start-width: 1px;
   }
 
   .mv-error-msg {
@@ -463,7 +624,7 @@ export const MV_CARD_CHROME_STYLES = css`
     height: 18px;
     --mdc-icon-size: 18px;
     line-height: 1;
-    color: var(--error-color, #e53935);
+    color: var(--mv-error-accent);
     flex-shrink: 0;
   }
 
@@ -475,11 +636,11 @@ export const MV_CARD_CHROME_STYLES = css`
     justify-content: center;
     gap: 5px;
     margin: 0;
-    padding: 6px 10px 4px;
-    min-height: 30px;
-    border-radius: var(--mv-radius-s, 6px);
-    border: 1px solid var(--mv-border-strong);
-    background: var(--mv-surface-card);
+    padding: 5px 12px;
+    min-height: 32px;
+    border-radius: var(--mv-radius-pill);
+    border: none;
+    background: var(--mv-surface-tonal);
     color: var(--primary-text-color, #212121);
     font-family: inherit;
     font-size: var(--mv-font-xs);
@@ -488,9 +649,7 @@ export const MV_CARD_CHROME_STYLES = css`
     cursor: pointer;
     flex-shrink: 0;
     --mdc-icon-size: 15px;
-    transition:
-      border-color var(--mv-dur-normal) var(--mv-ease-standard),
-      background-color var(--mv-dur-normal) var(--mv-ease-standard);
+    transition: background-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-retry-btn ha-icon {
@@ -500,19 +659,29 @@ export const MV_CARD_CHROME_STYLES = css`
     width: var(--mdc-icon-size, 15px);
     height: var(--mdc-icon-size, 15px);
     line-height: 1;
-    transform: translateY(-1px);
     flex-shrink: 0;
   }
 
   .mv-retry-btn:hover:not(:disabled) {
-    border-color: var(--primary-color, #03a9f4);
-    background: var(--mv-hover-bg);
+    background: var(--mv-surface-tonal-hover);
     color: var(--primary-text-color, #212121);
   }
 
   .mv-retry-btn:disabled {
     opacity: 0.55;
     cursor: not-allowed;
+  }
+
+  @supports (text-box: trim-both cap alphabetic) {
+    :where(.mv-retry-btn) > span:where(:not(.mv-sr-only):not(.mv-chip-truncate)) {
+      text-box: trim-both cap alphabetic;
+    }
+  }
+
+  @media (pointer: coarse) {
+    .mv-retry-btn {
+      min-height: 40px;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -522,6 +691,7 @@ export const MV_CARD_CHROME_STYLES = css`
       animation: none;
     }
     .mv-drill-icon,
+    .mv-icon-badge,
     .mv-retry-btn {
       transition: none;
     }
@@ -571,9 +741,9 @@ export const MV_BUTTON_STYLES = css`
     gap: 6px;
     min-height: 36px;
     margin: 0;
-    padding: 7px 15px 5px;
+    padding: 7px 16px;
     border-radius: var(--mv-radius-pill);
-    border: 1px solid var(--mv-primary-fill);
+    border: none;
     background: var(--mv-primary-fill);
     color: var(--text-primary-color, #fff);
     font-family: inherit;
@@ -601,12 +771,6 @@ export const MV_BUTTON_STYLES = css`
     flex-shrink: 0;
   }
 
-  .mv-btn-primary ha-icon,
-  .mv-btn-tonal ha-icon,
-  .mv-btn-secondary ha-icon {
-    transform: translateY(-1px);
-  }
-
   .mv-btn-primary ha-icon {
     color: currentColor;
   }
@@ -624,10 +788,10 @@ export const MV_BUTTON_STYLES = css`
     gap: 6px;
     min-height: 36px;
     margin: 0;
-    padding: 7px 14px 5px;
+    padding: 7px 14px;
     border-radius: var(--mv-radius-pill);
-    border: 1px solid color-mix(in srgb, var(--primary-color, #03a9f4) 48%, transparent);
-    background: color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent);
+    border: none;
+    background: var(--mv-active-fill);
     color: var(--primary-text-color, #212121);
     font-family: inherit;
     font-size: var(--mv-font-s);
@@ -638,7 +802,7 @@ export const MV_BUTTON_STYLES = css`
     --mdc-icon-size: 17px;
     transition:
       background-color var(--mv-dur-normal) var(--mv-ease-standard),
-      border-color var(--mv-dur-normal) var(--mv-ease-standard);
+      box-shadow var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-btn-tonal ha-icon {
@@ -646,8 +810,12 @@ export const MV_BUTTON_STYLES = css`
   }
 
   .mv-btn-tonal:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--primary-color, #03a9f4) 20%, transparent);
-    border-color: var(--primary-color, #03a9f4);
+    background: var(--mv-active-fill-hover);
+  }
+
+  .mv-btn-tonal.is-active,
+  .mv-btn-tonal[aria-pressed="true"] {
+    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
   }
 
   .mv-btn-secondary {
@@ -659,10 +827,10 @@ export const MV_BUTTON_STYLES = css`
     gap: 5px;
     min-height: 32px;
     margin: 0;
-    padding: 6px 12px 4px;
+    padding: 6px 12px;
     border-radius: var(--mv-radius-pill);
-    border: 1px solid var(--mv-border-strong);
-    background: var(--mv-surface-subtle);
+    border: none;
+    background: var(--mv-surface-tonal);
     color: var(--primary-text-color, #212121);
     font-family: inherit;
     font-size: var(--mv-font-xs);
@@ -672,8 +840,8 @@ export const MV_BUTTON_STYLES = css`
     cursor: pointer;
     --mdc-icon-size: 15px;
     transition:
-      border-color var(--mv-dur-normal) var(--mv-ease-standard),
       background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      box-shadow var(--mv-dur-normal) var(--mv-ease-standard),
       color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
@@ -683,9 +851,19 @@ export const MV_BUTTON_STYLES = css`
 
   /* Keep zero-specificity :where() so card-local active/danger modifiers preserve their colors on hover. */
   .mv-btn-secondary:hover:where(:not(:disabled)) {
-    border-color: var(--primary-color, #03a9f4);
-    background: var(--mv-hover-bg);
+    background: var(--mv-surface-tonal-hover);
     color: var(--primary-text-color, #212121);
+  }
+
+  .mv-btn-secondary.is-active,
+  .mv-btn-secondary[aria-pressed="true"] {
+    background: var(--mv-active-fill);
+    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
+  }
+
+  .mv-btn-secondary.is-active:hover:where(:not(:disabled)),
+  .mv-btn-secondary[aria-pressed="true"]:hover:where(:not(:disabled)) {
+    background: var(--mv-active-fill-hover);
   }
 
   .mv-icon-btn {
@@ -698,34 +876,44 @@ export const MV_BUTTON_STYLES = css`
     height: 36px;
     margin: 0;
     padding: 0;
-    border-radius: var(--mv-radius-m, 10px);
-    border: 1px solid var(--mv-divider);
-    background: var(--mv-surface-subtle);
+    border-radius: 50%;
+    border: none;
+    background: var(--mv-surface-tonal);
     color: var(--primary-text-color, #212121);
     vertical-align: middle;
     cursor: pointer;
     flex-shrink: 0;
     --mdc-icon-size: 18px;
     transition:
-      border-color var(--mv-dur-normal) var(--mv-ease-standard),
       background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      box-shadow var(--mv-dur-normal) var(--mv-ease-standard),
       color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-icon-btn:hover:where(:not(:disabled)) {
-    border-color: var(--primary-color, #03a9f4);
-    background: var(--mv-hover-bg);
+    background: var(--mv-surface-tonal-hover);
     color: var(--primary-text-color, #212121);
   }
 
+  .mv-icon-btn.is-active,
+  .mv-icon-btn[aria-pressed="true"] {
+    background: var(--mv-active-fill);
+    color: var(--mv-primary-accent);
+    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
+  }
+
+  .mv-icon-btn.is-active:hover:where(:not(:disabled)),
+  .mv-icon-btn[aria-pressed="true"]:hover:where(:not(:disabled)) {
+    background: var(--mv-active-fill-hover);
+  }
+
   .mv-btn-secondary.is-danger {
-    border-color: color-mix(in srgb, var(--error-color, #e53935) 55%, transparent);
-    background: color-mix(in srgb, var(--error-color, #e53935) 11%, transparent);
+    background: var(--mv-tint-error);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--error-color, #e53935) 55%, transparent);
   }
 
   .mv-btn-secondary.is-danger:hover:where(:not(:disabled)) {
-    border-color: var(--error-color, #e53935);
-    background: color-mix(in srgb, var(--error-color, #e53935) 18%, transparent);
+    background: color-mix(in srgb, var(--error-color, #e53935) 20%, var(--mv-surface-card));
     color: var(--primary-text-color, #212121);
   }
 
@@ -735,6 +923,25 @@ export const MV_BUTTON_STYLES = css`
   .mv-icon-btn:disabled {
     opacity: 0.55;
     cursor: not-allowed;
+  }
+
+  @supports (text-box: trim-both cap alphabetic) {
+    :where(.mv-btn-primary, .mv-btn-tonal, .mv-btn-secondary)
+      > span:where(:not(.mv-sr-only):not(.mv-chip-truncate)) {
+      text-box: trim-both cap alphabetic;
+    }
+  }
+
+  @media (pointer: coarse) {
+    .mv-btn-primary,
+    .mv-btn-tonal,
+    .mv-btn-secondary {
+      min-height: 40px;
+    }
+    .mv-icon-btn {
+      width: 40px;
+      height: 40px;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -754,10 +961,10 @@ export const MV_SEGMENTED_STYLES = css`
     align-items: center;
     flex-wrap: wrap;
     gap: 2px;
-    padding: 2px;
-    border-radius: var(--mv-radius-m, 10px);
-    background: var(--mv-surface-subtle);
-    border: 1px solid var(--mv-divider);
+    padding: 3px;
+    border-radius: var(--mv-radius-pill);
+    background: var(--mv-surface-recessed);
+    border: none;
     max-width: 100%;
   }
 
@@ -770,15 +977,11 @@ export const MV_SEGMENTED_STYLES = css`
     gap: 5px;
     min-height: 30px;
     margin: 0;
-    padding: 5px 10px 3px;
-    border-radius: calc(var(--mv-radius-m, 10px) - 2px);
-    border: 1px solid transparent;
+    padding: 5px 11px;
+    border-radius: var(--mv-radius-pill);
+    border: none;
     background: transparent;
-    color: color-mix(
-      in srgb,
-      var(--primary-text-color, #212121) 74%,
-      var(--secondary-text-color, #727272)
-    );
+    color: var(--mv-subtle-muted);
     font-family: inherit;
     font-size: var(--mv-font-xs);
     font-weight: 600;
@@ -791,7 +994,7 @@ export const MV_SEGMENTED_STYLES = css`
     transition:
       background-color var(--mv-dur-normal) var(--mv-ease-standard),
       color var(--mv-dur-normal) var(--mv-ease-standard),
-      border-color var(--mv-dur-normal) var(--mv-ease-standard);
+      box-shadow var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   .mv-seg-btn ha-icon {
@@ -801,28 +1004,39 @@ export const MV_SEGMENTED_STYLES = css`
     width: var(--mdc-icon-size, 15px);
     height: var(--mdc-icon-size, 15px);
     line-height: 1;
-    transform: translateY(-1px);
     flex-shrink: 0;
   }
 
   /* Declared before active states at equal specificity so hovering active segments stays steady. */
   .mv-seg-btn:hover:where(:not(:disabled)) {
     color: var(--primary-text-color, #212121);
-    background: var(--mv-hover-bg);
+    background: var(--mv-state-hover);
   }
 
+  /* Material 3 active segment: tonal fill + >= 3.0:1 inset accent ring for WCAG 1.4.11 in Light & Dark. */
   .mv-seg-btn.is-active,
   .mv-seg-btn[aria-selected="true"],
   .mv-seg-btn[aria-pressed="true"] {
-    background: var(--mv-surface-card);
+    background: var(--mv-active-fill);
     color: var(--primary-text-color, #212121);
-    border-color: var(--mv-divider);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
   }
 
   .mv-seg-btn:disabled {
     opacity: 0.55;
     cursor: not-allowed;
+  }
+
+  @supports (text-box: trim-both cap alphabetic) {
+    :where(.mv-seg-btn) > span:where(:not(.mv-sr-only):not(.mv-chip-truncate)) {
+      text-box: trim-both cap alphabetic;
+    }
+  }
+
+  @media (pointer: coarse) {
+    .mv-seg-btn {
+      min-height: 40px;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -843,7 +1057,7 @@ export const MV_CONFIRM_BAR_STYLES = css`
     padding: 9px 11px;
     border-radius: var(--mv-radius-m);
     border: 1px solid color-mix(in srgb, var(--primary-color, #03a9f4) 42%, transparent);
-    background: color-mix(in srgb, var(--primary-color, #03a9f4) 10%, transparent);
+    background: var(--mv-active-fill);
     font-size: var(--mv-font-s);
     line-height: var(--mv-lh-normal);
     color: var(--primary-text-color, #212121);
@@ -853,18 +1067,13 @@ export const MV_CONFIRM_BAR_STYLES = css`
 
   .mv-confirm-bar.is-warn {
     border-color: color-mix(in srgb, var(--warning-color, #ffa600) 45%, transparent);
-    background: color-mix(in srgb, var(--warning-color, #ffa600) 12%, transparent);
+    background: var(--mv-tint-warn);
   }
 
   .mv-confirm-bar.is-danger {
     border-color: color-mix(in srgb, var(--error-color, #e53935) 42%, transparent);
-    border-inline-start: 3px solid var(--error-color, #e53935);
-    background: color-mix(in srgb, var(--error-color, #e53935) 10%, var(--mv-surface-card));
-  }
-
-  ha-card:is(.tone-blue, .tone-amber, .tone-red, .tone-grey):not(.is-chrome-state)
-    .mv-confirm-bar.is-danger {
-    border-inline-start-width: 1px;
+    border-inline-start: 3px solid var(--mv-error-accent);
+    background: var(--mv-tint-error);
   }
 
   .mv-confirm-actions {
@@ -875,6 +1084,16 @@ export const MV_CONFIRM_BAR_STYLES = css`
     max-width: 100%;
     flex-shrink: 0;
     margin-inline-start: auto;
+  }
+
+  /* Lift tonal buttons off the blue confirm bar so their pill outline stays distinct in Light & Dark. */
+  .mv-confirm-bar .mv-btn-tonal {
+    background: var(--mv-surface-card);
+    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
+  }
+
+  .mv-confirm-bar .mv-btn-tonal:hover:where(:not(:disabled)) {
+    background: var(--mv-active-fill-hover);
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -893,8 +1112,7 @@ export const MV_CHIP_STYLES = css`
     gap: 5px;
     min-height: 26px;
     margin: 0;
-    /* +1px top / -1px bottom optical offset counters Roboto's ~1px cap-to-baseline bias across 1x & 2x DPR. */
-    padding: 4px 9px 2px;
+    padding: 4px 10px;
     border-radius: var(--mv-radius-pill);
     font-size: var(--mv-font-xs);
     font-weight: 600;
@@ -902,15 +1120,15 @@ export const MV_CHIP_STYLES = css`
     font-variant-numeric: tabular-nums;
     vertical-align: middle;
     color: var(--primary-text-color, #212121);
-    background: var(--mv-surface-subtle);
-    border: 1px solid var(--mv-divider);
+    background: var(--mv-surface-tonal);
+    border: none;
     --mdc-icon-size: 14px;
     max-width: 100%;
   }
 
   .mv-chip.is-compact {
     min-height: 22px;
-    padding: 3px 8px 1px;
+    padding: 2px 8px;
   }
 
   .mv-chip.is-muted {
@@ -932,22 +1150,18 @@ export const MV_CHIP_STYLES = css`
     width: var(--mdc-icon-size, 14px);
     height: var(--mdc-icon-size, 14px);
     line-height: 1;
-    color: var(--secondary-text-color, #727272);
-    transform: translateY(-1px);
+    color: var(--mv-subtle-muted);
     flex-shrink: 0;
-  }
-
-  :host(:dir(rtl)) .mv-chip .mv-drill-icon[icon="mdi:chevron-right"] {
-    transform: translateY(-1px) scaleX(-1);
   }
 
   button.mv-chip {
     appearance: none;
+    min-width: 24px;
     font-family: inherit;
     cursor: pointer;
     transition:
-      border-color var(--mv-dur-normal) var(--mv-ease-standard),
-      background-color var(--mv-dur-normal) var(--mv-ease-standard);
+      background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      box-shadow var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   button.mv-chip:disabled {
@@ -962,13 +1176,24 @@ export const MV_CHIP_STYLES = css`
 
   /* Declared before semantic modifiers at equal specificity so toned chips keep their status colors on hover. */
   .mv-chip:hover:where(button:not(:disabled)) {
-    border-color: var(--primary-color, #03a9f4);
-    background: var(--mv-hover-bg);
+    background: var(--mv-surface-tonal-hover);
+  }
+
+  .mv-chip.is-active {
+    background: var(--mv-active-fill);
+    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
+  }
+
+  .mv-chip.is-active ha-icon {
+    color: var(--mv-primary-accent);
+  }
+
+  .mv-chip.is-active:hover:where(button:not(:disabled)) {
+    background: var(--mv-active-fill-hover);
   }
 
   .mv-chip.is-ok {
-    background: color-mix(in srgb, var(--success-color, #10b981) 13%, transparent);
-    border-color: color-mix(in srgb, var(--success-color, #10b981) 44%, transparent);
+    background: var(--mv-tint-ok);
   }
 
   .mv-chip.is-ok ha-icon,
@@ -977,8 +1202,7 @@ export const MV_CHIP_STYLES = css`
   }
 
   .mv-chip.is-warn {
-    background: color-mix(in srgb, var(--warning-color, #ffa600) 13%, transparent);
-    border-color: color-mix(in srgb, var(--warning-color, #ffa600) 42%, transparent);
+    background: var(--mv-tint-warn);
   }
 
   .mv-chip.is-warn ha-icon {
@@ -986,25 +1210,194 @@ export const MV_CHIP_STYLES = css`
   }
 
   .mv-chip.is-error {
-    background: color-mix(in srgb, var(--error-color, #e53935) 13%, transparent);
-    border-color: color-mix(in srgb, var(--error-color, #e53935) 44%, transparent);
+    background: var(--mv-tint-error);
   }
 
   .mv-chip.is-error ha-icon {
-    color: var(--error-color, #e53935);
+    color: var(--mv-error-accent);
   }
 
   .mv-chip.is-info {
-    background: color-mix(in srgb, var(--info-color, #0288d1) 13%, transparent);
-    border-color: color-mix(in srgb, var(--info-color, #0288d1) 44%, transparent);
+    background: var(--mv-tint-info);
   }
 
   .mv-chip.is-info ha-icon {
     color: var(--mv-supply-accent);
   }
 
+  .mv-chip.is-intensive {
+    background: var(--mv-tint-intensive);
+  }
+
+  .mv-chip.is-intensive ha-icon {
+    color: var(--mv-intensive-accent);
+  }
+
+  @supports (text-box: trim-both cap alphabetic) {
+    :where(.mv-chip) > span:where(:not(.mv-sr-only):not(.mv-chip-truncate)) {
+      text-box: trim-both cap alphabetic;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     button.mv-chip {
+      transition: none;
+    }
+  }
+`;
+
+export const MV_MENU_STYLES = css`
+  .mv-menu-anchor {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .mv-menu-panel {
+    box-sizing: border-box;
+    position: absolute;
+    top: calc(100% + 6px);
+    inset-inline-end: 0;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 196px;
+    max-width: min(320px, calc(100vw - 24px));
+    padding: 6px;
+    border-radius: var(--mv-radius-m);
+    border: 1px solid var(--mv-divider);
+    background: var(--mv-surface-card);
+    color: var(--primary-text-color, #212121);
+    box-shadow: var(--mv-shadow-popover);
+    animation: mv-panel-in var(--mv-dur-fast) var(--mv-ease-out) backwards;
+  }
+
+  .mv-menu-panel.is-align-start {
+    inset-inline-start: 0;
+    inset-inline-end: auto;
+  }
+
+  .mv-menu-item {
+    appearance: none;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 36px;
+    margin: 0;
+    padding: 7px 10px;
+    border: none;
+    border-radius: var(--mv-radius-s);
+    background: transparent;
+    color: var(--primary-text-color, #212121);
+    font-family: inherit;
+    font-size: var(--mv-font-s);
+    font-weight: 500;
+    line-height: var(--mv-lh-tight);
+    text-align: start;
+    text-decoration: none;
+    cursor: pointer;
+    --mdc-icon-size: 18px;
+    transition:
+      background-color var(--mv-dur-fast) var(--mv-ease-standard),
+      color var(--mv-dur-fast) var(--mv-ease-standard);
+  }
+
+  .mv-menu-item ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--mdc-icon-size, 18px);
+    height: var(--mdc-icon-size, 18px);
+    line-height: 1;
+    color: var(--mv-subtle-muted);
+    flex-shrink: 0;
+  }
+
+  .mv-menu-item:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--mv-surface-tonal);
+  }
+
+  .mv-menu-item:active:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--mv-surface-tonal-hover);
+  }
+
+  .mv-menu-item:focus-visible {
+    outline: var(--mv-focus-ring);
+    outline-offset: -2px;
+  }
+
+  .mv-menu-item.is-active,
+  .mv-menu-item[aria-checked="true"] {
+    background: var(--mv-active-fill);
+    color: var(--primary-text-color, #212121);
+    font-weight: 600;
+    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
+  }
+
+  .mv-menu-item.is-active ha-icon,
+  .mv-menu-item[aria-checked="true"] ha-icon {
+    color: var(--mv-primary-accent);
+  }
+
+  .mv-menu-item.is-active:hover:not(:disabled):not([aria-disabled="true"]),
+  .mv-menu-item[aria-checked="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--mv-active-fill-hover);
+  }
+
+  .mv-menu-item:disabled,
+  .mv-menu-item[aria-disabled="true"] {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .mv-menu-item-meta {
+    margin-inline-start: auto;
+    font-size: var(--mv-font-xs);
+    font-weight: 500;
+    color: var(--mv-subtle-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .mv-menu-divider {
+    height: 1px;
+    border: 0;
+    margin: 4px 6px;
+    background: var(--mv-divider);
+  }
+
+  .mv-menu-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    border-top: 1px solid var(--mv-divider);
+    margin-top: 2px;
+    font-size: var(--mv-font-xs);
+    color: var(--mv-subtle-muted);
+  }
+
+  @supports (text-box: trim-both cap alphabetic) {
+    :where(.mv-menu-item) > span:where(:not(.mv-sr-only):not(.mv-chip-truncate)) {
+      text-box: trim-both cap alphabetic;
+    }
+  }
+
+  @media (pointer: coarse) {
+    .mv-menu-item {
+      min-height: 44px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mv-menu-panel {
+      animation: none;
+    }
+    .mv-menu-item {
       transition: none;
     }
   }
@@ -1027,18 +1420,16 @@ export const MV_KPI_TILE_STYLES = css`
     gap: 3px;
     min-width: 0;
     margin: 0;
-    padding: 8px 10px;
+    padding: 10px 12px;
     border-radius: var(--mv-radius-m);
-    border: 1px solid var(--mv-divider);
-    background: var(--mv-kpi-bg, var(--mv-surface-subtle));
+    border: none;
+    background: var(--mv-kpi-bg, var(--mv-surface-tonal));
     color: var(--primary-text-color, #212121);
     font-family: inherit;
     font-size: var(--mv-font-xs);
     line-height: 1.25;
     text-align: start;
-    transition:
-      background-color var(--mv-dur-normal) var(--mv-ease-standard),
-      border-color var(--mv-dur-normal) var(--mv-ease-standard);
+    transition: background-color var(--mv-dur-normal) var(--mv-ease-standard);
   }
 
   button.mv-kpi-tile {
@@ -1051,18 +1442,15 @@ export const MV_KPI_TILE_STYLES = css`
 
   /* Declared before .is-warn/.is-error at equal specificity so warning/error tiles keep their status colors on hover. */
   .mv-kpi-tile:hover:where(button:not(:disabled)) {
-    background: var(--mv-hover-bg);
-    border-color: color-mix(in srgb, var(--primary-color, #03a9f4) 45%, transparent);
+    background: var(--mv-surface-tonal-hover);
   }
 
   .mv-kpi-tile.is-warn {
-    border-color: color-mix(in srgb, var(--warning-color, #ffa600) 48%, transparent);
-    background: color-mix(in srgb, var(--warning-color, #ffa600) 10%, var(--mv-surface-subtle));
+    background: var(--mv-tint-warn);
   }
 
   .mv-kpi-tile.is-error {
-    border-color: color-mix(in srgb, var(--error-color, #e53935) 48%, transparent);
-    background: color-mix(in srgb, var(--error-color, #e53935) 10%, var(--mv-surface-subtle));
+    background: var(--mv-tint-error);
   }
 
   .mv-kpi-val {
@@ -1130,7 +1518,7 @@ export const MV_DISCLOSURE_STYLES = css`
   }
 
   .mv-disclosure-btn:hover:not(:disabled) {
-    background: var(--mv-hover-bg);
+    background: var(--mv-state-hover);
   }
 
   .mv-disclosure-btn:disabled {
@@ -1159,7 +1547,7 @@ export const MV_DISCLOSURE_STYLES = css`
     height: 18px;
     --mdc-icon-size: 18px;
     line-height: 1;
-    color: var(--secondary-text-color, #727272);
+    color: var(--mv-subtle-muted);
     flex-shrink: 0;
   }
 
@@ -1179,21 +1567,13 @@ export const MV_DISCLOSURE_STYLES = css`
     transform: rotate(180deg);
   }
 
-  /* Preserve the -1px optical Roboto icon nudge inside chips and shared buttons while rotated. */
-  .mv-chip .mv-disclosure-chevron.is-open,
-  .mv-btn-secondary .mv-disclosure-chevron.is-open,
-  .mv-btn-tonal .mv-disclosure-chevron.is-open,
-  .mv-btn-primary .mv-disclosure-chevron.is-open {
-    transform: translateY(-1px) rotate(180deg);
-  }
-
   .mv-disclosure-body {
     display: flex;
     flex-direction: column;
     gap: 10px;
     padding: 10px 12px 12px;
     border-top: 1px solid var(--mv-divider);
-    background: var(--mv-surface-subtle);
+    background: var(--mv-surface-tonal);
     animation: mv-panel-in var(--mv-dur-enter) var(--mv-ease-out) backwards;
   }
 
@@ -1209,41 +1589,12 @@ export const MV_DISCLOSURE_STYLES = css`
   }
 `;
 
-export const MV_STATUS_TONE_STYLES = css`
-  ha-card::before {
-    content: "";
-    display: none;
-    position: absolute;
-    inset-inline-start: 0;
-    top: 9px;
-    bottom: 9px;
-    width: 3px;
-    border-start-end-radius: 3px;
-    border-end-end-radius: 3px;
-    background: var(--mv-status-accent, var(--mv-divider));
-    pointer-events: none;
-  }
-
-  ha-card.tone-blue:not(.is-chrome-state)::before,
-  ha-card.tone-amber:not(.is-chrome-state)::before,
-  ha-card.tone-red:not(.is-chrome-state)::before,
-  ha-card.tone-grey:not(.is-chrome-state)::before {
-    display: block;
-  }
-
-  ha-card.tone-blue {
-    --mv-status-accent: var(--mv-supply-accent);
-  }
-  ha-card.tone-amber {
-    --mv-status-accent: var(--mv-warn-accent);
-  }
-  ha-card.tone-red {
-    --mv-status-accent: var(--error-color, #e53935);
-  }
-  ha-card.tone-grey {
-    --mv-status-accent: var(--secondary-text-color, #727272);
-  }
-`;
+/**
+ * Preserved no-op export for card stylesheets: Material 3 cards convey state
+ * via circular tinted header icon badges rather than an outer 3px card stripe,
+ * while `.mv-alert-row` banners retain their 3px `border-inline-start` accent.
+ */
+export const MV_STATUS_TONE_STYLES = css``;
 
 export const MV_CROSS_BANNER_STYLES = css`
   .mv-cross-banner {
@@ -1255,7 +1606,7 @@ export const MV_CROSS_BANNER_STYLES = css`
     padding: 10px 12px;
     border-radius: var(--mv-radius-m);
     border: 1px solid color-mix(in srgb, var(--mv-supply-color) 42%, transparent);
-    background: color-mix(in srgb, var(--mv-supply-color) 10%, transparent);
+    background: var(--mv-tint-info);
     color: var(--primary-text-color, #212121);
   }
 
@@ -1300,6 +1651,16 @@ export const MV_CROSS_BANNER_STYLES = css`
     color: var(--mv-subtle-muted);
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
+  }
+
+  /* Lift tonal buttons off the tinted banner so their pill silhouette stays >= 3:1 in Light & Dark. */
+  .mv-cross-banner .mv-btn-tonal {
+    background: var(--mv-surface-card);
+    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
+  }
+
+  .mv-cross-banner .mv-btn-tonal:hover:where(:not(:disabled)) {
+    background: var(--mv-active-fill-hover);
   }
 `;
 
@@ -1360,10 +1721,6 @@ export const MV_EXTERNAL_LINK_STYLES = css`
   .mv-ext-link:focus-visible .mv-ext-link-icon {
     color: var(--mv-primary-accent);
     opacity: 1;
-  }
-
-  :host(:dir(rtl)) .mv-ext-link-icon {
-    transform: scaleX(-1);
   }
 
   @media (prefers-reduced-motion: reduce) {

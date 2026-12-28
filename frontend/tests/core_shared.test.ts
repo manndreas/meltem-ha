@@ -42,6 +42,7 @@ import {
   resolveTemperatureUnit,
 } from "../src/shared/format.ts";
 import { type TimerHandle, unrefTimer } from "../src/shared/timer.ts";
+import { dismissFallbackToast, showToast } from "../src/toast.ts";
 import type { HomeAssistant } from "../src/types.ts";
 import type { HomeAssistantShellEl } from "./helpers/core.ts";
 import { captureEvents, makeMockHass, mockCallService, settle } from "./helpers/hass.ts";
@@ -461,6 +462,7 @@ describe("format & shared utilities", () => {
     expect(focusSpy).toHaveBeenCalledOnce();
 
     const order: string[] = [];
+    const progress: Array<[number, number]> = [];
     const okRes = await runSequentialUnitWrites(
       [
         {
@@ -478,9 +480,57 @@ describe("format & shared utilities", () => {
       ],
       "en",
       () => true,
+      (completed, total) => {
+        progress.push([completed, total]);
+      },
     );
     expect(okRes).toEqual({ ok: true, updated: ["Living", "Bath"], aborted: false });
     expect(order).toEqual(["Living", "Bath"]);
+    expect(progress).toEqual([
+      [1, 2],
+      [2, 2],
+    ]);
+
+    // onProgress reports completed targets before failure and stays quiet once aborted.
+    const partialProgress: Array<[number, number]> = [];
+    const partialWithProgress = await runSequentialUnitWrites(
+      [
+        { unitName: "Living", run: async () => {} },
+        {
+          unitName: "Bath",
+          run: async () => {
+            throw new Error("CRC");
+          },
+        },
+      ],
+      "en",
+      () => true,
+      (completed, total) => {
+        partialProgress.push([completed, total]);
+      },
+    );
+    expect(partialWithProgress.ok).toBe(false);
+    expect(partialProgress).toEqual([[1, 2]]);
+
+    let progressActive = true;
+    const abortedProgress: Array<[number, number]> = [];
+    const abortedWithProgress = await runSequentialUnitWrites(
+      [
+        {
+          unitName: "Living",
+          run: async () => {
+            progressActive = false;
+          },
+        },
+      ],
+      "en",
+      () => progressActive,
+      (completed, total) => {
+        abortedProgress.push([completed, total]);
+      },
+    );
+    expect(abortedWithProgress.aborted).toBe(true);
+    expect(abortedProgress).toEqual([]);
 
     const firstFail = await runSequentialUnitWrites(
       [
@@ -1086,5 +1136,72 @@ describe("format & shared utilities", () => {
     expect(unrefTimer({ foo: 1 })).toEqual({ foo: 1 });
     // @ts-expect-error non-callable `unref` is rejected at compile time
     expect(unrefTimer({ unref: 123 })).toEqual({ unref: 123 });
+  });
+
+  it("mounts fallback toasts in a persistent live container with hover/focus pause and close button", () => {
+    vi.useFakeTimers();
+
+    showToast("Saved settings", { kind: "success", durationMs: 2000 });
+    const liveContainer = document.getElementById("mv-fallback-toast-live");
+    const toast = document.getElementById("mv-fallback-toast");
+    expect(liveContainer).not.toBeNull();
+    expect(liveContainer?.getAttribute("aria-live")).toBe("polite");
+    expect(toast?.parentElement).toBe(liveContainer);
+    expect(toast?.textContent).toBe("Saved settings");
+
+    const closeBtn = toast?.querySelector<HTMLButtonElement>("button.mv-fallback-toast-close");
+    expect(closeBtn).not.toBeNull();
+    expect(closeBtn?.type).toBe("button");
+    expect(closeBtn?.getAttribute("aria-label")).toBe("Close");
+    expect(closeBtn?.style.minWidth).toBe("24px");
+    expect(closeBtn?.style.minHeight).toBe("24px");
+
+    // Hover pauses auto-dismiss until mouseleave.
+    vi.advanceTimersByTime(1500);
+    toast?.dispatchEvent(new MouseEvent("mouseenter"));
+    vi.advanceTimersByTime(5000);
+    expect(document.getElementById("mv-fallback-toast")).toBe(toast);
+
+    toast?.dispatchEvent(new MouseEvent("mouseleave"));
+    vi.advanceTimersByTime(500);
+    expect(document.getElementById("mv-fallback-toast")).toBe(toast);
+    vi.advanceTimersByTime(600);
+    expect(document.getElementById("mv-fallback-toast")).toBeNull();
+    // Persistent live container remains mounted after toast dismissal.
+    expect(document.getElementById("mv-fallback-toast-live")).toBe(liveContainer);
+
+    // Focus inside toast pauses dismissal; internal focusout keeps it paused; external focusout resumes.
+    showToast("Write error", { kind: "error", durationMs: 2000 });
+    expect(liveContainer?.getAttribute("aria-live")).toBe("assertive");
+    const errToast = document.getElementById("mv-fallback-toast");
+    const errClose = errToast?.querySelector<HTMLButtonElement>("button.mv-fallback-toast-close");
+    expect(errToast?.parentElement).toBe(liveContainer);
+
+    errToast?.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    vi.advanceTimersByTime(5000);
+    expect(document.getElementById("mv-fallback-toast")).toBe(errToast);
+
+    errToast?.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: errClose }));
+    vi.advanceTimersByTime(5000);
+    expect(document.getElementById("mv-fallback-toast")).toBe(errToast);
+
+    // Close button dismisses cleanly without needing timer expiry.
+    errClose?.click();
+    expect(document.getElementById("mv-fallback-toast")).toBeNull();
+    expect(document.getElementById("mv-fallback-toast-live")).toBe(liveContainer);
+
+    // External focusout resumes countdown and dismisses.
+    showToast("Retry soon", { kind: "info", durationMs: 1500 });
+    const infoToast = document.getElementById("mv-fallback-toast");
+    infoToast?.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    vi.advanceTimersByTime(3000);
+    expect(document.getElementById("mv-fallback-toast")).toBe(infoToast);
+    infoToast?.dispatchEvent(
+      new FocusEvent("focusout", { bubbles: true, relatedTarget: document.body }),
+    );
+    vi.advanceTimersByTime(1600);
+    expect(document.getElementById("mv-fallback-toast")).toBeNull();
+
+    dismissFallbackToast();
   });
 });

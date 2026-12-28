@@ -1,5 +1,9 @@
 import type { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
-import type { HouseCardConfig } from "../../src/cards/house/house-logic.ts";
+import {
+  type HouseCardConfig,
+  type HouseCrossVentFavorite,
+  houseCrossVentFavoritesStorageKey,
+} from "../../src/cards/house/house-logic.ts";
 import type {
   HomeAssistant,
   HouseOverviewPayload,
@@ -73,6 +77,32 @@ export function requireButtonByText(
     throw new Error(`Expected button matching "${selector}" containing "${text}"`);
   }
   return match;
+}
+
+export async function openPresetMenu(card: MeltemHouseControlCard): Promise<void> {
+  const trigger = requireButton(card, ".mv-preset-menu-trigger");
+  if (trigger.getAttribute("aria-expanded") !== "true") {
+    trigger.click();
+    await card.updateComplete;
+  }
+}
+
+export async function clickPresetMenuOption(
+  card: MeltemHouseControlCard,
+  label: string,
+): Promise<void> {
+  await openPresetMenu(card);
+  requireButtonByText(card, '[data-menu="preset"] .mv-menu-item', label).click();
+  await card.updateComplete;
+}
+
+export function seedCrossVentFavorites(
+  entryId: string | null | undefined,
+  favorites: readonly HouseCrossVentFavorite[],
+): string {
+  const key = houseCrossVentFavoritesStorageKey(entryId);
+  window.localStorage.setItem(key, JSON.stringify(favorites));
+  return key;
 }
 
 export function makeHouseWithUnits(

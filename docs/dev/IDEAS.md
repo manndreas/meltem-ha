@@ -40,8 +40,7 @@ and exploratory concepts.
 
 | Prio | ID | Area | Topic | Effort | Risk | Depends on / Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| **P1** | **#15** | Frontend / UX | Material 3 design refresh that fits Home Assistant (absorbs `UX-07`–`UX-12`; applies to both repos) | `L` | `Medium` | ex `TODO-35`; plan in `plans/ui-redesign-material3.md`; kraut-control `#53` |
-| **P2** | **#16** | House / Cross-vent | Start saved cross-ventilation favorites from the "Gesamtlüftung" card ("Alle Geräte" area) | `S`–`M` / `M` | `Low`–`Medium` | Stage 1 frontend-only (per browser); Stage 2 server-side favorites; links `#10` (4), `#15` |
+| **P2** | **#16** | House / Cross-vent | Cross-ventilation favorites: HA server-side `Store` sync across devices + YAML preset unification *(Stage 1 browser-local dropdown shipped)* | `M` | `Low`–`Medium` | Stage 1 shipped in Material 3 redesign; Stage 2 open; links `#10` (4) |
 | **P2** | **#19** | Automation / Docs | Ship Home Assistant automation blueprints (bathroom humidity boost, away mode, filter/fault notifications, window open → room off) | `S`–`M` | `Low` | proposal 2026-12-28; uses existing services/triggers; low-risk stepping stone before `#14` / `#3` |
 | **P2** | **#27** | Support / DX | "Report a problem" button: prefilled GitHub issue with versions and a redacted diagnostics summary | `S` | `Low` | cross-repo; kraut-control `#63` |
 | **P2** | **#30** | Building physics | DIN 1946-6 ventilation concept check: moisture protection / reduced / nominal / intensive airflow for the dwelling, coverage of the current total, air change rate per room, hint when ventilation stays below moisture protection | `S`–`M` | `Low` | advisory, read-only; formulas to be verified against the standard; planner values may be entered instead |
@@ -49,17 +48,17 @@ and exploratory concepts.
 | **P2** | **#35** | Safety / Fire | Smoke detector coupling: a bound HA smoke/heat detector switches all units off (latched, with notification) | `S`–`M` | `Medium` | proposal 2026-12-28; hardware input `O/EGG-AUS` exists but is optional and not Modbus-visible; links `#10` (fireplace guard); kraut-control `#66` |
 | **P3** | **#17** | Maintenance | Half-year filter check reminder (DIN 1946-6: change every 6 months, at the latest after 1 year) | `S`–`M` | `Low` | derived from `41027`, no Modbus traffic; Meltem documents no filter *cleaning* |
 | **P3** | **#18** | Docs / UX | Bring small, helpful facts from the official Meltem documentation into the integration (e.g. filter change info) | `S`–`M` (open) | `Low` | idea only, not analyzed; related `#17`, `reference/` |
-| **P3** | **#20** | Frontend / HA fit | Tile card features: quick controls (presets, airflow) inside HA's native tile card | `M` | `Low` | proposal 2026-12-28; fits `#15` ("fit perfectly into HA") |
+| **P3** | **#20** | Frontend / HA fit | Tile card features: quick controls (presets, airflow) inside HA's native tile card | `M` | `Low` | proposal 2026-12-28; deferred post-`TD-12`; `<mv-airflow-slider>` kept decoupled in M3 redesign |
 | **P3** | **#21** | Climate / Health | Dew point and mold risk per room from extract-air temperature and humidity (`-F`/`-FC` units) | `S`–`M` | `Low` | proposal 2026-12-28; read-only, derived; optional ventilation hint |
 | **P3** | **#23** | Scenes | Away mode with snapshot/restore of all units | `M` | `Medium` | proposal 2026-12-28; check `scene.create` snapshots first; overlaps `#10` |
 | **P3** | **#25** | Ecosystem | Exposure check for HomeKit Bridge, Google/Alexa (Nabu Casa) and Matter bridges | `S` | `Low` | proposal 2026-12-28; review task, may yield entity tweaks or docs |
-| **P3** | **#26** | Frontend / Cross-repo | Shared design tokens and primitives after the redesign (shared package or synced copies with a parity check) | `L` | `Medium` | decide in joint `#15` phases 0–3; kraut-control `#62` |
+| **P3** | **#26** | Frontend / Cross-repo | Shared design tokens and primitives after the redesign (shared package or synced copies with a parity check) | `L` | `Medium` | meltem-ha M3 tokens/primitives shipped; decide before/during kraut-control `#53`; kraut-control `#62` |
 | **P3** | **#28** | Frontend / UX | "What's new" hint after updates (dismissible changelog highlights in the dashboard) | `S`–`M` | `Low` | cross-repo; kraut-control `#64` |
 | **P3** | **#29** | Docs | User documentation website (e.g. MkDocs Material on GitHub Pages, bilingual, search) built from `docs/` | `M` | `Low` | cross-repo; kraut-control `#65` |
 | **P3** | **#32** | Energy / Reports | Heating cost savings in € (recovered heat × heating price, heat pump COP, minus fan power from `#12`) plus a monthly/annual ventilation report | `S`–`M` | `Low` | builds on `heat_recovery_energy`; net savings need `#12` |
 | **P3** | **#34** | Maintenance | Maintenance history: detect filter changes from the `41027` countdown reset, store date per unit (optional article number), show "last changed" and history | `S` | `Low` | no extra Modbus traffic; complements `#17`; kraut-control `#72` |
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
-| **P3** | **#5** | Dashboard / UX | Dedicated "Settings" dashboard view for dashboard and device settings | `M` | `Low`–`Medium` | ex `TODO-12`; define concrete scope first |
+| **P3** | **#5** | Dashboard / UX | Dedicated "Settings" dashboard view for dashboard and device settings | `M` | `Low`–`Medium` | ex `TODO-12`; `ux-review-2026-12.md` verdict: deferred until 2–3 dashboard-editable features ship |
 | **P4** | **#1** | Diagnostics | Raw register diagnostics (`async_read_raw()`) | `S`–`M` | `Medium` | ex `TODO-5`; must exclude gateway `41030..41098` |
 | **P4** | **#2** | Discovery | Discover RTU-over-TCP bridges via mDNS (`_modbus._tcp`) | `S`–`M` | `Low`–`Medium` | ex `TODO-7`; verify HA mDNS reliability |
 | **P4** | **#9** | Cross-vent | Floor/zone awareness for cross-ventilation | `M` | `Low`–`Medium` | ex `TODO-22`; could reuse HA floor/area registries |
@@ -120,7 +119,7 @@ and exploratory concepts.
 
 ### 5. Dedicated "Settings" dashboard view for dashboard and device settings
 
-- **Priority:** `P3` · **Effort:** `M` · **Risk:** `Low`–`Medium` · **Status:** open, scope to be defined first *(formerly `TODO-12`)*
+- **Priority:** `P3` · **Effort:** `M` · **Risk:** `Low`–`Medium` · **Status:** deferred (`ux-review-2026-12.md`, 2026-12-28; re-evaluate once 2–3 concrete dashboard-editable features ship) *(formerly `TODO-12`)*
 - **Finding:**
   - Settings are spread over four places today:
     1. **Integration options flow** (`options_flow.py`): only
@@ -133,10 +132,10 @@ and exploratory concepts.
        batched Save/Discard to avoid a Modbus write flood.
     4. **Config-category entities** (`number.py`, `EntityCategory.CONFIG`) in
        the HA device page.
-  - The generated dashboard has the views Overview, History, Maintenance, the
-    cross-ventilation subview, and one subview per room (`_overview_view`,
-    `_climate_view`, `_maintenance_view`, `_room_subview`). Maintenance already
-    mixes the maintenance filter, logbook, and system health.
+  - The generated dashboard has the views Overview, Climate (or History),
+    System, the cross-ventilation subview, and one subview per room
+    (`_overview_view`, `_climate_view`, `_maintenance_view`, `_room_subview`).
+    System combines filter maintenance, system health, and the 24 h logbook.
   - Open work that would add more settings: app program naming
     ([TD-11](TECHNICAL_DEBT.md#td-11--name-the-app-programs-and-the-time-program-state)),
     external-sensor demand control (`#3`), raw register diagnostics (`#1`), and
@@ -144,6 +143,22 @@ and exploratory concepts.
     ([TD-09](TECHNICAL_DEBT.md#td-09--shortcut-configuration-in-the-shadow-ranges-511xx--520xx)).
 - **User idea:** a new dashboard tab for (yet to be defined) dashboard and
   device settings.
+- **UX review verdict (`docs/dev/plans/ux-review-2026-12.md`, 2026-12-28 — deferred):**
+  - Keep the 3-tab (`Overview`, `Climate` / `History`, `System`) + 2-subview
+    (`Cross-ventilation`, `Room`) macro-architecture
+    ([plans/ui-redesign-material3.md](plans/ui-redesign-material3.md)).
+  - Integration options (`show_sidebar_dashboard`, `max_requests_per_second`,
+    gateway/unit setup, rescans) stay in native HA flows; per-room control
+    curves (`meltem-unit-settings-card`) remain next to live room telemetry and
+    24 h history; base-unit installs would otherwise see an empty tab, and a
+    4th top-level tab hurts `360 px` mobile tab ergonomics.
+  - **Re-evaluation triggers** (revisit as a subview under `System`, not a 4th
+    top-level tab): only once at least **2–3 concrete dashboard-editable
+    features** ship — (a) server-side presets/favorites/away editor (`#16`
+    Stage 2, `#23`), (b) safety guards & external sensor bindings (`#10`
+    fireplace guard, `#35` smoke detector coupling, `#3` external demand
+    control), (c) editable weekly schedules (`TD-07`), or (d) DIN 1946-6 /
+    heating-cost inputs (`#30`, `#32`).
 - **Assessment (score `C+` as a free-form tab, `B` as a thin composed view):**
   - *Pros:* one findable place instead of four; room views stay calm (curves are
     collapsed by default for that reason); a natural home for future per-unit
@@ -156,8 +171,6 @@ and exploratory concepts.
     preferences" would need integration options or per-browser `localStorage`.
   - kraut-control keeps hardware wiring in native HA flows (`ADR-13`) and shows
     only a read-only overview in its Settings Hub (`IDEAS.md #40`).
-  - Blocking question: which dashboard preferences and device settings would
-    users actually want to change?
 
 ### 9. Floor/zone awareness for cross-ventilation (general question)
 
@@ -519,146 +532,33 @@ and exploratory concepts.
   - If a controller exists: what is the behaviour on HA restart, gateway outage,
     and parallel app use? (to be thought through before any design)
 
-### 15. Align the dashboard look more closely with Home Assistant (applies to both repos)
-
-- **Priority:** `P1` · **Effort:** `L` · **Risk:** `Medium` · **Status:** prepared, design plan in [plans/ui-redesign-material3.md](plans/ui-redesign-material3.md); next step Phase 0/1 (reference screenshots + interactive prototype) *(formerly `TODO-35`)*
-- **Update 2026-12-28 (user request, Material 3 redesign):**
-  - Scope widened to a general design update: fewer borders, tonal surfaces,
-    modern Material 3 / HA tile-card look that still blends in seamlessly with
-    HA. Six inspiration mockups and an SVG template for the house graphic are
-    stored in [plans/ui-redesign/](plans/ui-redesign/).
-  - Process: baseline + native HA references → interactive prototype with
-    switchable variants (`V1`–`V10`) → joint review → exact style guide/token
-    update → foundation slice (tokens, primitives, slider, motion) → parallel
-    per-card agents → parallel review by angle (visual, a11y/RTL, regression,
-    HA-native feel).
-  - Combined items (rated in the plan): `D1` tonal surfaces · `D2` room header
-    (icon badge, bigger fan icon, chevron next to the name) · `D3` no numbers
-    after the sliders · `D4` slider handle redesign · `D5` link toggle in place
-    of the bracket · `D6` house-with-arrow supply/extract icons · `D7` fan
-    animation ramps (Web Animations API instead of phase-jumping CSS duration
-    buckets) · `D8` house-graphic redesign from the template · `D9` house
-    custom panel with two sliders · `D10` full-width presets · `D11` chart
-    legend chips · `D12` theme hooks. Assessment of the Gemini review (PDF):
-    mostly accepted; "one combined slider when coupled" rejected (layout
-    shift).
-  - Absorbs the verified defects `UX-07`–`UX-12` in
-    [TECHNICAL_DEBT.md](./TECHNICAL_DEBT.md); recommendation: do not fix them
-    separately beforehand.
-  - Overall assessment: high benefit (visible quality, HA-native feel, clears
-    the open UX list), `L` effort, medium risk (every card, slider used
-    everywhere, contrast tokens, screenshots/snapshots). `meltem-ha` is the
-    pilot; port the tokens to kraut-control (`#53`) afterwards.
-- **Finding (2026-12-27):**
-  - User wish (both repos): the dashboards should lean more on the look of Home
-    Assistant itself, e.g. hover states, paddings/margins, text and icon sizes,
-    and many other adjustment points. The same entry exists in kraut-control
-    (`IDEAS.md #53`, with the full analysis).
-  - Static analysis of `frontend/src` (no screenshots compared):
-    - Colors mostly come from HA theme variables (`--primary-text-color` 130×,
-      `--primary-color`, `--secondary-text-color`, `--error-color`,
-      `--ha-card-background` via `--mv-surface-card`), so theming works; the
-      differences are geometry and behavior.
-    - `styles/tokens.ts` pins HA values: `--mv-font-xs: max(12px, var(--ha-font-size-s, …))`,
-      `--mv-font-s: max(12.5px, …)` (floor above HA size); radii fixed at `6px` /
-      `10px` / pill instead of HA radius variables; `--mv-hover-bg` is a 7 %
-      primary-color tint (20 uses).
-    - 57 `:hover` rules, mostly the tinted background (20×), some `opacity` and
-      `filter: brightness(0.92)`; native HA controls use a ripple / state layer.
-      Only `<ha-card>` (24) and `<ha-icon>` (105) are used from HA; buttons,
-      sliders, chips, tabs and toggles are custom.
-    - 10 distinct `font-size` values outside the tokens (`12px`, `12.5px`, `13px`,
-      `1.15rem` .. `1.55rem`); `gap` / `padding` values mixed (`2/3/4/5/6/8/10px`);
-      no HA spacing variables; icon size via `--mdc-icon-size` (22 uses).
-    - 407 color literals (partly fallbacks inside `var(--x, #fff)`, not
-      separated).
-    - Not verified which `--ha-space-*` / `--ha-border-radius-*` variables the
-      targeted HA frontend provides.
-  - Related: `#5` (settings tab).
-- **Assessment (score `B`):**
-  - Pros: cards feel native next to other HA cards; better behavior with
-    third-party themes; same token structure in both repos makes a shared change
-    tractable.
-  - Cons / risks: touches every card and hundreds of rules, so layout regressions
-    are likely; "like HA" is a moving target between HA releases and needs a
-    reference surface; deliberate deviations exist (12px text floor, custom
-    airflow slider, climate chart, house graphic have no HA equivalent); sizes
-    tied to HA variables depend on the user's HA font-size setting; pixel-pinned
-    screenshots/tests need regenerating. Effort medium to large, risk medium.
-- **Open questions:**
-  - Which HA surface is the reference? *(2026-12-28: tile card, entities card,
-    more-info dialog, and settings page, captured in Phase 0 of the plan)*
-  - Is the 12px readability floor more important than matching HA sizes?
-    *(plan `V6`; recommendation: keep the floor)*
-  - Which aspects bother you most? *(2026-12-28: answered by the mockups and
-    the `D`/`UX` items in the plan)*
-  - One cross-repo effort, or card by card? *(2026-12-28: `meltem-ha` first as
-    pilot, foundation slice then card by card; kraut-control afterwards)*
-
 ### 16. Start saved cross-ventilation favorites from the "Gesamtlüftung" card
 
-- **Priority:** `P2` · **Effort:** Stage 1 `S`–`M`, Stage 2 `M` · **Risk:** `Low`–`Medium` · **Status:** open (user wish 2026-12-28)
-- **Wish:**
-  - Saved cross-ventilation favorites should be available on the house card
-    (`meltem-house-control-card`), somewhere in the "Alle Geräte" area, so a
-    favorite scene can be started without opening the cross-ventilation
-    subview.
-- **Finding (code, 2026-12-28):**
-  - Favorites are **browser-local only**: `localStorage` key
-    `meltem_cross_vent_favorites_v1:<entry_id>`, max. 5, shape
-    `{id, name, supply_units, extract_units, airflow, balance_airflow}` with
-    unit **keys** (`cross-vent-logic.ts` `createLocalFavorite()`,
-    `cross-vent-favorites.ts`, `docs/DASHBOARD.md`).
-  - In the studio, a favorite only fills the draft (`_applyFavorite()`); the
-    start goes through `computeCrossVentPlan()` (feasibility, clamp to the
-    max. feasible airflow) and then `meltem_ventilation.set_cross_ventilation`
-    with `device_id` lists. Missing units only produce a warning toast.
-  - The house payload (`HouseOverviewPayload`) already has `entry_id` and
-    per-unit `key`, `device_id`, `max_airflow`, and `available`, so it can find
-    the same storage key and resolve the units. However, the plan math expects
-    `CrossVentilationUnitPayload`, so it needs an adapter or a shared pure
-    helper.
-  - YAML `presets` of the cross-vent card live in that card's configuration
-    and are invisible to the house card.
-- **Proposal:**
-  - **Stage 1 (frontend-only, `S`–`M`):** move the favorite loading and plan
-    helpers into a shared pure module (house chunk must not pull in the whole
-    cross-vent card). In "Alle Geräte", show the favorites only if there are
-    any: a compact row of chips (`mdi:star-outline` + name) or a split button
-    on the existing "Querlüftung ›" link (main part opens the studio, menu
-    lists the favorites). One tap starts the favorite immediately with a toast
-    "sent" (honest write feedback); the existing active banner offers the
-    return to balanced. If a favorite cannot start cleanly (missing/offline
-    units, frost, airflow above the feasible max.), do not start it partially;
-    open the studio with the favorite applied instead (deep link with the
-    favorite id). Cross-tab sync via the `storage` event like the studio.
-  - **Stage 2 (server-side favorites, `M`):** store favorites per config entry
-    in a HA `Store` (WS list/save/delete, `ws_types` contract, one-time
-    migration of existing `localStorage` favorites), so they are available on
-    every device (wall tablet, phone) and can later become entities/actions by
-    name (`#10` item 4) or timed scenes (`#10` item 3).
-- **Assessment (score `B+`):**
-  - Pros: high everyday value (one tap instead of subview + apply + start),
-    reuses the existing service and plan logic, no new Modbus paths, fits the
-    house card's "Alle Geräte" role.
-  - Cons / risks: with Stage 1 alone, favorites saved on the desktop are
-    missing on the wall tablet or phone. That is the biggest limitation and
-    can surprise users, so the UI should say "saved in this browser".
-    One-tap start of an unbalanced scene without the studio's distribution
-    preview; with `balance_airflow: false` the house can end up in
-    under/overpressure (fireplace, cf. `#10` item 2). Space in "Alle Geräte" is
-    tight (5 favorites + presets + "Eigener Wert" + "Alle aus") and should be
-    designed together with `#15` (`UX-11`, plan `D9`/`V9`). Bundle and chunk
-    boundaries must stay clean (Lit-free shared logic).
-  - Recommendation: if `#10` item 4 (entities) is planned within the
-    foreseeable future, go straight to Stage 2 so favorites are not tied to
-    the browser. Otherwise Stage 1 as a quick win with a clear hint.
-- **Open questions:**
-  - Chip row or split-button menu? (Decide in the `#15` prototype.)
-  - Should the YAML card presets also show up on the house card (via the
-    dashboard builder), or only user favorites?
-  - Start immediately, or with a short confirmation for unbalanced favorites
-    (`balance_airflow: false`)?
+- **Priority:** `P2` · **Effort:** Stage 2 `M` *(Stage 1 shipped)* · **Risk:** `Low`–`Medium` · **Status:** **Stage 1 shipped (2026-12-28)**; Stage 2 open (server-side sync & YAML preset unification)
+- **Shipped — Stage 1 (Material 3 dashboard redesign, 2026-12-28):**
+  - Browser-local favorites (`localStorage` key
+    `meltem_cross_vent_favorites_v1:<entry_id>`, max. 5 per config entry) are
+    now directly launchable from the House card's `Cross-ventilation ▾` /
+    `Querlüftung ▾` dropdown menu inside the 5-pill **All units** row (with
+    per-favorite imbalance warning badges, a "saved in this browser" hint,
+    studio fallback if blocked/incomplete, cross-tab `storage` sync, and a
+    direct Studio link pill when 0 favorites exist).
+- **Remaining — Stage 2 (server-side `Store` sync & YAML preset unification):**
+  - **Limitation today:** Stage 1 favorites live only in browser `localStorage`,
+    so favorites saved on a desktop are missing on a wall tablet or phone, and
+    YAML `presets` configured on `meltem-cross-ventilation-card` remain
+    separate and invisible to the house card and automations.
+  - **Proposal:** Store favorites per config entry in a Home Assistant `Store`
+    (WebSocket list/save/delete commands, typed `ws_types` contract, one-time
+    migration of existing `localStorage` favorites) and unify them with YAML
+    presets so wall tablets, phones, the House card dropdown, the Studio, and
+    future entities/timed scenes (`#10` items 3 & 4) all share one source of
+    truth.
+- **Open questions (Stage 2):**
+  - Should YAML card presets remain read-only overrides merged on top of
+    server-side favorites, or be migrated into the HA `Store`?
+  - Should unbalanced server-side favorites (`balance_airflow: false`) require
+    a one-tap confirmation when launched from the House card dropdown?
 
 ### 17. Half-year filter check reminder
 
@@ -771,7 +671,7 @@ and exploratory concepts.
 
 ### 20. Tile card features for Meltem units
 
-- **Priority:** `P3` · **Effort:** `M` · **Risk:** `Low` · **Status:** open (proposal 2026-12-28)
+- **Priority:** `P3` · **Effort:** `M` · **Risk:** `Low` · **Status:** open, deferred post-`TD-12` (2026-12-28 redesign decision)
 - **Idea:**
   - Register custom tile card features (`window.customCardFeatures`) so users
     can control a unit directly from HA's native tile card: quick-mode chips
@@ -780,14 +680,21 @@ and exploratory concepts.
   - Users who prefer their own HA dashboards get Meltem controls without the
     custom cards.
 - **Assessment (score `B`):**
-  - Pros: strongest possible "fits perfectly into Home Assistant" signal
-    (goal of `#15`); reuses the existing frontend services and write
-    confirmation; small surface.
+  - Pros: strongest possible "fits perfectly into Home Assistant" signal;
+    reuses the existing frontend services and write confirmation; small surface.
   - Cons / risks: the tile-feature API is a frontend contract that changed
     between HA releases (watch `TD-12`); another bundle entry point; must
     respect the same write-confirmation and deviation feedback as the cards.
-- **Next step:** decide during the `#15` design phase whether tile features
-  are part of the redesign scope.
+- **Preparation done (2026-12-28):**
+  - In the Material 3 redesign
+    ([plans/ui-redesign-material3.md](plans/ui-redesign-material3.md)),
+    `<mv-airflow-slider>` and the pure airflow/preset helpers were intentionally
+    kept decoupled from `MeltemWidgetCard` so post-`TD-12` Tile card features
+    can wrap the tested Material 3 primitives directly. Until then,
+    `meltem-room-card` already supports `layout: "tile"` for compact native-HA
+    tile density.
+- **Next step:** revisit after `TD-12` (Home Assistant `2027.1` compatibility
+  review) confirms the `window.customCardFeatures` contract.
 
 ### 21. Dew point and mold risk per room
 
@@ -885,23 +792,23 @@ and exploratory concepts.
 
 - **Priority:** `P3` · **Effort:** `L` · **Risk:** `Medium` · **Status:** open (cross-repo proposal 2026-12-28; counterpart: kraut-control `#62`)
 - **Idea:**
-  - After (or during) the joint `#15` / kraut-control `#53` redesign, keep
-    design tokens (colors, spacing, radii, typography, motion) and common
-    primitives (chips, segmented buttons, sliders, chart frame, tooltips,
-    section headers) in one place instead of building and maintaining them
-    twice.
+  - Now that `meltem-ha`'s Material 3 redesign
+    ([plans/ui-redesign-material3.md](plans/ui-redesign-material3.md)) has
+    shipped, keep design tokens (colors, spacing, radii, typography, motion) and
+    common primitives (chips, segmented buttons, menus, sliders, chart frame,
+    tooltips, section headers) in one place when porting to kraut-control
+    (`#53`) instead of maintaining drifting copies.
   - Options: (a) a small shared npm package consumed by both bundles, (b)
     synchronized copies with a CI parity check (similar to the existing
     `css_parity` tests), (c) shared tokens only, primitives per repo.
 - **Assessment (score `B`):**
-  - Pros: the redesign is done once; both integrations stay visually
-    consistent; fixes (e.g. `UX-07` optical centering, `UX-09` slider ends)
-    land in both.
+  - Pros: both integrations stay visually consistent; shared fixes (optical
+    centering, M3 slider semantics, WCAG 2.2 AA contrast tokens) land in both.
   - Cons / risks: coupling of release cycles; versioning and publishing
     overhead for a package; repo-specific needs (house card, Field Guide) must
     not leak into the shared layer.
-- **Next step:** decide the option in the joint redesign phases 0–3; start
-  with tokens (low risk), then primitives.
+- **Next step:** decide the sharing mechanism as part of `TD-18` /
+  kraut-control `#53`; start with tokens (low risk), then primitives.
 
 ### 27. "Report a problem" button with a prefilled GitHub issue
 

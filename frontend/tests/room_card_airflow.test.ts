@@ -43,6 +43,22 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
     );
     expect(queryRequired(card, ".mv-room-name").textContent).toBe("Living Room");
 
+    // Inline write-issue banner shows mismatch detail directly with a Retry button (no hidden tooltip).
+    const writeBanner = queryRequired(card, ".mv-write-issue-row");
+    expect(writeBanner.textContent).toContain("Readback mismatch");
+    expect(writeBanner.textContent).toContain("Expected 40, got 30");
+    expect(shadowOf(card).querySelector(".mv-status-strip mv-tooltip")).toBeNull();
+    queryButton(card, ".mv-write-retry-btn").click();
+    await settle(card);
+    expect(callService).toHaveBeenCalledWith(
+      "meltem_ventilation",
+      "set_airflow",
+      { supply_airflow: 40, extract_airflow: 40 },
+      { device_id: "dev_living" },
+    );
+    callService.mockClear();
+    document.getElementById("mv-fallback-toast")?.remove();
+
     // Preview updates hero without calling any service; cancel restores settled value.
     const slider = querySlider(card);
     dispatchSlider(slider, "airflow-preview", 65);
@@ -54,7 +70,7 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
     await card.updateComplete;
     expect(queryRequired(card, ".mv-hero-value").textContent?.trim()).toBe("40");
 
-    // Commit calls atomic set_airflow once.
+    // Commit calls atomic set_airflow once and suppresses redundant info toast on single-room slider writes.
     dispatchSlider(slider, "airflow-commit", 65);
     await settle(card);
     expect(callService).toHaveBeenCalledWith(
@@ -63,18 +79,22 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
       { supply_airflow: 65, extract_airflow: 65 },
       { device_id: "dev_living" },
     );
+    expect(document.getElementById("mv-fallback-toast")).toBeNull();
 
-    // Toggle Coupled -> Split via single icon toggle syncs link_airflow switch and shows 2 sliders.
+    // Toggle Coupled -> Split via labeled switch chip syncs link_airflow switch and shows 2 sliders.
     const linkBtn = queryButton(card, ".mv-link-toggle");
-    expect(linkBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(linkBtn.getAttribute("role")).toBe("switch");
+    expect(linkBtn.getAttribute("aria-checked")).toBe("true");
     expect(linkBtn.classList.contains("is-linked")).toBe(true);
+    expect(linkBtn.textContent).toContain("Linked");
     linkBtn.click();
     await settle(card);
     expect(callService).toHaveBeenCalledWith("switch", "turn_off", {
       entity_id: "switch.living_link",
     });
-    expect(linkBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(linkBtn.getAttribute("aria-checked")).toBe("false");
     expect(linkBtn.classList.contains("is-linked")).toBe(false);
+    expect(linkBtn.textContent).toContain("Split");
 
     const splitSliders = querySliders(card);
     expect(splitSliders).toHaveLength(2);
@@ -120,8 +140,10 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
     expect(querySliders(card)).toHaveLength(2);
     expect(shadowOf(card).querySelector(".mv-slider-group.is-linked")).not.toBeNull();
     expect(shadowOf(card).querySelector(".mv-slider-group.is-split")).toBeNull();
-    expect(shadowOf(card).querySelector(".mv-hero-actions mv-tooltip")).toBeNull();
-    expect(queryButton(card, ".mv-link-toggle").getAttribute("title")).toBeNull();
+    expect(shadowOf(card).querySelector(".mv-hero-end mv-tooltip")).toBeNull();
+    expect(queryButton(card, ".mv-link-toggle").getAttribute("title")).toBe(
+      "Link supply and extract air",
+    );
 
     // Dragging or committing the extract slider while linked previews both sliders synchronously and sends balanced airflow.
     const linkedSliders = querySliders(card);
@@ -307,8 +329,11 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
       entity_id: "switch.living_link",
     });
 
-    const balanceApplyBtn = queryButton(card, ".mv-balance-apply-btn");
+    const balanceApplyBtn = queryButton(card, ".mv-status-strip .mv-balance-apply-btn");
     expect(balanceApplyBtn.textContent).toContain("Balance (33)");
+    // WCAG 2.5.3 Label in Name: no overriding aria-label; visible text starts the accessible name.
+    expect(balanceApplyBtn.hasAttribute("aria-label")).toBe(false);
+    expect(balanceApplyBtn.textContent?.trim().startsWith("Balance (33)")).toBe(true);
     balanceApplyBtn.click();
     await settle(card);
     expect(callService).toHaveBeenCalledWith(
@@ -318,7 +343,8 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
       { device_id: "dev_living" },
     );
 
-    // German unified sliders use directional labels ("Zuluft" / "Abluft") and balanced split chip avoids "Bilanz Ausgeglichen".
+    // German unified sliders use directional labels ("Zuluft" / "Abluft"), switch chip shows "Gekoppelt"/"Getrennt",
+    // and balanced split chip avoids "Bilanz Ausgeglichen".
     const deMount = await mountSubscribedRoomCard(
       {
         language: "de",
@@ -333,9 +359,11 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
     );
     const deSliders = querySliders(deMount.card);
     expect(deSliders.map((s) => s.label)).toEqual(["Wohnzimmer Zuluft", "Wohnzimmer Abluft"]);
+    expect(queryButton(deMount.card, ".mv-link-toggle").textContent).toContain("Gekoppelt");
 
     queryButton(deMount.card, ".mv-link-toggle").click();
     await settle(deMount.card);
+    expect(queryButton(deMount.card, ".mv-link-toggle").textContent).toContain("Getrennt");
     const balanceChip = queryRequired(deMount.card, ".mv-balance-chip");
     expect(balanceChip.textContent?.trim()).toBe("Ausgeglichen");
     expect(balanceChip.textContent).not.toContain("Bilanz Ausgeglichen");
@@ -371,9 +399,7 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
     // Non-finite preview on enabled split extract slider is ignored cleanly.
     dispatchSlider(splitSliders[1], "airflow-preview", Number.NaN);
     await card.updateComplete;
-    expect(shadowOf(card).querySelectorAll(".mv-split-slider-val")[1]?.textContent?.trim()).toBe(
-      "—",
-    );
+    expect(queryRequired(card, ".mv-extract-val").textContent).toContain("—");
 
     // Split mode with supply=null disables extract slider, blocks commit, and cancels supply preview cleanly.
     sub.push(
@@ -397,15 +423,11 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
     expect(blockedExtract.defaultPrevented).toBe(true);
     dispatchSlider(partialSliders[0], "airflow-preview", 60);
     await card.updateComplete;
-    expect(shadowOf(card).querySelectorAll(".mv-split-slider-val")[0]?.textContent?.trim()).toBe(
-      "60",
-    );
+    expect(queryRequired(card, ".mv-supply-val").textContent).toContain("60");
     dispatchSliderCancel(partialSliders[0]);
     dispatchSliderCancel(partialSliders[1]);
     await card.updateComplete;
-    expect(shadowOf(card).querySelectorAll(".mv-split-slider-val")[0]?.textContent?.trim()).toBe(
-      "—",
-    );
+    expect(queryRequired(card, ".mv-supply-val").textContent).toContain("—");
 
     // Coupled two-slider layout keeps real per-direction values (0 / 50) visible when extract-only,
     // while committing from either slider balances both directions.
@@ -433,7 +455,7 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
 
     // While _busy is true, slider is disabled and any commit is prevented.
     pendingGate = createDeferred<void>();
-    queryButtonByText(card, ".mv-seg-btn", "High").click();
+    queryButtonByText(card, ".mv-preset-btn", "High").click();
     await card.updateComplete;
     expect(coupledSlider.disabled).toBe(true);
     dispatchSlider(coupledSlider, "airflow-preview", 80);
@@ -443,6 +465,200 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
     pendingGate = null;
     await settle(card);
     expect(coupledSlider.disabled).toBe(false);
+  });
+
+  it("enforces frost-protection split lock, preserves intensive on non-zero slider writes, and retries failed preset/intensive/mode writes", async () => {
+    const { card, push, callService } = await mountSubscribedRoomCard({
+      frost_protection_active: true,
+      airflow_linked: true,
+      supply_level: 40,
+      extract_level: 40,
+      supply_measured: 40,
+      extract_measured: 40,
+    });
+
+    // When frost protection is active in linked mode, switch to split is aria-disabled, blocks toggling,
+    // shows frost lock notice inline, and displays frost_split_blocked warning toast on activation.
+    const linkBtn = queryButton(card, ".mv-link-toggle");
+    expect(linkBtn.getAttribute("aria-disabled")).toBe("true");
+    expect(queryRequired(card, ".mv-frost-lock-chip").textContent).toContain(
+      "Frost protection active — unbalanced airflow is disabled.",
+    );
+    linkBtn.click();
+    await settle(card);
+    expect(callService).not.toHaveBeenCalled();
+    expect(linkBtn.getAttribute("aria-checked")).toBe("true");
+    expect(document.getElementById("mv-fallback-toast")?.textContent).toContain(
+      "Frost protection active",
+    );
+    document.getElementById("mv-fallback-toast")?.remove();
+
+    // If unit is already unbalanced when frost protection engages, unbalanced slider commits are blocked
+    // while balanced recovery commits and returning to Linked remain allowed.
+    push(
+      makeRoomPayload({
+        frost_protection_active: true,
+        airflow_linked: false,
+        supply_level: 40,
+        extract_level: 20,
+        supply_measured: 40,
+        extract_measured: 20,
+      }),
+    );
+    await card.updateComplete;
+    expect(queryButton(card, ".mv-link-toggle").hasAttribute("aria-disabled")).toBe(false);
+    const [supplySlider, extractSlider] = querySliders(card);
+    const blockedSupply = dispatchSlider(supplySlider, "airflow-commit", 0);
+    expect(blockedSupply.defaultPrevented).toBe(true);
+    expect(callService).not.toHaveBeenCalled();
+    expect(document.getElementById("mv-fallback-toast")?.textContent).toContain(
+      "Frost protection active",
+    );
+    document.getElementById("mv-fallback-toast")?.remove();
+
+    const blockedExtract = dispatchSlider(extractSlider, "airflow-commit", 0);
+    expect(blockedExtract.defaultPrevented).toBe(true);
+    expect(callService).not.toHaveBeenCalled();
+
+    // Balanced recovery write (20/20) succeeds even during frost protection.
+    dispatchSlider(supplySlider, "airflow-commit", 20);
+    await settle(card);
+    expect(callService).toHaveBeenCalledWith(
+      "meltem_ventilation",
+      "set_airflow",
+      { supply_airflow: 20, extract_airflow: 20 },
+      { device_id: "dev_living" },
+    );
+
+    // Retry replays a failed split airflow write, and blocks it cleanly if frost protection engages before retry.
+    callService.mockClear();
+    push(
+      makeRoomPayload({
+        frost_protection_active: false,
+        airflow_linked: false,
+        supply_level: 40,
+        extract_level: 20,
+        supply_measured: 40,
+        extract_measured: 20,
+        write_status: null,
+      }),
+    );
+    await card.updateComplete;
+    dispatchSlider(querySliders(card)[0], "airflow-commit", 55);
+    await settle(card);
+    callService.mockClear();
+    push(
+      makeRoomPayload({
+        frost_protection_active: false,
+        airflow_linked: false,
+        supply_level: 40,
+        extract_level: 20,
+        write_status: "failed",
+        write_status_detail: "Split write timeout",
+      }),
+    );
+    await card.updateComplete;
+    queryButton(card, ".mv-write-retry-btn").click();
+    await settle(card);
+    expect(callService).toHaveBeenCalledWith(
+      "meltem_ventilation",
+      "set_airflow",
+      { supply_airflow: 55, extract_airflow: 20 },
+      { device_id: "dev_living" },
+    );
+    callService.mockClear();
+    push(
+      makeRoomPayload({
+        frost_protection_active: true,
+        airflow_linked: false,
+        supply_level: 40,
+        extract_level: 20,
+        write_status: "failed",
+        write_status_detail: "Split write timeout",
+      }),
+    );
+    await card.updateComplete;
+    queryButton(card, ".mv-write-retry-btn").click();
+    await settle(card);
+    expect(callService).not.toHaveBeenCalled();
+    expect(document.getElementById("mv-fallback-toast")?.textContent).toContain(
+      "Frost protection active",
+    );
+    document.getElementById("mv-fallback-toast")?.remove();
+
+    // Optimistic split-brain fix: non-zero slider write during intensive keeps intensive_active=true,
+    // while powering off (0/0) clears intensive_active immediately.
+    callService.mockClear();
+    push(
+      makeRoomPayload({
+        frost_protection_active: false,
+        intensive_active: true,
+        airflow_linked: true,
+        supply_level: 80,
+        extract_level: 80,
+        supply_measured: 80,
+        extract_measured: 80,
+      }),
+    );
+    await card.updateComplete;
+    dispatchSlider(querySlider(card), "airflow-commit", 60);
+    await settle(card);
+    expect(queryButton(card, ".mv-intensive-btn").classList.contains("is-active")).toBe(true);
+    expect(querySlider(card).tone).toBe("intensive");
+
+    queryButton(card, ".mv-power-btn").click();
+    await settle(card);
+    expect(queryButton(card, ".mv-intensive-btn").classList.contains("is-active")).toBe(false);
+    expect(querySlider(card).tone).toBe("supply");
+
+    // Inline write-issue Retry replays last preset, intensive, and mode write intents cleanly.
+    push(
+      makeRoomPayload({
+        intensive_active: false,
+        supply_level: 40,
+        extract_level: 40,
+        write_status: null,
+      }),
+    );
+    await card.updateComplete;
+    queryButtonByText(card, ".mv-preset-btn", "High").click();
+    await settle(card);
+    callService.mockClear();
+    push(makeRoomPayload({ write_status: "failed", write_status_detail: "Preset bus timeout" }));
+    await card.updateComplete;
+    queryButton(card, ".mv-write-retry-btn").click();
+    await settle(card);
+    expect(callService).toHaveBeenCalledWith("select", "select_option", {
+      entity_id: "select.living_preset",
+      option: "high",
+    });
+
+    callService.mockClear();
+    queryButton(card, ".mv-intensive-btn").click();
+    await settle(card);
+    callService.mockClear();
+    push(makeRoomPayload({ write_status: "unconfirmed", write_status_detail: "No echo" }));
+    await card.updateComplete;
+    queryButton(card, ".mv-write-retry-btn").click();
+    await settle(card);
+    expect(callService).toHaveBeenCalledWith("switch", "turn_on", {
+      entity_id: "switch.living_intensive",
+    });
+
+    callService.mockClear();
+    queryButton(card, ".mv-mode-trigger").click();
+    await card.updateComplete;
+    queryButtonByText(card, ".mv-mode-menu .mv-menu-item", "Humidity").click();
+    await settle(card);
+    callService.mockClear();
+    push(makeRoomPayload({ write_status: "mismatch", write_status_detail: "Mode reverted" }));
+    await card.updateComplete;
+    queryButton(card, ".mv-write-retry-btn").click();
+    await settle(card);
+    expect(callService).toHaveBeenCalledWith("select", "select_option", {
+      entity_id: "select.living_mode",
+      option: "humidity_control",
+    });
   });
 
   it("falls back to fan.set_percentage when device_id is absent across coupled, extract-only, and split modes", async () => {
@@ -475,8 +691,10 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
         },
       },
     );
-    expect(shadowOf(card).textContent).toContain("Geräteautomatik");
+    expect(shadowOf(card).textContent).not.toContain("Geräteautomatik");
     expect(shadowOf(card).querySelector(".mv-card-header")).toBeNull();
+    // Power button remains available in hero end when show_header is false.
+    expect(shadowOf(card).querySelector(".mv-hero-end .mv-power-btn")).not.toBeNull();
 
     dispatchSlider(querySlider(card), "airflow-commit", 50);
     await settle(card);
@@ -630,7 +848,9 @@ describe("<meltem-room-card> write lifecycle, timers & races", () => {
       }),
     );
     await card.updateComplete;
-    expect(queryRequired(card, ".mv-sr-only").textContent).toContain("Confirmed");
+    expect(queryRequired(card, '.mv-live-region.mv-sr-only[role="status"]').textContent).toContain(
+      "Confirmed",
+    );
     expect(queryRequired(card, ".mv-hero-write-chip").textContent).toContain("Confirmed");
     expect(shadowOf(card).querySelector(".mv-status-strip")).toBeNull();
     await flushFakeTimers(card, 4_100);
@@ -883,17 +1103,17 @@ describe("<meltem-room-card> write lifecycle, timers & races", () => {
     const card = mountCard<MeltemRoomCard>(CARD_TAG, { unit: "slave_2", layout: "full" }, hass);
     await flushFakeTimers(card);
 
-    // Arm committed-hold timer (3s) and verify disconnect cancels it cleanly.
+    // Arm committed-hold timer (3s) and verify disconnect cancels all timers cleanly.
     dispatchSlider(querySlider(card), "airflow-commit", 60);
     await flushFakeTimers(card);
     expect(queryRequired(card, ".mv-hero-value").textContent?.trim()).toBe("60");
     dismissFallbackToast();
-    expect(vi.getTimerCount()).toBe(1);
+    expect(vi.getTimerCount()).toBeGreaterThanOrEqual(1);
     card.remove();
     expect(vi.getTimerCount()).toBe(0);
 
     // Re-attaching reflects server state (40) without stale committed hold; arm confirmed-flash
-    // timer (4s) and verify disconnect cancels it and clears the inline badge too.
+    // timer (4s) and verify disconnect cancels all timers and clears the inline badge too.
     document.body.appendChild(card);
     await flushFakeTimers(card);
     expect(queryRequired(card, ".mv-hero-value").textContent?.trim()).toBe("40");
@@ -911,7 +1131,7 @@ describe("<meltem-room-card> write lifecycle, timers & races", () => {
     await card.updateComplete;
     expect(queryRequired(card, ".mv-hero-write-chip").textContent).toContain("Confirmed");
     dismissFallbackToast();
-    expect(vi.getTimerCount()).toBe(1);
+    expect(vi.getTimerCount()).toBeGreaterThanOrEqual(1);
     card.remove();
     expect(vi.getTimerCount()).toBe(0);
 

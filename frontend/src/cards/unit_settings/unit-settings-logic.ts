@@ -78,11 +78,11 @@ interface CurveDomainSpec {
 }
 
 const _CURVE_W = 300;
-const _CURVE_H = 128;
-const _CURVE_PAD_LEFT = 44;
-const _CURVE_PAD_RIGHT = 46;
-const _CURVE_PAD_TOP = 14;
-const _CURVE_PAD_BOTTOM = 24;
+const _CURVE_H = 132;
+const _CURVE_PAD_LEFT = 50;
+const _CURVE_PAD_RIGHT = 52;
+const _CURVE_PAD_TOP = 15;
+const _CURVE_PAD_BOTTOM = 26;
 const _MIN_RAMP_PX = 10;
 
 const _CURVE_SPECS: Readonly<Record<CurveKind, CurveDomainSpec>> = {

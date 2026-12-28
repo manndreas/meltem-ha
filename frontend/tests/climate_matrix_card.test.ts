@@ -7,9 +7,11 @@ import {
   countMatrixColumns,
   detectMatrixColumns,
   formatMatrixAirflow,
+  hasClimateSensors,
   matrixHumidityTone,
   matrixModeBadge,
   matrixVocTone,
+  selectMatrixUnits,
   summarizeMatrix,
 } from "../src/cards/climate_matrix/climate-matrix-logic.ts";
 import { co2ChipTone, formatDehumTooltip } from "../src/cards/shared.ts";
@@ -220,6 +222,32 @@ describe("climate matrix pure logic", () => {
     expect(buildMatrixGridTemplate(partialCols)).toBe(
       "minmax(124px, 1.5fr) minmax(68px, 0.85fr) minmax(56px, 0.72fr) minmax(76px, 0.86fr) minmax(56px, 0.72fr)",
     );
+
+    // Mixed installations filter out plain sensorless units; plain-only installations keep all units.
+    const mixedUnits = sampleMatrix().units;
+    expect(hasClimateSensors(mixedUnits[0])).toBe(true);
+    expect(hasClimateSensors(mixedUnits[1])).toBe(true);
+    expect(hasClimateSensors(mixedUnits[2])).toBe(false);
+    expect(selectMatrixUnits(mixedUnits).map((u) => u.key)).toEqual(["slave_2", "slave_3"]);
+
+    // Offline climate units retain climate sensor entities and stay included alongside online climate units.
+    const offlineClimate = makePlainUnit({
+      key: "slave_off_climate",
+      available: false,
+      entities: { extract_air_temperature: "sensor.off_temp" },
+    });
+    expect(hasClimateSensors(offlineClimate)).toBe(true);
+    expect(selectMatrixUnits([offlineClimate, mixedUnits[2]]).map((u) => u.key)).toEqual([
+      "slave_off_climate",
+    ]);
+
+    // All-plain setups keep every unit so standalone plain usage never renders empty.
+    const plainOnly = [
+      makePlainUnit({ key: "plain_1", name: "Hallway" }),
+      makePlainUnit({ key: "plain_2", name: "Storage" }),
+    ];
+    expect(selectMatrixUnits(plainOnly).map((u) => u.key)).toEqual(["plain_1", "plain_2"]);
+    expect(selectMatrixUnits([])).toEqual([]);
   });
 
   it("enforces exact tone boundaries, airflow formatting, mode badge precedence, summaries, and tooltips", () => {
@@ -362,11 +390,8 @@ describe("climate matrix pure logic", () => {
       tone: "neutral",
       icon: "mdi:power-off",
     });
-    expect(matrixModeBadge(sampleUnit({ operation_mode: "manual" }), en, commonEn)).toEqual({
-      label: "Manual",
-      tone: "ok",
-      icon: "mdi:fan",
-    });
+    // Normal balanced manual operation suppresses the noisy Manual pill (returns null).
+    expect(matrixModeBadge(sampleUnit({ operation_mode: "manual" }), en, commonEn)).toBeNull();
     expect(
       matrixModeBadge(
         sampleUnit({ operation_mode: null, supply_air_flow: 0, extract_air_flow: 0 }),
@@ -405,7 +430,7 @@ describe("climate matrix pure logic", () => {
         en,
         commonEn,
       ),
-    ).toEqual({ label: "Manual", tone: "ok", icon: "mdi:fan" });
+    ).toBeNull();
 
     // Precedence, whitespace trimming, half-known flow fallback, and DE parity
     expect(
@@ -443,7 +468,7 @@ describe("climate matrix pure logic", () => {
         de,
         commonDe,
       ),
-    ).toEqual({ label: "Manuell", tone: "ok", icon: "mdi:fan" });
+    ).toBeNull();
 
     // Summary aggregation: empty list, exact 1200 boundary, non-finite CO₂, offline vs high CO₂ precedence
     expect(summarizeMatrix([])).toEqual({ total: 0, offline: 0, highCo2: 0, tone: "green" });
@@ -515,16 +540,23 @@ describe("meltem-climate-matrix-card element", () => {
       type: "meltem_ventilation/climate_matrix",
       language: "en",
     });
-    expect(el.shadowRoot?.querySelectorAll(".cm-row")).toHaveLength(3);
-    expect(el.shadowRoot?.querySelector("ha-card")?.classList.contains("tone-amber")).toBe(true);
+    // Mixed setup filters out plain sensorless Bath row and conveys elevated CO₂ via tinted header icon badge.
+    const renderedRows = Array.from(el.shadowRoot?.querySelectorAll(".cm-row") ?? []);
+    expect(renderedRows).toHaveLength(2);
+    expect(el.shadowRoot?.querySelector("ha-card")?.className).toBe("");
+    expect(el.shadowRoot?.querySelector(".mv-icon-badge.is-warn")).not.toBeNull();
     expect(el.shadowRoot?.querySelector("h2.mv-card-title")?.textContent).toContain(
       "Room climate overview",
     );
 
-    // Header shows outdoor temperature button + room count
+    // Non-default modes (Auto, Intensive) render actionable mode chips.
+    expect(renderedRows[0].querySelector(".cm-mode-chip")?.textContent).toContain("Auto");
+    expect(renderedRows[1].querySelector(".cm-mode-chip")?.textContent).toContain("Intensive");
+
+    // Header shows outdoor temperature button + filtered climate room count.
     const headerMeta = el.shadowRoot?.querySelector(".cm-header-meta");
     expect(headerMeta?.textContent).toContain("Outdoor 4.5");
-    expect(headerMeta?.textContent).toContain("3 rooms");
+    expect(headerMeta?.textContent).toContain("2 rooms");
 
     // Clicking outdoor chip fires hass-more-info
     const moreInfo = captureEvents<{ entityId: string }>(el, "hass-more-info");
@@ -549,7 +581,7 @@ describe("meltem-climate-matrix-card element", () => {
 
     // Dehumidification tooltips render status/icons/labels cleanly and are NEVER nested inside buttons
     const dehumCells = Array.from(el.shadowRoot?.querySelectorAll(".cm-cell-dehum") ?? []);
-    expect(dehumCells).toHaveLength(3);
+    expect(dehumCells).toHaveLength(2);
 
     const livingIcon = dehumCells[0].querySelector(".cm-dehum-icon");
     expect(livingIcon?.getAttribute("icon")).toBe("mdi:water-minus-outline");
@@ -598,7 +630,8 @@ describe("meltem-climate-matrix-card element", () => {
     await settle(el);
 
     expect(el.shadowRoot?.querySelector(".cm-row.is-offline")).not.toBeNull();
-    expect(el.shadowRoot?.querySelector("ha-card")?.classList.contains("tone-red")).toBe(true);
+    expect(el.shadowRoot?.querySelector("ha-card")?.className).toBe("");
+    expect(el.shadowRoot?.querySelector(".mv-icon-badge.is-error")).not.toBeNull();
 
     // Without outdoor_temperature_entity_id, the outdoor chip is a static <span> (zero chip buttons).
     const headerMeta = el.shadowRoot?.querySelector(".cm-header-meta");
@@ -751,7 +784,23 @@ describe("meltem-climate-matrix-card element", () => {
   });
 
   it("emits valid WAI-ARIA table roles, grid style, accessible button names, mobile labels, and online fallback room buttons", async () => {
-    const payload = sampleMatrix();
+    const basePayload = sampleMatrix();
+    const payload = sampleMatrix({
+      units: [
+        basePayload.units[0],
+        basePayload.units[1],
+        // Partial climate unit (CO₂ only, no temp/dehum) exercises static cells + supply_air_flow room fallback.
+        makePlainUnit({
+          key: "slave_4",
+          name: "Study",
+          co2_extract_air: 720,
+          entities: {
+            supply_air_flow: "sensor.study_supply_flow",
+            co2_extract_air: "sensor.study_co2",
+          },
+        }),
+      ],
+    });
     const el = mountMatrixCard(
       { show_header: true, room_navigation_enabled: false },
       makeMockHass({ callWS: async () => payload }),
@@ -816,13 +865,13 @@ describe("meltem-climate-matrix-card element", () => {
     for (const lbl of cellLabels) {
       expect(lbl.getAttribute("aria-hidden")).not.toBe("true");
     }
-    const bathStaticCells = Array.from(rows[2].querySelectorAll(".cm-val-static"));
-    expect(bathStaticCells.some((elCell) => elCell.textContent?.includes("Temperature"))).toBe(
+    const studyStaticCells = Array.from(rows[2].querySelectorAll(".cm-val-static"));
+    expect(studyStaticCells.some((elCell) => elCell.textContent?.includes("Temperature"))).toBe(
       true,
     );
-    expect(bathStaticCells.some((elCell) => elCell.textContent?.includes("Dehumidification"))).toBe(
-      true,
-    );
+    expect(
+      studyStaticCells.some((elCell) => elCell.textContent?.includes("Dehumidification")),
+    ).toBe(true);
 
     // Online fallback room buttons prioritize extract_air_temperature over connectivity, then supply_air_flow.
     const moreInfo = captureEvents<{ entityId: string }>(el, "hass-more-info");
@@ -831,11 +880,11 @@ describe("meltem-climate-matrix-card element", () => {
     expect(livingRoomBtn?.querySelector(".mv-sr-only")?.textContent).toContain("Open details");
     livingRoomBtn?.click();
 
-    const bathRoomBtn = rows[2].querySelector<HTMLButtonElement>("button.cm-room-link");
-    bathRoomBtn?.click();
+    const studyRoomBtn = rows[2].querySelector<HTMLButtonElement>("button.cm-room-link");
+    studyRoomBtn?.click();
     expect(moreInfo.events.map((e) => e.entityId)).toEqual([
       "sensor.living_temp",
-      "sensor.bath_supply_flow",
+      "sensor.study_supply_flow",
     ]);
   });
 
@@ -928,6 +977,7 @@ describe("meltem-climate-matrix-card element", () => {
         sampleUnit({
           key: "slave_blank",
           name: "   ",
+          operation_mode: "manual",
           supply_air_flow: 50.4,
           extract_air_flow: Number.NaN,
           extract_air_temperature: 21.0,
@@ -1044,8 +1094,10 @@ describe("meltem-climate-matrix-card element", () => {
     ]);
 
     // Row 2: blank room name falls back to unit.key; whitespace entity IDs stay static;
+    // normal balanced manual row suppresses the green Manual mode chip;
     // rounded half-known airflow omits NaN; low RH gets warn pill; normal CO₂ gets ok tone without pill.
     expect(rows[2].querySelector(".cm-room-static")?.textContent).toBe("slave_blank");
+    expect(rows[2].querySelector(".cm-mode-chip")).toBeNull();
     expect(rows[2].querySelector(".cm-cell-airflow button.cm-val-btn")).toBeNull();
     expect(rows[2].querySelector(".cm-cell-airflow")?.textContent).toContain(
       "Supply 50\u00a0m³/h, extract Unknown",
@@ -1230,7 +1282,13 @@ describe("meltem-climate-matrix-card element", () => {
     expect(el.shadowRoot?.querySelector(".mv-card-title")?.textContent).toContain("Raumklima");
     expect(el.shadowRoot?.textContent).toContain("1.250\u00a0ppm");
 
-    // Post-load refresh failure keeps existing rows mounted and shows inline retry banner.
+    // Persistent alert live region stays mounted while empty so post-load failures never mount cold.
+    const liveRegionBefore = el.shadowRoot?.querySelector(".cm-post-error.mv-live-region");
+    expect(liveRegionBefore?.getAttribute("role")).toBe("alert");
+    expect(liveRegionBefore?.classList.contains("is-empty")).toBe(true);
+    expect(liveRegionBefore?.querySelector(".mv-error-box")).toBeNull();
+
+    // Post-load refresh failure keeps existing rows mounted and populates the persistent alert region.
     failNext = true;
     el.hass = {
       ...el.hass,
@@ -1240,6 +1298,7 @@ describe("meltem-climate-matrix-card element", () => {
       },
     };
     await settle(el);
+    expect(liveRegionBefore?.classList.contains("is-empty")).toBe(false);
     const postErr = el.shadowRoot?.querySelector(".cm-post-error .mv-error-box");
     expect(postErr).not.toBeNull();
     expect(postErr?.textContent).toContain("Refresh failed");
@@ -1248,7 +1307,10 @@ describe("meltem-climate-matrix-card element", () => {
     failNext = false;
     el.shadowRoot?.querySelector<HTMLButtonElement>(".cm-post-error .mv-retry-btn")?.click();
     await settle(el);
-    expect(el.shadowRoot?.querySelector(".cm-post-error")).toBeNull();
+    const liveRegionAfter = el.shadowRoot?.querySelector(".cm-post-error.mv-live-region");
+    expect(liveRegionAfter?.getAttribute("role")).toBe("alert");
+    expect(liveRegionAfter?.classList.contains("is-empty")).toBe(true);
+    expect(el.shadowRoot?.querySelector(".cm-post-error .mv-error-box")).toBeNull();
   });
 
   it("handles push subscriptions, live updates, dynamic temperature unit changes, language re-subscription, and disconnect cleanup", async () => {
@@ -1281,7 +1343,10 @@ describe("meltem-climate-matrix-card element", () => {
       language: "en",
     });
     expect(sub.subscriberCount()).toBe(1);
-    expect(subEl.shadowRoot?.querySelector("ha-card")?.classList.contains("tone-green")).toBe(true);
+    expect(subEl.shadowRoot?.querySelector("ha-card")?.className).toBe("");
+    expect(subEl.shadowRoot?.querySelector(".mv-icon-badge")).not.toBeNull();
+    expect(subEl.shadowRoot?.querySelector(".mv-icon-badge.is-warn")).toBeNull();
+    expect(subEl.shadowRoot?.querySelector(".mv-icon-badge.is-error")).toBeNull();
     expect(subEl.shadowRoot?.textContent).toContain("20.0\u00a0°C");
 
     // Switch per-entity unit to K and system unit to °F -> immediate local re-render, zero re-sub.
@@ -1312,7 +1377,7 @@ describe("meltem-climate-matrix-card element", () => {
     );
     await subEl.updateComplete;
     expect(sub.subscribeMessage).toHaveBeenCalledTimes(1);
-    expect(subEl.shadowRoot?.querySelector("ha-card")?.classList.contains("tone-red")).toBe(true);
+    expect(subEl.shadowRoot?.querySelector(".mv-icon-badge.is-error")).not.toBeNull();
     expect(subEl.shadowRoot?.querySelector(".cm-header-meta")?.textContent).toContain("1 offline");
 
     // Language config change tears down the previous stream and re-subscribes with the new locale.

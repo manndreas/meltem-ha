@@ -1489,6 +1489,8 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
       renderErrorBox: ["MV_CARD_CHROME_STYLES", tokenStyles.MV_CARD_CHROME_STYLES],
       renderDismissibleErrorBox: ["MV_CARD_CHROME_STYLES", tokenStyles.MV_CARD_CHROME_STYLES],
       renderPostLoadErrorBanner: ["MV_CARD_CHROME_STYLES", tokenStyles.MV_CARD_CHROME_STYLES],
+      renderLiveRegion: ["MV_CARD_CHROME_STYLES", tokenStyles.MV_CARD_CHROME_STYLES],
+      renderMenuPanel: ["MV_MENU_STYLES", tokenStyles.MV_MENU_STYLES],
       renderEmptyState: ["MV_CARD_CHROME_STYLES", tokenStyles.MV_CARD_CHROME_STYLES],
       renderCardSkeleton: ["MV_CARD_CHROME_STYLES", tokenStyles.MV_CARD_CHROME_STYLES],
     };

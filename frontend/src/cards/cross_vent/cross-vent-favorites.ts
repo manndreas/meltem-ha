@@ -72,6 +72,7 @@ export class CrossVentFavoritesController implements ReactiveController {
   private _favorites: readonly CrossVentLocalFavorite[] = [];
   private _saveOpen = false;
   private _saveName = "";
+  private _pendingDeleteId: string | null = null;
   private _focusGen = 0;
   private _needsReconnectUpdate = false;
 
@@ -87,6 +88,15 @@ export class CrossVentFavoritesController implements ReactiveController {
     return this._saveName;
   }
 
+  get pendingDeleteId(): string | null {
+    return this._pendingDeleteId;
+  }
+
+  get pendingDeleteFavorite(): CrossVentLocalFavorite | null {
+    if (!this._pendingDeleteId) return null;
+    return this._favorites.find((f) => f.id === this._pendingDeleteId) ?? null;
+  }
+
   private readonly _onStorage = (ev: StorageEvent): void => {
     if (!this._loadedStorageKey) return;
     const storage = this._resolveStorage();
@@ -95,14 +105,23 @@ export class CrossVentFavoritesController implements ReactiveController {
     const fresh = loadLocalFavorites(this._loadedEntryId, storage);
     this._favorites = fresh;
     const closedOpenSave = this._saveOpen && fresh.length >= MAX_LOCAL_FAVORITES;
-    const restoreFocus = closedOpenSave && this._isFocusInSaveBar();
+    const restoreSaveFocus = closedOpenSave && this._isFocusInSaveBar();
     if (closedOpenSave) {
       this._resetSaveState();
     }
+    const stalePendingDelete =
+      this._pendingDeleteId !== null && !fresh.some((f) => f.id === this._pendingDeleteId);
+    const restoreDeleteFocus = stalePendingDelete && this._isFocusInDeleteConfirm();
+    if (stalePendingDelete) {
+      this._pendingDeleteId = null;
+      this._focusGen += 1;
+    }
     this._cb.onSyncFavorites(fresh);
     this._host.requestUpdate();
-    if (restoreFocus) {
+    if (restoreSaveFocus) {
       this._focusFavoriteOr(_LIMIT_REACHED_FALLBACK_SELECTORS);
+    } else if (restoreDeleteFocus) {
+      this._focusFavoriteOr(_DELETE_FALLBACK_SELECTORS, fresh[0]?.id ?? null);
     }
   };
 
@@ -136,22 +155,27 @@ export class CrossVentFavoritesController implements ReactiveController {
     this._detachStorageListener();
     this._loadedStorageKey = null;
     this._loadedEntryId = null;
-    if (this._saveOpen) {
+    if (this._saveOpen || this._pendingDeleteId !== null) {
       this._needsReconnectUpdate = true;
     }
+    this._pendingDeleteId = null;
     this._resetSaveState();
   }
 
   public syncForEntry(entryId: string | null | undefined): void {
     const key = localFavoritesStorageKey(entryId);
     if (key === this._loadedStorageKey) return;
-    const restoreFocus = this._saveOpen && this._isFocusInSaveBar();
+    const restoreSaveFocus = this._saveOpen && this._isFocusInSaveBar();
+    const restoreDeleteFocus = this._pendingDeleteId !== null && this._isFocusInDeleteConfirm();
+    this._pendingDeleteId = null;
     this._resetSaveState();
     this._favorites = this._readAndSyncScope(entryId, key);
     this._cb.onSyncFavorites(this._favorites);
     this._host.requestUpdate();
-    if (restoreFocus) {
+    if (restoreSaveFocus) {
       this._focusFavoriteOr(_SAVE_TRIGGER_FALLBACK_SELECTORS);
+    } else if (restoreDeleteFocus) {
+      this._focusFavoriteOr(_DELETE_FALLBACK_SELECTORS);
     }
   }
 
@@ -159,6 +183,68 @@ export class CrossVentFavoritesController implements ReactiveController {
     if (!this._saveOpen) return;
     this._resetSaveState();
     this._host.requestUpdate();
+  }
+
+  public closeDeleteConfirm(): void {
+    if (this._pendingDeleteId === null) return;
+    this._pendingDeleteId = null;
+    this._focusGen += 1;
+    this._host.requestUpdate();
+  }
+
+  public requestDelete(favorite: CrossVentLocalFavorite): boolean {
+    if (this._pendingDeleteId === favorite.id) {
+      this.cancelDelete();
+      return false;
+    }
+    if (!this._favorites.some((f) => f.id === favorite.id)) {
+      return false;
+    }
+    if (this._saveOpen) {
+      this._resetSaveState();
+    }
+    this._pendingDeleteId = favorite.id;
+    this._host.requestUpdate();
+    this._afterUpdate((root) => {
+      const cancelBtn = root.querySelector<HTMLButtonElement>(".mv-cv-fav-delete-cancel");
+      if (cancelBtn && !cancelBtn.disabled && !cancelBtn.hidden) {
+        cancelBtn.focus();
+        return;
+      }
+      const confirmBtn = root.querySelector<HTMLButtonElement>(".mv-cv-fav-delete-confirm");
+      if (confirmBtn && !confirmBtn.disabled && !confirmBtn.hidden) {
+        confirmBtn.focus();
+      }
+    });
+    return true;
+  }
+
+  public cancelDelete(): void {
+    if (this._pendingDeleteId === null) return;
+    const targetId = this._pendingDeleteId;
+    this._pendingDeleteId = null;
+    this._host.requestUpdate();
+    this._focusFavoriteDeleteOr(_DELETE_FALLBACK_SELECTORS, targetId);
+  }
+
+  public handleDeleteConfirmKeyDown(ev: KeyboardEvent, disabled = false): boolean {
+    if (disabled || this._pendingDeleteId === null || !_isPlainKeyPress(ev, "Escape")) {
+      return false;
+    }
+    ev.preventDefault();
+    ev.stopPropagation();
+    this.cancelDelete();
+    return true;
+  }
+
+  public confirmDelete(data: CrossVentilationPayload): boolean {
+    const target = this.pendingDeleteFavorite;
+    if (!target) {
+      this.closeDeleteConfirm();
+      return false;
+    }
+    this._pendingDeleteId = null;
+    return this.deleteFavorite(data, target);
   }
 
   public setSaveName(value: string): void {
@@ -188,6 +274,7 @@ export class CrossVentFavoritesController implements ReactiveController {
       this._host.requestUpdate();
       return false;
     }
+    this._pendingDeleteId = null;
     this._saveName = defaultName;
     this._saveOpen = true;
     this._host.requestUpdate();
@@ -288,6 +375,9 @@ export class CrossVentFavoritesController implements ReactiveController {
   }
 
   public deleteFavorite(data: CrossVentilationPayload, favorite: CrossVentLocalFavorite): boolean {
+    if (this._pendingDeleteId === favorite.id) {
+      this._pendingDeleteId = null;
+    }
     const latest = this._readAndSyncScope(data.entry_id);
     const deletedIdx = latest.findIndex((f) => f.id === favorite.id);
     const next = removeLocalFavorite(latest, favorite.id);
@@ -374,6 +464,11 @@ export class CrossVentFavoritesController implements ReactiveController {
     return Boolean(active?.closest(".mv-cv-save-bar"));
   }
 
+  private _isFocusInDeleteConfirm(): boolean {
+    const active = this._host.shadowRoot?.activeElement;
+    return Boolean(active?.closest(".mv-cv-fav-confirm"));
+  }
+
   private _afterUpdate(fn: (root: ShadowRoot) => void): void {
     const gen = ++this._focusGen;
     void this._host.updateComplete.then(
@@ -402,6 +497,27 @@ export class CrossVentFavoritesController implements ReactiveController {
           }
           break;
         }
+      }
+      focusShadowElement(this._host, selectors);
+    });
+  }
+
+  private _focusFavoriteDeleteOr(selectors: readonly string[], favoriteId: string): void {
+    this._afterUpdate((root) => {
+      const pills = root.querySelectorAll<HTMLElement>(".mv-cv-fav-pill");
+      for (const pill of pills) {
+        if (pill.dataset.favoriteId !== favoriteId) continue;
+        const delBtn = pill.querySelector<HTMLButtonElement>(".mv-cv-fav-delete");
+        if (delBtn && !delBtn.disabled && !delBtn.hidden) {
+          delBtn.focus();
+          return;
+        }
+        const applyBtn = pill.querySelector<HTMLButtonElement>(".mv-cv-fav-apply");
+        if (applyBtn && !applyBtn.disabled && !applyBtn.hidden) {
+          applyBtn.focus();
+          return;
+        }
+        break;
       }
       focusShadowElement(this._host, selectors);
     });

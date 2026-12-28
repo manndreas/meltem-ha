@@ -26,10 +26,10 @@ interface TriggerLabelLayout {
 }
 
 const _Y_GRID_TICKS: readonly number[] = [0, 50, 100];
-const _MIN_LEVEL_LABEL_GAP_PX = 13;
+const _MIN_LEVEL_LABEL_GAP_PX = 16;
 const _MIN_AXIS_LABEL_GAP_PX = 8;
-const _Y_LABEL_OFFSET_PX = 6;
-const _TEXT_BASELINE_OFFSET_PX = 3.5;
+const _Y_LABEL_OFFSET_PX = 5;
+const _TEXT_BASELINE_OFFSET_PX = 4.5;
 const _LIVE_MARKER_RADIUS_PX = 4.5;
 const _LIVE_CARET_HALF_W_PX = 3.5;
 const _HALO_STROKE = "var(--mv-surface-card, var(--ha-card-background, #fff))";
@@ -66,15 +66,15 @@ function _formatAxisValue(
   return formatPercent(value, 0, lang);
 }
 
-/** Conservative width estimate in SVG viewBox units for 12.5px tabular axis labels. */
+/** Conservative width estimate in SVG viewBox units for 14.5px tabular axis labels. */
 function _estimateLabelWidth(text: string, bold = false): number {
   const weightScale = bold ? 1.08 : 1;
   let width = 0;
   for (const ch of text) {
-    if (ch === " " || ch === "\u00a0" || ch === "\u202f") width += 3.5;
-    else if (ch === "," || ch === ".") width += 3.8;
-    else if (ch === "%" || ch === "m" || ch === "—") width += 10.5;
-    else width += 7.5;
+    if (ch === " " || ch === "\u00a0" || ch === "\u202f") width += 4.1;
+    else if (ch === "," || ch === ".") width += 4.4;
+    else if (ch === "%" || ch === "m" || ch === "—") width += 12.2;
+    else width += 8.7;
   }
   return width * weightScale;
 }
@@ -108,7 +108,7 @@ export function renderControlCurveSvg(opts: ControlCurveSvgOptions): TemplateRes
   const plotTop = geom.padTop;
   const plotBottom = geom.height - geom.padBottom;
   const plotHeight = plotBottom - plotTop;
-  const xAxisY = (geom.height - 5).toFixed(1);
+  const xAxisY = (geom.height - 4).toFixed(1);
 
   const safeGradId = _resolveGradId(gradId, kind);
   const accessibleLabel = ariaLabel.trim();

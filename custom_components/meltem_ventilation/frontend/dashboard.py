@@ -35,9 +35,12 @@ if TYPE_CHECKING:
 type _RoomCardLayout = Literal["full", "compact", "tile"]
 type _RoomKpiMode = Literal["all", "overview", "air_quality", "none"]
 type _ChartDefaultMetric = Literal["airflow", "temp"]
+type _HouseTempMode = Literal["summary", "rooms"]
 
 _OVERVIEW_TILE_THRESHOLD: Final = 7
-_CLIMATE_MATRIX_THRESHOLD: Final = 4
+_CLIMATE_MATRIX_THRESHOLD: Final = 2
+_CLIMATE_HRV_GRID_MAX_ROOMS: Final = 3
+_OVERVIEW_VIEW_ICON: Final = "mdi:home-outline"
 
 _CARD_HOUSE_CONTROL: Final = "meltem-house-control-card"
 _CARD_ROOM: Final = "meltem-room-card"
@@ -82,6 +85,12 @@ def _is_climate_room(room: RoomConfig) -> bool:
     return room.profile in HUMIDITY_PROFILES
 
 
+def _grid_columns(card_count: int) -> int:
+    """Choose 2 or 3 Lovelace columns without leaving a 3+1 orphan row at 4 cards."""
+
+    return 2 if card_count <= 2 or card_count == 4 else 3
+
+
 def _custom_card(card_type: str, **options: Any) -> dict[str, Any]:
     return {
         "type": f"custom:{card_type}",
@@ -109,6 +118,7 @@ def _sections_view(
     sections: list[dict[str, Any]],
     max_columns: int = 2,
     subview: bool = False,
+    back_path: str | None = None,
 ) -> dict[str, Any]:
     view: dict[str, Any] = {
         "title": title,
@@ -120,6 +130,8 @@ def _sections_view(
     }
     if subview:
         view["subview"] = True
+        if back_path is not None:
+            view["back_path"] = back_path
     else:
         view["show_icon_and_title"] = True
     return view
@@ -164,6 +176,7 @@ def _climate_chart_card_config(
     scope: ClimateChartScope = "room",
     unit: str | None = None,
     default_metric: _ChartDefaultMetric = "airflow",
+    default_house_temp_mode: _HouseTempMode | None = None,
     show_unit_selector: bool = False,
     show_profile_badge: bool = True,
     compact_title: bool = False,
@@ -172,6 +185,7 @@ def _climate_chart_card_config(
         _CARD_CLIMATE_CHART,
         scope=scope,
         default_metric=default_metric,
+        default_house_temp_mode=default_house_temp_mode,
         default_range="24h",
         unit=unit,
         show_unit_selector=True if show_unit_selector else None,
@@ -268,33 +282,39 @@ def _room_detail_sections(
     entity_index: EntryEntityIndex | None = None,
 ) -> list[dict[str, Any]]:
     has_hrv = _is_climate_room(room)
-    primary_cards: list[dict[str, Any]] = [
-        _room_card_config(
-            room,
-            layout="full",
-            include_navigation=False,
-            kpi_mode="air_quality" if has_hrv else None,
-        ),
-    ]
-    if has_hrv or _room_has_external_input(hass, coordinator, room, entity_index=entity_index):
-        primary_cards.append(
-            _unit_settings_card_config(room, show_profile_badge=False, show_unit_badge=False)
+    # Keep each card in its own section so desktop renders a balanced 2-column grid
+    # ([Room | HRV], [History | Unit settings]) while mobile stacks telemetry before settings.
+    sections: list[dict[str, Any]] = [
+        _grid_section(
+            _room_card_config(
+                room,
+                layout="full",
+                include_navigation=False,
+                kpi_mode="air_quality" if has_hrv else None,
+            )
         )
-
-    secondary_cards: list[dict[str, Any]] = []
+    ]
     if has_hrv:
-        secondary_cards.append(_hrv_card_config(room, show_unit_badge=False))
-    secondary_cards.append(
-        _climate_chart_card_config(
-            scope="room",
-            unit=room.key,
-            default_metric="airflow",
-            show_profile_badge=False,
-            compact_title=True,
+        sections.append(_grid_section(_hrv_card_config(room, show_unit_badge=False)))
+    sections.append(
+        _grid_section(
+            _climate_chart_card_config(
+                scope="room",
+                unit=room.key,
+                default_metric="airflow",
+                show_profile_badge=False,
+                compact_title=True,
+            )
         )
     )
+    if has_hrv or _room_has_external_input(hass, coordinator, room, entity_index=entity_index):
+        sections.append(
+            _grid_section(
+                _unit_settings_card_config(room, show_profile_badge=False, show_unit_badge=False)
+            )
+        )
 
-    return [_grid_section(*primary_cards), _grid_section(*secondary_cards)]
+    return sections
 
 
 def _overview_view(
@@ -313,7 +333,7 @@ def _overview_view(
             hass, coordinator, coordinator.rooms[0], entity_index=entity_index
         )
     else:
-        max_columns = 3 if len(coordinator.rooms) >= 3 else 2
+        max_columns = _grid_columns(len(coordinator.rooms))
         room_layout: _RoomCardLayout = (
             "tile" if len(coordinator.rooms) >= _OVERVIEW_TILE_THRESHOLD else "compact"
         )
@@ -345,7 +365,7 @@ def _overview_view(
     return _sections_view(
         title=t(lang, "dashboard.view_overview"),
         path=OVERVIEW_VIEW_PATH,
-        icon=DASHBOARD_ICON,
+        icon=_OVERVIEW_VIEW_ICON,
         max_columns=max_columns,
         sections=sections,
     )
@@ -361,12 +381,14 @@ def _cross_ventilation_view(
         climate_rooms = [room for room in coordinator.rooms if _is_climate_room(room)]
         if climate_rooms:
             chart_card = _climate_chart_card_config(
-                scope="house", default_metric="temp", show_unit_selector=True
+                scope="house",
+                default_metric="temp",
+                default_house_temp_mode="rooms",
+                show_unit_selector=True,
             )
         else:
             chart_card = _climate_chart_card_config(
-                scope="room",
-                unit=coordinator.rooms[0].key,
+                scope="house",
                 default_metric="airflow",
                 show_unit_selector=True,
             )
@@ -382,6 +404,7 @@ def _cross_ventilation_view(
         icon="mdi:swap-horizontal-bold",
         sections=sections,
         subview=subview,
+        back_path=OVERVIEW_VIEW_PATH if subview else None,
     )
 
 
@@ -411,16 +434,18 @@ def _multi_climate_sections(
                 column_span=max_columns,
             )
         )
-    sections.extend(
-        _grid_section(
-            _hrv_card_config(
-                room,
-                room_navigation_enabled=allow_room_nav,
-                chart_sync_enabled=True,
+    # At 4+ climate rooms the matrix already offers 1-tap drill-down to each room's full HRV card.
+    if len(climate_rooms) <= _CLIMATE_HRV_GRID_MAX_ROOMS:
+        sections.extend(
+            _grid_section(
+                _hrv_card_config(
+                    room,
+                    room_navigation_enabled=allow_room_nav,
+                    chart_sync_enabled=True,
+                )
             )
+            for room in climate_rooms
         )
-        for room in climate_rooms
-    )
     return sections
 
 
@@ -453,25 +478,49 @@ def _climate_view(
             ]
         elif len(climate_rooms) == 1:
             only_climate = climate_rooms[0]
-            sections = [
-                _grid_section(
-                    _hrv_card_config(
-                        only_climate,
-                        room_navigation_enabled=allow_room_nav,
-                        chart_sync_enabled=has_multi_rooms,
-                    )
-                ),
-                _grid_section(
-                    _climate_chart_card_config(
-                        scope="house" if has_multi_rooms else "room",
-                        unit=None if has_multi_rooms else only_climate.key,
-                        default_metric="temp",
-                        show_unit_selector=has_multi_rooms,
-                    )
-                ),
-            ]
+            if has_multi_rooms:
+                sections = [
+                    _grid_section(
+                        _climate_chart_card_config(
+                            scope="house",
+                            default_metric="temp",
+                            show_unit_selector=True,
+                        ),
+                        column_span=max_columns,
+                    ),
+                    _grid_section(
+                        _hrv_card_config(
+                            only_climate,
+                            room_navigation_enabled=allow_room_nav,
+                            chart_sync_enabled=True,
+                        ),
+                        column_span=max_columns,
+                    ),
+                ]
+            else:
+                sections = [
+                    _grid_section(
+                        _hrv_card_config(
+                            only_climate,
+                            room_navigation_enabled=False,
+                            chart_sync_enabled=False,
+                        )
+                    ),
+                    _grid_section(
+                        _climate_chart_card_config(
+                            scope="room",
+                            unit=only_climate.key,
+                            default_metric="temp",
+                            show_unit_selector=False,
+                        )
+                    ),
+                ]
         else:
-            max_columns = 3 if len(climate_rooms) >= 3 else 2
+            max_columns = (
+                _grid_columns(len(climate_rooms))
+                if len(climate_rooms) <= _CLIMATE_HRV_GRID_MAX_ROOMS
+                else 2
+            )
             sections = _multi_climate_sections(
                 climate_rooms,
                 max_columns=max_columns,
@@ -498,16 +547,19 @@ def _maintenance_view(
         sections = [_empty_section(lang)]
     else:
         allow_room_nav = include_subview_links and len(coordinator.rooms) >= 2
-        logbook_card = _maintenance_logbook_card_config(
-            hass, coordinator, lang, entity_index=entity_index
-        )
-        left_cards = [_nav_card(_CARD_FILTER_MAINTENANCE, include_room_navigation=allow_room_nav)]
-        if logbook_card is not None:
-            left_cards.append(logbook_card)
+        # Keep Filters and System Health side-by-side on desktop and above Logbook on mobile.
         sections = [
-            _grid_section(*left_cards),
+            _grid_section(
+                _nav_card(_CARD_FILTER_MAINTENANCE, include_room_navigation=allow_room_nav)
+            ),
             _grid_section(_nav_card(_CARD_SYSTEM_HEALTH, include_room_navigation=allow_room_nav)),
         ]
+        if (
+            logbook_card := _maintenance_logbook_card_config(
+                hass, coordinator, lang, entity_index=entity_index
+            )
+        ) is not None:
+            sections.append(_grid_section(logbook_card, column_span=2))
     return _sections_view(
         title=t(lang, "dashboard.view_maintenance"),
         path=MAINTENANCE_VIEW_PATH,
@@ -522,13 +574,14 @@ def _room_subview(
     room: RoomConfig,
     *,
     entity_index: EntryEntityIndex | None = None,
+    subview: bool = True,
 ) -> dict[str, Any]:
     return _sections_view(
         title=coordinator.unit_display_name(room),
         path=room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave),
         icon=DASHBOARD_ICON,
         sections=_room_detail_sections(hass, coordinator, room, entity_index=entity_index),
-        subview=True,
+        subview=subview,
     )
 
 
@@ -607,7 +660,7 @@ def build_view_config(
     if view == "room" and coordinator is not None:
         room = resolve_room(hass, coordinator, unit=cleaned_unit)
         if room is not None:
-            return _room_subview(hass, coordinator, room)
+            return _room_subview(hass, coordinator, room, subview=False)
     return _overview_view(hass, coordinator, lang, include_subview_links=False)
 
 

@@ -688,9 +688,11 @@ describe("ChartScrubController", () => {
     expect(subAddSpy).not.toHaveBeenCalled();
     expect(winAddSpy).not.toHaveBeenCalled();
 
-    // Connect attaches outside pointerdown on subDoc (not main document) and resize on window.
+    // Connect attaches outside pointerdown, focusin, and Escape keydown on subDoc (not main document) and resize on window.
     h.host.connect();
     expect(subAddSpy).toHaveBeenCalledWith("pointerdown", expect.any(Function), true);
+    expect(subAddSpy).toHaveBeenCalledWith("focusin", expect.any(Function), true);
+    expect(subAddSpy).toHaveBeenCalledWith("keydown", expect.any(Function));
     expect(mainAddSpy).not.toHaveBeenCalled();
     expect(winAddSpy).toHaveBeenCalledWith("resize", expect.any(Function), { passive: true });
 
@@ -744,6 +746,8 @@ describe("ChartScrubController", () => {
     );
     expect(h.ctrl.hoverIdx).toBeNull();
     expect(subRemoveSpy).toHaveBeenCalledWith("pointerdown", expect.any(Function), true);
+    expect(subRemoveSpy).toHaveBeenCalledWith("focusin", expect.any(Function), true);
+    expect(subRemoveSpy).toHaveBeenCalledWith("keydown", expect.any(Function));
     expect(winRemoveSpy).toHaveBeenCalledWith("resize", expect.any(Function));
 
     // Real outside pointerdown dispatched on subDoc.body dismisses touch-pinned scrub.
@@ -761,7 +765,7 @@ describe("ChartScrubController", () => {
     subDoc.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
     expect(h.ctrl.hoverIdx).toBeNull();
 
-    // Adopting into main document migrates both outside pointerdown and resize cleanly.
+    // Adopting into main document migrates outside pointerdown, focusin, Escape keydown, and resize cleanly.
     h.ctrl.handlePointerDown(
       makePointerEvent("pointerdown", {
         pointerType: "touch",
@@ -783,8 +787,12 @@ describe("ChartScrubController", () => {
     } as unknown as Document;
     h.host.setOwnerDocument(altDoc);
     h.host.connect();
-    expect(subRemoveSpy).toHaveBeenCalledTimes(3);
+    expect(subRemoveSpy.mock.calls.filter(([type]) => type === "pointerdown")).toHaveLength(3);
+    expect(subRemoveSpy.mock.calls.filter(([type]) => type === "focusin")).toHaveLength(3);
+    expect(subRemoveSpy.mock.calls.filter(([type]) => type === "keydown")).toHaveLength(3);
     expect(altDoc.addEventListener).toHaveBeenCalledWith("pointerdown", expect.any(Function), true);
+    expect(altDoc.addEventListener).toHaveBeenCalledWith("focusin", expect.any(Function), true);
+    expect(altDoc.addEventListener).toHaveBeenCalledWith("keydown", expect.any(Function));
     expect(fakeWin.addEventListener).toHaveBeenCalledWith("resize", expect.any(Function), {
       passive: true,
     });
@@ -795,6 +803,8 @@ describe("ChartScrubController", () => {
       expect.any(Function),
       true,
     );
+    expect(altDoc.removeEventListener).toHaveBeenCalledWith("focusin", expect.any(Function), true);
+    expect(altDoc.removeEventListener).toHaveBeenCalledWith("keydown", expect.any(Function));
     expect(fakeWin.removeEventListener).toHaveBeenCalledWith("resize", expect.any(Function));
 
     // Window resize skips tooltip sync when narrow and clamps accurately when wide.
@@ -880,5 +890,87 @@ describe("ChartScrubController", () => {
     expect(ssr.ctrl.hoverIdx).toBe(0);
     ssr.host.disconnect();
     expect(ssr.ctrl.hoverIdx).toBeNull();
+  });
+
+  it("dismisses touch-pinned dock on Escape (restoring plot focus from dock) and on outside focusin", () => {
+    const h = createScrubHarness({ withPlot: true, withDock: true, narrow: true });
+    const plot = assertNonNull(h.plotWrap, "plotWrap");
+    const dock = assertNonNull(h.scrubDock, "scrubDock");
+    const dismissBtn = document.createElement("button");
+    dismissBtn.className = "mc-scrub-dismiss";
+    dock.appendChild(dismissBtn);
+    const outsideBtn = document.createElement("button");
+    document.body.appendChild(outsideBtn);
+    const plotFocusSpy = vi.spyOn(plot, "focus");
+
+    const pinTouch = () => {
+      h.ctrl.handlePointerDown(
+        makePointerEvent("pointerdown", {
+          pointerType: "touch",
+          clientX: 40,
+          currentTarget: plot,
+        }),
+        SAMPLE_POINTS,
+        START_MS,
+        END_MS,
+      );
+      expect(h.ctrl.hoverPinnedByTouch).toBe(true);
+    };
+
+    // Focus moving into .mc-scrub-dock or .mc-plot-wrap keeps the pinned dock open.
+    pinTouch();
+    const dockFocusEv = new FocusEvent("focusin", { bubbles: true, composed: true });
+    Object.defineProperty(dockFocusEv, "composedPath", {
+      value: () => [dismissBtn, dock, document.body],
+    });
+    document.dispatchEvent(dockFocusEv);
+    expect(h.ctrl.hoverPinnedByTouch).toBe(true);
+
+    const plotFocusEv = new FocusEvent("focusin", { bubbles: true, composed: true });
+    Object.defineProperty(plotFocusEv, "composedPath", {
+      value: () => [plot, document.body],
+    });
+    document.dispatchEvent(plotFocusEv);
+    expect(h.ctrl.hoverPinnedByTouch).toBe(true);
+
+    // Pressing Escape while focus is inside .mc-scrub-dock dismisses the dock and returns focus to .mc-plot-wrap.
+    const escInDock = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(escInDock, "composedPath", {
+      value: () => [dismissBtn, dock, document.body],
+    });
+    const stopInDock = vi.spyOn(escInDock, "stopPropagation");
+    document.dispatchEvent(escInDock);
+    expect(escInDock.defaultPrevented).toBe(true);
+    expect(stopInDock).toHaveBeenCalledTimes(1);
+    expect(h.ctrl.hoverIdx).toBeNull();
+    expect(plotFocusSpy).toHaveBeenCalledTimes(1);
+
+    // Pressing Escape while focus is outside the dock dismisses without stealing focus to .mc-plot-wrap.
+    pinTouch();
+    plotFocusSpy.mockClear();
+    const escOutside = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(escOutside, "composedPath", {
+      value: () => [outsideBtn, document.body],
+    });
+    document.dispatchEvent(escOutside);
+    expect(h.ctrl.hoverIdx).toBeNull();
+    expect(plotFocusSpy).not.toHaveBeenCalled();
+
+    // focusin outside .mc-scrub-dock / .mc-plot-wrap (e.g. reverse-tabbing to toolbar) auto-dismisses the pinned dock.
+    pinTouch();
+    outsideBtn.dispatchEvent(new FocusEvent("focusin", { bubbles: true, composed: true }));
+    expect(h.ctrl.hoverIdx).toBeNull();
+    expect(h.ctrl.hoverPinnedByTouch).toBe(false);
+
+    outsideBtn.remove();
+    h.host.disconnect();
   });
 });

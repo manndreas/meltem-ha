@@ -4,9 +4,9 @@
     "sidebar_title": "Meltem",
     "view_overview": "Übersicht",
     "view_cross_ventilation": "Querlüftung",
-    "view_climate": "Klima & WRG",
+    "view_climate": "Klima",
     "view_history": "Verlauf",
-    "view_maintenance": "Wartung & System",
+    "view_maintenance": "Wartung",
     "logbook_maintenance_title": "System- & Störungsprotokoll",
     "empty_title": "Keine Meltem-Geräte eingerichtet",
     "empty_body": "Meltem-Gateway (M-WRG-GW) und Geräte unter Einstellungen → Geräte & Dienste → Meltem Modbus einrichten."
@@ -138,7 +138,15 @@
     "toast_preset_sent": "Schnellmodus gesendet",
     "toast_intensive_on": "Intensivlüftung gesendet",
     "toast_intensive_off": "Intensiv-Stopp gesendet",
-    "error_no_target_entity": "Keine steuerbare Lüftungsentität verfügbar."
+    "error_no_target_entity": "Keine steuerbare Lüftungsentität verfügbar.",
+    "mode_manual": "Manuell",
+    "mode_select_aria": "Betriebsart wählen",
+    "coupled_label": "Gekoppelt",
+    "uncoupled_label": "Getrennt",
+    "frost_split_blocked": "Frostschutz aktiv – einseitiger Luftstrom gesperrt.",
+    "power_restore_title": "Einschalten ({airflow} m³/h)",
+    "measured_actual_summary": "Ist-Wert: {value}",
+    "retry_write": "Erneut versuchen"
   },
   "house_card": {
     "title": "Gesamtlüftung",
@@ -193,7 +201,20 @@
     "toast_house_off": "Ausschaltbefehl an alle Geräte gesendet",
     "toast_house_off_partial": "Ausschaltbefehl an {count}/{total} Geräte gesendet",
     "toast_balanced_restored": "Ausgeglichene Lüftung ({value} m³/h) an alle Geräte gesendet",
-    "toast_balanced_restored_partial": "Ausgeglichene Lüftung ({value} m³/h) an {count}/{total} Geräte gesendet"
+    "toast_balanced_restored_partial": "Ausgeglichene Lüftung ({value} m³/h) an {count}/{total} Geräte gesendet",
+    "preset_menu_label": "Preset",
+    "cross_vent_favorites_heading": "Gespeicherte Favoriten",
+    "cross_vent_open_studio_menu": "Querlüftungs-Studio öffnen",
+    "cross_vent_browser_local": "In diesem Browser gespeichert",
+    "cross_vent_unbalanced_badge": "Unbalanciert",
+    "intensive_partial_title": "Intensiv in {active} von {total} Räumen aktiv",
+    "intensive_start_remaining": "Übrige starten ({count})",
+    "intensive_stop_active": "Aktive stoppen ({count})",
+    "custom_imbalance_warning": "Unausgeglichener Haus-Luftstrom ({delta} m³/h). Feuerstätten/Kamin beachten.",
+    "custom_use_all_off": "Zum Ausschalten aller Geräte „Alle aus“ nutzen.",
+    "batch_progress": "Wird angewendet {done}/{total}…",
+    "retry_remaining": "Verbleibende wiederholen",
+    "partial_totals_count": "{online}/{total}"
   },
   "cross_vent_card": {
     "title": "Querlüftungs-Studio",
@@ -260,7 +281,12 @@
     "resuming_sensor": "Sensorregelung wird aktiviert…",
     "active_banner_pending": "Warten auf Modbus-Bestätigung…",
     "toast_started": "Querlüftung gesendet ({supply} ↑ / {extract} ↓ m³/h)",
-    "toast_resumed": "Ausgeglichene Lüftung ({value} m³/h) gesendet"
+    "toast_resumed": "Ausgeglichene Lüftung ({value} m³/h) gesendet",
+    "reset_draft": "Zurücksetzen",
+    "favorite_delete_confirm": "Favorit „{name}“ löschen?",
+    "favorites_browser_local": "In diesem Browser gespeichert",
+    "unbalanced_safety_warning": "Unausgeglichener Luftstrom ({delta} m³/h) kann Unterdruck erzeugen – Kamin-/Feuerstättensicherheit prüfen.",
+    "retry_write": "Erneut versuchen"
   },
   "hrv_card": {
     "unsupported": "Messwerte zur Wärmerückgewinnung stehen bei -F-, -FC- und O/VOC-AUL-Geräten mit Temperatursensoren zur Verfügung.",
@@ -360,7 +386,8 @@
     "alert_unit_unavailable": "Das Gerät ist derzeit nicht verfügbar – aktuelle Messwerte pausieren.",
     "alert_house_unavailable": "Alle Geräte sind derzeit nicht verfügbar – aktuelle Messwerte pausieren.",
     "aria_plot": "{target} – Verlauf für {metric} über {range}. Werte mit den Pfeiltasten links und rechts ablesen.",
-    "aria_plot_with_bounds": "{target} – Verlauf für {metric} über {range}, Bereich von {min} bis {max}. Werte mit den Pfeiltasten links und rechts ablesen."
+    "aria_plot_with_bounds": "{target} – Verlauf für {metric} über {range}, Bereich von {min} bis {max}. Werte mit den Pfeiltasten links und rechts ablesen.",
+    "metric_exhaust_temp": "Fortluft"
   },
   "unit_settings_card": {
     "title": "Sensorregelung & Steuereingang",
@@ -401,7 +428,9 @@
     "increase_value": "{field} erhöhen",
     "field_starting_point": "Startpunkt",
     "field_min_level": "Minimalstufe",
-    "field_max_level": "Maximalstufe"
+    "field_max_level": "Maximalstufe",
+    "unsaved_count": "{count} ungespeichert",
+    "title_sensor_control": "Sensorregelung"
   },
   "filter_maintenance_card": {
     "title": "Filterwartung",
@@ -518,7 +547,8 @@
     "age_days": "{value} T.",
     "status_stale": "Veraltet",
     "device_fault": "Gerätestörung",
-    "value_error": "Messwertfehler"
+    "value_error": "Messwertfehler",
+    "write_issue_badge": "Schreibfehler"
   },
   "climate_matrix_card": {
     "title": "Raumklima-Übersicht",

@@ -10,63 +10,78 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Built-in Lovelace sidebar dashboard & 9 custom cards:** Automatically
-  registers a live **Meltem** (`mdi:air-filter`) dashboard in the Home
-  Assistant sidebar (toggleable live under **Configure** → **Dashboard
-  settings** without restarting Modbus), backed by `custom:meltem-ventilation`
-  Lovelace strategies and 9 responsive cards in the Home Assistant Card Picker
-  with automatic per-user EN/DE language, live entity sync, `°C`/`°F` unit
-  support, WCAG 2.1 AA contrast, and zero extra Modbus reads:
-  - **`custom:meltem-room-card`:** Coupled or split native-`m³/h` airflow
-    sliders (`full`, `compact`, and native-HA `tile` layouts), airflow-proportional
-    spinning fan icon (paused off-screen/in background tabs and disabled under
-    `prefers-reduced-motion`), quick modes, intensive override, sensor control,
-    inline write confirmation, alerts, and configurable climate KPIs.
-  - **`custom:meltem-house-control-card`:** Architectural house cross-section
-    airflow strip framing whole-house supply, extract, capacity bars, and a
-    centered bidirectional balance gauge with flow-proportional intake/exhaust
-    arrows (switching to a curved interior cross-flow streamline with compact
-    room breakdowns during active cross-ventilation, paused off-screen/in
-    background tabs and static under `prefers-reduced-motion`), outdoor
-    temperature and upcoming-filter chips, active cross-ventilation banner with
-    one-tap balanced or **Sensor auto** return, whole-house presets (**Low**,
-    **Medium**, **High**, **Auto**, **Intensive**, **Custom `m³/h`**), and
-    inline-confirmed **All Off**.
+  registers a live **Meltem** (`mdi:fan`) dashboard in the Home Assistant
+  sidebar (toggleable live under **Configure** → **Dashboard settings** without
+  restarting Modbus), backed by `custom:meltem-ventilation` Lovelace strategies
+  and 9 responsive cards in the Home Assistant Card Picker with automatic
+  per-user EN/DE language, live entity sync, `°C`/`°F` unit support, WCAG 2.2 AA
+  accessibility, and zero extra Modbus reads:
+  - **`custom:meltem-room-card`:** Coupled or split native-`m³/h` Material 3
+    inside-track airflow sliders without tick clutter (`full`, `compact`, and
+    native-HA `tile` layouts), smoothly ramped Web Animations API
+    (`updatePlaybackRate`) airflow-proportional spinning fan icon without phase
+    jumps (paused off-screen and in background tabs, static under
+    `prefers-reduced-motion`), clickable header title with inline chevron (and
+    standalone `more-info` fallback), top-right Power button with restore
+    tooltip, inline header mode dropdown on sensor units (replacing the former
+    bottom sensor row), zero-shift hero readout, labeled **Linked** switch chip,
+    frost-protection split lock, quick modes, intensive override, inline write
+    confirmation with error retry, alerts, and configurable climate KPIs.
+  - **`custom:meltem-house-control-card`:** Redesigned architectural house
+    cross-section airflow graphic (double roof beam, recessed wall ducts,
+    conditional interior cross-flow streams, and dynamic balance gauge) framing
+    whole-house supply, extract, and capacity bars with smoothly ramped Web
+    Animations API (`updatePlaybackRate`) intake/exhaust airflow streams (paused
+    off-screen/in background tabs and static under `prefers-reduced-motion`),
+    outdoor temperature and upcoming-filter chips, active cross-ventilation
+    banner with one-tap balanced or **Sensor control** return, and a
+    consolidated 5-pill **All units** toolbar (**Preset ▾**, **Intensive**,
+    **Cross-ventilation ▾**, inline coupled/split dual-slider **Custom ▾**, and
+    inline-confirmed **All off**).
   - **`custom:meltem-cross-ventilation-card`:** Supply / Unchanged / Extract
-    room assignment with frost-protection and capacity guards, read-only smart
-    draft suggestions (summer cooling and stale-air purge), architectural house
-    cross-section distribution preview (with flow-proportional intake, interior,
-    and exhaust streamlines, balanced vs. overpressure/underpressure cues, and
-    aligned room chips), direction swap, YAML scene presets, and browser-saved
-    favorites.
+    room assignment blocking offline units alongside frost-protection and
+    capacity guards, read-only smart draft suggestions (summer cooling and
+    stale-air purge), architectural house cross-section distribution preview
+    with fireplace imbalance warning when auto-balance is off, Tier-1
+    active-banner return buttons with automatic draft reset after start/return,
+    direction swap, YAML scene presets, and browser-saved favorites with 2-step
+    delete confirmation.
   - **`custom:meltem-heat-recovery-card`:** 4-airstream counterflow
-    heat-exchanger schematic with flow-proportional animation, HRV efficiency
-    badge, `ΔT` temperature gain/cooling, dehumidification status, and optional
-    thermal `W`/`kWh` KPIs.
+    heat-exchanger schematic with smooth flow-proportional animation, HRV
+    efficiency badge, `ΔT` temperature gain/cooling, dehumidification status,
+    and optional thermal `W`/`kWh` KPIs.
   - **`custom:meltem-climate-chart-card`:** Interactive `6h` / `24h` / `7d` /
-    `30d` history charts for single-room or whole-house airflow, HRV
-    temperatures (with shaded `ΔT`), whole-house temperature **Summary** (room
-    average, min–max room spread corridor with coolest/warmest room hover,
-    average supply, outdoor reference, and omitted-sensor hints) and instant
-    **Rooms** comparison mode (including 1-climate mixed setups), humidity
-    (`% RH` / `g/m³`), CO₂, VOC, HRV efficiency, and optional thermal power.
-  - **`custom:meltem-climate-matrix-card`:** Compact live room-by-room
-    comparison table (mode, airflow, temperature, humidity, CO₂/VOC, HRV
-    efficiency, and dehumidification), shown automatically in **Climate &
-    HRV** at `>= 4` climate units and available standalone.
+    `30d` borderless floating history charts with tonal legend chips (no
+    plot-to-legend divider) for single-room or whole-house airflow, HRV
+    temperatures (with shaded `ΔT`), **`Exhaust`** tab label on plain units,
+    whole-house temperature **Summary** (room average, min–max room spread
+    corridor with coolest/warmest room hover, average supply, outdoor reference,
+    and omitted-sensor hints) and instant **Rooms** comparison mode
+    (configurable via `default_house_temp_mode`, including 1-climate mixed
+    setups), humidity (`% RH` / `g/m³`), CO₂, VOC, HRV efficiency, and optional
+    thermal power.
+  - **`custom:meltem-climate-matrix-card`:** Compact, de-noised live
+    room-by-room comparison table (mode, airflow, temperature, humidity,
+    CO₂/VOC, HRV efficiency, and dehumidification), shown automatically in
+    **Climate** from `>= 2` climate units (omitting the redundant multi-HRV
+    wall at `>= 4` climate units) and available standalone.
   - **`custom:meltem-unit-settings-card`:** Collapsible visual humidity and
-    CO₂ control curves with live sensor markers, instant `min ≤ max`
-    validation, Modbus-safe sequential saving, and an opt-in **230 V external
-    input** section.
+    CO₂ control curves with live sensor markers, live typing sync into the
+    batched save bar (removing immediate-write field-label bypasses) and instant
+    `min ≤ max` validation, Modbus-safe sequential saving, and an opt-in
+    **230 V external input** section.
   - **`custom:meltem-filter-maintenance-card` &
-    `custom:meltem-system-health-card`:** Urgency-sorted filter countdowns with
-    estimated due dates and optional operating hours, separated from gateway
-    Modbus link KPIs, expandable per-unit read/write health, opt-in cumulative
-    diagnostic counters with inline-confirmed reset, and admin quick links.
+    `custom:meltem-system-health-card`:** Urgency-sorted remaining-life filter
+    bars with 2-line healthy due-date typography, automatic uniform-profile
+    hiding, and optional operating hours, separated from gateway Modbus link
+    KPIs (including a combined uptime KPI), urgency-sorted auto-expanded
+    faulted/unhealthy per-unit read/write health with dedicated write-issue
+    badges, opt-in cumulative diagnostic counters with inline-confirmed reset,
+    and admin quick links.
   - **Optional project support links in `custom:meltem-system-health-card`:**
-    Subtle footer links to GitHub Sponsors and Ko-fi in the **Maintenance &
-    system** health card (localized in EN/DE, opening safely in a new tab, and
-    hideable via `show_support_links: false` in YAML or the visual card
-    editor).
+    Subtle footer links to GitHub Sponsors and Ko-fi in the **System** health
+    card (localized in EN/DE, opening safely in a new tab, and hideable via
+    `show_support_links: false` in YAML or the visual card editor).
   - **`meltem_ventilation.export_dashboard_config` action:** Exports the
     generated dashboard or any single view (`overview`, `cross-ventilation`,
     `climate`, `maintenance`, `room`) as editable YAML or JSON without issuing
@@ -122,29 +137,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **Dehumidification possible**, **Frost protection active**, **Quick mode**,
   and **Sensor control**; aligned **Total airflow balance** naming and improved
   English/German phrasing and DIN 5008 number/unit typography.
-- **Subtle dashboard motion & micro-animations:** Added an airflow-proportional
-  spinning fan icon on `custom:meltem-room-card` (quantized into 5 calm speeds,
-  paused off-screen and in background tabs via a shared visibility controller),
-  unified pending-write pulses across room, house, and cross-ventilation cards,
-  post-write confirmation feedback on room cards, smooth measured-airflow marker
-  and whole-house flow/balance bar transitions, and consistent chevron rotation
-  and panel/confirmation reveals — all honoring `prefers-reduced-motion: reduce`.
-- **Dashboard accessibility, live permissions & UX:** Re-evaluated admin
+- **Material 3 / Home Assistant–native dashboard refresh:** Replaced nested
+  card-in-card borders with theme-adaptive tonal surfaces, circular `36 px`
+  tinted icon badges (honoring `--state-fan-active-color`), kept card header
+  dividers, inside-track Material 3 airflow sliders without tick clutter, smooth
+  Web Animations API (`updatePlaybackRate`) fan-spin and airflow-stream ramping
+  without phase jumps (paused off-screen and in background tabs, static under
+  `prefers-reduced-motion`), optical pill centering (`text-box: trim-both`),
+  and WCAG 2.2 AA compliance across all 9 cards (semantic `<h2>` landmarks,
+  `>= 24×24 px` raw touch targets, `320 px` RTL reflow, and persistent live
+  regions).
+- **Streamlined House & Room controls:** Redesigned the architectural
+  house-flow graphic (double roof beam, recessed wall ducts, conditional
+  interior streams, dynamic balance gauge) and consolidated the House card
+  **All units** toolbar into 5 pills (**Preset ▾** dropdown covering Low,
+  Medium, High, and Auto with bus-safe skip of already-active units;
+  **Intensive** with safe partial-state confirmation; **Cross-ventilation ▾**
+  quick-launch favorites menu or Studio link; compact inline **Custom ▾**
+  coupled/split dual-slider panel with imbalance warning; and **All off**).
+  Room cards now combine the clickable room title + chevron (with standalone
+  `more-info` fallback), move Power with restore tooltip to the header, expose
+  an interactive header mode dropdown on sensor-equipped units (replacing the
+  bottom sensor row), add a labeled **Linked** switch chip, keep the airflow
+  headline rock-steady during drags/writes, show measured-vs-target divergence
+  across all layouts, enforce frost-protection split locks, and offer inline
+  write-error retry.
+- **Dashboard navigation & layout improvements:** Shortened `360 px`-safe tab
+  titles (**Overview** / **Climate** / **System**; German: **Übersicht** /
+  **Klima** / **Wartung**), separated the sidebar (`mdi:fan`) and Overview
+  (`mdi:home-outline`) icons from `mdi:air-filter` (reserved for filters),
+  switched 4-unit grids to balanced 2×2 layouts, enabled the Climate Matrix from
+  `>= 2` climate units (omitting the redundant multi-HRV wall at `>= 4` climate
+  units), put live room telemetry ahead of settings on mobile, fixed standalone
+  `view: room` View Strategy exports/embeds (`subview: false`), and moved the
+  Maintenance logbook below Filters and System Health on mobile.
+- **Card reliability & UX fixes:** Added live typing save-bar sync in Unit
+  Settings (removing immediate-write field-label bypasses), blocked offline
+  units in Cross-Ventilation with Tier-1 active-banner return buttons, automatic
+  draft reset, fireplace imbalance warning, and 2-step favorite delete
+  confirmation, switched Filter Maintenance to remaining-life bars with 2-line
+  healthy due-date typography and uniform-profile hiding, auto-expanded
+  urgency-sorted faulted/unhealthy units with write-issue badges and a combined
+  uptime KPI in System Health, de-noised Climate Matrix rows, and switched
+  Climate Chart to borderless floating plots with tonal legend chips (no
+  divider), `default_house_temp_mode`, and **`Exhaust`** tab labels on plain
+  units.
+- **Dashboard live permissions, sync & motion polish:** Re-evaluated admin
   permissions live on every WebSocket push update, eliminated sidebar flicker
-  and leftover panels during integration reloads, hardened WCAG 2.1 AA contrast
-  across focus rings, status stripes, and alert bars, expanded keyboard
-  navigation (with IME/modifier guards and focus restoration) and RTL layout
-  support, isolated SVG definitions across multiple cards on the same view,
-  synced live `°C`/`°F` unit changes, capped desktop history metric tab widths,
-  unified history toolbar control heights, aligned airflow slider handles flush
-  with the track ends at `0` and `100`, unified the room card to the same
-  two-slider supply/extract layout in both coupled and split modes with
-  per-direction measured divergence readouts and no redundant link tooltips,
-  added a collapsible compact alert summary bar (`compact_alerts`) and balanced
-  mobile preset grid to the house card, suppressed duplicate filter-due chips
-  on compact room cards when a filter alert banner is already shown,
-  and enforced strict navigation URL validation.
-- **Developer tools, metadata & release pipeline:** Hardened
+  and leftover panels during integration reloads, isolated SVG definitions
+  across multiple cards on the same view, synced live `°C`/`°F` unit changes,
+  unified pending-write pulses and post-write confirmation feedback, added a
+  collapsible compact alert summary bar (`compact_alerts`) to the House card,
+  suppressed duplicate filter-due chips on compact room cards when a filter
+  alert banner is already shown, and enforced strict navigation URL validation.
+- **Developer tools, testing, metadata & release pipeline:** Added a Chromium
+  visual regression baseline suite (`make update-visual-baselines`) and an
+  automated WCAG 2.2 AA browser test suite covering all 9 cards; hardened
   `tools/deploy_ha.py` with secret redaction, TLS enforcement, redirect-token
   protection, SHA-256 verification and atomic rollback for official GitHub
   Releases, bounded HTTP streaming, backup archive sanitization, and an

@@ -15,16 +15,9 @@ import type {
   FilterMaintenancePayload,
 } from "../../generated/ws_types.ts";
 import { formatInteger } from "../../shared/format.ts";
-import {
-  MV_BORDERED_LIST_STYLES,
-  MV_CARD_CHROME_STYLES,
-  MV_CHIP_STYLES,
-  MV_STATUS_TONE_STYLES,
-  MV_TOKENS,
-} from "../../styles/tokens.ts";
+import { MV_CARD_CHROME_STYLES, MV_CHIP_STYLES, MV_TOKENS } from "../../styles/tokens.ts";
 import { cleanConfigString, cleanOptionalBoolean, MeltemWidgetCard } from "../base_card.ts";
 import {
-  chipToneClass,
   renderCardChromeState,
   renderCardHeader,
   renderEntityChip,
@@ -43,11 +36,12 @@ import {
 import {
   type FilterSummaryCounts,
   type FilterUrgencyKind,
+  filterBadgeTone,
   filterBarPercent,
-  filterCardTone,
   filterUrgency,
   formatEstimatedDueDate,
   formatOperatingHoursYears,
+  hasMixedFilterProfiles,
   summarizeFilters,
 } from "./filter-maintenance-logic.ts";
 import { FILTER_MAINTENANCE_CARD_STYLES } from "./filter-maintenance-styles.ts";
@@ -73,16 +67,14 @@ interface HoursMetaSpec {
   readonly yearsKey: "filter_hours_years" | "filter_motor_hours_years";
 }
 
+interface RowStatusSpec {
+  readonly primary: string;
+  readonly secondary: string | null;
+  readonly accessibleText: string;
+}
+
 const _WS_TYPE = "meltem_ventilation/filter_maintenance";
 const _WS_SUB_TYPE = "meltem_ventilation/subscribe_filter_maintenance";
-
-const _URGENCY_TONE: Readonly<Record<FilterUrgencyKind, ChipTone>> = {
-  ok: "ok",
-  soon: "warn",
-  due: "error",
-  unavailable: "neutral",
-  unknown: "neutral",
-};
 
 function _cleanEntityId(entityId: string | null | undefined): string | null {
   if (typeof entityId !== "string") return null;
@@ -104,9 +96,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
   static override styles = [
     MV_TOKENS,
     MV_CARD_CHROME_STYLES,
-    MV_BORDERED_LIST_STYLES,
     MV_CHIP_STYLES,
-    MV_STATUS_TONE_STYLES,
     FILTER_MAINTENANCE_CARD_STYLES,
   ];
 
@@ -190,6 +180,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     const badge = this._resolveHeaderBadge(summary);
     return renderCardHeader({
       icon: "mdi:air-filter",
+      badgeTone: filterBadgeTone(summary),
       title: this._t("title"),
       heading: true,
       trailing: renderEntityChip(this, {
@@ -200,22 +191,91 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     });
   }
 
-  private _formatRowStatus(
+  private _buildRowStatus(
     item: FilterMaintenanceItemPayload,
     urgency: FilterUrgencyKind,
     nowMs: number,
     lang: string,
-  ): string {
-    if (urgency === "due") return this._t("filter_due");
-    if (urgency === "unavailable") return this._common("unavailable");
-    if (urgency === "unknown") return this._common("unknown");
+  ): RowStatusSpec {
+    if (urgency === "due") {
+      const text = this._t("filter_due");
+      return { primary: text, secondary: null, accessibleText: text };
+    }
+    if (urgency === "unavailable") {
+      const text = this._common("unavailable");
+      return { primary: text, secondary: null, accessibleText: text };
+    }
+    if (urgency === "unknown") {
+      const text = this._common("unknown");
+      return { primary: text, secondary: null, accessibleText: text };
+    }
     const baseStatus = this._t("filter_days_left", {
       days: formatInteger(item.days_until_filter_change, lang),
     });
     const estDate = formatEstimatedDueDate(item.days_until_filter_change, nowMs, lang);
-    return estDate
-      ? `${baseStatus} · ${this._t("filter_due_date", { date: estDate })}`
-      : baseStatus;
+    const dueDate = estDate ? this._t("filter_due_date", { date: estDate }) : null;
+    if (urgency === "soon") {
+      const text = dueDate ? `${baseStatus} · ${dueDate}` : baseStatus;
+      return { primary: text, secondary: null, accessibleText: text };
+    }
+    return {
+      primary: baseStatus,
+      secondary: dueDate,
+      accessibleText: dueDate ? `${baseStatus} ${dueDate}` : baseStatus,
+    };
+  }
+
+  private _renderRowStatusControl(
+    urgency: FilterUrgencyKind,
+    status: RowStatusSpec,
+    targetEntity: string | null,
+    unitLabel: string,
+  ): TemplateResult {
+    const ariaLabel = unitLabel ? `${unitLabel}: ${status.accessibleText}` : nothing;
+
+    if (urgency === "due" || urgency === "soon") {
+      const chipCls =
+        urgency === "due"
+          ? "mv-chip is-error fm-filter-status"
+          : "mv-chip is-warn fm-filter-status";
+      const icon = urgency === "due" ? "mdi:alert-circle-outline" : "mdi:alert-outline";
+      const pillContent = html`<ha-icon icon=${icon} aria-hidden="true"></ha-icon><span>${status.primary}</span>`;
+      if (targetEntity) {
+        return html`
+          <button
+            type="button"
+            class=${chipCls}
+            data-urgency=${urgency}
+            aria-label=${ariaLabel}
+            @click=${() => dispatchMoreInfo(this, targetEntity)}
+          >${pillContent}</button>
+        `;
+      }
+      return html`<span class=${chipCls} data-urgency=${urgency}>${pillContent}</span>`;
+    }
+
+    const isMuted = urgency === "unavailable" || urgency === "unknown";
+    const readoutCls = isMuted
+      ? "fm-status-readout is-muted fm-filter-status"
+      : "fm-status-readout fm-filter-status";
+    const readoutContent = isMuted
+      ? html`<span class="fm-status-secondary">${status.primary}</span>`
+      : status.secondary
+        ? html`<span class="fm-status-primary">${status.primary}</span> <span class="fm-status-secondary">${status.secondary}</span>`
+        : html`<span class="fm-status-primary">${status.primary}</span>`;
+
+    if (targetEntity) {
+      return html`
+        <button
+          type="button"
+          class=${readoutCls}
+          data-urgency=${urgency}
+          aria-label=${ariaLabel}
+          @click=${() => dispatchMoreInfo(this, targetEntity)}
+        >${readoutContent}</button>
+      `;
+    }
+    return html`<span class=${readoutCls} data-urgency=${urgency}>${readoutContent}</span>`;
   }
 
   private _renderHoursMeta(
@@ -247,12 +307,15 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     return html`<span title=${title}>${displayText}</span>`;
   }
 
-  private _renderFilterRow(item: FilterMaintenanceItemPayload, nowMs: number): TemplateResult {
+  private _renderFilterRow(
+    item: FilterMaintenanceItemPayload,
+    nowMs: number,
+    showProfile: boolean,
+  ): TemplateResult {
     const lang = this._lang();
     const urgency = filterUrgency(item);
     const pct = filterBarPercent(item);
-    const statusText = this._formatRowStatus(item, urgency, nowMs, lang);
-    const statusChipClass = `mv-chip fm-filter-status${chipToneClass(_URGENCY_TONE[urgency])}`;
+    const status = this._buildRowStatus(item, urgency, nowMs, lang);
     const daysEntityId = _cleanEntityId(item.days_entity_id);
     const filterEntityId = _cleanEntityId(item.filter_entity_id);
     const opEntityId = _cleanEntityId(item.operating_hours_entity_id);
@@ -264,7 +327,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     const hasHours = opHours !== null || fanHours !== null;
     const canNav = canNavigateRoom(item.navigation_path, this._config.room_navigation_enabled);
     const unitLabel = item.name.trim();
-    const profileLabel = item.profile_label.trim();
+    const profileLabel = showProfile ? item.profile_label.trim() : "";
     const nameText = html`
       <span class="fm-filter-name-text">
         <span>${item.name}</span>
@@ -273,7 +336,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     `;
 
     return html`
-      <div class="mv-bordered-row fm-filter-row" role="listitem">
+      <div class="fm-filter-row" role="listitem">
         <div class="fm-filter-top">
           ${
             canNav
@@ -308,21 +371,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
                   `
                 : html`<span class="fm-filter-name-static">${nameText}</span>`
           }
-          ${
-            targetEntity
-              ? html`
-                  <button
-                    type="button"
-                    class=${statusChipClass}
-                    data-urgency=${urgency}
-                    aria-label=${unitLabel ? `${unitLabel}: ${statusText}` : nothing}
-                    @click=${() => dispatchMoreInfo(this, targetEntity)}
-                  >
-                    ${statusText}
-                  </button>
-                `
-              : html`<span class=${statusChipClass} data-urgency=${urgency}>${statusText}</span>`
-          }
+          ${this._renderRowStatusControl(urgency, status, targetEntity, unitLabel)}
         </div>
         <div
           class="fm-bar-track"
@@ -330,7 +379,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
           aria-valuemin="0"
           aria-valuemax="100"
           aria-valuenow=${pct ?? nothing}
-          aria-valuetext=${statusText}
+          aria-valuetext=${status.accessibleText}
           aria-label=${unitLabel ? this._t("filter_bar_aria", { unit: unitLabel }) : this._t("title")}
         >
           <div class="fm-bar-fill ${urgency}" style="width: ${pct ?? 0}%"></div>
@@ -380,29 +429,26 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
       skeletonHeights: [24, 54, 54],
       onRetry: this._widget.retry,
       emptyIcon: "mdi:air-filter",
+      errorFirst: true,
     });
     if (chrome) return chrome;
     const resolvedData = data as FilterMaintenancePayload;
 
     const summary = summarizeFilters(resolvedData.filters);
-    const tone = filterCardTone(summary);
+    const showProfile = hasMixedFilterProfiles(resolvedData.filters);
     const nowMs = this._widget.serverNowMs(Date.now());
-    const postLoadError = renderPostLoadErrorBanner(
-      error,
-      this._common("retry"),
-      this._widget.retry,
-    );
 
     return html`
-      <ha-card class="tone-${tone}">
+      <ha-card>
         ${this._renderHeader(summary)}
-        ${
-          postLoadError !== nothing
-            ? html`<div class="fm-post-error">${postLoadError}</div>`
-            : nothing
-        }
-        <div class="mv-bordered-list" role="list">
-          ${resolvedData.filters.map((item) => this._renderFilterRow(item, nowMs))}
+        ${renderPostLoadErrorBanner(
+          error,
+          this._common("retry"),
+          this._widget.retry,
+          "fm-post-error",
+        )}
+        <div class="fm-filter-list" role="list">
+          ${resolvedData.filters.map((item) => this._renderFilterRow(item, nowMs, showProfile))}
         </div>
       </ha-card>
     `;

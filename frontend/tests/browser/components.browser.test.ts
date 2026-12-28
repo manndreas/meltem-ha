@@ -1,15 +1,18 @@
 /**
- * Real-Chromium Vitest Browser Mode tests for Meltem Modbus shared Lit components.
+ * Real-Chromium Vitest Browser Mode tests for Meltem Modbus shared Lit components
+ * and Material 3 design-system primitives.
  *
  * Verifies real browser CSS layout, viewport clamping & edge-flipping, `360px`
  * zero-overflow mobile baseline, RTL mirroring, keyboard `:focus-visible` rings,
- * Light/Dark WCAG 2.1 AA contrast, and `prefers-reduced-motion` handling.
+ * Light/Dark WCAG 2.1 AA / WCAG 2.2 AA contrast & target size, and
+ * `prefers-reduced-motion` handling.
  */
 
 import { html, LitElement } from "lit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, page, userEvent } from "vitest/browser";
 
+import { renderCardHeader, renderMenuPanel } from "../../src/cards/chrome.ts";
 import { MV_SELECT_STYLES } from "../../src/cards/climate_chart/climate-chart-styles.ts";
 import {
   type AirflowSliderTone,
@@ -17,7 +20,14 @@ import {
 } from "../../src/components/airflow_slider.ts";
 import { MeltemTooltip } from "../../src/components/tooltip.ts";
 import { defineElementOnce } from "../../src/registry.ts";
-import { MV_TOKENS } from "../../src/styles/tokens.ts";
+import {
+  MV_BUTTON_STYLES,
+  MV_CARD_CHROME_STYLES,
+  MV_CHIP_STYLES,
+  MV_MENU_STYLES,
+  MV_SEGMENTED_STYLES,
+  MV_TOKENS,
+} from "../../src/styles/tokens.ts";
 import {
   applyHaTheme,
   assertNoOverflow,
@@ -41,7 +51,56 @@ class MvBrowserSelectFixture extends LitElement {
   }
 }
 
+class MvBrowserFoundationFixture extends LitElement {
+  static override styles = [
+    MV_TOKENS,
+    MV_CARD_CHROME_STYLES,
+    MV_BUTTON_STYLES,
+    MV_SEGMENTED_STYLES,
+    MV_CHIP_STYLES,
+    MV_MENU_STYLES,
+  ];
+
+  protected override render() {
+    return html`
+      <ha-card>
+        ${renderCardHeader({
+          icon: "mdi:fan",
+          badgeTone: "fan",
+          title: "Living",
+          trailing: html`
+            <div class="mv-menu-anchor">
+              <button type="button" class="mv-chip is-active">
+                <ha-icon icon="mdi:auto-fix" aria-hidden="true"></ha-icon>
+                <span>Auto</span>
+              </button>
+              ${renderMenuPanel({
+                open: true,
+                ariaLabel: "Mode",
+                items: [
+                  { label: "Auto", icon: "mdi:auto-fix", meta: "CO₂", active: true },
+                  "divider",
+                  { label: "Manual", icon: "mdi:hand-back-right", active: false },
+                ],
+              })}
+            </div>
+          `,
+        })}
+        <div class="mv-segmented" role="group" aria-label="Preset">
+          <button type="button" class="mv-seg-btn is-active" aria-pressed="true">
+            <span>Balanced</span>
+          </button>
+          <button type="button" class="mv-seg-btn" aria-pressed="false">
+            <span>Night</span>
+          </button>
+        </div>
+      </ha-card>
+    `;
+  }
+}
+
 defineElementOnce("mv-browser-select-fixture", MvBrowserSelectFixture);
+defineElementOnce("mv-browser-foundation-fixture", MvBrowserFoundationFixture);
 
 setupBrowserSuite();
 
@@ -104,7 +163,7 @@ describe("Meltem shared Lit components in real Chromium", () => {
     await page.viewport(360, 720);
   });
 
-  it("mv-tooltip stays within 360px viewport bounds, flips at top/bottom edges, and dismisses on Escape and outside pointerdown", async () => {
+  it("mv-tooltip has a genuine >= 24px DOM hitbox, static aria-describedby, stays within 360px bounds, flips, and dismisses", async () => {
     const host = document.createElement("div");
     host.style.cssText =
       "position: fixed; top: 120px; right: 12px; display: flex; justify-content: flex-end;";
@@ -119,12 +178,18 @@ describe("Meltem shared Lit components in real Chromium", () => {
     await nextFrame(tip);
 
     const trigger = queryRequired<HTMLButtonElement>(tip.shadowRoot, "button.mv-tip-btn");
+    const glyph = queryRequired<HTMLElement>(tip.shadowRoot, ".mv-tip-glyph");
     const bubble = queryRequired<HTMLElement>(tip.shadowRoot, "[role='tooltip']");
 
-    // Trigger hitbox with -7px ::after halo meets WCAG 2.5.8 >= 24×24px.
+    // Raw button DOM hitbox directly meets WCAG 2.2 SC 2.5.8 >= 24×24px with a compact 18px visual circle inside.
     const triggerRect = trigger.getBoundingClientRect();
-    expect(triggerRect.width + 14).toBeGreaterThanOrEqual(24);
-    expect(triggerRect.height + 14).toBeGreaterThanOrEqual(24);
+    expect(triggerRect.width).toBeGreaterThanOrEqual(24);
+    expect(triggerRect.height).toBeGreaterThanOrEqual(24);
+    const glyphRect = glyph.getBoundingClientRect();
+    expect(glyphRect.width).toBeGreaterThanOrEqual(18);
+    expect(glyphRect.height).toBeGreaterThanOrEqual(18);
+    expect(trigger.getAttribute("aria-describedby")).toBe("mv-tip-bubble");
+    expect(bubble.hasAttribute("aria-hidden")).toBe(false);
 
     trigger.click();
     await nextFrame(tip);
@@ -142,7 +207,7 @@ describe("Meltem shared Lit components in real Chromium", () => {
     expect(rect.right).toBeLessThanOrEqual(window.innerWidth - 7.5);
     expect(rect.left).toBeGreaterThanOrEqual(7.5);
 
-    // Modified Escape does not dismiss; unmodified Escape closes cleanly.
+    // Modified Escape does not dismiss; unmodified Escape closes cleanly while keeping static aria-describedby.
     document.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", ctrlKey: true, bubbles: true }),
     );
@@ -154,7 +219,7 @@ describe("Meltem shared Lit components in real Chromium", () => {
     expect(bubble.classList.contains("is-open")).toBe(false);
     expect(tip.hasAttribute("data-open")).toBe(false);
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    expect(trigger.getAttribute("aria-describedby")).toBeNull();
+    expect(trigger.getAttribute("aria-describedby")).toBe("mv-tip-bubble");
 
     // Near top viewport edge: flips downward cleanly below trigger.
     host.style.top = "4px";
@@ -220,6 +285,7 @@ describe("Meltem shared Lit components in real Chromium", () => {
     await nextFrame(tip);
 
     const trigger = queryRequired<HTMLButtonElement>(tip.shadowRoot, "button.mv-tip-btn");
+    const glyph = queryRequired<HTMLElement>(tip.shadowRoot, ".mv-tip-glyph");
     const bubble = queryRequired<HTMLElement>(tip.shadowRoot, "[role='tooltip']");
 
     // Real keyboard Tab focuses the trigger with a visible focus ring and opens the tooltip.
@@ -231,16 +297,16 @@ describe("Meltem shared Lit components in real Chromium", () => {
     expect(bubble.classList.contains("is-open")).toBe(true);
     assertVisibleFocusRing(trigger, "mv-tooltip trigger", cardBg);
 
-    // Pinned expanded trigger border settles to WCAG-safe --mv-primary-accent rather than raw #03a9f4.
+    // Pinned expanded glyph border settles to WCAG-safe --mv-primary-accent rather than raw #03a9f4.
     trigger.click();
     await nextFrame(tip);
-    finishAnimations(trigger);
+    finishAnimations(glyph);
     expect(bubble.classList.contains("is-open")).toBe(true);
-    const expandedBorder = getComputedStyle(trigger).borderTopColor;
+    const expandedBorder = getComputedStyle(glyph).borderTopColor;
     expect(expandedBorder).not.toBe("rgb(3, 169, 244)");
     expect(
       contrastRatio(compositeOver(parseRgba(expandedBorder), cardBg), cardBg),
-      "expanded tooltip trigger border contrast",
+      "expanded tooltip glyph border contrast",
     ).toBeGreaterThanOrEqual(3.0);
 
     // Tabbing away dismisses the pinned popover and moves focus to the next control.
@@ -250,7 +316,7 @@ describe("Meltem shared Lit components in real Chromium", () => {
     expect(bubble.classList.contains("is-open")).toBe(false);
   });
 
-  it("mv-airflow-slider renders with zero overflow at 360px, aligns fill with thumb in LTR/RTL, and commits once on change", async () => {
+  it("mv-airflow-slider renders Material 3 inside-track fill & 4px pill handle with zero overflow in LTR/RTL and commits once on change", async () => {
     const wrap = document.createElement("div");
     wrap.style.cssText = "width: 360px; padding: 12px; box-sizing: border-box;";
     const slider = createElementOf("mv-airflow-slider", MeltemAirflowSlider);
@@ -265,10 +331,13 @@ describe("Meltem shared Lit components in real Chromium", () => {
 
     assertNoOverflow(wrap, "mv-airflow-slider@360");
     const fill = queryRequired<HTMLElement>(slider.shadowRoot, ".mv-fill");
+    const handle = queryRequired<HTMLElement>(slider.shadowRoot, ".mv-handle");
     const track = queryRequired<HTMLElement>(slider.shadowRoot, ".mv-track-shell");
     const input = queryRequired<HTMLInputElement>(slider.shadowRoot, "input.mv-range-input");
-    expect(track.getBoundingClientRect().height).toBeGreaterThanOrEqual(40);
+    expect(track.getBoundingClientRect().height).toBeGreaterThanOrEqual(36);
+    expect(Number.parseFloat(getComputedStyle(track).borderTopWidth)).toBe(0);
     expect(fill.getBoundingClientRect().width).toBeGreaterThan(0);
+    expect(slider.shadowRoot?.querySelector(".mv-ticks")).toBeNull();
 
     const previews: number[] = [];
     const commits: number[] = [];
@@ -283,23 +352,13 @@ describe("Meltem shared Lit components in real Chromium", () => {
       }
     });
 
-    // During active drag (`is-dragging`), width transition is disabled (0ms lag); interior values
-    // align the fill border center pixel-precisely with the native range thumb center across
-    // LTR & RTL and across coupled (18px) and split (14px) thumb widths, while endpoint values
-    // (0 and 100) collapse cleanly to 0px / 100% with zero stray sliver or unfilled tail.
+    // Native range thumb is transparent so only the slim 4px inside-track pill handle is visible.
     const thumbStyle = getComputedStyle(input, "::-webkit-slider-thumb");
-    expect(Number.parseFloat(thumbStyle.borderLeftWidth)).toBe(0);
-    expect(Number.parseFloat(thumbStyle.borderRightWidth)).toBe(0);
+    expect(parseRgba(thumbStyle.backgroundColor)[3]).toBe(0);
 
-    for (const [thumbWidth, dir] of [
-      [18, "ltr"],
-      [14, "ltr"],
-      [18, "rtl"],
-      [14, "rtl"],
-    ] as const) {
+    for (const dir of ["ltr", "rtl"] as const) {
       wrap.dir = dir;
-      slider.style.setProperty("--mv-thumb-width", `${thumbWidth}px`);
-      for (const val of [0, 20, 50, 80, 100]) {
+      for (const val of [0, 1, 50, 100]) {
         input.value = String(val);
         input.dispatchEvent(new Event("input", { bubbles: true }));
         await nextFrame(slider);
@@ -307,40 +366,41 @@ describe("Meltem shared Lit components in real Chromium", () => {
         expect(getComputedStyle(fill).transitionDuration).toBe("0s");
 
         const trackRect = track.getBoundingClientRect();
-        const inputRect = input.getBoundingClientRect();
         const fillRect = fill.getBoundingClientRect();
+        const handleRect = handle.getBoundingClientRect();
         const trackWidth = track.clientWidth;
 
-        // Native range input fills the entire inner box of the track so the borderless thumb
-        // rests flush against the 1px track border at both 0 and 100.
-        expect(Math.abs(inputRect.left - (trackRect.left + 1))).toBeLessThanOrEqual(0.5);
-        expect(Math.abs(inputRect.right - (trackRect.right - 1))).toBeLessThanOrEqual(0.5);
+        expect(Math.abs(handleRect.width - 4)).toBeLessThanOrEqual(0.5);
 
         if (val === 0) {
           expect(fill.classList.contains("is-at-min")).toBe(true);
-          expect(fill.classList.contains("is-at-max")).toBe(false);
+          expect(handle.classList.contains("is-at-min")).toBe(true);
           expect(fillRect.width).toBe(0);
-        } else if (val === 100) {
-          expect(fill.classList.contains("is-at-max")).toBe(true);
-          expect(fill.classList.contains("is-at-min")).toBe(false);
-          expect(Math.abs(fillRect.width - trackWidth)).toBeLessThanOrEqual(0.5);
+          if (dir === "ltr") {
+            expect(Math.abs(handleRect.left - (trackRect.left + 6))).toBeLessThanOrEqual(0.75);
+          } else {
+            expect(Math.abs(trackRect.right - handleRect.right - 6)).toBeLessThanOrEqual(0.75);
+          }
         } else {
           expect(fill.classList.contains("is-at-min")).toBe(false);
-          expect(fill.classList.contains("is-at-max")).toBe(false);
-          const frac = val / 100;
-          const expectedThumbCenter = thumbWidth / 2 + frac * (trackWidth - thumbWidth);
-          // With `box-sizing: border-box` and `border-inline-end: 2px`, the border center sits at `fillWidth - 1`.
-          expect(
-            Math.abs(fillRect.width - 1 - expectedThumbCenter),
-            `thumb=${thumbWidth} dir=${dir} val=${val}`,
-          ).toBeLessThanOrEqual(0.75);
-        }
-
-        // Fill anchors to the physical inline-start edge (left in LTR, right in RTL).
-        if (dir === "ltr") {
-          expect(Math.abs(fillRect.left - (trackRect.left + 1))).toBeLessThanOrEqual(0.5);
-        } else {
-          expect(Math.abs(fillRect.right - (trackRect.right - 1))).toBeLessThanOrEqual(0.5);
+          expect(handle.classList.contains("is-at-min")).toBe(false);
+          if (val === 1) {
+            // Minimum 16px fill guarantees the 4px handle never spills outside tiny non-zero values.
+            expect(fillRect.width).toBeGreaterThanOrEqual(15.5);
+          } else if (val === 100) {
+            expect(fill.classList.contains("is-at-max")).toBe(true);
+            expect(Math.abs(fillRect.width - trackWidth)).toBeLessThanOrEqual(0.5);
+          }
+          // Handle stays strictly inside the fill with ~6px trailing inset in both LTR and RTL.
+          expect(handleRect.left).toBeGreaterThanOrEqual(fillRect.left - 0.5);
+          expect(handleRect.right).toBeLessThanOrEqual(fillRect.right + 0.5);
+          if (dir === "ltr") {
+            expect(Math.abs(fillRect.left - trackRect.left)).toBeLessThanOrEqual(0.5);
+            expect(Math.abs(fillRect.right - handleRect.right - 6)).toBeLessThanOrEqual(0.75);
+          } else {
+            expect(Math.abs(fillRect.right - trackRect.right)).toBeLessThanOrEqual(0.5);
+            expect(Math.abs(handleRect.left - fillRect.left - 6)).toBeLessThanOrEqual(0.75);
+          }
         }
       }
     }
@@ -348,8 +408,6 @@ describe("Meltem shared Lit components in real Chromium", () => {
     expect(commits).toEqual([]);
 
     wrap.dir = "ltr";
-    slider.style.removeProperty("--mv-thumb-width");
-
     input.value = "75";
     input.dispatchEvent(new Event("change", { bubbles: true }));
     await nextFrame(slider);
@@ -368,6 +426,7 @@ describe("Meltem shared Lit components in real Chromium", () => {
     slider.measured = 70;
     slider.max = 100;
     slider.softMax = 0;
+    slider.showTicks = true;
     slider.label = "Airflow";
     wrap.append(beforeBtn, slider);
     document.body.appendChild(wrap);
@@ -401,8 +460,8 @@ describe("Meltem shared Lit components in real Chromium", () => {
     const trackRect = track.getBoundingClientRect();
     const softZone = queryRequired<HTMLElement>(slider.shadowRoot, ".mv-soft-limit-zone");
     const softZoneRect = softZone.getBoundingClientRect();
-    expect(softZoneRect.left).toBeGreaterThanOrEqual(trackRect.left);
-    expect(softZoneRect.right).toBeLessThanOrEqual(trackRect.right);
+    expect(softZoneRect.left).toBeGreaterThanOrEqual(trackRect.left - 0.5);
+    expect(softZoneRect.right).toBeLessThanOrEqual(trackRect.right + 0.5);
 
     const ticks = Array.from(slider.shadowRoot?.querySelectorAll<HTMLElement>(".mv-tick") ?? []);
     expect(ticks.length).toBeGreaterThanOrEqual(2);
@@ -467,12 +526,13 @@ describe("Meltem shared Lit components in real Chromium", () => {
     }
   });
 
-  it("mv-airflow-slider cancels keyboard/no-op pointer drafts and commits on scale tick click", async () => {
+  it("mv-airflow-slider cancels keyboard/no-op pointer drafts and commits on opt-in scale tick click", async () => {
     const wrap = document.createElement("div");
     wrap.style.cssText = "width: 360px; padding: 12px; box-sizing: border-box;";
     const slider = createElementOf("mv-airflow-slider", MeltemAirflowSlider);
     slider.value = 40;
     slider.max = 100;
+    slider.showTicks = true;
     slider.label = "Airflow";
     wrap.appendChild(slider);
     document.body.appendChild(wrap);
@@ -570,7 +630,7 @@ describe("Meltem shared Lit components in real Chromium", () => {
     assertVisibleFocusRing(select, "mv-select", cardBg);
   });
 
-  it("shared components enforce WCAG 2.1 AA contrast in Light and Dark Home Assistant themes", async () => {
+  it("shared components and Material 3 primitives enforce WCAG 2.1 AA contrast in Light and Dark Home Assistant themes", async () => {
     const tones: readonly AirflowSliderTone[] = ["balanced", "supply", "extract", "intensive"];
 
     for (const dark of [false, true] as const) {
@@ -584,6 +644,7 @@ describe("Meltem shared Lit components in real Chromium", () => {
       slider.value = 40;
       slider.measured = 70;
       slider.max = 100;
+      slider.showTicks = true;
       slider.autoModulated = true;
       slider.overrideHint = "→ Manuell";
 
@@ -592,28 +653,53 @@ describe("Meltem shared Lit components in real Chromium", () => {
       tip.text = "Contrast check tooltip";
 
       const selectFixture = createElementOf("mv-browser-select-fixture", MvBrowserSelectFixture);
-      wrap.append(slider, tip, selectFixture);
+      const foundationFixture = createElementOf(
+        "mv-browser-foundation-fixture",
+        MvBrowserFoundationFixture,
+      );
+      wrap.append(slider, tip, selectFixture, foundationFixture);
       document.body.appendChild(wrap);
-      await nextFrame(slider, tip, selectFixture);
+      await nextFrame(slider, tip, selectFixture, foundationFixture);
 
-      // 1. Slider: fill accent border across all 4 tones, drag bubble text/hint, ticks, and measured marker.
+      // 1. Slider: solid Material 3 fill >= 3.09:1 vs recessed track AND >= 3.80:1 vs white pill handle across all 4 tones.
       const track = queryRequired<HTMLElement>(slider.shadowRoot, ".mv-track-shell");
       const fill = queryRequired<HTMLElement>(slider.shadowRoot, ".mv-fill");
+      const handle = queryRequired<HTMLElement>(slider.shadowRoot, ".mv-handle");
       const input = queryRequired<HTMLInputElement>(slider.shadowRoot, "input.mv-range-input");
       const trackBg = compositeOver(parseRgba(getComputedStyle(track).backgroundColor), cardBg);
 
       for (const tone of tones) {
         slider.tone = tone;
         await nextFrame(slider);
-        const accentRgb = compositeOver(
-          parseRgba(getComputedStyle(fill).borderInlineEndColor),
-          trackBg,
+        const fillRgb = compositeOver(parseRgba(getComputedStyle(fill).backgroundColor), trackBg);
+        const handleRgb = compositeOver(
+          parseRgba(getComputedStyle(handle).backgroundColor),
+          fillRgb,
         );
         expect(
-          contrastRatio(accentRgb, trackBg),
-          `${mode} slider tone=${tone} accent vs track`,
-        ).toBeGreaterThanOrEqual(3.0);
+          contrastRatio(fillRgb, trackBg),
+          `${mode} slider tone=${tone} fill vs recessed track`,
+        ).toBeGreaterThanOrEqual(3.09);
+        expect(
+          contrastRatio(handleRgb, fillRgb),
+          `${mode} slider tone=${tone} pill handle vs fill`,
+        ).toBeGreaterThanOrEqual(3.8);
       }
+
+      // At 0%, the muted handle indicator meets >= 3.0:1 against the recessed track.
+      slider.value = 0;
+      await nextFrame(slider);
+      finishAnimations(handle);
+      const zeroHandleRgb = compositeOver(
+        parseRgba(getComputedStyle(handle).backgroundColor),
+        trackBg,
+      );
+      expect(
+        contrastRatio(zeroHandleRgb, trackBg),
+        `${mode} slider 0% handle vs recessed track`,
+      ).toBeGreaterThanOrEqual(3.0);
+      slider.value = 40;
+      await nextFrame(slider);
 
       input.value = "55";
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -649,31 +735,32 @@ describe("Meltem shared Lit components in real Chromium", () => {
         `${mode} slider measured marker vs halo`,
       ).toBeGreaterThanOrEqual(4.5);
 
-      // 2. Tooltip: resting trigger, expanded border/text, and open bubble copy.
+      // 2. Tooltip: resting glyph, expanded border/text, and open bubble copy.
       const trigger = queryRequired<HTMLButtonElement>(tip.shadowRoot, "button.mv-tip-btn");
+      const glyph = queryRequired<HTMLElement>(tip.shadowRoot, ".mv-tip-glyph");
       const tipBubble = queryRequired<HTMLElement>(tip.shadowRoot, "[role='tooltip']");
-      const triggerRestStyle = getComputedStyle(trigger);
-      const triggerRestBg = compositeOver(parseRgba(triggerRestStyle.backgroundColor), cardBg);
-      const triggerRestFg = compositeOver(parseRgba(triggerRestStyle.color), triggerRestBg);
+      const glyphRestStyle = getComputedStyle(glyph);
+      const glyphRestBg = compositeOver(parseRgba(glyphRestStyle.backgroundColor), cardBg);
+      const glyphRestFg = compositeOver(parseRgba(glyphRestStyle.color), glyphRestBg);
       expect(
-        contrastRatio(triggerRestFg, triggerRestBg),
-        `${mode} tooltip resting trigger text`,
+        contrastRatio(glyphRestFg, glyphRestBg),
+        `${mode} tooltip resting glyph text`,
       ).toBeGreaterThanOrEqual(4.5);
 
       trigger.click();
       await nextFrame(tip);
-      finishAnimations(trigger);
-      const triggerOpenStyle = getComputedStyle(trigger);
-      const triggerOpenBg = compositeOver(parseRgba(triggerOpenStyle.backgroundColor), cardBg);
-      const triggerOpenFg = compositeOver(parseRgba(triggerOpenStyle.color), triggerOpenBg);
-      const triggerOpenBorder = compositeOver(parseRgba(triggerOpenStyle.borderTopColor), cardBg);
+      finishAnimations(glyph);
+      const glyphOpenStyle = getComputedStyle(glyph);
+      const glyphOpenBg = compositeOver(parseRgba(glyphOpenStyle.backgroundColor), cardBg);
+      const glyphOpenFg = compositeOver(parseRgba(glyphOpenStyle.color), glyphOpenBg);
+      const glyphOpenBorder = compositeOver(parseRgba(glyphOpenStyle.borderTopColor), cardBg);
       expect(
-        contrastRatio(triggerOpenFg, triggerOpenBg),
-        `${mode} tooltip expanded trigger text`,
+        contrastRatio(glyphOpenFg, glyphOpenBg),
+        `${mode} tooltip expanded glyph text`,
       ).toBeGreaterThanOrEqual(4.5);
       expect(
-        contrastRatio(triggerOpenBorder, cardBg),
-        `${mode} tooltip expanded trigger border`,
+        contrastRatio(glyphOpenBorder, cardBg),
+        `${mode} tooltip expanded glyph border`,
       ).toBeGreaterThanOrEqual(3.0);
 
       const tipBubbleStyle = getComputedStyle(tipBubble);
@@ -684,7 +771,53 @@ describe("Meltem shared Lit components in real Chromium", () => {
         `${mode} tooltip bubble text`,
       ).toBeGreaterThanOrEqual(4.5);
 
-      // 3. Select: text contrast and WCAG 2.1 SC 1.4.11 control boundary.
+      // 3. Material 3 foundation: circular fan icon badge (--state-fan-active-color), active segmented pill, and menu item.
+      const fanBadge = queryRequired<HTMLElement>(
+        foundationFixture.shadowRoot,
+        ".mv-icon-badge.is-fan",
+      );
+      const fanBadgeRect = fanBadge.getBoundingClientRect();
+      expect(fanBadgeRect.width).toBe(36);
+      expect(fanBadgeRect.height).toBe(36);
+      const fanBadgeStyle = getComputedStyle(fanBadge);
+      const fanBadgeBg = compositeOver(parseRgba(fanBadgeStyle.backgroundColor), cardBg);
+      const fanBadgeFg = compositeOver(parseRgba(fanBadgeStyle.color), fanBadgeBg);
+      expect(
+        contrastRatio(fanBadgeFg, fanBadgeBg),
+        `${mode} fan icon badge contrast`,
+      ).toBeGreaterThanOrEqual(3.0);
+
+      const header = queryRequired<HTMLElement>(foundationFixture.shadowRoot, ".mv-card-header");
+      expect(Number.parseFloat(getComputedStyle(header).borderBottomWidth)).toBeGreaterThanOrEqual(
+        1,
+      );
+
+      const activeSeg = queryRequired<HTMLElement>(
+        foundationFixture.shadowRoot,
+        ".mv-seg-btn.is-active",
+      );
+      const activeSegStyle = getComputedStyle(activeSeg);
+      const activeSegBg = compositeOver(parseRgba(activeSegStyle.backgroundColor), cardBg);
+      const activeSegFg = compositeOver(parseRgba(activeSegStyle.color), activeSegBg);
+      expect(
+        contrastRatio(activeSegFg, activeSegBg),
+        `${mode} active segmented text`,
+      ).toBeGreaterThanOrEqual(4.5);
+
+      const menuItem = queryRequired<HTMLElement>(
+        foundationFixture.shadowRoot,
+        ".mv-menu-item.is-active",
+      );
+      expect(menuItem.getBoundingClientRect().height).toBeGreaterThanOrEqual(36);
+      const menuItemStyle = getComputedStyle(menuItem);
+      const menuItemBg = compositeOver(parseRgba(menuItemStyle.backgroundColor), cardBg);
+      const menuItemFg = compositeOver(parseRgba(menuItemStyle.color), menuItemBg);
+      expect(
+        contrastRatio(menuItemFg, menuItemBg),
+        `${mode} active menu item text`,
+      ).toBeGreaterThanOrEqual(4.5);
+
+      // 4. Select: text contrast and WCAG 2.1 SC 1.4.11 control boundary.
       const select = queryRequired<HTMLSelectElement>(selectFixture.shadowRoot, "select.mv-select");
       const selectStyle = getComputedStyle(select);
       const selectBg = compositeOver(parseRgba(selectStyle.backgroundColor), cardBg);
@@ -713,6 +846,7 @@ describe("Meltem shared Lit components in real Chromium", () => {
     slider.value = 50;
     slider.measured = 75;
     slider.pending = true;
+    slider.showTicks = true;
     const tip = createElementOf("mv-tooltip", MeltemTooltip);
     tip.label = "Info";
     tip.text = "Reduced motion test";
@@ -722,9 +856,10 @@ describe("Meltem shared Lit components in real Chromium", () => {
     await nextFrame(slider, tip, selectFixture);
 
     const fill = queryRequired<HTMLElement>(slider.shadowRoot, ".mv-fill");
+    const handle = queryRequired<HTMLElement>(slider.shadowRoot, ".mv-handle");
     const measuredMarker = queryRequired<HTMLElement>(slider.shadowRoot, ".mv-measured-marker");
     const tick = queryRequired<HTMLElement>(slider.shadowRoot, ".mv-tick");
-    const tipBtn = queryRequired<HTMLButtonElement>(tip.shadowRoot, "button.mv-tip-btn");
+    const tipGlyph = queryRequired<HTMLElement>(tip.shadowRoot, ".mv-tip-glyph");
     const bubble = queryRequired<HTMLElement>(tip.shadowRoot, "[role='tooltip']");
     const select = queryRequired<HTMLSelectElement>(selectFixture.shadowRoot, "select.mv-select");
 
@@ -732,9 +867,10 @@ describe("Meltem shared Lit components in real Chromium", () => {
     expect(window.matchMedia("(prefers-reduced-motion: reduce)").matches).toBe(false);
     expect(getComputedStyle(fill).animationName).toBe("mv-slider-pending");
     expect(getComputedStyle(fill).transitionDuration).not.toBe("0s");
+    expect(getComputedStyle(handle).transitionDuration).not.toBe("0s");
     expect(getComputedStyle(measuredMarker).transitionDuration).toBe("0.22s");
     expect(getComputedStyle(tick).transitionDuration).not.toBe("0s");
-    expect(getComputedStyle(tipBtn).transitionDuration).not.toBe("0s");
+    expect(getComputedStyle(tipGlyph).transitionDuration).not.toBe("0s");
     expect(getComputedStyle(bubble).transitionDuration).not.toBe("0s");
     expect(getComputedStyle(select).transitionDuration).not.toBe("0s");
 
@@ -745,9 +881,10 @@ describe("Meltem shared Lit components in real Chromium", () => {
 
       expect(getComputedStyle(fill).animationName).toBe("none");
       expect(getComputedStyle(fill).transitionDuration).toBe("0s");
+      expect(getComputedStyle(handle).transitionDuration).toBe("0s");
       expect(getComputedStyle(measuredMarker).transitionDuration).toBe("0s");
       expect(getComputedStyle(tick).transitionDuration).toBe("0s");
-      expect(getComputedStyle(tipBtn).transitionDuration).toBe("0s");
+      expect(getComputedStyle(tipGlyph).transitionDuration).toBe("0s");
       expect(getComputedStyle(bubble).transitionDuration).toBe("0s");
       expect(getComputedStyle(select).transitionDuration).toBe("0s");
     } finally {

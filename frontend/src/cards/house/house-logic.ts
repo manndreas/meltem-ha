@@ -10,6 +10,7 @@ import type {
   HouseUnitSummaryPayload,
 } from "../../generated/ws_types.ts";
 import { isGermanLang, resolveIntlLocale } from "../../shared/format.ts";
+import type { ChipToneOption, IconBadgeTone } from "../chrome.ts";
 import {
   type CardTone,
   type ChipTone,
@@ -54,6 +55,7 @@ export interface HouseIntensiveState {
   readonly state: HouseToggleState;
   readonly activeCount: number;
   readonly onlineCapableCount: number;
+  readonly configuredCapableCount: number;
   readonly allOnlineActive: boolean;
 }
 
@@ -68,7 +70,7 @@ export interface HouseSensorState {
 
 export interface HouseStatusPill {
   readonly label: string;
-  readonly tone: ChipTone;
+  readonly tone: ChipToneOption;
   readonly icon: string;
 }
 
@@ -78,6 +80,36 @@ export interface HouseWriteStatusInfo {
   readonly icon: string;
   readonly label: string;
   readonly tooltip: string;
+}
+
+export interface EffectiveHouseTotals {
+  readonly complete: boolean;
+  readonly partial: boolean;
+  readonly supply: number | null;
+  readonly extract: number | null;
+  readonly balance: number | null;
+  readonly reportingCount: number;
+  readonly totalCount: number;
+}
+
+export interface HouseCrossVentFavorite {
+  readonly id: string;
+  readonly name: string;
+  readonly supply_units: readonly string[];
+  readonly extract_units: readonly string[];
+  readonly airflow: number;
+  readonly balance_airflow: boolean;
+}
+
+export interface HouseCrossVentFavoriteResolution {
+  readonly canInvoke: boolean;
+  readonly supplyDevices: readonly string[];
+  readonly extractDevices: readonly string[];
+  readonly participantCount: number;
+}
+
+export interface HouseStorageReadLike {
+  getItem(key: string): string | null;
 }
 
 export const HOUSE_QUICK_PRESETS: readonly [
@@ -122,6 +154,11 @@ const _MIN_BALANCE_GAUGE_SCALE = 40;
 const _MIN_BALANCE_FILL_PCT = 6;
 const _MAX_BALANCE_FILL_PCT = 50;
 const _MIN_CAPACITY_FILL_PCT = 3;
+const _CV_FAVORITES_STORAGE_PREFIX = "meltem_cross_vent_favorites_v1:";
+const _CV_MAX_FAVORITES = 5;
+const _CV_MAX_FAVORITE_NAME_LENGTH = 40;
+const _CV_DEFAULT_AIRFLOW = 30;
+const _CV_MAX_AIRFLOW = 100;
 
 const _ALERT_SEVERITY_RANK: Readonly<Record<AlertItemPayload["severity"], number>> = {
   error: 0,
@@ -134,6 +171,10 @@ export type CommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
 
 function _isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+function _isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function _cleanId(value: string | null | undefined): string | null {
@@ -176,6 +217,20 @@ function _isUnitOneSided(unit: Readonly<HouseUnitSummaryPayload>): boolean {
     (_isFiniteNumber(unit.extract_air_flow) &&
       unit.extract_air_flow > 0 &&
       unit.supply_air_flow === 0)
+  );
+}
+
+function _isUnitRunningQuickPreset(
+  unit: Readonly<HouseUnitSummaryPayload>,
+  preset: HouseQuickPresetId,
+): boolean {
+  return (
+    unit.preset_mode === preset &&
+    unit.intensive_active !== true &&
+    unit.operation_mode !== "unbalanced" &&
+    !isSensorControlledOperationMode(unit.operation_mode) &&
+    !_isUnitZeroOrOff(unit) &&
+    !_isUnitOneSided(unit)
   );
 }
 
@@ -289,9 +344,14 @@ export function computeHouseSensorState(data: Readonly<HouseOverviewPayload>): H
   };
 }
 
-/** Collect available unit `preset_mode` targets (skipping offline units and disconnected gateways). */
+/**
+ * Collect available unit `preset_mode` targets (skipping offline units and
+ * disconnected gateways). When `targetPreset` is provided, skips units already
+ * actively running that quick preset to protect the 868.3 MHz RF / Modbus bus.
+ */
 export function collectPresetModeTargets(
   data: Readonly<HouseOverviewPayload>,
+  targetPreset?: HouseQuickPresetId,
 ): HouseEntityTarget[] {
   if (data.gateway_connected === false) {
     return [];
@@ -300,9 +360,11 @@ export function collectPresetModeTargets(
   for (const unit of data.units) {
     if (!unit.available) continue;
     const entityId = _cleanId(unit.preset_mode_entity_id);
-    if (entityId) {
-      targets.push({ entityId, unitName: unit.name });
+    if (!entityId) continue;
+    if (targetPreset !== undefined && _isUnitRunningQuickPreset(unit, targetPreset)) {
+      continue;
     }
+    targets.push({ entityId, unitName: unit.name });
   }
   return targets;
 }
@@ -394,16 +456,17 @@ export function hasAnyHouseIntensive(data: Readonly<HouseOverviewPayload>): bool
   return data.units.some((u) => u.available && u.intensive_active === true);
 }
 
-/** Compute whole-house intensive state (`all`, `partial`, `none`) and online counts. */
+/** Compute whole-house intensive state (`all`, `partial`, `none`) and online/configured counts. */
 export function computeHouseIntensiveState(
   data: Readonly<HouseOverviewPayload>,
 ): HouseIntensiveState {
-  const { state, activeCount, onlineCapableCount, allOnlineActive } = _computeCapabilityToggleState(
-    data.units,
-    _isIntensiveCapableUnit,
-    (u) => u.intensive_active === true,
-  );
-  return { state, activeCount, onlineCapableCount, allOnlineActive };
+  const { state, activeCount, onlineCapableCount, configuredCapableCount, allOnlineActive } =
+    _computeCapabilityToggleState(
+      data.units,
+      _isIntensiveCapableUnit,
+      (u) => u.intensive_active === true,
+    );
+  return { state, activeCount, onlineCapableCount, configuredCapableCount, allOnlineActive };
 }
 
 /**
@@ -449,22 +512,14 @@ export function computeActiveHousePreset(
   const firstPreset = availableUnits[0].preset_mode;
   if (
     _isHouseQuickPresetId(firstPreset) &&
-    availableUnits.every(
-      (u) =>
-        u.preset_mode === firstPreset &&
-        u.intensive_active !== true &&
-        u.operation_mode !== "unbalanced" &&
-        !isSensorControlledOperationMode(u.operation_mode) &&
-        !_isUnitZeroOrOff(u) &&
-        !_isUnitOneSided(u),
-    )
+    availableUnits.every((u) => _isUnitRunningQuickPreset(u, firstPreset))
   ) {
     return firstPreset;
   }
   return null;
 }
 
-/** Compute the outer `<ha-card>` semantic status stripe tone. */
+/** Compute the semantic card state tone for `<ha-card>`. */
 export function computeHouseCardTone(data: Readonly<HouseOverviewPayload>): CardTone {
   const configuredCount = _sanitizeCount(data.configured_unit_count);
   const availableCount = Math.min(configuredCount, _sanitizeCount(data.available_unit_count));
@@ -497,7 +552,42 @@ export function computeHouseCardTone(data: Readonly<HouseOverviewPayload>): Card
   return "green";
 }
 
-/** Compute the gateway/unit availability badge in the header. */
+/** Compute the circular Material 3 header icon-badge tone from live house status. */
+export function computeHouseIconBadgeTone(data: Readonly<HouseOverviewPayload>): IconBadgeTone {
+  const configuredCount = _sanitizeCount(data.configured_unit_count);
+  const availableCount = Math.min(configuredCount, _sanitizeCount(data.available_unit_count));
+  if (
+    data.gateway_connected === false ||
+    (configuredCount > 0 && availableCount === 0) ||
+    data.alerts.some((a) => a.severity === "error")
+  ) {
+    return "error";
+  }
+  if (
+    data.alerts.some((a) => a.severity === "warning") ||
+    availableCount < configuredCount ||
+    _sanitizeCount(data.write_issue_unit_count) > 0 ||
+    !_hasCompleteFlowTotals(data)
+  ) {
+    return "warn";
+  }
+  if (hasAnyHouseIntensive(data)) {
+    return "intensive";
+  }
+  if (data.active_cross_ventilation.active) {
+    return "info";
+  }
+  if (
+    data.total_supply_air_flow === 0 &&
+    data.total_extract_air_flow === 0 &&
+    !data.units.some((u) => u.available && isSensorControlledOperationMode(u.operation_mode))
+  ) {
+    return "off";
+  }
+  return "primary";
+}
+
+/** Compute the gateway/unit availability badge in the header (softened when healthy). */
 export function computeHouseStatusPill(
   data: Readonly<HouseOverviewPayload>,
   labels: HouseLabels,
@@ -517,7 +607,7 @@ export function computeHouseStatusPill(
   if (available < total) {
     return { label, tone: "warn", icon: "mdi:alert-outline" };
   }
-  return { label, tone: "ok", icon: "mdi:check-circle-outline" };
+  return { label, tone: "subtle", icon: "mdi:check-circle-outline" };
 }
 
 /** Compute aggregate write-confirmation badge from backend pending/issue counts. */
@@ -571,6 +661,75 @@ export function sortHouseAlerts(alerts: readonly AlertItemPayload[]): AlertItemP
   );
 }
 
+/**
+ * Compute effective whole-house flow totals, falling back to summing reporting
+ * online units during partial outages/startup instead of blanking everything to `—`.
+ */
+export function computeEffectiveHouseTotals(
+  data: Readonly<HouseOverviewPayload>,
+): EffectiveHouseTotals {
+  const configuredCount = _sanitizeCount(data.configured_unit_count);
+  const totalCount = Math.max(configuredCount, data.units.length);
+  if (data.totals_complete) {
+    const supply = _isFiniteNumber(data.total_supply_air_flow) ? data.total_supply_air_flow : null;
+    const extract = _isFiniteNumber(data.total_extract_air_flow)
+      ? data.total_extract_air_flow
+      : null;
+    const balance = _isFiniteNumber(data.total_airflow_balance) ? data.total_airflow_balance : null;
+    const complete = supply !== null && extract !== null && balance !== null;
+    return {
+      complete,
+      partial: false,
+      supply,
+      extract,
+      balance,
+      reportingCount: complete ? totalCount : 0,
+      totalCount,
+    };
+  }
+
+  let supplySum = 0;
+  let extractSum = 0;
+  let supplyCount = 0;
+  let extractCount = 0;
+  for (const unit of data.units) {
+    if (!unit.available) continue;
+    if (_isFiniteNumber(unit.supply_air_flow)) {
+      supplySum += Math.max(0, unit.supply_air_flow);
+      supplyCount += 1;
+    }
+    if (_isFiniteNumber(unit.extract_air_flow)) {
+      extractSum += Math.max(0, unit.extract_air_flow);
+      extractCount += 1;
+    }
+  }
+  const reportingCount = Math.max(supplyCount, extractCount);
+  if (reportingCount > 0 && totalCount > 0) {
+    const supply = supplyCount > 0 ? supplySum : null;
+    const extract = extractCount > 0 ? extractSum : null;
+    const balance = supply !== null && extract !== null ? supply - extract : null;
+    return {
+      complete: false,
+      partial: true,
+      supply,
+      extract,
+      balance,
+      reportingCount,
+      totalCount,
+    };
+  }
+
+  return {
+    complete: false,
+    partial: false,
+    supply: null,
+    extract: null,
+    balance: null,
+    reportingCount: 0,
+    totalCount,
+  };
+}
+
 /** Compute total house airflow capacity and supply/extract utilization percentages from configured units. */
 export function computeHouseAirflowCapacity(
   data: Readonly<HouseOverviewPayload>,
@@ -614,6 +773,7 @@ export function computeHouseAirflowCapacity(
 /**
  * Summarize units whose filter change is due soon (`<= 30 d`) without yet being
  * overdue (`filter_change_due === true`, which already produces a full alert row).
+ * Always targets the Maintenance view when dashboard navigation is enabled.
  */
 export function computeHouseFilterSoon(
   data: Readonly<HouseOverviewPayload>,
@@ -649,26 +809,23 @@ export function computeHouseFilterSoon(
     })
     .join(", ");
   const tooltip = labels.filter_soon_tooltip.replaceAll("{details}", details);
-  const navigationPath =
-    soonUnits.length === 1
-      ? (_cleanId(soonUnits[0].navigation_path) ?? _MAINTENANCE_VIEW_PATH)
-      : _MAINTENANCE_VIEW_PATH;
   return {
     count: soonUnits.length,
     minDays,
     label,
     tooltip,
-    navigationPath,
+    navigationPath: _MAINTENANCE_VIEW_PATH,
   };
 }
 
-/** Compute centered bidirectional gauge geometry for house airflow balance. */
+/** Compute centered bidirectional gauge geometry for house airflow balance (supports partial totals). */
 export function computeBalanceGauge(
   data: Readonly<HouseOverviewPayload>,
   labels: HouseLabels,
   common: CommonLabels,
 ): BalanceGaugeGeometry {
-  if (!data.totals_complete || !_isFiniteNumber(data.total_airflow_balance)) {
+  const totals = computeEffectiveHouseTotals(data);
+  if (totals.balance === null) {
     return {
       known: false,
       direction: "balanced",
@@ -678,7 +835,7 @@ export function computeBalanceGauge(
       directionLabel: labels.totals_incomplete,
     };
   }
-  const delta = Math.round(data.total_airflow_balance);
+  const delta = Math.round(totals.balance);
   if (delta === 0) {
     return {
       known: true,
@@ -689,12 +846,8 @@ export function computeBalanceGauge(
       directionLabel: common.balanced,
     };
   }
-  const safeSupply = _isFiniteNumber(data.total_supply_air_flow)
-    ? Math.max(0, data.total_supply_air_flow)
-    : 0;
-  const safeExtract = _isFiniteNumber(data.total_extract_air_flow)
-    ? Math.max(0, data.total_extract_air_flow)
-    : 0;
+  const safeSupply = totals.supply !== null ? Math.max(0, totals.supply) : 0;
+  const safeExtract = totals.extract !== null ? Math.max(0, totals.extract) : 0;
   const scale = Math.max(
     _MIN_BALANCE_GAUGE_SCALE,
     Math.abs(delta),
@@ -726,17 +879,232 @@ export function computeBalanceGauge(
   };
 }
 
-/** Estimate an initial non-zero value (`1..cap`) for the expandable whole-house custom airflow slider. */
+/** Estimate an initial non-zero value (`1..cap`) for the expandable whole-house custom airflow sliders. */
 export function defaultHouseCustomAirflow(data: Readonly<HouseOverviewPayload>): number {
   const cap = resolveHouseAirflowCap(data);
-  const configuredCount = _sanitizeCount(data.configured_unit_count);
-  if (_hasCompleteFlowTotals(data) && configuredCount > 0) {
-    const supply = Math.max(0, data.total_supply_air_flow);
-    const extract = Math.max(0, data.total_extract_air_flow);
-    const avg = Math.round((supply + extract) / (2 * configuredCount));
+  const totals = computeEffectiveHouseTotals(data);
+  const divisor = totals.complete
+    ? _sanitizeCount(data.configured_unit_count)
+    : totals.reportingCount;
+  if (totals.supply !== null && totals.extract !== null && divisor > 0) {
+    const supply = Math.max(0, totals.supply);
+    const extract = Math.max(0, totals.extract);
+    const avg = Math.round((supply + extract) / (2 * divisor));
     if (avg > 0) {
       return Math.min(cap, avg);
     }
   }
   return Math.min(cap, Math.max(1, DEFAULT_BALANCED_RETURN_AIRFLOW));
+}
+
+/** Return the per-entry `localStorage` key shared with Cross-Ventilation Studio favorites. */
+export function houseCrossVentFavoritesStorageKey(entryId: string | null | undefined): string {
+  const scope = entryId?.trim() || "default";
+  return `${_CV_FAVORITES_STORAGE_PREFIX}${scope}`;
+}
+
+function _normalizeFavoriteRefList(raw: unknown): string[] {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    return trimmed ? [trimmed] : [];
+  }
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "string") continue;
+    const trimmed = entry.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function _safeBrowserReadStorage(): HouseStorageReadLike | null {
+  try {
+    const storage = globalThis.localStorage;
+    if (storage && typeof storage.getItem === "function") {
+      return storage;
+    }
+  } catch {
+    // Restricted iframe or private-browsing storage denial.
+  }
+  return null;
+}
+
+/**
+ * Read and sanitize browser-local cross-ventilation favorites directly from
+ * `localStorage` without importing the Cross-Ventilation chunk.
+ */
+export function loadHouseCrossVentFavorites(
+  entryId: string | null | undefined,
+  storage?: HouseStorageReadLike | null,
+): HouseCrossVentFavorite[] {
+  const store = storage === undefined ? _safeBrowserReadStorage() : storage;
+  if (!store) return [];
+  let raw: string | null;
+  try {
+    raw = store.getItem(houseCrossVentFavoritesStorageKey(entryId));
+  } catch {
+    return [];
+  }
+  if (!raw) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  const out: HouseCrossVentFavorite[] = [];
+  const seenIds = new Set<string>();
+  for (const item of parsed) {
+    if (!_isPlainRecord(item)) continue;
+    const id = typeof item.id === "string" ? item.id.trim() : "";
+    const name =
+      typeof item.name === "string"
+        ? item.name.trim().slice(0, _CV_MAX_FAVORITE_NAME_LENGTH).trimEnd()
+        : "";
+    const supplyUnits = _normalizeFavoriteRefList(item.supply_units);
+    const supplyLower = new Set(supplyUnits.map((ref) => ref.toLowerCase()));
+    const extractUnits = _normalizeFavoriteRefList(item.extract_units).filter(
+      (ref) => !supplyLower.has(ref.toLowerCase()),
+    );
+    if (!id || seenIds.has(id) || !name || supplyUnits.length === 0 || extractUnits.length === 0) {
+      continue;
+    }
+    const airflow = _isFiniteNumber(item.airflow)
+      ? Math.min(_CV_MAX_AIRFLOW, Math.max(1, Math.round(item.airflow)))
+      : _CV_DEFAULT_AIRFLOW;
+    const balanceAirflow = typeof item.balance_airflow === "boolean" ? item.balance_airflow : true;
+    seenIds.add(id);
+    out.push({
+      id,
+      name,
+      supply_units: supplyUnits,
+      extract_units: extractUnits,
+      airflow,
+      balance_airflow: balanceAirflow,
+    });
+    if (out.length >= _CV_MAX_FAVORITES) break;
+  }
+  return out;
+}
+
+function _matchHouseUnitRef(unit: Readonly<HouseUnitSummaryPayload>, ref: string): boolean {
+  const cleaned = ref.trim();
+  if (!cleaned) return false;
+  if (unit.device_id && unit.device_id === cleaned) return true;
+  const lowered = cleaned.toLowerCase();
+  return unit.key.toLowerCase() === lowered || unit.name.toLowerCase() === lowered;
+}
+
+function _groupFitsBalancedTotal(capacities: readonly number[], total: number): boolean {
+  const count = capacities.length;
+  if (count === 0) return false;
+  const sortedDesc = [...capacities].sort((a, b) => b - a);
+  for (let rank = 0; rank < count; rank += 1) {
+    if (total > count * sortedDesc[rank] + rank) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Resolve a saved browser-local favorite against live house units and verify
+ * whether 1-tap `meltem_ventilation.set_cross_ventilation` is safe (all
+ * participating units present, online, non-frosted, non-overlapping, and within
+ * per-unit airflow capacity).
+ */
+export function resolveHouseCrossVentFavorite(
+  favorite: Readonly<HouseCrossVentFavorite>,
+  data: Readonly<HouseOverviewPayload>,
+): HouseCrossVentFavoriteResolution {
+  const empty: HouseCrossVentFavoriteResolution = {
+    canInvoke: false,
+    supplyDevices: [],
+    extractDevices: [],
+    participantCount: 0,
+  };
+  if (data.gateway_connected === false) return empty;
+
+  const frostedKeys = new Set<string>();
+  for (const alert of data.alerts) {
+    if (alert.code === "unit_frost" && alert.unit_key) {
+      frostedKeys.add(alert.unit_key);
+    }
+  }
+
+  const resolveSide = (
+    refs: readonly string[],
+  ): { readonly units: HouseUnitSummaryPayload[]; readonly complete: boolean } => {
+    const units: HouseUnitSummaryPayload[] = [];
+    const seenKeys = new Set<string>();
+    for (const ref of refs) {
+      const match = data.units.find((u) => _matchHouseUnitRef(u, ref));
+      if (!match) return { units: [], complete: false };
+      if (!seenKeys.has(match.key)) {
+        seenKeys.add(match.key);
+        units.push(match);
+      }
+    }
+    return { units, complete: units.length > 0 };
+  };
+
+  const supply = resolveSide(favorite.supply_units);
+  const extract = resolveSide(favorite.extract_units);
+  if (!supply.complete || !extract.complete) return empty;
+
+  const supplyKeySet = new Set(supply.units.map((u) => u.key));
+  if (extract.units.some((u) => supplyKeySet.has(u.key))) {
+    return empty;
+  }
+
+  const allParticipants = [...supply.units, ...extract.units];
+  const supplyDevices: string[] = [];
+  const extractDevices: string[] = [];
+  for (const unit of allParticipants) {
+    const deviceId = _cleanId(unit.device_id);
+    if (!unit.available || !deviceId || frostedKeys.has(unit.key)) {
+      return {
+        canInvoke: false,
+        supplyDevices: [],
+        extractDevices: [],
+        participantCount: allParticipants.length,
+      };
+    }
+    if (supplyKeySet.has(unit.key)) {
+      supplyDevices.push(deviceId);
+    } else {
+      extractDevices.push(deviceId);
+    }
+  }
+
+  const airflow = Math.max(1, Math.round(favorite.airflow));
+  const supplyCaps = supply.units.map((u) =>
+    _isFiniteNumber(u.max_airflow) ? Math.floor(u.max_airflow) : 0,
+  );
+  const extractCaps = extract.units.map((u) =>
+    _isFiniteNumber(u.max_airflow) ? Math.floor(u.max_airflow) : 0,
+  );
+
+  let fitsCapacity: boolean;
+  if (favorite.balance_airflow) {
+    const groupTotal = Math.max(supplyCaps.length, extractCaps.length) * airflow;
+    fitsCapacity =
+      _groupFitsBalancedTotal(supplyCaps, groupTotal) &&
+      _groupFitsBalancedTotal(extractCaps, groupTotal);
+  } else {
+    fitsCapacity =
+      supplyCaps.every((cap) => airflow <= cap) && extractCaps.every((cap) => airflow <= cap);
+  }
+
+  return {
+    canInvoke: fitsCapacity,
+    supplyDevices: fitsCapacity ? supplyDevices : [],
+    extractDevices: fitsCapacity ? extractDevices : [],
+    participantCount: allParticipants.length,
+  };
 }

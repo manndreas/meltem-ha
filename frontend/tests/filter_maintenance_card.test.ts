@@ -5,12 +5,13 @@ import {
   MeltemFilterMaintenanceCard,
 } from "../src/cards/filters/filter-maintenance-card.ts";
 import {
+  filterBadgeTone,
   filterBarPercent,
-  filterCardTone,
   filterUrgency,
   formatEstimatedDueDate,
   formatOperatingHoursYears,
   HOURS_PER_YEAR,
+  hasMixedFilterProfiles,
   summarizeFilters,
 } from "../src/cards/filters/filter-maintenance-logic.ts";
 import type { FilterMaintenancePayload } from "../src/generated/ws_types.ts";
@@ -77,8 +78,9 @@ describe("filter-maintenance-logic pure helpers", () => {
     }
   });
 
-  it("computes monotonic filter bar percentages from 0% new to 100% due", () => {
-    // Monotonic usage scale: 0% new (365d Meltem runtime cycle) -> 100% due (0d/due); null for unknown/unavailable.
+  it("computes remaining filter-life bar percentages for ok/soon and full alert bar for due", () => {
+    // Remaining-life scale: 100% fresh (365d cycle) -> shrinks toward 0% as due approaches;
+    // full-width 100% alert bar when due; null when unknown/unavailable.
     expect(filterBarPercent(makeFilter({ filter_change_due: true }))).toBe(100);
     expect(
       filterBarPercent(
@@ -90,31 +92,25 @@ describe("filter-maintenance-logic pure helpers", () => {
     expect(filterBarPercent(makeFilter({ days_until_filter_change: -0 }))).toBe(100);
     expect(filterBarPercent(makeFilter({ days_until_filter_change: 0 }))).toBe(100);
     expect(filterBarPercent(makeFilter({ days_until_filter_change: 0.4 }))).toBe(100);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 0.5 }))).toBe(100);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 1 }))).toBe(100);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 2 }))).toBe(99);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 15 }))).toBe(96);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 30 }))).toBe(92);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 30.4 }))).toBe(92);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 90 }))).toBe(75);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 180 }))).toBe(51);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 185 }))).toBe(49);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 363 }))).toBe(1);
-    expect(Object.is(filterBarPercent(makeFilter({ days_until_filter_change: 364 })), 0)).toBe(
+    expect(Object.is(filterBarPercent(makeFilter({ days_until_filter_change: 0.5 })), 0)).toBe(
       true,
     );
-    expect(Object.is(filterBarPercent(makeFilter({ days_until_filter_change: 365 })), 0)).toBe(
-      true,
-    );
-    expect(Object.is(filterBarPercent(makeFilter({ days_until_filter_change: 400 })), 0)).toBe(
-      true,
-    );
+    expect(Object.is(filterBarPercent(makeFilter({ days_until_filter_change: 1 })), 0)).toBe(true);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 2 }))).toBe(1);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 15 }))).toBe(4);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 30 }))).toBe(8);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 30.4 }))).toBe(8);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 90 }))).toBe(25);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 175 }))).toBe(48);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 180 }))).toBe(49);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 185 }))).toBe(51);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 363 }))).toBe(99);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 364 }))).toBe(100);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 365 }))).toBe(100);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 400 }))).toBe(100);
     expect(
-      Object.is(
-        filterBarPercent(makeFilter({ days_until_filter_change: Number.MAX_SAFE_INTEGER })),
-        0,
-      ),
-    ).toBe(true);
+      filterBarPercent(makeFilter({ days_until_filter_change: Number.MAX_SAFE_INTEGER })),
+    ).toBe(100);
     expect(filterBarPercent(makeFilter({ days_until_filter_change: null }))).toBeNull();
     expect(
       filterBarPercent(makeFilter({ available: false, days_until_filter_change: null })),
@@ -124,7 +120,7 @@ describe("filter-maintenance-logic pure helpers", () => {
     }
   });
 
-  it("summarizes filter urgency counts and maps aggregate card tones", () => {
+  it("summarizes filter urgency counts, maps header badge tones, and detects mixed profiles", () => {
     const mixedSummary = summarizeFilters([
       makeFilter({ filter_change_due: true }),
       makeFilter({ days_until_filter_change: 20 }),
@@ -134,48 +130,69 @@ describe("filter-maintenance-logic pure helpers", () => {
     ]);
     expect(mixedSummary).toEqual({ due: 1, soon: 1, ok: 1, unavailable: 1, unknown: 1, total: 5 });
 
-    expect(filterCardTone(mixedSummary)).toBe("red");
-    expect(filterCardTone(summarizeFilters([makeFilter({ days_until_filter_change: 22 })]))).toBe(
-      "amber",
+    expect(filterBadgeTone(mixedSummary)).toBe("error");
+    expect(filterBadgeTone(summarizeFilters([makeFilter({ days_until_filter_change: 22 })]))).toBe(
+      "warn",
     );
     expect(
-      filterCardTone(
+      filterBadgeTone(
         summarizeFilters([
           makeFilter({ days_until_filter_change: 22 }),
           makeFilter({ available: false, days_until_filter_change: null }),
         ]),
       ),
-    ).toBe("amber");
-    expect(filterCardTone(summarizeFilters([makeFilter({ days_until_filter_change: 120 })]))).toBe(
-      "green",
+    ).toBe("warn");
+    expect(filterBadgeTone(summarizeFilters([makeFilter({ days_until_filter_change: 120 })]))).toBe(
+      "primary",
     );
     expect(
-      filterCardTone(
+      filterBadgeTone(
         summarizeFilters([makeFilter({ available: false, days_until_filter_change: null })]),
       ),
-    ).toBe("grey");
+    ).toBe("off");
     expect(
-      filterCardTone(
+      filterBadgeTone(
         summarizeFilters([
           makeFilter({ days_until_filter_change: 120 }),
           makeFilter({ available: false, days_until_filter_change: null }),
         ]),
       ),
-    ).toBe("blue");
+    ).toBe("info");
     expect(
-      filterCardTone(
+      filterBadgeTone(
         summarizeFilters([
           makeFilter({ days_until_filter_change: 120 }),
           makeFilter({ available: true, days_until_filter_change: null }),
         ]),
       ),
-    ).toBe("blue");
+    ).toBe("info");
     expect(
-      filterCardTone(
+      filterBadgeTone(
         summarizeFilters([makeFilter({ available: true, days_until_filter_change: null })]),
       ),
-    ).toBe("blue");
-    expect(filterCardTone(summarizeFilters([]))).toBe("grey");
+    ).toBe("info");
+    expect(filterBadgeTone(summarizeFilters([]))).toBe("off");
+
+    expect(hasMixedFilterProfiles([])).toBe(false);
+    expect(hasMixedFilterProfiles([makeFilter({ profile_label: "M-WRG-II" })])).toBe(false);
+    expect(
+      hasMixedFilterProfiles([
+        makeFilter({ profile_label: "  M-WRG-II  " }),
+        makeFilter({ profile_label: "M-WRG-II" }),
+      ]),
+    ).toBe(false);
+    expect(
+      hasMixedFilterProfiles([
+        makeFilter({ profile_label: "M-WRG-II" }),
+        makeFilter({ profile_label: "   " }),
+      ]),
+    ).toBe(false);
+    expect(
+      hasMixedFilterProfiles([
+        makeFilter({ profile_label: "M-WRG-II (-FC)" }),
+        makeFilter({ profile_label: "M-WRG-S (-F)" }),
+      ]),
+    ).toBe(true);
   });
 
   it("formats estimated due dates with same-year vs cross-year precision and boundary guards", () => {
@@ -286,11 +303,11 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     fail = false;
     retryCard.shadowRoot?.querySelector<HTMLButtonElement>(".mv-error-box .mv-retry-btn")?.click();
     await vi.waitFor(() => {
-      expect(retryCard.shadowRoot?.querySelector(".mv-bordered-list")).not.toBeNull();
+      expect(retryCard.shadowRoot?.querySelector(".fm-filter-list")).not.toBeNull();
       expect(retryCard.shadowRoot?.querySelector(".mv-card-header")).toBeNull();
-      expect(retryCard.shadowRoot?.querySelector("ha-card")?.classList.contains("tone-red")).toBe(
-        true,
-      );
+      const postError = retryCard.shadowRoot?.querySelector('.fm-post-error[role="alert"]');
+      expect(postError).not.toBeNull();
+      expect(postError?.classList.contains("is-empty")).toBe(true);
     });
     expect(retryCard.hass).toBe(retryHass);
     expect(retryCall).toHaveBeenCalledTimes(2);
@@ -355,19 +372,24 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     expect(card.shadowRoot?.textContent).not.toContain("Modbus");
     expect(card.shadowRoot?.textContent).not.toContain("Gateway");
 
-    // Header badge reports 1 due with error tone; profile label is trimmed cleanly.
-    expect(card.shadowRoot?.querySelector("ha-card")?.classList.contains("tone-red")).toBe(true);
+    // Header badge reports 1 due with error icon badge & error chip; mixed profile labels stay visible and trimmed.
+    expect(card.shadowRoot?.querySelector(".mv-card-header h2.mv-card-title")).not.toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-icon-badge.is-error")).not.toBeNull();
     expect(
       card.shadowRoot?.querySelector(".mv-card-header .mv-chip.is-error")?.textContent,
     ).toContain("1 fällig");
-    expect(card.shadowRoot?.querySelector(".fm-profile-tag")?.textContent?.trim()).toBe(
-      "M-WRG-II (-F)",
+    const profileTags = Array.from(card.shadowRoot?.querySelectorAll(".fm-profile-tag") ?? []).map(
+      (el) => el.textContent?.trim(),
     );
+    expect(profileTags).toEqual(["M-WRG-II (-F)", "M-WRG-II (-FC)"]);
 
-    // Due badge & opt-in hours open each row's own entity IDs; DE grouping uses "." separator.
-    card.shadowRoot
-      ?.querySelector<HTMLButtonElement>('.fm-filter-status[data-urgency="due"]')
-      ?.click();
+    // Due row renders a semantic error pill; opt-in hours open each row's own entity IDs; DE grouping uses "." separator.
+    const duePill = card.shadowRoot?.querySelector<HTMLButtonElement>(
+      '.fm-filter-status[data-urgency="due"]',
+    );
+    expect(duePill?.classList.contains("mv-chip")).toBe(true);
+    expect(duePill?.classList.contains("is-error")).toBe(true);
+    duePill?.click();
     const hourLinks = card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".fm-meta-link") ?? [];
     expect(hourLinks).toHaveLength(2);
     expect(hourLinks[0]?.textContent?.trim()).toBe("Gerät 1.240\u00a0h");
@@ -375,15 +397,19 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     hourLinks[0]?.click();
     hourLinks[1]?.click();
 
-    // Non-due item includes DE countdown and server_now_utc-derived estimated due date (~May 2027).
-    const okChip = card.shadowRoot?.querySelector<HTMLButtonElement>(
+    // Healthy (ok) row renders clean 2-line right-aligned readout (no .mv-chip pill), still clickable for more-info.
+    const okReadout = card.shadowRoot?.querySelector<HTMLButtonElement>(
       '.fm-filter-status[data-urgency="ok"]',
     );
-    expect(okChip).not.toBeNull();
-    expect(okChip!.textContent).toContain("Noch 142\u00a0T.");
-    expect(okChip!.textContent).toContain("ca.");
-    expect(okChip!.textContent).toContain("2027");
-    okChip!.click();
+    expect(okReadout).not.toBeNull();
+    expect(okReadout!.classList.contains("fm-status-readout")).toBe(true);
+    expect(okReadout!.classList.contains("mv-chip")).toBe(false);
+    expect(okReadout!.querySelector(".fm-status-primary")?.textContent?.trim()).toBe(
+      "Noch 142\u00a0T.",
+    );
+    expect(okReadout!.querySelector(".fm-status-secondary")?.textContent).toContain("ca.");
+    expect(okReadout!.querySelector(".fm-status-secondary")?.textContent).toContain("2027");
+    okReadout!.click();
 
     expect(moreInfo.events.map((e) => e.entityId)).toEqual([
       "sensor.bath_filter_days",
@@ -441,7 +467,7 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     card.hass = hass;
 
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".mv-bordered-list")).not.toBeNull();
+      expect(card.shadowRoot?.querySelector(".fm-filter-list")).not.toBeNull();
     });
     expect(subscribeMessage).toHaveBeenCalledWith(expect.any(Function), {
       type: WS_FILTER_SUB_TYPE,
@@ -449,15 +475,18 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     });
     expect(subscriberCount()).toBe(1);
 
-    // Mixed unavailable + unknown -> blue tone + Waiting info chip, progressbars omit aria-valuenow.
-    expect(card.shadowRoot?.querySelector("ha-card")?.classList.contains("tone-blue")).toBe(true);
+    // Uniform profile across both rows omits repeated .fm-profile-tag elements.
+    expect(card.shadowRoot?.querySelectorAll(".fm-profile-tag")).toHaveLength(0);
+
+    // Mixed unavailable + unknown -> info icon badge + Waiting info chip, muted readouts (no colored pills), progressbars omit aria-valuenow.
+    expect(card.shadowRoot?.querySelector(".mv-icon-badge.is-info")).not.toBeNull();
     expect(
       card.shadowRoot?.querySelector(".mv-card-header .mv-chip.is-info")?.textContent,
     ).toContain("Waiting");
-    const statuses = Array.from(card.shadowRoot?.querySelectorAll(".fm-filter-status") ?? []).map(
-      (el) => el.textContent?.trim(),
-    );
-    expect(statuses).toEqual(["Unavailable", "Unknown"]);
+    const statusEls = Array.from(card.shadowRoot?.querySelectorAll(".fm-filter-status") ?? []);
+    expect(statusEls.map((el) => el.textContent?.trim())).toEqual(["Unavailable", "Unknown"]);
+    expect(statusEls.every((el) => el.classList.contains("fm-status-readout"))).toBe(true);
+    expect(statusEls.every((el) => !el.classList.contains("mv-chip"))).toBe(true);
     const bars = Array.from(card.shadowRoot?.querySelectorAll(".fm-bar-track") ?? []);
     expect(bars[0]?.hasAttribute("aria-valuenow")).toBe(false);
     expect(bars[1]?.hasAttribute("aria-valuenow")).toBe(false);
@@ -472,7 +501,7 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     expect(moreInfo.events.map((e) => e.entityId)).toEqual(["sensor.bed_days"]);
     moreInfo.clear();
 
-    // Push all-unavailable -> neutral Unavailable header pill + grey card tone.
+    // Push all-unavailable -> neutral Unavailable header pill + off icon badge.
     push(
       makePayload({
         filters: [
@@ -481,13 +510,13 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
       }),
     );
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector("ha-card")?.classList.contains("tone-grey")).toBe(true);
+      expect(card.shadowRoot?.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
       const chip = card.shadowRoot?.querySelector(".mv-card-header .mv-chip");
       expect(chip?.textContent).toContain("Unavailable");
       expect(chip?.className).not.toMatch(/\bis-(?:ok|warn|error|info)\b/);
     });
 
-    // Push partial OK (1/2 OK) -> blue tone + neutral header pill.
+    // Push partial OK (1/2 OK) -> info icon badge + neutral header pill.
     push(
       makePayload({
         filters: [
@@ -497,28 +526,29 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
       }),
     );
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector("ha-card")?.classList.contains("tone-blue")).toBe(true);
+      expect(card.shadowRoot?.querySelector(".mv-icon-badge.is-info")).not.toBeNull();
       const chip = card.shadowRoot?.querySelector(".mv-card-header .mv-chip");
       expect(chip?.textContent).toContain("1/2 OK");
       expect(chip?.className).not.toMatch(/\bis-(?:ok|warn|error|info)\b/);
     });
 
-    // Push due soon -> amber tone + warn header pill.
+    // Push due soon -> warn icon badge + warn header pill + warn row pill.
     push(
       makePayload({
         filters: [makeFilter({ days_until_filter_change: 18 })],
       }),
     );
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector("ha-card")?.classList.contains("tone-amber")).toBe(
-        true,
-      );
+      expect(card.shadowRoot?.querySelector(".mv-icon-badge.is-warn")).not.toBeNull();
       expect(
         card.shadowRoot?.querySelector(".mv-card-header .mv-chip.is-warn")?.textContent,
       ).toContain("1 due soon");
+      const soonPill = card.shadowRoot?.querySelector('.fm-filter-status[data-urgency="soon"]');
+      expect(soonPill?.classList.contains("mv-chip")).toBe(true);
+      expect(soonPill?.classList.contains("is-warn")).toBe(true);
     });
 
-    // Push all OK with > 1 year operating hours -> displays years with exact hours in title tooltip.
+    // Push all OK with > 1 year operating hours -> primary icon badge + displays years with exact hours in title tooltip.
     push(
       makePayload({
         filters: [
@@ -533,9 +563,9 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
       }),
     );
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector("ha-card")?.classList.contains("tone-green")).toBe(
-        true,
-      );
+      const iconBadge = card.shadowRoot?.querySelector(".mv-icon-badge");
+      expect(iconBadge).not.toBeNull();
+      expect(iconBadge?.className).not.toMatch(/\bis-(?:warn|error|info|off)\b/);
       const opBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(".fm-meta-link");
       expect(opBtn?.textContent?.trim()).toBe("Unit 3.8 yr");
       expect(opBtn?.getAttribute("title")).toBe("Unit 33,547 h");
@@ -546,16 +576,13 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     card.shadowRoot?.querySelector<HTMLButtonElement>(".fm-meta-link")?.click();
     expect(moreInfo.events.map((e) => e.entityId)).toEqual(["sensor.living_op"]);
 
-    // Push all OK -> green tone + ok header pill.
+    // Push all OK -> primary icon badge + ok header pill.
     push(
       makePayload({
         filters: [makeFilter({ days_until_filter_change: 120 })],
       }),
     );
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector("ha-card")?.classList.contains("tone-green")).toBe(
-        true,
-      );
       expect(
         card.shadowRoot?.querySelector(".mv-card-header .mv-chip.is-ok")?.textContent,
       ).toContain("All OK");
@@ -626,8 +653,11 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
       }),
     );
     await vi.waitFor(() => {
-      expect(fallbackCard.shadowRoot?.querySelector(".mv-bordered-list")).not.toBeNull();
+      expect(fallbackCard.shadowRoot?.querySelector(".fm-filter-list")).not.toBeNull();
     });
+    const postErrorLive = fallbackCard.shadowRoot?.querySelector('.fm-post-error[role="alert"]');
+    expect(postErrorLive).not.toBeNull();
+    expect(postErrorLive?.classList.contains("is-empty")).toBe(true);
     expect(callWS).toHaveBeenCalledTimes(1);
 
     // Unrelated entity state change must not trigger a spurious WS refresh.
@@ -653,7 +683,7 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
       expect(callWS).toHaveBeenCalledTimes(2);
     });
 
-    // Watched days_entity_id change triggers a refresh whose failure surfaces a post-load error banner.
+    // Watched days_entity_id change triggers a refresh whose failure populates the persistent alert region.
     shouldFailWs = true;
     fallbackCard.hass = {
       ...fallbackCard.hass,
@@ -663,9 +693,10 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
       },
     };
     await vi.waitFor(() => {
-      expect(
-        fallbackCard.shadowRoot?.querySelector(".fm-post-error .mv-error-box")?.textContent,
-      ).toContain("Filter refresh timeout");
+      expect(postErrorLive?.classList.contains("is-empty")).toBe(false);
+      expect(postErrorLive?.querySelector(".mv-error-box")?.textContent).toContain(
+        "Filter refresh timeout",
+      );
     });
     expect(callWS).toHaveBeenCalledTimes(3);
 
@@ -674,7 +705,8 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
       ?.querySelector<HTMLButtonElement>(".fm-post-error .mv-retry-btn")
       ?.click();
     await vi.waitFor(() => {
-      expect(fallbackCard.shadowRoot?.querySelector(".fm-post-error")).toBeNull();
+      expect(postErrorLive?.classList.contains("is-empty")).toBe(true);
+      expect(postErrorLive?.querySelector(".mv-error-box")).toBeNull();
     });
     expect(callWS).toHaveBeenCalledTimes(4);
   });
@@ -901,21 +933,37 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
           }),
           makeFilter({
             name: "Flagged Due",
+            profile_label: "M-WRG-S (-F)",
             available: true,
             filter_change_due: true,
             days_until_filter_change: 45,
+            days_entity_id: null,
+            filter_entity_id: null,
             operating_hours: null,
             fan_motor_hours: null,
             navigation_path: "room-slave-5",
           }),
           makeFilter({
             name: "Brand New",
+            profile_label: "M-WRG-II (-FC)",
             available: true,
             filter_change_due: false,
             days_until_filter_change: 365,
+            days_entity_id: null,
+            filter_entity_id: null,
             operating_hours: null,
             fan_motor_hours: null,
             navigation_path: "room-slave-6",
+          }),
+          makeFilter({
+            name: "Almost Due",
+            profile_label: "M-WRG-S (-F)",
+            available: true,
+            filter_change_due: false,
+            days_until_filter_change: 1,
+            operating_hours: null,
+            fan_motor_hours: null,
+            navigation_path: "room-slave-7",
           }),
           makeFilter({
             name: "   ",
@@ -926,7 +974,7 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
             fan_motor_hours: null,
             days_entity_id: "sensor.far_days",
             operating_hours_entity_id: "sensor.far_op",
-            navigation_path: "room-slave-7",
+            navigation_path: "room-slave-8",
           }),
         ],
       }),
@@ -934,10 +982,10 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
 
     card.hass = hass;
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelectorAll(".fm-filter-row")).toHaveLength(6);
+      expect(card.shadowRoot?.querySelectorAll(".fm-filter-row")).toHaveLength(7);
     });
 
-    const list = card.shadowRoot!.querySelector<HTMLElement>(".mv-bordered-list")!;
+    const list = card.shadowRoot!.querySelector<HTMLElement>(".fm-filter-list")!;
     expect(list.getAttribute("role")).toBe("list");
     const rows = Array.from(card.shadowRoot!.querySelectorAll<HTMLElement>(".fm-filter-row"));
     for (const row of rows) {
@@ -955,7 +1003,7 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     }
 
     // Row 0: NaN days + available -> Unknown (no "— d left", no estDate), non-finite/negative hours omitted,
-    // blank profile omitted, unsafe javascript: link blocked -> falls back to trimmed operating_hours_entity_id.
+    // blank profile omitted even in a mixed-profile install, unsafe javascript: link blocked -> falls back to trimmed operating_hours_entity_id.
     expect(rows[0].querySelector(".fm-profile-tag")).toBeNull();
     expect(rows[0].querySelector("a")).toBeNull();
     expect(rows[0].querySelector(".fm-filter-status")?.tagName).toBe("SPAN");
@@ -995,26 +1043,34 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     expect(row2FanBtn.hasAttribute("title")).toBe(false);
     row2FanBtn.click();
 
-    // Row 3: filter_change_due=true overrides positive days and omits estimated due date.
+    // Row 3: filter_change_due=true overrides positive days, renders static span pill when no entity IDs exist.
+    expect(rows[3].querySelector(".fm-filter-status")?.tagName).toBe("SPAN");
     expect(rows[3].querySelector(".fm-filter-status")?.textContent?.trim()).toBe("Change due");
     expect(rows[3].querySelector(".fm-bar-track")?.getAttribute("aria-valuenow")).toBe("100");
 
-    // Row 4: 365 days -> 0% usage preserves aria-valuenow="0" instead of omitting it.
-    expect(rows[4].querySelector(".fm-bar-track")?.getAttribute("aria-valuenow")).toBe("0");
+    // Row 4: 365 days -> 100% remaining filter life, static 2-line readout when no entity IDs exist.
+    expect(rows[4].querySelector(".fm-filter-status")?.tagName).toBe("SPAN");
+    expect(rows[4].querySelector(".fm-bar-track")?.getAttribute("aria-valuenow")).toBe("100");
     const row4Fill = rows[4].querySelector<HTMLElement>(".fm-bar-fill")!;
     expect(row4Fill.classList.contains("ok")).toBe(true);
-    expect(row4Fill.style.width).toBe("0%");
+    expect(row4Fill.style.width).toBe("100%");
 
-    // Row 5: overflowing finite days omits estimated date cleanly; blank name omits button aria-label
+    // Row 5: 1 day remaining -> 0% preserves aria-valuenow="0" instead of omitting it.
+    expect(rows[5].querySelector(".fm-bar-track")?.getAttribute("aria-valuenow")).toBe("0");
+    const row5Fill = rows[5].querySelector<HTMLElement>(".fm-bar-fill")!;
+    expect(row5Fill.classList.contains("soon")).toBe(true);
+    expect(row5Fill.style.width).toBe("0%");
+
+    // Row 6: overflowing finite days omits estimated date cleanly; blank name omits button aria-label
     // and falls back to the card title on the progressbar.
-    const row5StatusBtn = rows[5].querySelector<HTMLButtonElement>("button.fm-filter-status")!;
-    expect(row5StatusBtn.textContent?.trim()).not.toContain("·");
-    expect(row5StatusBtn.hasAttribute("aria-label")).toBe(false);
-    expect(rows[5].querySelector(".fm-bar-track")?.getAttribute("aria-label")).toBe(
+    const row6StatusBtn = rows[6].querySelector<HTMLButtonElement>("button.fm-filter-status")!;
+    expect(row6StatusBtn.querySelector(".fm-status-secondary")).toBeNull();
+    expect(row6StatusBtn.hasAttribute("aria-label")).toBe(false);
+    expect(rows[6].querySelector(".fm-bar-track")?.getAttribute("aria-label")).toBe(
       "Filter maintenance",
     );
-    const row5HourBtn = rows[5].querySelector<HTMLButtonElement>(".fm-meta-link")!;
-    expect(row5HourBtn.hasAttribute("aria-label")).toBe(false);
+    const row6HourBtn = rows[6].querySelector<HTMLButtonElement>(".fm-meta-link")!;
+    expect(row6HourBtn.hasAttribute("aria-label")).toBe(false);
 
     expect(moreInfo.events.map((e) => e.entityId)).toEqual([
       "sensor.nan_op",

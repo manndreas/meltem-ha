@@ -58,7 +58,20 @@ export const HOUSE_CARD_I18N = {
     "toast_house_off": "Turn-off command sent to all units",
     "toast_house_off_partial": "Turn-off command sent to {count}/{total} units",
     "toast_balanced_restored": "Balanced ventilation ({value} m³/h) sent to all units",
-    "toast_balanced_restored_partial": "Balanced ventilation ({value} m³/h) sent to {count}/{total} units"
+    "toast_balanced_restored_partial": "Balanced ventilation ({value} m³/h) sent to {count}/{total} units",
+    "preset_menu_label": "Preset",
+    "cross_vent_favorites_heading": "Saved favorites",
+    "cross_vent_open_studio_menu": "Open cross-ventilation studio",
+    "cross_vent_browser_local": "Saved in this browser",
+    "cross_vent_unbalanced_badge": "Unbalanced",
+    "intensive_partial_title": "Intensive active in {active} of {total} rooms",
+    "intensive_start_remaining": "Start remaining ({count})",
+    "intensive_stop_active": "Stop active ({count})",
+    "custom_imbalance_warning": "Unbalanced house airflow ({delta} m³/h). Check combustion appliances / flue safety.",
+    "custom_use_all_off": "Use “All off” to stop all units.",
+    "batch_progress": "Applying {done}/{total}…",
+    "retry_remaining": "Retry remaining",
+    "partial_totals_count": "{online}/{total}"
   },
   "de": {
     "title": "Gesamtlüftung",
@@ -113,7 +126,20 @@ export const HOUSE_CARD_I18N = {
     "toast_house_off": "Ausschaltbefehl an alle Geräte gesendet",
     "toast_house_off_partial": "Ausschaltbefehl an {count}/{total} Geräte gesendet",
     "toast_balanced_restored": "Ausgeglichene Lüftung ({value} m³/h) an alle Geräte gesendet",
-    "toast_balanced_restored_partial": "Ausgeglichene Lüftung ({value} m³/h) an {count}/{total} Geräte gesendet"
+    "toast_balanced_restored_partial": "Ausgeglichene Lüftung ({value} m³/h) an {count}/{total} Geräte gesendet",
+    "preset_menu_label": "Preset",
+    "cross_vent_favorites_heading": "Gespeicherte Favoriten",
+    "cross_vent_open_studio_menu": "Querlüftungs-Studio öffnen",
+    "cross_vent_browser_local": "In diesem Browser gespeichert",
+    "cross_vent_unbalanced_badge": "Unbalanciert",
+    "intensive_partial_title": "Intensiv in {active} von {total} Räumen aktiv",
+    "intensive_start_remaining": "Übrige starten ({count})",
+    "intensive_stop_active": "Aktive stoppen ({count})",
+    "custom_imbalance_warning": "Unausgeglichener Haus-Luftstrom ({delta} m³/h). Feuerstätten/Kamin beachten.",
+    "custom_use_all_off": "Zum Ausschalten aller Geräte „Alle aus“ nutzen.",
+    "batch_progress": "Wird angewendet {done}/{total}…",
+    "retry_remaining": "Verbleibende wiederholen",
+    "partial_totals_count": "{online}/{total}"
   }
 } as const;
 export type HouseCardI18nKey = keyof typeof HOUSE_CARD_I18N.en;

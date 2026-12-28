@@ -2,11 +2,14 @@
  * Lightweight, Shadow-DOM-local accessible Tooltip component (`<mv-tooltip>`).
  *
  * Features:
- * - Shadow-DOM-local `aria-describedby` linking trigger and tooltip bubble
+ * - Statically wired Shadow-DOM-local `aria-describedby` so screen readers
+ *   announce the tooltip description synchronously on focus
+ * - Genuine `>= 24×24px` DOM hitbox (`WCAG 2.2 SC 2.5.8`) around a compact
+ *   `18px` visual glyph badge
  * - Desktop hover + keyboard focus without state-machine collisions
  * - Touch/mobile tap toggle with `Escape`, `Tab`, and outside-tap dismiss
  * - Viewport horizontal clamping (`visualViewport`-aware) and automatic top/bottom flip
- * - Respects `prefers-reduced-motion` and WCAG 2.1 AA contrast & touch-target rules
+ * - Respects `prefers-reduced-motion` and WCAG 2.1 AA contrast rules
  */
 
 import { css, html, LitElement, nothing, type TemplateResult } from "lit";
@@ -42,6 +45,7 @@ export class MeltemTooltip extends LitElement {
         z-index: 50;
       }
 
+      /* Genuine >= 24×24px DOM hitbox (WCAG 2.2 SC 2.5.8) wrapping the visual 18px circle. */
       .mv-tip-btn {
         position: relative;
         appearance: none;
@@ -49,40 +53,47 @@ export class MeltemTooltip extends LitElement {
         align-items: center;
         justify-content: center;
         box-sizing: border-box;
-        min-width: var(--mv-tip-size, 18px);
-        height: var(--mv-tip-size, 18px);
+        min-width: var(--mv-tip-hit-size, 24px);
+        height: var(--mv-tip-hit-size, 24px);
         margin: 0;
-        padding: 0 2px;
+        padding: 0;
         margin-inline-start: var(--mv-tip-gap, 0px);
+        border: none;
         border-radius: var(--mv-radius-pill);
-        border: 1px solid var(--mv-border-strong);
-        background: var(--mv-surface-subtle);
+        background: transparent;
         color: var(--mv-subtle-muted);
         font-family: inherit;
-        font-size: var(--mv-tip-font-size, 12px);
-        font-weight: 700;
-        line-height: 1;
         cursor: help;
         touch-action: manipulation;
         transform: translateY(var(--mv-tip-offset-y, 0px));
+      }
+
+      .mv-tip-glyph {
+        box-sizing: border-box;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: var(--mv-tip-size, 18px);
+        height: var(--mv-tip-size, 18px);
+        padding: 0 2px;
+        border-radius: var(--mv-radius-pill);
+        border: 1px solid var(--mv-control-border);
+        background: var(--mv-surface-tonal);
+        color: var(--mv-subtle-muted);
+        font-size: var(--mv-tip-font-size, 12px);
+        font-weight: 700;
+        line-height: 1;
         transition:
           border-color var(--mv-dur-normal) var(--mv-ease-standard),
           color var(--mv-dur-normal) var(--mv-ease-standard),
           background-color var(--mv-dur-normal) var(--mv-ease-standard);
       }
 
-      /* Expand touch/pointer hit area to >= 29x29px (WCAG 2.5.8 >= 24px). */
-      .mv-tip-btn::after {
-        content: "";
-        position: absolute;
-        inset: -7px;
-      }
-
-      .mv-tip-btn:hover,
-      .mv-tip-btn[aria-expanded="true"] {
+      .mv-tip-btn:hover .mv-tip-glyph,
+      .mv-tip-btn[aria-expanded="true"] .mv-tip-glyph {
         border-color: var(--mv-primary-accent);
         color: var(--primary-text-color, #212121);
-        background: color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent);
+        background: var(--mv-active-fill);
       }
 
       .mv-tip-bubble {
@@ -93,11 +104,11 @@ export class MeltemTooltip extends LitElement {
         width: max-content;
         max-width: min(260px, 78vw, calc(100vw - 16px));
         padding: 8px 10px;
-        border-radius: 8px;
+        border-radius: var(--mv-radius-s);
         border: 1px solid var(--mv-border-strong);
         background: var(--mv-surface-card);
         color: var(--primary-text-color, #212121);
-        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+        box-shadow: var(--mv-shadow-popover);
         font-size: var(--mv-font-xs);
         font-weight: 400;
         line-height: 1.4;
@@ -158,7 +169,7 @@ export class MeltemTooltip extends LitElement {
 
       @media (prefers-reduced-motion: reduce) {
         .mv-tip-bubble,
-        .mv-tip-btn {
+        .mv-tip-glyph {
           transition: none;
         }
       }
@@ -475,7 +486,7 @@ export class MeltemTooltip extends LitElement {
         class="mv-tip-btn"
         aria-label=${this._accessibleLabel}
         aria-expanded=${this._open ? "true" : "false"}
-        aria-describedby=${this._open ? "mv-tip-bubble" : nothing}
+        aria-describedby="mv-tip-bubble"
         @mouseenter=${this._onMouseEnter}
         @mouseleave=${this._onMouseLeave}
         @focus=${this._onFocus}
@@ -483,13 +494,12 @@ export class MeltemTooltip extends LitElement {
         @keydown=${this._onTriggerKeyDown}
         @click=${this._onToggleClick}
       >
-        <slot>?</slot>
+        <span class="mv-tip-glyph"><slot>?</slot></span>
       </button>
       <span
         id="mv-tip-bubble"
         class="mv-tip-bubble is-${pos} ${this._open ? "is-open" : ""}"
         role="tooltip"
-        aria-hidden=${this._open ? "false" : "true"}
         @mouseenter=${this._onMouseEnter}
         @mouseleave=${this._onMouseLeave}
       >

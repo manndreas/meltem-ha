@@ -1,7 +1,8 @@
 /**
  * Shared Lit chrome templates for Meltem Modbus Lovelace cards
- * (loading skeleton, empty state, error/dismissible banners, card chrome guard,
- * card headers, alert rows, polymorphic entity chips, and external links).
+ * (loading skeleton, empty state, persistent live regions, error/dismissible
+ * banners, card chrome guard, card headers with tinted icon badges, alert rows,
+ * polymorphic entity chips, accessible dropdown menus, and external links).
  */
 
 import { html, nothing, type TemplateResult } from "lit";
@@ -10,7 +11,10 @@ import { COMMON_UI_I18N } from "../generated/i18n/common.ts";
 import type { AlertSeverity } from "../types.ts";
 import { type ChipTone, dispatchMoreInfo, resolveCardLabels } from "./shared.ts";
 
-export type ChipToneOption = ChipTone | "subtle" | "muted";
+export type ChipToneOption = ChipTone | "subtle" | "muted" | "intensive";
+
+export type IconBadgeTone =
+  "primary" | "fan" | "ok" | "info" | "warn" | "error" | "intensive" | "off";
 
 const _CHIP_TONE_CLASSES: Readonly<Record<Exclude<ChipToneOption, "neutral">, string>> = {
   ok: " is-ok",
@@ -19,6 +23,17 @@ const _CHIP_TONE_CLASSES: Readonly<Record<Exclude<ChipToneOption, "neutral">, st
   info: " is-info",
   subtle: " is-subtle",
   muted: " is-muted",
+  intensive: " is-intensive",
+};
+
+const _ICON_BADGE_TONE_CLASSES: Readonly<Record<Exclude<IconBadgeTone, "primary">, string>> = {
+  fan: " is-fan",
+  ok: " is-ok",
+  info: " is-info",
+  warn: " is-warn",
+  error: " is-error",
+  intensive: " is-intensive",
+  off: " is-off",
 };
 
 const _DEFAULT_EMPTY_ICON = "mdi:information-outline";
@@ -59,15 +74,57 @@ export function chipToneClass(tone: ChipToneOption | "" | null | undefined): str
   return _CHIP_TONE_CLASSES[normalized as Exclude<ChipToneOption, "neutral">];
 }
 
-/** Render an accessible error box (`role="alert"`) with an optional retry button. */
+/** Map an icon-badge tone to its CSS modifier class (`""` for primary or unknown values). */
+export function iconBadgeToneClass(tone: IconBadgeTone | "" | null | undefined): string {
+  if (typeof tone !== "string") return "";
+  const normalized = tone.trim();
+  if (!Object.hasOwn(_ICON_BADGE_TONE_CLASSES, normalized)) return "";
+  return _ICON_BADGE_TONE_CLASSES[normalized as Exclude<IconBadgeTone, "primary">];
+}
+
+export interface LiveRegionOptions {
+  readonly content: TemplateResult | typeof nothing | null | undefined;
+  readonly role?: "alert" | "status" | null;
+  readonly politeness?: "polite" | "assertive" | "off";
+  readonly atomic?: boolean;
+  readonly extraClass?: string | null;
+}
+
+/**
+ * Render a persistent `.mv-live-region` container that stays mounted in the DOM
+ * (occupying 0px via `.is-empty` when empty) so assistive technologies receive
+ * dynamic announcements reliably without mounting live regions cold.
+ */
+export function renderLiveRegion(opts: LiveRegionOptions): TemplateResult {
+  const hasContent = Boolean(opts.content && opts.content !== nothing);
+  const extraClass = opts.extraClass?.trim() || "";
+  const classes = ["mv-live-region"];
+  if (extraClass) classes.push(extraClass);
+  if (!hasContent) classes.push("is-empty");
+  const role = opts.role === undefined ? "alert" : opts.role;
+  const politeness = opts.politeness ?? (role === "alert" ? "assertive" : "polite");
+  return html`
+    <div
+      class=${classes.join(" ")}
+      role=${role || nothing}
+      aria-live=${politeness}
+      aria-atomic=${opts.atomic === false ? "false" : "true"}
+    >
+      ${hasContent ? opts.content : nothing}
+    </div>
+  `;
+}
+
+/** Render an accessible error box (`role="alert"` by default) with an optional retry button. */
 export function renderErrorBox(
   message: string,
   retryLabel?: string | null,
   onRetry?: (() => void) | null,
+  role: string | null = "alert",
 ): TemplateResult | typeof nothing {
   return _renderErrorBox(
     message,
-    "alert",
+    role,
     onRetry
       ? html`
           <button type="button" class="mv-retry-btn" @click=${onRetry}>
@@ -91,21 +148,31 @@ export function renderDismissibleErrorBox(
   role: string | null = "alert",
 ): TemplateResult | typeof nothing {
   const action = onDismiss
-    ? html`<button type="button" class="mv-retry-btn" @click=${onDismiss}>${
+    ? html`<button type="button" class="mv-retry-btn" @click=${onDismiss}><span>${
         closeLabel?.trim() || COMMON_UI_I18N.en.close
-      }</button>`
+      }</span></button>`
     : nothing;
   return _renderErrorBox(message, role, action);
 }
 
-/** Render an inline post-load error banner when a refresh fails after initial data loaded. */
+/**
+ * Render an inline post-load error banner inside a persistent `.mv-live-region`
+ * when a refresh fails after initial data loaded so dynamic errors never mount
+ * their ARIA live region cold.
+ */
 export function renderPostLoadErrorBanner(
   error: string | null | undefined,
   retryLabel?: string | null,
   onRetry?: (() => void) | null,
+  extraClass?: string | null,
 ): TemplateResult | typeof nothing {
-  if (!error) return nothing;
-  return renderErrorBox(error, retryLabel, onRetry);
+  const content = error ? renderErrorBox(error, retryLabel, onRetry, null) : nothing;
+  return renderLiveRegion({
+    content,
+    role: "alert",
+    politeness: "assertive",
+    extraClass,
+  });
 }
 
 /** Render a calm empty-state status message with a decorative MDI icon. */
@@ -201,27 +268,48 @@ export function renderCardChromeState(opts: CardChromeStateOptions): TemplateRes
 
 export interface CardHeaderOptions {
   readonly icon?: string | null;
+  /** Semantic tone for the circular 36×36px icon badge (`"primary"` by default). */
+  readonly badgeTone?: IconBadgeTone | "" | null;
+  /** Optional custom icon template rendered inside the circular icon badge (e.g. fan rotor). */
+  readonly iconContent?: TemplateResult | typeof nothing | null;
   readonly title: string;
+  /** Optional chip/badge rendered beside the heading (kept outside `<h2>` for clean landmark semantics). */
   readonly titleSuffix?: TemplateResult | typeof nothing | null;
   readonly trailing?: TemplateResult | typeof nothing | null;
-  /** Render the title wrapper as a semantic `<h2>` instead of a `<div>`. */
+  /** Render the title as a semantic `<h2>` landmark (defaults to `true`). */
   readonly heading?: boolean;
 }
 
-/** Render a standard Tier-0 `.mv-card-header` bar. */
+/** Render a standard Material 3 `.mv-card-header` bar with a circular tinted icon badge and `<h2>` landmark. */
 export function renderCardHeader(opts: CardHeaderOptions): TemplateResult {
   const icon = opts.icon?.trim() || "";
   const title = opts.title.trim();
   const hasSuffix = Boolean(opts.titleSuffix && opts.titleSuffix !== nothing);
-  const titleBody = html`
-    ${icon ? html`<ha-icon icon=${icon} aria-hidden="true"></ha-icon>` : nothing}
-    ${title ? html`<span>${title}</span>` : nothing}
-    ${hasSuffix ? opts.titleSuffix : nothing}
-  `;
-  const useHeading = opts.heading === true && (Boolean(title) || hasSuffix);
+  const hasCustomIcon = Boolean(opts.iconContent && opts.iconContent !== nothing);
+  const badgeToneCls = iconBadgeToneClass(opts.badgeTone);
+
+  let iconNode: TemplateResult | typeof nothing = nothing;
+  if (hasCustomIcon) {
+    iconNode = html`<span class="mv-icon-badge${badgeToneCls}" aria-hidden="true">${opts.iconContent}</span>`;
+  } else if (icon) {
+    iconNode = html`<span class="mv-icon-badge${badgeToneCls}" aria-hidden="true"><ha-icon icon=${icon} aria-hidden="true"></ha-icon></span>`;
+  }
+
+  const useHeading = opts.heading !== false && Boolean(title);
+  let titleNode: TemplateResult | typeof nothing = nothing;
+  if (useHeading) {
+    titleNode = html`<h2 class="mv-card-title"><span>${title}</span></h2>`;
+  } else if (title) {
+    titleNode = html`<div class="mv-card-title"><span>${title}</span></div>`;
+  }
+
   return html`
     <div class="mv-card-header">
-      ${useHeading ? html`<h2 class="mv-card-title">${titleBody}</h2>` : html`<div class="mv-card-title">${titleBody}</div>`}
+      <div class="mv-card-header-start">
+        ${iconNode}
+        ${titleNode}
+        ${hasSuffix ? opts.titleSuffix : nothing}
+      </div>
       ${opts.trailing ?? nothing}
     </div>
   `;
@@ -350,6 +438,201 @@ export function renderEntityChip(host: EventTarget, opts: EntityChipOptions): Te
     <span class=${cls} title=${title || nothing}>
       ${inner}
     </span>
+  `;
+}
+
+export interface MenuKeydownOptions {
+  /** Menu container element holding focusable items (defaults to `ev.currentTarget`). */
+  readonly container?: ParentNode | null;
+  /** CSS selector matching menu items (defaults to `".mv-menu-item"`). */
+  readonly itemSelector?: string;
+  /** Called when `Escape` or `Tab` closes the menu. */
+  readonly onClose?: (() => void) | null;
+  /** Optional trigger button to restore focus to on `Escape`. */
+  readonly restoreFocusTo?: HTMLElement | null;
+}
+
+function _isEnabledMenuItem(el: HTMLElement): boolean {
+  if (el.hidden) return false;
+  if ((el as HTMLButtonElement).disabled) return false;
+  if (el.getAttribute("aria-disabled") === "true") return false;
+  return typeof el.focus === "function";
+}
+
+function _resolveActiveElement(container: ParentNode): Element | null {
+  if ("getRootNode" in container && typeof container.getRootNode === "function") {
+    const root = container.getRootNode();
+    if (root && "activeElement" in root) {
+      const rootActive = (root as Document | ShadowRoot).activeElement;
+      if (rootActive) return rootActive;
+    }
+  }
+  return typeof document !== "undefined" ? document.activeElement : null;
+}
+
+/**
+ * Reusable WAI-ARIA dropdown menu keyboard handler supporting `ArrowDown`,
+ * `ArrowUp`, `Home`, `End` (wrapping across enabled items), `Escape` (close +
+ * focus restoration), and `Tab` (close without trapping focus).
+ */
+export function handleMenuKeydown(ev: KeyboardEvent, opts: MenuKeydownOptions = {}): boolean {
+  if (ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey) return false;
+
+  if (ev.key === "Escape") {
+    if (ev.defaultPrevented || ev.shiftKey) return false;
+    ev.preventDefault();
+    ev.stopPropagation();
+    opts.onClose?.();
+    opts.restoreFocusTo?.focus?.();
+    return true;
+  }
+
+  if (ev.key === "Tab") {
+    opts.onClose?.();
+    return true;
+  }
+
+  if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp" && ev.key !== "Home" && ev.key !== "End") {
+    return false;
+  }
+
+  const container =
+    opts.container ??
+    (ev.currentTarget && "querySelectorAll" in ev.currentTarget
+      ? (ev.currentTarget as ParentNode)
+      : null);
+  if (!container) return false;
+
+  const selector = opts.itemSelector?.trim() || ".mv-menu-item";
+  const items = Array.from(container.querySelectorAll<HTMLElement>(selector)).filter(
+    _isEnabledMenuItem,
+  );
+  if (items.length === 0) return false;
+
+  const activeEl = _resolveActiveElement(container);
+  const currentIdx = activeEl ? items.indexOf(activeEl as HTMLElement) : -1;
+
+  let nextIdx: number;
+  if (ev.key === "Home") {
+    nextIdx = 0;
+  } else if (ev.key === "End") {
+    nextIdx = items.length - 1;
+  } else if (ev.key === "ArrowDown") {
+    nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % items.length;
+  } else {
+    nextIdx = currentIdx < 0 ? items.length - 1 : (currentIdx - 1 + items.length) % items.length;
+  }
+
+  ev.preventDefault();
+  ev.stopPropagation();
+  items[nextIdx].focus();
+  return true;
+}
+
+export interface MenuItemOption {
+  readonly label: string;
+  readonly icon?: string | null;
+  readonly meta?: string | null;
+  readonly active?: boolean;
+  readonly disabled?: boolean;
+  readonly role?: "menuitem" | "menuitemradio" | "menuitemcheckbox";
+  readonly href?: string | null;
+  readonly onSelect?: ((ev: Event) => void) | null;
+  readonly extraClass?: string | null;
+}
+
+export interface MenuPanelOptions {
+  readonly open: boolean;
+  readonly items: readonly (MenuItemOption | "divider")[];
+  readonly ariaLabel?: string | null;
+  readonly labelledBy?: string | null;
+  readonly align?: "start" | "end";
+  readonly footer?: TemplateResult | typeof nothing | null;
+  readonly extraClass?: string | null;
+  readonly onClose?: (() => void) | null;
+  readonly restoreFocusTo?: HTMLElement | null;
+}
+
+function _normalizeSafeMenuHref(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string" || _EXT_URL_CONTROL_RE.test(raw)) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return trimmed;
+  return _normalizeSafeExternalUrl(trimmed);
+}
+
+/**
+ * Render an accessible Material 3 dropdown `.mv-menu-panel` with keyboard
+ * navigation, semantic dividers (`<hr aria-hidden="true">`), and optional footer.
+ */
+export function renderMenuPanel(opts: MenuPanelOptions): TemplateResult | typeof nothing {
+  if (!opts.open) return nothing;
+  const panelClasses = ["mv-menu-panel"];
+  if (opts.align === "start") panelClasses.push("is-align-start");
+  const extraClass = opts.extraClass?.trim() || "";
+  if (extraClass) panelClasses.push(extraClass);
+  const ariaLabel = opts.ariaLabel?.trim() || "";
+  const labelledBy = opts.labelledBy?.trim() || "";
+  const hasFooter = Boolean(opts.footer && opts.footer !== nothing);
+
+  return html`
+    <div
+      class=${panelClasses.join(" ")}
+      role="menu"
+      aria-label=${ariaLabel || nothing}
+      aria-labelledby=${labelledBy || nothing}
+      @keydown=${(ev: KeyboardEvent) =>
+        handleMenuKeydown(ev, { onClose: opts.onClose, restoreFocusTo: opts.restoreFocusTo })}
+    >
+      ${opts.items.map((entry) => {
+        if (entry === "divider") {
+          return html`<hr class="mv-menu-divider" aria-hidden="true" />`;
+        }
+        const label = entry.label.trim();
+        if (!label) return nothing;
+        const icon = entry.icon?.trim() || "";
+        const meta = entry.meta?.trim() || "";
+        const itemRole = entry.role ?? (entry.active !== undefined ? "menuitemradio" : "menuitem");
+        const isCheckable = itemRole === "menuitemradio" || itemRole === "menuitemcheckbox";
+        const itemClasses = ["mv-menu-item"];
+        if (entry.active) itemClasses.push("is-active");
+        const itemExtra = entry.extraClass?.trim() || "";
+        if (itemExtra) itemClasses.push(itemExtra);
+
+        const body = html`
+          ${icon ? html`<ha-icon icon=${icon} aria-hidden="true"></ha-icon>` : nothing}
+          <span>${label}</span>
+          ${meta ? html`<span class="mv-menu-item-meta">${meta}</span>` : nothing}
+        `;
+        const safeHref = _normalizeSafeMenuHref(entry.href);
+        if (safeHref && !entry.disabled) {
+          return html`
+            <a
+              class=${itemClasses.join(" ")}
+              role=${itemRole}
+              href=${safeHref}
+              aria-checked=${isCheckable ? (entry.active ? "true" : "false") : nothing}
+              @click=${entry.onSelect ?? nothing}
+            >
+              ${body}
+            </a>
+          `;
+        }
+        return html`
+          <button
+            type="button"
+            class=${itemClasses.join(" ")}
+            role=${itemRole}
+            aria-checked=${isCheckable ? (entry.active ? "true" : "false") : nothing}
+            ?disabled=${Boolean(entry.disabled)}
+            @click=${entry.onSelect ?? nothing}
+          >
+            ${body}
+          </button>
+        `;
+      })}
+      ${hasFooter ? html`<div class="mv-menu-footer">${opts.footer}</div>` : nothing}
+    </div>
   `;
 }
 

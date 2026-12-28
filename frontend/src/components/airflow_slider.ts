@@ -1,12 +1,14 @@
 /**
- * Tactile native-m³/h Airflow Slider (`<mv-airflow-slider>`).
+ * Tactile native-m³/h Material 3 Airflow Slider (`<mv-airflow-slider>`).
  *
  * Designed specifically for Meltem Modbus units:
+ * - Material 3 / Home Assistant recessed borderless track with solid fill and
+ *   inset vertical pill indicator over a transparent native `<input type="range">`
  * - Updates preview state smoothly during drag (`airflow-preview`) without
- *   flooding the 19200-baud Modbus bus
- * - Commits once on pointer release or keyboard change (`airflow-commit`)
- * - Optionally displays a contrasting measured-airflow marker on the track
- *   when actual flow differs from the active target
+ *   flooding the 19200-baud Modbus / 868.3 MHz RF bus
+ * - Commits once on pointer release or debounced keyboard change (`airflow-commit`)
+ * - Displays a contrasting measured-airflow marker on the track when actual
+ *   flow diverges from the active target (`>= 2 m³/h`)
  */
 
 import { css, html, LitElement, nothing, type TemplateResult } from "lit";
@@ -16,8 +18,9 @@ import { defineElementOnce } from "../registry.ts";
 import { unrefTimer } from "../shared/timer.ts";
 import { MV_TOKENS } from "../styles/tokens.ts";
 
-const _KEYBOARD_COMMIT_DELAY_MS = 400;
-const _MEASURED_MARKER_MIN_DELTA = 5;
+/* Coalesce keyboard arrow stepping to protect the 868.3 MHz RF / Modbus bus. */
+const _KEYBOARD_COMMIT_DELAY_MS = 750;
+const _MEASURED_MARKER_MIN_DELTA = 2;
 const _SLIDER_STEP_KEYS = new Set([
   "ArrowLeft",
   "ArrowRight",
@@ -30,14 +33,6 @@ const _SLIDER_STEP_KEYS = new Set([
 ]);
 
 export type AirflowSliderTone = "balanced" | "supply" | "extract" | "intensive";
-
-function _innerTrackPos(frac: number): string {
-  return `calc((100% - var(--mv-thumb-w)) * ${frac.toFixed(6)} + var(--mv-thumb-w) / 2)`;
-}
-
-function _outerTrackPos(frac: number): string {
-  return `calc((100% - var(--mv-thumb-w) - 2px) * ${frac.toFixed(6)} + var(--mv-thumb-w) / 2 + 1px)`;
-}
 
 export class MeltemAirflowSlider extends LitElement {
   static override styles = [
@@ -53,7 +48,6 @@ export class MeltemAirflowSlider extends LitElement {
         display: flex;
         flex-direction: column;
         gap: 2px;
-        --mv-thumb-w: var(--mv-thumb-width, 18px);
       }
 
       .mv-track-outer {
@@ -67,12 +61,12 @@ export class MeltemAirflowSlider extends LitElement {
         display: inline-flex;
         align-items: center;
         gap: 5px;
-        padding: 4px 8px 2px;
-        border-radius: var(--mv-radius-s, 6px);
-        border: 1px solid var(--mv-border-strong);
+        padding: 4px 9px;
+        border-radius: var(--mv-radius-s);
+        border: 1px solid var(--mv-control-border);
         background: var(--mv-surface-card);
-        color: var(--primary-text-color);
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+        color: var(--primary-text-color, #212121);
+        box-shadow: var(--mv-shadow-popover);
         font-size: var(--mv-font-xs);
         font-weight: 700;
         line-height: 1.2;
@@ -94,13 +88,13 @@ export class MeltemAirflowSlider extends LitElement {
       .mv-track-shell {
         box-sizing: border-box;
         position: relative;
-        height: var(--mv-slider-height, 40px);
-        border-radius: var(--mv-track-radius, var(--mv-radius-m, 10px));
-        background: var(--mv-surface-subtle);
-        border: 1px solid var(--mv-divider);
+        height: var(--mv-slider-height, 36px);
+        border-radius: var(--mv-track-radius, var(--mv-radius-m));
+        background: var(--mv-surface-recessed);
+        border: none;
         overflow: hidden;
         --mv-hatch-angle: -45deg;
-        --mv-slider-fill-accent: var(--primary-color, #03a9f4);
+        --mv-slider-fill: var(--mv-slider-fill-balanced);
         --mv-slider-accent: var(--mv-primary-accent);
       }
 
@@ -109,22 +103,18 @@ export class MeltemAirflowSlider extends LitElement {
       }
 
       .mv-track-shell.tone-supply {
-        --mv-slider-fill-accent: var(--mv-supply-color, #0288d1);
+        --mv-slider-fill: var(--mv-slider-fill-supply);
         --mv-slider-accent: var(--mv-supply-accent);
       }
 
       .mv-track-shell.tone-extract {
-        --mv-slider-fill-accent: var(--mv-extract-color, #f57c00);
+        --mv-slider-fill: var(--mv-slider-fill-extract);
         --mv-slider-accent: var(--mv-extract-accent);
       }
 
       .mv-track-shell.tone-intensive {
-        --mv-slider-fill-accent: var(--mv-intensive-color, #ef6c00);
-        --mv-slider-accent: color-mix(
-          in srgb,
-          var(--mv-intensive-color, #ef6c00) 76%,
-          var(--primary-text-color, #212121)
-        );
+        --mv-slider-fill: var(--mv-slider-fill-intensive);
+        --mv-slider-accent: var(--mv-intensive-accent);
       }
 
       .mv-track-shell.is-disabled {
@@ -136,53 +126,70 @@ export class MeltemAirflowSlider extends LitElement {
         outline-offset: 2px;
       }
 
+      /* Solid Material 3 fill with 16px floor when value > min so the 4px inset pill never spills out. */
       .mv-fill {
         box-sizing: border-box;
         position: absolute;
         inset-block: 0;
         inset-inline-start: 0;
-        width: calc(
-          (100% - var(--mv-thumb-w)) * var(--mv-fill-frac, 0) + var(--mv-thumb-w) / 2 + 1px
-        );
-        background: color-mix(in srgb, var(--mv-slider-fill-accent) 26%, transparent);
-        border-inline-end: 2px solid var(--mv-slider-accent);
+        width: max(16px, calc(var(--mv-fill-frac, 0) * 100%));
+        border-radius: inherit;
+        background-color: var(--mv-slider-fill);
         pointer-events: none;
         transition: width 0.08s ease;
       }
 
       .mv-fill.is-at-min {
         width: 0;
-        border-inline-end-width: 0;
+        min-width: 0;
       }
 
       .mv-fill.is-at-max {
         width: 100%;
-        border-inline-end-width: 0;
       }
 
       .mv-track-shell.is-dragging .mv-fill {
         transition: none;
       }
 
+      /* Unmistakable diagonal hatching over solid fill for sensor-controlled auto modes. */
       .mv-track-shell.is-auto .mv-fill {
-        background: repeating-linear-gradient(
+        background-image: repeating-linear-gradient(
           var(--mv-hatch-angle),
-          color-mix(in srgb, var(--mv-slider-fill-accent) 22%, transparent) 0 5px,
-          color-mix(in srgb, var(--mv-slider-fill-accent) 8%, transparent) 5px 10px
+          transparent 0 6px,
+          rgba(255, 255, 255, 0.28) 6px 11px
         );
-        border-inline-end-style: dashed;
       }
 
-      .mv-track-shell.is-auto .mv-range-input::-webkit-slider-thumb {
-        background: var(--mv-surface-card);
-        border: 2.5px solid var(--mv-slider-accent);
-        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);
+      /* Slim 4px vertical pill inset 6px inside the trailing edge of the active fill. */
+      .mv-handle {
+        box-sizing: border-box;
+        position: absolute;
+        top: 50%;
+        inset-inline-start: max(6px, calc(var(--mv-fill-frac, 0) * 100% - 10px));
+        width: 4px;
+        height: 18px;
+        border-radius: var(--mv-radius-pill);
+        background: #ffffff;
+        box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.22);
+        transform: translateY(-50%);
+        pointer-events: none;
+        z-index: 2;
+        transition:
+          inset-inline-start 0.08s ease,
+          height var(--mv-dur-fast) var(--mv-ease-standard),
+          background-color var(--mv-dur-fast) var(--mv-ease-standard);
       }
 
-      .mv-track-shell.is-auto .mv-range-input::-moz-range-thumb {
-        background: var(--mv-surface-card);
-        border: 2.5px solid var(--mv-slider-accent);
-        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);
+      .mv-handle.is-at-min {
+        inset-inline-start: 6px;
+        background: var(--mv-subtle-muted);
+        box-shadow: none;
+      }
+
+      .mv-track-shell.is-dragging .mv-handle {
+        height: 22px;
+        transition: height var(--mv-dur-fast) var(--mv-ease-standard);
       }
 
       .mv-soft-limit-zone {
@@ -191,7 +198,7 @@ export class MeltemAirflowSlider extends LitElement {
         inset-inline-end: 0;
         background: repeating-linear-gradient(
           var(--mv-hatch-angle),
-          color-mix(in srgb, var(--warning-color, #ffa600) 14%, transparent) 0 4px,
+          color-mix(in srgb, var(--warning-color, #ffa600) 20%, transparent) 0 4px,
           transparent 4px 8px
         );
         border-inline-start: 1.5px dashed var(--mv-warn-accent);
@@ -201,6 +208,10 @@ export class MeltemAirflowSlider extends LitElement {
 
       .mv-track-shell.is-pending .mv-fill {
         animation: mv-slider-pending 1.2s ease-in-out infinite;
+      }
+
+      .mv-track-shell.is-pending.is-paused .mv-fill {
+        animation-play-state: paused;
       }
 
       @keyframes mv-slider-pending {
@@ -213,14 +224,16 @@ export class MeltemAirflowSlider extends LitElement {
         }
       }
 
+      /* Contrasting halo ensures >= 4.5:1 visibility over both solid Material 3 fill and recessed track. */
       .mv-measured-marker {
+        box-sizing: border-box;
         position: absolute;
         top: 50%;
-        width: 8px;
-        height: 8px;
+        width: 10px;
+        height: 10px;
         border-radius: 50%;
         transform: translate(-50%, -50%);
-        background: var(--primary-text-color);
+        background: var(--primary-text-color, #212121);
         border: 2px solid var(--mv-surface-card);
         box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
         pointer-events: none;
@@ -261,30 +274,25 @@ export class MeltemAirflowSlider extends LitElement {
         border: none;
       }
 
+      /* Keep native thumb transparent while preserving native pointer/touch/keyboard/SR interaction. */
       .mv-range-input::-webkit-slider-thumb {
         box-sizing: border-box;
         appearance: none;
         -webkit-appearance: none;
-        width: var(--mv-thumb-w);
-        height: var(--mv-thumb-height, 26px);
-        border-radius: var(--mv-thumb-radius, 6px);
-        background: var(--mv-slider-accent);
+        width: 16px;
+        height: 100%;
         border: 0;
-        box-shadow:
-          0 0 0 1.5px var(--mv-surface-card),
-          0 1px 4px rgba(0, 0, 0, 0.32);
+        background: transparent;
+        box-shadow: none;
       }
 
       .mv-range-input::-moz-range-thumb {
         box-sizing: border-box;
-        width: var(--mv-thumb-w);
-        height: var(--mv-thumb-height, 26px);
-        border-radius: var(--mv-thumb-radius, 6px);
-        background: var(--mv-slider-accent);
+        width: 16px;
+        height: 100%;
         border: 0;
-        box-shadow:
-          0 0 0 1.5px var(--mv-surface-card),
-          0 1px 4px rgba(0, 0, 0, 0.32);
+        background: transparent;
+        box-shadow: none;
       }
 
       .mv-ticks {
@@ -304,9 +312,9 @@ export class MeltemAirflowSlider extends LitElement {
         min-width: 24px;
         min-height: 24px;
         margin: 0;
-        padding: 3px 4px 1px;
+        padding: 2px 4px;
         border: none;
-        border-radius: var(--mv-radius-s, 6px);
+        border-radius: var(--mv-radius-s);
         background: transparent;
         color: var(--mv-subtle-muted);
         font-family: inherit;
@@ -324,11 +332,11 @@ export class MeltemAirflowSlider extends LitElement {
 
       .mv-tick:hover:not(:disabled) {
         color: var(--mv-primary-ink);
-        background: var(--mv-hover-bg);
+        background: var(--mv-state-hover);
       }
 
       .mv-tick.is-current {
-        color: var(--primary-text-color);
+        color: var(--primary-text-color, #212121);
         font-weight: 700;
       }
 
@@ -364,6 +372,8 @@ export class MeltemAirflowSlider extends LitElement {
       @media (prefers-reduced-motion: reduce) {
         .mv-fill,
         .mv-track-shell.is-pending .mv-fill,
+        .mv-handle,
+        .mv-track-shell.is-dragging .mv-handle,
         .mv-measured-marker,
         .mv-tick {
           transition: none;
@@ -376,6 +386,7 @@ export class MeltemAirflowSlider extends LitElement {
   static override properties = {
     value: { type: Number },
     measured: { type: Number },
+    measuredText: { type: String },
     min: { type: Number },
     max: { type: Number },
     softMax: { type: Number },
@@ -384,6 +395,7 @@ export class MeltemAirflowSlider extends LitElement {
     disabled: { type: Boolean },
     invalid: { type: Boolean },
     pending: { type: Boolean },
+    paused: { type: Boolean },
     autoModulated: { type: Boolean },
     overrideHint: { type: String },
     label: { type: String },
@@ -395,6 +407,7 @@ export class MeltemAirflowSlider extends LitElement {
 
   declare value: number;
   declare measured: number | null;
+  declare measuredText: string;
   declare min: number;
   declare max: number;
   declare softMax: number | null;
@@ -403,6 +416,7 @@ export class MeltemAirflowSlider extends LitElement {
   declare disabled: boolean;
   declare invalid: boolean;
   declare pending: boolean;
+  declare paused: boolean;
   declare autoModulated: boolean;
   declare overrideHint: string;
   declare label: string;
@@ -421,6 +435,7 @@ export class MeltemAirflowSlider extends LitElement {
     super();
     this.value = 0;
     this.measured = null;
+    this.measuredText = "";
     this.min = 0;
     this.max = 100;
     this.softMax = null;
@@ -429,12 +444,13 @@ export class MeltemAirflowSlider extends LitElement {
     this.disabled = false;
     this.invalid = false;
     this.pending = false;
+    this.paused = false;
     this.autoModulated = false;
     this.overrideHint = "";
     this.label = "Airflow";
     this.description = "";
     this.unitLabel = "m³/h";
-    this.showTicks = true;
+    this.showTicks = false;
     this._draft = null;
   }
 
@@ -696,14 +712,15 @@ export class MeltemAirflowSlider extends LitElement {
     const active = this._clamp(this._draft ?? this.value);
     const fillPct = this._percentOf(active);
     const fillFrac = fillPct / 100;
-    const fillEdgeClass = fillFrac <= 0 ? "is-at-min" : fillFrac >= 1 ? "is-at-max" : "";
+    const isAtMin = fillFrac <= 0;
+    const fillEdgeClass = isAtMin ? "is-at-min" : fillFrac >= 1 ? "is-at-max" : "";
     const clampedMeasured =
       typeof this.measured === "number" && Number.isFinite(this.measured)
         ? this._clamp(this.measured)
         : null;
     const showMeasured =
       clampedMeasured !== null && Math.abs(clampedMeasured - active) >= _MEASURED_MARKER_MIN_DELTA;
-    const measuredFrac = showMeasured ? this._percentOf(clampedMeasured) / 100 : 0;
+    const measuredPct = showMeasured ? this._percentOf(clampedMeasured) : 0;
     const ticks = this.showTicks ? this._tickValues() : [];
     const { lo, hi } = this._bounds();
     const step = Number.isFinite(this.step) && this.step > 0 ? this.step : 1;
@@ -713,10 +730,7 @@ export class MeltemAirflowSlider extends LitElement {
         : null;
     const showSoftLimit = clampedSoftMax !== null && clampedSoftMax < hi;
     const softLimitPct = showSoftLimit ? this._percentOf(clampedSoftMax) : 100;
-    const softLimitStyle =
-      softLimitPct <= 0
-        ? "inset-inline-start:0.00%"
-        : `inset-inline-start:${_innerTrackPos(softLimitPct / 100)}`;
+    const softLimitStyle = `inset-inline-start:${softLimitPct.toFixed(2)}%`;
     const isAutoVisual = this.autoModulated && this._draft === null;
     const hasDescription = this.description.trim().length > 0;
     const showBubble = this._draft !== null;
@@ -728,7 +742,10 @@ export class MeltemAirflowSlider extends LitElement {
         : "balanced";
     const accessibleLabel = this.label.trim() || "Airflow";
     const unit = this.unitLabel.trim();
-    const valueText = unit ? `${active} ${unit}` : String(active);
+    const baseValueText = unit ? `${active} ${unit}` : String(active);
+    const cleanMeasuredText = typeof this.measuredText === "string" ? this.measuredText.trim() : "";
+    const valueText =
+      showMeasured && cleanMeasuredText ? `${baseValueText} (${cleanMeasuredText})` : baseValueText;
 
     return html`
       <div class="mv-slider-wrap">
@@ -738,7 +755,7 @@ export class MeltemAirflowSlider extends LitElement {
               ? html`
                   <div
                     class="mv-drag-bubble"
-                    style="inset-inline-start:${_outerTrackPos(fillFrac)};--mv-bubble-pct:${fillPct.toFixed(2)}%"
+                    style="inset-inline-start:${fillPct.toFixed(2)}%;--mv-bubble-pct:${fillPct.toFixed(2)}%"
                     aria-hidden="true"
                   >
                     <span>${unit ? `${active}\u00a0${unit}` : active}</span>
@@ -752,12 +769,17 @@ export class MeltemAirflowSlider extends LitElement {
               : nothing
           }
           <div
-            class="mv-track-shell tone-${tone} ${this.disabled ? "is-disabled" : ""} ${this.pending ? "is-pending" : ""} ${isAutoVisual ? "is-auto" : ""} ${showBubble ? "is-dragging" : ""}"
+            class="mv-track-shell tone-${tone} ${this.disabled ? "is-disabled" : ""} ${this.pending ? "is-pending" : ""} ${this.paused ? "is-paused" : ""} ${isAutoVisual ? "is-auto" : ""} ${showBubble ? "is-dragging" : ""}"
           >
             <div
               class="mv-fill ${fillEdgeClass}"
               style="--mv-fill-frac:${fillFrac.toFixed(6)}"
             ></div>
+            <span
+              class="mv-handle ${isAtMin ? "is-at-min" : ""}"
+              style="--mv-fill-frac:${fillFrac.toFixed(6)}"
+              aria-hidden="true"
+            ></span>
             ${
               showSoftLimit
                 ? html`<span
@@ -771,7 +793,7 @@ export class MeltemAirflowSlider extends LitElement {
               showMeasured
                 ? html`<span
                   class="mv-measured-marker"
-                  style="inset-inline-start:${_innerTrackPos(measuredFrac)}"
+                  style="inset-inline-start:clamp(6px, ${measuredPct.toFixed(2)}%, calc(100% - 6px))"
                   aria-hidden="true"
                 ></span>`
                 : nothing
@@ -805,7 +827,7 @@ export class MeltemAirflowSlider extends LitElement {
         ${
           ticks.length > 0
             ? html`
-              <div class="mv-ticks">
+              <div class="mv-ticks" aria-hidden="true">
                 ${ticks.map((tick, idx) => {
                   const pct = this._percentOf(tick);
                   const cls = idx === 0 ? "is-start" : idx === ticks.length - 1 ? "is-end" : "";
@@ -814,7 +836,7 @@ export class MeltemAirflowSlider extends LitElement {
                       ? "inset-inline-start:0.00%"
                       : idx === ticks.length - 1
                         ? "inset-inline-start:100.00%"
-                        : `inset-inline-start:${_outerTrackPos(pct / 100)}`;
+                        : `inset-inline-start:${pct.toFixed(2)}%`;
                   return html`<button
                     type="button"
                     class="mv-tick ${cls} ${tick === active ? "is-current" : ""}"

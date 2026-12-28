@@ -7,10 +7,13 @@ import {
   clampAirflow,
   computeActualMismatchText,
   computeAirflowHeadline,
+  computeMeasuredSummaryValue,
   computeModeBadge,
+  computeRoomBadgeTone,
   computeRoomCardTone,
   computeRoomFanVisual,
   computeRoomHeaderIcon,
+  computeSideMeasuredDivergence,
   computeTileAlert,
   computeWriteBadge,
   coupledSliderValue,
@@ -20,6 +23,7 @@ import {
   filterChipTone,
   formatDehumidifyTooltip,
   hrvStatusTooltip,
+  isFrostSplitBlocked,
   isRoomStopped,
   isTransientWriteStatus,
   loadRememberedAirflow,
@@ -220,6 +224,44 @@ describe("room-logic pure helpers", () => {
       "grey",
     );
 
+    // Circular header icon badge tones map running to "fan" and semantic states cleanly.
+    expect(computeRoomBadgeTone(balanced)).toBe("fan");
+    expect(computeRoomBadgeTone(makeRoomPayload({ available: false }))).toBe("error");
+    expect(computeRoomBadgeTone(makeRoomPayload({ write_status: "failed" }))).toBe("error");
+    expect(computeRoomBadgeTone(makeRoomPayload({ frost_protection_active: true }))).toBe("info");
+    expect(computeRoomBadgeTone(makeRoomPayload({ intensive_active: true }))).toBe("intensive");
+    expect(computeRoomBadgeTone(makeRoomPayload({ write_status: "mismatch" }))).toBe("warn");
+    expect(computeRoomBadgeTone(makeRoomPayload({ filter_change_due: true }))).toBe("warn");
+    expect(
+      computeRoomBadgeTone(
+        makeRoomPayload({ alerts: [makeAlertItem({ severity: "warning", title: "Warn" })] }),
+      ),
+    ).toBe("warn");
+    expect(computeRoomBadgeTone(makeRoomPayload({ supply_level: 0, extract_level: 0 }))).toBe(
+      "off",
+    );
+
+    // Frost protection blocks unbalanced writes while allowing balanced/off writes.
+    expect(isFrostSplitBlocked(makeRoomPayload({ frost_protection_active: true }), 0, 40)).toBe(
+      true,
+    );
+    expect(isFrostSplitBlocked(makeRoomPayload({ frost_protection_active: true }), 40, 40)).toBe(
+      false,
+    );
+    expect(isFrostSplitBlocked(makeRoomPayload({ frost_protection_active: true }), 0, 0)).toBe(
+      false,
+    );
+    expect(isFrostSplitBlocked(makeRoomPayload({ frost_protection_active: false }), 0, 40)).toBe(
+      false,
+    );
+    expect(
+      isFrostSplitBlocked(
+        makeRoomPayload({ available: false, frost_protection_active: true }),
+        0,
+        40,
+      ),
+    ).toBe(false);
+
     expect(computeRoomHeaderIcon(balanced)).toBe("mdi:fan");
     expect(computeRoomHeaderIcon(makeRoomPayload({ available: false }))).toBe("mdi:fan-alert");
     expect(computeRoomHeaderIcon(makeRoomPayload({ write_status: "failed" }))).toBe(
@@ -379,27 +421,35 @@ describe("room-logic pure helpers", () => {
     expect(computeRoomFanVisual(makeRoomPayload({ available: false }))).toEqual({
       icon: "mdi:fan-alert",
       spinDurationS: null,
+      playbackRate: 0,
     });
     expect(computeRoomFanVisual(makeRoomPayload({ write_status: "failed" }))).toEqual({
       icon: "mdi:fan-alert",
       spinDurationS: null,
+      playbackRate: 0,
     });
     expect(
       computeRoomFanVisual(
         makeRoomPayload({ alerts: [makeAlertItem({ severity: "error", title: "Fault" })] }),
       ),
-    ).toEqual({ icon: "mdi:fan-alert", spinDurationS: null });
+    ).toEqual({ icon: "mdi:fan-alert", spinDurationS: null, playbackRate: 0 });
     expect(computeRoomFanVisual(makeRoomPayload({ frost_protection_active: true }))).toEqual({
       icon: "mdi:snowflake-alert",
       spinDurationS: null,
+      playbackRate: 0,
     });
     expect(computeRoomFanVisual(makeRoomPayload({ supply_level: 0, extract_level: 0 }))).toEqual({
       icon: "mdi:fan-off",
       spinDurationS: null,
+      playbackRate: 0,
     });
     expect(
       computeRoomFanVisual(makeRoomPayload({ supply_measured: 40, extract_measured: 40 })),
-    ).toEqual({ icon: "mdi:fan", spinDurationS: 4.4 });
+    ).toMatchObject({ icon: "mdi:fan", spinDurationS: 4.4 });
+    expect(
+      computeRoomFanVisual(makeRoomPayload({ supply_measured: 40, extract_measured: 40 }))
+        .playbackRate,
+    ).toBeCloseTo(1.21, 2);
     expect(
       computeRoomFanVisual(
         makeRoomPayload({
@@ -408,12 +458,12 @@ describe("room-logic pure helpers", () => {
           extract_measured: 70,
         }),
       ),
-    ).toEqual({ icon: "mdi:fan", spinDurationS: 2.3 });
+    ).toMatchObject({ icon: "mdi:fan", spinDurationS: 2.3 });
     expect(
       computeRoomFanVisual(
         makeRoomPayload({ intensive_active: true, supply_measured: 100, extract_measured: 100 }),
       ),
-    ).toEqual({ icon: "mdi:fan", spinDurationS: 1.6 });
+    ).toEqual({ icon: "mdi:fan", spinDurationS: 1.6, playbackRate: 2.5 });
     expect(
       computeRoomFanVisual(
         makeRoomPayload({
@@ -422,7 +472,7 @@ describe("room-logic pure helpers", () => {
           extract_measured: null,
         }),
       ),
-    ).toEqual({ icon: "mdi:fan-plus", spinDurationS: null });
+    ).toEqual({ icon: "mdi:fan-plus", spinDurationS: null, playbackRate: 0 });
     expect(
       computeRoomFanVisual(
         makeRoomPayload({
@@ -431,7 +481,7 @@ describe("room-logic pure helpers", () => {
           extract_measured: 0,
         }),
       ),
-    ).toEqual({ icon: "mdi:fan-auto", spinDurationS: null });
+    ).toEqual({ icon: "mdi:fan-auto", spinDurationS: null, playbackRate: 0 });
     expect(
       computeRoomFanVisual(
         makeRoomPayload({
@@ -442,7 +492,7 @@ describe("room-logic pure helpers", () => {
           extract_measured: null,
         }),
       ),
-    ).toEqual({ icon: "mdi:fan", spinDurationS: null });
+    ).toEqual({ icon: "mdi:fan", spinDurationS: null, playbackRate: 0 });
   });
 
   it("computes mode badges and resolves layout and KPI modes", () => {
@@ -459,9 +509,14 @@ describe("room-logic pure helpers", () => {
       ).label,
     ).toBe("Unknown");
     expect(computeModeBadge(makeRoomPayload({ available: false }), enCommon).tone).toBe("error");
-    expect(computeModeBadge(makeRoomPayload({ intensive_active: true }), enCommon).label).toBe(
-      "Intensive",
-    );
+    expect(computeModeBadge(makeRoomPayload({ intensive_active: true }), enCommon)).toMatchObject({
+      label: "Intensive",
+      tone: "intensive",
+    });
+    expect(computeModeBadge(makeRoomPayload(), enCommon)).toMatchObject({
+      label: "Manual",
+      tone: "neutral",
+    });
     expect(
       computeModeBadge(makeRoomPayload({ operation_mode: "humidity_control" }), enCommon).label,
     ).toBe("Humidity");
@@ -715,6 +770,52 @@ describe("room-logic pure helpers", () => {
         true,
       ),
     ).toBeNull();
+
+    // computeSideMeasuredDivergence & computeMeasuredSummaryValue handle balanced, single-side, and fallback summaries.
+    expect(
+      computeSideMeasuredDivergence(
+        makeRoomPayload({ supply_measured: 48, extract_measured: 49 }),
+        50,
+        48,
+        "balanced",
+        false,
+        false,
+      ),
+    ).toBe(48);
+    expect(
+      computeMeasuredSummaryValue(
+        makeRoomPayload({ supply_measured: 48, extract_measured: 49 }),
+        null,
+        48,
+        null,
+      ),
+    ).toBe("48/49");
+    expect(
+      computeMeasuredSummaryValue(
+        makeRoomPayload({ supply_measured: 48, extract_measured: 48 }),
+        null,
+        48,
+        48,
+      ),
+    ).toBe("48");
+    expect(
+      computeMeasuredSummaryValue(
+        makeRoomPayload({ supply_measured: null, extract_measured: 42 }),
+        null,
+        null,
+        42,
+      ),
+    ).toBe("—/42");
+    expect(
+      computeMeasuredSummaryValue(
+        makeRoomPayload({ supply_measured: 42, extract_measured: null }),
+        null,
+        42,
+        null,
+      ),
+    ).toBe("42/—");
+    expect(computeMeasuredSummaryValue(makeRoomPayload(), "28", 28, 28)).toBe("28");
+    expect(computeMeasuredSummaryValue(makeRoomPayload(), null, null, null)).toBeNull();
   });
 
   it("formats airflow headlines across unavailable, unknown, split, pending, and preview states", () => {

@@ -15,7 +15,13 @@ import type {
   WriteStatusKind,
 } from "../../generated/ws_types.ts";
 import { formatDateTime, formatInteger } from "../../shared/format.ts";
-import { type CardTone, computeWriteStatusBadge, resolveCardLabels, tCard } from "../shared.ts";
+import type { IconBadgeTone } from "../chrome.ts";
+import {
+  computeWriteStatusBadge,
+  isTerminalWriteIssue,
+  resolveCardLabels,
+  tCard,
+} from "../shared.ts";
 
 const _SUCCESS_RATE_OK_MIN = 98;
 const _SUCCESS_RATE_WARN_MIN = 90;
@@ -194,6 +200,66 @@ export function unitHasFault(unit: Readonly<SystemHealthUnitPayload>): boolean {
   );
 }
 
+/** Return true when any recent command on the unit ended in a failed, mismatch, or unconfirmed state. */
+export function unitHasWriteIssue(unit: Readonly<SystemHealthUnitPayload>): boolean {
+  return unit.recent_writes.some((wr) => isTerminalWriteIssue(wr.status));
+}
+
+/** Map a unit's worst terminal recent-write issue to `"error"` / `"warn"`, or `null` when none. */
+export function unitWriteIssueTone(
+  unit: Readonly<SystemHealthUnitPayload>,
+): "error" | "warn" | null {
+  let hasWarn = false;
+  for (const wr of unit.recent_writes) {
+    if (wr.status === "failed") return "error";
+    if (wr.status === "mismatch" || wr.status === "unconfirmed") {
+      hasWarn = true;
+    }
+  }
+  return hasWarn ? "warn" : null;
+}
+
+/**
+ * Return true when a unit has an active connectivity, hardware fault, command
+ * write issue, or stale-read condition warranting immediate triage attention.
+ */
+export function unitNeedsAttention(unit: Readonly<SystemHealthUnitPayload>): boolean {
+  const status = unitHealthStatus(unit);
+  return (
+    status === "offline" ||
+    status === "fault" ||
+    status === "stale" ||
+    unitHasFault(unit) ||
+    unitHasWriteIssue(unit) ||
+    unit.data_health_stale === true
+  );
+}
+
+/**
+ * Map one unit to a sortable urgency tier (lower = higher priority):
+ * `0` offline, `1` fault, `2` write issue, `3` stale, `4` waiting/unknown, `5` ok.
+ */
+export function unitUrgencyRank(unit: Readonly<SystemHealthUnitPayload>): number {
+  const status = unitHealthStatus(unit);
+  if (status === "offline") return 0;
+  if (status === "fault" || unitHasFault(unit)) return 1;
+  if (unitHasWriteIssue(unit)) return 2;
+  if (status === "stale" || unit.data_health_stale === true) return 3;
+  if (status === "unknown") return 4;
+  return 5;
+}
+
+/**
+ * Sort units by descending triage urgency (`offline` -> `fault` ->
+ * `write_issue` -> `stale` -> `unknown` -> `ok`), preserving original order
+ * within each severity tier.
+ */
+export function sortUnitsByUrgency(
+  units: readonly SystemHealthUnitPayload[],
+): SystemHealthUnitPayload[] {
+  return [...units].sort((a, b) => unitUrgencyRank(a) - unitUrgencyRank(b));
+}
+
 /** Summarize gateway transport telemetry and unit health into the card's top-level status. */
 export function overallSystemHealth(data: Readonly<SystemHealthPayload>): OverallHealthKind {
   const gw = data.gateway;
@@ -202,6 +268,9 @@ export function overallSystemHealth(data: Readonly<SystemHealthPayload>): Overal
 
   let hasWaitingUnit = false;
   for (const unit of data.units) {
+    if (unitHasWriteIssue(unit)) {
+      return "attention";
+    }
     const status = unitHealthStatus(unit);
     if (status === "ok") continue;
     if (status === "unknown" && !unitHasFault(unit) && unit.data_health_stale !== true) {
@@ -232,17 +301,17 @@ export function overallSystemHealth(data: Readonly<SystemHealthPayload>): Overal
   return "healthy";
 }
 
-/** Map overall system health to the card's outer status accent tone. */
-export function systemHealthCardTone(overall: OverallHealthKind): CardTone {
+/** Map overall system health to the circular header icon badge tone. */
+export function systemHealthBadgeTone(overall: OverallHealthKind): IconBadgeTone {
   switch (overall) {
     case "offline":
-      return "red";
+      return "error";
     case "attention":
-      return "amber";
+      return "warn";
     case "waiting":
-      return "blue";
+      return "info";
     case "healthy":
-      return "green";
+      return "primary";
   }
 }
 

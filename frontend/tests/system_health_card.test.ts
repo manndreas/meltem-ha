@@ -9,8 +9,15 @@ import {
   makeSystemHealthCumulative,
   makeSystemHealthGateway,
   makeSystemHealthUnit as makeUnit,
+  makeSystemHealthWriteItem as makeWriteItem,
 } from "./helpers/fixtures.ts";
-import { captureEvents, createDeferred, makeMockHass, mockCallWS } from "./helpers/hass.ts";
+import {
+  captureEvents,
+  createDeferred,
+  makeMockHass,
+  makeSubHass,
+  mockCallWS,
+} from "./helpers/hass.ts";
 import {
   CARD_TAG,
   makeResetCumulative,
@@ -92,7 +99,8 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
       expect(query(card, ".mv-error-box")).toBeNull();
       expect(query(card, ".sh-kpi-grid")).not.toBeNull();
       expect(query(card, ".mv-card-header")).toBeNull();
-      expect(mustQuery(card, "ha-card").classList.contains("tone-amber")).toBe(true);
+      const postError = mustQuery(card, '.sh-post-error[role="alert"]');
+      expect(postError.classList.contains("is-empty")).toBe(true);
     });
     expect(callWS).toHaveBeenCalledTimes(2);
     expect(callWS).toHaveBeenNthCalledWith(1, { type: WS_TYPE, language: "en" });
@@ -142,15 +150,26 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
       expect(mustQuery(card, ".mv-card-title").textContent?.trim()).toBe("System- & Modbus-Status");
     });
 
-    // Optional chips (3 entity buttons + 2 warning spans) & callout render cleanly.
-    expect(queryAll(card, ".sh-chip-row .mv-chip")).toHaveLength(5);
-    const optChipButtons = queryAll<HTMLButtonElement>(card, ".sh-chip-row button.mv-chip");
-    expect(optChipButtons).toHaveLength(3);
+    // Header renders <h2> landmark and circular warn icon badge when attention is needed.
+    expect(query(card, ".mv-card-header h2.mv-card-title")).not.toBeNull();
+    expect(query(card, ".mv-icon-badge.is-warn")).not.toBeNull();
+
+    // Uptime is combined into KPI tile 4 instead of pushed into the optional chip row (2 RF buttons + 2 warn spans).
+    const kpiTiles = queryAll(card, ".sh-kpi-grid .mv-kpi-tile");
+    expect(kpiTiles).toHaveLength(4);
+    expect(mustQuery(kpiTiles[3], ".sh-kpi-sub").textContent?.trim()).toBe(
+      "Betriebszeit: 12,4\u00a0T.",
+    );
+    expect(queryAll(card, ".sh-col-gateway .sh-chip-row .mv-chip")).toHaveLength(4);
+    const optChipButtons = queryAll<HTMLButtonElement>(
+      card,
+      ".sh-col-gateway .sh-chip-row button.mv-chip",
+    );
+    expect(optChipButtons).toHaveLength(2);
     for (const btn of optChipButtons) btn.click();
     expect(moreInfo.events.map((e) => e.entityId)).toEqual([
       "sensor.gw_rf_load",
       "sensor.gw_rf_msgs",
-      "sensor.gw_uptime",
     ]);
     expect(mustQuery(card, ".mv-alert-row.sh-callout").textContent).toContain("Timeout on slave 3");
 
@@ -160,31 +179,39 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
     expect(moreInfo.events.map((e) => e.entityId)).toContain("binary_sensor.gw_conn");
     expect(moreInfo.events.map((e) => e.entityId)).toContain("sensor.gw_devices");
 
-    // Expand both units to verify read groups, writes, writes_none, and detail actions.
+    // Faulted Bathroom sorts to top and auto-expands on initial load; healthy Living Room stays collapsed at index 1.
     const unitSummaries = queryAll<HTMLButtonElement>(card, ".sh-unit-summary");
     expect(unitSummaries).toHaveLength(2);
     expect(unitSummaries[0].hasAttribute("aria-label")).toBe(false);
     expect(unitSummaries[1].hasAttribute("aria-label")).toBe(false);
-    unitSummaries[0].click();
+    expect(unitSummaries[0].textContent).toContain("Bathroom");
+    expect(unitSummaries[0].textContent).toContain("Schreibfehler");
+    expect(unitSummaries[0].getAttribute("aria-expanded")).toBe("true");
+    expect(unitSummaries[0].getAttribute("aria-controls")).toBe("sh-unit-panel-slave_3");
+    expect(unitSummaries[1].textContent).toContain("Living Room");
+    expect(unitSummaries[1].getAttribute("aria-expanded")).toBe("false");
+    expect(queryAll(card, ".sh-unit-details")).toHaveLength(1);
+
+    // Expand Living Room too: empty recent_writes omits Recent commands section completely; Bathroom shows 2 writes.
     unitSummaries[1].click();
     await card.updateComplete;
 
     expect(queryAll(card, ".sh-unit-details")).toHaveLength(2);
-    expect(unitSummaries[0].getAttribute("aria-controls")).toBe("sh-unit-panel-slave_2");
     expect(query(card, "#sh-unit-panel-slave_2")).not.toBeNull();
-    expect(mustQuery(card, ".sh-unit-details .sh-hint").textContent).toContain(
+    expect(mustQuery(card, "#sh-unit-panel-slave_2").textContent).not.toContain(
       "Keine aktuellen Befehlsrückmeldungen",
     );
+    expect(mustQuery(card, "#sh-unit-panel-slave_2").textContent).not.toContain("Letzte Befehle");
     expect(queryAll(card, ".sh-write-row")).toHaveLength(2);
     expect(mustQuery(card, ".sh-write-err").textContent).toContain("Write refused");
 
-    // Click Open room & Device page links + admin footer quick links.
+    // Click Open room & Device page links (Bathroom first due to urgency sort) + admin footer quick links.
     const detailLinks = queryAll<HTMLAnchorElement>(card, ".sh-detail-actions a");
     expect(detailLinks).toHaveLength(4);
     detailLinks[0].click();
-    expect(window.location.pathname).toBe("/room-slave-2");
+    expect(window.location.pathname).toBe("/room-slave-3");
     detailLinks[1].click();
-    expect(window.location.pathname).toBe("/config/devices/device/dev_2");
+    expect(window.location.pathname).toBe("/config/devices/device/dev_3");
 
     // Cmd-click does not hijack default browser navigation.
     const metaClick = new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true });
@@ -205,15 +232,8 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
     await card.updateComplete;
     expect(queryAll(card, ".sh-unit-details")).toHaveLength(1);
 
-    // Expand cumulative disclosure when disabled -> calm opt-in hint + gateway link navigation.
-    mustQuery<HTMLButtonElement>(card, ".mv-disclosure-btn").click();
-    await card.updateComplete;
-    expect(mustQuery(card, ".mv-disclosure-body .sh-hint").textContent).toContain(
-      "standardmäßig deaktiviert",
-    );
-    mustQuery<HTMLAnchorElement>(card, ".mv-disclosure-body a").click();
-    expect(nav.events).toHaveLength(6);
-    expect(window.location.pathname).toBe("/config/devices/device/dev_gw");
+    // Cumulative disclosure is hidden completely when cumulative.any_enabled is false (even for admins).
+    expect(query(card, ".mv-disclosure")).toBeNull();
   });
 
   it("handles collapsible healthy read groups, hidden admin links, and offline gateway states", async () => {
@@ -238,7 +258,8 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
       expect(query(healthyCard, ".sh-unit-summary")).not.toBeNull();
     });
     expect(query(healthyCard, ".sh-links-footer")).toBeNull();
-    expect(mustQuery(healthyCard, "ha-card").classList.contains("tone-green")).toBe(true);
+    const healthyBadge = mustQuery(healthyCard, ".mv-icon-badge");
+    expect(healthyBadge.className).not.toMatch(/\bis-(?:warn|error|info|off)\b/);
 
     mustQuery<HTMLButtonElement>(healthyCard, ".sh-unit-summary").click();
     await healthyCard.updateComplete;
@@ -290,7 +311,7 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
     expect(offlineTiles[0].classList.contains("is-error")).toBe(true);
     expect(query(offlineTiles[0], ".sh-kpi-dot.error")).not.toBeNull();
     expect(offlineTiles[3].classList.contains("is-error")).toBe(true);
-    expect(mustQuery(offlineUnitsCard, "ha-card").classList.contains("tone-red")).toBe(true);
+    expect(query(offlineUnitsCard, ".mv-icon-badge.is-error")).not.toBeNull();
     offlineUnitsCard.remove();
 
     // 0 units keeps gateway telemetry visible and renders calm empty state in units column.
@@ -321,7 +342,7 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
     expect(mustQuery(zeroUnitsCard, ".mv-card-header .mv-chip.is-error").textContent).toContain(
       "Gateway offline",
     );
-    expect(mustQuery(zeroUnitsCard, "ha-card").classList.contains("tone-red")).toBe(true);
+    expect(query(zeroUnitsCard, ".mv-icon-badge.is-error")).not.toBeNull();
     expect(query(zeroUnitsCard, ".mv-empty-state")).not.toBeNull();
   });
 
@@ -335,7 +356,10 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
         uptime_days: 5.0,
         rf_load_current_hour: 0.25,
         rf_messages_current_hour: 10,
-        entities: { gateway_connectivity: "binary_sensor.gw_conn" },
+        entities: {
+          gateway_connectivity: "binary_sensor.gw_conn",
+          gateway_uptime: "sensor.gw_uptime",
+        },
       }),
       units: [
         makeUnit({
@@ -403,27 +427,35 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
       expect(query(card, ".sh-kpi-grid")).not.toBeNull();
     });
 
+    // Uptime is combined into KPI tile 4 (fallback more-info opens gateway_uptime when gateway_last_answer is absent).
     const gwChips = queryAll(card, ".sh-col-gateway .sh-chip-row .mv-chip");
-    expect(gwChips).toHaveLength(3);
+    expect(gwChips).toHaveLength(2);
     expect(gwChips.every((el) => el.tagName === "SPAN")).toBe(true);
 
-    const unitsKpi = mustQuery(card, ".sh-kpi-grid .mv-kpi-tile");
-    expect(unitsKpi.classList.contains("is-warn")).toBe(true);
-    expect(query(unitsKpi, ".sh-kpi-dot.warn")).not.toBeNull();
+    const kpiTiles = queryAll(card, ".sh-kpi-grid .mv-kpi-tile");
+    expect(kpiTiles[0].classList.contains("is-warn")).toBe(true);
+    expect(query(kpiTiles[0], ".sh-kpi-dot.warn")).not.toBeNull();
+    expect(mustQuery(kpiTiles[3], ".sh-kpi-sub").textContent?.trim()).toBe("Uptime: 5.0 d");
+    (kpiTiles[3] as HTMLButtonElement).click();
+    expect(moreInfo.events.at(-1)?.entityId).toBe("sensor.gw_uptime");
+    moreInfo.clear();
 
+    // Faulted Living Room auto-expands on initial load; expand Hallway as well.
     const summaries = queryAll<HTMLButtonElement>(card, ".sh-unit-summary");
     expect(summaries).toHaveLength(2);
     expect(queryAll(summaries[0], ".mv-chip.is-compact").map((b) => b.textContent?.trim())).toEqual(
       ["Fault"],
     );
+    expect(summaries[0].getAttribute("aria-expanded")).toBe("true");
+    expect(mustQuery(summaries[0], ".sh-unit-sub").textContent?.trim()).toBe("−52 dBm · RF 40 s");
 
-    summaries[0].click();
     summaries[1].click();
     await card.updateComplete;
 
+    // Duplicate RF RSSI and RF age chips are omitted from expanded unit details (already shown in .sh-unit-sub).
     const [livingDetails, hallwayDetails] = queryAll(card, ".sh-unit-details");
     const unitChipBtns = queryAll<HTMLButtonElement>(livingDetails, ".sh-chip-row button");
-    expect(unitChipBtns).toHaveLength(9);
+    expect(unitChipBtns).toHaveLength(7);
     for (const btn of unitChipBtns) btn.click();
     expect(moreInfo.events.map((e) => e.entityId)).toEqual(
       expect.arrayContaining([
@@ -434,10 +466,10 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
         "binary_sensor.living_conn",
         "binary_sensor.living_health",
         "sensor.living_last_ok",
-        "sensor.living_rssi",
-        "sensor.living_rf_age",
       ]),
     );
+    expect(moreInfo.events.map((e) => e.entityId)).not.toContain("sensor.living_rssi");
+    expect(moreInfo.events.map((e) => e.entityId)).not.toContain("sensor.living_rf_age");
 
     const groupRows = queryAll(livingDetails, ".sh-group-row");
     expect(groupRows).toHaveLength(2);
@@ -524,7 +556,7 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
     expect(query(readOnlyCard, ".mv-disclosure-body")).not.toBeNull();
   });
 
-  it("renders >4 mixed read groups and dual/offline/unknown unit badges accurately", async () => {
+  it("renders >4 mixed read groups, urgency-sorted triage order, dedicated write-issue badges, and manual collapse persistence", async () => {
     const mixedGroups = [
       makeReadGroup({
         group: "flow",
@@ -542,51 +574,114 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
       ),
     ];
 
-    const card = mountHealthCard(
-      { show_header: true },
-      makeMockHass({
-        callWS: async () =>
-          makePayload({
-            units: [
-              makeUnit({
-                key: "slave_2",
-                name: "Dual Fault Stale",
-                error_status: true,
-                data_health_stale: true,
-                read_groups: mixedGroups,
-              }),
-              makeUnit({
-                key: "slave_3",
-                name: "Offline Unit",
-                available: false,
-                connectivity: false,
-              }),
-              makeUnit({
-                key: "slave_4",
-                name: "Unknown Unit",
-                available: false,
-                connectivity: null,
-              }),
-            ],
-          }),
-      }),
-    );
+    const payload = makePayload({
+      units: [
+        makeUnit({
+          key: "slave_6",
+          name: "Healthy Unit",
+        }),
+        makeUnit({
+          key: "slave_4",
+          name: "Unknown Unit",
+          available: false,
+          connectivity: null,
+        }),
+        makeUnit({
+          key: "slave_5",
+          name: "Stale Write Unit",
+          data_health_stale: true,
+          recent_writes: [makeWriteItem({ status: "unconfirmed" })],
+        }),
+        makeUnit({
+          key: "slave_7",
+          name: "Write Failed Unit",
+          recent_writes: [makeWriteItem({ status: "failed", last_error: "Bus busy" })],
+        }),
+        makeUnit({
+          key: "slave_8",
+          name: "Write Mismatch Unit",
+          recent_writes: [makeWriteItem({ status: "mismatch" })],
+        }),
+        makeUnit({
+          key: "slave_2",
+          name: "Dual Fault Stale",
+          error_status: true,
+          data_health_stale: true,
+          read_groups: mixedGroups,
+        }),
+        makeUnit({
+          key: "slave_3",
+          name: "Offline Unit",
+          available: false,
+          connectivity: false,
+        }),
+      ],
+    });
+    const { hass, push } = makeSubHass(payload);
+    const card = mountHealthCard({ show_header: true }, hass);
     await vi.waitFor(() => {
-      expect(queryAll(card, ".sh-unit-summary")).toHaveLength(3);
+      expect(queryAll(card, ".sh-unit-summary")).toHaveLength(7);
     });
 
+    // Urgency sort: Offline -> Fault -> Write issues (preserving order: Stale Write, Write Failed, Write Mismatch) -> Unknown -> Healthy.
     const summaryEls = queryAll<HTMLButtonElement>(card, ".sh-unit-summary");
-    expect(
-      queryAll(summaryEls[0], ".mv-chip.is-compact").map((el) => el.textContent?.trim()),
-    ).toEqual(["Stale", "Fault"]);
-    expect(summaryEls[1].textContent).toContain("Offline");
-    expect(summaryEls[2].textContent).toContain("Unknown");
+    expect(summaryEls.map((el) => mustQuery(el, ".sh-unit-name").textContent?.trim())).toEqual([
+      "Offline Unit",
+      "Dual Fault Stale",
+      "Stale Write Unit",
+      "Write Failed Unit",
+      "Write Mismatch Unit",
+      "Unknown Unit",
+      "Healthy Unit",
+    ]);
 
-    // >4 mixed groups: 2 issue groups shown immediately; 4 healthy groups behind toggle button.
+    // Badge checks: write-issue units show dedicated Write issue chip (not mislabeled solely as Stale or Healthy).
+    expect(summaryEls[0].textContent).toContain("Offline");
+    expect(
+      queryAll(summaryEls[1], ".mv-chip.is-compact").map((el) => el.textContent?.trim()),
+    ).toEqual(["Stale", "Fault"]);
+    expect(
+      queryAll(summaryEls[2], ".mv-chip.is-compact").map((el) => el.textContent?.trim()),
+    ).toEqual(["Write issue", "Stale"]);
+    expect(
+      queryAll(summaryEls[3], ".mv-chip.is-compact").map((el) => el.textContent?.trim()),
+    ).toEqual(["Write issue"]);
+    expect(query(summaryEls[3], ".mv-chip.is-error")).not.toBeNull();
+    expect(query(summaryEls[3], ".sh-dot.fault")).not.toBeNull();
+    expect(
+      queryAll(summaryEls[4], ".mv-chip.is-compact").map((el) => el.textContent?.trim()),
+    ).toEqual(["Write issue"]);
+    expect(query(summaryEls[4], ".mv-chip.is-warn")).not.toBeNull();
+    expect(query(summaryEls[4], ".sh-dot.stale")).not.toBeNull();
+    expect(summaryEls[5].textContent).toContain("Waiting");
+    expect(summaryEls[6].textContent).toContain("Healthy");
+
+    // All 5 unhealthy units auto-expand on initial load; Unknown and Healthy stay collapsed.
+    expect(summaryEls.map((el) => el.getAttribute("aria-expanded"))).toEqual([
+      "true",
+      "true",
+      "true",
+      "true",
+      "true",
+      "false",
+      "false",
+    ]);
+
+    // >4 mixed groups on already-auto-expanded Dual Fault Stale: 2 issue groups shown; 4 healthy behind toggle.
+    const faultDetails = mustQuery(card, "#sh-unit-panel-slave_2");
+    expect(queryAll(faultDetails, ".sh-group-row")).toHaveLength(2);
+    expect(mustQuery(faultDetails, ".sh-groups-toggle").textContent).toContain("Show all 6 groups");
+
+    // Manually collapsing Offline Unit is respected across subsequent live payload pushes.
     summaryEls[0].click();
     await card.updateComplete;
-    expect(queryAll(card, ".sh-group-row")).toHaveLength(2);
-    expect(mustQuery(card, ".sh-groups-toggle").textContent).toContain("Show all 6 groups");
+    expect(summaryEls[0].getAttribute("aria-expanded")).toBe("false");
+
+    push({ ...payload });
+    await card.updateComplete;
+    expect(
+      queryAll<HTMLButtonElement>(card, ".sh-unit-summary")[0].getAttribute("aria-expanded"),
+    ).toBe("false");
   });
 
   it("formats large German gateway metrics per DIN 5008 and omits unit-name aria suffixes for blank names", async () => {

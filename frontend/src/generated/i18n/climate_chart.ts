@@ -79,7 +79,8 @@ export const CLIMATE_CHART_CARD_I18N = {
     "alert_unit_unavailable": "Unit is currently unavailable — live readings are paused.",
     "alert_house_unavailable": "All units are currently unavailable — live readings are paused.",
     "aria_plot": "{target} — {metric} history over {range}. Use left and right arrow keys to inspect values.",
-    "aria_plot_with_bounds": "{target} — {metric} history over {range}, ranging from {min} to {max}. Use left and right arrow keys to inspect values."
+    "aria_plot_with_bounds": "{target} — {metric} history over {range}, ranging from {min} to {max}. Use left and right arrow keys to inspect values.",
+    "metric_exhaust_temp": "Exhaust"
   },
   "de": {
     "title": "Lüftungs- & Klimaverlauf",
@@ -155,7 +156,8 @@ export const CLIMATE_CHART_CARD_I18N = {
     "alert_unit_unavailable": "Das Gerät ist derzeit nicht verfügbar – aktuelle Messwerte pausieren.",
     "alert_house_unavailable": "Alle Geräte sind derzeit nicht verfügbar – aktuelle Messwerte pausieren.",
     "aria_plot": "{target} – Verlauf für {metric} über {range}. Werte mit den Pfeiltasten links und rechts ablesen.",
-    "aria_plot_with_bounds": "{target} – Verlauf für {metric} über {range}, Bereich von {min} bis {max}. Werte mit den Pfeiltasten links und rechts ablesen."
+    "aria_plot_with_bounds": "{target} – Verlauf für {metric} über {range}, Bereich von {min} bis {max}. Werte mit den Pfeiltasten links und rechts ablesen.",
+    "metric_exhaust_temp": "Fortluft"
   }
 } as const;
 export type ClimateChartCardI18nKey = keyof typeof CLIMATE_CHART_CARD_I18N.en;

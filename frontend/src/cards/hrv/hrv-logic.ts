@@ -5,16 +5,17 @@
 import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import type { HrvCardI18nKey } from "../../generated/i18n/hrv.ts";
 import type { HeatRecoveryStatusKind, RoomOverviewPayload } from "../../generated/ws_types.ts";
-import { flowAnimationDurationSeconds } from "../../shared/flow_motion.ts";
+import { flowPlaybackRate } from "../../shared/flow_motion.ts";
 import {
   formatDecimal,
   formatPercent,
   formatSignedTemperatureDelta,
   formatTemperature,
 } from "../../shared/format.ts";
+import type { IconBadgeTone } from "../chrome.ts";
 import type { CardTone, ChipTone } from "../shared.ts";
 
-export { flowAnimationDurationSeconds };
+export { flowPlaybackRate };
 
 export interface HrvCardConfig {
   readonly type?: string;
@@ -166,11 +167,10 @@ export function computeDehumidifyDelta(data: Readonly<RoomOverviewPayload>): num
 }
 
 /**
- * Outer `<ha-card>` status stripe tone for the heat recovery card.
+ * Semantic tone for the heat recovery card status.
  *
- * Follows `UI_STYLE_GUIDE.md` §3 and `room-card` conventions: omit the stripe
- * (`green`) during normal balanced/unbalanced operation (including mild-weather
- * `< 2 °C` spread), reserve `blue` for frost protection or one-sided flow,
+ * Returns `green` during normal balanced/unbalanced operation (including
+ * mild-weather `< 2 °C` spread), `blue` for frost protection or one-sided flow,
  * `grey` for stopped/missing flow, and `red` for offline units.
  */
 export function computeHrvCardTone(data: Readonly<RoomOverviewPayload>): CardTone {
@@ -180,6 +180,15 @@ export function computeHrvCardTone(data: Readonly<RoomOverviewPayload>): CardTon
   if (mode === "stopped" || mode === "unavailable") return "grey";
   if (mode === "supply_only" || mode === "extract_only") return "blue";
   return "green";
+}
+
+/** Map heat-recovery state to the circular Material 3 header icon-badge tone. */
+export function computeHrvBadgeTone(data: Readonly<RoomOverviewPayload>): IconBadgeTone {
+  const tone = computeHrvCardTone(data);
+  if (tone === "red") return "error";
+  if (tone === "blue") return "info";
+  if (tone === "grey") return "off";
+  return "ok";
 }
 
 /** Map backend `heat_recovery_status` + unit availability to a clear user-facing tooltip explanation. */

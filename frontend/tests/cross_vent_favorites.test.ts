@@ -479,4 +479,166 @@ describe("CrossVentFavoritesController", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("manages 2-step delete confirmation, keyboard Escape, focus restoration, and cross-tab deletion safely", async () => {
+    const payload = makePayload({ entry_id: "confirm_del_house" });
+    const seed = makeSeedFavorites(2);
+    saveLocalFavorites(payload.entry_id, seed);
+    const { host, ctrl, onDeleted } = mountFavoritesController({
+      shadowHtml: `
+        <span class="mv-cv-fav-pill" data-favorite-id="fav_1">
+          <button class="mv-cv-fav-apply">Fav 1</button>
+          <button class="mv-cv-fav-delete">Delete 1</button>
+        </span>
+        <span class="mv-cv-fav-pill" data-favorite-id="fav_2">
+          <button class="mv-cv-fav-apply">Fav 2</button>
+          <button class="mv-cv-fav-delete">Delete 2</button>
+        </span>
+        <div class="mv-cv-fav-confirm">
+          <button class="mv-cv-fav-delete-cancel">Cancel</button>
+          <button class="mv-cv-fav-delete-confirm">Delete</button>
+        </div>
+        <button class="mv-cv-save-trigger">Save</button>
+      `,
+      getEntryId: () => payload.entry_id,
+    });
+
+    // No-op guards when no delete confirmation is open.
+    expect(ctrl.pendingDeleteId).toBeNull();
+    expect(ctrl.pendingDeleteFavorite).toBeNull();
+    ctrl.cancelDelete();
+    ctrl.closeDeleteConfirm();
+    expect(ctrl.confirmDelete(payload)).toBe(false);
+    expect(ctrl.handleDeleteConfirmKeyDown(new KeyboardEvent("keydown", { key: "Escape" }))).toBe(
+      false,
+    );
+    expect(
+      ctrl.requestDelete({
+        id: "fav_missing",
+        name: "Missing",
+        supply_units: ["slave_2"],
+        extract_units: ["slave_3"],
+        airflow: 35,
+        balance_airflow: true,
+      }),
+    ).toBe(false);
+
+    // Opening requestDelete while save bar is open closes save bar and focuses Cancel safely.
+    expect(ctrl.openSave(payload, { slave_2: "supply", slave_3: "extract" })).toBe(true);
+    expect(ctrl.requestDelete(seed[0])).toBe(true);
+    expect(ctrl.saveOpen).toBe(false);
+    expect(ctrl.pendingDeleteId).toBe("fav_1");
+    expect(ctrl.pendingDeleteFavorite?.id).toBe("fav_1");
+    await vi.waitFor(() => {
+      expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-fav-delete-cancel")).toBe(
+        true,
+      );
+    });
+
+    // Clicking delete again on the same favorite toggles confirmation closed and restores focus to its delete button.
+    expect(ctrl.requestDelete(seed[0])).toBe(false);
+    expect(ctrl.pendingDeleteId).toBeNull();
+    await vi.waitFor(() => {
+      expect(host.shadowRoot?.activeElement).toBe(
+        queryRequired(host, '[data-favorite-id="fav_1"] .mv-cv-fav-delete'),
+      );
+    });
+
+    // Disabled cancel button falls back to focusing confirm button; Escape key cancels.
+    const cancelBtn = queryRequired<HTMLButtonElement>(host, ".mv-cv-fav-delete-cancel");
+    cancelBtn.disabled = true;
+    expect(ctrl.requestDelete(seed[0])).toBe(true);
+    await vi.waitFor(() => {
+      expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-fav-delete-confirm")).toBe(
+        true,
+      );
+    });
+    expect(
+      ctrl.handleDeleteConfirmKeyDown(new KeyboardEvent("keydown", { key: "Escape" }), true),
+    ).toBe(false);
+    expect(ctrl.handleDeleteConfirmKeyDown(new KeyboardEvent("keydown", { key: "Enter" }))).toBe(
+      false,
+    );
+    const escEv = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    expect(ctrl.handleDeleteConfirmKeyDown(escEv)).toBe(true);
+    expect(escEv.defaultPrevented).toBe(true);
+    expect(ctrl.pendingDeleteId).toBeNull();
+    cancelBtn.disabled = false;
+
+    // Disabled delete button falls back to apply button on cancelDelete; disabled both falls back to save trigger.
+    const del1Btn = queryRequired<HTMLButtonElement>(
+      host,
+      '[data-favorite-id="fav_1"] .mv-cv-fav-delete',
+    );
+    const apply1Btn = queryRequired<HTMLButtonElement>(
+      host,
+      '[data-favorite-id="fav_1"] .mv-cv-fav-apply',
+    );
+    del1Btn.disabled = true;
+    expect(ctrl.requestDelete(seed[0])).toBe(true);
+    ctrl.cancelDelete();
+    await vi.waitFor(() => {
+      expect(host.shadowRoot?.activeElement).toBe(apply1Btn);
+    });
+    apply1Btn.disabled = true;
+    expect(ctrl.requestDelete(seed[0])).toBe(true);
+    ctrl.cancelDelete();
+    await vi.waitFor(() => {
+      expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-save-trigger")).toBe(true);
+    });
+    del1Btn.disabled = false;
+    apply1Btn.disabled = false;
+
+    // Cross-tab removal of the pending favorite clears confirmation and restores focus to remaining favorite.
+    expect(ctrl.requestDelete(seed[0])).toBe(true);
+    await vi.waitFor(() => {
+      expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-fav-delete-cancel")).toBe(
+        true,
+      );
+    });
+    saveLocalFavorites(payload.entry_id, [seed[1]]);
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: localFavoritesStorageKey(payload.entry_id),
+        storageArea: window.localStorage,
+      }),
+    );
+    expect(ctrl.pendingDeleteId).toBeNull();
+    await vi.waitFor(() => {
+      expect(host.shadowRoot?.activeElement).toBe(
+        queryRequired(host, '[data-favorite-id="fav_2"] .mv-cv-fav-apply'),
+      );
+    });
+
+    // Entry switch while focus is inside delete confirm closes confirmation and restores fallback focus.
+    expect(ctrl.requestDelete(seed[1])).toBe(true);
+    await vi.waitFor(() => {
+      expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-fav-delete-cancel")).toBe(
+        true,
+      );
+    });
+    ctrl.syncForEntry("other_confirm_house");
+    expect(ctrl.pendingDeleteId).toBeNull();
+    await vi.waitFor(() => {
+      expect(host.shadowRoot?.activeElement?.classList.contains("mv-cv-save-trigger")).toBe(true);
+    });
+
+    // Switch back, confirmDelete deletes cleanly, and disconnect clears pendingDeleteId.
+    ctrl.syncForEntry(payload.entry_id);
+    expect(ctrl.requestDelete(seed[1])).toBe(true);
+    expect(ctrl.confirmDelete(payload)).toBe(true);
+    expect(onDeleted).toHaveBeenCalledWith("fav_2");
+    expect(ctrl.pendingDeleteId).toBeNull();
+
+    saveLocalFavorites(payload.entry_id, seed);
+    ctrl.syncForEntry("tmp_reset");
+    ctrl.syncForEntry(payload.entry_id);
+    expect(ctrl.requestDelete(seed[0])).toBe(true);
+    ctrl.closeDeleteConfirm();
+    expect(ctrl.pendingDeleteId).toBeNull();
+
+    expect(ctrl.requestDelete(seed[0])).toBe(true);
+    host.remove();
+    expect(ctrl.pendingDeleteId).toBeNull();
+  });
 });

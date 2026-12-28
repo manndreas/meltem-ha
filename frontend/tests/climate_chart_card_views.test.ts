@@ -329,8 +329,12 @@ describe("MeltemClimateChartCard house, multi-room & humidity views", () => {
     );
     expect(dashes.slice(0, 4)).toEqual(["", "", "", ""]);
     expect(dashes.slice(4, 8)).toEqual(["6 3", "3 3", "8 3 2 3", "2 3"]);
-    expect(legBtns[0].getAttribute("aria-label")).toContain("Room 1");
-    expect(legBtns[0].getAttribute("aria-label")).toContain("20.0");
+    expect(legBtns[0].hasAttribute("aria-label")).toBe(false);
+    expect(legBtns[0].textContent).toContain("Room 1");
+    expect(legBtns[0].textContent).toContain("20.0");
+    const legendGroup = legEl.shadowRoot?.querySelector(".mc-legend");
+    expect(legendGroup?.getAttribute("role")).toBe("group");
+    expect(legendGroup?.getAttribute("aria-label")).toBe("Toggle Temperature series");
 
     // Pre-cooling legend tooltip uses cooling-specific ARIA label, and temp plot uses full "Temperatur" in DE.
     const coolMeta = sampleMeta({
@@ -449,13 +453,16 @@ describe("MeltemClimateChartCard house, multi-room & humidity views", () => {
       expect(el.shadowRoot?.querySelectorAll("button.mc-leg-btn").length).toBe(3);
     });
 
-    // Summary mode renders Room avg, Supply avg, Outdoor, Room range band, excluded-unit hint,
+    // Summary mode renders Room avg, Supply avg, Outdoor, Room range band, toolbar excluded-unit tooltip,
     // and hides open-in-new because multi-unit averages have no single backing HA entity.
     expect(el.shadowRoot?.querySelector(".mc-legend")?.textContent).toContain("Room avg");
     expect(el.shadowRoot?.querySelector(".mc-legend")?.textContent).toContain("Room range");
     expect(el.shadowRoot?.querySelector(".mc-legend")?.textContent).toContain("Supply avg");
     expect(el.shadowRoot?.querySelector(".mc-legend")?.textContent).toContain("Outdoor");
-    expect(el.shadowRoot?.querySelector(".mc-sensor-hint")?.textContent).toContain("Hallway");
+    expect(el.shadowRoot?.querySelector(".mc-sensor-hint")).toBeNull();
+    const excludedTip = el.shadowRoot?.querySelector(".mc-room-count-wrap mv-tooltip");
+    expect(excludedTip?.getAttribute("text")).toContain("Hallway");
+    expect(excludedTip?.getAttribute("label")).toBe("Units without room temperature sensor");
     expect(el.shadowRoot?.querySelector(".mv-icon-btn")).toBeNull();
 
     const callsBeforeToggle = wsCalls.length;
@@ -563,8 +570,133 @@ describe("MeltemClimateChartCard house, multi-room & humidity views", () => {
       expect(singleEl.shadowRoot?.querySelectorAll("button.mc-leg-btn").length).toBe(3);
     });
     expect(singleEl.shadowRoot?.querySelector(".mc-temp-mode")).toBeNull();
-    expect(singleEl.shadowRoot?.querySelector(".mc-sensor-hint")?.textContent).toContain("Hallway");
+    expect(singleEl.shadowRoot?.querySelector(".mc-sensor-hint")).toBeNull();
+    expect(
+      singleEl.shadowRoot?.querySelector(".mc-room-count-wrap mv-tooltip")?.getAttribute("text"),
+    ).toContain("Hallway");
     expect(singleEl.shadowRoot?.querySelector(".mc-summary-row")?.textContent).toContain("1 room");
     singleEl.remove();
+
+    // default_house_temp_mode: "rooms" opens individual room curves immediately with Outdoor hidden,
+    // and dynamic setConfig updates switch between rooms and summary without redundant Recorder fetches.
+    const roomsDefaultCalls: Array<Record<string, unknown>> = [];
+    const roomsDefaultEl = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      {
+        scope: "house",
+        default_metric: "temp",
+        default_house_temp_mode: "rooms",
+        language: "en",
+      },
+      makeMockHass({
+        callWS: async (msg) => {
+          roomsDefaultCalls.push(msg as Record<string, unknown>);
+          if (msg.type === "meltem_ventilation/climate_history_meta") return houseTempMeta;
+          if (msg.type === "history/history_during_period") {
+            const out: Record<string, unknown[]> = {};
+            for (const id of (msg.entity_ids as string[]) ?? []) {
+              const v = id.includes("out")
+                ? 7.3
+                : id.includes("sup")
+                  ? 18.6
+                  : id.includes("living")
+                    ? 22.0
+                    : 19.2;
+              out[id] = [
+                { s: String(v - 0.5), lu: t0 / 1000 },
+                { s: String(v), lu: t1 / 1000 },
+              ];
+            }
+            return out;
+          }
+          return {};
+        },
+      }),
+      { clientWidth: 760 },
+    );
+    await vi.waitFor(() => {
+      expect(roomsDefaultEl.shadowRoot?.querySelectorAll("button.mc-leg-btn")).toHaveLength(3);
+    });
+    const initModeBtns = queryAll<HTMLButtonElement>(
+      roomsDefaultEl.shadowRoot,
+      ".mc-temp-mode .mv-seg-btn",
+    );
+    expect(initModeBtns[1].getAttribute("aria-pressed")).toBe("true");
+    const initLegBtns = queryAll<HTMLButtonElement>(roomsDefaultEl.shadowRoot, "button.mc-leg-btn");
+    expect(initLegBtns[0].textContent).toContain("Living Room");
+    expect(initLegBtns[1].textContent).toContain("Bedroom");
+    expect(initLegBtns[2].textContent).toContain("Outdoor");
+    expect(initLegBtns[2].classList.contains("is-hidden")).toBe(true);
+
+    const callsBeforeConfigSwitch = roomsDefaultCalls.length;
+    roomsDefaultEl.setConfig({
+      scope: "house",
+      default_metric: "temp",
+      default_house_temp_mode: "summary",
+      language: "en",
+    });
+    await roomsDefaultEl.updateComplete;
+    expect(roomsDefaultCalls.length).toBe(callsBeforeConfigSwitch);
+    expect(roomsDefaultEl.shadowRoot?.querySelector(".mc-legend")?.textContent).toContain(
+      "Room avg",
+    );
+
+    // Invalid default_house_temp_mode normalizes safely to summary.
+    roomsDefaultEl.setConfig({
+      scope: "house",
+      default_metric: "temp",
+      default_house_temp_mode: "invalid" as unknown as "rooms",
+      language: "en",
+    });
+    await roomsDefaultEl.updateComplete;
+    expect(
+      queryAll<HTMLButtonElement>(
+        roomsDefaultEl.shadowRoot,
+        ".mc-temp-mode .mv-seg-btn",
+      )[0].getAttribute("aria-pressed"),
+    ).toBe("true");
+    roomsDefaultEl.remove();
+
+    // Plain-unit-only room labels the temperature tab "Exhaust" / "Fortluft" and omits redundant single-series legend.
+    const plainRoomMeta = sampleMeta({
+      unit_key: "slave_4",
+      name: "Bath",
+      profile_label: "M-WRG-S",
+      entities: {
+        supply_air_flow: "sensor.bath_supply_flow",
+        extract_air_flow: "sensor.bath_extract_flow",
+        exhaust_temperature: "sensor.bath_exhaust_temp",
+      },
+      live: {
+        supply_air_flow: 30,
+        extract_air_flow: 30,
+        exhaust_temperature: 11.4,
+      },
+    });
+    const plainEl = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { unit: "slave_4", default_metric: "temp", language: "en" },
+      makeMockHass({
+        callWS: async (msg) => {
+          if (msg.type === "meltem_ventilation/climate_history_meta") return plainRoomMeta;
+          return {
+            "sensor.bath_exhaust_temp": [
+              { s: "10.8", lu: t0 / 1000 },
+              { s: "11.4", lu: t1 / 1000 },
+            ],
+          };
+        },
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(plainEl.shadowRoot?.querySelector(".mc-plot-svg")).not.toBeNull();
+    });
+    expect(plainEl.shadowRoot?.getElementById("mc-tab-temp")?.textContent).toContain("Exhaust");
+    expect(plainEl.shadowRoot?.querySelector(".mc-legend")).toBeNull();
+    plainEl.setConfig({ unit: "slave_4", default_metric: "temp", language: "de" });
+    await vi.waitFor(() => {
+      expect(plainEl.shadowRoot?.getElementById("mc-tab-temp")?.textContent).toContain("Fortluft");
+    });
+    plainEl.remove();
   });
 });

@@ -20,16 +20,12 @@ import {
   formatTemperature,
   resolveTemperatureUnit,
 } from "../../shared/format.ts";
-import {
-  MV_CARD_CHROME_STYLES,
-  MV_CHIP_STYLES,
-  MV_STATUS_TONE_STYLES,
-  MV_TOKENS,
-} from "../../styles/tokens.ts";
+import { MV_CARD_CHROME_STYLES, MV_CHIP_STYLES, MV_TOKENS } from "../../styles/tokens.ts";
 import type { HomeAssistant } from "../../types.ts";
 import { cleanConfigString, cleanOptionalBoolean, MeltemWidgetCard } from "../base_card.ts";
 import {
   chipToneClass,
+  type IconBadgeTone,
   renderCardChromeState,
   renderCardHeader,
   renderEntityChip,
@@ -61,6 +57,7 @@ import {
   matrixHumidityTone,
   matrixModeBadge,
   matrixVocTone,
+  selectMatrixUnits,
   summarizeMatrix,
 } from "./climate-matrix-logic.ts";
 import { CLIMATE_MATRIX_CARD_STYLES } from "./climate-matrix-styles.ts";
@@ -120,7 +117,6 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
     MV_TOKENS,
     MV_CARD_CHROME_STYLES,
     MV_CHIP_STYLES,
-    MV_STATUS_TONE_STYLES,
     CLIMATE_MATRIX_CARD_STYLES,
   ];
 
@@ -174,7 +170,9 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
 
   private _renderHeader(
     data: ClimateMatrixPayload,
+    unitCount: number,
     offlineCount: number,
+    badgeTone: IconBadgeTone,
     lang: string,
     labels: ClimateMatrixLabels,
     common: CommonLabels,
@@ -192,6 +190,7 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
 
     return renderCardHeader({
       icon: "mdi:thermometer-lines",
+      badgeTone,
       title: labels.title,
       heading: true,
       trailing: html`
@@ -216,10 +215,10 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
                 })
               : renderEntityChip(this, {
                   label:
-                    data.units.length === 1
+                    unitCount === 1
                       ? common.rooms_count_one
                       : this._common("rooms_count", {
-                          count: formatInteger(data.units.length, lang),
+                          count: formatInteger(unitCount, lang),
                         }),
                   compact: true,
                   muted: true,
@@ -343,7 +342,7 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
   private _renderRoomCell(
     unit: ClimateMatrixUnitPayload,
     unitName: string,
-    mode: MatrixModeBadge,
+    mode: MatrixModeBadge | null,
     canNav: boolean,
     fallbackEntity: string | undefined,
     common: CommonLabels,
@@ -386,13 +385,17 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
                   `
                 : html`<span class="cm-room-static">${unitName}</span>`
           }
-          ${renderEntityChip(this, {
-            icon: mode.icon,
-            label: mode.label,
-            tone: mode.tone,
-            compact: true,
-            extraClass: "cm-mode-chip",
-          })}
+          ${
+            mode
+              ? renderEntityChip(this, {
+                  icon: mode.icon,
+                  label: mode.label,
+                  tone: mode.tone,
+                  compact: true,
+                  extraClass: "cm-mode-chip",
+                })
+              : nothing
+          }
         </div>
       </div>
     `;
@@ -575,20 +578,18 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
 
     const labels = resolveCardLabels(CLIMATE_MATRIX_CARD_I18N, lang);
     const common = resolveCardLabels(COMMON_UI_I18N, lang);
-    const cols = detectMatrixColumns(resolvedData.units);
+    const visibleUnits = selectMatrixUnits(resolvedData.units);
+    const cols = detectMatrixColumns(visibleUnits);
     const colCount = countMatrixColumns(cols);
-    const summary = summarizeMatrix(resolvedData.units);
+    const summary = summarizeMatrix(visibleUnits);
+    const badgeTone: IconBadgeTone =
+      summary.tone === "red" ? "error" : summary.tone === "amber" ? "warn" : "primary";
     const gridTemplate = buildMatrixGridTemplate(cols);
-    const postLoadError = renderPostLoadErrorBanner(error, common.retry, this._widget.retry);
 
     return html`
-      <ha-card class="tone-${summary.tone}">
-        ${this._renderHeader(resolvedData, summary.offline, lang, labels, common)}
-        ${
-          postLoadError !== nothing
-            ? html`<div class="cm-post-error">${postLoadError}</div>`
-            : nothing
-        }
+      <ha-card>
+        ${this._renderHeader(resolvedData, visibleUnits.length, summary.offline, badgeTone, lang, labels, common)}
+        ${renderPostLoadErrorBanner(error, common.retry, this._widget.retry, "cm-post-error")}
         <div
           class="cm-table"
           role="table"
@@ -633,7 +634,7 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
             </div>
           </div>
           <div class="cm-body" role="rowgroup">
-            ${resolvedData.units.map((unit) => this._renderRow(unit, cols, lang, labels, common))}
+            ${visibleUnits.map((unit) => this._renderRow(unit, cols, lang, labels, common))}
           </div>
         </div>
       </ha-card>

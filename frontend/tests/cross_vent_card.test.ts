@@ -153,6 +153,16 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
     });
     expect(card.hass).toBe(hass);
 
+    // Header uses Material 3 circular icon badge, h2 landmark, and omits idle "Select rooms" / "Ready" noise pills
+    expect(card.shadowRoot?.querySelector("h2.mv-card-title")).not.toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-icon-badge")).not.toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-cv-header-right")?.textContent).not.toContain(
+      "Select rooms",
+    );
+    // Idle state hides bulk-return buttons so accidental taps cannot blast N Modbus writes
+    expect(card.shadowRoot?.querySelector(".mv-cv-resume-btn")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-cv-sensor-btn")).toBeNull();
+
     // Persistent status live regions exist even when idle/empty
     expect(
       card.shadowRoot?.querySelector(".mv-cv-live-region.is-empty[role='status']"),
@@ -161,6 +171,7 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
       card.shadowRoot?.querySelector(".mv-alert-stack.is-empty[role='status']"),
     ).not.toBeNull();
     expect(queryRequired(card, "ha-card").className).toContain("tone-green");
+    expect(card.shadowRoot?.querySelector(".mv-cv-reset-btn")).toBeNull();
 
     // Presets group and aria-pressed semantics
     const presetsRow = queryRequired(card, ".mv-cv-presets-row");
@@ -174,15 +185,20 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
     const balanceTooltip = queryRequired<MeltemTooltip>(card, ".mv-cv-balance-wrap mv-tooltip");
     expect(balanceTooltip.label).not.toBe(CROSS_VENT_CARD_I18N.en.balance_toggle);
 
-    // Apply preset that overloads Bath (2 * 60 = 120 > 97) -> capacity warning, aria-invalid on slider & quick-fix button
+    // Apply preset that overloads Bath (2 * 60 = 120 > 97) -> capacity warning, aria-invalid on slider, Reset button, & quick-fix button
     overloadPresetBtn.click();
     await card.updateComplete;
     expect(overloadPresetBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(card.shadowRoot?.querySelector(".mv-cv-reset-btn")).not.toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-cv-header-right")?.textContent).toContain(
+      "Check setup",
+    );
     const startBtn = queryRequired<HTMLButtonElement>(card, ".mv-cv-start-btn");
     expect(startBtn.disabled).toBe(true);
     expect(card.shadowRoot?.textContent).toContain("48 m³/h");
 
     const slider = sliderEl(card);
+    expect(slider.showTicks).toBe(false);
     expect(slider.invalid).toBe(true);
     expect(slider.description).toContain("48");
 
@@ -194,24 +210,32 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
       "Supply 35 m³/h, Extract 35 m³/h",
     );
 
-    // Click "Use 48 m³/h" to fix capacity overflow and re-enable Start
+    // Click "Use 48 m³/h" to fix capacity overflow and re-enable Start; Ready noise pill remains omitted
     clickButton(card, ".mv-cv-issue-action");
     await card.updateComplete;
     expect(startBtn.disabled).toBe(false);
     expect(slider.invalid).toBe(false);
+    expect(card.shadowRoot?.querySelector(".mv-cv-header-right")?.textContent).not.toContain(
+      "Ready",
+    );
 
-    // Toggle auto-balance off, then apply a partial YAML preset omitting airflow & balance_airflow -> both preserved
+    // Toggle auto-balance off on 2:1 draft -> surfaces fireplace/underpressure safety warning before Start
     const balanceBtn = queryRequired<HTMLButtonElement>(card, ".mv-cv-balance-btn");
     expect(balanceBtn.getAttribute("role")).toBe("switch");
     balanceBtn.click();
     await card.updateComplete;
     expect(balanceBtn.getAttribute("aria-checked")).toBe("false");
+    const safetyWarning = queryRequired(card, ".mv-cv-unbalanced-warning");
+    expect(safetyWarning.textContent).toContain("+48 m³/h");
+    expect(safetyWarning.textContent).toContain("fireplace/flue safety");
 
+    // Partial YAML preset with equal 1:1 groups clears unbalanced warning while preserving airflow & balance_airflow
     presetButtons?.[1]?.click();
     await card.updateComplete;
     expect(presetButtons?.[1]?.getAttribute("aria-pressed")).toBe("true");
     expect(queryRequired(card, ".mv-cv-slider-val").textContent).toContain("48\u00a0m³/h");
     expect(balanceBtn.getAttribute("aria-checked")).toBe("false");
+    expect(card.shadowRoot?.querySelector(".mv-cv-unbalanced-warning")).toBeNull();
 
     // Direct role clicks on supply & extract buttons
     await setUnitRole(card, "slave_2", "extract");
@@ -233,7 +257,7 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
     await dispatchSliderEvent(card, "airflow-preview", 35);
     await dispatchSliderEvent(card, "airflow-commit", 35);
 
-    // Start cross-ventilation -> exact service call
+    // Start cross-ventilation -> exact service call & resets _userDirty (hiding Reset button)
     startBtn.click();
     await vi.waitFor(() => {
       expect(callService).toHaveBeenCalledWith("meltem_ventilation", "set_cross_ventilation", {
@@ -244,6 +268,7 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
       });
     });
     await settle(card);
+    expect(card.shadowRoot?.querySelector(".mv-cv-reset-btn")).toBeNull();
   });
 
   it("handles active banner, balanced return clamping, frost locks, write-issue severities, neutral note, and service errors", async () => {
@@ -285,10 +310,15 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
     expect(pendingChip.classList.contains("mv-pending-pulse")).toBe(true);
     expect(card.shadowRoot?.querySelector('[data-write-kind="pending"]')).not.toBeNull();
     expect(startBtn.textContent).toContain("Update cross-ventilation");
-    expect(queryRequired(card, ".mv-cv-resume-btn").textContent).toContain("25 m³/h");
+    // Balanced return lives directly inside the Tier-1 Active Banner
+    const bannerResumeBtn = queryRequired<HTMLButtonElement>(
+      card,
+      ".mv-cross-banner .mv-cv-resume-btn",
+    );
+    expect(bannerResumeBtn.textContent).toContain("25 m³/h");
 
     // Balanced return clamps to max_common_airflow (25 < 35)
-    clickButton(card, ".mv-cv-resume-btn");
+    bannerResumeBtn.click();
     await vi.waitFor(() => {
       expect(callService).toHaveBeenCalledWith(
         "meltem_ventilation",
@@ -299,7 +329,7 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
     });
     await settle(card);
 
-    // Warning-only write issue (mismatch without detail) renders warning severity without empty "()"
+    // Warning-only write issue (mismatch without detail) renders warning severity + inline Retry without empty "()"
     push(
       makePayload({
         units: [
@@ -319,8 +349,24 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
     expect(warnAlert.className).toContain("sev-warning");
     expect(warnAlert.textContent).toContain("Bedroom");
     expect(warnAlert.textContent).not.toContain("()");
+    const retryBtn = queryRequired<HTMLButtonElement>(card, ".mv-cv-write-retry");
+    expect(retryBtn.textContent).toContain("Retry");
+    expect(retryBtn.disabled).toBe(false);
 
-    // Frost protection disables unit's supply/extract buttons & blocks start;
+    // Clicking Retry re-issues the last action (balanced return here)
+    callService.mockClear();
+    retryBtn.click();
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledWith(
+        "meltem_ventilation",
+        "set_airflow",
+        { supply_airflow: 35, extract_airflow: 35 },
+        { device_id: "dev_gateway" },
+      );
+    });
+    await settle(card);
+
+    // Frost protection & offline units disable Supply/Extract buttons and block Start while keeping Unchanged enabled;
     // write mismatch/failed surface unit badges + tooltip + error-severity system alert.
     push(
       makePayload({
@@ -348,6 +394,15 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
     expect(
       queryRequired<HTMLButtonElement>(card, '[data-unit-key="slave_2"] .role-supply').disabled,
     ).toBe(true);
+    expect(
+      queryRequired<HTMLButtonElement>(card, '[data-unit-key="slave_3"] .role-supply').disabled,
+    ).toBe(true);
+    expect(
+      queryRequired<HTMLButtonElement>(card, '[data-unit-key="slave_3"] .role-extract').disabled,
+    ).toBe(true);
+    expect(
+      queryRequired<HTMLButtonElement>(card, '[data-unit-key="slave_3"] .role-neutral').disabled,
+    ).toBe(false);
     expect(startBtn.disabled).toBe(true);
     expect(
       card.shadowRoot?.querySelector('[data-write-kind="mismatch"] mv-tooltip'),
@@ -357,8 +412,9 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
     expect(failAlert.className).toContain("sev-error");
     expect(failAlert.textContent).toContain("Modbus timeout");
 
-    // Clearing frost unit back to Neutral and assigning Bath supply + Living extract -> re-enables Start
+    // Unassigning frost & offline units back to Neutral and assigning Bath supply + Living extract -> re-enables Start
     await setUnitRole(card, "slave_2", "neutral");
+    await setUnitRole(card, "slave_3", "neutral");
     await setUnitRole(card, "slave_4", "supply");
     push(
       makePayload({
@@ -376,7 +432,6 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
     );
     await card.updateComplete;
     await setUnitRole(card, "slave_2", "extract");
-    await setUnitRole(card, "slave_3", "neutral");
     expect(startBtn.disabled).toBe(false);
     expect(queryRequired(card, ".mv-cv-neutral-note").textContent).toContain("Bedroom");
 
@@ -391,7 +446,19 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
     await dispatchSliderEvent(card, "airflow-commit", 30);
     expect(card.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
 
-    // Resume error path & close button
+    // Active banner resume error path & close button
+    push(
+      makePayload({
+        active_cross_ventilation: makeActiveCrossVentilation({
+          active: true,
+          supply_units: ["Bath"],
+          extract_units: ["Living Room"],
+          supply_flow: 30,
+          extract_flow: 30,
+        }),
+      }),
+    );
+    await card.updateComplete;
     callService.mockRejectedValueOnce(new Error("Gateway busy"));
     clickButton(card, ".mv-cv-resume-btn");
     await vi.waitFor(() => {
@@ -410,7 +477,25 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
     const callService = mockCallService()
       .mockReturnValueOnce(resumeCall.promise)
       .mockReturnValueOnce(startCall.promise);
-    const callWS = mockCallWS(async () => makePayload({ gateway_connected: false }));
+    const activeCv = makeActiveCrossVentilation({
+      active: true,
+      supply_units: ["Living Room"],
+      extract_units: ["Bath"],
+      supply_flow: 30,
+      extract_flow: 30,
+    });
+    const activeUnits = [
+      makeUnit({ key: "slave_2", name: "Living Room", supply_air_flow: 30, extract_air_flow: 0 }),
+      makeUnit({ key: "slave_3", name: "Bedroom", supply_air_flow: 35, extract_air_flow: 35 }),
+      makeUnit({ key: "slave_4", name: "Bath", supply_air_flow: 0, extract_air_flow: 30 }),
+    ];
+    const callWS = mockCallWS(async () =>
+      makePayload({
+        gateway_connected: false,
+        active_cross_ventilation: activeCv,
+        units: activeUnits,
+      }),
+    );
     const hass = makeMockHass({ callWS, callService });
     const card = mountCard<MeltemCrossVentilationCard>(
       "mv-test-cross-vent-card",
@@ -439,7 +524,13 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
     expect(queryRequired(card, "ha-card").className).toContain("tone-red");
 
     // Bring gateway back online via hass.states watchKey change (callWS fallback)
-    callWS.mockResolvedValue(makePayload({ gateway_connected: true }));
+    callWS.mockResolvedValue(
+      makePayload({
+        gateway_connected: true,
+        active_cross_ventilation: activeCv,
+        units: activeUnits,
+      }),
+    );
     card.hass = {
       ...hass,
       states: {
@@ -475,11 +566,14 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
     await vi.waitFor(() => {
       expect(resumeBtn.getAttribute("aria-busy")).toBe("false");
     });
-    // Non-subscribed mode triggers callWS refresh after resume
+    // Non-subscribed mode triggers callWS refresh after resume & resets _userDirty cleanly
     expect(callWS.mock.calls.length).toBeGreaterThan(callsBeforeResume);
+    expect(card.shadowRoot?.querySelector(".mv-cv-reset-btn")).toBeNull();
 
-    // Fix capacity and verify Start busy + unmount mid-flight safety
-    quickFix.click();
+    // Re-apply overload preset, fix capacity, and verify Start busy + unmount mid-flight safety
+    clickButton(card, ".mv-cv-preset-btn");
+    await card.updateComplete;
+    clickButton(card, ".mv-cv-issue-action");
     await card.updateComplete;
     startBtn.click();
     await card.updateComplete;
@@ -524,8 +618,9 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
       ),
     ).toBe("true");
 
-    // User edits slider -> subsequent WS push must NOT clobber user's edited draft
+    // User edits slider -> Reset appears and subsequent WS push must NOT clobber user's edited draft
     await dispatchSliderEvent(card, "airflow-commit", 65);
+    expect(card.shadowRoot?.querySelector(".mv-cv-reset-btn")).not.toBeNull();
     push(
       makePayload({
         language: "de",
@@ -549,6 +644,12 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
     );
     await card.updateComplete;
     expect(queryRequired(card, ".mv-cv-slider-val").textContent).toContain("65\u00a0m³/h");
+
+    // Clicking Reset reverts draft back to live active cross-ventilation (40 m³/h) and hides Reset button
+    clickButton(card, ".mv-cv-reset-btn");
+    await card.updateComplete;
+    expect(queryRequired(card, ".mv-cv-slider-val").textContent).toContain("40\u00a0m³/h");
+    expect(card.shadowRoot?.querySelector(".mv-cv-reset-btn")).toBeNull();
   });
 
   it("syncs M-WRG-S 97 m³/h clamp, handles preset > 97, resets cleared defaults, and guards impossible capacity & missing gateway/device", async () => {
@@ -578,21 +679,50 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
       "mv-airflow-slider",
     );
 
-    // Initial default_airflow: 100 clamps cleanly to 97 on all-M-WRG-S house
+    // Initial default_airflow: 100 clamps cleanly to 97 on all-M-WRG-S house; idle hides bulk-return buttons
     const slider = sliderEl(card);
     expect(slider.max).toBe(97);
     expect(slider.value).toBe(97);
     expect(queryRequired(card, ".mv-cv-slider-val").textContent).toContain("97\u00a0m³/h");
-    expect(queryRequired<HTMLButtonElement>(card, ".mv-cv-resume-btn").disabled).toBe(true);
+    expect(card.shadowRoot?.querySelector(".mv-cv-resume-btn")).toBeNull();
 
-    // Preset with airflow 100 keeps slider, readout, and softMax=97 completely in sync
+    // Preset with airflow 100 clamps cleanly to _safeUnitMaxAirflow (97) on all-M-WRG-S house
     clickButton(card, ".mv-cv-preset-btn");
     await card.updateComplete;
-    expect(slider.max).toBe(100);
-    expect(slider.value).toBe(100);
-    expect(slider.softMax).toBe(97);
-    expect(slider.invalid).toBe(true);
-    expect(queryRequired(card, ".mv-cv-slider-val").textContent).toContain("100\u00a0m³/h");
+    expect(slider.max).toBe(97);
+    expect(slider.value).toBe(97);
+    expect(slider.invalid).toBe(false);
+    expect(queryRequired(card, ".mv-cv-slider-val").textContent).toContain("97\u00a0m³/h");
+
+    // Clicking Reset when idle clears assigned roles and restores default_airflow (clamped to 97) & default_balance_airflow
+    clickButton(card, ".mv-cv-reset-btn");
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-cv-reset-btn")).toBeNull();
+    expect(
+      queryRequired(card, '[data-unit-key="slave_2"] .role-neutral').getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(queryRequired(card, ".mv-cv-balance-btn").getAttribute("aria-checked")).toBe("false");
+
+    // Active banner disables balanced return when gateway_device_id is null
+    push(
+      makePayload({
+        gateway_device_id: null,
+        max_common_airflow: 97,
+        active_cross_ventilation: makeActiveCrossVentilation({
+          active: true,
+          supply_units: ["Living"],
+          extract_units: ["Bath"],
+          supply_flow: 40,
+          extract_flow: 40,
+        }),
+        units: [
+          makeUnit({ key: "slave_2", name: "Living", profile: "s_f" }),
+          makeUnit({ key: "slave_3", name: "Bath", profile: "s_plain" }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(queryRequired<HTMLButtonElement>(card, ".mv-cv-resume-btn").disabled).toBe(true);
 
     // Re-calling setConfig with cleared defaults resets airflow=30, balance=true, and activePreset=null
     card.setConfig({});
@@ -844,7 +974,24 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
     await setUnitRole(card, "slave_4", "supply");
     expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).toBeNull();
 
-    // Clearing hass closes open save bar, disables footer service actions, and exposes undefined getter.
+    // Clearing hass closes open save bar, disables footer and active-banner service actions, and exposes undefined getter.
+    push(
+      makePayload({
+        entry_id: "esc_house",
+        active_cross_ventilation: makeActiveCrossVentilation({
+          active: true,
+          supply_units: ["Bath"],
+          extract_units: ["Bedroom"],
+          supply_flow: 30,
+          extract_flow: 30,
+        }),
+        units: [
+          makeUnit({ key: "slave_3", name: "Bedroom", profile: "s_f" }),
+          makeUnit({ key: "slave_4", name: "Bath", profile: "s_plain" }),
+        ],
+      }),
+    );
+    await card.updateComplete;
     clickButton(card, ".mv-cv-save-trigger");
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-cv-save-bar")).not.toBeNull();
@@ -855,5 +1002,145 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
     expect(queryRequired<HTMLButtonElement>(card, ".mv-cv-start-btn").disabled).toBe(true);
     expect(queryRequired<HTMLButtonElement>(card, ".mv-cv-resume-btn").disabled).toBe(true);
     expect(queryRequired<HTMLButtonElement>(card, ".mv-cv-sensor-btn").disabled).toBe(true);
+  });
+
+  it("supports inline write-issue Retry across start, sensor, balanced fallback, and disabled offline states", async () => {
+    const { card, push, callService } = await mountSubCrossVentCard(
+      makePayload({
+        entry_id: "retry_house",
+        units: [
+          makeUnit({
+            key: "slave_2",
+            name: "Living Room",
+            profile: "ii_fc",
+            operation_mode: "manual",
+            write_status: "failed",
+            write_status_detail: "Timeout",
+          }),
+          makeUnit({ key: "slave_3", name: "Bedroom", profile: "s_f", operation_mode: "manual" }),
+        ],
+      }),
+      { show_header: true },
+      {},
+      ".mv-cv-write-retry",
+    );
+
+    // With no prior session action and no assigned draft roles, Retry falls back to balanced return
+    clickButton(card, ".mv-cv-write-retry");
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledWith(
+        "meltem_ventilation",
+        "set_airflow",
+        { supply_airflow: 35, extract_airflow: 35 },
+        { device_id: "dev_gateway" },
+      );
+    });
+    await settle(card);
+
+    // With valid draft plan after entry switch clearing _lastAction, Retry re-sends set_cross_ventilation
+    push(
+      makePayload({
+        entry_id: "retry_house_2",
+        units: [
+          makeUnit({
+            key: "slave_2",
+            name: "Living Room",
+            profile: "ii_fc",
+            operation_mode: "manual",
+            write_status: "failed",
+            write_status_detail: "Timeout",
+          }),
+          makeUnit({ key: "slave_3", name: "Bedroom", profile: "s_f", operation_mode: "manual" }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    callService.mockClear();
+    await setUnitRole(card, "slave_2", "supply");
+    await setUnitRole(card, "slave_3", "extract");
+    clickButton(card, ".mv-cv-write-retry");
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledWith("meltem_ventilation", "set_cross_ventilation", {
+        supply_devices: ["dev_slave_2"],
+        extract_devices: ["dev_slave_3"],
+        airflow: 30,
+        balance_airflow: true,
+      });
+    });
+    await settle(card);
+
+    // After a sensor return attempt, Retry re-invokes sensor return
+    push(
+      makePayload({
+        entry_id: "retry_house",
+        active_cross_ventilation: makeActiveCrossVentilation({
+          active: true,
+          supply_units: ["Living Room"],
+          extract_units: ["Bedroom"],
+          supply_flow: 30,
+          extract_flow: 30,
+        }),
+        units: [
+          makeUnit({
+            key: "slave_2",
+            name: "Living Room",
+            profile: "ii_fc",
+            operation_mode: "manual",
+            write_status: "mismatch",
+          }),
+          makeUnit({ key: "slave_3", name: "Bedroom", profile: "s_f", operation_mode: "manual" }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    callService.mockClear();
+    clickButton(card, ".mv-cv-sensor-btn");
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledTimes(2);
+    });
+    await settle(card);
+
+    callService.mockClear();
+    clickButton(card, ".mv-cv-write-retry");
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledWith("select", "select_option", {
+        entity_id: "select.slave_2_operation_mode",
+        option: "automatic",
+      });
+    });
+    await settle(card);
+
+    // When gateway is offline or no target can be retried, Retry button is disabled
+    push(
+      makePayload({
+        entry_id: "retry_house",
+        gateway_connected: false,
+        units: [
+          makeUnit({ key: "slave_2", name: "Living Room", write_status: "failed" }),
+          makeUnit({ key: "slave_3", name: "Bedroom" }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(queryRequired<HTMLButtonElement>(card, ".mv-cv-write-retry").disabled).toBe(true);
+
+    push(
+      makePayload({
+        entry_id: "retry_house",
+        gateway_device_id: null,
+        units: [
+          makeUnit({
+            key: "slave_2",
+            name: "Living Room",
+            profile: "s_plain",
+            available: false,
+            write_status: "failed",
+          }),
+          makeUnit({ key: "slave_3", name: "Bedroom", profile: "s_plain", available: false }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(queryRequired<HTMLButtonElement>(card, ".mv-cv-write-retry").disabled).toBe(true);
   });
 });
