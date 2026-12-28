@@ -18,7 +18,7 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 
 - **ID namespaces (strictly monotonic — never reuse retired IDs):**
   - `TD-xx` — Architecture, tooling, CI, protocol decoding, reverse-engineering
-    status, and review tasks *(next free: `TD-20`)*
+    status, and review tasks *(next free: `TD-24`)*
   - `UX-xx` — Verified user-facing UI/UX defects and layout polish *(next free:
     `UX-13`)*
   - *(Items migrated from the retired `docs/dev/TODO.md` note their former
@@ -43,22 +43,27 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
    switched off; `Low` does not take effect while the unit keeps running at
    80 m³/h; regression since `v6.0.2`). First a `v6.0.2` control test and
    bisect, then field data and the override decode.
-2. **Holistic UX review, then redesign:** `TD-19` (content and information
-   architecture of all dashboards) first, results feed the `#15` prototype.
-3. **UX defects via the redesign (`L`):** `UX-07`–`UX-12` are absorbed by
+2. **Safety net from the `TD-16` lesson (`S`–`M`):** `TD-21` (end-to-end
+   control-sequence tests against the mock gateway, written together with the
+   `TD-16` fix), `TD-22` (mandatory hardware smoke checklist before every
+   release), and `TD-20` (flaky MBAP recovery test).
+3. **Holistic UX review, then redesign:** `TD-19` (content and information
+   architecture of all dashboards) first, results feed the `#15` prototype;
+   `TD-23` (visual regression tests) before the `#15` implementation starts.
+4. **UX defects via the redesign (`L`):** `UX-07`–`UX-12` are absorbed by
    [IDEAS.md #15](./IDEAS.md#15-align-the-dashboard-look-more-closely-with-home-assistant-applies-to-both-repos)
    ([plans/ui-redesign-material3.md](plans/ui-redesign-material3.md)); do not
    fix them separately beforehand, since they touch the primitives the redesign
    replaces.
-4. **App parity review (`M`, needs the user):** `TD-17` (side-by-side
+5. **App parity review (`M`, needs the user):** `TD-17` (side-by-side
    feature check against the official Meltem app; best done together with
    the `TD-16` diagnosis and as input for `TD-08`).
-5. **Cross-repo alignment (`M` analysis):** `TD-18` (deep comparison with
+6. **Cross-repo alignment (`M` analysis):** `TD-18` (deep comparison with
    kraut-control; parallel read-only subagents, then consolidated `TD`
    entries in both repos).
-6. **HA Core compatibility (`S`–`M`):** `TD-12` (Home Assistant `2027.1`
+7. **HA Core compatibility (`S`–`M`):** `TD-12` (Home Assistant `2027.1`
    frontend/API compatibility review once `2027.1` ships).
-7. **Product & startup reviews (`S`–`M`):** `TD-08` (low-level feature
+8. **Product & startup reviews (`S`–`M`):** `TD-08` (low-level feature
    inventory) and `TD-05` (startup timings when user measurements are
    available).
 
@@ -81,6 +86,10 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | [`TD-17`](#td-17--side-by-side-functional-review-against-the-official-meltem-app) | Review / Protocol | Side-by-side functional review against the official Meltem app (every app function ↔ registers ↔ HA state ↔ cards) | `M` | Low–Medium | user proposal 2026-12-28; feeds `TD-16`, `TD-08`, `TD-07`/`TD-11`, `HW-13` |
 | [`TD-18`](#td-18--cross-repo-alignment-with-kraut-control-analysis-plan) | Cross-repo / Quality | Deep cross-repo alignment analysis with kraut-control (recent changes, code, tools, CI, tests, docs): bring both to the same high standard | `M` (analysis) + `L` (follow-ups) | Low (analysis) | user request 2026-12-28; plan only, not started; kraut-control `TD-47` |
 | [`TD-19`](#td-19--holistic-ux-review-of-all-dashboards-plan-only) | Review / UX | Holistic UX review of all dashboards: question everything (information, placement, controls, clarity, missing cards, layout/content changes) | `M` | Low (review only) | user request 2026-12-28; run **before** the `#15` prototype; kraut-control `TD-48` |
+| [`TD-20`](#td-20--flaky-mbap-recovery-test-under-parallel-runs) | Tests / CI | Flaky `test_mbap_bridge_single_client_recovers_when_gateway_idle_wait_times_out`: fails under parallel `make check-changed`, passes alone | `S` | Low | seen during PR #106 |
+| [`TD-21`](#td-21--end-to-end-control-sequence-tests-against-the-mock-gateway) | Tests / Writes | End-to-end control-sequence tests against the mock gateway (intensive on → off → `Low`, off → preset, cross-vent start/stop) asserting register sequence and final state | `M` | Low | lesson from `TD-16`; complements its decode tests |
+| [`TD-22`](#td-22--mandatory-hardware-smoke-checklist-before-every-release) | Release / Process | Mandatory short hardware smoke checklist on a live gateway before **every** release, not only for Modbus changes | `S` | Low | lesson from `TD-16`; extends `RELEASING.md` §3 |
+| [`TD-23`](#td-23--visual-regression-tests-for-the-cards) | Tests / Frontend | Visual regression tests (screenshot diff against baselines) for the cards in CI | `M` | Low | safety net for `#15`; would have caught `UX-07`–`UX-12` early |
 
 ### UX Defects (`UX`)
 
@@ -721,6 +730,130 @@ Proposed method:
 
 Risks/costs: subjective without the user's correction; static screenshots
 miss interaction, so key flows need browser walkthroughs; time-box per view.
+
+### TD-20 — Flaky MBAP recovery test under parallel runs
+
+- **Priority:** medium · **Effort:** `S` · **Risk:** Low · **Status:** open (observed 2026-12-28 during PR #106)
+- **Evidence:** `tests/components/meltem_ventilation/test_mock_gateway.py`
+  (`test_mbap_bridge_single_client_recovers_when_gateway_idle_wait_times_out`),
+  `make check-changed` (parallel pytest)
+
+Finding:
+
+- The test failed once during a parallel `make check-changed` run on a
+  docs-only change and passed when run alone. The name suggests a timing
+  dependency (idle-wait timeout of the single-client MBAP bridge), which is
+  sensitive to CPU contention from parallel workers.
+- Assessment (score `B+`): small effort, real value. Flaky tests erode trust
+  in CI, cause needless re-runs, and can hide real regressions in exactly the
+  transport code they are meant to protect.
+
+Proposal:
+
+1. Reproduce with repeated parallel runs (e.g. `pytest -n auto --count=50`
+   or a loop) and capture the failing assertion.
+2. Replace wall-clock waits with deterministic synchronization (events,
+   injected clock, or explicit readiness signals of the mock bridge) instead
+   of only widening timeouts.
+3. If a quick fix is not possible, mark the test `serial` or isolate it with a
+   documented reason, never silently skip it.
+
+### TD-21 — End-to-end control-sequence tests against the mock gateway
+
+- **Priority:** high (together with the `TD-16` fix) · **Effort:** `M` · **Risk:** Low (tests only) · **Status:** open (proposal 2026-12-28)
+- **Evidence:** `TD-16`, `tools/mock_gateway` / `MOCK_GATEWAY.md`,
+  `write_controller.py`, `mode_codec.py`, `write_confirmation.py`,
+  `tests/components/meltem_ventilation/test_mock_gateway.py`
+
+Finding:
+
+- `TD-16` is a regression since `v6.0.2` that no test caught, even though the
+  write path itself is statically equivalent. Existing tests mostly cover
+  single writes and decoding in isolation, not **sequences of user actions**
+  with the resulting register writes, readback, and the HA state shown
+  afterwards.
+- Assessment (score `A-`): high value, low risk. It turns the user-visible
+  control flows into executable specifications and protects the most
+  sensitive area (writes over the 868 MHz radio link) against the next
+  refactoring.
+
+Proposal:
+
+1. Scenario tests that drive the real coordinator and services against the
+   mock gateway: intensive on → off → `Low`; off → preset; preset → custom
+   airflow (balanced and unbalanced); cross-ventilation start → stop; mode
+   change while a previous write is still unconfirmed.
+2. Assert (a) the exact register write sequence including `APPLY`, (b) the
+   readback/confirmation result, and (c) the final entity state (no stale
+   "deviating feedback" warning).
+3. Let the mock gateway emulate the known device quirks (`HW-1`, `HW-8`,
+   `HW-13` override status) so the scenarios also cover the suspected
+   `TD-16` path.
+4. Write the `TD-16` reproduction as the first scenario (red), then fix.
+
+### TD-22 — Mandatory hardware smoke checklist before every release
+
+- **Priority:** medium · **Effort:** `S` · **Risk:** Low · **Status:** open (proposal 2026-12-28)
+- **Evidence:** `docs/dev/RELEASING.md` §3 "Live-gateway & hardware sanity
+  expectations", `docs/dev/LIVE_GATEWAY_TESTS.md`, `TD-16`
+
+Finding:
+
+- `RELEASING.md` currently requires live-gateway validation only when Modbus,
+  register, transport, polling, or write-sequence files changed; frontend,
+  dashboard, and refactoring releases rely on `make check-full` plus an
+  optional mock smoke check. About 80 commits after `v6.0.2` (cards,
+  coordinator, audit refactorings) produced `TD-16` without touching the write
+  sequence itself, so the file-based rule did not trigger a live check.
+- Assessment (score `B+`): cheap insurance; ten minutes on real hardware
+  before a tag catches regressions that only show up end-to-end.
+
+Proposal:
+
+1. Add a short, mandatory checklist to `RELEASING.md` for **every** release
+   (about 10 minutes on a live gateway via `make deploy`): each quick mode
+   on one unit, intensive on/off, custom airflow balanced/unbalanced, all
+   off/on from the house card, start/stop cross-ventilation, no "deviating
+   feedback" warnings, no new errors in `ha core logs`.
+2. Record the result (date, version, firmware, pass/fail) in the release PR
+   description.
+3. Keep the deeper phases in `LIVE_GATEWAY_TESTS.md` for Modbus changes as
+   today. Once `TD-21` exists, the checklist can shrink to what the mock
+   cannot reproduce (radio timing, real firmware behavior).
+
+### TD-23 — Visual regression tests for the cards
+
+- **Priority:** medium (before the `#15` implementation) · **Effort:** `M` · **Risk:** Low · **Status:** open (proposal 2026-12-28)
+- **Evidence:** `frontend/tests/browser/` (browser tests incl.
+  `a11y_contrast`, no pixel comparison), `tools/capture_screenshots.py`,
+  `tests/tooling/test_tool_screenshots.py`, CI step
+  `check_changed --screenshot-staleness` (only flags possibly stale README
+  screenshots), `UX-07`–`UX-12`, `IDEAS.md #15`
+
+Finding:
+
+- The browser tests check behavior and contrast, and the screenshot tooling
+  produces README images, but nothing compares rendered cards against
+  approved baselines. Pixel-level defects such as `UX-07` (off-center text),
+  `UX-08` (layout shift), or `UX-09` (handle travel) are only found by eye.
+- Assessment (score `B+`): the `#15` redesign will touch every card; a
+  baseline diff makes unintended changes visible per PR and documents
+  intended ones as reviewed image updates.
+
+Proposal:
+
+1. Render each card with fixed mock data in the existing browser test
+   setup, Light/Dark, at two or three widths (e.g. `412`, `880`, `1280` px),
+   with animations disabled and fonts pinned.
+2. Compare against committed baselines with a small tolerance; upload the
+   diff images as CI artifacts on failure; update baselines only via an
+   explicit command.
+3. Set up the baselines **before** the `#15` implementation, then update them
+   deliberately per redesigned card.
+
+Risks/costs: font and antialiasing differences between local machines and
+CI (render in CI or a pinned container only); baseline churn during the
+redesign; repository size (keep images small, limit the matrix).
 
 ---
 
