@@ -15,7 +15,7 @@ and exploratory concepts.
 
 ## How to Use This Backlog
 
-- **IDs are permanent and monotonic** (`#1..#25`; *next free ID: `#26`*) so
+- **IDs are permanent and monotonic** (`#1..#29`; *next free ID: `#30`*) so
   cross-references in [TECHNICAL_DEBT.md](./TECHNICAL_DEBT.md),
   [HARDWARE_BACKLOG.md](./HARDWARE_BACKLOG.md), design plans, and git history
   stay valid. *(Items migrated from the retired `docs/dev/TODO.md` note their
@@ -43,12 +43,16 @@ and exploratory concepts.
 | **P1** | **#15** | Frontend / UX | Material 3 design refresh that fits Home Assistant (absorbs `UX-07`–`UX-12`; applies to both repos) | `L` | `Medium` | ex `TODO-35`; plan in `plans/ui-redesign-material3.md`; kraut-control `#53` |
 | **P2** | **#16** | House / Cross-vent | Start saved cross-ventilation favorites from the "Gesamtlüftung" card ("Alle Geräte" area) | `S`–`M` / `M` | `Low`–`Medium` | Stage 1 frontend-only (per browser); Stage 2 server-side favorites; links `#10` (4), `#15` |
 | **P2** | **#19** | Automation / Docs | Ship Home Assistant automation blueprints (bathroom humidity boost, away mode, filter/fault notifications, window open → room off) | `S`–`M` | `Low` | proposal 2026-12-28; uses existing services/triggers; low-risk stepping stone before `#14` / `#3` |
+| **P2** | **#27** | Support / DX | "Report a problem" button: prefilled GitHub issue with versions and a redacted diagnostics summary | `S` | `Low` | cross-repo; kraut-control `#63` |
 | **P3** | **#17** | Maintenance | Half-year filter check reminder (DIN 1946-6: change every 6 months, at the latest after 1 year) | `S`–`M` | `Low` | derived from `41027`, no Modbus traffic; Meltem documents no filter *cleaning* |
 | **P3** | **#18** | Docs / UX | Bring small, helpful facts from the official Meltem documentation into the integration (e.g. filter change info) | `S`–`M` (open) | `Low` | idea only, not analyzed; related `#17`, `reference/` |
 | **P3** | **#20** | Frontend / HA fit | Tile card features: quick controls (presets, airflow) inside HA's native tile card | `M` | `Low` | proposal 2026-12-28; fits `#15` ("fit perfectly into HA") |
 | **P3** | **#21** | Climate / Health | Dew point and mold risk per room from extract-air temperature and humidity (`-F`/`-FC` units) | `S`–`M` | `Low` | proposal 2026-12-28; read-only, derived; optional ventilation hint |
 | **P3** | **#23** | Scenes | Away mode with snapshot/restore of all units | `M` | `Medium` | proposal 2026-12-28; check `scene.create` snapshots first; overlaps `#10` |
 | **P3** | **#25** | Ecosystem | Exposure check for HomeKit Bridge, Google/Alexa (Nabu Casa) and Matter bridges | `S` | `Low` | proposal 2026-12-28; review task, may yield entity tweaks or docs |
+| **P3** | **#26** | Frontend / Cross-repo | Shared design tokens and primitives after the redesign (shared package or synced copies with a parity check) | `L` | `Medium` | decide in joint `#15` phases 0–3; kraut-control `#62` |
+| **P3** | **#28** | Frontend / UX | "What's new" hint after updates (dismissible changelog highlights in the dashboard) | `S`–`M` | `Low` | cross-repo; kraut-control `#64` |
+| **P3** | **#29** | Docs | User documentation website (e.g. MkDocs Material on GitHub Pages, bilingual, search) built from `docs/` | `M` | `Low` | cross-repo; kraut-control `#65` |
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
 | **P3** | **#5** | Dashboard / UX | Dedicated "Settings" dashboard view for dashboard and device settings | `M` | `Low`–`Medium` | ex `TODO-12`; define concrete scope first |
 | **P4** | **#1** | Diagnostics | Raw register diagnostics (`async_read_raw()`) | `S`–`M` | `Medium` | ex `TODO-5`; must exclude gateway `41030..41098` |
@@ -870,3 +874,76 @@ and exploratory concepts.
     entities").
 - **Next step:** expose one unit per ecosystem, document what appears, and
   derive concrete entity or documentation tweaks.
+
+### 26. Shared design tokens and primitives after the redesign
+
+- **Priority:** `P3` · **Effort:** `L` · **Risk:** `Medium` · **Status:** open (cross-repo proposal 2026-12-28; counterpart: kraut-control `#62`)
+- **Idea:**
+  - After (or during) the joint `#15` / kraut-control `#53` redesign, keep
+    design tokens (colors, spacing, radii, typography, motion) and common
+    primitives (chips, segmented buttons, sliders, chart frame, tooltips,
+    section headers) in one place instead of building and maintaining them
+    twice.
+  - Options: (a) a small shared npm package consumed by both bundles, (b)
+    synchronized copies with a CI parity check (similar to the existing
+    `css_parity` tests), (c) shared tokens only, primitives per repo.
+- **Assessment (score `B`):**
+  - Pros: the redesign is done once; both integrations stay visually
+    consistent; fixes (e.g. `UX-07` optical centering, `UX-09` slider ends)
+    land in both.
+  - Cons / risks: coupling of release cycles; versioning and publishing
+    overhead for a package; repo-specific needs (house card, Field Guide) must
+    not leak into the shared layer.
+- **Next step:** decide the option in the joint redesign phases 0–3; start
+  with tokens (low risk), then primitives.
+
+### 27. "Report a problem" button with a prefilled GitHub issue
+
+- **Priority:** `P2` · **Effort:** `S` · **Risk:** `Low` · **Status:** open (cross-repo proposal 2026-12-28; counterpart: kraut-control `#63`)
+- **Idea:**
+  - A button (maintenance view, system/diagnostics card, or repairs) that
+    opens a new GitHub issue with a prefilled template: integration version,
+    HA version, installation type, connection type, unit models and firmware,
+    read-health summary, and active repairs.
+  - Points the user to the full diagnostics download for attaching.
+- **Assessment (score `B+`):**
+  - Pros: fewer round trips on issues (versions and setup are always
+    included); small effort; reuses the diagnostics data.
+  - Cons / risks: must never include personal or sensitive data in the URL
+    (room names optional, no serial paths/hosts, no gateway cloud data); URL
+    length limits (keep the summary short, attach diagnostics separately).
+- **Open questions:** Where to place it? Include room names (opt-in)?
+
+### 28. "What's new" hint after updates
+
+- **Priority:** `P3` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open (cross-repo proposal 2026-12-28; counterpart: kraut-control `#64`)
+- **Idea:**
+  - After an update, show a small dismissible hint in the dashboard with the
+    two or three user-facing highlights of the new version and a link to the
+    full changelog. Remember the last seen version per user.
+- **Assessment (score `B-`):**
+  - Pros: new features (e.g. favorites, filter reminder) are actually
+    noticed, especially with silent HACS updates.
+  - Cons / risks: must not nag (one hint per version, easy to dismiss,
+    option to disable); highlights need to be curated per release (part of
+    the release checklist) and translated.
+- **Open questions:** Per-user (frontend storage) or per-installation? Source
+  of highlights: a short section in `CHANGELOG.md` or a separate file?
+
+### 29. User documentation website
+
+- **Priority:** `P3` · **Effort:** `M` · **Risk:** `Low` · **Status:** open (cross-repo proposal 2026-12-28; counterpart: kraut-control `#65`)
+- **Idea:**
+  - Publish the user documentation (installation, configuration, dashboard,
+    automations, FAQ, troubleshooting) as a website, e.g. MkDocs Material on
+    GitHub Pages, built from the existing `docs/` in CI, German and English,
+    with search and screenshots.
+  - Same structure and look in both repos.
+- **Assessment (score `B-`):**
+  - Pros: easier to read and search than README and loose Markdown files;
+    good entry point for new users and for links from the integration (help
+    links, repairs, "Report a problem").
+  - Cons / risks: extra build and link checks; docs must stay the single
+    source (no duplicated content); internal developer docs stay out.
+- **Next step:** inventory existing user docs, define a shared navigation,
+  prototype with one repo.

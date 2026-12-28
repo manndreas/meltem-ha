@@ -18,7 +18,7 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 
 - **ID namespaces (strictly monotonic — never reuse retired IDs):**
   - `TD-xx` — Architecture, tooling, CI, protocol decoding, reverse-engineering
-    status, and review tasks *(next free: `TD-24`)*
+    status, and review tasks *(next free: `TD-27`)*
   - `UX-xx` — Verified user-facing UI/UX defects and layout polish *(next free:
     `UX-13`)*
   - *(Items migrated from the retired `docs/dev/TODO.md` note their former
@@ -46,10 +46,13 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 2. **Safety net from the `TD-16` lesson (`S`–`M`):** `TD-21` (end-to-end
    control-sequence tests against the mock gateway, written together with the
    `TD-16` fix), `TD-22` (mandatory hardware smoke checklist before every
-   release), and `TD-20` (flaky MBAP recovery test).
+   release), and `TD-20` (flaky MBAP recovery test). Add `TD-25` (security
+   review of the HTTP/WebSocket and rendering surface) as a short, separate
+   pass.
 3. **Holistic UX review, then redesign:** `TD-19` (content and information
    architecture of all dashboards) first, results feed the `#15` prototype;
-   `TD-23` (visual regression tests) before the `#15` implementation starts.
+   `TD-23` (visual regression tests) before the `#15` implementation starts;
+   `TD-26` (accessibility audit) alongside the redesign, not afterwards.
 4. **UX defects via the redesign (`L`):** `UX-07`–`UX-12` are absorbed by
    [IDEAS.md #15](./IDEAS.md#15-align-the-dashboard-look-more-closely-with-home-assistant-applies-to-both-repos)
    ([plans/ui-redesign-material3.md](plans/ui-redesign-material3.md)); do not
@@ -62,7 +65,8 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
    kraut-control; parallel read-only subagents, then consolidated `TD`
    entries in both repos).
 7. **HA Core compatibility (`S`–`M`):** `TD-12` (Home Assistant `2027.1`
-   frontend/API compatibility review once `2027.1` ships).
+   frontend/API compatibility review once `2027.1` ships); `TD-24`
+   (scheduled CI against HA beta/dev) makes this proactive.
 8. **Product & startup reviews (`S`–`M`):** `TD-08` (low-level feature
    inventory) and `TD-05` (startup timings when user measurements are
    available).
@@ -90,6 +94,9 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | [`TD-21`](#td-21--end-to-end-control-sequence-tests-against-the-mock-gateway) | Tests / Writes | End-to-end control-sequence tests against the mock gateway (intensive on → off → `Low`, off → preset, cross-vent start/stop) asserting register sequence and final state | `M` | Low | lesson from `TD-16`; complements its decode tests |
 | [`TD-22`](#td-22--mandatory-hardware-smoke-checklist-before-every-release) | Release / Process | Mandatory short hardware smoke checklist on a live gateway before **every** release, not only for Modbus changes | `S` | Low | lesson from `TD-16`; extends `RELEASING.md` §3 |
 | [`TD-23`](#td-23--visual-regression-tests-for-the-cards) | Tests / Frontend | Visual regression tests (screenshot diff against baselines) for the cards in CI | `M` | Low | safety net for `#15`; would have caught `UX-07`–`UX-12` early |
+| [`TD-24`](#td-24--scheduled-ci-against-home-assistant-beta-and-dev) | CI / HA Core | Scheduled CI run against Home Assistant beta/dev (allowed to fail, opens an issue) | `S`–`M` | Low | both repos pin exactly `homeassistant==2026.12.3`; kraut-control `TD-53` |
+| [`TD-25`](#td-25--security-review-of-the-httpwebsocket-and-rendering-surface) | Security | Security review of WebSocket commands, panel, frontend rendering, and diagnostics redaction | `S`–`M` | Low (review) | kraut-control `TD-54` |
+| [`TD-26`](#td-26--accessibility-audit-wcag-22-aa) | Frontend / a11y | Accessibility audit (WCAG 2.2 AA): keyboard, screen reader, focus, touch targets, reduced motion | `M` | Low | alongside `#15`; kraut-control `TD-55` |
 
 ### UX Defects (`UX`)
 
@@ -854,6 +861,89 @@ Proposal:
 Risks/costs: font and antialiasing differences between local machines and
 CI (render in CI or a pinned container only); baseline churn during the
 redesign; repository size (keep images small, limit the matrix).
+
+### TD-24 — Scheduled CI against Home Assistant beta and dev
+
+- **Priority:** medium · **Effort:** `S`–`M` · **Risk:** Low · **Status:** open (cross-repo proposal 2026-12-28; counterpart: kraut-control `TD-53`)
+- **Evidence:** `pyproject.toml` (`homeassistant==2026.12.3`, matching
+  `pytest-homeassistant` tag), `.github/workflows/ci.yml` (no `schedule`
+  trigger), `TD-12`
+
+Finding:
+
+- CI tests exactly one pinned Home Assistant version and only runs on pushes
+  and PRs. Breaking changes in HA (APIs, frontend contracts, deprecations
+  turned into errors) are only noticed after an HA release, as with the
+  reactive `TD-12` review.
+- Assessment (score `B+`): small effort; a few weeks of early warning per HA
+  release, and the same job can be shared with kraut-control.
+
+Proposal:
+
+1. A scheduled workflow (e.g. nightly or weekly) that installs the current HA
+   beta (and optionally `dev`) with the matching `pytest-homeassistant`,
+   then runs pytest, hassfest, and the frontend browser tests.
+2. The job may fail without blocking `main`; on failure it opens or updates
+   one tracking issue with the log excerpt.
+3. Keep the pinned version for normal CI; bump it deliberately after a green
+   beta run.
+
+Risks/costs: beta dependency resolution can break for unrelated reasons
+(noise); limit to one issue per HA version.
+
+### TD-25 — Security review of the HTTP/WebSocket and rendering surface
+
+- **Priority:** medium · **Effort:** `S`–`M` · **Risk:** Low (review only) · **Status:** open (cross-repo proposal 2026-12-28; counterpart: kraut-control `TD-54`)
+- **Evidence:** `frontend/ws_api.py`, `frontend/subscriptions.py`,
+  `frontend/panel.py` (panel registered with `require_admin=False`),
+  `diagnostics.py`, `frontend/schemas.py`, `frontend/src/`
+
+Finding:
+
+- The integration exposes custom WebSocket commands and subscriptions that
+  read state and trigger Modbus writes, a sidebar panel available to
+  non-admin users, and diagnostics downloads. There has been no dedicated
+  security pass over who may call what and what leaves the system.
+- Assessment (score `B`): low effort; a write path to physical devices and
+  the diagnostics output are worth one explicit review.
+
+Proposal:
+
+1. Inventory all WebSocket commands and services: read vs. write, admin vs.
+   non-admin, input validation (schemas, ranges, unit IDs), and rate limits
+   against write bursts on the radio link.
+2. Decide and document the intended permission model (e.g. non-admin users
+   may control ventilation but not change dashboard or integration settings).
+3. Check frontend rendering for unescaped user-controlled strings (room
+   names, entity names) and confirm no raw HTML rendering is used.
+4. Verify diagnostics redaction (serial paths, host names, gateway data; never
+   the cloud range `41030..41098`).
+5. Record findings as `TD` items; add regression tests for any fix.
+
+### TD-26 — Accessibility audit (WCAG 2.2 AA)
+
+- **Priority:** medium (alongside `#15`) · **Effort:** `M` · **Risk:** Low · **Status:** open (cross-repo proposal 2026-12-28; counterpart: kraut-control `TD-55`)
+- **Evidence:** `frontend/tests/browser/a11y_contrast.browser.test.ts`
+  (contrast only), `frontend/src/cards/`, `docs/dev/UI_STYLE_GUIDE.md`,
+  `IDEAS.md #15`
+
+Finding:
+
+- Automated checks cover color contrast only. Keyboard operation of sliders,
+  chips, dialogs, and the house card, screen-reader labels and live updates,
+  focus order and visibility, touch target sizes, and reduced-motion handling
+  of the fan and airflow animations are not audited.
+- Assessment (score `B`): the `#15` redesign rebuilds all primitives, which
+  is the cheapest moment to bake accessibility in instead of retrofitting it.
+
+Proposal:
+
+1. Audit the current cards against WCAG 2.2 AA (manual keyboard and screen
+   reader pass plus an automated checker such as axe in the browser tests).
+2. Turn findings into requirements in `UI_STYLE_GUIDE.md` for the `#15`
+   primitives (roles, labels, focus ring, `24×24`/`44×44` px targets,
+   `prefers-reduced-motion`).
+3. Add automated a11y assertions per card to the browser tests.
 
 ---
 
