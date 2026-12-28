@@ -15,7 +15,7 @@ and exploratory concepts.
 
 ## How to Use This Backlog
 
-- **IDs are permanent and monotonic** (`#1..#29`; *next free ID: `#30`*) so
+- **IDs are permanent and monotonic** (`#1..#35`; *next free ID: `#36`*) so
   cross-references in [TECHNICAL_DEBT.md](./TECHNICAL_DEBT.md),
   [HARDWARE_BACKLOG.md](./HARDWARE_BACKLOG.md), design plans, and git history
   stay valid. *(Items migrated from the retired `docs/dev/TODO.md` note their
@@ -44,6 +44,9 @@ and exploratory concepts.
 | **P2** | **#16** | House / Cross-vent | Start saved cross-ventilation favorites from the "Gesamtlüftung" card ("Alle Geräte" area) | `S`–`M` / `M` | `Low`–`Medium` | Stage 1 frontend-only (per browser); Stage 2 server-side favorites; links `#10` (4), `#15` |
 | **P2** | **#19** | Automation / Docs | Ship Home Assistant automation blueprints (bathroom humidity boost, away mode, filter/fault notifications, window open → room off) | `S`–`M` | `Low` | proposal 2026-12-28; uses existing services/triggers; low-risk stepping stone before `#14` / `#3` |
 | **P2** | **#27** | Support / DX | "Report a problem" button: prefilled GitHub issue with versions and a redacted diagnostics summary | `S` | `Low` | cross-repo; kraut-control `#63` |
+| **P2** | **#30** | Building physics | DIN 1946-6 ventilation concept check: moisture protection / reduced / nominal / intensive airflow for the dwelling, coverage of the current total, air change rate per room, hint when ventilation stays below moisture protection | `S`–`M` | `Low` | advisory, read-only; formulas to be verified against the standard; planner values may be entered instead |
+| **P2** | **#33** | Diagnostics | Per-unit self-test: step through `Low`/`Medium`/`High`, check that measured airflow follows within tolerance, report, restore the previous state | `M` | `Medium` | opt-in, sequential, write pacing (`HW-2`, `HW-16`); helps `TD-16`; kraut-control `#71` |
+| **P2** | **#35** | Safety / Fire | Smoke detector coupling: a bound HA smoke/heat detector switches all units off (latched, with notification) | `S`–`M` | `Medium` | proposal 2026-12-28; hardware input `O/EGG-AUS` exists but is optional and not Modbus-visible; links `#10` (fireplace guard); kraut-control `#66` |
 | **P3** | **#17** | Maintenance | Half-year filter check reminder (DIN 1946-6: change every 6 months, at the latest after 1 year) | `S`–`M` | `Low` | derived from `41027`, no Modbus traffic; Meltem documents no filter *cleaning* |
 | **P3** | **#18** | Docs / UX | Bring small, helpful facts from the official Meltem documentation into the integration (e.g. filter change info) | `S`–`M` (open) | `Low` | idea only, not analyzed; related `#17`, `reference/` |
 | **P3** | **#20** | Frontend / HA fit | Tile card features: quick controls (presets, airflow) inside HA's native tile card | `M` | `Low` | proposal 2026-12-28; fits `#15` ("fit perfectly into HA") |
@@ -53,6 +56,8 @@ and exploratory concepts.
 | **P3** | **#26** | Frontend / Cross-repo | Shared design tokens and primitives after the redesign (shared package or synced copies with a parity check) | `L` | `Medium` | decide in joint `#15` phases 0–3; kraut-control `#62` |
 | **P3** | **#28** | Frontend / UX | "What's new" hint after updates (dismissible changelog highlights in the dashboard) | `S`–`M` | `Low` | cross-repo; kraut-control `#64` |
 | **P3** | **#29** | Docs | User documentation website (e.g. MkDocs Material on GitHub Pages, bilingual, search) built from `docs/` | `M` | `Low` | cross-repo; kraut-control `#65` |
+| **P3** | **#32** | Energy / Reports | Heating cost savings in € (recovered heat × heating price, heat pump COP, minus fan power from `#12`) plus a monthly/annual ventilation report | `S`–`M` | `Low` | builds on `heat_recovery_energy`; net savings need `#12` |
+| **P3** | **#34** | Maintenance | Maintenance history: detect filter changes from the `41027` countdown reset, store date per unit (optional article number), show "last changed" and history | `S` | `Low` | no extra Modbus traffic; complements `#17`; kraut-control `#72` |
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
 | **P3** | **#5** | Dashboard / UX | Dedicated "Settings" dashboard view for dashboard and device settings | `M` | `Low`–`Medium` | ex `TODO-12`; define concrete scope first |
 | **P4** | **#1** | Diagnostics | Raw register diagnostics (`async_read_raw()`) | `S`–`M` | `Medium` | ex `TODO-5`; must exclude gateway `41030..41098` |
@@ -64,6 +69,7 @@ and exploratory concepts.
 | **P4** | **#14** | Automation | Own schedules and CO2/RH automations in the integration (independent of the app) | `L` | `High` | ex `TODO-34`; overlaps `#3`, `TD-07`; bridge vs. controller decision |
 | **P4** | **#22** | Voice | Assist voice control for presets, intensive and cross-ventilation | `S`–`M` | `Low` | proposal 2026-12-28; built-in fan intents cover speed only |
 | **P4** | **#24** | Architecture | Support more than one gateway (drop `single_config_entry`) | `L` | `High` | proposal 2026-12-28; only for large installations; touches config flow, services, frontend panel |
+| **P4** | **#31** | Acoustics | Estimated sound level per airflow from datasheet values, shown at the custom-value slider and usable as a cap for quiet scenes (`#10`) | `S` | `Low` | datasheet range 11.6–48 dB(A) in `reference/models.md`; estimate only |
 
 ---
 
@@ -947,3 +953,145 @@ and exploratory concepts.
     source (no duplicated content); internal developer docs stay out.
 - **Next step:** inventory existing user docs, define a shared navigation,
   prototype with one repo.
+
+### 30. DIN 1946-6 ventilation concept check
+
+- **Priority:** `P2` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open (proposal 2026-12-28)
+- **Idea:**
+  - The user enters the living area of the dwelling (and optionally the
+    volume per room, or the planned values from their own ventilation
+    concept). The integration derives the four DIN 1946-6 ventilation levels
+    for the dwelling: moisture protection (Feuchteschutz), reduced, nominal,
+    and intensive ventilation.
+  - Show whether the current total supply/extract airflow covers moisture
+    protection and nominal ventilation, the air change rate per room (when a
+    volume is known), and a hint when the total stays below moisture
+    protection for a longer time or all units are off for days (mold risk).
+- **Assessment (score `A-`):**
+  - Pros: core domain knowledge of the ventilation trade that no part of the
+    integration covers yet; answers the common question "do I ventilate
+    enough?"; read-only and advisory; clearly differentiates the
+    integration from the app.
+  - Cons / risks: DIN 1946-6 is a copyrighted standard (use the commonly
+    published formulas and verify them, do not reproduce tables); decentral
+    systems are often planned with infiltration and window ventilation, so the
+    result must be worded as orientation, not as compliance proof; planner
+    values should take precedence over computed ones.
+- **Open questions:**
+  - Where to enter area/volume (options flow, per-room subentry, dashboard
+    settings `#5`)?
+  - Card section on the house card, a repair issue, or both?
+
+### 31. Estimated sound level per airflow
+
+- **Priority:** `P4` · **Effort:** `S` · **Risk:** `Low` · **Status:** open (proposal 2026-12-28)
+- **Idea:**
+  - Use the datasheet sound pressure values (`reference/models.md`: about
+    11.6–48 dB(A) depending on model and installation) to show an estimated
+    sound level next to the airflow, e.g. at the custom-value slider
+    ("≈ 25 dB(A)").
+  - Optional: a dB(A) cap per room for quiet scenes (`#10`, item 9) instead of
+    a raw airflow cap.
+- **Assessment (score `B-`):**
+  - Pros: helps choose bedroom airflow without trial and error; small effort.
+  - Cons / risks: datasheet values are measured under lab conditions (10 m²
+    reference room, installation type); real perception differs, so label as
+    an estimate; interpolation between datasheet points needs care.
+
+### 32. Heating cost savings in € and a ventilation report
+
+- **Priority:** `P3` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open (proposal 2026-12-28)
+- **Idea:**
+  - Convert the existing `heat_recovery_energy` (kWh) into avoided heating
+    cost: heating price (fixed value or price entity) by heating type (gas,
+    oil, district heating, heat pump with COP), minus the estimated fan
+    electricity (`#12`) for a net figure.
+  - A monthly/annual report (card section and optional notification/export):
+    running hours per level, average airflow, recovered heat, savings, filter
+    status, faults.
+- **Assessment (score `B`):**
+  - Pros: makes the benefit of the system visible; most inputs already exist;
+    fits the HA energy dashboard mindset.
+  - Cons / risks: estimates on top of estimates (sensible heat model, COP,
+    fan power), so show assumptions and avoid false precision; currency and
+    price handling; net savings depend on `#12`.
+- **Open questions:** Price entity or fixed value? Report as card, notification,
+  or both?
+
+### 33. Per-unit self-test
+
+- **Priority:** `P2` · **Effort:** `M` · **Risk:** `Medium` · **Status:** open (proposal 2026-12-28; counterpart: kraut-control `#71`)
+- **Idea:**
+  - An opt-in button/service per unit (and "all units, one after another")
+    that steps through `Low`, `Medium`, and `High`, waits for the airflow to
+    settle, checks that the measured airflow (`41020`/`41021`) follows the
+    target within a tolerance, and restores the previous state afterwards.
+  - Result as a short report (per step: target, measured, deviation, verdict)
+    in the dashboard and diagnostics.
+- **Assessment (score `B+`):**
+  - Pros: detects clogged filters, fan problems, radio/write issues, and
+    regressions such as `TD-16` without the app; useful for installers and
+    for support (attach the report to issues, `#27`).
+  - Cons / risks: performs real writes over the radio link (pace them,
+    `HW-2`), measured airflow lags and may not change for small steps
+    (`HW-16`, so use large steps and settle times), must abort cleanly and
+    restore state on errors, intensive and frost protection need special
+    handling.
+- **Next step:** define tolerances and settle times from existing
+  measurements in `HARDWARE_BACKLOG.md`; prototype against the mock gateway.
+
+### 34. Maintenance history
+
+- **Priority:** `P3` · **Effort:** `S` · **Risk:** `Low` · **Status:** open (proposal 2026-12-28; counterpart: kraut-control `#72`)
+- **Idea:**
+  - Detect filter changes from the reset of the `41027` countdown (jump back
+    up) and store the date per unit; optionally let the user add the filter
+    article number or a note.
+  - Show "last changed on …" and a short history in the filter maintenance
+    card; expose the last change date as a diagnostic sensor.
+- **Assessment (score `B`):**
+  - Pros: no extra Modbus traffic; complements the half-year reminder (`#17`)
+    and the official change interval facts (`#18`).
+  - Cons / risks: needs persistent storage (`Store`); resets that happen while
+    HA is offline are only detected at the next read (date approximate);
+    countdown semantics differ on old `M-WRG-S` units with soiling monitoring.
+
+### 35. Smoke detector coupling (all units off on alarm)
+
+- **Priority:** `P2` · **Effort:** `S`–`M` · **Risk:** `Medium` (house-wide writes, safety wording) · **Status:** open (proposal 2026-12-28; counterpart: kraut-control `#66`)
+- **Idea:**
+  - Optional binding of one or more HA smoke/heat detector entities
+    (`binary_sensor` with device class `smoke`/`heat`, or a detector group).
+    On alarm, the integration switches **all units off** (no supply air that
+    feeds a fire, no extract or cross-ventilation that spreads smoke through
+    the dwelling), keeps them off until the user acknowledges (latched), and
+    raises a repair/notification. Optionally restore the previous state after
+    acknowledgement.
+  - Show the state clearly on the house card ("Rauchalarm: Lüftung gesperrt").
+- **Current state:**
+  - The `M-WRG-II` supports a hardware "device off" input for a smoke detector
+    or window contact via the factory-fitted option `O/EGG-AUS`
+    ([reference/functions.md](reference/functions.md)); remote-control
+    parameters `133`/`134` configure it
+    ([reference/device-parameters.md](reference/device-parameters.md)). It is
+    an optional, wired, per-unit extra and none of these parameters is visible
+    via Modbus, so most installations do not have it and the integration
+    cannot see it.
+  - Cross-ventilation ideas already contain a fireplace/flue guard (`#10`
+    item 2), but nothing reacts to a fire or smoke alarm.
+- **Assessment (score `B+`):**
+  - Pros: switching ventilation off on a fire alarm is common fire-safety
+    practice; many users already have wireless smoke detectors in HA; the
+    action is simple (a sequenced "all off" via the existing write path) and
+    errs on the safe side.
+  - Cons / risks: it only works while HA and the gateway work, so it must be
+    framed as an **additional** layer, never a substitute for the hardware
+    input or building fire protection; the house-wide off is a write burst on
+    the radio link (sequence it, confirm each unit, retry, `HW-2`); false
+    alarms (steam, cooking) stop ventilation until acknowledged, so the
+    acknowledgement must be easy; active cross-ventilation and automations
+    (`#10`, `#14`, blueprints `#19`) must not restart units while latched.
+- **Open questions:**
+  - Latched until acknowledged, or auto-release after the alarm clears?
+  - Also offer it as a blueprint (`#19`) first, before a built-in option?
+  - Per floor/zone (`#9`) or always the whole dwelling?
