@@ -2088,6 +2088,17 @@ therefore also produce `0/0` and would then be reported as intensive
 ventilation. That is a hypothesis; no external input was active in any
 capture.
 
+**User report on 2026-12-28 (open, see
+[TD-16](TECHNICAL_DEBT.md#td-16--intensive-ventilation-cannot-be-switched-off-quick-modes-have-no-effect)):**
+switching intensive off from Home Assistant produced "expected off, unit
+reports on". A following `Low` quick mode (which also zeroes `41123/41124`)
+did not lower the airflow from 80 m³/h either. According to the user, this
+did not occur with release `6.0.2`, although the decode and the register
+writes are statically unchanged since then, so a code regression elsewhere
+is just as likely. This fits the hypothesis
+above (an override that zeroing `41123/41124` cannot end), but the registers
+were not read yet; the measurement steps below apply.
+
 ### Why this needs a live check (HW-13)
 
 1. The app-started BOOST code is observed, but keypad-started intensive and

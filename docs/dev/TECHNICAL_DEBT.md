@@ -18,9 +18,9 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 
 - **ID namespaces (strictly monotonic — never reuse retired IDs):**
   - `TD-xx` — Architecture, tooling, CI, protocol decoding, reverse-engineering
-    status, and review tasks *(next free: `TD-16`)*
+    status, and review tasks *(next free: `TD-20`)*
   - `UX-xx` — Verified user-facing UI/UX defects and layout polish *(next free:
-    `UX-07`)*
+    `UX-13`)*
   - *(Items migrated from the retired `docs/dev/TODO.md` note their former
     `TODO-n` ID so git history and cross-repo references stay searchable.)*
 - **Workflow:**
@@ -39,9 +39,26 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 
 ## Recommended Next Steps
 
-1. **HA Core compatibility (`S`–`M`):** `TD-12` (Home Assistant `2027.1`
+1. **Bug, high (`S` diagnosis, `M` fix):** `TD-16` (intensive cannot be
+   switched off; `Low` does not take effect while the unit keeps running at
+   80 m³/h; regression since `v6.0.2`). First a `v6.0.2` control test and
+   bisect, then field data and the override decode.
+2. **Holistic UX review, then redesign:** `TD-19` (content and information
+   architecture of all dashboards) first, results feed the `#15` prototype.
+3. **UX defects via the redesign (`L`):** `UX-07`–`UX-12` are absorbed by
+   [IDEAS.md #15](./IDEAS.md#15-align-the-dashboard-look-more-closely-with-home-assistant-applies-to-both-repos)
+   ([plans/ui-redesign-material3.md](plans/ui-redesign-material3.md)); do not
+   fix them separately beforehand, since they touch the primitives the redesign
+   replaces.
+4. **App parity review (`M`, needs the user):** `TD-17` (side-by-side
+   feature check against the official Meltem app; best done together with
+   the `TD-16` diagnosis and as input for `TD-08`).
+5. **Cross-repo alignment (`M` analysis):** `TD-18` (deep comparison with
+   kraut-control; parallel read-only subagents, then consolidated `TD`
+   entries in both repos).
+6. **HA Core compatibility (`S`–`M`):** `TD-12` (Home Assistant `2027.1`
    frontend/API compatibility review once `2027.1` ships).
-2. **Product & startup reviews (`S`–`M`):** `TD-08` (low-level feature
+7. **Product & startup reviews (`S`–`M`):** `TD-08` (low-level feature
    inventory) and `TD-05` (startup timings when user measurements are
    available).
 
@@ -60,10 +77,23 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | [`TD-10`](#td-10--decode-product_id) | Protocol / Discovery | Verify `116819` / decode unknown `40002 PRODUCT_ID` values | `S` | Low | ex `TODO-2`; needs `M-WRG-S` hardware data |
 | [`TD-11`](#td-11--name-the-app-programs-and-the-time-program-state) | Protocol / State | Decode app programs (`3/226`, `3/231`, `2/224`) & time-program state (`41106`) | `S`–`M` | Low | ex `TODO-8`; waits for `H-13` / `HW-13` |
 | [`TD-12`](#td-12--home-assistant-20271-compatibility-review-frontend-state-model--skeleton-overlay) | HA Core / Frontend | Home Assistant `2027.1` review (`set hass()` state model, `ha-skeleton-overlay`, API deprecations) | `S`–`M` | Low–Medium | kraut-control `TD-40` counterpart |
+| [`TD-16`](#td-16--intensive-ventilation-cannot-be-switched-off-quick-modes-have-no-effect) | Protocol / Writes | **Bug:** intensive cannot be switched off ("expected off, unit reports on"); `Low` shown as active but the unit keeps running at 80 m³/h | `S` + `M` | Medium | user report 2026-12-28; **did not occur in `v6.0.2`** (regression window `v6.0.2..main`); `HW-13` suspected |
+| [`TD-17`](#td-17--side-by-side-functional-review-against-the-official-meltem-app) | Review / Protocol | Side-by-side functional review against the official Meltem app (every app function ↔ registers ↔ HA state ↔ cards) | `M` | Low–Medium | user proposal 2026-12-28; feeds `TD-16`, `TD-08`, `TD-07`/`TD-11`, `HW-13` |
+| [`TD-18`](#td-18--cross-repo-alignment-with-kraut-control-analysis-plan) | Cross-repo / Quality | Deep cross-repo alignment analysis with kraut-control (recent changes, code, tools, CI, tests, docs): bring both to the same high standard | `M` (analysis) + `L` (follow-ups) | Low (analysis) | user request 2026-12-28; plan only, not started; kraut-control `TD-47` |
+| [`TD-19`](#td-19--holistic-ux-review-of-all-dashboards-plan-only) | Review / UX | Holistic UX review of all dashboards: question everything (information, placement, controls, clarity, missing cards, layout/content changes) | `M` | Low (review only) | user request 2026-12-28; run **before** the `#15` prototype; kraut-control `TD-48` |
 
 ### UX Defects (`UX`)
 
-*No open UX defects (`UX-01`–`UX-06` resolved; next free ID: `UX-07`).*
+*`UX-01`–`UX-06` resolved. All open items below were reported on 2026-12-28 and are absorbed by `IDEAS.md #15`.*
+
+| ID | Area | Item | Effort | Risk | Notes |
+| --- | --- | --- | --- | --- | --- |
+| [`UX-07`](#ux-07--text-and-icons-sit-optically-off-center-in-chips-and-buttons) | Primitives / Room | Text/icon vertical misalignment in chips and buttons (`Ausgeglichen`, `Manuell`, presets, `Intensiv`) | `S`–`M` | Low–Medium | likely one root cause (optical `+1px` shift); plan `V7` |
+| [`UX-08`](#ux-08--room-card-headline-shifts-when-transient-chips-appear) | Room card | Headline airflow readout jumps when transient chips appear while dragging coupled sliders | `S` | Low | layout shift |
+| [`UX-09`](#ux-09--slider-handle-does-not-reach-the-track-ends) | Slider | Handle does not reach the track ends (center should sit over the outer edge at 0/max) | `S`–`M` | Medium | conflicts with M3 handle pattern; plan `V1` |
+| [`UX-10`](#ux-10--climate-chart-legend-divider-too-close-to-the-plot) | Climate chart | Divider under the plot sits too close to the graph | `S` | Low | solved by plan `D11` |
+| [`UX-11`](#ux-11--house-card-all-units-label-detached-from-its-controls) | House card | "Alle Geräte" label detached from the preset row on desktop | `S` | Low | proximity |
+| [`UX-12`](#ux-12--house-card-custom-value-panel-too-wide-and-single-slider) | House card | "Eigener Wert" panel too wide on desktop, only one slider | `M` | Medium | plan `D9` |
 
 ---
 
@@ -380,6 +410,445 @@ Next step:
   suite and a live/demo smoke test against `2027.1`, verify `ha-skeleton-overlay`
   and `set hass()` behavior, and update `pyproject.toml` / `hacs.json` if
   appropriate.
+
+### TD-16 — Intensive ventilation cannot be switched off, quick modes have no effect
+
+- **Priority:** high · **Effort:** `S` (diagnosis) + `M` (fix) · **Risk:** Medium (mode decode, write path) · **Status:** open, **regression since `v6.0.2`** (user: the bug did not occur in release `6.0.2`), needs field data (user report 2026-12-28)
+- **Evidence:** `custom_components/meltem_ventilation/mode_codec.py` (`_mode_status_reports_intensive()`, `CLEAR_INTENSIVE`, `preset_mode_writes()`), `modbus_client.py` (`clear_intensive()`, `_write_mode_registers()`), `write_controller.py` (`async_deactivate_intensive()`, `async_set_preset_mode()`, `_confirmed_preset_mode()`), [HW-1](HARDWARE_BACKLOG.md#hw-1--intensive-shadow-registers-survive-a-power-off-write), [HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105), [HW-14](HARDWARE_BACKLOG.md#hw-14--detecting-a-silent-unit-through-40101)
+
+Finding:
+
+- User report: switching intensive off shows **"abweichende Rückmeldung" –
+  "erwartet: aus, Gerät meldet: ein"**, and intensive keeps running. Clicking
+  **Niedrig** afterwards shows `Niedrig` as active, but the fan keeps running
+  at **80 m³/h** (the configured intensive airflow on the user's units).
+- **Code path (static analysis):** "intensive off" writes only
+  `41123=0`, `41124=0` + APPLY (`41132`). A quick mode writes
+  `41123=0`, `41124=0`, `41120=3`, `41121=<code>` + APPLY. Both clear the
+  intensive shadow registers. In W-8 Run C (slave `4`, software `2326`)
+  exactly this clear ended an override **started over Modbus** within 15 s.
+  The mismatch message is therefore honest: the readback still reports
+  `41100..41101 = 0/0` after the write.
+- **Regression since `v6.0.2` (user addendum 2026-12-28):** the bug **did not
+  occur in release `6.0.2`**. The window `v6.0.2..main` has about 80 commits,
+  including the post-`v6.0.2` backend hardening (`#33`), the full codebase
+  audit that extracted `write_controller.py` from the coordinator (`#81`), the
+  intensive fixes `#99`/`#101`, and all custom dashboard cards (`#27` ff.;
+  `6.0.2` had no cards, so it was operated through the entities).
+  A static comparison with `v6.0.2` found the register-level write path
+  **equivalent**: `clear_intensive()` (`41123=0`, `41124=0` + APPLY),
+  `preset_mode_writes()` (always with `CLEAR_INTENSIVE`), the decode
+  `_mode_status_reports_intensive()` (`0/0` or `3/227`), the mode register
+  addresses, and the intensive switch (`async_turn_off` →
+  `async_deactivate_intensive`). The cause is therefore more likely in
+  confirmation/overlay/runtime state, transport/write ordering, the new card
+  paths, or a changed configuration (e.g. an external input enabled through
+  the new unit settings card).
+- **Related to the recently fixed issue #98 (`#99`/`#101`)?** Not the same
+  symptom: #98 was the opposite case (registers *not* cleared after the
+  override ran out, so the next APPLY restarted it). Static analysis shows
+  `#99`/`#101` change neither `clear_intensive()` nor `preset_mode_writes()`,
+  but given the regression window they stay **suspects** until a bisect rules
+  them out (same mechanism family: `41123/41124` + APPLY latch).
+- **Hypotheses (in order of likelihood):**
+  1. **The override is not an intensive started via `41123/41124`**
+     (documented `HW-13` hypothesis; the decode is unchanged since `v6.0.2`,
+     so this would only explain the symptom together with a changed
+     configuration such as a newly enabled external input): `_mode_status_reports_intensive()`
+     treats **any** `41100..41101 = 0/0` as intensive. In the app's model,
+     `0` in `41100` only means "a temporary override is active" (source in
+     `41103..41105`). An override from the **external 230 V input** (e.g.
+     bathroom light, override level in `42007`), the **keypad**, or an app
+     program would show up as intensive, cannot be ended by zeroing
+     `41123/41124`, and keeps base-mode writes underneath the override (as in
+     W-8 Run C). That matches all three symptoms.
+  2. **Unit not reachable over RF (`HW-14`):** the gateway keeps answering
+     with the last values (status `0/0`, `80/80 m³/h`) and acknowledges writes
+     that never reach the unit. Check whether the fan is physically still
+     running at 80 m³/h and look at `rf_comm_status`.
+  3. **Firmware-specific:** the clear was only verified on software `2326`;
+     other units run `2584`, and M-WRG-S is unverified.
+- **Secondary UX defect:** during an override the room card highlights the
+  freshly written base preset (`Niedrig`) as active, although the airflow
+  comes from the override. `_confirmed_preset_mode()` cannot confirm the
+  preset while intensive is reported, so the optimistic state is shown.
+  The UI should show "Override active, `Niedrig` applies afterwards".
+
+Next step:
+
+1. **Control test & bisect (`S`, needs the user):** roll the same unit back to
+   `v6.0.2` (`tools/deploy_ha.py` deploy/rollback) and repeat "intensive on →
+   off" and "intensive on → `Low`". If `6.0.2` works, it is a code regression,
+   so run `git bisect` over `v6.0.2..main` (about 7 steps; check `#99`/`#101`,
+   `#81`, and `#33` first). If `6.0.2` fails too, the cause is device state or
+   configuration (continue with step 2).
+2. **Diagnosis (`S`, needs the user):** Which unit/slave and profile? How
+   was intensive started (room card, house card, app, keypad)? Is an external
+   input wired or enabled in the unit settings? Does the override end by itself
+   after the run-on time or when the contact opens? Which integration version
+   is deployed? While the state lasts, read `41100..41106`, `41123..41125`,
+   `41020..41021`, and `40101` read-only (`tools/raw_requests.py` /
+   `tools/watch_register_changes.py`) and enable HA debug logs for
+   `custom_components.meltem_ventilation`. Record the result in `HW-13` as a
+   field report.
+3. **Fix (`M`, after the diagnosis):** implement `HW-13` candidate B/C: read
+   `41103..41105` with the status map (block `41100..41106` per T-13
+   benchmark; also enables `TD-11`), report intensive only for
+   `41103/41104 = 3/227`, and any other override as its own read-only state
+   (e.g. "external control active") instead of intensive. While a foreign
+   override is active, mark the intensive switch as not applicable and say so
+   honestly: "This override cannot be ended over Modbus" instead of a generic
+   mismatch.
+4. **UX:** while an override is active, do not highlight the base preset as
+   active; show it as "applies after the override" (applies to the room card,
+   house card, and the `select` entity).
+5. Regression tests for: decoding `0/0` with `41103..41105 = 0/0/0` vs.
+   `3/227/0` vs. another code, the deactivate mismatch message, and the preset
+   display during an override.
+
+### TD-17 — Side-by-side functional review against the official Meltem app
+
+- **Priority:** medium–high · **Effort:** `M` (prep `S`, 1–2 sessions of 2–3 h with the user, evaluation `S`–`M`) · **Risk:** Low–Medium (writes on real units via the app and HA) · **Status:** open, proposal (user idea 2026-12-28)
+- **Evidence:** [LIVE_GATEWAY_TESTS.md](LIVE_GATEWAY_TESTS.md) (safety rules, `H-4`–`H-7`, `H-11`–`H-14`, `W-9`), [APK_ANALYSIS.md](APK_ANALYSIS.md), [APP_CATALOG.md](APP_CATALOG.md), [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md), [MELTEM.md](MELTEM.md) (app tests of 2026-11-03), `tools/watch_register_changes.py`, `tools/capture_setting_family.py`, `TD-07`, `TD-08`, `TD-11`, `TD-16`, [HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105)
+
+Finding:
+
+- User proposal: open the official app on the computer, go through **every
+  app function** and check side by side whether the integration shows and
+  does the same. Goals: functional verification, bug analysis, edge cases
+  not thought of yet.
+- **Practical limit:** the assistant has no tool to operate a native
+  (iOS/Android/macOS) app; the browser tool only covers web pages. Clicking
+  via coordinate-based AppleScript automation would need accessibility
+  permissions and would be fragile. Workable division of labor: **the user
+  operates the app** (and reports or sends screenshots), the assistant
+  provides the checklist, watches registers and HA states, evaluates, and
+  records the results.
+- **Exclusive serial port:** HA holds the gateway's USB/RS-485 port, and the
+  tools in `tools/` cannot run at the same time. So run two passes per
+  function: (A) HA running → compare entities and cards with the app (HA
+  history/logbook, diagnostics download with `mode_status_raw`); (B) HA
+  stopped → the read-only watcher captures the registers the app action
+  changes. With an RTU-over-TCP bridge, both could run in parallel.
+- Earlier app tests (2026-11-03) covered only selected functions (BOOST,
+  quick modes, `41113`, settings page `40901`, time program). A systematic
+  matrix has never been done.
+
+Proposed matrix (app action → registers → HA entity state → card display,
+plus the reverse direction HA → app display):
+
+1. **Modes:** standby, `LOW`/`MED`/`HIGH`, manual value, unbalanced/one-sided,
+   humidity/CO2/automatic (sensor units).
+2. **Intensive/BOOST:** start and stop from the app, start from the keypad
+   (`H-6`), let it run out (`W-9`), external input if wired. This directly
+   answers `TD-16`/`HW-13` (which override source produces `0/0`, what does
+   `41103..41105` show, what ends it).
+3. **App programs:** time, interval, and temperature programs (`TD-11`,
+   `41106`, `H-13`).
+4. **Settings:** `LOW`/`MED`/`HIGH` airflows, intensive airflow/duration,
+   humidity/CO2 curves, external input, buzzer, filter days, and **filter
+   reset** (if the app can reset the filter, look for an undocumented Modbus
+   path). Persistent settings only as A-B-A with restore (`H-7`/`H-12`
+   protocol).
+5. **Parallel use:** an app change while an HA write is pending or under an HA
+   optimistic overlay (supersede, false mismatch, stale card state).
+6. **Link failure:** unit off at the mains / RF loss (`H-1`, `HW-14`): what do
+   the app and HA show?
+7. **Feature gaps:** everything the app can do and the integration cannot (and
+   the other way round) goes as a gap list into `TD-08` and `IDEAS.md`.
+
+Guardrails: the safety rules of `LIVE_GATEWAY_TESTS.md` apply (released test
+unit, write pacing, abort criteria, snapshot/restore). **Never open the app's
+gateway setup/pairing pages**, since they write the gateway credential and
+cloud binding (`41030..41098` on slave `1`). Verify every app action
+physically (fan noise, keypad LEDs) and note the cloud latency of the app.
+
+Assessment (score `A-`):
+
+- Worth it, if scoped and recorded systematically. The app is the only
+  reference for the manufacturer's intended semantics; the open bug `TD-16` and
+  the hypotheses in `HW-13`/`TD-11` can only be settled with such a comparison,
+  and it produces the parity part of `TD-08` as a side effect. The largest
+  benefit is in states the integration does not model yet (override sources,
+  programs, parallel use), not in re-checking the basics already covered by
+  tests.
+- Costs: needs the user's time at the device and app; the exclusive serial
+  port forces two passes; app and cloud latency make the timing fuzzy; every
+  persistent setting needs a careful restore.
+
+Next step:
+
+1. Prepare the checklist as an `H-15` test entry in `LIVE_GATEWAY_TESTS.md`
+   (columns: app action, expected registers, HA entity, card, result, notes)
+   and choose the released unit.
+2. Session 1 (priority): items 1, 2, and 5 (also covers `TD-16`). Session 2:
+   items 3, 4, and 6.
+3. Record the results under `docs/dev/measurements/<date>/` and in `MELTEM.md`,
+   turn findings into `TD`/`UX`/`HW` entries, and turn gaps into the `TD-08`
+   inventory.
+
+### TD-18 — Cross-repo alignment with kraut-control (analysis plan)
+
+- **Priority:** medium–high · **Effort:** `M` for the analysis (about 1 day of agent time + 1 review with the user), `L` for the follow-ups · **Risk:** Low (the analysis is read-only) · **Status:** open, **plan only, not started** (user request 2026-12-28; counterpart: kraut-control `TD-47`)
+- **Evidence:** both repos (`custom_components/`, `frontend/`, `tests/`, `frontend/tests/`, `tools/`, `Makefile`, `.github/workflows/`, `pyproject.toml`, `package.json`, `biome.json`, `docs/dev/`, `AGENTS.md`); earlier one-way alignments meltem-ha `#23`, `#64`, `#71` (kraut-control → meltem-ha); meltem-ha audit `#81`; kraut-control audit branch `refactor/full-codebase-audit` (Phases 1–8, **not merged into `main` yet**)
+
+Finding:
+
+- User request: both repos were refactored and improved several times, but
+  mostly independently. Since the integrations are partly similar, many
+  learnings from one project very likely apply to the other but have not been
+  transferred. Goal: **both on the same high quality standard, tools working
+  alike.** Do a deep analysis of all recent changes, compare the code in
+  general, and find out what can be improved.
+- Size (2026-12-28, rough): meltem-ha about 22k lines of Python, 38k TS,
+  114k lines of tests, 278 commits (243 since 2026-10-01); kraut-control about
+  70k Python, 76k TS, 139k lines of tests, 202 commits. Same top-level layout
+  (Makefile targets, `tools/deploy_ha.py`, `ship_pr.py`, `check_changed.py`,
+  `sync_translations.py`, `generate_ws_types.py`, `capture_screenshots.py`,
+  `ci.yml`/`codeql.yml`/`release.yml`), but each repo has tools the other lacks
+  (meltem-ha: `release_helpers.py`, `ci_helpers.py`, `_atomic_io.py`,
+  `screenshots-debug`; kraut-control: `simulate_climate.py`, export-schema and
+  SVG generators, `ADRS.md`, backlog `archive/`).
+- Earlier alignments went only kraut-control → meltem-ha. Meltem-ha's later
+  audit (`#81`), test splits (`#102`/`#103`/`#105`), and tool hardening have
+  not flowed back.
+- Domain differences must be respected: meltem-ha is a Modbus device
+  integration (gateway safety, polling, write confirmation), kraut-control a
+  controller (pure `engine/`, `P0`–`P4`, multiple entries, irrigation). Every
+  finding needs a transferability verdict.
+
+Analysis plan (parallel, read-only subagents):
+
+1. **Phase 0 — Baseline (lead agent, `S`):** pin both `origin/main` SHAs.
+   Decide how to treat kraut-control's unmerged audit branch
+   (recommendation: merge it first or analyze it as the kraut-control
+   baseline, otherwise findings duplicate work already done). Build a change
+   inventory since the last alignment (`#71`) from the Conventional Commit
+   scopes, list existing cross-repo mentions in both backlogs, and fix the
+   output schema for all agents.
+2. **Phase 1 — Dimension analysis (parallel, one research agent per
+   dimension, each looks at both repos):**
+   1. Developer tooling: Makefile targets, hooks, `tools/*`, `pyproject.toml`,
+      `package.json`, ruff/mypy/biome configs, deploy/ship scripts.
+   2. CI/CD & release: workflows, release helpers, versioning, changelog and
+      release checklist, dependency pinning/overrides, CodeQL, hassfest/HACS.
+   3. HA backend architecture: config entries/subentries/flows, coordinator,
+      entity base classes, services, repairs, diagnostics, storage/migration,
+      translations, quality-scale docs.
+   4. Python code quality: typing strictness, error handling, logging,
+      hygiene tests, constants, module size, dead code.
+   5. Python tests: structure, fixtures, snapshots, speed, coverage gaps,
+      simulation/mock tools.
+   6. Frontend architecture: base card, controllers, lazy loading, WS
+      contract and type generation, i18n generation, errors/toasts, registry,
+      build pipeline.
+   7. Frontend primitives & style guide: `tokens.ts`, chrome helpers,
+      `UI_STYLE_GUIDE.md` section by section (coordinate with the redesign
+      `IDEAS.md #15` / kraut-control `#53` so nothing is aligned twice).
+   8. Frontend tests: Vitest, browser tests, CSS parity, contrast/a11y tests,
+      helpers.
+   9. Docs & process: README, user docs, `DEVELOPER.md`, `AGENTS.md`, backlog
+      formats (remove-on-ship vs. `archive/`, ADRs), plans.
+   10. **Learnings miners (2 agents, one per direction):** go through the
+       `fix`/`refactor` commits of one repo since `#71` and check whether the
+       other repo has the same bug class or lacks the improvement (e.g. race
+       guards, restart state, tooltip stacking, test splits).
+   11. Security & robustness: WS admin checks, input validation, secrets,
+       `SECURITY.md`, dependency advisories.
+3. **Output schema per finding:** dimension, title, state in meltem-ha, state
+   in kraut-control, better variant, direction (`M→K`, `K→M`, both to a new
+   standard), transferability (yes/partly/no + reason), benefit, effort, risk,
+   evidence (paths, commits). No edits, no commits.
+4. **Phase 2 — Verification (parallel verifier agents):** re-check the
+   evidence of every finding rated medium or higher, drop false positives,
+   merge duplicates across dimensions.
+5. **Phase 3 — Consolidation (lead agent):** one alignment matrix, prioritized;
+   review with the user; then create `TD` entries in both repos with
+   cross-references. Also evaluate whether shared tooling (shared dev package,
+   template, or a drift-check script) beats copy-sync for tools that should
+   stay identical.
+6. **Phase 4 (separate, later):** implement per item on feature branches.
+
+Guardrails: read-only; exclude generated and vendored code (`bundle/`,
+`generated/`, `node_modules/`, `tmp/`, `uv.lock`, `package-lock.json`); fixed
+baseline SHAs; time-box per agent; findings must carry evidence. Suitable for
+a `run_workflow` fan-out (Phase 1 parallel → Phase 2 verification →
+consolidation).
+
+Next step:
+
+- Decide on the kraut-control audit branch (merge first or include), then
+  start Phase 0/1.
+
+### TD-19 — Holistic UX review of all dashboards (plan only)
+
+- **Priority:** high (before the redesign) · **Effort:** `M` · **Risk:** Low (review only) · **Status:** open, **plan only, not started** (user request 2026-12-28; counterpart: kraut-control `TD-48`)
+- **Evidence:** `frontend/src/cards/`, `custom_components/meltem_ventilation/frontend/` (dashboard builders, `_overview_view`, `_climate_view`, `_maintenance_view`, `_room_subview`), `docs/DASHBOARD.md`, `docs/images/screenshots/`, `tools/capture_screenshots.py` (`make screenshots-debug`), `IDEAS.md #5`, `#15`, `TD-08`
+
+Finding:
+
+- User request: another holistic UX review of the dashboards in which
+  **everything may be questioned**. Are the right pieces of information
+  shown? Are they in the right place and presented correctly? Are the
+  controls easy to use, is the UI clear, are whole cards missing that should
+  be added? Should any card change in layout or content? Think it through
+  thoroughly; use subagents (user preference: Neon, xhigh).
+- Assessment (score `A-`): high leverage, because it decides *what* the
+  dashboards show before the redesign (`IDEAS.md #15`) decides *how* it looks.
+  Otherwise the redesign polishes cards that should be merged, moved, or
+  removed. **Recommended order: this review first, results feed the `#15`
+  prototype.**
+
+Proposed method:
+
+1. **Baseline:** screenshots of every view and card in Light/Dark at `360`,
+   `412`, `880`, and `1280` px and with different equipment levels (base
+   unit, `-F`, `-FC`, 1 vs. 6 units; `make screenshots-debug`), plus a card and
+   entity inventory (overlap with `TD-08`).
+2. **Parallel review agents by angle:** information audit per card (shown,
+   duplicated, missing, wrong tier); task flows (daily glance, change airflow
+   in one room / the whole house, react to a fault or due filter, start
+   cross-ventilation, check air quality/history, maintenance); control
+   usability (touch targets, feedback, write confirmation, error recovery);
+   navigation and information architecture across views (overview, climate,
+   maintenance, room subviews, cross-vent subview; `#5` settings view);
+   comparison with native HA patterns and comparable integrations; missing
+   cards.
+3. **Verification:** one agent removes duplicates and weak findings.
+4. **Report:** concrete proposals (merge/move/remove/new cards, layout and
+   content changes) for a joint review; then `UX`/`IDEAS` entries and input
+   for the `#15` prototype.
+
+Risks/costs: subjective without the user's correction; static screenshots
+miss interaction, so key flows need browser walkthroughs; time-box per view.
+
+---
+
+## Open UX Defects (`UX`)
+
+All items below were reported by the user on 2026-12-28 (screenshots in
+[plans/ui-redesign/](plans/ui-redesign/)), verified against the code, and are
+absorbed by [IDEAS.md #15](./IDEAS.md) /
+[plans/ui-redesign-material3.md](plans/ui-redesign-material3.md).
+
+### UX-07 — Text and icons sit optically off-center in chips and buttons
+
+- **Priority:** medium · **Effort:** `S`–`M` · **Risk:** Low–Medium (every pill/button) · **Status:** open, absorbed by `#15` (plan `V7`)
+- **Evidence:** `frontend/src/styles/tokens.ts` (`.mv-chip` `4px 9px 2px`, `.mv-seg-btn` `5px 10px 3px`, `<ha-icon>` `translateY(-1px)`), `frontend/src/cards/room/room-styles.ts` (local `4px 8px 2px` / `3px 7px 1px` + `translateY(-1px)`), `docs/dev/UI_STYLE_GUIDE.md` §2 "Optical vertical centering"
+
+Finding:
+
+- Room card: in the `Ausgeglichen` chip the text and icon are not at the same
+  height; the text of the `Manuell` mode chip sits too low; the labels of the
+  preset buttons and `Intensiv` sit about 1px too low.
+- Likely one root cause: the style guide prescribes a fixed `+1px`/`-1px`
+  optical padding shift (calibrated for Roboto at 12px) **plus**
+  `translateY(-1px)` on icons. The text moves 1px down and the icon 1px up, a
+  2px delta, which matches the "icon and text not aligned" observation. For
+  larger labels (presets) or a different HA font, the fixed shift overcorrects.
+  *(Hypothesis, not yet measured.)*
+
+Next step:
+
+- Measure glyph ink boxes in Chromium (screenshot pixel analysis in a browser
+  test, Light/Dark, 1×/2× DPR) and replace the fixed px shifts by
+  `text-box: trim-both cap alphabetic` with the current padding as fallback, or
+  by size-dependent offsets. Update style guide §2.
+
+### UX-08 — Room card headline shifts when transient chips appear
+
+- **Priority:** medium · **Effort:** `S` · **Risk:** Low · **Status:** open, absorbed by `#15`
+- **Evidence:** `frontend/src/cards/room/room-card.ts` `_renderHero()` (conditional inline write chip, `mv-balance-apply-btn`, `mv-balance-chip` inside `.mv-hero-readout`), `frontend/src/cards/room/room-styles.ts`
+
+Finding:
+
+- When the coupled sliders are moved, the airflow readout on the left shifts
+  over the bar, because chips are inserted conditionally into the same flex
+  row as the readout (write status, "balance" apply/delta chip) and change its
+  height or wrapping.
+
+Next step:
+
+- Give the hero row a fixed single-line slot (reserved `min-height`, no wrap;
+  chips in a fixed-width end slot or overlay). Add a Chromium regression test
+  that compares the readout's `getBoundingClientRect()` before and during the
+  preview.
+
+### UX-09 — Slider handle does not reach the track ends
+
+- **Priority:** medium · **Effort:** `S`–`M` · **Risk:** Medium (slider used in all cards) · **Status:** open, absorbed by `#15` (plan `D4`, decision `V1`)
+- **Evidence:** `frontend/src/components/airflow_slider.ts` (`_outerTrackPos()` / `_innerTrackPos()`: `(100% - var(--mv-thumb-w)) * frac + var(--mv-thumb-w) / 2`, `--mv-thumb-w: 18px`, native `<input type="range">` thumb)
+
+Finding:
+
+- The handles still do not go all the way to the left/right. Wish: at the
+  minimum, the center of the handle sits over the outer left track edge (right
+  edge analogous at the maximum).
+- Cause: a native range thumb always stays fully inside the input box, so the
+  center travels only between `thumb-w/2` and `100% - thumb-w/2`. Fill, drag
+  bubble, ticks, measured marker, and soft limit use the same math.
+- Conflict: the M3/HA control-slider pattern from the mockups places the
+  indicator *inside* the fill with an inset. Decide in the prototype (`V1`)
+  before implementing.
+
+Next step:
+
+- If `V1 = b`: widen the input box by `thumb-w/2` on both sides (negative
+  inline margins, visual track inset), adapt all position helpers and RTL, and
+  keep the hit area at the edges; browser test for the handle center at 0/max.
+
+### UX-10 — Climate chart legend divider too close to the plot
+
+- **Priority:** low · **Effort:** `S` · **Risk:** Low · **Status:** open, absorbed by `#15` (plan `D11`)
+- **Evidence:** `frontend/src/cards/climate_chart/climate-chart-styles.ts` `.mc-legend` (`border-block-start: 1px solid var(--mv-divider)`, `padding-block-start: 10px`, no `margin-block-start`)
+
+Finding:
+
+- The divider under the graph in "Lüftungs- & Klimaverlauf" sits too close to
+  the plot / x-axis labels.
+
+Next step:
+
+- Drop the divider in favor of legend chips (mockup 02) or add
+  `margin-block-start`.
+
+### UX-11 — House card "all units" label detached from its controls
+
+- **Priority:** low · **Effort:** `S` · **Risk:** Low · **Status:** open, absorbed by `#15`
+- **Evidence:** `frontend/src/cards/house/house-card.ts` (`.mv-actions-head`, label `quick_actions` = "Alle Geräte"), `frontend/src/cards/house/house-styles.ts` (`@container mv-house-card (min-width: 860px)` → `.mv-actions-block { justify-content: space-between }`)
+
+Finding:
+
+- In "Gesamtlüftung" on desktop, the "Alle Geräte" label sits at the top of
+  the action column while the preset row is pushed to the bottom, so the label
+  looks detached from what it labels (screenshot 03).
+
+Next step:
+
+- Group label and preset row (proximity), e.g. label directly above the
+  presets with the "Querlüftung" link in the same row, and center the group
+  vertically against the flow panel.
+
+### UX-12 — House card custom-value panel too wide and single slider
+
+- **Priority:** medium · **Effort:** `M` · **Risk:** Medium (bulk writes) · **Status:** open, absorbed by `#15` (plan `D9`, decision `V9`)
+- **Evidence:** `frontend/src/cards/house/house-card.ts` (`.mv-custom-panel` with one balanced `<mv-airflow-slider>`, `_applyHouseAirflow()`), `frontend/src/cards/house/house-styles.ts` (`.mv-custom-panel`, full width), `custom_components/meltem_ventilation/services.yaml` (`set_airflow` takes `supply_airflow` + `extract_airflow`)
+
+Finding:
+
+- "Alle Geräte → Eigener Wert" opens a panel that spans the full card width on
+  desktop and offers only one coupled slider, while the room cards have
+  separate supply/extract sliders with coupling.
+- The backend already supports split values per unit, so this is frontend-only.
+  Risks: units with an active `link_airflow` switch need per-unit handling (as
+  in the room card), and a house-wide imbalance means under/overpressure
+  (fireplace, cf. `IDEAS.md #10`).
+
+Next step:
+
+- Two sliders + coupling toggle (same component as the room card), coupled by
+  default, imbalance warning when split, `max-width` (about 480px) or an
+  anchored popover; tests for bulk split writes and offline filtering.
 
 ---
 

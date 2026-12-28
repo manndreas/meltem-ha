@@ -15,7 +15,7 @@ and exploratory concepts.
 
 ## How to Use This Backlog
 
-- **IDs are permanent and monotonic** (`#1..#15`; *next free ID: `#16`*) so
+- **IDs are permanent and monotonic** (`#1..#18`; *next free ID: `#19`*) so
   cross-references in [TECHNICAL_DEBT.md](./TECHNICAL_DEBT.md),
   [HARDWARE_BACKLOG.md](./HARDWARE_BACKLOG.md), design plans, and git history
   stay valid. *(Items migrated from the retired `docs/dev/TODO.md` note their
@@ -40,7 +40,10 @@ and exploratory concepts.
 
 | Prio | ID | Area | Topic | Effort | Risk | Depends on / Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| **P3** | **#15** | Frontend / UX | Align dashboard look more closely with Home Assistant (applies to both repos) | `M`–`L` | `Medium` | ex `TODO-35`; kraut-control `#53` |
+| **P1** | **#15** | Frontend / UX | Material 3 design refresh that fits Home Assistant (absorbs `UX-07`–`UX-12`; applies to both repos) | `L` | `Medium` | ex `TODO-35`; plan in `plans/ui-redesign-material3.md`; kraut-control `#53` |
+| **P2** | **#16** | House / Cross-vent | Start saved cross-ventilation favorites from the "Gesamtlüftung" card ("Alle Geräte" area) | `S`–`M` / `M` | `Low`–`Medium` | Stage 1 frontend-only (per browser); Stage 2 server-side favorites; links `#10` (4), `#15` |
+| **P3** | **#17** | Maintenance | Half-year filter check reminder (DIN 1946-6: change every 6 months, at the latest after 1 year) | `S`–`M` | `Low` | derived from `41027`, no Modbus traffic; Meltem documents no filter *cleaning* |
+| **P3** | **#18** | Docs / UX | Bring small, helpful facts from the official Meltem documentation into the integration (e.g. filter change info) | `S`–`M` (open) | `Low` | idea only, not analyzed; related `#17`, `reference/` |
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
 | **P3** | **#5** | Dashboard / UX | Dedicated "Settings" dashboard view for dashboard and device settings | `M` | `Low`–`Medium` | ex `TODO-12`; define concrete scope first |
 | **P4** | **#1** | Diagnostics | Raw register diagnostics (`async_read_raw()`) | `S`–`M` | `Medium` | ex `TODO-5`; must exclude gateway `41030..41098` |
@@ -239,7 +242,8 @@ and exploratory concepts.
   4. **Presets as integration entities** (score `B+`): expose presets as HA
      `scene`/`button`/`select` entities or services by name, so automations,
      voice assistants, and dashboards share one definition instead of per-card
-     YAML.
+     YAML. *(Server-side favorites from `#16` Stage 2 would be the natural data
+     source.)*
   5. **Weather- and temperature-based recommendation** (score `B+`): a
      non-intrusive "night cooling is sensible now" hint when outdoor air is
      cooler than the indoor mean by a margin and not too humid (absolute
@@ -500,8 +504,35 @@ and exploratory concepts.
 
 ### 15. Align the dashboard look more closely with Home Assistant (applies to both repos)
 
-- **Priority:** `P3` · **Effort:** `M`–`L` · **Risk:** `Medium` · **Status:** open, idea (user wish 2026-12-27; no comparison with native HA cards made yet) *(formerly `TODO-35`)*
-- **Finding:**
+- **Priority:** `P1` · **Effort:** `L` · **Risk:** `Medium` · **Status:** prepared, design plan in [plans/ui-redesign-material3.md](plans/ui-redesign-material3.md); next step Phase 0/1 (reference screenshots + interactive prototype) *(formerly `TODO-35`)*
+- **Update 2026-12-28 (user request, Material 3 redesign):**
+  - Scope widened to a general design update: fewer borders, tonal surfaces,
+    modern Material 3 / HA tile-card look that still blends in seamlessly with
+    HA. Six inspiration mockups and an SVG template for the house graphic are
+    stored in [plans/ui-redesign/](plans/ui-redesign/).
+  - Process: baseline + native HA references → interactive prototype with
+    switchable variants (`V1`–`V10`) → joint review → exact style guide/token
+    update → foundation slice (tokens, primitives, slider, motion) → parallel
+    per-card agents → parallel review by angle (visual, a11y/RTL, regression,
+    HA-native feel).
+  - Combined items (rated in the plan): `D1` tonal surfaces · `D2` room header
+    (icon badge, bigger fan icon, chevron next to the name) · `D3` no numbers
+    after the sliders · `D4` slider handle redesign · `D5` link toggle in place
+    of the bracket · `D6` house-with-arrow supply/extract icons · `D7` fan
+    animation ramps (Web Animations API instead of phase-jumping CSS duration
+    buckets) · `D8` house-graphic redesign from the template · `D9` house
+    custom panel with two sliders · `D10` full-width presets · `D11` chart
+    legend chips · `D12` theme hooks. Assessment of the Gemini review (PDF):
+    mostly accepted; "one combined slider when coupled" rejected (layout
+    shift).
+  - Absorbs the verified defects `UX-07`–`UX-12` in
+    [TECHNICAL_DEBT.md](./TECHNICAL_DEBT.md); recommendation: do not fix them
+    separately beforehand.
+  - Overall assessment: high benefit (visible quality, HA-native feel, clears
+    the open UX list), `L` effort, medium risk (every card, slider used
+    everywhere, contrast tokens, screenshots/snapshots). `meltem-ha` is the
+    pilot; port the tokens to kraut-control (`#53`) afterwards.
+- **Finding (2026-12-27):**
   - User wish (both repos): the dashboards should lean more on the look of Home
     Assistant itself, e.g. hover states, paddings/margins, text and icon sizes,
     and many other adjustment points. The same entry exists in kraut-control
@@ -538,9 +569,155 @@ and exploratory concepts.
     tied to HA variables depend on the user's HA font-size setting; pixel-pinned
     screenshots/tests need regenerating. Effort medium to large, risk medium.
 - **Open questions:**
-  - Which HA surface is the reference (default dashboard cards, tile card, HA
-    settings pages, more-info dialog)?
+  - Which HA surface is the reference? *(2026-12-28: tile card, entities card,
+    more-info dialog, and settings page, captured in Phase 0 of the plan)*
   - Is the 12px readability floor more important than matching HA sizes?
-  - Which aspects bother you most (hover, spacing, sizes, other)? Concrete
-    examples would help scoping.
-  - One cross-repo effort, or card by card?
+    *(plan `V6`; recommendation: keep the floor)*
+  - Which aspects bother you most? *(2026-12-28: answered by the mockups and
+    the `D`/`UX` items in the plan)*
+  - One cross-repo effort, or card by card? *(2026-12-28: `meltem-ha` first as
+    pilot, foundation slice then card by card; kraut-control afterwards)*
+
+### 16. Start saved cross-ventilation favorites from the "Gesamtlüftung" card
+
+- **Priority:** `P2` · **Effort:** Stage 1 `S`–`M`, Stage 2 `M` · **Risk:** `Low`–`Medium` · **Status:** open (user wish 2026-12-28)
+- **Wish:**
+  - Saved cross-ventilation favorites should be available on the house card
+    (`meltem-house-control-card`), somewhere in the "Alle Geräte" area, so a
+    favorite scene can be started without opening the cross-ventilation
+    subview.
+- **Finding (code, 2026-12-28):**
+  - Favorites are **browser-local only**: `localStorage` key
+    `meltem_cross_vent_favorites_v1:<entry_id>`, max. 5, shape
+    `{id, name, supply_units, extract_units, airflow, balance_airflow}` with
+    unit **keys** (`cross-vent-logic.ts` `createLocalFavorite()`,
+    `cross-vent-favorites.ts`, `docs/DASHBOARD.md`).
+  - In the studio, a favorite only fills the draft (`_applyFavorite()`); the
+    start goes through `computeCrossVentPlan()` (feasibility, clamp to the
+    max. feasible airflow) and then `meltem_ventilation.set_cross_ventilation`
+    with `device_id` lists. Missing units only produce a warning toast.
+  - The house payload (`HouseOverviewPayload`) already has `entry_id` and
+    per-unit `key`, `device_id`, `max_airflow`, and `available`, so it can find
+    the same storage key and resolve the units. However, the plan math expects
+    `CrossVentilationUnitPayload`, so it needs an adapter or a shared pure
+    helper.
+  - YAML `presets` of the cross-vent card live in that card's configuration
+    and are invisible to the house card.
+- **Proposal:**
+  - **Stage 1 (frontend-only, `S`–`M`):** move the favorite loading and plan
+    helpers into a shared pure module (house chunk must not pull in the whole
+    cross-vent card). In "Alle Geräte", show the favorites only if there are
+    any: a compact row of chips (`mdi:star-outline` + name) or a split button
+    on the existing "Querlüftung ›" link (main part opens the studio, menu
+    lists the favorites). One tap starts the favorite immediately with a toast
+    "sent" (honest write feedback); the existing active banner offers the
+    return to balanced. If a favorite cannot start cleanly (missing/offline
+    units, frost, airflow above the feasible max.), do not start it partially;
+    open the studio with the favorite applied instead (deep link with the
+    favorite id). Cross-tab sync via the `storage` event like the studio.
+  - **Stage 2 (server-side favorites, `M`):** store favorites per config entry
+    in a HA `Store` (WS list/save/delete, `ws_types` contract, one-time
+    migration of existing `localStorage` favorites), so they are available on
+    every device (wall tablet, phone) and can later become entities/actions by
+    name (`#10` item 4) or timed scenes (`#10` item 3).
+- **Assessment (score `B+`):**
+  - Pros: high everyday value (one tap instead of subview + apply + start),
+    reuses the existing service and plan logic, no new Modbus paths, fits the
+    house card's "Alle Geräte" role.
+  - Cons / risks: with Stage 1 alone, favorites saved on the desktop are
+    missing on the wall tablet or phone. That is the biggest limitation and
+    can surprise users, so the UI should say "saved in this browser".
+    One-tap start of an unbalanced scene without the studio's distribution
+    preview; with `balance_airflow: false` the house can end up in
+    under/overpressure (fireplace, cf. `#10` item 2). Space in "Alle Geräte" is
+    tight (5 favorites + presets + "Eigener Wert" + "Alle aus") and should be
+    designed together with `#15` (`UX-11`, plan `D9`/`V9`). Bundle and chunk
+    boundaries must stay clean (Lit-free shared logic).
+  - Recommendation: if `#10` item 4 (entities) is planned within the
+    foreseeable future, go straight to Stage 2 so favorites are not tied to
+    the browser. Otherwise Stage 1 as a quick win with a clear hint.
+- **Open questions:**
+  - Chip row or split-button menu? (Decide in the `#15` prototype.)
+  - Should the YAML card presets also show up on the house card (via the
+    dashboard builder), or only user favorites?
+  - Start immediately, or with a short confirmation for unbalanced favorites
+    (`balance_airflow: false`)?
+
+### 17. Half-year filter check reminder
+
+- **Priority:** `P3` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open (user wish 2026-12-28)
+- **Wish:**
+  - A reminder for filter cleaning. Question: don't the official documents say
+    the filter should be cleaned every few months before it is replaced after
+    a year?
+- **Finding (manufacturer documents, [reference/maintenance.md](reference/maintenance.md)):**
+  - **No cleaning interval is documented for the filters.** Meltem
+    (`MB-II` 6.3, `WA-II` 4.1, `WA-S` 4.1) recommends *changing* them:
+    **DIN 1946-6 recommends a change every six months**; for hygiene reasons
+    change outdoor and extract filters **after one year at the latest, ideally
+    before the heating season**; every six months with heavy air pollution
+    (traffic, industry, dust); always change both filters together.
+  - The yearly maintenance plan A (user) cleans cover, filter cover, filter
+    ring, filter base, grilles, and the outdoor air pipe, and **replaces** both
+    filters. It does not clean the filters themselves. The memory of "clean
+    every few months" probably comes from the six-month recommendation or from
+    other HRV manufacturers that allow vacuuming coarse filters.
+  - Vacuuming or washing the fine filter (`M-WRG-II FA`, ISO ePM1 / F7) is not
+    intended and can damage the filter medium; the filters are disposable.
+    So the reminder should say **"check / change"**, not "clean".
+  - The integration already exposes `filter_change_due` (`41017`, one year of
+    runtime) and `days_until_filter_change` (`41027`, countdown), the
+    filter maintenance card, and a `filter_change_due` trigger/condition. There
+    is no interim reminder.
+- **Proposal:**
+  - Derive a **"filter check recommended"** state purely from `41027`: active
+    once the remaining days fall to or below half the interval (about
+    182 days), until the next filter reset (countdown jumps back up). No extra
+    Modbus reads or writes, no own timer.
+  - Surface it as (a) a hint in the filter maintenance card / room alert
+    ("half-time: check filters, change them if heavily soiled (DIN 1946-6)"),
+    (b) a binary sensor `filter_check_recommended` (diagnostic, disabled by
+    default), and (c) optionally a `filter_check_recommended` trigger, analogous
+    to `filter_change_due`, for notification automations.
+  - Option in the options flow: off / six months (default) / custom lead time.
+    Optional bonus: a "change before the heating season" hint (e.g. in
+    September when the change would otherwise fall into winter), matching
+    the manufacturer recommendation.
+  - Acknowledgement: either a button "filter checked" (stored per filter cycle)
+    or simply an alert that is visible only for a limited time (e.g. 14 days),
+    so it does not nag for six months.
+- **Assessment (score `B`):**
+  - Pros: covers a real manufacturer/DIN recommendation that the device itself
+    does not signal, helps with hygiene and efficiency (soiled filters raise
+    fan power and frost-protection activations), low risk (derived, read-only),
+    small effort.
+  - Cons / risks: an extra alert can be seen as nagging (hence opt-out and
+    time limit); `41027` behavior is only known for "one year of runtime".
+    `M-WRG-S` / `M-WRG-K` up to build 05/2017 monitor soiling instead of
+    runtime, so hide the feature there or base it on the date. The countdown
+    counts runtime days, not calendar days (half time ≠ exactly 6 calendar
+    months if the unit was off). "Acknowledged" needs persistent state
+    (`RestoreEntity` / `Store`).
+- **Open questions:**
+  - Time-limited alert or acknowledge button?
+  - Add the "before the heating season" hint as well?
+  - Default on or off?
+
+### 18. Bring small facts from the official documentation into the integration
+
+- **Priority:** `P3` · **Effort:** `S`–`M` (open) · **Risk:** `Low` · **Status:** idea only, **not analyzed yet** (user wish 2026-12-28; explicitly recorded without evaluation)
+- **Wish:**
+  - Use selected information from the official Meltem documentation inside
+    the integration to support users or as a basis for new features. Not a
+    rebuild of the manual, but small things such as the filter change
+    information (intervals, filter types/article numbers, "always change both
+    filters").
+  - Collect further candidates ("what else comes to mind?").
+- **Starting points (not evaluated):**
+  - The manufacturer facts are already collected in
+    [reference/](reference/README.md) (e.g. `maintenance.md`, `functions.md`,
+    `models.md`, `device-parameters.md`).
+  - Related: `#17` (half-year filter check reminder).
+- **Next step:**
+  - Collect candidates from `reference/` and decide where they fit (tooltips,
+    filter card, repairs, entity descriptions, docs), then rate them.
