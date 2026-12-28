@@ -7,6 +7,9 @@ import {
   alertSeverityIcon,
   type ChipToneOption,
   chipToneClass,
+  handleMenuKeydown,
+  type IconBadgeTone,
+  iconBadgeToneClass,
   renderAlertRow,
   renderCardChromeState,
   renderCardHeader,
@@ -17,6 +20,8 @@ import {
   renderErrorBox,
   renderExternalLink,
   renderFanIcon,
+  renderLiveRegion,
+  renderMenuPanel,
   renderPostLoadErrorBanner,
 } from "../src/cards/chrome.ts";
 import type { MeltemAirflowSlider } from "../src/components/airflow_slider.ts";
@@ -104,6 +109,7 @@ type SliderMountProps = Partial<
     MeltemAirflowSlider,
     | "value"
     | "measured"
+    | "measuredText"
     | "min"
     | "max"
     | "softMax"
@@ -112,6 +118,7 @@ type SliderMountProps = Partial<
     | "disabled"
     | "invalid"
     | "pending"
+    | "paused"
     | "autoModulated"
     | "overrideHint"
     | "label"
@@ -160,27 +167,28 @@ describe("<mv-tooltip>", () => {
       label: "Airflow info",
     });
 
-    // Closed baseline ARIA & host state.
+    // Closed baseline ARIA & host state: aria-describedby stays statically wired without aria-hidden.
     expect(bubble.classList.contains("is-open")).toBe(false);
     expect(btn.getAttribute("aria-expanded")).toBe("false");
-    expect(btn.hasAttribute("aria-describedby")).toBe(false);
-    expect(bubble.getAttribute("aria-hidden")).toBe("true");
+    expect(btn.getAttribute("aria-describedby")).toBe("mv-tip-bubble");
+    expect(bubble.hasAttribute("aria-hidden")).toBe(false);
+    expect(tip.shadowRoot?.querySelector(".mv-tip-glyph")).not.toBeNull();
     expect(tip.hasAttribute("data-open")).toBe(false);
 
-    // Hover opens and links Shadow-DOM-local aria-describedby; mouseleave closes.
+    // Hover opens while keeping Shadow-DOM-local aria-describedby wired; mouseleave closes.
     btn.dispatchEvent(new MouseEvent("mouseenter"));
     await settle(tip);
     expect(bubble.classList.contains("is-open")).toBe(true);
     expect(btn.getAttribute("aria-expanded")).toBe("true");
     expect(btn.getAttribute("aria-describedby")).toBe("mv-tip-bubble");
-    expect(bubble.getAttribute("aria-hidden")).toBe("false");
+    expect(bubble.hasAttribute("aria-hidden")).toBe(false);
     expect(tip.hasAttribute("data-open")).toBe(true);
 
     btn.dispatchEvent(new MouseEvent("mouseleave"));
     await settle(tip);
     expect(bubble.classList.contains("is-open")).toBe(false);
-    expect(btn.hasAttribute("aria-describedby")).toBe(false);
-    expect(bubble.getAttribute("aria-hidden")).toBe("true");
+    expect(btn.getAttribute("aria-describedby")).toBe("mv-tip-bubble");
+    expect(bubble.hasAttribute("aria-hidden")).toBe(false);
 
     // Focus opens; blur closes when unpinned.
     btn.dispatchEvent(new FocusEvent("focus"));
@@ -559,23 +567,28 @@ describe("<mv-airflow-slider>", () => {
     const { slider, input } = await mountSlider({
       value: 30,
       measured: 50,
+      measuredText: "Actual: 50 m³/h",
       max: 97,
       softMax: 48,
       autoModulated: true,
       overrideHint: "→ Manual",
       tone: "supply",
       pending: true,
+      paused: true,
       label: "Supply airflow",
     });
 
     const previews = captureEvents<{ value: number }>(slider, "airflow-preview");
     const commits = captureEvents<{ value: number }>(slider, "airflow-commit");
 
-    expect(input.getAttribute("aria-valuetext")).toBe("30 m³/h");
+    expect(slider.showTicks).toBe(false);
+    expect(slider.shadowRoot?.querySelector(".mv-ticks")).toBeNull();
+    expect(input.getAttribute("aria-valuetext")).toBe("30 m³/h (Actual: 50 m³/h)");
     expect(slider.shadowRoot?.querySelector(".mv-measured-marker")).not.toBeNull();
     expect(slider.shadowRoot?.querySelector(".mv-soft-limit-zone")).not.toBeNull();
+    expect(slider.shadowRoot?.querySelector(".mv-handle")).not.toBeNull();
     expect(
-      slider.shadowRoot?.querySelector(".mv-track-shell.tone-supply.is-auto.is-pending"),
+      slider.shadowRoot?.querySelector(".mv-track-shell.tone-supply.is-auto.is-pending.is-paused"),
     ).not.toBeNull();
 
     // Drag updates preview only (Modbus safe: zero commit events during drag), deduplicates repeats,
@@ -622,10 +635,12 @@ describe("<mv-airflow-slider>", () => {
     slider.value = 0;
     await settle(slider);
     expect(slider.shadowRoot?.querySelector(".mv-fill.is-at-min")).not.toBeNull();
+    expect(slider.shadowRoot?.querySelector(".mv-handle.is-at-min")).not.toBeNull();
     expect(slider.shadowRoot?.querySelector(".mv-fill.is-at-max")).toBeNull();
 
     slider.value = 97;
     await settle(slider);
+    expect(slider.shadowRoot?.querySelector(".mv-handle.is-at-min")).toBeNull();
 
     // Every supported tone renders its CSS class; invalid tone attribute falls back to balanced.
     for (const tone of ["balanced", "supply", "extract", "intensive"] as const) {
@@ -637,29 +652,35 @@ describe("<mv-airflow-slider>", () => {
     await settle(slider);
     expect(slider.shadowRoot?.querySelector(".mv-track-shell.tone-balanced")).not.toBeNull();
 
-    // Measured marker requires >= 5 m³/h difference from active target so it stays clear of the handle.
+    // Measured marker requires >= 2 m³/h difference from active target; measuredText is omitted when aligned.
     slider.value = 50;
-    slider.measured = 54;
+    slider.measured = 51;
+    slider.measuredText = "Actual: 51 m³/h";
     await settle(slider);
     expect(slider.shadowRoot?.querySelector(".mv-measured-marker")).toBeNull();
-    slider.measured = 55;
+    expect(input.getAttribute("aria-valuetext")).toBe("50 m³/h");
+    slider.measured = 52;
+    slider.measuredText = "Actual: 52 m³/h";
     await settle(slider);
     expect(slider.shadowRoot?.querySelector(".mv-measured-marker")).not.toBeNull();
+    expect(input.getAttribute("aria-valuetext")).toBe("50 m³/h (Actual: 52 m³/h)");
     slider.value = 97;
     slider.measured = 120;
     await settle(slider);
     expect(slider.shadowRoot?.querySelector(".mv-measured-marker")).toBeNull();
   });
 
-  it("renders accessible scale ticks with proximity skipping and manual vs auto click semantics", async () => {
+  it("renders opt-in scale ticks with aria-hidden, proximity skipping, and manual vs auto click semantics", async () => {
     const { slider } = await mountSlider({
       value: 40,
       max: 97,
       autoModulated: false,
+      showTicks: true,
       label: "Supply airflow",
     });
     const commits = captureEvents<{ value: number }>(slider, "airflow-commit");
 
+    expect(slider.shadowRoot?.querySelector(".mv-ticks")?.getAttribute("aria-hidden")).toBe("true");
     const ticks = getTickButtons(slider);
     expect(ticks.map((btn) => btn.textContent?.trim())).toEqual([
       "0",
@@ -782,6 +803,7 @@ describe("<mv-airflow-slider>", () => {
     // Disabled slider applies .is-disabled and ignores programmatic events and unlocked tick clicks.
     const previews = captureEvents<{ value: number }>(slider, "airflow-preview");
     commits.clear();
+    slider.showTicks = true;
     slider.disabled = true;
     await settle(slider);
     expect(slider.shadowRoot?.querySelector(".mv-track-shell.is-disabled")).not.toBeNull();
@@ -799,22 +821,23 @@ describe("<mv-airflow-slider>", () => {
 
   it("debounces keyboard stepping, flushes on Enter/blur, cancels on Escape, deduplicates blur-to-tick, and clamps shrunk bounds", async () => {
     vi.useFakeTimers();
-    const { slider, input } = await mountSlider({ value: 30, max: 100 });
+    const { slider, input } = await mountSlider({ value: 30, max: 100, showTicks: true });
 
     const commits = captureEvents<{ value: number }>(slider, "airflow-commit");
     const cancels = captureEvents(slider, "airflow-cancel");
     const bodyKeys = captureEvents(document.body, "keydown");
 
-    // Multiple arrow steps coalesce into a single debounced commit after 400ms.
+    // Multiple arrow steps coalesce into a single debounced commit after 750ms (protects 868.3 MHz bus).
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     input.value = "31";
     input.dispatchEvent(new Event("change", { bubbles: true }));
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     input.value = "32";
     input.dispatchEvent(new Event("change", { bubbles: true }));
+    vi.advanceTimersByTime(600);
     expect(commits.events).toEqual([]);
 
-    vi.advanceTimersByTime(450);
+    vi.advanceTimersByTime(200);
     expect(commits.events).toEqual([{ value: 32 }]);
 
     // Blur to outside flushes pending keyboard commit immediately; idle blur is a safe no-op.
@@ -854,7 +877,7 @@ describe("<mv-airflow-slider>", () => {
     expect(cancels.rawEvents).toHaveLength(1);
     expect(slider.shadowRoot?.querySelector(".mv-drag-bubble")).toBeNull();
     expect(input.value).toBe("35");
-    vi.advanceTimersByTime(500);
+    vi.advanceTimersByTime(800);
     expect(commits.events).toEqual([]);
 
     // Escape when no draft is active bubbles cleanly and resets armed keyboard stepping.
@@ -928,7 +951,7 @@ describe("<mv-airflow-slider>", () => {
     slider.max = 55;
     await settle(slider);
     expect(input.getAttribute("aria-valuetext")).toBe("55 m³/h");
-    vi.advanceTimersByTime(450);
+    vi.advanceTimersByTime(800);
     expect(commits.events).toEqual([{ value: 55 }]);
   });
 
@@ -1025,7 +1048,7 @@ describe("<mv-airflow-slider>", () => {
     input.dispatchEvent(
       makePointerEvent("pointerdown", { pointerId: 5, pointerType: "mouse", button: 0 }),
     );
-    vi.advanceTimersByTime(500);
+    vi.advanceTimersByTime(800);
     expect(commits.events).toEqual([]);
     window.dispatchEvent(makePointerEvent("pointercancel", { pointerId: 5 }));
   });
@@ -1043,7 +1066,7 @@ describe("<mv-airflow-slider>", () => {
     slider.disabled = true;
     await settle(slider);
     expect(slider.shadowRoot?.querySelector(".mv-drag-bubble")).toBeNull();
-    vi.advanceTimersByTime(500);
+    vi.advanceTimersByTime(800);
     expect(commits.events).toEqual([]);
 
     // Disabling mid-pointer-drag detaches window pointerup/pointercancel listeners.
@@ -1063,7 +1086,7 @@ describe("<mv-airflow-slider>", () => {
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
     slider.remove();
-    vi.advanceTimersByTime(500);
+    vi.advanceTimersByTime(800);
     expect(commits.events).toEqual([]);
 
     document.body.appendChild(slider);
@@ -1102,15 +1125,44 @@ describe("shared card chrome templates", () => {
     render(renderErrorBox("   ", "Retry", onRetry), host);
     expect(host.querySelector(".mv-error-box")).toBeNull();
 
-    // Post-load error banner skips null, undefined, and whitespace-only strings.
+    // Post-load error banner stays mounted inside a persistent .mv-live-region[role="alert"].
     render(renderPostLoadErrorBanner(null, "Retry", onRetry), host);
+    expect(host.querySelector(".mv-live-region.is-empty[role='alert']")).not.toBeNull();
     expect(host.querySelector(".mv-error-box")).toBeNull();
     render(renderPostLoadErrorBanner(undefined, "Retry", onRetry), host);
+    expect(host.querySelector(".mv-live-region.is-empty[role='alert']")).not.toBeNull();
     expect(host.querySelector(".mv-error-box")).toBeNull();
     render(renderPostLoadErrorBanner("   ", "Retry", onRetry), host);
+    expect(host.querySelector(".mv-live-region.is-empty[role='alert']")).not.toBeNull();
     expect(host.querySelector(".mv-error-box")).toBeNull();
-    render(renderPostLoadErrorBanner("Refresh failed", "Retry", onRetry), host);
-    expect(host.querySelector(".mv-error-box")?.textContent).toContain("Refresh failed");
+    render(renderPostLoadErrorBanner("Refresh failed", "Retry", onRetry, "custom-live"), host);
+    const liveRegion = queryRequired<HTMLElement>(
+      host,
+      ".mv-live-region.custom-live[role='alert']",
+    );
+    expect(liveRegion.classList.contains("is-empty")).toBe(false);
+    expect(liveRegion.getAttribute("aria-live")).toBe("assertive");
+    expect(liveRegion.querySelector(".mv-error-box")?.hasAttribute("role")).toBe(false);
+    expect(liveRegion.querySelector(".mv-error-box")?.textContent).toContain("Refresh failed");
+
+    // renderLiveRegion supports status/polite, non-atomic, and null role configurations.
+    render(
+      renderLiveRegion({
+        content: html`<span class="status-msg">Saved</span>`,
+        role: "status",
+        atomic: false,
+      }),
+      host,
+    );
+    const statusRegion = queryRequired<HTMLElement>(host, ".mv-live-region[role='status']");
+    expect(statusRegion.getAttribute("aria-live")).toBe("polite");
+    expect(statusRegion.getAttribute("aria-atomic")).toBe("false");
+    expect(statusRegion.querySelector(".status-msg")?.textContent).toBe("Saved");
+
+    render(renderLiveRegion({ content: nothing, role: null, politeness: "off" }), host);
+    const offRegion = queryRequired<HTMLElement>(host, ".mv-live-region.is-empty");
+    expect(offRegion.hasAttribute("role")).toBe(false);
+    expect(offRegion.getAttribute("aria-live")).toBe("off");
 
     // Dismissible error box supports custom/fallback labels, optional handler, and optional role.
     const onDismiss = vi.fn();
@@ -1293,45 +1345,180 @@ describe("shared card chrome templates", () => {
     ).toBeNull();
   });
 
-  it("renders card headers with semantic heading guards and optional slots", () => {
+  it("renders card headers with circular icon badges, default h2 landmarks, and titleSuffix outside h2", () => {
     const host = document.createElement("div");
 
+    // iconBadgeToneClass validates known badge tones and rejects unknown/prototype keys.
+    expect(iconBadgeToneClass("primary")).toBe("");
+    expect(iconBadgeToneClass(undefined)).toBe("");
+    expect(iconBadgeToneClass(null)).toBe("");
+    expect(iconBadgeToneClass("")).toBe("");
+    expect(iconBadgeToneClass(" fan " as IconBadgeTone)).toBe(" is-fan");
+    expect(iconBadgeToneClass("ok")).toBe(" is-ok");
+    expect(iconBadgeToneClass("info")).toBe(" is-info");
+    expect(iconBadgeToneClass("warn")).toBe(" is-warn");
+    expect(iconBadgeToneClass("error")).toBe(" is-error");
+    expect(iconBadgeToneClass("intensive")).toBe(" is-intensive");
+    expect(iconBadgeToneClass("off")).toBe(" is-off");
+    expect(iconBadgeToneClass("toString" as IconBadgeTone)).toBe("");
+
+    // Default heading is true; badgeTone tints the 36px icon badge; interactive titleSuffix stays outside <h2>.
     render(
       renderCardHeader({
         icon: "mdi:fan",
+        badgeTone: "fan",
         title: "Living",
-        heading: true,
+        titleSuffix: html`<button type="button" class="hdr-suffix">Auto</button>`,
         trailing: html`<span class="hdr-trail">OK</span>`,
       }),
       host,
     );
-    expect(host.querySelector(".mv-card-header h2.mv-card-title")?.textContent).toContain("Living");
+    expect(host.querySelector(".mv-card-header .mv-icon-badge.is-fan ha-icon")).not.toBeNull();
+    const h2 = queryRequired<HTMLElement>(host, ".mv-card-header h2.mv-card-title");
+    expect(h2.textContent?.trim()).toBe("Living");
+    expect(h2.querySelector(".hdr-suffix")).toBeNull();
+    expect(host.querySelector(".mv-card-header-start .hdr-suffix")?.textContent).toBe("Auto");
     expect(host.querySelector(".hdr-trail")?.textContent).toBe("OK");
 
-    render(renderCardHeader({ icon: "mdi:fan", title: "Plain" }), host);
-    expect(host.querySelector(".mv-card-header div.mv-card-title")?.textContent).toContain("Plain");
-
-    // Blank title with no suffix degrades heading to <div> to avoid emitting an empty <h2>.
+    // Explicit heading: false renders a <div> title and custom iconContent mounts inside the badge.
     render(
-      renderCardHeader({ icon: "   ", title: "   ", heading: true, titleSuffix: nothing }),
+      renderCardHeader({
+        iconContent: html`<span class="custom-rotor">R</span>`,
+        badgeTone: "off",
+        title: "Plain",
+        heading: false,
+      }),
       host,
     );
     expect(host.querySelector(".mv-card-header h2")).toBeNull();
-    expect(host.querySelector(".mv-card-header div.mv-card-title")).not.toBeNull();
-    expect(host.querySelector(".mv-card-title ha-icon")).toBeNull();
-    expect(host.querySelector(".mv-card-title span")).toBeNull();
+    expect(host.querySelector(".mv-card-header div.mv-card-title")?.textContent).toContain("Plain");
+    expect(host.querySelector(".mv-icon-badge.is-off .custom-rotor")?.textContent).toBe("R");
 
+    // Blank title omits <h2> even with titleSuffix to avoid emitting an empty heading landmark.
     render(
       renderCardHeader({
+        icon: "   ",
         title: "   ",
-        heading: true,
         titleSuffix: html`<span class="hdr-suffix">Badge</span>`,
       }),
       host,
     );
-    expect(host.querySelector(".mv-card-header h2.mv-card-title .hdr-suffix")?.textContent).toBe(
-      "Badge",
+    expect(host.querySelector(".mv-card-header h2")).toBeNull();
+    expect(host.querySelector(".mv-card-header .mv-icon-badge")).toBeNull();
+    expect(host.querySelector(".mv-card-header-start .hdr-suffix")?.textContent).toBe("Badge");
+  });
+
+  it("renders accessible dropdown menus and handles Arrow/Home/End/Escape/Tab keyboard navigation", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const trigger = document.createElement("button");
+    document.body.appendChild(trigger);
+    const triggerFocus = vi.spyOn(trigger, "focus");
+    const onSelectAuto = vi.fn();
+    const onClose = vi.fn();
+
+    // Closed menu renders nothing.
+    render(
+      renderMenuPanel({
+        open: false,
+        items: [{ label: "Auto", onSelect: onSelectAuto }],
+      }),
+      host,
     );
+    expect(host.querySelector(".mv-menu-panel")).toBeNull();
+
+    // Open menu renders items, active radio state, meta, divider, safe link, and footer.
+    render(
+      renderMenuPanel({
+        open: true,
+        ariaLabel: "Operation mode",
+        align: "start",
+        extraClass: "custom-menu",
+        onClose,
+        restoreFocusTo: trigger,
+        items: [
+          {
+            label: "Auto",
+            icon: "mdi:auto-fix",
+            meta: "CO₂",
+            active: true,
+            onSelect: onSelectAuto,
+          },
+          { label: "Disabled option", disabled: true },
+          { label: "   " },
+          "divider",
+          { label: "Manual", icon: "mdi:hand-back-right", active: false },
+          { label: "Studio", icon: "mdi:open-in-new", href: "/meltem/cross-vent" },
+          { label: "Blocked link", href: "javascript:alert(1)" },
+        ],
+        footer: html`<span>Hint</span>`,
+      }),
+      host,
+    );
+
+    const panel = queryRequired<HTMLElement>(host, ".mv-menu-panel.is-align-start.custom-menu");
+    expect(panel.getAttribute("role")).toBe("menu");
+    expect(panel.getAttribute("aria-label")).toBe("Operation mode");
+    expect(panel.querySelector("hr.mv-menu-divider[aria-hidden='true']")).not.toBeNull();
+    expect(panel.querySelector(".mv-menu-footer")?.textContent).toBe("Hint");
+
+    const items = Array.from(panel.querySelectorAll<HTMLElement>(".mv-menu-item"));
+    expect(items).toHaveLength(5);
+    expect(items[0]?.classList.contains("is-active")).toBe(true);
+    expect(items[0]?.getAttribute("role")).toBe("menuitemradio");
+    expect(items[0]?.getAttribute("aria-checked")).toBe("true");
+    expect(items[0]?.querySelector(".mv-menu-item-meta")?.textContent).toBe("CO₂");
+    expect((items[1] as HTMLButtonElement).disabled).toBe(true);
+    expect(items[3]?.tagName).toBe("A");
+    expect(items[3]?.getAttribute("href")).toBe("/meltem/cross-vent");
+    // Unsafe href falls back safely to a plain button rather than an <a>.
+    expect(items[4]?.tagName).toBe("BUTTON");
+
+    items[0]?.click();
+    expect(onSelectAuto).toHaveBeenCalledOnce();
+
+    // Keyboard navigation skips disabled items and wraps around on ArrowDown / ArrowUp / Home / End.
+    items[0]?.focus();
+    panel.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(document.activeElement).toBe(items[2]);
+    panel.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    expect(document.activeElement).toBe(items[4]);
+    panel.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(document.activeElement).toBe(items[0]);
+    panel.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    expect(document.activeElement).toBe(items[4]);
+    panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+    expect(document.activeElement).toBe(items[0]);
+
+    // Escape closes and restores focus to trigger; Tab closes without preventing default.
+    const escEv = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    panel.dispatchEvent(escEv);
+    expect(escEv.defaultPrevented).toBe(true);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(triggerFocus).toHaveBeenCalledOnce();
+
+    const tabEv = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    panel.dispatchEvent(tabEv);
+    expect(tabEv.defaultPrevented).toBe(false);
+    expect(onClose).toHaveBeenCalledTimes(2);
+
+    // Unhandled / modified / empty-container keys return false cleanly.
+    expect(
+      handleMenuKeydown(new KeyboardEvent("keydown", { key: "ArrowDown", ctrlKey: true }), {
+        container: panel,
+      }),
+    ).toBe(false);
+    expect(
+      handleMenuKeydown(new KeyboardEvent("keydown", { key: "a" }), { container: panel }),
+    ).toBe(false);
+    expect(
+      handleMenuKeydown(new KeyboardEvent("keydown", { key: "ArrowDown" }), { container: null }),
+    ).toBe(false);
+    expect(
+      handleMenuKeydown(new KeyboardEvent("keydown", { key: "ArrowDown" }), {
+        container: document.createElement("div"),
+      }),
+    ).toBe(false);
   });
 
   it("renders static and interactive alert rows with severity fallbacks", () => {
@@ -1441,6 +1628,7 @@ describe("shared card chrome templates", () => {
     expect(chipToneClass("info")).toBe(" is-info");
     expect(chipToneClass("subtle")).toBe(" is-subtle");
     expect(chipToneClass("muted")).toBe(" is-muted");
+    expect(chipToneClass("intensive")).toBe(" is-intensive");
     expect(chipToneClass("bogus" as ChipToneOption)).toBe("");
     expect(chipToneClass("toString" as ChipToneOption)).toBe("");
 

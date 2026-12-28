@@ -53,7 +53,10 @@ from custom_components.meltem_ventilation.frontend._widget_common import (
     unit_live_flows,
     write_status_detail,
 )
-from custom_components.meltem_ventilation.frontend.const import SIGNAL_FRONTEND_UPDATE
+from custom_components.meltem_ventilation.frontend.const import (
+    MAINTENANCE_VIEW_PATH,
+    SIGNAL_FRONTEND_UPDATE,
+)
 from custom_components.meltem_ventilation.frontend.widgets import (
     has_enabled_external_input_entities,
     resolve_entry_entity_index,
@@ -1093,6 +1096,7 @@ class TestHouseAndCrossVentilationWidgets:
             ("unit_frost", "warning", "slave_2"),
             ("unit_filter", "warning", "slave_2"),
         ]
+        assert house["alerts"][0]["navigation_path"] == MAINTENANCE_VIEW_PATH
         # Non-finite Room 1 outdoor temp does not hijack outdoor_temperature_entity_id, and
         # Room 3 (without supported outdoor_air_temperature) does not pollute the average.
         assert house["outdoor_air_temperature"] == 6.4

@@ -35,7 +35,15 @@ export const ROOM_CARD_I18N = {
     "toast_preset_sent": "Quick mode sent",
     "toast_intensive_on": "Intensive ventilation sent",
     "toast_intensive_off": "Intensive stop sent",
-    "error_no_target_entity": "No controllable ventilation entity available."
+    "error_no_target_entity": "No controllable ventilation entity available.",
+    "mode_manual": "Manual",
+    "mode_select_aria": "Select operating mode",
+    "coupled_label": "Linked",
+    "uncoupled_label": "Split",
+    "frost_split_blocked": "Frost protection active — unbalanced airflow is disabled.",
+    "power_restore_title": "Turn on ({airflow} m³/h)",
+    "measured_actual_summary": "Measured: {value}",
+    "retry_write": "Retry"
   },
   "de": {
     "power_on_restore": "Lüftung einschalten ({value} m³/h)",
@@ -67,7 +75,15 @@ export const ROOM_CARD_I18N = {
     "toast_preset_sent": "Schnellmodus gesendet",
     "toast_intensive_on": "Intensivlüftung gesendet",
     "toast_intensive_off": "Intensiv-Stopp gesendet",
-    "error_no_target_entity": "Keine steuerbare Lüftungsentität verfügbar."
+    "error_no_target_entity": "Keine steuerbare Lüftungsentität verfügbar.",
+    "mode_manual": "Manuell",
+    "mode_select_aria": "Betriebsart wählen",
+    "coupled_label": "Gekoppelt",
+    "uncoupled_label": "Getrennt",
+    "frost_split_blocked": "Frostschutz aktiv – einseitiger Luftstrom gesperrt.",
+    "power_restore_title": "Einschalten ({airflow} m³/h)",
+    "measured_actual_summary": "Ist-Wert: {value}",
+    "retry_write": "Erneut versuchen"
   }
 } as const;
 export type RoomCardI18nKey = keyof typeof ROOM_CARD_I18N.en;

@@ -47,6 +47,7 @@ from ._widget_common import (
     unit_live_flows,
     unit_sensor_mode_target,
 )
+from .const import MAINTENANCE_VIEW_PATH
 from .schemas import (
     AlertItemPayload,
     AlertSeverity,
@@ -251,7 +252,7 @@ def _gateway_offline_alert(lang: str, gw_entities: Mapping[str, str]) -> AlertIt
         "detail": t(lang, "alerts.gateway_offline_detail"),
         "unit_key": None,
         "entity_id": gw_entities.get("gateway_connectivity"),
-        "navigation_path": None,
+        "navigation_path": MAINTENANCE_VIEW_PATH,
     }
 
 

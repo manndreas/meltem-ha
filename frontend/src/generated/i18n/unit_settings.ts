@@ -44,7 +44,9 @@ export const UNIT_SETTINGS_CARD_I18N = {
     "increase_value": "Increase {field}",
     "field_starting_point": "Starting point",
     "field_min_level": "Minimum level",
-    "field_max_level": "Maximum level"
+    "field_max_level": "Maximum level",
+    "unsaved_count": "{count} unsaved",
+    "title_sensor_control": "Sensor control"
   },
   "de": {
     "title": "Sensorregelung & Steuereingang",
@@ -85,7 +87,9 @@ export const UNIT_SETTINGS_CARD_I18N = {
     "increase_value": "{field} erhöhen",
     "field_starting_point": "Startpunkt",
     "field_min_level": "Minimalstufe",
-    "field_max_level": "Maximalstufe"
+    "field_max_level": "Maximalstufe",
+    "unsaved_count": "{count} ungespeichert",
+    "title_sensor_control": "Sensorregelung"
   }
 } as const;
 export type UnitSettingsCardI18nKey = keyof typeof UNIT_SETTINGS_CARD_I18N.en;

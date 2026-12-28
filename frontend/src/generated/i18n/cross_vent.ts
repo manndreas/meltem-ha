@@ -70,7 +70,12 @@ export const CROSS_VENT_CARD_I18N = {
     "resuming_sensor": "Switching to sensor control…",
     "active_banner_pending": "Confirming via Modbus…",
     "toast_started": "Cross-ventilation sent ({supply} ↑ / {extract} ↓ m³/h)",
-    "toast_resumed": "Balanced ventilation ({value} m³/h) sent"
+    "toast_resumed": "Balanced ventilation ({value} m³/h) sent",
+    "reset_draft": "Reset",
+    "favorite_delete_confirm": "Delete favorite “{name}”?",
+    "favorites_browser_local": "Saved in this browser",
+    "unbalanced_safety_warning": "Unbalanced airflow ({delta} m³/h) can cause underpressure — verify fireplace/flue safety.",
+    "retry_write": "Retry"
   },
   "de": {
     "title": "Querlüftungs-Studio",
@@ -137,7 +142,12 @@ export const CROSS_VENT_CARD_I18N = {
     "resuming_sensor": "Sensorregelung wird aktiviert…",
     "active_banner_pending": "Warten auf Modbus-Bestätigung…",
     "toast_started": "Querlüftung gesendet ({supply} ↑ / {extract} ↓ m³/h)",
-    "toast_resumed": "Ausgeglichene Lüftung ({value} m³/h) gesendet"
+    "toast_resumed": "Ausgeglichene Lüftung ({value} m³/h) gesendet",
+    "reset_draft": "Zurücksetzen",
+    "favorite_delete_confirm": "Favorit „{name}“ löschen?",
+    "favorites_browser_local": "In diesem Browser gespeichert",
+    "unbalanced_safety_warning": "Unausgeglichener Luftstrom ({delta} m³/h) kann Unterdruck erzeugen – Kamin-/Feuerstättensicherheit prüfen.",
+    "retry_write": "Erneut versuchen"
   }
 } as const;
 export type CrossVentCardI18nKey = keyof typeof CROSS_VENT_CARD_I18N.en;

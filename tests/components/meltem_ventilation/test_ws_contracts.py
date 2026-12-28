@@ -448,6 +448,7 @@ class _DashboardViewContract(TypedDict):
     max_columns: int
     sections: list[_DashboardSectionContract]
     subview: NotRequired[bool]
+    back_path: NotRequired[str]
     show_icon_and_title: NotRequired[bool]
 
 

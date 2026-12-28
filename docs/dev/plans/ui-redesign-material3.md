@@ -1,8 +1,12 @@
 # UI Redesign: Material 3 Look That Fits Home Assistant
 
 Design plan for [IDEAS.md #15](../IDEAS.md#15-align-the-dashboard-look-more-closely-with-home-assistant-applies-to-both-repos).
-Status: **preparation only** (recorded 2026-12-28; nothing implemented). The
-defects it absorbs are `UX-07`–`UX-12` in
+Status: **Phase 2 approved (2026-12-28); Phase 3–4 in progress**. Inputs and
+deliverables: holistic UX audit in
+[ux-review-2026-12.md](ux-review-2026-12.md) (`TD-19`), interactive Phase 1
+workbench in [prototype/index.html](ui-redesign/prototype/index.html), and
+updated standards in [UI_STYLE_GUIDE.md](../UI_STYLE_GUIDE.md). The defects it
+absorbs are `UX-07`–`UX-12` in
 [TECHNICAL_DEBT.md](../TECHNICAL_DEBT.md#ux-defects-ux).
 
 ## Goal
@@ -148,13 +152,134 @@ days; risk = regression risk).
 
 ## Style Guide Rules Affected
 
-- §2 radii `6px`/`10px` (`--mv-radius-s/-m`) → larger, check HA radius variables.
-- §2 optical pill padding (`+1px`/`-1px`) → V7.
-- §3 borders as contrast carriers (`--mv-border-strong`, `.mv-btn-secondary`) → surface contrast.
-- §3 status stripe discipline → V5.
-- §4 Tier 0 header divider → V8; header icon `20px` → icon badge.
-- `MV_HOUSE_FLOW_STYLES` (0 `<text>` nodes) stays; the template has to be adapted to it, not the other way round.
+All affected sections of [UI_STYLE_GUIDE.md](../UI_STYLE_GUIDE.md) have been
+updated in Phase 3 to match the approved decisions below:
+
+- §2 radii (`--mv-radius-s/m/l/card/pill`), spacing scale (`--mv-space-1..5`),
+  `--mv-badge-size: 36px`, tonal surface tokens (`--mv-surface-tonal`,
+  `--mv-surface-tonal-hover`, `--mv-surface-recessed`, `--mv-state-hover`,
+  `--mv-active-fill`, `--mv-tint-*`), theme hooks (`--mv-fan-*`), slider fills
+  (`--mv-slider-fill-*`), and shared accessible dropdown menus
+  (`MV_MENU_STYLES`).
+- §2 optical pill centering (`+1px`/`-1px` + `-1px` icon `translateY`) replaced
+  by symmetric padding + progressive `@supports (text-box: trim-both cap alphabetic)`
+  on non-truncated label `<span>`s (`V7 = a`).
+- §3 upgraded from WCAG 2.1 AA to **WCAG 2.2 AA** with the Tonal Surface &
+  Borderless Contrast Contract (`--mv-control-border` required on form inputs
+  and selects; active states pair tint with a `>= 3:1` accent/indicator; never
+  use raw `--secondary-text-color` on tonal surfaces).
+- §3 status stripe discipline updated: circular `36px` tinted icon badge +
+  semantic header chip replace the outer `3px` card edge stripe (`V5 = a`);
+  inner Tier-1 `.mv-alert-row` banners retain `3px` `border-inline-start`.
+- §4 Tier 0 header updated: `36px` icon badge, required `<h2>` heading landmark
+  on all 9 cards, inline title chevron (`D2`), and **kept** hairline header
+  divider (`V8 = b`); M3 slider anatomy (`V1 = a`), WAAPI Motion Contract
+  (`D7` / `FlowAnimationController`), persistent live regions (SC 4.1.3), and
+  RTL mirroring rules documented.
+- `MV_HOUSE_FLOW_STYLES` (0 `<text>` nodes, `>= 12px` HTML overlays, symmetric
+  outer streams for RTL mirroring) remains mandatory; the house SVG template is
+  adapted to MV tokens.
 
 ## Decision Log
 
-To be filled after the Phase 2 review.
+Recorded after the Phase 2 joint review on **2026-12-28** using
+[prototype/index.html](ui-redesign/prototype/index.html) and the code-verified
+`TD-19` UX audit ([ux-review-2026-12.md](ux-review-2026-12.md)).
+
+### Approved Variant Decisions (`V1`–`V10` & House Action Row Consolidation)
+
+| ID | Decision | Approved Specification & Rationale |
+| --- | --- | --- |
+| `V1` | **a** | **M3/HA inside-track `4px` vertical pill indicator** inside the saturated semantic fill (`--mv-slider-fill-*`). Enforce a `min-width: 16px` fill floor for small non-zero values (`> 0`), render a muted `>= 3:1` indicator on `--mv-surface-recessed` at `0`, and add a subtle dark contrast halo around the white indicator on Light fills. Supersedes `UX-09`'s earlier edge-centered-handle wish; keeps `showTicks = false` default, `750ms` keyboard debounce, `2px` `--mv-surface-card` halo on the measured-actual dot, visible `.mv-measured-note` divergence readout, and `aria-valuetext` including live measured divergence. |
+| `V2` | **b** | **Labeled `Gekoppelt` / `Linked` switch chip** (`role="switch"`, `aria-checked`) paired with a **passive decorative coupling bracket** along the two sliders. More explicit and discoverable than an unlabeled bracket toggle (`V2 = a`) or icon-only chain button (`V2 = c`). |
+| `V3` | **b** | **Interactive Mode dropdown chip** in the room header (`Manual` / `Humidity` / `CO₂` / `Auto`) using the shared accessible menu primitive (`MV_MENU_STYLES`, zero private `<ha-*>` elements, full keyboard navigation). Renders as a plain non-interactive display chip on base units without sensor modes and **removes the redundant bottom sensor-control row** from `meltem-room-card`. |
+| `V4` | **a** | **Keep circle arrows** (`mdi:arrow-right-circle-outline` / `mdi:arrow-left-circle-outline`) with explicit `:host(:dir(rtl))` mirroring. Cleaner and easier to parse at `14–15px` than `mdi:home-import-outline` / `mdi:home-export-outline`. |
+| `V5` | **a** | **Replace the `3px` outer card edge stripe** (`ha-card::before` / `MV_STATUS_TONE_STYLES`) with the **circular `36px` tinted icon badge** (`.mv-icon-badge`) + semantic header chip. **Keep `border-inline-start: 3px solid`** on inner Tier-1 `.mv-alert-row` banners (plus error/danger inline banners) so urgency signals stay unmistakable without parallel-stripe clutter. |
+| `V6` | **a** | **Keep the `>= 12px` readability floor** (`--mv-font-xs: max(12px, var(--ha-font-size-s, ...))`), including overlaid HTML labels on `house-flow-svg` and chart axes. |
+| `V7` | **a** | **Remove the `+1px/-1px` optical padding hack and `-1px` icon `translateY`** (resolves `UX-07`). Use symmetric block padding + `align-items: center` and progressive `@supports (text-box: trim-both cap alphabetic)` strictly on non-truncated text label `<span>` children (never on icons or ellipsized containers). |
+| `V8` | **b** | **Keep the hairline divider under `.mv-card-header`** (`border-block-end: 1px solid var(--mv-divider)`). Overrides the earlier Gemini/Phase 1 suggestion to remove it; preserves crisp separation between card header chrome and Tier-1 alerts or Tier-2 controls. |
+| `V9` | **a** | **Inline tonal custom-value panel** (`max-width: 480px`) on `meltem-house-control-card` with coupled/split two-slider controls (same coupling pattern as `meltem-room-card`, coupled by default), live headline preview, imbalance / fireplace under- or overpressure warning when split, and a `0/0` guard preventing bypass of the **All off** confirmation flow (resolves `UX-12`). |
+| `V10` + House action row | **b + extension** | **House `"All units"` 5-pill consolidation** (user extension of `V10 = b`): fold **`Auto` / `Low` / `Medium` / `High`** into a single **`Preset ▾` dropdown pill**, and move **`Cross-ventilation`** directly into the same pill row — rendering as a **`Querlüftung ▾` / `Cross-ventilation ▾` dropdown menu** listing saved favorites (with per-favorite imbalance warning badges + Studio link) when `>= 1` favorite exists, or a direct **`Querlüftung ›` / `Cross-ventilation ›` link pill** when `0` favorites exist. Together with **`Intensive`**, **`Custom value ▾`**, and **`All off`**, the action row becomes **5 compact pills total**, eliminating 2 buttons and the detached header link while resolving `UX-11` and preparing the `#16` Stage 1 favorite slot at `0px` extra vertical height. |
+
+### `TD-19` Scope Decisions (2026-12-28)
+
+Based on the code-verified holistic UX review
+([ux-review-2026-12.md](ux-review-2026-12.md)), the following scope boundaries
+are approved for `#15`:
+
+1. **`IDEAS.md #5` (Dedicated Settings tab) — rejected / deferred:**
+   - Keep the 3-tab (`Overview`, `Climate` / `History`, `Maintenance`) +
+     2-subview (`Cross-ventilation`, `Room`) macro-architecture.
+   - Integration options (`show_sidebar_dashboard`, `max_requests_per_second`,
+     `rescan_units`) and gateway/unit setup stay in native HA flows; per-room
+     control curves (`meltem-unit-settings-card`) remain next to live room
+     telemetry and 24-hour history; base-unit installs would otherwise get an
+     empty tab, and a 4th top-level tab worsens `360px` mobile tab overflow.
+   - **Re-evaluation triggers** (revisit as a subview under `Maintenance`, not
+     a 4th top-level tab): only once at least **2–3** settings-heavy features
+     exist — (a) server-side scene/favorite/away editor (`#16` Stage 2, `#23`),
+     (b) external sensor & safety bindings (fireplace guard `#10`, smoke
+     detector coupling `#35`, external demand control `#3`), (c) editable
+     weekly schedules / device parameters (`TD-07`), or (d) persistent advisory
+     / cost inputs (DIN 1946-6 targets `#30`, heating/power pricing `#32`).
+2. **`IDEAS.md #20` (Native HA Tile card features, `window.customCardFeatures`) — deferred post-redesign & post-`TD-12`:**
+   - Do not add a new HA frontend contract and extra bundle entrypoint inside
+     `#15`; wait until the redesign has landed and `TD-12` (Home Assistant
+     `2027.1` compatibility review) is complete. `meltem-room-card` already
+     provides `layout: "tile"` for compact tile density.
+   - **Zero-cost Phase 4a preparation:** keep `<mv-airflow-slider>` and pure
+     airflow/preset service helpers decoupled from `MeltemWidgetCard` so future
+     tile features can wrap the tested M3 primitives directly.
+3. **Verified P0/P1 UX & dashboard IA fixes folded into Phase 4:**
+   - *868.3 MHz bus & control safety:* skip already-matching units and no-op on
+     active house presets in `collectPresetModeTargets()` / `_applyHousePreset()`;
+     guard partial house `Intensive` with a 2-way inline confirm or defensive
+     stop; block cross-ventilation start when participating units are offline
+     (`blocking: true` + disable role toggles for unavailable units); move
+     cross-vent return buttons into the Tier-1 active banner, hide/disable in
+     idle, and reset `_userDirty` after start/return; sync valid numbers into
+     `_drafts` during `_onNumberTyping()` in `unit-settings-card` and remove
+     `>` `more-info` buttons on editable curve labels so users cannot bypass
+     batched Save/Discard; guard unbalanced room split writes during frost
+     protection; clear `intensive_active` optimistically in `_effectiveData()`
+     only when `supply === 0 && extract === 0`; unify inline write-error
+     details + `Retry` / `Retry remaining` and sequential batch progress across
+     control cards.
+   - *Dashboard IA (`dashboard.py`) & card decluttering:* shorten mobile tab
+     titles (`Climate`/`History`, `Maintenance`) and reserve `mdi:air-filter`
+     for filters; use `max_columns=2` (`2×2` instead of `3+1`) on 4-unit grids;
+     fix `build_view_config(view="room")` to pass `subview=False`; reorder
+     mobile room subviews so live telemetry comes before settings
+     (`Room` → `HRV` → `History` → `Unit Settings`); enable
+     `meltem-climate-matrix-card` from `>= 2` climate units and drop the
+     redundant wall of full `hrv-card`s at `>= 4` climate units; set
+     `back_path` and `default_house_temp_mode: "rooms"` on the cross-vent
+     subview (and `scope="house"` fallback on base-only setups); place HA's
+     logbook below `Filters` and `System Health` on Maintenance; require `<h2>`
+     headings across all 9 cards; route house header status chips (`Filter`,
+     `X/Y online`, `gateway_offline`) to Maintenance (with `more-info`
+     fallback); suppress healthy filter footers on `room-card`, noisy normal
+     `Manual` pills in `climate-matrix-card`, and redundant `>` drill chevrons
+     on `hrv-card`.
+   - *Explicitly kept out of Phase 4 (`[Defer]`):* backend override register
+     decode (`TD-16`/`HW-13` — reserve status slot only), server-side HA
+     `Store` favorites (`#16` Stage 2 — `V10` menu slot ready), disabled
+     diagnostic polling optimization (`TD-08`), and domain feature backlog
+     items (`#10`, `#12`, `#17`/`#18`/`#34`, `#21`, `#23`, `#30`, `#32`,
+     `TD-11`, `TD-25`).
+
+### Verification & Test Expectations (Phase 3–5)
+
+- **Static CSS parity (`frontend/tests/css_parity.test.ts`):** Cover new shared
+  classes (`.mv-icon-badge`, `.mv-title-btn`, `MV_MENU_STYLES` menu/item/divider
+  classes, updated tonal buttons/chips/tiles).
+- **Contrast & WCAG 2.2 AA browser suites
+  (`a11y_contrast.browser.test.ts`, `a11y_wcag.browser.test.ts`):** Verify all
+  text and `--mv-*-accent` icons over `--mv-surface-tonal` in Light & Dark,
+  `--mv-control-border` on inputs/selects (`>= 3.0:1`), `<h2>` headings on all
+  9 cards (removing `KNOWN_NON_HEADING_TITLE_CARDS`), keyboard menu navigation
+  and focus return, `>= 24×24px` targets (`40–44px` coarse pointer), `320px`
+  reflow, and live `prefers-reduced-motion` cancellation of WAAPI animations.
+- **Visual regression baselines (`visual_regression.browser.test.ts`):**
+  Regenerate and review Chromium baselines deliberately as redesigned cards
+  land across Phase 4a–4b.

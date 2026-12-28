@@ -337,13 +337,16 @@ export interface SequentialWriteBatchResult {
 
 /**
  * Execute per-unit Modbus writes strictly sequentially (`for ... of`, never `Promise.all`)
- * with fail-fast partial-write reporting (`common_ui.error_partial_write`) and stale-run abort.
+ * with fail-fast partial-write reporting (`common_ui.error_partial_write`), optional
+ * completion progress notifications, and stale-run abort.
  */
 export async function runSequentialUnitWrites(
   targets: readonly SequentialUnitWriteTarget[],
   lang: string | null | undefined,
   isActive: () => boolean,
+  onProgress?: (completed: number, total: number) => void,
 ): Promise<SequentialWriteBatchResult> {
+  const total = targets.length;
   const updated: string[] = [];
   for (const target of targets) {
     if (!isActive()) {
@@ -352,6 +355,9 @@ export async function runSequentialUnitWrites(
     try {
       await target.run();
       updated.push(target.unitName);
+      if (onProgress && isActive()) {
+        onProgress(updated.length, total);
+      }
     } catch (err: unknown) {
       if (!isActive()) {
         return { ok: false, updated, aborted: true };

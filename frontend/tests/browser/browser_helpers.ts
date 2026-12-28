@@ -80,6 +80,7 @@ function registerBrowserCards(): void {
 
 const HA_THEME_SHARED = {
   "--primary-color": "#03a9f4",
+  "--state-fan-active-color": "#009688",
   "--info-color": "#039be5",
   "--warning-color": "#ffa600",
   "--error-color": "#db4437",
@@ -245,7 +246,7 @@ export function makeBrowserHass(payloadOrFn: unknown, language = "de"): HomeAssi
 // ---------------------------------------------------------------------------
 
 const MIN_TOUCH_TARGET_PX = 24;
-const TOOLTIP_TOUCH_HALO_PX = 7;
+const TOOLTIP_TOUCH_HALO_PX = 0;
 const RECT_OVERLAP_TOLERANCE_PX = 0.5;
 
 interface Box {

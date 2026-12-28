@@ -2,8 +2,9 @@
  * Shared Toast / Snackbar Notification Helper.
  *
  * Primarily dispatches Home Assistant's native `hass-notification` event so
- * confirmations appear in HA's own snackbar. Outside HA's shell, renders a
- * lightweight floating fallback toast in the host's document.
+ * confirmations appear in HA's own snackbar. Outside HA's shell, renders an
+ * accessible floating fallback toast inside a persistent live-region container
+ * with hover/focus pause and an explicit close button.
  */
 
 import { unrefTimer } from "./shared/timer.ts";
@@ -23,7 +24,10 @@ export interface HassNotificationDetail {
 }
 
 const DEFAULT_TOAST_DURATION_MS = 4000;
+const MIN_RESUME_DISMISS_MS = 1000;
+const FALLBACK_TOAST_LIVE_ID = "mv-fallback-toast-live";
 const FALLBACK_TOAST_ID = "mv-fallback-toast";
+const SVG_NS = "http://www.w3.org/2000/svg";
 const DOCUMENT_NODE = 9;
 
 /**
@@ -75,6 +79,78 @@ function _hasHomeAssistantShell(doc: Document | null): boolean {
   return false;
 }
 
+function _ensureFallbackLiveContainer(doc: Document, isError: boolean): HTMLDivElement {
+  let container = doc.getElementById(FALLBACK_TOAST_LIVE_ID) as HTMLDivElement | null;
+  if (!container) {
+    container = doc.createElement("div");
+    container.id = FALLBACK_TOAST_LIVE_ID;
+    container.className = "mv-fallback-toast-live";
+    container.setAttribute("role", "region");
+    container.setAttribute("aria-label", "Notifications");
+    container.setAttribute("aria-atomic", "true");
+    container.style.cssText = [
+      "position: fixed",
+      "bottom: 20px",
+      "left: 50%",
+      "transform: translateX(-50%)",
+      "z-index: 9999",
+      "max-width: min(92vw, 460px)",
+      "pointer-events: none",
+    ].join("; ");
+    doc.body.appendChild(container);
+  }
+  container.setAttribute("aria-live", isError ? "assertive" : "polite");
+  return container;
+}
+
+function _createCloseButton(doc: Document, onDismiss: () => void): HTMLButtonElement {
+  const btn = doc.createElement("button");
+  btn.type = "button";
+  btn.className = "mv-fallback-toast-close";
+  btn.setAttribute("aria-label", "Close");
+  btn.style.cssText = [
+    "appearance: none",
+    "box-sizing: border-box",
+    "display: inline-flex",
+    "align-items: center",
+    "justify-content: center",
+    "min-width: 24px",
+    "min-height: 24px",
+    "width: 24px",
+    "height: 24px",
+    "margin: 0",
+    "padding: 0",
+    "margin-inline-start: auto",
+    "border: none",
+    "border-radius: 9999px",
+    "background: transparent",
+    "color: inherit",
+    "cursor: pointer",
+    "flex-shrink: 0",
+  ].join("; ");
+
+  const svg = doc.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("aria-hidden", "true");
+  svg.style.display = "block";
+
+  const path = doc.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", "M4 4l8 8M12 4l-8 8");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.8");
+  path.setAttribute("stroke-linecap", "round");
+  svg.appendChild(path);
+  btn.appendChild(svg);
+
+  btn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    onDismiss();
+  });
+  return btn;
+}
+
 function _dismissFallbackToast(extraDoc?: Document | null): void {
   if (_fallbackTimer !== null) {
     clearTimeout(_fallbackTimer);
@@ -107,25 +183,24 @@ function _renderFallbackToast(
   if (!doc?.body) return;
   _dismissFallbackToast(doc);
 
-  const el = doc.createElement("div");
   const isError = kind === "error";
+  const liveContainer = _ensureFallbackLiveContainer(doc, isError);
+
+  const el = doc.createElement("div");
   el.id = FALLBACK_TOAST_ID;
   el.className = `mv-fallback-toast is-${kind}`;
   el.setAttribute("role", isError ? "alert" : "status");
   el.setAttribute("aria-live", isError ? "assertive" : "polite");
   el.setAttribute("aria-atomic", "true");
-  el.textContent = message;
 
   el.style.cssText = [
-    "position: fixed",
-    "bottom: 20px",
-    "left: 50%",
-    "transform: translateX(-50%)",
-    "z-index: 9999",
     "box-sizing: border-box",
-    "max-width: min(92vw, 460px)",
-    "padding: 10px 16px",
-    "border-radius: 10px",
+    "display: inline-flex",
+    "align-items: center",
+    "gap: 10px",
+    "max-width: 100%",
+    "padding: 10px 12px 10px 16px",
+    "border-radius: 12px",
     "background: var(--ha-card-background, var(--card-background-color, #1f242c))",
     "color: var(--primary-text-color, #f5f5f5)",
     "border-width: 1px",
@@ -146,7 +221,63 @@ function _renderFallbackToast(
     }
   };
 
+  const textEl = doc.createElement("span");
+  textEl.textContent = message;
+  const closeBtn = _createCloseButton(doc, dismissIfCurrent);
+  el.append(textEl, closeBtn);
+
   el.addEventListener("click", dismissIfCurrent);
+
+  let hovered = false;
+  let focused = false;
+  let remainingMs = durationMs;
+  let timerStartedAt = 0;
+
+  const scheduleDismiss = (delayMs: number): void => {
+    if (_fallbackTimer !== null) {
+      clearTimeout(_fallbackTimer);
+      _fallbackTimer = null;
+    }
+    if (_activeToastEl !== el || delayMs <= 0 || hovered || focused) return;
+    timerStartedAt = Date.now();
+    _fallbackTimer = unrefTimer(setTimeout(dismissIfCurrent, delayMs));
+  };
+
+  const pauseDismiss = (): void => {
+    if (_fallbackTimer === null) return;
+    clearTimeout(_fallbackTimer);
+    _fallbackTimer = null;
+    const elapsed = Math.max(0, Date.now() - timerStartedAt);
+    const minResume = Math.min(durationMs, MIN_RESUME_DISMISS_MS);
+    remainingMs = Math.max(minResume, remainingMs - elapsed);
+  };
+
+  if (durationMs > 0) {
+    el.addEventListener("mouseenter", () => {
+      hovered = true;
+      pauseDismiss();
+    });
+    el.addEventListener("mouseleave", () => {
+      hovered = false;
+      if (!focused) {
+        scheduleDismiss(remainingMs);
+      }
+    });
+    el.addEventListener("focusin", () => {
+      focused = true;
+      pauseDismiss();
+    });
+    el.addEventListener("focusout", (ev: FocusEvent) => {
+      const next = ev.relatedTarget;
+      if (next && _isNode(next) && el.contains(next)) {
+        return;
+      }
+      focused = false;
+      if (!hovered) {
+        scheduleDismiss(remainingMs);
+      }
+    });
+  }
 
   const onKeyDown = (ev: KeyboardEvent): void => {
     if (
@@ -164,7 +295,7 @@ function _renderFallbackToast(
     dismissIfCurrent();
   };
 
-  doc.body.appendChild(el);
+  liveContainer.appendChild(el);
   _activeToastEl = el;
   doc.addEventListener("keydown", onKeyDown);
   _cleanupKeydown = () => {
@@ -172,7 +303,7 @@ function _renderFallbackToast(
   };
 
   if (durationMs > 0) {
-    _fallbackTimer = unrefTimer(setTimeout(dismissIfCurrent, durationMs));
+    scheduleDismiss(durationMs);
   }
 }
 

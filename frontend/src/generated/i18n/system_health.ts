@@ -105,7 +105,8 @@ export const SYSTEM_HEALTH_CARD_I18N = {
     "age_days": "{value} d",
     "status_stale": "Stale",
     "device_fault": "Device fault",
-    "value_error": "Value error"
+    "value_error": "Value error",
+    "write_issue_badge": "Write issue"
   },
   "de": {
     "title": "System- & Modbus-Status",
@@ -207,7 +208,8 @@ export const SYSTEM_HEALTH_CARD_I18N = {
     "age_days": "{value} T.",
     "status_stale": "Veraltet",
     "device_fault": "Gerätestörung",
-    "value_error": "Messwertfehler"
+    "value_error": "Messwertfehler",
+    "write_issue_badge": "Schreibfehler"
   }
 } as const;
 export type SystemHealthCardI18nKey = keyof typeof SYSTEM_HEALTH_CARD_I18N.en;

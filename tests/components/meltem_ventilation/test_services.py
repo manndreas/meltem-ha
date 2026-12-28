@@ -1247,7 +1247,8 @@ class TestExportDashboardConfigService:
         assert isinstance(room_cfg, dict)
         assert json.loads(room_json["content"]) == room_cfg
         assert room_cfg["path"] == "room-unit-1"
-        assert room_cfg["subview"] is True
+        assert "subview" not in room_cfg
+        assert room_cfg["show_icon_and_title"] is True
 
         maint_yaml = await hass.services.async_call(
             DOMAIN,
