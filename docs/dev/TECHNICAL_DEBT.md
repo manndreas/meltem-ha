@@ -691,6 +691,22 @@ baseline SHAs; time-box per agent; findings must carry evidence. Suitable for
 a `run_workflow` fan-out (Phase 1 parallel → Phase 2 verification →
 consolidation).
 
+Note (2026-12-28, shared developer tooling):
+
+- One explicit expected outcome of Phase 3 is a decision on **maintaining the
+  developer tooling jointly** instead of drifting copies. Candidates:
+  `tools/check_changed` (`make check-changed`), the code-hygiene tests,
+  screenshot capture (`tools/capture_screenshots.py`), release and changelog
+  scripts, markdownlint/docs-lint configuration, and the shared CI building
+  blocks (including the scheduled HA beta/dev run, `TD-24`).
+- Options to compare: a shared dev package (e.g. a small Python package or Git
+  submodule), a repository template (e.g. Copier) with periodic updates, or a
+  drift-check script that flags diverging copies in CI.
+- Also consider the other mirrored cross-repo items as alignment inputs:
+  `TD-23`/kraut-control `TD-50` (visual regression), `TD-25`/`TD-54`
+  (security), `TD-26`/`TD-55` (accessibility), and `IDEAS.md #26`/`#62`
+  (shared design tokens and primitives).
+
 Next step:
 
 - Decide on the kraut-control audit branch (merge first or include), then
