@@ -39,15 +39,21 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 
 ## Recommended Next Steps
 
-1. **Bug, high (`S` diagnosis, `M` fix):** `TD-16` (intensive cannot be
-   switched off; `Low` does not take effect while the unit keeps running at
-   80 m³/h; regression since `v6.0.2`). Run the prepared
-   [H-15 Session 1](LIVE_GATEWAY_TESTS.md#h-15--side-by-side-app-parity-review-and-intensive-override-diagnosis)
-   `v6.0.2` control test/bisect and read-only capture, then add the exact
-   live-captured reproduction to `test_control_sequences.py` and fix.
-2. **App parity review (`M`, needs the user):** `TD-17` (side-by-side
-   feature check against the official Meltem app; `H-15` checklist is ready in
-   `LIVE_GATEWAY_TESTS.md`, best run together with the `TD-16` diagnosis).
+1. **Bug, high (`M` fix — root cause proven live 2026-12-29!):** `TD-16`
+   (`clear_intensive()` silently fails whenever `41120..41121` is `0x05` or
+   `[0, 0]`, proven across Modbus, App, and Keypad triggers; writing the base
+   mode alongside `41123/41124 = 0` ends intensive in 2–3 s) together with
+   `HW-13` (`41100..41106` benchmarked 180/180 in `T-13`) and `TD-11`
+   (`3/231`, `2/224`, `3/226`, `41106` live-verified). Ready for immediate fix
+   PR and live gateway verification.
+2. **Productize cloud-free local app parity (`L`, recorded in `IDEAS.md`):**
+   2026-12-29 live tests cracked both the local `40911`/`40949` parameter tag
+   protocol (27/27 user tags via `FC 0x06`/`FC 0x03`, tracked as
+   [IDEAS.md #36](IDEAS.md#36-full-local-device-settings-via-the-4091140949-tag-protocol))
+   and the local app-program & `490xx`/`41126` weekly schedule CRUD protocol
+   (tracked as
+   [IDEAS.md #37](IDEAS.md#37-local-app-programs-and-weekly-schedule-parity-41120--41126--490xx)),
+   resolving the `TD-07` and `TD-17` research blockers for `M-WRG-II`.
 3. **Cross-repo alignment execution (Waves 1–4 completed; optional Wave 5 gated on `TD-16`):**
    [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md)
    captures the verified `meltem-ha` ↔ `kraut-control` alignment analysis
@@ -71,13 +77,13 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | ID | Area | Item | Effort | Risk | Notes |
 | --- | --- | --- | --- | --- | --- |
 | [`TD-05`](#td-05--slow-initialization-on-a-medium-sized-installation) | Runtime / Startup | Investigate slow initialization on medium-sized installations | `S` | Low | ex `TODO-27`; needs user timings; kraut-control `TD-44` |
-| [`TD-07`](#td-07--learn-more-about-the-gateway-and-unit-settings-schedules-etc--reverse-engineering-status) | Protocol / RE | Reverse-engineering status for gateway & unit settings (schedules etc.) | `L` | Medium | ex `TODO-32`; see `SETTING_RE_BACKLOG.md` |
-| [`TD-09`](#td-09--shortcut-configuration-in-the-shadow-ranges-511xx--520xx) | Protocol / RE | Shortcut configuration in shadow ranges `511xx` / `520xx` | `S` | Low | ex `TODO-1`; RE interest only |
+| [`TD-07`](#td-07--learn-more-about-the-gateway-and-unit-settings-schedules-etc--reverse-engineering-status) | Protocol / RE | Reverse-engineering status for gateway & unit settings (schedules etc.) | `S` | Low | ex `TODO-32`; `M-WRG-II` local `409xx` & `490xx` solved 2026-12-29 → `IDEAS.md #36`/`#37`; only `M-WRG-S` remains |
+| [`TD-09`](#td-09--shortcut-configuration-in-the-shadow-ranges-511xx--520xx) | Protocol / RE | Shortcut configuration in shadow ranges `511xx` / `520xx` | `S` | Low | ex `TODO-1`; unit shortcut params `42..47` now readable/writable via `40911`/`40949` (`#36`) |
 | [`TD-10`](#td-10--decode-product_id) | Protocol / Discovery | Verify `116819` / decode unknown `40002 PRODUCT_ID` values | `S` | Low | ex `TODO-2`; needs `M-WRG-S` hardware data |
-| [`TD-11`](#td-11--name-the-app-programs-and-the-time-program-state) | Protocol / State | Decode app programs (`3/226`, `3/231`, `2/224`) & time-program state (`41106`) | `S`–`M` | Low | ex `TODO-8`; waits for `H-13` / `HW-13` |
+| [`TD-11`](#td-11--name-the-app-programs-and-the-time-program-state) | Protocol / State | Decode app programs (`3/226`, `3/231`, `2/224`) & time-program state (`41106`) | `S`–`M` | Low | ex `TODO-8`; **live-verified 2026-12-29** (`T-13` 180/180 + live captures); ready for implementation with `TD-16` |
 | [`TD-12`](#td-12--home-assistant-20271-compatibility-review-frontend-state-model--skeleton-overlay) | HA Core / Frontend | Home Assistant `2027.1` review (`set hass()` state model, `ha-skeleton-overlay`, API deprecations) | `S`–`M` | Low–Medium | kraut-control `TD-40` counterpart |
-| [`TD-16`](#td-16--intensive-ventilation-cannot-be-switched-off-quick-modes-have-no-effect) | Protocol / Writes | **Bug:** intensive cannot be switched off ("expected off, unit reports on"); `Low` shown as active but the unit keeps running at 80 m³/h | `S` + `M` | Medium | user report 2026-12-28; **did not occur in `v6.0.2`** (regression window `v6.0.2..main`); `HW-13` suspected |
-| [`TD-17`](#td-17--side-by-side-functional-review-against-the-official-meltem-app) | Review / Protocol | Side-by-side functional review against the official Meltem app (every app function ↔ registers ↔ HA state ↔ cards) | `M` | Low–Medium | user proposal 2026-12-28; feeds `TD-16`, `TD-07`/`TD-11`, `HW-13` |
+| [`TD-16`](#td-16--intensive-ventilation-cannot-be-switched-off-quick-modes-have-no-effect) | Protocol / Writes | **Bug:** intensive cannot be switched off ("expected off, unit reports on") whenever `41120..41121` is `0x05` or `[0, 0]` | `M` | Medium | **root cause proven live 2026-12-29** across Modbus/App/Keypad (`HW-13`); ready for immediate fix PR |
+| [`TD-17`](#td-17--side-by-side-functional-review-against-the-official-meltem-app) | Review / Protocol | Side-by-side functional review against the official Meltem app (every app function ↔ registers ↔ HA state ↔ cards) | `S` | Low | `M-WRG-II` matrix completed 2026-12-29; gaps promoted to `IDEAS.md #36`/`#37`; only sensor-mode (`AUTO`/`CO2`/`RH`) units remain |
 | [`TD-42`](#td-42--eliminate-any-in-tools-and-tighten-coordinatorclient-typing) | Python Quality | Eliminate all 72 AST `Any` in `tools/**/*.py`, remove `button.py:65` ignore, add `disabled_entities` to `CoordinatorClient.read_room` + test doubles (0 runtime `# type: ignore`) | `M` | Low | Alignment Wave 5a (`WP-4A`, gated on `TD-16`) |
 | [`TD-43`](#td-43--adopt-strenum-sorted-__all__-richer-i18npy-helpers-and-optional-logbookpy) | Backend / Quality | `StrEnum` for closed domain enums (lockstep `schemas.py`), sorted `__all__`, richer `i18n.py`, optional native `logbook.py`, frontend `Object.create(null)` hygiene | `M` | Low–Medium | Alignment Wave 5b (`WP-4B`, gated on `TD-16`) |
 | [`TD-44`](#td-44--decompose-coordinatorpy-package-style-and-add-cross-repo-drift-check) | Architecture / Tooling | Package-split 1,871-LOC `coordinator.py` (`coordinator/` facade preserving `conftest.py` patches) & add `tools/check_cross_repo_drift.py` | `L` | Medium | Alignment Wave 5b (`WP-4C`, gated on `TD-16`) |
@@ -297,34 +303,27 @@ Next step:
 
 ### TD-11 — Name the app programs and the time-program state
 
-- **Priority:** low · **Effort:** `S`–`M` · **Risk:** Low · **Status:** open, waits for [H-13](LIVE_GATEWAY_TESTS.md#h-13--override-and-program-status) *(formerly `TODO-8`)*
-- **Evidence:** `custom_components/meltem_ventilation/mode_codec.py`, `device/components.py`, `docs/dev/APK_ANALYSIS.md`, `docs/dev/MELTEM.md`, `docs/dev/HARDWARE_BACKLOG.md`
+- **Priority:** medium · **Effort:** `S`–`M` · **Risk:** Low · **Status:** ready for implementation (live-verified 2026-12-29; implement together with `TD-16` / `HW-13`) *(formerly `TODO-8`)*
+- **Evidence:** `custom_components/meltem_ventilation/mode_codec.py`, `device/components.py`, `docs/dev/APK_ANALYSIS.md`, `docs/dev/MELTEM.md`, `docs/dev/HARDWARE_BACKLOG.md`, `docs/dev/measurements/2026-12-29/td11-app-programs-watch.txt`, `docs/dev/measurements/2026-12-29/t13-mode-status-benchmark.txt`
 
 Finding:
 
-- The Meltem app starts its interval and temperature programs with `41120`
-  arrays beginning `[3, 231]` and `[2, 224]`, and shows night ventilation,
-  interval and temperature program as active when `41100/41101` read `3/226`,
-  `3/231` or `2/224` ([APK_ANALYSIS.md](APK_ANALYSIS.md#mode-buttons-and-displayed-state)).
-  The integration shows the interval and night programs as manual operation
-  with the measured airflow, and the temperature program as an unknown
-  operating mode.
-- The app reads `41106` and treats `1`, `2` and `4` as an active time program.
-  Local captures showed `1` for an active program, `3` for a stored but
-  inactive one and `0` without a program
-  ([MELTEM.md](MELTEM.md#app-time-program-comparison-on-2026-11-03)). An
-  active time program changes the mode at its switch points without any
-  command from Home Assistant.
+- **Live-verified on 2026-12-29 (slaves `3` and `6`, `M-WRG-II`):**
+  - Interval (`3/231`), Temperature (`2/224`), and Summer-Night (`3/226`) all
+    report directly in `41100..41101` (with `41103..41105 = [0, 0, 0]`) — and
+    can even be started locally via `41120/41121 + 41132 = 0` (tracked for
+    control parity in [IDEAS.md #37](IDEAS.md#37-local-app-programs-and-weekly-schedule-parity-41120--41126--490xx)).
+  - `41106` transitions cleanly: `0` (no stored schedule), `3` (stored,
+    inactive), and `1` (active schedule).
+  - `T-13` benchmark confirmed `41100..41106` (`ModeStatus`, 7 registers)
+    succeeds 180/180 across all six units (`fw 2326` and `2584`) at identical
+    latency to `41100..41102`.
 
 Next step:
 
-- Once H-13 confirms the codes, decode them as read-only states with
-  translations and updated snapshots.
-- A "time program active" sensor needs `41106`, which lies outside the
-  current `ModeStatus` block. Add it together with
-  [HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105)
-  candidate B (block `41100..41106`, benchmarked in T-13) instead of adding a
-  separate request.
+- Expand `ModeStatus` to `41100..41106` together with `TD-16` / `HW-13`
+  Candidate B, decode `3/231`, `2/224`, `3/226`, and expose `41106` schedule
+  active state with translations and tests.
 
 ### TD-12 — Home Assistant `2027.1` compatibility review (frontend state model & skeleton overlay)
 
@@ -365,158 +364,72 @@ Next step:
 
 ### TD-16 — Intensive ventilation cannot be switched off, quick modes have no effect
 
-- **Priority:** high · **Effort:** `S` (diagnosis) + `M` (fix) · **Risk:** Medium (mode decode, write path) · **Status:** open, **regression since `v6.0.2`** (user: the bug did not occur in release `6.0.2`), needs field data (user report 2026-12-28)
-- **Evidence:** `custom_components/meltem_ventilation/mode_codec.py` (`_mode_status_reports_intensive()`, `CLEAR_INTENSIVE`, `preset_mode_writes()`), `modbus_client.py` (`clear_intensive()`, `_write_mode_registers()`), `write_controller.py` (`async_deactivate_intensive()`, `async_set_preset_mode()`, `_confirmed_preset_mode()`), [HW-1](HARDWARE_BACKLOG.md#hw-1--intensive-shadow-registers-survive-a-power-off-write), [HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105), [HW-14](HARDWARE_BACKLOG.md#hw-14--detecting-a-silent-unit-through-40101)
+- **Priority:** high · **Effort:** `M` (fix — root cause proven live 2026-12-29) · **Risk:** Medium (mode decode, write path) · **Status:** diagnosed, ready for fix PR
+- **Evidence:** `custom_components/meltem_ventilation/mode_codec.py`, `modbus_client.py` (`clear_intensive()`, `_write_mode_registers()`), `write_controller.py` (`async_deactivate_intensive()`, `async_set_preset_mode()`), [HW-13](HARDWARE_BACKLOG.md#t-13-benchmark-keypad-h-6-and-td-16-root-cause-proof-on-2026-12-29), [HW-8](HARDWARE_BACKLOG.md#w-19-measurement-on-2026-12-29), [td16-hw13-override-repro.txt](measurements/2026-12-29/td16-hw13-override-repro.txt)
 
-Finding:
+Root cause (proven live on real hardware on 2026-12-29 across Modbus, App, and Keypad):
 
-- User report: switching intensive off shows **"abweichende Rückmeldung" –
-  "erwartet: aus, Gerät meldet: ein"**, and intensive keeps running. Clicking
-  **Niedrig** afterwards shows `Niedrig` as active, but the fan keeps running
-  at **80 m³/h** (the configured intensive airflow on the user's units).
-- **Code path (static analysis):** "intensive off" writes only
-  `41123=0`, `41124=0` + APPLY (`41132`). A quick mode writes
-  `41123=0`, `41124=0`, `41120=3`, `41121=<code>` + APPLY. Both clear the
-  intensive shadow registers. In W-8 Run C (slave `4`, software `2326`)
-  exactly this clear ended an override **started over Modbus** within 15 s.
-  The mismatch message is therefore honest: the readback still reports
-  `41100..41101 = 0/0` after the write.
-- **Regression since `v6.0.2` (user addendum 2026-12-28):** the bug **did not
-  occur in release `6.0.2`**. The window `v6.0.2..main` has about 80 commits,
-  including the post-`v6.0.2` backend hardening (`#33`), the full codebase
-  audit that extracted `write_controller.py` from the coordinator (`#81`), the
-  intensive fixes `#99`/`#101`, and all custom dashboard cards (`#27` ff.;
-  `6.0.2` had no cards, so it was operated through the entities).
-  A static comparison with `v6.0.2` found the register-level write path
-  **equivalent**: `clear_intensive()` (`41123=0`, `41124=0` + APPLY),
-  `preset_mode_writes()` (always with `CLEAR_INTENSIVE`), the decode
-  `_mode_status_reports_intensive()` (`0/0` or `3/227`), the mode register
-  addresses, and the intensive switch (`async_turn_off` →
-  `async_deactivate_intensive`). The cause is therefore more likely in
-  confirmation/overlay/runtime state, transport/write ordering, the new card
-  paths, or a changed configuration (e.g. an external input enabled through
-  the new unit settings card).
-- **Related to the recently fixed issue #98 (`#99`/`#101`)?** Not the same
-  symptom: #98 was the opposite case (registers *not* cleared after the
-  override ran out, so the next APPLY restarted it). Static analysis shows
-  `#99`/`#101` change neither `clear_intensive()` nor `preset_mode_writes()`,
-  but given the regression window they stay **suspects** until a bisect rules
-  them out (same mechanism family: `41123/41124` + APPLY latch).
-- **Hypotheses (in order of likelihood):**
-  1. **The override is not an intensive started via `41123/41124`**
-     (documented `HW-13` hypothesis; the decode is unchanged since `v6.0.2`,
-     so this would only explain the symptom together with a changed
-     configuration such as a newly enabled external input): `_mode_status_reports_intensive()`
-     treats **any** `41100..41101 = 0/0` as intensive. In the app's model,
-     `0` in `41100` only means "a temporary override is active" (source in
-     `41103..41105`). An override from the **external 230 V input** (e.g.
-     bathroom light, override level in `42007`), the **keypad**, or an app
-     program would show up as intensive, cannot be ended by zeroing
-     `41123/41124`, and keeps base-mode writes underneath the override (as in
-     W-8 Run C). That matches all three symptoms.
-  2. **Unit not reachable over RF (`HW-14`):** the gateway keeps answering
-     with the last values (status `0/0`, `80/80 m³/h`) and acknowledges writes
-     that never reach the unit. Check whether the fan is physically still
-     running at 80 m³/h and look at `rf_comm_status`.
-  3. **Firmware-specific:** the clear was only verified on software `2326`;
-     other units run `2584`, and M-WRG-S is unverified.
-- **Secondary UX defect:** during an override the room card highlights the
-  freshly written base preset (`Niedrig`) as active, although the airflow
-  comes from the override. `_confirmed_preset_mode()` cannot confirm the
-  preset while intensive is reported, so the optimistic state is shown.
-  The UI should show "Override active, `Niedrig` applies afterwards".
+- `clear_intensive()` writes ONLY `41123 = 0`, `41124 = 0`, `41132 = 0` without
+  writing a base mode to `41120..41122`.
+- On real `M-WRG-II` hardware, committing `41123/41124 = 0` alone **silently
+  fails to exit intensive** whenever `41120..41121` does not already hold a
+  valid base mode — which happens after any gateway/USB restart (`41120..41121`
+  is `0x05`, verified on slaves `6` & `3`) OR after an App-started BOOST
+  (`41120..41121 = [0, 0]`, verified on slave `7`). Readback then keeps
+  reporting `41100..41106 = [0, 0, 0, 3, 227, 0, <sched>]` and `80/80 m³/h`,
+  producing the exact HA mismatch *"abweichende Rückmeldung: erwartet aus,
+  Gerät meldet ein"*.
+- Writing a valid base mode to `41120..41122` in the same commit as
+  `41123 = 0`, `41124 = 0`, `41132 = 0` ends intensive immediately within
+  2–3 s across all three trigger sources (Modbus, App BOOST, and Keypad H-6)
+  and simultaneously prevents staged-register leakage proven in `HW-8` / `W-19`.
+- **Why `v6.0.2` appeared unaffected:** whenever a unit had previously received
+  any Modbus base-mode write in the current gateway session (`41120..41121`
+  populated, e.g. `[3, 228]`), `clear_intensive()` succeeded in 2 s (reproduced
+  on slaves `6` & `5`). The failure depends on gateway set-register state
+  (`0x05` or `[0, 0]`), not on a `v6.0.2` code change.
+- **Secondary UX defect:** during an override, the base preset must not be
+  highlighted as active ("applies after override" instead).
 
-Next step:
+Next step (ready for immediate fix PR + live gateway verification):
 
-1. **Control test & bisect (`S`, needs the user):** follow
-   [H-15 Step 1A](LIVE_GATEWAY_TESTS.md#step-1a--v602-control-test-and-bisect-prep)
-   to roll the same unit back to `v6.0.2` (`tools/deploy_ha.py`
-   deploy/rollback) and repeat "intensive on → off" and "intensive on →
-   `Low`". If `6.0.2` works, it is a code regression, so run `git bisect` over
-   `v6.0.2..main` (about 7 steps; check `#99`/`#101`, `#81`, and `#33` first).
-   If `6.0.2` fails too, the cause is device state or configuration (continue
-   with step 2).
-2. **Diagnosis (`S`, needs the user):** follow
-   [H-15 Step 1B](LIVE_GATEWAY_TESTS.md#step-1b--read-only-capture-while-override-is-active)
-   to capture metadata, HA debug logs, diagnostics (`mode_status_raw`), and
-   read-only registers (`41100..41106`, `41123..41125`, `41020..41021`,
-   `40100..40101`, `42006..42009`). Record the result in `HW-13` as a field
-   report.
-3. **Fix (`M`, after the diagnosis):** implement `HW-13` candidate B/C: read
-   `41103..41105` with the status map (block `41100..41106` per T-13
-   benchmark; also enables `TD-11`), report intensive only for
-   `41103/41104 = 3/227`, and any other override as its own read-only state
-   (e.g. "external control active") instead of intensive. While a foreign
-   override is active, mark the intensive switch as not applicable and say so
-   honestly: "This override cannot be ended over Modbus" instead of a generic
-   mismatch.
-4. **UX:** while an override is active, do not highlight the base preset as
-   active; show it as "applies after the override" (applies to the room card,
-   house card, and the `select` entity).
-5. **Regression tests:** extend the end-to-end mock-gateway suite
-   (`tests/components/meltem_ventilation/test_control_sequences.py` and
-   `tools/_mock_model.py`, which already provide `0/0` override status and
-   external-override emulation) with the live-captured `TD-16` reproduction
-   (red → green), plus unit tests for decoding `0/0` with `41103..41105 =
-   0/0/0` vs. `3/227/0` vs. another code, the deactivate mismatch message, and
-   the preset display during an override.
+1. **Expand `ModeStatus` to `41100..41106`** (backed by `T-13` 180/180
+   benchmark) and implement `HW-13` Candidate B (`intensive_active` only when
+   `41103/41104 = 3/227`; foreign overrides exposed as read-only override state
+   rather than intensive) together with `TD-11` (`3/231`, `2/224`, `3/226`, and
+   `41106` schedule status).
+2. **Fix `clear_intensive()` / `async_deactivate_intensive()`:** always include
+   the unit's last known pre-override base mode (`41120..41122`) alongside
+   `41123 = 0`, `41124 = 0`, `41132 = 0` (replaying known preset, off, manual,
+   unbalanced, or sensor-control mode; falling back cleanly if no base mode was
+   ever observed before intensive started).
+3. **Mock-gateway & regression tests:** emulate the real `0x05` / `[0, 0]`
+   `clear_intensive()` rejection in `tools/_mock_model.py`, add full
+   red → green tests in `test_control_sequences.py`, `test_mode_codec.py`, and
+   frontend room-card override UX tests, then verify live on the real gateway.
 
 ### TD-17 — Side-by-side functional review against the official Meltem app
 
-- **Priority:** medium–high · **Effort:** `M` (prep `S`, 1–2 sessions of 2–3 h with the user, evaluation `S`–`M`) · **Risk:** Low–Medium (writes on real units via the app and HA) · **Status:** open, proposal (user idea 2026-12-28)
-- **Evidence:** [LIVE_GATEWAY_TESTS.md](LIVE_GATEWAY_TESTS.md) (safety rules, `H-4`–`H-7`, `H-11`–`H-14`, `W-9`), [APK_ANALYSIS.md](APK_ANALYSIS.md), [APP_CATALOG.md](APP_CATALOG.md), [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md), [MELTEM.md](MELTEM.md) (app tests of 2026-11-03), `tools/watch_register_changes.py`, `tools/capture_setting_family.py`, `TD-07`, `TD-11`, `TD-16`, [HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105)
+- **Priority:** low · **Effort:** `S` (remaining: sensor-equipped units only) · **Risk:** Low · **Status:** `M-WRG-II` matrix completed on 2026-12-29; full app-parity feature gaps promoted to [IDEAS.md #36](IDEAS.md#36-full-local-device-settings-via-the-4091140949-tag-protocol) and [IDEAS.md #37](IDEAS.md#37-local-app-programs-and-weekly-schedule-parity-41120--41126--490xx)
+- **Evidence:** [HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md), [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md), [MELTEM.md](MELTEM.md), [docs/dev/measurements/2026-12-29/](measurements/2026-12-29/td11-app-programs-watch.txt)
 
-Finding:
+Completed on 2026-12-29 (`M-WRG-II`, `ii_plain` units):
 
-- User proposal: open the official app on the computer, go through **every
-  app function** and check side by side whether the integration shows and
-  does the same. Goals: functional verification, bug analysis, edge cases
-  not thought of yet.
-- **Practical limit:** the assistant has no tool to operate a native
-  (iOS/Android/macOS) app; the browser tool only covers web pages. Clicking
-  via coordinate-based AppleScript automation would need accessibility
-  permissions and would be fragile. Workable division of labor: **the user
-  operates the app** (and reports or sends screenshots), the assistant
-  provides the checklist, watches registers and HA states, evaluates, and
-  records the results.
-- **Exclusive serial port:** HA holds the gateway's USB/RS-485 port, and the
-  tools in `tools/` cannot run at the same time. So run two passes per
-  function: (A) HA running → compare entities and cards with the app (HA
-  history/logbook, diagnostics download with `mode_status_raw`); (B) HA
-  stopped → the read-only watcher captures the registers the app action
-  changes. With an RTU-over-TCP bridge, both could run in parallel.
-- Earlier app tests (2026-11-03) covered only selected functions (BOOST,
-  quick modes, `41113`, settings page `40901`, time program). A systematic
-  matrix has never been done.
-
-Proposed matrix (app action → registers → HA entity state → card display,
-plus the reverse direction HA → app display):
-
-1. **Modes:** standby, `LOW`/`MED`/`HIGH`, manual value, unbalanced/one-sided,
-   humidity/CO2/automatic (sensor units).
-2. **Intensive/BOOST:** start and stop from the app, start from the keypad
-   (`H-6`), let it run out (`W-9`), external input if wired. This directly
-   answers `TD-16`/`HW-13` (which override source produces `0/0`, what does
-   `41103..41105` show, what ends it).
-3. **App programs:** time, interval, and temperature programs (`TD-11`,
-   `41106`, `H-13`).
-4. **Settings:** `LOW`/`MED`/`HIGH` airflows, intensive airflow/duration,
-   humidity/CO2 curves, external input, buzzer, filter days, and **filter
-   reset** (if the app can reset the filter, look for an undocumented Modbus
-   path). Persistent settings only as A-B-A with restore (`H-7`/`H-12`
-   protocol).
-5. **Parallel use:** an app change while an HA write is pending or under an HA
-   optimistic overlay (supersede, false mismatch, stale card state).
-6. **Link failure:** unit off at the mains / RF loss (`H-1`, `HW-14`): what do
-   the app and HA show?
-7. **Feature gaps:** everything the app can do and the integration cannot (and
-   the other way round) goes as a gap list into `IDEAS.md`.
-
-Guardrails: the safety rules of `LIVE_GATEWAY_TESTS.md` apply (released test
-unit, write pacing, abort criteria, snapshot/restore). **Never open the app's
-gateway setup/pairing pages**, since they write the gateway credential and
-cloud binding (`41030..41098` on slave `1`). Verify every app action
-physically (fan noise, keypad LEDs) and note the cloud latency of the app.
+1. **Modes & directional shortcuts:** Standby, LOW/MED/HIGH, manual, unbalanced,
+   and `200+n` extract/supply shortcuts verified (`HW-3`, `HW-12`, `HW-16`).
+2. **Intensive/BOOST:** Modbus, App, Keypad (H-6), and natural timeout (`W-9`)
+   all verified and `TD-16` root cause proven (`HW-1`, `HW-13`).
+3. **App programs & weekly schedules:** Interval (`3/231`), Temperature
+   (`2/224`), Summer-Night (`3/226`), `41106` scheduler state, local `41126`
+   toggle, and full local `490xx` schedule CRUD (`READ/ADD/EDIT/DELETE`)
+   verified (`TD-11`, `IDEAS.md #37`).
+4. **Device settings:** all 27/27 user-facing app tags verified locally via
+   `40911`/`40901..40902`/`40949..40952`/`40954` with physical write proof
+   (`IDEAS.md #36`). No filter-reset button exists in the app.
+5. **Link failure (`H-14` / `HW-14`):** exact 30-min (`1800 s`) `40101`
+   threshold confirmed matching the app's offline error to the second.
+6. **Remaining open matrix cell:** sensor-equipped units (`AUTO`/`CO2`/`RH`
+   modes and `42000..42005` control curves) — greyed out on `ii_plain` hardware.
 
 Assessment (score `A-`):
 

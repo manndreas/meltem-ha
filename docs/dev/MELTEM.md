@@ -850,6 +850,27 @@ both points. The app showed an empty schedule; final passive reads returned
 `[3, 230, 0]`, airflow `[60, 60]`, and error flags `[0, 0, 0]`. The monitor
 and raw captures were local and are not archived.
 
+### Local weekly schedule CRUD and toggle on 2026-12-29
+
+On slave `3` (`M-WRG-II`, software `2326`), the previously unverified local
+schedule protocol succeeded end-to-end over USB Modbus RTU using standard
+`FC 0x06` + `FC 0x03` (`41016 = 0` throughout):
+
+- **Read (`49011 = idx`, `49000 = 0`):** returned all six app-saved switch
+  points (`49000..49002 = [0, 3, 0]`, `49011..49017 = [idx, dayOfWeek, hour,
+  minute, mode, sub1, sub2]`) and reported `49000..49002 = [0, 3, 1]` with
+  zeros in `49012..49017` on empty slot `6`.
+- **Full local CRUD on slot `6`:** `ADD` (`49000 = 4`), `EDIT` (`49000 = 1`),
+  and `DELETE` (`49000 = 2`) all completed with `49001 = 3` (finished) and
+  `49002 = 0` (OK), verified by subsequent `READ` calls.
+- **Local enable/disable (`41126`):** writing `41126 = 1`, `41132 = 0`
+  (leaving `41120..41124` untouched) immediately switched `41106` `3 → 1` and
+  executed the active switch point; writing `41126 = 3` together with the
+  base mode and `41132 = 0` switched `41106` `1 → 3` and restored `LOW`.
+
+Raw trace:
+[schedule-490xx-crud-slave3.txt](measurements/2026-12-29/schedule-490xx-crud-slave3.txt).
+
 ## Temperature register quirk
 
 Observed on tested `M-WRG-GW` gateways:
@@ -977,6 +998,44 @@ confirms the app-started BOOST fallback to `41103/41104 = 3/227` on this unit;
 keypad-started and external-input overrides remain untested. The raw watcher
 trace is archived at
 [h13-app-boost-status-watch.txt](measurements/2026-11-03/h13-app-boost-status-watch.txt).
+
+#### 2026-12-29 live verification: `41100..41106`, intensive cancel rule, and local app programs
+
+Follow-up measurements across all six `M-WRG-II` units (software `2326` and
+`2584`) established five core runtime rules (detailed runs under
+[HW-1](HARDWARE_BACKLOG.md#w-9-turbo-measurement-on-2026-12-29),
+[HW-3](HARDWARE_BACKLOG.md#w-11-measurement-on-2026-12-29),
+[HW-8](HARDWARE_BACKLOG.md#w-19-measurement-on-2026-12-29),
+[HW-12](HARDWARE_BACKLOG.md#controlled-mode-map-measurement-on-2026-12-29),
+[HW-13](HARDWARE_BACKLOG.md#t-13-benchmark-keypad-h-6-and-td-16-root-cause-proof-on-2026-12-29),
+and [HW-16](HARDWARE_BACKLOG.md#low-airflow-sweep-on-2026-12-29)):
+
+- **`41100..41106` block reliability (T-13):** 180/180 (100%) across all six
+  units at ~115 ms/request (matching `41100..41102`), validating the 7-register
+  status map for override detection (`41103..41105`) and scheduler state
+  (`41106`).
+- **Intensive override & cancel requirement (TD-16):** Modbus-started,
+  app-started, and keypad-started (H-6) intensive overrides all report
+  `41100..41106 = [0, 0, 0, 3, 227, 0, <sched>]` and `41113 = 0x02A9`. Zeroing
+  `41123/41124` + `41132 = 0` alone **silently fails to end intensive**
+  whenever `41120..41121` does not already hold a valid base mode (i.e. `0x05`
+  after a gateway restart or `[0, 0]` after an app BOOST). Writing the base
+  mode `41120..41122` in the same commit with `41123=0, 41124=0, 41132=0` ends
+  intensive reliably within 2–3 s across all three trigger sources (and also
+  overwrites any stale staged `41120..41122` from interrupted writes, which
+  W-19 proved persist for at least 5 minutes without expiring).
+- **Natural timeout latch (W-9):** when intensive expires naturally, `41100..41106`
+  returns to the base mode while `41123..41124` remain `[3, 227]`, so a bare
+  `41132 = 0` immediately re-triggers intensive.
+- **App programs (TD-11):** Interval (`3/231`), Temperature (`2/224`), and
+  Summer-Night (`3/226`) report directly in `41100..41101` (with `41103..41105 =
+  [0, 0, 0]` and `41113 = 0x09A9`) and can all be started and stopped locally
+  over Modbus RTU (`41120/41121 + 41132 = 0`).
+- **Low-airflow quantization & `200+n` linearity:** balanced 10 m³/h steps
+  (`10/20/30`) normalize to `201/202/203` in `41101`; intermediate targets
+  (`16/18/24/26`) follow accurately while `22 → 20` and `28 → 26` exhibit
+  repeatable `−2 m³/h` firmware quantization; unbalanced `200 + n` shortcuts
+  (`203/205/207`) linearly drive `30/50/70 m³/h`.
 
 #### App-selected modes and legacy word `41113` on 2026-11-03
 
@@ -1595,6 +1654,30 @@ a local Modbus write address nor a safe local write sequence. The read-only
 trace is archived at
 [app-settings-selector-watch.txt](measurements/2026-11-03/app-settings-selector-watch.txt).
 
+### Local parameter tag protocol (`40911`/`40901`/`40949`/`40954`) on 2026-12-29
+
+With explicit user authorization to test the `409xx` tag registers locally over
+USB Modbus RTU (standard `FC 0x06` + `FC 0x03`, no `FC 0x10`), live runs across
+all six `M-WRG-II` units (software `2326` and `2584`) confirmed full local
+read/write access to user-facing device parameters:
+
+- **Read:** `FC 0x06` `40911 = <tag>` followed by `FC 0x03` `40901..40902`
+  (32-bit low-word-first unsigned/scaled value) returned all **27/27**
+  user-facing app tags on slave `3` (`fw 2326`) and tags `11..15` on all six
+  units (including previously cold `0x05` units and `fw 2584`). Micro-benchmarks
+  showed `40901` already updated at the first `249 ms` sample with zero stale
+  values.
+- **Write:** four individual `FC 0x06` writes `40949..40952 = [tag, 0, val_lo,
+  val_hi]` persisted to NVM with status `40954 = 2`, verified both by readback
+  and physically (tag `13` LOW `20 → 10 m³/h` dropped live airflow `20/20 →
+  10/10 m³/h` within 2.5 s; tag `12` intensive duration `15 → 1 min` shortened
+  the live intensive timer to ~63 s).
+
+Service, calibration, boot, RF-disable, and factory-reset tags remain strictly
+off-limits. Full details and raw trace:
+[SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md) and
+[tags-409xx-w9-hw1-programs.txt](measurements/2026-12-29/tags-409xx-w9-hw1-programs.txt).
+
 ## Unit and link lifecycle
 
 How the gateway and the integration behave when a unit loses power, Home
@@ -1653,6 +1736,17 @@ still decoded manual target `20`. This differs from the `20/20` measured after
 earlier W-6 restores; no writes were made after that final power cycle. The
 runs are written up as HW-7 measurement 2 under
 [HW-7](HARDWARE_BACKLOG.md#partial-measurement-hw-7-on-2026-10-02).
+
+A 35-minute powered-off run on 2026-12-29/30 (H-14, slave `2` with slaves
+`3..7` as a control group) resolved the silent-unit threshold: healthy units
+reset `40100` (`rf_last_seen_age_seconds`) roughly every 30 s, while the
+powered-off unit's `40100` rose linearly until `40101` (`rf_comm_status`)
+flipped `0 → 1` at exactly **`1800 s` (30 minutes)** — matching the official
+Meltem app's offline alert to the second. Even after `40101 = 1`, the gateway
+kept serving frozen cached flow and mode values with zero timeouts. Power-on
+cleared `40101` immediately (`1 → 0` at `age = 5 s`) and booted the unit into
+`[3, 202]` (`20/20 m³/h`). Full run under
+[HW-14](HARDWARE_BACKLOG.md#h-14-measurement-on-2026-12-2930).
 
 ### Home Assistant restart on 2026-10-08
 
