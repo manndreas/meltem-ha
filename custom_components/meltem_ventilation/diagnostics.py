@@ -7,7 +7,7 @@ import ipaddress
 import math
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import asdict
+from dataclasses import fields, is_dataclass
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Final, overload
 
@@ -38,6 +38,7 @@ TO_REDACT: Final[frozenset[str]] = frozenset(
     {CONF_PORT, CONF_HOST, CONF_SURFACE_TEMPERATURE_ENTITIES}
 )
 _ROOM_TEXT_FIELDS: Final[frozenset[str]] = frozenset({"name", "preview"})
+_CYCLE_MARKER: Final = "<cycle>"
 DIAGNOSTICS_PROBE_TIMEOUT_SECONDS = 10.0
 # Codes are formatted as R plus six uppercase hex digits, so that form is redacted
 # even inside other text; any other casing only as a separate word, which keeps
@@ -108,36 +109,92 @@ def _redact_socket_endpoints(message: str) -> str:
     return _IPV4_PORT_RE.sub(_replace_ipv4_port, redacted)
 
 
-def _sanitize_mapping(
+def _dataclass_value(value: Any, seen: set[int]) -> Any:
+    """Walk dataclasses and containers without ``copy.deepcopy`` while breaking cycles."""
+
+    is_dc = is_dataclass(value) and not isinstance(value, type)
+    if not (is_dc or isinstance(value, Mapping | list | tuple | set | frozenset)):
+        return value
+
+    obj_id = id(value)
+    if obj_id in seen:
+        return _CYCLE_MARKER
+    seen.add(obj_id)
+    try:
+        if is_dc:
+            return {
+                field.name: _dataclass_value(getattr(value, field.name), seen)
+                for field in fields(value)
+            }
+        if isinstance(value, Mapping):
+            return {
+                _dataclass_value(key, seen): _dataclass_value(item, seen)
+                for key, item in value.items()
+            }
+        if isinstance(value, tuple):
+            return tuple(_dataclass_value(item, seen) for item in value)
+        return [_dataclass_value(item, seen) for item in value]
+    finally:
+        seen.discard(obj_id)
+
+
+def _dataclass_to_dict(obj: Any) -> dict[str, Any]:
+    """Convert a dataclass instance to plain diagnostics containers safely."""
+
+    return {
+        field.name: _dataclass_value(getattr(obj, field.name), {id(obj)}) for field in fields(obj)
+    }
+
+
+def _sanitize_mapping_entries(
     mapping: Mapping[Any, Any],
-    secrets: tuple[str, ...] = (),
+    secrets: tuple[str, ...],
+    seen: set[int],
 ) -> dict[str, Any]:
     return {
-        _sanitize_value(key, secrets): (
+        _sanitize_value(key, secrets, seen): (
             REDACTED
             if key == "app_setup_code" and item is not None
-            else _sanitize_value(item, secrets)
+            else _sanitize_value(item, secrets, seen)
         )
         for key, item in mapping.items()
     }
 
 
-def _sanitize_value(value: Any, secrets: tuple[str, ...] = ()) -> Any:
+def _sanitize_mapping(
+    mapping: Mapping[Any, Any],
+    secrets: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    return _sanitize_mapping_entries(mapping, secrets, {id(mapping)})
+
+
+def _sanitize_value(
+    value: Any,
+    secrets: tuple[str, ...] = (),
+    seen: set[int] | None = None,
+) -> Any:
     """Redact endpoints/setup codes and normalize containers and non-finite floats for JSON."""
 
     if isinstance(value, str):
         return redact_error(value, secrets)
     if isinstance(value, float):
         return value + 0.0 if math.isfinite(value) else None
-    if isinstance(value, Mapping):
-        return _sanitize_mapping(value, secrets)
-    if isinstance(value, list):
-        return [_sanitize_value(item, secrets) for item in value]
-    if isinstance(value, tuple):
-        return tuple(_sanitize_value(item, secrets) for item in value)
-    if isinstance(value, set | frozenset):
-        return [_sanitize_value(item, secrets) for item in value]
-    return value
+    if not isinstance(value, Mapping | list | tuple | set | frozenset):
+        return value
+
+    active = set() if seen is None else seen
+    obj_id = id(value)
+    if obj_id in active:
+        return _CYCLE_MARKER
+    active.add(obj_id)
+    try:
+        if isinstance(value, Mapping):
+            return _sanitize_mapping_entries(value, secrets, active)
+        if isinstance(value, tuple):
+            return tuple(_sanitize_value(item, secrets, active) for item in value)
+        return [_sanitize_value(item, secrets, active) for item in value]
+    finally:
+        active.discard(obj_id)
 
 
 def _strip_brackets(value: str) -> str:
@@ -334,8 +391,8 @@ def _redact_transport_diagnostics(
     transport: Mapping[str, Any], secrets: SecretTarget
 ) -> dict[str, Any]:
     normalized = _normalize_secret_targets(secrets)
-    redacted = async_redact_data(dict(transport), TO_REDACT)
-    return _sanitize_mapping(redacted, normalized)
+    sanitized = _sanitize_mapping(transport, normalized)
+    return async_redact_data(sanitized, TO_REDACT)
 
 
 def _serialize_entry(entry: MeltemIntegrationConfigEntry, secrets: SecretTarget) -> dict[str, Any]:
@@ -368,14 +425,14 @@ def _serialize_room(room: RoomConfig, secrets: SecretTarget) -> dict[str, Any]:
     would otherwise render as an opaque type marker.
     """
 
-    data = _redact_room_text_fields(asdict(room), secrets)
+    data = _redact_room_text_fields(_dataclass_to_dict(room), secrets)
     if room.supported_entity_keys is not None:
         data["supported_entity_keys"] = sorted(room.supported_entity_keys)
     return data
 
 
 def _serialize_room_state(state: RoomState, secrets: SecretTarget) -> dict[str, Any]:
-    data = asdict(state)
+    data = _dataclass_to_dict(state)
     if (raw := state.mode_status_raw) is not None:
         data["mode_status_raw"] = {
             "41100": raw[0],
@@ -492,6 +549,15 @@ def _snapshot_coordinator(
     }
 
 
+def _coordinator_stopping(coordinator: object) -> bool:
+    """Return whether ``coordinator`` is unloading or has stopped polling."""
+
+    return (
+        getattr(coordinator, "is_unloading", False) is True
+        or getattr(coordinator, "polling_stopped", False) is True
+    )
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant,
     entry: MeltemIntegrationConfigEntry,
@@ -507,14 +573,17 @@ async def async_get_config_entry_diagnostics(
     coordinator = runtime_data.coordinator
     coordinator_snapshot = _snapshot_coordinator(coordinator, secrets)
 
-    try:
-        async with asyncio.timeout(DIAGNOSTICS_PROBE_TIMEOUT_SECONDS):
-            coordinator_snapshot["gateway_units"] = await coordinator.async_discover_gateway_units()
-    except Exception as err:  # noqa: BLE001 - diagnostics must degrade gracefully
-        # A gateway that is down must not break the diagnostics download.
-        detail = str(err)
-        error_message = f"{type(err).__name__}: {detail}" if detail else type(err).__name__
-        coordinator_snapshot["gateway_probe_error"] = redact_error(error_message, secrets)
+    if not _coordinator_stopping(coordinator):
+        try:
+            async with asyncio.timeout(DIAGNOSTICS_PROBE_TIMEOUT_SECONDS):
+                coordinator_snapshot[
+                    "gateway_units"
+                ] = await coordinator.async_discover_gateway_units()
+        except Exception as err:  # noqa: BLE001 - diagnostics must degrade gracefully
+            # A gateway that is down must not break the diagnostics download.
+            detail = str(err)
+            error_message = f"{type(err).__name__}: {detail}" if detail else type(err).__name__
+            coordinator_snapshot["gateway_probe_error"] = redact_error(error_message, secrets)
 
     return _sanitize_mapping(
         {

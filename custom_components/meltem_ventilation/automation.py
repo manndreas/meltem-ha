@@ -65,12 +65,17 @@ def _has_room_entity_unique_id(
 
 
 def _is_room_binary_sensor_entity(
-    hass: HomeAssistant, entity: er.RegistryEntry | None, entity_key: str
+    hass: HomeAssistant,
+    entity: er.RegistryEntry | None,
+    entity_id: str,
+    entity_key: str,
 ) -> bool:
     """Return whether a registry entry is an enabled Meltem binary sensor for ``entity_key``."""
 
+    # Require canonical entity_id because EntityRegistry.async_get() also resolves entry UUIDs.
     if (
         entity is None
+        or entity.entity_id != entity_id
         or entity.domain != BINARY_SENSOR_DOMAIN
         or entity.platform != DOMAIN
         or entity.disabled_by is not None
@@ -90,7 +95,7 @@ def filter_change_due_entities(hass: HomeAssistant, entity_ids: Iterable[str]) -
         entity_id
         for entity_id in entity_ids
         if _is_room_binary_sensor_entity(
-            hass, registry.async_get(entity_id), FILTER_CHANGE_DUE_ENTITY_KEY
+            hass, registry.async_get(entity_id), entity_id, FILTER_CHANGE_DUE_ENTITY_KEY
         )
     }
 
@@ -104,6 +109,6 @@ def filter_check_recommended_entities(hass: HomeAssistant, entity_ids: Iterable[
         entity_id
         for entity_id in entity_ids
         if _is_room_binary_sensor_entity(
-            hass, registry.async_get(entity_id), FILTER_CHECK_RECOMMENDED_ENTITY_KEY
+            hass, registry.async_get(entity_id), entity_id, FILTER_CHECK_RECOMMENDED_ENTITY_KEY
         )
     }
