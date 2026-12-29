@@ -1,0 +1,160 @@
+name: Update Visual Baselines
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Target branch or PR branch to check out when generating Linux visual baselines"
+        required: false
+        default: "main"
+        type: string
+
+concurrency:
+  group: update-visual-baselines-${{ inputs.branch || github.ref_name }}
+  cancel-in-progress: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  NODE_VERSION: "26"
+
+jobs:
+  update-baselines:
+    name: Generate Linux Visual Baselines (Chromium)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+
+    steps:
+      - name: Validate target branch input
+        id: target
+        env:
+          RAW_BRANCH: ${{ inputs.branch }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+
+          raw = os.environ.get("RAW_BRANCH", "").strip()
+          branch = raw.removeprefix("refs/heads/")
+          if not branch:
+              sys.exit("::error::Input 'branch' must not be empty.")
+          if (
+              branch == "HEAD"
+              or branch.startswith(("-", "/", ".", "refs/"))
+              or branch.endswith(("/", ".", ".lock"))
+              or ".." in branch
+              or "//" in branch
+              or "@{" in branch
+              or "/." in branch
+              or ".lock/" in branch
+              or not re.fullmatch(r"[A-Za-z0-9._/-]+", branch)
+          ):
+              sys.exit(f"::error::Invalid git branch name: {raw!r}")
+
+          check = subprocess.run(
+              ["git", "check-ref-format", f"refs/heads/{branch}"],
+              check=False,
+              capture_output=True,
+              text=True,
+          )
+          if check.returncode != 0:
+              sys.exit(f"::error::Git rejected branch name {raw!r}.")
+
+          out_path = os.environ.get("GITHUB_OUTPUT", "").strip()
+          if out_path:
+              with open(out_path, "a", encoding="utf-8") as fh:
+                  fh.write(f"branch={branch}\n")
+          PY
+
+      - name: Check out target branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/${{ steps.target.outputs.branch }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Resolve Playwright version
+        id: pw-ver
+        run: python3 -m tools.ci_helpers playwright-version
+
+      - name: Cache Playwright Chromium headless shell
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-shell-${{ steps.pw-ver.outputs.version }}
+
+      - name: Install Playwright Chromium headless shell
+        if: ${{ steps.playwright-cache.outputs.cache-hit != 'true' }}
+        run: ./node_modules/.bin/playwright install --only-shell chromium
+
+      - name: Install deterministic Linux fonts
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            fonts-liberation \
+            fonts-noto-core
+          if command -v fc-cache >/dev/null 2>&1; then
+            sudo fc-cache -f
+          fi
+
+      - name: Generate Linux Chromium visual baselines
+        run: |
+          set -euo pipefail
+          rm -f frontend/tests/browser/__screenshots__/visual_regression.browser.test.ts/*-chromium-linux.png
+          ./node_modules/.bin/vitest run \
+            --config vitest.browser.config.ts \
+            frontend/tests/browser/visual_regression.browser.test.ts \
+            --update
+
+      - name: Summarize generated Linux visual baselines
+        env:
+          TARGET_BRANCH: ${{ steps.target.outputs.branch }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(frontend/tests/browser/__screenshots__/visual_regression.browser.test.ts/*-chromium-linux.png)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::No Linux Chromium visual baselines were generated."
+            exit 1
+          fi
+          HEAD_SHA="$(git rev-parse HEAD)"
+          {
+            echo "### Linux Visual Baselines Generated"
+            echo ""
+            echo "- **Target branch:** \`${TARGET_BRANCH}\`"
+            echo "- **Commit:** \`${HEAD_SHA}\`"
+            echo "- **Generated files:** ${#files[@]}"
+            echo ""
+            echo "Download into the repository before committing:"
+            echo ""
+            echo '```bash'
+            echo "gh run download ${RUN_ID} --name visual-regression-baselines-linux --dir frontend/tests/browser/__screenshots__/visual_regression.browser.test.ts"
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload Linux visual baselines artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-regression-baselines-linux
+          path: frontend/tests/browser/__screenshots__/visual_regression.browser.test.ts/*-chromium-linux.png
+          if-no-files-found: error
+          retention-days: 14
