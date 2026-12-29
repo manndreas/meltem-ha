@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from homeassistant.components.diagnostics import REDACTED
+from homeassistant.components.websocket_api.const import DOMAIN as WS_DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
@@ -56,6 +60,8 @@ from custom_components.meltem_ventilation.frontend._widget_common import (
 from custom_components.meltem_ventilation.frontend.const import (
     MAINTENANCE_VIEW_PATH,
     SIGNAL_FRONTEND_UPDATE,
+    WS_TYPE_CANCEL_SELF_TEST,
+    WS_TYPE_START_SELF_TEST,
 )
 from custom_components.meltem_ventilation.frontend.widgets import (
     has_enabled_external_input_entities,
@@ -64,6 +70,7 @@ from custom_components.meltem_ventilation.frontend.widgets import (
     resolve_unit_entity_ids,
     room_view_path,
 )
+from custom_components.meltem_ventilation.frontend.ws_api import register_ws_commands
 from custom_components.meltem_ventilation.identifiers import (
     room_entity_unique_id,
     room_identifier,
@@ -80,16 +87,24 @@ from custom_components.meltem_ventilation.models import (
     RoomState,
     WriteConfirmation,
 )
+from custom_components.meltem_ventilation.self_test import (
+    SelfTestRunner,
+    SelfTestSnapshot,
+    SelfTestStepResult,
+    SelfTestUnitReport,
+)
 from custom_components.meltem_ventilation.services import _distribute_airflow
 from custom_components.meltem_ventilation.units import device_area_name
 
 from ._frontend_helpers import (
+    FakeWsConnection,
     attach_loaded_entry,
     register_gateway_entities,
     register_unit_entities,
     set_coordinator_rooms,
 )
 from .common import (
+    FakeCoordinatorClient,
     clear_optimistic_levels,
     set_optimistic_levels,
     with_fresh_read_groups,
@@ -2695,3 +2710,243 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
         with patch.object(ar.AreaRegistry, "async_get_area", return_value=None):
             assert device_area_name(hass, dev_reg.async_get(d4.id)) is None
             assert coord.unit_display_name(rooms[2]) == "Lüftung"
+
+    async def test_system_health_issue_report_url_and_self_test_admin_gating(
+        self, hass: HomeAssistant
+    ) -> None:
+        port_path = "/dev/serial/by-id/usb-secret-bridge"
+        living = RoomConfig(
+            key="slave_2",
+            name="Living Room",
+            profile="ii_fc",
+            slave=2,
+            app_setup_code="R00CAFE",
+        )
+        bath = RoomConfig(key="slave_3", name="Bath", profile="s_plain", slave=3)
+        state = with_fresh_read_groups(RoomState(supply_air_flow=40, extract_air_flow=40), "flow")
+        transport_diag: dict[str, float | int | None] = {"seconds_since_any_answer": 2.0}
+        _entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living, bath],
+            states={"slave_2": state, "slave_3": state},
+            port=port_path,
+            transport_diag=transport_diag,
+        )
+
+        # Without a SelfTestRunner attribute, admin gets a calm idle payload (can_run=False).
+        setattr(coord, "self_test", None)
+        no_runner_admin = build_system_health_response(hass, is_admin=True)
+        assert no_runner_admin["issue_report_url"] is not None
+        assert no_runner_admin["self_test"] == {
+            "status": "idle",
+            "can_run": False,
+            "started_at": None,
+            "finished_at": None,
+            "current_room_key": None,
+            "current_step": None,
+            "completed_units": 0,
+            "total_units": 0,
+            "units": [],
+        }
+
+        # Non-admin always receives None for both admin-only fields.
+        no_runner_user = build_system_health_response(hass, is_admin=False)
+        assert no_runner_user["issue_report_url"] is None
+        assert no_runner_user["self_test"] is None
+
+        # Idle runner with connected gateway enables can_run; offline gateway disables it.
+        runner = SelfTestRunner(coord)
+        setattr(coord, "self_test", runner)
+        idle_admin = build_system_health_response(hass, is_admin=True)
+        assert idle_admin["self_test"] is not None
+        assert idle_admin["self_test"]["status"] == "idle"
+        assert idle_admin["self_test"]["can_run"] is True
+
+        transport_diag["seconds_since_any_answer"] = 120.0
+        offline_admin = build_system_health_response(hass, is_admin=True)
+        assert offline_admin["self_test"] is not None
+        assert offline_admin["self_test"]["can_run"] is False
+        transport_diag["seconds_since_any_answer"] = 2.0
+
+        # Running state disables can_run and surfaces current unit/step progress.
+        now_iso = dt_util.utcnow().isoformat()
+        runner._running = True
+        runner._snapshot = SelfTestSnapshot(
+            status="running",
+            started_at=now_iso,
+            finished_at=None,
+            target_room_keys=("slave_2", "slave_3"),
+            current_room_key="slave_2",
+            current_step="medium",
+            completed_units=0,
+            total_units=2,
+            units=(),
+        )
+        running_admin = build_system_health_response(hass, is_admin=True)
+        assert running_admin["self_test"] is not None
+        assert running_admin["self_test"]["status"] == "running"
+        assert running_admin["self_test"]["can_run"] is False
+        assert running_admin["self_test"]["current_room_key"] == "slave_2"
+        assert running_admin["self_test"]["current_step"] == "medium"
+
+        # Completed run redacts restore_error and embeds anonymized self-test summary in issue URL.
+        runner._running = False
+        runner._snapshot = SelfTestSnapshot(
+            status="completed",
+            started_at=now_iso,
+            finished_at=now_iso,
+            target_room_keys=("slave_2", "slave_3"),
+            current_room_key=None,
+            current_step=None,
+            completed_units=2,
+            total_units=2,
+            units=(
+                SelfTestUnitReport(
+                    room_key="slave_2",
+                    slave=2,
+                    profile="ii_fc",
+                    verdict="fail",
+                    started_at=now_iso,
+                    finished_at=now_iso,
+                    steps=(
+                        SelfTestStepResult(
+                            step="low",
+                            target_airflow=20,
+                            supply_measured=19,
+                            extract_measured=20,
+                            supply_deviation=-1,
+                            extract_deviation=0,
+                            settle_seconds=5.5,
+                            verdict="pass",
+                            detail=None,
+                        ),
+                    ),
+                    restored=False,
+                    restore_error=f"Restore failed on {port_path} R00CAFE",
+                ),
+            ),
+        )
+        completed_admin = build_system_health_response(hass, is_admin=True)
+        assert completed_admin["self_test"] is not None
+        assert completed_admin["self_test"]["status"] == "completed"
+        assert completed_admin["self_test"]["can_run"] is True
+        st_unit = completed_admin["self_test"]["units"][0]
+        assert st_unit["name"] == "Living Room"
+        assert st_unit["restore_error"] is not None
+        assert REDACTED in st_unit["restore_error"]
+        assert port_path not in st_unit["restore_error"]
+        assert "R00CAFE" not in st_unit["restore_error"]
+
+        issue_url = completed_admin["issue_report_url"]
+        assert issue_url is not None
+        parsed = parse_qs(urlsplit(issue_url).query)
+        diagnostics_text = parsed["diagnostics"][0]
+        assert "Self-test (completed," in diagnostics_text
+        assert "Unit 1 (#2): FAIL" in diagnostics_text
+        assert "Living Room" not in issue_url
+        assert port_path not in issue_url
+        assert "R00CAFE" not in issue_url
+
+        completed_user = build_system_health_response(hass, is_admin=False)
+        assert completed_user["issue_report_url"] is None
+        assert completed_user["self_test"] is None
+
+    async def test_ws_start_and_cancel_self_test_handlers(self, hass: HomeAssistant) -> None:
+        class _ErrorCapturingWsConnection(FakeWsConnection):
+            def __init__(self, *, is_admin: bool = True) -> None:
+                super().__init__(is_admin=is_admin)
+                self.errors: list[tuple[int, str, str]] = []
+
+            def send_error(self, msg_id: int, code: str, message: str) -> None:
+                self.errors.append((msg_id, code, message))
+
+        register_ws_commands(hass)
+        start_handler, start_schema = hass.data[WS_DOMAIN][WS_TYPE_START_SELF_TEST]
+        cancel_handler, cancel_schema = hass.data[WS_DOMAIN][WS_TYPE_CANCEL_SELF_TEST]
+
+        # 1. Unloaded integration returns not_loaded / cancelled=False.
+        conn = _ErrorCapturingWsConnection(is_admin=True)
+        start_handler(hass, conn, start_schema({"id": 1, "type": WS_TYPE_START_SELF_TEST}))
+        assert conn.errors[-1] == (1, "not_loaded", "Meltem integration is not loaded")
+
+        cancel_handler(hass, conn, cancel_schema({"id": 2, "type": WS_TYPE_CANCEL_SELF_TEST}))
+        assert conn.results[-1] == (2, {"cancelled": False})
+
+        # 2. Loaded integration without SelfTestRunner degrades to not_loaded / cancelled=False.
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        bath = RoomConfig(key="slave_3", name="Bath", profile="s_plain", slave=3)
+        state = with_fresh_read_groups(RoomState(supply_air_flow=40, extract_air_flow=40), "flow")
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living, bath],
+            states={"slave_2": state, "slave_3": state},
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+        setattr(coord, "self_test", None)
+        start_handler(hass, conn, start_schema({"id": 3, "type": WS_TYPE_START_SELF_TEST}))
+        assert conn.errors[-1] == (3, "not_loaded", "Meltem integration is not loaded")
+        cancel_handler(hass, conn, cancel_schema({"id": 4, "type": WS_TYPE_CANCEL_SELF_TEST}))
+        assert conn.results[-1] == (4, {"cancelled": False})
+
+        # 3. With a real SelfTestRunner: start all units, reject duplicate, cancel, then single unit.
+        assert isinstance(coord.client, FakeCoordinatorClient)
+        coord.client.next_read_state = RoomState(
+            supply_air_flow=40,
+            extract_air_flow=40,
+            operation_mode="manual",
+        )
+        runner = SelfTestRunner(coord, sleep=lambda _s: asyncio.sleep(60))
+        setattr(coord, "self_test", runner)
+
+        cancel_handler(hass, conn, cancel_schema({"id": 5, "type": WS_TYPE_CANCEL_SELF_TEST}))
+        assert conn.results[-1] == (5, {"cancelled": False})
+
+        start_handler(hass, conn, start_schema({"id": 6, "type": WS_TYPE_START_SELF_TEST}))
+        assert conn.results[-1] == (
+            6,
+            {
+                "started": True,
+                "entry_id": entry.entry_id,
+                "target_room_keys": ["slave_2", "slave_3"],
+            },
+        )
+
+        # Second concurrent start fails cleanly with already_running.
+        start_handler(hass, conn, start_schema({"id": 7, "type": WS_TYPE_START_SELF_TEST}))
+        assert conn.errors[-1][0] == 7
+        assert conn.errors[-1][1] == "already_running"
+
+        cancel_handler(hass, conn, cancel_schema({"id": 8, "type": WS_TYPE_CANCEL_SELF_TEST}))
+        assert conn.results[-1] == (8, {"cancelled": True})
+        await runner.async_shutdown()
+
+        # Single-unit start resolves by display name; unknown unit fails with invalid_unit.
+        start_handler(
+            hass,
+            conn,
+            start_schema({"id": 9, "type": WS_TYPE_START_SELF_TEST, "unit": "Bath"}),
+        )
+        assert conn.results[-1] == (
+            9,
+            {
+                "started": True,
+                "entry_id": entry.entry_id,
+                "target_room_keys": ["slave_3"],
+            },
+        )
+        cancel_handler(hass, conn, cancel_schema({"id": 10, "type": WS_TYPE_CANCEL_SELF_TEST}))
+        assert conn.results[-1] == (10, {"cancelled": True})
+        await runner.async_shutdown()
+
+        start_handler(
+            hass,
+            conn,
+            start_schema({"id": 11, "type": WS_TYPE_START_SELF_TEST, "unit": "nonexistent"}),
+        )
+        assert conn.errors[-1] == (11, "invalid_unit", "Meltem unit not found")
+
+        # Zero configured units triggers ServiceValidationError -> invalid_unit.
+        set_coordinator_rooms(coord, [])
+        start_handler(hass, conn, start_schema({"id": 12, "type": WS_TYPE_START_SELF_TEST}))
+        assert conn.errors[-1][0] == 12
+        assert conn.errors[-1][1] == "invalid_unit"

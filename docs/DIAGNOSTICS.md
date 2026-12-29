@@ -198,7 +198,66 @@ read from retained older values; the accompanying flow-control read health
 records its last successful time. Generating the download itself also performs
 one live gateway unit-list scan for `coordinator.gateway_units` (bounded by a
 10-second timeout); if the scan fails or times out, the error is recorded under
-`coordinator.gateway_probe_error` and the download still completes.
+`coordinator.gateway_probe_error` and the download still completes. If a
+per-unit self-test has been run since the last reload, its latest results are
+also included under `coordinator.self_test`.
+
+### Reporting a problem
+
+Home Assistant administrators can click **Report a problem** in the System
+Health card (`meltem-system-health-card`) to open a prefilled GitHub bug report
+without triggering any Modbus requests. The link prefills only compact,
+redacted diagnostic metadata:
+
+- Integration and Home Assistant versions, installation type, connection type,
+  and configured request-rate cap
+- Anonymized unit list (`Unit 1`, `Unit 2`, ...) with model profiles, firmware
+  versions, and online/health status
+- Gateway link quality, active repair issue types, recent read or write issues,
+  and — when available — a compact summary of the latest per-unit self-test
+
+Hosts, ports, serial device paths, app setup codes (R-codes), custom room or
+unit names, gateway MAC addresses, and gateway credentials or cloud registers
+are strictly omitted and scrubbed from error snippets, and the encoded URL is
+capped at 4096 characters. Review the prefilled report before submitting and
+attach the full Diagnostics download (**Settings** → **Devices & services** →
+**Meltem Modbus** → **Download diagnostics**) whenever detailed register or
+timing context is helpful.
+
+### Per-unit self-test
+
+The opt-in per-unit self-test checks whether one unit or all configured units
+respond to airflow commands and reach their target flow within tolerance.
+Administrators can start or cancel it from the **Unit self-test** panel in the
+System Health card, or run it via the
+[`meltem_ventilation.run_self_test`](./CONTROLS.md#meltem_ventilationrun_self_test)
+service action.
+
+Each selected unit is tested sequentially over the shared gateway link:
+
+1. **Preflight check:** performs a live airflow and status read and captures
+   the unit's current preset, sensor mode, off state, or manual airflow. Units
+   that are unavailable, in frost protection, reporting a device error or fault,
+   running intensive ventilation, or in an unknown/non-restorable state are
+   skipped without writing.
+2. **Stepped airflow test:** writes balanced targets of `20`, `50`, and
+   `80 m³/h` (`low`, `medium`, and `high` steps — valid on both `M-WRG-S` and
+   `M-WRG-II` and independent of customized app quick-mode presets). After an
+   initial 5-second settle pause, the test polls airflow and status every
+   5 seconds for up to 30 seconds per step until both measured supply and
+   extract airflows settle within tolerance (`±5 m³/h` = pass, `±12 m³/h` =
+   warning; larger deviations or missing readings fail).
+3. **Safety aborts & guaranteed restoration:** if frost protection, a unit
+   fault, unavailability, or a read/write error occurs mid-test — or if you
+   cancel the run — the test stops cooperatively between Modbus requests and
+   always restores the unit's pre-test preset, sensor mode, off state, or
+   manual airflow in its cleanup path.
+
+Live progress and per-step verdicts appear in the System Health card, the
+latest run is included in the diagnostics download under
+`coordinator.self_test` (and returned by `meltem_ventilation.run_self_test`
+when called with a response), and an anonymized summary is automatically
+included in the **Report a problem** link.
 
 ### Repair notices
 

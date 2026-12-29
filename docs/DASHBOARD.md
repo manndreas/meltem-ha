@@ -355,12 +355,16 @@ troubleshooting:
   `unverifiable`, `failed`, `superseded`), redacted error details, optional RF
   signal/age telemetry, and links to the room subview (or `more-info` fallback
   on standalone dashboards) and device page.
+- **Unit self-test (admin-only):** collapsible panel to run or cancel a
+  sequential airflow self-test (`20 → 50 → 80 m³/h`) for one or all units with
+  live step progress, per-step deviation verdicts, and restoration status.
 - **Cumulative diagnostics & footer links:** collapsible section showing
   enabled persistent cumulative counters with an inline-confirmed **Reset
   counters** button (`gateway_reset_diagnostics`), admin-only shortcuts to
-  Integration options, Repairs, and Gateway & diagnostics, and optional
-  project support links (GitHub Sponsors & Ko-fi; hideable via
-  `show_support_links: false`).
+  Integration options, Repairs, Gateway & diagnostics, and **Report a problem**
+  (opening a prefilled, redacted GitHub bug report that includes any recent
+  self-test summary), plus optional project support links (GitHub Sponsors &
+  Ko-fi; hideable via `show_support_links: false`).
 
 ```yaml
 type: custom:meltem-system-health-card

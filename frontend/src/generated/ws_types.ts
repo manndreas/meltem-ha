@@ -14,6 +14,14 @@ export type HeatRecoveryStatusKind = "ok" | "missing_readings" | "fans_stopped" 
 
 export type LevelSourceKind = "pending" | "target" | "measured";
 
+export type SelfTestStepKey = "low" | "medium" | "high";
+
+export type SelfTestStepVerdict = "pass" | "warn" | "fail" | "aborted";
+
+export type SelfTestUnitVerdict = "pass" | "warn" | "fail" | "skipped" | "aborted";
+
+export type SelfTestRunStatus = "idle" | "running" | "completed" | "cancelled" | "failed";
+
 export type SettingUnitKind = "%" | "ppm" | "min";
 
 export type WriteStatusKind = "pending" | "confirmed" | "mismatch" | "unconfirmed" | "unverifiable" | "failed" | "superseded";
@@ -373,6 +381,42 @@ export interface SystemHealthCumulativeCountersPayload {
   entities: Record<string, string>;
 }
 
+export interface SystemHealthSelfTestStepPayload {
+  step: SelfTestStepKey;
+  target_airflow: number;
+  supply_measured: number | null;
+  extract_measured: number | null;
+  supply_deviation: number | null;
+  extract_deviation: number | null;
+  settle_seconds: number;
+  verdict: SelfTestStepVerdict;
+  detail: string | null;
+}
+
+export interface SystemHealthSelfTestUnitPayload {
+  room_key: string;
+  name: string;
+  slave: number;
+  verdict: SelfTestUnitVerdict;
+  restored: boolean;
+  restore_error: string | null;
+  skip_reason: string | null;
+  abort_reason: string | null;
+  steps: SystemHealthSelfTestStepPayload[];
+}
+
+export interface SystemHealthSelfTestPayload {
+  status: SelfTestRunStatus;
+  can_run: boolean;
+  started_at: string | null;
+  finished_at: string | null;
+  current_room_key: string | null;
+  current_step: SelfTestStepKey | null;
+  completed_units: number;
+  total_units: number;
+  units: SystemHealthSelfTestUnitPayload[];
+}
+
 export interface SystemHealthPayload {
   found: boolean;
   language: string;
@@ -383,4 +427,6 @@ export interface SystemHealthPayload {
   cumulative: SystemHealthCumulativeCountersPayload;
   integration_url: string | null;
   repairs_url: string | null;
+  issue_report_url: string | null;
+  self_test: SystemHealthSelfTestPayload | null;
 }

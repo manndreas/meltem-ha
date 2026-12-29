@@ -61,6 +61,7 @@ from custom_components.meltem_ventilation.frontend import (
 )
 from custom_components.meltem_ventilation.frontend import ws_api as ws_api_mod
 from custom_components.meltem_ventilation.frontend.const import (
+    WS_TYPE_CANCEL_SELF_TEST,
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CLIMATE_MATRIX,
     WS_TYPE_CROSS_VENTILATION,
@@ -68,6 +69,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
     WS_TYPE_ROOM_OVERVIEW,
+    WS_TYPE_START_SELF_TEST,
     WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
     WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
     WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
@@ -102,6 +104,16 @@ from custom_components.meltem_ventilation.models import (
     WriteStatus,
     WriteValue,
 )
+from custom_components.meltem_ventilation.self_test import (
+    SelfTestRunner,
+    SelfTestRunStatus,
+    SelfTestSnapshot,
+    SelfTestStepKey,
+    SelfTestStepResult,
+    SelfTestStepVerdict,
+    SelfTestUnitReport,
+    SelfTestUnitVerdict,
+)
 from tools import generate_ws_types
 
 from ._frontend_helpers import (
@@ -112,7 +124,12 @@ from ._frontend_helpers import (
     ws_call,
     ws_subscribe,
 )
-from .common import clear_optimistic_levels, set_optimistic_levels, with_fresh_read_groups
+from .common import (
+    FakeCoordinatorClient,
+    clear_optimistic_levels,
+    set_optimistic_levels,
+    with_fresh_read_groups,
+)
 
 _SERIAL_PORT: Final = "/dev/serial/by-id/usb-meltem"
 _SETUP_CODES: Final[tuple[str, ...]] = ("R00A001", "R00A002", "R00A005")
@@ -455,6 +472,185 @@ class _DashboardViewContract(TypedDict):
 class _DashboardConfigContract(TypedDict):
     title: str
     views: list[_DashboardViewContract]
+
+
+class _SelfTestStartContract(TypedDict):
+    started: bool
+    entry_id: str
+    target_room_keys: list[str]
+
+
+class _SelfTestCancelContract(TypedDict):
+    cancelled: bool
+
+
+class _ErrorCapturingWsConnection(FakeWsConnection):
+    """FakeWsConnection variant capturing ``send_error`` replies for contract tests."""
+
+    def __init__(self, *, is_admin: bool = True) -> None:
+        super().__init__(is_admin=is_admin)
+        self.errors: list[tuple[int, str, str]] = []
+
+    def send_error(self, msg_id: int, code: str, message: str) -> None:
+        self.errors.append((msg_id, code, message))
+
+
+def _build_rich_self_test_units(
+    ts_iso: str,
+    *,
+    error_secret: str = _SERIAL_PORT,
+) -> tuple[SelfTestUnitReport, ...]:
+    """Build unit reports exercising every step key, verdict, and nullable self-test field."""
+    return (
+        SelfTestUnitReport(
+            room_key="slave_2",
+            slave=2,
+            profile="ii_fc_voc",
+            verdict="pass",
+            started_at=ts_iso,
+            finished_at=ts_iso,
+            steps=(
+                SelfTestStepResult(
+                    step="low",
+                    target_airflow=20,
+                    supply_measured=20,
+                    extract_measured=21,
+                    supply_deviation=0,
+                    extract_deviation=1,
+                    settle_seconds=5.2,
+                    verdict="pass",
+                    detail=None,
+                ),
+                SelfTestStepResult(
+                    step="medium",
+                    target_airflow=50,
+                    supply_measured=51,
+                    extract_measured=49,
+                    supply_deviation=1,
+                    extract_deviation=-1,
+                    settle_seconds=6.0,
+                    verdict="pass",
+                    detail=None,
+                ),
+                SelfTestStepResult(
+                    step="high",
+                    target_airflow=80,
+                    supply_measured=79,
+                    extract_measured=81,
+                    supply_deviation=-1,
+                    extract_deviation=1,
+                    settle_seconds=7.5,
+                    verdict="pass",
+                    detail=None,
+                ),
+            ),
+            restored=True,
+        ),
+        SelfTestUnitReport(
+            room_key="slave_3",
+            slave=3,
+            profile="s_plain",
+            verdict="warn",
+            started_at=ts_iso,
+            finished_at=ts_iso,
+            steps=(
+                SelfTestStepResult(
+                    step="medium",
+                    target_airflow=50,
+                    supply_measured=58,
+                    extract_measured=50,
+                    supply_deviation=8,
+                    extract_deviation=0,
+                    settle_seconds=12.4,
+                    verdict="warn",
+                    detail="tolerance_warning",
+                ),
+            ),
+            restored=True,
+        ),
+        SelfTestUnitReport(
+            room_key="slave_4",
+            slave=4,
+            profile="ii_f",
+            verdict="fail",
+            started_at=ts_iso,
+            finished_at=ts_iso,
+            steps=(
+                SelfTestStepResult(
+                    step="high",
+                    target_airflow=80,
+                    supply_measured=40,
+                    extract_measured=40,
+                    supply_deviation=-40,
+                    extract_deviation=-40,
+                    settle_seconds=30.0,
+                    verdict="fail",
+                    detail="tolerance_exceeded",
+                ),
+            ),
+            restored=False,
+            restore_error=f"Restore timeout on {error_secret} R00A002",
+        ),
+        SelfTestUnitReport(
+            room_key="slave_5",
+            slave=5,
+            profile="ii_plain",
+            verdict="skipped",
+            started_at=ts_iso,
+            finished_at=ts_iso,
+            steps=(),
+            restored=True,
+            skip_reason="frost_protection_active",
+        ),
+        SelfTestUnitReport(
+            room_key="slave_2",
+            slave=2,
+            profile="ii_fc_voc",
+            verdict="aborted",
+            started_at=ts_iso,
+            finished_at=ts_iso,
+            steps=(
+                SelfTestStepResult(
+                    step="low",
+                    target_airflow=20,
+                    supply_measured=None,
+                    extract_measured=None,
+                    supply_deviation=None,
+                    extract_deviation=None,
+                    settle_seconds=2.5,
+                    verdict="aborted",
+                    detail="cancelled",
+                ),
+            ),
+            restored=True,
+            abort_reason="cancelled",
+        ),
+    )
+
+
+def _attach_rich_self_test_runner(
+    coord: MeltemDataUpdateCoordinator,
+    *,
+    ts_iso: str,
+    status: SelfTestRunStatus = "completed",
+    error_secret: str = _SERIAL_PORT,
+) -> SelfTestRunner:
+    """Attach a ``SelfTestRunner`` populated with rich unit/step reports onto ``coord``."""
+    runner = SelfTestRunner(coord)
+    runner._snapshot = SelfTestSnapshot(
+        status=status,
+        started_at=ts_iso,
+        finished_at=None if status == "running" else ts_iso,
+        target_room_keys=("slave_2", "slave_3", "slave_4", "slave_5"),
+        current_room_key="slave_2" if status == "running" else None,
+        current_step="medium" if status == "running" else None,
+        completed_units=4,
+        total_units=4,
+        units=_build_rich_self_test_units(ts_iso, error_secret=error_secret),
+    )
+    runner._running = status == "running"
+    setattr(coord, "self_test", runner)
+    return runner
 
 
 class _WidgetWsParams(TypedDict, total=False):
@@ -870,6 +1066,7 @@ async def _setup_rich_meltem_entry(
     cumulative.record_request("success")
     cumulative.record_request("no_answer")
     coord.cumulative_diagnostics = cumulative
+    _attach_rich_self_test_runner(coord, ts_iso=ts.isoformat())
     return entry, coord, transport_diag
 
 
@@ -1082,6 +1279,10 @@ def test_schema_literal_aliases_match_canonical_backend_types() -> None:
             _literal_values(LevelSource),
             frozenset({LEVEL_SOURCE_PENDING, LEVEL_SOURCE_TARGET, LEVEL_SOURCE_MEASURED}),
         ),
+        ws_schemas.SelfTestStepKey: (_literal_values(SelfTestStepKey),),
+        ws_schemas.SelfTestStepVerdict: (_literal_values(SelfTestStepVerdict),),
+        ws_schemas.SelfTestUnitVerdict: (_literal_values(SelfTestUnitVerdict),),
+        ws_schemas.SelfTestRunStatus: (_literal_values(SelfTestRunStatus),),
         ws_schemas.SettingUnitKind: (
             frozenset(ws_widgets_maintenance._SETTING_UNIT_BY_KEY.values()),
         ),
@@ -1330,6 +1531,13 @@ async def test_filter_maintenance_and_system_health_ws_contracts(hass: HomeAssis
     assert REDACTED in health_admin["gateway"]["last_job_error"]
     assert health_admin["cumulative"]["any_enabled"] is True
     assert any(u["read_groups"] and u["recent_writes"] for u in health_admin["units"])
+    assert health_admin["issue_report_url"] is not None
+    assert health_admin["issue_report_url"].startswith("https://github.com/")
+    assert health_admin["self_test"] is not None
+    assert health_admin["self_test"]["status"] == "completed"
+    failed_st_unit = next(u for u in health_admin["self_test"]["units"] if u["verdict"] == "fail")
+    assert failed_st_unit["restore_error"] is not None
+    assert REDACTED in failed_st_unit["restore_error"]
     assert_matches_typeddict(
         health_admin,
         SystemHealthPayload,
@@ -1340,6 +1548,8 @@ async def test_filter_maintenance_and_system_health_ws_contracts(hass: HomeAssis
     health_user = build_system_health_response(hass, language="de", is_admin=False)
     assert health_user["integration_url"] is None
     assert health_user["repairs_url"] is None
+    assert health_user["issue_report_url"] is None
+    assert health_user["self_test"] is None
     assert health_user["gateway"] is not None
     assert health_user["gateway"]["device_url"] is None
     assert health_user["gateway"]["last_job_error"] is None
@@ -1357,6 +1567,7 @@ async def test_filter_maintenance_and_system_health_ws_contracts(hass: HomeAssis
 
     tcp_host = "192.0.2.10"
     coord._last_job_error = MeltemModbusError(f"Connection refused to {tcp_host} R00A001")
+    _attach_rich_self_test_runner(coord, ts_iso=dt_util.utcnow().isoformat(), error_secret=tcp_host)
     for conn_type, port, label in (
         (CONNECTION_RTU_OVER_TCP, 5020, "rtu_over_tcp"),
         (CONNECTION_MODBUS_TCP, 502, "modbus_tcp"),
@@ -1374,6 +1585,7 @@ async def test_filter_maintenance_and_system_health_ws_contracts(hass: HomeAssis
         assert payload["gateway"]["connection_type"] == label
         assert payload["gateway"]["last_job_error"] is not None
         assert REDACTED in payload["gateway"]["last_job_error"]
+        assert payload["issue_report_url"] is not None
         assert_matches_typeddict(
             payload,
             SystemHealthPayload,
@@ -1422,6 +1634,41 @@ async def test_ws_payloads_sanitize_non_finite_numbers(hass: HomeAssistant) -> N
     coord.optional_gateway_reads["rf_statistics"].store_value(
         GatewayRfStatistics(28, 21, math.nan, math.inf)
     )
+    runner = getattr(coord, "self_test", None)
+    assert isinstance(runner, SelfTestRunner)
+    ts_iso = dt_util.utcnow().isoformat()
+    runner._snapshot = SelfTestSnapshot(
+        status="completed",
+        started_at=ts_iso,
+        finished_at=ts_iso,
+        target_room_keys=("slave_2",),
+        completed_units=1,
+        total_units=1,
+        units=(
+            SelfTestUnitReport(
+                room_key="slave_2",
+                slave=2,
+                profile="ii_fc_voc",
+                verdict="pass",
+                started_at=ts_iso,
+                finished_at=ts_iso,
+                steps=(
+                    SelfTestStepResult(
+                        step="low",
+                        target_airflow=20,
+                        supply_measured=20,
+                        extract_measured=20,
+                        supply_deviation=0,
+                        extract_deviation=0,
+                        settle_seconds=math.nan,
+                        verdict="pass",
+                        detail=None,
+                    ),
+                ),
+                restored=True,
+            ),
+        ),
+    )
 
     payloads: dict[str, dict[str, Any]] = {}
     for case in _WIDGET_CONTRACT_CASES:
@@ -1457,7 +1704,7 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """All 17 WS commands (unloaded, live, push, fallback) must cover 100% of ``schemas.py``."""
+    """All 19 WS commands (unloaded, live, push, fallback) must cover 100% of ``schemas.py``."""
     monkeypatch.setattr(ws_subscriptions, "_COALESCE_DELAY_SECONDS", 0.0)
     coverage = _ContractCoverage()
     covered_commands: set[str] = set()
@@ -1487,6 +1734,8 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
     assert unloaded_health_user["found"] is False
     assert unloaded_health_user["integration_url"] is None
     assert unloaded_health_user["repairs_url"] is None
+    assert unloaded_health_user["issue_report_url"] is None
+    assert unloaded_health_user["self_test"] is None
     assert_matches_typeddict(
         unloaded_health_user,
         SystemHealthPayload,
@@ -1494,7 +1743,25 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
         coverage=coverage,
     )
 
-    # 2. Live rich state: dispatch all 17 WS commands (one-shot, subscribe initial, fallback).
+    unloaded_start_conn = _ErrorCapturingWsConnection(is_admin=True)
+    ws_api_mod.register_ws_commands(hass)
+    start_handler, start_schema = hass.data["websocket_api"][WS_TYPE_START_SELF_TEST]
+    start_handler(
+        hass,
+        unloaded_start_conn,
+        start_schema({"id": 90, "type": WS_TYPE_START_SELF_TEST}),
+    )
+    assert unloaded_start_conn.errors == [(90, "not_loaded", "Meltem integration is not loaded")]
+    covered_commands.add(WS_TYPE_START_SELF_TEST)
+
+    unloaded_cancel = ws_call(hass, WS_TYPE_CANCEL_SELF_TEST)
+    assert_matches_typeddict(
+        unloaded_cancel, _SelfTestCancelContract, path="unloaded.ws.cancel_self_test"
+    )
+    assert unloaded_cancel == {"cancelled": False}
+    covered_commands.add(WS_TYPE_CANCEL_SELF_TEST)
+
+    # 2. Live rich state: dispatch all 19 WS commands (one-shot, subscribe initial, fallback).
     entry, coord, _diag = await _setup_rich_meltem_entry(hass)
     _validate_dashboard_ws_contracts(hass, prefix="live.dashboard", loaded=True)
 
@@ -1595,13 +1862,50 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
         )
     hass.config_entries.async_update_entry(entry, data={CONF_PORT: _SERIAL_PORT})
 
+    # Exercise every SelfTestRunStatus branch (idle, running, completed, cancelled, failed)
+    # and both self-test control WS commands.
+    ts_iso = dt_util.utcnow().isoformat()
+    for st_status in ("idle", "running", "completed", "cancelled", "failed"):
+        _attach_rich_self_test_runner(coord, ts_iso=ts_iso, status=st_status)
+        assert_matches_typeddict(
+            ws_call(hass, WS_TYPE_SYSTEM_HEALTH, language="en"),
+            SystemHealthPayload,
+            path=f"live.ws.system_health.self_test_{st_status}",
+            coverage=coverage,
+            forbid_secrets=_SERIAL_SECRETS,
+        )
+
+    assert isinstance(coord.client, FakeCoordinatorClient)
+    coord.client.next_read_state = RoomState(
+        supply_air_flow=40,
+        extract_air_flow=40,
+        operation_mode="manual",
+    )
+    runner = SelfTestRunner(coord, sleep=lambda _s: asyncio.sleep(60))
+    setattr(coord, "self_test", runner)
+    started_res = ws_call(hass, WS_TYPE_START_SELF_TEST, unit="slave_3")
+    assert_matches_typeddict(started_res, _SelfTestStartContract, path="live.ws.start_self_test")
+    assert started_res == {
+        "started": True,
+        "entry_id": entry.entry_id,
+        "target_room_keys": ["slave_3"],
+    }
+    cancelled_res = ws_call(hass, WS_TYPE_CANCEL_SELF_TEST)
+    assert_matches_typeddict(
+        cancelled_res, _SelfTestCancelContract, path="live.ws.cancel_self_test"
+    )
+    assert cancelled_res == {"cancelled": True}
+    await runner.async_shutdown()
+
     # 5. Meta-assertions: 100% of registered Meltem WS commands and 100% of schemas.py contracts.
     registered_meltem_commands = {
         cmd for cmd in hass.data["websocket_api"] if cmd.startswith(f"{DOMAIN}/")
     }
-    expected_commands = {WS_TYPE_DASHBOARD_CONFIG} | {
-        cmd for spec in WIDGET_COMMAND_SPECS for cmd in (spec.ws_type, spec.subscribe_type)
-    }
+    expected_commands = {
+        WS_TYPE_DASHBOARD_CONFIG,
+        WS_TYPE_START_SELF_TEST,
+        WS_TYPE_CANCEL_SELF_TEST,
+    } | {cmd for spec in WIDGET_COMMAND_SPECS for cmd in (spec.ws_type, spec.subscribe_type)}
     assert registered_meltem_commands == expected_commands
     assert covered_commands == registered_meltem_commands
     _assert_full_schema_coverage(coverage)

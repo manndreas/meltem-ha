@@ -19,6 +19,9 @@ import type {
   SystemHealthGatewayPayload,
   SystemHealthPayload,
   SystemHealthReadGroupPayload,
+  SystemHealthSelfTestPayload,
+  SystemHealthSelfTestStepPayload,
+  SystemHealthSelfTestUnitPayload,
   SystemHealthUnitPayload,
 } from "../../generated/ws_types.ts";
 import { formatDashSep, formatDecimal, formatInteger, formatPercent } from "../../shared/format.ts";
@@ -66,12 +69,23 @@ import {
   formatAgeSeconds,
   formatRelativeAge,
   formatShortDate,
+  formatSignedDeviation,
   formatWriteKeyLabel,
+  normalizeSafeGitHubIssueUrl,
   type OverallHealthKind,
   overallSystemHealth,
   partitionReadGroups,
   type ReadGroupStateKind,
   readGroupLabel,
+  selfTestHasIssues,
+  selfTestOverallTone,
+  selfTestProgress,
+  selfTestReasonLabelKey,
+  selfTestStepLabelKey,
+  selfTestStepTargetAirflow,
+  selfTestSummaryBadgeKey,
+  selfTestVerdictLabelKey,
+  selfTestVerdictTone,
   sortUnitsByUrgency,
   successRateTone,
   systemHealthBadgeTone,
@@ -100,6 +114,9 @@ type LabelSpec =
 
 const _WS_TYPE = "meltem_ventilation/system_health";
 const _WS_SUB_TYPE = "meltem_ventilation/subscribe_system_health";
+const _WS_START_SELF_TEST = "meltem_ventilation/start_self_test";
+const _WS_CANCEL_SELF_TEST = "meltem_ventilation/cancel_self_test";
+const _SELFTEST_TARGET_ALL = "__all__";
 const _CLOCK_TICK_MS = 10_000;
 const _COLLAPSED_READ_GROUP_LIMIT = 4;
 const _SUPPORT_SPONSORS_URL = "https://github.com/sponsors/manndreas";
@@ -279,6 +296,10 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     _confirmReset: { state: true },
     _resetting: { state: true },
     _resetError: { state: true },
+    _selfTestExpanded: { state: true },
+    _selfTestTarget: { state: true },
+    _selfTestSubmitting: { state: true },
+    _selfTestError: { state: true },
     _nowMs: { state: true },
   };
 
@@ -288,6 +309,10 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   declare private _confirmReset: boolean;
   declare private _resetting: boolean;
   declare private _resetError: string | null;
+  declare private _selfTestExpanded: boolean;
+  declare private _selfTestTarget: string;
+  declare private _selfTestSubmitting: boolean;
+  declare private _selfTestError: string | null;
   declare private _nowMs: number;
 
   private readonly _clock: IntervalController;
@@ -297,6 +322,9 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   private _lastDefaultExpandDiag: boolean | undefined;
   private _lastEntryId: string | null = null;
   private _resetGen = 0;
+  private _selfTestGen = 0;
+  private _selfTestWasRunning = false;
+  private _selfTestUserCollapsedWhileRunning = false;
 
   private readonly _refreshClock = (): void => {
     if (this._hasVisibleRelativeTimestamps()) {
@@ -335,6 +363,10 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     this._confirmReset = false;
     this._resetting = false;
     this._resetError = null;
+    this._selfTestExpanded = false;
+    this._selfTestTarget = _SELFTEST_TARGET_ALL;
+    this._selfTestSubmitting = false;
+    this._selfTestError = null;
     this._nowMs = Date.now();
     this._clock = new IntervalController(this);
     this._escape = new EscapeController(this);
@@ -352,6 +384,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   public override disconnectedCallback(): void {
     super.disconnectedCallback();
     this._resetTransientResetState();
+    this._resetTransientSelfTestState(false);
     this._clock.stop();
   }
 
@@ -391,6 +424,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   ): void {
     if (!nextHass) {
       this._resetTransientResetState();
+      this._resetTransientSelfTestState(false);
     }
   }
 
@@ -400,6 +434,18 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     this._confirmReset = false;
     this._resetError = null;
     this._escape.stop();
+  }
+
+  private _resetTransientSelfTestState(resetScope: boolean): void {
+    this._selfTestGen += 1;
+    this._selfTestSubmitting = false;
+    this._selfTestError = null;
+    if (resetScope) {
+      this._selfTestExpanded = false;
+      this._selfTestTarget = _SELFTEST_TARGET_ALL;
+      this._selfTestWasRunning = false;
+      this._selfTestUserCollapsedWhileRunning = false;
+    }
   }
 
   private _isResetConfirmVisible(): boolean {
@@ -436,12 +482,34 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
 
     if (entryChanged || !payload.found || !payload.gateway) {
       this._resetTransientResetState();
+      this._resetTransientSelfTestState(true);
       this._toggledUnits.clear();
       if (this._expandedUnits.size > 0) this._expandedUnits = new Set();
       if (this._expandedReadGroups.size > 0) this._expandedReadGroups = new Set();
     }
     if (payload.found && payload.gateway) {
       const validKeys = new Set(payload.units.map((u) => u.key));
+      if (this._selfTestTarget !== _SELFTEST_TARGET_ALL && !validKeys.has(this._selfTestTarget)) {
+        this._selfTestTarget = _SELFTEST_TARGET_ALL;
+      }
+      const st = payload.self_test;
+      if (!st) {
+        this._selfTestExpanded = false;
+        this._selfTestError = null;
+        this._selfTestWasRunning = false;
+        this._selfTestUserCollapsedWhileRunning = false;
+      } else if (st.status === "running") {
+        if (!this._selfTestWasRunning) {
+          this._selfTestUserCollapsedWhileRunning = false;
+        }
+        if (!this._selfTestUserCollapsedWhileRunning) {
+          this._selfTestExpanded = true;
+        }
+        this._selfTestWasRunning = true;
+      } else {
+        this._selfTestWasRunning = false;
+        this._selfTestUserCollapsedWhileRunning = false;
+      }
       if (this._toggledUnits.size > 0) {
         for (const key of Array.from(this._toggledUnits)) {
           if (!validKeys.has(key)) this._toggledUnits.delete(key);
@@ -482,7 +550,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
         const restoreFocus = this._shouldRestoreConfirmFocus();
         this._confirmReset = false;
         if (restoreFocus) {
-          focusShadowElement(this, ".mv-disclosure-btn");
+          focusShadowElement(this, ".sh-cumulative-toggle");
         }
       }
     }
@@ -584,7 +652,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     this._confirmReset = false;
     this._resetError = null;
     if (restoreFocus) {
-      focusShadowElement(this, [".sh-reset-trigger", ".mv-disclosure-btn"]);
+      focusShadowElement(this, [".sh-reset-trigger", ".sh-cumulative-toggle"]);
     }
   }
 
@@ -596,8 +664,98 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
         ".sh-confirm-submit",
         ".sh-confirm-cancel",
         ".sh-reset-trigger",
-        ".mv-disclosure-btn",
+        ".sh-cumulative-toggle",
       ]);
+    }
+  }
+
+  private _toggleSelfTest(): void {
+    const next = !this._selfTestExpanded;
+    this._selfTestExpanded = next;
+    if (this._widget.data?.self_test?.status === "running") {
+      this._selfTestUserCollapsedWhileRunning = !next;
+    }
+    if (!next) {
+      this._selfTestError = null;
+    }
+  }
+
+  private _dismissSelfTestError(): void {
+    const restoreFocus = this.shadowRoot?.activeElement?.closest(".sh-selftest-error") !== null;
+    this._selfTestError = null;
+    if (restoreFocus) {
+      focusShadowElement(this, [
+        ".sh-selftest-cancel",
+        ".sh-selftest-start",
+        ".sh-selftest-toggle",
+      ]);
+    }
+  }
+
+  private async _startSelfTest(entryId: string | null): Promise<void> {
+    const hass = this._widget.hass;
+    if (!hass || this._selfTestSubmitting) return;
+    const gen = ++this._selfTestGen;
+    this._selfTestSubmitting = true;
+    this._selfTestError = null;
+    const cleanEntryId = _cleanText(entryId);
+    const msg: { type: string; entry_id?: string; unit?: string } = { type: _WS_START_SELF_TEST };
+    if (cleanEntryId) {
+      msg.entry_id = cleanEntryId;
+    }
+    if (this._selfTestTarget !== _SELFTEST_TARGET_ALL) {
+      msg.unit = this._selfTestTarget;
+    }
+    try {
+      await hass.callWS(msg);
+      if (gen !== this._selfTestGen || !this.isConnected) return;
+      this._selfTestExpanded = true;
+      this._selfTestUserCollapsedWhileRunning = false;
+      showToast(this._t("selftest_toast_started"), { kind: "success", host: this });
+      if (!this._widget.isSubscribed) {
+        this._widget.invalidateWatchKey();
+        void this._widget.refresh();
+      }
+    } catch (err) {
+      if (gen !== this._selfTestGen || !this.isConnected) return;
+      const errMessage = extractHaErrorMessage(err, undefined, this._lang());
+      this._selfTestError = errMessage;
+      showToast(errMessage, { kind: "error", host: this });
+    } finally {
+      if (gen === this._selfTestGen) {
+        this._selfTestSubmitting = false;
+      }
+    }
+  }
+
+  private async _cancelSelfTest(entryId: string | null): Promise<void> {
+    const hass = this._widget.hass;
+    if (!hass || this._selfTestSubmitting) return;
+    const gen = ++this._selfTestGen;
+    this._selfTestSubmitting = true;
+    this._selfTestError = null;
+    const cleanEntryId = _cleanText(entryId);
+    const msg: { type: string; entry_id?: string } = { type: _WS_CANCEL_SELF_TEST };
+    if (cleanEntryId) {
+      msg.entry_id = cleanEntryId;
+    }
+    try {
+      await hass.callWS(msg);
+      if (gen !== this._selfTestGen || !this.isConnected) return;
+      showToast(this._t("selftest_toast_cancelled"), { kind: "info", host: this });
+      if (!this._widget.isSubscribed) {
+        this._widget.invalidateWatchKey();
+        void this._widget.refresh();
+      }
+    } catch (err) {
+      if (gen !== this._selfTestGen || !this.isConnected) return;
+      const errMessage = extractHaErrorMessage(err, undefined, this._lang());
+      this._selfTestError = errMessage;
+      showToast(errMessage, { kind: "error", host: this });
+    } finally {
+      if (gen === this._selfTestGen) {
+        this._selfTestSubmitting = false;
+      }
     }
   }
 
@@ -619,7 +777,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
         void this._widget.refresh();
       }
       if (restoreFocus) {
-        focusShadowElement(this, [".sh-reset-trigger", ".mv-disclosure-btn"]);
+        focusShadowElement(this, [".sh-reset-trigger", ".sh-cumulative-toggle"]);
       }
     } catch (err) {
       if (gen !== this._resetGen || !this.isConnected) return;
@@ -1329,6 +1487,366 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     `;
   }
 
+  private _renderSelfTestMeasurement(
+    measured: number | null | undefined,
+    deviation: number | null | undefined,
+    lang: string,
+  ): TemplateResult | string {
+    if (!_isFiniteNumber(measured)) return "—";
+    const measuredText = formatInteger(measured, lang);
+    const devText =
+      _isFiniteNumber(deviation) && Math.round(deviation) !== 0
+        ? formatSignedDeviation(deviation, lang)
+        : "";
+    return devText
+      ? html`${measuredText} <span class="sh-selftest-dev">(${devText})</span>`
+      : measuredText;
+  }
+
+  private _renderSelfTestStepRow(
+    step: SystemHealthSelfTestStepPayload,
+    lang: string,
+  ): TemplateResult {
+    const stepLabel = this._common(selfTestStepLabelKey(step.step));
+    const targetText = `${formatInteger(step.target_airflow, lang)}\u00a0${this._common("m3h_unit")}`;
+    const verdictTone = selfTestVerdictTone(step.verdict);
+    const verdictLabel = this._t(selfTestVerdictLabelKey(step.verdict));
+    const detailKey = selfTestReasonLabelKey(step.detail);
+    const detailTitle = detailKey ? this._t(detailKey) : (_cleanText(step.detail) ?? "");
+
+    return html`
+      <tr>
+        <td>${stepLabel}</td>
+        <td>${targetText}</td>
+        <td>${this._renderSelfTestMeasurement(step.supply_measured, step.supply_deviation, lang)}</td>
+        <td>${this._renderSelfTestMeasurement(step.extract_measured, step.extract_deviation, lang)}</td>
+        <td>
+          <span
+            class="mv-chip is-compact${chipToneClass(_badgeChipTone(verdictTone))}"
+            title=${detailTitle || nothing}
+          >
+            ${verdictLabel}
+          </span>
+        </td>
+      </tr>
+    `;
+  }
+
+  private _renderSelfTestUnitCard(
+    unit: SystemHealthSelfTestUnitPayload,
+    lang: string,
+  ): TemplateResult {
+    const verdictTone = selfTestVerdictTone(unit.verdict);
+    const verdictLabel = this._t(selfTestVerdictLabelKey(unit.verdict));
+    const slaveLabel = _isNonNegativeFinite(unit.slave)
+      ? this._t("unit_address", { slave: formatInteger(unit.slave, lang) })
+      : "";
+    const rawReason = _cleanText(unit.skip_reason) ?? _cleanText(unit.abort_reason);
+    const reasonKey = selfTestReasonLabelKey(rawReason);
+    const reasonText = reasonKey ? this._t(reasonKey) : rawReason;
+    const restoreError = _cleanText(unit.restore_error);
+
+    return html`
+      <div class="sh-selftest-unit" role="listitem">
+        <div class="sh-selftest-unit-head">
+          <span class="sh-selftest-unit-name-line">
+            <span class="sh-unit-name">${unit.name}</span>
+            ${slaveLabel ? html`<span class="sh-unit-slave">${slaveLabel}</span>` : nothing}
+          </span>
+          <span class="sh-selftest-unit-badges">
+            <span class="mv-chip is-compact${chipToneClass(_badgeChipTone(verdictTone))}">
+              ${verdictLabel}
+            </span>
+            ${
+              unit.verdict !== "skipped"
+                ? html`
+                    <span class="mv-chip is-compact${unit.restored ? " is-muted" : " is-error"}">
+                      ${this._t(unit.restored ? "selftest_restored" : "selftest_restore_failed")}
+                    </span>
+                  `
+                : nothing
+            }
+          </span>
+        </div>
+
+        ${reasonText ? html`<p class="sh-hint sh-selftest-reason">${reasonText}</p>` : nothing}
+        ${
+          restoreError
+            ? html`
+                <p class="sh-hint sh-selftest-restore-err">
+                  ${this._t("selftest_restore_error", { error: restoreError })}
+                </p>
+              `
+            : nothing
+        }
+
+        ${
+          unit.steps.length > 0
+            ? html`
+                <table class="sh-selftest-table">
+                  <caption class="mv-sr-only">
+                    ${this._t("selftest_table_caption", { unit: unit.name })}
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">${this._t("selftest_col_step")}</th>
+                      <th scope="col">${this._t("selftest_col_target")}</th>
+                      <th scope="col">${this._t("selftest_col_supply")}</th>
+                      <th scope="col">${this._t("selftest_col_extract")}</th>
+                      <th scope="col">${this._t("selftest_col_result")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${unit.steps.map((step) => this._renderSelfTestStepRow(step, lang))}
+                  </tbody>
+                </table>
+              `
+            : nothing
+        }
+      </div>
+    `;
+  }
+
+  private _formatSelfTestProgressText(
+    st: SystemHealthSelfTestPayload,
+    units: readonly SystemHealthUnitPayload[],
+    currentUnitIndex: number,
+    lang: string,
+  ): string {
+    const currentUnit = st.current_room_key
+      ? units.find((u) => u.key === st.current_room_key)
+      : undefined;
+    const unitName = _cleanText(currentUnit?.name) ?? _cleanText(st.current_room_key);
+    const totalUnits = _isPositiveFinite(st.total_units) ? Math.trunc(st.total_units) : 1;
+    if (unitName && st.current_step) {
+      return this._t("selftest_progress_step", {
+        unit: unitName,
+        step: this._common(selfTestStepLabelKey(st.current_step)),
+        target: formatInteger(selfTestStepTargetAirflow(st.current_step), lang),
+        done: formatInteger(currentUnitIndex, lang),
+        total: formatInteger(totalUnits, lang),
+      });
+    }
+    if (unitName) {
+      return this._t("selftest_progress_unit", {
+        unit: unitName,
+        done: formatInteger(currentUnitIndex, lang),
+        total: formatInteger(totalUnits, lang),
+      });
+    }
+    return this._t("selftest_status_running");
+  }
+
+  private _renderSelfTestSection(data: SystemHealthPayload): TemplateResult | typeof nothing {
+    const st = data.self_test;
+    if (!st) return nothing;
+    const lang = this._lang();
+    const isRunning = st.status === "running";
+    const gatewayOffline = data.gateway?.connected === false;
+    const summaryKey = selfTestSummaryBadgeKey(st);
+    const summaryTone = selfTestOverallTone(st);
+    const unitsBySlave = [...data.units].sort(
+      (a, b) => (_isFiniteNumber(a.slave) ? a.slave : 0) - (_isFiniteNumber(b.slave) ? b.slave : 0),
+    );
+    const progress = isRunning ? selfTestProgress(st) : null;
+    const progressText = progress
+      ? this._formatSelfTestProgressText(st, data.units, progress.currentUnitIndex, lang)
+      : "";
+    const lastRunDate = formatShortDate(st.finished_at ?? st.started_at, lang);
+    const showIssueHint =
+      selfTestHasIssues(st) && Boolean(normalizeSafeGitHubIssueUrl(data.issue_report_url));
+
+    return html`
+      <div class="mv-disclosure sh-disclosure">
+        <button
+          type="button"
+          class="mv-disclosure-btn sh-selftest-toggle"
+          aria-expanded=${this._selfTestExpanded ? "true" : "false"}
+          aria-controls=${this._selfTestExpanded ? "sh-selftest-panel" : nothing}
+          @click=${() => this._toggleSelfTest()}
+        >
+          <span class="mv-disclosure-left">
+            <ha-icon icon="mdi:check-decagram-outline" aria-hidden="true"></ha-icon>
+            <span>${this._t("selftest_title")}</span>
+          </span>
+          <span class="mv-disclosure-right">
+            ${
+              summaryKey
+                ? html`
+                    <span class="mv-chip is-compact${chipToneClass(_badgeChipTone(summaryTone ?? undefined))}">
+                      ${this._t(summaryKey)}
+                    </span>
+                  `
+                : nothing
+            }
+            <ha-icon
+              class="sh-chevron ${this._selfTestExpanded ? "open" : ""}"
+              icon="mdi:chevron-down"
+              aria-hidden="true"
+            ></ha-icon>
+          </span>
+        </button>
+
+        ${
+          this._selfTestExpanded
+            ? html`
+                <div id="sh-selftest-panel" class="mv-disclosure-body">
+                  <p class="sh-hint">${this._t("selftest_hint")}</p>
+                  ${
+                    gatewayOffline && !isRunning
+                      ? html`<p class="sh-hint">${this._t("selftest_offline_hint")}</p>`
+                      : nothing
+                  }
+                  <div class="sh-selftest-controls">
+                    <label class="sh-selftest-label" for="sh-selftest-target">
+                      ${this._t("selftest_target_label")}
+                    </label>
+                    <div class="sh-selftest-control-row">
+                      <select
+                        id="sh-selftest-target"
+                        class="sh-selftest-select"
+                        .value=${this._selfTestTarget}
+                        ?disabled=${isRunning || this._selfTestSubmitting || data.units.length === 0}
+                        @change=${(ev: Event) => {
+                          const el = ev.currentTarget as HTMLSelectElement;
+                          const next = el.value || _SELFTEST_TARGET_ALL;
+                          this._selfTestTarget = next;
+                          if (el.value !== next) el.value = next;
+                        }}
+                      >
+                        <option
+                          value=${_SELFTEST_TARGET_ALL}
+                          ?selected=${this._selfTestTarget === _SELFTEST_TARGET_ALL}
+                        >
+                          ${this._t("selftest_target_all")}
+                        </option>
+                        ${unitsBySlave.map((unit) => {
+                          const slaveTag = _isNonNegativeFinite(unit.slave)
+                            ? ` (${this._t("unit_address", { slave: formatInteger(unit.slave, lang) })})`
+                            : "";
+                          return html`
+                            <option
+                              value=${unit.key}
+                              ?selected=${this._selfTestTarget === unit.key}
+                            >
+                              ${unit.name}${slaveTag}
+                            </option>
+                          `;
+                        })}
+                      </select>
+                      ${
+                        isRunning
+                          ? html`
+                              <button
+                                type="button"
+                                class="mv-btn-secondary is-danger sh-selftest-cancel"
+                                ?disabled=${this._selfTestSubmitting}
+                                aria-busy=${this._selfTestSubmitting ? "true" : nothing}
+                                @click=${() => void this._cancelSelfTest(data.entry_id)}
+                              >
+                                <ha-icon icon="mdi:stop-circle-outline" aria-hidden="true"></ha-icon>
+                                <span>
+                                  ${this._t(
+                                    this._selfTestSubmitting
+                                      ? "selftest_cancelling"
+                                      : "selftest_cancel_btn",
+                                  )}
+                                </span>
+                              </button>
+                            `
+                          : html`
+                              <button
+                                type="button"
+                                class="mv-btn-secondary sh-selftest-start"
+                                ?disabled=${!st.can_run || this._selfTestSubmitting || gatewayOffline}
+                                aria-busy=${this._selfTestSubmitting ? "true" : nothing}
+                                @click=${() => void this._startSelfTest(data.entry_id)}
+                              >
+                                <ha-icon icon="mdi:play-circle-outline" aria-hidden="true"></ha-icon>
+                                <span>
+                                  ${this._t(
+                                    this._selfTestSubmitting
+                                      ? "selftest_starting"
+                                      : "selftest_start_btn",
+                                  )}
+                                </span>
+                              </button>
+                            `
+                      }
+                    </div>
+                  </div>
+
+                  ${
+                    progress
+                      ? html`
+                          <div class="sh-selftest-progress-wrap">
+                            <progress
+                              class="sh-selftest-progress"
+                              max=${progress.totalSteps}
+                              value=${progress.completedSteps}
+                              aria-label=${progressText}
+                            ></progress>
+                            <p
+                              class="sh-hint sh-selftest-progress-text"
+                              role="status"
+                              aria-live="polite"
+                            >
+                              ${progressText}
+                            </p>
+                          </div>
+                        `
+                      : nothing
+                  }
+
+                  ${renderLiveRegion({
+                    content: this._selfTestError
+                      ? renderDismissibleErrorBox(
+                          this._selfTestError,
+                          this._common("close"),
+                          () => this._dismissSelfTestError(),
+                          null,
+                        )
+                      : nothing,
+                    role: "alert",
+                    politeness: "assertive",
+                    extraClass: "sh-selftest-error",
+                  })}
+
+                  ${
+                    st.units.length > 0
+                      ? html`
+                          ${
+                            lastRunDate !== "—"
+                              ? html`
+                                  <p class="sh-hint">
+                                    ${this._t("selftest_last_run", { date: lastRunDate })}
+                                  </p>
+                                `
+                              : nothing
+                          }
+                          <div class="sh-selftest-results" role="list">
+                            ${st.units.map((unit) => this._renderSelfTestUnitCard(unit, lang))}
+                          </div>
+                          ${
+                            showIssueHint
+                              ? html`
+                                  <p class="sh-hint sh-selftest-issue-hint">
+                                    ${this._t("selftest_issue_hint")}
+                                  </p>
+                                `
+                              : nothing
+                          }
+                        `
+                      : nothing
+                  }
+                </div>
+              `
+            : nothing
+        }
+      </div>
+    `;
+  }
+
   private _renderCumulativeSection(data: SystemHealthPayload): TemplateResult | typeof nothing {
     const lang = this._lang();
     const cum = data.cumulative;
@@ -1347,7 +1865,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       <div class="mv-disclosure sh-disclosure">
         <button
           type="button"
-          class="mv-disclosure-btn"
+          class="mv-disclosure-btn sh-cumulative-toggle"
           aria-expanded=${this._cumulativeExpanded ? "true" : "false"}
           aria-controls=${this._cumulativeExpanded ? "sh-cumulative-panel" : nothing}
           @click=${() => {
@@ -1429,6 +1947,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     const integrationUrl = _safeInternalUrl(data.integration_url);
     const repairsUrl = _safeInternalUrl(data.repairs_url);
     const gwUrl = _safeInternalUrl(data.gateway?.device_url);
+    const reportIssueUrl = normalizeSafeGitHubIssueUrl(data.issue_report_url);
     const links: Array<{ readonly url: string; readonly icon: string; readonly label: string }> =
       [];
     if (integrationUrl) {
@@ -1452,10 +1971,32 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
         label: this._t("link_gateway"),
       });
     }
-    if (links.length === 0) return nothing;
+    if (links.length === 0 && !reportIssueUrl) return nothing;
+    const reportLabel = this._t("link_report_problem");
     return html`
       <div class="sh-links-footer">
         ${links.map((link) => this._renderNavLink(link.url, link.icon, link.label))}
+        ${
+          reportIssueUrl
+            ? html`
+                <a
+                  class="mv-btn-secondary sh-report-issue-link"
+                  href=${reportIssueUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="${reportLabel} (${this._common("opens_in_new_tab")})"
+                >
+                  <ha-icon icon="mdi:bug-outline" aria-hidden="true"></ha-icon>
+                  <span>${reportLabel}</span>
+                  <ha-icon
+                    class="mv-ext-link-icon"
+                    icon="mdi:open-in-new"
+                    aria-hidden="true"
+                  ></ha-icon>
+                </a>
+              `
+            : nothing
+        }
       </div>
     `;
   }
@@ -1534,6 +2075,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
                 ? this._renderUnitsSection(data.units)
                 : renderEmptyState(this._common("no_units"), "mdi:air-filter")
             }
+            ${this._renderSelfTestSection(data)}
             ${this._renderCumulativeSection(data)}
           </div>
           ${this._renderFooter(data)}

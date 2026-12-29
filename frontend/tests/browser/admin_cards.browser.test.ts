@@ -8,8 +8,12 @@ import type { MeltemTooltip } from "../../src/components/tooltip.ts";
 import {
   makeSystemHealthCumulative,
   makeSystemHealthReadGroup,
+  makeSystemHealthSelfTest,
+  makeSystemHealthSelfTestStep,
+  makeSystemHealthSelfTestUnit,
   makeSystemHealthWriteItem,
 } from "../helpers/fixtures.ts";
+import { makeSubHass } from "../helpers/hass.ts";
 import {
   assertNoOverflow,
   type BrowserCardElement,
@@ -940,6 +944,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
       [360, false, false],
       [360, true, false],
       [360, false, true],
+      [412, false, false],
       [760, false, false],
       [880, false, false],
       [880, false, true],
@@ -1040,6 +1045,24 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           const shFooter = requireEl(root, ".sh-footer", ctxLabel);
           const linksFooter = requireEl(shFooter, ".sh-links-footer", ctxLabel);
           const supportFooter = requireEl(shFooter, ".sh-support-footer", ctxLabel);
+
+          const reportIssueLink = requireEl<HTMLAnchorElement>(
+            linksFooter,
+            "a.sh-report-issue-link",
+            `${ctxLabel} report issue link`,
+          );
+          expect(reportIssueLink.getAttribute("target")).toBe("_blank");
+          expect(reportIssueLink.getAttribute("rel")).toBe("noopener noreferrer");
+          expect(reportIssueLink.getAttribute("href")).toMatch(/^https:\/\/github\.com\//);
+          const reportRect = reportIssueLink.getBoundingClientRect();
+          expect(reportRect.width, `${ctxLabel} report link width >= 24px`).toBeGreaterThanOrEqual(
+            24,
+          );
+          expect(
+            reportRect.height,
+            `${ctxLabel} report link height >= 24px`,
+          ).toBeGreaterThanOrEqual(24);
+          assertNoOverflow(reportIssueLink, `${ctxLabel} report issue link`);
 
           assertNoOverflow(shFooter, `${ctxLabel} footer`);
           assertNoOverflow(supportFooter, `${ctxLabel} support footer`);
@@ -1264,7 +1287,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
       },
     );
 
-    // Disabled cumulative diagnostics are hidden completely (no disclosure row)
+    // Non-admin with disabled cumulative diagnostics & show_support_links=false omits self-test, report-issue, and footer completely.
     await withMountedCard<MeltemSystemHealthCard>(
       {
         tag: "mv-browser-system-health-card",
@@ -1275,6 +1298,8 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           makeBrowserHealthPayload({
             integration_url: null,
             repairs_url: null,
+            issue_report_url: null,
+            self_test: null,
             gateway: { ...sampleHealth.gateway!, device_url: null },
             cumulative: makeSystemHealthCumulative({ any_enabled: false }),
           }),
@@ -1283,13 +1308,15 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
       },
       ({ haCard, root }) => {
         expect(root.querySelector(".sh-disclosure")).toBeNull();
+        expect(root.querySelector(".sh-selftest-toggle")).toBeNull();
+        expect(root.querySelector(".sh-report-issue-link")).toBeNull();
         expect(root.querySelector(".sh-footer")).toBeNull();
         expect(root.querySelector(".sh-support-footer")).toBeNull();
         assertNoOverflow(haCard, "system-health show_support_links=false non-admin@360");
       },
     );
 
-    // Non-admin with default show_support_links still renders the full-width footer divider + support row without admin quick links.
+    // Non-admin with default show_support_links still renders the full-width footer divider + support row without admin quick links or self-test.
     await withMountedCard<MeltemSystemHealthCard>(
       {
         tag: "mv-browser-system-health-card",
@@ -1300,6 +1327,8 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           makeBrowserHealthPayload({
             integration_url: null,
             repairs_url: null,
+            issue_report_url: null,
+            self_test: null,
             gateway: { ...sampleHealth.gateway!, device_url: null },
           }),
         ),
@@ -1310,6 +1339,8 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         const shFooter = requireEl(root, ".sh-footer", "non-admin@880");
         const supportFooter = requireEl(shFooter, ".sh-support-footer", "non-admin@880");
         expect(root.querySelector(".sh-links-footer")).toBeNull();
+        expect(root.querySelector(".sh-report-issue-link")).toBeNull();
+        expect(root.querySelector(".sh-selftest-toggle")).toBeNull();
         expect(getComputedStyle(shFooter).borderTopWidth).toBe("1px");
         expect(
           getComputedStyle(supportFooter).borderTopWidth,
@@ -1472,5 +1503,245 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         expect(getComputedStyle(chevron).transform).toBe("matrix(-1, 0, 0, -1, 0, 0)");
       },
     );
+  });
+
+  it("meltem-system-health-card renders unit self-test disclosure, WS trigger, running progress, and semantic results table without overflow at 360px and 412px", async () => {
+    for (const width of [360, 412] as const) {
+      const ctxLabel = `system-health selftest@${width}`;
+      const wsCalls: Array<Record<string, unknown>> = [];
+      const idlePayload = makeBrowserHealthPayload({
+        self_test: makeSystemHealthSelfTest({
+          status: "idle",
+          can_run: true,
+          units: [],
+        }),
+      });
+      const { hass, push } = makeSubHass(idlePayload, {
+        language: "de",
+        callWS: async (msg) => {
+          wsCalls.push({ ...msg });
+          return { started: true };
+        },
+      });
+
+      await withMountedCard<MeltemSystemHealthCard>(
+        {
+          tag: "mv-browser-system-health-card",
+          width,
+          height: 1400,
+          config: { show_header: true, room_navigation_enabled: true },
+          hass,
+          waitForSelector: ".sh-selftest-toggle",
+        },
+        async ({ card, haCard, root }) => {
+          // Starts collapsed when idle with no previous results
+          const toggle = requireEl<HTMLButtonElement>(root, ".sh-selftest-toggle", ctxLabel);
+          expect(toggle.getAttribute("aria-expanded")).toBe("false");
+          expect(root.querySelector("#sh-selftest-panel")).toBeNull();
+          assertNoOverflow(haCard, `${ctxLabel} collapsed`);
+
+          // Expands on click and renders explicit <label for="sh-selftest-target"> + <select id="sh-selftest-target">
+          toggle.click();
+          await card.updateComplete;
+          expect(toggle.getAttribute("aria-expanded")).toBe("true");
+          const panel = requireEl(root, "#sh-selftest-panel", ctxLabel);
+          const label = requireEl<HTMLLabelElement>(
+            panel,
+            'label.sh-selftest-label[for="sh-selftest-target"]',
+            ctxLabel,
+          );
+          expect(label.textContent?.trim()).not.toBe("");
+          const select = requireEl<HTMLSelectElement>(panel, "select#sh-selftest-target", ctxLabel);
+          expect(select.options.length).toBeGreaterThanOrEqual(3);
+          assertNoOverflow(haCard, `${ctxLabel} expanded idle`);
+
+          // Select a single unit and trigger start_self_test WS call
+          select.value = "slave_2";
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+          await card.updateComplete;
+          const startBtn = requireEl<HTMLButtonElement>(panel, ".sh-selftest-start", ctxLabel);
+          expect(startBtn.disabled).toBe(false);
+          startBtn.click();
+          await card.updateComplete;
+          expect(wsCalls).toContainEqual({
+            type: "meltem_ventilation/start_self_test",
+            entry_id: "e1",
+            unit: "slave_2",
+          });
+
+          // Running state renders <progress>, live status text, disabled target select, and cancel button
+          push(
+            makeBrowserHealthPayload({
+              self_test: makeSystemHealthSelfTest({
+                status: "running",
+                can_run: false,
+                started_at: "2026-12-22T19:59:40Z",
+                current_room_key: "slave_2",
+                current_step: "medium",
+                completed_units: 0,
+                total_units: 2,
+                units: [],
+              }),
+            }),
+          );
+          await card.updateComplete;
+          const progressEl = requireEl<HTMLProgressElement>(
+            root,
+            "progress.sh-selftest-progress",
+            `${ctxLabel} running`,
+          );
+          expect(progressEl.max).toBe(6);
+          expect(progressEl.value).toBe(1);
+          const progressText = requireEl(
+            root,
+            '.sh-selftest-progress-text[role="status"]',
+            `${ctxLabel} running`,
+          );
+          expect(progressText.textContent?.trim()).toContain("Wohnzimmer");
+          expect(
+            requireEl<HTMLSelectElement>(root, "select#sh-selftest-target", `${ctxLabel} running`)
+              .disabled,
+          ).toBe(true);
+          const cancelBtn = requireEl<HTMLButtonElement>(
+            root,
+            ".sh-selftest-cancel",
+            `${ctxLabel} running`,
+          );
+          expect(cancelBtn.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+          assertNoOverflow(haCard, `${ctxLabel} running`);
+
+          cancelBtn.click();
+          await card.updateComplete;
+          expect(wsCalls).toContainEqual({
+            type: "meltem_ventilation/cancel_self_test",
+            entry_id: "e1",
+          });
+
+          // Completed results cover pass, warn, fail, skipped, and restore_failed states with zero horizontal overflow
+          push(
+            makeBrowserHealthPayload({
+              self_test: makeSystemHealthSelfTest({
+                status: "completed",
+                can_run: true,
+                started_at: "2026-12-22T19:58:00Z",
+                finished_at: "2026-12-22T19:59:30Z",
+                completed_units: 3,
+                total_units: 3,
+                units: [
+                  makeSystemHealthSelfTestUnit({
+                    room_key: "slave_2",
+                    name: "Wohnzimmer",
+                    slave: 2,
+                    verdict: "pass",
+                    restored: true,
+                    steps: [
+                      makeSystemHealthSelfTestStep({
+                        step: "low",
+                        target_airflow: 20,
+                        supply_measured: 20,
+                        extract_measured: 21,
+                        verdict: "pass",
+                      }),
+                      makeSystemHealthSelfTestStep({
+                        step: "medium",
+                        target_airflow: 50,
+                        supply_measured: 50,
+                        extract_measured: 49,
+                        verdict: "pass",
+                      }),
+                      makeSystemHealthSelfTestStep({
+                        step: "high",
+                        target_airflow: 80,
+                        supply_measured: 80,
+                        extract_measured: 80,
+                        verdict: "pass",
+                      }),
+                    ],
+                  }),
+                  makeSystemHealthSelfTestUnit({
+                    room_key: "slave_4",
+                    name: "Badezimmer",
+                    slave: 4,
+                    verdict: "fail",
+                    restored: false,
+                    restore_error: "ModbusTimeoutError",
+                    steps: [
+                      makeSystemHealthSelfTestStep({
+                        step: "low",
+                        target_airflow: 20,
+                        supply_measured: 21,
+                        extract_measured: 20,
+                        verdict: "pass",
+                      }),
+                      makeSystemHealthSelfTestStep({
+                        step: "medium",
+                        target_airflow: 50,
+                        supply_measured: 41,
+                        extract_measured: 49,
+                        verdict: "warn",
+                        detail: "tolerance_warning",
+                      }),
+                      makeSystemHealthSelfTestStep({
+                        step: "high",
+                        target_airflow: 80,
+                        supply_measured: 32,
+                        extract_measured: 78,
+                        verdict: "fail",
+                        detail: "tolerance_exceeded",
+                      }),
+                    ],
+                  }),
+                  makeSystemHealthSelfTestUnit({
+                    room_key: "slave_3",
+                    name: "Schlafzimmer",
+                    slave: 3,
+                    verdict: "skipped",
+                    restored: true,
+                    skip_reason: "frost_protection_active",
+                    steps: [],
+                  }),
+                ],
+              }),
+            }),
+          );
+          await card.updateComplete;
+
+          const tables = requireAll<HTMLTableElement>(
+            root,
+            "table.sh-selftest-table",
+            `${ctxLabel} results`,
+            2,
+          );
+          for (const [idx, table] of tables.entries()) {
+            expect(
+              requireEl(
+                table,
+                "caption.mv-sr-only",
+                `${ctxLabel} table#${idx}`,
+              ).textContent?.trim(),
+            ).not.toBe("");
+            requireAll(table, 'thead th[scope="col"]', `${ctxLabel} table#${idx} headers`, 5);
+            requireAll(table, "tbody tr", `${ctxLabel} table#${idx} rows`, 3);
+            assertNoOverflow(table, `${ctxLabel} table#${idx}`);
+          }
+          expect(root.querySelector(".sh-selftest-reason")?.textContent?.trim()).not.toBe("");
+          expect(root.querySelector(".sh-selftest-restore-err")?.textContent?.trim()).toContain(
+            "ModbusTimeoutError",
+          );
+          expect(root.querySelector(".sh-selftest-issue-hint")).not.toBeNull();
+          expect(root.querySelector(".sh-selftest-unit-badges .mv-chip.is-error")).not.toBeNull();
+          expect(root.querySelector(".sh-selftest-unit-badges .mv-chip.is-muted")).not.toBeNull();
+          expect(root.querySelector("table.sh-selftest-table .mv-chip.is-ok")).not.toBeNull();
+          expect(root.querySelector("table.sh-selftest-table .mv-chip.is-warn")).not.toBeNull();
+          expect(root.querySelector("table.sh-selftest-table .mv-chip.is-error")).not.toBeNull();
+
+          assertNoOverflow(haCard, `${ctxLabel} completed`);
+          assertNoOverflow(requireEl(root, "#sh-selftest-panel", ctxLabel), `${ctxLabel} panel`);
+          for (const unitEl of requireAll(root, ".sh-selftest-unit", ctxLabel, 3)) {
+            assertNoOverflow(unitEl, `${ctxLabel} unit card`);
+          }
+        },
+      );
+    }
   });
 });

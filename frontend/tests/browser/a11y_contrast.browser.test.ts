@@ -33,6 +33,9 @@ import {
   makeSystemHealthCumulative,
   makeSystemHealthGateway,
   makeSystemHealthPayload,
+  makeSystemHealthSelfTest,
+  makeSystemHealthSelfTestStep,
+  makeSystemHealthSelfTestUnit,
   makeSystemHealthUnit,
 } from "../helpers/fixtures.ts";
 import { makeSubHass } from "../helpers/hass.ts";
@@ -1131,6 +1134,82 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
         }),
       ],
       cumulative: makeSystemHealthCumulative(),
+      self_test: makeSystemHealthSelfTest({
+        status: "completed",
+        can_run: true,
+        started_at: "2026-12-22T19:58:00Z",
+        finished_at: "2026-12-22T19:59:30Z",
+        completed_units: 3,
+        total_units: 3,
+        units: [
+          makeSystemHealthSelfTestUnit({
+            room_key: "slave_2",
+            name: "Living",
+            slave: 2,
+            verdict: "pass",
+            restored: true,
+            steps: [
+              makeSystemHealthSelfTestStep({
+                step: "low",
+                target_airflow: 20,
+                supply_measured: 20,
+                extract_measured: 21,
+                verdict: "pass",
+              }),
+            ],
+          }),
+          makeSystemHealthSelfTestUnit({
+            room_key: "slave_4",
+            name: "Bathroom",
+            slave: 4,
+            verdict: "fail",
+            restored: false,
+            restore_error: "ModbusTimeoutError",
+            steps: [
+              makeSystemHealthSelfTestStep({
+                step: "medium",
+                target_airflow: 50,
+                supply_measured: 41,
+                extract_measured: 49,
+                verdict: "warn",
+                detail: "tolerance_warning",
+              }),
+              makeSystemHealthSelfTestStep({
+                step: "high",
+                target_airflow: 80,
+                supply_measured: 30,
+                extract_measured: 78,
+                verdict: "fail",
+                detail: "tolerance_exceeded",
+              }),
+            ],
+          }),
+          makeSystemHealthSelfTestUnit({
+            room_key: "slave_3",
+            name: "Bedroom",
+            slave: 3,
+            verdict: "skipped",
+            restored: true,
+            skip_reason: "frost_protection_active",
+            steps: [],
+          }),
+        ],
+      }),
+    });
+    const contrastRunningHealthPayload = makeSystemHealthPayload({
+      gateway: contrastHealthPayload.gateway,
+      units: contrastHealthPayload.units,
+      cumulative: makeSystemHealthCumulative(),
+      self_test: makeSystemHealthSelfTest({
+        status: "running",
+        can_run: false,
+        started_at: "2026-12-22T19:59:40Z",
+        current_room_key: "slave_2",
+        current_step: "medium",
+        completed_units: 0,
+        total_units: 2,
+        units: [],
+      }),
     });
     const contrastChartMeta = makeBrowserChartMeta({
       language: "en",
@@ -1445,6 +1524,72 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
           const supportPrefix = queryRequired(root, ".sh-support-prefix", `${mode} system_health`);
           assertTextContrast(supportPrefix, sh.cardBg, `${mode} .sh-support-prefix`, sh.haCard);
 
+          // Report a problem button link text & icons meet WCAG AA contrast
+          const reportLink = queryRequired<HTMLAnchorElement>(
+            root,
+            ".sh-links-footer a.sh-report-issue-link",
+            `${mode} system_health`,
+          );
+          assertTextContrast(reportLink, sh.cardBg, `${mode} .sh-report-issue-link`, sh.haCard);
+          const reportLinkBg = renderedBackground(reportLink, sh.cardBg, sh.haCard);
+          for (const [idx, icon] of Array.from(reportLink.querySelectorAll("ha-icon")).entries()) {
+            expect(
+              contrastRatio(renderedForeground(icon, sh.cardBg, sh.haCard), reportLinkBg),
+              `${mode} .sh-report-issue-link icon#${idx}`,
+            ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+          }
+
+          // Expanded self-test controls, select border, results table, deviation labels, verdict chips, and hints
+          const selfTestToggle = queryRequired<HTMLButtonElement>(
+            root,
+            ".sh-selftest-toggle",
+            `${mode} system_health`,
+          );
+          assertTextContrast(selfTestToggle, sh.cardBg, `${mode} .sh-selftest-toggle`, sh.haCard);
+          selfTestToggle.click();
+          await sh.card.updateComplete;
+          const selfTestPanel = queryRequired(root, "#sh-selftest-panel", `${mode} system_health`);
+          for (const anim of selfTestPanel.getAnimations()) {
+            anim.finish();
+          }
+
+          const stSelect = queryRequired<HTMLSelectElement>(
+            root,
+            "select#sh-selftest-target",
+            `${mode} system_health`,
+          );
+          assertTextContrast(stSelect, sh.cardBg, `${mode} .sh-selftest-select`, sh.haCard);
+          const stSelectBorder = renderedBorderColor(
+            stSelect,
+            getComputedStyle(stSelect).borderTopColor,
+            sh.cardBg,
+            sh.haCard,
+          );
+          expect(
+            contrastRatio(stSelectBorder, renderedBackdrop(stSelect, sh.cardBg, sh.haCard)),
+            `${mode} .sh-selftest-select border`,
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+
+          for (const selector of [
+            ".sh-selftest-label",
+            ".sh-selftest-start",
+            ".sh-selftest-table th",
+            ".sh-selftest-table td",
+            ".sh-selftest-dev",
+            ".sh-selftest-reason",
+            ".sh-selftest-restore-err",
+            ".sh-selftest-issue-hint",
+            ".sh-selftest-unit-badges .mv-chip.is-ok",
+            ".sh-selftest-unit-badges .mv-chip.is-error",
+            ".sh-selftest-unit-badges .mv-chip.is-muted",
+            ".sh-selftest-table .mv-chip.is-ok",
+            ".sh-selftest-table .mv-chip.is-warn",
+            ".sh-selftest-table .mv-chip.is-error",
+          ] as const) {
+            const el = queryRequired(root, selector, `${mode} system_health selftest`);
+            assertTextContrast(el, sh.cardBg, `${mode} system_health ${selector}`, sh.haCard);
+          }
+
           const extLink = queryRequired<HTMLAnchorElement>(
             root,
             ".sh-support-footer a.mv-ext-link",
@@ -1492,6 +1637,60 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
           } finally {
             await userEvent.unhover(extLink);
           }
+        },
+      );
+
+      // 3b. System health running self-test: live progress text and cancel button contrast
+      await withMountedCard<MeltemSystemHealthCard>(
+        {
+          tag: "mv-browser-system-health-card",
+          width: 1280,
+          hostWidth: 900,
+          dark,
+          config: { show_header: true },
+          hass: makeBrowserHass(contrastRunningHealthPayload, "en"),
+          waitForSelector: ".sh-selftest-cancel",
+        },
+        (shRunning) => {
+          const root = requireShadowRoot(shRunning.card, `${mode} system_health running`);
+          const runningPanel = queryRequired(
+            root,
+            "#sh-selftest-panel",
+            `${mode} system_health running`,
+          );
+          for (const anim of runningPanel.getAnimations()) {
+            anim.finish();
+          }
+          const progressText = queryRequired(
+            root,
+            ".sh-selftest-progress-text",
+            `${mode} system_health running`,
+          );
+          assertTextContrast(
+            progressText,
+            shRunning.cardBg,
+            `${mode} .sh-selftest-progress-text`,
+            shRunning.haCard,
+          );
+          const cancelBtn = queryRequired<HTMLButtonElement>(
+            root,
+            ".sh-selftest-cancel",
+            `${mode} system_health running`,
+          );
+          assertTextContrast(
+            cancelBtn,
+            shRunning.cardBg,
+            `${mode} .sh-selftest-cancel`,
+            shRunning.haCard,
+          );
+          const cancelIcon = queryRequired(cancelBtn, "ha-icon", `${mode} system_health running`);
+          expect(
+            contrastRatio(
+              renderedForeground(cancelIcon, shRunning.cardBg, shRunning.haCard),
+              renderedBackground(cancelBtn, shRunning.cardBg, shRunning.haCard),
+            ),
+            `${mode} .sh-selftest-cancel icon`,
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
         },
       );
 

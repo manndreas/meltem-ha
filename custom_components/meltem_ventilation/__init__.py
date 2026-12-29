@@ -58,6 +58,7 @@ from .identifiers import (
     room_identifier,
     room_identifiers,
 )
+from .issue_report import async_cache_installation_type, get_cached_installation_type
 from .migration import async_migrate_entry
 from .modbus_client import MeltemModbusClient
 from .modbus_helpers import MeltemModbusError
@@ -85,6 +86,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     async_register_services(hass)
     await async_setup_frontend(hass)
+    await async_cache_installation_type(hass)
     return True
 
 
@@ -304,6 +306,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
     _async_sync_devices(hass, entry, rooms)
     async_register_services(hass)
     await async_setup_frontend(hass)
+    if get_cached_installation_type(hass) is None:
+        await async_cache_installation_type(hass)
     cumulative_diagnostics = await CumulativeDiagnostics.async_create(hass, entry.entry_id)
 
     client: MeltemModbusClient | None = None

@@ -28,6 +28,7 @@ from ..const import (
 from ..cumulative_diagnostics import CumulativeDiagnostics
 from ..diagnostics import SecretTarget, connection_secrets, redact_error
 from ..i18n import normalize_language
+from ..issue_report import anonymized_unit_labels, build_issue_report_url
 from ..models import (
     EMPTY_READ_HEALTH,
     EMPTY_ROOM_STATE,
@@ -39,6 +40,7 @@ from ..models import (
     room_has_entity,
 )
 from ..read_health import group_stale
+from ..self_test import SelfTestRunner
 from ..write_confirmation import (
     CONTROL_SETTING_WRITE_PREFIX,
     EXTERNAL_INPUT_WRITE_PREFIX,
@@ -64,6 +66,9 @@ from .schemas import (
     SystemHealthGatewayPayload,
     SystemHealthPayload,
     SystemHealthReadGroupPayload,
+    SystemHealthSelfTestPayload,
+    SystemHealthSelfTestStepPayload,
+    SystemHealthSelfTestUnitPayload,
     SystemHealthUnitPayload,
     SystemHealthWriteItemPayload,
     UnitSettingsPayload,
@@ -750,6 +755,81 @@ def _build_system_health_unit(
     }
 
 
+def _build_self_test_payload(
+    coordinator: MeltemDataUpdateCoordinator,
+    *,
+    secret: SecretTarget,
+    gateway_is_connected: bool | None,
+) -> SystemHealthSelfTestPayload:
+    raw_runner = getattr(coordinator, "self_test", None)
+    runner = raw_runner if isinstance(raw_runner, SelfTestRunner) else None
+    if runner is None:
+        return {
+            "status": "idle",
+            "can_run": False,
+            "started_at": None,
+            "finished_at": None,
+            "current_room_key": None,
+            "current_step": None,
+            "completed_units": 0,
+            "total_units": 0,
+            "units": [],
+        }
+
+    snapshot = runner.snapshot()
+    can_run = bool(
+        not runner.is_running and len(coordinator.rooms) > 0 and gateway_is_connected is not False
+    )
+    units: list[SystemHealthSelfTestUnitPayload] = []
+    for unit in snapshot.units:
+        room = coordinator.room_config(unit.room_key)
+        name = coordinator.unit_display_name(room) if room is not None else unit.room_key
+        steps: list[SystemHealthSelfTestStepPayload] = []
+        for step in unit.steps:
+            settle = opt_finite_round(step.settle_seconds, 1)
+            steps.append(
+                {
+                    "step": step.step,
+                    "target_airflow": step.target_airflow,
+                    "supply_measured": step.supply_measured,
+                    "extract_measured": step.extract_measured,
+                    "supply_deviation": step.supply_deviation,
+                    "extract_deviation": step.extract_deviation,
+                    "settle_seconds": settle if settle is not None and settle >= 0.0 else 0.0,
+                    "verdict": step.verdict,
+                    "detail": step.detail,
+                }
+            )
+        units.append(
+            {
+                "room_key": unit.room_key,
+                "name": name,
+                "slave": unit.slave,
+                "verdict": unit.verdict,
+                "restored": unit.restored,
+                "restore_error": _redacted_error_or_none(
+                    unit.restore_error,
+                    secret,
+                    include_errors=True,
+                ),
+                "skip_reason": unit.skip_reason,
+                "abort_reason": unit.abort_reason,
+                "steps": steps,
+            }
+        )
+    return {
+        "status": snapshot.status,
+        "can_run": can_run,
+        "started_at": snapshot.started_at,
+        "finished_at": snapshot.finished_at,
+        "current_room_key": snapshot.current_room_key,
+        "current_step": snapshot.current_step,
+        "completed_units": snapshot.completed_units,
+        "total_units": snapshot.total_units,
+        "units": units,
+    }
+
+
 def build_system_health_response(
     hass: HomeAssistant,
     *,
@@ -774,6 +854,8 @@ def build_system_health_response(
             "cumulative": _empty_cumulative_payload(),
             "integration_url": _INTEGRATION_URL if is_admin else None,
             "repairs_url": _REPAIRS_URL if is_admin else None,
+            "issue_report_url": None,
+            "self_test": None,
         }
 
     entry = hass.config_entries.async_get_entry(coordinator.entry_id)
@@ -809,21 +891,45 @@ def build_system_health_response(
             )
         )
 
+    gw_payload = _build_system_health_gateway(
+        coordinator,
+        gw_entities,
+        connection_type=connection_type,
+        available_count=available_count,
+        secret=secret,
+        is_admin=is_admin,
+    )
+    issue_report_url: str | None = None
+    self_test_payload: SystemHealthSelfTestPayload | None = None
+    if is_admin:
+        self_test_payload = _build_self_test_payload(
+            coordinator,
+            secret=secret,
+            gateway_is_connected=gw_payload["connected"],
+        )
+        raw_runner = getattr(coordinator, "self_test", None)
+        summary_lines = (
+            raw_runner.summary_lines(anonymized_unit_labels(coordinator.rooms))
+            if isinstance(raw_runner, SelfTestRunner)
+            else ()
+        )
+        issue_report_url = build_issue_report_url(
+            hass,
+            coordinator,
+            entry,
+            self_test_summary_lines=summary_lines,
+        )
+
     return {
         "found": True,
         "language": lang,
         "server_now_utc": now_iso,
         "entry_id": coordinator.entry_id,
-        "gateway": _build_system_health_gateway(
-            coordinator,
-            gw_entities,
-            connection_type=connection_type,
-            available_count=available_count,
-            secret=secret,
-            is_admin=is_admin,
-        ),
+        "gateway": gw_payload,
         "units": units,
         "cumulative": _build_cumulative_payload(coordinator, gw_entities, is_admin=is_admin),
         "integration_url": _INTEGRATION_URL if is_admin else None,
         "repairs_url": _REPAIRS_URL if is_admin else None,
+        "issue_report_url": issue_report_url,
+        "self_test": self_test_payload,
     }

@@ -514,9 +514,9 @@ describe("MeltemSystemHealthCard updates, lifecycle & accessibility", () => {
     // Start reset, collapse & re-expand disclosure mid-flight -> trigger stays disabled with aria-busy.
     mustQuery<HTMLButtonElement>(card, ".sh-confirm-submit").click();
     await card.updateComplete;
-    mustQuery<HTMLButtonElement>(card, ".mv-disclosure-btn").click();
+    mustQuery<HTMLButtonElement>(card, ".sh-cumulative-toggle").click();
     await card.updateComplete;
-    mustQuery<HTMLButtonElement>(card, ".mv-disclosure-btn").click();
+    mustQuery<HTMLButtonElement>(card, ".sh-cumulative-toggle").click();
     await card.updateComplete;
     const busyTrigger = mustQuery<HTMLButtonElement>(card, ".sh-reset-trigger");
     expect(busyTrigger.disabled).toBe(true);
@@ -587,6 +587,8 @@ describe("MeltemSystemHealthCard updates, lifecycle & accessibility", () => {
       language: "de",
       integration_url: "javascript:alert(1)",
       repairs_url: "https://evil.example/repairs",
+      issue_report_url: "http://github.com/manndreas/meltem-ha/issues/new",
+      self_test: null,
       gateway: makeSystemHealthGateway({
         connected: true,
         configured_unit_count: Number.NaN,

@@ -172,6 +172,24 @@ single view) as editable YAML or JSON without issuing any Modbus requests:
 
 See the [dashboard guide](./DASHBOARD.md) for an example call.
 
+### `meltem_ventilation.run_self_test`
+
+Runs an opt-in sequential airflow self-test (`20 → 50 → 80 m³/h` balanced
+targets) on one unit or all configured units, checks whether measured supply
+and extract airflows follow within tolerance, and restores each unit's previous
+operating state afterwards:
+
+- `unit` (optional): single Meltem unit device ID, unit key, or unit name;
+  omit to test all configured units sequentially.
+- **Permissions:** requires Home Assistant administrator rights when invoked by
+  an interactive user (automations and system contexts remain allowed).
+- **Response:** supports optional response data (`SupportsResponse.OPTIONAL`)
+  containing run status, timestamps, per-unit verdicts, per-step targets,
+  measured flows, deviations, settle times, and restoration status.
+
+See [Per-unit self-test](./DIAGNOSTICS.md#per-unit-self-test) for tolerance
+thresholds, safety guards, and where results appear.
+
 ## Measured airflow, heat recovery, and command feedback
 
 **Airflow balance** is measured supply minus extract airflow, in m³/h. Positive

@@ -7,12 +7,13 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from types import SimpleNamespace
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 from unittest.mock import AsyncMock, call, create_autospec
 
 import probatio as vol
 import pytest
 import yaml
+from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_AREA_ID,
@@ -23,8 +24,8 @@ from homeassistant.const import (
     ENTITY_MATCH_ALL,
     Platform,
 )
-from homeassistant.core import HomeAssistant, SupportsResponse
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.core import Context, HomeAssistant, SupportsResponse
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -37,6 +38,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from custom_components.meltem_ventilation.const import (
     DOMAIN,
     GATEWAY_NAME,
+    OPERATION_MODE_MANUAL,
     READ_FAILURE_THRESHOLD,
 )
 from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
@@ -45,6 +47,7 @@ from custom_components.meltem_ventilation.identifiers import (
     room_entity_unique_id,
     room_identifier,
 )
+from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
 from custom_components.meltem_ventilation.models import (
     EMPTY_ROOM_STATE,
     CoordinatorClient,
@@ -68,12 +71,13 @@ from custom_components.meltem_ventilation.services import (
     ATTR_UNIT,
     ATTR_VIEW,
     SERVICE_EXPORT_DASHBOARD_CONFIG,
+    SERVICE_RUN_SELF_TEST,
     SERVICE_SET_AIRFLOW,
     SERVICE_SET_CROSS_VENTILATION,
     async_register_services,
 )
 
-from .common import TEST_PORT, patch_meltem_client, setup_meltem_entry
+from .common import TEST_PORT, patch_meltem_client, setup_meltem_entry, with_fresh_read_groups
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,6 +222,7 @@ class TestSetAirflowService:
         assert hass.services.has_service(DOMAIN, SERVICE_SET_AIRFLOW)
         assert hass.services.has_service(DOMAIN, SERVICE_SET_CROSS_VENTILATION)
         assert hass.services.has_service(DOMAIN, SERVICE_EXPORT_DASHBOARD_CONFIG)
+        assert hass.services.has_service(DOMAIN, SERVICE_RUN_SELF_TEST)
         assert hass.services.supports_response(DOMAIN, SERVICE_SET_AIRFLOW) is SupportsResponse.NONE
         assert (
             hass.services.supports_response(DOMAIN, SERVICE_SET_CROSS_VENTILATION)
@@ -226,6 +231,10 @@ class TestSetAirflowService:
         assert (
             hass.services.supports_response(DOMAIN, SERVICE_EXPORT_DASHBOARD_CONFIG)
             is SupportsResponse.ONLY
+        )
+        assert (
+            hass.services.supports_response(DOMAIN, SERVICE_RUN_SELF_TEST)
+            is SupportsResponse.OPTIONAL
         )
 
     async def test_writes_balanced_unbalanced_and_off_in_single_commits(
@@ -1402,3 +1411,230 @@ class TestExportDashboardConfigService:
         assert isinstance(res["content"], str)
         assert json.loads(res["content"]) == cfg
         setup.read_room.assert_not_awaited()
+
+
+class TestRunSelfTestService:
+    @staticmethod
+    def _wire_fast_self_test(
+        setup: _ServiceEntry,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        fail_restore_error: str | None = None,
+    ) -> None:
+        """Configure instant self-test execution backed by simulated room airflow."""
+
+        flows: dict[str, tuple[int, int]] = {room.key: (35, 35) for room in setup.rooms}
+        initial_states = {
+            room.key: with_fresh_read_groups(
+                RoomState(
+                    supply_air_flow=35,
+                    extract_air_flow=35,
+                    operation_mode=OPERATION_MODE_MANUAL,
+                    frost_protection_active=False,
+                    error_status=False,
+                    device_fault=False,
+                    intensive_active=False,
+                ),
+                "flow",
+                "flow_control",
+                "status",
+            )
+            for room in setup.rooms
+        }
+        setup.coordinator.async_set_updated_data(initial_states)
+        setup.coordinator.self_test._initial_settle_seconds = 0.0
+        setup.coordinator.self_test._poll_interval_seconds = 0.0
+        setup.coordinator.self_test._step_timeout_seconds = 1.0
+
+        async def _fake_set_airflow(room_key: str, supply: int, extract: int) -> None:
+            if fail_restore_error is not None and (supply, extract) == (35, 35):
+                raise MeltemModbusError(fail_restore_error)
+            flows[room_key] = (supply, extract)
+
+        async def _fake_refresh(room_key: str) -> RoomState | None:
+            supply, extract = flows[room_key]
+            refreshed = with_fresh_read_groups(
+                RoomState(
+                    supply_air_flow=supply,
+                    extract_air_flow=extract,
+                    operation_mode=OPERATION_MODE_MANUAL,
+                    frost_protection_active=False,
+                    error_status=False,
+                    device_fault=False,
+                    intensive_active=False,
+                ),
+                "flow",
+                "flow_control",
+                "status",
+            )
+            setup.coordinator.async_set_updated_data(
+                {**setup.coordinator.safe_data, room_key: refreshed}
+            )
+            return refreshed
+
+        monkeypatch.setattr(setup.coordinator, "async_set_airflow", _fake_set_airflow)
+        monkeypatch.setattr(setup.coordinator, "async_refresh_room_for_self_test", _fake_refresh)
+
+    async def test_runs_all_units_and_single_unit_by_device_key_and_name(
+        self,
+        hass: HomeAssistant,
+        monkeypatch: pytest.MonkeyPatch,
+        setup_units: _SetupUnits,
+    ) -> None:
+        setup = await setup_units("ii_fc", "s_plain")
+        self._wire_fast_self_test(setup, monkeypatch)
+
+        all_res = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_RUN_SELF_TEST,
+            {},
+            blocking=True,
+            return_response=True,
+        )
+        assert isinstance(all_res, dict)
+        assert all_res["status"] == "completed"
+        assert all_res["target_room_keys"] == ["unit_1", "unit_2"]
+        assert all_res["completed_units"] == 2
+        assert all_res["total_units"] == 2
+        assert all_res["current_room_key"] is None
+        assert all_res["current_step"] is None
+        assert isinstance(all_res["started_at"], str)
+        assert isinstance(all_res["finished_at"], str)
+        raw_units = all_res["units"]
+        assert isinstance(raw_units, list)
+        units = cast(list[dict[str, Any]], raw_units)
+        assert [u["room_key"] for u in units] == ["unit_1", "unit_2"]
+        assert [u["slave"] for u in units] == [2, 3]
+        assert [u["profile"] for u in units] == ["ii_fc", "s_plain"]
+        assert [u["verdict"] for u in units] == ["pass", "pass"]
+        assert [u["name"] for u in units] == ["Meltem Modbus Unit 1", "Meltem Modbus Unit 2"]
+        assert all(u["restored"] is True and u["restore_error"] is None for u in units)
+        assert [step["target_airflow"] for step in units[0]["steps"]] == [20, 50, 80]
+
+        # Optional response mode also works cleanly when return_response=False.
+        no_res = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_RUN_SELF_TEST,
+            {},
+            blocking=True,
+            return_response=False,
+        )
+        assert no_res is None
+
+        # Single-unit resolution works by device ID, unit key, and unit name.
+        unit_2_device_id = _unit_device_id(hass, setup.entry_id, "unit_2")
+        for unit_ref in (unit_2_device_id, "unit_2", "Unit 2"):
+            single_res = await hass.services.async_call(
+                DOMAIN,
+                SERVICE_RUN_SELF_TEST,
+                {ATTR_UNIT: unit_ref},
+                blocking=True,
+                return_response=True,
+            )
+            assert isinstance(single_res, dict)
+            assert single_res["status"] == "completed"
+            assert single_res["target_room_keys"] == ["unit_2"]
+            assert single_res["total_units"] == 1
+            raw_single_units = single_res["units"]
+            assert isinstance(raw_single_units, list)
+            single_units = cast(list[dict[str, Any]], raw_single_units)
+            assert len(single_units) == 1
+            assert single_units[0]["room_key"] == "unit_2"
+            assert single_units[0]["verdict"] == "pass"
+
+    async def test_validation_no_coordinator_invalid_unit_and_already_running(
+        self,
+        hass: HomeAssistant,
+        setup_units: _SetupUnits,
+    ) -> None:
+        assert await async_setup_component(hass, DOMAIN, {})
+
+        with pytest.raises(ServiceValidationError) as no_coord_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_RUN_SELF_TEST,
+                {},
+                blocking=True,
+                return_response=True,
+            )
+        _assert_ha_error(no_coord_err.value, "no_valid_units")
+
+        setup = await setup_units("ii_fc")
+
+        with pytest.raises(ServiceValidationError) as invalid_unit_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_RUN_SELF_TEST,
+                {ATTR_UNIT: "nonexistent-unit"},
+                blocking=True,
+                return_response=True,
+            )
+        _assert_ha_error(
+            invalid_unit_err.value,
+            "invalid_unit_device",
+            {"device": "nonexistent-unit"},
+        )
+
+        # Active self-test rejects overlapping invocations with self_test_already_running.
+        setup.coordinator.self_test._running = True
+        try:
+            with pytest.raises(HomeAssistantError) as running_err:
+                await hass.services.async_call(
+                    DOMAIN,
+                    SERVICE_RUN_SELF_TEST,
+                    {},
+                    blocking=True,
+                    return_response=True,
+                )
+            _assert_ha_error(running_err.value, "self_test_already_running")
+        finally:
+            setup.coordinator.self_test._running = False
+
+    async def test_requires_admin_and_redacts_response_errors(
+        self,
+        hass: HomeAssistant,
+        monkeypatch: pytest.MonkeyPatch,
+        setup_units: _SetupUnits,
+    ) -> None:
+        setup = await setup_units("ii_fc")
+        self._wire_fast_self_test(
+            setup,
+            monkeypatch,
+            fail_restore_error=f"Write failed on {TEST_PORT} for unit R1234AB",
+        )
+
+        admin_user = await hass.auth.async_create_user("Meltem Admin", group_ids=[GROUP_ID_ADMIN])
+        regular_user = await hass.auth.async_create_user("Meltem Viewer", group_ids=[GROUP_ID_USER])
+
+        for blocked_ctx in (Context(user_id=regular_user.id), Context(user_id="unknown-user")):
+            with pytest.raises(Unauthorized):
+                await hass.services.async_call(
+                    DOMAIN,
+                    SERVICE_RUN_SELF_TEST,
+                    {},
+                    blocking=True,
+                    return_response=True,
+                    context=blocked_ctx,
+                )
+        assert setup.coordinator.self_test.snapshot().status == "idle"
+
+        res = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_RUN_SELF_TEST,
+            {},
+            blocking=True,
+            return_response=True,
+            context=Context(user_id=admin_user.id),
+        )
+        assert isinstance(res, dict)
+        assert res["status"] == "completed"
+        raw_units = res["units"]
+        assert isinstance(raw_units, list)
+        units = cast(list[dict[str, Any]], raw_units)
+        assert len(units) == 1
+        assert units[0]["verdict"] == "fail"
+        assert units[0]["restored"] is False
+        restore_error = units[0]["restore_error"]
+        assert isinstance(restore_error, str)
+        assert TEST_PORT not in restore_error
+        assert "R1234AB" not in restore_error

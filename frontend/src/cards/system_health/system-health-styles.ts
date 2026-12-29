@@ -503,8 +503,199 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     background: var(--mv-surface-tonal);
   }
 
-  .sh-reset-error.is-empty:not(:first-child) {
+  .sh-reset-error.is-empty:not(:first-child),
+  .sh-selftest-error.is-empty:not(:first-child) {
     margin-block-start: -10px;
+  }
+
+  .sh-selftest-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .sh-selftest-label {
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    line-height: 1.25;
+    color: var(--mv-subtle-muted);
+  }
+
+  .sh-selftest-control-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .sh-selftest-select {
+    appearance: none;
+    -webkit-appearance: none;
+    box-sizing: border-box;
+    flex: 1 1 160px;
+    min-width: 0;
+    max-width: 100%;
+    min-block-size: 36px;
+    padding-block: 6px;
+    padding-inline: 10px 32px;
+    border-radius: var(--mv-radius-s);
+    border: 1px solid var(--mv-control-border);
+    background-color: var(--mv-surface-card);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2378828e' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+    background-size: 16px 16px;
+    color: var(--primary-text-color, #212121);
+    font-family: inherit;
+    font-size: var(--mv-font-xs);
+    font-weight: 500;
+    line-height: 1.25;
+    cursor: pointer;
+    transition: border-color var(--mv-dur-normal) var(--mv-ease-standard);
+  }
+
+  .sh-selftest-select option {
+    background-color: var(--mv-surface-card);
+    color: var(--primary-text-color, #212121);
+  }
+
+  .sh-selftest-select:dir(rtl),
+  :host(:dir(rtl)) .sh-selftest-select {
+    background-position: left 10px center;
+  }
+
+  .sh-selftest-select:hover:not(:disabled) {
+    border-color: var(--mv-primary-accent);
+  }
+
+  .sh-selftest-select:focus-visible {
+    outline: var(--mv-focus-ring);
+    outline-offset: 2px;
+  }
+
+  .sh-selftest-select:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .sh-selftest-start,
+  .sh-selftest-cancel {
+    flex-shrink: 0;
+    min-block-size: 36px;
+  }
+
+  .sh-selftest-progress-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .sh-selftest-progress {
+    display: block;
+    width: 100%;
+    height: 6px;
+    accent-color: var(--mv-primary-accent);
+  }
+
+  .sh-selftest-progress-text {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sh-selftest-results {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .sh-selftest-unit {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    padding: 8px 10px;
+    border-radius: var(--mv-radius-s);
+    background: var(--mv-surface-card);
+  }
+
+  .sh-selftest-unit-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    min-width: 0;
+  }
+
+  .sh-selftest-unit-name-line {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 2px 6px;
+    min-width: 0;
+  }
+
+  .sh-selftest-unit-badges {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-inline-start: auto;
+    max-width: 100%;
+  }
+
+  .sh-selftest-reason {
+    color: var(--mv-subtle-muted);
+  }
+
+  .sh-selftest-restore-err {
+    color: var(--primary-text-color, #212121);
+  }
+
+  .sh-selftest-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--mv-font-xs);
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+    color: var(--primary-text-color, #212121);
+  }
+
+  .sh-selftest-table th,
+  .sh-selftest-table td {
+    padding: 4px 3px;
+    text-align: start;
+    vertical-align: middle;
+    border-block-end: 1px solid var(--mv-divider);
+  }
+
+  .sh-selftest-table th {
+    font-weight: 600;
+    color: var(--mv-subtle-muted);
+  }
+
+  .sh-selftest-table tbody tr:last-child td {
+    border-block-end: none;
+  }
+
+  .sh-selftest-table th:last-child,
+  .sh-selftest-table td:last-child {
+    text-align: end;
+  }
+
+  .sh-selftest-dev {
+    color: var(--mv-subtle-muted);
+  }
+
+  .sh-selftest-issue-hint {
+    color: var(--mv-subtle-muted);
+  }
+
+  .sh-report-issue-link {
+    gap: 5px;
   }
 
   .sh-hint {
@@ -564,18 +755,27 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     user-select: none;
   }
 
+  @media (pointer: coarse) {
+    .sh-selftest-select {
+      min-block-size: 40px;
+    }
+  }
+
   @media (forced-colors: active) {
     .sh-unit-list,
     .sh-group-row,
     .sh-write-row,
-    .sh-disclosure {
+    .sh-disclosure,
+    .sh-selftest-unit,
+    .sh-selftest-select {
       border: 1px solid CanvasText;
     }
   }
 
   @media (prefers-reduced-motion: reduce) {
     .sh-chevron,
-    .sh-unit-summary {
+    .sh-unit-summary,
+    .sh-selftest-select {
       transition: none;
     }
 

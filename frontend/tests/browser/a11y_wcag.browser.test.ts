@@ -30,7 +30,13 @@ import { MeltemAirflowSlider } from "../../src/components/airflow_slider.ts";
 import { MeltemTooltip } from "../../src/components/tooltip.ts";
 import type { RoomOverviewPayload } from "../../src/generated/ws_types.ts";
 import type { HomeAssistant } from "../../src/types.ts";
-import { makeSettingField, makeSystemHealthUnit } from "../helpers/fixtures.ts";
+import {
+  makeSettingField,
+  makeSystemHealthSelfTest,
+  makeSystemHealthSelfTestStep,
+  makeSystemHealthSelfTestUnit,
+  makeSystemHealthUnit,
+} from "../helpers/fixtures.ts";
 import { makeSubHass } from "../helpers/hass.ts";
 import {
   applyHaTheme,
@@ -641,6 +647,108 @@ function makeRichHealthPayload() {
   });
 }
 
+function makeSelfTestRunningHealthPayload() {
+  return makeBrowserHealthPayload({
+    self_test: makeSystemHealthSelfTest({
+      status: "running",
+      can_run: false,
+      started_at: "2026-12-22T19:59:40Z",
+      current_room_key: "slave_2",
+      current_step: "medium",
+      completed_units: 0,
+      total_units: 2,
+      units: [],
+    }),
+  });
+}
+
+function makeSelfTestCompletedHealthPayload() {
+  return makeBrowserHealthPayload({
+    self_test: makeSystemHealthSelfTest({
+      status: "completed",
+      can_run: true,
+      started_at: "2026-12-22T19:58:00Z",
+      finished_at: "2026-12-22T19:59:30Z",
+      completed_units: 3,
+      total_units: 3,
+      units: [
+        makeSystemHealthSelfTestUnit({
+          room_key: "slave_2",
+          name: "Wohnzimmer",
+          slave: 2,
+          verdict: "pass",
+          restored: true,
+          steps: [
+            makeSystemHealthSelfTestStep({
+              step: "low",
+              target_airflow: 20,
+              supply_measured: 20,
+              extract_measured: 21,
+              verdict: "pass",
+            }),
+            makeSystemHealthSelfTestStep({
+              step: "medium",
+              target_airflow: 50,
+              supply_measured: 50,
+              extract_measured: 49,
+              verdict: "pass",
+            }),
+            makeSystemHealthSelfTestStep({
+              step: "high",
+              target_airflow: 80,
+              supply_measured: 80,
+              extract_measured: 80,
+              verdict: "pass",
+            }),
+          ],
+        }),
+        makeSystemHealthSelfTestUnit({
+          room_key: "slave_4",
+          name: "Badezimmer",
+          slave: 4,
+          verdict: "fail",
+          restored: false,
+          restore_error: "ModbusTimeoutError",
+          steps: [
+            makeSystemHealthSelfTestStep({
+              step: "low",
+              target_airflow: 20,
+              supply_measured: 20,
+              extract_measured: 20,
+              verdict: "pass",
+            }),
+            makeSystemHealthSelfTestStep({
+              step: "medium",
+              target_airflow: 50,
+              supply_measured: 41,
+              extract_measured: 49,
+              verdict: "warn",
+              detail: "tolerance_warning",
+            }),
+            makeSystemHealthSelfTestStep({
+              step: "high",
+              target_airflow: 80,
+              supply_measured: 32,
+              extract_measured: 78,
+              verdict: "fail",
+              detail: "tolerance_exceeded",
+            }),
+          ],
+        }),
+        makeSystemHealthSelfTestUnit({
+          room_key: "slave_3",
+          name: "Schlafzimmer",
+          slave: 3,
+          verdict: "skipped",
+          restored: true,
+          skip_reason: "frost_protection_active",
+          steps: [],
+        }),
+      ],
+    }),
+  });
+}
+
 function buildAllNineCardSpecs(): readonly CardAuditSpec[] {
   const chartMeta = makeBrowserChartMeta({
     humidity_starting_point: 55,
@@ -1213,6 +1321,47 @@ function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
         expect(root.querySelector("a.us-ext-footnote-link")).not.toBeNull();
       },
     },
+    {
+      id: "system_health_selftest_running",
+      tag: "mv-browser-system-health-card",
+      config: {
+        show_header: true,
+        room_navigation_enabled: true,
+        show_support_links: true,
+      },
+      makeHass: () => makeBrowserHass(makeSelfTestRunningHealthPayload()),
+      waitForSelector: "progress.sh-selftest-progress",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "system_health_selftest_running");
+        expect(root.querySelector(".sh-selftest-cancel")).not.toBeNull();
+        expect(root.querySelector("a.sh-report-issue-link")).not.toBeNull();
+      },
+    },
+    {
+      id: "system_health_selftest_results",
+      tag: "mv-browser-system-health-card",
+      config: {
+        show_header: true,
+        room_navigation_enabled: true,
+        show_support_links: true,
+      },
+      makeHass: () => makeBrowserHass(makeSelfTestCompletedHealthPayload()),
+      waitForSelector: ".sh-selftest-toggle",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "system_health_selftest_results");
+        const toggle = queryRequired<HTMLButtonElement>(
+          root,
+          ".sh-selftest-toggle",
+          "system_health_selftest_results",
+        );
+        if (toggle.getAttribute("aria-expanded") !== "true") {
+          toggle.click();
+          await card.updateComplete;
+        }
+        expect(root.querySelector("table.sh-selftest-table")).not.toBeNull();
+        expect(root.querySelector("a.sh-report-issue-link")).not.toBeNull();
+      },
+    },
   ];
 }
 
@@ -1590,8 +1739,12 @@ describe("WCAG 2.2 AA — Keyboard Operability & Focus Visibility (2.1.1 / 2.4.7
     { label: "desktop Light (1280px)", width: 1280, hostWidth: 960, dark: false },
     { label: "mobile Dark (360px)", width: 360, hostWidth: 344, dark: true },
   ] as const) {
-    it(`tabs cleanly through all 9 cards at ${scenario.label} with >= 2px high-contrast :focus-visible outline, unobscured focus, and zero keyboard trap`, async () => {
-      const specs = buildAllNineCardSpecs();
+    it(`tabs cleanly through all 9 cards and expanded self-test states at ${scenario.label} with >= 2px high-contrast :focus-visible outline, unobscured focus, and zero keyboard trap`, async () => {
+      const selfTestSpecs = buildSecondaryVariantSpecs().filter(
+        (s) =>
+          s.id === "system_health_selftest_running" || s.id === "system_health_selftest_results",
+      );
+      const specs = [...buildAllNineCardSpecs(), ...selfTestSpecs];
       const focusViolations: string[] = [];
 
       for (const spec of specs) {

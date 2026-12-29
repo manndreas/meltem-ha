@@ -9,8 +9,12 @@ import {
 } from "../../generated/i18n/system_health.ts";
 import type {
   ConnectionKind,
+  SelfTestStepKey,
+  SelfTestStepVerdict,
+  SelfTestUnitVerdict,
   SystemHealthPayload,
   SystemHealthReadGroupPayload,
+  SystemHealthSelfTestPayload,
   SystemHealthUnitPayload,
   WriteStatusKind,
 } from "../../generated/ws_types.ts";
@@ -35,6 +39,60 @@ const _EXTERNAL_INPUT_PREFIX = "external_input:";
 const _SHORT_DATE_OPTIONS: Intl.DateTimeFormatOptions = {
   dateStyle: "medium",
   timeStyle: "short",
+};
+const _URL_CONTROL_CHAR_RE = /\p{Cc}/u;
+const _SELFTEST_STEPS_PER_UNIT = 3;
+
+const _SELFTEST_STEP_ORDER: Readonly<Record<SelfTestStepKey, number>> = {
+  low: 0,
+  medium: 1,
+  high: 2,
+};
+
+const _SELFTEST_STEP_TARGETS: Readonly<Record<SelfTestStepKey, number>> = {
+  low: 20,
+  medium: 50,
+  high: 80,
+};
+
+const _SELFTEST_STEP_LABEL_KEYS: Readonly<Record<SelfTestStepKey, CommonUiI18nKey>> = {
+  low: "preset_low",
+  medium: "preset_medium",
+  high: "preset_high",
+};
+
+const _SELFTEST_VERDICT_TONES: Readonly<
+  Record<SelfTestUnitVerdict | SelfTestStepVerdict, BadgeTone>
+> = {
+  pass: "ok",
+  warn: "warn",
+  fail: "error",
+  aborted: "warn",
+  skipped: "muted",
+};
+
+const _SELFTEST_VERDICT_LABEL_KEYS: Readonly<
+  Record<SelfTestUnitVerdict | SelfTestStepVerdict, SystemHealthCardI18nKey>
+> = {
+  pass: "selftest_verdict_pass",
+  warn: "selftest_verdict_warn",
+  fail: "selftest_verdict_fail",
+  aborted: "selftest_verdict_aborted",
+  skipped: "selftest_verdict_skipped",
+};
+
+const _SELFTEST_REASON_KEY_MAP: Readonly<Record<string, SystemHealthCardI18nKey>> = {
+  unit_unavailable: "selftest_reason_unit_unavailable",
+  frost_protection_active: "selftest_reason_frost_protection_active",
+  unit_fault_active: "selftest_reason_unit_fault_active",
+  intensive_active: "selftest_reason_intensive_active",
+  state_unknown: "selftest_reason_state_unknown",
+  cancelled: "selftest_reason_cancelled",
+  write_failed: "selftest_reason_write_failed",
+  read_failed: "selftest_reason_read_failed",
+  missing_measurement: "selftest_reason_missing_measurement",
+  tolerance_warning: "selftest_reason_tolerance_warning",
+  tolerance_exceeded: "selftest_reason_tolerance_exceeded",
 };
 
 const _OPTIONAL_DIAGNOSTIC_READ_GROUPS: ReadonlySet<string> = new Set([
@@ -486,4 +544,138 @@ export function formatShortDate(
   const parsed = _parseIsoTimestamp(iso);
   if (parsed === null) return "—";
   return formatDateTime(parsed, _SHORT_DATE_OPTIONS, lang);
+}
+
+/** Validate and return an `https://github.com/...` issue URL, or `null` when absent or unsafe. */
+export function normalizeSafeGitHubIssueUrl(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string" || _URL_CONTROL_CHAR_RE.test(raw)) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes("\\") || !trimmed.startsWith("https://")) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.hostname !== "github.com" ||
+    parsed.username !== "" ||
+    parsed.password !== ""
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
+/** Map the unit self-test payload's status and unit outcomes to a compact header badge tone. */
+export function selfTestOverallTone(st: Readonly<SystemHealthSelfTestPayload>): BadgeTone | null {
+  if (st.status === "running") return "info";
+  if (st.status === "failed") return "error";
+  if (st.status === "cancelled") {
+    return st.units.some((u) => u.verdict === "fail" || !u.restored) ? "error" : "warn";
+  }
+  if (st.status === "completed" && st.units.length > 0) {
+    if (st.units.some((u) => u.verdict === "fail" || !u.restored)) return "error";
+    if (st.units.some((u) => u.verdict === "warn" || u.verdict === "aborted")) return "warn";
+    if (st.units.every((u) => u.verdict === "skipped")) return "muted";
+    return "ok";
+  }
+  return null;
+}
+
+/** Return the localized summary chip label key for the self-test disclosure header, or `null` when idle. */
+export function selfTestSummaryBadgeKey(
+  st: Readonly<SystemHealthSelfTestPayload>,
+): SystemHealthCardI18nKey | null {
+  if (st.status === "running") return "selftest_status_running";
+  if (st.status === "failed") return "selftest_status_failed";
+  if (st.status === "cancelled") return "selftest_status_cancelled";
+  if (st.status === "completed" && st.units.length > 0) {
+    if (st.units.some((u) => u.verdict === "fail" || !u.restored)) return "selftest_verdict_fail";
+    if (st.units.some((u) => u.verdict === "warn" || u.verdict === "aborted")) {
+      return "selftest_verdict_warn";
+    }
+    if (st.units.every((u) => u.verdict === "skipped")) return "selftest_verdict_skipped";
+    return "selftest_verdict_pass";
+  }
+  return null;
+}
+
+/** Map a self-test unit or step verdict to a semantic badge tone. */
+export function selfTestVerdictTone(verdict: SelfTestUnitVerdict | SelfTestStepVerdict): BadgeTone {
+  return _SELFTEST_VERDICT_TONES[verdict];
+}
+
+/** Map a self-test unit or step verdict to its localized label key. */
+export function selfTestVerdictLabelKey(
+  verdict: SelfTestUnitVerdict | SelfTestStepVerdict,
+): SystemHealthCardI18nKey {
+  return _SELFTEST_VERDICT_LABEL_KEYS[verdict];
+}
+
+/** Map a self-test step key (`low` / `medium` / `high`) to its shared preset label key. */
+export function selfTestStepLabelKey(step: SelfTestStepKey): CommonUiI18nKey {
+  return _SELFTEST_STEP_LABEL_KEYS[step];
+}
+
+/** Return the balanced target airflow in m³/h for one self-test step. */
+export function selfTestStepTargetAirflow(step: SelfTestStepKey): number {
+  return _SELFTEST_STEP_TARGETS[step];
+}
+
+/** Compute deterministic step progress and 1-based current unit index for `<progress>`. */
+export function selfTestProgress(st: Readonly<SystemHealthSelfTestPayload>): {
+  readonly completedSteps: number;
+  readonly totalSteps: number;
+  readonly currentUnitIndex: number;
+} {
+  const totalUnits = _isPositiveFinite(st.total_units) ? Math.trunc(st.total_units) : 1;
+  const totalSteps = totalUnits * _SELFTEST_STEPS_PER_UNIT;
+  const completedUnits = _isFiniteNumber(st.completed_units)
+    ? Math.max(0, Math.min(totalUnits, Math.trunc(st.completed_units)))
+    : 0;
+  const stepOffset = st.current_step ? _SELFTEST_STEP_ORDER[st.current_step] : 0;
+  const completedSteps = Math.min(
+    totalSteps,
+    completedUnits * _SELFTEST_STEPS_PER_UNIT + stepOffset,
+  );
+  const currentUnitIndex = Math.min(totalUnits, completedUnits + 1);
+  return { completedSteps, totalSteps, currentUnitIndex };
+}
+
+/** Map a known self-test skip, abort, or step detail code to its localized label key. */
+export function selfTestReasonLabelKey(
+  reason: string | null | undefined,
+): SystemHealthCardI18nKey | null {
+  if (typeof reason !== "string") return null;
+  const trimmed = reason.trim();
+  if (!trimmed) return null;
+  return _ownLookup(_SELFTEST_REASON_KEY_MAP, trimmed) ?? null;
+}
+
+/** Format an integer airflow deviation with explicit `+` / typographic `−` sign, or `""` when invalid. */
+export function formatSignedDeviation(
+  deviation: number | null | undefined,
+  lang: string | null | undefined,
+): string {
+  if (!_isFiniteNumber(deviation)) return "";
+  const rounded = Math.round(deviation) || 0;
+  if (rounded === 0) return formatInteger(0, lang);
+  if (rounded > 0) return `+${formatInteger(rounded, lang)}`;
+  return `−${formatInteger(Math.abs(rounded), lang)}`;
+}
+
+/** Return true when a completed or interrupted self-test contains warnings, failures, aborts, or restore errors. */
+export function selfTestHasIssues(
+  st: Readonly<SystemHealthSelfTestPayload> | null | undefined,
+): boolean {
+  if (!st || st.status === "running") return false;
+  return st.units.some(
+    (unit) =>
+      unit.verdict === "warn" ||
+      unit.verdict === "fail" ||
+      unit.verdict === "aborted" ||
+      !unit.restored,
+  );
 }

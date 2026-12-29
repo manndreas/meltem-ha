@@ -32,6 +32,7 @@ from homeassistant.util.yaml import dump as dump_yaml
 from .coercion import is_finite_number, is_strict_int, opt_str
 from .const import DOMAIN, profile_max_airflow
 from .coordinator import MeltemDataUpdateCoordinator
+from .diagnostics import connection_secrets, redact_error
 from .frontend.const import (
     CLIMATE_VIEW_PATH,
     CROSS_VENTILATION_VIEW_PATH,
@@ -48,6 +49,7 @@ from .units import device_display_name, loaded_coordinator
 SERVICE_SET_AIRFLOW: Final = "set_airflow"
 SERVICE_SET_CROSS_VENTILATION: Final = "set_cross_ventilation"
 SERVICE_EXPORT_DASHBOARD_CONFIG: Final = "export_dashboard_config"
+SERVICE_RUN_SELF_TEST: Final = "run_self_test"
 
 ATTR_SUPPLY_AIRFLOW: Final = "supply_airflow"
 ATTR_EXTRACT_AIRFLOW: Final = "extract_airflow"
@@ -126,6 +128,11 @@ _EXPORT_DASHBOARD_CONFIG_FIELDS: VolDictType = {
     vol.Optional(ATTR_UNIT): _bounded_service_string,
 }
 _EXPORT_DASHBOARD_CONFIG_SCHEMA: Final = vol.Schema(_EXPORT_DASHBOARD_CONFIG_FIELDS)
+
+_RUN_SELF_TEST_FIELDS: VolDictType = {
+    vol.Optional(ATTR_UNIT): _bounded_service_string,
+}
+_RUN_SELF_TEST_SCHEMA: Final = vol.Schema(_RUN_SELF_TEST_FIELDS)
 
 
 @dataclass(slots=True, frozen=True)
@@ -533,6 +540,39 @@ async def _async_handle_export_dashboard_config(
     }
 
 
+async def _async_handle_run_self_test(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
+    """Run a sequential airflow self-test on one or all configured Meltem units."""
+
+    await _async_require_admin_user(hass, call.context)
+    unit = opt_str(call.data.get(ATTR_UNIT))
+    coordinator = resolve_loaded_coordinator(hass, unit=unit)
+    if coordinator is None:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="no_valid_units",
+        )
+    room_keys: list[str] | None
+    if unit is not None:
+        room = resolve_room(hass, coordinator, unit=unit)
+        if room is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_unit_device",
+                translation_placeholders={"device": unit},
+            )
+        room_keys = [room.key]
+    else:
+        room_keys = None
+
+    snapshot = await coordinator.self_test.async_run(room_keys)
+    entry = hass.config_entries.async_get_entry(coordinator.entry_id)
+    secrets = connection_secrets(entry.data) if entry is not None else ()
+    return coordinator.self_test.serialize_for_service(
+        snapshot,
+        redact_error=lambda message: redact_error(message, secrets),
+    )
+
+
 @callback
 def async_register_services(hass: HomeAssistant) -> None:
     """Register integration-level service actions once."""
@@ -545,6 +585,9 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     async def handle_export_dashboard_config(call: ServiceCall) -> ServiceResponse:
         return await _async_handle_export_dashboard_config(hass, call)
+
+    async def handle_run_self_test(call: ServiceCall) -> ServiceResponse:
+        return await _async_handle_run_self_test(hass, call)
 
     if not hass.services.has_service(DOMAIN, SERVICE_SET_AIRFLOW):
         hass.services.async_register(
@@ -567,4 +610,12 @@ def async_register_services(hass: HomeAssistant) -> None:
             handle_export_dashboard_config,
             schema=_EXPORT_DASHBOARD_CONFIG_SCHEMA,
             supports_response=SupportsResponse.ONLY,
+        )
+    if not hass.services.has_service(DOMAIN, SERVICE_RUN_SELF_TEST):
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_RUN_SELF_TEST,
+            handle_run_self_test,
+            schema=_RUN_SELF_TEST_SCHEMA,
+            supports_response=SupportsResponse.OPTIONAL,
         )

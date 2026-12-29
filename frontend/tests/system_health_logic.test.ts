@@ -5,10 +5,21 @@ import {
   formatAgeSeconds,
   formatRelativeAge,
   formatShortDate,
+  formatSignedDeviation,
   formatWriteKeyLabel,
+  normalizeSafeGitHubIssueUrl,
   overallSystemHealth,
   partitionReadGroups,
   readGroupLabel,
+  selfTestHasIssues,
+  selfTestOverallTone,
+  selfTestProgress,
+  selfTestReasonLabelKey,
+  selfTestStepLabelKey,
+  selfTestStepTargetAirflow,
+  selfTestSummaryBadgeKey,
+  selfTestVerdictLabelKey,
+  selfTestVerdictTone,
   sortUnitsByUrgency,
   successRateTone,
   systemHealthBadgeTone,
@@ -26,6 +37,8 @@ import {
   makeSystemHealthPayload as makePayload,
   makeSystemHealthReadGroup as makeReadGroup,
   makeSystemHealthGateway,
+  makeSystemHealthSelfTest,
+  makeSystemHealthSelfTestUnit,
   makeSystemHealthUnit as makeUnit,
   makeSystemHealthWriteItem as makeWriteItem,
   TEST_NOW_ISO as NOW_ISO,
@@ -577,5 +590,249 @@ describe("system-health-logic pure helpers", () => {
     expect(formatShortDate("+275760-09-13T00:00:00.001Z", "en")).toBe("—");
     expect(formatShortDate("1970-01-01T00:00:00Z", "en")).toContain("1970");
     expect(formatShortDate(NOW_ISO, "de")).toContain("2026");
+  });
+
+  it("validates safe GitHub issue URLs and rejects unsafe or malformed values", () => {
+    const valid = "https://github.com/manndreas/meltem-ha/issues/new?template=bug_report.yml";
+    expect(normalizeSafeGitHubIssueUrl(valid)).toBe(valid);
+    expect(normalizeSafeGitHubIssueUrl(`  ${valid}  `)).toBe(valid);
+
+    expect(normalizeSafeGitHubIssueUrl(null)).toBeNull();
+    expect(normalizeSafeGitHubIssueUrl(undefined)).toBeNull();
+    expect(normalizeSafeGitHubIssueUrl("")).toBeNull();
+    expect(normalizeSafeGitHubIssueUrl("   ")).toBeNull();
+    expect(
+      normalizeSafeGitHubIssueUrl("http://github.com/manndreas/meltem-ha/issues/new"),
+    ).toBeNull();
+    expect(normalizeSafeGitHubIssueUrl("javascript:alert(1)")).toBeNull();
+    expect(normalizeSafeGitHubIssueUrl("https://evil.example/issues/new")).toBeNull();
+    expect(normalizeSafeGitHubIssueUrl("https://github.com.evil.example/issues/new")).toBeNull();
+    expect(normalizeSafeGitHubIssueUrl("https://github.com/a\\b")).toBeNull();
+    expect(normalizeSafeGitHubIssueUrl("https://github.com/a\nb")).toBeNull();
+    expect(normalizeSafeGitHubIssueUrl("https://github.com/a\x00b")).toBeNull();
+    expect(normalizeSafeGitHubIssueUrl("https://user@github.com/manndreas/meltem-ha")).toBeNull();
+    expect(
+      normalizeSafeGitHubIssueUrl("https://user:pass@github.com/manndreas/meltem-ha"),
+    ).toBeNull();
+    expect(normalizeSafeGitHubIssueUrl("https://[invalid-host")).toBeNull();
+    expect(normalizeSafeGitHubIssueUrl("https:github.com/manndreas/meltem-ha")).toBeNull();
+  });
+
+  it("classifies self-test status tones, summary badges, verdicts, steps, progress, reasons, and deviations", () => {
+    const passUnit = makeSystemHealthSelfTestUnit({ verdict: "pass", restored: true });
+    const warnUnit = makeSystemHealthSelfTestUnit({ verdict: "warn", restored: true });
+    const failUnit = makeSystemHealthSelfTestUnit({ verdict: "fail", restored: true });
+    const abortedUnit = makeSystemHealthSelfTestUnit({ verdict: "aborted", restored: true });
+    const skippedUnit = makeSystemHealthSelfTestUnit({
+      verdict: "skipped",
+      restored: true,
+      steps: [],
+      skip_reason: "unit_unavailable",
+    });
+    const unrestoredUnit = makeSystemHealthSelfTestUnit({ verdict: "pass", restored: false });
+
+    const idle = makeSystemHealthSelfTest({ status: "idle", units: [] });
+    expect(selfTestOverallTone(idle)).toBeNull();
+    expect(selfTestSummaryBadgeKey(idle)).toBeNull();
+
+    const completedEmpty = makeSystemHealthSelfTest({ status: "completed", units: [] });
+    expect(selfTestOverallTone(completedEmpty)).toBeNull();
+    expect(selfTestSummaryBadgeKey(completedEmpty)).toBeNull();
+
+    const running = makeSystemHealthSelfTest({ status: "running", units: [failUnit] });
+    expect(selfTestOverallTone(running)).toBe("info");
+    expect(selfTestSummaryBadgeKey(running)).toBe("selftest_status_running");
+
+    const failedRun = makeSystemHealthSelfTest({ status: "failed", units: [] });
+    expect(selfTestOverallTone(failedRun)).toBe("error");
+    expect(selfTestSummaryBadgeKey(failedRun)).toBe("selftest_status_failed");
+
+    const cancelledOk = makeSystemHealthSelfTest({ status: "cancelled", units: [abortedUnit] });
+    expect(selfTestOverallTone(cancelledOk)).toBe("warn");
+    expect(selfTestSummaryBadgeKey(cancelledOk)).toBe("selftest_status_cancelled");
+
+    const cancelledFail = makeSystemHealthSelfTest({ status: "cancelled", units: [failUnit] });
+    expect(selfTestOverallTone(cancelledFail)).toBe("error");
+    expect(selfTestSummaryBadgeKey(cancelledFail)).toBe("selftest_status_cancelled");
+
+    const cancelledUnrestored = makeSystemHealthSelfTest({
+      status: "cancelled",
+      units: [unrestoredUnit],
+    });
+    expect(selfTestOverallTone(cancelledUnrestored)).toBe("error");
+
+    const completedPass = makeSystemHealthSelfTest({
+      status: "completed",
+      units: [passUnit, skippedUnit],
+    });
+    expect(selfTestOverallTone(completedPass)).toBe("ok");
+    expect(selfTestSummaryBadgeKey(completedPass)).toBe("selftest_verdict_pass");
+
+    const completedAllSkipped = makeSystemHealthSelfTest({
+      status: "completed",
+      units: [skippedUnit],
+    });
+    expect(selfTestOverallTone(completedAllSkipped)).toBe("muted");
+    expect(selfTestSummaryBadgeKey(completedAllSkipped)).toBe("selftest_verdict_skipped");
+
+    const completedWarn = makeSystemHealthSelfTest({
+      status: "completed",
+      units: [passUnit, warnUnit],
+    });
+    expect(selfTestOverallTone(completedWarn)).toBe("warn");
+    expect(selfTestSummaryBadgeKey(completedWarn)).toBe("selftest_verdict_warn");
+
+    const completedAborted = makeSystemHealthSelfTest({
+      status: "completed",
+      units: [abortedUnit],
+    });
+    expect(selfTestOverallTone(completedAborted)).toBe("warn");
+    expect(selfTestSummaryBadgeKey(completedAborted)).toBe("selftest_verdict_warn");
+
+    const completedFail = makeSystemHealthSelfTest({
+      status: "completed",
+      units: [warnUnit, failUnit],
+    });
+    expect(selfTestOverallTone(completedFail)).toBe("error");
+    expect(selfTestSummaryBadgeKey(completedFail)).toBe("selftest_verdict_fail");
+
+    const completedUnrestored = makeSystemHealthSelfTest({
+      status: "completed",
+      units: [unrestoredUnit],
+    });
+    expect(selfTestOverallTone(completedUnrestored)).toBe("error");
+    expect(selfTestSummaryBadgeKey(completedUnrestored)).toBe("selftest_verdict_fail");
+
+    // Verdicts and steps
+    expect(selfTestVerdictTone("pass")).toBe("ok");
+    expect(selfTestVerdictTone("warn")).toBe("warn");
+    expect(selfTestVerdictTone("fail")).toBe("error");
+    expect(selfTestVerdictTone("aborted")).toBe("warn");
+    expect(selfTestVerdictTone("skipped")).toBe("muted");
+
+    expect(selfTestVerdictLabelKey("pass")).toBe("selftest_verdict_pass");
+    expect(selfTestVerdictLabelKey("warn")).toBe("selftest_verdict_warn");
+    expect(selfTestVerdictLabelKey("fail")).toBe("selftest_verdict_fail");
+    expect(selfTestVerdictLabelKey("aborted")).toBe("selftest_verdict_aborted");
+    expect(selfTestVerdictLabelKey("skipped")).toBe("selftest_verdict_skipped");
+
+    expect(selfTestStepLabelKey("low")).toBe("preset_low");
+    expect(selfTestStepLabelKey("medium")).toBe("preset_medium");
+    expect(selfTestStepLabelKey("high")).toBe("preset_high");
+
+    expect(selfTestStepTargetAirflow("low")).toBe(20);
+    expect(selfTestStepTargetAirflow("medium")).toBe(50);
+    expect(selfTestStepTargetAirflow("high")).toBe(80);
+
+    // Progress calculation
+    expect(
+      selfTestProgress(
+        makeSystemHealthSelfTest({
+          status: "running",
+          total_units: 2,
+          completed_units: 0,
+          current_step: null,
+        }),
+      ),
+    ).toEqual({ completedSteps: 0, totalSteps: 6, currentUnitIndex: 1 });
+    expect(
+      selfTestProgress(
+        makeSystemHealthSelfTest({
+          status: "running",
+          total_units: 2,
+          completed_units: 0,
+          current_step: "low",
+        }),
+      ),
+    ).toEqual({ completedSteps: 0, totalSteps: 6, currentUnitIndex: 1 });
+    expect(
+      selfTestProgress(
+        makeSystemHealthSelfTest({
+          status: "running",
+          total_units: 2,
+          completed_units: 0,
+          current_step: "medium",
+        }),
+      ),
+    ).toEqual({ completedSteps: 1, totalSteps: 6, currentUnitIndex: 1 });
+    expect(
+      selfTestProgress(
+        makeSystemHealthSelfTest({
+          status: "running",
+          total_units: 2,
+          completed_units: 1,
+          current_step: "high",
+        }),
+      ),
+    ).toEqual({ completedSteps: 5, totalSteps: 6, currentUnitIndex: 2 });
+    expect(
+      selfTestProgress(
+        makeSystemHealthSelfTest({
+          status: "running",
+          total_units: 2,
+          completed_units: 2,
+          current_step: null,
+        }),
+      ),
+    ).toEqual({ completedSteps: 6, totalSteps: 6, currentUnitIndex: 2 });
+    expect(
+      selfTestProgress(
+        makeSystemHealthSelfTest({
+          status: "running",
+          total_units: 0,
+          completed_units: Number.NaN,
+          current_step: null,
+        }),
+      ),
+    ).toEqual({ completedSteps: 0, totalSteps: 3, currentUnitIndex: 1 });
+
+    // Reason key lookup
+    const reasonCodes = [
+      "unit_unavailable",
+      "frost_protection_active",
+      "unit_fault_active",
+      "intensive_active",
+      "state_unknown",
+      "cancelled",
+      "write_failed",
+      "read_failed",
+      "missing_measurement",
+      "tolerance_warning",
+      "tolerance_exceeded",
+    ] as const;
+    for (const code of reasonCodes) {
+      expect(selfTestReasonLabelKey(code)).toBe(`selftest_reason_${code}`);
+    }
+    expect(selfTestReasonLabelKey("  cancelled  ")).toBe("selftest_reason_cancelled");
+    expect(selfTestReasonLabelKey("unknown_reason")).toBeNull();
+    expect(selfTestReasonLabelKey("toString")).toBeNull();
+    expect(selfTestReasonLabelKey("constructor")).toBeNull();
+    expect(selfTestReasonLabelKey("   ")).toBeNull();
+    expect(selfTestReasonLabelKey(null)).toBeNull();
+    expect(selfTestReasonLabelKey(undefined)).toBeNull();
+
+    // Signed deviations
+    expect(formatSignedDeviation(2, "en")).toBe("+2");
+    expect(formatSignedDeviation(-4, "en")).toBe("−4");
+    expect(formatSignedDeviation(0, "en")).toBe("0");
+    expect(formatSignedDeviation(-0, "de")).toBe("0");
+    expect(formatSignedDeviation(1200, "de")).toBe("+1.200");
+    expect(formatSignedDeviation(-1200, "en")).toBe("−1,200");
+    expect(formatSignedDeviation(null, "en")).toBe("");
+    expect(formatSignedDeviation(undefined, "en")).toBe("");
+    expect(formatSignedDeviation(Number.NaN, "en")).toBe("");
+    expect(formatSignedDeviation(Number.POSITIVE_INFINITY, "en")).toBe("");
+
+    // Issue detection
+    expect(selfTestHasIssues(null)).toBe(false);
+    expect(selfTestHasIssues(undefined)).toBe(false);
+    expect(selfTestHasIssues(running)).toBe(false);
+    expect(selfTestHasIssues(idle)).toBe(false);
+    expect(selfTestHasIssues(completedPass)).toBe(false);
+    expect(selfTestHasIssues(completedAllSkipped)).toBe(false);
+    expect(selfTestHasIssues(completedWarn)).toBe(true);
+    expect(selfTestHasIssues(completedAborted)).toBe(true);
+    expect(selfTestHasIssues(completedFail)).toBe(true);
+    expect(selfTestHasIssues(completedUnrestored)).toBe(true);
   });
 });

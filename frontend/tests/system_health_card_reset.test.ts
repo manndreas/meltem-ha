@@ -177,7 +177,7 @@ describe("MeltemSystemHealthCard cumulative counter reset", () => {
     mustQuery<HTMLButtonElement>(card, ".sh-reset-trigger").click();
     await card.updateComplete;
     expect(query(card, ".mv-confirm-bar")).not.toBeNull();
-    mustQuery<HTMLButtonElement>(card, ".mv-disclosure-btn").click();
+    mustQuery<HTMLButtonElement>(card, ".sh-cumulative-toggle").click();
     await card.updateComplete;
     expect(query(card, ".mv-disclosure-body")).toBeNull();
   });
@@ -283,9 +283,9 @@ describe("MeltemSystemHealthCard cumulative counter reset", () => {
     });
 
     // Collapsing disclosure clears inline reset error cleanly.
-    mustQuery<HTMLButtonElement>(card, ".mv-disclosure-btn").click();
+    mustQuery<HTMLButtonElement>(card, ".sh-cumulative-toggle").click();
     await card.updateComplete;
-    mustQuery<HTMLButtonElement>(card, ".mv-disclosure-btn").click();
+    mustQuery<HTMLButtonElement>(card, ".sh-cumulative-toggle").click();
     await card.updateComplete;
     expect(mustQuery(card, ".sh-reset-error").classList.contains("is-empty")).toBe(true);
 

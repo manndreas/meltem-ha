@@ -1140,6 +1140,35 @@ or removes the new-unit issue, and `MissingSensorIssues.restore` migrates
 legacy per-sensor issues, deletes issues of units or sensors that are no longer
 configured, and takes over the active ones until a reading decides about them.
 
+## Self-test and issue reporting
+
+- **Per-unit self-test (`self_test.py`):** `SelfTestRunner` exercises selected
+  units sequentially through balanced `20`, `50`, and `80 m³/h` targets
+  (`SELF_TEST_STEPS`, giving `30 m³/h` steps clear of the `HW-16` deadband
+  while staying within both `M-WRG-S` and `M-WRG-II` airflow limits). Each
+  preflight and settle poll uses
+  `coordinator.async_refresh_room_for_self_test`, which runs
+  `RefreshPlan.only(refresh_airflow=True, refresh_status=True)` so existing
+  `TestRequestShapes` register blocks stay unchanged. Cooperative cancellation
+  uses an `asyncio.Event` (`_cancel_event`) checked between writes and during
+  settle waits rather than cancelling an in-flight Modbus write, avoiding
+  `HW-8` staged-register frame corruption. After any write to a unit, a
+  `finally` block unconditionally restores the captured preset, sensor mode,
+  off state, or manual airflow within `SELF_TEST_RESTORE_TIMEOUT_SECONDS`
+  (`15 s`), and entry unload awaits cooperative shutdown before closing the
+  link.
+- **Prefilled GitHub issue URL (`issue_report.py`):** `build_issue_report_url`
+  builds a strictly redacted bug-report link purely from in-memory coordinator
+  state (zero Modbus I/O). `manifest.json` version and validated GitHub
+  `.../issues/new` URL are cached via `lru_cache`, while Home Assistant's
+  `installation_type` is fetched asynchronously once during setup
+  (`async_cache_installation_type`) and read synchronously from `hass.data`.
+  Unit names are replaced with deterministic anonymized labels (`Unit 1 (#2)`),
+  secrets and private names are scrubbed via `connection_secrets` and
+  `redact_error`, and URL construction applies progressive compaction plans
+  followed by a binary-search hard trim (`_hard_trim_to_limit`) to guarantee
+  the encoded URL never exceeds `MAX_ISSUE_URL_LENGTH` (`4096` characters).
+
 ## Built-in Lovelace dashboard and custom cards
 
 The integration ships a self-contained **Thin-JS / Fat-Python** Lovelace
