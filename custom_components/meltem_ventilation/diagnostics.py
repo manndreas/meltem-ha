@@ -25,6 +25,7 @@ from .models import (
     RoomConfig,
     RoomState,
 )
+from .self_test import SelfTestRunner
 from .units import unit_subentries
 from .write_confirmation import WriteConfirmations
 
@@ -408,6 +409,12 @@ def _snapshot_coordinator(
         if isinstance(confirmations, WriteConfirmations)
         else None
     )
+    self_test_runner = getattr(coordinator, "self_test", None)
+    self_test_snapshot = (
+        self_test_runner.diagnostics(redact_error=lambda message: redact_error(message, secrets))
+        if isinstance(self_test_runner, SelfTestRunner)
+        else None
+    )
     last_job_error = coordinator.last_job_error
     return {
         "last_update_success": coordinator.last_update_success,
@@ -420,6 +427,7 @@ def _snapshot_coordinator(
         "transport": transport,
         "cumulative_diagnostics": cumulative_snapshot,
         "write_confirmations": write_confirmations,
+        "self_test": self_test_snapshot,
         "last_job_error": (
             redact_error(str(last_job_error), secrets) if last_job_error is not None else None
         ),

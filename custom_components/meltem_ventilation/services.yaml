@@ -102,3 +102,15 @@ export_dashboard_config:
           entity:
             integration: meltem_ventilation
             domain: fan
+
+run_self_test:
+  fields:
+    unit:
+      required: false
+      selector:
+        device:
+          filter:
+            integration: meltem_ventilation
+          entity:
+            integration: meltem_ventilation
+            domain: fan

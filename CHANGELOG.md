@@ -46,6 +46,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     admin shortcuts.
   - **Dashboard export (`meltem_ventilation.export_dashboard_config`):** Export
     the generated dashboard or any individual view as editable YAML or JSON.
+- **Unit self-test (`meltem_ventilation.run_self_test` & System Health card):**
+  Opt-in sequential airflow test (`20 → 50 → 80 m³/h`) for one or all units
+  with tolerance checks, frost/fault/intensive safety guards, automatic state
+  restoration, and results in the System Health card and diagnostics download.
+- **Report a problem link:** Admin shortcut in the System Health card that
+  opens a prefilled GitHub bug report with redacted versions, setup, anonymized
+  unit health, and any recent self-test summary.
 - **Link supply and extract air switch:** Added a per-unit switch (off by
   default) that keeps supply and extract airflow balanced in one command when
   adjusting either fan.
@@ -81,10 +88,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   added a recorder footprint guide to [docs/DIAGNOSTICS.md](./docs/DIAGNOSTICS.md).
 - **Administrator permissions & security hardening:** Required Home Assistant
   administrator rights to change unit configuration settings, reset gateway
-  diagnostic counters, or export dashboard configuration while keeping everyday
-  ventilation controls and automations available to non-admin users, tightened
-  WebSocket and service input validation, and broadened privacy redaction in
-  diagnostics downloads (documented in [SECURITY.md](./SECURITY.md)).
+  diagnostic counters, run unit self-tests, or export dashboard configuration
+  while keeping everyday ventilation controls and automations available to
+  non-admin users, tightened WebSocket and service input validation, and
+  broadened privacy redaction in diagnostics downloads (documented in
+  [SECURITY.md](./SECURITY.md)).
 
 ### Removed
 

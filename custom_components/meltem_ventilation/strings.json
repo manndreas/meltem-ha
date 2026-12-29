@@ -609,6 +609,16 @@
           "description": "Meltem unit to export for the single room detail view (YAML calls also accept a unit name or unit key)."
         }
       }
+    },
+    "run_self_test": {
+      "name": "Run unit self-test",
+      "description": "Sequentially exercises one or all Meltem units through low, medium, and high airflow targets, verifies measured supply and extract airflows, and restores the previous operating state.",
+      "fields": {
+        "unit": {
+          "name": "Unit",
+          "description": "Optional Meltem unit to test. Omit to test all configured units sequentially (YAML calls also accept a unit name or unit key)."
+        }
+      }
     }
   },
   "exceptions": {
@@ -650,6 +660,9 @@
     },
     "partial_write_failed": {
       "message": "Could not send the command to {unit}. Already updated: {updated_units}. Check the Home Assistant log for details."
+    },
+    "self_test_already_running": {
+      "message": "A unit self-test is already running for this gateway. Wait for it to finish or cancel it first."
     }
   },
   "issues": {

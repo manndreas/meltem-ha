@@ -25,6 +25,9 @@ import type {
   SystemHealthGatewayPayload,
   SystemHealthPayload,
   SystemHealthReadGroupPayload,
+  SystemHealthSelfTestPayload,
+  SystemHealthSelfTestStepPayload,
+  SystemHealthSelfTestUnitPayload,
   SystemHealthUnitPayload,
   SystemHealthWriteItemPayload,
   UnitSettingsPayload,
@@ -860,6 +863,79 @@ export function makeSystemHealthCumulative(
   };
 }
 
+export function makeSystemHealthSelfTestStep(
+  overrides: Partial<SystemHealthSelfTestStepPayload> = {},
+): SystemHealthSelfTestStepPayload {
+  const step = overrides.step ?? "low";
+  const target = overrides.target_airflow ?? (step === "low" ? 20 : step === "medium" ? 50 : 80);
+  const supplyMeasured =
+    overrides.supply_measured === undefined ? target : overrides.supply_measured;
+  const extractMeasured =
+    overrides.extract_measured === undefined ? target : overrides.extract_measured;
+  return {
+    step,
+    target_airflow: target,
+    supply_measured: supplyMeasured,
+    extract_measured: extractMeasured,
+    supply_deviation:
+      overrides.supply_deviation !== undefined
+        ? overrides.supply_deviation
+        : supplyMeasured !== null
+          ? supplyMeasured - target
+          : null,
+    extract_deviation:
+      overrides.extract_deviation !== undefined
+        ? overrides.extract_deviation
+        : extractMeasured !== null
+          ? extractMeasured - target
+          : null,
+    settle_seconds: 5.0,
+    verdict: "pass",
+    detail: null,
+    ...overrides,
+  };
+}
+
+export function makeSystemHealthSelfTestUnit(
+  overrides: Partial<SystemHealthSelfTestUnitPayload> = {},
+): SystemHealthSelfTestUnitPayload {
+  const roomKey = overrides.room_key ?? "slave_2";
+  const slave = overrides.slave ?? parseSlaveFromKey(roomKey) ?? 2;
+  return {
+    room_key: roomKey,
+    name: "Living Room",
+    slave,
+    verdict: "pass",
+    restored: true,
+    restore_error: null,
+    skip_reason: null,
+    abort_reason: null,
+    steps: [
+      makeSystemHealthSelfTestStep({ step: "low", target_airflow: 20 }),
+      makeSystemHealthSelfTestStep({ step: "medium", target_airflow: 50 }),
+      makeSystemHealthSelfTestStep({ step: "high", target_airflow: 80 }),
+    ],
+    ...overrides,
+  };
+}
+
+export function makeSystemHealthSelfTest(
+  overrides: Partial<SystemHealthSelfTestPayload> = {},
+): SystemHealthSelfTestPayload {
+  return {
+    status: "idle",
+    can_run: true,
+    started_at: null,
+    finished_at: null,
+    current_room_key: null,
+    current_step: null,
+    completed_units: 0,
+    total_units: 0,
+    units: [],
+    ...overrides,
+  };
+}
+
 export function makeSystemHealthPayload(
   overrides: Partial<SystemHealthPayload> = {},
 ): SystemHealthPayload {
@@ -910,6 +986,9 @@ export function makeSystemHealthPayload(
     cumulative: makeSystemHealthCumulative(),
     integration_url: "/config/integrations/integration/meltem_ventilation",
     repairs_url: "/config/repairs",
+    issue_report_url:
+      "https://github.com/manndreas/meltem-ha/issues/new?template=bug_report.yml&environment=test&unit=test&diagnostics=test",
+    self_test: makeSystemHealthSelfTest(),
     ...overrides,
   };
 }

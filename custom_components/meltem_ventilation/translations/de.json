@@ -609,6 +609,16 @@
           "description": "Meltem-Gerät für den Export der Einzelraum-Detailansicht (in YAML ist auch ein Gerätename oder Geräteschlüssel zulässig)."
         }
       }
+    },
+    "run_self_test": {
+      "name": "Geräte-Selbsttest ausführen",
+      "description": "Prüft ein oder alle Meltem-Geräte nacheinander auf niedriger, mittlerer und hoher Lüftungsstufe, vergleicht die gemessenen Zu- und Abluftvolumenströme und stellt anschließend den vorherigen Betriebszustand wieder her.",
+      "fields": {
+        "unit": {
+          "name": "Gerät",
+          "description": "Optionales Meltem-Gerät für den Selbsttest. Ohne Auswahl werden alle eingerichteten Geräte nacheinander geprüft (in YAML ist auch ein Gerätename oder Geräteschlüssel zulässig)."
+        }
+      }
     }
   },
   "exceptions": {
@@ -650,6 +660,9 @@
     },
     "partial_write_failed": {
       "message": "Der Befehl konnte nicht an {unit} gesendet werden. Bereits aktualisiert: {updated_units}. Weitere Details stehen im Home-Assistant-Protokoll."
+    },
+    "self_test_already_running": {
+      "message": "Für dieses Gateway läuft bereits ein Geräte-Selbsttest. Bitte warten, bis er abgeschlossen ist, oder ihn zuerst abbrechen."
     }
   },
   "issues": {

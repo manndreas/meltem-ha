@@ -84,6 +84,7 @@ from .polling import (
     PollScheduler,
     room_needs_job,
 )
+from .self_test import SelfTestRunner
 from .units import resolve_unit_display_name
 from .write_controller import WriteController
 
@@ -347,6 +348,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         self._cumulative_diagnostic_timers = _SharedTimerListeners(
             hass, CUMULATIVE_DIAGNOSTIC_REFRESH_INTERVAL
         )
+        self.self_test = SelfTestRunner(self, on_update=self._notify_frontend_diagnostics)
         self._next_poll_delay = self._scheduler.tick_seconds
         self._cancel_poll_timer: CALLBACK_TYPE | None = None
         self._poll_running = False
@@ -624,6 +626,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             await validate()
 
     async def async_shutdown(self) -> None:
+        await self.self_test.async_shutdown()
         self._polling_stopped = True
         self._async_cancel_poll_timer()
         if self._cancel_entity_registry_listener is not None:
@@ -1055,6 +1058,18 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
     def _on_transport_failure(self) -> None:
         if (delay := self._scheduler.on_transport_failure()) is not None:
             self._async_set_next_poll_delay(delay)
+
+    async def async_refresh_room_for_self_test(self, room_key: str) -> RoomState | None:
+        """Refresh airflow, mode status, and status flags for one room under the gateway lock."""
+        room = self._rooms_by_key.get(room_key)
+        if room is None:
+            return None
+        async with self._gateway_lock:
+            await self._async_refresh_room_after_write(
+                room,
+                refresh_plan=RefreshPlan.only(refresh_airflow=True, refresh_status=True),
+            )
+            return self.safe_data.get(room_key)
 
     async def async_set_airflow(self, room_key: str, supply_level: int, extract_level: int) -> None:
         """Write explicit supply and extract airflow targets in m³/h in one commit."""

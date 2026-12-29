@@ -32,12 +32,19 @@ __all__ = [
     "HouseUnitSummaryPayload",
     "LevelSourceKind",
     "RoomOverviewPayload",
+    "SelfTestRunStatus",
+    "SelfTestStepKey",
+    "SelfTestStepVerdict",
+    "SelfTestUnitVerdict",
     "SettingFieldPayload",
     "SettingUnitKind",
     "SystemHealthCumulativeCountersPayload",
     "SystemHealthGatewayPayload",
     "SystemHealthPayload",
     "SystemHealthReadGroupPayload",
+    "SystemHealthSelfTestPayload",
+    "SystemHealthSelfTestStepPayload",
+    "SystemHealthSelfTestUnitPayload",
     "SystemHealthUnitPayload",
     "SystemHealthWriteItemPayload",
     "UnitSettingsPayload",
@@ -54,6 +61,10 @@ type HeatRecoveryStatusKind = Literal[
     "temperature_spread_too_small",
 ]
 type LevelSourceKind = Literal["pending", "target", "measured"]
+type SelfTestStepKey = Literal["low", "medium", "high"]
+type SelfTestStepVerdict = Literal["pass", "warn", "fail", "aborted"]
+type SelfTestUnitVerdict = Literal["pass", "warn", "fail", "skipped", "aborted"]
+type SelfTestRunStatus = Literal["idle", "running", "completed", "cancelled", "failed"]
 type SettingUnitKind = Literal["%", "ppm", "min"]
 type WriteStatusKind = Literal[
     "pending",
@@ -463,6 +474,48 @@ class SystemHealthCumulativeCountersPayload(TypedDict):
     entities: dict[str, str]
 
 
+class SystemHealthSelfTestStepPayload(TypedDict):
+    """Measured outcome of one self-test airflow step."""
+
+    step: SelfTestStepKey
+    target_airflow: int
+    supply_measured: int | None
+    extract_measured: int | None
+    supply_deviation: int | None
+    extract_deviation: int | None
+    settle_seconds: float
+    verdict: SelfTestStepVerdict
+    detail: str | None
+
+
+class SystemHealthSelfTestUnitPayload(TypedDict):
+    """Per-unit self-test verdict, step results, and restore status."""
+
+    room_key: str
+    name: str
+    slave: int
+    verdict: SelfTestUnitVerdict
+    restored: bool
+    restore_error: str | None
+    skip_reason: str | None
+    abort_reason: str | None
+    steps: list[SystemHealthSelfTestStepPayload]
+
+
+class SystemHealthSelfTestPayload(TypedDict):
+    """Live progress and latest report for the admin-only unit self-test."""
+
+    status: SelfTestRunStatus
+    can_run: bool
+    started_at: str | None
+    finished_at: str | None
+    current_room_key: str | None
+    current_step: SelfTestStepKey | None
+    completed_units: int
+    total_units: int
+    units: list[SystemHealthSelfTestUnitPayload]
+
+
 class SystemHealthPayload(TypedDict):
     """Gateway diagnostics, per-unit communication health, and admin quick links payload."""
 
@@ -475,3 +528,5 @@ class SystemHealthPayload(TypedDict):
     cumulative: SystemHealthCumulativeCountersPayload
     integration_url: str | None
     repairs_url: str | None
+    issue_report_url: str | None
+    self_test: SystemHealthSelfTestPayload | None

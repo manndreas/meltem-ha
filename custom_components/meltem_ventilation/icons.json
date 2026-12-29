@@ -204,6 +204,9 @@
     "export_dashboard_config": {
       "service": "mdi:file-export-outline"
     },
+    "run_self_test": {
+      "service": "mdi:check-decagram-outline"
+    },
     "set_airflow": {
       "service": "mdi:fan"
     },

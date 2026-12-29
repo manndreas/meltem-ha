@@ -26,6 +26,7 @@ from custom_components.meltem_ventilation.frontend import (
 )
 from custom_components.meltem_ventilation.frontend.const import (
     SIGNAL_FRONTEND_UPDATE,
+    WS_TYPE_CANCEL_SELF_TEST,
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CLIMATE_MATRIX,
     WS_TYPE_CROSS_VENTILATION,
@@ -33,6 +34,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
     WS_TYPE_ROOM_OVERVIEW,
+    WS_TYPE_START_SELF_TEST,
     WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
     WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
     WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
@@ -617,6 +619,8 @@ class TestWsCommandsAndSchemas:
         ws_handlers = hass.data[WS_DOMAIN]
         expected_commands = {
             WS_TYPE_DASHBOARD_CONFIG,
+            WS_TYPE_START_SELF_TEST,
+            WS_TYPE_CANCEL_SELF_TEST,
             WS_TYPE_HOUSE_OVERVIEW,
             WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
             WS_TYPE_ROOM_OVERVIEW,
@@ -644,7 +648,29 @@ class TestWsCommandsAndSchemas:
     ) -> None:
         register_ws_commands(hass)
         ws_handlers = hass.data[WS_DOMAIN]
-        seen_commands = {WS_TYPE_DASHBOARD_CONFIG}
+        seen_commands = {
+            WS_TYPE_DASHBOARD_CONFIG,
+            WS_TYPE_START_SELF_TEST,
+            WS_TYPE_CANCEL_SELF_TEST,
+        }
+
+        start_schema = ws_handlers[WS_TYPE_START_SELF_TEST][1]
+        assert (
+            start_schema(
+                {"id": 1, "type": WS_TYPE_START_SELF_TEST, "entry_id": "e1", "unit": "slave_2"}
+            )["type"]
+            == WS_TYPE_START_SELF_TEST
+        )
+        with pytest.raises(vol.Invalid):
+            start_schema({"id": 1, "type": WS_TYPE_START_SELF_TEST, "unknown": "x"})
+
+        cancel_schema = ws_handlers[WS_TYPE_CANCEL_SELF_TEST][1]
+        assert (
+            cancel_schema({"id": 1, "type": WS_TYPE_CANCEL_SELF_TEST, "entry_id": "e1"})["type"]
+            == WS_TYPE_CANCEL_SELF_TEST
+        )
+        with pytest.raises(vol.Invalid):
+            cancel_schema({"id": 1, "type": WS_TYPE_CANCEL_SELF_TEST, "unit": "slave_2"})
 
         dash_schema = ws_handlers[WS_TYPE_DASHBOARD_CONFIG][1]
         assert (

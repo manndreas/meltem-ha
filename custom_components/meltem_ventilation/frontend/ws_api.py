@@ -10,13 +10,16 @@ from typing import Any, Final
 import probatio as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from ..coercion import opt_str
+from ..self_test import SelfTestRunner
 from .const import (
     CLIMATE_VIEW_PATH,
     CROSS_VENTILATION_VIEW_PATH,
     MAINTENANCE_VIEW_PATH,
     OVERVIEW_VIEW_PATH,
+    WS_TYPE_CANCEL_SELF_TEST,
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CLIMATE_MATRIX,
     WS_TYPE_CROSS_VENTILATION,
@@ -24,6 +27,7 @@ from .const import (
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
     WS_TYPE_ROOM_OVERVIEW,
+    WS_TYPE_START_SELF_TEST,
     WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
     WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
     WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
@@ -51,6 +55,8 @@ from .widgets import (
     build_room_overview_response,
     build_system_health_response,
     build_unit_settings_response,
+    resolve_loaded_coordinator,
+    resolve_room,
 )
 
 _CLIMATE_CHART_SCOPES: Final[tuple[str, ...]] = ("room", "house")
@@ -122,6 +128,21 @@ _DASHBOARD_CONFIG_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE
         vol.Optional("view"): _VIEW_SCHEMA,
         vol.Optional("section"): _SECTION_SCHEMA,
         vol.Optional("unit"): _IDENTIFIER_SCHEMA,
+    }
+)
+
+_START_SELF_TEST_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+    {
+        vol.Required("type"): WS_TYPE_START_SELF_TEST,
+        vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
+        vol.Optional("unit"): _IDENTIFIER_SCHEMA,
+    }
+)
+
+_CANCEL_SELF_TEST_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+    {
+        vol.Required("type"): WS_TYPE_CANCEL_SELF_TEST,
+        vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
     }
 )
 
@@ -321,6 +342,85 @@ def _ws_handle_dashboard_config(
     connection.send_result(msg["id"], result)
 
 
+@websocket_api.require_admin
+@callback
+def _ws_handle_start_self_test(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Start an admin-only sequential per-unit self-test in the background."""
+
+    if not _connection_is_admin(connection):
+        connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, "Unauthorized")
+        return
+
+    entry_id = opt_str(msg.get("entry_id"))
+    unit = opt_str(msg.get("unit"))
+    coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id, unit=unit)
+    entry = (
+        hass.config_entries.async_get_entry(coordinator.entry_id)
+        if coordinator is not None
+        else None
+    )
+    runner = getattr(coordinator, "self_test", None)
+    if coordinator is None or entry is None or not isinstance(runner, SelfTestRunner):
+        connection.send_error(msg["id"], "not_loaded", "Meltem integration is not loaded")
+        return
+
+    room_keys: list[str] | None
+    if unit is not None:
+        room = resolve_room(hass, coordinator, unit=unit)
+        if room is None:
+            connection.send_error(msg["id"], "invalid_unit", "Meltem unit not found")
+            return
+        room_keys = [room.key]
+    else:
+        room_keys = None
+
+    try:
+        target_keys = runner.start_background(hass, entry, room_keys=room_keys)
+    except ServiceValidationError as err:
+        connection.send_error(msg["id"], "invalid_unit", str(err) or "Invalid unit")
+        return
+    except HomeAssistantError as err:
+        connection.send_error(
+            msg["id"],
+            "already_running",
+            str(err) or "Self-test already running",
+        )
+        return
+
+    connection.send_result(
+        msg["id"],
+        {
+            "started": True,
+            "entry_id": coordinator.entry_id,
+            "target_room_keys": list(target_keys),
+        },
+    )
+
+
+@websocket_api.require_admin
+@callback
+def _ws_handle_cancel_self_test(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Request cooperative cancellation of an active admin-only unit self-test."""
+
+    if not _connection_is_admin(connection):
+        connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, "Unauthorized")
+        return
+
+    entry_id = opt_str(msg.get("entry_id"))
+    coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id)
+    runner = getattr(coordinator, "self_test", None) if coordinator is not None else None
+    cancelled = runner.cancel() if isinstance(runner, SelfTestRunner) else False
+    connection.send_result(msg["id"], {"cancelled": cancelled})
+
+
 @callback
 def register_ws_commands(hass: HomeAssistant) -> None:
     """Register all one-shot and push-subscription Meltem WebSocket commands."""
@@ -330,6 +430,18 @@ def register_ws_commands(hass: HomeAssistant) -> None:
         WS_TYPE_DASHBOARD_CONFIG,
         _ws_handle_dashboard_config,
         _DASHBOARD_CONFIG_SCHEMA,
+    )
+    websocket_api.async_register_command(
+        hass,
+        WS_TYPE_START_SELF_TEST,
+        _ws_handle_start_self_test,
+        _START_SELF_TEST_SCHEMA,
+    )
+    websocket_api.async_register_command(
+        hass,
+        WS_TYPE_CANCEL_SELF_TEST,
+        _ws_handle_cancel_self_test,
+        _CANCEL_SELF_TEST_SCHEMA,
     )
 
     for spec in WIDGET_COMMAND_SPECS:

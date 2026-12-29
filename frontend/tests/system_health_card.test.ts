@@ -219,21 +219,25 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
     expect(metaClick.defaultPrevented).toBe(false);
 
     const footerLinks = queryAll<HTMLAnchorElement>(card, ".sh-links-footer a");
-    expect(footerLinks).toHaveLength(3);
+    expect(footerLinks).toHaveLength(4);
     footerLinks[0].click();
     expect(window.location.pathname).toBe("/config/integrations/integration/meltem_ventilation");
     footerLinks[1].click();
     expect(window.location.pathname).toBe("/config/repairs");
     footerLinks[2].click();
     expect(window.location.pathname).toBe("/config/devices/device/dev_gw");
+    expect(footerLinks[3].classList.contains("sh-report-issue-link")).toBe(true);
+    expect(footerLinks[3].getAttribute("aria-label")).toBe("Problem melden (öffnet in neuem Tab)");
     expect(nav.events).toHaveLength(5);
 
     unitSummaries[0].click();
     await card.updateComplete;
     expect(queryAll(card, ".sh-unit-details")).toHaveLength(1);
 
-    // Cumulative disclosure is hidden completely when cumulative.any_enabled is false (even for admins).
-    expect(query(card, ".mv-disclosure")).toBeNull();
+    // Cumulative disclosure is hidden completely when cumulative.any_enabled is false (even for admins),
+    // while the admin self-test disclosure stays collapsed by default.
+    expect(query(card, ".sh-cumulative-toggle")).toBeNull();
+    expect(mustQuery(card, ".sh-selftest-toggle").getAttribute("aria-expanded")).toBe("false");
   });
 
   it("handles collapsible healthy read groups, hidden admin links, and offline gateway states", async () => {
@@ -249,6 +253,8 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
             units: [makeUnit({ read_groups: manyGroups })],
             integration_url: null,
             repairs_url: null,
+            issue_report_url: null,
+            self_test: null,
             gateway: makeSystemHealthGateway({ device_url: null }),
           }),
       }),
@@ -506,6 +512,8 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
           makePayload({
             integration_url: null,
             repairs_url: null,
+            issue_report_url: null,
+            self_test: null,
             gateway: makeSystemHealthGateway({ device_url: null }),
             cumulative: makeSystemHealthCumulative(),
           }),
@@ -525,6 +533,8 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
           makePayload({
             integration_url: null,
             repairs_url: null,
+            issue_report_url: null,
+            self_test: null,
             gateway: makeSystemHealthGateway({ device_url: null }),
             cumulative: makeSystemHealthCumulative({
               any_enabled: true,
@@ -782,6 +792,8 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
       language: "de",
       integration_url: null,
       repairs_url: null,
+      issue_report_url: null,
+      self_test: null,
       gateway: makeSystemHealthGateway({ device_url: null }),
     });
     const nonAdminCard = mountHealthCard(

@@ -36,12 +36,17 @@ frontend WebSocket commands are treated as security issues as well.
   status and control day-to-day ventilation. Static asset registration exposes only
   the compiled frontend bundle (`bundle/meltem-ventilation-strategy.js` and
   `bundle/chunks/`) and never overwrites foreign Lovelace dashboards or panels.
-- All 17 `meltem_ventilation/*` WebSocket commands (1 dashboard configuration
-  command, 8 one-shot card queries, and 8 push subscriptions) are strictly read-only
-  and perform zero Modbus I/O. Inputs are validated against bounded schemas that
-  reject oversized strings, control characters, and unknown view/section/scope values.
-  Active push subscriptions are capped at `64` per WebSocket connection
-  (`too_many_subscriptions`) to bound listener fan-out.
+- All 19 `meltem_ventilation/*` WebSocket commands comprise 17 strictly
+  read-only commands (1 dashboard configuration command, 8 one-shot card
+  queries, and 8 push subscriptions) that perform zero Modbus I/O, plus 2
+  admin-only self-test control commands (`meltem_ventilation/start_self_test`
+  and `meltem_ventilation/cancel_self_test`, guarded by
+  `@websocket_api.require_admin` and fail-closed `connection.user.is_admin is
+  True` checks with bounded string schemas). All inputs are validated against
+  bounded schemas that reject oversized strings, control characters, and
+  unknown view/section/scope values. Active push subscriptions are capped at
+  `64` per WebSocket connection (`too_many_subscriptions`) to bound listener
+  fan-out.
 - `meltem_ventilation/dashboard_config` remains accessible to non-admin users so the
   built-in Lovelace sidebar strategy can render views (its payload contains no
   secrets), whereas the `meltem_ventilation.export_dashboard_config` YAML/JSON export
@@ -50,8 +55,9 @@ frontend WebSocket commands are treated as security issues as well.
   `connection.user.is_admin is True` (failing closed when missing or non-boolean) on
   every one-shot call and on every live subscription push so admin revocation takes
   effect immediately. Non-admin users never receive `/config/...` admin URLs, raw
-  redacted transport/write error strings, writable unit-setting entity IDs, or the
-  gateway diagnostic reset button entity ID.
+  redacted transport/write error strings, writable unit-setting entity IDs, the
+  gateway diagnostic reset button entity ID, or `issue_report_url` and `self_test`
+  fields in `system_health` payloads.
 
 ### Non-Admin vs. Admin Capabilities
 
@@ -70,6 +76,10 @@ frontend WebSocket commands are treated as security issues as well.
     for non-admin users
   - Exporting Lovelace dashboard YAML/JSON configuration
     (`meltem_ventilation.export_dashboard_config` in `services.py`)
+  - Running or cancelling per-unit self-tests
+    (`meltem_ventilation.run_self_test` in `services.py`, and
+    `meltem_ventilation/start_self_test` / `meltem_ventilation/cancel_self_test`
+    in `frontend/ws_api.py`)
 - **Automations & system contexts** (`context.user_id is None`) remain permitted
   for all entity and service actions so Home Assistant automations and scripts
   continue to work without requiring an interactive user context.
@@ -90,6 +100,11 @@ frontend WebSocket commands are treated as security issues as well.
   WebSocket payloads omit raw error details entirely for non-admin connections.
 - Gateway cloud/credential registers `41030..41098` on Modbus unit ID `1` are never
   read or written anywhere in the integration or diagnostics probes.
+- The prefilled **Report a problem** GitHub issue link (`issue_report.py`) uses
+  the same recursive redaction rules, anonymizes unit names (`Unit 1`, `Unit 2`,
+  ...), omits hosts, ports, serial device paths, app setup codes, gateway MAC
+  addresses, and cloud registers, and caps the encoded URL length at 4096
+  characters.
 
 ### Frontend Rendering
 

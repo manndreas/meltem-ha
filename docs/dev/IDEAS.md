@@ -42,9 +42,7 @@ and exploratory concepts.
 | --- | --- | --- | --- | --- | --- | --- |
 | **P2** | **#16** | House / Cross-vent | Cross-ventilation favorites: HA server-side `Store` sync across devices + YAML preset unification *(Stage 1 browser-local dropdown shipped)* | `M` | `Low`–`Medium` | Stage 1 shipped in Material 3 redesign; Stage 2 open; links `#10` (4) |
 | **P2** | **#19** | Automation / Docs | Ship Home Assistant automation blueprints (bathroom humidity boost, away mode, filter/fault notifications, window open → room off) | `S`–`M` | `Low` | proposal 2026-12-28; uses existing services/triggers; low-risk stepping stone before `#14` / `#3` |
-| **P2** | **#27** | Support / DX | "Report a problem" button: prefilled GitHub issue with versions and a redacted diagnostics summary | `S` | `Low` | cross-repo; kraut-control `#63` |
 | **P2** | **#30** | Building physics | DIN 1946-6 ventilation concept check: moisture protection / reduced / nominal / intensive airflow for the dwelling, coverage of the current total, air change rate per room, hint when ventilation stays below moisture protection | `S`–`M` | `Low` | advisory, read-only; formulas to be verified against the standard; planner values may be entered instead |
-| **P2** | **#33** | Diagnostics | Per-unit self-test: step through `Low`/`Medium`/`High`, check that measured airflow follows within tolerance, report, restore the previous state | `M` | `Medium` | opt-in, sequential, write pacing (`HW-2`, `HW-16`); helps `TD-16`; kraut-control `#71` |
 | **P2** | **#35** | Safety / Fire | Smoke detector coupling: a bound HA smoke/heat detector switches all units off (latched, with notification) | `S`–`M` | `Medium` | proposal 2026-12-28; hardware input `O/EGG-AUS` exists but is optional and not Modbus-visible; links `#10` (fireplace guard); kraut-control `#66` |
 | **P3** | **#17** | Maintenance | Half-year filter check reminder (DIN 1946-6: change every 6 months, at the latest after 1 year) | `S`–`M` | `Low` | derived from `41027`, no Modbus traffic; Meltem documents no filter *cleaning* |
 | **P3** | **#18** | Docs / UX | Bring small, helpful facts from the official Meltem documentation into the integration (e.g. filter change info) | `S`–`M` (open) | `Low` | idea only, not analyzed; related `#17`, `reference/` |
@@ -810,23 +808,6 @@ and exploratory concepts.
 - **Next step:** decide the sharing mechanism as part of `TD-18` /
   kraut-control `#53`; start with tokens (low risk), then primitives.
 
-### 27. "Report a problem" button with a prefilled GitHub issue
-
-- **Priority:** `P2` · **Effort:** `S` · **Risk:** `Low` · **Status:** open (cross-repo proposal 2026-12-28; counterpart: kraut-control `#63`)
-- **Idea:**
-  - A button (maintenance view, system/diagnostics card, or repairs) that
-    opens a new GitHub issue with a prefilled template: integration version,
-    HA version, installation type, connection type, unit models and firmware,
-    read-health summary, and active repairs.
-  - Points the user to the full diagnostics download for attaching.
-- **Assessment (score `B+`):**
-  - Pros: fewer round trips on issues (versions and setup are always
-    included); small effort; reuses the diagnostics data.
-  - Cons / risks: must never include personal or sensitive data in the URL
-    (room names optional, no serial paths/hosts, no gateway cloud data); URL
-    length limits (keep the summary short, attach diagnostics separately).
-- **Open questions:** Where to place it? Include room names (opt-in)?
-
 ### 28. "What's new" hint after updates
 
 - **Priority:** `P3` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open (cross-repo proposal 2026-12-28; counterpart: kraut-control `#64`)
@@ -924,28 +905,6 @@ and exploratory concepts.
     price handling; net savings depend on `#12`.
 - **Open questions:** Price entity or fixed value? Report as card, notification,
   or both?
-
-### 33. Per-unit self-test
-
-- **Priority:** `P2` · **Effort:** `M` · **Risk:** `Medium` · **Status:** open (proposal 2026-12-28; counterpart: kraut-control `#71`)
-- **Idea:**
-  - An opt-in button/service per unit (and "all units, one after another")
-    that steps through `Low`, `Medium`, and `High`, waits for the airflow to
-    settle, checks that the measured airflow (`41020`/`41021`) follows the
-    target within a tolerance, and restores the previous state afterwards.
-  - Result as a short report (per step: target, measured, deviation, verdict)
-    in the dashboard and diagnostics.
-- **Assessment (score `B+`):**
-  - Pros: detects clogged filters, fan problems, radio/write issues, and
-    regressions such as `TD-16` without the app; useful for installers and
-    for support (attach the report to issues, `#27`).
-  - Cons / risks: performs real writes over the radio link (pace them,
-    `HW-2`), measured airflow lags and may not change for small steps
-    (`HW-16`, so use large steps and settle times), must abort cleanly and
-    restore state on errors, intensive and frost protection need special
-    handling.
-- **Next step:** define tolerances and settle times from existing
-  measurements in `HARDWARE_BACKLOG.md`; prototype against the mock gateway.
 
 ### 34. Maintenance history
 

@@ -70,6 +70,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     FRONTEND_CHUNKS_STATIC_URL,
     FRONTEND_STATIC_URL,
     SIGNAL_FRONTEND_UPDATE,
+    WS_TYPE_CANCEL_SELF_TEST,
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CLIMATE_MATRIX,
     WS_TYPE_CROSS_VENTILATION,
@@ -77,6 +78,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
     WS_TYPE_ROOM_OVERVIEW,
+    WS_TYPE_START_SELF_TEST,
     WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
     WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
     WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
@@ -112,6 +114,7 @@ from custom_components.meltem_ventilation.number import (
     MeltemControlSettingNumber,
     MeltemExternalInputNumber,
 )
+from custom_components.meltem_ventilation.self_test import SelfTestRunner
 from custom_components.meltem_ventilation.services import (
     ATTR_AIRFLOW,
     ATTR_EXTRACT_AIRFLOW,
@@ -139,6 +142,7 @@ from ._frontend_helpers import (
     ws_subscribe,
 )
 from .common import (
+    FakeCoordinatorClient,
     mock_coordinator,
     patch_meltem_client,
     setup_meltem_entry,
@@ -362,13 +366,13 @@ class TestWebSocketSecuritySurface:
             with pytest.raises(vol.Invalid):
                 dash_schema({"id": 1, "type": WS_TYPE_DASHBOARD_CONFIG, "section": bad_section})
 
-    async def test_all_17_ws_commands_enforce_bounded_clean_string_schemas(
+    async def test_all_19_ws_commands_enforce_bounded_clean_string_schemas(
         self, hass: HomeAssistant
     ) -> None:
         register_ws_commands(hass)
         ws_handlers = hass.data[WS_DOMAIN]
         meltem_cmds = {cmd for cmd in ws_handlers if cmd.startswith(f"{DOMAIN}/")}
-        assert len(meltem_cmds) == 17
+        assert len(meltem_cmds) == 19
 
         # Every command rejects oversized strings and ASCII control characters in all string fields.
         for cmd in meltem_cmds:
@@ -379,6 +383,21 @@ class TestWebSocketSecuritySurface:
             for bad_entry in ("e" * 257, "e1\x00", "e1\r\n", "e1\x7f", 123, None):
                 with pytest.raises(vol.Invalid):
                     schema({"id": 1, "type": cmd, "entry_id": bad_entry})
+
+        start_schema = ws_handlers[WS_TYPE_START_SELF_TEST][1]
+        assert start_schema(
+            {"id": 1, "type": WS_TYPE_START_SELF_TEST, "entry_id": "entry-1", "unit": "slave_2"}
+        )
+        for bad_unit in ("u" * 257, "unit\x00", "unit\n", "unit\t", 123, None):
+            with pytest.raises(vol.Invalid):
+                start_schema({"id": 1, "type": WS_TYPE_START_SELF_TEST, "unit": bad_unit})
+        with pytest.raises(vol.Invalid):
+            start_schema({"id": 1, "type": WS_TYPE_START_SELF_TEST, "language": "en"})
+
+        cancel_schema = ws_handlers[WS_TYPE_CANCEL_SELF_TEST][1]
+        assert cancel_schema({"id": 1, "type": WS_TYPE_CANCEL_SELF_TEST, "entry_id": "entry-1"})
+        with pytest.raises(vol.Invalid):
+            cancel_schema({"id": 1, "type": WS_TYPE_CANCEL_SELF_TEST, "unit": "slave_2"})
 
         for spec in WIDGET_COMMAND_SPECS:
             for cmd in (spec.ws_type, spec.subscribe_type):
@@ -551,6 +570,7 @@ class TestWebSocketSecuritySurface:
             "failed",
             error="Write failed on /dev/serial/by-id/usb-meltem",
         )
+        setattr(coord, "self_test", SelfTestRunner(coord))
 
         room_conn = FakeWsConnection(is_admin=True)
         _, unsub_room = ws_subscribe(
@@ -561,6 +581,8 @@ class TestWebSocketSecuritySurface:
             hass, WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH, conn=health_conn, msg_id=11
         )
         assert room_conn.events[-1][1]["write_status_detail"] is not None
+        assert health_conn.events[-1][1]["issue_report_url"] is not None
+        assert health_conn.events[-1][1]["self_test"] is not None
         assert health_conn.events[-1][1]["units"][0]["last_room_error"] is not None
         assert any(
             g["last_error"] is not None
@@ -576,6 +598,8 @@ class TestWebSocketSecuritySurface:
         revoked_health = health_conn.events[-1][1]
         assert revoked_health["integration_url"] is None
         assert revoked_health["repairs_url"] is None
+        assert revoked_health["issue_report_url"] is None
+        assert revoked_health["self_test"] is None
         assert revoked_health["gateway"]["device_url"] is None
         assert revoked_health["gateway"]["last_job_error"] is None
         assert revoked_health["cumulative"]["reset_button_entity_id"] is None
@@ -622,11 +646,122 @@ class TestWebSocketSecuritySurface:
         )
         for cmd, params in calls:
             payload = ws_call(hass, cmd, conn=non_admin, **params)
+            if cmd == WS_TYPE_SYSTEM_HEALTH:
+                assert payload["issue_report_url"] is None
+                assert payload["self_test"] is None
             serialized = json.dumps(payload, cls=ExtendedJSONEncoder)
             assert "usb-secret-bridge" not in serialized, cmd
             assert "R00BEEF" not in serialized, cmd
             assert "/config/" not in serialized, cmd
             assert "Fatal" not in serialized, cmd
+
+    async def test_self_test_ws_commands_require_admin_and_fail_closed(
+        self, hass: HomeAssistant
+    ) -> None:
+        class _ErrorCapturingWsConnection(FakeWsConnection):
+            def __init__(self, *, user: Any) -> None:
+                super().__init__(is_admin=False)
+                self.user = user
+                self.errors: list[tuple[int, str, str]] = []
+
+            def send_error(self, msg_id: int, code: str, message: str) -> None:
+                self.errors.append((msg_id, code, message))
+
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        living_state = with_fresh_read_groups(
+            RoomState(supply_air_flow=40, extract_air_flow=40), "flow"
+        )
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living],
+            states={"slave_2": living_state},
+            transport_diag={"seconds_since_any_answer": 1.0},
+        )
+        assert isinstance(coord.client, FakeCoordinatorClient)
+        coord.client.next_read_state = RoomState(
+            supply_air_flow=40,
+            extract_air_flow=40,
+            operation_mode="manual",
+        )
+        runner = SelfTestRunner(coord, sleep=lambda _s: asyncio.sleep(60))
+        setattr(coord, "self_test", runner)
+        register_ws_commands(hass)
+        start_handler, start_schema = hass.data[WS_DOMAIN][WS_TYPE_START_SELF_TEST]
+        cancel_handler, cancel_schema = hass.data[WS_DOMAIN][WS_TYPE_CANCEL_SELF_TEST]
+
+        # Non-admin and missing-user connections are blocked by @require_admin and never mutate state.
+        for blocked_user in (SimpleNamespace(is_admin=False), None):
+            conn = _ErrorCapturingWsConnection(user=blocked_user)
+            with pytest.raises(Unauthorized):
+                start_handler(
+                    hass,
+                    conn,
+                    start_schema({"id": 1, "type": WS_TYPE_START_SELF_TEST}),
+                )
+            with pytest.raises(Unauthorized):
+                cancel_handler(
+                    hass,
+                    conn,
+                    cancel_schema({"id": 2, "type": WS_TYPE_CANCEL_SELF_TEST}),
+                )
+            assert conn.results == []
+            assert runner.is_running is False
+
+        # Non-bool truthy is_admin is rejected fail-closed by the inner _connection_is_admin guard.
+        spoofed_conn = _ErrorCapturingWsConnection(user=SimpleNamespace(is_admin="yes"))
+        start_handler(
+            hass,
+            spoofed_conn,
+            start_schema({"id": 3, "type": WS_TYPE_START_SELF_TEST}),
+        )
+        cancel_handler(
+            hass,
+            spoofed_conn,
+            cancel_schema({"id": 4, "type": WS_TYPE_CANCEL_SELF_TEST}),
+        )
+        assert spoofed_conn.results == []
+        assert spoofed_conn.errors == [
+            (3, "unauthorized", "Unauthorized"),
+            (4, "unauthorized", "Unauthorized"),
+        ]
+        assert runner.is_running is False
+
+        # Admin connection starts and cancels the self-test cleanly.
+        admin_conn = _ErrorCapturingWsConnection(user=SimpleNamespace(is_admin=True))
+        start_handler(
+            hass,
+            admin_conn,
+            start_schema({"id": 5, "type": WS_TYPE_START_SELF_TEST, "entry_id": entry.entry_id}),
+        )
+        assert admin_conn.errors == []
+        assert admin_conn.results[-1] == (
+            5,
+            {
+                "started": True,
+                "entry_id": entry.entry_id,
+                "target_room_keys": ["slave_2"],
+            },
+        )
+        assert runner.is_running is True
+
+        # Non-admin cannot cancel an active self-test started by an admin.
+        non_admin = _ErrorCapturingWsConnection(user=SimpleNamespace(is_admin=False))
+        with pytest.raises(Unauthorized):
+            cancel_handler(
+                hass,
+                non_admin,
+                cancel_schema({"id": 6, "type": WS_TYPE_CANCEL_SELF_TEST}),
+            )
+        assert runner._cancel_event.is_set() is False
+
+        cancel_handler(
+            hass,
+            admin_conn,
+            cancel_schema({"id": 7, "type": WS_TYPE_CANCEL_SELF_TEST}),
+        )
+        assert admin_conn.results[-1] == (7, {"cancelled": True})
+        assert runner._cancel_event.is_set() is True
+        await runner.async_shutdown()
 
     def test_widget_command_specs_match_builder_admin_signatures_and_fail_closed(self) -> None:
         for spec in WIDGET_COMMAND_SPECS:
