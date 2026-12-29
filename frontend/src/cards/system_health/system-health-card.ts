@@ -6,7 +6,7 @@
 
 import { html, nothing, type TemplateResult } from "lit";
 
-import { EscapeController } from "../../controllers/escape.ts";
+import { ConfirmActionController } from "../../controllers/confirm_action.ts";
 import { IntervalController } from "../../controllers/interval.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
@@ -295,7 +295,6 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     _expandedUnits: { state: true },
     _expandedReadGroups: { state: true },
     _cumulativeExpanded: { state: true },
-    _confirmReset: { state: true },
     _resetting: { state: true },
     _resetError: { state: true },
     _selfTestExpanded: { state: true },
@@ -308,7 +307,6 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   declare private _expandedUnits: ReadonlySet<string>;
   declare private _expandedReadGroups: ReadonlySet<string>;
   declare private _cumulativeExpanded: boolean;
-  declare private _confirmReset: boolean;
   declare private _resetting: boolean;
   declare private _resetError: string | null;
   declare private _selfTestExpanded: boolean;
@@ -318,7 +316,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   declare private _nowMs: number;
 
   private readonly _clock: IntervalController;
-  private readonly _escape: EscapeController;
+  private readonly _resetConfirm: ConfirmActionController<"reset_counters">;
   private readonly _toggledUnits = new Set<string>();
   private _cumulativeUserToggled = false;
   private _lastDefaultExpandDiag: boolean | undefined;
@@ -334,25 +332,6 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     }
   };
 
-  private readonly _onConfirmKeyDown = (ev: KeyboardEvent): void => {
-    if (
-      ev.key !== "Escape" ||
-      ev.defaultPrevented ||
-      ev.isComposing ||
-      ev.repeat ||
-      ev.altKey ||
-      ev.ctrlKey ||
-      ev.metaKey ||
-      ev.shiftKey ||
-      !this._confirmReset ||
-      this._resetting
-    ) {
-      return;
-    }
-    ev.preventDefault();
-    this._cancelResetConfirm();
-  };
-
   constructor() {
     super({
       subscribeType: _WS_SUB_TYPE,
@@ -362,7 +341,6 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     this._expandedUnits = new Set();
     this._expandedReadGroups = new Set();
     this._cumulativeExpanded = false;
-    this._confirmReset = false;
     this._resetting = false;
     this._resetError = null;
     this._selfTestExpanded = false;
@@ -371,7 +349,12 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     this._selfTestError = null;
     this._nowMs = Date.now();
     this._clock = new IntervalController(this);
-    this._escape = new EscapeController(this);
+    this._resetConfirm = new ConfirmActionController(this, {
+      isBusy: () => this._resetting,
+      onCancel: () => {
+        this._resetError = null;
+      },
+    });
   }
 
   public override connectedCallback(): void {
@@ -388,10 +371,6 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     this._resetTransientResetState();
     this._resetTransientSelfTestState(false);
     this._clock.stop();
-  }
-
-  protected override updated(): void {
-    this._escape.sync(this._isResetConfirmVisible(), this._onConfirmKeyDown);
   }
 
   protected override _normalizeConfig(raw: Record<string, unknown>): SystemHealthCardConfig {
@@ -414,7 +393,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       this._cumulativeExpanded = nextDefault;
       this._lastDefaultExpandDiag = nextDefault;
       if (!this._cumulativeExpanded) {
-        this._confirmReset = false;
+        this._resetConfirm.close(false);
         this._resetError = null;
       }
     }
@@ -433,9 +412,8 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   private _resetTransientResetState(): void {
     this._resetGen += 1;
     this._resetting = false;
-    this._confirmReset = false;
+    this._resetConfirm.close(false);
     this._resetError = null;
-    this._escape.stop();
   }
 
   private _resetTransientSelfTestState(resetScope: boolean): void {
@@ -448,20 +426,6 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       this._selfTestWasRunning = false;
       this._selfTestUserCollapsedWhileRunning = false;
     }
-  }
-
-  private _isResetConfirmVisible(): boolean {
-    const data = this._widget.data;
-    return Boolean(
-      this.isConnected &&
-        data?.found &&
-        data.gateway &&
-        data.cumulative.any_enabled &&
-        _hasEnabledCumulativeCounters(data.cumulative) &&
-        _cleanEntityId(data.cumulative.reset_button_entity_id) &&
-        this._cumulativeExpanded &&
-        this._confirmReset,
-    );
   }
 
   private _shouldRestoreConfirmFocus(): boolean {
@@ -548,12 +512,9 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       if (this._resetError !== null) {
         this._resetError = null;
       }
-      if (this._confirmReset) {
+      if (this._resetConfirm.isOpen) {
         const restoreFocus = this._shouldRestoreConfirmFocus();
-        this._confirmReset = false;
-        if (restoreFocus) {
-          focusShadowElement(this, ".sh-cumulative-toggle");
-        }
+        this._resetConfirm.close(restoreFocus);
       }
     }
   }
@@ -644,18 +605,18 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   private _openResetConfirm(): void {
     if (this._resetting) return;
     this._resetError = null;
-    this._confirmReset = true;
-    focusShadowElement(this, ".sh-confirm-cancel");
+    this._resetConfirm.open("reset_counters", {
+      open: ".sh-confirm-cancel",
+      returnPrimary: ".sh-reset-trigger",
+      returnFallback: ".sh-cumulative-toggle",
+    });
   }
 
   private _cancelResetConfirm(): void {
-    if (this._resetting) return;
+    if (this._resetting || !this._resetConfirm.isOpen) return;
     const restoreFocus = this._shouldRestoreConfirmFocus();
-    this._confirmReset = false;
     this._resetError = null;
-    if (restoreFocus) {
-      focusShadowElement(this, [".sh-reset-trigger", ".sh-cumulative-toggle"]);
-    }
+    this._resetConfirm.close(restoreFocus);
   }
 
   private _dismissResetError(): void {
@@ -701,7 +662,11 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     this._selfTestSubmitting = true;
     this._selfTestError = null;
     const cleanEntryId = _cleanText(entryId);
-    const msg: { type: string; entry_id?: string; unit?: string } = { type: _WS_START_SELF_TEST };
+    const lang = this._lang();
+    const msg: { type: string; entry_id?: string; unit?: string; language: string } = {
+      type: _WS_START_SELF_TEST,
+      language: lang,
+    };
     if (cleanEntryId) {
       msg.entry_id = cleanEntryId;
     }
@@ -713,7 +678,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       if (gen !== this._selfTestGen || !this.isConnected) return;
       this._selfTestExpanded = true;
       this._selfTestUserCollapsedWhileRunning = false;
-      showToast(this._t("selftest_toast_started"), { kind: "success", host: this });
+      showToast(this._t("selftest_toast_started"), { kind: "success", host: this, lang });
       if (!this._widget.isSubscribed) {
         this._widget.invalidateWatchKey();
         void this._widget.refresh();
@@ -722,7 +687,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       if (gen !== this._selfTestGen || !this.isConnected) return;
       const errMessage = extractHaErrorMessage(err, undefined, this._lang());
       this._selfTestError = errMessage;
-      showToast(errMessage, { kind: "error", host: this });
+      showToast(errMessage, { kind: "error", host: this, lang: this._lang() });
     } finally {
       if (gen === this._selfTestGen) {
         this._selfTestSubmitting = false;
@@ -737,14 +702,18 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     this._selfTestSubmitting = true;
     this._selfTestError = null;
     const cleanEntryId = _cleanText(entryId);
-    const msg: { type: string; entry_id?: string } = { type: _WS_CANCEL_SELF_TEST };
+    const lang = this._lang();
+    const msg: { type: string; entry_id?: string; language: string } = {
+      type: _WS_CANCEL_SELF_TEST,
+      language: lang,
+    };
     if (cleanEntryId) {
       msg.entry_id = cleanEntryId;
     }
     try {
       await hass.callWS(msg);
       if (gen !== this._selfTestGen || !this.isConnected) return;
-      showToast(this._t("selftest_toast_cancelled"), { kind: "info", host: this });
+      showToast(this._t("selftest_toast_cancelled"), { kind: "info", host: this, lang });
       if (!this._widget.isSubscribed) {
         this._widget.invalidateWatchKey();
         void this._widget.refresh();
@@ -753,7 +722,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       if (gen !== this._selfTestGen || !this.isConnected) return;
       const errMessage = extractHaErrorMessage(err, undefined, this._lang());
       this._selfTestError = errMessage;
-      showToast(errMessage, { kind: "error", host: this });
+      showToast(errMessage, { kind: "error", host: this, lang: this._lang() });
     } finally {
       if (gen === this._selfTestGen) {
         this._selfTestSubmitting = false;
@@ -771,15 +740,12 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       await callHaService(hass, "button", "press", {}, { entity_id: resetEntityId });
       if (gen !== this._resetGen || !this.isConnected) return;
       const restoreFocus = this._shouldRestoreConfirmFocus();
-      this._confirmReset = false;
+      this._resetConfirm.close(restoreFocus);
       this._resetError = null;
-      showToast(this._t("reset_toast"), { kind: "success", host: this });
+      showToast(this._t("reset_toast"), { kind: "success", host: this, lang: this._lang() });
       if (!this._widget.isSubscribed) {
         this._widget.invalidateWatchKey();
         void this._widget.refresh();
-      }
-      if (restoreFocus) {
-        focusShadowElement(this, [".sh-reset-trigger", ".sh-cumulative-toggle"]);
       }
     } catch (err) {
       if (gen !== this._resetGen || !this.isConnected) return;
@@ -788,8 +754,9 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       showToast(errMessage, {
         kind: "error",
         host: this,
+        lang: this._lang(),
       });
-      if (this._confirmReset && this._shouldRestoreConfirmFocus()) {
+      if (this._resetConfirm.isOpen && this._shouldRestoreConfirmFocus()) {
         focusShadowElement(this, [".sh-confirm-submit", ".sh-confirm-cancel"]);
       }
     } finally {
@@ -1440,7 +1407,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
 
   private _renderResetControl(resetEntity: string | null): TemplateResult | typeof nothing {
     if (!resetEntity) return nothing;
-    if (this._confirmReset) {
+    if (this._resetConfirm.is("reset_counters")) {
       return html`
         <div
           id="sh-reset-confirm-bar"
@@ -1448,7 +1415,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
           role="region"
           aria-label=${this._t("reset_counters_btn")}
           aria-describedby="sh-reset-confirm-prompt"
-          @keydown=${this._onConfirmKeyDown}
+          @keydown=${this._resetConfirm.handleKeydown}
         >
           <span id="sh-reset-confirm-prompt">${this._t("reset_confirm_prompt")}</span>
           <div class="mv-confirm-actions">
@@ -1874,7 +1841,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
             this._cumulativeUserToggled = true;
             this._cumulativeExpanded = !this._cumulativeExpanded;
             if (!this._cumulativeExpanded) {
-              this._confirmReset = false;
+              this._resetConfirm.close(false);
               this._resetError = null;
             }
           }}

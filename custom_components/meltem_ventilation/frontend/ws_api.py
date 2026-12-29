@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, Final
 
 import probatio as vol
@@ -13,6 +15,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from ..coercion import opt_str
+from ..i18n import normalize_language, t
 from ..self_test import SelfTestRunner
 from .const import (
     CLIMATE_VIEW_PATH,
@@ -60,6 +63,14 @@ from .widgets import (
     resolve_room,
 )
 
+_LOGGER: Final = logging.getLogger(__name__)
+_TRANSLATED_WS_EXCEPTION_KEYS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "self_test_already_running": "already_running",
+        "no_valid_units": "no_valid_units",
+        "invalid_unit_device": "invalid_unit",
+    }
+)
 _CLIMATE_CHART_SCOPES: Final[tuple[str, ...]] = ("room", "house")
 _DASHBOARD_VIEWS: Final[frozenset[str]] = frozenset(
     {
@@ -135,6 +146,7 @@ _DASHBOARD_CONFIG_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE
 _START_SELF_TEST_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
     {
         vol.Required("type"): WS_TYPE_START_SELF_TEST,
+        vol.Optional("language"): _LANGUAGE_SCHEMA,
         vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
         vol.Optional("unit"): _IDENTIFIER_SCHEMA,
     }
@@ -143,6 +155,7 @@ _START_SELF_TEST_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_
 _CANCEL_SELF_TEST_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
     {
         vol.Required("type"): WS_TYPE_CANCEL_SELF_TEST,
+        vol.Optional("language"): _LANGUAGE_SCHEMA,
         vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
     }
 )
@@ -152,6 +165,7 @@ _ACKNOWLEDGE_FILTER_CHECK_SCHEMA: Final[vol.Schema] = (
         {
             vol.Required("type"): WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
             vol.Required("unit"): _IDENTIFIER_SCHEMA,
+            vol.Optional("language"): _LANGUAGE_SCHEMA,
             vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
         }
     )
@@ -261,6 +275,52 @@ def _connection_is_admin(connection: websocket_api.ActiveConnection) -> bool:
     return getattr(getattr(connection, "user", None), "is_admin", False) is True
 
 
+def _resolve_ws_language(hass: HomeAssistant, msg: Mapping[str, Any]) -> str:
+    return normalize_language(
+        opt_str(msg.get("language")) or getattr(hass.config, "language", None)
+    )
+
+
+def _send_ws_action_error(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: Mapping[str, Any],
+    code: str,
+    *,
+    command: str,
+    err: Exception | None = None,
+) -> None:
+    """Send a localized WebSocket error without leaking unexpected internal details."""
+
+    lang = _resolve_ws_language(hass, msg)
+    msg_id: int = msg["id"]
+
+    if err is None:
+        connection.send_error(msg_id, code, t(lang, f"ws_errors.{code}"))
+        return
+
+    if isinstance(err, HomeAssistantError):
+        translation_key = opt_str(getattr(err, "translation_key", None))
+        if translation_key is not None and (
+            mapped := _TRANSLATED_WS_EXCEPTION_KEYS.get(translation_key)
+        ):
+            connection.send_error(msg_id, code, t(lang, f"ws_errors.{mapped}"))
+            return
+        raw_message = opt_str(str(err))
+        if raw_message is not None and raw_message != t("en", f"ws_errors.{code}"):
+            connection.send_error(msg_id, code, raw_message)
+            return
+        connection.send_error(msg_id, code, t(lang, f"ws_errors.{code}"))
+        return
+
+    _LOGGER.error("Unexpected error handling WebSocket command %s", command, exc_info=err)
+    connection.send_error(
+        msg_id,
+        websocket_api.ERR_UNKNOWN_ERROR,
+        t(lang, "ws_errors.unknown_error"),
+    )
+
+
 def _extract_widget_kwargs(
     spec: WidgetCommandSpec,
     msg: Mapping[str, Any],
@@ -327,6 +387,7 @@ def _make_subscribe_handler(
             build_payload=_build_payload,
             topics=spec.topics,
             scope_to_room=spec.scope_to_room,
+            language=kwargs.get("language"),
         )
 
     return _handler
@@ -364,7 +425,13 @@ def _ws_handle_start_self_test(
     """Start an admin-only sequential per-unit self-test in the background."""
 
     if not _connection_is_admin(connection):
-        connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, "Unauthorized")
+        _send_ws_action_error(
+            hass,
+            connection,
+            msg,
+            websocket_api.ERR_UNAUTHORIZED,
+            command=WS_TYPE_START_SELF_TEST,
+        )
         return
 
     entry_id = opt_str(msg.get("entry_id"))
@@ -377,14 +444,26 @@ def _ws_handle_start_self_test(
     )
     runner = getattr(coordinator, "self_test", None)
     if coordinator is None or entry is None or not isinstance(runner, SelfTestRunner):
-        connection.send_error(msg["id"], "not_loaded", "Meltem integration is not loaded")
+        _send_ws_action_error(
+            hass,
+            connection,
+            msg,
+            "not_loaded",
+            command=WS_TYPE_START_SELF_TEST,
+        )
         return
 
     room_keys: list[str] | None
     if unit is not None:
         room = resolve_room(hass, coordinator, unit=unit)
         if room is None:
-            connection.send_error(msg["id"], "invalid_unit", "Meltem unit not found")
+            _send_ws_action_error(
+                hass,
+                connection,
+                msg,
+                "invalid_unit",
+                command=WS_TYPE_START_SELF_TEST,
+            )
             return
         room_keys = [room.key]
     else:
@@ -393,13 +472,33 @@ def _ws_handle_start_self_test(
     try:
         target_keys = runner.start_background(hass, entry, room_keys=room_keys)
     except ServiceValidationError as err:
-        connection.send_error(msg["id"], "invalid_unit", str(err) or "Invalid unit")
+        _send_ws_action_error(
+            hass,
+            connection,
+            msg,
+            "invalid_unit",
+            command=WS_TYPE_START_SELF_TEST,
+            err=err,
+        )
         return
     except HomeAssistantError as err:
-        connection.send_error(
-            msg["id"],
+        _send_ws_action_error(
+            hass,
+            connection,
+            msg,
             "already_running",
-            str(err) or "Self-test already running",
+            command=WS_TYPE_START_SELF_TEST,
+            err=err,
+        )
+        return
+    except Exception as err:  # noqa: BLE001 - mapped to redacted localized WS error
+        _send_ws_action_error(
+            hass,
+            connection,
+            msg,
+            websocket_api.ERR_UNKNOWN_ERROR,
+            command=WS_TYPE_START_SELF_TEST,
+            err=err,
         )
         return
 
@@ -423,7 +522,13 @@ def _ws_handle_cancel_self_test(
     """Request cooperative cancellation of an active admin-only unit self-test."""
 
     if not _connection_is_admin(connection):
-        connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, "Unauthorized")
+        _send_ws_action_error(
+            hass,
+            connection,
+            msg,
+            websocket_api.ERR_UNAUTHORIZED,
+            command=WS_TYPE_CANCEL_SELF_TEST,
+        )
         return
 
     entry_id = opt_str(msg.get("entry_id"))
@@ -443,7 +548,13 @@ async def _ws_handle_acknowledge_filter_check(
     """Acknowledge an intermediate filter inspection reminder for one unit."""
 
     if not _connection_is_admin(connection):
-        connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, "Unauthorized")
+        _send_ws_action_error(
+            hass,
+            connection,
+            msg,
+            websocket_api.ERR_UNAUTHORIZED,
+            command=WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+        )
         return
 
     entry_id = opt_str(msg.get("entry_id"))
@@ -451,24 +562,56 @@ async def _ws_handle_acknowledge_filter_check(
     coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id, unit=unit)
     ack_fn = getattr(coordinator, "async_acknowledge_filter_check", None)
     if coordinator is None or not callable(ack_fn):
-        connection.send_error(msg["id"], "not_loaded", "Meltem integration is not loaded")
+        _send_ws_action_error(
+            hass,
+            connection,
+            msg,
+            "not_loaded",
+            command=WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+        )
         return
 
     room = resolve_room(hass, coordinator, unit=unit) if unit is not None else None
     if room is None:
-        connection.send_error(msg["id"], "invalid_unit", "Meltem unit not found")
+        _send_ws_action_error(
+            hass,
+            connection,
+            msg,
+            "invalid_unit",
+            command=WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+        )
         return
 
     try:
         ack_at = await ack_fn(room.key)
     except ServiceValidationError as err:
-        connection.send_error(msg["id"], "invalid_input", str(err) or "Invalid input")
+        _send_ws_action_error(
+            hass,
+            connection,
+            msg,
+            "invalid_input",
+            command=WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+            err=err,
+        )
         return
     except HomeAssistantError as err:
-        connection.send_error(
-            msg["id"],
+        _send_ws_action_error(
+            hass,
+            connection,
+            msg,
             "store_unavailable",
-            str(err) or "Filter maintenance store is unavailable",
+            command=WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+            err=err,
+        )
+        return
+    except Exception as err:  # noqa: BLE001 - mapped to redacted localized WS error
+        _send_ws_action_error(
+            hass,
+            connection,
+            msg,
+            websocket_api.ERR_UNKNOWN_ERROR,
+            command=WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+            err=err,
         )
         return
 

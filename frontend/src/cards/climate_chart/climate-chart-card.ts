@@ -38,6 +38,7 @@ import {
   CLIMATE_CHART_SELECT_UNIT_EVENT,
   dispatchMoreInfo,
   focusShadowElement,
+  handleRovingTabKeydown,
   normalizeTargetRef,
 } from "../shared.ts";
 import {
@@ -616,40 +617,19 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
   private _handleTabKeydown(
     ev: KeyboardEvent,
     availMetrics: readonly MeltemChartMetric[],
-    currentIdx: number,
+    currentMetric: MeltemChartMetric,
   ): void {
-    if (
-      ev.defaultPrevented ||
-      ev.isComposing ||
-      ev.altKey ||
-      ev.ctrlKey ||
-      ev.metaKey ||
-      ev.shiftKey
-    ) {
-      return;
-    }
-    const isRtl =
-      typeof getComputedStyle === "function" && getComputedStyle(this).direction === "rtl";
-    let nextIdx: number | null = null;
-    if (ev.key === "ArrowRight") {
-      nextIdx = isRtl
-        ? (currentIdx - 1 + availMetrics.length) % availMetrics.length
-        : (currentIdx + 1) % availMetrics.length;
-    } else if (ev.key === "ArrowLeft") {
-      nextIdx = isRtl
-        ? (currentIdx + 1) % availMetrics.length
-        : (currentIdx - 1 + availMetrics.length) % availMetrics.length;
-    } else if (ev.key === "Home") {
-      nextIdx = 0;
-    } else if (ev.key === "End") {
-      nextIdx = availMetrics.length - 1;
-    }
-    if (nextIdx === null) return;
-    ev.preventDefault();
-    if (nextIdx === currentIdx) return;
-    const nextMetric = availMetrics[nextIdx];
-    this._selectMetric(nextMetric);
-    focusShadowElement(this, `#mc-tab-${nextMetric}`);
+    handleRovingTabKeydown(
+      ev,
+      availMetrics,
+      currentMetric,
+      (nextMetric) => {
+        if (nextMetric === currentMetric) return;
+        this._selectMetric(nextMetric);
+        focusShadowElement(this, `#mc-tab-${nextMetric}`);
+      },
+      { dirElement: this },
+    );
   }
 
   private _selectTarget(val: string): void {
@@ -746,7 +726,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
         role="tablist"
         aria-label=${text.t("metric_tabs_aria")}
       >
-        ${availMetrics.map((m, idx) => {
+        ${availMetrics.map((m) => {
           const active = m === selectedMetric;
           const summary = computeTabLiveSummary({
             metric: m,
@@ -767,7 +747,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
               class="mc-tab ${active ? "is-active" : ""}"
               style="--mc-accent:${METRIC_COLORS[m]}"
               @click=${() => this._selectMetric(m)}
-              @keydown=${(ev: KeyboardEvent) => this._handleTabKeydown(ev, availMetrics, idx)}
+              @keydown=${(ev: KeyboardEvent) => this._handleTabKeydown(ev, availMetrics, m)}
             >
               <span class="mc-tab-label">
                 <ha-icon icon=${METRIC_ICONS[m]} aria-hidden="true"></ha-icon>

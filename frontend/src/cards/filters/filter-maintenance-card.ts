@@ -51,6 +51,8 @@ import {
   type ChipTone,
   canNavigateRoom,
   dispatchMoreInfo,
+  focusShadowElement,
+  handleRovingTabKeydown,
   handleSpaLinkClick,
   resolveRoomHref,
   tCard,
@@ -334,30 +336,17 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     guides: readonly FilterReferenceGuidePayload[],
     activeSeries: UnitSeriesKind,
   ): void {
-    if (ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey || guides.length < 2) return;
-    const currentIdx = guides.findIndex((g) => g.series === activeSeries);
-    if (currentIdx < 0) return;
-
-    const isRtl = this.matches(":dir(rtl)");
-    let nextIdx: number | null = null;
-    if (ev.key === "ArrowRight") {
-      nextIdx = (currentIdx + (isRtl ? -1 : 1) + guides.length) % guides.length;
-    } else if (ev.key === "ArrowLeft") {
-      nextIdx = (currentIdx + (isRtl ? 1 : -1) + guides.length) % guides.length;
-    } else if (ev.key === "Home") {
-      nextIdx = 0;
-    } else if (ev.key === "End") {
-      nextIdx = guides.length - 1;
-    }
-    if (nextIdx === null) return;
-
-    ev.preventDefault();
-    const nextSeries = guides[nextIdx].series;
-    this._selectGuideSeries(nextSeries);
-    const tabId = `fm-${this._instanceId}-guide-tab-${nextSeries}`;
-    void this.updateComplete.then(() => {
-      this.shadowRoot?.getElementById(tabId)?.focus();
-    });
+    if (guides.length < 2) return;
+    handleRovingTabKeydown(
+      ev,
+      guides.map((g) => g.series),
+      activeSeries,
+      (nextSeries) => {
+        this._selectGuideSeries(nextSeries);
+        focusShadowElement(this, `#fm-${this._instanceId}-guide-tab-${nextSeries}`);
+      },
+      { dirElement: this },
+    );
   }
 
   private async _handleAcknowledgeCheck(
@@ -366,12 +355,13 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
   ): Promise<void> {
     if (this._ackBusyUnits.has(item.unit_key)) return;
     const hass = this._widget.hass;
+    const lang = this._lang();
     if (typeof hass?.callWS !== "function") {
       const errorText = this._t("filter_check_ack_error", {
         reason: this._common("unavailable"),
       });
       this._setRowError(item.unit_key, errorText);
-      showToast(errorText, { host: this, kind: "error" });
+      showToast(errorText, { host: this, kind: "error", lang });
       return;
     }
 
@@ -381,6 +371,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
       const msg: HassWebSocketMessage = {
         type: _WS_ACK_CHECK_TYPE,
         unit: item.unit_key,
+        language: lang,
       };
       const entryId = data.entry_id?.trim();
       if (entryId) msg.entry_id = entryId;
@@ -395,7 +386,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
       const unitName = item.name.trim() || item.unit_key;
       const toastText = this._t("filter_check_ack_toast", { unit: unitName });
       this._statusAnnouncement = toastText;
-      showToast(toastText, { host: this, kind: "success" });
+      showToast(toastText, { host: this, kind: "success", lang });
 
       if (!this._widget.isSubscribed) {
         void this._widget.refresh();
@@ -405,7 +396,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
       const reason = extractHaErrorMessage(err, undefined, this._lang());
       const errorText = this._t("filter_check_ack_error", { reason });
       this._setRowError(item.unit_key, errorText);
-      showToast(errorText, { host: this, kind: "error" });
+      showToast(errorText, { host: this, kind: "error", lang: this._lang() });
     } finally {
       if (this.isConnected) {
         this._setAckBusy(item.unit_key, false);

@@ -1,6 +1,7 @@
 /**
  * Reusable Lit `ReactiveController` owning one `setInterval` handle
- * with optional tab-visibility throttling and resume callbacks.
+ * with optional tab-visibility throttling, safe async invocation,
+ * generation-guarded ticks, and reconnect persistence.
  */
 
 import type { ReactiveController, ReactiveControllerHost } from "lit";
@@ -8,7 +9,7 @@ import type { ReactiveController, ReactiveControllerHost } from "lit";
 import { unrefTimer } from "../shared/timer.ts";
 
 /** Maximum signed 32-bit delay (ms) accepted by `setInterval` without overflowing to 1 ms. */
-const _MAX_INTERVAL_MS = 2_147_483_647;
+export const MAX_INTERVAL_MS = 2_147_483_647;
 
 export type IntervalHost = ReactiveControllerHost & {
   readonly isConnected?: boolean;
@@ -26,19 +27,31 @@ function _isDocumentHidden(doc: Document | null): boolean {
   return doc !== null && (Boolean(doc.hidden) || doc.visibilityState === "hidden");
 }
 
+function _isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "then" in value &&
+    typeof (value as { then: unknown }).then === "function"
+  );
+}
+
 export class IntervalController implements ReactiveController {
   private readonly _host: IntervalHost;
   private _id: ReturnType<typeof setInterval> | null = null;
+  private _gen = 0;
   private _ms = 0;
   private _callback: (() => void) | null = null;
   private _pauseWhenHidden = false;
   private _onVisible: (() => void) | null = null;
   private _listeningDoc: Document | null = null;
   private _connected: boolean;
+  private _observeHostConnected: boolean;
 
   constructor(host: IntervalHost) {
     this._host = host;
     this._connected = typeof host.isConnected === "boolean" ? host.isConnected : true;
+    this._observeHostConnected = host.isConnected === true;
     host.addController(this);
   }
 
@@ -52,9 +65,26 @@ export class IntervalController implements ReactiveController {
     return this._id !== null ? this._ms : 0;
   }
 
+  private _isHostConnected(): boolean {
+    return this._connected && (!this._observeHostConnected || this._host.isConnected !== false);
+  }
+
+  private _invoke(fn: () => void): void {
+    const result: unknown = (fn as () => unknown)();
+    // Swallow rejected async callbacks so transient tick failures never surface as
+    // unhandled rejections; synchronous throws still propagate to the caller/runtime.
+    if (_isPromiseLike(result)) {
+      void Promise.resolve(result).catch(() => undefined);
+    }
+  }
+
   private readonly _handleVisibilityChange = (): void => {
-    if (!_isDocumentHidden(this._listeningDoc)) {
-      this._onVisible?.();
+    if (!this._isHostConnected()) {
+      this._pauseForDisconnect();
+      return;
+    }
+    if (!_isDocumentHidden(this._listeningDoc) && this._onVisible) {
+      this._invoke(this._onVisible);
     }
   };
 
@@ -63,6 +93,7 @@ export class IntervalController implements ReactiveController {
   }
 
   private _clearTimer(): void {
+    this._gen += 1;
     if (this._id !== null) {
       clearInterval(this._id);
       this._id = null;
@@ -74,6 +105,11 @@ export class IntervalController implements ReactiveController {
     if (!doc) return;
     this._listeningDoc = null;
     doc.removeEventListener("visibilitychange", this._handleVisibilityChange);
+  }
+
+  private _pauseForDisconnect(): void {
+    this._clearTimer();
+    this._detachVisibilityListener();
   }
 
   private _syncVisibilityListener(): void {
@@ -89,12 +125,23 @@ export class IntervalController implements ReactiveController {
   }
 
   private _startTimer(): void {
+    const gen = ++this._gen;
     this._id = unrefTimer(
       setInterval(() => {
+        if (gen !== this._gen) {
+          return;
+        }
+        if (!this._isHostConnected()) {
+          this._pauseForDisconnect();
+          return;
+        }
         if (this._pauseWhenHidden && _isDocumentHidden(this._resolveDocument())) {
           return;
         }
-        this._callback?.();
+        const cb = this._callback;
+        if (cb) {
+          this._invoke(cb);
+        }
       }, this._ms),
     );
   }
@@ -111,7 +158,7 @@ export class IntervalController implements ReactiveController {
       this.stop();
       return;
     }
-    const effectiveMs = Math.min(ms, _MAX_INTERVAL_MS);
+    const effectiveMs = Math.min(ms, MAX_INTERVAL_MS);
     const pauseWhenHidden = options?.pauseWhenHidden ?? false;
     const onVisible = options?.onVisible ?? null;
 
@@ -121,7 +168,8 @@ export class IntervalController implements ReactiveController {
     this._pauseWhenHidden = pauseWhenHidden;
     this._onVisible = onVisible;
 
-    if (!this._connected) {
+    if (!this._isHostConnected()) {
+      this._pauseForDisconnect();
       return;
     }
     if (this._id === null || !samePeriod) {
@@ -143,6 +191,7 @@ export class IntervalController implements ReactiveController {
 
   hostConnected(): void {
     this._connected = true;
+    this._observeHostConnected = this._host.isConnected === true;
     if (this._callback) {
       if (this._id === null) {
         this._startTimer();
@@ -153,7 +202,7 @@ export class IntervalController implements ReactiveController {
 
   hostDisconnected(): void {
     this._connected = false;
-    this._clearTimer();
-    this._detachVisibilityListener();
+    this._observeHostConnected = false;
+    this._pauseForDisconnect();
   }
 }

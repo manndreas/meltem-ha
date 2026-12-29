@@ -23,10 +23,12 @@ import {
   MeltemDashboardStrategy,
   MeltemSectionStrategy,
   MeltemViewStrategy,
+  sanitizeMarkdownErrorText,
 } from "../src/strategy.ts";
 import {
   dismissFallbackToast,
   type HassNotificationDetail,
+  MAX_TOAST_DURATION_MS,
   showToast,
   type ToastOptions,
 } from "../src/toast.ts";
@@ -84,12 +86,35 @@ describe("registry, toast, strategies & card metadata", () => {
       expect(window.customCards).toHaveLength(2);
 
       // Recovers when a third-party script leaves `window.customCards` as a non-array
-      // or inserts nullish / malformed entries into the shared array.
+      // or inserts nullish / malformed / duplicate entries into the shared array.
+      const readCustomCards = () => window.customCards;
       (window as unknown as { customCards: unknown }).customCards = { broken: true };
       registerCustomCard(card);
-      expect(window.customCards).toEqual([card]);
+      expect(readCustomCards()).toEqual([card]);
+      expect(readCustomCards()?.[0]).not.toBe(card);
 
-      const mixedEntries = [null, undefined, {}, card] as unknown as NonNullable<
+      // Shallow copy preserves live getters (such as localized card metadata) while isolating caller mutations.
+      let dynamicName = "Dynamic EN";
+      const getterCard = {
+        type: "meltem-getter-card",
+        get name() {
+          return dynamicName;
+        },
+        description: "Desc",
+      };
+      registerCustomCard(getterCard);
+      const registeredGetter = readCustomCards()?.find((c) => c.type === "meltem-getter-card");
+      expect(registeredGetter).not.toBe(getterCard);
+      expect(registeredGetter?.name).toBe("Dynamic EN");
+      dynamicName = "Dynamic DE";
+      expect(registeredGetter?.name).toBe("Dynamic DE");
+
+      // Ignores blank card types and prunes duplicate entries with the same type.
+      const countBeforeBlank = readCustomCards()?.length ?? 0;
+      registerCustomCard({ type: "   ", name: "Blank", description: "Blank" });
+      expect(readCustomCards()).toHaveLength(countBeforeBlank);
+
+      const mixedEntries = [null, undefined, {}, card, { ...card }] as unknown as NonNullable<
         typeof window.customCards
       >;
       window.customCards = mixedEntries;
@@ -97,7 +122,18 @@ describe("registry, toast, strategies & card metadata", () => {
       registerCustomCard(card2);
       expect(window.customCards).toBe(mixedEntries);
       expect(window.customCards).toHaveLength(5);
-      expect(window.customCards[4]).toBe(card2);
+      expect(window.customCards[4]).toEqual(card2);
+      expect(window.customCards[4]).not.toBe(card2);
+
+      // Defensively skips malformed customElements globals without throwing.
+      vi.stubGlobal("customElements", { get: "not-a-fn", define: null });
+      try {
+        expect(() =>
+          defineElementOnce("mv-corrupt-registry", class extends HTMLElement {}),
+        ).not.toThrow();
+      } finally {
+        vi.unstubAllGlobals();
+      }
     } finally {
       if (prevCustomCards === undefined) {
         delete window.customCards;
@@ -428,6 +464,64 @@ describe("registry, toast, strategies & card metadata", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+
+    // 32-bit timer clamp, invalid kind fallback, DE/EN aria-labels, and re-entrancy guard.
+    vi.useFakeTimers();
+    const clampTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    try {
+      showToast("Clamped German", {
+        durationMs: 3_000_000_000,
+        kind: "bogus" as unknown as ToastOptions["kind"],
+        lang: "de",
+      });
+      const clampedToast = document.getElementById("mv-fallback-toast");
+      const liveRegion = document.getElementById("mv-fallback-toast-live");
+      expect(clampedToast?.className).toContain("is-info");
+      expect(liveRegion?.getAttribute("aria-label")).toBe("Benachrichtigungen");
+      expect(
+        clampedToast?.querySelector(".mv-fallback-toast-close")?.getAttribute("aria-label"),
+      ).toBe("Schließen");
+      expect(clampTimeoutSpy).toHaveBeenLastCalledWith(expect.any(Function), MAX_TOAST_DURATION_MS);
+
+      // Explicit English label overrides German documentElement.lang.
+      const prevDocLang = document.documentElement.lang;
+      document.documentElement.lang = "de";
+      try {
+        showToast("English toast", { lang: "en", durationMs: 0 });
+        expect(liveRegion?.getAttribute("aria-label")).toBe("Notifications");
+        expect(
+          document
+            .querySelector("#mv-fallback-toast .mv-fallback-toast-close")
+            ?.getAttribute("aria-label"),
+        ).toBe("Close");
+
+        // Fallback picks up German from document.documentElement.lang when opts.lang is omitted.
+        showToast("Doc German", { durationMs: 0 });
+        expect(liveRegion?.getAttribute("aria-label")).toBe("Benachrichtigungen");
+      } finally {
+        document.documentElement.lang = prevDocLang;
+      }
+
+      // Re-entrant showToast inside a hass-notification listener wins over the outer call.
+      let reentered = false;
+      const reentrantListener = (): void => {
+        if (!reentered) {
+          reentered = true;
+          showToast("Inner wins", { durationMs: 0 });
+        }
+      };
+      window.addEventListener("hass-notification", reentrantListener);
+      try {
+        showToast("Outer loses", { durationMs: 0 });
+        expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Inner wins");
+      } finally {
+        window.removeEventListener("hass-notification", reentrantListener);
+      }
+      dismissFallbackToast();
+    } finally {
+      clampTimeoutSpy.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("generates dashboard, view, and section strategies over WebSocket", async () => {
@@ -445,7 +539,9 @@ describe("registry, toast, strategies & card metadata", () => {
         icon: "mdi:air-filter",
         path: "overview",
         echo: msg,
-        views: [],
+        views: [{ type: "sections", title: "Overview", sections: [] }],
+        sections: [{ type: "grid", cards: [] }],
+        cards: [{ type: "markdown", content: "ok" }],
       }),
     );
     const hass = makeMockHass({ language: "de", callWS });
@@ -606,6 +702,7 @@ describe("registry, toast, strategies & card metadata", () => {
     for (const invalidSpan of [
       0,
       -1,
+      5,
       1.5,
       Number.NaN,
       Number.POSITIVE_INFINITY,
@@ -615,35 +712,114 @@ describe("registry, toast, strategies & card metadata", () => {
       const res = await MeltemSectionStrategy.generate({ column_span: invalidSpan }, hass);
       expect(res.column_span).toBeUndefined();
     }
+    const secFour = await MeltemSectionStrategy.generate({ column_span: 4 }, hass);
+    expect(secFour.column_span).toBe(4);
     const secNull = await MeltemSectionStrategy.generate(null, hass);
     expect(secNull.column_span).toBeUndefined();
 
-    // Error handling: missing hass/callWS, rejecting callWS, and malformed WS payloads.
-    await expect(
-      MeltemDashboardStrategy.generate(undefined, null as unknown as HomeAssistant),
-    ).rejects.toThrow(/callWS/);
-    await expect(
-      MeltemViewStrategy.generate(undefined, {} as unknown as HomeAssistant),
-    ).rejects.toThrow(/callWS/);
-    const wsError = new Error("WS disconnected");
-    await expect(
-      MeltemSectionStrategy.generate(
-        undefined,
-        makeMockHass({
-          callWS: mockCallWS(async () => {
-            throw wsError;
-          }),
+    // Backend out-of-range column_span is stripped cleanly.
+    const badBackendSpanSec = await MeltemSectionStrategy.generate(
+      undefined,
+      makeMockHass({
+        callWS: mockCallWS(async () => ({ cards: [], column_span: 9 })),
+      }),
+    );
+    expect(badBackendSpanSec.column_span).toBeUndefined();
+
+    // Error resilience: missing callWS, WS errors, and malformed payloads return localized DE/EN fallback configs.
+    const dashNoWsEn = await MeltemDashboardStrategy.generate(
+      { title: "My Meltem", language: "en" },
+      null as unknown as HomeAssistant,
+    );
+    expect(dashNoWsEn.title).toBe("My Meltem");
+    const dashNoWsViews = dashNoWsEn.views as Array<{
+      sections: Array<{ cards: Array<{ content: string }> }>;
+    }>;
+    expect(dashNoWsViews).toHaveLength(1);
+    expect(dashNoWsViews[0].sections[0].cards[0].content).toContain(
+      "Dashboard could not be loaded.",
+    );
+    expect(dashNoWsViews[0].sections[0].cards[0].content).toContain("WebSocket API is unavailable");
+
+    const viewNoWsDe = await MeltemViewStrategy.generate(
+      { language: "de", path: "overview", icon: "mdi:fan" },
+      {} as unknown as HomeAssistant,
+    );
+    expect(viewNoWsDe.title).toBe("Meltem Lüftung");
+    expect(viewNoWsDe.path).toBe("overview");
+    expect(viewNoWsDe.icon).toBe("mdi:fan");
+    const viewNoWsSections = viewNoWsDe.sections as Array<{ cards: Array<{ content: string }> }>;
+    expect(viewNoWsSections[0].cards[0].content).toContain("Ansicht konnte nicht geladen werden.");
+    expect(viewNoWsSections[0].cards[0].content).toContain("WebSocket-API ist nicht verfügbar");
+
+    // WS error with Jinja2, HTML, Markdown, and auto-link payloads is escaped inside Markdown fallback card.
+    const maliciousErr = new Error(
+      "Bad {{ states('sensor.secret') }} {% set x=1 %} {# c #} <img src=x> [a](https://evil.test) www.evil.test",
+    );
+    const secErrDe = await MeltemSectionStrategy.generate(
+      { language: "de", column_span: 2 },
+      makeMockHass({
+        callWS: mockCallWS(async () => {
+          throw maliciousErr;
         }),
-      ),
-    ).rejects.toBe(wsError);
-    for (const badPayload of [null, "not-an-object", ["unexpected"]]) {
-      await expect(
-        MeltemDashboardStrategy.generate(
-          undefined,
-          makeMockHass({ callWS: mockCallWS(async () => badPayload) }),
-        ),
-      ).rejects.toThrow(/Invalid response/);
+      }),
+    );
+    expect(secErrDe.column_span).toBe(2);
+    const secErrCards = secErrDe.cards as Array<{ type: string; content: string }>;
+    expect(secErrCards[0].type).toBe("markdown");
+    expect(secErrCards[0].content).toContain("Abschnitt konnte nicht geladen werden.");
+    expect(secErrCards[0].content).not.toContain("{{");
+    expect(secErrCards[0].content).not.toContain("{%");
+    expect(secErrCards[0].content).not.toContain("{#");
+    expect(secErrCards[0].content).not.toContain("<img");
+    expect(secErrCards[0].content).not.toContain("https://");
+    expect(secErrCards[0].content).not.toContain("www.evil.test");
+    expect(secErrCards[0].content).toContain("&#123;&#123;");
+    expect(secErrCards[0].content).toContain("&#123;&#37;");
+    expect(secErrCards[0].content).toContain("&#123;&#35;");
+
+    // sanitizeMarkdownErrorText collapses control chars, truncates overlong lines, and falls back when empty.
+    expect(sanitizeMarkdownErrorText("  \u0000\n\t  ", "Fallback")).toBe("Fallback");
+    const longSanitized = sanitizeMarkdownErrorText("a".repeat(300), "Fallback");
+    expect(longSanitized.endsWith("…")).toBe(true);
+    expect(longSanitized.length).toBeLessThanOrEqual(241);
+
+    // Malformed payloads (non-object, empty/invalid views, missing sections/cards) yield fallback views/sections.
+    for (const badPayload of [
+      null,
+      "not-an-object",
+      ["unexpected"],
+      { title: "Bad", views: [] },
+      { title: "Bad", views: [null] },
+      { title: "Bad" },
+    ]) {
+      const fallbackDash = await MeltemDashboardStrategy.generate(
+        { language: "en" },
+        makeMockHass({ callWS: mockCallWS(async () => badPayload) }),
+      );
+      const fbViews = fallbackDash.views as Array<{
+        sections: Array<{ cards: Array<{ content: string }> }>;
+      }>;
+      expect(fbViews).toHaveLength(1);
+      expect(fbViews[0].sections[0].cards[0].content).toContain("invalid configuration");
     }
+
+    const fallbackViewDe = await MeltemViewStrategy.generate(
+      { language: "de" },
+      makeMockHass({ callWS: mockCallWS(async () => ({ title: "Broken View" })) }),
+    );
+    expect(fallbackViewDe.title).toBe("Broken View");
+    expect(
+      (fallbackViewDe.sections as Array<{ cards: Array<{ content: string }> }>)[0].cards[0].content,
+    ).toContain("Ungültige Konfiguration");
+
+    const fallbackSecEn = await MeltemSectionStrategy.generate(
+      { language: "en" },
+      makeMockHass({ callWS: mockCallWS(async () => ({ type: "grid" })) }),
+    );
+    expect((fallbackSecEn.cards as Array<{ content: string }>)[0].content).toContain(
+      "invalid configuration",
+    );
   });
 
   it("verifies static metadata, config forms (EN/DE), and default sizes across all 9 cards", () => {

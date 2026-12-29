@@ -39,6 +39,17 @@
     "value_on": "Ein",
     "value_off": "Aus"
   },
+  "ws_errors": {
+    "unauthorized": "Nicht autorisiert",
+    "not_loaded": "Die Meltem-Integration ist nicht geladen",
+    "invalid_unit": "Meltem-Gerät nicht gefunden",
+    "no_valid_units": "Keine gültigen Meltem-Geräte eingerichtet",
+    "invalid_input": "Ungültige Eingabe",
+    "already_running": "Selbsttest läuft bereits",
+    "store_unavailable": "Filterwartungsspeicher ist nicht verfügbar",
+    "too_many_subscriptions": "Maximale Anzahl an Meltem-Abonnements pro Verbindung erreicht",
+    "unknown_error": "Unbekannter Fehler"
+  },
   "format": {
     "percent": "{value} %"
   },

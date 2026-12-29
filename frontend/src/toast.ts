@@ -4,9 +4,11 @@
  * Primarily dispatches Home Assistant's native `hass-notification` event so
  * confirmations appear in HA's own snackbar. Outside HA's shell, renders an
  * accessible floating fallback toast inside a persistent live-region container
- * with hover/focus pause and an explicit close button.
+ * with hover/focus pause, 32-bit clamped timers, re-entrancy guards, and an
+ * explicit localized close button.
  */
 
+import { detectLang, isGermanLang } from "./shared/format.ts";
 import { unrefTimer } from "./shared/timer.ts";
 
 export type ToastKind = "info" | "success" | "warning" | "error";
@@ -16,6 +18,7 @@ export interface ToastOptions {
   host?: EventTarget | null;
   kind?: ToastKind;
   disableFallback?: boolean;
+  lang?: string | null;
 }
 
 export interface HassNotificationDetail {
@@ -24,6 +27,8 @@ export interface HassNotificationDetail {
 }
 
 const DEFAULT_TOAST_DURATION_MS = 4000;
+/** Maximum signed 32-bit timer delay in ms so `setTimeout` never overflows to 1 ms. */
+export const MAX_TOAST_DURATION_MS = 2_147_483_647;
 const MIN_RESUME_DISMISS_MS = 1000;
 const FALLBACK_TOAST_LIVE_ID = "mv-fallback-toast-live";
 const FALLBACK_TOAST_ID = "mv-fallback-toast";
@@ -46,6 +51,23 @@ const TOAST_ACCENTS: Readonly<Record<ToastKind, string>> = {
 let _fallbackTimer: ReturnType<typeof setTimeout> | null = null;
 let _activeToastEl: HTMLDivElement | null = null;
 let _cleanupKeydown: (() => void) | null = null;
+let _toastGeneration = 0;
+
+function _resolveToastKind(kind: unknown): ToastKind {
+  if (typeof kind === "string" && Object.hasOwn(TOAST_ACCENTS, kind)) {
+    return kind as ToastKind;
+  }
+  return "info";
+}
+
+function _resolveToastIsGerman(doc: Document | null, explicitLang?: string | null): boolean {
+  const cleanExplicit = typeof explicitLang === "string" ? explicitLang.trim() : "";
+  if (cleanExplicit) return isGermanLang(cleanExplicit);
+  const docLang =
+    typeof doc?.documentElement?.lang === "string" ? doc.documentElement.lang.trim() : "";
+  if (docLang) return isGermanLang(docLang);
+  return isGermanLang(detectLang(undefined, undefined, undefined, { includeBrowser: true }));
+}
 
 function _isNode(target: EventTarget): target is Node {
   const candidate = target as Partial<Node>;
@@ -79,14 +101,17 @@ function _hasHomeAssistantShell(doc: Document | null): boolean {
   return false;
 }
 
-function _ensureFallbackLiveContainer(doc: Document, isError: boolean): HTMLDivElement {
+function _ensureFallbackLiveContainer(
+  doc: Document,
+  isError: boolean,
+  isGerman: boolean,
+): HTMLDivElement {
   let container = doc.getElementById(FALLBACK_TOAST_LIVE_ID) as HTMLDivElement | null;
   if (!container) {
     container = doc.createElement("div");
     container.id = FALLBACK_TOAST_LIVE_ID;
     container.className = "mv-fallback-toast-live";
     container.setAttribute("role", "region");
-    container.setAttribute("aria-label", "Notifications");
     container.setAttribute("aria-atomic", "true");
     container.style.cssText = [
       "position: fixed",
@@ -99,15 +124,20 @@ function _ensureFallbackLiveContainer(doc: Document, isError: boolean): HTMLDivE
     ].join("; ");
     doc.body.appendChild(container);
   }
+  container.setAttribute("aria-label", isGerman ? "Benachrichtigungen" : "Notifications");
   container.setAttribute("aria-live", isError ? "assertive" : "polite");
   return container;
 }
 
-function _createCloseButton(doc: Document, onDismiss: () => void): HTMLButtonElement {
+function _createCloseButton(
+  doc: Document,
+  isGerman: boolean,
+  onDismiss: () => void,
+): HTMLButtonElement {
   const btn = doc.createElement("button");
   btn.type = "button";
   btn.className = "mv-fallback-toast-close";
-  btn.setAttribute("aria-label", "Close");
+  btn.setAttribute("aria-label", isGerman ? "Schließen" : "Close");
   btn.style.cssText = [
     "appearance: none",
     "box-sizing: border-box",
@@ -152,6 +182,7 @@ function _createCloseButton(doc: Document, onDismiss: () => void): HTMLButtonEle
 }
 
 function _dismissFallbackToast(extraDoc?: Document | null): void {
+  _toastGeneration += 1;
   if (_fallbackTimer !== null) {
     clearTimeout(_fallbackTimer);
     _fallbackTimer = null;
@@ -179,12 +210,14 @@ function _renderFallbackToast(
   message: string,
   kind: ToastKind,
   durationMs: number,
+  explicitLang?: string | null,
 ): void {
   if (!doc?.body) return;
   _dismissFallbackToast(doc);
 
   const isError = kind === "error";
-  const liveContainer = _ensureFallbackLiveContainer(doc, isError);
+  const isGerman = _resolveToastIsGerman(doc, explicitLang);
+  const liveContainer = _ensureFallbackLiveContainer(doc, isError, isGerman);
 
   const el = doc.createElement("div");
   el.id = FALLBACK_TOAST_ID;
@@ -223,7 +256,7 @@ function _renderFallbackToast(
 
   const textEl = doc.createElement("span");
   textEl.textContent = message;
-  const closeBtn = _createCloseButton(doc, dismissIfCurrent);
+  const closeBtn = _createCloseButton(doc, isGerman, dismissIfCurrent);
   el.append(textEl, closeBtn);
 
   el.addEventListener("click", dismissIfCurrent);
@@ -240,7 +273,9 @@ function _renderFallbackToast(
     }
     if (_activeToastEl !== el || delayMs <= 0 || hovered || focused) return;
     timerStartedAt = Date.now();
-    _fallbackTimer = unrefTimer(setTimeout(dismissIfCurrent, delayMs));
+    _fallbackTimer = unrefTimer(
+      setTimeout(dismissIfCurrent, Math.min(delayMs, MAX_TOAST_DURATION_MS)),
+    );
   };
 
   const pauseDismiss = (): void => {
@@ -351,26 +386,27 @@ function _dispatchNotification(
   }
 }
 
-export function showToast(message: string, options: ToastOptions = {}): void {
+export function showToast(message: string, options?: ToastOptions | null): void {
   const clean = String(message ?? "").trim();
   if (!clean) return;
 
+  const opts = options ?? {};
   const durationMs =
-    typeof options.durationMs === "number" &&
-    Number.isFinite(options.durationMs) &&
-    options.durationMs >= 0
-      ? options.durationMs + 0
+    typeof opts.durationMs === "number" && Number.isFinite(opts.durationMs) && opts.durationMs >= 0
+      ? Math.min(opts.durationMs, MAX_TOAST_DURATION_MS) + 0
       : DEFAULT_TOAST_DURATION_MS;
-  const kind: ToastKind = options.kind ?? "info";
+  const kind = _resolveToastKind(opts.kind);
   const detail: HassNotificationDetail = { message: clean, duration: durationMs };
 
-  const host = options.host;
+  const host = opts.host;
   const doc = _resolveHostDocument(host);
   const targetWindow = doc?.defaultView ?? (typeof window !== "undefined" ? window : null);
 
+  // Snapshot generation before dispatch so re-entrant listener toasts or dismissals win.
+  const generation = ++_toastGeneration;
   _dispatchNotification(host, targetWindow, detail);
 
-  if (!options.disableFallback && !_hasHomeAssistantShell(doc)) {
-    _renderFallbackToast(doc, clean, kind, durationMs);
+  if (generation === _toastGeneration && !opts.disableFallback && !_hasHomeAssistantShell(doc)) {
+    _renderFallbackToast(doc, clean, kind, durationMs, opts.lang);
   }
 }

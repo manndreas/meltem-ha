@@ -1,6 +1,6 @@
 /**
  * Home Assistant WebSocket, REST/service-call, and native JavaScript error
- * normalization helpers shared across Meltem controllers and cards.
+ * normalization and localization helpers shared across Meltem controllers and cards.
  */
 
 import { isGermanLang } from "./shared/format.ts";
@@ -12,6 +12,100 @@ const _MULTI_SPACE_RE = / {2,}/g;
 const _NESTED_ERROR_KEYS = ["error", "body", "cause"] as const;
 const _ENVELOPE_KEYS = new Set<string>(["message", "code", ..._NESTED_ERROR_KEYS]);
 
+interface _LocalizedHaErrorSpec {
+  readonly en: string;
+  readonly de: string;
+  readonly genericMessages?: readonly string[];
+}
+
+const _TIMEOUT_ERROR_SPEC: _LocalizedHaErrorSpec = {
+  en: "Request timed out",
+  de: "Zeitüberschreitung der Anfrage",
+  genericMessages: ["timeout", "request timed out", "timed out"],
+};
+
+const _CONNECTION_ERROR_SPEC: _LocalizedHaErrorSpec = {
+  en: "Connection to Home Assistant lost",
+  de: "Verbindung zu Home Assistant verloren",
+  genericMessages: ["connection lost", "disconnected", "cannot connect"],
+};
+
+const _LOCALIZED_HA_ERRORS: Readonly<Record<string, _LocalizedHaErrorSpec>> = {
+  unauthorized: {
+    en: "Unauthorized",
+    de: "Nicht autorisiert",
+    genericMessages: ["unauthorized"],
+  },
+  not_found: {
+    en: "Not found",
+    de: "Nicht gefunden",
+    genericMessages: ["not found", "entity not found", "service not found"],
+  },
+  invalid_format: {
+    en: "Invalid request format",
+    de: "Ungültiges Anfrageformat",
+    genericMessages: ["invalid format", "message incorrectly formatted"],
+  },
+  home_assistant_error: {
+    en: "Home Assistant error",
+    de: "Home-Assistant-Fehler",
+    genericMessages: ["home assistant error"],
+  },
+  unknown_error: {
+    en: "Unknown error",
+    de: "Unbekannter Fehler",
+    genericMessages: ["unknown error"],
+  },
+  unknown_command: {
+    en: "Unknown command",
+    de: "Unbekannter Befehl",
+    genericMessages: ["unknown command"],
+  },
+  service_validation_error: {
+    en: "Invalid service parameters",
+    de: "Ungültige Dienstparameter",
+    genericMessages: ["service validation error"],
+  },
+  too_many_subscriptions: {
+    en: "Maximum Meltem subscriptions per connection reached",
+    de: "Maximale Anzahl an Meltem-Abonnements pro Verbindung erreicht",
+    genericMessages: ["maximum meltem subscriptions per connection reached"],
+  },
+  not_loaded: {
+    en: "Meltem integration is not loaded",
+    de: "Die Meltem-Integration ist nicht geladen",
+    genericMessages: ["meltem integration is not loaded"],
+  },
+  invalid_unit: {
+    en: "Meltem unit not found",
+    de: "Meltem-Gerät nicht gefunden",
+    genericMessages: ["meltem unit not found"],
+  },
+  invalid_input: {
+    en: "Invalid input",
+    de: "Ungültige Eingabe",
+    genericMessages: ["invalid input"],
+  },
+  already_running: {
+    en: "Self-test already running",
+    de: "Selbsttest läuft bereits",
+    genericMessages: ["self-test already running"],
+  },
+  store_unavailable: {
+    en: "Filter maintenance store is unavailable",
+    de: "Filterwartungsspeicher ist nicht verfügbar",
+    genericMessages: ["filter maintenance store is unavailable"],
+  },
+  timeout: _TIMEOUT_ERROR_SPEC,
+  timeouterror: _TIMEOUT_ERROR_SPEC,
+  connection_lost: _CONNECTION_ERROR_SPEC,
+  disconnected: _CONNECTION_ERROR_SPEC,
+  cannot_connect: _CONNECTION_ERROR_SPEC,
+  econnreset: _CONNECTION_ERROR_SPEC,
+  network_error: _CONNECTION_ERROR_SPEC,
+  networkerror: _CONNECTION_ERROR_SPEC,
+};
+
 function _normalizeErrorText(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const cleaned = value
@@ -20,6 +114,24 @@ function _normalizeErrorText(value: unknown): string | null {
     .replace(_MULTI_SPACE_RE, " ")
     .trim();
   return cleaned || null;
+}
+
+function _lookupLocalizedSpec(code: string | null | undefined): _LocalizedHaErrorSpec | null {
+  const normalized = _normalizeErrorText(code)?.toLowerCase();
+  if (!normalized || !Object.hasOwn(_LOCALIZED_HA_ERRORS, normalized)) {
+    return null;
+  }
+  return _LOCALIZED_HA_ERRORS[normalized];
+}
+
+function _formatSpec(spec: _LocalizedHaErrorSpec, lang?: string | null): string {
+  return isGermanLang(lang) ? spec.de : spec.en;
+}
+
+function _isGenericMessageForSpec(message: string, spec: _LocalizedHaErrorSpec): boolean {
+  if (!spec.genericMessages) return false;
+  const normalized = message.toLowerCase().replace(/\.+$/, "").trim();
+  return spec.genericMessages.includes(normalized);
 }
 
 function _readProp(obj: object, key: string): unknown {
@@ -149,7 +261,19 @@ export function extractHaErrorCode(err: unknown): string | null {
 }
 
 /**
- * Extract a human-readable error message from Home Assistant WebSocket,
+ * Return a localized human-readable message for a known Home Assistant WebSocket,
+ * core, or connection error code, or `null` when `code` is unrecognized.
+ */
+export function localizeHaErrorCode(
+  code: string | null | undefined,
+  lang?: string | null,
+): string | null {
+  const spec = _lookupLocalizedSpec(code);
+  return spec ? _formatSpec(spec, lang) : null;
+}
+
+/**
+ * Extract a human-readable, localized error message from Home Assistant WebSocket,
  * REST/service-call, or native JavaScript error values.
  */
 export function extractHaErrorMessage(
@@ -164,11 +288,25 @@ export function extractHaErrorMessage(
   if (!err || typeof err !== "object") {
     return resolvedFallback;
   }
-  return (
-    _extractMessage(err, new WeakSet(), 0) ??
-    _walkNested(err, _directCode) ??
-    _walkNested(err, _directErrorName) ??
-    _serializeFallback(err) ??
-    resolvedFallback
-  );
+
+  const code = extractHaErrorCode(err);
+  const codeSpec = _lookupLocalizedSpec(code);
+  const msg = _extractMessage(err, new WeakSet(), 0);
+  if (msg) {
+    if (codeSpec && _isGenericMessageForSpec(msg, codeSpec)) {
+      return _formatSpec(codeSpec, lang);
+    }
+    return msg;
+  }
+  if (code) {
+    return codeSpec ? _formatSpec(codeSpec, lang) : code;
+  }
+
+  const errName = _walkNested(err, _directErrorName);
+  if (errName) {
+    const nameSpec = _lookupLocalizedSpec(errName);
+    return nameSpec ? _formatSpec(nameSpec, lang) : errName;
+  }
+
+  return _serializeFallback(err) ?? resolvedFallback;
 }

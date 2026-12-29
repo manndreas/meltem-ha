@@ -16,6 +16,7 @@ from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 
 from ..coercion import opt_str
+from ..i18n import t
 from .const import SIGNAL_FRONTEND_UPDATE
 
 _LOGGER = logging.getLogger(__name__)
@@ -286,14 +287,16 @@ def subscribe_widget_payload(
     build_payload: Callable[[], Mapping[str, Any]],
     topics: frozenset[FrontendUpdateTopic] = ALL_SUBSCRIPTION_TOPICS,
     scope_to_room: bool = True,
+    language: str | None = None,
 ) -> None:
     """Send initial payload and push coalesced changed updates until client unsubscribes."""
 
     if _active_subscription_count(connection) >= MAX_SUBSCRIPTIONS_PER_CONNECTION:
+        lang = opt_str(language) or getattr(hass.config, "language", None)
         connection.send_error(
             msg_id,
             "too_many_subscriptions",
-            "Maximum Meltem subscriptions per connection reached",
+            t(lang, "ws_errors.too_many_subscriptions"),
         )
         return
     initial = build_payload()

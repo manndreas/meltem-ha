@@ -15,6 +15,7 @@ import { live } from "lit/directives/live.js";
 import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
 import { AnimationVisibilityController } from "../../controllers/animation_visibility.ts";
+import { ConfirmActionController } from "../../controllers/confirm_action.ts";
 import { EscapeController } from "../../controllers/escape.ts";
 import { FlowAnimationController } from "../../controllers/flow_animation.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
@@ -203,8 +204,6 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
 
   static override properties = {
     _alertsExpanded: { state: true },
-    _confirmAllOff: { state: true },
-    _confirmIntensivePartial: { state: true },
     _presetMenuOpen: { state: true },
     _cvMenuOpen: { state: true },
     _cvFavorites: { state: true },
@@ -222,8 +221,6 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
   };
 
   declare private _alertsExpanded: boolean;
-  declare private _confirmAllOff: boolean;
-  declare private _confirmIntensivePartial: boolean;
   declare private _presetMenuOpen: boolean;
   declare private _cvMenuOpen: boolean;
   declare private _cvFavorites: readonly HouseCrossVentFavorite[];
@@ -243,6 +240,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
   private readonly _svgUid: number;
   private readonly _animVis: AnimationVisibilityController;
   private readonly _flowAnim: FlowAnimationController;
+  private readonly _confirm: ConfirmActionController<"all_off" | "intensive_partial">;
   private readonly _escape: EscapeController;
   private _lastFlowRates: HouseFlowAnimationRates = {
     supplyRate: 0,
@@ -262,10 +260,11 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     this._svgUid = nextHouseFlowSvgUid();
     this._animVis = new AnimationVisibilityController(this);
     this._flowAnim = new FlowAnimationController(this);
+    this._confirm = new ConfirmActionController(this, {
+      isBusy: () => this._busy,
+    });
     this._escape = new EscapeController(this);
     this._alertsExpanded = false;
-    this._confirmAllOff = false;
-    this._confirmIntensivePartial = false;
     this._presetMenuOpen = false;
     this._cvMenuOpen = false;
     this._cvFavorites = [];
@@ -327,12 +326,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
   protected override updated(): void {
     const data = this._widget.data;
     const hasBody = Boolean(data?.found && data.configured_unit_count > 0);
-    const hasOpenOverlay =
-      this._confirmAllOff ||
-      this._confirmIntensivePartial ||
-      this._customOpen ||
-      this._presetMenuOpen ||
-      this._cvMenuOpen;
+    const hasOpenOverlay = this._customOpen || this._presetMenuOpen || this._cvMenuOpen;
     this._escape.sync(this.isConnected && hasBody && hasOpenOverlay, this._onActionsKeyDown);
     if (this.isConnected && hasBody && (this._presetMenuOpen || this._cvMenuOpen)) {
       this._attachOutsidePointerListener();
@@ -355,11 +349,11 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       resolveHouseAirflowTarget(payload) === null
     ) {
       this._closeDrawers();
-    } else if (
-      this._confirmIntensivePartial &&
-      computeHouseIntensiveState(payload).state !== "partial"
-    ) {
-      this._confirmIntensivePartial = false;
+    } else {
+      this._confirm.reconcile(
+        (action) =>
+          action !== "intensive_partial" || computeHouseIntensiveState(payload).state === "partial",
+      );
     }
     if (payload.alerts.length <= _COLLAPSED_ALERT_LIMIT) {
       this._alertsExpanded = false;
@@ -468,9 +462,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     return hass;
   }
 
-  private _closeDrawers(): void {
-    this._confirmAllOff = false;
-    this._confirmIntensivePartial = false;
+  private _closeNonConfirmDrawers(): void {
     this._presetMenuOpen = false;
     this._cvMenuOpen = false;
     this._customOpen = false;
@@ -478,21 +470,14 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     this._customExtractPreview = null;
   }
 
+  private _closeDrawers(): void {
+    this._confirm.close(false);
+    this._closeNonConfirmDrawers();
+  }
+
   private _shouldRestoreDrawerFocus(): boolean {
     const active = this.shadowRoot?.activeElement ?? null;
     return active === null || active.closest(".mv-confirm-bar, .mv-custom-panel") !== null;
-  }
-
-  private _cancelConfirmAllOff(): void {
-    if (this._busy) return;
-    this._confirmAllOff = false;
-    focusShadowElement(this, ".mv-preset-off");
-  }
-
-  private _cancelConfirmIntensivePartial(): void {
-    if (this._busy) return;
-    this._confirmIntensivePartial = false;
-    focusShadowElement(this, ".mv-preset-intensive");
   }
 
   private _cancelCustomPanel(): void {
@@ -530,6 +515,9 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
   }
 
   private readonly _onActionsKeyDown = (ev: KeyboardEvent): void => {
+    if (this._confirm.handleKeydown(ev)) {
+      return;
+    }
     if (
       ev.key !== "Escape" ||
       ev.defaultPrevented ||
@@ -549,12 +537,6 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     } else if (this._cvMenuOpen) {
       ev.preventDefault();
       this._closeCvMenu(true);
-    } else if (this._confirmAllOff) {
-      ev.preventDefault();
-      this._cancelConfirmAllOff();
-    } else if (this._confirmIntensivePartial) {
-      ev.preventDefault();
-      this._cancelConfirmIntensivePartial();
     } else if (this._customOpen) {
       ev.preventDefault();
       this._cancelCustomPanel();
@@ -724,15 +706,14 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       return false;
     }
     const gen = ++this._actionGen;
-    const closedConfirm = this._confirmAllOff;
+    const closedConfirm = this._confirm.is("all_off");
     let closedCustom = false;
     this._busy = true;
     this._busyTargetCount = resolved.targetCount;
     this._busyDoneCount = 0;
     this._actionError = null;
     this._retryBatch = null;
-    this._confirmAllOff = false;
-    this._confirmIntensivePartial = false;
+    this._confirm.close(false);
     this._presetMenuOpen = false;
     this._cvMenuOpen = false;
     if (options.closeCustomOnStart && this._customOpen) {
@@ -1000,12 +981,11 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     if (this._busy) return;
     const intensiveState = computeHouseIntensiveState(data);
     if (intensiveState.state === "partial") {
-      const next = !this._confirmIntensivePartial;
-      this._closeDrawers();
-      this._confirmIntensivePartial = next;
-      if (next) {
-        focusShadowElement(this, ".mv-confirm-cancel");
-      }
+      this._closeNonConfirmDrawers();
+      this._confirm.open("intensive_partial", {
+        open: ".mv-confirm-cancel",
+        returnPrimary: ".mv-preset-intensive",
+      });
       return;
     }
     void this._toggleHouseIntensive(data, intensiveState.allOnlineActive, house);
@@ -1026,12 +1006,11 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
 
   private _toggleConfirmAllOff(): void {
     if (this._busy) return;
-    const next = !this._confirmAllOff;
-    this._closeDrawers();
-    this._confirmAllOff = next;
-    if (next) {
-      focusShadowElement(this, ".mv-confirm-cancel");
-    }
+    this._closeNonConfirmDrawers();
+    this._confirm.open("all_off", {
+      open: ".mv-confirm-cancel",
+      returnPrimary: ".mv-preset-off",
+    });
   }
 
   private _renderHeader(
@@ -2247,13 +2226,13 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                     }
                     aria-expanded=${
                       intensiveState.state === "partial"
-                        ? this._confirmIntensivePartial
+                        ? this._confirm.is("intensive_partial")
                           ? "true"
                           : "false"
                         : nothing
                     }
                     aria-controls=${
-                      intensiveState.state === "partial" && this._confirmIntensivePartial
+                      intensiveState.state === "partial" && this._confirm.is("intensive_partial")
                         ? "mv-house-intensive-confirm-bar"
                         : nothing
                     }
@@ -2341,9 +2320,9 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
 
           <button
             type="button"
-            class="mv-btn-secondary mv-preset-btn mv-preset-off ${this._confirmAllOff ? "is-confirming" : ""} ${activePreset === "off" ? "is-active" : ""}"
-            aria-expanded=${this._confirmAllOff ? "true" : "false"}
-            aria-controls=${this._confirmAllOff ? "mv-house-confirm-bar" : nothing}
+            class="mv-btn-secondary mv-preset-btn mv-preset-off ${this._confirm.is("all_off") ? "is-confirming" : ""} ${activePreset === "off" ? "is-active" : ""}"
+            aria-expanded=${this._confirm.is("all_off") ? "true" : "false"}
+            aria-controls=${this._confirm.is("all_off") ? "mv-house-confirm-bar" : nothing}
             ?disabled=${controlsDisabled}
             @click=${() => this._toggleConfirmAllOff()}
           >
@@ -2364,7 +2343,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     baseDisabled: boolean,
     airflowTargetCount: number,
   ): TemplateResult | typeof nothing {
-    if (!this._confirmAllOff && !this._confirmIntensivePartial && !this._customOpen) {
+    if (!this._confirm.isOpen && !this._customOpen) {
       return nothing;
     }
     const roomLabels = resolveCardLabels(ROOM_CARD_I18N, lang);
@@ -2412,20 +2391,21 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
 
     return html`
       ${
-        this._confirmAllOff
+        this._confirm.is("all_off")
           ? html`
               <div
                 id="mv-house-confirm-bar"
                 class="mv-confirm-bar is-warn"
                 role="region"
                 aria-label=${house.confirm_all_off_label}
+                @keydown=${this._confirm.handleKeydown}
               >
                 <span>${confirmText}</span>
                 <div class="mv-confirm-actions">
                   <button
                     type="button"
                     class="mv-btn-secondary mv-confirm-cancel"
-                    @click=${() => this._cancelConfirmAllOff()}
+                    @click=${this._confirm.cancel}
                   >
                     ${common.cancel}
                   </button>
@@ -2453,20 +2433,21 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
           : nothing
       }
       ${
-        this._confirmIntensivePartial && intensiveState.state === "partial"
+        this._confirm.is("intensive_partial") && intensiveState.state === "partial"
           ? html`
               <div
                 id="mv-house-intensive-confirm-bar"
                 class="mv-confirm-bar is-warn"
                 role="region"
                 aria-label=${intensiveConfirmTitle}
+                @keydown=${this._confirm.handleKeydown}
               >
                 <span>${intensiveConfirmTitle}</span>
                 <div class="mv-confirm-actions">
                   <button
                     type="button"
                     class="mv-btn-secondary mv-confirm-cancel"
-                    @click=${() => this._cancelConfirmIntensivePartial()}
+                    @click=${this._confirm.cancel}
                   >
                     ${common.cancel}
                   </button>

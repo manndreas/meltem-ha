@@ -43,6 +43,9 @@ export interface HomeAssistant {
   readonly locale?: {
     readonly language?: string;
   };
+  readonly user?: {
+    readonly is_admin?: boolean;
+  };
   readonly config?: {
     readonly unit_system?: {
       readonly temperature?: string;

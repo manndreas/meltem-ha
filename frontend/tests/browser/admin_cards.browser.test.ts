@@ -1572,6 +1572,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             type: "meltem_ventilation/start_self_test",
             entry_id: "e1",
             unit: "slave_2",
+            language: "de",
           });
 
           // Running state renders <progress>, live status text, disabled target select, and cancel button
@@ -1620,6 +1621,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           expect(wsCalls).toContainEqual({
             type: "meltem_ventilation/cancel_self_test",
             entry_id: "e1",
+            language: "de",
           });
 
           // Completed results cover pass, warn, fail, skipped, and restore_failed states with zero horizontal overflow

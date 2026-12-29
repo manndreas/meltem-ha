@@ -392,16 +392,24 @@ class TestWebSocketSecuritySurface:
 
         start_schema = ws_handlers[WS_TYPE_START_SELF_TEST][1]
         assert start_schema(
-            {"id": 1, "type": WS_TYPE_START_SELF_TEST, "entry_id": "entry-1", "unit": "slave_2"}
+            {
+                "id": 1,
+                "type": WS_TYPE_START_SELF_TEST,
+                "entry_id": "entry-1",
+                "unit": "slave_2",
+                "language": "de",
+            }
         )
         for bad_unit in ("u" * 257, "unit\x00", "unit\n", "unit\t", 123, None):
             with pytest.raises(vol.Invalid):
                 start_schema({"id": 1, "type": WS_TYPE_START_SELF_TEST, "unit": bad_unit})
         with pytest.raises(vol.Invalid):
-            start_schema({"id": 1, "type": WS_TYPE_START_SELF_TEST, "language": "en"})
+            start_schema({"id": 1, "type": WS_TYPE_START_SELF_TEST, "extra": "x"})
 
         cancel_schema = ws_handlers[WS_TYPE_CANCEL_SELF_TEST][1]
-        assert cancel_schema({"id": 1, "type": WS_TYPE_CANCEL_SELF_TEST, "entry_id": "entry-1"})
+        assert cancel_schema(
+            {"id": 1, "type": WS_TYPE_CANCEL_SELF_TEST, "entry_id": "entry-1", "language": "en"}
+        )
         with pytest.raises(vol.Invalid):
             cancel_schema({"id": 1, "type": WS_TYPE_CANCEL_SELF_TEST, "unit": "slave_2"})
 
@@ -433,6 +441,7 @@ class TestWebSocketSecuritySurface:
                 "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
                 "unit": "slave_2",
                 "entry_id": "entry-1",
+                "language": "de",
             }
         )
         with pytest.raises(vol.Invalid):

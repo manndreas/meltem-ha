@@ -10,11 +10,13 @@ import {
   dispatchMoreInfo,
   focusShadowElement,
   formatDehumTooltip,
+  handleRovingTabKeydown,
   handleSpaLinkClick,
   isSensorCapableUnit,
   isSensorControlledOperationMode,
   isTerminalWriteIssue,
   navigateToLovelacePath,
+  normalizeCardLocale,
   normalizeTargetRef,
   planSensorReturn,
   resolveCardLabels,
@@ -22,6 +24,7 @@ import {
   resolveNavigationPath,
   resolveRoomHref,
   runSequentialUnitWrites,
+  SUPPORTED_CARD_LOCALES,
   tCard,
 } from "../src/cards/shared.ts";
 import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
@@ -1100,6 +1103,25 @@ describe("format & shared utilities", () => {
     await expect(callHaService(null as unknown as HomeAssistant, "fan", "turn_on")).rejects.toThrow(
       "Unable to call Home Assistant service fan.turn_on",
     );
+
+    // German error localization for invalid service and missing transport.
+    const deHass = makeMockHass({ language: "de" });
+    await expect(callHaService(deHass, " ", "turn_on")).rejects.toThrow(
+      "Ungültiger Home-Assistant-Dienst",
+    );
+    const deNoTransportHass = { language: "de" } as unknown as HomeAssistant;
+    await expect(callHaService(deNoTransportHass, "fan", "turn_on")).rejects.toThrow(
+      "kann nicht aufgerufen werden",
+    );
+
+    // SUPPORTED_CARD_LOCALES, normalizeCardLocale, and re-exported handleRovingTabKeydown.
+    expect(SUPPORTED_CARD_LOCALES).toEqual(["en", "de"]);
+    expect(normalizeCardLocale("de")).toBe("de");
+    expect(normalizeCardLocale("de_AT")).toBe("de");
+    expect(normalizeCardLocale("en-US")).toBe("en");
+    expect(normalizeCardLocale("fr-FR")).toBe("en");
+    expect(normalizeCardLocale(null)).toBe("en");
+    expect(typeof handleRovingTabKeydown).toBe("function");
   });
 
   it("unrefs Node-style timer handles safely and returns the original handle", () => {

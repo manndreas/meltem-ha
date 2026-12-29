@@ -39,6 +39,17 @@
     "value_on": "On",
     "value_off": "Off"
   },
+  "ws_errors": {
+    "unauthorized": "Unauthorized",
+    "not_loaded": "Meltem integration is not loaded",
+    "invalid_unit": "Meltem unit not found",
+    "no_valid_units": "No valid Meltem units configured",
+    "invalid_input": "Invalid input",
+    "already_running": "Self-test already running",
+    "store_unavailable": "Filter maintenance store is unavailable",
+    "too_many_subscriptions": "Maximum Meltem subscriptions per connection reached",
+    "unknown_error": "Unknown error"
+  },
   "format": {
     "percent": "{value}%"
   },

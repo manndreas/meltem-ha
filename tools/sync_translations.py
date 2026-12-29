@@ -470,9 +470,12 @@ def generate_card_i18n_sources() -> dict[str, str]:
 
         lines = list(_CARD_I18N_HEADER)
         if section.module_stem == "common":
+            locales_literal = ", ".join(json.dumps(c) for c in ordered_codes)
             lines.extend(
                 [
-                    f"export type CardLocale = {' | '.join(json.dumps(c) for c in ordered_codes)};",
+                    f"export const SUPPORTED_CARD_LOCALES = [{locales_literal}] as const;",
+                    "",
+                    "export type CardLocale = (typeof SUPPORTED_CARD_LOCALES)[number];",
                     "",
                     "export type CardI18nCatalog<K extends string> = Readonly<",
                     "  Record<CardLocale, Readonly<Record<K, string>>>",
