@@ -23,11 +23,11 @@ Each unit's values are refreshed in groups:
 | Data group | Normal refresh interval |
 | --- | ---: |
 | Airflow and operating mode | 10 seconds |
-| Status flags (error, frost protection, RF communication) | 60 seconds |
-| RF last-seen age, RF signal strength (RSSI), fault status, and value-error status | 60 seconds |
+| Status flags (error, frost protection; plus RF communication when enabled) | 60 seconds |
+| RF last-seen age, RF signal strength (RSSI), fault status, and value-error status *(when enabled)* | 60 seconds |
 | Temperatures and air-quality sensors (humidity, CO2, VOC) | 60 seconds |
 | Filter status and days until filter change | 1 hour |
-| Device and fan operating hours, firmware version | 1 hour |
+| Firmware version (plus device and fan operating hours when enabled) | 1 hour |
 | Humidity and CO2 control settings | 1 hour |
 
 The scheduler staggers jobs across units and processes due jobs sequentially.
@@ -122,15 +122,22 @@ map specifies the signed encoding but does not establish the physical unit for
 this register. See the [hardware observations](dev/MELTEM.md) for the measured
 values.
 
-These RF and operating-hour room diagnostics use separate register reads and
-read-health groups; an unsupported diagnostic does not invalidate the existing
-measurements or controls. Their reads follow the normal supported-profile
-polling even when their entities are disabled; hiding them does not stop those
-reads. Because `401xx` RF diagnostics (**RF last-seen age**, **RF signal
-strength**, **Device fault**, and **Value error**) are served directly by the
-gateway, they stay available during a unit RF outage as long as the gateway
-keeps returning fresh reads for them; **Modbus slave ID** and **App setup code**
-likewise stay available as static or one-shot diagnostics.
+These seven disabled-by-default room diagnostic and operating-hour entities
+(**RF communication status**, **RF last-seen age**, **RF signal strength**,
+**Device fault**, **Value error**, **Operating hours**, and **Fan operating
+hours**) use separate register reads and read-health groups; an unsupported
+diagnostic does not invalidate the existing measurements or controls. **They
+are polled strictly on demand while enabled in Home Assistant:** leaving them
+disabled skips their register reads completely (saving 30 requests/min and
+12 requests/hr on a 6-unit installation while still reading `error_status`,
+`frost_protection_active`, and firmware version `40004` normally). Enabling one
+triggers a targeted refresh; disabling it stops those reads and clears its
+cached value and read health. Because `401xx` RF diagnostics (**RF last-seen
+age**, **RF signal strength**, **Device fault**, and **Value error**) are
+served directly by the gateway, they stay available during a unit RF outage as
+long as the gateway keeps returning fresh reads for them; **Modbus slave ID**
+and **App setup code** likewise stay available as static or one-shot
+diagnostics.
 
 **External control input level**, **External control input switch-on delay**,
 and **External control input run-on time** are configurable `number` entities
@@ -212,13 +219,15 @@ the next successful airflow read ends the refusal.
 ### Diagnostics download privacy
 
 The diagnostics download, System Health, and **Data health** error attributes
-redact the configured serial port or network host and R-codes, including
-R-codes in legacy unit previews and error messages; the diagnostics download
-also redacts `surface_temperature_entities` in `entry.options` so external
-room sensor entity IDs are never exported. This does not change the
-saved configuration, device registry, or optional app setup code entity. Review
-any download before sharing it because other contextual data, such as unit
-names, may still be present.
+redact the configured serial port or network host (including IPv6 forms,
+link-local scoped IPv6 zone IDs, and resolved IPv4/IPv6 socket endpoints in
+transport error messages) and R-codes, including R-codes in legacy unit
+previews and error messages; the diagnostics download also redacts
+`surface_temperature_entities` in `entry.options` so external room sensor
+entity IDs are never exported. This does not change the saved configuration,
+device registry, or optional app setup code entity. Review any download before
+sharing it because other contextual data, such as unit names, may still be
+present.
 
 The download lists every unit under `entry.units` with its stored address,
 profile, and identity. Under `coordinator`, `next_poll_delay_seconds` is the
@@ -230,8 +239,10 @@ reads during polling. Their `fresh` flag distinguishes a current successful mode
 read from retained older values; the accompanying flow-control read health
 records its last successful time. Generating the download itself also performs
 one live gateway unit-list scan for `coordinator.gateway_units` (bounded by a
-10-second timeout); if the scan fails or times out, the error is recorded under
-`coordinator.gateway_probe_error` and the download still completes. If a
+10-second timeout, and skipped cleanly if the entry is unloading or Home
+Assistant is shutting down); if the scan fails or times out, the error is
+recorded under `coordinator.gateway_probe_error` and the download still
+completes. If a
 per-unit self-test has been run since the last reload, its latest results are
 also included under `coordinator.self_test`. Under
 `coordinator.building_physics`, the download includes a compact summary of the
@@ -538,6 +549,23 @@ link recycles** counts forced connection disconnects after at least three
 consecutive timeouts or protocol errors (no-answer errors) and at least ten
 seconds for USB serial (twenty seconds for network connections) without any
 valid link response; it does not mean the physical gateway rebooted.
+
+## Troubleshooting
+
+| Symptom | Likely cause | Action |
+| --- | --- | --- |
+| No units found during setup or rescan | Gateway unpowered, wrong serial/TCP transport, charge-only USB cable, or units not yet paired in the Meltem app | Verify power, data-capable USB cable or reachable TCP bridge (`5020` for RTU over TCP, `502` for MBAP), and confirm units appear in the official Meltem app before retrying. |
+| Entities populate gradually over 60–90 s after startup | Normal staggered polling under the shared request-rate cap (`4 req/s` default) protecting the 868.3 MHz radio bus | Wait for initial groups (airflow → status → temperatures → filter/settings) to complete; avoid raising `max_requests_per_second` if retries or timeouts appear. |
+| A single unit is unavailable / **Reachable** is `off` | Unit powered off, RF link dropout, or `>= 3` failed read jobs / `> 120 s` without a unit reply | Check unit power and radio range, inspect **Data health** attributes and **Last read error per unit** in System Information; see [A single unit is unavailable](#a-single-unit-is-unavailable). |
+| **Modbus connection** stays `on` while all units are unavailable | Separate Modbus TCP (MBAP) bridge answers with gateway exceptions `0x0A` / `0x0B` while the gateway or RF bus is unreachable | Check the bridge-to-gateway serial link and set the bridge timeout to ~1 s; see [Modbus TCP through a separate bridge](#modbus-tcp-through-a-separate-bridge). |
+| Setup reports port already in use or requests time out slowly | Another integration uses the same serial/TCP endpoint with different parameters or a longer timeout | Align link settings (`19200 8E1` for USB; `115200 8N1` for `rtuovertcp`) or isolate the port; see [Serial port shared with another integration](#serial-port-shared-with-another-integration). |
+| **Data health** is `on` or command shows `mismatch`, `unconfirmed`, or `unverifiable` | Read group stale (`>= 3` failures or past stale window), command readback did not match, or an intensive override / physical 230 V input took precedence | Expand the unit in `meltem-system-health-card` (or inspect `binary_sensor.<unit>_data_health` attributes) to see the exact failing group or write outcome; cancel intensive or wait for the next fresh mode read. |
+| Unit airflow does not follow target or measured flow diverges | Active physical 230 V external input, frost protection, intensive override, clogged filter, or fan/sensor fault | Run [Per-unit self-test](#per-unit-self-test) (`20 → 50 → 80 m³/h`) from the **System** tab or `meltem_ventilation.run_self_test` to verify measured flow tracking across all three steps. |
+| Cross-ventilation refuses to start or a room toggle is locked | One or more participating units report active **Frost protection** or are offline/unavailable | Wait for frost protection to clear or remove the affected/offline unit from the cross-ventilation group before starting. |
+| Repair notice for unconfigured units or missing profile sensors | Newly paired unit on the gateway, or selected profile includes a humidity/CO₂/VOC sensor the unit did not report for 3 consecutive reads | Open **Settings → System → Repairs** to add the unit or fix the profile against the unit's type plate; see [Repair notices](#repair-notices). |
+| Sensor-curve edits, counter reset, self-test, or **Mark checked** fail with `Unauthorized` or are hidden | Signed-in Home Assistant user is not an administrator | Sign in as a Home Assistant administrator for configuration and maintenance actions (everyday airflow controls and automations remain available to non-admin users; see [SECURITY.md](../SECURITY.md)). |
+| Optional sensors (RF, operating hours, thermal energy, dew point, mold risk, air change rate, DIN 1946-6 coverage) are missing or `unknown` | Entities are disabled by default to protect bus traffic and the recorder, or room volumes / DIN 1946-6 options are not yet configured | Enable the desired entities on the unit or gateway device page; for air change rate and DIN 1946-6 coverage, also fill in **Configure → Building physics & ventilation concept**. |
+| High recorder / database write volume | High-churn optional diagnostics (`last_successful_update`, `last_modbus_response`, `rf_last_seen_age`, `uptime`, `utc_clock`) were enabled | Disable unused high-churn diagnostics or apply the [Recommended `recorder:` exclusions](#recommended-recorder-exclusions). |
 
 ## A single unit is unavailable
 

@@ -1,100 +1,238 @@
 # AGENTS.md
 
+Guidance for AI agents and contributors working in this repository. Rationale,
+hardware observations, and visual standards live in
+[docs/dev/DEVELOPER.md](./docs/dev/DEVELOPER.md),
+[docs/dev/MELTEM.md](./docs/dev/MELTEM.md), and
+[docs/dev/UI_STYLE_GUIDE.md](./docs/dev/UI_STYLE_GUIDE.md); this file holds the
+actionable rules.
+
 ## Project
 
-- Home Assistant custom integration for Meltem `M-WRG` ventilation units via the `M-WRG-GW` gateway
-- Integration domain: `meltem_ventilation`
+- **Meltem Modbus** — Home Assistant custom integration for decentralized Meltem
+  `M-WRG-S` and `M-WRG-II` ventilation units via the `M-WRG-GW` gateway (USB
+  serial, raw RTU over TCP, or experimental Modbus TCP/MBAP)
+- Repository slug: `meltem-ha` · integration domain: `meltem_ventilation` ·
+  Python `>= 3.14.2` · Home Assistant `>= 2026.12.3` · Node.js `>= 22.0`
+  (CI `26`)
 
-## Important files
+## Setup & Quick Check
 
-- `custom_components/meltem_ventilation/manifest.json`: Home Assistant metadata and integration version
-- `custom_components/meltem_ventilation/const.py`, `platforms.py`: Home Assistant-free profile/register/entity-domain metadata and Home Assistant `Platform` mappings
-- `custom_components/meltem_ventilation/modbus_client.py`: async room reads and write sequences
-- `custom_components/meltem_ventilation/mode_codec.py`: mode and quick-mode register writes, airflow scaling, and decoding of the mode status map
-- `custom_components/meltem_ventilation/modbus_helpers.py`: error translation, serial port resolution, unit preparation, discovery, and setup probes
-- `custom_components/meltem_ventilation/device/`: register blocks as `modbus-connection` components (`components.py`), room/probe/gateway devices (`device.py`), and the shared retry policy (`transport.py`)
-- `custom_components/meltem_ventilation/coordinator.py`: coordinator lifecycle, gateway lock, request-rate cap, and state dispatch; delegates poll scheduling to `polling.py` (`PollScheduler`) and write orchestration to `write_controller.py` (`WriteController`)
-- `custom_components/meltem_ventilation/models.py`: room configuration/state snapshots, read health, per-unit `RoomRuntime` bookkeeping between reads and writes, and `room_has_entity` (the single rule for which entities a unit has)
-- `custom_components/meltem_ventilation/gateway_reads.py`: on-demand gateway and room values (`OnDemandReads`), read only while an entity or check needs them
-- `custom_components/meltem_ventilation/polling.py`, `read_health.py`, `levels.py`, `overlay.py`, `write_confirmation.py`, `write_controller.py`: job planning, read freshness, airflow targets, pending values, write outcomes, and serialized write orchestration used by the coordinator
-- `custom_components/meltem_ventilation/diagnostics.py`, `cumulative_diagnostics.py`, `button.py`, `system_health.py`: diagnostics download, persisted communication counters and their reset button, and Home Assistant System Health
-- `custom_components/meltem_ventilation/missing_sensors.py`, `repairs.py`, `new_units.py`: repair issues and fix flows for sensors that report no value and for units the gateway reports but that are not set up
-- `custom_components/meltem_ventilation/units.py`, `identifiers.py`: units as config subentries, and the unique IDs and device identifiers derived from them
-- `custom_components/meltem_ventilation/entity.py`: shared entity base classes, platform lookup helpers, and `room_has_entity` re-export
-- `custom_components/meltem_ventilation/environment.py`, `thermal_energy.py`: derived absolute humidity, dehumidification readiness, heat recovery/loss power, and cumulative `kWh` `RestoreSensor` integrators
-- `custom_components/meltem_ventilation/gateway_connection.py`: serial, RTU-over-TCP, and Modbus TCP/MBAP connection models and link parameters
-- `custom_components/meltem_ventilation/config_flow.py`: setup, USB discovery, reconfigure (serial or network connection); `options_flow.py`: request rate, dashboard settings, and unit rescans; `subentry_flow.py`: add a unit, change its profile; `flow_helpers.py`: their shared gateway-backed discovery, probes, and profile form
-- `custom_components/meltem_ventilation/migration.py`: config entry migrations from older schemas
-- `custom_components/meltem_ventilation/fan.py`: the two directional airflow controls, the primary control path
-- `custom_components/meltem_ventilation/services.py`, `services.yaml`: `set_airflow` (native m³/h), `set_cross_ventilation`, and `export_dashboard_config` (YAML/JSON response) actions
-- `custom_components/meltem_ventilation/number.py`: per-series humidity/CO2 thresholds and optional external-input settings
-- `custom_components/meltem_ventilation/strings.json`: English entity/config strings
-- `custom_components/meltem_ventilation/translations/`: localized entity/config strings (`en`, `de`)
-- `custom_components/meltem_ventilation/i18n.py`, `locale/{en,de}.json`: zero-dependency runtime localization for dashboard headings and frontend cards (synced into per-card `frontend/src/generated/i18n/*.ts`)
-- `frontend/` (repo root) & `custom_components/meltem_ventilation/frontend/`: TypeScript + Lit Lovelace strategies, design system, and custom cards compiled via `esbuild` into `bundle/meltem-ventilation-strategy.js` + `bundle/chunks/`, backed by Python Lovelace builders (`dashboard.py`), widget payload builders (`widgets.py` facade over `widgets_overview.py`, `widgets_climate.py`, `widgets_maintenance.py`, `_widget_common.py`), sidebar panel (`panel.py`), WS commands (`ws_api.py`), typed WS schemas (`schemas.py` → `frontend/src/generated/ws_types.ts`), and coalesced push subscriptions (`subscriptions.py`)
-- `docs/dev/UI_STYLE_GUIDE.md`: Home Assistant–first visual, accessibility, and Modbus-safe UX guide for all custom cards and dashboard views
-- `tools/`: scripts for a live gateway and local developer workflows, run as modules from the repository root (`python -m tools.<name>`); gateway link settings are in `tools/_link.py`, `tools/check_changed.py` drives CI path filtering and repository hygiene, `tools/ci_helpers.py` and `tools/release_helpers.py` back CI gate and release-workflow checks (including local `dry-run` rehearsal), and `tools/deploy_ha.py` (backed by `tools/_ha_deploy/`) installs/updates the local integration or restores official releases on a Home Assistant instance using local `.env` credentials (template in `.env.example`)
-- `blueprints/automation/meltem_ventilation/`: ready-to-import Home Assistant automation blueprints (validated by `tests/components/meltem_ventilation/test_blueprints.py`, linked from `README.md` and `docs/AUTOMATION_EXAMPLES.md`)
-- `docs/`: user-facing integration and automation documentation
-- `docs/dev/reference/`: manufacturer reference extracted from the original Meltem documents (originals in gitignored `docs/meltem/`)
-- `docs/dev/MELTEM.md`: observed register behavior, gateway quirks, and traced app writes
-- `docs/dev/DEVELOPER.md`: implementation notes and the decisions behind them
-- `docs/dev/HARDWARE_BACKLOG.md`: open findings that require live-gateway testing
-- `docs/dev/LIVE_GATEWAY_TESTS.md`: test plan for running those checks on the live gateway; follow its safety rules
-- `docs/dev/SETTING_RE_BACKLOG.md`: parked reverse engineering of app settings, with its measurement log
-- `docs/dev/TECHNICAL_DEBT.md`: living register of architectural/tooling/CI/protocol debt (`TD-xx`) and verified UI/UX defects (`UX-xx`)
-- `docs/dev/IDEAS.md`: living backlog of open feature ideas and exploratory concepts (`#1..`)
-- `docs/dev/RELEASING.md`: end-to-end maintainer and agent release checklist, local dry-run rehearsal, and rollback procedure
-- `CHANGELOG.md`: release history
-- `tests/components/meltem_ventilation/common.py`: shared test doubles (`mock_coordinator`, `FakeCoordinatorClient`) and the helpers that drive single scheduler steps
-- Test layout: `tests/components/meltem_ventilation/` holds the integration tests (including the end-to-end `test_mock_gateway.py`), `tests/tooling/` the tests of the developer tools in `tools/`, and `tests/test_code_hygiene.py` the repository-wide hygiene checks; `tests/_paths.py` provides `REPO_ROOT`
+The local virtual environment lives in `.venv` (tools are not on `PATH` unless
+it is activated; see [CONTRIBUTING.md](./CONTRIBUTING.md) for Windows
+workarounds):
 
-## Working rules
+```bash
+uv sync --frozen --group dev && npm ci  # one-time
+source .venv/bin/activate
+```
 
-- Keep user-visible terminology aligned with the Meltem manuals where practical
-- Put new manufacturer facts into the matching file under `docs/dev/reference/` with a source ID; put hardware observations into `docs/dev/MELTEM.md`
-- Write up each live measurement in detail only once: under its HW item in `docs/dev/HARDWARE_BACKLOG.md`, or under the matching topic in `docs/dev/MELTEM.md` when no HW item applies; elsewhere summarise and link. `docs/dev/LIVE_GATEWAY_TESTS.md` describes procedures, not results
-- Track architectural/tooling/protocol debt and verified UI/UX defects in `docs/dev/TECHNICAL_DEBT.md` (`TD-xx` / `UX-xx`) and park feature ideas in `docs/dev/IDEAS.md` (`#n`); refer to items by their permanent ID, never by list position
-- Never commit the original Meltem PDFs; summarize facts in own words instead of copying text or figures
-- Be conservative with Modbus timing and grouped reads; gateway behavior is sensitive
-- Keep the `register_ranges` of the components unchanged unless a gateway benchmark backs the change; `TestRequestShapes` in `tests/components/meltem_ventilation/test_modbus_client.py` guards them
-- Do not remove or rewrite observed hardware quirks without checking `docs/dev/MELTEM.md` and `docs/dev/DEVELOPER.md`
-- Keep the link settings in `tools/_link.py` in line with `const.py` and `gateway_connection.py`; `tests/tooling/test_tools.py` checks them
-- Never leave internal review, backlog, or roadmap tracking IDs in code, comments, or test names (`tests/test_code_hygiene.py` enforces this across `custom_components/`, `frontend/`, `tools/`, `tests/`, and root JS/TS configs); write "why" comments instead
-- When changing versioned release metadata, update `custom_components/meltem_ventilation/manifest.json` (single source of truth; `pyproject.toml` declares `dynamic = ["version"]`) and `CHANGELOG.md`; the release workflow rejects a tag that differs from `manifest.json` (see Git, PR & release workflow)
+Fast iteration & local CI mirror (mirrors `.github/workflows/ci.yml`):
 
-## Validation
+- `make sync`: auto-format Python + TypeScript (`format`) first, then
+  regenerate all derived artifacts (`ws-types`, `i18n-sync`, `frontend-build`)
+  in one command (`format` runs first so Biome import sorting never invalidates
+  the built bundle)
+- `make check-changed` (or `QUIET=1 make check-changed`; pass extra flags via
+  `CHECK_CHANGED_ARGS`, e.g. `--base <ref>`): run only checks affected by
+  branch and working-tree changes
+- `make check-ai`: parallel full local CI mirror with compact, low-noise output
+  (`QUIET=1`) ideal for AI agents (`make check` for full interactive output;
+  `make check-full` to include real-Chromium browser tests; pass
+  `PYTEST_WORKERS=3` on parallel worktrees to cap xdist worker count)
+- `make pre-push`: 2–3 s sanity gate (Ruff, hygiene, i18n, `ws-types`, Biome,
+  bundle check); run `make install-hooks` once to wire it into
+  `.git/hooks/pre-push` (`FORCE=1` to replace a custom hook)
 
-- Tests need Python `>= 3.14.2` (`uv sync --frozen --group dev && npm ci`); see `CONTRIBUTING.md` for the setup and the Windows workarounds
-- **Fast iteration commands:**
-  - `make sync`: regenerate derived artifacts (`ws-types`, `i18n-sync`, `frontend-build`) and auto-format Python + TypeScript in one command (use `make brand-assets` / `make brand-assets-check` for brand SVGs and PNGs)
-  - `make check-changed` (or `QUIET=1 make check-changed`): run only checks affected by branch and working-tree changes
-  - `make check-ai`: parallel full local CI mirror with compact, low-noise output (`QUIET=1`) ideal for AI agents (`make check` for full interactive output; `make check-full` to include real-Chromium browser tests)
-  - `make pre-push`: 2–3 s sanity gate (Ruff, hygiene, i18n, `ws-types`, Biome, bundle check); run `make install-hooks` once to wire it into the local Git `pre-push` hook
-- CI runs `ruff format --check`, `ruff check`, repository hygiene, `mypy --strict` across `custom_components/meltem_ventilation`, `tests`, and `tools`, `pytest -n auto --dist worksteal --cov` (>= 98% branch coverage on `custom_components/meltem_ventilation`), Frontend JS (`ws-types`, `i18n-check`, Biome across `frontend/**/*.{ts,mts,mjs}` and root configs, `tsc`, `build:check`, parallel `node --check`, Vitest per-file coverage, Markdownlint), Frontend Browser (Chromium), Hassfest, and Marketplace Validation (with PR path filtering and `.mypy_cache` / Playwright caching), gathered in a final `CI Gate` job (`.github/workflows/ci.yml`)
-- Focused runs are usually enough while iterating, for example:
-  - `pytest tests/components/meltem_ventilation/test_modbus_client.py`
-  - `pytest tests/components/meltem_ventilation/test_transport.py`
-  - `pytest tests/components/meltem_ventilation/test_config_flow.py`
-  - `pytest tests/components/meltem_ventilation/test_entity_descriptions.py`
-- After an intended change to entities or the diagnostics download, regenerate the snapshots with `pytest tests/components/meltem_ventilation/test_snapshots.py --snapshot-update` and review the diff
+Individual `Makefile` targets (run `make help` for the full list):
 
-## Git, PR & release workflow
+```bash
+make lint hygiene mypy i18n-check ws-types-check js-check docs-lint
+make test coverage-tools test-browser
+```
+
+Standalone developer helpers (not wired into `sync`, `pre-push`, or `check`):
+
+- `make brand-assets` / `make brand-assets-check`: regenerate or verify brand
+  SVGs and banner/HA PNGs
+- `make screenshots` / `make screenshots-debug`: regenerate docs screenshots or
+  responsive debug captures using `.venv-screenshots`
+- `make deploy-check` / `make deploy` / `make deploy-official`: dry-run,
+  deploy local files, or restore an official GitHub Release on Home Assistant
+  (pass `DEPLOY_ARGS="--blueprints"` to also sync automation blueprints)
+
+Focused pytest runs are usually enough while iterating, for example:
+
+```bash
+pytest tests/components/meltem_ventilation/test_modbus_client.py
+pytest tests/components/meltem_ventilation/test_transport.py
+pytest tests/components/meltem_ventilation/test_config_flow.py
+pytest tests/components/meltem_ventilation/test_entity_descriptions.py
+```
+
+After an intended change to entities, the diagnostics download, or the
+generated dashboard, regenerate snapshots with
+`pytest tests/components/meltem_ventilation/test_snapshots.py --snapshot-update`
+and review the diff line by line.
+
+## Repository Map
+
+| Path | Contents |
+| --- | --- |
+| `custom_components/meltem_ventilation/__init__.py` | Integration setup (`async_setup`, `async_setup_entry`), device/entity pruning, live-option update listener, teardown/unload, and `async_remove_entry` storage cleanup |
+| `const.py`, `platforms.py`, `coercion.py`, `models.py`, `identifiers.py`, `units.py` | HA-free profile/register/entity-domain metadata (`const.py`), HA `Platform` mappings (`platforms.py`), pure type guards & UTC ISO parsers (`coercion.py`), room state/health/runtime snapshots & `room_has_entity` (`models.py`), entry/unit unique IDs & identifiers (`identifiers.py`), and config-subentry unit helpers (`units.py`) |
+| `gateway_connection.py`, `modbus_client.py`, `mode_codec.py`, `modbus_helpers.py`, `device/` (`components.py`, `device.py`, `transport.py`) | Serial / RTU-over-TCP / Modbus TCP (MBAP) link models, async room reads and write sequences, mode/quick-mode register codec & airflow scaling, error translation/serial resolution/discovery/setup probes, `modbus-connection` register blocks (`components.py`), room/probe/gateway devices (`device.py`), and shared retry/quarantine/recycle policy (`transport.py`) |
+| `coordinator.py`, `polling.py`, `gateway_reads.py`, `read_health.py`, `levels.py`, `overlay.py`, `write_confirmation.py`, `write_controller.py` | Coordinator lifecycle, gateway lock, request-rate cap, and state dispatch; delegates staggered poll scheduling to `polling.py` (`PollScheduler`), on-demand gateway/external-input reads to `gateway_reads.py` (`OnDemandReads`), read freshness to `read_health.py`, airflow target computation to `levels.py`, optimistic overlays to `overlay.py`, write readback tracking to `write_confirmation.py`, and serialized write orchestration to `write_controller.py` (`WriteController`) |
+| `entity.py`, `fan.py`, `select.py`, `switch.py`, `number.py`, `sensor.py`, `binary_sensor.py`, `button.py` | Shared entity base classes (`entity.py`) and all 7 Home Assistant entity platforms: directional fans (`fan.py`), quick/sensor mode selects (`select.py`), intensive & link-airflow switches (`switch.py`), admin-gated humidity/CO₂ curve and opt-in 230 V external-input numbers (`number.py`), room/gateway/thermal/building-physics/filter sensors (`sensor.py`), status/health/dehumidification/filter binary sensors (`binary_sensor.py`), and admin-gated gateway counter reset button (`button.py`) |
+| `environment.py`, `thermal_energy.py`, `ventilation_concept.py`, `filter_maintenance.py`, `reference_facts.py` | Local zero-Modbus-load calculations and catalogs: psychrometrics, dew point, mold risk, and dehumidification (`environment.py`), sensible heat recovery/loss power and `RestoreSensor` kWh integrators (`thermal_energy.py`), DIN 1946-6 dwelling ventilation concept & air change rate (`ventilation_concept.py`), persisted auto-detected filter-change history & half-year inspection reminders (`filter_maintenance.py`), and curated Meltem series filter/maintenance facts (`reference_facts.py`) |
+| `self_test.py`, `diagnostics.py`, `cumulative_diagnostics.py`, `system_health.py`, `issue_report.py` | Opt-in sequential per-unit airflow self-test runner (`20 → 50 → 80 m³/h`) with guaranteed state restore (`self_test.py`), redacted config-entry diagnostics download (`diagnostics.py`), persisted cumulative communication counters (`cumulative_diagnostics.py`), HA System Health (`system_health.py`), and admin-only redacted GitHub bug-report URL builder (`issue_report.py`) |
+| `config_flow.py`, `options_flow.py`, `subentry_flow.py`, `flow_helpers.py`, `migration.py`, `missing_sensors.py`, `new_units.py`, `repairs.py` | Setup, USB discovery, and gateway reconfigure (`config_flow.py`), 5-item options menu (`options_flow.py`), unit subentry add/change-profile flow (`subentry_flow.py`), shared gateway probes & profile forms (`flow_helpers.py`), schema migrations (`migration.py`), and interactive repair detection & fix flows for missing sensors and newly paired gateway units (`missing_sensors.py`, `new_units.py`, `repairs.py`) |
+| `services.py` + `services.yaml`, `automation.py`, `trigger.py` + `triggers.yaml`, `condition.py` + `conditions.yaml` | All 5 service actions (`set_airflow`, `set_cross_ventilation`, `export_dashboard_config`, `run_self_test`, `acknowledge_filter_check`) and both purpose-specific filter automation triggers & conditions (`filter_change_due`, `filter_check_recommended`) |
+| `manifest.json`, `strings.json`, `translations/{en,de}.json`, `icons.json`, `i18n.py`, `locale/{en,de}.json`, `brand/` | HA integration metadata & single source of truth for version (`manifest.json`), English/German HA UI strings & state-aware icons, zero-dependency runtime localization synced into `frontend/src/generated/i18n/*.ts`, and local `256×256` / `@2x` HA brand PNGs |
+| `frontend/` (repo root) & `custom_components/meltem_ventilation/frontend/` | TypeScript + Lit Lovelace strategies, Material 3 design system (`styles/tokens.ts`), `<mv-airflow-slider>`, Top-Layer Popover `<mv-tooltip>`, 6 ReactiveControllers, and 9 code-split custom cards compiled via `esbuild` (`frontend/build.mjs`) into `bundle/meltem-ventilation-strategy.js` + `bundle/chunks/`, backed by Python builders (`dashboard.py`), widget payload builders (`widgets.py` facade over `widgets_overview.py`, `widgets_climate.py`, `widgets_maintenance.py`, `_widget_common.py`), sidebar panel (`panel.py`), 20 declarative WS commands (`ws_api.py`), typed WS schemas (`schemas.py` → `frontend/src/generated/ws_types.ts`), constants (`const.py`), and coalesced push subscriptions (`subscriptions.py`) |
+| `blueprints/automation/meltem_ventilation/` | 4 ready-to-import Home Assistant automation blueprints (`bathroom_humidity_boost.yaml`, `window_open_pause.yaml`, `away_mode.yaml`, `maintenance_and_fault_notifications.yaml`), schema- and runtime-validated by `tests/components/meltem_ventilation/test_blueprints.py` |
+| `docs/` & `docs/dev/` | User-facing integration, setup, dashboard, control, automation, diagnostics, and removal guides (`docs/`); developer docs (`docs/dev/`): `DEVELOPER.md`, `MELTEM.md`, `UI_STYLE_GUIDE.md`, `reference/` (summaries of manufacturer PDFs; originals live in gitignored `docs/meltem/`), `HARDWARE_BACKLOG.md`, `LIVE_GATEWAY_TESTS.md`, `SETTING_RE_BACKLOG.md`, `TECHNICAL_DEBT.md`, `IDEAS.md`, `RELEASING.md`, `MOCK_GATEWAY.md`, `INTEGRATION_QUALITY_SCALE.md`, and `FEATURE_INVENTORY.md` |
+| `tests/` | Integration tests (`tests/components/meltem_ventilation/`, incl. shared `common.py`, E2E `test_mock_gateway.py`, `test_module_purity.py`, `test_security_surface.py`, `test_blueprints.py`, `test_snapshots.py`), developer-tool tests (`tests/tooling/`), repository-wide tracking-ID hygiene (`tests/test_code_hygiene.py`), and shared `tests/_paths.py` (`REPO_ROOT`) |
+| `tools/` | Live-gateway scripts (`tools/_link.py`, `mock_gateway.py`, benchmarks, register scanners/watchers) and local/CI workflows (`_atomic_io.py`, `_codegen.py`, `check_changed.py`, `ci_helpers.py`, `release_helpers.py`, `scheduled_ci_helpers.py`, `ship_pr.py`, `generate_ws_types.py`, `sync_translations.py`, `generate_brand_assets.py`, `capture_screenshots.py` + `_screenshots/`, and `deploy_ha.py` + `_ha_deploy/` using local `.env` from `.env.example` with optional `--blueprints` sync) |
+
+## Invariants
+
+1. **Serialized gateway pacing & conservative Modbus timing:** All Modbus
+   requests share one gateway lock under `max_requests_per_second` (`0.5–10
+   req/s`, default `4.0`) and `REQUEST_GAP_SECONDS`. Keep reads compact and
+   staggered; the 868.3 MHz `M-WRG-GW` radio link is sensitive to bursts.
+2. **Stable component `register_ranges` & hardware quirks:** Keep the
+   `register_ranges` in `custom_components/meltem_ventilation/device/components.py`
+   unchanged unless a live-gateway benchmark backs the change (`TestRequestShapes`
+   in `tests/components/meltem_ventilation/test_modbus_client.py` guards them).
+   Never remove or rewrite observed hardware quirks without checking
+   [docs/dev/MELTEM.md](./docs/dev/MELTEM.md) and
+   [docs/dev/DEVELOPER.md](./docs/dev/DEVELOPER.md).
+3. **Never touch gateway cloud/credential registers:** Registers `41030..41098`
+   on Modbus unit ID `1` must never be read or written anywhere in the
+   integration, diagnostics probes, or `tools/`.
+4. **Target-readback write confirmation:** Confirm airflow and mode writes via
+   target readback (`41121` / mode status), not slow-settling measured airflow
+   (`41020`/`41021`), and preserve honest `pending` / `confirmed` / `mismatch` /
+   `unconfirmed` / `unverifiable` / `failed` / `superseded` tracking.
+5. **Pure & Home-Assistant-free module boundaries:** Keep the 19 HA-free
+   backend modules (14 pure domain modules + 5 HA-free I/O/clock modules) free
+   of transitive `homeassistant` runtime imports, and keep the 9 stdlib-only
+   leaf modules free of third-party, clock, async, and I/O primitives;
+   `tests/components/meltem_ventilation/test_module_purity.py` enforces this
+   via AST analysis.
+6. **Zero Modbus I/O on frontend reads & fail-closed admin boundaries:**
+   Read-only WebSocket queries/subscriptions, dashboard builders, and
+   `export_dashboard_config` read strictly from in-memory state with zero
+   Modbus traffic. Admin-only services, WebSocket commands, `number.py` config
+   entities, and the gateway counter reset button raise `Unauthorized` / fail
+   closed (`is_admin is True`) for non-admin interactive users while keeping
+   automations (`context.user_id is None`) permitted.
+7. **Stable identities, link parity, single version source & Hassfest rules:**
+   Derive `unique_id`s from `entry_id` / subentries (`identifiers.py`), keep
+   `has_entity_name = True`, keep `tools/_link.py` aligned with `const.py` and
+   `gateway_connection.py` (`tests/tooling/test_tools.py`), keep
+   `custom_components/meltem_ventilation/manifest.json` as the single source of
+   truth for version (`pyproject.toml` declares `dynamic = ["version"]`,
+   `package.json` has none; `test_metadata_and_translations.py` enforces this),
+   and declare every imported `homeassistant.components.*` dependency in
+   `manifest.json`.
+8. **Manufacturer terminology & documentation discipline:** Keep user-visible
+   terminology aligned with the Meltem manuals where practical. Never commit
+   original Meltem PDFs; summarize facts in your own words under
+   `docs/dev/reference/` with a source ID and record hardware observations in
+   `docs/dev/MELTEM.md`. Write up each live measurement in detail only once
+   (under its `HW-n` item in `docs/dev/HARDWARE_BACKLOG.md` or under the
+   matching topic in `docs/dev/MELTEM.md`; `docs/dev/LIVE_GATEWAY_TESTS.md`
+   holds procedures, not results). Track debt/defects in
+   `docs/dev/TECHNICAL_DEBT.md` (`TD-xx` / `UX-xx`) and feature ideas in
+   `docs/dev/IDEAS.md` (`#n`), referencing items only by permanent ID.
+
+## Change Checklist
+
+When you change… update all of these together:
+
+| Change | Also update |
+| --- | --- |
+| Any UI string, error message, or card copy | `strings.json` + `translations/de.json`, and for runtime dashboard/card copy `locale/{en,de}.json`; run `make i18n-sync` (syncs `translations/en.json` from `strings.json`, regenerates `frontend/src/generated/i18n/*.ts`, and validates parity/Hassfest rules) plus `make frontend-build` (or `make sync`) when `locale/*.json` changed |
+| Modbus registers, components, or link settings | `device/components.py`, `const.py`, `gateway_connection.py`, `tools/_link.py`, `TestRequestShapes` (`test_modbus_client.py`), `docs/dev/MELTEM.md`, and `docs/dev/DEVELOPER.md` |
+| New or changed entity or profile capability | `const.py` (`ENTITY_DOMAIN_BY_KEY` / `ENTITY_PROFILES` / `OPTIONAL_ROOM_ENTITY_KEYS`), `strings.json` + translations, `icons.json`, `docs/CONTROLS.md` / `docs/DIAGNOSTICS.md`, dashboard/widgets if visible, and Syrupy snapshots (`pytest tests/components/meltem_ventilation/test_snapshots.py --snapshot-update`) |
+| New or changed service action | `services.yaml`, `services.py`, admin/auth guard + `test_security_surface.py`, `strings.json` + translations, `icons.json`, `docs/CONTROLS.md`, `SECURITY.md`, and `README.md` |
+| Trigger, condition, or blueprint | `automation.py`, `trigger.py` / `condition.py`, `triggers.yaml` / `conditions.yaml`, `strings.json` + translations, `icons.json`, `blueprints/automation/meltem_ventilation/`, `test_blueprints.py`, `docs/AUTOMATION_EXAMPLES.md`, and `README.md` |
+| WebSocket payload schemas (`frontend/schemas.py`) | `make ws-types` (`frontend/src/generated/ws_types.ts`), `npm run typecheck`, `make frontend-build` (or `make sync`), and `test_ws_contracts.py` |
+| Config-entry data or options schema | `migration.py` (if data schema changed), `config_flow.py` / `options_flow.py` / `subentry_flow.py`, `diagnostics.py` redaction, `docs/SETUP.md`, and `docs/CONTROLS.md` |
+| Visible frontend cards, tooltips, or dashboard layout | Follow [docs/dev/UI_STYLE_GUIDE.md](./docs/dev/UI_STYLE_GUIDE.md) (HA-native M3 tokens, Top-Layer Popover tooltips, `@media (forced-colors: active)`, Light/Dark WCAG 2.2 AA contrast, `360px` mobile zero-overflow, RTL); run `make sync && make check-full`; update `test_snapshots.py` if dashboard JSON changed; regenerate README/docs screenshots via `make screenshots` when visuals change noticeably |
+| Release version metadata | `custom_components/meltem_ventilation/manifest.json` + `CHANGELOG.md`, rehearse with `python3 -m tools.release_helpers dry-run`, and follow [docs/dev/RELEASING.md](./docs/dev/RELEASING.md) |
+
+## Code Comments
+
+Comments in this codebase act as local guardrails (*Chesterton's Fence*), not
+narration:
+
+- **Do not write "what" comments.** Strict types, clear names, and concise
+  one-line docstrings already state what the code does.
+- **Do write brief (1–2 line) "why" comments** directly above non-obvious code:
+  Modbus timing or gateway quirks, hardware register invariants, security and
+  admin-auth boundaries, Home Assistant / browser / Popover quirks,
+  load-bearing ordering, and regression guards a future refactor might
+  otherwise remove.
+- **Keep comments fresh.** Update or remove adjacent comments whenever code
+  behavior changes.
+- **No stale tracking IDs.** Never leave internal review, backlog,
+  work-package, or roadmap tracking IDs (e.g. `TD-xx`, `UX-xx`, `WP-xx`,
+  `CG-xx`, `AP-xx`, `Slice N`, `H1:`/`M2:`) in code, comments, or test names
+  (`tests/test_code_hygiene.py` enforces this across `custom_components/`,
+  `frontend/`, `tools/`, `tests/`, and root JS/TS configs).
+
+## Validation & Quality Gates
+
+- **Python coverage gate:** CI enforces `fail_under = 99.5` branch coverage
+  (`precision = 2`) across `custom_components/meltem_ventilation`
+  (`pyproject.toml`). Use `make coverage-tools` to inspect branch coverage for
+  `tools/` separately, and set `PYTEST_WORKERS` (default `auto`) when limiting
+  xdist parallelism.
+- **Python lint, typing & purity:** `ruff format --check`, `ruff check`
+  (`line-length = 100`, McCabe `max-complexity = 15`, strict rule sets
+  including `C4`, `PLE`, `PLW`, `RUF006`, `RUF022`, `SLOT`, `W`), `mypy --strict`
+  (plus extra strict error codes in `pyproject.toml`) across
+  `custom_components/meltem_ventilation`, `tests`, and `tools`, AST purity
+  tests (`test_module_purity.py`), security surface tests
+  (`test_security_surface.py`), and `test_code_hygiene.py`.
+- **Frontend TypeScript + Lit & Docs:** `ws-types-check`, `i18n-check`, Biome
+  (`format:check`, `noExplicitAny`, `noNonNullAssertion` outside tests,
+  `noSkippedTests`, `noTsIgnore`, across `frontend/**/*.{ts,mts,mjs}`,
+  `tools/**/*.{mts,mjs}`, and root configs), `tsc --noEmit` (`strict`,
+  `noImplicitReturns`, `noUncheckedSideEffectImports`, `erasableSyntaxOnly`,
+  `verbatimModuleSyntax`), non-mutating `build:check`, parallel `node --check`,
+  Vitest V8 coverage gates (`98/96/98/98` aggregate + per-file floors in
+  `vitest.config.ts`), Markdownlint (`markdownlint-cli2`), and real-Chromium
+  Playwright Vitest Browser Mode (`make test-browser`).
+- **CI, security & repo hygiene:** `make hygiene`
+  (`tools/check_changed.py --hygiene`) verifies `.github/workflows/codeql.yml`
+  exists, every third-party GitHub Action in `.github/` is pinned to a 40-char
+  commit SHA, and tracked `100755` files start with a `#!` shebang.
+  `.github/workflows/ci.yml` gathers path-filtered jobs (including Hassfest and
+  Marketplace Validation) into `CI Gate`, complemented by `codeql.yml`
+  (`security-extended` for Python, JS/TS excluding `bundle/`, and Actions),
+  `ha-compat.yml`, `link-check.yml`, `update-visual-baselines.yml`, and
+  `release.yml`.
+
+## Git, PR & Release Workflow
 
 - **Never commit or push directly to `main`.** Always work on a dedicated
   feature, fix, docs, or chore branch created from up-to-date `main`
   (e.g. `feat/<topic>`, `fix/<topic>`, `docs/<topic>`, `chore/<topic>`).
 - **Update changelog & docs in the same branch:** For every notable feature,
-  user-facing change, or fix, update `CHANGELOG.md` (a new `## Unreleased`
-  section above the latest release, written for users), `README.md`, and the
-  affected docs in `docs/` and `docs/dev/` before committing.
+  user-facing change, or fix, update `CHANGELOG.md` (under `## [Unreleased]`,
+  written for users), `README.md`, and the affected docs in `docs/` and
+  `docs/dev/` before committing.
 - **Standard PR flow (end-to-end):**
   1. Ensure `main` is up to date (`git checkout main && git pull --ff-only`)
      and create a topic branch (`git checkout -b <type>/<topic>`).
   2. Implement the change, update `CHANGELOG.md` and affected docs, run
-     `make sync` to keep derived artifacts and formatting aligned, and pass
-     validation (`make check-ai`, or `make check-full` when UI/browser layout
-     changed).
+     `make sync` to format code first and then regenerate derived artifacts,
+     and pass validation (`make check-ai`, or `make check-full` when UI/browser
+     layout changed).
   3. Commit using Conventional Commits (`feat(scope): …`, `fix(scope): …`,
      `docs: …`, `chore(scope): …`), push (`git push -u origin <branch>`), open
      a PR (`gh pr create`), and arm GitHub auto-merge
@@ -105,14 +243,18 @@
      babysitting a run).
   4. After merge, return to `main` and fast-forward
      (`git checkout main && git pull --ff-only`).
+- **Pre-release screenshots:** Before cutting a release with visible UI or
+  dashboard changes, regenerate all light/dark screenshots via
+  `make screenshots` and inspect the updated images under
+  `docs/images/screenshots/`.
 - **Versioning & releases:** `custom_components/meltem_ventilation/manifest.json`
-  is the single source of truth for the version (`pyproject.toml` declares it as
-  `dynamic`, `package.json` has none; `test_metadata_and_translations.py` enforces
-  this). Bump it together with `CHANGELOG.md` via a release PR
+  is the single source of truth for the version (`pyproject.toml` declares it
+  as `dynamic`, `package.json` has none; `test_metadata_and_translations.py`
+  enforces this). Bump it together with `CHANGELOG.md` via a release PR
   (`chore(release): …`). After the release PR is merged and the `CI` run on
-  `main` is green (`gh run list --branch main --workflow CI --limit 3`), tag and
-  push `vX.Y.Z` on `main`; `release.yml` rejects tags that disagree with
+  `main` is green (`gh run list --branch main --workflow CI --limit 3`), tag
+  and push `vX.Y.Z` on `main`; `release.yml` rejects tags that disagree with
   `manifest.json` or whose `main` CI run has not passed, and extracts release
   notes directly from `CHANGELOG.md`. Follow
-  [docs/dev/RELEASING.md](docs/dev/RELEASING.md) for the full pre-release,
+  [docs/dev/RELEASING.md](./docs/dev/RELEASING.md) for the full pre-release,
   rehearsal, tagging, and post-release/rollback checklist.
