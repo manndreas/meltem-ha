@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
-from typing import cast
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import orjson
@@ -26,11 +26,13 @@ from homeassistant.config_entries import (
     ConfigEntryDisabler,
     ConfigEntryState,
 )
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import CALLBACK_TYPE, CoreState, EventBus, HomeAssistant
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.dispatcher import DATA_DISPATCHER, async_dispatcher_send
+from homeassistant.util.event_type import EventType
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.meltem_ventilation import frontend as meltem_frontend
@@ -206,6 +208,22 @@ async def _drain_registry_sync(hass: HomeAssistant) -> None:
     await asyncio.sleep(0)
 
 
+def _dispatcher_listener_count(hass: HomeAssistant, signal: object) -> int:
+    """Return active HA dispatcher listener count for ``signal``."""
+
+    dispatchers = hass.data.get(DATA_DISPATCHER)
+    if not isinstance(dispatchers, dict):
+        return 0
+    listeners = dispatchers.get(signal)
+    return len(listeners) if isinstance(listeners, dict) else 0
+
+
+def _bus_listener_count(hass: HomeAssistant, event_type: EventType[Any] | str) -> int:
+    """Return active HA event bus listener count for ``event_type``."""
+
+    return hass.bus.async_listeners().get(event_type, 0)
+
+
 class TestI18n:
     def test_locale_loading_and_normalization(self) -> None:
         assert i18n.available_locales() == ("en", "de")
@@ -374,12 +392,12 @@ class TestFrontendInit:
             patch.object(
                 meltem_frontend,
                 "_register_lifecycle_listener",
-                side_effect=[RuntimeError("lifecycle failed"), None],
+                side_effect=[RuntimeError("lifecycle failed"), MagicMock()],
             ) as reg_lifecycle,
             patch.object(
                 meltem_frontend,
                 "register_entity_registry_sync",
-                side_effect=[RuntimeError("er failed"), None],
+                side_effect=[RuntimeError("er failed"), MagicMock()],
             ) as reg_er,
             patch.object(
                 meltem_frontend,
@@ -546,6 +564,203 @@ class TestFrontendInit:
             reloading.mock_state(hass, ConfigEntryState.SETUP_IN_PROGRESS)
             await hass.async_block_till_done()
             sync_sidebar.assert_awaited_once_with(hass)
+
+    async def test_stop_teardown_detaches_all_listeners_cancels_handles_and_resets_state(
+        self, hass: HomeAssistant
+    ) -> None:
+        lovelace_data = _install_lovelace_data(hass)
+        dash = MeltemLovelaceDashboard(hass, DASHBOARD_URL_PATH, {"title": "Meltem"})
+        lovelace_data.dashboards[DASHBOARD_URL_PATH] = dash
+
+        room = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        entry, _coord = attach_loaded_entry(hass, rooms=[room], states={"slave_2": RoomState()})
+        ent_reg = er.async_get(hass)
+        meltem_ent = ent_reg.async_get_entity_id(
+            "fan", DOMAIN, room_entity_unique_id(entry.entry_id, room.key, "supply_level")
+        )
+        assert meltem_ent is not None
+        dev_reg = dr.async_get(hass)
+        meltem_dev = dev_reg.async_get_device_by_identifier(
+            room_identifier(room.key), entry.entry_id
+        )
+        assert meltem_dev is not None
+        area_reg = ar.async_get(hass)
+        living_area = area_reg.async_create("Living")
+        dev_reg.async_update_device(meltem_dev.id, area_id=living_area.id)
+        await _drain_registry_sync(hass)
+
+        stop_before = _bus_listener_count(hass, EVENT_HOMEASSISTANT_STOP)
+        er_before = _bus_listener_count(hass, str(er.EVENT_ENTITY_REGISTRY_UPDATED))
+        dr_before = _bus_listener_count(hass, str(dr.EVENT_DEVICE_REGISTRY_UPDATED))
+        ar_before = _bus_listener_count(hass, str(ar.EVENT_AREA_REGISTRY_UPDATED))
+        disp_before = _dispatcher_listener_count(hass, SIGNAL_CONFIG_ENTRY_CHANGED)
+
+        with patch.object(
+            meltem_frontend, "register_ws_commands", wraps=register_ws_commands
+        ) as reg_ws:
+            await async_setup_frontend(hass)
+            await async_setup_frontend(hass)
+
+            state = meltem_frontend._setup_state(hass)
+            original_lock = state.lock
+            assert state.ws_registered is True
+            assert state.lifecycle_unsub is not None
+            assert state.entity_registry_unsub is not None
+            assert state.stop_unsub is not None
+            assert _bus_listener_count(hass, EVENT_HOMEASSISTANT_STOP) == stop_before + 1
+            assert _bus_listener_count(hass, str(er.EVENT_ENTITY_REGISTRY_UPDATED)) == er_before + 1
+            assert _bus_listener_count(hass, str(dr.EVENT_DEVICE_REGISTRY_UPDATED)) == dr_before + 1
+            assert _bus_listener_count(hass, str(ar.EVENT_AREA_REGISTRY_UPDATED)) == ar_before + 1
+            assert _dispatcher_listener_count(hass, SIGNAL_CONFIG_ENTRY_CHANGED) == disp_before + 1
+
+            unloaded = MockConfigEntry(domain=DOMAIN, entry_id="stop-unloaded")
+            unloaded.mock_state(hass, ConfigEntryState.NOT_LOADED)
+
+            with (
+                patch.object(
+                    meltem_frontend, "async_sync_sidebar_dashboard", new=AsyncMock()
+                ) as sync_sidebar,
+                patch.object(dash, "notify_updated") as notify_dash,
+                patch.object(frontend_panel, "async_notify_frontend_update") as notify_fe,
+            ):
+                # Arm BOTH deferred call_soon handles synchronously, then fire HA stop.
+                async_dispatcher_send(
+                    hass, SIGNAL_CONFIG_ENTRY_CHANGED, ConfigEntryChange.UPDATED, unloaded
+                )
+                hass.bus.async_fire(
+                    str(er.EVENT_ENTITY_REGISTRY_UPDATED),
+                    {"action": "update", "entity_id": meltem_ent, "changes": {"name": "Pending"}},
+                )
+                hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+                await _drain_registry_sync(hass)
+
+                sync_sidebar.assert_not_awaited()
+                notify_dash.assert_not_called()
+                notify_fe.assert_not_called()
+
+                # All 4 listeners + stop listener are removed and setup state is reset cleanly.
+                assert _bus_listener_count(hass, EVENT_HOMEASSISTANT_STOP) == 0
+                assert _bus_listener_count(hass, str(er.EVENT_ENTITY_REGISTRY_UPDATED)) == er_before
+                assert _bus_listener_count(hass, str(dr.EVENT_DEVICE_REGISTRY_UPDATED)) == dr_before
+                assert _bus_listener_count(hass, str(ar.EVENT_AREA_REGISTRY_UPDATED)) == ar_before
+                assert _dispatcher_listener_count(hass, SIGNAL_CONFIG_ENTRY_CHANGED) == disp_before
+                assert state.lifecycle_unsub is None
+                assert state.entity_registry_unsub is None
+                assert state.stop_unsub is None
+                assert state.ws_registered is True
+                assert state.lock is original_lock
+
+                # Events fired after stop do not trigger any callbacks.
+                async_dispatcher_send(
+                    hass, SIGNAL_CONFIG_ENTRY_CHANGED, ConfigEntryChange.UPDATED, unloaded
+                )
+                hass.bus.async_fire(
+                    str(er.EVENT_ENTITY_REGISTRY_UPDATED),
+                    {"action": "update", "entity_id": meltem_ent, "changes": {"name": "After"}},
+                )
+                hass.bus.async_fire(
+                    str(dr.EVENT_DEVICE_REGISTRY_UPDATED),
+                    {
+                        "action": "update",
+                        "device_id": meltem_dev.id,
+                        "changes": {"name_by_user": "After"},
+                    },
+                )
+                hass.bus.async_fire(
+                    str(ar.EVENT_AREA_REGISTRY_UPDATED),
+                    {"action": "update", "area_id": living_area.id},
+                )
+                await _drain_registry_sync(hass)
+                sync_sidebar.assert_not_awaited()
+                notify_dash.assert_not_called()
+                notify_fe.assert_not_called()
+
+            # Re-running setup while running re-attaches listeners without re-registering WS.
+            await async_setup_frontend(hass)
+            reg_ws.assert_called_once_with(hass)
+            assert state.lifecycle_unsub is not None
+            assert state.entity_registry_unsub is not None
+            assert state.stop_unsub is not None
+            assert _bus_listener_count(hass, EVENT_HOMEASSISTANT_STOP) == 1
+            assert _bus_listener_count(hass, str(er.EVENT_ENTITY_REGISTRY_UPDATED)) == er_before + 1
+            assert _bus_listener_count(hass, str(dr.EVENT_DEVICE_REGISTRY_UPDATED)) == dr_before + 1
+            assert _bus_listener_count(hass, str(ar.EVENT_AREA_REGISTRY_UPDATED)) == ar_before + 1
+            assert _dispatcher_listener_count(hass, SIGNAL_CONFIG_ENTRY_CHANGED) == disp_before + 1
+
+            hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+            await _drain_registry_sync(hass)
+            assert _bus_listener_count(hass, EVENT_HOMEASSISTANT_STOP) == 0
+
+    async def test_setup_frontend_skips_when_stopping_and_rolls_back_bind_failures(
+        self, hass: HomeAssistant
+    ) -> None:
+        # 1) Already stopping -> setup exits without registering anything.
+        with (
+            _hass_stopping(hass),
+            patch.object(meltem_frontend, "register_ws_commands") as reg_ws,
+            patch.object(meltem_frontend, "_register_lifecycle_listener") as reg_lifecycle,
+            patch.object(meltem_frontend, "register_entity_registry_sync") as reg_er,
+            patch.object(
+                meltem_frontend, "async_register_static_assets", new=AsyncMock()
+            ) as reg_static,
+        ):
+            await async_setup_frontend(hass)
+
+        reg_ws.assert_not_called()
+        reg_lifecycle.assert_not_called()
+        reg_er.assert_not_called()
+        reg_static.assert_not_awaited()
+
+        # 2) Failing to bind the HA stop listener rolls back the newly created lifecycle unsub.
+        lifecycle_unsub = MagicMock()
+        with (
+            patch.object(
+                meltem_frontend, "_register_lifecycle_listener", return_value=lifecycle_unsub
+            ),
+            patch.object(
+                EventBus, "async_listen_once", side_effect=RuntimeError("stop bind failed")
+            ),
+            pytest.raises(RuntimeError, match="stop bind failed"),
+        ):
+            await async_setup_frontend(hass)
+
+        lifecycle_unsub.assert_called_once_with()
+        state = meltem_frontend._setup_state(hass)
+        assert state.lifecycle_unsub is None
+        assert state.stop_unsub is None
+
+        # 3) Partial failure after lifecycle attaches still tears down lifecycle on HA stop.
+        partial_lifecycle_unsub = MagicMock()
+        with (
+            patch.object(
+                meltem_frontend,
+                "_register_lifecycle_listener",
+                return_value=partial_lifecycle_unsub,
+            ),
+            patch.object(
+                meltem_frontend,
+                "register_entity_registry_sync",
+                side_effect=RuntimeError("er failed"),
+            ),
+            pytest.raises(RuntimeError, match="er failed"),
+        ):
+            await async_setup_frontend(hass)
+
+        assert state.lifecycle_unsub is partial_lifecycle_unsub
+        assert state.entity_registry_unsub is None
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        await _drain_registry_sync(hass)
+        partial_lifecycle_unsub.assert_called_once_with()
+        assert state.lifecycle_unsub is None
+        assert state.stop_unsub is None
+
+        # 4) Lifecycle unsub callback is idempotent even with no pending call_soon handle.
+        disp_before = _dispatcher_listener_count(hass, SIGNAL_CONFIG_ENTRY_CHANGED)
+        direct_unsub = meltem_frontend._register_lifecycle_listener(hass)
+        assert _dispatcher_listener_count(hass, SIGNAL_CONFIG_ENTRY_CHANGED) == disp_before + 1
+        direct_unsub()
+        direct_unsub()
+        assert _dispatcher_listener_count(hass, SIGNAL_CONFIG_ENTRY_CHANGED) == disp_before
 
 
 class TestFrontendPanelAndStaticAssets:
@@ -854,7 +1069,11 @@ class TestFrontendPanelAndStaticAssets:
         with patch.object(
             frontend_panel,
             "_read_bundle_metadata",
-            return_value=("6.0.2-deadbeef", False),
+            return_value=frontend_panel._BundleMetadata(
+                version_token="6.0.2-deadbeef",
+                has_js_file=True,
+                has_chunks_dir=False,
+            ),
         ) as read_meta:
             await asyncio.gather(
                 async_register_static_assets(hass),
@@ -1071,3 +1290,223 @@ class TestFrontendPanelAndStaticAssets:
             assert DASHBOARD_URL_PATH not in lovelace_data.dashboards
             assert DASHBOARD_URL_PATH not in sidebar.panels
             sidebar.remove_panel.assert_called_once_with(hass, DASHBOARD_URL_PATH)
+
+    def test_read_manifest_version_defensive_fallbacks(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        default_version = _read_manifest_version()
+        assert default_version != "0"
+        assert default_version == default_version.strip()
+
+        with caplog.at_level(logging.WARNING, logger=frontend_panel.__name__):
+            assert _read_manifest_version(tmp_path / "missing.json") == "0"
+            assert _read_manifest_version(tmp_path) == "0"
+
+            bad_json = tmp_path / "bad.json"
+            bad_json.write_text("{not-json", encoding="utf-8")
+            assert _read_manifest_version(bad_json) == "0"
+
+            bad_utf8 = tmp_path / "bad_utf8.json"
+            bad_utf8.write_bytes(b"\xff\xfe")
+            assert _read_manifest_version(bad_utf8) == "0"
+
+        assert len(caplog.records) == 4
+
+        for idx, payload in enumerate(
+            (
+                "[]",
+                '"1.0.0"',
+                "42",
+                "null",
+                "{}",
+                '{"version": null}',
+                '{"version": 123}',
+                '{"version": true}',
+                '{"version": ""}',
+                '{"version": "   \\t\\n"}',
+            )
+        ):
+            candidate = tmp_path / f"invalid_{idx}.json"
+            candidate.write_text(payload, encoding="utf-8")
+            assert _read_manifest_version(candidate) == "0"
+
+        padded = tmp_path / "valid.json"
+        padded.write_text('{"version": "  6.4.0-rc.1  "}', encoding="utf-8")
+        assert _read_manifest_version(padded) == "6.4.0-rc.1"
+
+    async def test_register_static_assets_guards_missing_and_unreadable_js_bundle(
+        self,
+        hass: HomeAssistant,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        manifest = tmp_path / "manifest.json"
+        manifest.write_text('{"version": "6.5.0"}', encoding="utf-8")
+        js_file = tmp_path / "meltem-ventilation-strategy.js"
+        missing_chunks = tmp_path / "no_chunks"
+
+        # Explicit None under DATA_EXTRA_MODULE_URL with no http skips executor work.
+        monkeypatch.setattr(hass, "http", None)
+        cast(dict[object, object], hass.data)[DATA_EXTRA_MODULE_URL] = None
+        with patch.object(frontend_panel, "_read_bundle_metadata") as meta_spy:
+            await async_register_static_assets(hass)
+        meta_spy.assert_not_called()
+
+        # Missing JS bundle and chunks dir: skips static path registration and leaves flag unset.
+        register_static_paths = _stub_http(hass, monkeypatch)
+        extra_urls = _enable_extra_module_urls(hass)
+        with (
+            caplog.at_level(logging.WARNING, logger=frontend_panel.__name__),
+            patch.object(frontend_panel, "_MANIFEST_FILE", manifest),
+            patch.object(frontend_panel, "_JS_FILE", js_file),
+            patch.object(frontend_panel, "_CHUNKS_DIR", missing_chunks),
+        ):
+            await async_register_static_assets(hass)
+
+        register_static_paths.assert_not_awaited()
+        assert not hass.data.get(frontend_panel._STATIC_PATHS_REGISTERED_KEY)
+        assert hass.data.get(frontend_panel._EXTRA_JS_REGISTERED_KEY) is True
+        assert extra_urls.added == [f"{FRONTEND_STATIC_URL}?v=6.5.0"]
+        assert "is missing" in caplog.text
+
+        # Once JS file appears on disk, retry registers static JS route without duplicating extra JS.
+        js_file.write_bytes(b"export const strategy = true;\n")
+        with (
+            patch.object(frontend_panel, "_MANIFEST_FILE", manifest),
+            patch.object(frontend_panel, "_JS_FILE", js_file),
+            patch.object(frontend_panel, "_CHUNKS_DIR", missing_chunks),
+        ):
+            await async_register_static_assets(hass)
+
+        assert hass.data.get(frontend_panel._STATIC_PATHS_REGISTERED_KEY) is True
+        register_static_paths.assert_awaited_once_with(
+            [
+                StaticPathConfig(
+                    FRONTEND_STATIC_URL,
+                    str(js_file),
+                    cache_headers=False,
+                )
+            ]
+        )
+        assert len(extra_urls.added) == 1
+
+        # Unreadable JS file (OSError on read_bytes) skips JS static route while serving chunks.
+        hass.data.pop(frontend_panel._STATIC_PATHS_REGISTERED_KEY, None)
+        register_static_paths.reset_mock()
+        chunks_dir = tmp_path / "chunks"
+        chunks_dir.mkdir()
+        caplog.clear()
+        with (
+            caplog.at_level(logging.WARNING, logger=frontend_panel.__name__),
+            patch.object(frontend_panel, "_MANIFEST_FILE", manifest),
+            patch.object(frontend_panel, "_JS_FILE", js_file),
+            patch.object(frontend_panel, "_CHUNKS_DIR", chunks_dir),
+            patch.object(Path, "read_bytes", side_effect=PermissionError("denied")),
+        ):
+            await async_register_static_assets(hass)
+
+        assert hass.data.get(frontend_panel._STATIC_PATHS_REGISTERED_KEY) is True
+        register_static_paths.assert_awaited_once_with(
+            [
+                StaticPathConfig(
+                    FRONTEND_CHUNKS_STATIC_URL,
+                    str(chunks_dir),
+                    cache_headers=True,
+                )
+            ]
+        )
+        assert "Failed reading Meltem frontend bundle" in caplog.text
+
+    async def test_register_entity_registry_sync_unsub_and_partial_failure_rollback(
+        self, hass: HomeAssistant
+    ) -> None:
+        er_before = _bus_listener_count(hass, str(er.EVENT_ENTITY_REGISTRY_UPDATED))
+        dr_before = _bus_listener_count(hass, str(dr.EVENT_DEVICE_REGISTRY_UPDATED))
+        ar_before = _bus_listener_count(hass, str(ar.EVENT_AREA_REGISTRY_UPDATED))
+
+        # Direct unsub is idempotent even when no flush is queued.
+        unsub = register_entity_registry_sync(hass)
+        assert _bus_listener_count(hass, str(er.EVENT_ENTITY_REGISTRY_UPDATED)) == er_before + 1
+        assert _bus_listener_count(hass, str(dr.EVENT_DEVICE_REGISTRY_UPDATED)) == dr_before + 1
+        assert _bus_listener_count(hass, str(ar.EVENT_AREA_REGISTRY_UPDATED)) == ar_before + 1
+        unsub()
+        unsub()
+        assert _bus_listener_count(hass, str(er.EVENT_ENTITY_REGISTRY_UPDATED)) == er_before
+        assert _bus_listener_count(hass, str(dr.EVENT_DEVICE_REGISTRY_UPDATED)) == dr_before
+        assert _bus_listener_count(hass, str(ar.EVENT_AREA_REGISTRY_UPDATED)) == ar_before
+
+        # Partial failure on the second listener rolls back the first cleanly.
+        real_listen = EventBus.async_listen
+        listen_calls = 0
+
+        def _fail_second_listen(
+            bus: EventBus,
+            event_type: EventType[Any] | str,
+            listener: Any,
+        ) -> CALLBACK_TYPE:
+            nonlocal listen_calls
+            listen_calls += 1
+            if listen_calls == 2:
+                raise RuntimeError("device listen boom")
+            return real_listen(bus, event_type, listener)
+
+        with (
+            patch.object(EventBus, "async_listen", autospec=True, side_effect=_fail_second_listen),
+            pytest.raises(RuntimeError, match="device listen boom"),
+        ):
+            register_entity_registry_sync(hass)
+
+        assert _bus_listener_count(hass, str(er.EVENT_ENTITY_REGISTRY_UPDATED)) == er_before
+        assert _bus_listener_count(hass, str(dr.EVENT_DEVICE_REGISTRY_UPDATED)) == dr_before
+        assert _bus_listener_count(hass, str(ar.EVENT_AREA_REGISTRY_UPDATED)) == ar_before
+
+    async def test_sidebar_dashboard_rolls_back_on_panel_registration_failure(
+        self, hass: HomeAssistant
+    ) -> None:
+        lovelace_data = _install_lovelace_data(hass)
+        room = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        attach_loaded_entry(hass, rooms=[room], states={"slave_2": RoomState()})
+
+        with _fake_sidebar_panels() as sidebar:
+            # 1) Initial registration failure pops the newly created dashboard entry.
+            sidebar.register_panel.side_effect = RuntimeError("panel boom")
+            with pytest.raises(RuntimeError, match="panel boom"):
+                await async_sync_sidebar_dashboard(hass)
+            assert DASHBOARD_URL_PATH not in lovelace_data.dashboards
+            assert DASHBOARD_URL_PATH not in sidebar.panels
+
+            # 2) Subsequent retry succeeds cleanly.
+            def _register_ok(*_args: object, **kwargs: object) -> None:
+                sidebar.panels.add(str(kwargs["frontend_url_path"]))
+
+            sidebar.register_panel.side_effect = _register_ok
+            await async_sync_sidebar_dashboard(hass)
+            dash = lovelace_data.dashboards[DASHBOARD_URL_PATH]
+            assert isinstance(dash, MeltemLovelaceDashboard)
+            assert DASHBOARD_URL_PATH in sidebar.panels
+
+            # 3) Update failure on an existing dashboard keeps the dashboard and old title intact,
+            # and does not schedule a refresh notification.
+            assert dash.config is not None
+            dash.config["title"] = "Outdated"
+            sidebar.register_panel.side_effect = RuntimeError("update boom")
+            with (
+                patch.object(dash, "notify_updated") as notify,
+                pytest.raises(RuntimeError, match="update boom"),
+            ):
+                await async_sync_sidebar_dashboard(hass)
+            await asyncio.sleep(0)
+            assert lovelace_data.dashboards[DASHBOARD_URL_PATH] is dash
+            assert dash.config["title"] == "Outdated"
+            notify.assert_not_called()
+
+            # 4) Retrying update after failure clears updates title and refreshes cleanly.
+            sidebar.register_panel.side_effect = _register_ok
+            with patch.object(dash, "notify_updated") as notify:
+                await async_sync_sidebar_dashboard(hass)
+                await asyncio.sleep(0)
+            assert dash.config["title"] == "Meltem"
+            notify.assert_called_once()
