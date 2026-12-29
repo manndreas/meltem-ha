@@ -814,3 +814,8 @@ def build_issue_report_url(
         unit=unit_text,
         diagnostics_body=diag_body,
     )
+
+
+# Warm the manifest cache during module import (executor thread in HA) so runtime calls
+# on the event loop never perform blocking disk I/O.
+cached_manifest_metadata()

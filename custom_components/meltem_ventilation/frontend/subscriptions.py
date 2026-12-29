@@ -126,6 +126,18 @@ def _send_initial(
 ) -> None:
     """Register unsubscribe, send result, and emit the initial event atomically."""
 
+    # Tear down any existing subscription reusing this msg_id before overwriting it so its
+    # listeners, timers, and per-connection quota slot are never orphaned.
+    prior = connection.subscriptions.get(msg_id)
+    if prior is not None:
+        try:
+            prior()
+        except Exception:
+            _LOGGER.debug(
+                "Failed disconnecting previous subscription for msg_id %s",
+                msg_id,
+                exc_info=True,
+            )
     # HA WS protocol requires registering unsubscribe and sending result before any event.
     connection.subscriptions[msg_id] = unsubscribe
     try:

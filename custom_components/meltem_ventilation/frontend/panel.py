@@ -6,7 +6,8 @@ import asyncio
 import hashlib
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, override
 
@@ -16,7 +17,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.lovelace.const import LOVELACE_DATA, MODE_YAML
 from homeassistant.components.lovelace.dashboard import LovelaceConfig
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -42,6 +43,7 @@ if TYPE_CHECKING:
     from homeassistant.components.lovelace import LovelaceData
 
 _LOGGER = logging.getLogger(__name__)
+_FALLBACK_VERSION: Final = "0"
 
 _FRONTEND_DIR = Path(__file__).resolve().parent
 _MANIFEST_FILE = _FRONTEND_DIR.parent / "manifest.json"
@@ -69,25 +71,60 @@ _SIDEBAR_STRATEGY_CONFIG: Final[dict[str, Any]] = {
 _SIDEBAR_STRATEGY_JSON: Final[json_fragment] = cached_json_fragment(_SIDEBAR_STRATEGY_CONFIG)
 
 
-def _read_manifest_version() -> str:
+@dataclass(frozen=True, slots=True)
+class _BundleMetadata:
+    """Filesystem probe results collected off the event loop for static asset setup."""
+
+    version_token: str
+    has_js_file: bool
+    has_chunks_dir: bool
+
+
+def _read_manifest_version(manifest_path: Path | None = None) -> str:
     """Read integration version from ``manifest.json`` inside an executor thread."""
 
-    return str(json.loads(_MANIFEST_FILE.read_text(encoding="utf-8")).get("version", "0"))
+    path = manifest_path if manifest_path is not None else _MANIFEST_FILE
+    try:
+        raw: object = json.loads(path.read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        _LOGGER.warning("Failed reading integration manifest at %s", path)
+        return _FALLBACK_VERSION
+    if not isinstance(raw, dict):
+        return _FALLBACK_VERSION
+    version: object = raw.get("version")
+    if not isinstance(version, str):
+        return _FALLBACK_VERSION
+    cleaned = version.strip()
+    return cleaned or _FALLBACK_VERSION
 
 
-def _read_bundle_metadata() -> tuple[str, bool]:
-    """Read cache-busting token (version + bundle hash) and chunks presence in an executor."""
+def _read_bundle_metadata() -> _BundleMetadata:
+    """Read cache-busting token (version + bundle hash) and asset presence in an executor."""
 
     version_token = _read_manifest_version()
+    has_js_file = False
     if _JS_FILE.is_file():
-        digest = hashlib.sha256(_JS_FILE.read_bytes()).hexdigest()[:8]
-        version_token = f"{version_token}-{digest}"
+        try:
+            digest = hashlib.sha256(_JS_FILE.read_bytes()).hexdigest()[:8]
+        except OSError:
+            _LOGGER.warning(
+                "Failed reading Meltem frontend bundle at %s; custom cards may not load",
+                _JS_FILE,
+                exc_info=True,
+            )
+        else:
+            version_token = f"{version_token}-{digest}"
+            has_js_file = True
     else:
         _LOGGER.warning(
             "Meltem frontend bundle %s is missing; custom cards may not load",
             _JS_FILE,
         )
-    return version_token, _CHUNKS_DIR.is_dir()
+    return _BundleMetadata(
+        version_token=version_token,
+        has_js_file=has_js_file,
+        has_chunks_dir=_CHUNKS_DIR.is_dir(),
+    )
 
 
 class MeltemLovelaceDashboard(LovelaceConfig):
@@ -148,22 +185,25 @@ async def async_register_static_assets(hass: HomeAssistant) -> None:
             if need_static and http is not None and hasattr(http, "async_register_static_paths")
             else None
         )
-        if static_http is None and not (need_extra_js and DATA_EXTRA_MODULE_URL in hass.data):
+        can_register_extra_js = need_extra_js and hass.data.get(DATA_EXTRA_MODULE_URL) is not None
+        if static_http is None and not can_register_extra_js:
             return
 
-        version_token, has_chunks_dir = await hass.async_add_executor_job(_read_bundle_metadata)
+        metadata = await hass.async_add_executor_job(_read_bundle_metadata)
 
         if static_http is not None:
             # Entrypoint JS disables HTTP caching (cache-busted via ?v=); content-hashed chunks
             # under /chunks/ are immutable and safe to cache aggressively.
-            static_paths = [
-                StaticPathConfig(
-                    FRONTEND_STATIC_URL,
-                    str(_JS_FILE),
-                    cache_headers=False,
-                ),
-            ]
-            if has_chunks_dir:
+            static_paths: list[StaticPathConfig] = []
+            if metadata.has_js_file:
+                static_paths.append(
+                    StaticPathConfig(
+                        FRONTEND_STATIC_URL,
+                        str(_JS_FILE),
+                        cache_headers=False,
+                    )
+                )
+            if metadata.has_chunks_dir:
                 static_paths.append(
                     StaticPathConfig(
                         FRONTEND_CHUNKS_STATIC_URL,
@@ -171,11 +211,12 @@ async def async_register_static_assets(hass: HomeAssistant) -> None:
                         cache_headers=True,
                     )
                 )
-            await static_http.async_register_static_paths(static_paths)
-            hass.data[_STATIC_PATHS_REGISTERED_KEY] = True
+            if static_paths:
+                await static_http.async_register_static_paths(static_paths)
+                hass.data[_STATIC_PATHS_REGISTERED_KEY] = True
 
-        if need_extra_js and DATA_EXTRA_MODULE_URL in hass.data:
-            add_extra_js_url(hass, f"{FRONTEND_STATIC_URL}?v={version_token}")
+        if can_register_extra_js:
+            add_extra_js_url(hass, f"{FRONTEND_STATIC_URL}?v={metadata.version_token}")
             hass.data[_EXTRA_JS_REGISTERED_KEY] = True
 
 
@@ -253,16 +294,36 @@ def _area_sync_entry_ids(hass: HomeAssistant, data: Mapping[str, Any]) -> set[st
     }
 
 
-def register_entity_registry_sync(hass: HomeAssistant) -> None:
+def _attach_registry_listeners(
+    hass: HomeAssistant,
+    on_entity: Callable[[Event[er.EventEntityRegistryUpdatedData]], None],
+    on_device: Callable[[Event[dr.EventDeviceRegistryUpdatedData]], None],
+    on_area: Callable[[Event[ar.EventAreaRegistryUpdatedData]], None],
+) -> list[CALLBACK_TYPE]:
+    """Attach ER/DR/AR bus listeners atomically, rolling back prior listeners on error."""
+
+    unsubs: list[CALLBACK_TYPE] = []
+    try:
+        unsubs.append(hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, on_entity))
+        unsubs.append(hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, on_device))
+        unsubs.append(hass.bus.async_listen(ar.EVENT_AREA_REGISTRY_UPDATED, on_area))
+    except BaseException:
+        while unsubs:
+            unsubs.pop()()
+        raise
+    return unsubs
+
+
+def register_entity_registry_sync(hass: HomeAssistant) -> CALLBACK_TYPE:
     """Refresh the sidebar dashboard when Meltem entities, devices, or areas change."""
 
-    pending = False
+    pending_handle: asyncio.Handle | None = None
     pending_entry_ids: set[str | None] = set()
 
     @callback
     def _flush_er_sync() -> None:
-        nonlocal pending
-        pending = False
+        nonlocal pending_handle
+        pending_handle = None
         entry_ids = set(pending_entry_ids)
         pending_entry_ids.clear()
         if hass.is_stopping:
@@ -273,11 +334,10 @@ def register_entity_registry_sync(hass: HomeAssistant) -> None:
 
     @callback
     def _schedule_sync(entry_id: str | None) -> None:
-        nonlocal pending
+        nonlocal pending_handle
         pending_entry_ids.add(entry_id)
-        if not pending:
-            pending = True
-            hass.loop.call_soon(_flush_er_sync)
+        if pending_handle is None:
+            pending_handle = hass.loop.call_soon(_flush_er_sync)
 
     @callback
     def _on_entity_registry_updated(
@@ -302,9 +362,24 @@ def register_entity_registry_sync(hass: HomeAssistant) -> None:
         for entry_id in _area_sync_entry_ids(hass, event.data):
             _schedule_sync(entry_id)
 
-    hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _on_entity_registry_updated)
-    hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, _on_device_registry_updated)
-    hass.bus.async_listen(ar.EVENT_AREA_REGISTRY_UPDATED, _on_area_registry_updated)
+    unsubs = _attach_registry_listeners(
+        hass,
+        _on_entity_registry_updated,
+        _on_device_registry_updated,
+        _on_area_registry_updated,
+    )
+
+    @callback
+    def _unsub() -> None:
+        nonlocal pending_handle
+        if pending_handle is not None:
+            pending_handle.cancel()
+            pending_handle = None
+        pending_entry_ids.clear()
+        while unsubs:
+            unsubs.pop()()
+
+    return _unsub
 
 
 def _sidebar_candidate_entries(
@@ -352,15 +427,13 @@ def _ensure_sidebar_dashboard(
         return
 
     sidebar_title = t(hass.config.language, "dashboard.sidebar_title")
+    created = existing is None
     needs_panel_register = not panel_exists
+    existing_config: dict[str, Any] | None = None
     if isinstance(existing, MeltemLovelaceDashboard):
         if existing.config is not None and existing.config.get("title") != sidebar_title:
-            existing.config["title"] = sidebar_title
+            existing_config = existing.config
             needs_panel_register = True
-        # Suppress mid-unload broadcasts during config-entry reloads to prevent empty flashes.
-        if has_loaded and not is_reloading:
-            # Defer until panel sync finishes; re-check in case teardown won the same turn.
-            hass.loop.call_soon(_notify_dashboard_if_registered, hass)
     else:
         lovelace_data.dashboards[DASHBOARD_URL_PATH] = MeltemLovelaceDashboard(
             hass,
@@ -374,17 +447,30 @@ def _ensure_sidebar_dashboard(
         )
 
     if needs_panel_register:
-        frontend.async_register_built_in_panel(
-            hass,
-            "lovelace",
-            sidebar_title=sidebar_title,
-            sidebar_icon=DASHBOARD_ICON,
-            frontend_url_path=DASHBOARD_URL_PATH,
-            config={"mode": MODE_YAML},
-            require_admin=False,
-            show_in_sidebar=True,
-            update=panel_exists,
-        )
+        try:
+            frontend.async_register_built_in_panel(
+                hass,
+                "lovelace",
+                sidebar_title=sidebar_title,
+                sidebar_icon=DASHBOARD_ICON,
+                frontend_url_path=DASHBOARD_URL_PATH,
+                config={"mode": MODE_YAML},
+                require_admin=False,
+                show_in_sidebar=True,
+                update=panel_exists,
+            )
+        except BaseException:
+            if created:
+                lovelace_data.dashboards.pop(DASHBOARD_URL_PATH, None)
+            raise
+
+    if existing_config is not None:
+        existing_config["title"] = sidebar_title
+
+    # Suppress mid-unload broadcasts during config-entry reloads to prevent empty flashes.
+    if not created and has_loaded and not is_reloading:
+        # Defer until panel sync finishes; re-check in case teardown won the same turn.
+        hass.loop.call_soon(_notify_dashboard_if_registered, hass)
 
 
 @callback

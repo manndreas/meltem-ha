@@ -59,13 +59,15 @@ from custom_components.meltem_ventilation.write_confirmation import WriteConfirm
 from .common import FakeCoordinatorClient, mock_coordinator, with_fresh_read_groups
 
 
-@pytest.fixture(autouse=True)
-def _clear_manifest_cache() -> Iterator[None]:
-    """Ensure monkeypatched manifest metadata never leaks across tests."""
+@pytest.fixture
+def _clear_manifest_cache(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Isolate tests that mutate manifest loading and re-warm the cache on teardown."""
 
     cached_manifest_metadata.cache_clear()
     yield
+    monkeypatch.undo()
     cached_manifest_metadata.cache_clear()
+    cached_manifest_metadata()
 
 
 def _parse_report_url(url: str) -> tuple[str, dict[str, str]]:
@@ -164,6 +166,7 @@ def test_cached_manifest_metadata_defaults() -> None:
     assert cached_issue_new_url() == "https://github.com/manndreas/meltem-ha/issues/new"
 
 
+@pytest.mark.usefixtures("_clear_manifest_cache")
 @pytest.mark.parametrize(
     ("raw_payload", "expected_version", "expected_url"),
     [
@@ -243,6 +246,7 @@ def test_cached_manifest_metadata_normalization_and_fallbacks(
     assert cached_manifest_metadata() == (expected_version, expected_url)
 
 
+@pytest.mark.usefixtures("_clear_manifest_cache")
 def test_cached_manifest_metadata_io_and_json_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     """Missing or corrupt manifest.json yields safe defaults without raising."""
 
@@ -262,6 +266,34 @@ def test_cached_manifest_metadata_io_and_json_errors(monkeypatch: pytest.MonkeyP
         "unknown",
         "https://github.com/manndreas/meltem-ha/issues/new",
     )
+
+
+def test_cached_manifest_metadata_warm_without_disk_io(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After module import and normal use, manifest metadata is served from cache with zero I/O."""
+
+    assert cached_manifest_metadata.cache_info().currsize == 1
+    hits_before = cached_manifest_metadata.cache_info().hits
+
+    def _forbid_disk_read(self: Path, encoding: str = "utf-8") -> str:
+        raise AssertionError(f"Unexpected blocking disk read of {self}")
+
+    monkeypatch.setattr(Path, "read_text", _forbid_disk_read)
+
+    version, issue_url = cached_manifest_metadata()
+    assert version != "unknown"
+    assert cached_manifest_version() == version
+    assert issue_url == "https://github.com/manndreas/meltem-ha/issues/new"
+    assert cached_issue_new_url() == issue_url
+
+    entry = _make_entry(hass)
+    coordinator = _build_coordinator(rooms=[])
+    url = build_issue_report_url(hass, coordinator, entry)
+    _, params = _parse_report_url(url)
+    assert f"Meltem Modbus: {version}" in params["environment"]
+    assert cached_manifest_metadata.cache_info().hits >= hits_before + 4
 
 
 async def test_installation_type_cache_success_unknown_and_errors(

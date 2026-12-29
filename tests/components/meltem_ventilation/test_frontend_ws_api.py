@@ -284,6 +284,74 @@ class TestSubscriptions:
         await _flush_coalesced()
         assert builds == 1
 
+    async def test_duplicate_msg_id_cleans_up_prior_subscription_and_quota(
+        self, hass: HomeAssistant
+    ) -> None:
+        stop_listeners_before = _stop_listener_count(hass)
+        conn = FakeWsConnection()
+        first_builds = 0
+        second_builds = 0
+
+        def _first() -> dict[str, object]:
+            nonlocal first_builds
+            first_builds += 1
+            return {"entry_id": "e1", "owner": "first", "n": first_builds}
+
+        def _second() -> dict[str, object]:
+            nonlocal second_builds
+            second_builds += 1
+            return {"entry_id": "e1", "owner": "second", "n": second_builds}
+
+        _subscribe_payload(hass, conn, 42, build_payload=_first)
+        assert subscriptions._active_subscription_count(cast(Any, conn)) == 1
+        assert len(hass.data[DATA_DISPATCHER][SIGNAL_FRONTEND_UPDATE]) == 1
+
+        # Arm a coalescing timer on the first subscription, then overwrite the same msg_id.
+        async_notify_frontend_update(hass, entry_id="e1", topic=FRONTEND_TOPIC_ROOM)
+        _subscribe_payload(hass, conn, 42, build_payload=_second)
+        await _flush_coalesced()
+
+        assert first_builds == 1
+        assert second_builds == 1
+        assert subscriptions._active_subscription_count(cast(Any, conn)) == 1
+        assert len(hass.data[DATA_DISPATCHER][SIGNAL_FRONTEND_UPDATE]) == 1
+        assert _stop_listener_count(hass) == stop_listeners_before + 1
+
+        # Subsequent signals push only to the replacement subscription.
+        async_notify_frontend_update(hass, entry_id="e1", topic=FRONTEND_TOPIC_ROOM)
+        await _flush_coalesced()
+        assert first_builds == 1
+        assert second_builds == 2
+        assert conn.events[-1] == (42, {"entry_id": "e1", "owner": "second", "n": 2})
+
+        # A broken stale unsub callback on the same msg_id is isolated without breaking setup.
+        def _broken_unsub() -> None:
+            raise RuntimeError("stale unsub failed")
+
+        conn.subscriptions[42]()
+        conn.subscriptions[42] = _broken_unsub
+        _subscribe_payload(hass, conn, 42, build_payload=_second)
+        assert subscriptions._active_subscription_count(cast(Any, conn)) == 1
+        assert len(hass.data[DATA_DISPATCHER][SIGNAL_FRONTEND_UPDATE]) == 1
+
+        # Replacing msg_id while HA is stopping still detaches the previous active subscription.
+        hass.set_state(CoreState.stopping)
+        try:
+            _subscribe_payload(hass, conn, 42, build_payload=_second)
+        finally:
+            hass.set_state(CoreState.running)
+        assert subscriptions._active_subscription_count(cast(Any, conn)) == 0
+        _assert_no_subscription_leaks(hass, stop_listeners_before)
+
+        # Replacing msg_id when initial send fails tears down both old and new subscriptions.
+        _subscribe_payload(hass, conn, 42, build_payload=_first)
+        conn._fail_send = True
+        with pytest.raises(RuntimeError, match="socket closed"):
+            _subscribe_payload(hass, conn, 42, build_payload=_second)
+        assert 42 not in conn.subscriptions
+        assert subscriptions._active_subscription_count(cast(Any, conn)) == 0
+        _assert_no_subscription_leaks(hass, stop_listeners_before)
+
     async def test_subscription_stops_cleanly_on_ha_shutdown_and_when_already_stopping(
         self,
         hass: HomeAssistant,

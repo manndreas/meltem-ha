@@ -1009,6 +1009,47 @@ class TestWebSocketSecuritySurface:
             for unsub in unsubs[1:]:
                 unsub()
 
+        # Reusing the same msg_id repeatedly must release the prior quota slot and listeners
+        # on both weakrefable and slotted connections.
+        for conn in (_ErrorCapturingWsConnection(is_admin=False), _SlottedWsConnection()):
+            for msg_id in range(1, cap):
+                sub_handler(
+                    hass,
+                    conn,
+                    {"id": msg_id, "type": WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW},
+                )
+            for _ in range(cap + 5):
+                sub_handler(
+                    hass,
+                    conn,
+                    {"id": 1, "type": WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW},
+                )
+            assert len(conn.errors) == 0
+            assert subscriptions._active_subscription_count(cast(Any, conn)) == cap - 1
+            assert len(hass.data[DATA_DISPATCHER][SIGNAL_FRONTEND_UPDATE]) == cap - 1
+
+            # The 64th distinct msg_id still fits; the 65th hits the cap.
+            sub_handler(
+                hass,
+                conn,
+                {"id": cap, "type": WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW},
+            )
+            assert cap in conn.subscriptions
+            assert len(conn.errors) == 0
+
+            sub_handler(
+                hass,
+                conn,
+                {"id": cap + 1, "type": WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW},
+            )
+            assert cap + 1 not in conn.subscriptions
+            assert len(conn.errors) == 1
+
+            for msg_id in range(1, cap + 1):
+                conn.subscriptions[msg_id]()
+            assert subscriptions._active_subscription_count(cast(Any, conn)) == 0
+            assert SIGNAL_FRONTEND_UPDATE not in hass.data.get(DATA_DISPATCHER, {})
+
         # A failed initial send must roll back its subscription count slot cleanly.
         failing_conn = _ErrorCapturingWsConnection(fail_send=True, is_admin=False)
         with pytest.raises(RuntimeError, match="socket closed"):
