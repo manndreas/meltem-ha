@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import stat
 import subprocess
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import yaml
 
 from tools import ci_helpers, release_helpers
 
@@ -22,10 +25,22 @@ def _make_release_repo(root: Path, *, version: str = "6.0.2") -> Path:
     comp = root / "custom_components" / "meltem_ventilation"
     comp.mkdir(parents=True)
     (comp / "manifest.json").write_text(
-        json.dumps({"domain": "meltem_ventilation", "version": version}),
+        json.dumps(
+            {
+                "domain": "meltem_ventilation",
+                "name": "Meltem Modbus",
+                "version": version,
+            }
+        ),
         encoding="utf-8",
     )
     (comp / "__init__.py").write_text('"""Meltem."""\n', encoding="utf-8")
+    blueprints = root / "blueprints" / "automation" / "meltem_ventilation"
+    blueprints.mkdir(parents=True)
+    (blueprints / "away_mode.yaml").write_text(
+        "blueprint:\n  name: Away mode\n  domain: automation\n",
+        encoding="utf-8",
+    )
     (root / "CHANGELOG.md").write_text(
         "# Changelog\n\n"
         f"## [{version}] - 2026-12-27\n\n"
@@ -40,6 +55,23 @@ def _make_release_repo(root: Path, *, version: str = "6.0.2") -> Path:
     (root / "README.md").write_text("# Meltem\n", encoding="utf-8")
     (root / "hacs.json").write_text('{"name": "Meltem Modbus"}\n', encoding="utf-8")
     return root
+
+
+def _make_zip_bytes(
+    entries: dict[str, bytes],
+    *,
+    date_time: tuple[int, int, int, int, int, int] = (2026, 12, 27, 11, 34, 42),
+    modes: dict[str, int] | None = None,
+) -> bytes:
+    """Build an in-memory ZIP archive with optional per-entry POSIX mode overrides."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for arcname, payload in entries.items():
+            info = zipfile.ZipInfo(arcname, date_time=date_time)
+            mode = (modes or {}).get(arcname, stat.S_IFREG | 0o644)
+            info.external_attr = mode << 16
+            zf.writestr(info, payload)
+    return buf.getvalue()
 
 
 class TestCIHelpers:
@@ -224,6 +256,53 @@ class TestCIHelpers:
         assert any("Malformed job entry 'ruff'" in err for err in ev_mal.errors)
         assert any("Malformed 'changes.outputs'" in err for err in ev_mal.errors)
 
+    def test_evaluate_gate_enforces_expected_jobs_completeness_and_workflow_sync(self) -> None:
+        all_false_needs = {
+            "changes": {
+                "result": "success",
+                "outputs": {
+                    "ha_meta": "false",
+                    "python": "false",
+                    "frontend": "false",
+                    "frontend_browser": "false",
+                    "docs": "false",
+                },
+            },
+            "hassfest": {"result": "skipped"},
+            "marketplace": {"result": "skipped"},
+            "ruff": {"result": "skipped"},
+            "frontend-js": {"result": "skipped"},
+            "frontend-browser": {"result": "skipped"},
+            "pytest": {"result": "skipped"},
+        }
+        assert ci_helpers.evaluate_gate(json.dumps(all_false_needs)).ok
+
+        # Omitting a job must fail even when every scope output is false.
+        missing_pytest = dict(all_false_needs)
+        del missing_pytest["pytest"]
+        ev_missing = ci_helpers.evaluate_gate(json.dumps(missing_pytest))
+        assert not ev_missing.ok
+        assert any(
+            "Missing expected job(s)" in err and "pytest" in err for err in ev_missing.errors
+        )
+
+        # Misspelling or adding an unlisted job must also fail.
+        misspelled = dict(missing_pytest)
+        misspelled["pytests"] = {"result": "skipped"}
+        ev_misspelled = ci_helpers.evaluate_gate(json.dumps(misspelled))
+        assert not ev_misspelled.ok
+        assert any(
+            "Missing expected job(s)" in err and "pytest" in err for err in ev_misspelled.errors
+        )
+        assert any("Unexpected job(s)" in err and "pytests" in err for err in ev_misspelled.errors)
+
+        # Verify ci.yml ci-gate.needs stays in lockstep with ci_helpers.EXPECTED_JOBS.
+        ci_workflow = yaml.safe_load(
+            (ci_helpers.REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        )
+        ci_gate_needs = ci_workflow["jobs"]["ci-gate"]["needs"]
+        assert tuple(ci_gate_needs) == ci_helpers.EXPECTED_JOBS
+
     def test_cli_main_subcommands(
         self,
         tmp_path: Path,
@@ -292,23 +371,94 @@ class TestReleaseHelpers:
         explicit = release_helpers.resolve_release_metadata(tag="v7.0.0-beta.2")
         assert explicit.prerelease is True
 
-        for invalid in ("", "6.0.2", "v6.0", "v6.0.2+meta", "v6.0.2/bad"):
+        for valid, is_pre in (
+            ("v0.0.0", False),
+            ("v6.0.2", False),
+            ("v6.1.0-rc.1", True),
+            ("v7.0.0-beta.0", True),
+            ("v1.0.0-alpha-1.0a", True),
+            ("v1.0.0-1-rc", True),
+        ):
+            meta = release_helpers.resolve_release_metadata(tag=valid)
+            assert meta.tag_name == valid
+            assert meta.prerelease is is_pre
+
+        for invalid in (
+            "",
+            "6.0.2",
+            "v6.0",
+            "v01.2.3",
+            "v1.02.3",
+            "v1.2.03",
+            "v1.2.3.4",
+            "v1.2.3.rc1",
+            "v1.2.3-01",
+            "v1.2.3-",
+            "v1.2.3--rc",
+            "v1.2.3-rc-",
+            "v1.2.3-rc..1",
+            "v1.2.3-.rc",
+            "v1.2.3-rc.",
+            "v6.0.2+meta",
+            "v6.0.2/bad",
+            "v1.0.0-" + "a" * 130,
+        ):
             with pytest.raises(release_helpers.ReleaseError, match="Invalid release tag"):
                 release_helpers.resolve_release_metadata(tag=invalid)
 
     def test_check_manifest_version_validation(self, tmp_path: Path) -> None:
         repo = _make_release_repo(tmp_path, version="6.1.0")
         manifest = repo / release_helpers.MANIFEST_REL_PATH
+        hacs = repo / release_helpers.HACS_REL_PATH
         assert release_helpers.check_manifest_version("v6.1.0", manifest_path=manifest) == "6.1.0"
 
         with pytest.raises(release_helpers.ReleaseError, match="disagree"):
             release_helpers.check_manifest_version("v6.1.1", manifest_path=manifest)
 
+        # hacs.json name mismatch, missing name, and missing file must fail.
+        hacs.write_text(json.dumps({"name": "Different Name"}), encoding="utf-8")
+        with pytest.raises(release_helpers.ReleaseError, match="hacs.json name"):
+            release_helpers.check_manifest_version("v6.1.0", manifest_path=manifest)
+
+        hacs.write_text(json.dumps({}), encoding="utf-8")
+        with pytest.raises(release_helpers.ReleaseError, match="hacs.json name"):
+            release_helpers.check_manifest_version("v6.1.0", manifest_path=manifest)
+
+        hacs.write_text(json.dumps({"name": "Meltem Modbus"}), encoding="utf-8")
+        explicit_bad_hacs = tmp_path / "alt_hacs.json"
+        explicit_bad_hacs.write_text(json.dumps({"name": "Wrong"}), encoding="utf-8")
+        with pytest.raises(release_helpers.ReleaseError, match="hacs.json name"):
+            release_helpers.check_manifest_version(
+                "v6.1.0",
+                manifest_path=manifest,
+                hacs_path=explicit_bad_hacs,
+            )
+
         manifest.write_text(
-            json.dumps({"domain": "other_domain", "version": "6.1.0"}), encoding="utf-8"
+            json.dumps({"domain": "meltem_ventilation", "version": "6.1.0"}), encoding="utf-8"
+        )
+        with pytest.raises(
+            release_helpers.ReleaseError, match="Missing or invalid manifest.json name"
+        ):
+            release_helpers.check_manifest_version("v6.1.0", manifest_path=manifest)
+
+        manifest.write_text(
+            json.dumps({"domain": "other_domain", "name": "Meltem Modbus", "version": "6.1.0"}),
+            encoding="utf-8",
         )
         with pytest.raises(release_helpers.ReleaseError, match="Unexpected manifest.json domain"):
             release_helpers.check_manifest_version("v6.1.0", manifest_path=manifest)
+
+        manifest.write_text(
+            json.dumps(
+                {"domain": "meltem_ventilation", "name": "Meltem Modbus", "version": "01.2.3"}
+            ),
+            encoding="utf-8",
+        )
+        with pytest.raises(
+            release_helpers.ReleaseError, match="Missing or invalid manifest.json version"
+        ):
+            release_helpers.read_manifest_version(manifest)
 
         manifest.write_text("[]", encoding="utf-8")
         with pytest.raises(release_helpers.ReleaseError, match="non-object JSON"):
@@ -402,11 +552,73 @@ class TestReleaseHelpers:
                 api_call=lambda _ep: failed_payload,
             )
 
+        missing_slept: list[float] = []
         with pytest.raises(release_helpers.ReleaseError, match="No push/workflow_dispatch"):
             release_helpers.wait_for_ci(
                 "manndreas/meltem-ha",
                 _SAMPLE_SHA,
                 api_call=lambda _ep: fork_only,
+                sleep=missing_slept.append,
+            )
+        assert missing_slept == [15, 15]
+
+        # Grace window retries when CI run appears shortly after a simultaneous branch+tag push.
+        delayed_responses: list[object] = [
+            [{"workflow_runs": []}],
+            [
+                {"workflow_runs": []},
+                {
+                    "workflow_runs": [
+                        {
+                            "event": "push",
+                            "head_branch": "main",
+                            "status": "completed",
+                            "conclusion": "success",
+                        }
+                    ]
+                },
+            ],
+        ]
+        grace_slept: list[float] = []
+        release_helpers.wait_for_ci(
+            "manndreas/meltem-ha",
+            _SAMPLE_SHA,
+            missing_grace_seconds=30,
+            api_call=lambda _ep: delayed_responses.pop(0),
+            sleep=grace_slept.append,
+        )
+        assert grace_slept == [15]
+
+        # Zero grace window fails immediately without sleeping; max_wait clamps grace.
+        zero_slept: list[float] = []
+        with pytest.raises(release_helpers.ReleaseError, match="No push/workflow_dispatch"):
+            release_helpers.wait_for_ci(
+                "manndreas/meltem-ha",
+                _SAMPLE_SHA,
+                missing_grace_seconds=0,
+                api_call=lambda _ep: fork_only,
+                sleep=zero_slept.append,
+            )
+        assert zero_slept == []
+
+        clamped_slept: list[float] = []
+        with pytest.raises(release_helpers.ReleaseError, match="No push/workflow_dispatch"):
+            release_helpers.wait_for_ci(
+                "manndreas/meltem-ha",
+                _SAMPLE_SHA,
+                max_wait_seconds=10,
+                missing_grace_seconds=30,
+                api_call=lambda _ep: fork_only,
+                sleep=clamped_slept.append,
+            )
+        assert clamped_slept == [10]
+
+        with pytest.raises(release_helpers.ReleaseError, match="--missing-grace-seconds"):
+            release_helpers.wait_for_ci(
+                "manndreas/meltem-ha",
+                _SAMPLE_SHA,
+                missing_grace_seconds=-1,
+                api_call=lambda _ep: {},
             )
 
         with pytest.raises(release_helpers.ReleaseError, match="Invalid GitHub repository"):
@@ -414,6 +626,128 @@ class TestReleaseHelpers:
 
         with pytest.raises(release_helpers.ReleaseError, match="Unexpected commit SHA"):
             release_helpers.wait_for_ci("manndreas/meltem-ha", "short", api_call=lambda _ep: {})
+
+    def test_gh_api_uses_paginate_slurp_and_flattens_multipage_responses(self) -> None:
+        fake_proc = subprocess.CompletedProcess(
+            ["gh"],
+            0,
+            stdout=json.dumps([{"workflow_runs": []}, {"workflow_runs": []}]),
+            stderr="",
+        )
+        with patch("tools.release_helpers.subprocess.run", return_value=fake_proc) as run_mock:
+            parsed = release_helpers._gh_api("repos/manndreas/meltem-ha/actions/runs")
+
+        cmd = run_mock.call_args.args[0]
+        assert cmd == [
+            "gh",
+            "api",
+            "--method",
+            "GET",
+            "--paginate",
+            "--slurp",
+            "repos/manndreas/meltem-ha/actions/runs",
+        ]
+        assert parsed == [{"workflow_runs": []}, {"workflow_runs": []}]
+
+        # Multi-page slurped workflow_runs flattens across pages.
+        multipage_ci = [
+            {
+                "workflow_runs": [
+                    {
+                        "event": "push",
+                        "head_branch": "main",
+                        "status": "completed",
+                        "conclusion": "failure",
+                    }
+                ]
+            },
+            {
+                "workflow_runs": [
+                    {
+                        "event": "push",
+                        "head_branch": "main",
+                        "status": "completed",
+                        "conclusion": "success",
+                    }
+                ]
+            },
+        ]
+        assert release_helpers.classify_ci_runs(multipage_ci) == "success"
+        assert release_helpers.classify_ci_runs([]) == "missing"
+
+        with pytest.raises(release_helpers.ReleaseError, match="non-object page"):
+            release_helpers.classify_ci_runs(["not-a-page"])
+
+        # Multi-page slurped matching-refs and slurped annotated tag objects flatten cleanly.
+        tag_sha = "d" * 40
+
+        def _slurped_tag_api(endpoint: str) -> object:
+            if "matching-refs" in endpoint:
+                return [
+                    [
+                        {
+                            "ref": "refs/tags/v6.0.3-rc.1",
+                            "object": {"type": "commit", "sha": _OTHER_SHA},
+                        }
+                    ],
+                    [{"ref": "refs/tags/v6.0.3", "object": {"type": "tag", "sha": tag_sha}}],
+                ]
+            if endpoint.endswith(f"/git/tags/{tag_sha}"):
+                return [{"object": {"type": "commit", "sha": _SAMPLE_SHA}}]
+            raise AssertionError(f"Unexpected endpoint: {endpoint}")
+
+        assert (
+            release_helpers.verify_tag_commit(
+                "manndreas/meltem-ha",
+                "v6.0.3",
+                _SAMPLE_SHA,
+                api_call=_slurped_tag_api,
+            )
+            is True
+        )
+
+        # Empty slurped matching-refs list-of-lists indicates a non-existent tag.
+        assert (
+            release_helpers.verify_tag_commit(
+                "manndreas/meltem-ha",
+                "v6.0.3",
+                _SAMPLE_SHA,
+                api_call=lambda _ep: [[]],
+            )
+            is False
+        )
+
+        # Malformed slurped pages raise ReleaseError.
+        with pytest.raises(release_helpers.ReleaseError, match="Malformed paginated"):
+            release_helpers.verify_tag_commit(
+                "manndreas/meltem-ha",
+                "v6.0.3",
+                _SAMPLE_SHA,
+                api_call=lambda _ep: [[], {"ref": "refs/tags/v6.0.3"}],
+            )
+
+        with patch(
+            "tools.release_helpers.subprocess.run",
+            side_effect=FileNotFoundError("gh"),
+        ):
+            with pytest.raises(
+                release_helpers.ReleaseError, match="Required command not found: gh"
+            ):
+                release_helpers._gh_api("repos/manndreas/meltem-ha/tags")
+
+        with patch(
+            "tools.release_helpers.subprocess.run",
+            return_value=subprocess.CompletedProcess(["gh"], 1, "", "HTTP 403\n"),
+        ):
+            with pytest.raises(release_helpers.ReleaseError, match="HTTP 403"):
+                release_helpers._gh_api("repos/manndreas/meltem-ha/tags")
+
+        with patch(
+            "tools.release_helpers.subprocess.run",
+            return_value=subprocess.CompletedProcess(["gh"], 0, "not-json", ""),
+        ):
+            with pytest.raises(release_helpers.ReleaseError, match="Invalid JSON"):
+                release_helpers._gh_api("repos/manndreas/meltem-ha/tags")
 
     def test_verify_tag_commit_lightweight_annotated_missing_and_mismatch(self) -> None:
         # Missing tag -> False (will be created).
@@ -471,12 +805,16 @@ class TestReleaseHelpers:
     def test_build_archive_deterministic_filters_and_refuses_symlinks(self, tmp_path: Path) -> None:
         repo = _make_release_repo(tmp_path)
         comp = repo / "custom_components" / "meltem_ventilation"
-        pycache = comp / "__pycache__"
-        pycache.mkdir()
-        (pycache / "mod.cpython-314.pyc").write_bytes(b"bytecode")
+        for cache_dir_name in ("__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"):
+            cache_dir = comp / cache_dir_name
+            cache_dir.mkdir()
+            (cache_dir / "artifact.bin").write_bytes(b"cache")
         (comp / ".DS_Store").write_bytes(b"junk")
         (comp / "._appledouble").write_bytes(b"junk")
         (comp / "stray.pyc").write_bytes(b"junk")
+        (comp / "stray.pyo").write_bytes(b"junk")
+        (comp / "native.pyd").write_bytes(b"junk")
+        (comp / "bundle.PYZ").write_bytes(b"junk")
 
         out1 = tmp_path / "dist" / "first.zip"
         out2 = tmp_path / "dist" / "second.zip"
@@ -492,10 +830,27 @@ class TestReleaseHelpers:
             names = zf.namelist()
         assert names == sorted(names)
         assert "custom_components/meltem_ventilation/manifest.json" in names
+        assert "blueprints/automation/meltem_ventilation/away_mode.yaml" in names
         assert "CHANGELOG.md" in names
-        assert not any("__pycache__" in n or ".DS_Store" in n or ".pyc" in n for n in names)
+        assert not any(
+            any(
+                bad in n.lower()
+                for bad in (
+                    "__pycache__",
+                    ".pytest_cache",
+                    ".mypy_cache",
+                    ".ruff_cache",
+                    ".ds_store",
+                    ".pyc",
+                    ".pyo",
+                    ".pyd",
+                    ".pyz",
+                )
+            )
+            for n in names
+        )
 
-        # Symlink inside custom_components is refused.
+        # Symlink inside custom_components or blueprints is refused.
         if os.name == "posix":
             sym = comp / "bad_link.py"
             sym.symlink_to(repo / "LICENSE")
@@ -507,6 +862,26 @@ class TestReleaseHelpers:
                 )
             sym.unlink()
 
+            bp_sym = repo / "blueprints" / "bad_link.yaml"
+            bp_sym.symlink_to(repo / "LICENSE")
+            with pytest.raises(
+                release_helpers.ReleaseError, match="Refusing non-regular file or symlink"
+            ):
+                release_helpers.build_archive(
+                    output_path=tmp_path / "dist" / "fail_bp_sym.zip", repo_root=repo
+                )
+            bp_sym.unlink()
+
+        # Empty blueprints directory (no YAML files) fails archive verification.
+        bp_file = repo / "blueprints" / "automation" / "meltem_ventilation" / "away_mode.yaml"
+        bp_content = bp_file.read_bytes()
+        bp_file.unlink()
+        with pytest.raises(release_helpers.ReleaseError, match="missing blueprints YAML"):
+            release_helpers.build_archive(
+                output_path=tmp_path / "dist" / "fail_no_bp_yaml.zip", repo_root=repo
+            )
+        bp_file.write_bytes(bp_content)
+
         # Missing required top-level file is refused.
         (repo / "hacs.json").unlink()
         with pytest.raises(
@@ -515,6 +890,150 @@ class TestReleaseHelpers:
             release_helpers.build_archive(
                 output_path=tmp_path / "dist" / "fail2.zip", repo_root=repo
             )
+
+    def test_build_archive_git_ref_mode_verifies_contents_and_rejects_bad_entries(
+        self, tmp_path: Path
+    ) -> None:
+        base_entries: dict[str, bytes] = {
+            "blueprints/automation/meltem_ventilation/away_mode.yaml": b"blueprint:\n  domain: automation\n",
+            "custom_components/meltem_ventilation/manifest.json": b'{"domain":"meltem_ventilation"}\n',
+            "custom_components/meltem_ventilation/__init__.py": b"",
+            "CHANGELOG.md": b"# Changelog\n",
+            "LICENSE": b"MIT\n",
+            "README.md": b"# Meltem\n",
+            "hacs.json": b'{"name":"Meltem Modbus"}\n',
+        }
+        valid_zip = _make_zip_bytes(base_entries)
+        out_path = tmp_path / "dist" / "meltem-ha-v6.0.2.zip"
+
+        with patch(
+            "tools.release_helpers.subprocess.run",
+            return_value=subprocess.CompletedProcess(["git"], 0, valid_zip, b""),
+        ) as run_mock:
+            result = release_helpers.build_archive(
+                output_path=out_path,
+                repo_root=tmp_path,
+                git_ref=_SAMPLE_SHA,
+            )
+
+        assert run_mock.call_args.args[0] == [
+            "git",
+            "archive",
+            "--format=zip",
+            _SAMPLE_SHA,
+            "--",
+            "blueprints",
+            "custom_components",
+            "CHANGELOG.md",
+            "LICENSE",
+            "README.md",
+            "hacs.json",
+        ]
+        assert result.file_count == len(base_entries)
+        assert result.date_time == (2026, 12, 27, 11, 34, 42)
+        assert out_path.read_bytes() == valid_zip
+
+        # CLI build-archive forwards --git-ref cleanly.
+        cli_out = tmp_path / "cli_dist"
+        with patch(
+            "tools.release_helpers.subprocess.run",
+            return_value=subprocess.CompletedProcess(["git"], 0, valid_zip, b""),
+        ):
+            assert (
+                release_helpers.main(
+                    [
+                        "build-archive",
+                        "--zip-name",
+                        "meltem-ha-v6.0.2.zip",
+                        "--output-dir",
+                        str(cli_out),
+                        "--repo-root",
+                        str(tmp_path),
+                        "--git-ref",
+                        _SAMPLE_SHA,
+                    ]
+                )
+                == 0
+            )
+        assert (cli_out / "meltem-ha-v6.0.2.zip").read_bytes() == valid_zip
+
+        # Verification rejects symlinks, forbidden cache/bytecode entries, missing files, and missing blueprints.
+        symlink_zip = _make_zip_bytes(
+            {**base_entries, "custom_components/meltem_ventilation/link.py": b"LICENSE"},
+            modes={"custom_components/meltem_ventilation/link.py": stat.S_IFLNK | 0o777},
+        )
+        with pytest.raises(release_helpers.ReleaseError, match="Refusing symlink"):
+            release_helpers.verify_archive_bytes(symlink_zip)
+
+        for junk_name in (
+            "custom_components/meltem_ventilation/__pycache__/x.pyc",
+            "custom_components/meltem_ventilation/native.pyd",
+            "custom_components/meltem_ventilation/app.pyz",
+            "custom_components/meltem_ventilation/.DS_Store",
+            "blueprints/._away_mode.yaml",
+            "__MACOSX/README.md",
+        ):
+            junk_zip = _make_zip_bytes({**base_entries, junk_name: b"bad"})
+            with pytest.raises(release_helpers.ReleaseError, match="Unexpected cache or junk"):
+                release_helpers.verify_archive_bytes(junk_zip)
+
+        missing_bp = {k: v for k, v in base_entries.items() if not k.startswith("blueprints/")}
+        with pytest.raises(release_helpers.ReleaseError, match="missing blueprints YAML"):
+            release_helpers.verify_archive_bytes(_make_zip_bytes(missing_bp))
+
+        missing_hacs = {k: v for k, v in base_entries.items() if k != "hacs.json"}
+        with pytest.raises(release_helpers.ReleaseError, match="missing required files: hacs.json"):
+            release_helpers.verify_archive_bytes(_make_zip_bytes(missing_hacs))
+
+        unsafe_zip = _make_zip_bytes({**base_entries, "../escape.txt": b"bad"})
+        with pytest.raises(release_helpers.ReleaseError, match="Refusing unsafe path"):
+            release_helpers.verify_archive_bytes(unsafe_zip)
+
+        # Invalid git refs and git subprocess failures raise ReleaseError.
+        for bad_ref in ("", "  ", "--evil", "main..HEAD", "bad ref"):
+            with pytest.raises(release_helpers.ReleaseError, match="Invalid git ref"):
+                release_helpers.build_archive(
+                    output_path=tmp_path / "bad.zip",
+                    repo_root=tmp_path,
+                    git_ref=bad_ref,
+                )
+
+        with patch(
+            "tools.release_helpers.subprocess.run",
+            return_value=subprocess.CompletedProcess(["git"], 128, b"", b"fatal: bad object\n"),
+        ):
+            with pytest.raises(release_helpers.ReleaseError, match="git archive failed"):
+                release_helpers.build_archive(
+                    output_path=tmp_path / "bad.zip",
+                    repo_root=tmp_path,
+                    git_ref=_SAMPLE_SHA,
+                )
+
+        with patch(
+            "tools.release_helpers.subprocess.run",
+            return_value=subprocess.CompletedProcess(["git"], 0, b"not-a-zip", b""),
+        ):
+            with pytest.raises(
+                release_helpers.ReleaseError, match="Failed to build release archive"
+            ):
+                release_helpers.build_archive(
+                    output_path=tmp_path / "bad.zip",
+                    repo_root=tmp_path,
+                    git_ref=_SAMPLE_SHA,
+                )
+
+        with patch(
+            "tools.release_helpers.subprocess.run",
+            side_effect=FileNotFoundError("git"),
+        ):
+            with pytest.raises(
+                release_helpers.ReleaseError, match="Required command not found: git"
+            ):
+                release_helpers.build_archive(
+                    output_path=tmp_path / "bad.zip",
+                    repo_root=tmp_path,
+                    git_ref=_SAMPLE_SHA,
+                )
 
     def test_extract_release_notes_prefix_safe_and_clears_stale_file(self, tmp_path: Path) -> None:
         changelog = tmp_path / "CHANGELOG.md"

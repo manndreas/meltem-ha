@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import yaml
 
 from tools import check_changed, ship_pr
 
@@ -86,7 +87,16 @@ class TestCheckChangedAndHygiene:
         assert check_changed.classify_changes(
             ["blueprints/automation/meltem_ventilation/away_mode.yaml"]
         ) == {
-            "ha_meta": False,
+            "ha_meta": True,
+            "python": True,
+            "frontend": False,
+            "frontend_browser": False,
+            "docs": False,
+        }
+        assert check_changed.classify_changes(
+            ["blueprints\\automation\\meltem_ventilation\\window_open_pause.yaml"]
+        ) == {
+            "ha_meta": True,
             "python": True,
             "frontend": False,
             "frontend_browser": False,
@@ -622,6 +632,25 @@ class TestCheckChangedAndHygiene:
             errors = check_changed.check_hygiene(tmp_path)
         assert any("actions/checkout@v4" in err for err in errors)
         assert any("broken.yaml (unreadable:" in err for err in errors)
+
+    def test_release_workflow_enforces_dispatch_ref_guard_and_git_ref_archive(self) -> None:
+        release_path = check_changed.REPO_ROOT / ".github" / "workflows" / "release.yml"
+        workflow = yaml.safe_load(release_path.read_text(encoding="utf-8"))
+
+        assert workflow["permissions"] == {}
+        verify_steps = workflow["jobs"]["verify_ci"]["steps"]
+        assert verify_steps[0]["name"] == "Validate workflow_dispatch ref"
+        assert "workflow_dispatch" in verify_steps[0]["if"]
+        guard_run = verify_steps[0]["run"]
+        assert "refs/heads/main" in guard_run
+        assert "refs/tags/v*" in guard_run
+        assert verify_steps[1]["uses"].startswith("actions/checkout@")
+
+        build_steps = workflow["jobs"]["build"]["steps"]
+        archive_step = next(s for s in build_steps if s["name"] == "Build release archive")
+        assert "--git-ref" in archive_step["run"]
+        assert "RELEASE_SHA" in archive_step["env"]
+        assert "needs.verify_ci.outputs.release_sha" in archive_step["env"]["RELEASE_SHA"]
 
 
 class TestShipPrTool:
