@@ -6,6 +6,7 @@ import { defineElementOnce } from "../src/registry.ts";
 import { dismissFallbackToast } from "../src/toast.ts";
 import { makeRoomPayload } from "./helpers/fixtures.ts";
 import {
+  captureEvents,
   createDeferred,
   makeMockHass,
   makeSubHass,
@@ -1168,5 +1169,38 @@ describe("<meltem-room-card> write lifecycle, timers & races", () => {
     queryButton(card, ".mv-intensive-btn").click();
     await settle(card);
     expect(callWS.mock.calls.length).toBeGreaterThan(wsAfterLink);
+  });
+
+  it("surfaces a missing-target error toast when retrying airflow without device_id or fan entities", async () => {
+    const toasts = captureEvents<{ message: string }>(window, "hass-notification");
+    const { hass, push } = makeSubHass(makeRoomPayload({ write_status: null }));
+    const card = mountCard<MeltemRoomCard>(
+      CARD_TAG,
+      { unit: "slave_2", layout: "full", language: "en" },
+      hass,
+    );
+    await settle(card);
+
+    // Record a prior airflow intent, then drop device_id and entities when the write fails.
+    dispatchSlider(querySlider(card), "airflow-commit", 60);
+    await settle(card);
+    toasts.clear();
+
+    push(
+      makeRoomPayload({
+        device_id: null,
+        write_status: "failed",
+        entities: {},
+      }),
+    );
+    await card.updateComplete;
+
+    queryButton(card, ".mv-write-retry-btn").click();
+    await settle(card);
+
+    expect(toasts.events.length).toBeGreaterThan(0);
+    expect(toasts.events.at(-1)?.message).toContain(
+      "No controllable ventilation entity available.",
+    );
   });
 });

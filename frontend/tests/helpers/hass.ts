@@ -2,6 +2,9 @@
  * Typed Home Assistant mocks, WebSocket subscription helpers, event capture,
  * deferred promise utilities, and Lit update settling helpers shared across
  * frontend unit & browser tests.
+ *
+ * Keep this module free of `node:*` imports so Vite can bundle it directly into
+ * Chromium browser-mode suites.
  */
 
 import { type Mock, onTestFinished, vi } from "vitest";
@@ -152,6 +155,74 @@ export interface MockHassOptions extends Omit<Partial<HomeAssistant>, "callWS" |
   callService?: CallServiceImpl | MockCallService;
 }
 
+export interface RecordedServiceCall {
+  readonly domain: string;
+  readonly service: string;
+  readonly serviceData?: Readonly<Record<string, unknown>>;
+  readonly target?: HassServiceTarget;
+}
+
+export interface CreateMockHassOptions<TPayload = unknown>
+  extends Omit<MockHassOptions, "callWS" | "callService"> {
+  /** Static payload or per-message callback returned by `callWS` (when `callWS` is omitted). */
+  payload?: TPayload | ((msg: Readonly<HassWebSocketMessage>) => TPayload | Promise<TPayload>);
+  /** Explicit `callWS` handler or mock (takes precedence over `payload`). */
+  callWS?: CallWSImpl | MockCallWS;
+  /** Optional `callService` handler (`null` omits `hass.callService`). */
+  callService?: CallServiceImpl | MockCallService | null;
+}
+
+export interface CreateMockHassResult {
+  readonly hass: MockHomeAssistant;
+  readonly callWS: MockCallWS;
+  readonly callService?: MockCallService;
+  readonly wsCalls: Array<Readonly<HassWebSocketMessage>>;
+  readonly serviceCalls: RecordedServiceCall[];
+}
+
+/**
+ * Browser-safe `HomeAssistant` mock factory that records every `callWS` and
+ * `callService` invocation while preserving Vitest mock spy capabilities.
+ */
+export function createMockHass<TPayload = unknown>(
+  options: CreateMockHassOptions<TPayload> = {},
+): CreateMockHassResult {
+  const { payload, callWS: wsOpt, callService: svcOpt, ...rest } = options;
+  const wsCalls: Array<Readonly<HassWebSocketMessage>> = [];
+  const serviceCalls: RecordedServiceCall[] = [];
+
+  const innerWS = wsOpt
+    ? _resolveMockCallWS(wsOpt, async () => ({}))
+    : mockCallWS((msg) =>
+        typeof payload === "function"
+          ? (payload as (m: Readonly<HassWebSocketMessage>) => TPayload | Promise<TPayload>)(msg)
+          : (payload ?? {}),
+      );
+  const callWS = mockCallWS((msg) => {
+    wsCalls.push(msg);
+    return innerWS(msg);
+  });
+
+  const innerService =
+    svcOpt === null ? undefined : _resolveMockCallService(svcOpt ?? (async () => ({})));
+  const callService = innerService
+    ? mockCallService((domain, service, serviceData, target) => {
+        serviceCalls.push({ domain, service, serviceData, target });
+        return innerService(domain, service, serviceData, target);
+      })
+    : undefined;
+
+  const hass: MockHomeAssistant = {
+    language: "en",
+    states: {},
+    ...rest,
+    callWS,
+    ...(callService ? { callService } : {}),
+  };
+
+  return { hass, callWS, callService, wsCalls, serviceCalls };
+}
+
 /** Build a strongly typed `HomeAssistant` stub with optional WS/service overrides. */
 export function makeMockHass(options: MockHassOptions = {}): MockHomeAssistant {
   const { callWS: wsOpt, callService: svcOpt, ...rest } = options;
@@ -228,7 +299,10 @@ export function makeSubHass<T>(initialPayload: T, options: SubHassOptions = {}):
           throw err;
         }
       }
+      let disposed = false;
       return () => {
+        if (disposed) return;
+        disposed = true;
         subscribers.delete(entry);
         return unsubscribe();
       };

@@ -1143,4 +1143,31 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
     await card.updateComplete;
     expect(queryRequired<HTMLButtonElement>(card, ".mv-cv-write-retry").disabled).toBe(true);
   });
+
+  it("renders a device-missing issue banner when an assigned unit loses device_id", async () => {
+    const { card, push } = await mountSubCrossVentCard(
+      makePayload({
+        units: [
+          makeUnit({ key: "slave_2", name: "Living Room", device_id: "dev_slave_2" }),
+          makeUnit({ key: "slave_3", name: "Bedroom", device_id: "dev_slave_3" }),
+        ],
+      }),
+    );
+
+    await setUnitRole(card, "slave_2", "supply");
+    await setUnitRole(card, "slave_3", "extract");
+    push(
+      makePayload({
+        units: [
+          makeUnit({ key: "slave_2", name: "Living Room", device_id: null }),
+          makeUnit({ key: "slave_3", name: "Bedroom", device_id: "dev_slave_3" }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+
+    const alertText = card.shadowRoot?.querySelector(".mv-alert-row")?.textContent ?? "";
+    expect(alertText).toContain("Living Room");
+    expect(queryRequired<HTMLButtonElement>(card, ".mv-cv-start-btn").disabled).toBe(true);
+  });
 });

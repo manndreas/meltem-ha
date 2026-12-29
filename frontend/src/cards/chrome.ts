@@ -236,6 +236,10 @@ export interface CardChromeStateOptions {
  * Render the standard `<ha-card class="is-chrome-state">` preamble for loading,
  * initial-error, and empty card states, or return `null` when ready to render body.
  */
+export function renderCardChromeState(
+  opts: CardChromeStateOptions & { readonly hasData: false },
+): TemplateResult;
+export function renderCardChromeState(opts: CardChromeStateOptions): TemplateResult | null;
 export function renderCardChromeState(opts: CardChromeStateOptions): TemplateResult | null {
   const common = resolveCardLabels(COMMON_UI_I18N, opts.lang);
   const errorMessage = opts.error?.trim() || null;

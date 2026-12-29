@@ -123,6 +123,11 @@ interface CardTarget {
   readonly sourceFiles: readonly string[];
 }
 
+interface LocalBindings {
+  readonly declarations: Map<string, string[]>;
+  readonly pushedItems: Map<string, string[]>;
+}
+
 interface TargetRefsAndHooks {
   readonly refs: readonly ParsedClassRef[];
   readonly jsHooks: ReadonlySet<string>;
@@ -534,9 +539,10 @@ function loadElementStyleInfo(elementFile: string): Promise<ElementStyleInfo> {
   return promise;
 }
 
-/** Extract `const` / `let` bindings across JS segments, handling TS type annotations with `=>`. */
-function extractLocalBindings(codeSegments: readonly string[]): Map<string, string[]> {
-  const bindings = new Map<string, string[]>();
+/** Extract `const` / `let` bindings and `<ident>.push(...)` mutations across JS segments. */
+function extractLocalBindings(codeSegments: readonly string[]): LocalBindings {
+  const declarations = new Map<string, string[]>();
+  const pushedItems = new Map<string, string[]>();
   for (const segment of codeSegments) {
     let i = 0;
     while (i < segment.length) {
@@ -551,55 +557,85 @@ function extractLocalBindings(codeSegments: readonly string[]): Map<string, stri
       }
       const start = i;
       while (i < segment.length && /[a-zA-Z0-9_$]/.test(segment[i])) i++;
-      const kw = segment.slice(start, i);
-      if ((kw !== "const" && kw !== "let") || (start > 0 && segment[start - 1] === ".")) continue;
+      const ident = segment.slice(start, i);
 
-      let pos = i;
-      while (pos < segment.length && /\s/.test(segment[pos])) pos++;
-      if (!/[a-zA-Z_$]/.test(segment[pos] ?? "")) continue;
-      const nameStart = pos;
-      while (pos < segment.length && /[a-zA-Z0-9_$]/.test(segment[pos])) pos++;
-      const name = segment.slice(nameStart, pos);
+      if ((ident === "const" || ident === "let") && (start === 0 || segment[start - 1] !== ".")) {
+        let pos = i;
+        while (pos < segment.length && /\s/.test(segment[pos])) pos++;
+        if (!/[a-zA-Z_$]/.test(segment[pos] ?? "")) continue;
+        const nameStart = pos;
+        while (pos < segment.length && /[a-zA-Z0-9_$]/.test(segment[pos])) pos++;
+        const name = segment.slice(nameStart, pos);
 
-      let eqIdx = -1;
-      let angleDepth = 0;
-      walkCode(segment, pos, (idx, ch, d) => {
-        if (!isTopLevel(d)) return false;
-        if (ch === "<") {
-          angleDepth++;
+        let eqIdx = -1;
+        let angleDepth = 0;
+        walkCode(segment, pos, (idx, ch, d) => {
+          if (!isTopLevel(d)) return false;
+          if (ch === "<") {
+            angleDepth++;
+            return false;
+          }
+          if (ch === ">" && angleDepth > 0 && segment[idx - 1] !== "=") {
+            angleDepth--;
+            return false;
+          }
+          if (angleDepth > 0) return false;
+          if (ch === ";" || ch === ",") return true;
+          if (
+            ch === "=" &&
+            segment[idx + 1] !== "=" &&
+            segment[idx + 1] !== ">" &&
+            segment[idx - 1] !== "="
+          ) {
+            eqIdx = idx;
+            return true;
+          }
           return false;
-        }
-        if (ch === ">" && angleDepth > 0 && segment[idx - 1] !== "=") {
-          angleDepth--;
-          return false;
-        }
-        if (angleDepth > 0) return false;
-        if (ch === ";" || ch === ",") return true;
-        if (
-          ch === "=" &&
-          segment[idx + 1] !== "=" &&
-          segment[idx + 1] !== ">" &&
-          segment[idx - 1] !== "="
-        ) {
-          eqIdx = idx;
-          return true;
-        }
-        return false;
-      });
-      if (eqIdx === -1) continue;
+        });
+        if (eqIdx === -1) continue;
 
-      const rhsStart = eqIdx + 1;
-      const rhsEnd = walkCode(segment, rhsStart, (_idx, ch, d) => ch === ";" && isTopLevel(d));
-      const rhs = segment.slice(rhsStart, rhsEnd).trim();
-      if (rhs) {
-        const list = bindings.get(name) ?? [];
-        list.push(rhs);
-        bindings.set(name, list);
+        const rhsStart = eqIdx + 1;
+        const rhsEnd = walkCode(segment, rhsStart, (_idx, ch, d) => ch === ";" && isTopLevel(d));
+        const rhs = segment.slice(rhsStart, rhsEnd).trim();
+        if (rhs) {
+          const list = declarations.get(name) ?? [];
+          list.push(rhs);
+          declarations.set(name, list);
+        }
+        i = rhsStart;
+        continue;
       }
-      i = rhsStart;
+
+      // Capture `<ident>.push(arg1, arg2)` mutations on local class arrays.
+      let dotPos = i;
+      while (dotPos < segment.length && /\s/.test(segment[dotPos])) dotPos++;
+      if (segment.slice(dotPos, dotPos + 5) === ".push") {
+        let openParen = dotPos + 5;
+        while (openParen < segment.length && /\s/.test(segment[openParen])) openParen++;
+        if (segment[openParen] === "(") {
+          let closeParen = -1;
+          walkCode(segment, openParen + 1, (idx, ch, d) => {
+            if (ch === ")" && isTopLevel(d)) {
+              closeParen = idx;
+              return true;
+            }
+            return false;
+          });
+          if (closeParen !== -1) {
+            const args = splitTopLevelCommas(segment.slice(openParen + 1, closeParen))
+              .map((a) => a.trim())
+              .filter(Boolean);
+            if (args.length > 0) {
+              const list = pushedItems.get(ident) ?? [];
+              list.push(...args);
+              pushedItems.set(ident, list);
+            }
+          }
+        }
+      }
     }
   }
-  return bindings;
+  return { declarations, pushedItems };
 }
 
 function isWrappedByPair(expr: string, open: "(" | "[", close: ")" | "]"): boolean {
@@ -688,7 +724,7 @@ function combinePrefixAndTokens(
 
 function extractClassTokensFromExpr(
   rawExpr: string,
-  localBindings?: ReadonlyMap<string, readonly string[]>,
+  localBindings?: LocalBindings,
   visitedBindings = new Set<string>(),
 ): string[] {
   const expr = rawExpr.trim();
@@ -765,7 +801,7 @@ function extractClassTokensFromExpr(
   let ternaryDepth = 0;
   let colonIdx = -1;
   walkCode(expr, 0, (idx, ch, d) => {
-    if (!isTopLevel(d)) return;
+    if (!isTopLevel(d)) return false;
     if (ch === "?" && expr[idx + 1] !== "?" && expr[idx + 1] !== ".") {
       if (questionIdx === -1) questionIdx = idx;
       ternaryDepth++;
@@ -776,6 +812,7 @@ function extractClassTokensFromExpr(
         return true;
       }
     }
+    return false;
   });
   if (questionIdx !== -1 && colonIdx !== -1) {
     return [
@@ -809,11 +846,19 @@ function extractClassTokensFromExpr(
   }
 
   if (localBindings && /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(expr) && !visitedBindings.has(expr)) {
-    const rhsList = localBindings.get(expr);
-    if (rhsList) {
+    const rhsList = localBindings.declarations.get(expr);
+    const pushedList = localBindings.pushedItems.get(expr);
+    if (rhsList || pushedList) {
       const nextVisited = new Set(visitedBindings);
       nextVisited.add(expr);
-      return rhsList.flatMap((rhs) => extractClassTokensFromExpr(rhs, localBindings, nextVisited));
+      return [
+        ...(rhsList ?? []).flatMap((rhs) =>
+          extractClassTokensFromExpr(rhs, localBindings, nextVisited),
+        ),
+        ...(pushedList ?? []).flatMap((arg) =>
+          extractClassTokensFromExpr(arg, localBindings, nextVisited),
+        ),
+      ];
     }
   }
 
@@ -824,7 +869,7 @@ function extractClassTokensFromExpr(
 function extractClassPropRefs(
   codeSegments: readonly string[],
   filePath: string,
-  localBindings: ReadonlyMap<string, readonly string[]>,
+  localBindings: LocalBindings,
 ): ParsedClassRef[] {
   const refs: ParsedClassRef[] = [];
   for (const segment of codeSegments) {
@@ -951,7 +996,7 @@ function extractJsClassHooksFromSource(src: string): Set<string> {
   for (const m of code.matchAll(focusShadowRe)) {
     const arg = m[1];
     if (/^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(arg)) {
-      for (const rhs of localBindings.get(arg) ?? []) addClassesFromSelector(rhs);
+      for (const rhs of localBindings.declarations.get(arg) ?? []) addClassesFromSelector(rhs);
     } else {
       addClassesFromSelector(arg);
     }
@@ -1335,6 +1380,69 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
     expect(missing).toEqual([]);
   });
 
+  it("wires every card *-styles.ts module into runtime static styles (no orphaned style modules)", async () => {
+    const styleFiles = listTsFiles(CARDS_DIR).filter((f) =>
+      path.basename(f).endsWith("-styles.ts"),
+    );
+    expect(styleFiles.length).toBeGreaterThanOrEqual(10);
+
+    const cardByDir = new Map(cardTargets.map((t) => [path.dirname(t.elementFile), t]));
+    const allCardStyleInfos = new Map<string, ElementStyleInfo>();
+    for (const target of cardTargets) {
+      allCardStyleInfos.set(target.name, await loadElementStyleInfo(target.elementFile));
+    }
+
+    const violations: string[] = [];
+    for (const styleFile of styleFiles) {
+      const rel = path.relative(REPO_ROOT, styleFile);
+      const mod = (await import(pathToFileURL(styleFile).href)) as Record<string, unknown>;
+      const exportedSheets = Object.values(mod).flatMap((v) => flattenCssResults(v));
+      if (exportedSheets.length === 0) {
+        violations.push(`${rel}: exports no Lit CSSResult stylesheets`);
+        continue;
+      }
+      const exportedClasses = extractCssClasses(exportedSheets.map((s) => s.cssText).join("\n"));
+      if (exportedClasses.size === 0) {
+        violations.push(`${rel}: exports no CSS classes`);
+        continue;
+      }
+
+      const owningCard = cardByDir.get(path.dirname(styleFile));
+      if (owningCard) {
+        const loaded = allCardStyleInfos.get(owningCard.name);
+        if (!loaded) {
+          violations.push(`${rel}: unable to load runtime styles for "${owningCard.name}"`);
+          continue;
+        }
+        const sheetSet = new Set(loaded.sheets);
+        const unloadedSheets = exportedSheets.filter((sheet) => !sheetSet.has(sheet));
+        if (unloadedSheets.length > 0) {
+          violations.push(
+            `${rel}: ${unloadedSheets.length} exported stylesheet(s) not loaded by "${owningCard.name}"`,
+          );
+        }
+        const missingClasses = [...exportedClasses].filter((cls) => !loaded.classes.has(cls));
+        if (missingClasses.length > 0) {
+          violations.push(
+            `${rel}: ${missingClasses.length} selector(s) not loaded by "${owningCard.name}" (e.g. .${missingClasses[0]})`,
+          );
+        }
+      } else {
+        // Shared card helper style module (e.g. house_flow/house-flow-styles.ts): every sheet must be loaded by >= 1 card.
+        const loadedByAnyCard = (sheet: CSSResult): boolean =>
+          [...allCardStyleInfos.values()].some((info) => info.sheets.includes(sheet));
+        const orphanedSheets = exportedSheets.filter((sheet) => !loadedByAnyCard(sheet));
+        if (orphanedSheets.length > 0) {
+          violations.push(
+            `${rel}: ${orphanedSheets.length} exported stylesheet(s) not loaded by any card`,
+          );
+        }
+      }
+    }
+
+    expect(violations, "Orphaned or unloaded *-styles.ts modules detected").toEqual([]);
+  });
+
   it("chrome.ts helpers only emit prefixed classes defined in tokens.ts", () => {
     const allTokenCss = extractCssClasses(
       Object.values(tokenStyles)
@@ -1396,6 +1504,8 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
       ]
         .filter(Boolean)
         .join(" ");
+      const pushedParts = ["mv-pushed-base"];
+      if (cond) pushedParts.push("mv-pushed-extra", cond ? "mv-pushed-cond" : "");
       const statusChipClass = \`mv-chip fm-filter-status\${toneCls}\`;
       interface HelperOpts {
         readonly extraClass?: "mv-should-ignore-type" | "mv-also-ignored";
@@ -1410,6 +1520,7 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
         <span class=\${statusChipClass}></span>
         <span class=\${dynamicCls}></span>
         <span class=\${parts}></span>
+        <span class=\${pushedParts.join(" ")}></span>
         <span class="cm-val-main\${toneCls}"></span>
         <span class="mv-prefix-\${cond ? "a" : "b"}"></span>
         \${renderAlertRow({ extraClass: "mv-nested-helper-cls" })}
@@ -1431,6 +1542,9 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
         "mv-btn-tonal",
         "mv-chip",
         "mv-chip-truncate",
+        "mv-pushed-base",
+        "mv-pushed-extra",
+        "mv-pushed-cond",
         "fm-filter-status",
         "mv-icon-btn",
         "mv-power-btn",
