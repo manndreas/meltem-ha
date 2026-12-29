@@ -52,13 +52,12 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
    [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md)
    captures the verified `meltem-ha` ↔ `kraut-control` alignment analysis
    (retiring `TD-18`) and splits follow-up work into 18 disjoint work packages
-   across 5 waves: **Wave 1 (`#129`–`#134`, completed)**, **Wave 2 (`TD-35`,
-   `TD-38`, next — strict static & frontend gates first)**, **Wave 3 (`TD-36`,
-   `TD-37`, `TD-40`, `TD-46`, canonical tooling/coverage/Popover tooltips)**,
-   **Wave 4 (`TD-34` Step 2, `TD-39`, `TD-41`, `TD-47`, frontend
-   resilience/docs/ADRs/Linux baselines)**, and **Wave 5 (`TD-42`–`TD-44`,
-   optional deeper architecture & drift check — gated on fixing `TD-16`
-   first)**.
+   across 5 waves: **Wave 1 (`#129`–`#134`, completed)**, **Wave 2
+   (`#136`–`#137`, completed)**, **Wave 3 (`TD-36`, `TD-37`, `TD-40`, `TD-46`,
+   next — canonical tooling/coverage/Popover tooltips)**, **Wave 4 (`TD-34`
+   Step 2, `TD-39`, `TD-41`, `TD-47`, frontend resilience/docs/ADRs/Linux
+   baselines)**, and **Wave 5 (`TD-42`–`TD-44`, optional deeper architecture &
+   drift check — gated on fixing `TD-16` first)**.
 4. **HA Core compatibility & lower-priority hygiene (`S`–`M`):** `TD-12` (Home
    Assistant `2027.1` frontend/API compatibility review once `2027.1` ships;
    proactively monitored by `.github/workflows/ha-compat.yml`) and `TD-05`
@@ -81,10 +80,8 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | [`TD-16`](#td-16--intensive-ventilation-cannot-be-switched-off-quick-modes-have-no-effect) | Protocol / Writes | **Bug:** intensive cannot be switched off ("expected off, unit reports on"); `Low` shown as active but the unit keeps running at 80 m³/h | `S` + `M` | Medium | user report 2026-12-28; **did not occur in `v6.0.2`** (regression window `v6.0.2..main`); `HW-13` suspected |
 | [`TD-17`](#td-17--side-by-side-functional-review-against-the-official-meltem-app) | Review / Protocol | Side-by-side functional review against the official Meltem app (every app function ↔ registers ↔ HA state ↔ cards) | `M` | Low–Medium | user proposal 2026-12-28; feeds `TD-16`, `TD-07`/`TD-11`, `HW-13` |
 | [`TD-34`](#td-34--enforce-canonical-linux-chromium-visual-regression-baselines-in-ci) | CI / Frontend Tests | Linux baselines Step 2 (`WP-1E2`: commit 29 Linux PNGs + retire `darwin` PNGs in Wave 4; Step 1 `WP-1E1` workflow/fonts/RPC with native `workflow_dispatch` `--ref <branch>` completed in `#134`) | `M` | Low | Alignment Wave 4 (`WP-1E2`; Step 1 `#134` done); kraut `TD-50` |
-| [`TD-35`](#td-35--tighten-ruffmypy-static-gates-add-ast-purity-tests-and-unify-coercionpy-utc-helpers) | Python Quality | Add +7 Ruff rule sets, +5 Mypy error codes, transitive AST purity tests for 18 HA-free modules, unify `coercion.py` UTC parsers, remove `test_mock_gateway` sleeps | `M` | Low | Alignment Wave 2 (`WP-2A`) |
 | [`TD-36`](#td-36--harden-python-test-coverage-anti-flake-test-doubles-and-code-hygiene) | Python Tests | Close `custom_components` branch-coverage drift & raise gate (`precision=2`), remove remaining `time.monotonic`/sleep flakes, canonical `FakeWsConnection`, dashboard snapshot, unify `test_code_hygiene.py` | `M` | Low | Alignment Wave 3 (`WP-2B`) |
 | [`TD-37`](#td-37--converge-tools_ha_deploy-with-blueprints-and-security-hardening) | Developer Tooling | Add `--blueprints`, hardened `.env` (`O_NOFOLLOW`/`S_IWOTH`/1 MiB), `MAX_COMPRESSION_RATIO`, redirect ANSI/Bearer scrub, random-hex backups, `http://` warning to `_ha_deploy` & `.env.example` | `M` | Medium | Alignment Wave 3 (`WP-2C1`); canonical reference |
-| [`TD-38`](#td-38--tighten-frontend-toolchain-vitest-coverage-gates-and-cssbuildcontrast-tests) | Frontend Tooling | Merge Biome (fix 4 `!` hits)/`tsconfig`/`package.json`/`build.mjs`, include `index.ts` & cards in Vitest 98% gates, harden `setup.ts`, `css_parity`, `build_pipeline`, `#e5e5e5`/`::placeholder` probes | `M` | Low–Medium | Alignment Wave 2 (`WP-2D`) |
 | [`TD-39`](#td-39--adopt-confirmactioncontroller-strategy-fallbacks-ux-10-error-localization-and-controller-guards) | Frontend / WS | Adopt `ConfirmActionController` & RTL tabs, localized/Jinja2-safe `strategy.ts`, `UX-10` error localization (`ws_api`/`subscriptions`/`callHaService`), `SUPPORTED_CARD_LOCALES`, hardened `toast.ts`/controllers/`lazy_wrappers` | `M`–`L` | Low–Medium | Alignment Wave 4 (`WP-3A`); kraut `UX-10` |
 | [`TD-40`](#td-40--solve-inter-card-tooltip-stacking-via-top-layer-popover-api) | Frontend / UX | Replace broken Shadow-DOM `:host(:has(...))` stacking with Top-Layer Popover API (`popover="manual"`, UA reset, `--mv-tip-shift`, scroll dismiss, `happy-dom` fallback) + rich-slot/RTL clamping | `M` | Medium | Alignment Wave 3 (`WP-3B`); kraut `UX-13` |
 | [`TD-41`](#td-41--add-adrsmd-plans-lifecycle-markdownlint-hardening-and-pr-blocking-link-tests) | Docs / CI Governance | Add `ADRS.md` & `plans/README.md`, retire `#114` plans + fix `IDEAS.md` links, harden `.markdownlint-cli2.jsonc`, PR-blocking link/anchor/ADR tests + `docs_only_py` CI path, `hacs.json`/`bug_report.yml` | `M` | Low | Alignment Wave 4 (`WP-3C1`) |
@@ -564,16 +561,6 @@ Finding & next step:
 - **Step 1 (`WP-1E1`, PR `#134` — completed):** Added `.github/workflows/update-visual-baselines.yml` using GitHub Actions' native `workflow_dispatch` `--ref <branch>` selector (avoiding CodeQL `actions/cache-poisoning/poisonable-step` and `actions/untrusted-checkout/medium` alerts) with explicit `fonts-liberation fonts-noto-core`, added failure-diff artifact upload + pinned fonts to `ci.yml`, and added `isReducedMotionMode` RPC validation + `testTimeout: 15000` in `vitest.browser.config.ts`.
 - **Step 2 (`WP-1E2`, Wave 4 after `WP-3A` merges — remaining):** Dispatch `update-visual-baselines.yml` via `--ref <branch>` on `ubuntu-26.04`, commit all 29 canonical `*-chromium-linux.png` baselines, retire the 29 `*-chromium-darwin.png` files, and lock `vitest.browser.config.ts` (`exclude: process.platform === "linux" || updatingSnapshots ? [] : [VISUAL_REGRESSION_TEST]`) so Linux CI never skips visual tests.
 
-### TD-35 — Tighten Ruff/Mypy static gates, add AST purity tests, and unify `coercion.py` UTC helpers
-
-- **Priority:** high · **Effort:** `M` · **Risk:** Low · **Status:** open — Alignment Wave 2 (`WP-2A`, branch `refactor/strict-ruff-mypy-and-purity`)
-- **Evidence:** `pyproject.toml`, `custom_components/meltem_ventilation/{coercion.py,cumulative_diagnostics.py,filter_maintenance.py,self_test.py,coordinator.py}`, `tests/components/meltem_ventilation/test_mock_gateway.py`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-26`, `A-27`, `A-07`, `A-12a`)
-
-Finding & next step:
-
-- Enable kraut-control's +7 Ruff rule sets (`C4`, `PLE`, `PLW`, `RUF006`, `RUF022`, `SLOT`, `W`) and +5 Mypy error codes (`deprecated`, `exhaustive-match`, `redundant-self`, `unimported-reveal`, `unused-awaitable`), remove `yaml.*` override, and fix the 4 Mypy + 9 Ruff hits (using bound named helper methods for `coordinator.py:318,339,366` `PLW0108` — note `L339` runs before `self.write_confirmations` is assigned at `L368`).
-- Add transitive AST import-boundary & purity tests guarding all 18 genuinely HA-free backend modules (excluding `frontend/widgets.py`; permitting `asyncio`/`time.monotonic` in `device/transport.py` & `modbus_client.py`), centralize the 3 duplicated ISO/UTC parsers into `coercion.py`, and remove the 6 `asyncio.sleep` waits in `test_mock_gateway.py`.
-
 ### TD-36 — Harden Python test coverage, anti-flake, test doubles, and code hygiene
 
 - **Priority:** high · **Effort:** `M` · **Risk:** Low · **Status:** open — Alignment Wave 3 (`WP-2B`, branch `test/python-coverage-antiflake-and-hygiene`)
@@ -592,16 +579,6 @@ Finding & next step:
 Finding & next step:
 
 - Add `--blueprints` (`blueprints_relpath`), hardened `.env` loading (`O_NOFOLLOW`/`S_IWOTH`/1 MiB/control-chars), `MAX_COMPRESSION_RATIO=100.0`, redirect ANSI/Bearer scrubbing in `sources.py`, random-hex backups, and cleartext `http://` warnings to `tools/_ha_deploy/` and `.env.example`.
-
-### TD-38 — Tighten frontend toolchain, Vitest coverage gates, and CSS/build/contrast tests
-
-- **Priority:** high · **Effort:** `M` · **Risk:** Low–Medium · **Status:** open — Alignment Wave 2 (`WP-2D`, branch `chore/frontend-toolchain-and-coverage-gates`)
-- **Evidence:** `biome.json`, `tsconfig.json`, `package.json`, `frontend/build.mjs`, `vitest.config.ts`, `frontend/src/{cards/climate_chart/climate-chart-plot.ts,cards/system_health/system-health-card.ts,shared/format.ts}`, `frontend/tests/{setup.ts,helpers/*,css_parity.test.ts,build_pipeline.test.ts,browser/a11y_contrast.browser.test.ts}`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-12c`, `A-15`, `A-23a`, `A-28`)
-
-Finding & next step:
-
-- Enable Biome `noNonNullAssertion: error` (overridden in `frontend/tests/**`; fix all 4 verified `!` hits in `climate-chart-plot.ts`, `system-health-card.ts`, `shared/format.ts`), `noSkippedTests`, `noUnusedFunctionParameters/PrivateClassMembers`, `tools/**/*.{mts,mjs}`; add `noImplicitReturns` (fix `css_parity.test.ts:766`) & `noUncheckedSideEffectImports` to `tsconfig.json`; add `license`/`engines.node` to `package.json`; harden `frontend/build.mjs` (`--check` in `os.tmpdir()`, `absWorkingDir`, `preserveSymlinks`, `emptyDirs`/`specials`, stateful `_createCssState()` + `<code>/<script>/<style>` preservation).
-- Include `frontend/src/index.ts` and `*-card`/`*-styles.ts` in Vitest 98% aggregate + Vitest 5 object `perFile` coverage gates without regressing the non-card 96% floor (`testTimeout: 30000`), isolate `setup.ts` teardown via `runStep()`, adopt browser-safe `createMockHass`, add HA Core `#e5e5e5` & `::placeholder` contrast probes, orphaned `*-styles.ts` & `.push()` check in `css_parity.test.ts`, and ReDoS/CWD checks in `build_pipeline.test.ts`.
 
 ### TD-39 — Adopt `ConfirmActionController`, strategy fallbacks, `UX-10` error localization, and controller guards
 
