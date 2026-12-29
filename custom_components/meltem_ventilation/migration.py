@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Mapping
 from types import MappingProxyType
@@ -33,17 +34,32 @@ from .identifiers import legacy_room_entity_unique_id, room_entity_unique_id, ro
 from .models import MeltemIntegrationConfigEntry
 from .units import unit_subentry
 
+CONFIG_ENTRY_VERSION: Final = 2
+CONFIG_ENTRY_MINOR_VERSION: Final = 2
+
 # Unit entity keys renamed in 2.2, mapped to their new key.
 RENAMED_ENTITY_KEYS: Final[Mapping[str, str]] = MappingProxyType(
     {"rf_fault_status": "device_fault"}
 )
 _APP_SETUP_CODE_RE: Final = re.compile(r"R[0-9A-F]{6}")
+_LOGGER = logging.getLogger(__name__)
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigEntry) -> bool:
     """Migrate a config entry from an older schema."""
 
-    if entry.version > 2:
+    if (entry.version, entry.minor_version) > (
+        CONFIG_ENTRY_VERSION,
+        CONFIG_ENTRY_MINOR_VERSION,
+    ):
+        _LOGGER.warning(
+            "Cannot downgrade Meltem config entry %s from version %s.%s to %s.%s",
+            entry.entry_id,
+            entry.version,
+            entry.minor_version,
+            CONFIG_ENTRY_VERSION,
+            CONFIG_ENTRY_MINOR_VERSION,
+        )
         return False
 
     if entry.version == 1:

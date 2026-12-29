@@ -498,6 +498,34 @@ class TestPurposeSpecificAutomation:
             disabled.entity_id,
         }
 
+    def test_filter_helpers_reject_registry_entry_uuids(self, hass: HomeAssistant) -> None:
+        registry = er.async_get(hass)
+        due_entry = registry.async_get_or_create(
+            BINARY_SENSOR_DOMAIN,
+            DOMAIN,
+            legacy_room_entity_unique_id("unit_1", FILTER_CHANGE_DUE_ENTITY_KEY),
+            translation_key=FILTER_CHANGE_DUE_ENTITY_KEY,
+        )
+        check_entry = registry.async_get_or_create(
+            BINARY_SENSOR_DOMAIN,
+            DOMAIN,
+            legacy_room_entity_unique_id("unit_1", FILTER_CHECK_RECOMMENDED_ENTITY_KEY),
+            translation_key=FILTER_CHECK_RECOMMENDED_ENTITY_KEY,
+        )
+
+        # EntityRegistry.async_get() resolves both canonical entity IDs and internal entry UUIDs.
+        assert registry.async_get(due_entry.id) == due_entry
+        assert registry.async_get(check_entry.id) == check_entry
+
+        assert filter_change_due_entities(hass, {due_entry.id, due_entry.entity_id}) == {
+            due_entry.entity_id
+        }
+        assert filter_change_due_entities(hass, {due_entry.id}) == set()
+        assert filter_check_recommended_entities(hass, {check_entry.id, check_entry.entity_id}) == {
+            check_entry.entity_id
+        }
+        assert filter_check_recommended_entities(hass, {check_entry.id}) == set()
+
     def test_filter_target_validates_subentry_exact_unique_id(self, hass: HomeAssistant) -> None:
         entry = MockConfigEntry(
             domain=DOMAIN,

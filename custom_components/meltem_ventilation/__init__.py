@@ -21,6 +21,7 @@ from dataclasses import replace
 from functools import partial
 
 from homeassistant.components.modbus import async_get_unit
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     ConfigEntryError,
@@ -29,6 +30,7 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_platform
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.typing import ConfigType
 
@@ -208,6 +210,15 @@ def _async_sync_devices(
             registry.async_update_device(device.id, new_identifiers=device.identifiers - stale)
 
 
+def _coordinator_stopping(coordinator: MeltemDataUpdateCoordinator) -> bool:
+    """Return whether ``coordinator`` is unloading or has stopped polling."""
+
+    return (
+        getattr(coordinator, "is_unloading", False) is True
+        or getattr(coordinator, "polling_stopped", False) is True
+    )
+
+
 async def _async_initial_refresh_and_gateway_mac(
     hass: HomeAssistant,
     entry: MeltemIntegrationConfigEntry,
@@ -216,7 +227,7 @@ async def _async_initial_refresh_and_gateway_mac(
     """Run the first poll tick, which starts polling, then add the gateway MAC."""
 
     await coordinator.async_poll()
-    if coordinator.polling_stopped or hass.is_stopping:
+    if _coordinator_stopping(coordinator) or hass.is_stopping:
         return
     try:
         gateway_mac = await coordinator.async_read_gateway_mac()
@@ -225,7 +236,7 @@ async def _async_initial_refresh_and_gateway_mac(
     else:
         if (
             gateway_mac
-            and not coordinator.polling_stopped
+            and not _coordinator_stopping(coordinator)
             and not hass.is_stopping
             and hass.config_entries.async_get_entry(entry.entry_id) is not None
         ):
@@ -253,6 +264,37 @@ async def _async_validate_gateway(client: MeltemModbusClient, port: str) -> None
         ) from err
 
 
+async def _async_unload_failed_setup_platforms(
+    hass: HomeAssistant,
+    entry: MeltemIntegrationConfigEntry,
+    *,
+    forwarded: bool,
+) -> None:
+    """Unload forwarded platforms, or any partially loaded ones after an aborted forward."""
+
+    if forwarded:
+        platforms: tuple[Platform | str, ...] = PLATFORMS
+    else:
+        platforms = tuple(
+            dict.fromkeys(
+                platform.domain
+                for platform in entity_platform.async_get_platforms(hass, DOMAIN)
+                if getattr(platform.config_entry, "entry_id", None) == entry.entry_id
+            )
+        )
+    if not platforms:
+        return
+    try:
+        await hass.config_entries.async_unload_platforms(entry, platforms)
+    except Exception:
+        _LOGGER.debug(
+            "Failed unloading platforms %s for %s during setup rollback",
+            platforms,
+            entry.entry_id,
+            exc_info=True,
+        )
+
+
 async def _async_cleanup_failed_setup(
     hass: HomeAssistant,
     entry: MeltemIntegrationConfigEntry,
@@ -267,8 +309,7 @@ async def _async_cleanup_failed_setup(
     """Release resources allocated before a failed or cancelled config-entry setup."""
 
     try:
-        if forwarded:
-            await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+        await _async_unload_failed_setup_platforms(hass, entry, forwarded=forwarded)
     finally:
         try:
             if coordinator is not None:
@@ -405,7 +446,11 @@ async def _async_reload_on_change(hass: HomeAssistant, entry: MeltemIntegrationC
 
     runtime_data: MeltemRuntimeData | None = getattr(entry, "runtime_data", None)
     # A listener call queued before an unload can run after it.
-    if runtime_data is None or runtime_data.reload_scheduled:
+    if (
+        runtime_data is None
+        or runtime_data.reload_scheduled
+        or _coordinator_stopping(runtime_data.coordinator)
+    ):
         return
     if _setup_snapshot(entry) == runtime_data.setup_snapshot:
         runtime_data.coordinator.refresh_building_physics_options()
