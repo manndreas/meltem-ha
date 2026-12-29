@@ -10,6 +10,14 @@ export type ClimateChartScope = "room" | "house";
 
 export type ConnectionKind = "serial" | "rtu_over_tcp" | "modbus_tcp";
 
+export type FilterChangeSourceKind = "auto_detected" | "manual";
+
+export type FilterEndDiscColorKind = "turquoise" | "yellow";
+
+export type FilterNoteKeyKind = "outdoor_standard" | "outdoor_carbon" | "extract_standard" | "s_standard_both" | "s_outdoor_allergy" | "s_outdoor_carbon";
+
+export type FilterPositionKind = "outdoor" | "extract" | "both";
+
 export type HeatRecoveryStatusKind = "ok" | "missing_readings" | "fans_stopped" | "temperature_spread_too_small";
 
 export type LevelSourceKind = "pending" | "target" | "measured";
@@ -27,6 +35,8 @@ export type SelfTestUnitVerdict = "pass" | "warn" | "fail" | "skipped" | "aborte
 export type SelfTestRunStatus = "idle" | "running" | "completed" | "cancelled" | "failed";
 
 export type SettingUnitKind = "%" | "ppm" | "min";
+
+export type UnitSeriesKind = "m_wrg_ii" | "m_wrg_s";
 
 export type VentilationConceptSource = "din_formula" | "planner" | "mixed";
 
@@ -328,16 +338,56 @@ export interface UnitSettingsPayload {
   entities: Record<string, string>;
 }
 
+export interface FilterHistoryEntryPayload {
+  changed_at: string;
+  source: FilterChangeSourceKind;
+  previous_remaining_days: number | null;
+  new_remaining_days: number | null;
+  article_number: string | null;
+  note: string | null;
+}
+
+export interface FilterReferenceItemPayload {
+  article_number: string;
+  filter_type: string;
+  position: FilterPositionKind;
+  filter_class: string;
+  standard: boolean;
+  end_disc_color: FilterEndDiscColorKind | null;
+  note_key: FilterNoteKeyKind;
+}
+
+export interface FilterReferenceGuidePayload {
+  series: UnitSeriesKind;
+  series_label: string;
+  recommended_kit_articles: string;
+  heat_exchanger_vacuum_allowed: boolean;
+  flaps_block_when_powered: boolean;
+  legacy_soiling_monitor_possible: boolean;
+  filters: FilterReferenceItemPayload[];
+}
+
 export interface FilterMaintenanceItemPayload {
+  unit_key: string;
   name: string;
   profile_label: string;
+  series: UnitSeriesKind;
   available: boolean;
   filter_change_due: boolean | null;
   days_until_filter_change: number | null;
+  check_recommended: boolean | null;
+  check_acknowledged: boolean;
+  heating_season_hint: boolean;
+  last_changed_at: string | null;
+  last_change_source: FilterChangeSourceKind | null;
+  last_change_article_number: string | null;
+  history: FilterHistoryEntryPayload[];
   operating_hours: number | null;
   fan_motor_hours: number | null;
   filter_entity_id: string | null;
   days_entity_id: string | null;
+  check_entity_id: string | null;
+  last_change_entity_id: string | null;
   operating_hours_entity_id: string | null;
   fan_motor_hours_entity_id: string | null;
   navigation_path: string;
@@ -348,7 +398,10 @@ export interface FilterMaintenancePayload {
   language: string;
   server_now_utc: string;
   entry_id: string | null;
+  can_manage: boolean;
+  check_threshold_days: number | null;
   filters: FilterMaintenanceItemPayload[];
+  reference_guides: FilterReferenceGuidePayload[];
 }
 
 export interface SystemHealthReadGroupPayload {

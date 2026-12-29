@@ -43,8 +43,6 @@ and exploratory concepts.
 | **P2** | **#16** | House / Cross-vent | Cross-ventilation favorites: HA server-side `Store` sync across devices + YAML preset unification *(Stage 1 browser-local dropdown shipped)* | `M` | `Low`–`Medium` | Stage 1 shipped in Material 3 redesign; Stage 2 open; links `#10` (4) |
 | **P2** | **#19** | Automation / Docs | Ship Home Assistant automation blueprints (bathroom humidity boost, away mode, filter/fault notifications, window open → room off) | `S`–`M` | `Low` | proposal 2026-12-28; uses existing services/triggers; low-risk stepping stone before `#14` / `#3` |
 | **P2** | **#35** | Safety / Fire | Smoke detector coupling: a bound HA smoke/heat detector switches all units off (latched, with notification) | `S`–`M` | `Medium` | proposal 2026-12-28; hardware input `O/EGG-AUS` exists but is optional and not Modbus-visible; links `#10` (fireplace guard); kraut-control `#66` |
-| **P3** | **#17** | Maintenance | Half-year filter check reminder (DIN 1946-6: change every 6 months, at the latest after 1 year) | `S`–`M` | `Low` | derived from `41027`, no Modbus traffic; Meltem documents no filter *cleaning* |
-| **P3** | **#18** | Docs / UX | Bring small, helpful facts from the official Meltem documentation into the integration (e.g. filter change info) | `S`–`M` (open) | `Low` | idea only, not analyzed; related `#17`, `reference/` |
 | **P3** | **#20** | Frontend / HA fit | Tile card features: quick controls (presets, airflow) inside HA's native tile card | `M` | `Low` | proposal 2026-12-28; deferred post-`TD-12`; `<mv-airflow-slider>` kept decoupled in M3 redesign |
 | **P3** | **#23** | Scenes | Away mode with snapshot/restore of all units | `M` | `Medium` | proposal 2026-12-28; check `scene.create` snapshots first; overlaps `#10` |
 | **P3** | **#25** | Ecosystem | Exposure check for HomeKit Bridge, Google/Alexa (Nabu Casa) and Matter bridges | `S` | `Low` | proposal 2026-12-28; review task, may yield entity tweaks or docs |
@@ -52,7 +50,6 @@ and exploratory concepts.
 | **P3** | **#28** | Frontend / UX | "What's new" hint after updates (dismissible changelog highlights in the dashboard) | `S`–`M` | `Low` | cross-repo; kraut-control `#64` |
 | **P3** | **#29** | Docs | User documentation website (e.g. MkDocs Material on GitHub Pages, bilingual, search) built from `docs/` | `M` | `Low` | cross-repo; kraut-control `#65` |
 | **P3** | **#32** | Energy / Reports | Heating cost savings in € (recovered heat × heating price, heat pump COP, minus fan power from `#12`) plus a monthly/annual ventilation report | `S`–`M` | `Low` | builds on `heat_recovery_energy`; net savings need `#12` |
-| **P3** | **#34** | Maintenance | Maintenance history: detect filter changes from the `41027` countdown reset, store date per unit (optional article number), show "last changed" and history | `S` | `Low` | no extra Modbus traffic; complements `#17`; kraut-control `#72` |
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
 | **P3** | **#5** | Dashboard / UX | Dedicated "Settings" dashboard view for dashboard and device settings | `M` | `Low`–`Medium` | ex `TODO-12`; `ux-review-2026-12.md` verdict: deferred until 2–3 dashboard-editable features ship |
 | **P4** | **#1** | Diagnostics | Raw register diagnostics (`async_read_raw()`) | `S`–`M` | `Medium` | ex `TODO-5`; must exclude gateway `41030..41098` |
@@ -557,85 +554,6 @@ and exploratory concepts.
   - Should unbalanced server-side favorites (`balance_airflow: false`) require
     a one-tap confirmation when launched from the House card dropdown?
 
-### 17. Half-year filter check reminder
-
-- **Priority:** `P3` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open (user wish 2026-12-28)
-- **Wish:**
-  - A reminder for filter cleaning. Question: don't the official documents say
-    the filter should be cleaned every few months before it is replaced after
-    a year?
-- **Finding (manufacturer documents, [reference/maintenance.md](reference/maintenance.md)):**
-  - **No cleaning interval is documented for the filters.** Meltem
-    (`MB-II` 6.3, `WA-II` 4.1, `WA-S` 4.1) recommends *changing* them:
-    **DIN 1946-6 recommends a change every six months**; for hygiene reasons
-    change outdoor and extract filters **after one year at the latest, ideally
-    before the heating season**; every six months with heavy air pollution
-    (traffic, industry, dust); always change both filters together.
-  - The yearly maintenance plan A (user) cleans cover, filter cover, filter
-    ring, filter base, grilles, and the outdoor air pipe, and **replaces** both
-    filters. It does not clean the filters themselves. The memory of "clean
-    every few months" probably comes from the six-month recommendation or from
-    other HRV manufacturers that allow vacuuming coarse filters.
-  - Vacuuming or washing the fine filter (`M-WRG-II FA`, ISO ePM1 / F7) is not
-    intended and can damage the filter medium; the filters are disposable.
-    So the reminder should say **"check / change"**, not "clean".
-  - The integration already exposes `filter_change_due` (`41017`, one year of
-    runtime) and `days_until_filter_change` (`41027`, countdown), the
-    filter maintenance card, and a `filter_change_due` trigger/condition. There
-    is no interim reminder.
-- **Proposal:**
-  - Derive a **"filter check recommended"** state purely from `41027`: active
-    once the remaining days fall to or below half the interval (about
-    182 days), until the next filter reset (countdown jumps back up). No extra
-    Modbus reads or writes, no own timer.
-  - Surface it as (a) a hint in the filter maintenance card / room alert
-    ("half-time: check filters, change them if heavily soiled (DIN 1946-6)"),
-    (b) a binary sensor `filter_check_recommended` (diagnostic, disabled by
-    default), and (c) optionally a `filter_check_recommended` trigger, analogous
-    to `filter_change_due`, for notification automations.
-  - Option in the options flow: off / six months (default) / custom lead time.
-    Optional bonus: a "change before the heating season" hint (e.g. in
-    September when the change would otherwise fall into winter), matching
-    the manufacturer recommendation.
-  - Acknowledgement: either a button "filter checked" (stored per filter cycle)
-    or simply an alert that is visible only for a limited time (e.g. 14 days),
-    so it does not nag for six months.
-- **Assessment (score `B`):**
-  - Pros: covers a real manufacturer/DIN recommendation that the device itself
-    does not signal, helps with hygiene and efficiency (soiled filters raise
-    fan power and frost-protection activations), low risk (derived, read-only),
-    small effort.
-  - Cons / risks: an extra alert can be seen as nagging (hence opt-out and
-    time limit); `41027` behavior is only known for "one year of runtime".
-    `M-WRG-S` / `M-WRG-K` up to build 05/2017 monitor soiling instead of
-    runtime, so hide the feature there or base it on the date. The countdown
-    counts runtime days, not calendar days (half time ≠ exactly 6 calendar
-    months if the unit was off). "Acknowledged" needs persistent state
-    (`RestoreEntity` / `Store`).
-- **Open questions:**
-  - Time-limited alert or acknowledge button?
-  - Add the "before the heating season" hint as well?
-  - Default on or off?
-
-### 18. Bring small facts from the official documentation into the integration
-
-- **Priority:** `P3` · **Effort:** `S`–`M` (open) · **Risk:** `Low` · **Status:** idea only, **not analyzed yet** (user wish 2026-12-28; explicitly recorded without evaluation)
-- **Wish:**
-  - Use selected information from the official Meltem documentation inside
-    the integration to support users or as a basis for new features. Not a
-    rebuild of the manual, but small things such as the filter change
-    information (intervals, filter types/article numbers, "always change both
-    filters").
-  - Collect further candidates ("what else comes to mind?").
-- **Starting points (not evaluated):**
-  - The manufacturer facts are already collected in
-    [reference/](reference/README.md) (e.g. `maintenance.md`, `functions.md`,
-    `models.md`, `device-parameters.md`).
-  - Related: `#17` (half-year filter check reminder).
-- **Next step:**
-  - Collect candidates from `reference/` and decide where they fit (tooltips,
-    filter card, repairs, entity descriptions, docs), then rate them.
-
 ### 19. Ship Home Assistant automation blueprints
 
 - **Priority:** `P2` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open (proposal 2026-12-28)
@@ -856,22 +774,6 @@ and exploratory concepts.
     price handling; net savings depend on `#12`.
 - **Open questions:** Price entity or fixed value? Report as card, notification,
   or both?
-
-### 34. Maintenance history
-
-- **Priority:** `P3` · **Effort:** `S` · **Risk:** `Low` · **Status:** open (proposal 2026-12-28; counterpart: kraut-control `#72`)
-- **Idea:**
-  - Detect filter changes from the reset of the `41027` countdown (jump back
-    up) and store the date per unit; optionally let the user add the filter
-    article number or a note.
-  - Show "last changed on …" and a short history in the filter maintenance
-    card; expose the last change date as a diagnostic sensor.
-- **Assessment (score `B`):**
-  - Pros: no extra Modbus traffic; complements the half-year reminder (`#17`)
-    and the official change interval facts (`#18`).
-  - Cons / risks: needs persistent storage (`Store`); resets that happen while
-    HA is offline are only detected at the next read (date approximate);
-    countdown semantics differ on old `M-WRG-S` units with soiling monitoring.
 
 ### 35. Smoke detector coupling (all units off on alarm)
 

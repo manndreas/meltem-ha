@@ -40,6 +40,7 @@ from .const import (
 from .coordinator import MeltemDataUpdateCoordinator
 from .cumulative_diagnostics import CumulativeDiagnostics
 from .entity import gateway_device_info, gateway_entity_platforms, room_entity_platforms
+from .filter_maintenance import FilterMaintenanceStore
 from .flow_helpers import async_normalize_serial_port
 from .frontend import (
     async_notify_frontend_update,
@@ -257,6 +258,7 @@ async def _async_cleanup_failed_setup(
     entry: MeltemIntegrationConfigEntry,
     *,
     cumulative_diagnostics: CumulativeDiagnostics,
+    filter_maintenance: FilterMaintenanceStore | None = None,
     client: MeltemModbusClient | None,
     coordinator: MeltemDataUpdateCoordinator | None,
     forwarded: bool,
@@ -272,8 +274,13 @@ async def _async_cleanup_failed_setup(
             if coordinator is not None:
                 await coordinator.async_shutdown()
             else:
-                cumulative_diagnostics.close()
-                await cumulative_diagnostics.async_flush()
+                try:
+                    cumulative_diagnostics.close()
+                    await cumulative_diagnostics.async_flush()
+                finally:
+                    if filter_maintenance is not None:
+                        filter_maintenance.close()
+                        await filter_maintenance.async_flush()
         finally:
             if client is not None:
                 client.shutdown()
@@ -309,6 +316,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
     if get_cached_installation_type(hass) is None:
         await async_cache_installation_type(hass)
     cumulative_diagnostics = await CumulativeDiagnostics.async_create(hass, entry.entry_id)
+    filter_maintenance: FilterMaintenanceStore | None = None
 
     client: MeltemModbusClient | None = None
     coordinator: MeltemDataUpdateCoordinator | None = None
@@ -316,6 +324,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
     syncing_sidebar = False
     setup_completed = False
     try:
+        filter_maintenance = await FilterMaintenanceStore.async_create(hass, entry.entry_id)
         # All rooms share one client, and the client asks Home Assistant's modbus
         # integration for its units, so the gateway only ever sees one connection.
         client = MeltemModbusClient(
@@ -335,6 +344,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
             rooms=rooms,
             max_requests_per_second=max_requests_per_second,
             cumulative_diagnostics=cumulative_diagnostics,
+            filter_maintenance=filter_maintenance,
         )
         coordinator.refresh_building_physics_options()
         entry.runtime_data = MeltemRuntimeData(
@@ -361,6 +371,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
                 hass,
                 entry,
                 cumulative_diagnostics=cumulative_diagnostics,
+                filter_maintenance=filter_maintenance,
                 client=client,
                 coordinator=coordinator,
                 forwarded=forwarded,
@@ -398,6 +409,7 @@ async def _async_reload_on_change(hass: HomeAssistant, entry: MeltemIntegrationC
         return
     if _setup_snapshot(entry) == runtime_data.setup_snapshot:
         runtime_data.coordinator.refresh_building_physics_options()
+        runtime_data.coordinator.refresh_filter_maintenance_options()
         await async_sync_sidebar_dashboard(hass)
         async_notify_frontend_update(hass, topic="config")
         return
@@ -427,7 +439,10 @@ async def async_remove_entry(hass: HomeAssistant, entry: MeltemIntegrationConfig
     """Remove data that belongs to a permanently deleted config entry."""
 
     try:
-        await CumulativeDiagnostics.async_remove(hass, entry.entry_id)
+        try:
+            await CumulativeDiagnostics.async_remove(hass, entry.entry_id)
+        finally:
+            await FilterMaintenanceStore.async_remove(hass, entry.entry_id)
     finally:
         await async_sync_sidebar_dashboard(hass, removing_entry_id=entry.entry_id)
         async_notify_frontend_update(hass, topic="config")

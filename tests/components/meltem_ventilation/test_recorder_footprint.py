@@ -25,9 +25,11 @@ from custom_components.meltem_ventilation import const
 from custom_components.meltem_ventilation.binary_sensor import (
     BINARY_SENSOR_DESCRIPTIONS,
     DATA_HEALTH_DESCRIPTION,
+    FILTER_CHECK_RECOMMENDED_DESCRIPTION,
     GATEWAY_CONNECTIVITY_DESCRIPTION,
     ROOM_CONNECTIVITY_DESCRIPTION,
     MeltemDataHealthBinarySensor,
+    MeltemFilterCheckRecommendedBinarySensor,
 )
 from custom_components.meltem_ventilation.button import GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION
 from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
@@ -40,6 +42,11 @@ from custom_components.meltem_ventilation.environment import (
     room_heat_recovery_efficiency_status,
 )
 from custom_components.meltem_ventilation.fan import MeltemDirectionalFanEntity
+from custom_components.meltem_ventilation.filter_maintenance import (
+    FilterChangeRecord,
+    FilterCheckConfig,
+    FilterMaintenanceStore,
+)
 from custom_components.meltem_ventilation.models import ReadHealth, RoomConfig, RoomState
 from custom_components.meltem_ventilation.number import (
     CONTROL_SETTING_DESCRIPTIONS,
@@ -53,6 +60,7 @@ from custom_components.meltem_ventilation.sensor import (
     GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS,
     GATEWAY_DIN_COVERAGE_DESCRIPTION,
     GATEWAY_SENSOR_DESCRIPTIONS,
+    LAST_FILTER_CHANGE_DESCRIPTION,
     MODBUS_DEVICE_PATH_DESCRIPTION,
     MODBUS_SLAVE_ID_DESCRIPTION,
     MOLD_RISK_DESCRIPTION,
@@ -62,6 +70,7 @@ from custom_components.meltem_ventilation.sensor import (
     MeltemGatewayAggregateSensor,
     MeltemGatewayDiagnosticSensor,
     MeltemGatewayDinCoverageSensor,
+    MeltemLastFilterChangeSensor,
     MeltemMoldRiskSensor,
     MeltemSensorEntity,
 )
@@ -88,9 +97,11 @@ _ROOM_DESCRIPTIONS: dict[str, EntityDescription] = {
         AIR_CHANGE_RATE_DESCRIPTION,
         *THERMAL_ENERGY_DESCRIPTIONS,
         *ROOM_DIAGNOSTIC_DESCRIPTIONS,
+        LAST_FILTER_CHANGE_DESCRIPTION,
         MODBUS_SLAVE_ID_DESCRIPTION,
         APP_SETUP_CODE_DESCRIPTION,
         *BINARY_SENSOR_DESCRIPTIONS,
+        FILTER_CHECK_RECOMMENDED_DESCRIPTION,
         ROOM_CONNECTIVITY_DESCRIPTION,
         DATA_HEALTH_DESCRIPTION,
         *CONTROL_SETTING_DESCRIPTIONS,
@@ -118,6 +129,7 @@ _ALL_SENSOR_DESCRIPTIONS: dict[str, SensorEntityDescription] = {
         AIR_CHANGE_RATE_DESCRIPTION,
         *THERMAL_ENERGY_DESCRIPTIONS,
         *ROOM_DIAGNOSTIC_DESCRIPTIONS,
+        LAST_FILTER_CHANGE_DESCRIPTION,
         MODBUS_SLAVE_ID_DESCRIPTION,
         APP_SETUP_CODE_DESCRIPTION,
         MODBUS_DEVICE_PATH_DESCRIPTION,
@@ -132,13 +144,13 @@ _ALL_SENSOR_DESCRIPTIONS: dict[str, SensorEntityDescription] = {
 # Exact default-enabled and default-disabled entity counts per profile.
 # Updating these budgets requires an intentional review of recorder impact.
 _EXPECTED_PROFILE_COUNTS: dict[str, tuple[int, int]] = {
-    "s_plain": (15, 14),
-    "s_f": (26, 22),
-    "s_fc": (30, 22),
-    "ii_plain": (15, 14),
-    "ii_f": (26, 22),
-    "ii_fc": (30, 22),
-    "ii_fc_voc": (31, 24),
+    "s_plain": (15, 16),
+    "s_f": (26, 24),
+    "s_fc": (30, 24),
+    "ii_plain": (15, 16),
+    "ii_f": (26, 24),
+    "ii_fc": (30, 24),
+    "ii_fc_voc": (31, 26),
 }
 _EXPECTED_GATEWAY_COUNTS_PLAIN: tuple[int, int] = (5, 17)
 _EXPECTED_GATEWAY_COUNTS_WITH_HUMIDITY: tuple[int, int] = (5, 21)
@@ -153,7 +165,7 @@ _REFERENCE_SIX_UNIT_PROFILES: tuple[tuple[str, str, str, int], ...] = (
     ("unit_6", "Bedroom", "ii_fc", 7),
 )
 _REFERENCE_SIX_UNIT_ENABLED_TOTAL = 147
-_REFERENCE_SIX_UNIT_DISABLED_TOTAL = 137
+_REFERENCE_SIX_UNIT_DISABLED_TOTAL = 149
 _ACTIVE_24H_STATE_WRITE_BUDGET = 6_500
 
 # High-churn or optional entities that must stay disabled by default.
@@ -175,6 +187,8 @@ _MUST_BE_DISABLED_BY_DEFAULT: frozenset[str] = frozenset(
         "rf_last_seen_age_seconds",
         "rf_signal_strength",
         "last_successful_update",
+        "last_filter_change",
+        "filter_check_recommended",
         "modbus_slave_id",
         "app_setup_code",
         "rf_comm_status",
@@ -534,6 +548,53 @@ class TestUnrecordedAttributesGuards:
             "area_outside_standard_range",
         }
 
+    def test_filter_lifecycle_entities_exclude_all_extra_attributes_from_recorder(self) -> None:
+        room = RoomConfig(key="unit_1", name="Living Room", profile="ii_plain", slave=2)
+        store = MagicMock(spec=FilterMaintenanceStore)
+        store.is_check_acknowledged.return_value = False
+        store.last_change.return_value = FilterChangeRecord(
+            changed_at="2026-10-15T08:00:00+00:00",
+            source="manual",
+            article_number="200335",
+            note="Should not be exposed",
+        )
+        store.history.return_value = (store.last_change.return_value,)
+
+        coordinator = mock_coordinator()
+        coordinator.filter_maintenance = store
+        coordinator.filter_check_recommended.return_value = True
+        coordinator.filter_check_config.return_value = FilterCheckConfig()
+        coordinator.filter_heating_season_hint.return_value = True
+
+        check_entity = MeltemFilterCheckRecommendedBinarySensor(coordinator, room)
+        check_attrs = dict(check_entity.extra_state_attributes)
+        assert set(check_attrs) == {"acknowledged", "threshold_days", "heating_season_hint"}
+        assert set(check_attrs) <= check_entity._unrecorded_attributes
+        assert (
+            _recorded_attrs_for(
+                "binary_sensor.meltem_unit_1_filter_check_recommended",
+                "on",
+                check_attrs,
+                check_entity._unrecorded_attributes,
+            )
+            == {}
+        )
+
+        last_change_entity = MeltemLastFilterChangeSensor(coordinator, room)
+        last_change_attrs = dict(last_change_entity.extra_state_attributes or {})
+        assert set(last_change_attrs) == {"source", "article_number", "history_count"}
+        assert "note" not in last_change_attrs
+        assert set(last_change_attrs) <= last_change_entity._unrecorded_attributes
+        assert (
+            _recorded_attrs_for(
+                "sensor.meltem_unit_1_last_filter_change",
+                "2026-10-15T08:00:00+00:00",
+                last_change_attrs,
+                last_change_entity._unrecorded_attributes,
+            )
+            == {}
+        )
+
 
 # ---------------------------------------------------------------------------
 #  3. state_class invariants across all sensors
@@ -557,6 +618,7 @@ class TestSensorStateClassInvariants:
         }
         non_statistical_keys = {
             "last_successful_update",
+            "last_filter_change",
             "gateway_utc_clock",
             "gateway_last_answer",
             "modbus_slave_id",

@@ -46,6 +46,13 @@
         "high": "Hoher Wärmeschutz (ab 1995 / WSchV 95, f_WS = 0,30)",
         "low": "Geringer Wärmeschutz (Altbau, f_WS = 0,40)"
       }
+    },
+    "filter_check_mode": {
+      "options": {
+        "off": "Aus (nur Geräte-Countdown)",
+        "half_year": "Halbjährlich (182 Tage verbleibend, DIN 1946-6)",
+        "custom": "Benutzerdefinierter Schwellenwert"
+      }
     }
   },
   "config": {
@@ -163,12 +170,27 @@
     "step": {
       "init": {
         "title": "Meltem Modbus konfigurieren",
-        "description": "Abfragerate ändern, Dashboard-Einstellungen anpassen, Bauphysik und DIN-1946-6-Lüftungskonzept konfigurieren oder das Gateway nach neuen, verschobenen oder entfernten Geräten durchsuchen. Das Profil eines einzelnen Geräts lässt sich über **Profil ändern** an diesem Gerät anpassen.",
+        "description": "Abfragerate ändern, Dashboard-Einstellungen anpassen, Bauphysik und DIN-1946-6-Lüftungskonzept konfigurieren, Filterwartungs-Erinnerungen einstellen oder das Gateway nach neuen, verschobenen oder entfernten Geräten durchsuchen. Das Profil eines einzelnen Geräts lässt sich über **Profil ändern** an diesem Gerät anpassen.",
         "menu_options": {
           "edit_request_rate": "Abfragerate ändern",
           "dashboard_settings": "Dashboard-Einstellungen",
           "building_physics": "Bauphysik & Lüftungskonzept",
+          "maintenance_settings": "Filterwartung & Erinnerungen",
           "rescan_units": "Geräteliste neu scannen"
+        }
+      },
+      "maintenance_settings": {
+        "title": "Filterwartung & Erinnerungen",
+        "description": "Optionale Zwischenprüfungs-Erinnerungen für Filter und saisonale Hinweise vor der Heizperiode konfigurieren. Änderungen wirken sofort ohne Neustart der Modbus-Verbindung.",
+        "data": {
+          "filter_check_mode": "Filterprüfungs-Erinnerung",
+          "filter_check_days": "Benutzerdefinierter Schwellenwert",
+          "filter_heating_season_hint": "Hinweis vor der Heizperiode"
+        },
+        "data_description": {
+          "filter_check_mode": "Festlegen, ob eine Zwischenprüfung der Filter nach DIN 1946-6 (halbjährlich ab 182 verbleibenden Tagen), ab einem eigenen Schwellenwert oder gar nicht empfohlen werden soll.",
+          "filter_check_days": "Verbleibende Filtertage, ab denen im benutzerdefinierten Modus eine Filterprüfung empfohlen wird (30–330 Tage).",
+          "filter_heating_season_hint": "Im Herbst (September–Oktober) einen Hinweis anzeigen, wenn der nächste Filterwechsel in die winterliche Heizperiode fällt."
         }
       },
       "building_physics": {
@@ -378,12 +400,36 @@
           "name": "Für mindestens"
         }
       }
+    },
+    "filter_check_recommended": {
+      "name": "Filterprüfung empfohlen",
+      "description": "Wird ausgelöst, wenn ein oder mehrere ausgewählte Meltem-Geräte (über Gerät, Bereich oder die Entität „Filterprüfung empfohlen“) eine Zwischenprüfung der Filter empfehlen.",
+      "fields": {
+        "behavior": {
+          "name": "Auslösen, sobald"
+        },
+        "for": {
+          "name": "Für mindestens"
+        }
+      }
     }
   },
   "conditions": {
     "filter_change_due": {
       "name": "Filterwechsel fällig",
       "description": "Prüft, ob ein oder mehrere ausgewählte Meltem-Geräte (über Gerät, Bereich oder die Entität „Filterwechsel fällig“) einen fälligen Filterwechsel melden.",
+      "fields": {
+        "behavior": {
+          "name": "Bedingung erfüllt, wenn"
+        },
+        "for": {
+          "name": "Für mindestens"
+        }
+      }
+    },
+    "filter_check_recommended": {
+      "name": "Filterprüfung empfohlen",
+      "description": "Prüft, ob ein oder mehrere ausgewählte Meltem-Geräte (über Gerät, Bereich oder die Entität „Filterprüfung empfohlen“) eine Zwischenprüfung der Filter empfehlen.",
       "fields": {
         "behavior": {
           "name": "Bedingung erfüllt, wenn"
@@ -469,6 +515,9 @@
       },
       "days_until_filter_change": {
         "name": "Tage bis Filterwechsel"
+      },
+      "last_filter_change": {
+        "name": "Letzter Filterwechsel"
       },
       "operating_hours": {
         "name": "Betriebsstunden"
@@ -576,6 +625,9 @@
       },
       "filter_change_due": {
         "name": "Filterwechsel fällig"
+      },
+      "filter_check_recommended": {
+        "name": "Filterprüfung empfohlen"
       },
       "dehumidification_possible": {
         "name": "Entfeuchtung möglich"
@@ -750,6 +802,42 @@
           "description": "Optionales Meltem-Gerät für den Selbsttest. Ohne Auswahl werden alle eingerichteten Geräte nacheinander geprüft (in YAML ist auch ein Gerätename oder Geräteschlüssel zulässig)."
         }
       }
+    },
+    "acknowledge_filter_check": {
+      "name": "Filterprüfung bestätigen",
+      "description": "Bestätigt die aktuelle Zwischenprüfungs-Erinnerung für ein Meltem-Gerät bis zum nächsten Filter-Reset oder Filterwechsel.",
+      "fields": {
+        "unit": {
+          "name": "Gerät",
+          "description": "Meltem-Gerät, dessen Filterprüfungs-Erinnerung bestätigt werden soll (in YAML ist auch ein Gerätename oder Geräteschlüssel zulässig)."
+        }
+      }
+    },
+    "log_filter_change": {
+      "name": "Filterwechsel protokollieren",
+      "description": "Erfasst einen Filterwechsel in der Wartungshistorie eines Meltem-Geräts oder ergänzt den neuesten Eintrag um Artikelnummer und Notiz.",
+      "fields": {
+        "unit": {
+          "name": "Gerät",
+          "description": "Meltem-Gerät, für das der Filterwechsel protokolliert werden soll (in YAML ist auch ein Gerätename oder Geräteschlüssel zulässig)."
+        },
+        "changed_at": {
+          "name": "Wechselzeitpunkt",
+          "description": "Optionales Datum oder Zeitstempel im ISO-8601-Format (Standard: aktueller Zeitpunkt)."
+        },
+        "article_number": {
+          "name": "Artikelnummer",
+          "description": "Optionale Meltem-Filterartikelnummer (z.\u00a0B. 200335 oder 200095)."
+        },
+        "note": {
+          "name": "Notiz",
+          "description": "Optionale kurze Notiz zum Filterwechsel (maximal 200 Zeichen)."
+        },
+        "annotate_latest": {
+          "name": "Neuesten Eintrag ergänzen",
+          "description": "Artikelnummer und Notiz im neuesten Historieneintrag aktualisieren, statt einen neuen Eintrag anzulegen."
+        }
+      }
     }
   },
   "exceptions": {
@@ -794,6 +882,9 @@
     },
     "self_test_already_running": {
       "message": "Für dieses Gateway läuft bereits ein Geräte-Selbsttest. Bitte warten, bis er abgeschlossen ist, oder ihn zuerst abbrechen."
+    },
+    "invalid_changed_at": {
+      "message": "Ungültiges Datum oder ungültiger Zeitstempel für den Filterwechsel: {value}. Bitte ein ISO-8601-Datum oder einen Zeitstempel angeben."
     }
   },
   "issues": {

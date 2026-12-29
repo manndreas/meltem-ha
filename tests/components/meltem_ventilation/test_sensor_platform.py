@@ -42,6 +42,7 @@ from custom_components.meltem_ventilation.const import CONF_PORT, DOMAIN
 from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
 from custom_components.meltem_ventilation.entity import MeltemEntity
+from custom_components.meltem_ventilation.filter_maintenance import FilterMaintenanceStore
 from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
 from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
 from custom_components.meltem_ventilation.models import (
@@ -56,6 +57,7 @@ from custom_components.meltem_ventilation.sensor import (
     GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS,
     GATEWAY_DIN_COVERAGE_DESCRIPTION,
     GATEWAY_SENSOR_DESCRIPTIONS,
+    LAST_FILTER_CHANGE_DESCRIPTION,
     MOLD_RISK_DESCRIPTION,
     PARALLEL_UPDATES,
     ROOM_DIAGNOSTIC_DESCRIPTIONS,
@@ -65,6 +67,7 @@ from custom_components.meltem_ventilation.sensor import (
     MeltemGatewayAggregateSensor,
     MeltemGatewayDiagnosticSensor,
     MeltemGatewayDinCoverageSensor,
+    MeltemLastFilterChangeSensor,
     MeltemModbusDevicePathSensor,
     MeltemModbusSlaveSensor,
     MeltemMoldRiskSensor,
@@ -2296,6 +2299,93 @@ class TestBuildingPhysicsSensors:
                 assert attrs["covers_nominal"] is True
                 assert attrs["under_ventilation_hint"] is False
                 assert attrs["below_moisture_protection_hours"] is None
+        finally:
+            _run_on_remove(sensor)
+            await coordinator.async_shutdown()
+
+
+class TestLastFilterChangeSensor:
+    async def test_last_filter_change_stays_available_offline_and_omits_note(
+        self, hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    ) -> None:
+        freezer.move_to("2026-10-15T09:30:00+00:00")
+        entry = MockConfigEntry(domain=DOMAIN, data={CONF_PORT: "/dev/ttyACM0"})
+        entry.add_to_hass(hass)
+        store = await FilterMaintenanceStore.async_create(hass, entry.entry_id)
+        coordinator = MeltemDataUpdateCoordinator(
+            hass,
+            config_entry=entry,
+            client=FakeCoordinatorClient(),
+            rooms=[_ROOM],
+            max_requests_per_second=4.0,
+            filter_maintenance=store,
+        )
+        sensor = MeltemLastFilterChangeSensor(coordinator, _ROOM)
+        sensor.hass = hass
+
+        assert sensor.entity_description is LAST_FILTER_CHANGE_DESCRIPTION
+        assert sensor.unique_id == f"{DOMAIN}_{entry.entry_id}_unit_1_last_filter_change"
+        assert sensor.translation_key == "last_filter_change"
+        assert sensor.device_class is SensorDeviceClass.TIMESTAMP
+        assert sensor.state_class is None
+        assert sensor.entity_category is EntityCategory.DIAGNOSTIC
+        assert sensor.entity_registry_enabled_default is False
+        assert sensor._unrecorded_attributes == frozenset(
+            {"source", "article_number", "history_count"}
+        )
+
+        try:
+            with patch.object(sensor, "async_write_ha_state") as write_state:
+                await sensor.async_added_to_hass()
+
+                # Stays available even before any poll or during an outage.
+                coordinator.last_update_success = False
+                assert sensor.available is True
+                assert sensor.native_value is None
+                assert sensor.extra_state_attributes is None
+
+                # Logging a manual change updates immediately and omits free-text note.
+                await coordinator.async_log_filter_change(
+                    "unit_1",
+                    changed_at=datetime(2026, 10, 12, 14, 0, tzinfo=UTC),
+                    article_number="200335",
+                    note="Private free-text note",
+                )
+                assert write_state.call_count == 1
+                assert sensor.native_value == datetime(2026, 10, 12, 14, 0, tzinfo=UTC)
+                attrs = sensor.extra_state_attributes
+                assert attrs is not None
+                assert attrs == {
+                    "source": "manual",
+                    "article_number": "200335",
+                    "history_count": 1,
+                }
+                assert "note" not in attrs
+
+                # Auto-detected reset via coordinator updates sensor immediately.
+                coordinator.last_update_success = True
+                coordinator.async_set_updated_data(
+                    {
+                        "unit_1": with_fresh_read_groups(
+                            RoomState(days_until_filter_change=80), "filter"
+                        )
+                    }
+                )
+                write_state.reset_mock()
+                coordinator.async_set_updated_data(
+                    {
+                        "unit_1": with_fresh_read_groups(
+                            RoomState(days_until_filter_change=365), "filter"
+                        )
+                    }
+                )
+                assert write_state.call_count >= 1
+                assert sensor.native_value == datetime(2026, 10, 15, 9, 30, tzinfo=UTC)
+                assert sensor.extra_state_attributes == {
+                    "source": "auto_detected",
+                    "article_number": None,
+                    "history_count": 2,
+                }
         finally:
             _run_on_remove(sensor)
             await coordinator.async_shutdown()

@@ -60,6 +60,7 @@ from .const import (
     product_metadata,
     profile_label,
 )
+from .filter_maintenance import FILTER_CHECK_MODES
 from .gateway_connection import (
     GatewayConnection,
     ModbusTcpGatewayConnection,
@@ -179,6 +180,14 @@ DIN_INSULATION_LEVEL_SELECTOR: Final = selector.SelectSelector(
     selector.SelectSelectorConfig(
         options=list(DIN_INSULATION_LEVELS),
         translation_key="din_insulation_level",
+        mode=selector.SelectSelectorMode.DROPDOWN,
+    )
+)
+
+FILTER_CHECK_MODE_SELECTOR: Final = selector.SelectSelector(
+    selector.SelectSelectorConfig(
+        options=list(FILTER_CHECK_MODES),
+        translation_key="filter_check_mode",
         mode=selector.SelectSelectorMode.DROPDOWN,
     )
 )

@@ -25,6 +25,7 @@ from typing import Any, Final, NoReturn
 
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import CALLBACK_TYPE, Event, HassJob, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
@@ -53,6 +54,13 @@ from .const import (
 )
 from .cumulative_diagnostics import CumulativeDiagnostics
 from .diagnostics import connection_secrets, redact_error
+from .filter_maintenance import (
+    FilterChangeRecord,
+    FilterCheckConfig,
+    FilterMaintenanceStore,
+    is_filter_check_recommended,
+    is_heating_season_hint_active,
+)
 from .frontend.subscriptions import (
     FRONTEND_TOPIC_DIAGNOSTICS,
     FRONTEND_TOPIC_ROOM,
@@ -258,10 +266,12 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         rooms: list[RoomConfig],
         max_requests_per_second: float,
         cumulative_diagnostics: CumulativeDiagnostics | None = None,
+        filter_maintenance: FilterMaintenanceStore | None = None,
     ) -> None:
         self.client = client
         self.rooms = rooms
         self.cumulative_diagnostics = cumulative_diagnostics
+        self.filter_maintenance = filter_maintenance
         self._entry = config_entry
         self._entry_id = config_entry.entry_id
         self._rooms_by_key = {room.key: room for room in rooms}
@@ -272,6 +282,12 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         self._under_ventilation = UnderVentilationTracker()
         self._building_physics_listeners: dict[object, CALLBACK_TYPE] = {}
         self._unsub_surface_sensors: CALLBACK_TYPE | None = None
+        self._filter_maintenance_listeners: dict[object, CALLBACK_TYPE] = {}
+        self._unsub_filter_store: CALLBACK_TYPE | None = (
+            filter_maintenance.add_listener(self._on_filter_maintenance_store_changed)
+            if filter_maintenance is not None
+            else None
+        )
 
         # Optional disabled-by-default room diagnostic and operating-hours
         # entities stay unpolled until enabled in the entity registry or
@@ -401,6 +417,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
     @callback
     def async_update_listeners(self) -> None:
         self._observe_under_ventilation()
+        self._observe_filter_maintenance()
         updated_rooms = self._updated_rooms
         gateway_diag_updated = self._pending_gateway_diagnostics_push
         self._pending_gateway_diagnostics_push = False
@@ -703,6 +720,162 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
 
         return self._under_ventilation.diagnostics()
 
+    def filter_check_config(self) -> FilterCheckConfig:
+        """Return the parsed filter inspection reminder and heating-season hint settings."""
+
+        return FilterCheckConfig.from_options(self._entry.options)
+
+    def _observe_filter_maintenance(self) -> None:
+        """Feed freshly observed filter remaining days into the lifecycle store."""
+
+        store = self.filter_maintenance
+        if store is None or not self.last_update_success:
+            return
+        data = self.safe_data
+        for room in self.rooms:
+            if not self.room_available(room.key) or not self.read_group_available(
+                room.key, "filter"
+            ):
+                continue
+            state = data.get(room.key, EMPTY_ROOM_STATE)
+            store.observe_days(room.key, state.days_until_filter_change)
+
+    @callback
+    def _on_filter_maintenance_store_changed(self, room_key: str | None) -> None:
+        self._notify_filter_maintenance_listeners()
+        async_notify_frontend_update(
+            self.hass,
+            entry_id=self._entry_id,
+            room_key=room_key,
+            topic=FRONTEND_TOPIC_ROOM,
+        )
+
+    @callback
+    def _notify_filter_maintenance_listeners(self) -> None:
+        for update_callback in tuple(self._filter_maintenance_listeners.values()):
+            update_callback()
+
+    @callback
+    def async_add_filter_maintenance_listener(
+        self, update_callback: CALLBACK_TYPE
+    ) -> CALLBACK_TYPE:
+        """Register a callback notified when filter lifecycle state or options change."""
+
+        key = object()
+        self._filter_maintenance_listeners[key] = update_callback
+
+        @callback
+        def remove_listener() -> None:
+            self._filter_maintenance_listeners.pop(key, None)
+
+        return remove_listener
+
+    @callback
+    def refresh_filter_maintenance_options(self) -> None:
+        """Notify filter maintenance listeners after live option updates."""
+
+        self._notify_filter_maintenance_listeners()
+
+    def filter_check_recommended(self, room_key: str) -> bool | None:
+        """Return whether an intermediate filter check is recommended for ``room_key``."""
+
+        if (
+            not self.last_update_success
+            or not self.room_available(room_key)
+            or not self.read_group_available(room_key, "filter")
+        ):
+            return None
+        state = self.safe_data.get(room_key, EMPTY_ROOM_STATE)
+        ack = (
+            self.filter_maintenance.is_check_acknowledged(room_key)
+            if self.filter_maintenance is not None
+            else False
+        )
+        return is_filter_check_recommended(
+            days_until_filter_change=state.days_until_filter_change,
+            filter_change_due=state.filter_change_due,
+            config=self.filter_check_config(),
+            acknowledged=ack,
+        )
+
+    def filter_heating_season_hint(self, room_key: str) -> bool:
+        """Return whether the autumn pre-heating-season filter hint is active."""
+
+        if (
+            not self.last_update_success
+            or not self.room_available(room_key)
+            or not self.read_group_available(room_key, "filter")
+        ):
+            return False
+        state = self.safe_data.get(room_key, EMPTY_ROOM_STATE)
+        return is_heating_season_hint_active(
+            days_until_filter_change=state.days_until_filter_change,
+            filter_change_due=state.filter_change_due,
+            config=self.filter_check_config(),
+            now=dt_util.utcnow(),
+        )
+
+    async def async_acknowledge_filter_check(self, room_key: str) -> str:
+        """Acknowledge the current filter inspection reminder for ``room_key``."""
+
+        if self.room_config(room_key) is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_unit_device",
+                translation_placeholders={"device": room_key},
+            )
+        if self.filter_maintenance is None:
+            raise HomeAssistantError("Filter maintenance store is unavailable")
+        current_days: int | None = None
+        if (
+            self.last_update_success
+            and self.room_available(room_key)
+            and self.read_group_available(room_key, "filter")
+        ):
+            current_days = self.safe_data.get(room_key, EMPTY_ROOM_STATE).days_until_filter_change
+        return await self.filter_maintenance.async_acknowledge_check(
+            room_key,
+            current_days=current_days,
+        )
+
+    async def async_log_filter_change(
+        self,
+        room_key: str,
+        *,
+        changed_at: datetime | None = None,
+        article_number: str | None = None,
+        note: str | None = None,
+        annotate_latest: bool = False,
+    ) -> FilterChangeRecord:
+        """Record a manual filter replacement or annotate the latest history entry."""
+
+        if self.room_config(room_key) is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_unit_device",
+                translation_placeholders={"device": room_key},
+            )
+        if self.filter_maintenance is None:
+            raise HomeAssistantError("Filter maintenance store is unavailable")
+        current_days: int | None = None
+        if (
+            self.last_update_success
+            and self.room_available(room_key)
+            and self.read_group_available(room_key, "filter")
+        ):
+            current_days = self.safe_data.get(room_key, EMPTY_ROOM_STATE).days_until_filter_change
+        try:
+            return await self.filter_maintenance.async_log_filter_change(
+                room_key,
+                changed_at=changed_at,
+                article_number=article_number,
+                note=note,
+                annotate_latest=annotate_latest,
+                current_days=current_days,
+            )
+        except ValueError as err:
+            raise ServiceValidationError(str(err)) from err
+
     @property
     def safe_data(self) -> dict[str, RoomState]:
         """Return the current room state map, or an empty dict before the first poll."""
@@ -816,6 +989,10 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             self._unsub_surface_sensors()
             self._unsub_surface_sensors = None
         self._building_physics_listeners.clear()
+        if self._unsub_filter_store is not None:
+            self._unsub_filter_store()
+            self._unsub_filter_store = None
+        self._filter_maintenance_listeners.clear()
         self._diagnostic_timers.shutdown()
         self._cumulative_diagnostic_timers.shutdown()
         self._optional_reads.shutdown()
@@ -823,10 +1000,17 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         diagnostics = self.cumulative_diagnostics
         if diagnostics is not None:
             diagnostics.close()
+        filter_maintenance = self.filter_maintenance
+        if filter_maintenance is not None:
+            filter_maintenance.close()
         # Repair issues stay: deleting them would forget that the user ignored them.
         await super().async_shutdown()
-        if diagnostics is not None:
-            await diagnostics.async_flush()
+        try:
+            if diagnostics is not None:
+                await diagnostics.async_flush()
+        finally:
+            if filter_maintenance is not None:
+                await filter_maintenance.async_flush()
 
     async def async_reset_cumulative_diagnostics(self) -> None:
         """Clear persisted cumulative diagnostics and start a new counter period."""

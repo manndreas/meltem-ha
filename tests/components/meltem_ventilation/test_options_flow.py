@@ -45,6 +45,17 @@ from custom_components.meltem_ventilation.const import (
 from custom_components.meltem_ventilation.coordinator import (
     MeltemDataUpdateCoordinator,
 )
+from custom_components.meltem_ventilation.filter_maintenance import (
+    CONF_FILTER_CHECK_DAYS,
+    CONF_FILTER_CHECK_MODE,
+    CONF_FILTER_HEATING_SEASON_HINT,
+    DEFAULT_FILTER_CHECK_DAYS,
+    DEFAULT_FILTER_CHECK_MODE,
+    DEFAULT_FILTER_HEATING_SEASON_HINT,
+    FILTER_CHECK_MODES,
+    MAX_FILTER_CHECK_DAYS,
+    MIN_FILTER_CHECK_DAYS,
+)
 from custom_components.meltem_ventilation.identifiers import room_entity_unique_id
 from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
 from custom_components.meltem_ventilation.modbus_helpers import (
@@ -100,6 +111,7 @@ _EXPECTED_MENU_OPTIONS = [
     "edit_request_rate",
     "dashboard_settings",
     "building_physics",
+    "maintenance_settings",
     "rescan_units",
 ]
 
@@ -1527,3 +1539,97 @@ class TestOptionsFlow:
         assert CONF_ROOM_VOLUMES not in entry.options
         assert CONF_SURFACE_TEMPERATURE_ENTITIES not in entry.options
         assert entry.options[CONF_LIVING_AREA_M2] == 95.0
+
+    # ------------------------------------------------------------------
+    # Maintenance settings: filter inspection reminders & seasonal hints
+    # ------------------------------------------------------------------
+
+    async def test_maintenance_settings_form_validation_and_live_save(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        hass.config_entries.async_update_entry(
+            entry,
+            options={
+                CONF_MAX_REQUESTS_PER_SECOND: 3.5,
+                CONF_SHOW_SIDEBAR_DASHBOARD: False,
+                CONF_LIVING_AREA_M2: 110.0,
+            },
+        )
+        _attach_coordinator(hass, entry)
+
+        form = await _async_open_option(hass, entry, "maintenance_settings")
+        assert form.get("type") == FlowResultType.FORM
+        assert form.get("step_id") == "maintenance_settings"
+        assert _flow_schema(form)({}) == {
+            CONF_FILTER_CHECK_MODE: DEFAULT_FILTER_CHECK_MODE,
+            CONF_FILTER_CHECK_DAYS: DEFAULT_FILTER_CHECK_DAYS,
+            CONF_FILTER_HEATING_SEASON_HINT: DEFAULT_FILTER_HEATING_SEASON_HINT,
+        }
+        assert _field_selector(form, CONF_FILTER_CHECK_MODE) == {
+            "select": {
+                "options": list(FILTER_CHECK_MODES),
+                "translation_key": "filter_check_mode",
+                "mode": "dropdown",
+                "custom_value": False,
+                "multiple": False,
+                "sort": False,
+            }
+        }
+        assert _field_selector(form, CONF_FILTER_CHECK_DAYS) == {
+            "number": {
+                "min": MIN_FILTER_CHECK_DAYS,
+                "max": MAX_FILTER_CHECK_DAYS,
+                "step": 1,
+                "unit_of_measurement": "d",
+                "mode": "box",
+            }
+        }
+        assert _field_selector(form, CONF_FILTER_HEATING_SEASON_HINT) == {"boolean": {}}
+
+        for invalid_days in (MIN_FILTER_CHECK_DAYS - 1, MAX_FILTER_CHECK_DAYS + 1):
+            with pytest.raises(InvalidData):
+                await _async_configure(
+                    hass,
+                    form["flow_id"],
+                    {
+                        CONF_FILTER_CHECK_MODE: "custom",
+                        CONF_FILTER_CHECK_DAYS: invalid_days,
+                        CONF_FILTER_HEATING_SEASON_HINT: True,
+                    },
+                )
+
+        with (
+            patch.object(hass.config_entries, "async_schedule_reload") as mock_schedule_reload,
+            patch.object(hass.config_entries, "async_reload", new=AsyncMock()) as mock_reload,
+        ):
+            saved = await _async_configure(
+                hass,
+                form["flow_id"],
+                {
+                    CONF_FILTER_CHECK_MODE: "custom",
+                    CONF_FILTER_CHECK_DAYS: 150.0,
+                    CONF_FILTER_HEATING_SEASON_HINT: False,
+                },
+            )
+
+        expected = {
+            CONF_MAX_REQUESTS_PER_SECOND: 3.5,
+            CONF_SHOW_SIDEBAR_DASHBOARD: False,
+            CONF_LIVING_AREA_M2: 110.0,
+            CONF_FILTER_CHECK_MODE: "custom",
+            CONF_FILTER_CHECK_DAYS: 150,
+            CONF_FILTER_HEATING_SEASON_HINT: False,
+        }
+        assert saved.get("type") == FlowResultType.CREATE_ENTRY
+        assert _flow_data(saved) == expected
+        assert dict(entry.options) == expected
+        assert type(entry.options[CONF_FILTER_CHECK_DAYS]) is int
+        mock_schedule_reload.assert_not_called()
+        mock_reload.assert_not_awaited()
+
+        reopened = await _async_open_option(hass, entry, "maintenance_settings")
+        assert _flow_schema(reopened)({}) == {
+            CONF_FILTER_CHECK_MODE: "custom",
+            CONF_FILTER_CHECK_DAYS: 150,
+            CONF_FILTER_HEATING_SEASON_HINT: False,
+        }

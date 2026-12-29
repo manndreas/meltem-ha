@@ -61,16 +61,22 @@ from custom_components.meltem_ventilation.models import (
 )
 from custom_components.meltem_ventilation.services import (
     ATTR_AIRFLOW,
+    ATTR_ANNOTATE_LATEST,
+    ATTR_ARTICLE_NUMBER,
     ATTR_BALANCE_AIRFLOW,
+    ATTR_CHANGED_AT,
     ATTR_EXTRACT_AIRFLOW,
     ATTR_EXTRACT_DEVICES,
     ATTR_FORMAT,
     ATTR_LANGUAGE,
+    ATTR_NOTE,
     ATTR_SUPPLY_AIRFLOW,
     ATTR_SUPPLY_DEVICES,
     ATTR_UNIT,
     ATTR_VIEW,
+    SERVICE_ACKNOWLEDGE_FILTER_CHECK,
     SERVICE_EXPORT_DASHBOARD_CONFIG,
+    SERVICE_LOG_FILTER_CHANGE,
     SERVICE_RUN_SELF_TEST,
     SERVICE_SET_AIRFLOW,
     SERVICE_SET_CROSS_VENTILATION,
@@ -223,6 +229,8 @@ class TestSetAirflowService:
         assert hass.services.has_service(DOMAIN, SERVICE_SET_CROSS_VENTILATION)
         assert hass.services.has_service(DOMAIN, SERVICE_EXPORT_DASHBOARD_CONFIG)
         assert hass.services.has_service(DOMAIN, SERVICE_RUN_SELF_TEST)
+        assert hass.services.has_service(DOMAIN, SERVICE_ACKNOWLEDGE_FILTER_CHECK)
+        assert hass.services.has_service(DOMAIN, SERVICE_LOG_FILTER_CHANGE)
         assert hass.services.supports_response(DOMAIN, SERVICE_SET_AIRFLOW) is SupportsResponse.NONE
         assert (
             hass.services.supports_response(DOMAIN, SERVICE_SET_CROSS_VENTILATION)
@@ -235,6 +243,14 @@ class TestSetAirflowService:
         assert (
             hass.services.supports_response(DOMAIN, SERVICE_RUN_SELF_TEST)
             is SupportsResponse.OPTIONAL
+        )
+        assert (
+            hass.services.supports_response(DOMAIN, SERVICE_ACKNOWLEDGE_FILTER_CHECK)
+            is SupportsResponse.NONE
+        )
+        assert (
+            hass.services.supports_response(DOMAIN, SERVICE_LOG_FILTER_CHANGE)
+            is SupportsResponse.NONE
         )
 
     async def test_writes_balanced_unbalanced_and_off_in_single_commits(
@@ -1638,3 +1654,174 @@ class TestRunSelfTestService:
         assert isinstance(restore_error, str)
         assert TEST_PORT not in restore_error
         assert "R1234AB" not in restore_error
+
+
+class TestFilterMaintenanceServices:
+    async def test_acknowledge_filter_check_resolves_unit_and_enforces_admin(
+        self, hass: HomeAssistant, setup_units: _SetupUnits
+    ) -> None:
+        setup = await setup_units("ii_fc", "s_plain")
+        setup.coordinator.async_set_updated_data(
+            {
+                "unit_1": with_fresh_read_groups(
+                    RoomState(days_until_filter_change=140, filter_change_due=False),
+                    "filter",
+                ),
+                "unit_2": with_fresh_read_groups(
+                    RoomState(days_until_filter_change=100, filter_change_due=False),
+                    "filter",
+                ),
+            }
+        )
+        assert setup.coordinator.filter_check_recommended("unit_1") is True
+        assert setup.coordinator.filter_check_recommended("unit_2") is True
+
+        admin_user = await hass.auth.async_create_user("Meltem Admin", group_ids=[GROUP_ID_ADMIN])
+        regular_user = await hass.auth.async_create_user("Meltem Viewer", group_ids=[GROUP_ID_USER])
+        unit_1_device_id = _unit_device_id(hass, setup.entry_id, "unit_1")
+
+        # Non-admin and unknown user contexts must be rejected with Unauthorized.
+        for blocked_ctx in (Context(user_id=regular_user.id), Context(user_id="unknown-user")):
+            with pytest.raises(Unauthorized):
+                await hass.services.async_call(
+                    DOMAIN,
+                    SERVICE_ACKNOWLEDGE_FILTER_CHECK,
+                    {ATTR_UNIT: unit_1_device_id},
+                    blocking=True,
+                    context=blocked_ctx,
+                )
+        assert setup.coordinator.filter_check_recommended("unit_1") is True
+
+        # Admin context succeeds by device ID, and automation/system context succeeds by key.
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_ACKNOWLEDGE_FILTER_CHECK,
+            {ATTR_UNIT: unit_1_device_id},
+            blocking=True,
+            context=Context(user_id=admin_user.id),
+        )
+        assert setup.coordinator.filter_check_recommended("unit_1") is False
+        store = setup.coordinator.filter_maintenance
+        assert store is not None
+        assert store.unit_lifecycle("unit_1").check_acknowledged_days == 140
+
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_ACKNOWLEDGE_FILTER_CHECK,
+            {ATTR_UNIT: "unit_2"},
+            blocking=True,
+        )
+        assert setup.coordinator.filter_check_recommended("unit_2") is False
+
+        # Invalid unit raises invalid_unit_device.
+        with pytest.raises(ServiceValidationError) as invalid_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_ACKNOWLEDGE_FILTER_CHECK,
+                {ATTR_UNIT: "nonexistent-unit"},
+                blocking=True,
+            )
+        _assert_ha_error(invalid_err.value, "invalid_unit_device", {"device": "nonexistent-unit"})
+
+    async def test_log_filter_change_history_annotation_validation_and_admin(
+        self, hass: HomeAssistant, setup_units: _SetupUnits
+    ) -> None:
+        setup = await setup_units("ii_fc")
+        store = setup.coordinator.filter_maintenance
+        assert store is not None
+        unit_1_device_id = _unit_device_id(hass, setup.entry_id, "unit_1")
+
+        admin_user = await hass.auth.async_create_user("Meltem Admin", group_ids=[GROUP_ID_ADMIN])
+        regular_user = await hass.auth.async_create_user("Meltem Viewer", group_ids=[GROUP_ID_USER])
+
+        # Non-admin and unknown user contexts are blocked with Unauthorized.
+        for blocked_ctx in (Context(user_id=regular_user.id), Context(user_id="unknown-user")):
+            with pytest.raises(Unauthorized):
+                await hass.services.async_call(
+                    DOMAIN,
+                    SERVICE_LOG_FILTER_CHANGE,
+                    {ATTR_UNIT: unit_1_device_id, ATTR_ARTICLE_NUMBER: "200335"},
+                    blocking=True,
+                    context=blocked_ctx,
+                )
+        assert store.history("unit_1") == ()
+
+        # Admin logs a manual change with explicit ISO timestamp, article, and note.
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_LOG_FILTER_CHANGE,
+            {
+                ATTR_UNIT: unit_1_device_id,
+                ATTR_CHANGED_AT: "2026-10-01T08:15:00+00:00",
+                ATTR_ARTICLE_NUMBER: "200335",
+                ATTR_NOTE: "Replaced both cartridges",
+            },
+            blocking=True,
+            context=Context(user_id=admin_user.id),
+        )
+        history = store.history("unit_1")
+        assert len(history) == 1
+        assert history[0].changed_at == "2026-10-01T08:15:00+00:00"
+        assert history[0].source == "manual"
+        assert history[0].article_number == "200335"
+        assert history[0].note == "Replaced both cartridges"
+
+        # Annotating the latest entry updates article/note in place without adding a second row.
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_LOG_FILTER_CHANGE,
+            {
+                ATTR_UNIT: "unit_1",
+                ATTR_ARTICLE_NUMBER: "200335 + 200267",
+                ATTR_NOTE: "Full kit",
+                ATTR_ANNOTATE_LATEST: True,
+            },
+            blocking=True,
+        )
+        annotated = store.history("unit_1")
+        assert len(annotated) == 1
+        assert annotated[0].changed_at == "2026-10-01T08:15:00+00:00"
+        assert annotated[0].article_number == "200335 + 200267"
+        assert annotated[0].note == "Full kit"
+
+        # Date-only changed_at is accepted and normalized to UTC.
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_LOG_FILTER_CHANGE,
+            {
+                ATTR_UNIT: "Unit 1",
+                ATTR_CHANGED_AT: "2026-10-20",
+            },
+            blocking=True,
+        )
+        assert len(store.history("unit_1")) == 2
+        assert store.history("unit_1")[0].changed_at.startswith("2026-10-20T")
+
+        # Invalid changed_at raises ServiceValidationError with invalid_changed_at.
+        with pytest.raises(ServiceValidationError) as bad_date_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_LOG_FILTER_CHANGE,
+                {
+                    ATTR_UNIT: "unit_1",
+                    ATTR_CHANGED_AT: "not-a-date",
+                },
+                blocking=True,
+            )
+        _assert_ha_error(bad_date_err.value, "invalid_changed_at", {"value": "not-a-date"})
+
+        # Overlong or control-character strings fail schema validation.
+        with pytest.raises(vol.Invalid):
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_LOG_FILTER_CHANGE,
+                {ATTR_UNIT: "unit_1", ATTR_ARTICLE_NUMBER: "x" * 33},
+                blocking=True,
+            )
+        with pytest.raises(vol.Invalid):
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_LOG_FILTER_CHANGE,
+                {ATTR_UNIT: "unit_1", ATTR_NOTE: "bad\x00note"},
+                blocking=True,
+            )

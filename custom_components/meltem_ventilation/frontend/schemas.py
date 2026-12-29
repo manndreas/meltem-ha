@@ -25,8 +25,15 @@ __all__ = [
     "ConnectionKind",
     "CrossVentilationPayload",
     "CrossVentilationUnitPayload",
+    "FilterChangeSourceKind",
+    "FilterEndDiscColorKind",
+    "FilterHistoryEntryPayload",
     "FilterMaintenanceItemPayload",
     "FilterMaintenancePayload",
+    "FilterNoteKeyKind",
+    "FilterPositionKind",
+    "FilterReferenceGuidePayload",
+    "FilterReferenceItemPayload",
     "HeatRecoveryStatusKind",
     "HouseOverviewPayload",
     "HouseUnitSummaryPayload",
@@ -49,6 +56,7 @@ __all__ = [
     "SystemHealthSelfTestUnitPayload",
     "SystemHealthUnitPayload",
     "SystemHealthWriteItemPayload",
+    "UnitSeriesKind",
     "UnitSettingsPayload",
     "VentilationConceptPayload",
     "VentilationConceptSource",
@@ -59,6 +67,17 @@ __all__ = [
 type AlertSeverity = Literal["error", "warning", "info"]
 type ClimateChartScope = Literal["room", "house"]
 type ConnectionKind = Literal["serial", "rtu_over_tcp", "modbus_tcp"]
+type FilterChangeSourceKind = Literal["auto_detected", "manual"]
+type FilterEndDiscColorKind = Literal["turquoise", "yellow"]
+type FilterNoteKeyKind = Literal[
+    "outdoor_standard",
+    "outdoor_carbon",
+    "extract_standard",
+    "s_standard_both",
+    "s_outdoor_allergy",
+    "s_outdoor_carbon",
+]
+type FilterPositionKind = Literal["outdoor", "extract", "both"]
 type HeatRecoveryStatusKind = Literal[
     "ok",
     "missing_readings",
@@ -73,6 +92,7 @@ type SelfTestStepVerdict = Literal["pass", "warn", "fail", "aborted"]
 type SelfTestUnitVerdict = Literal["pass", "warn", "fail", "skipped", "aborted"]
 type SelfTestRunStatus = Literal["idle", "running", "completed", "cancelled", "failed"]
 type SettingUnitKind = Literal["%", "ppm", "min"]
+type UnitSeriesKind = Literal["m_wrg_ii", "m_wrg_s"]
 type VentilationConceptSource = Literal["din_formula", "planner", "mixed"]
 type VentilationLevelReached = Literal[
     "below_moisture_protection",
@@ -416,18 +436,64 @@ class UnitSettingsPayload(TypedDict):
     entities: dict[str, str]
 
 
+class FilterHistoryEntryPayload(TypedDict):
+    """One recorded filter replacement event for a ventilation unit."""
+
+    changed_at: str
+    source: FilterChangeSourceKind
+    previous_remaining_days: int | None
+    new_remaining_days: int | None
+    article_number: str | None
+    note: str | None
+
+
+class FilterReferenceItemPayload(TypedDict):
+    """Manufacturer specification for one permitted Meltem filter cartridge."""
+
+    article_number: str
+    filter_type: str
+    position: FilterPositionKind
+    filter_class: str
+    standard: bool
+    end_disc_color: FilterEndDiscColorKind | None
+    note_key: FilterNoteKeyKind
+
+
+class FilterReferenceGuidePayload(TypedDict):
+    """Filter catalog and maintenance constraints for one Meltem unit series."""
+
+    series: UnitSeriesKind
+    series_label: str
+    recommended_kit_articles: str
+    heat_exchanger_vacuum_allowed: bool
+    flaps_block_when_powered: bool
+    legacy_soiling_monitor_possible: bool
+    filters: list[FilterReferenceItemPayload]
+
+
 class FilterMaintenanceItemPayload(TypedDict):
     """Filter maintenance status for one unit, sorted by urgency."""
 
+    unit_key: str
     name: str
     profile_label: str
+    series: UnitSeriesKind
     available: bool
     filter_change_due: bool | None
     days_until_filter_change: int | None
+    check_recommended: bool | None
+    check_acknowledged: bool
+    heating_season_hint: bool
+    last_changed_at: str | None
+    last_change_source: FilterChangeSourceKind | None
+    last_change_article_number: str | None
+    history: list[FilterHistoryEntryPayload]
     operating_hours: int | None
     fan_motor_hours: int | None
     filter_entity_id: str | None
     days_entity_id: str | None
+    check_entity_id: str | None
+    last_change_entity_id: str | None
     operating_hours_entity_id: str | None
     fan_motor_hours_entity_id: str | None
     navigation_path: str
@@ -440,7 +506,10 @@ class FilterMaintenancePayload(TypedDict):
     language: str
     server_now_utc: str
     entry_id: str | None
+    can_manage: bool
+    check_threshold_days: int | None
     filters: list[FilterMaintenanceItemPayload]
+    reference_guides: list[FilterReferenceGuidePayload]
 
 
 class SystemHealthReadGroupPayload(TypedDict):

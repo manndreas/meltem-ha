@@ -18,7 +18,10 @@ import type { FilterMaintenancePayload } from "../src/generated/ws_types.ts";
 import { defineElementOnce } from "../src/registry.ts";
 import {
   makeFilterMaintenanceItem as makeFilter,
+  makeFilterReferenceGuide as makeGuide,
+  makeFilterHistoryEntry as makeHistory,
   makeFilterMaintenancePayload as makePayload,
+  makeFilterReferenceItem as makeRefItem,
   TEST_NOW_MS as NOW_MS,
 } from "./helpers/fixtures.ts";
 import {
@@ -33,6 +36,8 @@ import {
 const CARD_TAG = "mv-test-filter-maintenance-card";
 const WS_FILTER_TYPE = "meltem_ventilation/filter_maintenance";
 const WS_FILTER_SUB_TYPE = "meltem_ventilation/subscribe_filter_maintenance";
+const WS_ACK_CHECK_TYPE = "meltem_ventilation/acknowledge_filter_check";
+const WS_LOG_CHANGE_TYPE = "meltem_ventilation/log_filter_change";
 
 defineElementOnce(CARD_TAG, MeltemFilterMaintenanceCard);
 
@@ -128,7 +133,15 @@ describe("filter-maintenance-logic pure helpers", () => {
       makeFilter({ available: false, days_until_filter_change: null }),
       makeFilter({ available: true, days_until_filter_change: null }),
     ]);
-    expect(mixedSummary).toEqual({ due: 1, soon: 1, ok: 1, unavailable: 1, unknown: 1, total: 5 });
+    expect(mixedSummary).toEqual({
+      due: 1,
+      soon: 1,
+      check: 0,
+      ok: 1,
+      unavailable: 1,
+      unknown: 1,
+      total: 5,
+    });
 
     expect(filterBadgeTone(mixedSummary)).toBe("error");
     expect(filterBadgeTone(summarizeFilters([makeFilter({ days_until_filter_change: 22 })]))).toBe(
@@ -1083,5 +1096,650 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
     });
+  });
+
+  it("renders half-year check badge & callout, admin acknowledge WS flow, error recovery, and heating-season hint", async () => {
+    const ackDeferred = createDeferred<{ acknowledged: boolean }>();
+    let failAck = false;
+    const wsCalls: Array<Record<string, unknown>> = [];
+
+    const callWS = mockCallWS(async (msg) => {
+      wsCalls.push({ ...msg });
+      if (msg.type === WS_ACK_CHECK_TYPE) {
+        if (failAck) throw new Error("Store unavailable");
+        return ackDeferred.promise;
+      }
+      return makePayload({
+        can_manage: true,
+        entry_id: "entry_main",
+        filters: [
+          makeFilter({
+            unit_key: "slave_2",
+            name: "Living Room",
+            days_until_filter_change: 150,
+            check_recommended: true,
+            check_acknowledged: false,
+            heating_season_hint: true,
+            check_entity_id: "binary_sensor.living_check",
+            last_change_entity_id: "sensor.living_last_change",
+          }),
+          makeFilter({
+            unit_key: "slave_3",
+            name: "Bath",
+            days_until_filter_change: 240,
+            check_recommended: false,
+            check_acknowledged: true,
+            heating_season_hint: false,
+            last_changed_at: "2026-06-15T10:00:00+00:00",
+            last_change_source: "auto_detected",
+            last_change_article_number: "200335 + 200267",
+            last_change_entity_id: "sensor.bath_last_change",
+          }),
+        ],
+      });
+    });
+
+    const card = mountCard<MeltemFilterMaintenanceCard>(CARD_TAG, { show_header: true });
+    const toasts = captureEvents<{ message: string }>(card, "hass-notification");
+    const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
+
+    card.hass = makeMockHass({
+      language: "en",
+      states: {
+        "binary_sensor.living_check": { state: "on" },
+        "sensor.bath_last_change": { state: "2026-06-15T10:00:00+00:00" },
+      },
+      callWS,
+    });
+
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".fm-check-callout")).not.toBeNull();
+    });
+
+    // Header badge uses calm info tone + calendar-check icon when check_recommended > 0 and none due/soon.
+    expect(card.shadowRoot?.querySelector(".mv-icon-badge.is-info")).not.toBeNull();
+    const headerChip = card.shadowRoot?.querySelector(".mv-card-header .mv-chip.is-info");
+    expect(headerChip?.textContent).toContain("1 check recommended");
+    expect(headerChip?.querySelector("ha-icon")?.getAttribute("icon")).toBe(
+      "mdi:calendar-check-outline",
+    );
+
+    // Check callout renders non-washing guidance and admin acknowledge button.
+    const callout = card.shadowRoot!.querySelector(".fm-check-callout")!;
+    expect(callout.textContent).toContain("Half-year check");
+    expect(callout.textContent).toContain("do not wash or vacuum fine filters");
+    const ackBtn = callout.querySelector<HTMLButtonElement>(".fm-ack-btn")!;
+    expect(ackBtn.textContent?.trim()).toBe("Mark checked");
+
+    // Heating-season inline tip renders on non-due row.
+    const seasonTip = card.shadowRoot!.querySelector(".fm-season-tip")!;
+    expect(seasonTip.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:weather-sunset");
+    expect(seasonTip.textContent).toContain("heating season");
+
+    // Second row shows last-changed button (with source tag + article) and calm checked badge.
+    const lastChangeBtn = card.shadowRoot?.querySelector<HTMLButtonElement>(
+      "button.fm-meta-last-change",
+    );
+    expect(lastChangeBtn?.textContent).toContain("Last changed");
+    expect(lastChangeBtn?.textContent).toContain("detected");
+    expect(lastChangeBtn?.textContent).toContain("200335 + 200267");
+    lastChangeBtn?.click();
+    expect(moreInfo.events.map((e) => e.entityId)).toEqual(["sensor.bath_last_change"]);
+    expect(card.shadowRoot?.querySelector(".fm-checked-badge")?.textContent).toContain(
+      "Checked this cycle",
+    );
+
+    // Click Mark checked -> enters busy state, sends WS command, shows toast + live region, refreshes fallback data.
+    ackBtn.click();
+    await vi.waitFor(() => {
+      expect(ackBtn.disabled).toBe(true);
+      expect(ackBtn.textContent?.trim()).toBe("Saving…");
+    });
+    expect(wsCalls.find((c) => c.type === WS_ACK_CHECK_TYPE)).toEqual({
+      type: WS_ACK_CHECK_TYPE,
+      unit: "slave_2",
+      entry_id: "entry_main",
+    });
+
+    ackDeferred.resolve({ acknowledged: true });
+    await vi.waitFor(() => {
+      expect(ackBtn.disabled).toBe(false);
+      expect(toasts.events.some((e) => e.message === "Filter check marked for Living Room")).toBe(
+        true,
+      );
+      const politeLive = card.shadowRoot?.querySelector('.mv-sr-only[role="status"]');
+      expect(politeLive?.textContent?.trim()).toBe("Filter check marked for Living Room");
+    });
+
+    // Watched check_entity_id and last_change_entity_id trigger fallback refreshes.
+    const fetchesBeforeWatch = wsCalls.filter((c) => c.type === WS_FILTER_TYPE).length;
+    card.hass = {
+      ...card.hass,
+      states: {
+        ...card.hass.states,
+        "binary_sensor.living_check": { state: "off" },
+      },
+    };
+    await vi.waitFor(() => {
+      expect(wsCalls.filter((c) => c.type === WS_FILTER_TYPE).length).toBe(fetchesBeforeWatch + 1);
+    });
+
+    // Failure during acknowledge renders inline dismissible error banner in persistent alert live region.
+    failAck = true;
+    ackBtn.click();
+    const actionError = card.shadowRoot!.querySelector('.fm-action-error[role="alert"]')!;
+    await vi.waitFor(() => {
+      expect(actionError.classList.contains("is-empty")).toBe(false);
+      expect(actionError.textContent).toContain("Store unavailable");
+    });
+    actionError.querySelector<HTMLButtonElement>(".mv-retry-btn")?.click();
+    await vi.waitFor(() => {
+      expect(actionError.classList.contains("is-empty")).toBe(true);
+    });
+
+    card.remove();
+
+    // Non-admin user sees check callout without acknowledge button, and due units suppress callout & heating tip.
+    const residentCard = mountCard<MeltemFilterMaintenanceCard>(
+      CARD_TAG,
+      { show_header: true },
+      makeMockHass({
+        callWS: mockCallWS(async () =>
+          makePayload({
+            can_manage: false,
+            filters: [
+              makeFilter({
+                unit_key: "slave_2",
+                name: "Living Room",
+                days_until_filter_change: 150,
+                check_recommended: true,
+                heating_season_hint: true,
+                history: [],
+              }),
+              makeFilter({
+                unit_key: "slave_3",
+                name: "Bath",
+                filter_change_due: true,
+                days_until_filter_change: 0,
+                check_recommended: true,
+                heating_season_hint: true,
+                history: [],
+              }),
+            ],
+          }),
+        ),
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(residentCard.shadowRoot?.querySelectorAll(".fm-filter-row")).toHaveLength(2);
+    });
+    expect(residentCard.shadowRoot?.querySelectorAll(".fm-check-callout")).toHaveLength(1);
+    expect(residentCard.shadowRoot?.querySelectorAll(".fm-season-tip")).toHaveLength(1);
+    expect(residentCard.shadowRoot?.querySelector(".fm-ack-btn")).toBeNull();
+    expect(residentCard.shadowRoot?.querySelector(".fm-log-form")).toBeNull();
+    expect(residentCard.shadowRoot?.querySelector(".fm-row-history")).toBeNull();
+  });
+
+  it("renders maintenance history disclosure, escapes notes, and submits admin log-change & annotate-latest forms", async () => {
+    const logDeferred = createDeferred<{ logged: boolean }>();
+    let failLog = false;
+    const wsCalls: Array<Record<string, unknown>> = [];
+
+    const { hass, push } = makeSubHass(
+      makePayload({
+        can_manage: true,
+        entry_id: "entry_1",
+        filters: [
+          makeFilter({
+            unit_key: "slave_2",
+            name: "Living Room",
+            series: "m_wrg_ii",
+            last_changed_at: "2026-06-15T10:00:00+00:00",
+            last_change_source: "manual",
+            last_change_article_number: "200335 + 200267",
+            last_change_entity_id: null,
+            history: [
+              makeHistory({
+                changed_at: "2026-06-15T10:00:00+00:00",
+                source: "auto_detected",
+                previous_remaining_days: 12,
+                new_remaining_days: 365,
+                article_number: "200335 + 200267",
+                note: "<script>alert(1)</script> dusty spring",
+              }),
+            ],
+          }),
+          makeFilter({
+            unit_key: "slave_3",
+            name: "Office",
+            series: "m_wrg_s",
+            history: [],
+          }),
+        ],
+        reference_guides: [
+          makeGuide(),
+          makeGuide({
+            series: "m_wrg_s",
+            series_label: "M-WRG-S",
+            recommended_kit_articles: "200095",
+            heat_exchanger_vacuum_allowed: false,
+            flaps_block_when_powered: true,
+            legacy_soiling_monitor_possible: true,
+            filters: [
+              makeRefItem({
+                article_number: "200095",
+                filter_type: "M-WRG-F",
+                position: "both",
+                filter_class: "ISO Coarse 60% (G4)",
+                standard: true,
+                end_disc_color: null,
+                note_key: "s_standard_both",
+              }),
+              makeRefItem({
+                article_number: "200097",
+                filter_type: "M-WRG-F7",
+                position: "outdoor",
+                filter_class: "ISO ePM1 60% (F7)",
+                standard: false,
+                end_disc_color: null,
+                note_key: "s_outdoor_allergy",
+              }),
+            ],
+          }),
+        ],
+      }),
+    );
+
+    const callWS = mockCallWS(async (msg) => {
+      wsCalls.push({ ...msg });
+      if (msg.type === WS_LOG_CHANGE_TYPE) {
+        if (failLog) throw new Error("Write rejected");
+        return logDeferred.promise;
+      }
+      return {};
+    });
+
+    const card = mountCard<MeltemFilterMaintenanceCard>(CARD_TAG, { show_header: true });
+    const toasts = captureEvents<{ message: string }>(card, "hass-notification");
+    card.hass = { ...hass, callWS };
+
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelectorAll(".fm-row-history")).toHaveLength(2);
+    });
+
+    // Static last-changed span when last_change_entity_id is null.
+    const staticLastChange = card.shadowRoot?.querySelector("span.fm-meta-last-change");
+    expect(staticLastChange?.textContent).toContain("logged");
+
+    const disclosures = Array.from(
+      card.shadowRoot!.querySelectorAll<HTMLDetailsElement>(".fm-row-history"),
+    );
+    // Collapsed by default, summaries contain no headings.
+    expect(disclosures[0].open).toBe(false);
+    expect(disclosures[1].open).toBe(false);
+    expect(disclosures[0].querySelector("summary")?.textContent?.trim()).toBe("History (1)");
+    expect(disclosures[1].querySelector("summary")?.textContent?.trim()).toBe("Log change");
+    expect(
+      disclosures[0].querySelector("summary h1, summary h2, summary h3, summary h4"),
+    ).toBeNull();
+
+    // History item displays jump, article, and HTML-escaped note text (no <script> element injected).
+    expect(disclosures[0].querySelector(".fm-history-jump")?.textContent).toContain("12 → 365 d");
+    expect(disclosures[0].querySelector("script")).toBeNull();
+    expect(disclosures[0].querySelector(".fm-history-note")?.textContent).toBe(
+      "<script>alert(1)</script> dusty spring",
+    );
+    expect(disclosures[1].querySelector(".fm-history-empty")?.textContent).toContain(
+      "No filter changes recorded yet",
+    );
+
+    // Accessible labels paired with unique per-row input IDs and mobile input hints.
+    const form0 = disclosures[0].querySelector<HTMLFormElement>(".fm-log-form")!;
+    const form1 = disclosures[1].querySelector<HTMLFormElement>(".fm-log-form")!;
+    const articleInput0 = form0.querySelector<HTMLInputElement>('input[name="article_number"]')!;
+    const noteInput0 = form0.querySelector<HTMLInputElement>('input[name="note"]')!;
+    const articleInput1 = form1.querySelector<HTMLInputElement>('input[name="article_number"]')!;
+    expect(articleInput0.id).not.toBe(articleInput1.id);
+    expect(form0.querySelector(`label[for="${articleInput0.id}"]`)).not.toBeNull();
+    expect(form0.querySelector(`label[for="${noteInput0.id}"]`)).not.toBeNull();
+    expect(articleInput0.getAttribute("autocorrect")).toBe("off");
+    expect(articleInput0.getAttribute("autocapitalize")).toBe("none");
+    expect(articleInput0.getAttribute("spellcheck")).toBe("false");
+    expect(articleInput0.getAttribute("enterkeyhint")).toBe("next");
+    expect(noteInput0.getAttribute("enterkeyhint")).toBe("done");
+
+    // IME composing Enter keydown is prevented from premature submission.
+    const imeEvent = new KeyboardEvent("keydown", {
+      key: "Enter",
+      isComposing: true,
+      cancelable: true,
+    });
+    articleInput0.dispatchEvent(imeEvent);
+    expect(imeEvent.defaultPrevented).toBe(true);
+
+    // Quick-pick standard kit button fills article input without submitting.
+    const kitBtn0 = form0.querySelector<HTMLButtonElement>(".fm-quick-article-btn")!;
+    expect(kitBtn0.textContent).toContain("Standard kit: 200335 + 200267");
+    kitBtn0.click();
+    await card.updateComplete;
+    expect(articleInput0.value).toBe("200335 + 200267");
+    expect(wsCalls).toHaveLength(0);
+
+    // Annotate checkbox exists on row with history, absent on row with empty history; toggling never auto-submits.
+    const annotateCb0 = form0.querySelector<HTMLInputElement>('input[name="annotate_latest"]')!;
+    expect(form1.querySelector('input[name="annotate_latest"]')).toBeNull();
+    annotateCb0.checked = true;
+    annotateCb0.dispatchEvent(new Event("change"));
+    noteInput0.value = "Pollen season";
+    noteInput0.dispatchEvent(new Event("input"));
+    await card.updateComplete;
+    expect(wsCalls).toHaveLength(0);
+
+    // Submit form -> calls WS with annotate_latest=true, disables button while saving, clears inputs + toasts on success.
+    const submitBtn0 = form0.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    form0.dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => {
+      expect(submitBtn0.disabled).toBe(true);
+      expect(submitBtn0.textContent?.trim()).toBe("Saving…");
+    });
+    expect(wsCalls).toEqual([
+      {
+        type: WS_LOG_CHANGE_TYPE,
+        unit: "slave_2",
+        entry_id: "entry_1",
+        annotate_latest: true,
+        article_number: "200335 + 200267",
+        note: "Pollen season",
+      },
+    ]);
+
+    logDeferred.resolve({ logged: true });
+    await vi.waitFor(() => {
+      expect(submitBtn0.disabled).toBe(false);
+      expect(articleInput0.value).toBe("");
+      expect(noteInput0.value).toBe("");
+      expect(annotateCb0.checked).toBe(false);
+      expect(
+        toasts.events.some((e) => e.message === "Maintenance entry saved for Living Room"),
+      ).toBe(true);
+    });
+
+    // Failure on form1 submit announces error in persistent role="alert" live region.
+    failLog = true;
+    const kitBtn1 = form1.querySelector<HTMLButtonElement>(".fm-quick-article-btn")!;
+    expect(kitBtn1.textContent).toContain("Standard kit: 200095");
+    kitBtn1.click();
+    await card.updateComplete;
+    form1.dispatchEvent(new Event("submit", { cancelable: true }));
+    const actionError = card.shadowRoot!.querySelector('.fm-action-error[role="alert"]')!;
+    await vi.waitFor(() => {
+      expect(actionError.classList.contains("is-empty")).toBe(false);
+      expect(actionError.textContent).toContain("Write rejected");
+    });
+
+    // Client-side validation catches control characters before issuing WS call.
+    const callsBeforeInvalid = wsCalls.length;
+    articleInput1.value = "200095\tINJECT";
+    articleInput1.dispatchEvent(new Event("input"));
+    await card.updateComplete;
+    form1.dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => {
+      expect(actionError.classList.contains("is-empty")).toBe(false);
+    });
+    expect(wsCalls).toHaveLength(callsBeforeInvalid);
+
+    // Non-admin push hides form while keeping history disclosure visible for row 0.
+    push(
+      makePayload({
+        can_manage: false,
+        filters: [
+          makeFilter({
+            unit_key: "slave_2",
+            history: [makeHistory()],
+          }),
+        ],
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelectorAll(".fm-row-history")).toHaveLength(1);
+      expect(card.shadowRoot?.querySelector(".fm-log-form")).toBeNull();
+    });
+  });
+
+  it("renders the curated Meltem reference guide footer tailored to installed series (M-WRG-II, M-WRG-S, mixed, and empty)", async () => {
+    const guideII = makeGuide();
+    const guideS = makeGuide({
+      series: "m_wrg_s",
+      series_label: "M-WRG-S",
+      recommended_kit_articles: "200095",
+      heat_exchanger_vacuum_allowed: false,
+      flaps_block_when_powered: true,
+      legacy_soiling_monitor_possible: true,
+      filters: [
+        makeRefItem({
+          article_number: "200095",
+          filter_type: "M-WRG-F",
+          position: "both",
+          filter_class: "ISO Coarse 60% (G4)",
+          standard: true,
+          end_disc_color: null,
+          note_key: "s_standard_both",
+        }),
+        makeRefItem({
+          article_number: "200097",
+          filter_type: "M-WRG-F7",
+          position: "outdoor",
+          filter_class: "ISO ePM1 60% (F7)",
+          standard: false,
+          end_disc_color: null,
+          note_key: "s_outdoor_allergy",
+        }),
+        makeRefItem({
+          article_number: "200096",
+          filter_type: "M-WRG-FK",
+          position: "outdoor",
+          filter_class: "ISO Coarse 60% (G4)",
+          standard: false,
+          end_disc_color: null,
+          note_key: "s_outdoor_carbon",
+        }),
+      ],
+    });
+
+    const { hass, push } = makeSubHass(makePayload({ reference_guides: [guideII] }));
+    const card = mountCard<MeltemFilterMaintenanceCard>(CARD_TAG, { show_header: true }, hass);
+
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".fm-guide-disclosure")).not.toBeNull();
+    });
+
+    // Collapsed by default, summary has no heading elements, icon is aria-hidden.
+    const disclosure = card.shadowRoot!.querySelector<HTMLDetailsElement>(".fm-guide-disclosure")!;
+    expect(disclosure.open).toBe(false);
+    expect(disclosure.querySelector("summary h1, summary h2, summary h3, summary h4")).toBeNull();
+    expect(disclosure.querySelector(".fm-guide-icon")?.getAttribute("aria-hidden")).toBe("true");
+
+    // M-WRG-II only: intervals + Plan A II + turquoise/yellow end-disc indicators (dot + text).
+    const bodyII = disclosure.querySelector(".fm-guide-body")!;
+    expect(bodyII.textContent).toContain("DIN 1946-6");
+    expect(bodyII.textContent).toContain("never wash or vacuum fine filters");
+    expect(bodyII.textContent).toContain("Permitted Meltem filters (M-WRG-II)");
+    expect(bodyII.textContent).toContain("gently vacuum the heat exchanger");
+    expect(bodyII.textContent).not.toContain("flaps block");
+    expect(bodyII.textContent).not.toContain("05/2017");
+    expect(bodyII.querySelectorAll(".fm-ref-filter-item")).toHaveLength(3);
+    expect(bodyII.querySelector(".fm-disc-dot.is-turquoise")).not.toBeNull();
+    expect(bodyII.querySelector(".fm-disc-dot.is-yellow")).not.toBeNull();
+    expect(bodyII.textContent).toContain("turquoise");
+    expect(bodyII.textContent).toContain("yellow");
+    expect(bodyII.textContent).toContain("Standard");
+    expect(bodyII.textContent).toContain("Optional");
+
+    // M-WRG-S only: shows flaps warning, no-vacuum Plan A S, legacy 05/2017 note, no end-disc dots.
+    push(makePayload({ reference_guides: [guideS] }));
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".fm-guide-body")?.textContent).toContain(
+        "Permitted Meltem filters (M-WRG-S)",
+      );
+    });
+    const bodyS = card.shadowRoot!.querySelector(".fm-guide-body")!;
+    expect(bodyS.textContent).toContain("open flaps block cartridge removal");
+    expect(bodyS.textContent).toContain("Do not vacuum the M-WRG-S heat exchanger");
+    expect(bodyS.textContent).toContain("05/2017");
+    expect(bodyS.textContent).not.toContain("M-WRG-II");
+    expect(bodyS.querySelectorAll(".fm-disc-dot")).toHaveLength(0);
+
+    // Mixed M-WRG-II + M-WRG-S in German renders both series sections.
+    card.setConfig({ show_header: true, language: "de" });
+    push(makePayload({ language: "de", reference_guides: [guideII, guideS] }));
+    await vi.waitFor(() => {
+      const bodyMixed = card.shadowRoot?.querySelector(".fm-guide-body")?.textContent ?? "";
+      expect(bodyMixed).toContain("Zugelassene Meltem-Filter (M-WRG-II)");
+      expect(bodyMixed).toContain("Zugelassene Meltem-Filter (M-WRG-S)");
+    });
+
+    // Empty reference_guides omits the footer disclosure cleanly.
+    push(makePayload({ reference_guides: [] }));
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".fm-guide-disclosure")).toBeNull();
+    });
+  });
+
+  it("handles IME guard, validation error variants, fallback refresh, missing callWS, and disconnect mid-flight", async () => {
+    const wsCalls: Array<Record<string, unknown>> = [];
+    let refreshCount = 0;
+    const payload = makePayload({
+      can_manage: true,
+      entry_id: "entry_1",
+      filters: [
+        makeFilter({
+          unit_key: "slave_2",
+          name: "Living Room",
+          days_until_filter_change: 150,
+          check_recommended: true,
+          history: [],
+        }),
+      ],
+    });
+    const fallbackHass = makeMockHass({
+      callWS: async (msg) => {
+        if (msg.type === WS_FILTER_TYPE) {
+          refreshCount += 1;
+          return payload;
+        }
+        wsCalls.push(msg);
+        return { ok: true };
+      },
+    });
+
+    const card = mountCard<MeltemFilterMaintenanceCard>(
+      CARD_TAG,
+      { show_header: true },
+      fallbackHass,
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".fm-ack-btn")).not.toBeNull();
+      expect(card.shadowRoot?.querySelector(".fm-log-form")).not.toBeNull();
+    });
+
+    // IME composing Enter keydown is prevented while normal Enter passes through.
+    const articleInput = card.shadowRoot!.querySelector<HTMLInputElement>(
+      'input[name="article_number"]',
+    )!;
+    const noteInput = card.shadowRoot!.querySelector<HTMLInputElement>('input[name="note"]')!;
+    const form = card.shadowRoot!.querySelector<HTMLFormElement>(".fm-log-form")!;
+    const actionError = card.shadowRoot!.querySelector('.fm-action-error[role="alert"]')!;
+
+    const imeEv = new KeyboardEvent("keydown", {
+      key: "Enter",
+      isComposing: true,
+      cancelable: true,
+    });
+    articleInput.dispatchEvent(imeEv);
+    expect(imeEv.defaultPrevented).toBe(true);
+
+    const normalEv = new KeyboardEvent("keydown", {
+      key: "Enter",
+      isComposing: false,
+      cancelable: true,
+    });
+    articleInput.dispatchEvent(normalEv);
+    expect(normalEv.defaultPrevented).toBe(false);
+
+    // Exercise all remaining client-side validation error branches.
+    articleInput.value = "X".repeat(33);
+    articleInput.dispatchEvent(new Event("input"));
+    await card.updateComplete;
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => {
+      expect(actionError.textContent).toContain("article_number <= 32");
+    });
+
+    articleInput.value = "200335";
+    articleInput.dispatchEvent(new Event("input"));
+    noteInput.value = "N".repeat(201);
+    noteInput.dispatchEvent(new Event("input"));
+    await card.updateComplete;
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => {
+      expect(actionError.textContent).toContain("note <= 200");
+    });
+
+    noteInput.value = "Bad\u0007bell";
+    noteInput.dispatchEvent(new Event("input"));
+    await card.updateComplete;
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => {
+      expect(actionError.textContent).toContain("note");
+    });
+
+    // Fallback (non-subscribed) ack & log calls trigger widget refresh.
+    const refreshesBefore = refreshCount;
+    card.shadowRoot!.querySelector<HTMLButtonElement>(".fm-ack-btn")!.click();
+    await vi.waitFor(() => {
+      expect(wsCalls.some((m) => m.type === WS_ACK_CHECK_TYPE)).toBe(true);
+      expect(refreshCount).toBeGreaterThan(refreshesBefore);
+    });
+
+    const refreshesBeforeLog = refreshCount;
+    noteInput.value = "Clean note";
+    noteInput.dispatchEvent(new Event("input"));
+    await card.updateComplete;
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => {
+      expect(wsCalls.some((m) => m.type === WS_LOG_CHANGE_TYPE)).toBe(true);
+      expect(refreshCount).toBeGreaterThan(refreshesBeforeLog);
+    });
+
+    // Missing callWS reports unavailable error for both ack and log submit.
+    card.hass = { states: {}, language: "en" } as unknown as typeof fallbackHass;
+    await card.updateComplete;
+    card.shadowRoot!.querySelector<HTMLButtonElement>(".fm-ack-btn")!.click();
+    await vi.waitFor(() => {
+      expect(actionError.textContent).toContain("Unavailable");
+    });
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => {
+      expect(actionError.textContent).toContain("Unavailable");
+    });
+
+    // Disconnecting mid-flight ignores late resolution/rejection cleanly.
+    const pendingAck = createDeferred<unknown>();
+    const pendingLog = createDeferred<unknown>();
+    card.hass = makeMockHass({
+      callWS: (msg) => {
+        if (msg.type === WS_ACK_CHECK_TYPE) return pendingAck.promise;
+        if (msg.type === WS_LOG_CHANGE_TYPE) return pendingLog.promise;
+        return Promise.resolve(payload);
+      },
+    });
+    await card.updateComplete;
+    card.shadowRoot!.querySelector<HTMLButtonElement>(".fm-ack-btn")!.click();
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    card.remove();
+    pendingAck.resolve({ acknowledged: true });
+    pendingLog.reject(new Error("late failure"));
+    await Promise.resolve();
+    await Promise.resolve();
   });
 });

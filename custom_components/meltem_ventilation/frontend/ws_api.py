@@ -5,20 +5,27 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Final
 
 import probatio as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.util import dt as dt_util
 
 from ..coercion import opt_str
+from ..filter_maintenance import (
+    MAX_ARTICLE_NUMBER_LENGTH,
+    MAX_NOTE_LENGTH,
+)
 from ..self_test import SelfTestRunner
 from .const import (
     CLIMATE_VIEW_PATH,
     CROSS_VENTILATION_VIEW_PATH,
     MAINTENANCE_VIEW_PATH,
     OVERVIEW_VIEW_PATH,
+    WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
     WS_TYPE_CANCEL_SELF_TEST,
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CLIMATE_MATRIX,
@@ -26,6 +33,7 @@ from .const import (
     WS_TYPE_DASHBOARD_CONFIG,
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
+    WS_TYPE_LOG_FILTER_CHANGE,
     WS_TYPE_ROOM_OVERVIEW,
     WS_TYPE_START_SELF_TEST,
     WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
@@ -146,6 +154,28 @@ _CANCEL_SELF_TEST_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE
     }
 )
 
+_ACKNOWLEDGE_FILTER_CHECK_SCHEMA: Final[vol.Schema] = (
+    websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+        {
+            vol.Required("type"): WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+            vol.Required("unit"): _IDENTIFIER_SCHEMA,
+            vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
+        }
+    )
+)
+
+_LOG_FILTER_CHANGE_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+    {
+        vol.Required("type"): WS_TYPE_LOG_FILTER_CHANGE,
+        vol.Required("unit"): _IDENTIFIER_SCHEMA,
+        vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
+        vol.Optional("changed_at"): _bounded_str(64),
+        vol.Optional("article_number"): _bounded_str(MAX_ARTICLE_NUMBER_LENGTH),
+        vol.Optional("note"): _bounded_str(MAX_NOTE_LENGTH),
+        vol.Optional("annotate_latest"): bool,
+    }
+)
+
 
 @dataclass(frozen=True, slots=True)
 class WidgetCommandSpec:
@@ -218,7 +248,8 @@ WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
         ws_type=WS_TYPE_FILTER_MAINTENANCE,
         subscribe_type=WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
         builder=build_filter_maintenance_response,
-        topics=_ROOM_ONLY_TOPICS,
+        pass_is_admin=True,
+        topics=ALL_SUBSCRIPTION_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_SYSTEM_HEALTH,
@@ -421,6 +452,141 @@ def _ws_handle_cancel_self_test(
     connection.send_result(msg["id"], {"cancelled": cancelled})
 
 
+def _parse_changed_at(raw: object) -> tuple[datetime | None, bool]:
+    """Parse an optional ISO datetime or date string into UTC, returning ``(dt, valid)``."""
+
+    cleaned = opt_str(raw)
+    if cleaned is None:
+        return None, True
+    parsed_dt = dt_util.parse_datetime(cleaned)
+    if parsed_dt is not None:
+        if parsed_dt.tzinfo is None:
+            parsed_dt = parsed_dt.replace(tzinfo=UTC)
+        else:
+            parsed_dt = parsed_dt.astimezone(UTC)
+        return parsed_dt, True
+    parsed_date = dt_util.parse_date(cleaned)
+    if parsed_date is not None:
+        return datetime(parsed_date.year, parsed_date.month, parsed_date.day, tzinfo=UTC), True
+    return None, False
+
+
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _ws_handle_acknowledge_filter_check(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Acknowledge an intermediate filter inspection reminder for one unit."""
+
+    if not _connection_is_admin(connection):
+        connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, "Unauthorized")
+        return
+
+    entry_id = opt_str(msg.get("entry_id"))
+    unit = opt_str(msg.get("unit"))
+    coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id, unit=unit)
+    ack_fn = getattr(coordinator, "async_acknowledge_filter_check", None)
+    if coordinator is None or not callable(ack_fn):
+        connection.send_error(msg["id"], "not_loaded", "Meltem integration is not loaded")
+        return
+
+    room = resolve_room(hass, coordinator, unit=unit) if unit is not None else None
+    if room is None:
+        connection.send_error(msg["id"], "invalid_unit", "Meltem unit not found")
+        return
+
+    try:
+        ack_at = await ack_fn(room.key)
+    except ServiceValidationError as err:
+        connection.send_error(msg["id"], "invalid_input", str(err) or "Invalid input")
+        return
+    except HomeAssistantError as err:
+        connection.send_error(
+            msg["id"],
+            "store_unavailable",
+            str(err) or "Filter maintenance store is unavailable",
+        )
+        return
+
+    connection.send_result(
+        msg["id"],
+        {
+            "acknowledged": True,
+            "unit_key": room.key,
+            "acknowledged_at": ack_at if isinstance(ack_at, str) else "",
+        },
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _ws_handle_log_filter_change(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Record a manual filter replacement or annotate the latest history entry."""
+
+    if not _connection_is_admin(connection):
+        connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, "Unauthorized")
+        return
+
+    entry_id = opt_str(msg.get("entry_id"))
+    unit = opt_str(msg.get("unit"))
+    coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id, unit=unit)
+    log_fn = getattr(coordinator, "async_log_filter_change", None)
+    if coordinator is None or not callable(log_fn):
+        connection.send_error(msg["id"], "not_loaded", "Meltem integration is not loaded")
+        return
+
+    room = resolve_room(hass, coordinator, unit=unit) if unit is not None else None
+    if room is None:
+        connection.send_error(msg["id"], "invalid_unit", "Meltem unit not found")
+        return
+
+    changed_at, valid_date = _parse_changed_at(msg.get("changed_at"))
+    if not valid_date:
+        connection.send_error(msg["id"], "invalid_date", "Invalid changed_at date or timestamp")
+        return
+
+    raw_article = msg.get("article_number")
+    article_number = raw_article if isinstance(raw_article, str) else None
+    raw_note = msg.get("note")
+    note = raw_note if isinstance(raw_note, str) else None
+    annotate_latest = bool(msg.get("annotate_latest", False))
+
+    try:
+        record = await log_fn(
+            room.key,
+            changed_at=changed_at,
+            article_number=article_number,
+            note=note,
+            annotate_latest=annotate_latest,
+        )
+    except ServiceValidationError as err:
+        connection.send_error(msg["id"], "invalid_input", str(err) or "Invalid input")
+        return
+    except HomeAssistantError as err:
+        connection.send_error(
+            msg["id"],
+            "store_unavailable",
+            str(err) or "Filter maintenance store is unavailable",
+        )
+        return
+
+    connection.send_result(
+        msg["id"],
+        {
+            "logged": True,
+            "unit_key": room.key,
+            "changed_at": record.changed_at,
+            "source": record.source,
+        },
+    )
+
+
 @callback
 def register_ws_commands(hass: HomeAssistant) -> None:
     """Register all one-shot and push-subscription Meltem WebSocket commands."""
@@ -442,6 +608,18 @@ def register_ws_commands(hass: HomeAssistant) -> None:
         WS_TYPE_CANCEL_SELF_TEST,
         _ws_handle_cancel_self_test,
         _CANCEL_SELF_TEST_SCHEMA,
+    )
+    websocket_api.async_register_command(
+        hass,
+        WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+        _ws_handle_acknowledge_filter_check,
+        _ACKNOWLEDGE_FILTER_CHECK_SCHEMA,
+    )
+    websocket_api.async_register_command(
+        hass,
+        WS_TYPE_LOG_FILTER_CHANGE,
+        _ws_handle_log_filter_change,
+        _LOG_FILTER_CHANGE_SCHEMA,
     )
 
     for spec in WIDGET_COMMAND_SPECS:

@@ -27,8 +27,11 @@ import {
 } from "../../src/styles/tokens.ts";
 import type { HomeAssistant } from "../../src/types.ts";
 import {
+  makeFilterHistoryEntry,
   makeFilterMaintenanceItem,
   makeFilterMaintenancePayload,
+  makeFilterReferenceGuide,
+  makeFilterReferenceItem,
   makeSettingField,
   makeSystemHealthCumulative,
   makeSystemHealthGateway,
@@ -1073,25 +1076,72 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
       })),
     });
     const contrastFilterPayload = makeFilterMaintenancePayload({
+      can_manage: true,
+      reference_guides: [
+        makeFilterReferenceGuide(),
+        makeFilterReferenceGuide({
+          series: "m_wrg_s",
+          series_label: "M-WRG-S",
+          recommended_kit_articles: "200095",
+          heat_exchanger_vacuum_allowed: false,
+          flaps_block_when_powered: true,
+          legacy_soiling_monitor_possible: true,
+          filters: [
+            makeFilterReferenceItem({
+              article_number: "200095",
+              filter_type: "M-WRG-F",
+              position: "both",
+              filter_class: "ISO Coarse 60% (G4)",
+              standard: true,
+              end_disc_color: null,
+              note_key: "s_standard_both",
+            }),
+          ],
+        }),
+      ],
       filters: [
         makeFilterMaintenanceItem({
+          unit_key: "slave_4",
           name: "Bathroom",
           profile_label: "M-WRG-S (-F)",
+          series: "m_wrg_s",
           filter_change_due: true,
           days_until_filter_change: 0,
           navigation_path: "room-slave-4",
         }),
         makeFilterMaintenanceItem({
+          unit_key: "slave_2",
           name: "Living",
           days_until_filter_change: 18,
           operating_hours: 1200,
           fan_motor_hours: 1100,
           operating_hours_entity_id: "sensor.h1",
+          check_acknowledged: true,
+          check_recommended: false,
+          last_changed_at: "2026-06-15T10:00:00+00:00",
+          last_change_source: "auto_detected",
+          last_change_article_number: "200335 + 200267",
+          last_change_entity_id: "sensor.living_last_change",
         }),
         makeFilterMaintenanceItem({
+          unit_key: "slave_3",
           name: "Bedroom",
           profile_label: "M-WRG-II (-F)",
+          series: "m_wrg_ii",
           days_until_filter_change: 140,
+          check_recommended: true,
+          check_acknowledged: false,
+          heating_season_hint: true,
+          history: [
+            makeFilterHistoryEntry({
+              changed_at: "2026-06-15T10:00:00+00:00",
+              source: "auto_detected",
+              previous_remaining_days: 12,
+              new_remaining_days: 365,
+              article_number: "200335 + 200267",
+              note: "Both filters replaced before winter",
+            }),
+          ],
           navigation_path: "room-slave-3",
         }),
       ],
@@ -1809,18 +1859,19 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
         );
       }
 
-      // 2. Filter maintenance bars: .due, .soon, and .ok >= 3.0:1 against .fm-bar-track + link/name text
+      // 2. Filter maintenance bars, half-year check callout, heating-season tip, row history/form, and Meltem reference guide
       await withMountedCard<MeltemFilterMaintenanceCard>(
         {
           tag: "mv-browser-filter-maintenance-card",
           width: 1280,
-          hostWidth: 480,
+          height: 1800,
+          hostWidth: 520,
           dark,
           config: { show_header: true },
           hass: makeBrowserHass(contrastFilterPayload, "en"),
-          waitForSelector: ".fm-bar-fill.soon",
+          waitForSelector: ".fm-check-callout",
         },
-        (fm) => {
+        async (fm) => {
           const root = requireShadowRoot(fm.card, `${mode} filter_maintenance`);
           for (const urgency of ["due", "soon", "ok"] as const) {
             const fill = queryRequired(
@@ -1835,9 +1886,132 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
               fm.haCard,
             );
           }
-          for (const selector of [".fm-filter-name-btn", ".fm-meta-link"] as const) {
+          for (const selector of [
+            ".fm-filter-name-btn",
+            ".fm-meta-link",
+            ".fm-meta-last-change",
+            ".fm-checked-badge",
+            ".fm-check-callout-title",
+            ".fm-check-callout-hint",
+            ".fm-ack-btn",
+            ".fm-season-tip",
+            ".fm-guide-summary",
+          ] as const) {
             const el = queryRequired(root, selector, `${mode} filter_maintenance`);
             assertTextContrast(el, fm.cardBg, `${mode} ${selector}`, fm.haCard);
+          }
+
+          // Icons inside check callout, ack button, checked badge, season tip, and guide summary >= 3.0:1
+          for (const [containerSel, iconSel] of [
+            [".fm-check-callout", ".fm-check-callout-icon"],
+            [".fm-ack-btn", "ha-icon"],
+            [".fm-checked-badge", "ha-icon"],
+            [".fm-season-tip", "ha-icon"],
+            [".fm-guide-summary", ".fm-guide-icon"],
+          ] as const) {
+            const container = queryRequired(root, containerSel, `${mode} filter_maintenance`);
+            const icon = queryRequired(container, iconSel, `${mode} filter_maintenance`);
+            expect(
+              contrastRatio(
+                renderedForeground(icon, fm.cardBg, fm.haCard),
+                renderedBackground(container, fm.cardBg, fm.haCard),
+              ),
+              `${mode} ${containerSel} ${iconSel}`,
+            ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+          }
+
+          // Expand row history with entry + admin log form and verify all text, inputs, chips, and submit button
+          const historyDetails = Array.from(
+            root.querySelectorAll<HTMLDetailsElement>("details.fm-row-history"),
+          ).find((d) => d.querySelector(".fm-history-item") !== null);
+          expect(
+            historyDetails,
+            `${mode} filter_maintenance history details with entry`,
+          ).toBeDefined();
+          if (historyDetails) {
+            const historySummary = queryRequired(
+              historyDetails,
+              "summary.fm-row-history-summary",
+              `${mode} filter_maintenance`,
+            );
+            assertTextContrast(
+              historySummary,
+              fm.cardBg,
+              `${mode} .fm-row-history-summary`,
+              fm.haCard,
+            );
+            historySummary.click();
+            await fm.card.updateComplete;
+
+            for (const selector of [
+              ".fm-history-date",
+              ".fm-history-item .fm-source-tag",
+              ".fm-history-jump",
+              ".fm-history-item .fm-article-code",
+              ".fm-history-note",
+              ".fm-log-form-heading",
+              ".fm-quick-article-btn",
+              ".fm-form-label",
+              ".fm-form-checkbox-label",
+              ".fm-form-submit",
+            ] as const) {
+              const el = queryRequired(historyDetails, selector, `${mode} filter_maintenance`);
+              assertTextContrast(el, fm.cardBg, `${mode} ${selector}`, fm.haCard);
+            }
+
+            const articleInput = queryRequired<HTMLInputElement>(
+              historyDetails,
+              'input.fm-form-input[name="article_number"]',
+              `${mode} filter_maintenance`,
+            );
+            articleInput.value = "200335 + 200267";
+            articleInput.dispatchEvent(new Event("input", { bubbles: true }));
+            await fm.card.updateComplete;
+            assertTextContrast(articleInput, fm.cardBg, `${mode} .fm-form-input text`, fm.haCard);
+            const inputBorder = renderedBorderColor(
+              articleInput,
+              getComputedStyle(articleInput).borderTopColor,
+              fm.cardBg,
+              fm.haCard,
+            );
+            expect(
+              contrastRatio(inputBorder, renderedBackdrop(articleInput, fm.cardBg, fm.haCard)),
+              `${mode} .fm-form-input border`,
+            ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+          }
+
+          // Expand Meltem reference guide footer and verify headings, bullets, filter badges, and end-disc labels/dots
+          const guideDetails = queryRequired<HTMLDetailsElement>(
+            root,
+            "details.fm-guide-disclosure",
+            `${mode} filter_maintenance`,
+          );
+          queryRequired<HTMLElement>(
+            guideDetails,
+            "summary.fm-guide-summary",
+            `${mode} filter_maintenance`,
+          ).click();
+          await fm.card.updateComplete;
+
+          for (const selector of [
+            ".fm-guide-subheading",
+            ".fm-guide-bullets li",
+            ".fm-ref-filter-item .fm-article-code",
+            ".fm-ref-filter-type",
+            ".fm-ref-filter-class",
+            ".fm-ref-tag",
+            ".fm-ref-badge.is-standard",
+            ".fm-ref-badge:not(.is-standard)",
+            ".fm-disc-indicator",
+            ".fm-ref-filter-note",
+          ] as const) {
+            const el = queryRequired(guideDetails, selector, `${mode} filter_maintenance guide`);
+            assertTextContrast(el, fm.cardBg, `${mode} guide ${selector}`, fm.haCard);
+          }
+
+          for (const discSel of [".fm-disc-dot.is-turquoise", ".fm-disc-dot.is-yellow"] as const) {
+            const dot = queryRequired(guideDetails, discSel, `${mode} filter_maintenance guide`);
+            assertBoxContrastAgainstBackdrop(dot, fm.cardBg, `${mode} guide ${discSel}`, fm.haCard);
           }
         },
       );

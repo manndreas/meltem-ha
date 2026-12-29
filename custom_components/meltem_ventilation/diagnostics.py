@@ -18,6 +18,7 @@ from . import read_health
 from .coercion import opt_finite_round, opt_str
 from .const import CONF_CONNECTION_TYPE, CONF_HOST, CONF_PORT, CONNECTION_SERIAL
 from .cumulative_diagnostics import CumulativeDiagnostics
+from .filter_maintenance import FilterMaintenanceStore
 from .gateway_connection import SerialGatewayConnection, gateway_connection_from_data
 from .models import (
     MeltemIntegrationConfigEntry,
@@ -446,10 +447,17 @@ def _snapshot_coordinator(
         if isinstance(self_test_runner, SelfTestRunner)
         else None
     )
+    filter_maintenance_store = getattr(coordinator, "filter_maintenance", None)
+    filter_maintenance_snapshot = (
+        filter_maintenance_store.diagnostics()
+        if isinstance(filter_maintenance_store, FilterMaintenanceStore)
+        else None
+    )
     building_physics = _building_physics_diagnostics(coordinator)
     last_job_error = coordinator.last_job_error
     return {
         "building_physics": building_physics,
+        "filter_maintenance": filter_maintenance_snapshot,
         "last_update_success": coordinator.last_update_success,
         "next_poll_delay_seconds": opt_finite_round(coordinator.next_poll_delay, 3),
         "poll_scheduled": coordinator.poll_scheduled,

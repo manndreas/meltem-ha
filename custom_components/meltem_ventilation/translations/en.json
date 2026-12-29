@@ -46,6 +46,13 @@
         "high": "High thermal insulation (from 1995 / WSchV 95, f_WS = 0.30)",
         "low": "Low thermal insulation (older building, f_WS = 0.40)"
       }
+    },
+    "filter_check_mode": {
+      "options": {
+        "off": "Off (unit countdown only)",
+        "half_year": "Half-yearly (182 days remaining, DIN 1946-6)",
+        "custom": "Custom threshold"
+      }
     }
   },
   "config": {
@@ -163,12 +170,27 @@
     "step": {
       "init": {
         "title": "Configure Meltem Modbus",
-        "description": "Choose whether to change the request rate, adjust dashboard settings, configure building physics and the DIN 1946-6 ventilation concept, or scan the gateway for new, moved, or removed units. To change the profile of a single unit, use **Change profile** on that unit.",
+        "description": "Choose whether to change the request rate, adjust dashboard settings, configure building physics and the DIN 1946-6 ventilation concept, configure filter maintenance reminders, or scan the gateway for new, moved, or removed units. To change the profile of a single unit, use **Change profile** on that unit.",
         "menu_options": {
           "edit_request_rate": "Change request rate",
           "dashboard_settings": "Dashboard settings",
           "building_physics": "Building physics & ventilation concept",
+          "maintenance_settings": "Filter maintenance & reminders",
           "rescan_units": "Rescan gateway units"
+        }
+      },
+      "maintenance_settings": {
+        "title": "Filter maintenance & reminders",
+        "description": "Configure optional intermediate filter inspection reminders and seasonal pre-heating-season hints. Changes apply immediately without restarting the Modbus connection.",
+        "data": {
+          "filter_check_mode": "Filter inspection reminder",
+          "filter_check_days": "Custom reminder threshold",
+          "filter_heating_season_hint": "Pre-heating-season hint"
+        },
+        "data_description": {
+          "filter_check_mode": "Choose whether to recommend an intermediate filter check based on DIN 1946-6 (half-yearly at 182 days remaining), a custom threshold, or disable reminders.",
+          "filter_check_days": "Remaining filter days at or below which a filter inspection is recommended when using the custom reminder mode (30–330 days).",
+          "filter_heating_season_hint": "Show an autumn hint (September–October) when a filter replacement falls into the winter heating season."
         }
       },
       "building_physics": {
@@ -378,12 +400,36 @@
           "name": "For at least"
         }
       }
+    },
+    "filter_check_recommended": {
+      "name": "Filter check recommended",
+      "description": "Triggers when one or more selected Meltem units (by device, area, or “Filter check recommended” entity) recommend an intermediate filter inspection.",
+      "fields": {
+        "behavior": {
+          "name": "Trigger when"
+        },
+        "for": {
+          "name": "For at least"
+        }
+      }
     }
   },
   "conditions": {
     "filter_change_due": {
       "name": "Filter change due",
       "description": "Checks whether one or more selected Meltem units (by device, area, or “Filter change due” entity) report a filter change due.",
+      "fields": {
+        "behavior": {
+          "name": "Condition passes if"
+        },
+        "for": {
+          "name": "For at least"
+        }
+      }
+    },
+    "filter_check_recommended": {
+      "name": "Filter check recommended",
+      "description": "Checks whether one or more selected Meltem units (by device, area, or “Filter check recommended” entity) recommend an intermediate filter inspection.",
       "fields": {
         "behavior": {
           "name": "Condition passes if"
@@ -469,6 +515,9 @@
       },
       "days_until_filter_change": {
         "name": "Days until filter change"
+      },
+      "last_filter_change": {
+        "name": "Last filter change"
       },
       "operating_hours": {
         "name": "Operating hours"
@@ -576,6 +625,9 @@
       },
       "filter_change_due": {
         "name": "Filter change due"
+      },
+      "filter_check_recommended": {
+        "name": "Filter check recommended"
       },
       "dehumidification_possible": {
         "name": "Dehumidification possible"
@@ -750,6 +802,42 @@
           "description": "Optional Meltem unit to test. Omit to test all configured units sequentially (YAML calls also accept a unit name or unit key)."
         }
       }
+    },
+    "acknowledge_filter_check": {
+      "name": "Acknowledge filter check",
+      "description": "Acknowledges the current intermediate filter inspection reminder for one Meltem unit until the next filter reset or replacement.",
+      "fields": {
+        "unit": {
+          "name": "Unit",
+          "description": "Meltem unit whose filter inspection reminder should be acknowledged (YAML calls also accept a unit name or unit key)."
+        }
+      }
+    },
+    "log_filter_change": {
+      "name": "Log filter change",
+      "description": "Records a filter replacement in the unit's maintenance history or annotates the most recent entry with an article number and note.",
+      "fields": {
+        "unit": {
+          "name": "Unit",
+          "description": "Meltem unit for which to record the filter change (YAML calls also accept a unit name or unit key)."
+        },
+        "changed_at": {
+          "name": "Changed at",
+          "description": "Optional ISO-8601 date or timestamp of the filter change (defaults to the current time)."
+        },
+        "article_number": {
+          "name": "Article number",
+          "description": "Optional Meltem filter article number (e.g. 200335 or 200095)."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Optional short note about the filter change (at most 200 characters)."
+        },
+        "annotate_latest": {
+          "name": "Annotate latest entry",
+          "description": "Update the article number and note of the most recent history entry instead of adding a new entry."
+        }
+      }
     }
   },
   "exceptions": {
@@ -794,6 +882,9 @@
     },
     "self_test_already_running": {
       "message": "A unit self-test is already running for this gateway. Wait for it to finish or cancel it first."
+    },
+    "invalid_changed_at": {
+      "message": "Invalid filter change date or timestamp: {value}. Use an ISO-8601 date or datetime."
     }
   },
   "issues": {

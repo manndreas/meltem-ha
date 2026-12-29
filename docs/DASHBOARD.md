@@ -331,15 +331,37 @@ default_expand_curves: false
 
 ### `custom:meltem-filter-maintenance-card`
 
-Resident-focused filter replacement card without Modbus or admin clutter:
-header urgency summary (*All OK* / *due soon* / *due*), urgency-sorted
-remaining-life bars (`100 %` fresh → `0 %` due, `≤ 30 d` warning, healthy) with
-2-line healthy readouts (days left + estimated due date), automatic hiding of
-uniform profile badges when all units share the same model/profile, strictly
-opt-in device and fan-motor operating hours, and one-tap `more-info` drill-down
-(or room subview navigation when `room_navigation_enabled: true`). Shown in the
-**System** tab and designed to drop cleanly into any general Home Assistant
-maintenance dashboard.
+Resident-focused filter replacement and maintenance card without Modbus or
+admin clutter:
+
+- **Urgency-sorted countdowns & reminders:** header urgency summary (*All OK* /
+  *check recommended* / *due soon* / *due*), remaining-life bars (`100 %` fresh
+  → `0 %` due, `≤ 30 d` warning, healthy) with 2-line healthy readouts (days
+  left + estimated due date), DIN 1946-6 half-year check reminders (default
+  `≤ 182` days remaining, configurable under **Configure** → **Filter
+  maintenance & reminders**) with one-tap admin acknowledgement, optional
+  autumn pre-heating-season tips (September–October when replacement falls into
+  winter), automatic hiding of uniform profile badges when all units share the
+  same model/profile, strictly opt-in device and fan-motor operating hours, and
+  one-tap `more-info` drill-down (or room subview navigation when
+  `room_navigation_enabled: true`).
+- **Maintenance history & admin logging:** automatically records filter
+  replacements when a unit's `41027` countdown resets (showing the last change
+  date and per-unit history) and lets Home Assistant administrators log a
+  manual replacement or annotate the latest entry with series-matched
+  quick-pick Meltem article numbers and optional notes.
+- **Series-aware Meltem reference guide (collapsed by default):** shows only
+  the Meltem series actually configured in your installation (`M-WRG-II` and/or
+  `M-WRG-S / M-WRG-K`), listing permitted filter article numbers, filter
+  classes, recommended kits, DIN 1946-6 / annual replacement intervals, and
+  practical safety rules — explicitly noting that disposable fine filters must
+  not be washed or vacuumed (always replace outdoor and extract filters
+  together), that the unit must be switched off before changing cartridges (on
+  `M-WRG-S`, open flaps block removal while powered), and that `M-WRG-S` heat
+  exchangers must not be vacuumed.
+
+Shown in the **System** tab and designed to drop cleanly into any general Home
+Assistant maintenance dashboard.
 
 ```yaml
 type: custom:meltem-filter-maintenance-card

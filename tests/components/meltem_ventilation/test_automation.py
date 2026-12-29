@@ -42,11 +42,14 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from custom_components.meltem_ventilation.automation import (
     FILTER_CHANGE_DUE_DOMAIN_SPECS,
     FILTER_CHANGE_DUE_ENTITY_KEY,
+    FILTER_CHECK_RECOMMENDED_ENTITY_KEY,
     filter_change_due_entities,
+    filter_check_recommended_entities,
 )
 from custom_components.meltem_ventilation.condition import (
     CONDITIONS,
     FilterChangeDueCondition,
+    FilterCheckRecommendedCondition,
     async_get_conditions,
 )
 from custom_components.meltem_ventilation.const import (
@@ -63,6 +66,7 @@ from custom_components.meltem_ventilation.identifiers import (
 from custom_components.meltem_ventilation.trigger import (
     TRIGGERS,
     FilterChangeDueTrigger,
+    FilterCheckRecommendedTrigger,
     async_get_triggers,
 )
 from custom_components.meltem_ventilation.units import unit_subentry_data
@@ -70,6 +74,7 @@ from tests._paths import REPO_ROOT
 
 _COMPONENT_DIR: Final = REPO_ROOT / "custom_components" / "meltem_ventilation"
 _FILTER_CHANGE_DUE_KEY: Final = f"{DOMAIN}.{FILTER_CHANGE_DUE_ENTITY_KEY}"
+_FILTER_CHECK_RECOMMENDED_KEY: Final = f"{DOMAIN}.{FILTER_CHECK_RECOMMENDED_ENTITY_KEY}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -276,10 +281,12 @@ class TestPurposeSpecificAutomation:
 
         domain_prefix = f"{DOMAIN}."
         assert {k for k in trigger_descriptions if k.startswith(domain_prefix)} == {
-            _FILTER_CHANGE_DUE_KEY
+            _FILTER_CHANGE_DUE_KEY,
+            _FILTER_CHECK_RECOMMENDED_KEY,
         }
         assert {k for k in condition_descriptions if k.startswith(domain_prefix)} == {
-            _FILTER_CHANGE_DUE_KEY
+            _FILTER_CHANGE_DUE_KEY,
+            _FILTER_CHECK_RECOMMENDED_KEY,
         }
         assert trigger_descriptions[_FILTER_CHANGE_DUE_KEY] == {
             "target": expected_target,
@@ -303,6 +310,37 @@ class TestPurposeSpecificAutomation:
                 "for": expected_duration_field,
             },
         }
+        expected_check_target = {
+            "entity": [
+                {
+                    "integration": DOMAIN,
+                    "domain": [BINARY_SENSOR_DOMAIN],
+                }
+            ],
+            "primary_entities_only": False,
+        }
+        assert trigger_descriptions[_FILTER_CHECK_RECOMMENDED_KEY] == {
+            "target": expected_check_target,
+            "fields": {
+                "behavior": {
+                    "required": True,
+                    "default": "each",
+                    "selector": {"automation_behavior": {"mode": "trigger"}},
+                },
+                "for": expected_duration_field,
+            },
+        }
+        assert condition_descriptions[_FILTER_CHECK_RECOMMENDED_KEY] == {
+            "target": expected_check_target,
+            "fields": {
+                "behavior": {
+                    "required": True,
+                    "default": "any",
+                    "selector": {"automation_behavior": {"mode": "condition"}},
+                },
+                "for": expected_duration_field,
+            },
+        }
 
     async def test_conditions_registry_is_immutable_and_returns_defensive_copy(
         self, hass: HomeAssistant
@@ -310,17 +348,22 @@ class TestPurposeSpecificAutomation:
         conditions_yaml = yaml.safe_load(
             (_COMPONENT_DIR / "conditions.yaml").read_text(encoding="utf-8")
         )
+        expected_conditions = {
+            FILTER_CHANGE_DUE_ENTITY_KEY: FilterChangeDueCondition,
+            FILTER_CHECK_RECOMMENDED_ENTITY_KEY: FilterCheckRecommendedCondition,
+        }
         assert isinstance(CONDITIONS, MappingProxyType)
-        assert dict(CONDITIONS) == {FILTER_CHANGE_DUE_ENTITY_KEY: FilterChangeDueCondition}
+        assert dict(CONDITIONS) == expected_conditions
         assert set(CONDITIONS) == set(conditions_yaml)
         assert is_callback(FilterChangeDueCondition.entity_filter)
+        assert is_callback(FilterCheckRecommendedCondition.entity_filter)
 
         first = await async_get_conditions(hass)
-        assert first == {FILTER_CHANGE_DUE_ENTITY_KEY: FilterChangeDueCondition}
+        assert first == expected_conditions
         first.clear()
 
         second = await async_get_conditions(hass)
-        assert second == {FILTER_CHANGE_DUE_ENTITY_KEY: FilterChangeDueCondition}
+        assert second == expected_conditions
 
     async def test_triggers_registry_is_immutable_and_returns_defensive_copy(
         self, hass: HomeAssistant
@@ -328,17 +371,22 @@ class TestPurposeSpecificAutomation:
         triggers_yaml = yaml.safe_load(
             (_COMPONENT_DIR / "triggers.yaml").read_text(encoding="utf-8")
         )
+        expected_triggers = {
+            FILTER_CHANGE_DUE_ENTITY_KEY: FilterChangeDueTrigger,
+            FILTER_CHECK_RECOMMENDED_ENTITY_KEY: FilterCheckRecommendedTrigger,
+        }
         assert isinstance(TRIGGERS, MappingProxyType)
-        assert dict(TRIGGERS) == {FILTER_CHANGE_DUE_ENTITY_KEY: FilterChangeDueTrigger}
+        assert dict(TRIGGERS) == expected_triggers
         assert set(TRIGGERS) == set(triggers_yaml)
         assert is_callback(FilterChangeDueTrigger.entity_filter)
+        assert is_callback(FilterCheckRecommendedTrigger.entity_filter)
 
         first = await async_get_triggers(hass)
-        assert first == {FILTER_CHANGE_DUE_ENTITY_KEY: FilterChangeDueTrigger}
+        assert first == expected_triggers
         first.clear()
 
         second = await async_get_triggers(hass)
-        assert second == {FILTER_CHANGE_DUE_ENTITY_KEY: FilterChangeDueTrigger}
+        assert second == expected_triggers
 
     def test_trigger_and_condition_match_filter_due_state(self, hass: HomeAssistant) -> None:
         entity_id = "binary_sensor.living_room_filter_change_due"
@@ -1063,3 +1111,76 @@ class TestPurposeSpecificAutomation:
             async_fire_time_changed(hass)
             await hass.async_block_till_done()
             assert len(living.calls) == 1
+
+    async def test_filter_check_recommended_trigger_and_condition_isolation(
+        self, hass: HomeAssistant
+    ) -> None:
+        assert is_callback(filter_check_recommended_entities)
+        setup = _create_two_unit_filter_setup(hass)
+        ent_reg = er.async_get(hass)
+        entry = hass.config_entries.async_entries(DOMAIN)[0]
+        living_subentry = next(
+            sub.subentry_id for sub in entry.subentries.values() if sub.title == "Living Room"
+        )
+        living_check = ent_reg.async_get_or_create(
+            BINARY_SENSOR_DOMAIN,
+            DOMAIN,
+            room_entity_unique_id(entry.entry_id, "unit_1", FILTER_CHECK_RECOMMENDED_ENTITY_KEY),
+            config_entry=entry,
+            config_subentry_id=living_subentry,
+            device_id=setup.living_device_id,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            translation_key=FILTER_CHECK_RECOMMENDED_ENTITY_KEY,
+        )
+
+        # Sibling filter_change_due and error_status must not match filter_check_recommended.
+        candidates = {
+            living_check.entity_id,
+            setup.living_filter_entity_id,
+            setup.living_error_entity_id,
+        }
+        assert filter_check_recommended_entities(hass, candidates) == {living_check.entity_id}
+        assert filter_change_due_entities(hass, candidates) == {setup.living_filter_entity_id}
+
+        hass.states.async_set(setup.living_filter_entity_id, STATE_ON)
+        hass.states.async_set(living_check.entity_id, STATE_OFF)
+
+        condition = FilterCheckRecommendedCondition(
+            hass,
+            ConditionConfig(
+                target={"device_id": [setup.living_device_id]},
+                options={"behavior": "any"},
+            ),
+        )
+        await condition.async_setup()
+        calls: list[dict[str, Any]] = []
+
+        async def _action(run_variables: dict[str, Any], context: Context | None = None) -> None:
+            calls.append(run_variables)
+
+        trigger = FilterCheckRecommendedTrigger(
+            hass,
+            TriggerConfig(
+                key=_FILTER_CHECK_RECOMMENDED_KEY,
+                target={"device_id": [setup.living_device_id]},
+                options={"behavior": "each"},
+            ),
+        )
+        unsub = await trigger.async_attach_action(
+            _action, lambda payload, desc: {**payload, "description": desc}
+        )
+        try:
+            assert condition.async_check() is False
+            hass.states.async_set(living_check.entity_id, STATE_ON)
+            await hass.async_block_till_done()
+            assert condition.async_check() is True
+            assert [c["entity_id"] for c in calls] == [living_check.entity_id]
+
+            # Disabling the entity excludes it from matching.
+            ent_reg.async_update_entity(
+                living_check.entity_id, disabled_by=er.RegistryEntryDisabler.USER
+            )
+            assert filter_check_recommended_entities(hass, candidates) == set()
+        finally:
+            unsub()
+            condition.async_unload()

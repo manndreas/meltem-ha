@@ -23,6 +23,7 @@ from custom_components.meltem_ventilation import const, platforms
 from custom_components.meltem_ventilation.binary_sensor import (
     BINARY_SENSOR_DESCRIPTIONS,
     DATA_HEALTH_DESCRIPTION,
+    FILTER_CHECK_RECOMMENDED_DESCRIPTION,
     GATEWAY_CONNECTIVITY_DESCRIPTION,
     ROOM_CONNECTIVITY_DESCRIPTION,
     MeltemBinarySensorDescription,
@@ -46,6 +47,7 @@ from custom_components.meltem_ventilation.sensor import (
     GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS,
     GATEWAY_DIN_COVERAGE_DESCRIPTION,
     GATEWAY_SENSOR_DESCRIPTIONS,
+    LAST_FILTER_CHANGE_DESCRIPTION,
     MODBUS_DEVICE_PATH_DESCRIPTION,
     MODBUS_SLAVE_ID_DESCRIPTION,
     MOLD_RISK_DESCRIPTION,
@@ -68,6 +70,7 @@ _ROOM_SENSOR_DESCRIPTIONS: tuple[SensorEntityDescription, ...] = (
     AIR_CHANGE_RATE_DESCRIPTION,
     *THERMAL_ENERGY_DESCRIPTIONS,
     *ROOM_DIAGNOSTIC_DESCRIPTIONS,
+    LAST_FILTER_CHANGE_DESCRIPTION,
     MODBUS_SLAVE_ID_DESCRIPTION,
     APP_SETUP_CODE_DESCRIPTION,
 )
@@ -81,6 +84,7 @@ _GATEWAY_SENSOR_DESCRIPTIONS: tuple[SensorEntityDescription, ...] = (
 )
 _ROOM_BINARY_SENSOR_DESCRIPTIONS: tuple[BinarySensorEntityDescription, ...] = (
     *BINARY_SENSOR_DESCRIPTIONS,
+    FILTER_CHECK_RECOMMENDED_DESCRIPTION,
     ROOM_CONNECTIVITY_DESCRIPTION,
     DATA_HEALTH_DESCRIPTION,
 )
@@ -532,6 +536,7 @@ class TestDescriptionMetadata:
                 SensorStateClass.MEASUREMENT,
             ),
             ("last_successful_update", SensorDeviceClass.TIMESTAMP, None),
+            ("last_filter_change", SensorDeviceClass.TIMESTAMP, None),
         ],
     )
     def test_sensor_device_and_state_class(
@@ -592,6 +597,8 @@ class TestDescriptionMetadata:
             ("error_status", None),
             ("frost_protection_active", None),
             ("filter_change_due", EntityCategory.DIAGNOSTIC),
+            ("filter_check_recommended", EntityCategory.DIAGNOSTIC),
+            ("last_filter_change", EntityCategory.DIAGNOSTIC),
         ],
     )
     def test_entity_category(self, key: str, entity_category: EntityCategory | None) -> None:

@@ -9,29 +9,41 @@ from typing import cast
 from unittest.mock import MagicMock, patch
 
 import pytest
+from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.meltem_ventilation.binary_sensor import (
     BINARY_SENSOR_DESCRIPTIONS,
     DATA_HEALTH_DESCRIPTION,
+    FILTER_CHECK_RECOMMENDED_DESCRIPTION,
     GATEWAY_CONNECTIVITY_DESCRIPTION,
     PARALLEL_UPDATES,
     ROOM_CONNECTIVITY_DESCRIPTION,
     MeltemBinarySensorEntity,
     MeltemDataHealthBinarySensor,
+    MeltemFilterCheckRecommendedBinarySensor,
     MeltemGatewayConnectivitySensor,
     MeltemRoomConnectivitySensor,
     async_setup_entry,
 )
 from custom_components.meltem_ventilation.const import (
+    CONF_PORT,
     DOMAIN,
     GATEWAY_NAME,
     GATEWAY_SILENT_AFTER_SECONDS,
     READ_GROUP_ENTITY_KEYS,
+)
+from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
+from custom_components.meltem_ventilation.filter_maintenance import (
+    CONF_FILTER_CHECK_DAYS,
+    CONF_FILTER_CHECK_MODE,
+    CONF_FILTER_HEATING_SEASON_HINT,
+    FilterMaintenanceStore,
 )
 from custom_components.meltem_ventilation.models import (
     MeltemIntegrationConfigEntry,
@@ -39,7 +51,7 @@ from custom_components.meltem_ventilation.models import (
     RoomState,
 )
 
-from .common import TEST_ENTRY_ID, FakeCoordinatorClient, mock_coordinator
+from .common import TEST_ENTRY_ID, FakeCoordinatorClient, mock_coordinator, with_fresh_read_groups
 
 # ---------------------------------------------------------------------------
 #  Helpers
@@ -279,6 +291,10 @@ class TestBinarySensorEntityCreation:
                 )
             ),
             (MeltemDataHealthBinarySensor, f"{DOMAIN}_{TEST_ENTRY_ID}_unit_1_data_health"),
+            (
+                MeltemFilterCheckRecommendedBinarySensor,
+                f"{DOMAIN}_{TEST_ENTRY_ID}_unit_1_filter_check_recommended",
+            ),
             (MeltemRoomConnectivitySensor, f"{DOMAIN}_{TEST_ENTRY_ID}_unit_1_connectivity"),
         ]
 
@@ -298,6 +314,10 @@ class TestBinarySensorEntityCreation:
                 )
             ),
             (MeltemDataHealthBinarySensor, f"{DOMAIN}_{TEST_ENTRY_ID}_unit_2_data_health"),
+            (
+                MeltemFilterCheckRecommendedBinarySensor,
+                f"{DOMAIN}_{TEST_ENTRY_ID}_unit_2_filter_check_recommended",
+            ),
             (MeltemRoomConnectivitySensor, f"{DOMAIN}_{TEST_ENTRY_ID}_unit_2_connectivity"),
         ]
 
@@ -623,3 +643,134 @@ class TestBinarySensorIsOn:
         coordinator.read_group_available.return_value = True
         coordinator.last_update_success = False
         assert entity.available is False
+
+
+class TestFilterCheckRecommendedBinarySensor:
+    async def test_filter_check_recommended_lifecycle_options_and_reset(
+        self, hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    ) -> None:
+        freezer.move_to("2026-10-10T10:00:00+00:00")
+        entry = MockConfigEntry(domain=DOMAIN, data={CONF_PORT: "/dev/ttyACM0"})
+        entry.add_to_hass(hass)
+        store = await FilterMaintenanceStore.async_create(hass, entry.entry_id)
+        coordinator = MeltemDataUpdateCoordinator(
+            hass,
+            config_entry=entry,
+            client=FakeCoordinatorClient(),
+            rooms=[_ROOM],
+            max_requests_per_second=4.0,
+            filter_maintenance=store,
+        )
+        entity = MeltemFilterCheckRecommendedBinarySensor(coordinator, _ROOM)
+        entity.hass = hass
+
+        assert entity.entity_description is FILTER_CHECK_RECOMMENDED_DESCRIPTION
+        assert entity.unique_id == f"{DOMAIN}_{entry.entry_id}_unit_1_filter_check_recommended"
+        assert entity.translation_key == "filter_check_recommended"
+        assert entity.device_class is None
+        assert entity.entity_category is EntityCategory.DIAGNOSTIC
+        assert entity.entity_registry_enabled_default is False
+        assert entity._unrecorded_attributes == frozenset(
+            {"acknowledged", "threshold_days", "heating_season_hint"}
+        )
+
+        try:
+            with patch.object(entity, "async_write_ha_state") as write_state:
+                await entity.async_added_to_hass()
+
+                # Before filter data arrives, entity is unavailable and is_on is None.
+                assert entity.available is False
+                assert entity.is_on is None
+
+                # Remaining 120 days in October (due in February) -> recommended & winter hint on.
+                coordinator.async_set_updated_data(
+                    {
+                        "unit_1": with_fresh_read_groups(
+                            RoomState(days_until_filter_change=120, filter_change_due=False),
+                            "filter",
+                        )
+                    }
+                )
+                assert entity.available is True
+                assert entity.is_on is True
+                assert entity.extra_state_attributes == {
+                    "acknowledged": False,
+                    "threshold_days": 182,
+                    "heating_season_hint": True,
+                }
+
+                # Acknowledging clears recommendation and triggers immediate state write.
+                write_state.reset_mock()
+                await coordinator.async_acknowledge_filter_check("unit_1")
+                assert write_state.call_count == 1
+                assert entity.is_on is False
+                assert entity.extra_state_attributes == {
+                    "acknowledged": True,
+                    "threshold_days": 182,
+                    "heating_season_hint": True,
+                }
+
+                # Physical filter reset (120 -> 360) auto-detects change and clears ack.
+                write_state.reset_mock()
+                coordinator.async_set_updated_data(
+                    {
+                        "unit_1": with_fresh_read_groups(
+                            RoomState(days_until_filter_change=360, filter_change_due=False),
+                            "filter",
+                        )
+                    }
+                )
+                assert write_state.call_count >= 1
+                assert entity.is_on is False
+                assert entity.extra_state_attributes == {
+                    "acknowledged": False,
+                    "threshold_days": 182,
+                    "heating_season_hint": False,
+                }
+                assert len(store.history("unit_1")) == 1
+                assert store.history("unit_1")[0].source == "auto_detected"
+
+                # Live options change (custom 250 days, hint off) updates without reload.
+                coordinator.async_set_updated_data(
+                    {
+                        "unit_1": with_fresh_read_groups(
+                            RoomState(days_until_filter_change=240, filter_change_due=False),
+                            "filter",
+                        )
+                    }
+                )
+                assert entity.is_on is False
+                write_state.reset_mock()
+                hass.config_entries.async_update_entry(
+                    entry,
+                    options={
+                        CONF_FILTER_CHECK_MODE: "custom",
+                        CONF_FILTER_CHECK_DAYS: 250,
+                        CONF_FILTER_HEATING_SEASON_HINT: False,
+                    },
+                )
+                coordinator.refresh_filter_maintenance_options()
+                assert write_state.call_count == 1
+                assert entity.is_on is True
+                assert entity.extra_state_attributes == {
+                    "acknowledged": False,
+                    "threshold_days": 250,
+                    "heating_season_hint": False,
+                }
+
+                # Mode "off" disables recommendation completely.
+                hass.config_entries.async_update_entry(
+                    entry,
+                    options={
+                        CONF_FILTER_CHECK_MODE: "off",
+                        CONF_FILTER_CHECK_DAYS: 250,
+                        CONF_FILTER_HEATING_SEASON_HINT: False,
+                    },
+                )
+                coordinator.refresh_filter_maintenance_options()
+                assert entity.is_on is False
+                assert entity.extra_state_attributes["threshold_days"] is None
+        finally:
+            while entity._on_remove:
+                entity._on_remove.pop()()
+            await coordinator.async_shutdown()

@@ -1,8 +1,13 @@
 /**
- * Pure urgency-classification and formatting helpers for `custom:meltem-filter-maintenance-card`.
+ * Pure urgency-classification, validation, and formatting helpers for
+ * `custom:meltem-filter-maintenance-card`.
  */
 
-import type { FilterMaintenanceItemPayload } from "../../generated/ws_types.ts";
+import type {
+  FilterMaintenanceItemPayload,
+  FilterReferenceGuidePayload,
+  UnitSeriesKind,
+} from "../../generated/ws_types.ts";
 import { formatDateTime, formatDecimal } from "../../shared/format.ts";
 import type { IconBadgeTone } from "../chrome.ts";
 
@@ -10,6 +15,8 @@ import type { IconBadgeTone } from "../chrome.ts";
 const _FILTER_SCALE_DAYS = 365;
 const _FILTER_WARN_DAYS = 30;
 const _MS_PER_DAY = 86_400_000;
+const _CONTROL_CHAR_RE = /\p{Cc}/u;
+
 const _SAME_YEAR_DATE_OPTS: Readonly<Intl.DateTimeFormatOptions> = {
   month: "short",
   day: "numeric",
@@ -21,16 +28,35 @@ const _CROSS_YEAR_DATE_OPTS: Readonly<Intl.DateTimeFormatOptions> = {
 };
 
 export const HOURS_PER_YEAR = 8_760;
+export const MAX_ARTICLE_NUMBER_LENGTH = 32;
+export const MAX_NOTE_LENGTH = 200;
 
 export type FilterUrgencyKind = "due" | "soon" | "ok" | "unavailable" | "unknown";
 
 export interface FilterSummaryCounts {
   readonly due: number;
   readonly soon: number;
+  readonly check: number;
   readonly ok: number;
   readonly unavailable: number;
   readonly unknown: number;
   readonly total: number;
+}
+
+export interface QuickArticleOption {
+  readonly value: string;
+  readonly label: string;
+  readonly isKit: boolean;
+}
+
+export type FilterFormValidationError =
+  "article_too_long" | "article_invalid_chars" | "note_too_long" | "note_invalid_chars";
+
+export interface FilterFormValidationResult {
+  readonly valid: boolean;
+  readonly articleNumber: string | null;
+  readonly note: string | null;
+  readonly error: FilterFormValidationError | null;
 }
 
 function _finiteDays(days: number | null | undefined): number | null {
@@ -64,17 +90,22 @@ export function filterBarPercent(item: Readonly<FilterMaintenanceItemPayload>): 
   return Math.round(remainingRatio * 100);
 }
 
-/** Count units in each filter urgency bucket across the maintenance list. */
+/** Count units in each filter urgency bucket (plus half-year check reminders) across the list. */
 export function summarizeFilters(
   filters: readonly Readonly<FilterMaintenanceItemPayload>[],
 ): FilterSummaryCounts {
   let due = 0;
   let soon = 0;
+  let check = 0;
   let ok = 0;
   let unavailable = 0;
   let unknown = 0;
   for (const item of filters) {
-    switch (filterUrgency(item)) {
+    const urgency = filterUrgency(item);
+    if (item.check_recommended === true && urgency !== "due") {
+      check += 1;
+    }
+    switch (urgency) {
       case "due":
         due += 1;
         break;
@@ -92,13 +123,14 @@ export function summarizeFilters(
         break;
     }
   }
-  return { due, soon, ok, unavailable, unknown, total: filters.length };
+  return { due, soon, check, ok, unavailable, unknown, total: filters.length };
 }
 
 /** Map aggregate filter urgency counts to the circular header icon badge tone. */
 export function filterBadgeTone(summary: FilterSummaryCounts): IconBadgeTone {
   if (summary.due > 0) return "error";
   if (summary.soon > 0) return "warn";
+  if (summary.check > 0) return "info";
   if (summary.total > 0 && summary.unavailable === summary.total) return "off";
   if (summary.unavailable > 0 || summary.unknown > 0) return "info";
   if (summary.ok > 0) return "primary";
@@ -155,4 +187,104 @@ export function formatEstimatedDueDate(
     crossesYear ? _CROSS_YEAR_DATE_OPTS : _SAME_YEAR_DATE_OPTS,
     lang,
   );
+}
+
+/** Format a recorded filter-change ISO timestamp into a concise locale date, or `null` when invalid. */
+export function formatFilterChangeDate(
+  iso: string | null | undefined,
+  lang: string | null | undefined,
+): string | null {
+  if (typeof iso !== "string") return null;
+  const trimmed = iso.trim();
+  if (!trimmed) return null;
+  const parsedMs = Date.parse(trimmed);
+  if (!Number.isFinite(parsedMs)) return null;
+  return formatDateTime(parsedMs, _CROSS_YEAR_DATE_OPTS, lang);
+}
+
+/** Find the matching Meltem reference guide entry for a unit series, or `null` if absent. */
+export function findSeriesGuide(
+  guides: readonly Readonly<FilterReferenceGuidePayload>[] | null | undefined,
+  series: UnitSeriesKind | string | null | undefined,
+): FilterReferenceGuidePayload | null {
+  if (!guides || guides.length === 0 || typeof series !== "string") return null;
+  const target = series.trim();
+  if (!target) return null;
+  for (const guide of guides) {
+    if (guide.series === target) {
+      return guide;
+    }
+  }
+  return null;
+}
+
+/**
+ * Build deduplicated quick-pick article options (standard kit first, followed
+ * by individual permitted filter articles) from a series reference guide.
+ */
+export function buildQuickArticleOptions(
+  guide: Readonly<FilterReferenceGuidePayload> | null | undefined,
+): QuickArticleOption[] {
+  if (!guide) return [];
+  const options: QuickArticleOption[] = [];
+  const seen = new Set<string>();
+
+  const kit = guide.recommended_kit_articles.trim();
+  if (kit) {
+    seen.add(kit);
+    options.push({ value: kit, label: kit, isKit: true });
+  }
+
+  for (const filter of guide.filters) {
+    const article = filter.article_number.trim();
+    if (!article || seen.has(article)) continue;
+    seen.add(article);
+    const type = filter.filter_type.trim();
+    options.push({
+      value: article,
+      label: type ? `${article} (${type})` : article,
+      isKit: false,
+    });
+  }
+
+  return options;
+}
+
+/** Validate and trim optional admin filter-change article number and note inputs. */
+export function validateFilterFormInput(
+  article: string | null | undefined,
+  note: string | null | undefined,
+): FilterFormValidationResult {
+  const rawArticle = typeof article === "string" ? article.trim() : "";
+  if (rawArticle && _CONTROL_CHAR_RE.test(rawArticle)) {
+    return { valid: false, articleNumber: null, note: null, error: "article_invalid_chars" };
+  }
+  if (rawArticle.length > MAX_ARTICLE_NUMBER_LENGTH) {
+    return { valid: false, articleNumber: null, note: null, error: "article_too_long" };
+  }
+
+  const rawNote = typeof note === "string" ? note.trim() : "";
+  if (rawNote && _CONTROL_CHAR_RE.test(rawNote)) {
+    return {
+      valid: false,
+      articleNumber: rawArticle || null,
+      note: null,
+      error: "note_invalid_chars",
+    };
+  }
+  if (rawNote.length > MAX_NOTE_LENGTH) {
+    return {
+      valid: false,
+      articleNumber: rawArticle || null,
+      note: null,
+      error: "note_too_long",
+    };
+  }
+
+  return {
+    valid: true,
+    articleNumber: rawArticle || null,
+    note: rawNote || null,
+    error: null,
+  };
 }

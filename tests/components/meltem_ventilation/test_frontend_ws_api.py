@@ -15,17 +15,20 @@ from homeassistant.components import websocket_api
 from homeassistant.components.websocket_api.const import DOMAIN as WS_DOMAIN
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import CoreState, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import DATA_DISPATCHER, async_dispatcher_connect
 from homeassistant.util import dt as dt_util
 
 from custom_components.meltem_ventilation.const import DOMAIN
+from custom_components.meltem_ventilation.filter_maintenance import FilterMaintenanceStore
 from custom_components.meltem_ventilation.frontend import (
     async_notify_frontend_update,
     subscriptions,
 )
 from custom_components.meltem_ventilation.frontend.const import (
     SIGNAL_FRONTEND_UPDATE,
+    WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
     WS_TYPE_CANCEL_SELF_TEST,
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CLIMATE_MATRIX,
@@ -33,6 +36,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_DASHBOARD_CONFIG,
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
+    WS_TYPE_LOG_FILTER_CHANGE,
     WS_TYPE_ROOM_OVERVIEW,
     WS_TYPE_START_SELF_TEST,
     WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
@@ -471,12 +475,6 @@ class TestSubscriptions:
         ("sub_cmd", "params", "state_update"),
         [
             pytest.param(
-                WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
-                {},
-                {"days_until_filter_change": 50},
-                id="filter-maintenance",
-            ),
-            pytest.param(
                 WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
                 {"scope": "house"},
                 {"supply_air_flow": 60, "extract_air_flow": 60},
@@ -621,6 +619,8 @@ class TestWsCommandsAndSchemas:
             WS_TYPE_DASHBOARD_CONFIG,
             WS_TYPE_START_SELF_TEST,
             WS_TYPE_CANCEL_SELF_TEST,
+            WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+            WS_TYPE_LOG_FILTER_CHANGE,
             WS_TYPE_HOUSE_OVERVIEW,
             WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
             WS_TYPE_ROOM_OVERVIEW,
@@ -652,7 +652,43 @@ class TestWsCommandsAndSchemas:
             WS_TYPE_DASHBOARD_CONFIG,
             WS_TYPE_START_SELF_TEST,
             WS_TYPE_CANCEL_SELF_TEST,
+            WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+            WS_TYPE_LOG_FILTER_CHANGE,
         }
+
+        ack_schema = ws_handlers[WS_TYPE_ACKNOWLEDGE_FILTER_CHECK][1]
+        assert (
+            ack_schema(
+                {
+                    "id": 1,
+                    "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+                    "unit": "slave_2",
+                    "entry_id": "e1",
+                }
+            )["type"]
+            == WS_TYPE_ACKNOWLEDGE_FILTER_CHECK
+        )
+        with pytest.raises(vol.Invalid):
+            ack_schema({"id": 1, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK})
+
+        log_schema = ws_handlers[WS_TYPE_LOG_FILTER_CHANGE][1]
+        assert (
+            log_schema(
+                {
+                    "id": 1,
+                    "type": WS_TYPE_LOG_FILTER_CHANGE,
+                    "unit": "slave_2",
+                    "entry_id": "e1",
+                    "changed_at": "2026-06-15",
+                    "article_number": "200335",
+                    "note": "Replaced",
+                    "annotate_latest": True,
+                }
+            )["type"]
+            == WS_TYPE_LOG_FILTER_CHANGE
+        )
+        with pytest.raises(vol.Invalid):
+            log_schema({"id": 1, "type": WS_TYPE_LOG_FILTER_CHANGE})
 
         start_schema = ws_handlers[WS_TYPE_START_SELF_TEST][1]
         assert (
@@ -1211,3 +1247,234 @@ class TestWsAdminGatingAndZeroModbus:
         assert client.clear_intensive_calls == []
         assert client.write_control_setting_calls == []
         assert client.write_external_input_calls == []
+
+    async def test_filter_maintenance_ws_action_handlers(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class _ErrorCapturingWsConnection(FakeWsConnection):
+            def __init__(self, *, is_admin: bool = True) -> None:
+                super().__init__(is_admin=is_admin)
+                self.errors: list[tuple[int, str, str]] = []
+
+            def send_error(self, msg_id: int, code: str, message: str) -> None:
+                self.errors.append((msg_id, code, message))
+
+        register_ws_commands(hass)
+        ack_handler, ack_schema = hass.data[WS_DOMAIN][WS_TYPE_ACKNOWLEDGE_FILTER_CHECK]
+        log_handler, log_schema = hass.data[WS_DOMAIN][WS_TYPE_LOG_FILTER_CHANGE]
+
+        # 1. Unloaded integration returns not_loaded cleanly.
+        admin_conn = _ErrorCapturingWsConnection(is_admin=True)
+        ack_handler(
+            hass,
+            admin_conn,
+            ack_schema({"id": 1, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK, "unit": "slave_2"}),
+        )
+        log_handler(
+            hass,
+            admin_conn,
+            log_schema({"id": 2, "type": WS_TYPE_LOG_FILTER_CHANGE, "unit": "slave_2"}),
+        )
+        await hass.async_block_till_done()
+        assert admin_conn.errors == [
+            (1, "not_loaded", "Meltem integration is not loaded"),
+            (2, "not_loaded", "Meltem integration is not loaded"),
+        ]
+
+        # 2. Loaded integration with a FilterMaintenanceStore.
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        living_state = with_fresh_read_groups(
+            RoomState(days_until_filter_change=140, filter_change_due=False),
+            "filter",
+        )
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living],
+            states={"slave_2": living_state},
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+        store = await FilterMaintenanceStore.async_create(hass, entry.entry_id)
+        coord.filter_maintenance = store
+
+        # Non-admin raises Unauthorized without modifying store.
+        user_conn = _ErrorCapturingWsConnection(is_admin=False)
+        with pytest.raises(Unauthorized):
+            ack_handler(
+                hass,
+                user_conn,
+                ack_schema({"id": 3, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK, "unit": "slave_2"}),
+            )
+        with pytest.raises(Unauthorized):
+            log_handler(
+                hass,
+                user_conn,
+                log_schema({"id": 4, "type": WS_TYPE_LOG_FILTER_CHANGE, "unit": "slave_2"}),
+            )
+
+        # Invalid unit (unknown or whitespace-only) returns invalid_unit.
+        for msg_id, bad_unit in ((5, "nonexistent"), (6, "   ")):
+            ack_handler(
+                hass,
+                admin_conn,
+                ack_schema(
+                    {"id": msg_id, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK, "unit": bad_unit}
+                ),
+            )
+        log_handler(
+            hass,
+            admin_conn,
+            log_schema({"id": 7, "type": WS_TYPE_LOG_FILTER_CHANGE, "unit": "nonexistent"}),
+        )
+        await hass.async_block_till_done()
+        assert admin_conn.errors[-3:] == [
+            (5, "invalid_unit", "Meltem unit not found"),
+            (6, "invalid_unit", "Meltem unit not found"),
+            (7, "invalid_unit", "Meltem unit not found"),
+        ]
+
+        # Invalid changed_at returns invalid_date without calling coordinator.
+        log_handler(
+            hass,
+            admin_conn,
+            log_schema(
+                {
+                    "id": 8,
+                    "type": WS_TYPE_LOG_FILTER_CHANGE,
+                    "unit": "slave_2",
+                    "changed_at": "not-a-valid-date",
+                }
+            ),
+        )
+        await hass.async_block_till_done()
+        assert admin_conn.errors[-1] == (8, "invalid_date", "Invalid changed_at date or timestamp")
+
+        # Admin acknowledge succeeds and persists acknowledgement.
+        ack_handler(
+            hass,
+            admin_conn,
+            ack_schema({"id": 9, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK, "unit": "Living"}),
+        )
+        await hass.async_block_till_done()
+        ack_res = admin_conn.results[-1]
+        assert ack_res[0] == 9
+        assert ack_res[1]["acknowledged"] is True
+        assert ack_res[1]["unit_key"] == "slave_2"
+        assert isinstance(ack_res[1]["acknowledged_at"], str) and ack_res[1]["acknowledged_at"]
+        assert store.is_check_acknowledged("slave_2") is True
+
+        # Admin log_filter_change supports date-only strings (UTC midnight) and annotation.
+        log_handler(
+            hass,
+            admin_conn,
+            log_schema(
+                {
+                    "id": 10,
+                    "type": WS_TYPE_LOG_FILTER_CHANGE,
+                    "unit": "slave_2",
+                    "changed_at": "2026-06-15",
+                    "article_number": "200335 + 200267",
+                    "note": "Summer change",
+                }
+            ),
+        )
+        await hass.async_block_till_done()
+        log_res = admin_conn.results[-1]
+        assert log_res == (
+            10,
+            {
+                "logged": True,
+                "unit_key": "slave_2",
+                "changed_at": "2026-06-15T00:00:00+00:00",
+                "source": "manual",
+            },
+        )
+
+        # Annotate latest preserves changed_at/source while updating article/note.
+        log_handler(
+            hass,
+            admin_conn,
+            log_schema(
+                {
+                    "id": 11,
+                    "type": WS_TYPE_LOG_FILTER_CHANGE,
+                    "unit": "slave_2",
+                    "article_number": "200191 + 200267",
+                    "note": "Activated carbon",
+                    "annotate_latest": True,
+                }
+            ),
+        )
+        await hass.async_block_till_done()
+        assert admin_conn.results[-1][0] == 11
+        latest = store.last_change("slave_2")
+        assert latest is not None
+        assert latest.changed_at == "2026-06-15T00:00:00+00:00"
+        assert latest.article_number == "200191 + 200267"
+        assert latest.note == "Activated carbon"
+
+        # ISO datetime with timezone offset normalizes to UTC.
+        log_handler(
+            hass,
+            admin_conn,
+            log_schema(
+                {
+                    "id": 12,
+                    "type": WS_TYPE_LOG_FILTER_CHANGE,
+                    "unit": "slave_2",
+                    "changed_at": "2026-10-01T14:30:00+02:00",
+                }
+            ),
+        )
+        await hass.async_block_till_done()
+        assert admin_conn.results[-1] == (
+            12,
+            {
+                "logged": True,
+                "unit_key": "slave_2",
+                "changed_at": "2026-10-01T12:30:00+00:00",
+                "source": "manual",
+            },
+        )
+
+        # Coordinator ServiceValidationError maps to invalid_input; HomeAssistantError to store_unavailable.
+        async def _raise_validation(*_args: object, **_kwargs: object) -> object:
+            raise ServiceValidationError("Bad article number")
+
+        async def _raise_unavailable(*_args: object, **_kwargs: object) -> object:
+            raise HomeAssistantError("Store unavailable")
+
+        monkeypatch.setattr(coord, "async_log_filter_change", _raise_validation)
+        log_handler(
+            hass,
+            admin_conn,
+            log_schema({"id": 13, "type": WS_TYPE_LOG_FILTER_CHANGE, "unit": "slave_2"}),
+        )
+        monkeypatch.setattr(coord, "async_acknowledge_filter_check", _raise_validation)
+        ack_handler(
+            hass,
+            admin_conn,
+            ack_schema({"id": 14, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK, "unit": "slave_2"}),
+        )
+        await hass.async_block_till_done()
+        assert admin_conn.errors[-2:] == [
+            (13, "invalid_input", "Bad article number"),
+            (14, "invalid_input", "Bad article number"),
+        ]
+
+        monkeypatch.setattr(coord, "async_log_filter_change", _raise_unavailable)
+        monkeypatch.setattr(coord, "async_acknowledge_filter_check", _raise_unavailable)
+        log_handler(
+            hass,
+            admin_conn,
+            log_schema({"id": 15, "type": WS_TYPE_LOG_FILTER_CHANGE, "unit": "slave_2"}),
+        )
+        ack_handler(
+            hass,
+            admin_conn,
+            ack_schema({"id": 16, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK, "unit": "slave_2"}),
+        )
+        await hass.async_block_till_done()
+        assert admin_conn.errors[-2:] == [
+            (15, "store_unavailable", "Store unavailable"),
+            (16, "store_unavailable", "Store unavailable"),
+        ]

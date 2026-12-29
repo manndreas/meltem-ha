@@ -27,6 +27,11 @@ from ..const import (
 )
 from ..cumulative_diagnostics import CumulativeDiagnostics
 from ..diagnostics import SecretTarget, connection_secrets, redact_error
+from ..filter_maintenance import (
+    FilterCheckConfig,
+    FilterMaintenanceStore,
+    is_filter_check_recommended,
+)
 from ..i18n import normalize_language
 from ..issue_report import anonymized_unit_labels, build_issue_report_url
 from ..models import (
@@ -40,6 +45,11 @@ from ..models import (
     room_has_entity,
 )
 from ..read_health import group_stale
+from ..reference_facts import (
+    SeriesMaintenanceGuide,
+    maintenance_guides_for_profiles,
+    unit_series_for_profile,
+)
 from ..self_test import SelfTestRunner
 from ..write_confirmation import (
     CONTROL_SETTING_WRITE_PREFIX,
@@ -58,8 +68,11 @@ from ._widget_common import (
 )
 from .schemas import (
     ConnectionKind,
+    FilterHistoryEntryPayload,
     FilterMaintenanceItemPayload,
     FilterMaintenancePayload,
+    FilterReferenceGuidePayload,
+    FilterReferenceItemPayload,
     SettingFieldPayload,
     SettingUnitKind,
     SystemHealthCumulativeCountersPayload,
@@ -386,13 +399,91 @@ def _filter_sort_key(
     return (2, 0, folded_name, room_key)
 
 
+def _coordinator_filter_store(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> FilterMaintenanceStore | None:
+    raw = getattr(coordinator, "filter_maintenance", None)
+    return raw if isinstance(raw, FilterMaintenanceStore) else None
+
+
+def _coordinator_filter_check_config(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> FilterCheckConfig:
+    cfg_fn = getattr(coordinator, "filter_check_config", None)
+    if callable(cfg_fn):
+        result = cfg_fn()
+        if isinstance(result, FilterCheckConfig):
+            return result
+    return FilterCheckConfig()
+
+
+def _coordinator_filter_check_recommended(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+    *,
+    filter_ok: bool,
+    days_until_filter_change: int | None,
+    filter_change_due: bool | None,
+    config: FilterCheckConfig,
+    acknowledged: bool,
+) -> bool | None:
+    rec_fn = getattr(coordinator, "filter_check_recommended", None)
+    if callable(rec_fn):
+        result = rec_fn(room_key)
+        if isinstance(result, bool) or result is None:
+            return result
+    if not filter_ok:
+        return None
+    return is_filter_check_recommended(
+        days_until_filter_change=days_until_filter_change,
+        filter_change_due=filter_change_due,
+        config=config,
+        acknowledged=acknowledged,
+    )
+
+
+def _coordinator_heating_season_hint(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+) -> bool:
+    hint_fn = getattr(coordinator, "filter_heating_season_hint", None)
+    if callable(hint_fn):
+        return hint_fn(room_key) is True
+    return False
+
+
+def _build_reference_guide(guide: SeriesMaintenanceGuide) -> FilterReferenceGuidePayload:
+    filters: list[FilterReferenceItemPayload] = [
+        {
+            "article_number": spec.article_number,
+            "filter_type": spec.filter_type,
+            "position": spec.position,
+            "filter_class": spec.filter_class,
+            "standard": spec.standard,
+            "end_disc_color": spec.end_disc_color,
+            "note_key": spec.note_key,
+        }
+        for spec in guide.filters
+    ]
+    return {
+        "series": guide.series,
+        "series_label": guide.series_label,
+        "recommended_kit_articles": guide.recommended_kit_articles,
+        "heat_exchanger_vacuum_allowed": guide.heat_exchanger_vacuum_allowed,
+        "flaps_block_when_powered": guide.flaps_block_when_powered,
+        "legacy_soiling_monitor_possible": guide.legacy_soiling_monitor_possible,
+        "filters": filters,
+    }
+
+
 def build_filter_maintenance_response(
     hass: HomeAssistant,
     *,
     entry_id: str | None = None,
     language: str | None = None,
+    is_admin: bool = False,
 ) -> FilterMaintenancePayload:
-    """Build urgency-sorted filter countdowns and opt-in hours strictly from memory."""
+    """Build urgency-sorted filter countdowns, lifecycle history, and reference guides."""
 
     lang = normalize_language(language or hass.config.language)
     now_iso = dt_util.utcnow().isoformat()
@@ -403,9 +494,14 @@ def build_filter_maintenance_response(
             "language": lang,
             "server_now_utc": now_iso,
             "entry_id": None,
+            "can_manage": False,
+            "check_threshold_days": None,
             "filters": [],
+            "reference_guides": [],
         }
 
+    store = _coordinator_filter_store(coordinator)
+    cfg = _coordinator_filter_check_config(coordinator)
     entity_index = resolve_entry_entity_index(
         hass, coordinator.entry_id, (room.key for room in coordinator.rooms)
     )
@@ -416,12 +512,48 @@ def build_filter_maintenance_response(
         room_entities = entity_index.units[room.key]
         available = coordinator.last_update_success and coordinator.room_available(room.key)
         filter_ok = available and coordinator.read_group_available(room.key, "filter")
+        filter_due = state.filter_change_due if filter_ok else None
+        days_left = state.days_until_filter_change if filter_ok else None
+        check_acknowledged = store.is_check_acknowledged(room.key) if store is not None else False
+        check_recommended = _coordinator_filter_check_recommended(
+            coordinator,
+            room.key,
+            filter_ok=filter_ok,
+            days_until_filter_change=days_left,
+            filter_change_due=filter_due,
+            config=cfg,
+            acknowledged=check_acknowledged,
+        )
+        heating_season_hint = _coordinator_heating_season_hint(coordinator, room.key)
+        records = store.history(room.key) if store is not None else ()
+        latest = records[0] if records else None
+        history: list[FilterHistoryEntryPayload] = [
+            {
+                "changed_at": record.changed_at,
+                "source": record.source,
+                "previous_remaining_days": record.previous_remaining_days,
+                "new_remaining_days": record.new_remaining_days,
+                "article_number": record.article_number,
+                "note": record.note,
+            }
+            for record in records
+        ]
+
         item: FilterMaintenanceItemPayload = {
+            "unit_key": room.key,
             "name": coordinator.unit_display_name(room),
             "profile_label": profile_label(room.profile),
+            "series": unit_series_for_profile(room.profile),
             "available": available,
-            "filter_change_due": state.filter_change_due if filter_ok else None,
-            "days_until_filter_change": state.days_until_filter_change if filter_ok else None,
+            "filter_change_due": filter_due,
+            "days_until_filter_change": days_left,
+            "check_recommended": check_recommended,
+            "check_acknowledged": check_acknowledged,
+            "heating_season_hint": heating_season_hint,
+            "last_changed_at": latest.changed_at if latest is not None else None,
+            "last_change_source": latest.source if latest is not None else None,
+            "last_change_article_number": latest.article_number if latest is not None else None,
+            "history": history,
             "operating_hours": optional_room_value(
                 coordinator,
                 room.key,
@@ -440,6 +572,8 @@ def build_filter_maintenance_response(
             ),
             "filter_entity_id": room_entities.get("filter_change_due"),
             "days_entity_id": room_entities.get("days_until_filter_change"),
+            "check_entity_id": room_entities.get("filter_check_recommended"),
+            "last_change_entity_id": room_entities.get("last_filter_change"),
             "operating_hours_entity_id": room_entities.get("operating_hours"),
             "fan_motor_hours_entity_id": room_entities.get("fan_motor_hours"),
             "navigation_path": room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave),
@@ -447,12 +581,19 @@ def build_filter_maintenance_response(
         sortable_filters.append((_filter_sort_key(room.key, item), item))
 
     sortable_filters.sort(key=itemgetter(0))
+    reference_guides = [
+        _build_reference_guide(guide)
+        for guide in maintenance_guides_for_profiles(room.profile for room in coordinator.rooms)
+    ]
     return {
         "found": True,
         "language": lang,
         "server_now_utc": now_iso,
         "entry_id": coordinator.entry_id,
+        "can_manage": is_admin,
+        "check_threshold_days": cfg.effective_threshold_days,
         "filters": [item for _, item in sortable_filters],
+        "reference_guides": reference_guides,
     }
 
 
