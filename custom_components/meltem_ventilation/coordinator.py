@@ -127,9 +127,9 @@ _MIN_SURFACE_TEMPERATURE_C: Final = -50.0
 _MAX_SURFACE_TEMPERATURE_C: Final = 100.0
 
 __all__ = [
-    "MeltemDataUpdateCoordinator",
     "ROOM_SILENT_AFTER_SECONDS",
     "ROOM_UNAVAILABLE_AFTER_FAILURES",
+    "MeltemDataUpdateCoordinator",
 ]
 
 
@@ -315,7 +315,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         self._scheduler = PollScheduler(
             rooms,
             max_requests_per_second=max_requests_per_second,
-            now_fn=lambda: time.monotonic(),
+            now_fn=self._monotonic_now,
             disabled_entities_by_room={
                 room.key: self._disabled_optional_entities(room.key) for room in rooms
             },
@@ -336,9 +336,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             self._rooms_by_key,
             self.new_unit_issue,
             self._schedule_next_tick,
-            on_external_input_value=lambda room_key, key, actual: (
-                self.write_confirmations.confirm_external_input(room_key, key, actual)
-            ),
+            on_external_input_value=self._confirm_external_input_value,
         )
         self.optional_gateway_reads: Mapping[str, OptionalGatewayRead[Any]] = (
             self._optional_reads.gateway_reads
@@ -363,7 +361,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             refresh_after_write=self._async_refresh_room_after_write,
             reschedule_readback=self._reschedule_readback_job,
             on_issue=self._record_write_issue,
-            sleep=lambda seconds: async_sleep(seconds),
+            sleep=self._async_sleep,
         )
         self.write_confirmations = self._writes.confirmations
 
@@ -396,6 +394,23 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             er.EVENT_ENTITY_REGISTRY_UPDATED,
             self._async_handle_entity_registry_updated,
         )
+
+    @staticmethod
+    def _monotonic_now() -> float:
+        """Resolve ``time.monotonic`` at call time so test clock patches take effect."""
+
+        return time.monotonic()
+
+    @staticmethod
+    async def _async_sleep(seconds: float) -> None:
+        """Resolve module-level ``async_sleep`` at call time so test patches take effect."""
+
+        await async_sleep(seconds)
+
+    def _confirm_external_input_value(self, room_key: str, key: str, actual: int) -> bool:
+        """Defer lookup of ``write_confirmations`` until after ``WriteController`` is built."""
+
+        return self.write_confirmations.confirm_external_input(room_key, key, actual)
 
     @property
     def poll_jobs(self) -> list[PollJob]:
@@ -528,7 +543,9 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
     def _async_poll_due(self, _now: datetime) -> None:
         self._cancel_poll_timer = None
         # Unloading the entry cancels a tick that is still running.
-        self._entry.async_create_background_task(self.hass, self.async_poll(), "Meltem poll tick")
+        _ = self._entry.async_create_background_task(
+            self.hass, self.async_poll(), "Meltem poll tick"
+        )
 
     @callback
     def _async_cancel_poll_timer(self) -> None:

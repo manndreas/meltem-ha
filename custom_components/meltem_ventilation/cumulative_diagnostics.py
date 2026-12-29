@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Any, Final, Literal
 
@@ -13,7 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .coercion import is_strict_int
+from .coercion import is_strict_int, normalize_iso_utc
 from .const import DOMAIN
 from .device.transport import RequestOutcome
 
@@ -207,6 +206,8 @@ class CumulativeDiagnostics:
                 attributes["by_room_and_group"] = _copy_counter_groups(self._read_failures)
             case "gateway_write_issues_total":
                 attributes["by_room_category_and_command"] = _copy_write_issues(self._write_issues)
+            case _:
+                pass
         return attributes
 
     def diagnostics(self) -> dict[str, object]:
@@ -310,14 +311,7 @@ class CumulativeDiagnostics:
 
     @staticmethod
     def _valid_timestamp(value: object) -> str:
-        if isinstance(value, str):
-            try:
-                parsed = datetime.fromisoformat(value)
-                if parsed.tzinfo is not None:
-                    return parsed.astimezone(UTC).isoformat()
-            except ValueError, OverflowError:
-                pass
-        return dt_util.utcnow().isoformat()
+        return normalize_iso_utc(value, require_tz=True) or dt_util.utcnow().isoformat()
 
 
 def _count(value: object) -> int:

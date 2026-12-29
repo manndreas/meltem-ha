@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from decimal import Decimal
 
 import pytest
@@ -187,3 +188,87 @@ class TestGatewayConnectedGuard:
         self, age: float | int | None, expected: bool | None
     ) -> None:
         assert gateway_connected({"seconds_since_any_answer": age}) is expected
+
+
+class _NullOffsetTz(tzinfo):
+    """Custom tzinfo returning ``None`` from ``utcoffset()`` (treated as naive by Python)."""
+
+    def utcoffset(self, dt: datetime | None) -> timedelta | None:
+        return None
+
+    def dst(self, dt: datetime | None) -> timedelta | None:
+        return None
+
+    def tzname(self, dt: datetime | None) -> str | None:
+        return None
+
+
+class TestUtcIsoParsing:
+    def test_ensure_utc_normalizes_utc_naive_null_offset_and_aware_datetimes(self) -> None:
+        already_utc = datetime(2026, 12, 1, 8, 30, tzinfo=UTC)
+        assert coercion.ensure_utc(already_utc) is already_utc
+
+        naive = datetime(2026, 12, 1, 8, 30)
+        assert coercion.ensure_utc(naive) == already_utc
+
+        null_offset = datetime(2026, 12, 1, 8, 30, tzinfo=_NullOffsetTz())
+        assert coercion.ensure_utc(null_offset) == already_utc
+
+        cet_plus_2 = timezone(timedelta(hours=2))
+        aware = datetime(2026, 12, 1, 10, 30, tzinfo=cet_plus_2)
+        converted = coercion.ensure_utc(aware)
+        assert converted == already_utc
+        assert converted.tzinfo is UTC
+
+    @pytest.mark.parametrize(
+        ("raw", "require_tz", "expected"),
+        [
+            (
+                "2026-12-01T08:30:00Z",
+                True,
+                datetime(2026, 12, 1, 8, 30, tzinfo=UTC),
+            ),
+            (
+                "  2026-12-01T10:30:00+02:00  ",
+                True,
+                datetime(2026, 12, 1, 8, 30, tzinfo=UTC),
+            ),
+            (
+                "2026-12-01T08:30:00",
+                False,
+                datetime(2026, 12, 1, 8, 30, tzinfo=UTC),
+            ),
+            ("2026-12-01T08:30:00", True, None),
+            ("9999-12-31T23:59:59-05:00", True, None),
+            ("9999-12-31T23:59:59-05:00", False, None),
+            ("0001-01-01T00:00:00+05:00", True, None),
+            ("0001-01-01T00:00:00+05:00", False, None),
+            ("not-a-timestamp", False, None),
+            ("", False, None),
+            ("   ", True, None),
+            (None, True, None),
+            (12345, False, None),
+        ],
+    )
+    def test_parse_iso_utc(self, raw: object, require_tz: bool, expected: datetime | None) -> None:
+        result = coercion.parse_iso_utc(raw, require_tz=require_tz)
+        assert result == expected
+        if expected is not None:
+            assert result is not None
+            assert result.tzinfo is UTC
+
+    @pytest.mark.parametrize(
+        ("raw", "require_tz", "expected"),
+        [
+            ("2026-11-02T14:00:00+02:00", True, "2026-11-02T12:00:00+00:00"),
+            ("2026-11-02T12:00:00Z", True, "2026-11-02T12:00:00+00:00"),
+            ("2026-11-02T12:00:00", False, "2026-11-02T12:00:00+00:00"),
+            ("2026-11-02T12:00:00", True, None),
+            ("9999-12-31T23:59:59-05:00", True, None),
+            ("0001-01-01T00:00:00+05:00", True, None),
+            ("bad", True, None),
+            (42, True, None),
+        ],
+    )
+    def test_normalize_iso_utc(self, raw: object, require_tz: bool, expected: str | None) -> None:
+        assert coercion.normalize_iso_utc(raw, require_tz=require_tz) == expected

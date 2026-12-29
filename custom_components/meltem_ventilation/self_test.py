@@ -14,12 +14,13 @@ import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
 
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
 
+from .coercion import parse_iso_utc
 from .const import DOMAIN, OPERATION_MODE_OFF, SENSOR_OPERATION_MODES
 from .modbus_helpers import MeltemModbusError
 from .models import MeltemIntegrationConfigEntry, RoomConfig, RoomState
@@ -240,13 +241,8 @@ def _unit_verdict(
 def _compact_utc_timestamp(timestamp: str) -> str:
     """Format an ISO-8601 timestamp concisely as ``YYYY-MM-DDTHH:MMZ``."""
 
-    try:
-        parsed = datetime.fromisoformat(timestamp)
-    except ValueError:
-        return timestamp
-    if parsed.tzinfo is not None:
-        parsed = parsed.astimezone(UTC)
-    return parsed.strftime("%Y-%m-%dT%H:%MZ")
+    parsed = parse_iso_utc(timestamp, require_tz=False)
+    return parsed.strftime("%Y-%m-%dT%H:%MZ") if parsed is not None else timestamp
 
 
 def _serialize_step(step: SelfTestStepResult) -> dict[str, Any]:

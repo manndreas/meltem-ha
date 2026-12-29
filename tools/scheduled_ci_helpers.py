@@ -884,7 +884,7 @@ def _trim_link_report(report: LinkCheckReport, *, max_total_links: int) -> LinkC
         excluded=report.excluded,
         broken_count=report.broken_count,
         broken_by_file=tuple(trimmed_groups),
-        truncated_count=max(report.truncated_count, max(0, total_broken - shown)),
+        truncated_count=max(report.truncated_count, 0, total_broken - shown),
         parse_error=report.parse_error,
     )
 

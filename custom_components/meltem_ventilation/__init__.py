@@ -400,7 +400,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
 
         initial_refresh = _async_initial_refresh_and_gateway_mac(hass, entry, coordinator)
         try:
-            entry.async_create_background_task(hass, initial_refresh, "meltem_first_refresh")
+            _ = entry.async_create_background_task(hass, initial_refresh, "meltem_first_refresh")
         except BaseException:
             initial_refresh.close()
             raise

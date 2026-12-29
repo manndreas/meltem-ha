@@ -148,7 +148,7 @@ def _register_lifecycle_listener(hass: HomeAssistant) -> CALLBACK_TYPE:
         pending_entries.clear()
         if hass.is_stopping or not any(entry.state in _UNLOADED_SYNC_STATES for entry in entries):
             return
-        hass.async_create_task(
+        _ = hass.async_create_task(
             async_sync_sidebar_dashboard(hass),
             name="meltem_sync_sidebar_dashboard",
         )
