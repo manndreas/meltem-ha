@@ -143,6 +143,15 @@ Select the profile matching the unit series and sensor suffix (`-F`, `-FC`, or `
 
 - **Service actions:** `meltem_ventilation.set_airflow` for atomic native-`m³/h` supply/extract targets, `meltem_ventilation.set_cross_ventilation` for auto-balanced multi-room cross-ventilation with frost-protection guards, and `meltem_ventilation.export_dashboard_config` for YAML/JSON dashboard export.
 - **Filter trigger and condition:** Native [Filter change due trigger](./docs/TRIGGER_FILTER_CHANGE_DUE.md), [Filter change due condition](./docs/CONDITION_FILTER_CHANGE_DUE.md), and [Automation Examples](./docs/AUTOMATION_EXAMPLES.md).
+- **Ready-to-import automation blueprints:** Four tested blueprints under [`blueprints/automation/meltem_ventilation/`](./blueprints/automation/meltem_ventilation/) with conservative debounce defaults for the 868.3 MHz gateway radio link (details and input notes in [Automation Examples](./docs/AUTOMATION_EXAMPLES.md#ready-to-import-automation-blueprints)):
+
+| Blueprint | Purpose | Import |
+| --- | --- | --- |
+| [Bathroom humidity boost](./blueprints/automation/meltem_ventilation/bathroom_humidity_boost.yaml) | Boost on high humidity (built-in or external sensor) with hysteresis reset and safety timeout | [![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmanndreas%2Fmeltem-ha%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fmeltem_ventilation%2Fbathroom_humidity_boost.yaml) |
+| [Pause ventilation when window opens](./blueprints/automation/meltem_ventilation/window_open_pause.yaml) | Turn off or lower a room unit when one or more windows/doors stay open, and restore once all close | [![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmanndreas%2Fmeltem-ha%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fmeltem_ventilation%2Fwindow_open_pause.yaml) |
+| [Away and vacation mode](./blueprints/automation/meltem_ventilation/away_mode.yaml) | Lower units when `zone.home`, a `person`, or an `input_boolean` switches to away, and restore on return | [![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmanndreas%2Fmeltem-ha%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fmeltem_ventilation%2Faway_mode.yaml) |
+| [Filter, fault, and offline notifications](./blueprints/automation/meltem_ventilation/maintenance_and_fault_notifications.yaml) | Alert on filter change due, optional half-year filter checks, device/data-health faults, and offline units | [![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmanndreas%2Fmeltem-ha%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fmeltem_ventilation%2Fmaintenance_and_fault_notifications.yaml) |
+
 - **Localization:** English and German (`en` / `de`) across config/options flows, entities, repair notices, dashboard views, and custom cards.
 
 ## Troubleshooting and Diagnostics
@@ -161,7 +170,7 @@ Readings populate progressively after startup through the rate-limited scheduler
 - [Setup & Configuration](./docs/SETUP.md) — Identifying units via `R-code`, network bridges, MBAP notes, integration options, and setup screenshots
 - [Dashboard & Custom Cards](./docs/DASHBOARD.md) — Built-in sidebar dashboard, Lovelace strategies, all 9 custom cards, YAML/JSON export, and standard Home Assistant cards
 - [Control Behavior & Service Actions](./docs/CONTROLS.md) — Directional and linked fans, quick and sensor modes, intensive ventilation, 230 V external input, and service actions
-- [Automation Examples](./docs/AUTOMATION_EXAMPLES.md) — YAML automations, plus the [Filter change due trigger](./docs/TRIGGER_FILTER_CHANGE_DUE.md) and [condition](./docs/CONDITION_FILTER_CHANGE_DUE.md)
+- [Automation Examples & Blueprints](./docs/AUTOMATION_EXAMPLES.md) — One-click Home Assistant blueprints, YAML automations, plus the [Filter change due trigger](./docs/TRIGGER_FILTER_CHANGE_DUE.md) and [condition](./docs/CONDITION_FILTER_CHANGE_DUE.md)
 - [Polling, Read Health & Diagnostics](./docs/DIAGNOSTICS.md) — Refresh intervals, read-group health, write confirmation, gateway counters, and troubleshooting
 - [Removing the Integration](./docs/REMOVE_INTEGRATION.md) — Removing single units, deleting the config entry, and uninstalling
 

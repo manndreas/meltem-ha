@@ -101,6 +101,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **One-step repair flow for new units:** Newly paired units on the gateway now
   appear under **Settings** → **System** → **Repairs** so you can add them in
   one step.
+- **Ready-to-import Home Assistant automation blueprints:** Added four
+  schema- and runtime-tested blueprints under
+  `blueprints/automation/meltem_ventilation/` with one-click My Home Assistant
+  import links in `README.md` and `docs/AUTOMATION_EXAMPLES.md`: **Bathroom
+  humidity boost** (built-in or external humidity sensor with hysteresis,
+  safety timeout, and optional intensive switch), **Pause ventilation when
+  window opens** (multi-contact grace delays and automatic restore), **Away and
+  vacation mode** (`zone.home`, `person`, or `input_boolean`, restart-safe),
+  and **Filter, fault, and offline notifications** (native
+  `meltem_ventilation.filter_change_due` trigger, optional half-year filter
+  check, device/data-health faults, and offline alerts).
 - **Dashboard guide & local deploy helper:** Added
   [docs/DASHBOARD.md](./docs/DASHBOARD.md), updated [README.md](./README.md)
   with light/dark diagrams and screenshots, and added `tools/deploy_ha.py`

@@ -1,0 +1,177 @@
+blueprint:
+  name: "Meltem: Away and vacation mode"
+  description: >-
+    Lower targeted Meltem ventilation units to an energy-saving away airflow
+    (or off) when everyone leaves home or an away/vacation helper turns on, and
+    restore normal airflow on return.
+
+    Uses separate away and return triggers so multi-day absences survive Home
+    Assistant restarts, and a single `meltem_ventilation.set_airflow` target
+    call so the coordinator paces writes safely over the 868.3 MHz gateway
+    link.
+  domain: automation
+  author: Meltem Modbus
+  homeassistant:
+    min_version: "2026.12.3"
+  source_url: https://github.com/manndreas/meltem-ha/blob/main/blueprints/automation/meltem_ventilation/away_mode.yaml
+  input:
+    presence_entity:
+      name: Presence or away entity
+      description: >-
+        Supports `zone.home` (away when 0 people are home), a `person` entity
+        (away when not `home`), or an `input_boolean` away/vacation switch
+        (away when `on`).
+      selector:
+        entity:
+          filter:
+            - domain: zone
+            - domain: person
+            - domain: input_boolean
+    target_units:
+      name: Meltem ventilation unit(s)
+      description: >-
+        Meltem devices, areas, floors, labels, or fan entities to adjust when
+        leaving and returning.
+      selector:
+        target:
+          entity:
+            - integration: meltem_ventilation
+              domain: fan
+    away_delay:
+      name: Departure delay
+      description: >-
+        Grace period after everyone leaves before switching to away airflow,
+        avoiding unnecessary writes during short errands.
+      default:
+        minutes: 15
+      selector:
+        duration:
+    return_delay:
+      name: Return delay
+      description: >-
+        Short settle delay after returning home before restoring normal
+        ventilation.
+      default:
+        minutes: 1
+      selector:
+        duration:
+    away_airflow:
+      name: Away airflow
+      description: >-
+        Balanced supply and extract airflow in m³/h while away (default 15 m³/h
+        keeps basic moisture protection; set 0 to switch units off). Ignored
+        when custom away actions are configured under Advanced.
+      default: 15
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          unit_of_measurement: "m³/h"
+    home_airflow:
+      name: Home airflow
+      description: >-
+        Balanced supply and extract airflow in m³/h to restore when returning
+        home. Ignored when custom home actions are configured under Advanced.
+      default: 30
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          unit_of_measurement: "m³/h"
+    advanced:
+      name: Advanced options
+      icon: mdi:tune
+      collapsed: true
+      input:
+        custom_away_actions:
+          name: Custom away actions (optional)
+          description: >-
+            Optional actions to run when entering away mode instead of setting
+            Away airflow (for example selecting the `low` quick mode).
+          default: []
+          selector:
+            action: {}
+        custom_home_actions:
+          name: Custom return actions (optional)
+          description: >-
+            Optional actions to run when returning home instead of setting Home
+            airflow (for example restoring a quick mode, sensor control mode,
+            or scene).
+          default: []
+          selector:
+            action: {}
+
+mode: single
+max_exceeded: silent
+
+trigger_variables:
+  presence_entity: !input presence_entity
+
+variables:
+  away_airflow: !input away_airflow
+  home_airflow: !input home_airflow
+  custom_away_actions: !input custom_away_actions
+  custom_home_actions: !input custom_home_actions
+
+triggers:
+  - trigger: template
+    id: away
+    value_template: >-
+      {% set domain = presence_entity.split('.')[0] %}
+      {% set state = states(presence_entity) %}
+      {% if domain == 'zone' %}
+        {{ state | is_number and (state | int) == 0 }}
+      {% elif domain == 'person' %}
+        {{ state not in ['home', 'unknown', 'unavailable'] }}
+      {% else %}
+        {{ state == 'on' }}
+      {% endif %}
+    for: !input away_delay
+  - trigger: template
+    id: home
+    value_template: >-
+      {% set domain = presence_entity.split('.')[0] %}
+      {% set state = states(presence_entity) %}
+      {% if domain == 'zone' %}
+        {{ state | is_number and (state | int) > 0 }}
+      {% elif domain == 'person' %}
+        {{ state == 'home' }}
+      {% else %}
+        {{ state == 'off' }}
+      {% endif %}
+    for: !input return_delay
+
+conditions: []
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: away
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ custom_away_actions | length > 0 }}"
+            then: !input custom_away_actions
+            else:
+              - action: meltem_ventilation.set_airflow
+                target: !input target_units
+                data:
+                  supply_airflow: "{{ away_airflow | int }}"
+                  extract_airflow: "{{ away_airflow | int }}"
+      - conditions:
+          - condition: trigger
+            id: home
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ custom_home_actions | length > 0 }}"
+            then: !input custom_home_actions
+            else:
+              - action: meltem_ventilation.set_airflow
+                target: !input target_units
+                data:
+                  supply_airflow: "{{ home_airflow | int }}"
+                  extract_airflow: "{{ home_airflow | int }}"
