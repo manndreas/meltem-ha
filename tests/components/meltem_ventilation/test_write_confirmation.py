@@ -50,7 +50,7 @@ def _fresh_health(at: datetime) -> ReadHealth:
 
 def _with_fresh_groups(state: RoomState, *groups: str, at: datetime) -> RoomState:
     health = _fresh_health(at)
-    return state.with_read_health_updates({group: health for group in groups})
+    return state.with_read_health_updates(dict.fromkeys(groups, health))
 
 
 def _require_outcome(

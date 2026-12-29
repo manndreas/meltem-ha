@@ -1063,6 +1063,8 @@ async def test_summary_lines_and_service_serialization_edge_cases() -> None:
     assert _compact_utc_timestamp("not-a-timestamp") == "not-a-timestamp"
     assert _compact_utc_timestamp("2026-12-29T10:30:00") == "2026-12-29T10:30Z"
     assert _compact_utc_timestamp("2026-12-29T12:30:00+02:00") == "2026-12-29T10:30Z"
+    assert _compact_utc_timestamp("9999-12-31T23:59:59-05:00") == "9999-12-31T23:59:59-05:00"
+    assert _compact_utc_timestamp("0001-01-01T00:00:00+05:00") == "0001-01-01T00:00:00+05:00"
 
 
 class _LoopbackClock:

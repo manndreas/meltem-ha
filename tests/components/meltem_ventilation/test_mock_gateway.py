@@ -22,10 +22,11 @@ from homeassistant import config_entries
 from homeassistant.components.modbus import async_get_temporary_unit
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.json import ExtendedJSONEncoder
 from modbus_connection import (
     AcknowledgeError,
@@ -309,17 +310,35 @@ async def _unload_meltem_entries(hass: HomeAssistant) -> None:
 
 
 async def _wait_for_entities(hass: HomeAssistant, entity_ids: tuple[str, ...]) -> None:
-    for _ in range(300):
-        await hass.async_block_till_done()
-        if all(
+    def _all_available() -> bool:
+        return all(
             (state := hass.states.get(entity_id)) is not None
             and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
             for entity_id in entity_ids
-        ):
+        )
+
+    ready = asyncio.Event()
+
+    @callback
+    def _on_state_change(_event: Event[EventStateChangedData]) -> None:
+        if _all_available():
+            ready.set()
+
+    unsub = async_track_state_change_event(hass, entity_ids, _on_state_change)
+    try:
+        await hass.async_block_till_done()
+        if _all_available():
             return
-        await asyncio.sleep(0.02)
-    states = {entity_id: hass.states.get(entity_id) for entity_id in entity_ids}
-    raise AssertionError(f"Smoke-test entities did not become available: {states}")
+        try:
+            await asyncio.wait_for(ready.wait(), timeout=6.0)
+        except TimeoutError:
+            states = {entity_id: hass.states.get(entity_id) for entity_id in entity_ids}
+            raise AssertionError(
+                f"Smoke-test entities did not become available: {states}"
+            ) from None
+        await hass.async_block_till_done()
+    finally:
+        unsub()
 
 
 async def _assert_client_discovery_and_write(
@@ -1174,23 +1193,40 @@ async def test_close_returns_promptly_while_reply_delay_is_in_flight(
     socket_enabled: None,
 ) -> None:
     gateway = RtuTcpMockGateway({2: "ii_plain"}, response_delay=30.0)
-    async with _running_gateway(gateway) as port:
-        async with _tcp_client(port) as (reader, writer):
-            await _send(writer, _read_frame(2, REGISTER_EXTRACT_AIR_FLOW, 2))
-            # Give the server task a moment to enter the response delay sleep.
-            await asyncio.sleep(0.05)
-            await asyncio.wait_for(gateway.close(), 1.0)
-            assert await asyncio.wait_for(reader.read(), 1.0) == b""
+    delay_started = asyncio.Event()
+    real_sleep = asyncio.sleep
+
+    async def _observe_delay(seconds: float) -> None:
+        if seconds >= 30.0:
+            delay_started.set()
+        await real_sleep(seconds)
+
+    with patch("tools.mock_gateway.asyncio.sleep", side_effect=_observe_delay):
+        async with _running_gateway(gateway) as port:
+            async with _tcp_client(port) as (reader, writer):
+                await _send(writer, _read_frame(2, REGISTER_EXTRACT_AIR_FLOW, 2))
+                await asyncio.wait_for(delay_started.wait(), 2.0)
+                await asyncio.wait_for(gateway.close(), 1.0)
+                assert await asyncio.wait_for(reader.read(), 1.0) == b""
 
 
 async def test_serve_forever_and_bound_port_guard(socket_enabled: None) -> None:
     gateway = RtuTcpMockGateway({2: "ii_plain"})
     async with _running_gateway(gateway):
-        task = asyncio.create_task(gateway.serve_forever())
-        await asyncio.sleep(0.02)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        assert gateway._server is not None
+        serving = asyncio.Event()
+        real_serve_forever = gateway._server.serve_forever
+
+        async def _observe_serve_forever() -> None:
+            serving.set()
+            await real_serve_forever()
+
+        with patch.object(gateway._server, "serve_forever", side_effect=_observe_serve_forever):
+            task = asyncio.create_task(gateway.serve_forever())
+            await asyncio.wait_for(serving.wait(), 2.0)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
 
     fake_server = MagicMock(spec=asyncio.Server)
     fake_server.sockets = ()
@@ -1755,21 +1791,26 @@ async def test_serve_defaults_and_stdin_command_reader(
 
     loop = asyncio.get_running_loop()
     with patch("tools.mock_gateway.sys.stdin", None):
-        _read_stdin_commands(loop, gateway)
+        assert _read_stdin_commands(loop, gateway) is None
 
     with patch("tools.mock_gateway.sys.stdin", io.StringIO("pair 5 ii_plain\n")):
-        _read_stdin_commands(loop, gateway)
-        for _ in range(100):
-            if 5 in gateway.model.paired:
-                break
-            await asyncio.sleep(0.01)
+        thread = _read_stdin_commands(loop, gateway)
+        assert thread is not None
+        await asyncio.to_thread(thread.join, 2.0)
+        assert not thread.is_alive()
+        callbacks_drained = asyncio.Event()
+        loop.call_soon(callbacks_drained.set)
+        await asyncio.wait_for(callbacks_drained.wait(), 2.0)
     assert 5 in gateway.model.paired
 
     closed_loop = MagicMock(spec=asyncio.AbstractEventLoop)
     closed_loop.call_soon_threadsafe.side_effect = RuntimeError("Event loop is closed")
     with patch("tools.mock_gateway.sys.stdin", io.StringIO("status\n")):
-        _read_stdin_commands(closed_loop, gateway)
-        await asyncio.sleep(0.05)
+        thread = _read_stdin_commands(closed_loop, gateway)
+        assert thread is not None
+        await asyncio.to_thread(thread.join, 2.0)
+        assert not thread.is_alive()
+    closed_loop.call_soon_threadsafe.assert_called_once()
 
     class _BrokenStream:
         def __iter__(self) -> _BrokenStream:
@@ -1779,8 +1820,10 @@ async def test_serve_defaults_and_stdin_command_reader(
             raise OSError("bad file descriptor")
 
     with patch("tools.mock_gateway.sys.stdin", _BrokenStream()):
-        _read_stdin_commands(loop, gateway)
-        await asyncio.sleep(0.05)
+        thread = _read_stdin_commands(loop, gateway)
+        assert thread is not None
+        await asyncio.to_thread(thread.join, 2.0)
+        assert not thread.is_alive()
 
 
 def test_main_handles_errors_and_keyboard_interrupt(
@@ -2262,6 +2305,7 @@ def test_cli_dumps_and_applies_register_maps(tmp_path: Path) -> None:
         [sys.executable, "-m", "tools.mock_gateway", "--register-map", str(tmp_path / "x.json")],
         cwd=REPO_ROOT,
         capture_output=True,
+        check=False,
         text=True,
     )
     assert missing.returncode != 0

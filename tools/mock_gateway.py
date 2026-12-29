@@ -40,9 +40,9 @@ __all__ = [
     "DEFAULT_UNITS",
     "FAULT_ACTIONS",
     "MAX_REGISTER_COUNT",
-    "MbapRtuTcpMockBridge",
     "NO_HUMIDITY_VALUE",
     "NO_SENSOR_VALUE",
+    "MbapRtuTcpMockBridge",
     "RtuTcpMockGateway",
     "build_gateway",
     "main",
@@ -1251,10 +1251,12 @@ def _run_command(gateway: RtuTcpMockGateway, line: str) -> None:
         print(output, flush=True)
 
 
-def _read_stdin_commands(loop: asyncio.AbstractEventLoop, gateway: RtuTcpMockGateway) -> None:
+def _read_stdin_commands(
+    loop: asyncio.AbstractEventLoop, gateway: RtuTcpMockGateway
+) -> threading.Thread | None:
     stream = sys.stdin
     if stream is None:
-        return
+        return None
 
     def read() -> None:
         try:
@@ -1266,7 +1268,9 @@ def _read_stdin_commands(loop: asyncio.AbstractEventLoop, gateway: RtuTcpMockGat
         except OSError, ValueError:
             return
 
-    threading.Thread(target=read, name="mock-gateway-commands", daemon=True).start()
+    thread = threading.Thread(target=read, name="mock-gateway-commands", daemon=True)
+    thread.start()
+    return thread
 
 
 async def _serve(args: argparse.Namespace, gateway: RtuTcpMockGateway) -> None:

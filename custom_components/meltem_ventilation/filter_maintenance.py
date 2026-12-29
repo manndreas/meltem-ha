@@ -7,7 +7,7 @@ import re
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any, Final, Literal
 
 from homeassistant.core import HomeAssistant
@@ -15,7 +15,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .coercion import is_strict_int
+from .coercion import ensure_utc, is_strict_int, normalize_iso_utc, parse_iso_utc
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -387,7 +387,7 @@ class FilterMaintenanceStore:
         """Return the UTC timestamp of the most recent recorded filter change."""
 
         latest = self.last_change(room_key)
-        return datetime.fromisoformat(latest.changed_at) if latest is not None else None
+        return parse_iso_utc(latest.changed_at, require_tz=True) if latest is not None else None
 
     def history(self, room_key: str) -> tuple[FilterChangeRecord, ...]:
         """Return recorded filter changes for one unit, newest first."""
@@ -486,32 +486,14 @@ def _valid_room_key(value: object) -> str | None:
     return None
 
 
-def _valid_timestamp_or_none(value: object) -> str | None:
-    if isinstance(value, str):
-        try:
-            parsed = datetime.fromisoformat(value)
-            if parsed.tzinfo is not None:
-                return parsed.astimezone(UTC).isoformat()
-        except ValueError, OverflowError:
-            pass
-    return None
-
-
-def _normalize_datetime_utc(value: datetime | None, *, fallback: datetime | None = None) -> str:
-    moment = (
-        value if value is not None else (fallback if fallback is not None else dt_util.utcnow())
-    )
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=UTC)
-    else:
-        moment = moment.astimezone(UTC)
-    return moment.isoformat()
+def _normalize_datetime_utc(value: datetime | None) -> str:
+    return ensure_utc(value if value is not None else dt_util.utcnow()).isoformat()
 
 
 def _load_record(value: object) -> FilterChangeRecord | None:
     if not isinstance(value, Mapping):
         return None
-    changed_at = _valid_timestamp_or_none(value.get("changed_at"))
+    changed_at = normalize_iso_utc(value.get("changed_at"), require_tz=True)
     if changed_at is None:
         return None
     return FilterChangeRecord(
@@ -525,7 +507,7 @@ def _load_unit(value: object) -> UnitFilterLifecycle | None:
     if not isinstance(value, Mapping):
         return None
     last_observed_days = _opt_plausible_days(value.get("last_observed_days"))
-    check_acknowledged_at = _valid_timestamp_or_none(value.get("check_acknowledged_at"))
+    check_acknowledged_at = normalize_iso_utc(value.get("check_acknowledged_at"), require_tz=True)
     check_acknowledged_days = (
         _opt_plausible_days(value.get("check_acknowledged_days"))
         if check_acknowledged_at is not None

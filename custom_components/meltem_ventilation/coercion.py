@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TypeIs
 
@@ -84,3 +85,41 @@ def opt_finite_round(value: object, ndigits: int = 1) -> float | None:
         return None
     # Canonicalize -0.0 (e.g. round(-0.04, 1)) to +0.0 for clean JSON serialization.
     return rounded + 0.0
+
+
+def ensure_utc(value: datetime) -> datetime:
+    """Return ``value`` as a UTC-aware ``datetime`` (treating naive timestamps as UTC)."""
+
+    if value.tzinfo is UTC:
+        return value
+    # Python treats datetimes with tzinfo.utcoffset() is None as naive; anchor both to UTC.
+    if value.tzinfo is None or value.utcoffset() is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def parse_iso_utc(value: object, *, require_tz: bool = False) -> datetime | None:
+    """Parse an ISO-8601 string into a UTC-aware ``datetime``, or ``None`` on invalid input.
+
+    When ``require_tz`` is ``True``, naive timestamps without a UTC offset are rejected.
+    """
+
+    text = opt_str(value)
+    if text is None:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text)
+        if require_tz and parsed.tzinfo is None:
+            return None
+        # Offset conversion near datetime.min/max (e.g. 9999-12-31T23:59:59-05:00) raises
+        # OverflowError in astimezone(UTC); treat out-of-range timestamps as unparseable.
+        return ensure_utc(parsed)
+    except OverflowError, ValueError:
+        return None
+
+
+def normalize_iso_utc(value: object, *, require_tz: bool = True) -> str | None:
+    """Parse an ISO-8601 timestamp and return its canonical UTC ISO-8601 string, or ``None``."""
+
+    parsed = parse_iso_utc(value, require_tz=require_tz)
+    return parsed.isoformat() if parsed is not None else None
