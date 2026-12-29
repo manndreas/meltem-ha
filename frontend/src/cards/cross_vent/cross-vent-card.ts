@@ -37,6 +37,7 @@ import {
   MV_CHIP_STYLES,
   MV_CONFIRM_BAR_STYLES,
   MV_CROSS_BANNER_STYLES,
+  MV_DIVIDER_LIST_STYLES,
   MV_SEGMENTED_STYLES,
   MV_TOKENS,
 } from "../../styles/tokens.ts";
@@ -231,6 +232,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     MV_BUTTON_STYLES,
     MV_CHIP_STYLES,
     MV_CONFIRM_BAR_STYLES,
+    MV_DIVIDER_LIST_STYLES,
     MV_SEGMENTED_STYLES,
     MV_CROSS_BANNER_STYLES,
     MV_HOUSE_FLOW_STYLES,

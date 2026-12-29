@@ -24,6 +24,7 @@ import type { CSSResult, CSSResultGroup } from "lit";
 import { describe, expect, it } from "vitest";
 
 import * as chromeHelpers from "../src/cards/chrome.ts";
+import { MV_SELECT_STYLES as CLIMATE_CHART_SELECT_STYLES } from "../src/cards/climate_chart/climate-chart-styles.ts";
 import { MV_HOUSE_FLOW_STYLES } from "../src/cards/house_flow/house-flow-styles.ts";
 import * as tokenStyles from "../src/styles/tokens.ts";
 
@@ -1198,6 +1199,52 @@ function findFocusRingViolations(cssText: string): string[] {
   return violations;
 }
 
+/** Extract all CSS rules nested inside `@media (forced-colors: active)` blocks. */
+function extractForcedColorsRules(cssText: string): CssRule[] {
+  const rules: CssRule[] = [];
+
+  const parseBlock = (block: string, inForcedColors: boolean): void => {
+    let i = 0;
+    let preludeStart = 0;
+    while (i < block.length) {
+      const ch = block[i];
+      if (ch === ";") {
+        preludeStart = i + 1;
+        i++;
+        continue;
+      }
+      if (ch === "{") {
+        const prelude = block.slice(preludeStart, i).trim();
+        let depth = 1;
+        let j = i + 1;
+        while (j < block.length && depth > 0) {
+          if (block[j] === "{") depth++;
+          else if (block[j] === "}") depth--;
+          j++;
+        }
+        const inner = block.slice(i + 1, j - 1);
+        if (prelude.startsWith("@")) {
+          if (!/^@keyframes\b/i.test(prelude)) {
+            const isForced =
+              inForcedColors ||
+              (/^@media\b/i.test(prelude) && /forced-colors\s*:\s*active/i.test(prelude));
+            parseBlock(inner, isForced);
+          }
+        } else if (prelude && inForcedColors) {
+          rules.push({ selector: prelude, body: inner });
+        }
+        preludeStart = j;
+        i = j;
+        continue;
+      }
+      i++;
+    }
+  };
+
+  parseBlock(stripCssNonCode(cssText), false);
+  return rules;
+}
+
 function findMissingPrefixedClasses(
   refs: readonly ParsedClassRef[],
   availableCss: ReadonlySet<string>,
@@ -1596,6 +1643,82 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
         violations.push(`${owner}: missing prefers-reduced-motion override for ${issue}`);
       }
     }
+
+    expect(violations).toEqual([]);
+  });
+
+  it("centralizes MV_SELECT_STYLES, MV_DIVIDER_LIST_STYLES, and forced-colors fallbacks in tokens.ts", async () => {
+    // MV_SELECT_STYLES lives in tokens.ts and stays re-exported from climate-chart-styles.ts.
+    expect(CLIMATE_CHART_SELECT_STYLES).toBe(tokenStyles.MV_SELECT_STYLES);
+
+    const cardByName = new Map(cardTargets.map((t) => [t.name, t]));
+    const chartStyles = await loadElementStyleInfo(cardByName.get("climate_chart")!.elementFile);
+    const healthStyles = await loadElementStyleInfo(cardByName.get("system_health")!.elementFile);
+    const crossVentStyles = await loadElementStyleInfo(cardByName.get("cross_vent")!.elementFile);
+    expect(chartStyles.sheets).toContain(tokenStyles.MV_SELECT_STYLES);
+    expect(healthStyles.sheets).toContain(tokenStyles.MV_SELECT_STYLES);
+    expect(crossVentStyles.sheets).toContain(tokenStyles.MV_DIVIDER_LIST_STYLES);
+
+    const requiredForcedColorsSelectors: ReadonlyArray<
+      readonly [string, CSSResult, readonly string[]]
+    > = [
+      ["MV_TOKENS", tokenStyles.MV_TOKENS, [":focus-visible"]],
+      ["MV_ALERT_STYLES", tokenStyles.MV_ALERT_STYLES, [".mv-alert-row"]],
+      [
+        "MV_CARD_CHROME_STYLES",
+        tokenStyles.MV_CARD_CHROME_STYLES,
+        ["ha-card", ".mv-icon-badge", ".mv-skel-box", ".mv-retry-btn"],
+      ],
+      [
+        "MV_BUTTON_STYLES",
+        tokenStyles.MV_BUTTON_STYLES,
+        [".mv-btn-primary", ".mv-btn-tonal", ".mv-btn-secondary", ".mv-icon-btn"],
+      ],
+      ["MV_SEGMENTED_STYLES", tokenStyles.MV_SEGMENTED_STYLES, [".mv-segmented", ".mv-seg-btn"]],
+      ["MV_SELECT_STYLES", tokenStyles.MV_SELECT_STYLES, [".mv-select"]],
+      ["MV_DIVIDER_LIST_STYLES", tokenStyles.MV_DIVIDER_LIST_STYLES, [".mv-divider-item"]],
+      ["MV_CONFIRM_BAR_STYLES", tokenStyles.MV_CONFIRM_BAR_STYLES, [".mv-confirm-bar"]],
+      ["MV_CHIP_STYLES", tokenStyles.MV_CHIP_STYLES, [".mv-chip"]],
+      ["MV_MENU_STYLES", tokenStyles.MV_MENU_STYLES, [".mv-menu-panel", ".mv-menu-item"]],
+      ["MV_KPI_TILE_STYLES", tokenStyles.MV_KPI_TILE_STYLES, [".mv-kpi-tile"]],
+      ["MV_BORDERED_LIST_STYLES", tokenStyles.MV_BORDERED_LIST_STYLES, [".mv-bordered-list"]],
+      ["MV_DISCLOSURE_STYLES", tokenStyles.MV_DISCLOSURE_STYLES, [".mv-disclosure"]],
+      ["MV_CROSS_BANNER_STYLES", tokenStyles.MV_CROSS_BANNER_STYLES, [".mv-cross-banner"]],
+      [
+        "MV_COUPLING_BRACKET_STYLES",
+        tokenStyles.MV_COUPLING_BRACKET_STYLES,
+        [".mv-coupling-arm", ".mv-coupling-bracket-node"],
+      ],
+    ];
+
+    const violations: string[] = [];
+    for (const [name, sheet, expectedTokens] of requiredForcedColorsSelectors) {
+      const rules = extractForcedColorsRules(sheet.cssText);
+      if (rules.length === 0) {
+        violations.push(`${name}: missing @media (forced-colors: active) block`);
+        continue;
+      }
+      const allSelectors = rules.map((r) => r.selector).join("\n");
+      for (const token of expectedTokens) {
+        if (!allSelectors.includes(token)) {
+          violations.push(`${name}: missing forced-colors rule for "${token}"`);
+        }
+      }
+      for (const rule of rules) {
+        if (/(?:^|;)\s*(?:transition|animation)\s*:/i.test(rule.body)) {
+          violations.push(
+            `${name}: forced-colors rule "${rule.selector.replace(/\s+/g, " ")}" must not declare transition/animation`,
+          );
+        }
+      }
+    }
+
+    // Verify helper extracts nested forced-colors rules and ignores normal rules.
+    expect(
+      extractForcedColorsRules(
+        `.normal { color: red; } @media (forced-colors: active) { .mv-chip { border: 1px solid CanvasText; } }`,
+      ),
+    ).toEqual([{ selector: ".mv-chip", body: " border: 1px solid CanvasText; " }]);
 
     expect(violations).toEqual([]);
   });

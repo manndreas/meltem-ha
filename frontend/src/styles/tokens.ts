@@ -255,6 +255,12 @@ export const MV_TOKENS = css`
     white-space: nowrap;
     border: 0;
   }
+
+  @media (forced-colors: active) {
+    :focus-visible {
+      outline: 2px solid Highlight;
+    }
+  }
 `;
 
 export const MV_ALERT_STYLES = css`
@@ -361,6 +367,22 @@ export const MV_ALERT_STYLES = css`
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
     overflow-wrap: anywhere;
+  }
+
+  @media (forced-colors: active) {
+    .mv-alert-row {
+      border-color: CanvasText;
+    }
+
+    button.mv-alert-row {
+      border-color: ButtonBorder;
+    }
+
+    button.mv-alert-row:disabled {
+      border-color: GrayText;
+      color: GrayText;
+      opacity: 1;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -684,6 +706,31 @@ export const MV_CARD_CHROME_STYLES = css`
     }
   }
 
+  @media (forced-colors: active) {
+    ha-card {
+      border: 1px solid CanvasText;
+    }
+
+    .mv-icon-badge,
+    .mv-skel-box {
+      border: 1px solid CanvasText;
+    }
+
+    .mv-error-box {
+      border-color: CanvasText;
+    }
+
+    .mv-retry-btn {
+      border: 1px solid ButtonBorder;
+    }
+
+    .mv-retry-btn:disabled {
+      border-color: GrayText;
+      color: GrayText;
+      opacity: 1;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .mv-skel-box,
     .mv-pending-pulse,
@@ -944,6 +991,54 @@ export const MV_BUTTON_STYLES = css`
     }
   }
 
+  @media (forced-colors: active) {
+    .mv-btn-primary,
+    .mv-btn-tonal,
+    .mv-btn-secondary,
+    .mv-icon-btn {
+      border: 1px solid ButtonBorder;
+    }
+
+    .mv-btn-primary {
+      background: Highlight;
+      color: HighlightText;
+      border-color: Highlight;
+    }
+
+    .mv-btn-primary ha-icon {
+      color: HighlightText;
+    }
+
+    button.mv-btn-tonal.is-active,
+    button.mv-btn-tonal[aria-pressed="true"],
+    button.mv-btn-secondary.is-active,
+    button.mv-btn-secondary[aria-pressed="true"],
+    button.mv-icon-btn.is-active,
+    button.mv-icon-btn[aria-pressed="true"] {
+      background: Highlight;
+      color: HighlightText;
+      border-color: Highlight;
+    }
+
+    button.mv-btn-tonal.is-active ha-icon,
+    button.mv-btn-tonal[aria-pressed="true"] ha-icon,
+    button.mv-btn-secondary.is-active ha-icon,
+    button.mv-btn-secondary[aria-pressed="true"] ha-icon,
+    button.mv-icon-btn.is-active ha-icon,
+    button.mv-icon-btn[aria-pressed="true"] ha-icon {
+      color: HighlightText;
+    }
+
+    .mv-btn-primary:disabled,
+    .mv-btn-tonal:disabled,
+    .mv-btn-secondary:disabled,
+    .mv-icon-btn:disabled {
+      border-color: GrayText;
+      color: GrayText;
+      opacity: 1;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .mv-btn-primary,
     .mv-btn-tonal,
@@ -1039,8 +1134,171 @@ export const MV_SEGMENTED_STYLES = css`
     }
   }
 
+  @media (forced-colors: active) {
+    .mv-segmented {
+      border: 1px solid CanvasText;
+    }
+
+    .mv-seg-btn {
+      border: 1px solid transparent;
+    }
+
+    button.mv-seg-btn.is-active,
+    button.mv-seg-btn[aria-selected="true"],
+    button.mv-seg-btn[aria-pressed="true"] {
+      background: Highlight;
+      color: HighlightText;
+      border-color: Highlight;
+    }
+
+    button.mv-seg-btn.is-active ha-icon,
+    button.mv-seg-btn[aria-selected="true"] ha-icon,
+    button.mv-seg-btn[aria-pressed="true"] ha-icon {
+      color: HighlightText;
+    }
+
+    .mv-seg-btn:disabled {
+      color: GrayText;
+      opacity: 1;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .mv-seg-btn {
+      transition: none;
+    }
+  }
+`;
+
+export const MV_SELECT_STYLES = css`
+  .mv-select {
+    appearance: none;
+    -webkit-appearance: none;
+    box-sizing: border-box;
+    min-height: 40px;
+    height: 40px;
+    padding-block: 0;
+    padding-inline: 12px 36px;
+    border-radius: var(--mv-radius-m, 10px);
+    /* WCAG 2.1 SC 1.4.11 >= 3.0:1 control boundary against Light & Dark card/tonal surfaces. */
+    border: 1px solid
+      var(
+        --mv-control-border,
+        color-mix(in srgb, var(--primary-text-color, #212121) 54%, var(--mv-surface-card, #fff))
+      );
+    background-color: var(--mv-surface-tonal, rgba(127, 127, 127, 0.08));
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2378828e' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 11px center;
+    background-size: 16px 16px;
+    color: var(--primary-text-color, #212121);
+    font-family: inherit;
+    font-size: var(--mv-font-m, 0.875rem);
+    font-weight: 500;
+    line-height: 1.25;
+    cursor: pointer;
+    transition:
+      border-color var(--mv-dur-normal, 160ms) var(--mv-ease-standard, cubic-bezier(0.2, 0, 0, 1)),
+      background-color var(--mv-dur-normal, 160ms)
+        var(--mv-ease-standard, cubic-bezier(0.2, 0, 0, 1));
+  }
+
+  .mv-select option {
+    background-color: var(--mv-surface-card, #fff);
+    color: var(--primary-text-color, #212121);
+  }
+
+  .mv-select:dir(rtl),
+  :host(:dir(rtl)) .mv-select {
+    background-position: left 11px center;
+  }
+
+  .mv-select:hover:not(:disabled) {
+    border-color: var(--mv-primary-accent, #0277bd);
+    background-color: var(--mv-surface-tonal-hover, rgba(127, 127, 127, 0.12));
+  }
+
+  .mv-select:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  @media (forced-colors: active) {
+    select.mv-select {
+      appearance: auto;
+      -webkit-appearance: auto;
+      background-image: none;
+      padding-inline-end: 10px;
+      border: 1px solid ButtonBorder;
+      background-color: Field;
+      color: FieldText;
+    }
+
+    select.mv-select:disabled {
+      border-color: GrayText;
+      color: GrayText;
+      opacity: 1;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mv-select {
+      transition: none;
+    }
+  }
+`;
+
+export const MV_DIVIDER_LIST_STYLES = css`
+  .mv-divider-list {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+  }
+
+  .mv-divider-item {
+    box-sizing: border-box;
+    min-width: 0;
+    padding: 10px 0;
+    border-top: 1px solid var(--mv-divider);
+    background: transparent;
+    transition: background-color var(--mv-dur-normal) var(--mv-ease-standard);
+  }
+
+  .mv-divider-item:first-child {
+    border-top: none;
+    padding-top: 4px;
+  }
+
+  .mv-divider-item.is-warn,
+  .mv-divider-item.is-error {
+    padding-top: 10px;
+    padding-inline: 8px;
+    margin-inline: -8px;
+    border-radius: var(--mv-radius-s);
+  }
+
+  .mv-divider-item.is-warn {
+    background: var(--mv-tint-warn);
+  }
+
+  .mv-divider-item.is-error {
+    background: var(--mv-tint-error);
+  }
+
+  @media (forced-colors: active) {
+    .mv-divider-item {
+      border-top-color: CanvasText;
+    }
+
+    .mv-divider-item.is-warn,
+    .mv-divider-item.is-error {
+      border: 1px solid CanvasText;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mv-divider-item {
       transition: none;
     }
   }
@@ -1094,6 +1352,16 @@ export const MV_CONFIRM_BAR_STYLES = css`
 
   .mv-confirm-bar .mv-btn-tonal:hover:where(:not(:disabled)) {
     background: var(--mv-active-fill-hover);
+  }
+
+  @media (forced-colors: active) {
+    .mv-confirm-bar {
+      border-color: CanvasText;
+    }
+
+    .mv-confirm-bar .mv-btn-tonal {
+      border: 1px solid ButtonBorder;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -1330,6 +1598,34 @@ export const MV_CHIP_STYLES = css`
     }
   }
 
+  @media (forced-colors: active) {
+    .mv-chip {
+      border: 1px solid CanvasText;
+    }
+
+    button.mv-chip,
+    .mv-chip.has-tip.is-interactive {
+      border-color: ButtonBorder;
+    }
+
+    .mv-chip.is-active {
+      background: Highlight;
+      color: HighlightText;
+      border-color: Highlight;
+    }
+
+    .mv-chip.is-active ha-icon {
+      color: HighlightText;
+    }
+
+    button.mv-chip:disabled,
+    .mv-chip-main:disabled {
+      border-color: GrayText;
+      color: GrayText;
+      opacity: 1;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     button.mv-chip,
     .mv-chip.has-tip {
@@ -1485,6 +1781,40 @@ export const MV_MENU_STYLES = css`
     }
   }
 
+  @media (forced-colors: active) {
+    .mv-menu-panel {
+      border-color: CanvasText;
+    }
+
+    .mv-menu-item.is-active,
+    .mv-menu-item[aria-checked="true"] {
+      background: Highlight;
+      color: HighlightText;
+      border: 1px solid Highlight;
+    }
+
+    .mv-menu-item.is-active ha-icon,
+    .mv-menu-item[aria-checked="true"] ha-icon,
+    .mv-menu-item.is-active .mv-menu-item-meta,
+    .mv-menu-item[aria-checked="true"] .mv-menu-item-meta {
+      color: HighlightText;
+    }
+
+    .mv-menu-item:disabled,
+    .mv-menu-item[aria-disabled="true"] {
+      color: GrayText;
+      opacity: 1;
+    }
+
+    .mv-menu-divider {
+      background: CanvasText;
+    }
+
+    .mv-menu-footer {
+      border-top-color: CanvasText;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .mv-menu-panel {
       animation: none;
@@ -1553,6 +1883,16 @@ export const MV_KPI_TILE_STYLES = css`
     font-variant-numeric: tabular-nums;
   }
 
+  @media (forced-colors: active) {
+    .mv-kpi-tile {
+      border: 1px solid CanvasText;
+    }
+
+    button.mv-kpi-tile {
+      border-color: ButtonBorder;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .mv-kpi-tile {
       transition: none;
@@ -1575,6 +1915,13 @@ export const MV_BORDERED_LIST_STYLES = css`
 
   .mv-bordered-row:last-child {
     border-bottom: none;
+  }
+
+  @media (forced-colors: active) {
+    .mv-bordered-list,
+    .mv-bordered-row {
+      border-color: CanvasText;
+    }
   }
 `;
 
@@ -1669,6 +2016,21 @@ export const MV_DISCLOSURE_STYLES = css`
     animation: mv-panel-in var(--mv-dur-enter) var(--mv-ease-out) backwards;
   }
 
+  @media (forced-colors: active) {
+    .mv-disclosure {
+      border: 1px solid CanvasText;
+    }
+
+    .mv-disclosure-body {
+      border-top-color: CanvasText;
+    }
+
+    .mv-disclosure-btn:disabled {
+      color: GrayText;
+      opacity: 1;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .mv-disclosure-btn,
     .mv-disclosure-chevron {
@@ -1754,6 +2116,16 @@ export const MV_CROSS_BANNER_STYLES = css`
   .mv-cross-banner .mv-btn-tonal:hover:where(:not(:disabled)) {
     background: var(--mv-active-fill-hover);
   }
+
+  @media (forced-colors: active) {
+    .mv-cross-banner {
+      border: 1px solid CanvasText;
+    }
+
+    .mv-cross-banner .mv-btn-tonal {
+      border: 1px solid ButtonBorder;
+    }
+  }
 `;
 
 export const MV_EXTERNAL_LINK_STYLES = css`
@@ -1813,6 +2185,16 @@ export const MV_EXTERNAL_LINK_STYLES = css`
   .mv-ext-link:focus-visible .mv-ext-link-icon {
     color: var(--mv-primary-accent);
     opacity: 1;
+  }
+
+  @media (forced-colors: active) {
+    .mv-ext-link {
+      color: LinkText;
+    }
+
+    .mv-ext-link-icon {
+      opacity: 1;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -1962,6 +2344,40 @@ export const MV_COUPLING_BRACKET_STYLES = css`
       width: 28px;
       height: 28px;
       --mdc-icon-size: 16px;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .mv-coupling-arm {
+      stroke: CanvasText;
+      stroke-opacity: 1;
+    }
+
+    .mv-coupling-arm.is-linked {
+      stroke: Highlight;
+    }
+
+    .mv-coupling-bracket-node {
+      border-color: ButtonBorder;
+      background: ButtonFace;
+      color: ButtonText;
+    }
+
+    .mv-coupling-bracket.is-linked .mv-coupling-bracket-node {
+      background: Highlight;
+      border-color: Highlight;
+      color: HighlightText;
+    }
+
+    .mv-coupling-bracket:disabled,
+    .mv-coupling-bracket.is-locked {
+      opacity: 1;
+    }
+
+    .mv-coupling-bracket:disabled .mv-coupling-bracket-node,
+    .mv-coupling-bracket.is-locked .mv-coupling-bracket-node {
+      border-color: GrayText;
+      color: GrayText;
     }
   }
 

@@ -28,41 +28,6 @@ export const CROSS_VENT_CARD_STYLES = css`
     margin-block-end: calc(-1 * var(--mv-stack-gap, 12px));
   }
 
-  .mv-divider-list {
-    display: flex;
-    flex-direction: column;
-    margin: 0;
-    padding: 0;
-  }
-
-  .mv-divider-item {
-    padding: 10px 0;
-    border-top: 1px solid var(--mv-divider);
-    background: transparent;
-    transition: background-color var(--mv-dur-normal) var(--mv-ease-standard);
-  }
-
-  .mv-divider-item:first-child {
-    border-top: none;
-    padding-top: 4px;
-  }
-
-  .mv-divider-item.is-warn,
-  .mv-divider-item.is-error {
-    padding-top: 10px;
-    padding-inline: 8px;
-    margin-inline: -8px;
-    border-radius: var(--mv-radius-s);
-  }
-
-  .mv-divider-item.is-warn {
-    background: var(--mv-tint-warn);
-  }
-
-  .mv-divider-item.is-error {
-    background: var(--mv-tint-error);
-  }
-
   .mv-cv-banner-title-row {
     display: flex;
     align-items: center;
@@ -998,8 +963,73 @@ export const CROSS_VENT_CARD_STYLES = css`
     }
   }
 
+  @media (forced-colors: active) {
+    .mv-cv-suggestion-btn.is-selected,
+    .mv-cv-preset-btn.is-selected,
+    .mv-cv-role-btn.role-supply.is-active,
+    .mv-cv-role-btn.role-extract.is-active {
+      background: Highlight;
+      color: HighlightText;
+      border-color: Highlight;
+    }
+
+    .mv-cv-suggestion-btn.is-selected ha-icon,
+    .mv-cv-suggestion-btn.is-selected .mv-cv-suggestion-detail,
+    .mv-cv-preset-btn.is-selected ha-icon,
+    .mv-cv-role-btn.role-supply.is-active ha-icon,
+    .mv-cv-role-btn.role-extract.is-active ha-icon {
+      color: HighlightText;
+    }
+
+    .mv-cv-fav-pill,
+    .mv-cv-balance-wrap {
+      border: 1px solid ButtonBorder;
+    }
+
+    .mv-cv-fav-pill.is-selected,
+    .mv-cv-balance-wrap.is-active {
+      border: 2px solid Highlight;
+    }
+
+    .mv-cv-fav-delete {
+      border-inline-start-color: ButtonBorder;
+    }
+
+    .mv-cv-switch-track {
+      border: 1px solid ButtonBorder;
+      background: Canvas;
+    }
+
+    .mv-cv-switch-thumb {
+      background: ButtonText;
+    }
+
+    .mv-cv-balance-btn.is-active .mv-cv-switch-track {
+      background: Highlight;
+      border-color: Highlight;
+    }
+
+    .mv-cv-balance-btn.is-active .mv-cv-switch-thumb {
+      background: HighlightText;
+    }
+
+    .mv-cv-preview,
+    .mv-cv-save-bar {
+      border: 1px solid CanvasText;
+    }
+
+    .mv-cv-flow-pill.is-overloaded {
+      border: 2px solid Highlight;
+    }
+
+    .mv-cv-save-input {
+      border-color: ButtonBorder;
+      background: Field;
+      color: FieldText;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
-    .mv-divider-item,
     .mv-cv-balance-wrap,
     .mv-cv-switch-track,
     .mv-cv-switch-thumb,
