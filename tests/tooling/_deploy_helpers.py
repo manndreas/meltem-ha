@@ -24,6 +24,7 @@ __all__ = [
     "build_release_zip",
     "build_tar_bytes",
     "http_error",
+    "make_blueprints_tree",
     "make_integration_tree",
     "make_isolated_spec",
     "scrub_deploy_env",
@@ -80,12 +81,37 @@ def make_integration_tree(
     return root
 
 
+def make_blueprints_tree(
+    root: Path,
+    *,
+    domain: str = "meltem_ventilation",
+    version: str = "6.0.2",
+    extra_files: dict[str, str] | None = None,
+) -> Path:
+    bp_dir = root / "blueprints" / "automation" / domain
+    bp_dir.mkdir(parents=True, exist_ok=True)
+    (bp_dir / "away_mode.yaml").write_text(
+        f"blueprint:\n  name: Away Mode {version}\n", encoding="utf-8"
+    )
+    (bp_dir / "window_open_pause.yaml").write_text(
+        f"blueprint:\n  name: Window Pause {version}\n", encoding="utf-8"
+    )
+    for rel, content in (extra_files or {}).items():
+        path = bp_dir / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    return bp_dir
+
+
 def make_isolated_spec(
     tmp_path: Path,
     *,
     version: str = "6.0.2",
     extra_files: dict[str, str] | None = None,
     min_ha_version: str | None = "2026.12.3",
+    blueprints_relpath: str | None = "blueprints/automation/meltem_ventilation",
+    with_blueprints: bool = False,
+    blueprint_files: dict[str, str] | None = None,
     bundle_check_cmd: tuple[str, ...] = (),
     frontend_build_cmd: tuple[str, ...] = (),
 ) -> models.DeploySpec:
@@ -95,6 +121,8 @@ def make_isolated_spec(
         version=version,
         extra_files=extra_files,
     )
+    if with_blueprints:
+        make_blueprints_tree(fake_repo, version=version, extra_files=blueprint_files)
     if min_ha_version is not None:
         (fake_repo / "hacs.json").write_text(
             json.dumps({"homeassistant": min_ha_version}), encoding="utf-8"
@@ -105,6 +133,7 @@ def make_isolated_spec(
         github_repo="manndreas/meltem-ha",
         release_asset_prefix="meltem-ha",
         source_relpath="custom_components/meltem_ventilation",
+        blueprints_relpath=blueprints_relpath,
         bundle_check_cmd=bundle_check_cmd,
         frontend_build_cmd=frontend_build_cmd,
         repo_root=fake_repo,
@@ -117,6 +146,7 @@ def build_release_zip(
     version: str = "6.0.2",
     domain: str = "meltem_ventilation",
     prefix: str = "",
+    include_blueprints: bool = False,
 ) -> Path:
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         base = f"{prefix}custom_components/{domain}"
@@ -124,6 +154,11 @@ def build_release_zip(
         zf.writestr(f"{base}/manifest.json", manifest + "\n")
         zf.writestr(f"{base}/__init__.py", f'VERSION = "{version}"\n')
         zf.writestr(f"{prefix}hacs.json", json.dumps({"homeassistant": "2026.12.3"}))
+        if include_blueprints:
+            zf.writestr(
+                f"{prefix}blueprints/automation/{domain}/away_mode.yaml",
+                f"blueprint:\n  name: Away Mode {version}\n",
+            )
     return zip_path
 
 

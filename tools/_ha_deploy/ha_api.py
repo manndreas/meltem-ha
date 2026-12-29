@@ -23,8 +23,25 @@ from .models import (
     HaInstanceInfo,
 )
 
-_ANSI_ESCAPE_RE: Final = re.compile(r"\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
-_CONTROL_WHITESPACE_RE: Final = re.compile(r"[\x00-\x1f\x7f]+")
+__all__ = [
+    "HaApiClient",
+    "NoRedirectHandler",
+    "filter_domain_log_lines",
+    "wait_for_ha_restart",
+]
+
+# Strip 7-bit/8-bit OSC/DCS/SOS/PM/APC, CSI, and 2-byte ESC terminal control sequences.
+_ANSI_STRING_RE: Final = re.compile(
+    r"(?:\x1b[PX^_\]]|[\x90\x98\x9d-\x9f])[^\x07\x1b\x9c\r\n]*(?:\x07|\x1b\\|\x9c)?"
+)
+_ANSI_CSI_RE: Final = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]")
+_ANSI_ESC_RE: Final = re.compile(r"\x1b[\x20-\x2f]*[\x30-\x7e]")
+_CONTROL_WHITESPACE_RE: Final = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+_NON_PRINTABLE_LOG_CHAR_RE: Final = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+_AUTH_HEADER_RE: Final = re.compile(
+    r"(?i)\b((?:proxy-)?authorization\s*[:=]\s*(?:bearer|basic|token)\s+|bearer\s+)[^\s,;\"']+"
+)
+_HTTP_METHOD_RE: Final = re.compile(r"\A[A-Z]+\Z")
 _HA_LOG_HEADER_RE: Final = re.compile(
     r"^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?\s+"
     r"(DEBUG|INFO|WARNING|ERROR|CRITICAL)\b"
@@ -61,6 +78,17 @@ _SHUTDOWN_ERROR_MARKERS: Final[tuple[str, ...]] = (
 )
 
 
+def _strip_escape_sequences(text: str) -> str:
+    without_strings = _ANSI_STRING_RE.sub("", text)
+    without_csi = _ANSI_CSI_RE.sub("", without_strings)
+    return _ANSI_ESC_RE.sub("", without_csi)
+
+
+def _strip_terminal_escapes(text: str) -> str:
+    """Remove ANSI/VT escapes and unsafe control chars while preserving newlines/tabs."""
+    return _NON_PRINTABLE_LOG_CHAR_RE.sub("", _strip_escape_sequences(text))
+
+
 def _close_quietly(resource: object) -> None:
     close = getattr(resource, "close", None)
     if callable(close):
@@ -89,11 +117,15 @@ def _validate_api_path(path: str) -> str:
     if (
         not path.startswith("/")
         or path.startswith("//")
-        or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in path)
+        or "\\" in path
+        or "?" in path
+        or "#" in path
+        or any(part in {".", ".."} for part in path.split("/"))
+        or any(ch.isspace() or ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in path)
     ):
         raise DeployConfigError(
             f"Invalid Home Assistant API path {path!r}: must start with a single '/' "
-            "without whitespace or control characters."
+            "without traversal, query, whitespace, or control characters."
         )
     return path
 
@@ -198,13 +230,17 @@ class HaApiClient:
     def __repr__(self) -> str:
         return f"{type(self).__name__}(origin={self._cfg.origin!r})"
 
-    def _sanitize_error_text(self, text: str, *, max_chars: int | None = None) -> str:
-        cleaned = _ANSI_ESCAPE_RE.sub("", text)
+    def _redact(self, text: str) -> str:
         token = self._cfg.token
-        cleaned = cleaned.replace(token, "***")
+        cleaned = text.replace(token, "***")
         quoted = urllib.parse.quote(token, safe="")
         if quoted != token:
             cleaned = cleaned.replace(quoted, "***")
+        return _AUTH_HEADER_RE.sub(r"\1***", cleaned)
+
+    def _sanitize_error_text(self, text: str, *, max_chars: int | None = None) -> str:
+        cleaned = _strip_escape_sequences(text)
+        cleaned = self._redact(cleaned)
         cleaned = _CONTROL_WHITESPACE_RE.sub(" ", cleaned).strip()
         if max_chars is not None and len(cleaned) > max_chars:
             return cleaned[:max_chars]
@@ -219,6 +255,8 @@ class HaApiClient:
         timeout: float = HA_API_TIMEOUT_SECONDS,
         allow_truncate: bool = True,
     ) -> tuple[int, str]:
+        if not _HTTP_METHOD_RE.fullmatch(method):
+            raise DeployConfigError(f"Invalid HTTP method: {method!r}")
         validated_path = _validate_api_path(path)
         validated_timeout = _validate_positive_finite(timeout, "timeout")
         url = f"{self._cfg.origin}{validated_path}"
@@ -320,12 +358,13 @@ class HaApiClient:
             )
         errors = parsed.get("errors")
         if isinstance(errors, str):
-            error_text: str | None = errors.strip() or None
+            raw_error = errors
         elif errors:
-            error_text = str(errors).strip() or None
+            raw_error = str(errors)
         else:
-            error_text = None
-        return result == "valid", error_text
+            return result == "valid", None
+        cleaned = _strip_terminal_escapes(self._redact(raw_error)).strip()
+        return result == "valid", cleaned or None
 
     def trigger_restart(self) -> bool:
         """Trigger ``POST /api/services/homeassistant/restart``; return True if shutdown dropped HTTP."""
@@ -358,14 +397,14 @@ class HaApiClient:
             ):
                 return None
             raise
-        return filter_domain_log_lines(body, domain)
+        return filter_domain_log_lines(self._redact(body), domain)
 
 
 def _group_ha_log_records(error_log: str) -> list[tuple[str, list[str]]]:
     records: list[tuple[str, list[str]]] = []
     current_level: str | None = None
     current_lines: list[str] = []
-    cleaned = _ANSI_ESCAPE_RE.sub("", error_log).removeprefix("\ufeff")
+    cleaned = _strip_terminal_escapes(error_log).removeprefix("\ufeff")
     for raw_line in cleaned.splitlines():
         match = _HA_LOG_HEADER_RE.match(raw_line)
         if match:
