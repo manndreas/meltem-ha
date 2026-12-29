@@ -1002,6 +1002,17 @@ function extractJsClassHooksFromSource(src: string): Set<string> {
     }
   }
 
+  const confirmTargetRe =
+    /\b(?:open|returnPrimary|returnFallback)\s*:\s*(\[[\s\S]*?\]|"[^"]+"|'[^']+'|`[^`]+`|[a-zA-Z_$][a-zA-Z0-9_$]*)/g;
+  for (const m of code.matchAll(confirmTargetRe)) {
+    const arg = m[1];
+    if (/^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(arg)) {
+      for (const rhs of localBindings.declarations.get(arg) ?? []) addClassesFromSelector(rhs);
+    } else {
+      addClassesFromSelector(arg);
+    }
+  }
+
   const classListRe = /classList\.(?:contains|add|remove|toggle)\s*\(\s*(?:"([^"]+)"|'([^']+)')/g;
   for (const m of code.matchAll(classListRe)) {
     const cls = m[1] ?? m[2] ?? "";

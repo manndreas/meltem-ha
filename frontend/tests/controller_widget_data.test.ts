@@ -1219,4 +1219,133 @@ describe("WidgetDataController", () => {
     expect(watchSpy).not.toHaveBeenCalled();
     expect(reentrantHost.updates).toBe(updatesAfterStart);
   });
+
+  it("re-syncs on admin role changes, guards re-entrant teardown generations, and deduplicates boundary refreshes", async () => {
+    vi.useFakeTimers();
+    try {
+      // 1. Admin permission change triggers requestUpdate and refreshes cleanly.
+      const adminHost = new TestHost();
+      const adminSub = mockSubscribeMessage(async () => () => {});
+      const adminCallWS = mockCallWS(async () => ({ ok: true }));
+      const adminCtrl = new WidgetDataController<{ ok: boolean }>(adminHost, {
+        ...HOUSE_WS,
+        getParams: () => ({ language: "en" }),
+        getWatchKey: () => "",
+      });
+      const sharedConn = { subscribeMessage: adminSub };
+      adminCtrl.setHass(
+        makeMockHass({ connection: sharedConn, callWS: adminCallWS, user: { is_admin: false } }),
+      );
+      await flushMicrotasks();
+      expect(adminSub).toHaveBeenCalledTimes(1);
+      expect(adminCallWS).not.toHaveBeenCalled();
+
+      const updatesBeforeAdmin = adminHost.updates;
+      adminCtrl.setHass(
+        makeMockHass({ connection: sharedConn, callWS: adminCallWS, user: { is_admin: true } }),
+      );
+      await flushMicrotasks();
+      expect(adminHost.updates).toBeGreaterThan(updatesBeforeAdmin);
+      expect(adminCallWS).toHaveBeenCalledTimes(1);
+
+      // Same admin state does not trigger redundant refresh.
+      adminCtrl.setHass(
+        makeMockHass({ connection: sharedConn, callWS: adminCallWS, user: { is_admin: true } }),
+      );
+      expect(adminCallWS).toHaveBeenCalledTimes(1);
+
+      // Admin change in fallback mode also refreshes cleanly.
+      const fbHost = new TestHost();
+      const fbCallWS = mockCallWS(async () => ({ ok: true }));
+      const fbCtrl = new WidgetDataController<{ ok: boolean }>(fbHost, {
+        ...HOUSE_WS,
+        getParams: () => ({ language: "en" }),
+        getWatchKey: () => "w1",
+      });
+      fbCtrl.setHass(makeMockHass({ callWS: fbCallWS, user: { is_admin: true } }));
+      await flushMicrotasks();
+      expect(fbCallWS).toHaveBeenCalledTimes(1);
+      fbCtrl.setHass(makeMockHass({ callWS: fbCallWS, user: { is_admin: false } }));
+      await flushMicrotasks();
+      expect(fbCallWS).toHaveBeenCalledTimes(2);
+
+      // 2. Re-entrant unsub() bumping _gen inside _teardown() aborts stale _start() / ready reconnect.
+      const genHost = new TestHost();
+      let reenterOnUnsub = false;
+      const genSub = mockSubscribeMessage(async () => () => {
+        if (reenterOnUnsub) {
+          reenterOnUnsub = false;
+          genHost.disconnect();
+        }
+      });
+      const genConn = makeMockConnection({ subscribeMessage: genSub });
+      let unitParam = "slave_2";
+      const genCtrl = new WidgetDataController<{ ok: boolean }>(genHost, {
+        ...ROOM_WS,
+        getParams: () => ({ unit: unitParam }),
+        getWatchKey: () => "",
+      });
+      genCtrl.setHass(makeMockHass({ connection: genConn.connection }));
+      await flushMicrotasks();
+      expect(genCtrl.isSubscribed).toBe(true);
+
+      reenterOnUnsub = true;
+      unitParam = "slave_3";
+      genCtrl.setHass(makeMockHass({ connection: genConn.connection }));
+      expect(genCtrl.isSubscribed).toBe(false);
+      expect(genSub).toHaveBeenCalledTimes(1);
+
+      // Re-entrant unsub during ready reconnect also aborts cleanly.
+      genHost.connect();
+      genCtrl.setHass(makeMockHass({ connection: genConn.connection }));
+      await flushMicrotasks();
+      expect(genSub).toHaveBeenCalledTimes(2);
+      reenterOnUnsub = true;
+      genConn.emit("ready");
+      expect(genSub).toHaveBeenCalledTimes(2);
+
+      // 3. refreshIfBoundaryExpired() deduplicates within cooldown, dispatches on key change / expiry, and respects error cooldown.
+      const bHost = new TestHost();
+      let shouldFailBoundary = false;
+      const bCallWS = mockCallWS(async () => {
+        if (shouldFailBoundary) throw { code: "timeout" };
+        return { ok: true };
+      });
+      const bCtrl = new WidgetDataController<{ ok: boolean }>(bHost, {
+        ...HOUSE_WS,
+        getParams: () => ({ language: "de" }),
+        getWatchKey: () => "w1",
+        retryCooldownMs: 30_000,
+      });
+      expect(bCtrl.refreshIfBoundaryExpired("2026-12-29")).toBe(false);
+      bCtrl.setHass(makeMockHass({ callWS: bCallWS }));
+      await flushMicrotasks();
+      expect(bCallWS).toHaveBeenCalledTimes(1);
+
+      expect(bCtrl.refreshIfBoundaryExpired("2026-12-29", 5_000)).toBe(true);
+      await flushMicrotasks();
+      expect(bCallWS).toHaveBeenCalledTimes(2);
+
+      // Same boundary key inside cooldown is deduplicated.
+      expect(bCtrl.refreshIfBoundaryExpired("2026-12-29", 5_000)).toBe(false);
+      // Different boundary key dispatches immediately.
+      expect(bCtrl.refreshIfBoundaryExpired("2026-12-30", Number.NaN)).toBe(true);
+      await flushMicrotasks();
+      expect(bCallWS).toHaveBeenCalledTimes(3);
+
+      // Advancing past cooldown allows same boundary key again.
+      vi.advanceTimersByTime(60_001);
+      expect(bCtrl.refreshIfBoundaryExpired("2026-12-30")).toBe(true);
+      await flushMicrotasks();
+      expect(bCallWS).toHaveBeenCalledTimes(4);
+
+      // Error cooldown suppresses boundary refreshes and localizes error using param language ("de").
+      shouldFailBoundary = true;
+      await bCtrl.refresh();
+      expect(bCtrl.error).toBe("Zeitüberschreitung der Anfrage");
+      expect(bCtrl.refreshIfBoundaryExpired("2026-12-31")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -492,7 +492,26 @@ class TestFrontendCodegenTools:
         expected_stems = {f"{stem}.ts" for _, stem, _, _ in sync_translations.CARD_I18N_SECTIONS}
         assert {p.name for p in out_dir.glob("*.ts")} == expected_stems
         common_ts = (out_dir / "common.ts").read_text(encoding="utf-8")
-        assert 'export type CardLocale = "en" | "de";' in common_ts
+        assert 'export const SUPPORTED_CARD_LOCALES = ["en", "de"] as const;' in common_ts
+        assert "export type CardLocale = (typeof SUPPORTED_CARD_LOCALES)[number];" in common_ts
+
+        # Adding another locale updates SUPPORTED_CARD_LOCALES automatically (en first, then sorted).
+        (locale_dir / "fr.json").write_text(
+            json.dumps(
+                {
+                    section: {"label": f"FR {section}"}
+                    for section, *_ in sync_translations.CARD_I18N_SECTIONS
+                }
+            ),
+            encoding="utf-8",
+        )
+        assert sync_translations.sync_card_i18n(check_only=True) is False
+        assert sync_translations.sync_card_i18n(check_only=False) is False
+        common_ts_fr = (out_dir / "common.ts").read_text(encoding="utf-8")
+        assert 'export const SUPPORTED_CARD_LOCALES = ["en", "de", "fr"] as const;' in common_ts_fr
+        (locale_dir / "fr.json").unlink()
+        assert sync_translations.sync_card_i18n(check_only=False) is False
+        assert sync_translations.sync_card_i18n(check_only=True) is True
 
         # Stale generated .ts module triggers check failure without deleting, then is pruned on sync.
         stale_file = out_dir / "obsolete.ts"

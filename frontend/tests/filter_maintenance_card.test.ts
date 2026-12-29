@@ -1030,6 +1030,7 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
       type: WS_ACK_CHECK_TYPE,
       unit: "slave_2",
       entry_id: "entry_main",
+      language: "en",
     });
 
     ackDeferred.resolve({ acknowledged: true });

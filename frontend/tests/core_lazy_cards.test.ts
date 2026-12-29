@@ -74,7 +74,9 @@ describe("lazy card wrappers & index.ts", () => {
     expect(el.querySelector(".mv-lazy-error")?.textContent).toContain("fehlgeschlagen");
     const retryBtn = el.querySelector<HTMLButtonElement>(".mv-lazy-retry");
     expect(retryBtn?.textContent).toBe("Erneut versuchen");
+    expect(retryBtn?.getAttribute("aria-label")).toBe("Erneut versuchen: Lazy Test");
     expect(el.querySelector("style")?.textContent).toContain(".mv-lazy-retry:focus-visible");
+    expect(el.getAttribute("aria-busy")).toBeNull();
 
     // Cooldown suppresses non-forced hass retries immediately after a chunk error.
     el.hass = hass;
@@ -185,10 +187,13 @@ describe("lazy card wrappers & index.ts", () => {
     expect(loadCalls).toBe(0);
     expect(el1.hass).toBe(hassDe);
 
-    // Explicit inline display style is preserved on connect.
+    // Explicit inline display and minHeight styles are preserved on connect; default shell reserves CLS-safe minHeight.
     el1.style.display = "flex";
+    el1.style.minHeight = "220px";
     document.body.appendChild(el1);
     expect(el1.style.display).toBe("flex");
+    expect(el1.style.minHeight).toBe("220px");
+    expect(el1.getAttribute("aria-busy")).toBe("true");
     expect(loadCalls).toBe(1);
 
     // Updates arriving mid-load coalesce and do not re-trigger spec.load().
@@ -196,10 +201,12 @@ describe("lazy card wrappers & index.ts", () => {
     el1.hass = hassFr;
     expect(loadCalls).toBe(1);
 
-    // A second instance mounting mid-load shares the single in-flight pendingLoad promise.
+    // A second instance mounting mid-load shares the single in-flight pendingLoad promise and reserves CLS-safe minHeight.
     const el2 = document.createElement(tag) as SizedLazyElement;
     document.body.appendChild(el2);
     expect(el2.style.display).toBe("block");
+    expect(el2.style.minHeight).toBe("88px");
+    expect(el2.getAttribute("aria-busy")).toBe("true");
     expect(loadCalls).toBe(1);
 
     chunkLoad.resolve(InstrumentedCard);
@@ -210,6 +217,10 @@ describe("lazy card wrappers & index.ts", () => {
       },
       { interval: 5 },
     );
+    expect(el1.style.minHeight).toBe("220px");
+    expect(el1.getAttribute("aria-busy")).toBeNull();
+    expect(el2.style.minHeight).toBe("");
+    expect(el2.getAttribute("aria-busy")).toBeNull();
 
     const inner1 = el1.querySelector(`${tag}-impl`) as InstrumentedCard;
     const inner2 = el2.querySelector(`${tag}-impl`) as InstrumentedCard;
@@ -463,17 +474,23 @@ describe("lazy card wrappers & index.ts", () => {
     expect(el.querySelector(".mv-lazy-retry")?.textContent).toBe("Retry");
     expect(el.querySelector("style")?.textContent).toContain("68%,var(--primary-text-color");
 
-    // 2. Retry button disables + sets aria-busy while retry is in flight and restores focus on repeat failure.
+    // 2. Retry button sets aria-disabled + aria-busy (preserving focus) while retry is in flight, ignores double-click, and restores focus on repeat failure.
     const slowRetry = createDeferred<CustomElementConstructor>();
     nextOutcome = () => slowRetry.promise;
     const firstRetryBtn = el.querySelector<HTMLButtonElement>(".mv-lazy-retry");
     expect(firstRetryBtn).not.toBeNull();
     if (!firstRetryBtn) return;
+    expect(firstRetryBtn.getAttribute("aria-label")).toBe("Retry: Meltem <script>EN</script>");
     firstRetryBtn.focus();
     expect(document.activeElement).toBe(firstRetryBtn);
     firstRetryBtn.click();
-    expect(firstRetryBtn.disabled).toBe(true);
+    expect(firstRetryBtn.disabled).toBe(false);
+    expect(firstRetryBtn.getAttribute("aria-disabled")).toBe("true");
     expect(firstRetryBtn.getAttribute("aria-busy")).toBe("true");
+    expect(el.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(firstRetryBtn);
+    // Second click while aria-disabled is a safe no-op.
+    firstRetryBtn.click();
 
     slowRetry.reject("   plain string failure   ");
     await vi.waitFor(
@@ -485,7 +502,8 @@ describe("lazy card wrappers & index.ts", () => {
     const secondRetryBtn = el.querySelector<HTMLButtonElement>(".mv-lazy-retry");
     expect(secondRetryBtn).not.toBeNull();
     expect(secondRetryBtn).not.toBe(firstRetryBtn);
-    expect(secondRetryBtn?.disabled).toBe(false);
+    expect(secondRetryBtn?.getAttribute("aria-disabled")).toBeNull();
+    expect(el.getAttribute("aria-busy")).toBeNull();
     expect(document.activeElement).toBe(secondRetryBtn);
 
     // 3. Verify all error normalization shapes in both EN and DE (blank Error/name, string, object, throwing getter, non-constructor).
@@ -530,6 +548,11 @@ describe("lazy card wrappers & index.ts", () => {
         expected: ": Unbekannter Fehler",
       },
       {
+        lang: "de",
+        outcome: async () => Promise.reject({ code: "timeout" }),
+        expected: ": Zeitüberschreitung der Anfrage",
+      },
+      {
         lang: "en",
         outcome: async () => null as unknown as CustomElementConstructor,
         expected: "did not return a constructor",
@@ -550,12 +573,36 @@ describe("lazy card wrappers & index.ts", () => {
       expect(el.querySelector(".mv-lazy-error")?.textContent).toContain(c.expected);
     }
 
-    // 4. Clicking a retained detached Retry button is a safe no-op.
+    // 4. Clicking a retained detached Retry button is a safe no-op; blank cardName falls back to tagName.
     const retainedBtn = el.querySelector<HTMLButtonElement>(".mv-lazy-retry");
     expect(retainedBtn).not.toBeNull();
     el.remove();
     retainedBtn?.click();
-    expect(retainedBtn?.disabled).toBe(false);
+    expect(retainedBtn?.getAttribute("aria-disabled")).toBeNull();
+
+    const blankNameTag = "mv-test-lazy-blank-name";
+    const blankDeferred = createDeferred<CustomElementConstructor>();
+    registerLazyCard({
+      tagName: blankNameTag,
+      card: { type: blankNameTag, name: "   ", description: "Blank" },
+      stubConfig: () => ({}),
+      cardSize: (cfg) => (cfg?.compact ? 1 : 3),
+      gridOptions: {},
+      load: () => blankDeferred.promise,
+    });
+    const blankEl = document.createElement(blankNameTag) as LovelaceCardElement;
+    document.body.appendChild(blankEl);
+    expect(blankEl.style.minHeight).toBe("132px");
+    blankEl.setConfig({ compact: true });
+    expect(blankEl.style.minHeight).toBe("56px");
+    blankDeferred.reject(new Error("boom"));
+    await vi.waitFor(() => {
+      expect(blankEl.querySelector(".mv-lazy-retry")).not.toBeNull();
+    });
+    expect(blankEl.style.minHeight).toBe("");
+    expect(blankEl.querySelector(".mv-lazy-retry")?.getAttribute("aria-label")).toBe(
+      `Retry: ${blankNameTag}`,
+    );
 
     // 5. Shadow-DOM hosted card preserves Retry button focus across repeat failures.
     const shadowHost = document.createElement("div");

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { IntervalController } from "../src/controllers/interval.ts";
+import { IntervalController, MAX_INTERVAL_MS } from "../src/controllers/interval.ts";
 import { createElementHost, setDocumentVisibility, TestHost } from "./helpers/controllers.ts";
 
 describe("IntervalController", () => {
@@ -302,5 +302,54 @@ describe("IntervalController", () => {
 
     host.disconnect();
     expect(ctrl.running).toBe(false);
+  });
+
+  it("exposes MAX_INTERVAL_MS, catches async tick/onVisible rejections, and stops on silent DOM detach", async () => {
+    vi.useFakeTimers();
+    expect(MAX_INTERVAL_MS).toBe(2_147_483_647);
+
+    // Async rejections in tick and onVisible are swallowed cleanly without unhandled rejections.
+    const host = new TestHost();
+    const ctrl = new IntervalController(host);
+    const asyncTick = vi.fn(async () => {
+      throw new Error("async tick failed");
+    });
+    const asyncVis = vi.fn(async () => {
+      throw new Error("async vis failed");
+    });
+    ctrl.ensure(asyncTick, 1000, { pauseWhenHidden: true, onVisible: asyncVis });
+    vi.advanceTimersByTime(1000);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await Promise.resolve();
+    expect(asyncTick).toHaveBeenCalledTimes(1);
+    expect(asyncVis).toHaveBeenCalledTimes(1);
+    ctrl.stop();
+
+    // Silent DOM detach (isConnected flips false without hostDisconnected) pauses timer on tick/visibility/ensure.
+    const elHost = createElementHost();
+    document.body.appendChild(elHost);
+    const elCtrl = new IntervalController(elHost);
+    const tick = vi.fn();
+    const onVis = vi.fn();
+    elCtrl.ensure(tick, 500, { pauseWhenHidden: true, onVisible: onVis });
+    expect(elCtrl.running).toBe(true);
+
+    Object.defineProperty(elHost, "isConnected", { configurable: true, value: false });
+    vi.advanceTimersByTime(500);
+    expect(tick).not.toHaveBeenCalled();
+    expect(elCtrl.running).toBe(false);
+
+    // ensure() while silently detached stores config without starting until hostConnected().
+    elCtrl.ensure(tick, 500, { pauseWhenHidden: true, onVisible: onVis });
+    expect(elCtrl.running).toBe(false);
+
+    // Re-attach, then flip isConnected false before visibilitychange -> tears down cleanly.
+    Object.defineProperty(elHost, "isConnected", { configurable: true, value: true });
+    elCtrl.hostConnected();
+    expect(elCtrl.running).toBe(true);
+    Object.defineProperty(elHost, "isConnected", { configurable: true, value: false });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(onVis).not.toHaveBeenCalled();
+    expect(elCtrl.running).toBe(false);
   });
 });

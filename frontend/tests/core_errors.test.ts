@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { defaultErrorFallback, extractHaErrorCode, extractHaErrorMessage } from "../src/errors.ts";
+import {
+  defaultErrorFallback,
+  extractHaErrorCode,
+  extractHaErrorMessage,
+  localizeHaErrorCode,
+} from "../src/errors.ts";
 
 describe("errors", () => {
   it("extracts messages from Error, strings, HA objects, nested errors, codes, and fallback", () => {
@@ -11,7 +16,11 @@ describe("errors", () => {
     expect(extractHaErrorMessage({ message: "Write refused" })).toBe("Write refused");
     expect(extractHaErrorMessage({ error: { message: "Nested err" } })).toBe("Nested err");
     expect(extractHaErrorMessage({ error: "String err" })).toBe("String err");
-    expect(extractHaErrorMessage({ code: "invalid_format" })).toBe("invalid_format");
+    expect(extractHaErrorMessage({ code: "invalid_format" })).toBe("Invalid request format");
+    expect(extractHaErrorMessage({ code: "invalid_format" }, undefined, "de")).toBe(
+      "Ungültiges Anfrageformat",
+    );
+    expect(extractHaErrorMessage({ code: "custom_unlisted_code" })).toBe("custom_unlisted_code");
     expect(extractHaErrorMessage({ detail: 42 })).toBe('{"detail":42}');
     const circular: Record<string, unknown> = {};
     circular.self = circular;
@@ -35,10 +44,48 @@ describe("errors", () => {
     expect(
       extractHaErrorCode({ error: { code: "unknown_command", message: "Unknown command" } }),
     ).toBe("unknown_command");
-    expect(extractHaErrorMessage({ error: { code: "unknown_command" } })).toBe("unknown_command");
+    expect(extractHaErrorMessage({ error: { code: "unknown_command" } })).toBe("Unknown command");
     expect(extractHaErrorMessage({ error: { code: "unknown_command", message: " \n " } })).toBe(
-      "unknown_command",
+      "Unknown command",
     );
+    expect(
+      extractHaErrorMessage(
+        { error: { code: "unknown_command", message: "Unknown command" } },
+        undefined,
+        "de",
+      ),
+    ).toBe("Unbekannter Befehl");
+    expect(
+      extractHaErrorMessage({ code: "unauthorized", message: "Unauthorized" }, undefined, "de"),
+    ).toBe("Nicht autorisiert");
+    expect(
+      extractHaErrorMessage({ code: "not_found", message: "Entity not found." }, undefined, "de"),
+    ).toBe("Nicht gefunden");
+    expect(
+      extractHaErrorMessage(
+        { code: "home_assistant_error", message: "Home Assistant error" },
+        undefined,
+        "de",
+      ),
+    ).toBe("Home-Assistant-Fehler");
+    expect(
+      extractHaErrorMessage(
+        { code: "service_validation_error", message: "Service validation error" },
+        undefined,
+        "de",
+      ),
+    ).toBe("Ungültige Dienstparameter");
+    expect(extractHaErrorMessage({ code: "too_many_subscriptions" }, undefined, "de")).toBe(
+      "Maximale Anzahl an Meltem-Abonnements pro Verbindung erreicht",
+    );
+    expect(localizeHaErrorCode("unauthorized", "de")).toBe("Nicht autorisiert");
+    expect(localizeHaErrorCode("unauthorized", "en")).toBe("Unauthorized");
+    expect(localizeHaErrorCode("connection_lost", "de")).toBe(
+      "Verbindung zu Home Assistant verloren",
+    );
+    expect(localizeHaErrorCode("timeout", "de")).toBe("Zeitüberschreitung der Anfrage");
+    expect(localizeHaErrorCode("unrecognized_code", "de")).toBeNull();
+    expect(localizeHaErrorCode(null, "de")).toBeNull();
     expect(
       extractHaErrorMessage({
         error: "Response error: 400",
@@ -101,7 +148,12 @@ describe("errors", () => {
       "Operation aborted",
     );
     expect(extractHaErrorMessage(new DOMException("", "AbortError"))).toBe("AbortError");
-    expect(extractHaErrorMessage(new DOMException(" \t\n ", "TimeoutError"))).toBe("TimeoutError");
+    expect(extractHaErrorMessage(new DOMException(" \t\n ", "TimeoutError"))).toBe(
+      "Request timed out",
+    );
+    expect(extractHaErrorMessage(new DOMException(" \t\n ", "TimeoutError"), undefined, "de")).toBe(
+      "Zeitüberschreitung der Anfrage",
+    );
     expect(extractHaErrorMessage(new Error("", { cause: new Error("Socket closed") }))).toBe(
       "Socket closed",
     );
@@ -111,7 +163,9 @@ describe("errors", () => {
     expect(extractHaErrorMessage(new Error("", { cause: { message: "Gateway busy" } }))).toBe(
       "Gateway busy",
     );
-    expect(extractHaErrorMessage(new Error("", { cause: { code: "timeout" } }))).toBe("timeout");
+    expect(extractHaErrorMessage(new Error("", { cause: { code: "timeout" } }))).toBe(
+      "Request timed out",
+    );
     expect(extractHaErrorMessage({ error: new DOMException("", "AbortError") })).toBe("AbortError");
 
     const blankErr = new Error("   ");
@@ -131,7 +185,10 @@ describe("errors", () => {
       message: "  ",
     };
     expect(extractHaErrorMessage(realmErr)).toBe("CrossRealmError");
-    expect(extractHaErrorMessage(realmDomErr)).toBe("NetworkError");
+    expect(extractHaErrorMessage(realmDomErr)).toBe("Connection to Home Assistant lost");
+    expect(extractHaErrorMessage(realmDomErr, undefined, "de")).toBe(
+      "Verbindung zu Home Assistant verloren",
+    );
     expect(extractHaErrorMessage({ name: "Living Room" })).toBe('{"name":"Living Room"}');
   });
 
@@ -202,7 +259,10 @@ describe("errors", () => {
         throw new Error("boom");
       },
     });
-    expect(extractHaErrorMessage(throwingGetter)).toBe("timeout");
+    expect(extractHaErrorMessage(throwingGetter)).toBe("Request timed out");
+    expect(extractHaErrorMessage(throwingGetter, undefined, "de")).toBe(
+      "Zeitüberschreitung der Anfrage",
+    );
 
     const hostileTag = {};
     Object.defineProperty(hostileTag, Symbol.toStringTag, {

@@ -2303,6 +2303,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         type: "meltem_ventilation/acknowledge_filter_check",
         unit: "slave_2",
         entry_id: "e1",
+        language: "de",
       });
       // Optimistic ack immediately hides .fm-check-strip and shows .fm-checked-pill
       expect(rows[1].querySelector(".fm-check-strip")).toBeNull();

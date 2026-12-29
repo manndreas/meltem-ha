@@ -13,7 +13,6 @@ import { live } from "lit/directives/live.js";
 import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
 import { AnimationVisibilityController } from "../../controllers/animation_visibility.ts";
-import { EscapeController } from "../../controllers/escape.ts";
 import { createDashFlowTrack, FlowAnimationController } from "../../controllers/flow_animation.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
@@ -267,7 +266,6 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
   private readonly _animVis: AnimationVisibilityController;
   private readonly _flowAnim: FlowAnimationController;
   private readonly _favs: CrossVentFavoritesController;
-  private readonly _escape: EscapeController;
 
   constructor() {
     super({
@@ -289,6 +287,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     this._favs = new CrossVentFavoritesController(this, {
       getEntryId: () => (this._widget.data?.found ? this._widget.data.entry_id : undefined),
       getLang: () => this._lang(),
+      isBusy: () => this._busyAction !== null,
       onSyncFavorites: (favorites) => {
         const activeSource = this._activeSource;
         if (activeSource?.kind === "favorite" && !favorites.some((f) => f.id === activeSource.id)) {
@@ -302,7 +301,6 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
         // Active favorite selection is already reconciled in onSyncFavorites.
       },
     });
-    this._escape = new EscapeController(this);
   }
 
   protected override _normalizeConfig(
@@ -366,7 +364,6 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
       this._actionError = null;
       this._favs.closeSave();
       this._favs.closeDeleteConfirm();
-      this._escape.stop();
     }
   }
 
@@ -377,22 +374,9 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     this._busyAction = null;
     this._airflowPreview = null;
     this._flowRates = null;
-    this._escape.stop();
   }
 
   protected override updated(): void {
-    const data = this._widget.data;
-    const hasBody = Boolean(data?.found && data.units.length >= 2);
-    const saveBarOpen =
-      this._favs.saveOpen &&
-      hasBody &&
-      Boolean(data && _hasBothSidesForUnits(data.units, this._roles)) &&
-      this._favs.favorites.length < MAX_LOCAL_FAVORITES;
-    const deleteConfirmOpen = hasBody && this._favs.pendingDeleteFavorite !== null;
-    this._escape.sync(
-      this.isConnected && (saveBarOpen || deleteConfirmOpen) && this._busyAction === null,
-      this._onEscapeKeyDown,
-    );
     this._syncFlowAnimations();
   }
 
@@ -430,19 +414,6 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     syncLine(".mv-cv-stage .mv-hf-flow-line.is-interior", rates.interior);
     this._flowAnim.prune(active);
   }
-
-  private readonly _onEscapeKeyDown = (ev: KeyboardEvent): void => {
-    if (this._busyAction !== null) return;
-    if (this._favs.saveOpen) {
-      ev.preventDefault();
-      this._favs.cancelSave();
-      return;
-    }
-    if (this._favs.pendingDeleteFavorite) {
-      ev.preventDefault();
-      this._favs.cancelDelete();
-    }
-  };
 
   private readonly _onAirflowPreview = (ev: CustomEvent<{ value?: unknown }>): void => {
     if (this._busyAction !== null) return;

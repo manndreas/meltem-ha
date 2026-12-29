@@ -230,6 +230,7 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
       type: WS_START_SELF_TEST,
       entry_id: "entry_1",
       unit: "slave_3",
+      language: "en",
     });
 
     currentSelfTest = makeSystemHealthSelfTest({
@@ -279,6 +280,7 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
     expect(callWS).toHaveBeenCalledWith({
       type: WS_CANCEL_SELF_TEST,
       entry_id: "entry_1",
+      language: "en",
     });
 
     currentSelfTest = makeSystemHealthSelfTest({ status: "cancelled", can_run: true });
@@ -303,6 +305,7 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
     expect(callWS).toHaveBeenLastCalledWith({
       type: WS_START_SELF_TEST,
       entry_id: "entry_1",
+      language: "en",
     });
 
     // Dismissing error when focus is outside preserves external focus; collapsing also clears error.
@@ -437,7 +440,7 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
     // Cancel without entry_id omits entry_id from WS call; disconnecting mid-flight suppresses late rejection.
     mustQuery<HTMLButtonElement>(card, ".sh-selftest-cancel").click();
     await card.updateComplete;
-    expect(callWS).toHaveBeenCalledWith({ type: WS_CANCEL_SELF_TEST });
+    expect(callWS).toHaveBeenCalledWith({ type: WS_CANCEL_SELF_TEST, language: "en" });
     card.remove();
     pendingCancel.reject(new Error("late cancel error"));
     await settle(card);
@@ -456,7 +459,7 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
     }
     mustQuery<HTMLButtonElement>(card, ".sh-selftest-start").click();
     await card.updateComplete;
-    expect(callWS).toHaveBeenCalledWith({ type: WS_START_SELF_TEST });
+    expect(callWS).toHaveBeenCalledWith({ type: WS_START_SELF_TEST, language: "en" });
     card.hass = null;
     await card.updateComplete;
     pendingStart.resolve({ ok: true });

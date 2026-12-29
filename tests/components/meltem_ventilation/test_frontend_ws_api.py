@@ -1404,3 +1404,263 @@ class TestWsAdminGatingAndZeroModbus:
         )
         await hass.async_block_till_done()
         assert admin_conn.errors[-1] == (16, "store_unavailable", "Store unavailable")
+
+    async def test_admin_ws_commands_and_subscription_quota_localize_errors(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from custom_components.meltem_ventilation.frontend import subscriptions, ws_api
+        from custom_components.meltem_ventilation.frontend.const import (
+            WS_TYPE_CANCEL_SELF_TEST,
+            WS_TYPE_START_SELF_TEST,
+            WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
+        )
+
+        register_ws_commands(hass)
+        start_handler, start_schema = hass.data[WS_DOMAIN][WS_TYPE_START_SELF_TEST]
+        cancel_handler, cancel_schema = hass.data[WS_DOMAIN][WS_TYPE_CANCEL_SELF_TEST]
+        ack_handler, ack_schema = hass.data[WS_DOMAIN][WS_TYPE_ACKNOWLEDGE_FILTER_CHECK]
+        sub_handler, sub_schema = hass.data[WS_DOMAIN][WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW]
+
+        # 1. Defense-in-depth non-admin guards localize unauthorized errors in DE and EN.
+        non_admin = FakeWsConnection(is_admin=False)
+        raw_start = getattr(ws_api._ws_handle_start_self_test, "__wrapped__")
+        raw_cancel = getattr(ws_api._ws_handle_cancel_self_test, "__wrapped__")
+        raw_ack = getattr(ws_api._ws_handle_acknowledge_filter_check, "__wrapped__")
+        raw_start(
+            hass,
+            non_admin,
+            start_schema({"id": 1, "type": WS_TYPE_START_SELF_TEST, "language": "de"}),
+        )
+        raw_cancel(
+            hass,
+            non_admin,
+            cancel_schema({"id": 2, "type": WS_TYPE_CANCEL_SELF_TEST, "language": "de"}),
+        )
+        raw_ack(
+            hass,
+            non_admin,
+            ack_schema(
+                {
+                    "id": 3,
+                    "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+                    "unit": "slave_2",
+                    "language": "de",
+                }
+            ),
+        )
+        await hass.async_block_till_done()
+        assert non_admin.errors == [
+            (1, "unauthorized", "Nicht autorisiert"),
+            (2, "unauthorized", "Nicht autorisiert"),
+            (3, "unauthorized", "Nicht autorisiert"),
+        ]
+
+        # 2. Unloaded integration localizes not_loaded in German (via message language or hass.config.language).
+        admin_conn = FakeWsConnection(is_admin=True)
+        start_handler(
+            hass,
+            admin_conn,
+            start_schema({"id": 4, "type": WS_TYPE_START_SELF_TEST, "language": "de"}),
+        )
+        ack_handler(
+            hass,
+            admin_conn,
+            ack_schema(
+                {
+                    "id": 5,
+                    "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+                    "unit": "slave_2",
+                    "language": "de",
+                }
+            ),
+        )
+        await hass.async_block_till_done()
+        assert admin_conn.errors == [
+            (4, "not_loaded", "Die Meltem-Integration ist nicht geladen"),
+            (5, "not_loaded", "Die Meltem-Integration ist nicht geladen"),
+        ]
+
+        # 3. Loaded integration localizes invalid_unit, translated keys, empty/default errors, and unexpected errors.
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living],
+            states={"slave_2": RoomState()},
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+        hass.config.language = "de"
+        cancel_handler(
+            hass,
+            admin_conn,
+            cancel_schema({"id": 6, "type": WS_TYPE_CANCEL_SELF_TEST, "language": "de"}),
+        )
+        assert admin_conn.results[-1] == (6, {"cancelled": False})
+
+        start_handler(
+            hass,
+            admin_conn,
+            start_schema(
+                {
+                    "id": 7,
+                    "type": WS_TYPE_START_SELF_TEST,
+                    "unit": "unknown",
+                    "language": "de",
+                }
+            ),
+        )
+        ack_handler(
+            hass,
+            admin_conn,
+            ack_schema(
+                {
+                    "id": 8,
+                    "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+                    "unit": "unknown",
+                    "language": "de",
+                }
+            ),
+        )
+        await hass.async_block_till_done()
+        assert admin_conn.errors[-2:] == [
+            (7, "invalid_unit", "Meltem-Gerät nicht gefunden"),
+            (8, "invalid_unit", "Meltem-Gerät nicht gefunden"),
+        ]
+
+        def _raise_no_units(*_args: object, **_kwargs: object) -> list[str]:
+            raise ServiceValidationError(
+                "No valid units",
+                translation_domain=DOMAIN,
+                translation_key="no_valid_units",
+            )
+
+        def _raise_already_running(*_args: object, **_kwargs: object) -> list[str]:
+            raise HomeAssistantError(
+                "Already running",
+                translation_domain=DOMAIN,
+                translation_key="self_test_already_running",
+            )
+
+        def _raise_start_unexpected(*_args: object, **_kwargs: object) -> list[str]:
+            raise RuntimeError("secret-modbus-stacktrace")
+
+        monkeypatch.setattr(coord.self_test, "start_background", _raise_no_units)
+        start_handler(
+            hass,
+            admin_conn,
+            start_schema({"id": 9, "type": WS_TYPE_START_SELF_TEST, "language": "de"}),
+        )
+        monkeypatch.setattr(coord.self_test, "start_background", _raise_already_running)
+        start_handler(
+            hass,
+            admin_conn,
+            start_schema({"id": 10, "type": WS_TYPE_START_SELF_TEST, "language": "de"}),
+        )
+        monkeypatch.setattr(coord.self_test, "start_background", _raise_start_unexpected)
+        with caplog.at_level("ERROR"):
+            start_handler(
+                hass,
+                admin_conn,
+                start_schema({"id": 11, "type": WS_TYPE_START_SELF_TEST, "language": "de"}),
+            )
+        assert admin_conn.errors[-3:] == [
+            (9, "invalid_unit", "Keine gültigen Meltem-Geräte eingerichtet"),
+            (10, "already_running", "Selbsttest läuft bereits"),
+            (11, "unknown_error", "Unbekannter Fehler"),
+        ]
+        assert "secret-modbus-stacktrace" not in admin_conn.errors[-1][2]
+        assert WS_TYPE_START_SELF_TEST in caplog.text
+
+        # Empty HomeAssistantError and matching EN default localize cleanly in DE; unexpected errors are redacted.
+        async def _raise_default_store_msg(*_args: object, **_kwargs: object) -> object:
+            raise HomeAssistantError("Filter maintenance store is unavailable")
+
+        async def _raise_empty_validation(*_args: object, **_kwargs: object) -> object:
+            raise ServiceValidationError("")
+
+        async def _raise_ack_unexpected(*_args: object, **_kwargs: object) -> object:
+            raise RuntimeError("internal-fs-path")
+
+        monkeypatch.setattr(coord, "async_acknowledge_filter_check", _raise_default_store_msg)
+        ack_handler(
+            hass,
+            admin_conn,
+            ack_schema(
+                {
+                    "id": 12,
+                    "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+                    "unit": "slave_2",
+                    "language": "de",
+                }
+            ),
+        )
+        await hass.async_block_till_done()
+        monkeypatch.setattr(coord, "async_acknowledge_filter_check", _raise_empty_validation)
+        ack_handler(
+            hass,
+            admin_conn,
+            ack_schema(
+                {
+                    "id": 13,
+                    "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+                    "unit": "slave_2",
+                    "language": "de",
+                }
+            ),
+        )
+        await hass.async_block_till_done()
+        monkeypatch.setattr(coord, "async_acknowledge_filter_check", _raise_ack_unexpected)
+        with caplog.at_level("ERROR"):
+            ack_handler(
+                hass,
+                admin_conn,
+                ack_schema(
+                    {
+                        "id": 14,
+                        "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+                        "unit": "slave_2",
+                        "language": "de",
+                    }
+                ),
+            )
+            await hass.async_block_till_done()
+        assert admin_conn.errors[-3:] == [
+            (12, "store_unavailable", "Filterwartungsspeicher ist nicht verfügbar"),
+            (13, "invalid_input", "Ungültige Eingabe"),
+            (14, "unknown_error", "Unbekannter Fehler"),
+        ]
+        assert "internal-fs-path" not in admin_conn.errors[-1][2]
+        assert WS_TYPE_ACKNOWLEDGE_FILTER_CHECK in caplog.text
+
+        # 4. Per-connection subscription quota localizes in DE (message language and hass.config.language).
+        monkeypatch.setattr(subscriptions, "MAX_SUBSCRIPTIONS_PER_CONNECTION", 1)
+        quota_conn = FakeWsConnection(is_admin=True)
+        sub_handler(
+            hass,
+            quota_conn,
+            sub_schema({"id": 20, "type": WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW, "language": "de"}),
+        )
+        sub_handler(
+            hass,
+            quota_conn,
+            sub_schema({"id": 21, "type": WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW, "language": "de"}),
+        )
+        sub_handler(
+            hass,
+            quota_conn,
+            sub_schema({"id": 22, "type": WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW, "language": "en"}),
+        )
+        assert quota_conn.errors == [
+            (
+                21,
+                "too_many_subscriptions",
+                "Maximale Anzahl an Meltem-Abonnements pro Verbindung erreicht",
+            ),
+            (
+                22,
+                "too_many_subscriptions",
+                "Maximum Meltem subscriptions per connection reached",
+            ),
+        ]
+        for unsub in quota_conn.subscriptions.values():
+            unsub()
+        await hass.config_entries.async_unload(entry.entry_id)

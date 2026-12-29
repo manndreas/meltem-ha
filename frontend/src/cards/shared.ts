@@ -8,8 +8,18 @@ import {
   type CardLocale,
   COMMON_UI_I18N,
   type CommonUiI18nKey,
+  SUPPORTED_CARD_LOCALES,
 } from "../generated/i18n/common.ts";
 import { detectLang, formatDecimal, isGermanLang } from "../shared/format.ts";
+
+export {
+  handleRovingTabKeydown,
+  type RovingOrientation,
+  type RovingTabOptions,
+  resolveNextTabIndex,
+} from "../controllers/roving_tab.ts";
+export { type CardLocale, SUPPORTED_CARD_LOCALES } from "../generated/i18n/common.ts";
+
 import type {
   HassEntities,
   HassServiceTarget,
@@ -394,8 +404,21 @@ export function resolveCardLang(
   return detectLang(hass, configLanguage, fallbackLanguage);
 }
 
-function _cardLocale(lang: string | null | undefined): CardLocale {
-  return isGermanLang(lang) ? "de" : "en";
+const _SUPPORTED_CARD_LOCALE_SET: ReadonlySet<string> = new Set(SUPPORTED_CARD_LOCALES);
+
+/** Resolve a BCP-47 language tag to a supported card locale from `SUPPORTED_CARD_LOCALES`. */
+export function normalizeCardLocale(lang: string | null | undefined): CardLocale {
+  const raw = typeof lang === "string" ? lang.trim().toLowerCase().replace(/_/g, "-") : "";
+  if (raw) {
+    if (_SUPPORTED_CARD_LOCALE_SET.has(raw)) {
+      return raw as CardLocale;
+    }
+    const base = raw.split("-")[0];
+    if (_SUPPORTED_CARD_LOCALE_SET.has(base)) {
+      return base as CardLocale;
+    }
+  }
+  return SUPPORTED_CARD_LOCALES[0];
 }
 
 export function tCard<K extends string>(
@@ -404,7 +427,7 @@ export function tCard<K extends string>(
   key: K,
   params?: Readonly<Record<string, string | number>>,
 ): string {
-  const text = catalog[_cardLocale(lang)][key];
+  const text = catalog[normalizeCardLocale(lang)][key];
   return params ? _interpolateTemplate(text, params) : text;
 }
 
@@ -412,7 +435,7 @@ export function resolveCardLabels<K extends string>(
   catalog: CardI18nCatalog<K>,
   lang: string | null | undefined,
 ): Readonly<Record<K, string>> {
-  return catalog[_cardLocale(lang)];
+  return catalog[normalizeCardLocale(lang)];
 }
 
 function _resolveTargetWindow(host?: EventTarget | null): Window | null {
@@ -616,7 +639,12 @@ export async function callHaService(
   const cleanDomain = domain.trim();
   const cleanService = service.trim();
   if (!cleanDomain || !cleanService) {
-    throw new Error(`Invalid Home Assistant service "${cleanDomain}.${cleanService}"`);
+    const de = isGermanLang(resolveCardLang(hass));
+    throw new Error(
+      de
+        ? `Ungültiger Home-Assistant-Dienst „${cleanDomain}.${cleanService}“`
+        : `Invalid Home Assistant service "${cleanDomain}.${cleanService}"`,
+    );
   }
   if (typeof hass?.callService === "function") {
     if (target) {
@@ -639,5 +667,10 @@ export async function callHaService(
     await hass.callWS(msg);
     return;
   }
-  throw new Error(`Unable to call Home Assistant service ${cleanDomain}.${cleanService}`);
+  const de = isGermanLang(resolveCardLang(hass));
+  throw new Error(
+    de
+      ? `Home-Assistant-Dienst ${cleanDomain}.${cleanService} kann nicht aufgerufen werden`
+      : `Unable to call Home Assistant service ${cleanDomain}.${cleanService}`,
+  );
 }
