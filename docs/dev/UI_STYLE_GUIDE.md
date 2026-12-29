@@ -76,8 +76,8 @@ is shared by two or more cards, promote it into
 | `MV_BUTTON_STYLES` | `tokens.ts` | Borderless tonal & HA-native pill buttons: `.mv-btn-primary` (single CTA), `.mv-btn-tonal`, `.mv-btn-secondary` (incl. `a.mv-btn-secondary`), circular `.mv-icon-btn` |
 | `MV_MENU_STYLES` | `tokens.ts` | Shared accessible dropdown menu primitive (Room mode menu, House preset menu, House cross-ventilation menu) — zero private `<ha-*>` elements, `--mv-shadow-popover`, keyboard navigation, `>= 36px` (`44px` coarse) items |
 | `MV_SEGMENTED_STYLES` | `tokens.ts` | Recessed tonal segmented track (`.mv-segmented` / `.mv-seg-btn`) on `--mv-surface-recessed` for metric, range, and role switchers |
-| `MV_SELECT_STYLES` | `climate-chart-styles.ts` | Touch-friendly `40px` `<select>` dropdowns (`.mv-select`) retaining `--mv-control-border` and RTL chevron mirroring |
-| `.mv-divider-list` / `.mv-divider-item` | `cross-vent-styles.ts` | Flat divider-separated rows — no box-in-box border soup |
+| `MV_SELECT_STYLES` | `tokens.ts` | Touch-friendly `40px` `<select>` dropdowns (`.mv-select`, re-exported from `climate-chart-styles.ts`) retaining `--mv-control-border`, themed `<option>` colors, RTL chevron mirroring, and Forced Colors native-select fallback |
+| `MV_DIVIDER_LIST_STYLES` | `tokens.ts` | Flat divider-separated rows (`.mv-divider-list` / `.mv-divider-item` with `padding: 10px 0`, `.is-warn`/`.is-error`, own `prefers-reduced-motion` and Forced Colors rules) — no box-in-box border soup |
 | `MV_BORDERED_LIST_STYLES` | `tokens.ts` | Rounded tonal/hairline list container and rows (`.mv-bordered-list` / `.mv-bordered-row`) |
 | `MV_DISCLOSURE_STYLES` | `tokens.ts` | Collapsible accordion/disclosure container on tonal surface, trigger button, rotating chevron (`.mv-disclosure-chevron` + `.is-open`), and animated reveal body (`.mv-disclosure-body` via `mv-panel-in`) |
 | `MV_ALERT_STYLES` | `tokens.ts` | Persistent alert-row stacks (`.mv-alert-stack`, `.mv-alert-stack.is-empty`) and polymorphic Tier-1 alert rows (`.mv-alert-row`, `button.mv-alert-row`, `.sev-error`/`.sev-warning`/`.sev-info`) retaining `3px` `border-inline-start` |
@@ -271,6 +271,22 @@ non-text contrast across Light, Dark, and third-party themes:
   Assistant tile cards. Reserve filled `.mv-btn-primary` for the single primary
   call to action and borderless tonal buttons for secondary controls (avoiding
   permanent `.is-danger` red borders on resting controls such as **All Off**).
+- **Forced Colors (`@media (forced-colors: active)`):** Windows High Contrast
+  Mode strips borderless Material 3 tonal fills (`--mv-surface-tonal`,
+  `--mv-tint-*`) and inset `box-shadow` active rings. All shared borderless M3
+  primitives (focus outlines, buttons, chips, segmented controls, KPI tiles,
+  icon badges, dropdown menus, disclosures, divider lists, form selects, and
+  coupling brackets) define centralized `@media (forced-colors: active)`
+  fallbacks in [tokens.ts](../../frontend/src/styles/tokens.ts) using CSS system
+  colors (`Canvas`, `CanvasText`, `ButtonBorder`, `ButtonFace`, `ButtonText`,
+  `Field`, `FieldText`, `Highlight`, `HighlightText`, `GrayText`, `LinkText`),
+  guarded statically by [css_parity.test.ts](../../frontend/tests/css_parity.test.ts).
+  Card-local borderless surfaces, custom CSS switches, and active indicators
+  relying on `box-shadow` MUST provide matching card-scoped
+  `@media (forced-colors: active)` fallbacks. Never place `transition` or
+  `animation` declarations inside `@media (forced-colors: active)` blocks, and
+  reserve `forced-color-adjust: none` strictly for semantic color swatches
+  (such as filter end-disc color markers).
 
 ### Status Signals, Alert Stripes & Visual Halos
 
@@ -468,10 +484,29 @@ instead of phase-jumping CSS `animation-duration` buckets:
   - Use shared cached formatters in
     [shared/format.ts](../../frontend/src/shared/format.ts): `formatDecimal()`,
     `formatSignedDecimal()` (typographic minus `−`, never `−0.0`),
-    `formatInteger()`, `formatPercent()` (DIN 5008
-    `84,7 %` with non-breaking space `\u00a0` in DE vs. `84.7%` EN),
-    `formatAirflow()`, `formatTemperature()`, `formatSignedTemperatureDelta()`,
-    and cached `formatDateTime()`.
+    `formatInteger()`, `formatPercent()`, `formatDashSep()`, `formatAirflow()`,
+    `formatTemperature()`, `formatSignedTemperatureDelta()`, and cached
+    `formatDateTime()` (`resolveIntlLocale()` maps `de` → `de-DE` and
+    `en` → `en-GB`).
+  - **German (`de`) DIN 5008 numeric & date formatting:**
+    - Insert a non-breaking space (`U+00A0` / `\u00a0`) before units and `%`
+      (`21,8 °C`, `84,7 %`, `40 m³/h`, `685 ppm`), before numeric duration
+      counts (`15 Min.`, `6 Std.`, `7 T.`), inside multi-part abbreviations
+      (`z. B.`, `u. a.`), and after leading abbreviations (`ca. 20 Min.`,
+      `max. 100 m³/h`).
+    - Use decimal comma (`,`), thousands dot (`.` via `formatInteger()`, e.g.,
+      `1.400`), tight en-dash (`–`) for numeric ranges (`40–60 %`,
+      `18,0–22,0 °C`), spaced en-dash (` – `) for parenthetical separators
+      (`formatDashSep("de")`), true minus (`−`, `U+2212`, never `−0,0`),
+      horizontal ellipsis (`…`), and `de-DE` numeric dates (`DD.MM.YYYY` /
+      `DD.MM.`, 24-hour clock `HH:MM`) via `formatDateTime()`.
+  - **English (`en`) idiomatic typography:**
+    - Use a tight percent sign (`84.7%`), non-breaking space before units
+      (`21.8 °C`, `40 m³/h`), decimal point (`.`), thousands comma (`,`, e.g.,
+      `1,400`), tight en-dash (`–`) for ranges (`40–60%`), spaced em-dash
+      (` — `) for parenthetical separators (`formatDashSep("en")`), true minus
+      (`−`, never `−0.0`), ellipsis (`…`), and `en-GB` dates via
+      `formatDateTime()`.
   - Keep chip and legend labels concise (especially in German) so pills do not
     wrap awkwardly at `360px`; put detailed explanations into `<mv-tooltip>`.
 
@@ -513,6 +548,10 @@ instead of phase-jumping CSS `animation-duration` buckets:
     `mdi:chevron-right`), physical `transform: translateX(...)` offsets,
     `.mv-select` chevrons, slider markers/bubbles, custom switch thumbs, and
     the symmetric `house-flow-svg` schematic under `:host(:dir(rtl))` (see §4).
+  - Keep physical `dir="ltr"` (or `<bdi dir="ltr">`) on chronological
+    time-series plots/charts, SVG control curves, signed numeric readouts and
+    ranges, and `<input type="number">` fields so left-to-right time axes
+    (`start → now`) and signed numeric values remain unambiguous in RTL locales.
 
 ---
 
@@ -554,11 +593,14 @@ instead of phase-jumping CSS `animation-duration` buckets:
   **`40–44px` under `@media (pointer: coarse)`** for primary controls, sliders,
   and dropdown menu items) — place padding directly inside `<button>`, never on
   a wrapper `<div>` around a `padding: 0` button.
-- `<mv-tooltip>` expands its compact trigger circle via `::after { inset: -7px }`
-  (`>= 29×29px`). Keep at least `>= 8px` gap between an `<mv-tooltip>` and
-  adjacent interactive buttons, avoid negative margins or tight `row-gap` that
-  cause halos to collide on wrapped `360px` / `412px` rows, and enforce `0px`
-  overlap in Chromium browser tests via `getBoundingClientRect()`.
+- `<mv-tooltip>` wraps its compact `18px` visual glyph badge (`.mv-tip-glyph`,
+  `--mv-tip-size: 18px`) inside a genuine `>= 24×24px` DOM trigger button
+  (`.mv-tip-btn`, `--mv-tip-hit-size: 24px`) satisfying WCAG 2.2 SC 2.5.8
+  directly, and adds an invisible `10px` hover bridge via
+  `.mv-tip-bubble::after` (WCAG 1.4.13). Keep sufficient spacing between
+  `<mv-tooltip>` triggers and adjacent interactive controls so bounding boxes
+  never collide on wrapped `360px` / `412px` rows, enforced in Chromium browser
+  tests via `getBoundingClientRect()`.
 
 ### Interactive Visualizations & Keyboard Access
 
@@ -684,20 +726,22 @@ Verify every new or redesigned card against this checklist before merging:
    progressive `text-box` trim (on non-truncated label `<span>`s only),
    polymorphic `<button>`/`<div>` resets, `MV_MENU_STYLES` (zero private
    `<ha-*>` elements), `chrome.ts`, and MDI `<ha-icon>` only (zero emojis).
-2. **Light & Dark WCAG 2.2 AA contrast:** Verified mathematically and visually
-   in Light (`#fff`) and Dark (`#1c1c1c`) across both card and
-   `--mv-surface-tonal` surfaces (`>= 4.5:1` text, `>= 3.0:1` icons, focus
-   rings, switches, slider indicators, and `--mv-control-border` on form
-   inputs/selects; active states pair tint + `>= 3:1` accent/icon; no raw
-   `#03a9f4`/`#ffa600`/`#bdbdbd` or raw `--secondary-text-color` on tonal
+2. **Light, Dark & Forced Colors WCAG 2.2 AA contrast:** Verified
+   mathematically and visually in Light (`#fff`) and Dark (`#1c1c1c`) across
+   both card and `--mv-surface-tonal` surfaces (`>= 4.5:1` text, `>= 3.0:1`
+   icons, focus rings, switches, slider indicators, and `--mv-control-border`
+   on form inputs/selects; active states pair tint + `>= 3:1` accent/icon; no
+   raw `#03a9f4`/`#ffa600`/`#bdbdbd` or raw `--secondary-text-color` on tonal
    surfaces; reuse `--mv-subtle-muted`, `--mv-intensive-accent`, and
-   `--mv-*-accent`).
+   `--mv-*-accent`), with `@media (forced-colors: active)` fallbacks for
+   borderless M3 primitives and `box-shadow` active rings.
 3. **Responsive layout, baselines & RTL:** Zero horizontal overflow at `320px`
    reflow (SC 1.4.10), `360px`, `412px`, `440px`/`480px`, `840px`/`880px`, and
    `1280px`; 2-layer baseline alignment; nested `@container` + `<ha-card>`
    `ResizeObserver` (`CardWidthController`) alignment; logical CSS properties +
    `:dir(rtl)` mirroring verified (`mdi:open-in-new`, circle arrows,
-   `mdi:chevron-right`, symmetric `house-flow-svg`).
+   `mdi:chevron-right`, symmetric `house-flow-svg`, `dir="ltr"` on numeric
+   plots/charts).
 4. **Header anatomy, top-first urgency & status discipline:** `36px` tinted
    icon badge + required `<h2>` heading on all 9 cards + kept hairline header
    divider (`V8 = b`) + inline title chevron (`D2`); outer `3px` card edge
@@ -712,9 +756,9 @@ Verify every new or redesigned card against this checklist before merging:
    `more-info` (safe fallback on standalone dashboards); `<mv-tooltip>` stays
    outside `<button>`, keeps `overflow: visible` on `ha-card`, and meets
    `>= 24×24px` touch targets (`40–44px` under `@media (pointer: coarse)` for
-   primary controls, sliders, and menu items; SC 2.5.8) with `0px` halo overlap
-   at `360px`/`412px`; every drag gesture has single-pointer + keyboard parity
-   (SC 2.5.7).
+   primary controls, sliders, and menu items; SC 2.5.8) with `0px` hitbox
+   overlap at `360px`/`412px`; every drag gesture has single-pointer + keyboard
+   parity (SC 2.5.7).
 7. **Resilient lifecycle & sizing:** Height-matched skeleton loader, cold-start
    `getCardSize()` matching `meta.ts`, display-only `setConfig()` guards,
    sequence-guarded async actions, `disconnectedCallback()` / `connectedCallback()`

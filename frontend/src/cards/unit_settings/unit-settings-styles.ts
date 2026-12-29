@@ -680,6 +680,57 @@ export const UNIT_SETTINGS_STYLES = css`
     }
   }
 
+  @media (forced-colors: active) {
+    .us-curve-wrap,
+    .us-field,
+    .us-optin-box {
+      border: 1px solid CanvasText;
+    }
+
+    .us-field.is-dirty,
+    .us-field.is-invalid {
+      border: 2px solid Highlight;
+    }
+
+    .us-step-btn,
+    .us-disclosure-btn {
+      border: 1px solid ButtonBorder;
+    }
+
+    .us-disclosure-btn.is-dirty,
+    .us-disclosure-btn.is-invalid {
+      border: 2px solid Highlight;
+    }
+
+    .us-step-btn:disabled {
+      border-color: GrayText;
+      color: GrayText;
+      opacity: 1;
+    }
+
+    .us-num-wrap {
+      border-color: ButtonBorder;
+      background: Field;
+      color: FieldText;
+    }
+
+    .us-unsaved-chip {
+      border: 1px solid Highlight;
+    }
+
+    .us-live-dot,
+    .us-dirty-dot {
+      border: 1px solid CanvasText;
+      background: CanvasText;
+    }
+
+    .us-live-dot.is-active,
+    .us-dirty-dot {
+      border-color: Highlight;
+      background: Highlight;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .us-field,
     .us-step-btn,

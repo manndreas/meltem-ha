@@ -34,6 +34,7 @@ import {
   MV_DISCLOSURE_STYLES,
   MV_EXTERNAL_LINK_STYLES,
   MV_KPI_TILE_STYLES,
+  MV_SELECT_STYLES,
   MV_TOKENS,
 } from "../../styles/tokens.ts";
 import { showToast } from "../../toast.ts";
@@ -286,6 +287,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     MV_DISCLOSURE_STYLES,
     MV_EXTERNAL_LINK_STYLES,
     MV_KPI_TILE_STYLES,
+    MV_SELECT_STYLES,
     SYSTEM_HEALTH_CARD_STYLES,
   ];
 
@@ -1704,7 +1706,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
                     <div class="sh-selftest-control-row">
                       <select
                         id="sh-selftest-target"
-                        class="sh-selftest-select"
+                        class="mv-select sh-selftest-select"
                         .value=${this._selfTestTarget}
                         ?disabled=${isRunning || this._selfTestSubmitting || data.units.length === 0}
                         @change=${(ev: Event) => {

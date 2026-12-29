@@ -1,68 +1,12 @@
 /**
- * Styles for `custom:meltem-climate-chart-card` and the shared `.mv-select` primitive.
+ * Styles for `custom:meltem-climate-chart-card`.
+ *
+ * Re-exports `MV_SELECT_STYLES` from `tokens.ts` for existing imports.
  */
 
 import { css } from "lit";
 
-export const MV_SELECT_STYLES = css`
-  .mv-select {
-    appearance: none;
-    -webkit-appearance: none;
-    box-sizing: border-box;
-    min-height: 40px;
-    height: 40px;
-    padding-block: 0;
-    padding-inline: 12px 36px;
-    border-radius: var(--mv-radius-m, 10px);
-    /* WCAG 2.1 SC 1.4.11 >= 3.0:1 control boundary against Light & Dark card/tonal surfaces. */
-    border: 1px solid
-      var(
-        --mv-control-border,
-        color-mix(in srgb, var(--primary-text-color, #212121) 54%, var(--mv-surface-card, #fff))
-      );
-    background-color: var(--mv-surface-tonal, rgba(127, 127, 127, 0.08));
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2378828e' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 11px center;
-    background-size: 16px 16px;
-    color: var(--primary-text-color, #212121);
-    font-family: inherit;
-    font-size: var(--mv-font-m, 0.875rem);
-    font-weight: 500;
-    line-height: 1.25;
-    cursor: pointer;
-    transition:
-      border-color var(--mv-dur-normal, 160ms) var(--mv-ease-standard, cubic-bezier(0.2, 0, 0, 1)),
-      background-color var(--mv-dur-normal, 160ms)
-        var(--mv-ease-standard, cubic-bezier(0.2, 0, 0, 1));
-  }
-
-  .mv-select option {
-    background-color: var(--mv-surface-card, #fff);
-    color: var(--primary-text-color, #212121);
-  }
-
-  .mv-select:dir(rtl),
-  :host(:dir(rtl)) .mv-select {
-    background-position: left 11px center;
-  }
-
-  .mv-select:hover:not(:disabled) {
-    border-color: var(--mv-primary-accent, #0277bd);
-    background-color: var(--mv-surface-tonal-hover, rgba(127, 127, 127, 0.12));
-  }
-
-  .mv-select:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .mv-select {
-      transition: none;
-    }
-  }
-`;
+export { MV_SELECT_STYLES } from "../../styles/tokens.ts";
 
 export const CLIMATE_CHART_STYLES = css`
   :host {
@@ -1081,6 +1025,44 @@ export const CLIMATE_CHART_STYLES = css`
     .mc-tabs[data-count="5"] > .mc-tab:last-child,
     .mc-tabs[data-count="7"] > .mc-tab:last-child {
       grid-column: 1 / -1;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .mc-tab,
+    .mc-scrub-dismiss,
+    button.mc-leg-btn {
+      border: 1px solid ButtonBorder;
+    }
+
+    .mc-tab.is-active {
+      background: Highlight;
+      color: HighlightText;
+      border-color: Highlight;
+    }
+
+    .mc-tab.is-active .mc-tab-label,
+    .mc-tab.is-active .mc-tab-label ha-icon,
+    .mc-tab.is-active .mc-tab-val {
+      color: HighlightText;
+    }
+
+    button.mc-leg-btn.is-hidden {
+      border-style: dashed;
+      border-color: GrayText;
+    }
+
+    .mc-scrub-dock,
+    .mc-tooltip,
+    .mc-midnight-lbl,
+    .mc-threshold-badge,
+    .mc-empty-plot {
+      border: 1px solid CanvasText;
+    }
+
+    .mc-unit-offline-dot {
+      border: 1px solid CanvasText;
+      background: CanvasText;
     }
   }
 
