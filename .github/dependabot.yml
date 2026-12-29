@@ -5,18 +5,32 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Wait 7 days before opening non-security version PRs (supply-chain cooldown).
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore
+      include: scope
     groups:
-      # CodeQL sub-actions (init and analyze) must move together on the same release SHA.
-      codeql:
+      # Batch workflow action bumps (including CodeQL sub-actions) so workflow
+      # changes trigger one full CI run per week.
+      github-actions:
         patterns:
-          - "github/codeql-action*"
-  # Keeps the lint and test tools in pyproject.toml / uv.lock current.
+          - "*"
+
+  # Keeps the lint, test, and screenshot tools in pyproject.toml / uv.lock current.
   - package-ecosystem: uv
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore
+      include: scope
     ignore:
-      # These follow the supported Home Assistant release and move together by hand.
+      # These follow the supported Home Assistant release and move together by hand
+      # (home-assistant-frontend is pinned dynamically by HA's frontend manifest, not its wheel).
       - dependency-name: homeassistant
       - dependency-name: home-assistant-frontend
       - dependency-name: pytest-homeassistant
@@ -24,11 +38,17 @@ updates:
       - dependency-name: modbus-connection
       - dependency-name: tmodbus
       - dependency-name: pymodbus
+
   # Keeps the frontend runtime (lit) and JS build/lint/test toolchain current.
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore
+      include: scope
     groups:
       # Vitest and its @vitest/* plugins enforce exact matching peerDependency versions.
       vitest:
