@@ -81,12 +81,12 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
     );
     expect(document.getElementById("mv-fallback-toast")).toBeNull();
 
-    // Toggle Coupled -> Split via labeled switch chip syncs link_airflow switch and shows 2 sliders.
-    const linkBtn = queryButton(card, ".mv-link-toggle");
+    // Toggle Coupled -> Split via clickable coupling bracket syncs link_airflow switch and shows 2 sliders.
+    const linkBtn = queryButton(card, ".mv-coupling-bracket");
     expect(linkBtn.getAttribute("role")).toBe("switch");
     expect(linkBtn.getAttribute("aria-checked")).toBe("true");
     expect(linkBtn.classList.contains("is-linked")).toBe(true);
-    expect(linkBtn.textContent).toContain("Linked");
+    expect(linkBtn.getAttribute("title")).toContain("Linked");
     linkBtn.click();
     await settle(card);
     expect(callService).toHaveBeenCalledWith("switch", "turn_off", {
@@ -94,7 +94,8 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
     });
     expect(linkBtn.getAttribute("aria-checked")).toBe("false");
     expect(linkBtn.classList.contains("is-linked")).toBe(false);
-    expect(linkBtn.textContent).toContain("Split");
+    expect(linkBtn.classList.contains("is-split")).toBe(true);
+    expect(linkBtn.getAttribute("title")).toContain("Split");
 
     const splitSliders = querySliders(card);
     expect(splitSliders).toHaveLength(2);
@@ -141,8 +142,11 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
     expect(shadowOf(card).querySelector(".mv-slider-group.is-linked")).not.toBeNull();
     expect(shadowOf(card).querySelector(".mv-slider-group.is-split")).toBeNull();
     expect(shadowOf(card).querySelector(".mv-hero-end mv-tooltip")).toBeNull();
-    expect(queryButton(card, ".mv-link-toggle").getAttribute("title")).toBe(
+    expect(queryButton(card, ".mv-coupling-bracket").getAttribute("aria-label")).toBe(
       "Link supply and extract air",
+    );
+    expect(queryButton(card, ".mv-coupling-bracket").getAttribute("title")).toBe(
+      "Linked — Link supply and extract air",
     );
 
     // Dragging or committing the extract slider while linked previews both sliders synchronously and sends balanced airflow.
@@ -169,7 +173,7 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
     callService.mockClear();
 
     // Click Split while balanced: switches immediately to independent mode without layout jump or flicker.
-    queryButton(card, ".mv-link-toggle").click();
+    queryButton(card, ".mv-coupling-bracket").click();
     await card.updateComplete;
     const splitSliders = querySliders(card);
     expect(splitSliders).toHaveLength(2);
@@ -207,10 +211,10 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
 
     // Rapid double-toggle while turn_off is still in flight sends turn_on and ignores stale turn_off rejection.
     callService.mockClear();
-    queryButton(card, ".mv-link-toggle").click();
+    queryButton(card, ".mv-coupling-bracket").click();
     await card.updateComplete;
     expect(shadowOf(card).querySelector(".mv-slider-group.is-split")).not.toBeNull();
-    queryButton(card, ".mv-link-toggle").click();
+    queryButton(card, ".mv-coupling-bracket").click();
     await card.updateComplete;
     expect(shadowOf(card).querySelector(".mv-slider-group.is-linked")).not.toBeNull();
     expect(callService).toHaveBeenNthCalledWith(1, "switch", "turn_off", {
@@ -226,7 +230,7 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
     expect(document.getElementById("mv-fallback-toast")).toBeNull();
 
     // Standalone failed link toggle reverts back to previous mode cleanly and shows error toast.
-    queryButton(card, ".mv-link-toggle").click();
+    queryButton(card, ".mv-coupling-bracket").click();
     await card.updateComplete;
     expect(shadowOf(card).querySelector(".mv-slider-group.is-split")).not.toBeNull();
     queue.shift()?.reject(new Error("link switch failed"));
@@ -248,7 +252,7 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
       }),
     );
     await card.updateComplete;
-    queryButton(card, ".mv-link-toggle").click();
+    queryButton(card, ".mv-coupling-bracket").click();
     await card.updateComplete;
     expect(shadowOf(card).querySelector(".mv-slider-group.is-split")).not.toBeNull();
     expect(callService).not.toHaveBeenCalled();
@@ -323,7 +327,7 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
     expect(querySliders(card, ".mv-split-slider")).toHaveLength(2);
 
     // Switching unbalanced split room to Coupled shows one-tap Balance (33) chip without unexpected write.
-    queryButton(card, ".mv-link-toggle").click();
+    queryButton(card, ".mv-coupling-bracket").click();
     await settle(card);
     expect(callService).toHaveBeenCalledWith("switch", "turn_on", {
       entity_id: "switch.living_link",
@@ -359,11 +363,15 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
     );
     const deSliders = querySliders(deMount.card);
     expect(deSliders.map((s) => s.label)).toEqual(["Wohnzimmer Zuluft", "Wohnzimmer Abluft"]);
-    expect(queryButton(deMount.card, ".mv-link-toggle").textContent).toContain("Gekoppelt");
+    expect(queryButton(deMount.card, ".mv-coupling-bracket").getAttribute("title")).toContain(
+      "Gekoppelt",
+    );
 
-    queryButton(deMount.card, ".mv-link-toggle").click();
+    queryButton(deMount.card, ".mv-coupling-bracket").click();
     await settle(deMount.card);
-    expect(queryButton(deMount.card, ".mv-link-toggle").textContent).toContain("Getrennt");
+    expect(queryButton(deMount.card, ".mv-coupling-bracket").getAttribute("title")).toContain(
+      "Getrennt",
+    );
     const balanceChip = queryRequired(deMount.card, ".mv-balance-chip");
     expect(balanceChip.textContent?.trim()).toBe("Ausgeglichen");
     expect(balanceChip.textContent).not.toContain("Bilanz Ausgeglichen");
@@ -387,7 +395,7 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
     await settle(card);
 
     // In split mode with extract=null, supply slider is disabled & commit is prevented (never writes extract=0).
-    queryButton(card, ".mv-link-toggle").click();
+    queryButton(card, ".mv-coupling-bracket").click();
     await card.updateComplete;
     const splitSliders = querySliders(card);
     expect(splitSliders).toHaveLength(2);
@@ -479,8 +487,9 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
 
     // When frost protection is active in linked mode, switch to split is aria-disabled, blocks toggling,
     // shows frost lock notice inline, and displays frost_split_blocked warning toast on activation.
-    const linkBtn = queryButton(card, ".mv-link-toggle");
+    const linkBtn = queryButton(card, ".mv-coupling-bracket");
     expect(linkBtn.getAttribute("aria-disabled")).toBe("true");
+    expect(linkBtn.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:lock-outline");
     expect(queryRequired(card, ".mv-frost-lock-chip").textContent).toContain(
       "Frost protection active — unbalanced airflow is disabled.",
     );
@@ -506,7 +515,7 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
       }),
     );
     await card.updateComplete;
-    expect(queryButton(card, ".mv-link-toggle").hasAttribute("aria-disabled")).toBe(false);
+    expect(queryButton(card, ".mv-coupling-bracket").hasAttribute("aria-disabled")).toBe(false);
     const [supplySlider, extractSlider] = querySliders(card);
     const blockedSupply = dispatchSlider(supplySlider, "airflow-commit", 0);
     expect(blockedSupply.defaultPrevented).toBe(true);
@@ -755,7 +764,7 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
       }),
     );
     await card.updateComplete;
-    queryButton(card, ".mv-link-toggle").click();
+    queryButton(card, ".mv-coupling-bracket").click();
     await settle(card);
     callService.mockClear();
     dispatchSlider(querySliders(card)[0], "airflow-commit", 65);
@@ -822,7 +831,7 @@ describe("<meltem-room-card> write lifecycle, timers & races", () => {
     await flushFakeTimers(card);
 
     // Toggling in-memory link_airflow must NOT flash stale "Confirmed" badge.
-    queryButton(card, ".mv-link-toggle").click();
+    queryButton(card, ".mv-coupling-bracket").click();
     await flushFakeTimers(card);
     push(
       makeRoomPayload({
@@ -1052,7 +1061,7 @@ describe("<meltem-room-card> write lifecycle, timers & races", () => {
     await flushFakeTimers(card);
 
     // Silent unit switch in payload resets split override; found: false clears cleanly.
-    queryButton(card, ".mv-link-toggle").click();
+    queryButton(card, ".mv-coupling-bracket").click();
     await flushFakeTimers(card);
     expect(shadowOf(card).querySelector(".mv-slider-group.is-split")).not.toBeNull();
     push(makeRoomPayload({ unit_key: "slave_3", name: "Bedroom", airflow_linked: true }));
@@ -1151,7 +1160,7 @@ describe("<meltem-room-card> write lifecycle, timers & races", () => {
     await settle(card);
 
     const wsBefore = callWS.mock.calls.length;
-    queryButton(card, ".mv-link-toggle").click();
+    queryButton(card, ".mv-coupling-bracket").click();
     await settle(card);
     expect(callWS.mock.calls.length).toBeGreaterThan(wsBefore);
 

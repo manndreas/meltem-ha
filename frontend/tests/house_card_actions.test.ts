@@ -713,9 +713,9 @@ describe("<meltem-house-control-card> whole-house actions", () => {
     expect(customBtn.getAttribute("aria-expanded")).toBe("true");
     expect(customBtn.getAttribute("aria-controls")).toBe("mv-house-custom-panel");
 
-    const linkSwitch = requireButton(card, '.mv-custom-link-chip[role="switch"]');
+    const linkSwitch = requireButton(card, '.mv-custom-bracket[role="switch"]');
     expect(linkSwitch.getAttribute("aria-checked")).toBe("true");
-    expect(linkSwitch.textContent).toContain("Linked");
+    expect(requireEl(card, ".mv-custom-link-status").textContent?.trim()).toBe("Linked");
 
     const supplySlider = requireEl<MeltemAirflowSlider>(
       card,
@@ -769,7 +769,7 @@ describe("<meltem-house-control-card> whole-house actions", () => {
     linkSwitch.click();
     await card.updateComplete;
     expect(linkSwitch.getAttribute("aria-checked")).toBe("false");
-    expect(linkSwitch.textContent).toContain("Split");
+    expect(requireEl(card, ".mv-custom-link-status").textContent?.trim()).toBe("Split");
     expect(queryEl(card, ".mv-custom-bracket.is-split")).not.toBeNull();
 
     supplySlider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 55 } }));
@@ -837,7 +837,7 @@ describe("<meltem-house-control-card> whole-house actions", () => {
     // Re-linking from positive split (55/30) syncs extract to supply (55/55); re-linking from 0/45 recovers 45/45!
     customBtn.click();
     await card.updateComplete;
-    const linkAgain = requireButton(card, '.mv-custom-link-chip[role="switch"]');
+    const linkAgain = requireButton(card, '.mv-custom-bracket[role="switch"]');
     expect(linkAgain.getAttribute("aria-checked")).toBe("true");
     linkAgain.click();
     await card.updateComplete;

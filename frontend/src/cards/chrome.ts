@@ -5,8 +5,9 @@
  * polymorphic entity chips, accessible dropdown menus, and external links).
  */
 
-import { html, nothing, type TemplateResult } from "lit";
+import { html, nothing, svg, type TemplateResult } from "lit";
 
+import type { TooltipPosition } from "../components/tooltip.ts";
 import { COMMON_UI_I18N } from "../generated/i18n/common.ts";
 import type { AlertSeverity } from "../types.ts";
 import { type ChipTone, dispatchMoreInfo, resolveCardLabels } from "./shared.ts";
@@ -375,6 +376,12 @@ export function renderAlertRow(opts: AlertRowOptions): TemplateResult | typeof n
   `;
 }
 
+export interface EntityChipTooltipOptions {
+  readonly text: string;
+  readonly label: string;
+  readonly position?: TooltipPosition;
+}
+
 export interface EntityChipOptions {
   readonly entityId?: string | null;
   readonly icon?: string | null;
@@ -387,11 +394,14 @@ export interface EntityChipOptions {
   readonly ariaLabel?: string | null;
   readonly onClick?: ((ev: Event) => void) | null;
   readonly trailing?: TemplateResult | typeof nothing | null;
+  /** Optional embedded `<mv-tooltip>` placed cleanly inside the pill without nested `<button>`s. */
+  readonly tooltip?: EntityChipTooltipOptions | null;
 }
 
 /**
  * Render a polymorphic `.mv-chip`: `<button type="button">` when backed by an
- * `entityId` or explicit `onClick`, or non-interactive `<span>` otherwise.
+ * `entityId` or explicit `onClick`, a non-nested composite `<span class="mv-chip has-tip">`
+ * when carrying an embedded `<mv-tooltip>`, or a static `<span>` otherwise.
  */
 export function renderEntityChip(host: EventTarget, opts: EntityChipOptions): TemplateResult {
   const parts = ["mv-chip"];
@@ -399,6 +409,13 @@ export function renderEntityChip(host: EventTarget, opts: EntityChipOptions): Te
   if (opts.muted) parts.push("is-muted");
   const toneCls = chipToneClass(opts.tone).trim();
   if (toneCls && !parts.includes(toneCls)) parts.push(toneCls);
+  const tipText = opts.tooltip?.text?.trim() || "";
+  const hasTip = Boolean(tipText);
+  const title = opts.title?.trim() || "";
+  const entityId = opts.entityId?.trim() || "";
+  const isInteractive = Boolean(entityId || opts.onClick);
+  if (hasTip) parts.push("has-tip");
+  if (hasTip && isInteractive) parts.push("is-interactive");
   const extraClass = opts.extraClass?.trim() || "";
   if (extraClass) parts.push(extraClass);
   const cls = parts.join(" ");
@@ -417,9 +434,44 @@ export function renderEntityChip(host: EventTarget, opts: EntityChipOptions): Te
     ${opts.trailing ?? nothing}
   `;
 
-  const title = opts.title?.trim() || "";
-  const entityId = opts.entityId?.trim() || "";
-  if (entityId || opts.onClick) {
+  if (hasTip && opts.tooltip) {
+    const tipLabel = opts.tooltip.label.trim();
+    const tipPos: TooltipPosition = opts.tooltip.position === "bottom" ? "bottom" : "top";
+    const tooltipNode = html`
+      <mv-tooltip
+        class="mv-chip-tip"
+        .text=${tipText}
+        .label=${tipLabel}
+        .position=${tipPos}
+      ></mv-tooltip>
+    `;
+    if (isInteractive) {
+      const ariaLabel = opts.ariaLabel?.trim() || "";
+      const handleClick = opts.onClick ?? (() => dispatchMoreInfo(host, entityId));
+      return html`
+        <span class=${cls}>
+          <button
+            type="button"
+            class="mv-chip-main"
+            title=${title || nothing}
+            aria-label=${ariaLabel || nothing}
+            @click=${handleClick}
+          >
+            ${inner}
+          </button>
+          ${tooltipNode}
+        </span>
+      `;
+    }
+    return html`
+      <span class=${cls} title=${title || nothing}>
+        ${inner}
+        ${tooltipNode}
+      </span>
+    `;
+  }
+
+  if (isInteractive) {
     const ariaLabel = opts.ariaLabel?.trim() || "";
     const handleClick = opts.onClick ?? (() => dispatchMoreInfo(host, entityId));
     return html`
@@ -438,6 +490,87 @@ export function renderEntityChip(host: EventTarget, opts: EntityChipOptions): Te
     <span class=${cls} title=${title || nothing}>
       ${inner}
     </span>
+  `;
+}
+
+export interface CouplingBracketOptions {
+  readonly linked: boolean;
+  readonly disabled?: boolean;
+  readonly locked?: boolean;
+  readonly ariaLabel: string;
+  readonly title?: string | null;
+  readonly extraClass?: string | null;
+  readonly onClick: (ev: MouseEvent) => void;
+}
+
+/**
+ * Render the clickable Supply/Extract coupling bracket (`role="switch"`) placed
+ * to the left of paired airflow sliders in Room Card and House Custom Panel.
+ */
+export function renderCouplingBracket(opts: CouplingBracketOptions): TemplateResult {
+  const parts = ["mv-coupling-bracket", opts.linked ? "is-linked" : "is-split"];
+  if (opts.locked) parts.push("is-locked");
+  const extraClass = opts.extraClass?.trim() || "";
+  if (extraClass) parts.push(extraClass);
+  const ariaLabel = opts.ariaLabel.trim();
+  const title = opts.title?.trim() || ariaLabel;
+  const icon = opts.locked
+    ? "mdi:lock-outline"
+    : opts.linked
+      ? "mdi:link-variant"
+      : "mdi:link-variant-off";
+
+  return html`
+    <button
+      type="button"
+      role="switch"
+      class=${parts.join(" ")}
+      aria-checked=${opts.linked ? "true" : "false"}
+      aria-disabled=${opts.locked ? "true" : nothing}
+      aria-label=${ariaLabel || nothing}
+      title=${title || nothing}
+      ?disabled=${Boolean(opts.disabled)}
+      @click=${opts.onClick}
+    >
+      <svg
+        class="mv-coupling-bracket-svg"
+        viewBox="0 0 28 66"
+        preserveAspectRatio="none"
+        fill="none"
+        aria-hidden="true"
+      >
+        ${
+          opts.linked
+            ? svg`
+                <path
+                  class="mv-coupling-arm is-linked"
+                  d="M 27 15 L 18 15 Q 14 15 14 19 L 14 22"
+                  vector-effect="non-scaling-stroke"
+                />
+                <path
+                  class="mv-coupling-arm is-linked"
+                  d="M 14 44 L 14 47 Q 14 51 18 51 L 27 51"
+                  vector-effect="non-scaling-stroke"
+                />
+              `
+            : svg`
+                <path
+                  class="mv-coupling-arm is-supply"
+                  d="M 27 15 L 18 15 Q 14 15 14 19 L 14 21"
+                  vector-effect="non-scaling-stroke"
+                />
+                <path
+                  class="mv-coupling-arm is-extract"
+                  d="M 14 45 L 14 47 Q 14 51 18 51 L 27 51"
+                  vector-effect="non-scaling-stroke"
+                />
+              `
+        }
+      </svg>
+      <span class="mv-coupling-bracket-node" aria-hidden="true">
+        <ha-icon icon=${icon} aria-hidden="true"></ha-icon>
+      </span>
+    </button>
   `;
 }
 

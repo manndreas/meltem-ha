@@ -143,11 +143,12 @@ describe("<meltem-room-card> building physics indicators", () => {
 
     const elevatedWrap = shadowOf(card).querySelector(".mv-callouts-row .mv-mold-risk-wrap");
     expect(elevatedWrap).not.toBeNull();
-    const elevatedBtn = elevatedWrap?.querySelector<HTMLButtonElement>(
-      "button.mv-chip.is-warn.mv-mold-risk-chip",
-    );
+    expect(elevatedWrap?.classList.contains("mv-chip")).toBe(true);
+    expect(elevatedWrap?.classList.contains("has-tip")).toBe(true);
+    expect(elevatedWrap?.classList.contains("is-warn")).toBe(true);
+    expect(elevatedWrap?.classList.contains("is-stopped")).toBe(false);
+    const elevatedBtn = elevatedWrap?.querySelector<HTMLButtonElement>("button.mv-chip-main");
     expect(elevatedBtn?.textContent?.trim()).toBe("Elevated moisture");
-    expect(elevatedBtn?.classList.contains("is-stopped")).toBe(false);
     expect(elevatedBtn?.querySelector("ha-icon")?.getAttribute("icon")).toBe(
       "mdi:water-alert-outline",
     );
@@ -189,7 +190,8 @@ describe("<meltem-room-card> building physics indicators", () => {
     await card.updateComplete;
     expect(findMetricByText(card, "74%")?.classList.contains("is-error")).toBe(true);
     const highWrap = shadowOf(card).querySelector(".mv-callouts-row .mv-mold-risk-wrap");
-    const highBtn = highWrap?.querySelector<HTMLButtonElement>("button.mv-chip.is-error");
+    expect(highWrap?.classList.contains("is-error")).toBe(true);
+    const highBtn = highWrap?.querySelector<HTMLButtonElement>("button.mv-chip-main");
     expect(highBtn?.textContent?.trim()).toBe("Mold risk");
     const highTip = highWrap?.querySelector<HTMLElement & { text: string }>("mv-tooltip");
     expect(highTip?.text).toContain("~85% RH");
@@ -240,9 +242,10 @@ describe("<meltem-room-card> building physics indicators", () => {
     await card.updateComplete;
     expect(findMetricByText(card, "72%")?.classList.contains("is-warn")).toBe(true);
     const stoppedWrap = shadowOf(card).querySelector(".mv-metrics-grid .mv-mold-risk-wrap");
-    const stoppedBtn = stoppedWrap?.querySelector<HTMLButtonElement>(
-      "button.mv-metric-item.is-warn.mv-mold-risk-chip.is-stopped",
-    );
+    expect(stoppedWrap?.classList.contains("mv-chip")).toBe(true);
+    expect(stoppedWrap?.classList.contains("is-warn")).toBe(true);
+    expect(stoppedWrap?.classList.contains("is-stopped")).toBe(true);
+    const stoppedBtn = stoppedWrap?.querySelector<HTMLButtonElement>("button.mv-chip-main");
     expect(stoppedBtn).not.toBeNull();
     expect(stoppedBtn?.textContent?.trim()).toBe("Mold risk · fan off");
     const stoppedTip = stoppedWrap?.querySelector<HTMLElement & { text: string }>("mv-tooltip");
@@ -368,7 +371,10 @@ describe("<meltem-room-card> building physics indicators", () => {
     expect(humDe?.classList.contains("is-warn")).toBe(true);
 
     const moldWrap = shadowOf(card).querySelector(".mv-callouts-row .mv-mold-risk-wrap");
-    expect(moldWrap?.querySelector(".mv-chip.is-warn.is-stopped")?.textContent?.trim()).toBe(
+    expect(moldWrap?.classList.contains("mv-chip")).toBe(true);
+    expect(moldWrap?.classList.contains("is-warn")).toBe(true);
+    expect(moldWrap?.classList.contains("is-stopped")).toBe(true);
+    expect(moldWrap?.querySelector("button.mv-chip-main")?.textContent?.trim()).toBe(
       "Schimmelrisiko · Lüfter aus",
     );
     const moldTip = moldWrap?.querySelector<HTMLElement & { text: string }>("mv-tooltip");

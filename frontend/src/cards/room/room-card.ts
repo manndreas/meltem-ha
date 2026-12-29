@@ -27,6 +27,7 @@ import {
   MV_BUTTON_STYLES,
   MV_CARD_CHROME_STYLES,
   MV_CHIP_STYLES,
+  MV_COUPLING_BRACKET_STYLES,
   MV_MENU_STYLES,
   MV_TOKENS,
 } from "../../styles/tokens.ts";
@@ -46,6 +47,7 @@ import {
   type MenuItemOption,
   renderAlertRow,
   renderCardChromeState,
+  renderCouplingBracket,
   renderEntityChip,
   renderLiveRegion,
   renderMenuPanel,
@@ -248,6 +250,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     MV_ALERT_STYLES,
     MV_BUTTON_STYLES,
     MV_CHIP_STYLES,
+    MV_COUPLING_BRACKET_STYLES,
     MV_MENU_STYLES,
     ROOM_CARD_STYLES,
   ];
@@ -1330,16 +1333,11 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
   private _renderHero(view: RoomRenderView): TemplateResult {
     const {
       data,
-      room,
       common,
       headline,
       inlineWriteBadge,
-      splitMode,
-      isFrostLocked,
       isPreviewing,
       showBalanceApply,
-      canToggleLink,
-      controlsDisabled,
       compact,
       showHeader,
     } = view;
@@ -1354,9 +1352,6 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         ? common.balanced
         : common.balance_delta.replaceAll("{delta}", headline.balanceDelta)
       : "";
-    const linked = !splitMode;
-    const linkFrostLocked = isFrostLocked && linked;
-    const linkDisabled = controlsDisabled || !canToggleLink;
 
     return html`
       <div class="mv-hero-row">
@@ -1422,28 +1417,11 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
           }
         </div>
 
-        <div class="mv-hero-end">
-          <button
-            type="button"
-            role="switch"
-            class="mv-chip mv-link-toggle ${linked ? "is-linked" : ""} ${linkFrostLocked ? "is-frost-locked" : ""}"
-            aria-checked=${linked ? "true" : "false"}
-            aria-disabled=${linkFrostLocked ? "true" : nothing}
-            title=${linkFrostLocked ? room.frost_split_blocked : room.link_toggle_aria}
-            ?disabled=${linkDisabled}
-            @click=${() => void this._onSetSplitMode(data, !splitMode, splitMode)}
-          >
-            <ha-icon
-              icon=${linked ? "mdi:link-variant" : "mdi:link-variant-off"}
-              aria-hidden="true"
-            ></ha-icon>
-            <span class="mv-link-toggle-label">
-              ${linked ? room.coupled_label : room.uncoupled_label}
-            </span>
-            <span class="mv-sr-only"> — ${room.link_toggle_aria}</span>
-          </button>
-          ${!showHeader ? this._renderPowerButton(view) : nothing}
-        </div>
+        ${
+          !showHeader
+            ? html`<div class="mv-hero-end">${this._renderPowerButton(view)}</div>`
+            : nothing
+        }
       </div>
     `;
   }
@@ -1607,6 +1585,8 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       common,
       target,
       splitMode,
+      isFrostLocked,
+      canToggleLink,
       controlsDisabled,
       canControlAirflow,
       isSensorControlled,
@@ -1623,80 +1603,98 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     const extractDisabled = baseDisabled || (splitMode && target.supply === null);
     const supplyTone: AirflowSliderTone = sliderTone === "intensive" ? "intensive" : "supply";
     const extractTone: AirflowSliderTone = sliderTone === "intensive" ? "intensive" : "extract";
+    const linked = !splitMode;
+    const linkFrostLocked = isFrostLocked && linked;
+    const linkDisabled = controlsDisabled || !canToggleLink;
+    const linkTitle = linkFrostLocked
+      ? room.frost_split_blocked
+      : `${linked ? room.coupled_label : room.uncoupled_label} — ${room.link_toggle_aria}`;
 
     return html`
       <div class="mv-slider-section">
         <div class="mv-slider-group ${splitMode ? "is-split" : "is-linked"}">
-          ${this._renderSplitSliderRow(view, {
-            side: "supply",
-            tone: supplyTone,
-            icon: "mdi:arrow-right-circle-outline",
-            label: common.supply,
-            preview: this._previewSupply,
-            target: supplyTarget,
-            measured: data.supply_measured,
-            measuredDivergence: supplyDivergence,
-            sliderDisabled: supplyDisabled,
-            overrideHint,
-            onPreview: (value) => {
-              this._previewSupply = value;
-              if (!splitMode) this._previewExtract = value;
-            },
-            onCancel: () => {
-              this._previewSupply = null;
-              if (!splitMode) this._previewExtract = null;
-            },
-            onCommit: (value, ev) => {
-              if (!splitMode) {
-                void this._sendAirflow(data, value, value, { suppressSuccessToast: true });
-                return;
-              }
-              if (target.extract === null) return;
-              if (
-                isFrostSplitBlocked(data, clampAirflow(value, data.max_airflow), target.extract)
-              ) {
-                ev.preventDefault();
+          ${renderCouplingBracket({
+            linked,
+            disabled: linkDisabled,
+            locked: linkFrostLocked,
+            ariaLabel: room.link_toggle_aria,
+            title: linkTitle,
+            onClick: () => void this._onSetSplitMode(data, !splitMode, splitMode),
+          })}
+          <div class="mv-slider-rows">
+            ${this._renderSplitSliderRow(view, {
+              side: "supply",
+              tone: supplyTone,
+              icon: "mdi:arrow-right-circle-outline",
+              label: common.supply,
+              preview: this._previewSupply,
+              target: supplyTarget,
+              measured: data.supply_measured,
+              measuredDivergence: supplyDivergence,
+              sliderDisabled: supplyDisabled,
+              overrideHint,
+              onPreview: (value) => {
+                this._previewSupply = value;
+                if (!splitMode) this._previewExtract = value;
+              },
+              onCancel: () => {
                 this._previewSupply = null;
-                showToast(room.frost_split_blocked, { host: this, kind: "warning" });
-                return;
-              }
-              void this._sendAirflow(data, value, target.extract, { suppressSuccessToast: true });
-            },
-          })}
-          ${this._renderSplitSliderRow(view, {
-            side: "extract",
-            tone: extractTone,
-            icon: "mdi:arrow-left-circle-outline",
-            label: common.extract,
-            preview: this._previewExtract,
-            target: extractTarget,
-            measured: data.extract_measured,
-            measuredDivergence: extractDivergence,
-            sliderDisabled: extractDisabled,
-            overrideHint,
-            onPreview: (value) => {
-              this._previewExtract = value;
-              if (!splitMode) this._previewSupply = value;
-            },
-            onCancel: () => {
-              this._previewExtract = null;
-              if (!splitMode) this._previewSupply = null;
-            },
-            onCommit: (value, ev) => {
-              if (!splitMode) {
-                void this._sendAirflow(data, value, value, { suppressSuccessToast: true });
-                return;
-              }
-              if (target.supply === null) return;
-              if (isFrostSplitBlocked(data, target.supply, clampAirflow(value, data.max_airflow))) {
-                ev.preventDefault();
+                if (!splitMode) this._previewExtract = null;
+              },
+              onCommit: (value, ev) => {
+                if (!splitMode) {
+                  void this._sendAirflow(data, value, value, { suppressSuccessToast: true });
+                  return;
+                }
+                if (target.extract === null) return;
+                if (
+                  isFrostSplitBlocked(data, clampAirflow(value, data.max_airflow), target.extract)
+                ) {
+                  ev.preventDefault();
+                  this._previewSupply = null;
+                  showToast(room.frost_split_blocked, { host: this, kind: "warning" });
+                  return;
+                }
+                void this._sendAirflow(data, value, target.extract, { suppressSuccessToast: true });
+              },
+            })}
+            ${this._renderSplitSliderRow(view, {
+              side: "extract",
+              tone: extractTone,
+              icon: "mdi:arrow-left-circle-outline",
+              label: common.extract,
+              preview: this._previewExtract,
+              target: extractTarget,
+              measured: data.extract_measured,
+              measuredDivergence: extractDivergence,
+              sliderDisabled: extractDisabled,
+              overrideHint,
+              onPreview: (value) => {
+                this._previewExtract = value;
+                if (!splitMode) this._previewSupply = value;
+              },
+              onCancel: () => {
                 this._previewExtract = null;
-                showToast(room.frost_split_blocked, { host: this, kind: "warning" });
-                return;
-              }
-              void this._sendAirflow(data, target.supply, value, { suppressSuccessToast: true });
-            },
-          })}
+                if (!splitMode) this._previewSupply = null;
+              },
+              onCommit: (value, ev) => {
+                if (!splitMode) {
+                  void this._sendAirflow(data, value, value, { suppressSuccessToast: true });
+                  return;
+                }
+                if (target.supply === null) return;
+                if (
+                  isFrostSplitBlocked(data, target.supply, clampAirflow(value, data.max_airflow))
+                ) {
+                  ev.preventDefault();
+                  this._previewExtract = null;
+                  showToast(room.frost_split_blocked, { host: this, kind: "warning" });
+                  return;
+                }
+                void this._sendAirflow(data, target.supply, value, { suppressSuccessToast: true });
+              },
+            })}
+          </div>
         </div>
         ${this._renderMeasuredNote(view)}
       </div>
@@ -1972,46 +1970,35 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     } else if (showHrvKpis && !compact && data.heat_recovery_status !== null) {
       const hrvTip = hrvStatusTooltip(data.heat_recovery_status, room, common);
       if (hrvTip) {
-        callouts.push(html`
-          <span class="mv-dehum-wrap">
-            ${this._renderKpiChip(
-              "mdi:swap-horizontal-circle-outline",
-              common.hrv,
-              "—",
-              data.entities.heat_recovery_efficiency,
-              "neutral",
-            )}
-            <mv-tooltip .text=${hrvTip} .label=${common.hrv}></mv-tooltip>
-          </span>
-        `);
+        callouts.push(
+          renderEntityChip(this, {
+            icon: "mdi:swap-horizontal-circle-outline",
+            label: html`
+              <span class="mv-kpi-chip-label">${common.hrv}</span>
+              <span class="mv-kpi-chip-val">—</span>
+            `,
+            entityId: data.entities.heat_recovery_efficiency,
+            tone: "neutral",
+            extraClass: "mv-kpi-chip mv-dehum-wrap",
+            tooltip: { text: hrvTip, label: common.hrv },
+          }),
+        );
       }
     }
 
     if (showHrvKpis && data.supports_humidity && data.dehumidification_possible === true) {
       const tipText = formatDehumidifyTooltip(data, lang, room.dehumidify_tooltip);
-      const dehumBadge = compact
-        ? this._renderMetricItem(
-            "mdi:water-minus-outline",
-            "",
-            common.dehumidify_possible,
-            data.entities.dehumidification_possible,
-            "ok",
-          )
-        : this._renderKpiChip(
-            "mdi:water-minus-outline",
-            "",
-            common.dehumidify_possible,
-            data.entities.dehumidification_possible,
-            "ok",
-          );
-      const wrapped = html`
-        <span class="mv-dehum-wrap">
-          ${dehumBadge}
-          <mv-tooltip .text=${tipText} .label=${common.dehumidify_possible}></mv-tooltip>
-        </span>
-      `;
-      if (compact) metrics.push(wrapped);
-      else callouts.push(wrapped);
+      const dehumChip = renderEntityChip(this, {
+        icon: "mdi:water-minus-outline",
+        label: html`<span class="mv-kpi-chip-val">${common.dehumidify_possible}</span>`,
+        entityId: data.entities.dehumidification_possible,
+        tone: "ok",
+        compact,
+        extraClass: "mv-kpi-chip mv-dehum-wrap",
+        tooltip: { text: tipText, label: common.dehumidify_possible },
+      });
+      if (compact) metrics.push(dehumChip);
+      else callouts.push(dehumChip);
     }
 
     const achChip = showCoreClimate ? computeAirChangeRateChip(data, room, lang) : null;
@@ -2043,35 +2030,19 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         _cleanEntityId(data.entities.dew_point_extract_air) ??
         _cleanEntityId(data.entities.humidity_extract_air);
       const moldExtraClass = moldRisk.stopped
-        ? "mv-mold-risk-chip is-stopped"
-        : "mv-mold-risk-chip";
-      const moldBadge = compact
-        ? this._renderMetricItem(
-            moldRisk.icon,
-            "",
-            moldRisk.label,
-            moldEntity,
-            moldRisk.tone,
-            undefined,
-            moldExtraClass,
-          )
-        : this._renderKpiChip(
-            moldRisk.icon,
-            "",
-            moldRisk.label,
-            moldEntity,
-            moldRisk.tone,
-            undefined,
-            moldExtraClass,
-          );
-      const wrapped = html`
-        <span class="mv-mold-risk-wrap">
-          ${moldBadge}
-          <mv-tooltip .text=${moldRisk.tooltip} .label=${moldRisk.label}></mv-tooltip>
-        </span>
-      `;
-      if (compact) metrics.push(wrapped);
-      else callouts.push(wrapped);
+        ? "mv-kpi-chip mv-mold-risk-wrap mv-mold-risk-chip is-stopped"
+        : "mv-kpi-chip mv-mold-risk-wrap mv-mold-risk-chip";
+      const moldChip = renderEntityChip(this, {
+        icon: moldRisk.icon,
+        label: html`<span class="mv-kpi-chip-val">${moldRisk.label}</span>`,
+        entityId: moldEntity,
+        tone: moldRisk.tone,
+        compact,
+        extraClass: moldExtraClass,
+        tooltip: { text: moldRisk.tooltip, label: moldRisk.label },
+      });
+      if (compact) metrics.push(moldChip);
+      else callouts.push(moldChip);
     }
 
     // Both full and compact layouts surface filter chips ONLY when <= 30 d or due (and not duplicated by an alert).

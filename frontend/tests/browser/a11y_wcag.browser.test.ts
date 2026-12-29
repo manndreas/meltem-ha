@@ -1176,15 +1176,11 @@ function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
         expect(modeTrigger.getAttribute("aria-expanded")).toBe("false");
         const linkSwitch = queryRequired<HTMLButtonElement>(
           root,
-          'button.mv-link-toggle[role="switch"]',
+          'button.mv-coupling-bracket[role="switch"]',
           "room_split_and_balance_apply",
         );
         expect(linkSwitch.getAttribute("aria-checked")).toBe("true");
         expect(computeAccessibleName(linkSwitch)).not.toBe("");
-        // Visible label stays rendered on wide containers (at <= 340px it intentionally collapses to SR-only).
-        if (card.getBoundingClientRect().width > 345) {
-          expect(extractVisibleLabelText(linkSwitch)).not.toBe("");
-        }
       },
     },
     {
@@ -1256,9 +1252,7 @@ function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
         await card.updateComplete;
         const customPanel = queryRequired<HTMLElement>(root, ".mv-custom-panel", "house_drawers");
         expect(customPanel.querySelectorAll("mv-airflow-slider").length).toBe(2);
-        expect(
-          customPanel.querySelector('button.mv-custom-link-chip[role="switch"]'),
-        ).not.toBeNull();
+        expect(customPanel.querySelector('button.mv-custom-bracket[role="switch"]')).not.toBeNull();
       },
     },
     {
@@ -2171,9 +2165,12 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
             const root = requireShadowRoot(card, `${mode} room ${risk}`);
             await settleNestedLitComponents(root);
             const moldWrap = queryRequired(root, ".mv-mold-risk-wrap", `${mode} room ${risk}`);
+            expect(moldWrap.classList.contains(risk === "high" ? "is-error" : "is-warn")).toBe(
+              true,
+            );
             const moldBtn = queryRequired<HTMLButtonElement>(
               moldWrap,
-              `button.mv-kpi-chip.${risk === "high" ? "is-error" : "is-warn"}.mv-mold-risk-chip`,
+              "button.mv-chip-main",
               `${mode} room ${risk} mold chip`,
             );
             expect(moldBtn.textContent).not.toContain("Schätzung");
@@ -2664,17 +2661,17 @@ describe("WCAG 2.2 AA — Keyboard Operability & Focus Visibility (2.1.1 / 2.4.7
             write_status: null,
           }),
         ),
-        waitForSelector: 'button.mv-link-toggle[role="switch"]',
+        waitForSelector: 'button.mv-coupling-bracket[role="switch"]',
       },
       async ({ card }) => {
         const root = requireShadowRoot(card, "room link switch");
         const sw = queryRequired<HTMLButtonElement>(
           root,
-          'button.mv-link-toggle[role="switch"]',
+          'button.mv-coupling-bracket[role="switch"]',
           "room",
         );
         expect(sw.getAttribute("aria-checked")).toBe("true");
-        expect(extractVisibleLabelText(sw)).not.toBe("");
+        expect(computeAccessibleName(sw)).not.toBe("");
         sw.focus();
         await userEvent.keyboard(" ");
         await nextFrame(card);

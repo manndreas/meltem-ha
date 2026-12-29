@@ -1332,10 +1332,15 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
             cv.haCard,
           );
 
-          const swBtn = queryRequired<HTMLButtonElement>(
+          const swWrap = queryRequired<HTMLElement>(
             root,
-            ".mv-cv-balance-btn.is-active",
+            ".mv-cv-balance-wrap.is-active",
             `${mode} cross_vent switch ON`,
+          );
+          const swBtn = queryRequired<HTMLButtonElement>(
+            swWrap,
+            ".mv-cv-balance-btn.is-active",
+            `${mode} cross_vent switch ON btn`,
           );
           const swTrack = queryRequired(swBtn, ".mv-cv-switch-track", `${mode} switch track`);
           const swThumb = queryRequired(swBtn, ".mv-cv-switch-thumb", `${mode} switch thumb`);
@@ -1746,8 +1751,23 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
             `${mode} room .mv-power-btn.is-on icon`,
           ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
 
-          const linkToggle = queryRequired(root, ".mv-link-toggle.is-linked", `${mode} room`);
-          assertTextContrast(linkToggle, room.cardBg, `${mode} room .mv-link-toggle`, room.haCard);
+          const bracketNode = queryRequired(
+            root,
+            ".mv-coupling-bracket.is-linked .mv-coupling-bracket-node",
+            `${mode} room coupling bracket`,
+          );
+          const bracketIcon = queryRequired(
+            bracketNode,
+            "ha-icon",
+            `${mode} room coupling bracket icon`,
+          );
+          expect(
+            contrastRatio(
+              renderedForeground(bracketIcon, room.cardBg, room.haCard),
+              renderedBackground(bracketNode, room.cardBg, room.haCard),
+            ),
+            `${mode} room .mv-coupling-bracket.is-linked icon`,
+          ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
 
           const sliders = Array.from(
             root.querySelectorAll<MeltemAirflowSlider>("mv-airflow-slider"),
@@ -1787,7 +1807,7 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
         {
           label: "elevated",
           layout: "full" as const,
-          chipSel: ".mv-mold-risk-wrap button.mv-kpi-chip.is-warn.mv-mold-risk-chip",
+          chipSel: ".mv-mold-risk-wrap.mv-chip.is-warn.mv-mold-risk-chip",
           humidityToneSel: "button.mv-metric-item.is-warn",
           expectAch: true,
           expectDewPointSub: true,
@@ -1805,7 +1825,7 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
         {
           label: "high",
           layout: "full" as const,
-          chipSel: ".mv-mold-risk-wrap button.mv-kpi-chip.is-error.mv-mold-risk-chip",
+          chipSel: ".mv-mold-risk-wrap.mv-chip.is-error.mv-mold-risk-chip",
           humidityToneSel: "button.mv-metric-item.is-error",
           expectAch: true,
           expectDewPointSub: true,
@@ -1825,7 +1845,7 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
         {
           label: "stopped-full",
           layout: "full" as const,
-          chipSel: ".mv-mold-risk-wrap button.mv-kpi-chip.is-warn.mv-mold-risk-chip.is-stopped",
+          chipSel: ".mv-mold-risk-wrap.mv-chip.is-warn.mv-mold-risk-chip.is-stopped",
           humidityToneSel: "button.mv-metric-item.is-warn",
           expectAch: false,
           expectDewPointSub: true,
@@ -1848,7 +1868,7 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
         {
           label: "stopped-compact",
           layout: "compact" as const,
-          chipSel: ".mv-mold-risk-wrap button.mv-kpi-chip.is-warn.mv-mold-risk-chip.is-stopped",
+          chipSel: ".mv-mold-risk-wrap.mv-chip.is-warn.mv-mold-risk-chip.is-stopped",
           humidityToneSel: "button.mv-metric-item.is-warn",
           expectAch: false,
           expectDewPointSub: false,

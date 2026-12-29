@@ -14,6 +14,7 @@ import {
   renderCardChromeState,
   renderCardHeader,
   renderCardSkeleton,
+  renderCouplingBracket,
   renderDismissibleErrorBox,
   renderEmptyState,
   renderEntityChip,
@@ -1752,6 +1753,126 @@ describe("shared card chrome templates", () => {
     const iconOnlyChip = queryRequired<HTMLSpanElement>(host, "span.mv-chip");
     expect(iconOnlyChip.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:fan");
     expect(iconOnlyChip.querySelector("span")).toBeNull();
+
+    // Embedded tooltip inside interactive pill renders non-nested composite button + sibling <mv-tooltip>.
+    moreInfo.clear();
+    render(
+      renderEntityChip(host, {
+        entityId: "sensor.living_mold_risk",
+        icon: "mdi:water-alert-outline",
+        label: "Elevated moisture",
+        tone: "warn",
+        compact: true,
+        tooltip: { text: "Extract air 66%", label: "Elevated moisture", position: "bottom" },
+      }),
+      host,
+    );
+    const compositeChip = queryRequired<HTMLSpanElement>(
+      host,
+      "span.mv-chip.is-compact.is-warn.has-tip.is-interactive",
+    );
+    const mainBtn = queryRequired<HTMLButtonElement>(compositeChip, "button.mv-chip-main");
+    const tipEl = queryRequired<MeltemTooltip>(compositeChip, "mv-tooltip.mv-chip-tip");
+    expect(tipEl.closest("button")).toBeNull();
+    expect(tipEl.text).toBe("Extract air 66%");
+    expect(tipEl.label).toBe("Elevated moisture");
+    expect(tipEl.position).toBe("bottom");
+    mainBtn.click();
+    expect(moreInfo.events).toEqual([{ entityId: "sensor.living_mold_risk" }]);
+
+    // Embedded tooltip inside static pill renders static span + sibling <mv-tooltip>; blank tooltip is omitted.
+    render(
+      renderEntityChip(host, {
+        icon: "mdi:alert-outline",
+        label: "1/3 mismatch",
+        tone: "warn",
+        tooltip: { text: "Bathroom differed", label: "1/3 mismatch" },
+      }),
+      host,
+    );
+    const staticTipChip = queryRequired<HTMLSpanElement>(host, "span.mv-chip.is-warn.has-tip");
+    expect(staticTipChip.classList.contains("is-interactive")).toBe(false);
+    expect(staticTipChip.querySelector("button.mv-chip-main")).toBeNull();
+    expect(queryRequired<MeltemTooltip>(staticTipChip, "mv-tooltip.mv-chip-tip").position).toBe(
+      "top",
+    );
+
+    render(
+      renderEntityChip(host, {
+        label: "No tip",
+        tooltip: { text: "   ", label: "Ignored" },
+      }),
+      host,
+    );
+    expect(host.querySelector("mv-tooltip")).toBeNull();
+    expect(queryRequired<HTMLSpanElement>(host, "span.mv-chip").classList.contains("has-tip")).toBe(
+      false,
+    );
+  });
+
+  it("renders clickable coupling brackets across linked, split, locked, and disabled states", () => {
+    const host = document.createElement("div");
+    const onToggle = vi.fn();
+
+    render(
+      renderCouplingBracket({
+        linked: true,
+        ariaLabel: "Link supply and extract air",
+        title: "Linked — Link supply and extract air",
+        extraClass: "mv-custom-bracket",
+        onClick: onToggle,
+      }),
+      host,
+    );
+    const linkedBtn = queryRequired<HTMLButtonElement>(
+      host,
+      'button.mv-coupling-bracket.is-linked.mv-custom-bracket[role="switch"]',
+    );
+    expect(linkedBtn.getAttribute("aria-checked")).toBe("true");
+    expect(linkedBtn.hasAttribute("aria-disabled")).toBe(false);
+    expect(linkedBtn.getAttribute("aria-label")).toBe("Link supply and extract air");
+    expect(linkedBtn.getAttribute("title")).toBe("Linked — Link supply and extract air");
+    expect(linkedBtn.querySelectorAll(".mv-coupling-arm.is-linked")).toHaveLength(2);
+    expect(linkedBtn.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:link-variant");
+    linkedBtn.click();
+    expect(onToggle).toHaveBeenCalledOnce();
+
+    render(
+      renderCouplingBracket({
+        linked: false,
+        ariaLabel: "Link supply and extract air",
+        onClick: onToggle,
+      }),
+      host,
+    );
+    const splitBtn = queryRequired<HTMLButtonElement>(host, "button.mv-coupling-bracket.is-split");
+    expect(splitBtn.getAttribute("aria-checked")).toBe("false");
+    expect(splitBtn.getAttribute("title")).toBe("Link supply and extract air");
+    expect(splitBtn.querySelector(".mv-coupling-arm.is-supply")).not.toBeNull();
+    expect(splitBtn.querySelector(".mv-coupling-arm.is-extract")).not.toBeNull();
+    expect(splitBtn.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:link-variant-off");
+
+    render(
+      renderCouplingBracket({
+        linked: true,
+        locked: true,
+        disabled: true,
+        ariaLabel: "   ",
+        title: "   ",
+        extraClass: "   ",
+        onClick: onToggle,
+      }),
+      host,
+    );
+    const lockedBtn = queryRequired<HTMLButtonElement>(
+      host,
+      "button.mv-coupling-bracket.is-linked.is-locked",
+    );
+    expect(lockedBtn.disabled).toBe(true);
+    expect(lockedBtn.getAttribute("aria-disabled")).toBe("true");
+    expect(lockedBtn.hasAttribute("aria-label")).toBe(false);
+    expect(lockedBtn.hasAttribute("title")).toBe(false);
+    expect(lockedBtn.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:lock-outline");
   });
 
   it("renders accessible external links with strict http/https URL validation", () => {
