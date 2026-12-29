@@ -1,0 +1,34 @@
+# Lychee configuration for scheduled documentation and manufacturer link checks.
+# See: https://lychee.cli.rs/
+
+timeout = 30
+max_retries = 3
+retry_wait_time = 2
+max_concurrency = 4
+user_agent = "meltem-ha-link-check/1.0"
+
+scheme = ["https", "http"]
+include_fragments = false
+include_verbatim = false
+
+# Skip locally downloaded manufacturer PDFs if checked out locally.
+exclude_path = [
+  "docs/meltem",
+]
+
+exclude = [
+  # Local, loopback, and private-network addresses in setup and mock-gateway docs
+  '^https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])([:/]|$)',
+  '^https?://(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)',
+  '^https?://homeassistant\.local([:/]|$)',
+  # RFC 2606 and placeholder example domains
+  '^https?://([^/]+\.)?example\.(com|org|net|invalid)([:/]|$)',
+  # Documentation template placeholders (release compare links, filename templates)
+  'vX\.Y\.Z',
+  'v<prev>',
+  '<file',
+  # Authenticated cloud API base URL documented from static Android app analysis
+  '^https://api\.connect2myhome\.eu(/|$)',
+  # Bot-protected donation platform that blocks GitHub Actions runner IPs
+  '^https://ko-fi\.com/',
+]

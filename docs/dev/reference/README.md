@@ -47,7 +47,8 @@ are kept separate:
 
 All documents were collected as `docs/meltem/<file name>`. The public URL is
 `https://www.meltem.com/fileadmin/downloads/documents/<file name>`, URL
-encoded. All 41 URLs answered `HTTP 200` on 2026-10-01.
+encoded. All 41 URLs answered `HTTP 200` on 2026-10-01. Public links in this
+index are monitored weekly by `.github/workflows/link-check.yml`.
 
 ### Manuals and info sheets
 
@@ -120,9 +121,9 @@ installation manuals `2400253` (`M-WRG-II`) and `2400269` (`M-WRG-S`),
 
 ### Additional model-specific register map
 
-| ID | File (link) | Content | Scope |
-| --- | --- | --- | --- |
-| `AIRIOS-VMD` | [VMD-02RPS66 / VMD-02RPS78 Modbus Registers Overview](https://taphome.com/compatibility/devices/siber-df-evo/vmd-modbus-registers.pdf) | Airios register overview, revision 1 | `VMD-02RPS66` / `VMD-02RPS78`; not the tested `VMD-22RPS44` |
+| ID | File (link) | Content | Revision / referenced | Scope |
+| --- | --- | --- | --- | --- |
+| `AIRIOS-VMD` | [VMD-02RPS66 / VMD-02RPS78 Modbus Registers Overview](https://taphome.com/compatibility/devices/siber-df-evo/vmd-modbus-registers.pdf) | Airios register overview | Rev. 1, referenced 2026-10-21 | `VMD-02RPS66` / `VMD-02RPS78`; not the tested `VMD-22RPS44` |
 
 ## Glossary
 

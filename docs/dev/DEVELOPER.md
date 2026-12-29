@@ -1314,6 +1314,19 @@ alongside the separate `.github/workflows/codeql.yml` workflow:
   validation, HACS integration checks, and GitHub Actions, Python, and
   JavaScript/TypeScript CodeQL static analysis (`codeql.yml`).
 
+Two separate, non-blocking scheduled workflows (triggering only on `schedule`
+and `workflow_dispatch`, never blocking `main` or PRs) provide early warning:
+
+- **HA Beta/Dev Compatibility (`.github/workflows/ha-compat.yml`):** weekly
+  compatibility check against the latest Home Assistant beta (and optional
+  `dev` on dispatch), running `pytest`, `hassfest`, and the Chromium browser
+  suite and reconciling at most one open tracking issue per HA version (or one
+  rolling issue for `dev`) via `tools/scheduled_ci_helpers.py`.
+- **Docs Link Check (`.github/workflows/link-check.yml` + `.lychee.toml`):**
+  weekly `lychee` scan across `README.md` and `docs/` (including manufacturer
+  PDFs in `docs/dev/reference/`), reconciling one single tracking issue on
+  broken links and closing it automatically on recovery.
+
 ### Developer workflow & tooling
 
 Common local `Makefile` targets:
@@ -1342,6 +1355,9 @@ Key automation scripts:
 - `tools/check_changed.py`: single source of truth for `--hygiene` (CodeQL,
   action SHA pins, executable bits), CI scope classification (`--github-outputs`),
   PR screenshot staleness hints (`--screenshot-staleness`), and `make check-changed`.
+- `tools/scheduled_ci_helpers.py`: pure-stdlib helpers for resolving HA
+  beta/dev targets, packing bounded log/lychee reports, and marker-based
+  GitHub tracking-issue upsert/close in the scheduled workflows.
 - `tools/ship_pr.py` (`make ship`): runs local checks (`--sync`, `--full`,
   `--skip-check`), optionally commits (`--commit`), pushes the topic branch,
   opens or reuses a PR (`--title`, `--body`), and arms squash auto-merge
