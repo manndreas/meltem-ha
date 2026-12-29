@@ -31,6 +31,7 @@ EXPECTED_JOBS: Final[tuple[str, ...]] = (
 _EXPECTED_SCOPES: Final[tuple[str, ...]] = (
     "ha_meta",
     "python",
+    "docs_only_py",
     "frontend",
     "frontend_browser",
     "docs",
@@ -176,7 +177,7 @@ def _evaluate_changes_scopes(
         "hassfest": outputs.get("ha_meta") == "true",
         "marketplace": outputs.get("ha_meta") == "true" and not repo_private,
         "ruff": outputs.get("python") == "true",
-        "pytest": outputs.get("python") == "true",
+        "pytest": outputs.get("python") == "true" or outputs.get("docs_only_py") == "true",
         "frontend-js": outputs.get("frontend") == "true" or outputs.get("docs") == "true",
         "frontend-browser": outputs.get("frontend_browser") == "true",
     }

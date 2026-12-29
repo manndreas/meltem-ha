@@ -20,6 +20,7 @@ class TestCheckChangedAndHygiene:
         all_true = {
             "ha_meta": True,
             "python": True,
+            "docs_only_py": False,
             "frontend": True,
             "frontend_browser": True,
             "docs": True,
@@ -42,16 +43,33 @@ class TestCheckChangedAndHygiene:
         assert docs_only == {
             "ha_meta": False,
             "python": False,
+            "docs_only_py": True,
             "frontend": False,
             "frontend_browser": False,
             "docs": True,
         }
-        assert check_changed.classify_changes([".markdownlint-cli2.jsonc"]) == docs_only
         assert check_changed.classify_changes(["./docs/SETUP.md"]) == docs_only
+        assert check_changed.classify_changes([".markdownlint-cli2.jsonc"]) == {
+            "ha_meta": False,
+            "python": False,
+            "docs_only_py": False,
+            "frontend": False,
+            "frontend_browser": False,
+            "docs": True,
+        }
+        assert check_changed.classify_changes(["docs/images/screenshots/demo.webp"]) == {
+            "ha_meta": False,
+            "python": False,
+            "docs_only_py": True,
+            "frontend": False,
+            "frontend_browser": False,
+            "docs": False,
+        }
 
         assert check_changed.classify_changes(["README.md"]) == {
             "ha_meta": True,
             "python": False,
+            "docs_only_py": True,
             "frontend": False,
             "frontend_browser": False,
             "docs": True,
@@ -59,6 +77,7 @@ class TestCheckChangedAndHygiene:
         assert check_changed.classify_changes(["CHANGELOG.md"]) == {
             "ha_meta": False,
             "python": True,
+            "docs_only_py": False,
             "frontend": False,
             "frontend_browser": False,
             "docs": True,
@@ -66,6 +85,7 @@ class TestCheckChangedAndHygiene:
         assert check_changed.classify_changes(["hacs.json"]) == {
             "ha_meta": True,
             "python": True,
+            "docs_only_py": False,
             "frontend": False,
             "frontend_browser": False,
             "docs": False,
@@ -75,6 +95,7 @@ class TestCheckChangedAndHygiene:
         ) == {
             "ha_meta": True,
             "python": True,
+            "docs_only_py": False,
             "frontend": False,
             "frontend_browser": False,
             "docs": False,
@@ -82,6 +103,7 @@ class TestCheckChangedAndHygiene:
         assert check_changed.classify_changes([".github/workflows/release.yml"]) == {
             "ha_meta": False,
             "python": True,
+            "docs_only_py": False,
             "frontend": False,
             "frontend_browser": False,
             "docs": False,
@@ -91,6 +113,7 @@ class TestCheckChangedAndHygiene:
         ) == {
             "ha_meta": True,
             "python": True,
+            "docs_only_py": False,
             "frontend": False,
             "frontend_browser": False,
             "docs": False,
@@ -100,6 +123,7 @@ class TestCheckChangedAndHygiene:
         ) == {
             "ha_meta": True,
             "python": True,
+            "docs_only_py": False,
             "frontend": False,
             "frontend_browser": False,
             "docs": False,
@@ -107,6 +131,7 @@ class TestCheckChangedAndHygiene:
         assert check_changed.classify_changes(["tools/generate_ws_types.py"]) == {
             "ha_meta": False,
             "python": True,
+            "docs_only_py": False,
             "frontend": True,
             "frontend_browser": False,
             "docs": False,
@@ -114,6 +139,7 @@ class TestCheckChangedAndHygiene:
         assert check_changed.classify_changes(["tools/sync_translations.py"]) == {
             "ha_meta": False,
             "python": True,
+            "docs_only_py": False,
             "frontend": True,
             "frontend_browser": False,
             "docs": False,
@@ -121,6 +147,7 @@ class TestCheckChangedAndHygiene:
         assert check_changed.classify_changes(["biome.json"]) == {
             "ha_meta": False,
             "python": False,
+            "docs_only_py": False,
             "frontend": True,
             "frontend_browser": False,
             "docs": False,
@@ -128,6 +155,7 @@ class TestCheckChangedAndHygiene:
         assert check_changed.classify_changes(["vitest.config.ts"]) == {
             "ha_meta": False,
             "python": False,
+            "docs_only_py": False,
             "frontend": True,
             "frontend_browser": False,
             "docs": False,
@@ -135,6 +163,7 @@ class TestCheckChangedAndHygiene:
         assert check_changed.classify_changes(["scripts/helper.mjs"]) == {
             "ha_meta": False,
             "python": False,
+            "docs_only_py": False,
             "frontend": True,
             "frontend_browser": False,
             "docs": False,
@@ -204,6 +233,7 @@ class TestCheckChangedAndHygiene:
         assert schema_scope == {
             "ha_meta": True,
             "python": True,
+            "docs_only_py": False,
             "frontend": True,
             "frontend_browser": True,
             "docs": False,
@@ -436,13 +466,14 @@ class TestCheckChangedAndHygiene:
         assert outputs == {
             "ha_meta": "false",
             "python": "false",
+            "docs_only_py": "false",
             "frontend": "true",
             "frontend_browser": "true",
             "docs": "false",
         }
         assert "Screenshots May Be Stale" in gh_summary.read_text()
 
-        # Non-UI PR writes clean screenshot summary; non-PR event emits all-true without git calls.
+        # Non-UI PR writes clean screenshot summary; non-PR event emits python=true, docs_only_py=false.
         gh_summary.write_text("", encoding="utf-8")
         with patch.object(check_changed, "collect_changed_files", return_value=["docs/SETUP.md"]):
             assert (
@@ -455,7 +486,14 @@ class TestCheckChangedAndHygiene:
             assert check_changed.main(["--github-outputs", "--event-name", "push"]) == 0
             assert check_changed.main(["--screenshot-staleness", "--event-name", "push"]) == 0
         push_outputs = dict(line.split("=", 1) for line in gh_out.read_text().splitlines())
-        assert all(val == "true" for val in push_outputs.values())
+        assert push_outputs == {
+            "ha_meta": "true",
+            "python": "true",
+            "docs_only_py": "false",
+            "frontend": "true",
+            "frontend_browser": "true",
+            "docs": "true",
+        }
 
         # Half-specified PR SHAs fail cleanly with usage exit code 2.
         capsys.readouterr()
@@ -543,6 +581,53 @@ class TestCheckChangedAndHygiene:
             assert check_changed.main([]) == 2
         assert run_mock.call_args.args[0] == ["make", "check-ai"]
         assert run_mock.call_args.kwargs["env"]["QUIET"] == "1"
+
+        # Docs-only dry-run and local execution also include the fast docs pytest target.
+        with (
+            patch.object(check_changed, "collect_changed_files", return_value=["docs/SETUP.md"]),
+            patch.object(subprocess, "run", side_effect=AssertionError("make must not run")),
+        ):
+            assert check_changed.main(["--dry-run"]) == 0
+        docs_dry = capsys.readouterr().out
+        assert "make hygiene docs-lint && pytest tests/tooling/test_docs_links.py" in docs_dry
+
+        docs_cmds: list[list[str]] = []
+
+        def fake_docs_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            docs_cmds.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with (
+            patch.object(check_changed, "collect_changed_files", return_value=["docs/SETUP.md"]),
+            patch.object(subprocess, "run", side_effect=fake_docs_run),
+        ):
+            assert check_changed.main(["--quiet"]) == 0
+        assert docs_cmds[0] == ["make", "hygiene", "docs-lint"]
+        assert docs_cmds[1][-1] == "tests/tooling/test_docs_links.py"
+        assert "-q" in docs_cmds[1]
+
+        # Docs-only pytest launch errors map cleanly to exit codes.
+        with (
+            patch.object(check_changed, "collect_changed_files", return_value=["docs/SETUP.md"]),
+            patch.object(
+                subprocess,
+                "run",
+                side_effect=[subprocess.CompletedProcess(["make"], 0), FileNotFoundError("pytest")],
+            ),
+        ):
+            assert check_changed.main([]) == 127
+        assert "Required command not found" in capsys.readouterr().err
+
+        with (
+            patch.object(check_changed, "collect_changed_files", return_value=["docs/SETUP.md"]),
+            patch.object(
+                subprocess,
+                "run",
+                side_effect=[subprocess.CompletedProcess(["make"], 0), OSError("exec denied")],
+            ),
+        ):
+            assert check_changed.main([]) == 1
+        assert "Failed to execute" in capsys.readouterr().err
 
         # Missing make and OSError map to clean exit codes.
         with (
@@ -714,6 +799,7 @@ class TestCheckChangedAndHygiene:
         all_true = {
             "ha_meta": True,
             "python": True,
+            "docs_only_py": False,
             "frontend": True,
             "frontend_browser": True,
             "docs": True,
@@ -725,6 +811,7 @@ class TestCheckChangedAndHygiene:
         assert check_changed.classify_changes(["tools/_codegen.py"]) == {
             "ha_meta": False,
             "python": True,
+            "docs_only_py": False,
             "frontend": True,
             "frontend_browser": False,
             "docs": False,
@@ -837,6 +924,7 @@ class TestCheckChangedAndHygiene:
         assert set(changes["outputs"]) == {
             "ha_meta",
             "python",
+            "docs_only_py",
             "frontend",
             "frontend_browser",
             "docs",
@@ -846,6 +934,26 @@ class TestCheckChangedAndHygiene:
         assert "--github-output" in filter_steps[0]["run"]
         assert "--github-outputs" not in filter_steps[0]["run"]
         assert all("--screenshot-staleness" not in str(s.get("run", "")) for s in changes["steps"])
+
+        pytest_job = workflow["jobs"]["pytest"]
+        assert "needs.changes.outputs.docs_only_py == 'true'" in pytest_job["if"]
+        docs_steps = [
+            s
+            for s in pytest_job["steps"]
+            if "tests/tooling/test_docs_links.py" in str(s.get("run", ""))
+        ]
+        assert len(docs_steps) == 1
+        assert "needs.changes.outputs.python != 'true'" in docs_steps[0]["if"]
+        assert "needs.changes.outputs.docs_only_py == 'true'" in docs_steps[0]["if"]
+
+        link_check_path = check_changed.REPO_ROOT / ".github" / "workflows" / "link-check.yml"
+        link_wf = yaml.safe_load(link_check_path.read_text(encoding="utf-8"))
+        lychee_step = next(
+            s
+            for s in link_wf["jobs"]["check-links"]["steps"]
+            if str(s.get("uses", "")).startswith("lycheeverse/lychee-action@")
+        )
+        assert "'./*.md' docs" in lychee_step["with"]["args"]
 
 
 class TestShipPrTool:

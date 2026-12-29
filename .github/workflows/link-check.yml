@@ -33,10 +33,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check links in README.md and docs/
+      - name: Check links in root Markdown files and docs/
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
-          args: "--config .lychee.toml --format json --output lychee-report.json README.md docs"
+          args: "--config .lychee.toml --format json --output lychee-report.json './*.md' docs"
           fail: false
           jobSummary: false
           token: ${{ github.token }}
