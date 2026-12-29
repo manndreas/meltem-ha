@@ -37,6 +37,7 @@ import {
   makeSystemHealthSelfTestStep,
   makeSystemHealthSelfTestUnit,
   makeSystemHealthUnit,
+  makeVentilationConcept,
 } from "../helpers/fixtures.ts";
 import { makeSubHass } from "../helpers/hass.ts";
 import {
@@ -1364,6 +1365,197 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
         },
       );
 
+      // 1b-ii. House card expanded DIN 1946-6 ventilation concept section contrast in Light & Dark
+      const baseHouseUnits = makeBrowserHousePayload().units;
+      await withMountedCard<MeltemHouseControlCard>(
+        {
+          tag: "mv-browser-house-card",
+          width: 1280,
+          hostWidth: 960,
+          dark,
+          config: { show_header: true, room_navigation_enabled: true },
+          hass: makeBrowserHass(
+            makeBrowserHousePayload({
+              language: "en",
+              ventilation_concept: makeVentilationConcept({
+                level_reached: "reduced",
+                current_airflow_m3h: 96,
+                nominal_coverage_pct: 79.9,
+                moisture_protection_coverage_pct: 265.9,
+                covers_moisture_protection: true,
+                covers_nominal: false,
+                below_moisture_protection_hours: 14.5,
+                under_ventilation_hint: true,
+                area_outside_standard_range: true,
+                entity_id: "sensor.meltem_gateway_din_ventilation_coverage",
+              }),
+              units: baseHouseUnits.map((u, idx) => ({
+                ...u,
+                air_change_rate: idx === 0 ? 0.62 : idx === 1 ? 0.48 : 0.71,
+              })),
+            }),
+            "en",
+          ),
+          waitForSelector: "details.hc-din-disclosure",
+        },
+        async (houseDin) => {
+          const root = requireShadowRoot(houseDin.card, `${mode} house DIN`);
+          const details = queryRequired<HTMLDetailsElement>(
+            root,
+            "details.hc-din-disclosure",
+            `${mode} house DIN`,
+          );
+          const summary = queryRequired<HTMLElement>(
+            details,
+            "summary.hc-din-summary",
+            `${mode} house DIN`,
+          );
+          summary.click();
+          await houseDin.card.updateComplete;
+          flushCssTransitions(details);
+          for (const anim of details.getAnimations({ subtree: true })) {
+            anim.finish();
+          }
+
+          for (const sel of [
+            ".hc-din-title",
+            ".hc-din-level-badge",
+            ".hc-din-summary-cov",
+            ".hc-din-body .mv-alert-row.sev-warning .mv-alert-row-title",
+            ".hc-din-current-flow",
+            ".hc-din-entity-btn",
+            '.hc-din-stage[data-stage="fl"] .hc-din-stage-code',
+            '.hc-din-stage[data-stage="fl"] .hc-din-stage-val',
+            '.hc-din-stage[data-stage="fl"] .hc-din-stage-name',
+            ".hc-din-stage.is-current .hc-din-stage-code",
+            ".hc-din-stage.is-current .hc-din-stage-val",
+            ".hc-din-stage.is-current .hc-din-stage-name",
+            ".hc-din-ach-heading",
+            ".hc-din-ach-chip",
+            ".hc-din-source",
+            ".hc-din-area-note",
+            ".hc-din-disclaimer",
+          ]) {
+            assertTextContrast(
+              queryRequired(details, sel, `${mode} house DIN`),
+              houseDin.cardBg,
+              `${mode} house DIN ${sel}`,
+              houseDin.haCard,
+            );
+          }
+
+          // Non-text icons inside summary, under-ventilation warning, active level check, and area note meet >= 3.0:1
+          for (const [iconSel, containerSel] of [
+            [".hc-din-title-icon", ".hc-din-summary"],
+            [".hc-din-level-badge ha-icon", ".hc-din-level-badge"],
+            [
+              ".hc-din-body .mv-alert-row.sev-warning .mv-alert-row-icon",
+              ".hc-din-body .mv-alert-row.sev-warning",
+            ],
+            [".hc-din-entity-btn ha-icon", ".hc-din-entity-btn"],
+            [".hc-din-stage.is-current .hc-din-stage-check", ".hc-din-stage.is-current"],
+            [".hc-din-ach-chip ha-icon", ".hc-din-ach-chip"],
+            [".hc-din-area-note ha-icon", ".hc-din-body"],
+          ] as const) {
+            const iconEl = queryRequired(details, iconSel, `${mode} house DIN icon`);
+            const bgEl = queryRequired(details, containerSel, `${mode} house DIN bg`);
+            expect(
+              contrastRatio(
+                renderedForeground(iconEl, houseDin.cardBg, houseDin.haCard),
+                renderedBackground(bgEl, houseDin.cardBg, houseDin.haCard),
+              ),
+              `${mode} house DIN ${iconSel}`,
+            ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+          }
+        },
+      );
+
+      // Verify semantic level tones (ok for nominal, warn for below_moisture_protection) in Light & Dark
+      for (const levelReached of ["nominal", "below_moisture_protection"] as const) {
+        await withMountedCard<MeltemHouseControlCard>(
+          {
+            tag: "mv-browser-house-card",
+            width: 1280,
+            hostWidth: 960,
+            dark,
+            config: { show_header: true },
+            hass: makeBrowserHass(
+              makeBrowserHousePayload({
+                language: "en",
+                ventilation_concept: makeVentilationConcept({
+                  level_reached: levelReached,
+                  current_airflow_m3h: levelReached === "nominal" ? 125 : 24,
+                  nominal_coverage_pct: levelReached === "nominal" ? 104 : 20,
+                  moisture_protection_coverage_pct: levelReached === "nominal" ? 346 : 66.5,
+                  covers_moisture_protection: levelReached === "nominal",
+                  covers_nominal: levelReached === "nominal",
+                  below_moisture_protection_hours: levelReached === "nominal" ? null : 18,
+                  under_ventilation_hint: levelReached !== "nominal",
+                }),
+              }),
+              "en",
+            ),
+            waitForSelector: "details.hc-din-disclosure",
+          },
+          async (houseTone) => {
+            const root = requireShadowRoot(houseTone.card, `${mode} house DIN (${levelReached})`);
+            const details = queryRequired<HTMLDetailsElement>(
+              root,
+              "details.hc-din-disclosure",
+              `${mode} house DIN (${levelReached})`,
+            );
+            queryRequired<HTMLElement>(
+              details,
+              "summary.hc-din-summary",
+              `${mode} house DIN (${levelReached})`,
+            ).click();
+            await houseTone.card.updateComplete;
+            flushCssTransitions(details);
+            for (const anim of details.getAnimations({ subtree: true })) {
+              anim.finish();
+            }
+            const badge = queryRequired(
+              details,
+              ".hc-din-level-badge",
+              `${mode} house DIN (${levelReached}) badge`,
+            );
+            assertTextContrast(
+              badge,
+              houseTone.cardBg,
+              `${mode} house DIN (${levelReached}) .hc-din-level-badge`,
+              houseTone.haCard,
+            );
+            const badgeIcon = queryRequired(
+              badge,
+              "ha-icon",
+              `${mode} house DIN (${levelReached}) badge icon`,
+            );
+            expect(
+              contrastRatio(
+                renderedForeground(badgeIcon, houseTone.cardBg, houseTone.haCard),
+                renderedBackground(badge, houseTone.cardBg, houseTone.haCard),
+              ),
+              `${mode} house DIN (${levelReached}) .hc-din-level-badge icon`,
+            ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+
+            if (levelReached === "nominal") {
+              for (const sel of [
+                ".hc-din-stage.is-current.tone-ok .hc-din-stage-code",
+                ".hc-din-stage.is-current.tone-ok .hc-din-stage-val",
+                ".hc-din-stage.is-current.tone-ok .hc-din-stage-name",
+              ]) {
+                assertTextContrast(
+                  queryRequired(details, sel, `${mode} house DIN nominal`),
+                  houseTone.cardBg,
+                  `${mode} house DIN ${sel}`,
+                  houseTone.haCard,
+                );
+              }
+            }
+          },
+        );
+      }
+
       // 1c. Room card circular icon badge, header mode trigger, active toggles, and recessed airflow sliders
       await withMountedCard<MeltemRoomCard>(
         {
@@ -1446,6 +1638,176 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
           }
         },
       );
+
+      // 1c-ii. Room card mold-risk (elevated, high, and muted stopped-fan) & air-change-rate chips in Light & Dark
+      const baseRoomEntities = makeBrowserRoomPayload().entities;
+      const roomAqEntities = {
+        ...baseRoomEntities,
+        humidity_extract_air: "sensor.living_rh",
+        dew_point_extract_air: "sensor.living_dew_point",
+        mold_risk: "sensor.living_mold_risk",
+        air_change_rate: "sensor.living_ach",
+      };
+      for (const variant of [
+        {
+          label: "elevated",
+          layout: "full" as const,
+          chipSel: ".mv-mold-risk-wrap button.mv-kpi-chip.is-warn",
+          overrides: {
+            humidity_extract_air: 66,
+            dew_point_extract_air: 14.8,
+            mold_risk: "elevated" as const,
+            mold_risk_basis: "extract_air" as const,
+            mold_risk_extract_air_moving: true,
+            room_volume_m3: 48,
+            air_change_rate: 0.62,
+          },
+        },
+        {
+          label: "high",
+          layout: "full" as const,
+          chipSel: ".mv-mold-risk-wrap button.mv-kpi-chip.is-error",
+          overrides: {
+            humidity_extract_air: 72,
+            dew_point_extract_air: 16.2,
+            mold_risk: "high" as const,
+            mold_risk_basis: "surface_temperature" as const,
+            mold_risk_surface_rh: 84,
+            mold_risk_dew_point_margin_k: 1.4,
+            mold_risk_extract_air_moving: true,
+            room_volume_m3: 48,
+            air_change_rate: 0.45,
+          },
+        },
+        {
+          label: "muted-full",
+          layout: "full" as const,
+          chipSel: ".mv-mold-risk-wrap button.mv-kpi-chip.is-muted",
+          overrides: {
+            operation_mode: "off",
+            supply_level: 0,
+            extract_level: 0,
+            supply_measured: 0,
+            extract_measured: 0,
+            humidity_extract_air: 74,
+            dew_point_extract_air: 16.5,
+            mold_risk: "high" as const,
+            mold_risk_basis: "extract_air" as const,
+            mold_risk_extract_air_moving: false,
+            room_volume_m3: 48,
+            air_change_rate: 0,
+          },
+        },
+        {
+          label: "muted-compact",
+          layout: "compact" as const,
+          chipSel: ".mv-mold-risk-wrap button.mv-kpi-chip.is-muted",
+          overrides: {
+            operation_mode: "off",
+            supply_level: 0,
+            extract_level: 0,
+            supply_measured: 0,
+            extract_measured: 0,
+            humidity_extract_air: 74,
+            dew_point_extract_air: 16.5,
+            mold_risk: "elevated" as const,
+            mold_risk_basis: "extract_air" as const,
+            mold_risk_extract_air_moving: false,
+            room_volume_m3: 48,
+            air_change_rate: 0,
+          },
+        },
+      ] as const) {
+        await withMountedCard<MeltemRoomCard>(
+          {
+            tag: "mv-browser-room-card",
+            width: 1280,
+            hostWidth: 420,
+            dark,
+            config: {
+              unit: "slave_2",
+              layout: variant.layout,
+              show_header: true,
+              show_kpis: true,
+            },
+            hass: makeBrowserHass(
+              makeBrowserRoomPayload({
+                language: "en",
+                write_status: null,
+                alerts: [],
+                entities: roomAqEntities,
+                ...variant.overrides,
+              }),
+              "en",
+            ),
+            waitForSelector: variant.chipSel,
+          },
+          async (roomAq) => {
+            const root = requireShadowRoot(roomAq.card, `${mode} room ${variant.label}`);
+            const moldChip = queryRequired(
+              root,
+              variant.chipSel,
+              `${mode} room ${variant.label} mold chip`,
+            );
+            const moldVal = queryRequired(
+              moldChip,
+              ".mv-kpi-chip-val",
+              `${mode} room ${variant.label} mold text`,
+            );
+            assertTextContrast(
+              moldVal,
+              roomAq.cardBg,
+              `${mode} room ${variant.label} mold chip text`,
+              roomAq.haCard,
+            );
+            const moldIcon = queryRequired(
+              moldChip,
+              "ha-icon",
+              `${mode} room ${variant.label} mold icon`,
+            );
+            expect(
+              contrastRatio(
+                renderedForeground(moldIcon, roomAq.cardBg, roomAq.haCard),
+                renderedBackground(moldChip, roomAq.cardBg, roomAq.haCard),
+              ),
+              `${mode} room ${variant.label} mold chip icon`,
+            ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+
+            const achChip = queryRequired(
+              root,
+              ".mv-ach-wrap button.mv-kpi-chip",
+              `${mode} room ${variant.label} ACH chip`,
+            );
+            const achVal = queryRequired(
+              achChip,
+              ".mv-kpi-chip-val",
+              `${mode} room ${variant.label} ACH text`,
+            );
+            assertTextContrast(
+              achVal,
+              roomAq.cardBg,
+              `${mode} room ${variant.label} ACH chip text`,
+              roomAq.haCard,
+            );
+            const achIcon = queryRequired(
+              achChip,
+              "ha-icon",
+              `${mode} room ${variant.label} ACH icon`,
+            );
+            expect(
+              contrastRatio(
+                renderedForeground(achIcon, roomAq.cardBg, roomAq.haCard),
+                renderedBackground(achChip, roomAq.cardBg, roomAq.haCard),
+              ),
+              `${mode} room ${variant.label} ACH chip icon`,
+            ).toBeGreaterThanOrEqual(WCAG_NON_TEXT_RATIO);
+
+            if (!dark && variant.label === "elevated") {
+              await assertCardTooltipClearance("room-mold-ach", roomAq.card, 2);
+            }
+          },
+        );
+      }
 
       // 2. Filter maintenance bars: .due, .soon, and .ok >= 3.0:1 against .fm-bar-track + link/name text
       await withMountedCard<MeltemFilterMaintenanceCard>(

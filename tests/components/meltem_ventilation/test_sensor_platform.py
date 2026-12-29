@@ -21,9 +21,11 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
+    PERCENTAGE,
     EntityCategory,
     UnitOfDensity,
     UnitOfEnergy,
+    UnitOfTemperature,
     UnitOfTime,
     UnitOfVolumeFlowRate,
 )
@@ -37,6 +39,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.meltem_ventilation import entity as entity_module
 from custom_components.meltem_ventilation.const import CONF_PORT, DOMAIN
+from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
 from custom_components.meltem_ventilation.entity import MeltemEntity
 from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
@@ -48,17 +51,23 @@ from custom_components.meltem_ventilation.models import (
     RoomState,
 )
 from custom_components.meltem_ventilation.sensor import (
+    AIR_CHANGE_RATE_DESCRIPTION,
     CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS,
     GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS,
+    GATEWAY_DIN_COVERAGE_DESCRIPTION,
     GATEWAY_SENSOR_DESCRIPTIONS,
+    MOLD_RISK_DESCRIPTION,
     PARALLEL_UPDATES,
     ROOM_DIAGNOSTIC_DESCRIPTIONS,
     SENSOR_DESCRIPTIONS,
+    MeltemAirChangeRateSensor,
     MeltemCumulativeGatewayDiagnosticSensor,
     MeltemGatewayAggregateSensor,
     MeltemGatewayDiagnosticSensor,
+    MeltemGatewayDinCoverageSensor,
     MeltemModbusDevicePathSensor,
     MeltemModbusSlaveSensor,
+    MeltemMoldRiskSensor,
     MeltemRoomAppSetupCodeSensor,
     MeltemRoomDiagnosticSensor,
     MeltemSensorEntity,
@@ -75,8 +84,14 @@ from custom_components.meltem_ventilation.thermal_energy import (
     MeltemThermalEnergySensorDescription,
 )
 from custom_components.meltem_ventilation.units import GatewayAggregate
+from custom_components.meltem_ventilation.ventilation_concept import (
+    CONF_DIN_INSULATION_LEVEL,
+    CONF_LIVING_AREA_M2,
+    CONF_ROOM_VOLUMES,
+    CONF_SURFACE_TEMPERATURE_ENTITIES,
+)
 
-from .common import TEST_ENTRY_ID, mock_coordinator
+from .common import TEST_ENTRY_ID, FakeCoordinatorClient, mock_coordinator, with_fresh_read_groups
 
 # ---------------------------------------------------------------------------
 #  Helpers
@@ -1969,3 +1984,318 @@ class TestSensorEdgeFallbacks:
             ("heat_recovery_energy", MeltemHeatRecoveryEnergySensor),
             ("last_successful_update", MeltemRoomDiagnosticSensor),
         ]
+
+
+class TestBuildingPhysicsSensors:
+    def test_dew_point_extract_air_metadata_value_and_availability(self) -> None:
+        state = RoomState(extract_air_temperature=21.0, humidity_extract_air=60)
+        coordinator = _coordinator(state)
+        sensor = MeltemSensorEntity(coordinator, _ROOM, _SENSORS["dew_point_extract_air"])
+
+        assert sensor.entity_registry_enabled_default is False
+        assert sensor.device_class is SensorDeviceClass.TEMPERATURE
+        assert sensor.state_class is SensorStateClass.MEASUREMENT
+        assert sensor.native_unit_of_measurement == UnitOfTemperature.CELSIUS
+        assert sensor.suggested_display_precision == 1
+        assert sensor.available is True
+        assert sensor.native_value == pytest.approx(12.9, abs=0.1)
+
+        # Requires both air_quality and temperature read groups.
+        coordinator.read_group_available.side_effect = lambda _room, group: group != "temperature"
+        assert sensor.available is False
+
+        assert _sensor("dew_point_extract_air", RoomState()).native_value is None
+
+    def test_mold_risk_extract_air_fallback_and_metadata(self) -> None:
+        assert MOLD_RISK_DESCRIPTION.device_class is SensorDeviceClass.ENUM
+        assert MOLD_RISK_DESCRIPTION.options == ["low", "elevated", "high"]
+        assert MOLD_RISK_DESCRIPTION.state_class is None
+        assert MOLD_RISK_DESCRIPTION.entity_category is EntityCategory.DIAGNOSTIC
+        assert MOLD_RISK_DESCRIPTION.entity_registry_enabled_default is False
+
+        coordinator = _coordinator(
+            RoomState(
+                extract_air_temperature=21.0,
+                humidity_extract_air=76,
+                extract_air_flow=30,
+            )
+        )
+        coordinator.room_surface_temperature.return_value = None
+        sensor = MeltemMoldRiskSensor(coordinator, _ROOM)
+
+        assert sensor.available is True
+        assert sensor.native_value == "high"
+        assert sensor.extra_state_attributes == {
+            "basis": "extract_air",
+            "dew_point_c": 16.6,
+            "surface_relative_humidity": None,
+            "dew_point_margin_k": None,
+            "extract_air_moving": True,
+        }
+
+        coordinator.data = {"unit_1": RoomState()}
+        assert sensor.native_value is None
+        assert sensor.extra_state_attributes is None
+
+    async def test_mold_risk_external_surface_sensor_unit_conversion_and_live_updates(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={CONF_PORT: "/dev/ttyACM0"},
+            options={
+                CONF_SURFACE_TEMPERATURE_ENTITIES: {
+                    "unit_1": "sensor.outer_wall_temp",
+                }
+            },
+        )
+        entry.add_to_hass(hass)
+        coordinator = MeltemDataUpdateCoordinator(
+            hass,
+            config_entry=entry,
+            client=FakeCoordinatorClient(),
+            rooms=[_ROOM],
+            max_requests_per_second=4.0,
+        )
+        coordinator.refresh_building_physics_options()
+        coordinator.async_set_updated_data(
+            {
+                "unit_1": with_fresh_read_groups(
+                    RoomState(
+                        extract_air_temperature=21.0,
+                        humidity_extract_air=55,
+                        extract_air_flow=35,
+                    ),
+                    "air_quality",
+                    "temperature",
+                    "flow",
+                )
+            }
+        )
+        sensor = MeltemMoldRiskSensor(coordinator, _ROOM)
+        sensor.hass = hass
+        try:
+            with patch.object(sensor, "async_write_ha_state") as write_state:
+                await sensor.async_added_to_hass()
+
+                # No state yet -> falls back cleanly to extract_air.
+                assert sensor.native_value == "low"
+                attrs_initial = sensor.extra_state_attributes
+                assert attrs_initial is not None
+                assert attrs_initial["basis"] == "extract_air"
+
+                # Set cold surface temperature in °C -> triggers live update and escalates to high.
+                hass.states.async_set(
+                    "sensor.outer_wall_temp",
+                    "12.5",
+                    {"unit_of_measurement": UnitOfTemperature.CELSIUS},
+                )
+                await hass.async_block_till_done()
+                assert write_state.call_count == 1
+                assert sensor.native_value == "high"
+                attrs_celsius = sensor.extra_state_attributes
+                assert attrs_celsius is not None
+                assert attrs_celsius["basis"] == "surface_temperature"
+                assert attrs_celsius["dew_point_margin_k"] == pytest.approx(0.9, abs=0.2)
+
+                # °F value (68 °F == 20 °C) converts to °C and lowers risk back to low.
+                hass.states.async_set(
+                    "sensor.outer_wall_temp",
+                    "68.0",
+                    {"unit_of_measurement": UnitOfTemperature.FAHRENHEIT},
+                )
+                await hass.async_block_till_done()
+                assert write_state.call_count == 2
+                assert coordinator.room_surface_temperature("unit_1") == pytest.approx(20.0)
+                assert sensor.native_value == "low"
+                attrs_fahrenheit = sensor.extra_state_attributes
+                assert attrs_fahrenheit is not None
+                assert attrs_fahrenheit["basis"] == "surface_temperature"
+
+                # Kelvin value (286.15 K == 13.0 °C) converts to °C -> high risk.
+                hass.states.async_set(
+                    "sensor.outer_wall_temp",
+                    "286.15",
+                    {"unit_of_measurement": UnitOfTemperature.KELVIN},
+                )
+                await hass.async_block_till_done()
+                assert coordinator.room_surface_temperature("unit_1") == pytest.approx(13.0)
+                assert sensor.native_value == "high"
+
+                # Unavailable sensor state falls back to extract_air.
+                hass.states.async_set("sensor.outer_wall_temp", "unavailable")
+                await hass.async_block_till_done()
+                assert coordinator.room_surface_temperature("unit_1") is None
+                attrs_unavailable = sensor.extra_state_attributes
+                assert attrs_unavailable is not None
+                assert attrs_unavailable["basis"] == "extract_air"
+        finally:
+            _run_on_remove(sensor)
+            await coordinator.async_shutdown()
+
+    async def test_air_change_rate_sensor_computes_and_updates_on_option_change(
+        self, hass: HomeAssistant
+    ) -> None:
+        assert AIR_CHANGE_RATE_DESCRIPTION.native_unit_of_measurement == "h⁻¹"
+        assert AIR_CHANGE_RATE_DESCRIPTION.state_class is SensorStateClass.MEASUREMENT
+        assert AIR_CHANGE_RATE_DESCRIPTION.suggested_display_precision == 2
+        assert AIR_CHANGE_RATE_DESCRIPTION.entity_registry_enabled_default is False
+
+        entry = MockConfigEntry(domain=DOMAIN, data={CONF_PORT: "/dev/ttyACM0"})
+        entry.add_to_hass(hass)
+        coordinator = MeltemDataUpdateCoordinator(
+            hass,
+            config_entry=entry,
+            client=FakeCoordinatorClient(),
+            rooms=[_ROOM],
+            max_requests_per_second=4.0,
+        )
+        coordinator.async_set_updated_data(
+            {
+                "unit_1": with_fresh_read_groups(
+                    RoomState(supply_air_flow=30, extract_air_flow=45),
+                    "flow",
+                )
+            }
+        )
+        sensor = MeltemAirChangeRateSensor(coordinator, _ROOM)
+        sensor.hass = hass
+        try:
+            with patch.object(sensor, "async_write_ha_state") as write_state:
+                await sensor.async_added_to_hass()
+                assert sensor.native_value is None
+
+                hass.config_entries.async_update_entry(
+                    entry, options={CONF_ROOM_VOLUMES: {"unit_1": 30.0}}
+                )
+                coordinator.refresh_building_physics_options()
+                assert write_state.call_count == 1
+                assert sensor.native_value == pytest.approx(1.5)
+        finally:
+            _run_on_remove(sensor)
+            await coordinator.async_shutdown()
+
+    async def test_gateway_din_coverage_sensor_live_updates_and_under_ventilation(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert GATEWAY_DIN_COVERAGE_DESCRIPTION.native_unit_of_measurement == PERCENTAGE
+        assert GATEWAY_DIN_COVERAGE_DESCRIPTION.state_class is SensorStateClass.MEASUREMENT
+        assert GATEWAY_DIN_COVERAGE_DESCRIPTION.suggested_display_precision == 0
+        assert GATEWAY_DIN_COVERAGE_DESCRIPTION.entity_registry_enabled_default is False
+        assert GATEWAY_DIN_COVERAGE_DESCRIPTION.entity_category is None
+
+        now_mono = 1000.0
+        monkeypatch.setattr(
+            "custom_components.meltem_ventilation.coordinator.time.monotonic",
+            lambda: now_mono,
+        )
+        monkeypatch.setattr(
+            "custom_components.meltem_ventilation.read_health.time.monotonic",
+            lambda: now_mono,
+        )
+
+        entry = MockConfigEntry(domain=DOMAIN, data={CONF_PORT: "/dev/ttyACM0"})
+        entry.add_to_hass(hass)
+        room_2 = RoomConfig(key="unit_2", name="Bedroom", profile="ii_plain", slave=3)
+        coordinator = MeltemDataUpdateCoordinator(
+            hass,
+            config_entry=entry,
+            client=FakeCoordinatorClient(),
+            rooms=[_ROOM, room_2],
+            max_requests_per_second=4.0,
+        )
+        sensor = MeltemGatewayDinCoverageSensor(coordinator, entry.entry_id)
+        sensor.hass = hass
+        try:
+            with patch.object(sensor, "async_write_ha_state") as write_state:
+                await sensor.async_added_to_hass()
+
+                # Unconfigured concept reports None.
+                assert sensor.native_value is None
+                assert sensor.extra_state_attributes is None
+
+                # Configure 100 m² high insulation: NL=106.0 m³/h, FL=31.8 m³/h.
+                hass.config_entries.async_update_entry(
+                    entry,
+                    options={
+                        CONF_LIVING_AREA_M2: 100.0,
+                        CONF_DIN_INSULATION_LEVEL: "high",
+                    },
+                )
+                coordinator.refresh_building_physics_options()
+                assert write_state.call_count == 1
+                # Totals incomplete before flow reads -> nominal coverage None, targets visible.
+                assert sensor.native_value is None
+                attrs = sensor.extra_state_attributes
+                assert attrs is not None
+                assert attrs["nominal_m3h"] == 106.0
+                assert attrs["moisture_protection_m3h"] == 31.8
+                assert attrs["current_airflow_m3h"] is None
+
+                # Supply 10 + 10 = 20 m³/h < FL (31.8) starts under-ventilation timer.
+                coordinator.async_set_updated_data(
+                    {
+                        "unit_1": with_fresh_read_groups(
+                            RoomState(supply_air_flow=10, extract_air_flow=10),
+                            "flow",
+                            monotonic=now_mono,
+                        ),
+                        "unit_2": with_fresh_read_groups(
+                            RoomState(supply_air_flow=10, extract_air_flow=10),
+                            "flow",
+                            monotonic=now_mono,
+                        ),
+                    }
+                )
+                assert sensor.native_value == pytest.approx(18.9)
+                attrs = sensor.extra_state_attributes
+                assert attrs is not None
+                assert attrs["level_reached"] == "below_moisture_protection"
+                assert attrs["under_ventilation_hint"] is False
+
+                # Advance 6.5 hours while still below FL -> under_ventilation_hint becomes True.
+                now_mono += 6.5 * 3600.0
+                coordinator.async_set_updated_data(
+                    {
+                        "unit_1": with_fresh_read_groups(
+                            RoomState(supply_air_flow=10, extract_air_flow=10),
+                            "flow",
+                            monotonic=now_mono,
+                        ),
+                        "unit_2": with_fresh_read_groups(
+                            RoomState(supply_air_flow=10, extract_air_flow=10),
+                            "flow",
+                            monotonic=now_mono,
+                        ),
+                    }
+                )
+                attrs = sensor.extra_state_attributes
+                assert attrs is not None
+                assert attrs["under_ventilation_hint"] is True
+                assert attrs["below_moisture_protection_hours"] == pytest.approx(6.5)
+
+                # Increase airflow above nominal (60 + 60 = 120 m³/h) -> clears timer & hint.
+                coordinator.async_set_updated_data(
+                    {
+                        "unit_1": with_fresh_read_groups(
+                            RoomState(supply_air_flow=60, extract_air_flow=60),
+                            "flow",
+                            monotonic=now_mono,
+                        ),
+                        "unit_2": with_fresh_read_groups(
+                            RoomState(supply_air_flow=60, extract_air_flow=60),
+                            "flow",
+                            monotonic=now_mono,
+                        ),
+                    }
+                )
+                assert sensor.native_value == pytest.approx(113.2)
+                attrs = sensor.extra_state_attributes
+                assert attrs is not None
+                assert attrs["level_reached"] == "nominal"
+                assert attrs["covers_nominal"] is True
+                assert attrs["under_ventilation_hint"] is False
+                assert attrs["below_moisture_protection_hours"] is None
+        finally:
+            _run_on_remove(sensor)
+            await coordinator.async_shutdown()

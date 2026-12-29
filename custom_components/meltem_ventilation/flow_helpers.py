@@ -80,6 +80,7 @@ from .modbus_helpers import (
     resolve_preferred_port_path,
 )
 from .models import UnitProbeResult
+from .ventilation_concept import DIN_INSULATION_LEVELS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -171,6 +172,14 @@ MAX_REQUEST_RATE_SELECTOR: Final = selector.NumberSelector(
         step=0.5,
         unit_of_measurement="1/s",
         mode=selector.NumberSelectorMode.BOX,
+    )
+)
+
+DIN_INSULATION_LEVEL_SELECTOR: Final = selector.SelectSelector(
+    selector.SelectSelectorConfig(
+        options=list(DIN_INSULATION_LEVELS),
+        translation_key="din_insulation_level",
+        mode=selector.SelectSelectorMode.DROPDOWN,
     )
 )
 

@@ -31,6 +31,7 @@ import type {
   SystemHealthUnitPayload,
   SystemHealthWriteItemPayload,
   UnitSettingsPayload,
+  VentilationConceptPayload,
 } from "../../src/generated/ws_types.ts";
 
 export const TEST_NOW_ISO = "2026-12-22T20:00:00Z";
@@ -131,6 +132,14 @@ export function makeRoomPayload(overrides: Partial<RoomOverviewPayload> = {}): R
     absolute_humidity_extract_air: 9.8,
     absolute_humidity_supply_air: 6.4,
     dehumidification_possible: true,
+    dew_point_extract_air: null,
+    mold_risk: null,
+    mold_risk_basis: null,
+    mold_risk_surface_rh: null,
+    mold_risk_dew_point_margin_k: null,
+    mold_risk_extract_air_moving: null,
+    room_volume_m3: null,
+    air_change_rate: null,
     co2_extract_air: 720,
     voc_supply_air: null,
     voc_extract_air: null,
@@ -219,7 +228,33 @@ export function makeHouseUnit(
     days_until_filter_change: 90,
     write_status: null,
     write_status_detail: null,
+    air_change_rate: null,
     navigation_path: `room-${overrides.key}`,
+    ...overrides,
+  };
+}
+
+/** Build a schema-valid DIN 1946-6 ventilation concept evaluation payload. */
+export function makeVentilationConcept(
+  overrides: Partial<VentilationConceptPayload> = {},
+): VentilationConceptPayload {
+  return {
+    source: "din_formula",
+    living_area_m2: 120.0,
+    area_outside_standard_range: false,
+    moisture_protection_m3h: 36.1,
+    reduced_m3h: 84.1,
+    nominal_m3h: 120.2,
+    intensive_m3h: 156.3,
+    current_airflow_m3h: 105,
+    moisture_protection_coverage_pct: 290.9,
+    nominal_coverage_pct: 87.4,
+    level_reached: "reduced",
+    covers_moisture_protection: true,
+    covers_nominal: false,
+    below_moisture_protection_hours: null,
+    under_ventilation_hint: false,
+    entity_id: "sensor.meltem_gateway_din_ventilation_coverage",
     ...overrides,
   };
 }
@@ -250,6 +285,7 @@ export function makeHousePayload(
     heat_recovery_energy_kwh: null,
     heat_loss_power_w: null,
     heat_loss_energy_kwh: null,
+    ventilation_concept: null,
     active_cross_ventilation: makeActiveCrossVentilation(),
     gateway_entities: {
       gateway_connectivity: "binary_sensor.meltem_gw_conn",
@@ -486,6 +522,8 @@ export function makeClimateMatrixUnit(
     absolute_humidity_extract_air: 10.2,
     absolute_humidity_supply_air: 7.4,
     dehumidification_possible: true,
+    dew_point_extract_air: null,
+    mold_risk: null,
     co2_extract_air: 840,
     voc_supply_air: null,
     voc_extract_air: null,

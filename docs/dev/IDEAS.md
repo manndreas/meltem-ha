@@ -42,12 +42,10 @@ and exploratory concepts.
 | --- | --- | --- | --- | --- | --- | --- |
 | **P2** | **#16** | House / Cross-vent | Cross-ventilation favorites: HA server-side `Store` sync across devices + YAML preset unification *(Stage 1 browser-local dropdown shipped)* | `M` | `Low`–`Medium` | Stage 1 shipped in Material 3 redesign; Stage 2 open; links `#10` (4) |
 | **P2** | **#19** | Automation / Docs | Ship Home Assistant automation blueprints (bathroom humidity boost, away mode, filter/fault notifications, window open → room off) | `S`–`M` | `Low` | proposal 2026-12-28; uses existing services/triggers; low-risk stepping stone before `#14` / `#3` |
-| **P2** | **#30** | Building physics | DIN 1946-6 ventilation concept check: moisture protection / reduced / nominal / intensive airflow for the dwelling, coverage of the current total, air change rate per room, hint when ventilation stays below moisture protection | `S`–`M` | `Low` | advisory, read-only; formulas to be verified against the standard; planner values may be entered instead |
 | **P2** | **#35** | Safety / Fire | Smoke detector coupling: a bound HA smoke/heat detector switches all units off (latched, with notification) | `S`–`M` | `Medium` | proposal 2026-12-28; hardware input `O/EGG-AUS` exists but is optional and not Modbus-visible; links `#10` (fireplace guard); kraut-control `#66` |
 | **P3** | **#17** | Maintenance | Half-year filter check reminder (DIN 1946-6: change every 6 months, at the latest after 1 year) | `S`–`M` | `Low` | derived from `41027`, no Modbus traffic; Meltem documents no filter *cleaning* |
 | **P3** | **#18** | Docs / UX | Bring small, helpful facts from the official Meltem documentation into the integration (e.g. filter change info) | `S`–`M` (open) | `Low` | idea only, not analyzed; related `#17`, `reference/` |
 | **P3** | **#20** | Frontend / HA fit | Tile card features: quick controls (presets, airflow) inside HA's native tile card | `M` | `Low` | proposal 2026-12-28; deferred post-`TD-12`; `<mv-airflow-slider>` kept decoupled in M3 redesign |
-| **P3** | **#21** | Climate / Health | Dew point and mold risk per room from extract-air temperature and humidity (`-F`/`-FC` units) | `S`–`M` | `Low` | proposal 2026-12-28; read-only, derived; optional ventilation hint |
 | **P3** | **#23** | Scenes | Away mode with snapshot/restore of all units | `M` | `Medium` | proposal 2026-12-28; check `scene.create` snapshots first; overlaps `#10` |
 | **P3** | **#25** | Ecosystem | Exposure check for HomeKit Bridge, Google/Alexa (Nabu Casa) and Matter bridges | `S` | `Low` | proposal 2026-12-28; review task, may yield entity tweaks or docs |
 | **P3** | **#26** | Frontend / Cross-repo | Shared design tokens and primitives after the redesign (shared package or synced copies with a parity check) | `L` | `Medium` | meltem-ha M3 tokens/primitives shipped; decide before/during kraut-control `#53`; kraut-control `#62` |
@@ -155,8 +153,9 @@ and exploratory concepts.
     features** ship — (a) server-side presets/favorites/away editor (`#16`
     Stage 2, `#23`), (b) safety guards & external sensor bindings (`#10`
     fireplace guard, `#35` smoke detector coupling, `#3` external demand
-    control), (c) editable weekly schedules (`TD-07`), or (d) DIN 1946-6 /
-    heating-cost inputs (`#30`, `#32`).
+    control), (c) editable weekly schedules (`TD-07`), or (d) heating-cost
+    inputs (`#32`; DIN 1946-6 building-physics options already live in the
+    integration options flow).
 - **Assessment (score `C+` as a free-form tab, `B` as a thin composed view):**
   - *Pros:* one findable place instead of four; room views stay calm (curves are
     collapsed by default for that reason); a natural home for future per-unit
@@ -694,26 +693,6 @@ and exploratory concepts.
 - **Next step:** revisit after `TD-12` (Home Assistant `2027.1` compatibility
   review) confirms the `window.customCardFeatures` contract.
 
-### 21. Dew point and mold risk per room
-
-- **Priority:** `P3` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open (proposal 2026-12-28)
-- **Idea:**
-  - Derive the dew point (and absolute humidity) from extract-air temperature
-    and relative humidity on humidity-equipped units (`-F`, `-FC`,
-    `O/VOC-AUL`), as read-only sensors.
-  - Optional mold-risk indicator (e.g. sustained RH above about 70–80 % or a
-    small dew point margin against an optional user-supplied surface/wall
-    temperature sensor) with a hint such as "increase ventilation".
-- **Assessment (score `B`):**
-  - Pros: pure derivation without extra Modbus traffic; useful in bathrooms
-    and bedrooms; good input for `#19` (humidity boost) and `#11`.
-  - Cons / risks: extract-air values approximate the room air only while the
-    unit runs; real mold risk depends on the coldest surface, which the unit
-    does not measure (label clearly as an estimate); avoid alarmist wording.
-- **Open questions:**
-  - Sensors only, or also a card hint / repair issue?
-  - Support an optional external surface temperature sensor?
-
 ### 22. Assist voice control for presets, intensive and cross-ventilation
 
 - **Priority:** `P4` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open (proposal 2026-12-28)
@@ -841,34 +820,6 @@ and exploratory concepts.
     source (no duplicated content); internal developer docs stay out.
 - **Next step:** inventory existing user docs, define a shared navigation,
   prototype with one repo.
-
-### 30. DIN 1946-6 ventilation concept check
-
-- **Priority:** `P2` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open (proposal 2026-12-28)
-- **Idea:**
-  - The user enters the living area of the dwelling (and optionally the
-    volume per room, or the planned values from their own ventilation
-    concept). The integration derives the four DIN 1946-6 ventilation levels
-    for the dwelling: moisture protection (Feuchteschutz), reduced, nominal,
-    and intensive ventilation.
-  - Show whether the current total supply/extract airflow covers moisture
-    protection and nominal ventilation, the air change rate per room (when a
-    volume is known), and a hint when the total stays below moisture
-    protection for a longer time or all units are off for days (mold risk).
-- **Assessment (score `A-`):**
-  - Pros: core domain knowledge of the ventilation trade that no part of the
-    integration covers yet; answers the common question "do I ventilate
-    enough?"; read-only and advisory; clearly differentiates the
-    integration from the app.
-  - Cons / risks: DIN 1946-6 is a copyrighted standard (use the commonly
-    published formulas and verify them, do not reproduce tables); decentral
-    systems are often planned with infiltration and window ventilation, so the
-    result must be worded as orientation, not as compliance proof; planner
-    values should take precedence over computed ones.
-- **Open questions:**
-  - Where to enter area/volume (options flow, per-room subentry, dashboard
-    settings `#5`)?
-  - Card section on the house card, a repair issue, or both?
 
 ### 31. Estimated sound level per airflow
 

@@ -392,6 +392,402 @@ export const HOUSE_CARD_STYLES = css`
     gap: 6px;
   }
 
+  /* ── Collapsible DIN 1946-6 Ventilation Concept Disclosure ─────────────── */
+  .hc-din-disclosure {
+    border-radius: var(--mv-radius-m);
+    border: none;
+    background: var(--mv-surface-tonal);
+    overflow: clip;
+  }
+
+  .hc-din-disclosure::details-content {
+    interpolate-size: allow-keywords;
+    overflow: clip;
+    contain: layout;
+  }
+
+  .hc-din-disclosure:not([open])::details-content {
+    block-size: 0;
+  }
+
+  .hc-din-summary {
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    padding: 10px 12px;
+    color: var(--primary-text-color);
+    font-size: var(--mv-font-s);
+    font-weight: 600;
+    line-height: var(--mv-lh-tight);
+    cursor: pointer;
+    user-select: none;
+    transition: background-color var(--mv-dur-fast) var(--mv-ease-standard);
+  }
+
+  .hc-din-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .hc-din-summary:hover {
+    background: var(--mv-surface-tonal-hover);
+  }
+
+  .hc-din-summary:focus-visible {
+    outline: var(--mv-focus-ring);
+    outline-offset: -2px;
+  }
+
+  .hc-din-summary-start {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+
+  .hc-din-summary-start::before {
+    content: "";
+    inline-size: 16px;
+    block-size: 16px;
+    flex-shrink: 0;
+    background-color: var(--mv-subtle-muted);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E")
+      no-repeat center / contain;
+    rotate: -90deg;
+  }
+
+  :host(:dir(rtl)) .hc-din-summary-start::before {
+    rotate: 90deg;
+  }
+
+  .hc-din-disclosure[open] > .hc-din-summary .hc-din-summary-start::before {
+    rotate: 0deg;
+  }
+
+  .hc-din-title-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 17px;
+    block-size: 17px;
+    --mdc-icon-size: 17px;
+    color: var(--mv-subtle-muted);
+    flex-shrink: 0;
+  }
+
+  .hc-din-title {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .hc-din-summary-end {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-inline-start: auto;
+    max-width: 100%;
+  }
+
+  .hc-din-level-badge:where(:not(.is-ok):not(.is-warn):not(.is-error):not(.is-info)) {
+    background: var(--mv-surface-card);
+  }
+
+  .hc-din-summary-cov {
+    font-size: var(--mv-font-xs);
+    font-weight: 500;
+    color: var(--mv-subtle-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .hc-din-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px 12px 12px;
+    border-block-start: 1px solid var(--mv-divider);
+  }
+
+  .hc-din-waiting {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: var(--mv-font-xs);
+    line-height: var(--mv-lh-normal);
+    color: var(--mv-subtle-muted);
+  }
+
+  .hc-din-waiting ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 15px;
+    block-size: 15px;
+    --mdc-icon-size: 15px;
+    color: var(--mv-subtle-muted);
+    flex-shrink: 0;
+  }
+
+  .hc-din-progress-block {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .hc-din-progress-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    min-width: 0;
+  }
+
+  .hc-din-current-flow {
+    display: inline-flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: var(--mv-font-s);
+    font-weight: 600;
+    color: var(--primary-text-color);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .hc-din-progress-label {
+    font-size: var(--mv-font-xs);
+    font-weight: 500;
+    color: var(--mv-subtle-muted);
+  }
+
+  .hc-din-entity-btn {
+    margin-inline-start: auto;
+    background: var(--mv-surface-card);
+  }
+
+  .hc-din-progress {
+    appearance: none;
+    display: block;
+    inline-size: 100%;
+    block-size: 6px;
+    border: 0 solid;
+    border-radius: var(--mv-radius-pill);
+    background: var(--mv-surface-recessed);
+    overflow: clip;
+    --hc-din-bar-fill: var(--mv-primary-accent);
+    --hc-din-bar-dur: var(--mv-dur-slow);
+  }
+
+  .hc-din-progress.tone-ok {
+    --hc-din-bar-fill: var(--mv-recovery-accent);
+  }
+
+  .hc-din-progress.tone-info {
+    --hc-din-bar-fill: var(--mv-supply-accent);
+  }
+
+  .hc-din-progress.tone-warn {
+    --hc-din-bar-fill: var(--mv-warn-accent);
+  }
+
+  .hc-din-progress.tone-neutral {
+    --hc-din-bar-fill: var(--mv-primary-accent);
+  }
+
+  .hc-din-progress::-webkit-progress-bar {
+    background: transparent;
+  }
+
+  .hc-din-progress::-webkit-progress-value {
+    background: var(--hc-din-bar-fill);
+    border-radius: var(--mv-radius-pill);
+    transition: inline-size var(--hc-din-bar-dur) var(--mv-ease-standard);
+  }
+
+  .hc-din-progress::-moz-progress-bar {
+    background: var(--hc-din-bar-fill);
+    border-radius: var(--mv-radius-pill);
+    transition: inline-size var(--hc-din-bar-dur) var(--mv-ease-standard);
+  }
+
+  .hc-din-stages {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+    gap: 6px;
+  }
+
+  .hc-din-stage {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    padding: 8px 10px;
+    border-radius: var(--mv-radius-s);
+    background: var(--mv-surface-card);
+    color: var(--primary-text-color);
+  }
+
+  .hc-din-stage.is-current {
+    background: var(--mv-active-fill);
+    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
+  }
+
+  .hc-din-stage.is-current.tone-ok {
+    background: var(--mv-tint-ok);
+    box-shadow: inset 0 0 0 1.5px var(--mv-recovery-accent);
+  }
+
+  .hc-din-stage.is-current.tone-info {
+    background: var(--mv-tint-info);
+    box-shadow: inset 0 0 0 1.5px var(--mv-supply-accent);
+  }
+
+  .hc-din-stage-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+  }
+
+  .hc-din-stage-code {
+    font-size: var(--mv-font-xs);
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: var(--mv-subtle-muted);
+  }
+
+  .hc-din-stage.is-current .hc-din-stage-code {
+    color: var(--primary-text-color);
+  }
+
+  .hc-din-stage-check {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 14px;
+    block-size: 14px;
+    --mdc-icon-size: 14px;
+    color: var(--mv-primary-accent);
+    flex-shrink: 0;
+  }
+
+  .hc-din-stage.is-current.tone-ok .hc-din-stage-check {
+    color: var(--mv-recovery-accent);
+  }
+
+  .hc-din-stage.is-current.tone-info .hc-din-stage-check {
+    color: var(--mv-supply-accent);
+  }
+
+  .hc-din-stage-val {
+    font-size: var(--mv-font-s);
+    font-weight: 700;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+    color: var(--primary-text-color);
+  }
+
+  .hc-din-stage-name {
+    font-size: var(--mv-font-xs);
+    line-height: 1.25;
+    color: var(--mv-subtle-muted);
+    overflow-wrap: anywhere;
+  }
+
+  .hc-din-ach-block {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .hc-din-ach-heading {
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    line-height: 1.25;
+    color: var(--mv-subtle-muted);
+  }
+
+  .hc-din-ach-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .hc-din-ach-chip {
+    background: var(--mv-surface-card);
+  }
+
+  .hc-din-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-block-start: 6px;
+    border-block-start: 1px solid var(--mv-divider);
+    font-size: var(--mv-font-xs);
+    line-height: var(--mv-lh-normal);
+    color: var(--mv-subtle-muted);
+  }
+
+  .hc-din-source {
+    font-weight: 600;
+    color: var(--mv-subtle-muted);
+  }
+
+  .hc-din-area-note {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 5px;
+    color: var(--primary-text-color);
+  }
+
+  .hc-din-area-note ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 15px;
+    block-size: 15px;
+    --mdc-icon-size: 15px;
+    margin-block-start: 2px;
+    color: var(--mv-warn-accent);
+    flex-shrink: 0;
+  }
+
+  .hc-din-disclaimer {
+    color: var(--mv-subtle-muted);
+    overflow-wrap: anywhere;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .hc-din-summary-start::before {
+      transition: rotate var(--mv-dur-normal) var(--mv-ease-standard);
+    }
+
+    .hc-din-disclosure::details-content {
+      transition: block-size, content-visibility, display;
+      transition-duration: var(--mv-dur-slow);
+      transition-timing-function: var(--mv-ease-standard);
+      transition-behavior: allow-discrete;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .hc-din-disclosure,
+    .hc-din-stage,
+    .hc-din-progress {
+      border: 1px solid CanvasText;
+    }
+
+    .hc-din-summary-start::before {
+      background-color: CanvasText;
+    }
+  }
+
   /* ── Whole-House Controls (5-Pill Consolidated Toolbar) ─────────────────── */
   .mv-actions-block {
     display: flex;
@@ -786,7 +1182,22 @@ export const HOUSE_CARD_STYLES = css`
   @media (prefers-reduced-motion: reduce) {
     .mv-flow-cell,
     .mv-balance-fill,
-    .mv-house-chevron {
+    .mv-house-chevron,
+    .hc-din-summary,
+    .hc-din-summary-start::before,
+    .hc-din-disclosure::details-content {
+      transition: none;
+    }
+
+    .hc-din-progress {
+      --hc-din-bar-dur: 0ms;
+    }
+
+    .hc-din-progress::-webkit-progress-value {
+      transition: none;
+    }
+
+    .hc-din-progress::-moz-progress-bar {
       transition: none;
     }
 

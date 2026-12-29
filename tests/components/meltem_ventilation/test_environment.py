@@ -8,18 +8,34 @@ import math
 import pytest
 
 from custom_components.meltem_ventilation.environment import (
+    MOLD_RISK_ELEVATED_DEW_MARGIN_K,
+    MOLD_RISK_ELEVATED_RH,
+    MOLD_RISK_ELEVATED_SURFACE_RH,
+    MOLD_RISK_HIGH_DEW_MARGIN_K,
+    MOLD_RISK_HIGH_RH,
+    MOLD_RISK_HIGH_SURFACE_RH,
     VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K,
     HeatRecoveryEfficiencyStatus,
+    MoldRiskAssessment,
+    MoldRiskBasis,
+    MoldRiskLevel,
     absolute_humidity,
+    air_change_rate,
     dehumidification_possible,
+    dew_point,
     heat_loss_power,
     heat_recovery_efficiency,
     heat_recovery_efficiency_status,
     heat_recovery_power,
+    mold_risk,
+    room_air_change_rate,
+    room_dew_point,
     room_heat_loss_power,
     room_heat_recovery_efficiency,
     room_heat_recovery_efficiency_status,
     room_heat_recovery_power,
+    room_mold_risk,
+    surface_relative_humidity,
 )
 from custom_components.meltem_ventilation.models import RoomState
 
@@ -398,3 +414,365 @@ def test_room_thermal_wrappers() -> None:
     assert room_heat_recovery_efficiency(empty) is None
     assert room_heat_recovery_power(empty) is None
     assert room_heat_loss_power(empty) is None
+
+
+@pytest.mark.parametrize(
+    ("temperature", "humidity", "expected"),
+    [
+        pytest.param(20.0, 50.0, 9.27, id="indoor-20c-50rh"),
+        pytest.param(20.0, 100.0, 20.0, id="saturated-20c"),
+        pytest.param(0.0, 100.0, 0.0, id="freezing-saturated"),
+        pytest.param(-0.0, 100.0, 0.0, id="negative-zero-saturated"),
+        pytest.param(-10.0, 80.0, -12.794, id="winter-subzero"),
+        pytest.param(20.0, 60.0, 12.007, id="indoor-20c-60rh"),
+    ],
+)
+def test_dew_point_known_values(temperature: float, humidity: float, expected: float) -> None:
+    actual = dew_point(temperature, humidity)
+    assert actual is not None
+    if expected == 0.0:
+        assert actual == 0.0
+        assert math.copysign(1.0, actual) == 1.0
+    else:
+        assert actual == pytest.approx(expected, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    ("temperature", "humidity", "expect_warning"),
+    [
+        pytest.param(None, 50.0, False, id="missing-temperature"),
+        pytest.param(20.0, None, False, id="missing-humidity"),
+        pytest.param(None, -1.0, False, id="missing-temperature-short-circuits"),
+        pytest.param(20.0, 0.0, False, id="zero-humidity-undefined-no-warning"),
+        pytest.param(20.0, -0.0, False, id="negative-zero-humidity-no-warning"),
+        pytest.param(math.nan, 50.0, True, id="nan-temperature"),
+        pytest.param(20.0, math.nan, True, id="nan-humidity"),
+        pytest.param(math.inf, 50.0, True, id="inf-temperature"),
+        pytest.param(-math.inf, 50.0, True, id="neg-inf-temperature"),
+        pytest.param(20.0, math.inf, True, id="inf-humidity"),
+        pytest.param(-243.5, 50.0, True, id="magnus-asymptote"),
+        pytest.param(-273.15, 50.0, True, id="absolute-zero"),
+        pytest.param(1e308, 50.0, True, id="exponent-overflow"),
+        pytest.param(1e300, 100.0, True, id="zero-denominator-guard"),
+        pytest.param(20.0, -1.0, True, id="humidity-below-zero"),
+        pytest.param(20.0, 101.0, True, id="humidity-above-100"),
+        pytest.param(True, 50.0, True, id="bool-true-temperature"),
+        pytest.param(False, 50.0, True, id="bool-false-temperature"),
+        pytest.param(20.0, True, True, id="bool-true-humidity"),
+        pytest.param(20.0, False, True, id="bool-false-humidity"),
+        pytest.param(math.nan, 0.0, True, id="nan-temperature-with-zero-humidity"),
+    ],
+)
+def test_dew_point_rejects_missing_or_invalid_inputs(
+    temperature: float | None,
+    humidity: float | None,
+    expect_warning: bool,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.WARNING, logger=_ENVIRONMENT_LOGGER):
+        assert dew_point(temperature, humidity) is None
+    assert len(caplog.records) == (1 if expect_warning else 0)
+
+
+@pytest.mark.parametrize(
+    ("air_temp", "air_humidity", "surface_temp", "expected"),
+    [
+        pytest.param(20.0, 60.0, 14.0, 87.78, id="cold-wall-high-risk"),
+        pytest.param(20.0, 50.0, 17.0, 60.34, id="mild-wall-low-risk"),
+        pytest.param(20.0, 55.0, 20.0, 55.0, id="isothermal-surface"),
+        pytest.param(20.0, 0.0, 14.0, 0.0, id="dry-air-zero-surface-rh"),
+        pytest.param(20.0, -0.0, 14.0, 0.0, id="negative-zero-rh-canonicalized"),
+        pytest.param(20.0, 80.0, 10.0, 100.0, id="condensing-surface-clamped"),
+        pytest.param(20.0, 50.0, -243.0, 100.0, id="extreme-cold-surface-overflow-clamped"),
+        pytest.param(-243.0, 50.0, 20.0, 0.0, id="extreme-cold-air-underflow-to-zero"),
+        pytest.param(-5.0, 70.0, -10.0, 100.0, id="subzero-condensation-clamped"),
+    ],
+)
+def test_surface_relative_humidity_known_values(
+    air_temp: float, air_humidity: float, surface_temp: float, expected: float
+) -> None:
+    actual = surface_relative_humidity(air_temp, air_humidity, surface_temp)
+    assert actual is not None
+    assert math.copysign(1.0, actual) == 1.0
+    if expected in (0.0, 100.0):
+        assert actual == expected
+    else:
+        assert actual == pytest.approx(expected, abs=0.05)
+
+
+@pytest.mark.parametrize(
+    ("air_temp", "air_humidity", "surface_temp"),
+    [
+        pytest.param(None, 50.0, 14.0, id="missing-air-temp"),
+        pytest.param(20.0, None, 14.0, id="missing-air-humidity"),
+        pytest.param(20.0, 50.0, None, id="missing-surface-temp"),
+        pytest.param(math.nan, 50.0, 14.0, id="nan-air-temp"),
+        pytest.param(20.0, math.inf, 14.0, id="inf-air-humidity"),
+        pytest.param(20.0, 50.0, -math.inf, id="neg-inf-surface-temp"),
+        pytest.param(-243.5, 50.0, 14.0, id="air-temp-asymptote"),
+        pytest.param(20.0, 50.0, -243.5, id="surface-temp-asymptote"),
+        pytest.param(20.0, 50.0, -250.0, id="surface-temp-below-asymptote"),
+        pytest.param(20.0, -0.1, 14.0, id="humidity-below-zero"),
+        pytest.param(20.0, 100.1, 14.0, id="humidity-above-100"),
+        pytest.param(1e308, 50.0, 14.0, id="air-exponent-overflow"),
+        pytest.param(20.0, 50.0, 1e308, id="surface-exponent-overflow"),
+        pytest.param(True, 50.0, 14.0, id="bool-air-temp"),
+        pytest.param(20.0, False, 14.0, id="bool-air-humidity"),
+        pytest.param(20.0, 50.0, True, id="bool-surface-temp"),
+    ],
+)
+def test_surface_relative_humidity_rejects_invalid_inputs(
+    air_temp: float | None,
+    air_humidity: float | None,
+    surface_temp: float | None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.WARNING, logger=_ENVIRONMENT_LOGGER):
+        assert surface_relative_humidity(air_temp, air_humidity, surface_temp) is None
+    assert len(caplog.records) == 0
+
+
+@pytest.mark.parametrize(
+    ("temperature", "humidity", "surface_temperature", "expected_level", "expected_basis"),
+    [
+        # Extract-air-only classification at and around thresholds.
+        pytest.param(20.0, 64.9, None, "low", "extract_air", id="extract-below-elevated"),
+        pytest.param(
+            20.0,
+            MOLD_RISK_ELEVATED_RH,
+            None,
+            "elevated",
+            "extract_air",
+            id="extract-at-elevated",
+        ),
+        pytest.param(20.0, 74.9, None, "elevated", "extract_air", id="extract-below-high"),
+        pytest.param(
+            20.0,
+            MOLD_RISK_HIGH_RH,
+            None,
+            "high",
+            "extract_air",
+            id="extract-at-high",
+        ),
+        # Invalid surface temperatures fall back to extract_air basis.
+        pytest.param(20.0, 50.0, math.nan, "low", "extract_air", id="nan-surface-fallback"),
+        pytest.param(20.0, 70.0, math.inf, "elevated", "extract_air", id="inf-surface-fallback"),
+        pytest.param(20.0, 80.0, -243.5, "high", "extract_air", id="asymptote-surface-fallback"),
+        pytest.param(20.0, 50.0, True, "low", "extract_air", id="bool-surface-fallback"),
+        # Surface-temperature classification reference cases.
+        pytest.param(20.0, 50.0, 17.0, "low", "surface_temperature", id="surface-low-risk"),
+        pytest.param(
+            20.0, 50.0, 14.0, "elevated", "surface_temperature", id="surface-rh-elevated-risk"
+        ),
+        pytest.param(
+            20.0, 60.0, 14.0, "high", "surface_temperature", id="surface-rh-and-margin-high-risk"
+        ),
+        # Warm surface cannot downgrade already-humid extract air.
+        pytest.param(
+            20.0, 66.0, 28.0, "elevated", "surface_temperature", id="extract-rh-drives-elevated"
+        ),
+        pytest.param(20.0, 76.0, 28.0, "high", "surface_temperature", id="extract-rh-drives-high"),
+        # Subzero cold surface triggers margin threshold even when surface_rh < 70%.
+        pytest.param(
+            -30.0,
+            45.0,
+            -35.0,
+            "elevated",
+            "surface_temperature",
+            id="margin-drives-elevated-subzero",
+        ),
+        # Huge finite surface temperature yields surface_rh=None while keeping surface basis.
+        pytest.param(
+            20.0, 50.0, 1e308, "low", "surface_temperature", id="huge-surface-temp-low-risk"
+        ),
+    ],
+)
+def test_mold_risk_classification(
+    temperature: float,
+    humidity: float,
+    surface_temperature: float | None,
+    expected_level: MoldRiskLevel,
+    expected_basis: MoldRiskBasis,
+) -> None:
+    assessment = mold_risk(
+        temperature,
+        humidity,
+        surface_temperature=surface_temperature,
+        extract_air_moving=True,
+    )
+    assert isinstance(assessment, MoldRiskAssessment)
+    assert assessment.level == expected_level
+    assert assessment.basis == expected_basis
+    assert assessment.extract_air_moving is True
+    expected_dp = dew_point(temperature, humidity)
+    assert expected_dp is not None
+    assert assessment.dew_point_c == pytest.approx(expected_dp)
+
+    if expected_basis == "extract_air":
+        assert assessment.surface_relative_humidity is None
+        assert assessment.dew_point_margin_k is None
+    else:
+        assert surface_temperature is not None
+        assert assessment.dew_point_margin_k == pytest.approx(surface_temperature - expected_dp)
+        expected_surface_rh = surface_relative_humidity(temperature, humidity, surface_temperature)
+        if expected_surface_rh is None:
+            assert assessment.surface_relative_humidity is None
+        else:
+            assert assessment.surface_relative_humidity == pytest.approx(expected_surface_rh)
+
+
+def test_mold_risk_exact_margin_and_surface_rh_boundaries() -> None:
+    # Exact dew-point margin boundaries (4.0 K -> elevated, 2.0 K -> high).
+    dp = dew_point(-30.0, 45.0)
+    assert dp is not None
+    at_elevated_margin = mold_risk(
+        -30.0, 45.0, surface_temperature=dp + MOLD_RISK_ELEVATED_DEW_MARGIN_K
+    )
+    assert at_elevated_margin is not None
+    assert at_elevated_margin.surface_relative_humidity is not None
+    assert at_elevated_margin.surface_relative_humidity < MOLD_RISK_ELEVATED_SURFACE_RH
+    assert at_elevated_margin.dew_point_margin_k == pytest.approx(MOLD_RISK_ELEVATED_DEW_MARGIN_K)
+    assert at_elevated_margin.level == "elevated"
+
+    at_high_margin = mold_risk(-30.0, 45.0, surface_temperature=dp + MOLD_RISK_HIGH_DEW_MARGIN_K)
+    assert at_high_margin is not None
+    assert at_high_margin.dew_point_margin_k == pytest.approx(MOLD_RISK_HIGH_DEW_MARGIN_K)
+    assert at_high_margin.level == "high"
+
+    # Surface RH crossing 70% (with margin > 4 K) and 80% (with margin > 2 K).
+    below_elevated_surface_rh = mold_risk(20.0, 50.0, surface_temperature=14.7)
+    assert below_elevated_surface_rh is not None
+    assert below_elevated_surface_rh.surface_relative_humidity is not None
+    assert below_elevated_surface_rh.surface_relative_humidity < MOLD_RISK_ELEVATED_SURFACE_RH
+    assert below_elevated_surface_rh.dew_point_margin_k is not None
+    assert below_elevated_surface_rh.dew_point_margin_k > MOLD_RISK_ELEVATED_DEW_MARGIN_K
+    assert below_elevated_surface_rh.level == "low"
+
+    at_elevated_surface_rh = mold_risk(20.0, 50.0, surface_temperature=14.65)
+    assert at_elevated_surface_rh is not None
+    assert at_elevated_surface_rh.surface_relative_humidity is not None
+    assert at_elevated_surface_rh.surface_relative_humidity >= MOLD_RISK_ELEVATED_SURFACE_RH
+    assert at_elevated_surface_rh.dew_point_margin_k is not None
+    assert at_elevated_surface_rh.dew_point_margin_k > MOLD_RISK_ELEVATED_DEW_MARGIN_K
+    assert at_elevated_surface_rh.level == "elevated"
+
+    below_high_surface_rh = mold_risk(25.0, 55.0, surface_temperature=19.0)
+    assert below_high_surface_rh is not None
+    assert below_high_surface_rh.surface_relative_humidity is not None
+    assert below_high_surface_rh.surface_relative_humidity < MOLD_RISK_HIGH_SURFACE_RH
+    assert below_high_surface_rh.dew_point_margin_k is not None
+    assert below_high_surface_rh.dew_point_margin_k > MOLD_RISK_HIGH_DEW_MARGIN_K
+    assert below_high_surface_rh.level == "elevated"
+
+    at_high_surface_rh = mold_risk(25.0, 55.0, surface_temperature=18.5)
+    assert at_high_surface_rh is not None
+    assert at_high_surface_rh.surface_relative_humidity is not None
+    assert at_high_surface_rh.surface_relative_humidity >= MOLD_RISK_HIGH_SURFACE_RH
+    assert at_high_surface_rh.dew_point_margin_k is not None
+    assert at_high_surface_rh.dew_point_margin_k > MOLD_RISK_HIGH_DEW_MARGIN_K
+    assert at_high_surface_rh.level == "high"
+
+    # Zero dew-point margin canonicalizes -0.0 to +0.0.
+    zero_margin = mold_risk(0.0, 100.0, surface_temperature=-0.0)
+    assert zero_margin is not None
+    assert zero_margin.dew_point_margin_k == 0.0
+    assert math.copysign(1.0, zero_margin.dew_point_margin_k) == 1.0
+
+
+@pytest.mark.parametrize(
+    ("temperature", "humidity"),
+    [
+        pytest.param(None, 50.0, id="missing-temperature"),
+        pytest.param(20.0, None, id="missing-humidity"),
+        pytest.param(20.0, 0.0, id="zero-humidity"),
+        pytest.param(math.nan, 50.0, id="nan-temperature"),
+        pytest.param(20.0, 105.0, id="humidity-out-of-range"),
+        pytest.param(True, 50.0, id="bool-temperature"),
+    ],
+)
+def test_mold_risk_returns_none_when_dew_point_unavailable(
+    temperature: float | None, humidity: float | None
+) -> None:
+    assert mold_risk(temperature, humidity, surface_temperature=14.0) is None
+
+
+@pytest.mark.parametrize(
+    ("supply_flow", "extract_flow", "room_volume_m3", "expected"),
+    [
+        pytest.param(30, 30, 60.0, 0.5, id="balanced-flow"),
+        pytest.param(45, 0, 30.0, 1.5, id="supply-only-cross-vent"),
+        pytest.param(0, 60, 30.0, 2.0, id="extract-only-cross-vent"),
+        pytest.param(42, 36, 40.0, 1.05, id="unbalanced-uses-max-flow"),
+        pytest.param(0, 0, 30.0, 0.0, id="fans-stopped-zero-ach"),
+        pytest.param(None, 30, 30.0, None, id="missing-supply-flow"),
+        pytest.param(30, None, 30.0, None, id="missing-extract-flow"),
+        pytest.param(30, 30, None, None, id="missing-volume"),
+        pytest.param(-1, 30, 30.0, None, id="negative-supply-flow"),
+        pytest.param(30, -1, 30.0, None, id="negative-extract-flow"),
+        pytest.param(30, 30, 0.0, None, id="zero-volume"),
+        pytest.param(30, 30, -0.0, None, id="negative-zero-volume"),
+        pytest.param(30, 30, -10.0, None, id="negative-volume"),
+        pytest.param(30, 30, math.nan, None, id="nan-volume"),
+        pytest.param(30, 30, math.inf, None, id="inf-volume"),
+        pytest.param(True, 30, 30.0, None, id="bool-supply-flow"),
+        pytest.param(30, False, 30.0, None, id="bool-extract-flow"),
+        pytest.param(30, 30, True, None, id="bool-volume"),
+        pytest.param(100, 100, 1e-308, None, id="rate-overflow-to-inf"),
+    ],
+)
+def test_air_change_rate(
+    supply_flow: int | None,
+    extract_flow: int | None,
+    room_volume_m3: float | None,
+    expected: float | None,
+) -> None:
+    actual = air_change_rate(supply_flow, extract_flow, room_volume_m3)
+    _assert_optional_non_negative(actual, expected)
+
+
+def test_room_psychrometric_and_airflow_wrappers() -> None:
+    running = RoomState(
+        extract_air_temperature=20.0,
+        humidity_extract_air=60,
+        supply_air_flow=42,
+        extract_air_flow=40,
+    )
+    assert room_dew_point(running) == pytest.approx(12.007, abs=0.01)
+
+    running_risk = room_mold_risk(running, surface_temperature=14.0)
+    assert running_risk is not None
+    assert running_risk.level == "high"
+    assert running_risk.basis == "surface_temperature"
+    assert running_risk.extract_air_moving is True
+    assert running_risk.surface_relative_humidity == pytest.approx(87.78, abs=0.05)
+
+    stopped = RoomState(
+        extract_air_temperature=20.0,
+        humidity_extract_air=50,
+        supply_air_flow=0,
+        extract_air_flow=0,
+    )
+    stopped_risk = room_mold_risk(stopped)
+    assert stopped_risk is not None
+    assert stopped_risk.level == "low"
+    assert stopped_risk.basis == "extract_air"
+    assert stopped_risk.extract_air_moving is False
+
+    unknown_flow = RoomState(
+        extract_air_temperature=20.0,
+        humidity_extract_air=68,
+        extract_air_flow=None,
+    )
+    unknown_flow_risk = room_mold_risk(unknown_flow)
+    assert unknown_flow_risk is not None
+    assert unknown_flow_risk.level == "elevated"
+    assert unknown_flow_risk.extract_air_moving is None
+
+    assert room_air_change_rate(running, 40.0) == pytest.approx(1.05)
+    assert room_air_change_rate(stopped, 40.0) == 0.0
+    assert room_air_change_rate(running, None) is None
+
+    empty = RoomState()
+    assert room_dew_point(empty) is None
+    assert room_mold_risk(empty) is None
+    assert room_air_change_rate(empty, 40.0) is None

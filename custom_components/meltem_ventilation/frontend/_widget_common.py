@@ -41,10 +41,12 @@ from ..const import (
 from ..diagnostics import SecretTarget, connection_secrets, redact_error
 from ..environment import (
     dehumidification_possible,
+    room_dew_point,
     room_heat_loss_power,
     room_heat_recovery_efficiency,
     room_heat_recovery_efficiency_status,
     room_heat_recovery_power,
+    room_mold_risk,
 )
 from ..i18n import format_percent, normalize_language, t
 from ..identifiers import (
@@ -64,6 +66,7 @@ from ..models import (
 )
 from ..read_health import any_group_stale
 from ..units import GatewayAggregateKey, gateway_aggregate, loaded_coordinator
+from ..ventilation_concept import VentilationConceptConfig, VentilationConceptEvaluation
 from ..write_confirmation import confirmation_status, is_recent
 from .schemas import (
     ActiveCrossVentilationPayload,
@@ -71,6 +74,8 @@ from .schemas import (
     AlertSeverity,
     HeatRecoveryStatusKind,
     LevelSourceKind,
+    MoldRiskBasis,
+    MoldRiskLevel,
     WriteStatusKind,
 )
 
@@ -164,11 +169,71 @@ class RoomClimateSnapshot:
     absolute_humidity_extract_air: float | None
     absolute_humidity_supply_air: float | None
     dehumidification_possible: bool | None
+    dew_point_extract_air: float | None
+    mold_risk: MoldRiskLevel | None
+    mold_risk_basis: MoldRiskBasis | None
+    mold_risk_surface_rh: float | None
+    mold_risk_dew_point_margin_k: float | None
+    mold_risk_extract_air_moving: bool | None
     co2_extract_air: int | None
     voc_supply_air: int | None
     voc_extract_air: int | None
     heat_recovery_efficiency: float | None
     heat_recovery_status: HeatRecoveryStatusKind | None
+
+
+def coordinator_room_volume(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+) -> float | None:
+    """Safely return the configured finite positive room volume in m³, or ``None``."""
+
+    volume_fn = getattr(coordinator, "room_volume_m3", None)
+    if not callable(volume_fn):
+        return None
+    raw = volume_fn(room_key)
+    if not is_finite_number(raw) or raw <= 0:
+        return None
+    return float(raw) + 0.0
+
+
+def coordinator_room_surface_temp(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+) -> float | None:
+    """Safely return the live finite cold-surface temperature in °C for a room, or ``None``."""
+
+    surface_fn = getattr(coordinator, "room_surface_temperature", None)
+    if not callable(surface_fn):
+        return None
+    raw = surface_fn(room_key)
+    if not is_finite_number(raw):
+        return None
+    return float(raw) + 0.0
+
+
+def coordinator_ventilation_concept_config(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> VentilationConceptConfig | None:
+    """Safely return the coordinator's DIN 1946-6 ventilation concept config, or ``None``."""
+
+    cfg_fn = getattr(coordinator, "ventilation_concept_config", None)
+    if not callable(cfg_fn):
+        return None
+    result = cfg_fn()
+    return result if isinstance(result, VentilationConceptConfig) else None
+
+
+def coordinator_ventilation_concept_evaluation(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> VentilationConceptEvaluation | None:
+    """Safely return the coordinator's live DIN 1946-6 ventilation concept evaluation."""
+
+    eval_fn = getattr(coordinator, "ventilation_concept_evaluation", None)
+    if not callable(eval_fn):
+        return None
+    result = eval_fn()
+    return result if isinstance(result, VentilationConceptEvaluation) else None
 
 
 def float_opt(value: int | float | None) -> float | None:
@@ -495,6 +560,15 @@ def room_climate_snapshot(
     hum_aq_ok = resolved_caps.humidity and aq_ok
     hum_both_ok = hum_temp_ok and aq_ok
 
+    dew_point_val: float | None = None
+    mold_assessment = None
+    if hum_both_ok:
+        dew_point_val = opt_finite_round(room_dew_point(state), 1)
+        mold_assessment = room_mold_risk(
+            state,
+            surface_temperature=coordinator_room_surface_temp(coordinator, room.key),
+        )
+
     hrv_eff: float | None = None
     hrv_status: HeatRecoveryStatusKind | None = None
     if resolved_caps.hrv:
@@ -534,6 +608,22 @@ def room_climate_snapshot(
             )
             if hum_both_ok
             else None
+        ),
+        dew_point_extract_air=dew_point_val,
+        mold_risk=mold_assessment.level if mold_assessment is not None else None,
+        mold_risk_basis=mold_assessment.basis if mold_assessment is not None else None,
+        mold_risk_surface_rh=(
+            opt_finite_round(mold_assessment.surface_relative_humidity, 1)
+            if mold_assessment is not None
+            else None
+        ),
+        mold_risk_dew_point_margin_k=(
+            opt_finite_round(mold_assessment.dew_point_margin_k, 1)
+            if mold_assessment is not None
+            else None
+        ),
+        mold_risk_extract_air_moving=(
+            mold_assessment.extract_air_moving if mold_assessment is not None else None
         ),
         co2_extract_air=state.co2_extract_air if aq_ok and resolved_caps.co2 else None,
         voc_supply_air=state.voc_supply_air if aq_ok and resolved_caps.voc else None,
@@ -898,6 +988,8 @@ def unit_alerts(
     available = coordinator.last_update_success and coordinator.room_available(room.key)
     status_ok = available and coordinator.read_group_available(room.key, "status")
     filter_ok = available and coordinator.read_group_available(room.key, "filter")
+    temp_ok = available and coordinator.read_group_available(room.key, "temperature")
+    aq_ok = available and coordinator.read_group_available(room.key, "air_quality")
 
     def _add(code: str, severity: AlertSeverity, entity_key: str) -> None:
         nonlocal display_name, nav_path
@@ -951,4 +1043,18 @@ def unit_alerts(
         _add("unit_frost", "warning", "frost_protection_active")
     if filter_ok and state.filter_change_due is True:
         _add("unit_filter", "warning", "filter_change_due")
+    if available and room.profile in HUMIDITY_PROFILES and temp_ok and aq_ok:
+        assessment = room_mold_risk(
+            state,
+            surface_temperature=coordinator_room_surface_temp(coordinator, room.key),
+        )
+        if (
+            assessment is not None
+            and assessment.level == "high"
+            and assessment.extract_air_moving is not False
+        ):
+            mold_entity_key = (
+                "mold_risk" if "mold_risk" in resolved_entities else "humidity_extract_air"
+            )
+            _add("unit_mold_risk", "info", mold_entity_key)
     return alerts

@@ -17,7 +17,8 @@ export const CLIMATE_MATRIX_CARD_I18N = {
     "dehum_tooltip_aria": "Dehumidification info for {unit}",
     "open_details": "{unit}: open {metric} details",
     "airflow_aria": "Supply {supply}, extract {extract}",
-    "hrv_power_hint": "{power} W"
+    "hrv_power_hint": "{power} W",
+    "dew_point_short": "Dew pt. {value}"
   },
   "de": {
     "title": "Raumklima-Übersicht",
@@ -31,7 +32,8 @@ export const CLIMATE_MATRIX_CARD_I18N = {
     "dehum_tooltip_aria": "Entfeuchtungs-Info für {unit}",
     "open_details": "{unit}: Details zu {metric} öffnen",
     "airflow_aria": "Zuluft {supply}, Abluft {extract}",
-    "hrv_power_hint": "{power} W"
+    "hrv_power_hint": "{power} W",
+    "dew_point_short": "Taupunkt {value}"
   }
 } as const;
 export type ClimateMatrixCardI18nKey = keyof typeof CLIMATE_MATRIX_CARD_I18N.en;

@@ -640,6 +640,20 @@ export const ROOM_CARD_STYLES = css`
     color: var(--mv-error-accent);
   }
 
+  .mv-metric-item.is-muted {
+    padding: 3px 8px;
+    margin-inline: 2px;
+    border-radius: var(--mv-radius-pill);
+    background: var(--mv-surface-tonal);
+    color: var(--mv-subtle-muted);
+  }
+
+  .mv-metric-item.is-muted .mv-kpi-chip-val,
+  .mv-chip.is-muted .mv-kpi-chip-val {
+    color: var(--mv-subtle-muted);
+    font-weight: 600;
+  }
+
   .mv-callouts-row {
     display: flex;
     flex-wrap: wrap;
@@ -664,7 +678,9 @@ export const ROOM_CARD_STYLES = css`
     font-variant-numeric: tabular-nums;
   }
 
-  .mv-dehum-wrap {
+  .mv-dehum-wrap,
+  .mv-ach-wrap,
+  .mv-mold-risk-wrap {
     display: inline-flex;
     align-items: center;
     gap: 8px;

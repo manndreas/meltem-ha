@@ -52,6 +52,7 @@ import {
   countMatrixColumns,
   detectMatrixColumns,
   formatMatrixAirflow,
+  formatMatrixDewPointTooltip,
   type MatrixColumns,
   type MatrixModeBadge,
   matrixHumidityTone,
@@ -155,6 +156,7 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
     for (const unit of data.units) {
       parts.push(
         resolveTemperatureUnit(hass, _cleanEntityId(unit.entities?.extract_air_temperature)),
+        resolveTemperatureUnit(hass, _cleanEntityId(unit.entities?.dew_point_extract_air)),
       );
     }
     return parts.join("|");
@@ -239,6 +241,7 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
       tone?: ChipTone;
       pill?: boolean;
       subText?: string | null;
+      title?: string | null;
       srValueText?: string;
       srMetricLabel?: string;
       showMobileLabel?: boolean;
@@ -248,6 +251,7 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
     const tone = opts?.tone ?? "neutral";
     const isMuted = valueText === "—";
     const subText = opts?.subText ?? null;
+    const title = opts?.title?.trim() || "";
     const toneCls = isMuted ? " is-muted" : chipToneClass(tone);
     const pillCls = opts?.pill && !isMuted ? " is-pill" : "";
     const targetEntityId = !isMuted || subText ? _cleanEntityId(entityId) : undefined;
@@ -280,12 +284,13 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
                 <button
                   type="button"
                   class="cm-val-btn"
+                  title=${title || nothing}
                   @click=${() => dispatchMoreInfo(this, targetEntityId)}
                 >
                   ${inner}
                 </button>
               `
-            : html`<span class="cm-val-static">${inner}</span>`
+            : html`<span class="cm-val-static" title=${title || nothing}>${inner}</span>`
         }
       </div>
     `;
@@ -443,8 +448,21 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
         : "—";
 
     const humidity = isOnline ? _finiteNumber(unit.humidity_extract_air) : null;
-    const humidityTone = matrixHumidityTone(humidity);
+    const moldRisk = isOnline ? unit.mold_risk : null;
+    const humidityTone = matrixHumidityTone(humidity, moldRisk);
     const rhText = humidity !== null ? formatPercent(humidity, 0, lang) : "—";
+    const dewPoint =
+      isOnline && humidity !== null ? _finiteNumber(unit.dew_point_extract_air) : null;
+    const dewPointUnit = resolveTemperatureUnit(
+      this._widget.hass,
+      _cleanEntityId(entities.dew_point_extract_air),
+    );
+    const humidityTitle = formatMatrixDewPointTooltip(
+      dewPoint,
+      labels.dew_point_short,
+      lang,
+      dewPointUnit,
+    );
 
     const co2 = isOnline ? _finiteNumber(unit.co2_extract_air) : null;
     const co2Tone = co2ChipTone(co2);
@@ -511,6 +529,7 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
                   srMetricLabel: common.humidity,
                   tone: humidityTone,
                   pill: _isAlertPillTone(humidityTone),
+                  title: humidityTitle,
                 },
               )
             : nothing

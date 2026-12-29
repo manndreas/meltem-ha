@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import probatio
@@ -59,6 +60,17 @@ from custom_components.meltem_ventilation.units import (
 from custom_components.meltem_ventilation.units import (
     unit_subentry,
 )
+from custom_components.meltem_ventilation.ventilation_concept import (
+    CONF_DIN_INSULATION_LEVEL,
+    CONF_LIVING_AREA_M2,
+    CONF_PLANNER_INTENSIVE,
+    CONF_PLANNER_MOISTURE_PROTECTION,
+    CONF_PLANNER_NOMINAL,
+    CONF_PLANNER_REDUCED,
+    CONF_ROOM_VOLUMES,
+    CONF_SURFACE_TEMPERATURE_ENTITIES,
+    DEFAULT_DIN_INSULATION_LEVEL,
+)
 
 from ._flow_helpers import (
     PATCHES_BASE as _PATCHES_BASE,
@@ -87,6 +99,7 @@ from .common import TEST_UNIT_1 as _UNIT_1
 _EXPECTED_MENU_OPTIONS = [
     "edit_request_rate",
     "dashboard_settings",
+    "building_physics",
     "rescan_units",
 ]
 
@@ -1286,3 +1299,231 @@ class TestOptionsFlow:
         assert issue.dismissed_version is not None
         assert issue.translation_placeholders == {"count": "1", "addresses": "3"}
         assert coordinator.new_unit_issue.new_units == (3,)
+
+    # ------------------------------------------------------------------
+    # Building physics: dwelling ventilation concept and per-room settings
+    # ------------------------------------------------------------------
+
+    async def test_building_physics_submenu_options(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        result = await _async_open_option(hass, entry, "building_physics")
+        assert result.get("type") == FlowResultType.MENU
+        assert result.get("step_id") == "building_physics"
+        assert result.get("menu_options") == ["dwelling_concept", "room_physics"]
+
+    async def test_dwelling_concept_save_reopen_and_clear_without_reload(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        hass.config_entries.async_update_entry(
+            entry,
+            options={
+                CONF_MAX_REQUESTS_PER_SECOND: 3.0,
+                CONF_SHOW_SIDEBAR_DASHBOARD: False,
+            },
+        )
+        _attach_coordinator(hass, entry)
+
+        submenu = await _async_open_option(hass, entry, "building_physics")
+        form = await _async_configure(
+            hass, submenu["flow_id"], {"next_step_id": "dwelling_concept"}
+        )
+        assert form.get("type") == FlowResultType.FORM
+        assert form.get("step_id") == "dwelling_concept"
+
+        with (
+            patch.object(hass.config_entries, "async_schedule_reload") as mock_schedule_reload,
+            patch.object(hass.config_entries, "async_reload", new=AsyncMock()) as mock_reload,
+        ):
+            saved = await _async_configure(
+                hass,
+                form["flow_id"],
+                {
+                    CONF_LIVING_AREA_M2: 120.5,
+                    CONF_DIN_INSULATION_LEVEL: "low",
+                    "planner_overrides": {
+                        CONF_PLANNER_MOISTURE_PROTECTION: 40,
+                        CONF_PLANNER_NOMINAL: 130,
+                    },
+                },
+            )
+
+        assert saved.get("type") == FlowResultType.CREATE_ENTRY
+        expected = {
+            CONF_MAX_REQUESTS_PER_SECOND: 3.0,
+            CONF_SHOW_SIDEBAR_DASHBOARD: False,
+            CONF_LIVING_AREA_M2: 120.5,
+            CONF_DIN_INSULATION_LEVEL: "low",
+            CONF_PLANNER_MOISTURE_PROTECTION: 40.0,
+            CONF_PLANNER_NOMINAL: 130.0,
+        }
+        assert _flow_data(saved) == expected
+        assert dict(entry.options) == expected
+        mock_schedule_reload.assert_not_called()
+        mock_reload.assert_not_awaited()
+
+        # Reopening carries suggested values and allows clearing numeric fields cleanly.
+        submenu_2 = await _async_open_option(hass, entry, "building_physics")
+        reopened = await _async_configure(
+            hass, submenu_2["flow_id"], {"next_step_id": "dwelling_concept"}
+        )
+        serialized = cast(
+            list[dict[str, Any]],
+            probatio.to_field_list(_flow_schema(reopened), custom_serializer=cv.custom_serializer),
+        )
+        by_name: dict[str, dict[str, Any]] = {field["name"]: field for field in serialized}
+        assert by_name[CONF_LIVING_AREA_M2]["description"] == {"suggested_value": 120.5}
+        assert by_name[CONF_DIN_INSULATION_LEVEL]["default"] == "low"
+        planner_section = by_name["planner_overrides"]
+        assert planner_section["type"] == "expandable"
+        assert planner_section["expanded"] is False
+        planner_fields = cast(list[dict[str, Any]], planner_section["schema"])
+        planner_by_name: dict[str, dict[str, Any]] = {
+            field["name"]: field for field in planner_fields
+        }
+        assert planner_by_name[CONF_PLANNER_MOISTURE_PROTECTION]["description"] == {
+            "suggested_value": 40.0
+        }
+        assert planner_by_name[CONF_PLANNER_NOMINAL]["description"] == {"suggested_value": 130.0}
+        assert "description" not in planner_by_name[CONF_PLANNER_REDUCED]
+
+        cleared = await _async_configure(
+            hass,
+            reopened["flow_id"],
+            {
+                CONF_DIN_INSULATION_LEVEL: DEFAULT_DIN_INSULATION_LEVEL,
+                "planner_overrides": {},
+            },
+        )
+        assert cleared.get("type") == FlowResultType.CREATE_ENTRY
+        assert dict(entry.options) == {
+            CONF_MAX_REQUESTS_PER_SECOND: 3.0,
+            CONF_SHOW_SIDEBAR_DASHBOARD: False,
+            CONF_DIN_INSULATION_LEVEL: DEFAULT_DIN_INSULATION_LEVEL,
+        }
+
+    async def test_dwelling_concept_validates_planner_order_and_recovers(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        submenu = await _async_open_option(hass, entry, "building_physics")
+        form = await _async_configure(
+            hass, submenu["flow_id"], {"next_step_id": "dwelling_concept"}
+        )
+
+        invalid = await _async_configure(
+            hass,
+            form["flow_id"],
+            {
+                CONF_LIVING_AREA_M2: 100.0,
+                CONF_DIN_INSULATION_LEVEL: "high",
+                "planner_overrides": {
+                    CONF_PLANNER_MOISTURE_PROTECTION: 80,
+                    CONF_PLANNER_REDUCED: 60,
+                    CONF_PLANNER_NOMINAL: 110,
+                    CONF_PLANNER_INTENSIVE: 140,
+                },
+            },
+        )
+        assert invalid.get("type") == FlowResultType.FORM
+        assert invalid.get("step_id") == "dwelling_concept"
+        assert invalid.get("errors") == {"base": "invalid_planner_order"}
+
+        fixed = await _async_configure(
+            hass,
+            invalid["flow_id"],
+            {
+                CONF_LIVING_AREA_M2: 100.0,
+                CONF_DIN_INSULATION_LEVEL: "high",
+                "planner_overrides": {
+                    CONF_PLANNER_MOISTURE_PROTECTION: 40,
+                    CONF_PLANNER_REDUCED: 70,
+                    CONF_PLANNER_NOMINAL: 110,
+                    CONF_PLANNER_INTENSIVE: 140,
+                },
+            },
+        )
+        assert fixed.get("type") == FlowResultType.CREATE_ENTRY
+        assert entry.options[CONF_PLANNER_MOISTURE_PROTECTION] == 40.0
+        assert entry.options[CONF_PLANNER_REDUCED] == 70.0
+        assert entry.options[CONF_PLANNER_NOMINAL] == 110.0
+        assert entry.options[CONF_PLANNER_INTENSIVE] == 140.0
+
+    async def test_room_physics_fields_save_clear_and_preserve_options(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        # Existing unit_1 at slave 2 is ii_plain; add a humidity-capable unit at slave 4.
+        hass.config_entries.async_add_subentry(
+            entry,
+            unit_subentry(
+                {
+                    "key": "bath",
+                    "name": "Bathroom",
+                    "slave": 4,
+                    "profile": "ii_f",
+                }
+            ),
+        )
+        registry = dr.async_get(hass)
+        device = registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, "unit_1")},
+            name="Unit 1",
+        )
+        registry.async_update_device(device.id, name_by_user="Hallway")
+        hass.config_entries.async_update_entry(
+            entry,
+            options={CONF_LIVING_AREA_M2: 95.0},
+        )
+
+        submenu = await _async_open_option(hass, entry, "building_physics")
+        form = await _async_configure(hass, submenu["flow_id"], {"next_step_id": "room_physics"})
+        assert form.get("type") == FlowResultType.FORM
+        assert form.get("step_id") == "room_physics"
+        assert _flow_placeholders(form) == {
+            "slave_2_name": "Hallway",
+            "slave_4_name": "Bathroom",
+        }
+        room_fields = cast(
+            list[dict[str, Any]],
+            probatio.to_field_list(_flow_schema(form), custom_serializer=cv.custom_serializer),
+        )
+        field_names = [field["name"] for field in room_fields]
+        # Plain profile gets volume only; humidity profile gets both volume and surface sensor.
+        assert field_names == ["volume_slave_2", "volume_slave_4", "surface_slave_4"]
+
+        saved = await _async_configure(
+            hass,
+            form["flow_id"],
+            {
+                "volume_slave_2": 32.5,
+                "volume_slave_4": 18.0,
+                "surface_slave_4": "sensor.bath_wall_temperature",
+            },
+        )
+        assert saved.get("type") == FlowResultType.CREATE_ENTRY
+        assert entry.options[CONF_LIVING_AREA_M2] == 95.0
+        assert entry.options[CONF_ROOM_VOLUMES] == {"unit_1": 32.5, "bath": 18.0}
+        assert entry.options[CONF_SURFACE_TEMPERATURE_ENTITIES] == {
+            "bath": "sensor.bath_wall_temperature"
+        }
+
+        # Changing request rate preserves all building-physics options.
+        _attach_coordinator(hass, entry, update_request_rate=MagicMock())
+        rate_result = await _async_submit_request_rate(hass, entry, rate=6.0)
+        assert rate_result.get("type") == FlowResultType.CREATE_ENTRY
+        assert entry.options[CONF_LIVING_AREA_M2] == 95.0
+        assert entry.options[CONF_ROOM_VOLUMES] == {"unit_1": 32.5, "bath": 18.0}
+        assert entry.options[CONF_SURFACE_TEMPERATURE_ENTITIES] == {
+            "bath": "sensor.bath_wall_temperature"
+        }
+
+        # Reopen room_physics and clear all values -> removes empty dicts from options.
+        submenu_2 = await _async_open_option(hass, entry, "building_physics")
+        reopened = await _async_configure(
+            hass, submenu_2["flow_id"], {"next_step_id": "room_physics"}
+        )
+        cleared = await _async_configure(hass, reopened["flow_id"], {})
+        assert cleared.get("type") == FlowResultType.CREATE_ENTRY
+        assert CONF_ROOM_VOLUMES not in entry.options
+        assert CONF_SURFACE_TEMPERATURE_ENTITIES not in entry.options
+        assert entry.options[CONF_LIVING_AREA_M2] == 95.0

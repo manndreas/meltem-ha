@@ -7,7 +7,11 @@ import type { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
 import type { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
 import type { MeltemTooltip } from "../../src/components/tooltip.ts";
 import type { RoomOverviewPayload } from "../../src/generated/ws_types.ts";
-import { makeActiveCrossVentilation, makeAlertItem } from "../helpers/fixtures.ts";
+import {
+  makeActiveCrossVentilation,
+  makeAlertItem,
+  makeVentilationConcept,
+} from "../helpers/fixtures.ts";
 import { makeSubHass } from "../helpers/hass.ts";
 import {
   applyHaTheme,
@@ -2592,5 +2596,327 @@ describe("Meltem control cards in real Chromium", () => {
       "system health neutral tile",
     );
     health.cleanup();
+  });
+
+  it("meltem-house-control-card renders DIN 1946-6 ventilation concept disclosure, target levels, under-ventilation warning, room ACH chips, and entity more-info cleanly", async () => {
+    // 1. Unconfigured (ventilation_concept: null) renders no .hc-din-disclosure.
+    const unconfigured = await mountCard<MeltemHouseControlCard>({
+      tag: "mv-browser-house-card",
+      width: 960,
+      height: 900,
+      config: { show_header: true },
+      hass: makeBrowserHass(makeBrowserHousePayload({ ventilation_concept: null })),
+      waitForSelector: ".mv-house-kpis",
+    });
+    expect(unconfigured.card.shadowRoot?.querySelector(".hc-din-disclosure")).toBeNull();
+    unconfigured.cleanup();
+
+    // 2. Configured DIN 1946-6 disclosure across mobile (LTR & RTL) and desktop (Dark).
+    const baseUnits = makeBrowserHousePayload().units;
+    const configuredUnits = baseUnits.map((unit) => {
+      if (unit.key === "slave_2") return { ...unit, air_change_rate: 0.62 };
+      if (unit.key === "slave_3") return { ...unit, air_change_rate: 0.48 };
+      return { ...unit, air_change_rate: null };
+    });
+    const configuredPayload = makeBrowserHousePayload({
+      ventilation_concept: makeVentilationConcept({
+        level_reached: "reduced",
+        current_airflow_m3h: 96,
+        nominal_coverage_pct: 79.9,
+        moisture_protection_coverage_pct: 265.9,
+        covers_moisture_protection: true,
+        covers_nominal: false,
+        below_moisture_protection_hours: 14.5,
+        under_ventilation_hint: true,
+        area_outside_standard_range: true,
+        entity_id: "sensor.meltem_gateway_din_ventilation_coverage",
+      }),
+      units: configuredUnits,
+    });
+
+    for (const [width, dark, rtl] of [
+      [360, false, false],
+      [360, false, true],
+      [960, true, false],
+    ] as const) {
+      const scLabel = `house-din@${width}${rtl ? ":rtl" : ""}${dark ? ":dark" : ""}`;
+      const { card, haCard, cleanup } = await mountCard<MeltemHouseControlCard>({
+        tag: "mv-browser-house-card",
+        width,
+        height: 1100,
+        dark,
+        rtl,
+        config: { show_header: true, room_navigation_enabled: true },
+        hass: makeBrowserHass(configuredPayload),
+        waitForSelector: ".hc-din-disclosure",
+      });
+
+      const details = requireEl<HTMLDetailsElement>(card.shadowRoot, "details.hc-din-disclosure");
+      const summary = requireEl<HTMLElement>(details, "summary.hc-din-summary");
+      expect(details.open, `${scLabel} starts collapsed`).toBe(false);
+      expectTouchTarget(summary, 24, `${scLabel} DIN summary`);
+      requireEl(summary, ".hc-din-level-badge");
+      requireEl(summary, ".hc-din-summary-cov");
+      assertNoOverflow(haCard, `${scLabel} collapsed`);
+
+      // Expand via click on <summary>.
+      summary.click();
+      await card.updateComplete;
+      expect(details.open, `${scLabel} opens on click`).toBe(true);
+      assertNoOverflow(haCard, `${scLabel} expanded`);
+
+      // Collapse and re-expand via Enter on focused <summary>.
+      summary.focus();
+      await userEvent.keyboard("{Enter}");
+      await card.updateComplete;
+      expect(details.open, `${scLabel} collapses on Enter`).toBe(false);
+      await userEvent.keyboard("{Enter}");
+      await card.updateComplete;
+      expect(details.open, `${scLabel} expands on Enter`).toBe(true);
+
+      // Native <progress> renders with bounded value, max, and accessible label.
+      const progress = requireEl<HTMLProgressElement>(details, "progress.hc-din-progress");
+      expect(progress.max).toBe(100);
+      expect(progress.value).toBe(80);
+      expect(progress.getAttribute("aria-label")?.trim()).not.toBe("");
+
+      // 4 target airflow levels render with aria-current="step" strictly on the active level ("rl").
+      const levelCards = Array.from(details.querySelectorAll<HTMLElement>(".hc-din-stage"));
+      expect(levelCards, `${scLabel} 4 DIN target levels`).toHaveLength(4);
+      expect(levelCards.map((el) => el.dataset.stage)).toEqual(["fl", "rl", "nl", "il"]);
+      const currentLevels = levelCards.filter((el) => el.getAttribute("aria-current") === "step");
+      expect(currentLevels, `${scLabel} single aria-current="step"`).toHaveLength(1);
+      expect(currentLevels[0].dataset.stage).toBe("rl");
+      expect(currentLevels[0].classList.contains("is-current")).toBe(true);
+
+      // Room air change rate chips render only for units with non-null air_change_rate.
+      const achChips = Array.from(details.querySelectorAll<HTMLElement>(".hc-din-ach-chip"));
+      expect(achChips, `${scLabel} room ACH chips`).toHaveLength(2);
+      expect(achChips[0].textContent).toContain("Wohnzimmer");
+      expect(achChips[0].textContent).toContain("h⁻¹");
+      expect(achChips[1].textContent).toContain("Schlafzimmer");
+      for (const chip of achChips) {
+        expectTouchTarget(chip, 24, `${scLabel} ACH chip`);
+      }
+
+      // Under-ventilation warning banner, source metadata, area note, and disclaimer render.
+      const warningBanner = requireEl(details, ".hc-din-body .mv-alert-row.sev-warning");
+      expect(warningBanner.textContent).toContain("14,5");
+      expect(requireEl(details, ".hc-din-source").textContent?.trim()).not.toBe("");
+      expect(requireEl(details, ".hc-din-area-note").textContent?.trim()).not.toBe("");
+      expect(requireEl(details, ".hc-din-disclaimer").textContent?.trim()).not.toBe("");
+
+      // Clicking the DIN entity chip dispatches hass-more-info with the DIN coverage entity ID.
+      const entityBtn = requireEl<HTMLButtonElement>(details, "button.hc-din-entity-btn");
+      expectTouchTarget(entityBtn, 24, `${scLabel} DIN entity chip`);
+      const moreInfoSpy = vi.fn();
+      card.addEventListener("hass-more-info", moreInfoSpy);
+      entityBtn.click();
+      expect(moreInfoSpy).toHaveBeenCalledTimes(1);
+      expect((moreInfoSpy.mock.calls[0][0] as CustomEvent).detail).toEqual({
+        entityId: "sensor.meltem_gateway_din_ventilation_coverage",
+      });
+
+      cleanup();
+    }
+
+    // 3. When under_ventilation_hint is false, no warning banner renders inside .hc-din-body.
+    const noHint = await mountCard<MeltemHouseControlCard>({
+      tag: "mv-browser-house-card",
+      width: 960,
+      height: 900,
+      config: { show_header: true },
+      hass: makeBrowserHass(
+        makeBrowserHousePayload({
+          ventilation_concept: makeVentilationConcept({
+            under_ventilation_hint: false,
+            below_moisture_protection_hours: null,
+          }),
+        }),
+      ),
+      waitForSelector: ".hc-din-disclosure",
+    });
+    requireEl<HTMLElement>(noHint.card.shadowRoot, "summary.hc-din-summary").click();
+    await noHint.card.updateComplete;
+    expect(
+      noHint.card.shadowRoot?.querySelector(".hc-din-body .mv-alert-row.sev-warning"),
+    ).toBeNull();
+    noHint.cleanup();
+  });
+
+  it("meltem-room-card renders dew-point humidity tooltip, air change rate chip, and elevated, high, and muted mold risk chips cleanly", async () => {
+    const baseEntities = makeBrowserRoomPayload().entities;
+    const enrichedEntities = {
+      ...baseEntities,
+      humidity_extract_air: "sensor.living_rh",
+      dew_point_extract_air: "sensor.living_dew_point",
+      mold_risk: "sensor.living_mold_risk",
+      air_change_rate: "sensor.living_ach",
+    };
+
+    // 1. Elevated mold risk (extract_air basis) + air change rate + enriched humidity dew-point title.
+    const elevated = await mountCard<MeltemRoomCard>({
+      tag: "mv-browser-room-card",
+      width: 420,
+      height: 900,
+      config: { unit: "slave_2", layout: "full", show_header: true, show_kpis: true },
+      hass: makeBrowserHass(
+        makeBrowserRoomPayload({
+          humidity_extract_air: 66,
+          dew_point_extract_air: 14.8,
+          mold_risk: "elevated",
+          mold_risk_basis: "extract_air",
+          mold_risk_extract_air_moving: true,
+          room_volume_m3: 48,
+          air_change_rate: 0.62,
+          entities: enrichedEntities,
+          alerts: [],
+        }),
+      ),
+      waitForSelector: ".mv-mold-risk-wrap",
+    });
+
+    assertNoOverflow(elevated.haCard, "room-mold-elevated@420");
+    const metricButtons = Array.from(
+      elevated.card.shadowRoot?.querySelectorAll<HTMLButtonElement>("button.mv-metric-item") ?? [],
+    );
+    const humidityBtn = metricButtons.find((btn) => btn.textContent?.includes("66"));
+    expect(humidityBtn, "humidity KPI button").toBeDefined();
+    expect(humidityBtn?.getAttribute("title")).toContain("14,8");
+
+    const achWrap = requireEl(elevated.card.shadowRoot, ".mv-ach-wrap");
+    const achBtn = requireEl<HTMLButtonElement>(achWrap, "button.mv-kpi-chip");
+    expect(achBtn.textContent).toContain("0,62");
+    expect(achBtn.textContent).toContain("h⁻¹");
+    expectTouchTarget(achBtn, 24, "room ACH chip");
+    const achTipBubble = await toggleTooltip(achWrap, "mv-tooltip", true, "room ACH tooltip open");
+    expect(achTipBubble.textContent).toContain("48");
+    assertNoOverflow(elevated.haCard, "room-ach-tooltip@420");
+    await toggleTooltip(achWrap, "mv-tooltip", false, "room ACH tooltip close");
+
+    const elevatedMoldWrap = requireEl(elevated.card.shadowRoot, ".mv-mold-risk-wrap");
+    const elevatedMoldBtn = requireEl<HTMLButtonElement>(
+      elevatedMoldWrap,
+      "button.mv-kpi-chip.is-warn",
+    );
+    expectTouchTarget(elevatedMoldBtn, 24, "room elevated mold chip");
+    const elevatedTipBubble = await toggleTooltip(
+      elevatedMoldWrap,
+      "mv-tooltip",
+      true,
+      "room elevated mold tooltip open",
+    );
+    expect(elevatedTipBubble.textContent).toContain("66");
+    expect(elevatedTipBubble.textContent).toContain("14,8");
+    assertNoOverflow(elevated.haCard, "room-mold-elevated-tooltip@420");
+    await toggleTooltip(elevatedMoldWrap, "mv-tooltip", false, "room elevated mold tooltip close");
+
+    // Clicking ACH and mold-risk chips dispatches hass-more-info with their respective entity IDs.
+    const moreInfoEvents: string[] = [];
+    elevated.card.addEventListener("hass-more-info", (ev) => {
+      moreInfoEvents.push((ev as CustomEvent<{ entityId: string }>).detail.entityId);
+    });
+    achBtn.click();
+    elevatedMoldBtn.click();
+    expect(moreInfoEvents).toEqual(["sensor.living_ach", "sensor.living_mold_risk"]);
+    elevated.cleanup();
+
+    // 2. High mold risk (surface_temperature basis) renders error chip + surface RH / dew-point margin tooltip.
+    const high = await mountCard<MeltemRoomCard>({
+      tag: "mv-browser-room-card",
+      width: 360,
+      height: 900,
+      dark: true,
+      config: { unit: "slave_2", layout: "full", show_header: true, show_kpis: true },
+      hass: makeBrowserHass(
+        makeBrowserRoomPayload({
+          humidity_extract_air: 72,
+          dew_point_extract_air: 16.2,
+          mold_risk: "high",
+          mold_risk_basis: "surface_temperature",
+          mold_risk_surface_rh: 84,
+          mold_risk_dew_point_margin_k: 1.4,
+          mold_risk_extract_air_moving: true,
+          room_volume_m3: 48,
+          air_change_rate: 0.45,
+          entities: enrichedEntities,
+          alerts: [],
+        }),
+      ),
+      waitForSelector: ".mv-mold-risk-wrap button.mv-kpi-chip.is-error",
+    });
+
+    assertNoOverflow(high.haCard, "room-mold-high@360:dark");
+    const highMoldWrap = requireEl(high.card.shadowRoot, ".mv-mold-risk-wrap");
+    const highMoldBtn = requireEl<HTMLButtonElement>(highMoldWrap, "button.mv-kpi-chip.is-error");
+    expectTouchTarget(highMoldBtn, 24, "room high mold chip");
+    const highTipBubble = await toggleTooltip(
+      highMoldWrap,
+      "mv-tooltip",
+      true,
+      "room high mold tooltip open",
+    );
+    expect(highTipBubble.textContent).toContain("84");
+    expect(highTipBubble.textContent).toContain("1,4");
+    expect(highTipBubble.textContent).toContain("16,2");
+    assertNoOverflow(high.haCard, "room-mold-high-tooltip@360:dark");
+    await toggleTooltip(highMoldWrap, "mv-tooltip", false, "room high mold tooltip close");
+
+    const highMoreInfoSpy = vi.fn();
+    high.card.addEventListener("hass-more-info", highMoreInfoSpy);
+    highMoldBtn.click();
+    expect(highMoreInfoSpy).toHaveBeenCalledTimes(1);
+    expect((highMoreInfoSpy.mock.calls[0][0] as CustomEvent).detail).toEqual({
+      entityId: "sensor.living_mold_risk",
+    });
+    high.cleanup();
+
+    // 3. Muted stopped-fan mold risk renders .is-muted (not .is-error/.is-warn) in both full and compact layouts.
+    for (const layout of ["full", "compact"] as const) {
+      const muted = await mountCard<MeltemRoomCard>({
+        tag: "mv-browser-room-card",
+        width: 360,
+        height: 900,
+        config: { unit: "slave_2", layout, show_header: true, show_kpis: true },
+        hass: makeBrowserHass(
+          makeBrowserRoomPayload({
+            operation_mode: "off",
+            supply_level: 0,
+            extract_level: 0,
+            supply_measured: 0,
+            extract_measured: 0,
+            humidity_extract_air: 74,
+            dew_point_extract_air: 16.5,
+            mold_risk: "high",
+            mold_risk_basis: "extract_air",
+            mold_risk_extract_air_moving: false,
+            entities: enrichedEntities,
+            alerts: [],
+          }),
+        ),
+        waitForSelector: ".mv-mold-risk-wrap .is-muted",
+      });
+
+      assertNoOverflow(muted.haCard, `room-mold-muted-${layout}@360`);
+      const mutedWrap = requireEl(muted.card.shadowRoot, ".mv-mold-risk-wrap");
+      const mutedChip = requireEl<HTMLButtonElement>(mutedWrap, "button.mv-kpi-chip.is-muted");
+      expect(mutedChip.classList.contains("is-error")).toBe(false);
+      expect(mutedChip.classList.contains("is-warn")).toBe(false);
+      expectTouchTarget(mutedChip, 24, `room muted mold chip (${layout})`);
+      const mutedTip = await toggleTooltip(
+        mutedWrap,
+        "mv-tooltip",
+        true,
+        `room muted mold tooltip (${layout})`,
+      );
+      expect(mutedTip.textContent?.trim()).not.toBe("");
+      await toggleTooltip(
+        mutedWrap,
+        "mv-tooltip",
+        false,
+        `room muted mold tooltip close (${layout})`,
+      );
+      muted.cleanup();
+    }
   });
 });

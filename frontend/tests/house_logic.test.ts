@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildDinTargetStages,
   collectIntensiveTargets,
   collectPresetModeTargets,
+  collectRoomAirChangeRates,
   collectSensorModeTargets,
   computeActiveHousePreset,
   computeBalanceGauge,
+  computeDinCoverage,
   computeEffectiveHouseTotals,
   computeHouseAirflowCapacity,
   computeHouseCardTone,
@@ -16,6 +19,11 @@ import {
   computeHouseStatusPill,
   computeHouseWriteStatus,
   defaultHouseCustomAirflow,
+  dinLevelIcon,
+  dinLevelLabel,
+  dinLevelTone,
+  formatDinSourceLabel,
+  formatDinUnderVentBanner,
   HOUSE_QUICK_PRESETS,
   hasAnyHouseIntensive,
   hasIntensiveCapableUnits,
@@ -23,6 +31,7 @@ import {
   houseCrossVentFavoritesStorageKey,
   housePresetLabel,
   loadHouseCrossVentFavorites,
+  resolveDinEntityId,
   resolveHouseAirflowCap,
   resolveHouseAirflowTarget,
   resolveHouseCrossVentFavorite,
@@ -37,6 +46,7 @@ import {
   makeAlertItem,
   makeHousePayload,
   makeHouseUnit,
+  makeVentilationConcept,
 } from "./helpers/fixtures.ts";
 import {
   makeHouseWithUnits,
@@ -1615,5 +1625,265 @@ describe("house-logic pure helpers", () => {
         }),
       ).canInvoke,
     ).toBe(false);
+  });
+
+  it("maps DIN 1946-6 ventilation levels to semantic tones, icons, and localized labels", () => {
+    expect(dinLevelTone("below_moisture_protection")).toBe("warn");
+    expect(dinLevelTone("moisture_protection")).toBe("info");
+    expect(dinLevelTone("reduced")).toBe("neutral");
+    expect(dinLevelTone("nominal")).toBe("ok");
+    expect(dinLevelTone("intensive")).toBe("ok");
+    expect(dinLevelTone(null)).toBe("neutral");
+
+    expect(dinLevelIcon("below_moisture_protection")).toBe("mdi:alert-outline");
+    expect(dinLevelIcon("moisture_protection")).toBe("mdi:shield-check-outline");
+    expect(dinLevelIcon("reduced")).toBe("mdi:fan-speed-1");
+    expect(dinLevelIcon("nominal")).toBe("mdi:check-circle-outline");
+    expect(dinLevelIcon("intensive")).toBe("mdi:fan-plus");
+    expect(dinLevelIcon(null)).toBe("mdi:clock-outline");
+
+    expect(dinLevelLabel("below_moisture_protection", enHouse, enCommon)).toBe(
+      "Below moisture protection",
+    );
+    expect(dinLevelLabel("moisture_protection", enHouse, enCommon)).toBe("Moisture protection");
+    expect(dinLevelLabel("reduced", enHouse, enCommon)).toBe("Reduced");
+    expect(dinLevelLabel("nominal", enHouse, enCommon)).toBe("Nominal");
+    expect(dinLevelLabel("intensive", enHouse, enCommon)).toBe("Intensive");
+    expect(dinLevelLabel(null, enHouse, enCommon)).toBe("Waiting");
+
+    expect(dinLevelLabel("nominal", deHouse, deCommon)).toBe("Nennlüftung");
+    expect(dinLevelLabel(null, deHouse, deCommon)).toBe("Wartet");
+  });
+
+  it("computes DIN 1946-6 coverage readouts, clamping, FL fallback, and unknown states", () => {
+    const nominalEn = computeDinCoverage(makeVentilationConcept(), enHouse, "en");
+    expect(nominalEn).toEqual({
+      basis: "nominal",
+      rawPct: 87.4,
+      label: "87% of nominal",
+      progressValue: 87,
+      progressMax: 100,
+    });
+
+    const nominalOverDe = computeDinCoverage(
+      makeVentilationConcept({ nominal_coverage_pct: 132.6 }),
+      deHouse,
+      "de",
+    );
+    expect(nominalOverDe).toEqual({
+      basis: "nominal",
+      rawPct: 132.6,
+      label: "133\u00a0% Nennlüftung",
+      progressValue: 100,
+      progressMax: 100,
+    });
+
+    const nominalNeg = computeDinCoverage(
+      makeVentilationConcept({ nominal_coverage_pct: -4 }),
+      enHouse,
+      "en",
+    );
+    expect(nominalNeg.rawPct).toBe(0);
+    expect(nominalNeg.progressValue).toBe(0);
+
+    const flFallbackEn = computeDinCoverage(
+      makeVentilationConcept({
+        nominal_coverage_pct: null,
+        moisture_protection_coverage_pct: 92.6,
+      }),
+      enHouse,
+      "en",
+    );
+    expect(flFallbackEn).toEqual({
+      basis: "fl",
+      rawPct: 92.6,
+      label: "93% of moisture prot.",
+      progressValue: 93,
+      progressMax: 100,
+    });
+
+    const flOverDe = computeDinCoverage(
+      makeVentilationConcept({
+        nominal_coverage_pct: Number.NaN,
+        moisture_protection_coverage_pct: 185,
+      }),
+      deHouse,
+      "de",
+    );
+    expect(flOverDe).toEqual({
+      basis: "fl",
+      rawPct: 185,
+      label: "185\u00a0% Feuchteschutz",
+      progressValue: 100,
+      progressMax: 100,
+    });
+
+    const flNeg = computeDinCoverage(
+      makeVentilationConcept({
+        nominal_coverage_pct: null,
+        moisture_protection_coverage_pct: -10,
+      }),
+      enHouse,
+      "en",
+    );
+    expect(flNeg.rawPct).toBe(0);
+    expect(flNeg.progressValue).toBe(0);
+
+    const missing = computeDinCoverage(
+      makeVentilationConcept({
+        nominal_coverage_pct: null,
+        moisture_protection_coverage_pct: null,
+      }),
+      enHouse,
+      "en",
+    );
+    expect(missing).toEqual({
+      basis: null,
+      rawPct: null,
+      label: null,
+      progressValue: null,
+      progressMax: 100,
+    });
+  });
+
+  it("builds DIN 1946-6 target stages, source labels, under-ventilation banners, room ACH items, and entity IDs", () => {
+    const stagesEn = buildDinTargetStages(makeVentilationConcept(), enHouse, enCommon, "en");
+    expect(stagesEn.map((s) => [s.code, s.formattedAirflow, s.isCurrent])).toEqual([
+      ["FL", "36.1\u00a0m³/h", false],
+      ["RL", "84.1\u00a0m³/h", true],
+      ["NL", "120.2\u00a0m³/h", false],
+      ["IL", "156.3\u00a0m³/h", false],
+    ]);
+
+    const stagesPartialDe = buildDinTargetStages(
+      makeVentilationConcept({
+        moisture_protection_m3h: 40,
+        reduced_m3h: null,
+        nominal_m3h: 120.4,
+        intensive_m3h: -5,
+        level_reached: "below_moisture_protection",
+      }),
+      deHouse,
+      deCommon,
+      "de",
+    );
+    expect(stagesPartialDe.map((s) => [s.code, s.formattedAirflow, s.isCurrent])).toEqual([
+      ["FL", "40\u00a0m³/h", false],
+      ["NL", "120,4\u00a0m³/h", false],
+    ]);
+
+    expect(formatDinSourceLabel(makeVentilationConcept(), enHouse, "en")).toBe(
+      "DIN 1946-6 area formula (120 m²)",
+    );
+    expect(
+      formatDinSourceLabel(
+        makeVentilationConcept({ source: "din_formula", living_area_m2: 124.5 }),
+        deHouse,
+        "de",
+      ),
+    ).toBe("DIN-1946-6-Flächenformel (124,5\u00a0m²)");
+    expect(
+      formatDinSourceLabel(
+        makeVentilationConcept({ source: "planner", living_area_m2: null }),
+        enHouse,
+        "en",
+      ),
+    ).toBe("Custom planner values");
+    expect(
+      formatDinSourceLabel(
+        makeVentilationConcept({ source: "mixed", living_area_m2: 95 }),
+        enHouse,
+        "en",
+      ),
+    ).toBe("DIN 1946-6 (95 m²) + planner overrides");
+    expect(
+      formatDinSourceLabel(
+        makeVentilationConcept({ source: "mixed", living_area_m2: null }),
+        enHouse,
+        "en",
+      ),
+    ).toBe("DIN 1946-6 (— m²) + planner overrides");
+
+    expect(formatDinUnderVentBanner(makeVentilationConcept(), enHouse, "en")).toBeNull();
+    expect(
+      formatDinUnderVentBanner(
+        makeVentilationConcept({
+          under_ventilation_hint: true,
+          below_moisture_protection_hours: null,
+        }),
+        enHouse,
+        "en",
+      ),
+    ).toBeNull();
+    expect(
+      formatDinUnderVentBanner(
+        makeVentilationConcept({
+          under_ventilation_hint: true,
+          below_moisture_protection_hours: -1,
+        }),
+        enHouse,
+        "en",
+      ),
+    ).toBeNull();
+    expect(
+      formatDinUnderVentBanner(
+        makeVentilationConcept({
+          under_ventilation_hint: true,
+          below_moisture_protection_hours: 6,
+        }),
+        enHouse,
+        "en",
+      ),
+    ).toBe(
+      "Below moisture protection for 6 h — consider raising ventilation to prevent moisture buildup.",
+    );
+    expect(
+      formatDinUnderVentBanner(
+        makeVentilationConcept({
+          under_ventilation_hint: true,
+          below_moisture_protection_hours: 4.5,
+        }),
+        deHouse,
+        "de",
+      ),
+    ).toBe(
+      "Seit 4,5\u00a0Std. unter Feuchteschutz – Lüftung ggf. erhöhen, um Feuchteschäden vorzubeugen.",
+    );
+
+    const achUnits = [
+      makeHouseUnit({ key: "slave_2", name: "Living", air_change_rate: 0.45 }),
+      makeHouseUnit({ key: "slave_3", name: "Bedroom", air_change_rate: null }),
+      makeHouseUnit({ key: "slave_4", name: "Bath", air_change_rate: 0 }),
+      makeHouseUnit({ key: "slave_5", name: "Bad", air_change_rate: -0.2 }),
+      makeHouseUnit({ key: "slave_6", name: "NaN", air_change_rate: Number.NaN }),
+    ];
+    expect(collectRoomAirChangeRates(achUnits, "en")).toEqual([
+      {
+        key: "slave_2",
+        name: "Living",
+        rate: 0.45,
+        formattedRate: "0.45\u00a0h⁻¹",
+        label: "Living: 0.45\u00a0h⁻¹",
+        navigationPath: "room-slave_2",
+      },
+      {
+        key: "slave_4",
+        name: "Bath",
+        rate: 0,
+        formattedRate: "0.00\u00a0h⁻¹",
+        label: "Bath: 0.00\u00a0h⁻¹",
+        navigationPath: "room-slave_4",
+      },
+    ]);
+    expect(collectRoomAirChangeRates([achUnits[0]], "de")[0].label).toBe("Living: 0,45\u00a0h⁻¹");
+
+    expect(resolveDinEntityId(makeVentilationConcept())).toBe(
+      "sensor.meltem_gateway_din_ventilation_coverage",
+    );
+    expect(resolveDinEntityId(makeVentilationConcept({ entity_id: "  sensor.din_custom  " }))).toBe(
+      "sensor.din_custom",
+    );
+    expect(resolveDinEntityId(makeVentilationConcept({ entity_id: "   " }))).toBeNull();
+    expect(resolveDinEntityId(makeVentilationConcept({ entity_id: null }))).toBeNull();
   });
 });

@@ -431,7 +431,9 @@ REGISTER_GATEWAY_NODE_ADDRESS_1: Final = 43902
 # (health bookkeeping) and the coordinator (scheduling and availability).
 READ_GROUP_ENTITY_KEYS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
     {
-        "flow": frozenset({"extract_air_flow", "supply_air_flow", "airflow_balance"}),
+        "flow": frozenset(
+            {"extract_air_flow", "supply_air_flow", "airflow_balance", "air_change_rate"}
+        ),
         "flow_control": frozenset(
             {"operation_mode", "preset_mode", "supply_level", "extract_level"}
         ),
@@ -456,6 +458,8 @@ READ_GROUP_ENTITY_KEYS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
                 "humidity_supply_air",
                 "absolute_humidity_extract_air",
                 "absolute_humidity_supply_air",
+                "dew_point_extract_air",
+                "mold_risk",
                 "dehumidification_possible",
                 "co2_extract_air",
                 "co2_supply_air",
@@ -515,6 +519,7 @@ GATEWAY_ENTITY_DOMAIN_BY_KEY: Final[Mapping[str, EntityDomain]] = MappingProxyTy
                 "gateway_supply_air_flow",
                 "gateway_extract_air_flow",
                 "gateway_airflow_delta",
+                "gateway_din_ventilation_coverage",
                 "gateway_heat_recovery_power",
                 "gateway_heat_recovery_energy",
                 "gateway_heat_loss_power",
@@ -556,6 +561,9 @@ ENTITY_DOMAIN_BY_KEY: Final[Mapping[str, EntityDomain]] = MappingProxyType(
                 "humidity_supply_air",
                 "absolute_humidity_extract_air",
                 "absolute_humidity_supply_air",
+                "dew_point_extract_air",
+                "mold_risk",
+                "air_change_rate",
                 "heat_recovery_efficiency",
                 "heat_recovery_power",
                 "heat_recovery_energy",
@@ -614,6 +622,8 @@ ENTITY_PROFILES: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
         "humidity_supply_air": HUMIDITY_PROFILES,
         "absolute_humidity_extract_air": HUMIDITY_PROFILES,
         "absolute_humidity_supply_air": HUMIDITY_PROFILES,
+        "dew_point_extract_air": HUMIDITY_PROFILES,
+        "mold_risk": HUMIDITY_PROFILES,
         "dehumidification_possible": HUMIDITY_PROFILES,
         "heat_recovery_efficiency": HUMIDITY_PROFILES,
         "heat_recovery_power": HUMIDITY_PROFILES,

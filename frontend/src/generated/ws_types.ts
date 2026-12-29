@@ -14,6 +14,10 @@ export type HeatRecoveryStatusKind = "ok" | "missing_readings" | "fans_stopped" 
 
 export type LevelSourceKind = "pending" | "target" | "measured";
 
+export type MoldRiskBasis = "extract_air" | "surface_temperature";
+
+export type MoldRiskLevel = "low" | "elevated" | "high";
+
 export type SelfTestStepKey = "low" | "medium" | "high";
 
 export type SelfTestStepVerdict = "pass" | "warn" | "fail" | "aborted";
@@ -23,6 +27,10 @@ export type SelfTestUnitVerdict = "pass" | "warn" | "fail" | "skipped" | "aborte
 export type SelfTestRunStatus = "idle" | "running" | "completed" | "cancelled" | "failed";
 
 export type SettingUnitKind = "%" | "ppm" | "min";
+
+export type VentilationConceptSource = "din_formula" | "planner" | "mixed";
+
+export type VentilationLevelReached = "below_moisture_protection" | "moisture_protection" | "reduced" | "nominal" | "intensive";
 
 export type WriteStatusKind = "pending" | "confirmed" | "mismatch" | "unconfirmed" | "unverifiable" | "failed" | "superseded";
 
@@ -44,6 +52,25 @@ export interface ActiveCrossVentilationPayload {
   extract_flow: number;
 }
 
+export interface VentilationConceptPayload {
+  source: VentilationConceptSource;
+  living_area_m2: number | null;
+  area_outside_standard_range: boolean;
+  moisture_protection_m3h: number | null;
+  reduced_m3h: number | null;
+  nominal_m3h: number | null;
+  intensive_m3h: number | null;
+  current_airflow_m3h: number | null;
+  moisture_protection_coverage_pct: number | null;
+  nominal_coverage_pct: number | null;
+  level_reached: VentilationLevelReached | null;
+  covers_moisture_protection: boolean | null;
+  covers_nominal: boolean | null;
+  below_moisture_protection_hours: number | null;
+  under_ventilation_hint: boolean;
+  entity_id: string | null;
+}
+
 export interface HouseUnitSummaryPayload {
   key: string;
   name: string;
@@ -52,6 +79,7 @@ export interface HouseUnitSummaryPayload {
   available: boolean;
   supply_air_flow: number | null;
   extract_air_flow: number | null;
+  air_change_rate: number | null;
   operation_mode: string | null;
   operation_mode_entity_id: string | null;
   default_sensor_mode: string | null;
@@ -89,6 +117,7 @@ export interface HouseOverviewPayload {
   heat_recovery_energy_kwh: number | null;
   heat_loss_power_w: number | null;
   heat_loss_energy_kwh: number | null;
+  ventilation_concept: VentilationConceptPayload | null;
   active_cross_ventilation: ActiveCrossVentilationPayload;
   gateway_entities: Record<string, string>;
   alerts: AlertItemPayload[];
@@ -136,6 +165,14 @@ export interface RoomOverviewPayload {
   absolute_humidity_extract_air: number | null;
   absolute_humidity_supply_air: number | null;
   dehumidification_possible: boolean | null;
+  dew_point_extract_air: number | null;
+  mold_risk: MoldRiskLevel | null;
+  mold_risk_basis: MoldRiskBasis | null;
+  mold_risk_surface_rh: number | null;
+  mold_risk_dew_point_margin_k: number | null;
+  mold_risk_extract_air_moving: boolean | null;
+  room_volume_m3: number | null;
+  air_change_rate: number | null;
   co2_extract_air: number | null;
   voc_supply_air: number | null;
   voc_extract_air: number | null;
@@ -233,6 +270,8 @@ export interface ClimateMatrixUnitPayload {
   absolute_humidity_extract_air: number | null;
   absolute_humidity_supply_air: number | null;
   dehumidification_possible: boolean | null;
+  dew_point_extract_air: number | null;
+  mold_risk: MoldRiskLevel | null;
   co2_extract_air: number | null;
   voc_supply_air: number | null;
   voc_extract_air: number | null;

@@ -4,8 +4,8 @@
 
 import type { ClimateMatrixCardI18nKey } from "../../generated/i18n/climate_matrix.ts";
 import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
-import type { ClimateMatrixUnitPayload } from "../../generated/ws_types.ts";
-import { formatAirflow } from "../../shared/format.ts";
+import type { ClimateMatrixUnitPayload, MoldRiskLevel } from "../../generated/ws_types.ts";
+import { formatAirflow, formatTemperature } from "../../shared/format.ts";
 import { type CardTone, type ChipTone, co2ChipTone } from "../shared.ts";
 
 export interface ClimateMatrixCardConfig {
@@ -165,11 +165,28 @@ export function matrixVocTone(ppm: number | null | undefined): ChipTone {
   return "ok";
 }
 
-/** Subtle warning tone for extreme room relative humidity (`< 30%` or `>= 65%`). */
-export function matrixHumidityTone(rh: number | null | undefined): ChipTone {
+/** Subtle semantic tone for room relative humidity (`< 30%`/`>= 65%` or estimated mold risk). */
+export function matrixHumidityTone(
+  rh: number | null | undefined,
+  moldRisk?: MoldRiskLevel | null,
+): ChipTone {
   if (!_isFiniteNumber(rh)) return "neutral";
-  if (rh < _HUMIDITY_LOW_WARN_PCT || rh >= _HUMIDITY_HIGH_WARN_PCT) return "warn";
+  if (moldRisk === "high") return "error";
+  if (moldRisk === "elevated" || rh < _HUMIDITY_LOW_WARN_PCT || rh >= _HUMIDITY_HIGH_WARN_PCT) {
+    return "warn";
+  }
   return "neutral";
+}
+
+/** Format a compact dew-point tooltip for a matrix humidity cell, or `null` when unavailable. */
+export function formatMatrixDewPointTooltip(
+  dewPointC: number | null | undefined,
+  template: string,
+  lang: string,
+  tempUnit: string | null | undefined = "°C",
+): string | null {
+  if (!_isFiniteNumber(dewPointC)) return null;
+  return template.replaceAll("{value}", formatTemperature(dewPointC, 1, lang, tempUnit));
 }
 
 /** Format live room supply/extract airflow compactly for matrix rows. */

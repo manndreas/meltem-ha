@@ -8,8 +8,15 @@ import type {
   AlertItemPayload,
   HouseOverviewPayload,
   HouseUnitSummaryPayload,
+  VentilationConceptPayload,
+  VentilationLevelReached,
 } from "../../generated/ws_types.ts";
-import { isGermanLang, resolveIntlLocale } from "../../shared/format.ts";
+import {
+  formatDecimal,
+  formatPercent,
+  isGermanLang,
+  resolveIntlLocale,
+} from "../../shared/format.ts";
 import type { ChipToneOption, IconBadgeTone } from "../chrome.ts";
 import {
   type CardTone,
@@ -144,6 +151,35 @@ export interface HouseFilterSoonInfo {
   readonly minDays: number;
   readonly label: string;
   readonly tooltip: string;
+  readonly navigationPath: string;
+}
+
+export type DinStageKey = "fl" | "rl" | "nl" | "il";
+
+export interface DinCoverageSummary {
+  readonly basis: "nominal" | "fl" | null;
+  readonly rawPct: number | null;
+  readonly label: string | null;
+  readonly progressValue: number | null;
+  readonly progressMax: number;
+}
+
+export interface DinTargetStage {
+  readonly key: DinStageKey;
+  readonly code: "FL" | "RL" | "NL" | "IL";
+  readonly level: Exclude<VentilationLevelReached, "below_moisture_protection">;
+  readonly label: string;
+  readonly airflowM3h: number;
+  readonly formattedAirflow: string;
+  readonly isCurrent: boolean;
+}
+
+export interface DinRoomAirChangeItem {
+  readonly key: string;
+  readonly name: string;
+  readonly rate: number;
+  readonly formattedRate: string;
+  readonly label: string;
   readonly navigationPath: string;
 }
 
@@ -1107,4 +1143,230 @@ export function resolveHouseCrossVentFavorite(
     extractDevices: fitsCapacity ? extractDevices : [],
     participantCount: allParticipants.length,
   };
+}
+
+function _formatCompactDinNumber(value: number, lang: string): string {
+  const decimals = Math.abs(value - Math.round(value)) < 0.05 ? 0 : 1;
+  return formatDecimal(value, decimals, lang);
+}
+
+/** Map a DIN 1946-6 ventilation level to its semantic M3 chip/progress tone. */
+export function dinLevelTone(level: VentilationLevelReached | null): ChipTone {
+  switch (level) {
+    case "below_moisture_protection":
+      return "warn";
+    case "moisture_protection":
+      return "info";
+    case "nominal":
+    case "intensive":
+      return "ok";
+    case "reduced":
+    case null:
+      return "neutral";
+  }
+}
+
+/** Return the localized status label for a DIN 1946-6 ventilation level (or waiting when null). */
+export function dinLevelLabel(
+  level: VentilationLevelReached | null,
+  labels: HouseLabels,
+  common: CommonLabels,
+): string {
+  switch (level) {
+    case "below_moisture_protection":
+      return labels.din_level_below_moisture_protection;
+    case "moisture_protection":
+      return labels.din_level_moisture_protection;
+    case "reduced":
+      return labels.din_level_reduced;
+    case "nominal":
+      return labels.din_level_nominal;
+    case "intensive":
+      return labels.din_level_intensive;
+    case null:
+      return common.waiting;
+  }
+}
+
+/** Return the Material Design Icon representing a DIN 1946-6 ventilation level. */
+export function dinLevelIcon(level: VentilationLevelReached | null): string {
+  switch (level) {
+    case "below_moisture_protection":
+      return "mdi:alert-outline";
+    case "moisture_protection":
+      return "mdi:shield-check-outline";
+    case "reduced":
+      return "mdi:fan-speed-1";
+    case "nominal":
+      return "mdi:check-circle-outline";
+    case "intensive":
+      return "mdi:fan-plus";
+    case null:
+      return "mdi:clock-outline";
+  }
+}
+
+/**
+ * Compute the primary DIN 1946-6 coverage readout and clamped 0..100 progress
+ * bar value, preferring nominal coverage and falling back to moisture-protection
+ * coverage when nominal is absent.
+ */
+export function computeDinCoverage(
+  concept: Readonly<VentilationConceptPayload>,
+  labels: HouseLabels,
+  lang: string,
+): DinCoverageSummary {
+  if (_isFiniteNumber(concept.nominal_coverage_pct)) {
+    const rawPct = Math.max(0, concept.nominal_coverage_pct);
+    const rounded = Math.round(rawPct);
+    const pct = formatPercent(rounded, 0, lang);
+    return {
+      basis: "nominal",
+      rawPct,
+      label: labels.din_coverage_nominal.replaceAll("{pct}", pct),
+      progressValue: Math.min(100, rounded),
+      progressMax: 100,
+    };
+  }
+  if (_isFiniteNumber(concept.moisture_protection_coverage_pct)) {
+    const rawPct = Math.max(0, concept.moisture_protection_coverage_pct);
+    const rounded = Math.round(rawPct);
+    const pct = formatPercent(rounded, 0, lang);
+    return {
+      basis: "fl",
+      rawPct,
+      label: labels.din_coverage_fl.replaceAll("{pct}", pct),
+      progressValue: Math.min(100, rounded),
+      progressMax: 100,
+    };
+  }
+  return {
+    basis: null,
+    rawPct: null,
+    label: null,
+    progressValue: null,
+    progressMax: 100,
+  };
+}
+
+/**
+ * Build the ordered list of configured (non-null) DIN 1946-6 target airflow stages
+ * (`FL` / `RL` / `NL` / `IL`), marking the currently reached stage.
+ */
+export function buildDinTargetStages(
+  concept: Readonly<VentilationConceptPayload>,
+  labels: HouseLabels,
+  common: CommonLabels,
+  lang: string,
+): DinTargetStage[] {
+  const specs: ReadonlyArray<{
+    readonly key: DinStageKey;
+    readonly code: "FL" | "RL" | "NL" | "IL";
+    readonly level: Exclude<VentilationLevelReached, "below_moisture_protection">;
+    readonly label: string;
+    readonly value: number | null;
+  }> = [
+    {
+      key: "fl",
+      code: "FL",
+      level: "moisture_protection",
+      label: labels.din_target_fl,
+      value: concept.moisture_protection_m3h,
+    },
+    {
+      key: "rl",
+      code: "RL",
+      level: "reduced",
+      label: labels.din_target_rl,
+      value: concept.reduced_m3h,
+    },
+    {
+      key: "nl",
+      code: "NL",
+      level: "nominal",
+      label: labels.din_target_nl,
+      value: concept.nominal_m3h,
+    },
+    {
+      key: "il",
+      code: "IL",
+      level: "intensive",
+      label: labels.din_target_il,
+      value: concept.intensive_m3h,
+    },
+  ];
+  const stages: DinTargetStage[] = [];
+  for (const spec of specs) {
+    if (!_isFiniteNumber(spec.value) || spec.value < 0) continue;
+    stages.push({
+      key: spec.key,
+      code: spec.code,
+      level: spec.level,
+      label: spec.label,
+      airflowM3h: spec.value,
+      formattedAirflow: `${_formatCompactDinNumber(spec.value, lang)}\u00a0${common.m3h_unit}`,
+      isCurrent: concept.level_reached === spec.level,
+    });
+  }
+  return stages;
+}
+
+/** Format the DIN 1946-6 target source metadata label (`din_formula`, `planner`, or `mixed`). */
+export function formatDinSourceLabel(
+  concept: Readonly<VentilationConceptPayload>,
+  labels: HouseLabels,
+  lang: string,
+): string {
+  if (concept.source === "planner") {
+    return labels.din_source_planner;
+  }
+  const area =
+    _isFiniteNumber(concept.living_area_m2) && concept.living_area_m2 > 0
+      ? _formatCompactDinNumber(concept.living_area_m2, lang)
+      : "—";
+  const template = concept.source === "mixed" ? labels.din_source_mixed : labels.din_source_formula;
+  return template.replaceAll("{area}", area);
+}
+
+/** Format the sustained under-ventilation callout message when active, or `null` otherwise. */
+export function formatDinUnderVentBanner(
+  concept: Readonly<VentilationConceptPayload>,
+  labels: HouseLabels,
+  lang: string,
+): string | null {
+  if (
+    !concept.under_ventilation_hint ||
+    !_isFiniteNumber(concept.below_moisture_protection_hours) ||
+    concept.below_moisture_protection_hours < 0
+  ) {
+    return null;
+  }
+  const hours = _formatCompactDinNumber(concept.below_moisture_protection_hours, lang);
+  return labels.din_under_vent_banner.replaceAll("{hours}", hours);
+}
+
+/** Collect formatted room air-change-rate entries (`h⁻¹`) for units reporting a finite non-negative rate. */
+export function collectRoomAirChangeRates(
+  units: readonly HouseUnitSummaryPayload[],
+  lang: string,
+): DinRoomAirChangeItem[] {
+  const items: DinRoomAirChangeItem[] = [];
+  for (const unit of units) {
+    if (!_isFiniteNumber(unit.air_change_rate) || unit.air_change_rate < 0) continue;
+    const formattedRate = `${formatDecimal(unit.air_change_rate, 2, lang)}\u00a0h⁻¹`;
+    items.push({
+      key: unit.key,
+      name: unit.name,
+      rate: unit.air_change_rate,
+      formattedRate,
+      label: `${unit.name}: ${formattedRate}`,
+      navigationPath: unit.navigation_path,
+    });
+  }
+  return items;
+}
+
+/** Return the trimmed DIN concept entity ID when present, or `null`. */
+export function resolveDinEntityId(concept: Readonly<VentilationConceptPayload>): string | null {
+  return _cleanId(concept.entity_id);
 }

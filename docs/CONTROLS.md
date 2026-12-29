@@ -238,3 +238,56 @@ When at least one configured unit supports these thermal estimates, the gateway
 device also offers optional **Total heat recovery power** (`W`), **Total
 recovered heat energy** (`kWh`), **Total heat loss power** (`W`), and **Total
 lost heat energy** (`kWh`) sensors (disabled by default) across those units.
+
+### Building physics and DIN 1946-6 ventilation concept
+
+All building-physics and DIN 1946-6 calculations run locally from existing
+measurements and optional Home Assistant configuration with **zero extra Modbus
+traffic**. Their dedicated sensors are **disabled by default** to keep the
+recorder database compact unless you opt in:
+
+- **Extract air dew point** (`°C`, disabled by default, `-F`, `-FC`, and
+  `O/VOC-AUL` units): derived from extract-air temperature and relative
+  humidity.
+- **Mold risk** (`low` / `elevated` / `high`, diagnostic enum sensor, disabled
+  by default, `-F`, `-FC`, and `O/VOC-AUL` units): orientation estimate based
+  on extract-air humidity and dew point. When an optional external cold-surface
+  or exterior-wall temperature sensor is assigned to the room, the estimate is
+  refined with calculated surface relative humidity and dew-point margin (`K`),
+  and attributes also report whether extract air is currently flowing. This is
+  an orientation estimate only — actual mold risk depends on the coldest wall
+  surface and thermal bridges, and does not replace a professional building
+  inspection.
+- **Air change rate** (`h⁻¹`, disabled by default, all units): estimated from
+  `max(supply, extract)` measured airflow divided by the room's optional
+  configured volume in `m³` (`unknown` until a room volume is configured).
+- **DIN 1946-6 nominal ventilation coverage** (`%` of nominal ventilation on
+  the gateway device, disabled by default): evaluates whole-home measured
+  airflow (`max(total supply, total extract)` when every configured unit
+  reports valid airflow) against the four DIN 1946-6 ventilation levels
+  (moisture protection `FL`, reduced `RL`, nominal `NL`, and intensive `IL`),
+  exposing the resolved targets, reached level, coverage booleans, and
+  under-ventilation hint in its attributes.
+
+Configure the optional inputs under **Settings** → **Devices & services** →
+**Meltem Modbus** → **Configure** → **Building physics & ventilation concept**:
+
+- **Dwelling ventilation concept (DIN 1946-6):** enter the dwelling's living
+  area (`10–1000 m²`; DIN 1946-6 standard formula range is `30–210 m²`) and
+  thermal insulation level (`high` for buildings from 1995 / WSchV 95,
+  `f_WS = 0.30`; or `low` for older buildings, `f_WS = 0.40`), and/or enter
+  optional specialist planner targets (`FL ≤ RL ≤ NL ≤ IL`) that take
+  precedence over the living-area formula. Clear all numeric fields to disable
+  the concept check.
+- **Room volumes & surface temperature sensors:** enter optional per-room
+  volumes (`m³`) for air change rate estimation, and optional external
+  cold-surface temperature sensors (`sensor` with `temperature` device class)
+  for humidity-capable units.
+
+Changes apply **live without reloading** the integration or interrupting Modbus
+polling. Because natural infiltration and window ventilation are not measured,
+the DIN 1946-6 check is strictly an orientation aid and not a formal compliance
+proof. When configured, a calm **sustained under-ventilation hint** appears if
+whole-home measured airflow remains continuously below the moisture-protection
+target for at least `6` hours, or if all units remain switched off (`0 m³/h`)
+for at least `24` hours.

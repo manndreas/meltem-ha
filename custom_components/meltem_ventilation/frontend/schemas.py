@@ -31,6 +31,8 @@ __all__ = [
     "HouseOverviewPayload",
     "HouseUnitSummaryPayload",
     "LevelSourceKind",
+    "MoldRiskBasis",
+    "MoldRiskLevel",
     "RoomOverviewPayload",
     "SelfTestRunStatus",
     "SelfTestStepKey",
@@ -48,6 +50,9 @@ __all__ = [
     "SystemHealthUnitPayload",
     "SystemHealthWriteItemPayload",
     "UnitSettingsPayload",
+    "VentilationConceptPayload",
+    "VentilationConceptSource",
+    "VentilationLevelReached",
     "WriteStatusKind",
 ]
 
@@ -61,11 +66,21 @@ type HeatRecoveryStatusKind = Literal[
     "temperature_spread_too_small",
 ]
 type LevelSourceKind = Literal["pending", "target", "measured"]
+type MoldRiskBasis = Literal["extract_air", "surface_temperature"]
+type MoldRiskLevel = Literal["low", "elevated", "high"]
 type SelfTestStepKey = Literal["low", "medium", "high"]
 type SelfTestStepVerdict = Literal["pass", "warn", "fail", "aborted"]
 type SelfTestUnitVerdict = Literal["pass", "warn", "fail", "skipped", "aborted"]
 type SelfTestRunStatus = Literal["idle", "running", "completed", "cancelled", "failed"]
 type SettingUnitKind = Literal["%", "ppm", "min"]
+type VentilationConceptSource = Literal["din_formula", "planner", "mixed"]
+type VentilationLevelReached = Literal[
+    "below_moisture_protection",
+    "moisture_protection",
+    "reduced",
+    "nominal",
+    "intensive",
+]
 type WriteStatusKind = Literal[
     "pending",
     "confirmed",
@@ -99,6 +114,27 @@ class ActiveCrossVentilationPayload(TypedDict):
     extract_flow: int
 
 
+class VentilationConceptPayload(TypedDict):
+    """DIN 1946-6 whole-home ventilation concept targets and live coverage."""
+
+    source: VentilationConceptSource
+    living_area_m2: float | None
+    area_outside_standard_range: bool
+    moisture_protection_m3h: float | None
+    reduced_m3h: float | None
+    nominal_m3h: float | None
+    intensive_m3h: float | None
+    current_airflow_m3h: int | None
+    moisture_protection_coverage_pct: float | None
+    nominal_coverage_pct: float | None
+    level_reached: VentilationLevelReached | None
+    covers_moisture_protection: bool | None
+    covers_nominal: bool | None
+    below_moisture_protection_hours: float | None
+    under_ventilation_hint: bool
+    entity_id: str | None
+
+
 class HouseUnitSummaryPayload(TypedDict):
     """Compact live summary for one configured Meltem ventilation unit."""
 
@@ -109,6 +145,7 @@ class HouseUnitSummaryPayload(TypedDict):
     available: bool
     supply_air_flow: int | None
     extract_air_flow: int | None
+    air_change_rate: float | None
     operation_mode: str | None
     operation_mode_entity_id: str | None
     default_sensor_mode: str | None
@@ -148,6 +185,7 @@ class HouseOverviewPayload(TypedDict):
     heat_recovery_energy_kwh: float | None
     heat_loss_power_w: float | None
     heat_loss_energy_kwh: float | None
+    ventilation_concept: VentilationConceptPayload | None
     active_cross_ventilation: ActiveCrossVentilationPayload
     gateway_entities: dict[str, str]
     alerts: list[AlertItemPayload]
@@ -197,6 +235,14 @@ class RoomOverviewPayload(TypedDict):
     absolute_humidity_extract_air: float | None
     absolute_humidity_supply_air: float | None
     dehumidification_possible: bool | None
+    dew_point_extract_air: float | None
+    mold_risk: MoldRiskLevel | None
+    mold_risk_basis: MoldRiskBasis | None
+    mold_risk_surface_rh: float | None
+    mold_risk_dew_point_margin_k: float | None
+    mold_risk_extract_air_moving: bool | None
+    room_volume_m3: float | None
+    air_change_rate: float | None
     co2_extract_air: int | None
     voc_supply_air: int | None
     voc_extract_air: int | None
@@ -306,6 +352,8 @@ class ClimateMatrixUnitPayload(TypedDict):
     absolute_humidity_extract_air: float | None
     absolute_humidity_supply_air: float | None
     dehumidification_possible: bool | None
+    dew_point_extract_air: float | None
+    mold_risk: MoldRiskLevel | None
     co2_extract_air: int | None
     voc_supply_air: int | None
     voc_extract_air: int | None
