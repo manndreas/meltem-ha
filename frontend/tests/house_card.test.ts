@@ -384,7 +384,7 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     expect(incompleteTip.text).toContain("Bad");
 
     moreInfo.clear();
-    requireButton(card, ".mv-incomplete-wrap button.mv-chip").click();
+    requireButton(card, ".mv-incomplete-wrap button.mv-chip-main").click();
     expect(moreInfo.events.map((e) => e.entityId)).toEqual(["sensor.meltem_total_delta"]);
 
     // Fully unknown totals (zero reporting units) blank to — with sr-only Unavailable text.

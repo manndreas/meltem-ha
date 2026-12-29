@@ -44,7 +44,6 @@ import { showToast } from "../../toast.ts";
 import type { HassServiceTarget, HomeAssistant } from "../../types.ts";
 import { type ConfigResetAction, MeltemWidgetCard } from "../base_card.ts";
 import {
-  chipToneClass,
   type IconBadgeTone,
   renderAlertRow,
   renderCardChromeState,
@@ -945,20 +944,17 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
               writeBadge
                 ? html`
                     <span class="mv-cv-write-badge" data-write-kind=${writeBadge.kind}>
-                      <span class="mv-chip${chipToneClass(writeBadge.tone)}">
-                        <ha-icon icon=${writeBadge.icon} aria-hidden="true"></ha-icon>
-                        <span>${writeBadge.label}</span>
-                      </span>
-                      ${
-                        writeBadge.detail
-                          ? html`
-                              <mv-tooltip
-                                .text=${writeBadge.detail}
-                                .label=${`${unit.name}: ${writeBadge.label}`}
-                              ></mv-tooltip>
-                            `
-                          : nothing
-                      }
+                      ${renderEntityChip(this, {
+                        icon: writeBadge.icon,
+                        label: writeBadge.label,
+                        tone: writeBadge.tone,
+                        tooltip: writeBadge.detail
+                          ? {
+                              text: writeBadge.detail,
+                              label: `${unit.name}: ${writeBadge.label}`,
+                            }
+                          : undefined,
+                      })}
                     </span>
                   `
                 : nothing
@@ -1580,7 +1576,11 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
         ></mv-airflow-slider>
 
         <div class="mv-cv-options-row">
-          <span class="mv-cv-balance-wrap">
+          <span
+            class="mv-cv-balance-wrap ${this._balanceAirflow ? "is-active" : ""} ${
+              controlsBusy ? "is-disabled" : ""
+            }"
+          >
             <button
               type="button"
               role="switch"
@@ -1595,6 +1595,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
               <span>${labels.balance_toggle}</span>
             </button>
             <mv-tooltip
+              class="mv-cv-balance-tip"
               .text=${labels.balance_tooltip}
               .label=${labels.balance_tooltip_label}
             ></mv-tooltip>

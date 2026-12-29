@@ -432,11 +432,36 @@ export const CROSS_VENT_CARD_STYLES = css`
   }
 
   .mv-cv-balance-wrap {
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: 0;
     min-width: 0;
     max-width: 100%;
+    min-height: 32px;
+    padding-inline: 0 7px;
+    border-radius: var(--mv-radius-pill);
+    background: var(--mv-surface-tonal);
+    transition:
+      background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      box-shadow var(--mv-dur-normal) var(--mv-ease-standard);
+  }
+
+  .mv-cv-balance-wrap:hover:where(:not(.is-disabled)) {
+    background: var(--mv-surface-tonal-hover);
+  }
+
+  .mv-cv-balance-wrap.is-active {
+    background: var(--mv-active-fill);
+    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
+  }
+
+  .mv-cv-balance-wrap.is-active:hover:where(:not(.is-disabled)) {
+    background: var(--mv-active-fill-hover);
+  }
+
+  .mv-cv-balance-wrap.is-disabled {
+    opacity: 0.55;
   }
 
   .mv-cv-balance-btn {
@@ -450,10 +475,10 @@ export const CROSS_VENT_CARD_STYLES = css`
     min-height: 32px;
     margin: 0;
     padding-block: 5px;
-    padding-inline: 6px 10px;
+    padding-inline: 8px 5px;
     border-radius: var(--mv-radius-pill);
     border: none;
-    background: var(--mv-surface-tonal);
+    background: transparent;
     color: var(--primary-text-color, #212121);
     font-family: inherit;
     font-size: var(--mv-font-xs);
@@ -461,19 +486,18 @@ export const CROSS_VENT_CARD_STYLES = css`
     line-height: 1.25;
     text-align: start;
     cursor: pointer;
-    transition:
-      background-color var(--mv-dur-normal) var(--mv-ease-standard),
-      box-shadow var(--mv-dur-normal) var(--mv-ease-standard);
-  }
-
-  /* Zero-specificity :where() before .is-active so the active switch tint stays intact on hover. */
-  .mv-cv-balance-btn:hover:where(:not(:disabled)) {
-    background: var(--mv-surface-tonal-hover);
   }
 
   .mv-cv-balance-btn:disabled {
-    opacity: 0.55;
     cursor: not-allowed;
+  }
+
+  .mv-cv-balance-tip {
+    flex-shrink: 0;
+    --mv-tip-size: 18px;
+    --mv-tip-border: color-mix(in srgb, var(--primary-text-color, #212121) 52%, transparent);
+    --mv-tip-bg: color-mix(in srgb, var(--primary-text-color, #212121) 6%, transparent);
+    --mv-tip-color: var(--primary-text-color, #212121);
   }
 
   .mv-cv-switch-track {
@@ -501,11 +525,6 @@ export const CROSS_VENT_CARD_STYLES = css`
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
     transform: translateX(0);
     transition: transform var(--mv-dur-normal) var(--mv-ease-standard);
-  }
-
-  .mv-cv-balance-btn.is-active {
-    background: var(--mv-active-fill);
-    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
   }
 
   .mv-cv-balance-btn.is-active .mv-cv-switch-track {
@@ -968,6 +987,7 @@ export const CROSS_VENT_CARD_STYLES = css`
   @media (pointer: coarse) {
     .mv-cv-fav-apply,
     .mv-cv-fav-delete,
+    .mv-cv-balance-wrap,
     .mv-cv-balance-btn,
     .mv-cv-save-trigger,
     .mv-cv-save-confirm,
@@ -980,7 +1000,7 @@ export const CROSS_VENT_CARD_STYLES = css`
 
   @media (prefers-reduced-motion: reduce) {
     .mv-divider-item,
-    .mv-cv-balance-btn,
+    .mv-cv-balance-wrap,
     .mv-cv-switch-track,
     .mv-cv-switch-thumb,
     .mv-cv-fav-pill,

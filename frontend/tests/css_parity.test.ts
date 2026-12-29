@@ -1481,6 +1481,7 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
   it("every card and shared component loads MV_TOKENS first and matching chrome.ts MV_*_STYLES at runtime", async () => {
     const helperStyleMap: Readonly<Record<string, readonly [string, CSSResult]>> = {
       renderAlertRow: ["MV_ALERT_STYLES", tokenStyles.MV_ALERT_STYLES],
+      renderCouplingBracket: ["MV_COUPLING_BRACKET_STYLES", tokenStyles.MV_COUPLING_BRACKET_STYLES],
       renderEntityChip: ["MV_CHIP_STYLES", tokenStyles.MV_CHIP_STYLES],
       renderExternalLink: ["MV_EXTERNAL_LINK_STYLES", tokenStyles.MV_EXTERNAL_LINK_STYLES],
       renderFanIcon: ["MV_FAN_ICON_STYLES", tokenStyles.MV_FAN_ICON_STYLES],

@@ -377,12 +377,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .mv-incomplete-wrap {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: nowrap;
-    gap: 6px;
-    min-width: 0;
+    align-self: center;
     max-width: 100%;
   }
 
@@ -1083,8 +1078,11 @@ export const HOUSE_CARD_STYLES = css`
     font-variant-numeric: tabular-nums;
   }
 
-  .mv-custom-link-chip {
-    min-height: 28px;
+  .mv-custom-link-status {
+    font-size: var(--mv-font-xs);
+    font-weight: 500;
+    color: var(--mv-subtle-muted);
+    white-space: nowrap;
   }
 
   .mv-custom-warn-live.is-empty {
@@ -1093,25 +1091,13 @@ export const HOUSE_CARD_STYLES = css`
 
   .mv-custom-sliders {
     display: grid;
-    grid-template-columns: 18px minmax(0, 1fr);
-    align-items: center;
-    gap: 8px;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: stretch;
+    gap: 6px;
   }
 
   .mv-custom-bracket {
-    display: block;
-    width: 18px;
-    height: 76px;
-    color: var(--mv-primary-accent);
-    flex-shrink: 0;
-  }
-
-  .mv-custom-bracket.is-split {
-    color: var(--mv-subtle-muted);
-  }
-
-  :host(:dir(rtl)) .mv-custom-bracket {
-    transform: scaleX(-1);
+    align-self: stretch;
   }
 
   .mv-custom-slider-rows {

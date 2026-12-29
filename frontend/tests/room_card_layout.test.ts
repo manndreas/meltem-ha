@@ -65,7 +65,7 @@ describe("<meltem-room-card> tile layout & accessibility", () => {
       ".mv-preset-segmented",
       ".mv-intensive-btn",
       ".mv-sensor-row",
-      ".mv-link-toggle",
+      ".mv-coupling-bracket",
       ".mv-alert-stack",
       ".mv-card-footer",
     ]) {

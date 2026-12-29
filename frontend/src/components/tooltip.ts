@@ -77,9 +77,9 @@ export class MeltemTooltip extends LitElement {
         height: var(--mv-tip-size, 18px);
         padding: 0 2px;
         border-radius: var(--mv-radius-pill);
-        border: 1px solid var(--mv-control-border);
-        background: var(--mv-surface-tonal);
-        color: var(--mv-subtle-muted);
+        border: 1px solid var(--mv-tip-border, var(--mv-control-border));
+        background: var(--mv-tip-bg, var(--mv-surface-tonal));
+        color: var(--mv-tip-color, var(--mv-subtle-muted));
         font-size: var(--mv-tip-font-size, 12px);
         font-weight: 700;
         line-height: 1;

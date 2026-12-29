@@ -307,37 +307,6 @@ export const ROOM_CARD_STYLES = css`
     font-weight: 500;
   }
 
-  .mv-link-toggle {
-    min-height: 30px;
-    padding: 5px 10px;
-    gap: 5px;
-    white-space: nowrap;
-    --mdc-icon-size: 15px;
-  }
-
-  .mv-link-toggle.is-linked {
-    background: var(--mv-active-fill);
-    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
-    color: var(--primary-text-color, #212121);
-  }
-
-  .mv-link-toggle.is-linked ha-icon {
-    color: var(--mv-primary-accent);
-  }
-
-  .mv-link-toggle.is-linked:hover:not(:disabled) {
-    background: var(--mv-active-fill-hover);
-  }
-
-  .mv-link-toggle.is-frost-locked {
-    opacity: 0.65;
-    cursor: not-allowed;
-  }
-
-  .mv-link-toggle-label {
-    white-space: nowrap;
-  }
-
   .mv-power-btn.is-on {
     background: var(--mv-fan-badge-bg);
     color: var(--mv-fan-accent);
@@ -379,28 +348,18 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-slider-group {
-    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .mv-slider-rows {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
-    gap: 6px 10px;
-    padding-inline-start: 10px;
-  }
-
-  .mv-slider-group.is-linked::before {
-    content: "";
-    position: absolute;
-    inset-inline-start: 0;
-    top: 15px;
-    width: 4px;
-    height: 36px;
-    box-sizing: border-box;
-    border-inline-start: 2px solid color-mix(in srgb, var(--mv-primary-accent) 62%, transparent);
-    border-block-start: 2px solid color-mix(in srgb, var(--mv-primary-accent) 62%, transparent);
-    border-block-end: 2px solid color-mix(in srgb, var(--mv-primary-accent) 62%, transparent);
-    border-start-start-radius: 3px;
-    border-end-start-radius: 3px;
-    pointer-events: none;
+    gap: 6px 8px;
+    min-width: 0;
   }
 
   .mv-split-slider-row {
@@ -473,18 +432,12 @@ export const ROOM_CARD_STYLES = css`
   }
 
   @media (pointer: coarse) {
-    .mv-mode-trigger,
-    .mv-link-toggle {
+    .mv-mode-trigger {
       min-height: 40px;
     }
 
-    .mv-slider-group {
-      gap: 8px 10px;
-    }
-
-    .mv-slider-group.is-linked::before {
-      top: 18px;
-      height: 44px;
+    .mv-slider-rows {
+      gap: 8px 8px;
     }
 
     .mv-split-slider {
@@ -505,7 +458,7 @@ export const ROOM_CARD_STYLES = css`
   .mv-controls-row {
     display: grid;
     grid-template-columns: repeat(var(--mv-preset-cols, 4), minmax(0, 1fr));
-    gap: 6px;
+    gap: 5px;
     align-items: stretch;
   }
 
@@ -684,11 +637,18 @@ export const ROOM_CARD_STYLES = css`
     font-variant-numeric: tabular-nums;
   }
 
-  .mv-dehum-wrap,
-  .mv-mold-risk-wrap {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
+  .mv-kpi-row .mv-chip,
+  .mv-kpi-row .mv-chip-main {
+    min-height: 28px;
+  }
+
+  .mv-kpi-row .mv-chip.is-stopped .mv-chip-main {
+    min-height: 26px;
+  }
+
+  .mv-metrics-grid .mv-dehum-wrap,
+  .mv-metrics-grid .mv-mold-risk-wrap {
+    margin-inline: 2px;
   }
 
   .mv-mold-risk-chip.is-stopped {
@@ -996,7 +956,32 @@ export const ROOM_CARD_STYLES = css`
     }
   }
 
-  @container (max-width: 420px) {
+  @container (max-width: 440px) {
+    .mv-controls-row.has-grid-wrap .mv-preset-btn {
+      padding: 6px 5px;
+      gap: 4px;
+      font-size: var(--mv-font-xs);
+      --mdc-icon-size: 14px;
+    }
+  }
+
+  @container (max-width: 379px) {
+    .mv-hero-value,
+    .mv-supply-val,
+    .mv-extract-val {
+      font-size: 1.35rem;
+    }
+  }
+
+  @container (max-width: 332px) {
+    .mv-controls-row.has-grid-wrap {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .mv-controls-row.has-grid-wrap .mv-intensive-btn {
+      grid-column: 1 / -1;
+    }
+
     .mv-hero-status-slot.is-split .mv-hero-write-label {
       position: absolute;
       width: 1px;
@@ -1011,37 +996,6 @@ export const ROOM_CARD_STYLES = css`
 
     .mv-hero-status-slot.is-split .mv-hero-write-chip {
       padding-inline: 6px;
-    }
-  }
-
-  @container (max-width: 379px) {
-    .mv-controls-row.has-grid-wrap {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .mv-hero-value,
-    .mv-supply-val,
-    .mv-extract-val {
-      font-size: 1.35rem;
-    }
-  }
-
-  @container (max-width: 340px) {
-    .mv-link-toggle {
-      padding-inline: 8px;
-      min-width: 34px;
-    }
-
-    .mv-link-toggle-label {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      padding: 0;
-      margin: -1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-      border: 0;
     }
   }
 

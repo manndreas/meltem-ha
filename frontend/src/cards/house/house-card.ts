@@ -35,6 +35,7 @@ import {
   MV_CARD_CHROME_STYLES,
   MV_CHIP_STYLES,
   MV_CONFIRM_BAR_STYLES,
+  MV_COUPLING_BRACKET_STYLES,
   MV_CROSS_BANNER_STYLES,
   MV_MENU_STYLES,
   MV_TOKENS,
@@ -47,6 +48,7 @@ import {
   renderAlertRow,
   renderCardChromeState,
   renderCardHeader,
+  renderCouplingBracket,
   renderEntityChip,
   renderLiveRegion,
   renderMenuPanel,
@@ -179,42 +181,6 @@ function _formatSignedDelta(delta: number): string {
   return rounded >= 0 ? `+${rounded}` : `\u2212${Math.abs(rounded)}`;
 }
 
-function _renderCouplingBracketSvg(coupled: boolean): TemplateResult {
-  if (coupled) {
-    return html`
-      <svg
-        class="mv-custom-bracket"
-        viewBox="0 0 18 76"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.8"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M 15 14 L 8 14 Q 5 14 5 17 L 5 59 Q 5 62 8 62 L 15 62" />
-        <circle cx="5" cy="38" r="2.2" fill="currentColor" stroke="none" />
-      </svg>
-    `;
-  }
-  return html`
-    <svg
-      class="mv-custom-bracket is-split"
-      viewBox="0 0 18 76"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.7"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M 15 14 L 8 14 Q 5 14 5 17 L 5 29" stroke-dasharray="3 2.5" />
-      <path d="M 5 47 L 5 59 Q 5 62 8 62 L 15 62" stroke-dasharray="3 2.5" />
-      <path d="M 2.5 35.5 L 7.5 40.5 M 7.5 35.5 L 2.5 40.5" stroke-width="1.5" />
-    </svg>
-  `;
-}
-
 export class MeltemHouseControlCard extends MeltemWidgetCard<
   HouseCardConfig,
   HouseOverviewPayload
@@ -228,6 +194,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     MV_BUTTON_STYLES,
     MV_CONFIRM_BAR_STYLES,
     MV_CHIP_STYLES,
+    MV_COUPLING_BRACKET_STYLES,
     MV_MENU_STYLES,
     MV_CROSS_BANNER_STYLES,
     MV_HOUSE_FLOW_STYLES,
@@ -1566,19 +1533,17 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
               </span>
             </span>
             ${gauge.known ? renderBalanceTrack() : nothing}
-            <span class="mv-incomplete-wrap">
-              ${renderEntityChip(this, {
-                label: incompleteChipLabel,
-                tone: "warn",
-                compact: true,
-                entityId: balanceEntityId || undefined,
-              })}
-              ${
+            ${renderEntityChip(this, {
+              label: incompleteChipLabel,
+              tone: "warn",
+              compact: true,
+              entityId: balanceEntityId || undefined,
+              extraClass: "mv-incomplete-wrap",
+              tooltip:
                 data.unknown_units.length > 0
-                  ? html`<mv-tooltip .text=${incompleteTip} .label=${house.totals_incomplete}></mv-tooltip>`
-                  : nothing
-              }
-            </span>
+                  ? { text: incompleteTip, label: house.totals_incomplete }
+                  : undefined,
+            })}
           </div>
         `;
       }
@@ -2223,19 +2188,14 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                       extraClass: pulseCls,
                     })
                   : writeStatus
-                    ? html`
-                        ${renderEntityChip(this, {
-                          icon: writeStatus.icon,
-                          label: html`<span class="mv-chip-truncate">${writeStatus.label}</span>`,
-                          tone: writeStatus.tone,
-                          compact: true,
-                          extraClass: writeStatus.kind === "pending" ? pulseCls : undefined,
-                        })}
-                        <mv-tooltip
-                          .text=${writeStatus.tooltip}
-                          .label=${writeStatus.label}
-                        ></mv-tooltip>
-                      `
+                    ? renderEntityChip(this, {
+                        icon: writeStatus.icon,
+                        label: html`<span class="mv-chip-truncate">${writeStatus.label}</span>`,
+                        tone: writeStatus.tone,
+                        compact: true,
+                        extraClass: writeStatus.kind === "pending" ? pulseCls : undefined,
+                        tooltip: { text: writeStatus.tooltip, label: writeStatus.label },
+                      })
                     : nothing
               }
             </span>
@@ -2560,22 +2520,9 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
               >
                 <div class="mv-custom-head">
                   <span class="mv-custom-headline">${customHeadline}</span>
-                  <button
-                    type="button"
-                    class="mv-chip mv-custom-link-chip ${this._customCoupled ? "is-active" : ""}"
-                    role="switch"
-                    aria-checked=${this._customCoupled ? "true" : "false"}
-                    title=${roomLabels.link_toggle_aria}
-                    ?disabled=${controlsDisabled}
-                    @click=${() => this._toggleCustomCoupled(cap)}
-                  >
-                    <ha-icon
-                      icon=${this._customCoupled ? "mdi:link-variant" : "mdi:link-variant-off"}
-                      aria-hidden="true"
-                    ></ha-icon>
-                    <span>${this._customCoupled ? roomLabels.coupled_label : roomLabels.uncoupled_label}</span>
-                    <span class="mv-sr-only"> — ${roomLabels.link_toggle_aria}</span>
-                  </button>
+                  <span class="mv-custom-link-status">
+                    ${this._customCoupled ? roomLabels.coupled_label : roomLabels.uncoupled_label}
+                  </span>
                 </div>
 
                 ${renderLiveRegion({
@@ -2594,7 +2541,14 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                 })}
 
                 <div class="mv-custom-sliders">
-                  ${_renderCouplingBracketSvg(this._customCoupled)}
+                  ${renderCouplingBracket({
+                    linked: this._customCoupled,
+                    disabled: controlsDisabled,
+                    ariaLabel: roomLabels.link_toggle_aria,
+                    title: `${this._customCoupled ? roomLabels.coupled_label : roomLabels.uncoupled_label} — ${roomLabels.link_toggle_aria}`,
+                    extraClass: "mv-custom-bracket",
+                    onClick: () => this._toggleCustomCoupled(cap),
+                  })}
                   <div class="mv-custom-slider-rows">
                     <div class="mv-custom-slider-row">
                       <span class="mv-custom-slider-label is-supply">

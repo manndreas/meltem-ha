@@ -59,6 +59,7 @@ from custom_components.meltem_ventilation.modbus_helpers import (
 )
 from custom_components.meltem_ventilation.models import RefreshPlan, RoomConfig, RoomState
 from custom_components.meltem_ventilation.units import unit_subentry_data
+from tools._mock_model import MockGatewayModel
 from tools.mock_gateway import request_echo as _request_echo
 from tools.mock_gateway import rtu_frame as _frame
 
@@ -676,7 +677,13 @@ async def test_late_replies_arriving_in_the_recovery_pause_are_discarded_afterwa
 async def serial_hass_entry(
     hass: HomeAssistant, serial_gateway: _RtuGateway
 ) -> AsyncIterator[MockConfigEntry]:
+    # Seed a full ii_plain register image so background startup polls (status,
+    # filter, temps, gateway telemetry) never trigger spurious Modbus exception
+    # 0x02 failures and mark the room unavailable under heavy parallel load.
+    seeded = MockGatewayModel({2: "ii_plain"}).registers
+    serial_gateway.registers[1].update(seeded[1])
     registers = serial_gateway.registers[2]
+    registers.update(seeded[2])
     registers.update(
         {
             REGISTER_EXTRACT_AIR_FLOW: 30,
