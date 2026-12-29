@@ -24,6 +24,7 @@ from homeassistant.helpers import selector
 from homeassistant.helpers import service as ha_service
 from homeassistant.helpers.entity import EntityDescription
 from homeassistant.setup import async_setup_component
+from homeassistant.util import yaml as yaml_util
 
 from custom_components.meltem_ventilation import flow_helpers
 from custom_components.meltem_ventilation.binary_sensor import (
@@ -189,7 +190,7 @@ def _load_yaml(path: Path) -> dict[str, Any]:
     return data
 
 
-def _assert_yaml_mapping_keys_unique(path: Path) -> None:
+def _assert_yaml_mapping_keys_unique(path: Path, *, allow_ha_tags: bool = False) -> None:
     """Assert every YAML document and mapping in ``path`` parses cleanly with unique keys."""
     text = path.read_text(encoding="utf-8")
     loader = yaml.SafeLoader(text)
@@ -219,7 +220,10 @@ def _assert_yaml_mapping_keys_unique(path: Path) -> None:
             _walk(loader.get_node())
     finally:
         loader.dispose()
-    list(yaml.safe_load_all(text))
+    if allow_ha_tags:
+        yaml_util.parse_yaml(text)
+    else:
+        list(yaml.safe_load_all(text))
 
 
 def _flatten_keys(payload: object, prefix: str = "") -> set[str]:
@@ -439,14 +443,30 @@ class TestTranslations:
         )
         assert init_bolds == [subentry_actions["reconfigure"]], language
 
-    def test_yaml_files_have_no_duplicate_keys(self) -> None:
-        yaml_files = [
-            *sorted((REPO_ROOT / ".github").rglob("*.y*ml")),
-            *sorted(_COMPONENT_DIR.glob("*.y*ml")),
-        ]
-        assert yaml_files
-        for path in yaml_files:
+    def test_yaml_files_have_no_duplicate_keys(self, tmp_path: Path) -> None:
+        workflow_files = sorted((REPO_ROOT / ".github").rglob("*.y*ml"))
+        component_files = sorted(_COMPONENT_DIR.glob("*.y*ml"))
+        blueprint_files = sorted((REPO_ROOT / "blueprints").rglob("*.y*ml"))
+        assert workflow_files
+        assert component_files
+        assert blueprint_files
+        for path in (*workflow_files, *component_files):
             _assert_yaml_mapping_keys_unique(path)
+        for path in blueprint_files:
+            _assert_yaml_mapping_keys_unique(path, allow_ha_tags=True)
+
+        dup_blueprint = tmp_path / "duplicate_blueprint.yaml"
+        dup_blueprint.write_text(
+            "blueprint:\n"
+            "  name: Demo\n"
+            "  domain: automation\n"
+            "variables:\n"
+            "  target: !input target_units\n"
+            "  target: !input other_units\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(AssertionError, match="Duplicate YAML key 'target'"):
+            _assert_yaml_mapping_keys_unique(dup_blueprint, allow_ha_tags=True)
 
     def test_issues_define_either_description_or_fix_flow(self) -> None:
         strings = _load_json(_STRINGS)
