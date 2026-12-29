@@ -45,19 +45,17 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
    [H-15 Session 1](LIVE_GATEWAY_TESTS.md#h-15--side-by-side-app-parity-review-and-intensive-override-diagnosis)
    `v6.0.2` control test/bisect and read-only capture, then add the exact
    live-captured reproduction to `test_control_sequences.py` and fix.
-2. **Proactive CI (`S`–`M`):** `TD-24` (scheduled CI against Home Assistant
-   beta/dev) and `TD-28` (scheduled link check for docs and manufacturer
-   references).
-3. **App parity review (`M`, needs the user):** `TD-17` (side-by-side
+2. **App parity review (`M`, needs the user):** `TD-17` (side-by-side
    feature check against the official Meltem app; `H-15` checklist is ready in
    `LIVE_GATEWAY_TESTS.md`, best run together with the `TD-16` diagnosis).
-4. **Cross-repo alignment (`M` analysis):** `TD-18` (deep comparison with
+3. **Cross-repo alignment (`M` analysis):** `TD-18` (deep comparison with
    kraut-control; parallel read-only subagents, then consolidated `TD`
    entries in both repos, including porting the shipped Material 3 tokens and
    primitives to kraut-control `#53`).
-5. **HA Core compatibility & lower-priority hygiene (`S`–`M`):** `TD-12` (Home
-   Assistant `2027.1` frontend/API compatibility review once `2027.1` ships)
-   and `TD-05` (startup timings when user measurements are available).
+4. **HA Core compatibility & lower-priority hygiene (`S`–`M`):** `TD-12` (Home
+   Assistant `2027.1` frontend/API compatibility review once `2027.1` ships;
+   proactively monitored by `.github/workflows/ha-compat.yml`) and `TD-05`
+   (startup timings when user measurements are available).
 
 ---
 
@@ -76,8 +74,6 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | [`TD-16`](#td-16--intensive-ventilation-cannot-be-switched-off-quick-modes-have-no-effect) | Protocol / Writes | **Bug:** intensive cannot be switched off ("expected off, unit reports on"); `Low` shown as active but the unit keeps running at 80 m³/h | `S` + `M` | Medium | user report 2026-12-28; **did not occur in `v6.0.2`** (regression window `v6.0.2..main`); `HW-13` suspected |
 | [`TD-17`](#td-17--side-by-side-functional-review-against-the-official-meltem-app) | Review / Protocol | Side-by-side functional review against the official Meltem app (every app function ↔ registers ↔ HA state ↔ cards) | `M` | Low–Medium | user proposal 2026-12-28; feeds `TD-16`, `TD-07`/`TD-11`, `HW-13` |
 | [`TD-18`](#td-18--cross-repo-alignment-with-kraut-control-analysis-plan) | Cross-repo / Quality | Deep cross-repo alignment analysis with kraut-control (recent changes, code, tools, CI, tests, docs): bring both to the same high standard | `M` (analysis) + `L` (follow-ups) | Low (analysis) | user request 2026-12-28; plan only, not started; kraut-control `TD-47` |
-| [`TD-24`](#td-24--scheduled-ci-against-home-assistant-beta-and-dev) | CI / HA Core | Scheduled CI run against Home Assistant beta/dev (allowed to fail, opens an issue) | `S`–`M` | Low | both repos pin exactly `homeassistant==2026.12.3`; kraut-control `TD-53` |
-| [`TD-28`](#td-28--scheduled-link-check-for-docs-and-reference-sources) | Docs / CI | Scheduled link check for user docs and the manufacturer sources in `reference/` | `S` | Low | proposal 2026-12-28; kraut-control `TD-56` |
 
 ### UX Defects (`UX`)
 
@@ -635,13 +631,15 @@ Note (2026-12-28, shared developer tooling):
   `tools/check_changed` (`make check-changed`), the code-hygiene tests,
   screenshot capture (`tools/capture_screenshots.py`), release and changelog
   scripts, markdownlint/docs-lint configuration, and the shared CI building
-  blocks (including the scheduled HA beta/dev run, `TD-24`).
+  blocks (including the scheduled HA beta/dev and link-check workflows shipped
+  in meltem-ha, kraut-control `TD-53`/`TD-56`).
 - Options to compare: a shared dev package (e.g. a small Python package or Git
   submodule), a repository template (e.g. Copier) with periodic updates, or a
   drift-check script that flags diverging copies in CI.
 - Also consider the other mirrored cross-repo items as alignment inputs:
   kraut-control `TD-50` (visual regression, already shipped in meltem-ha),
-  `TD-25`/`TD-54` (security), kraut-control `TD-55` (WCAG 2.2 AA accessibility
+  kraut-control `TD-54`/`TD-57` (security & recorder footprint, already
+  shipped in meltem-ha), kraut-control `TD-55` (WCAG 2.2 AA accessibility
   suite, already shipped in meltem-ha), and `IDEAS.md #26`/`#62` (shared design
   tokens and primitives).
 
@@ -649,64 +647,6 @@ Next step:
 
 - Decide on the kraut-control audit branch (merge first or include), then
   start Phase 0/1.
-
-### TD-24 — Scheduled CI against Home Assistant beta and dev
-
-- **Priority:** medium · **Effort:** `S`–`M` · **Risk:** Low · **Status:** open (cross-repo proposal 2026-12-28; counterpart: kraut-control `TD-53`)
-- **Evidence:** `pyproject.toml` (`homeassistant==2026.12.3`, matching
-  `pytest-homeassistant` tag), `.github/workflows/ci.yml` (no `schedule`
-  trigger), `TD-12`
-
-Finding:
-
-- CI tests exactly one pinned Home Assistant version and only runs on pushes
-  and PRs. Breaking changes in HA (APIs, frontend contracts, deprecations
-  turned into errors) are only noticed after an HA release, as with the
-  reactive `TD-12` review.
-- Assessment (score `B+`): small effort; a few weeks of early warning per HA
-  release, and the same job can be shared with kraut-control.
-
-Proposal:
-
-1. A scheduled workflow (e.g. nightly or weekly) that installs the current HA
-   beta (and optionally `dev`) with the matching `pytest-homeassistant`,
-   then runs pytest, hassfest, and the frontend browser tests.
-2. The job may fail without blocking `main`; on failure it opens or updates
-   one tracking issue with the log excerpt.
-3. Keep the pinned version for normal CI; bump it deliberately after a green
-   beta run.
-
-Risks/costs: beta dependency resolution can break for unrelated reasons
-(noise); limit to one issue per HA version.
-
-### TD-28 — Scheduled link check for docs and reference sources
-
-- **Priority:** low · **Effort:** `S` · **Risk:** Low · **Status:** open (proposal 2026-12-28; counterpart: kraut-control `TD-56`)
-- **Evidence:** `docs/dev/reference/` (about 40 external links to Meltem
-  manuals, datasheets, and product pages), `docs/`, `README.md`,
-  `.github/workflows/` (no link check)
-
-Finding:
-
-- The manufacturer facts in `reference/` cite external PDFs and product
-  pages by URL. Manufacturer sites reorganize regularly, so sources rot
-  silently and the traceability of documented facts (filter intervals,
-  parameters, register semantics) degrades.
-- Assessment (score `B-`): small effort, protects the reference base that
-  `#17`, `#18`, and `TD-17` build on.
-
-Proposal:
-
-1. Scheduled link check (e.g. `lychee`) over `docs/` and `README.md`, opening
-   or updating one tracking issue on failures; no hard gate on `main`.
-2. For important manufacturer PDFs, note the retrieval date and document
-   version next to the link (already partly done in `reference/README.md`),
-   so a moved file can be re-found.
-3. Share the workflow with kraut-control (`TD-56`) or fold it into the
-   scheduled CI of `TD-24`.
-
-Risks/costs: false positives from bot protection or rate limits (allowlist,
-retries, cache).
 
 ---
 

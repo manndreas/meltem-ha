@@ -1,0 +1,74 @@
+name: Docs Link Check
+
+on:
+  schedule:
+    # Weekly on Monday at 05:37 UTC (non-blocking; never runs on push/PR).
+    - cron: "37 5 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: link-check-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check-links:
+    name: Check Documentation Links
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      report_b64: ${{ steps.pack.outputs.report_b64 }}
+      broken_count: ${{ steps.pack.outputs.broken_count }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check links in README.md and docs/
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          args: "--config .lychee.toml --format json --output lychee-report.json README.md docs"
+          fail: false
+          jobSummary: false
+          token: ${{ github.token }}
+
+      - name: Pack link-check report for reporting job
+        id: pack
+        if: ${{ always() }}
+        run: >-
+          python3 -m tools.scheduled_ci_helpers pack-link-report
+          --report-file lychee-report.json
+          --output-key report_b64
+
+  report:
+    name: Report Link Check Results
+    needs: check-links
+    if: ${{ always() }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Write summary and reconcile tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK_RESULT: ${{ needs.check-links.result }}
+          LINK_REPORT_B64: ${{ needs.check-links.outputs.report_b64 }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 -m tools.scheduled_ci_helpers report-link-check
