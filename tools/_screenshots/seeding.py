@@ -6,14 +6,16 @@ import asyncio
 import contextlib
 import json
 import math
+import re
 import shutil
 import sqlite3
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, TypedDict
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import aiohttp
@@ -41,8 +43,48 @@ DEMO_TIMEZONE: Final = "Europe/Berlin"
 DEMO_FIXED_NOW: Final = datetime(2026, 12, 19, 10, 0, 0, tzinfo=ZoneInfo(DEMO_TIMEZONE))
 DEMO_FIXED_NOW_UTC: Final = DEMO_FIXED_NOW.astimezone(UTC)
 
+_LOOPBACK_HOSTS: Final[frozenset[str]] = frozenset({"127.0.0.1", "::1", "localhost"})
+_MAX_ERROR_SNIPPET_CHARS: Final[int] = 400
+_BEARER_SECRET_RE: Final[re.Pattern[str]] = re.compile(r"(?i)\bBearer\s+[^\s\"'`,;)}\]]+")
+_KV_SECRET_RE: Final[re.Pattern[str]] = re.compile(
+    r"""(?i)(["']?(?<![A-Za-z0-9_])(?:access_token|refresh_token|auth_code|password|client_secret|api_key|token|secret)["']?\s*[:=]\s*["']?)([^"'\s,}\]]+)(["']?)"""
+)
+
+
+def _validate_base_url(base_url: str) -> str:
+    """Validate that ``base_url`` targets an HTTP(S) loopback host with no credentials or path."""
+    if any(ch in base_url for ch in ("\r", "\n", "\x00")):
+        raise ValueError(f"Base URL contains disallowed control characters: {base_url!r}")
+    parts = urlsplit(base_url)
+    if parts.scheme not in {"http", "https"}:
+        raise ValueError(f"Unsupported base URL scheme: {base_url!r}")
+    if parts.username is not None or parts.password is not None:
+        raise ValueError("Base URL must not embed credentials")
+    if parts.query or parts.fragment or parts.path not in {"", "/"}:
+        raise ValueError(f"Base URL must not include path, query, or fragment: {base_url!r}")
+    host = (parts.hostname or "").lower()
+    if host not in _LOOPBACK_HOSTS:
+        raise ValueError(f"Refusing non-loopback demo host {host!r}; expected loopback address")
+    # Accessing parts.port validates the numeric range 0..65535 when a port is specified.
+    port = parts.port
+    if port is not None and port <= 0:
+        raise ValueError(f"Invalid port in base URL: {base_url!r}")
+    return base_url.rstrip("/")
+
+
+def _redact_secrets(text: str, secrets: Sequence[str] = ()) -> str:
+    """Scrub known secret tokens and common credential patterns from error or log snippets."""
+    redacted = text
+    for secret in secrets:
+        if secret:
+            redacted = redacted.replace(secret, "[REDACTED]")
+    redacted = _BEARER_SECRET_RE.sub("Bearer [REDACTED]", redacted)
+    return _KV_SECRET_RE.sub(r"\1[REDACTED]\3", redacted)
+
+
 # Explicit offline components instead of default_config so local LAN discovery
 # (zeroconf/ssdp/dhcp/bluetooth) never leaks personal devices into screenshots.
+# Bind explicitly to 127.0.0.1 so the ephemeral demo instance is never exposed on the LAN.
 _DEMO_CONFIGURATION_YAML: Final = f"""\
 homeassistant:
   name: Meltem Demo
@@ -50,6 +92,7 @@ homeassistant:
   time_zone: {DEMO_TIMEZONE}
 
 http:
+  server_host: 127.0.0.1
   server_port: {HA_PORT}
 
 config:
@@ -85,10 +128,28 @@ class _DemoClient:
     """Persistent keep-alive HTTP and WebSocket client for the local demo HA instance."""
 
     session: aiohttp.ClientSession
-    token: str | None = None
-    _ws: aiohttp.ClientWebSocketResponse | None = None
+    token: str | None = field(default=None, repr=False)
+    base_url: str = field(default_factory=lambda: BASE_URL)
+    _ws: aiohttp.ClientWebSocketResponse | None = field(default=None, repr=False)
     _ws_id: int = 0
-    _ws_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    _ws_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
+    _secrets: list[str] = field(default_factory=list, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self.base_url = _validate_base_url(self.base_url)
+        if self.token:
+            self.register_secret(self.token)
+
+    def register_secret(self, secret: str | None) -> None:
+        """Track a secret value so error snippets never leak it."""
+        if secret and secret not in self._secrets:
+            self._secrets.append(secret)
+
+    def _redact(self, text: str) -> str:
+        secrets = list(self._secrets)
+        if self.token and self.token not in secrets:
+            secrets.append(self.token)
+        return _redact_secrets(text, secrets)
 
     async def close(self) -> None:
         ws = self._ws
@@ -107,23 +168,26 @@ class _DemoClient:
         auth_token = token if token is not None else self.token
         headers: dict[str, str] = {"Content-Type": "application/json"}
         if auth_token:
+            self.register_secret(auth_token)
             headers["Authorization"] = f"Bearer {auth_token}"
         async with self.session.request(
             method,
-            f"{BASE_URL}{path}",
+            f"{self.base_url}{path}",
             json=payload,
             headers=headers,
         ) as resp:
             body = await resp.text()
             if resp.status >= 400:
-                raise RuntimeError(f"HTTP {resp.status} on {method} {path}: {body}")
+                snippet = self._redact(body[:_MAX_ERROR_SNIPPET_CHARS])
+                raise RuntimeError(f"HTTP {resp.status} on {method} {path}: {snippet}")
             return json.loads(body) if body else {}
 
     async def post_form(self, path: str, form: dict[str, str]) -> Any:
-        async with self.session.post(f"{BASE_URL}{path}", data=form) as resp:
+        async with self.session.post(f"{self.base_url}{path}", data=form) as resp:
             body = await resp.text()
             if resp.status >= 400:
-                raise RuntimeError(f"HTTP {resp.status} on POST {path}: {body}")
+                snippet = self._redact(body[:_MAX_ERROR_SNIPPET_CHARS])
+                raise RuntimeError(f"HTTP {resp.status} on POST {path}: {snippet}")
             return json.loads(body) if body else {}
 
     async def _ensure_ws(self) -> aiohttp.ClientWebSocketResponse:
@@ -131,16 +195,18 @@ class _DemoClient:
             return self._ws
         if not self.token:
             raise RuntimeError("WS command requires an authenticated access token")
-        ws_url = BASE_URL.replace("http://", "ws://", 1) + "/api/websocket"
+        self.register_secret(self.token)
+        ws_scheme = "wss://" if self.base_url.startswith("https://") else "ws://"
+        ws_url = f"{ws_scheme}{self.base_url.split('://', 1)[1]}/api/websocket"
         ws = await self.session.ws_connect(ws_url)
         try:
             hello = await ws.receive_json(timeout=30.0)
             if hello.get("type") != "auth_required":
-                raise RuntimeError(f"Unexpected WS hello: {hello}")
+                raise RuntimeError(f"Unexpected WS hello: {self._redact(str(hello))}")
             await ws.send_json({"type": "auth", "access_token": self.token})
             auth_res = await ws.receive_json(timeout=30.0)
             if auth_res.get("type") != "auth_ok":
-                raise RuntimeError(f"WS auth failed: {auth_res}")
+                raise RuntimeError(f"WS auth failed: {self._redact(str(auth_res))}")
         except BaseException:
             await ws.close()
             raise
@@ -164,7 +230,8 @@ class _DemoClient:
                 await self.close()
                 raise
             if not msg.get("success"):
-                raise RuntimeError(f"WS command failed: {msg}")
+                snippet = self._redact(str(msg)[:_MAX_ERROR_SNIPPET_CHARS])
+                raise RuntimeError(f"WS command failed: {snippet}")
             return msg
 
 
@@ -225,15 +292,20 @@ async def _complete_onboarding(client: _DemoClient) -> dict[str, Any]:
         },
         token="",
     )
+    auth_code = str(user_resp["auth_code"])
+    client.register_secret(auth_code)
     tokens = await client.post_form(
         "/auth/token",
         {
             "grant_type": "authorization_code",
-            "code": user_resp["auth_code"],
+            "code": auth_code,
             "client_id": CLIENT_ID,
         },
     )
     client.token = str(tokens["access_token"])
+    client.register_secret(client.token)
+    if refresh_token := tokens.get("refresh_token"):
+        client.register_secret(str(refresh_token))
     await client.http_json("POST", "/api/onboarding/core_config", {})
     await client.http_json("POST", "/api/onboarding/analytics", {})
     await client.http_json(

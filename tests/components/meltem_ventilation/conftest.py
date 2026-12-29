@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -18,6 +19,15 @@ from custom_components.meltem_ventilation.modbus_client import MeltemModbusClien
 from custom_components.meltem_ventilation.units import unit_subentry_data
 
 from .common import TEST_PORT, TEST_STABLE_PORT
+
+
+@pytest.fixture
+def hass_config_dir(tmp_path: Path) -> str:
+    """Isolate Home Assistant's test config directory per test inside ``tmp_path``."""
+
+    config_dir = tmp_path / "ha_config"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    return str(config_dir)
 
 
 @pytest.fixture(name="skip_settle_delays")

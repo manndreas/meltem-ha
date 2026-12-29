@@ -1194,3 +1194,140 @@ class TestCaptureScreenshots:
         assert _screenshots._encode_webp_and_audit_worker is imaging._encode_webp_and_audit_worker
         with pytest.raises(AttributeError):
             _ = getattr(_screenshots, "does_not_exist_attr")
+
+    def test_seeded_config_binds_loopback_host(self, tmp_path: Path) -> None:
+        """Verify ephemeral demo Home Assistant binds explicitly to 127.0.0.1."""
+        from tools._screenshots import seeding
+
+        capture_screenshots._prepare_demo_dir(tmp_path)
+        config_text = (tmp_path / "configuration.yaml").read_text(encoding="utf-8")
+        assert "server_host: 127.0.0.1" in config_text
+        assert f"server_port: {seeding.HA_PORT}" in config_text
+
+    def test_validate_base_url_enforces_loopback_http_origin(self) -> None:
+        """Verify _validate_base_url accepts loopback HTTP(S) origins and rejects unsafe URLs."""
+        assert capture_screenshots._validate_base_url("http://127.0.0.1:18124") == (
+            "http://127.0.0.1:18124"
+        )
+        assert capture_screenshots._validate_base_url("http://127.0.0.1:18124/") == (
+            "http://127.0.0.1:18124"
+        )
+        assert capture_screenshots._validate_base_url("https://localhost:8123") == (
+            "https://localhost:8123"
+        )
+        assert capture_screenshots._validate_base_url("http://[::1]:18124/") == (
+            "http://[::1]:18124"
+        )
+
+        for bad_url, match in (
+            ("file:///etc/passwd", "Unsupported base URL scheme"),
+            ("ftp://127.0.0.1:18124", "Unsupported base URL scheme"),
+            ("http://user:pass@127.0.0.1:18124", "must not embed credentials"),
+            ("http://127.0.0.1:18124/api", "must not include path, query, or fragment"),
+            ("http://127.0.0.1:18124?foo=bar", "must not include path, query, or fragment"),
+            ("http://127.0.0.1:18124#frag", "must not include path, query, or fragment"),
+            ("http://example.com:8123", "Refusing non-loopback demo host"),
+            ("http://0.0.0.0:18124", "Refusing non-loopback demo host"),
+            ("http://127.0.0.1:0", "Invalid port"),
+            ("http://127.0.0.1:18124\r\n", "disallowed control characters"),
+        ):
+            with pytest.raises(ValueError, match=match):
+                capture_screenshots._validate_base_url(bad_url)
+
+        with pytest.raises(ValueError):
+            capture_screenshots._validate_base_url("http://127.0.0.1:99999")
+
+    async def test_redact_secrets_and_demo_client_error_scrubbing(self) -> None:
+        """Verify secret scrubbing across Bearer headers, key/value pairs, and client errors."""
+        from unittest.mock import MagicMock
+
+        raw = (
+            'Authorization: Bearer eyJ-secret-jwt, "access_token": "tok_abc", '
+            "refresh_token=ref_xyz, auth_code=code_999, password=demo-password-123, "
+            'token=raw_tok, "token_type": "Bearer", custom=my-explicit-secret'
+        )
+        redacted = capture_screenshots._redact_secrets(raw, ("my-explicit-secret",))
+        assert "eyJ-secret-jwt" not in redacted
+        assert "tok_abc" not in redacted
+        assert "ref_xyz" not in redacted
+        assert "code_999" not in redacted
+        assert "demo-password-123" not in redacted
+        assert "raw_tok" not in redacted
+        assert "my-explicit-secret" not in redacted
+        assert "Bearer [REDACTED]" in redacted
+        assert '"token_type": "Bearer"' in redacted
+
+        # _DemoClient validates base_url and redacts secrets in HTTP error responses.
+        with pytest.raises(ValueError, match="Refusing non-loopback demo host"):
+            capture_screenshots._DemoClient(session=MagicMock(), base_url="http://192.168.1.5:8123")
+
+        fake_resp = MagicMock()
+        fake_resp.status = 500
+        fake_resp.text = AsyncMock(
+            return_value='denied Bearer super-secret-jwt {"access_token":"tok123"} explicit-tok'
+        )
+
+        @asynccontextmanager
+        async def _fake_request(*_args: object, **_kwargs: object) -> AsyncIterator[object]:
+            yield fake_resp
+
+        fake_session = MagicMock()
+        fake_session.request = _fake_request
+        client = capture_screenshots._DemoClient(session=fake_session, token="explicit-tok")
+        with pytest.raises(RuntimeError) as exc_info:
+            await client.http_json("GET", "/api/states")
+        err_msg = str(exc_info.value)
+        assert "HTTP 500 on GET /api/states" in err_msg
+        assert "super-secret-jwt" not in err_msg
+        assert "tok123" not in err_msg
+        assert "explicit-tok" not in err_msg
+        assert "[REDACTED]" in err_msg
+
+    def test_log_tail_rejects_symlinks_bounds_read_to_64kib_and_redacts(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Verify symlink rejection (O_NOFOLLOW), 64 KiB tail cap, and redaction on log tail."""
+        # Non-regular path (directory) is ignored safely.
+        dir_log = tmp_path / "dir.log"
+        dir_log.mkdir()
+        capture_screenshots._print_hass_log_tail(dir_log, lines=10)
+        assert capsys.readouterr().err == ""
+
+        # Symlink target must never be read or overwritten.
+        if sys.platform != "win32":
+            secret_target = tmp_path / "outside-secret.log"
+            secret_target.write_text("sensitive-outside-line\n", encoding="utf-8")
+            linked_log = tmp_path / "linked.log"
+            linked_log.symlink_to(secret_target)
+
+            capture_screenshots._print_hass_log_tail(linked_log, lines=10)
+            assert capsys.readouterr().err == ""
+
+            with pytest.raises(ValueError, match="Refusing to follow symlink"):
+                capture_screenshots._open_log_file_safely(linked_log)
+            assert secret_target.read_text(encoding="utf-8") == "sensitive-outside-line\n"
+
+        # Log exceeding 64 KiB reads only the trailing 64 KiB window and redacts secrets.
+        large_log = tmp_path / "giant.log"
+        early_marker = "EARLY-SENTINEL-OUTSIDE-WINDOW"
+        padding = "x" * 70_000
+        tail_lines = (
+            f"{early_marker}\n"
+            f"{padding}\n"
+            "tail-auth Bearer jwt-leak-token-123\n"
+            'tail-kv "password": "demo-password-123"\n'
+            "tail-final-ok\n"
+        )
+        large_log.write_text(tail_lines, encoding="utf-8")
+        assert large_log.stat().st_size > 64 * 1024
+
+        # Verify default 80-line positional/keyword signature and bounded read.
+        capture_screenshots._print_hass_log_tail(large_log)
+        err = capsys.readouterr().err
+        assert "--- Last 80 lines of giant.log ---" in err
+        assert early_marker not in err
+        assert "jwt-leak-token-123" not in err
+        assert "demo-password-123" not in err
+        assert "tail-auth Bearer [REDACTED]" in err
+        assert 'tail-kv "password": "[REDACTED]"' in err
+        assert "tail-final-ok" in err

@@ -17,6 +17,7 @@ import {
   MV_CARD_CHROME_STYLES,
   MV_CHIP_STYLES,
   MV_SEGMENTED_STYLES,
+  MV_SELECT_STYLES,
   MV_TOKENS,
 } from "../../styles/tokens.ts";
 import type { ClimateHistoryMetaPayload, HassEntities, HomeAssistant } from "../../types.ts";
@@ -76,7 +77,7 @@ import {
 } from "./climate-chart-plot.ts";
 import { ChartScrubController } from "./climate-chart-scrub.ts";
 import { ChartSeriesController } from "./climate-chart-series.ts";
-import { CLIMATE_CHART_STYLES, MV_SELECT_STYLES } from "./climate-chart-styles.ts";
+import { CLIMATE_CHART_STYLES } from "./climate-chart-styles.ts";
 
 const _RANGES: readonly MeltemChartRange[] = ["6h", "24h", "7d", "30d"];
 const _VALID_METRICS: ReadonlySet<string> = new Set<MeltemChartMetric>([

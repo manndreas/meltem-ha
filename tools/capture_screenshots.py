@@ -11,14 +11,15 @@ import json
 import math
 import os
 import re
+import stat
 import sys
 import tempfile
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, TextIO
 
 import aiohttp
 
@@ -66,9 +67,11 @@ from tools._screenshots.seeding import (
     _DemoClient,
     _DemoMetadata,
     _prepare_demo_dir,
+    _redact_secrets,
     _required_initial_entity_counts,
     _required_post_config_entity_counts,
     _seed_recorder_history,
+    _validate_base_url,
     _wait_for_ha,
     _wait_for_populated_entities,
     build_fixture_history_curves,
@@ -92,6 +95,8 @@ VIEWPORT_INTEGRATION: Final = {"width": 1200, "height": 1800}
 VIEWPORT_DIALOG: Final = {"width": 1000, "height": 740}
 MEASURE_HEIGHT: Final = 2800
 BOTTOM_PADDING_PX: Final = 24
+_MAX_LOG_TAIL_BYTES: Final = 64 * 1024
+_FILE_MODE_PRIVATE: Final = 0o600
 
 RESPONSIVE_BREAKPOINTS: Final[tuple[tuple[str, int], ...]] = (
     ("mobile-360", 360),
@@ -155,9 +160,11 @@ __all__ = [
     "_encode_webp_and_audit_worker",
     "_optimize_screenshots",
     "_prepare_demo_dir",
+    "_redact_secrets",
     "_reoptimize_webp_and_audit_worker",
     "_report_optimization_and_audit",
     "_seed_recorder_history",
+    "_validate_base_url",
     "_wait_for_ha",
     "_wait_for_populated_entities",
     "build_fixture_history_curves",
@@ -519,10 +526,11 @@ def _resolve_breakpoints(raw: str | None) -> tuple[tuple[str, int], ...]:
 async def _inject_auth(
     context: BrowserContext, tokens: dict[str, Any], *, dark: bool = False
 ) -> None:
+    base_url = _validate_base_url(BASE_URL)
     hass_tokens = json.dumps(
         {
-            "hassUrl": BASE_URL,
-            "clientId": CLIENT_ID,
+            "hassUrl": base_url,
+            "clientId": f"{base_url}/",
             "expires": int(DEMO_FIXED_NOW_UTC.timestamp() * 1000) + 1800_000,
             "access_token": tokens["access_token"],
             "refresh_token": tokens["refresh_token"],
@@ -1117,11 +1125,83 @@ async def _capture_responsive_views(
     )
 
 
-def _print_hass_log_tail(log_path: Path, *, lines: int = 50) -> None:
-    """Print the last ``lines`` lines of the demo HA log to stderr when non-empty."""
-    if lines <= 0 or not log_path.is_file():
-        return
-    tail = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-lines:]
+def _open_log_file_safely(log_path: Path) -> TextIO:
+    """Create or truncate a private regular log file without following symlinks."""
+    try:
+        st = log_path.lstat()
+    except FileNotFoundError:
+        st = None
+    if st is not None:
+        if stat.S_ISLNK(st.st_mode):
+            raise ValueError(f"Refusing to follow symlink: {log_path}")
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"Expected regular file: {log_path}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(log_path, flags, _FILE_MODE_PRIVATE)
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, _FILE_MODE_PRIVATE)
+        return os.fdopen(fd, "w", encoding="utf-8")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _read_log_tail(
+    log_path: Path,
+    *,
+    lines: int = 80,
+    max_bytes: int = _MAX_LOG_TAIL_BYTES,
+    secrets: Sequence[str] = (),
+) -> list[str]:
+    """Read at most the trailing ``max_bytes`` of a regular log file and redact secrets."""
+    if lines <= 0 or max_bytes <= 0:
+        return []
+    try:
+        lst = log_path.lstat()
+    except OSError:
+        return []
+    if stat.S_ISLNK(lst.st_mode) or not stat.S_ISREG(lst.st_mode):
+        return []
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(log_path, flags)
+    except OSError:
+        return []
+    try:
+        st = os.fstat(fd)
+    except OSError:
+        os.close(fd)
+        return []
+    if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
+        return []
+    start = max(0, st.st_size - max_bytes)
+    try:
+        fh = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    try:
+        with fh:
+            if start:
+                fh.seek(start)
+            raw = fh.read(max_bytes)
+    except OSError:
+        return []
+    text = _redact_secrets(raw.decode("utf-8", errors="replace"), secrets)
+    return text.splitlines()[-lines:]
+
+
+def _print_hass_log_tail(
+    log_path: Path,
+    lines: int = 80,
+    *,
+    max_bytes: int = _MAX_LOG_TAIL_BYTES,
+    secrets: Sequence[str] = (),
+) -> None:
+    """Print the last ``lines`` redacted lines of a bounded demo HA log tail to stderr."""
+    tail = _read_log_tail(log_path, lines=lines, max_bytes=max_bytes, secrets=secrets)
     if tail:
         print(f"--- Last {lines} lines of {log_path.name} ---", file=sys.stderr)
         print("\n".join(tail), file=sys.stderr)
@@ -1368,7 +1448,7 @@ async def _run_demo_session(
         env = os.environ.copy()
         env["PYTHONUNBUFFERED"] = "1"
         hass_log_path = demo_dir / "capture-hass.log"
-        with hass_log_path.open("w", encoding="utf-8") as hass_log:
+        with _open_log_file_safely(hass_log_path) as hass_log:
             proc = await asyncio.create_subprocess_exec(
                 sys.executable,
                 "-m",
