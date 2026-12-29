@@ -1369,7 +1369,7 @@ async def test_filter_maintenance_and_system_health_ws_contracts(hass: HomeAssis
                 CONF_NETWORK_PORT: port,
             },
         )
-        payload = build_system_health_response(hass, language="en")
+        payload = build_system_health_response(hass, language="en", is_admin=True)
         assert payload["gateway"] is not None
         assert payload["gateway"]["connection_type"] == label
         assert payload["gateway"]["last_job_error"] is not None

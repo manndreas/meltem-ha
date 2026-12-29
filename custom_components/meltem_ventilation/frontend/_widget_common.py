@@ -38,7 +38,7 @@ from ..const import (
     PRESET_MODE_INTENSIVE,
     VOC_PROFILES,
 )
-from ..diagnostics import connection_secret, redact_error
+from ..diagnostics import SecretTarget, connection_secrets, redact_error
 from ..environment import (
     dehumidification_possible,
     room_heat_loss_power,
@@ -435,11 +435,11 @@ def resolve_room(
     return None
 
 
-def entry_secret(hass: HomeAssistant, entry_id: str) -> str:
-    """Return the connection secret used to redact sensitive details for ``entry_id``."""
+def entry_secret(hass: HomeAssistant, entry_id: str) -> tuple[str, ...]:
+    """Return the connection secrets used to redact sensitive details for ``entry_id``."""
 
     entry = hass.config_entries.async_get_entry(entry_id)
-    return connection_secret(entry.data) if entry is not None else ""
+    return connection_secrets(entry.data) if entry is not None else ()
 
 
 def state_float(
@@ -767,9 +767,9 @@ def write_status_detail(
     status: WriteStatusKind,
     *,
     lang: str,
-    secret: str,
+    secret: SecretTarget,
     unit: str = "",
-    include_errors: bool = True,
+    include_errors: bool = False,
 ) -> str | None:
     """Format a user-facing, redacted write confirmation detail string."""
 
@@ -805,8 +805,8 @@ def latest_write_status(
     room_key: str,
     *,
     lang: str,
-    include_errors: bool = True,
-    secret: str | None = None,
+    include_errors: bool = False,
+    secret: SecretTarget | None = None,
 ) -> tuple[WriteStatusKind | None, str | None, str | None]:
     """Return the highest-priority active write status across control keys for one room."""
 
@@ -851,9 +851,9 @@ def setting_write_status(
     write_key: str,
     *,
     lang: str,
-    secret: str,
+    secret: SecretTarget,
     unit: str = "",
-    include_errors: bool = True,
+    include_errors: bool = False,
 ) -> tuple[WriteStatusKind | None, str | None]:
     """Return the active write status and detail for one setting write key."""
 

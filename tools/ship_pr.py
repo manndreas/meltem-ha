@@ -27,6 +27,13 @@ class _CommandError(RuntimeError):
         self.returncode = returncode
 
 
+class ShipPRError(_CommandError):
+    """Error raised when branch validation or PR shipping preconditions fail."""
+
+    def __init__(self, message: str, *, returncode: int = _EXIT_USAGE) -> None:
+        super().__init__(message, returncode=returncode)
+
+
 @dataclass(frozen=True, slots=True)
 class _ShipOptions:
     """Validated CLI options for shipping a topic branch."""
@@ -162,6 +169,10 @@ def _require_topic_branch() -> str | None:
             file=sys.stderr,
         )
         return None
+    if branch.startswith("-"):
+        raise ShipPRError(
+            f"Refusing to ship from option-like branch '{branch}'. Rename the branch first."
+        )
     if branch in _PROTECTED_BRANCHES or branch == _origin_default_branch():
         print(
             f"ERROR: Refusing to ship from '{branch}'. Create a topic branch first.",
@@ -242,7 +253,10 @@ def _run_local_checks(options: _ShipOptions) -> int:
 
 
 def _push_and_open_pr(branch: str, options: _ShipOptions) -> int:
-    rc = _run(["git", "push", "-u", "origin", branch], dry_run=options.dry_run)
+    rc = _run(
+        ["git", "push", "-u", "origin", "--", f"refs/heads/{branch}"],
+        dry_run=options.dry_run,
+    )
     if rc != 0:
         return rc
     rc = _ensure_pr(options.title, options.body, dry_run=options.dry_run)

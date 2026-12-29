@@ -556,7 +556,7 @@ export interface MenuPanelOptions {
 function _normalizeSafeMenuHref(raw: string | null | undefined): string | null {
   if (typeof raw !== "string" || _EXT_URL_CONTROL_RE.test(raw)) return null;
   const trimmed = raw.trim();
-  if (!trimmed) return null;
+  if (!trimmed || trimmed.includes("\\")) return null;
   if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return trimmed;
   return _normalizeSafeExternalUrl(trimmed);
 }
@@ -606,11 +606,13 @@ export function renderMenuPanel(opts: MenuPanelOptions): TemplateResult | typeof
         `;
         const safeHref = _normalizeSafeMenuHref(entry.href);
         if (safeHref && !entry.disabled) {
+          const isExternal = !safeHref.startsWith("/");
           return html`
             <a
               class=${itemClasses.join(" ")}
               role=${itemRole}
               href=${safeHref}
+              rel=${isExternal ? "noopener noreferrer" : nothing}
               aria-checked=${isCheckable ? (entry.active ? "true" : "false") : nothing}
               @click=${entry.onSelect ?? nothing}
             >
@@ -683,7 +685,7 @@ export interface ExternalLinkOptions {
 function _normalizeSafeExternalUrl(raw: unknown): string | null {
   if (typeof raw !== "string" || _EXT_URL_CONTROL_RE.test(raw)) return null;
   const trimmed = raw.trim();
-  if (!trimmed) return null;
+  if (!trimmed || trimmed.includes("\\")) return null;
   let parsed: URL;
   try {
     parsed = new URL(trimmed);

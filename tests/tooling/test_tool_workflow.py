@@ -635,6 +635,20 @@ class TestShipPrTool:
             assert ship_pr.main(["--skip-check"]) == 2
         assert "Refusing to ship from 'develop'" in capsys.readouterr().err
 
+    @pytest.mark.parametrize("branch", ["-evil", "--delete"])
+    def test_refuses_option_like_branch_names(
+        self, branch: str, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with (
+            patch.object(ship_pr, "_current_branch", return_value=branch),
+            patch.object(ship_pr, "_run") as mock_run,
+        ):
+            with pytest.raises(ship_pr.ShipPRError, match="option-like branch"):
+                ship_pr._require_topic_branch()
+            assert ship_pr.main(["--skip-check"]) == 2
+            mock_run.assert_not_called()
+        assert f"Refusing to ship from option-like branch '{branch}'" in capsys.readouterr().err
+
     def test_refuses_dirty_tree_without_commit_flag(
         self, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -689,7 +703,7 @@ class TestShipPrTool:
         assert cmds == [
             ["make", "sync"],
             ["make", "check-ai"],
-            ["git", "push", "-u", "origin", "feat/demo"],
+            ["git", "push", "-u", "origin", "--", "refs/heads/feat/demo"],
         ]
 
         cmds.clear()
@@ -749,7 +763,7 @@ class TestShipPrTool:
         assert "[dry-run] make check-full" in out
         assert "[dry-run] git add -A" in out
         assert "[dry-run] git commit -m 'feat: demo'" in out
-        assert "[dry-run] git push -u origin feat/demo" in out
+        assert "[dry-run] git push -u origin -- refs/heads/feat/demo" in out
         assert "[dry-run] gh pr create --title 'Demo PR' --body 'Body text'" in out
         assert "gh pr merge" not in out
 
@@ -783,7 +797,7 @@ class TestShipPrTool:
             assert ship_pr.main([]) == 0
         assert cmds == [
             ["make", "check-ai"],
-            ["git", "push", "-u", "origin", "feat/demo"],
+            ["git", "push", "-u", "origin", "--", "refs/heads/feat/demo"],
             ["gh", "pr", "merge", "--auto", "--squash"],
         ]
         assert f"Using existing open PR: {pr_url}" in capsys.readouterr().out
@@ -798,7 +812,7 @@ class TestShipPrTool:
         ):
             assert ship_pr.main(["--skip-check", "--body", "Updated body"]) == 0
         assert cmds == [
-            ["git", "push", "-u", "origin", "feat/demo"],
+            ["git", "push", "-u", "origin", "--", "refs/heads/feat/demo"],
             ["gh", "pr", "edit", pr_url, "--body", "Updated body"],
             ["gh", "pr", "merge", "--auto", "--squash"],
         ]
@@ -813,7 +827,7 @@ class TestShipPrTool:
         ):
             assert ship_pr.main(["--skip-check", "--title", "Only updated title"]) == 0
         assert cmds == [
-            ["git", "push", "-u", "origin", "feat/demo"],
+            ["git", "push", "-u", "origin", "--", "refs/heads/feat/demo"],
             ["gh", "pr", "edit", pr_url, "--title", "Only updated title"],
             ["gh", "pr", "merge", "--auto", "--squash"],
         ]
@@ -828,7 +842,7 @@ class TestShipPrTool:
         ):
             assert ship_pr.main(["--skip-check", "--title", "New title", "--body", ""]) == 0
         assert cmds == [
-            ["git", "push", "-u", "origin", "feat/demo"],
+            ["git", "push", "-u", "origin", "--", "refs/heads/feat/demo"],
             ["gh", "pr", "edit", pr_url, "--title", "New title", "--body", ""],
             ["gh", "pr", "merge", "--auto", "--squash"],
         ]
@@ -850,7 +864,7 @@ class TestShipPrTool:
         ):
             assert ship_pr.main(["--skip-check", "--body", "Updated"]) == 4
         assert cmds == [
-            ["git", "push", "-u", "origin", "feat/demo"],
+            ["git", "push", "-u", "origin", "--", "refs/heads/feat/demo"],
             ["gh", "pr", "edit", pr_url, "--body", "Updated"],
         ]
 
@@ -875,7 +889,7 @@ class TestShipPrTool:
             assert ship_pr.main(["--skip-check", "--commit", "feat: clean"]) == 0
             assert "Working tree is clean; skipping commit." in capsys.readouterr().out
             assert cmds == [
-                ["git", "push", "-u", "origin", "feat/new"],
+                ["git", "push", "-u", "origin", "--", "refs/heads/feat/new"],
                 ["gh", "pr", "create", "--fill"],
                 ["gh", "pr", "merge", "--auto", "--squash"],
             ]
@@ -883,21 +897,21 @@ class TestShipPrTool:
             cmds.clear()
             assert ship_pr.main(["--skip-check", "--title", "Only title", "--no-auto-merge"]) == 0
             assert cmds == [
-                ["git", "push", "-u", "origin", "feat/new"],
+                ["git", "push", "-u", "origin", "--", "refs/heads/feat/new"],
                 ["gh", "pr", "create", "--fill", "--title", "Only title"],
             ]
 
             cmds.clear()
             assert ship_pr.main(["--skip-check", "--body", "Only body", "--no-auto-merge"]) == 0
             assert cmds == [
-                ["git", "push", "-u", "origin", "feat/new"],
+                ["git", "push", "-u", "origin", "--", "refs/heads/feat/new"],
                 ["gh", "pr", "create", "--fill", "--body", "Only body"],
             ]
 
             cmds.clear()
             assert ship_pr.main(["--skip-check", "--body", "", "--no-auto-merge"]) == 0
             assert cmds == [
-                ["git", "push", "-u", "origin", "feat/new"],
+                ["git", "push", "-u", "origin", "--", "refs/heads/feat/new"],
                 ["gh", "pr", "create", "--fill", "--body", ""],
             ]
 
@@ -909,7 +923,7 @@ class TestShipPrTool:
                 == 0
             )
             assert cmds == [
-                ["git", "push", "-u", "origin", "feat/new"],
+                ["git", "push", "-u", "origin", "--", "refs/heads/feat/new"],
                 ["gh", "pr", "create", "--title", "Explicit", "--body", ""],
             ]
 

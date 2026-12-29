@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
+import logging
 import re
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,12 +18,13 @@ import probatio as vol
 import pytest
 from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER
 from homeassistant.components import frontend as ha_frontend
+from homeassistant.components.diagnostics import REDACTED
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.lovelace.const import LOVELACE_DATA
 from homeassistant.components.websocket_api.const import DOMAIN as WS_DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID
-from homeassistant.core import Context, HomeAssistant
-from homeassistant.exceptions import Unauthorized
+from homeassistant.const import ATTR_ENTITY_ID, EVENT_STATE_CHANGED
+from homeassistant.core import Context, Event, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import DATA_DISPATCHER
@@ -40,18 +43,28 @@ from custom_components.meltem_ventilation.const import (
     CONNECTION_MODBUS_TCP,
     CONNECTION_RTU_OVER_TCP,
     CONNECTION_SERIAL,
+    DIRECTION_SUPPLY,
     DOMAIN,
     OPERATION_MODE_HUMIDITY_CONTROL,
 )
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
 from custom_components.meltem_ventilation.device import MeltemGateway
-from custom_components.meltem_ventilation.diagnostics import async_get_config_entry_diagnostics
+from custom_components.meltem_ventilation.diagnostics import (
+    async_get_config_entry_diagnostics,
+    connection_secrets,
+    redact_error,
+)
 from custom_components.meltem_ventilation.frontend import (
     async_notify_frontend_update,
     async_sync_sidebar_dashboard,
     subscriptions,
 )
 from custom_components.meltem_ventilation.frontend import panel as frontend_panel
+from custom_components.meltem_ventilation.frontend._widget_common import (
+    latest_write_status,
+    setting_write_status,
+    write_status_detail,
+)
 from custom_components.meltem_ventilation.frontend.const import (
     DASHBOARD_URL_PATH,
     FRONTEND_CHUNKS_STATIC_URL,
@@ -64,6 +77,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
     WS_TYPE_ROOM_OVERVIEW,
+    WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
     WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
     WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
     WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
@@ -110,10 +124,12 @@ from custom_components.meltem_ventilation.services import (
     SERVICE_SET_AIRFLOW,
     SERVICE_SET_CROSS_VENTILATION,
 )
+from custom_components.meltem_ventilation.system_health import system_health_info
 from custom_components.meltem_ventilation.units import unit_subentry_data
 from custom_components.meltem_ventilation.write_confirmation import WriteConfirmations
 from tests._paths import REPO_ROOT
 
+from ._coordinator_test_helpers import build_coordinator
 from ._frontend_helpers import (
     FakeWsConnection,
     attach_loaded_entry,
@@ -612,6 +628,131 @@ class TestWebSocketSecuritySurface:
             assert "/config/" not in serialized, cmd
             assert "Fatal" not in serialized, cmd
 
+    def test_widget_command_specs_match_builder_admin_signatures_and_fail_closed(self) -> None:
+        for spec in WIDGET_COMMAND_SPECS:
+            params = inspect.signature(spec.builder).parameters
+            assert ("is_admin" in params) == spec.pass_is_admin, spec.ws_type
+            if spec.pass_is_admin:
+                assert params["is_admin"].default is False, (
+                    f"{spec.builder.__name__} must default to fail-closed is_admin=False"
+                )
+
+        for helper in (write_status_detail, latest_write_status, setting_write_status):
+            params = inspect.signature(helper).parameters
+            assert params["include_errors"].default is False, (
+                f"{helper.__name__} must default to fail-closed include_errors=False"
+            )
+
+    async def test_per_connection_ws_subscription_cap_enforced_and_reclaimed(
+        self, hass: HomeAssistant
+    ) -> None:
+        class _ErrorCapturingWsConnection(FakeWsConnection):
+            def __init__(self, *, fail_send: bool = False, is_admin: bool = True) -> None:
+                super().__init__(fail_send=fail_send, is_admin=is_admin)
+                self.errors: list[tuple[int, str, str]] = []
+
+            def send_error(self, msg_id: int, code: str, message: str) -> None:
+                self.errors.append((msg_id, code, message))
+
+        class _SlottedWsConnection:
+            """Emulates Home Assistant ActiveConnection (__slots__ without __weakref__)."""
+
+            __slots__ = ("errors", "events", "results", "subscriptions", "user")
+
+            def __init__(self) -> None:
+                self.subscriptions: dict[int, Callable[[], None]] = {}
+                self.results: list[tuple[int, Any]] = []
+                self.events: list[tuple[int, Any]] = []
+                self.errors: list[tuple[int, str, str]] = []
+                self.user: Any = SimpleNamespace(is_admin=False)
+
+            def send_result(self, msg_id: int, result: Any = None) -> None:
+                self.results.append((msg_id, result))
+
+            def send_message(self, message: Mapping[str, Any]) -> None:
+                self.events.append((message["id"], message["event"]))
+
+            def send_error(self, msg_id: int, code: str, message: str) -> None:
+                self.errors.append((msg_id, code, message))
+
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        attach_loaded_entry(
+            hass,
+            rooms=[living],
+            states={"slave_2": RoomState(supply_air_flow=40, extract_air_flow=40)},
+            transport_diag={"seconds_since_any_answer": 1.0},
+        )
+        register_ws_commands(hass)
+        sub_handler, _schema = hass.data[WS_DOMAIN][WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW]
+
+        cap = subscriptions.MAX_SUBSCRIPTIONS_PER_CONNECTION
+        assert cap == 64
+
+        for conn in (_ErrorCapturingWsConnection(is_admin=False), _SlottedWsConnection()):
+            unsubs: list[Callable[[], None]] = []
+            for msg_id in range(1, cap + 1):
+                sub_handler(
+                    hass,
+                    conn,
+                    {"id": msg_id, "type": WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW},
+                )
+                assert msg_id in conn.subscriptions
+                unsubs.append(conn.subscriptions[msg_id])
+
+            assert len(conn.errors) == 0
+            dispatcher_before = len(
+                hass.data.get(DATA_DISPATCHER, {}).get(SIGNAL_FRONTEND_UPDATE, ())
+            )
+
+            # 65th subscription on the same connection is rejected without adding listeners.
+            sub_handler(
+                hass,
+                conn,
+                {"id": cap + 1, "type": WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW},
+            )
+            assert cap + 1 not in conn.subscriptions
+            assert len(conn.errors) == 1
+            assert conn.errors[-1] == (
+                cap + 1,
+                "too_many_subscriptions",
+                "Maximum Meltem subscriptions per connection reached",
+            )
+            assert (
+                len(hass.data.get(DATA_DISPATCHER, {}).get(SIGNAL_FRONTEND_UPDATE, ()))
+                == dispatcher_before
+            )
+
+            # A separate connection can still subscribe independently.
+            other_conn = _ErrorCapturingWsConnection(is_admin=False)
+            sub_handler(hass, other_conn, {"id": 1, "type": WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW})
+            assert 1 in other_conn.subscriptions
+            assert not other_conn.errors
+            other_conn.subscriptions[1]()
+
+            # Unsubscribing one slot (even idempotently twice) frees exactly one slot.
+            unsubs[0]()
+            unsubs[0]()
+            sub_handler(
+                hass,
+                conn,
+                {"id": cap + 2, "type": WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW},
+            )
+            assert cap + 2 in conn.subscriptions
+            assert len(conn.errors) == 1
+
+            # Clean up every subscription and verify zero leaked tracker/dispatcher state.
+            conn.subscriptions[cap + 2]()
+            for unsub in unsubs[1:]:
+                unsub()
+
+        # A failed initial send must roll back its subscription count slot cleanly.
+        failing_conn = _ErrorCapturingWsConnection(fail_send=True, is_admin=False)
+        with pytest.raises(RuntimeError, match="socket closed"):
+            sub_handler(hass, failing_conn, {"id": 1, "type": WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW})
+        assert subscriptions._active_subscription_count(cast(Any, failing_conn)) == 0
+        assert not subscriptions._ACTIVE_SUBSCRIPTIONS_BY_ID
+        assert SIGNAL_FRONTEND_UPDATE not in hass.data.get(DATA_DISPATCHER, {})
+
 
 class TestAuthorizationAndServiceHardening:
     async def test_non_admin_blocked_on_config_numbers_reset_button_and_export_while_admin_and_automation_allowed(
@@ -670,90 +811,134 @@ class TestAuthorizationAndServiceHardening:
         cumulative.record_request("success")
         assert cumulative.request_attempts == 1
 
-        # Non-admin and unknown authenticated users are rejected with Unauthorized.
-        for blocked_ctx in (regular_ctx, unknown_ctx):
-            with pytest.raises(Unauthorized):
+        # Non-admin and unknown authenticated users are rejected with Unauthorized
+        # and must not mutate button state or emit state_changed events.
+        reset_state_before = hass.states.get(reset_ent_id)
+        assert reset_state_before is not None
+        reset_events: list[Event[Any]] = []
+
+        def _record_reset_event(event: Event[Any]) -> None:
+            if event.data.get("entity_id") == reset_ent_id:
+                reset_events.append(event)
+
+        unsub_reset_events = hass.bus.async_listen(EVENT_STATE_CHANGED, _record_reset_event)
+        try:
+            for blocked_ctx in (regular_ctx, unknown_ctx):
+                with pytest.raises(Unauthorized):
+                    await hass.services.async_call(
+                        "number",
+                        "set_value",
+                        {ATTR_ENTITY_ID: control_ent_id, "value": 30},
+                        blocking=True,
+                        context=blocked_ctx,
+                    )
+                with pytest.raises(Unauthorized):
+                    await hass.services.async_call(
+                        "number",
+                        "set_value",
+                        {ATTR_ENTITY_ID: ext_ent_id, "value": 60},
+                        blocking=True,
+                        context=blocked_ctx,
+                    )
+                with pytest.raises(Unauthorized):
+                    await hass.services.async_call(
+                        "button",
+                        "press",
+                        {ATTR_ENTITY_ID: reset_ent_id},
+                        blocking=True,
+                        context=blocked_ctx,
+                    )
+                with pytest.raises(Unauthorized):
+                    await hass.services.async_call(
+                        DOMAIN,
+                        SERVICE_EXPORT_DASHBOARD_CONFIG,
+                        {ATTR_FORMAT: "yaml"},
+                        blocking=True,
+                        return_response=True,
+                        context=blocked_ctx,
+                    )
+
+            await hass.async_block_till_done()
+            reset_state_after_blocked = hass.states.get(reset_ent_id)
+            assert reset_state_after_blocked is not None
+            assert reset_state_after_blocked.state == reset_state_before.state
+            assert reset_events == []
+
+            mocks["write_control"].assert_not_awaited()
+            mocks["write_external"].assert_not_awaited()
+            assert cumulative.request_attempts == 1
+
+            # Admin users and automations (user_id=None) are permitted on all admin-gated actions
+            # and DO update button state and emit state_changed events.
+            for allowed_ctx in (admin_ctx, auto_ctx):
+                mocks["write_control"].reset_mock()
+                mocks["write_external"].reset_mock()
+                cumulative.record_request("success")
+                assert cumulative.request_attempts >= 1
+                events_before = len(reset_events)
+
                 await hass.services.async_call(
                     "number",
                     "set_value",
                     {ATTR_ENTITY_ID: control_ent_id, "value": 30},
                     blocking=True,
-                    context=blocked_ctx,
+                    context=allowed_ctx,
                 )
-            with pytest.raises(Unauthorized):
+                mocks["write_control"].assert_awaited_once()
+
                 await hass.services.async_call(
                     "number",
                     "set_value",
                     {ATTR_ENTITY_ID: ext_ent_id, "value": 60},
                     blocking=True,
-                    context=blocked_ctx,
+                    context=allowed_ctx,
                 )
+                mocks["write_external"].assert_awaited_once()
+
+                await hass.services.async_call(
+                    "button",
+                    "press",
+                    {ATTR_ENTITY_ID: reset_ent_id},
+                    blocking=True,
+                    context=allowed_ctx,
+                )
+                await hass.async_block_till_done()
+                assert cumulative.request_attempts == 0
+                assert len(reset_events) == events_before + 1
+                updated_state = hass.states.get(reset_ent_id)
+                assert updated_state is not None
+                assert updated_state.state != "unknown"
+
+                exported = await hass.services.async_call(
+                    DOMAIN,
+                    SERVICE_EXPORT_DASHBOARD_CONFIG,
+                    {ATTR_FORMAT: "json"},
+                    blocking=True,
+                    return_response=True,
+                    context=allowed_ctx,
+                )
+                assert isinstance(exported, dict)
+                assert exported["format"] == "json"
+
+            # A subsequent non-admin press after an authorized press preserves the authorized state.
+            authorized_state = hass.states.get(reset_ent_id)
+            assert authorized_state is not None
+            events_after_allowed = len(reset_events)
             with pytest.raises(Unauthorized):
                 await hass.services.async_call(
                     "button",
                     "press",
                     {ATTR_ENTITY_ID: reset_ent_id},
                     blocking=True,
-                    context=blocked_ctx,
+                    context=regular_ctx,
                 )
-            with pytest.raises(Unauthorized):
-                await hass.services.async_call(
-                    DOMAIN,
-                    SERVICE_EXPORT_DASHBOARD_CONFIG,
-                    {ATTR_FORMAT: "yaml"},
-                    blocking=True,
-                    return_response=True,
-                    context=blocked_ctx,
-                )
-
-        mocks["write_control"].assert_not_awaited()
-        mocks["write_external"].assert_not_awaited()
-        assert cumulative.request_attempts == 1
-
-        # Admin users and automations (user_id=None) are permitted on all admin-gated actions.
-        for allowed_ctx in (admin_ctx, auto_ctx):
-            mocks["write_control"].reset_mock()
-            mocks["write_external"].reset_mock()
-            cumulative.record_request("success")
-            assert cumulative.request_attempts >= 1
-
-            await hass.services.async_call(
-                "number",
-                "set_value",
-                {ATTR_ENTITY_ID: control_ent_id, "value": 30},
-                blocking=True,
-                context=allowed_ctx,
-            )
-            mocks["write_control"].assert_awaited_once()
-
-            await hass.services.async_call(
-                "number",
-                "set_value",
-                {ATTR_ENTITY_ID: ext_ent_id, "value": 60},
-                blocking=True,
-                context=allowed_ctx,
-            )
-            mocks["write_external"].assert_awaited_once()
-
-            await hass.services.async_call(
-                "button",
-                "press",
-                {ATTR_ENTITY_ID: reset_ent_id},
-                blocking=True,
-                context=allowed_ctx,
-            )
-            assert cumulative.request_attempts == 0
-
-            exported = await hass.services.async_call(
-                DOMAIN,
-                SERVICE_EXPORT_DASHBOARD_CONFIG,
-                {ATTR_FORMAT: "json"},
-                blocking=True,
-                return_response=True,
-                context=allowed_ctx,
-            )
-            assert isinstance(exported, dict)
-            assert exported["format"] == "json"
+            await hass.async_block_till_done()
+            after_second_reject = hass.states.get(reset_ent_id)
+            assert after_second_reject is not None
+            assert after_second_reject.state == authorized_state.state
+            assert len(reset_events) == events_after_allowed
+        finally:
+            unsub_reset_events()
 
     async def test_number_and_button_fail_closed_when_hass_missing_for_user_context(self) -> None:
         coordinator = mock_coordinator()
@@ -1091,6 +1276,183 @@ class TestDiagnosticsRedactionAndRegisterExclusion:
         assert setup_code not in dumped
         for token in leaked_tokens:
             assert token not in dumped
+
+    async def test_redacts_resolved_ips_unnormalized_ipv6_idn_and_nested_transport_without_corrupting_metadata(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        ts = datetime(2026, 12, 29, 9, 15, 0, tzinfo=UTC)
+        cases: tuple[tuple[dict[str, object], str, tuple[str, ...]], ...] = (
+            (
+                {
+                    CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
+                    CONF_HOST: "meltem-gw.home.arpa",
+                    CONF_NETWORK_PORT: 502,
+                },
+                (
+                    "Connect call failed ('192.168.42.17', 502) and ('2001:db8::50', 502, 0, 0) "
+                    "via [2001:db8::50]:502 or 192.168.42.17:502 at 2026-12-29T09:15:00+00:00 "
+                    "fw 2.4.1 reg 41100"
+                ),
+                ("meltem-gw.home.arpa", "192.168.42.17", "2001:db8::50"),
+            ),
+            (
+                {
+                    CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
+                    CONF_HOST: "2001:0db8::0001",
+                    CONF_NETWORK_PORT: 502,
+                },
+                (
+                    "Failed raw 2001:0db8::0001 compressed 2001:db8::1 expanded "
+                    "2001:0db8:0000:0000:0000:0000:0000:0001 at 2026-12-29T09:15:00+00:00 "
+                    "fw 2.4.1 reg 41100"
+                ),
+                (
+                    "2001:0db8::0001",
+                    "2001:db8::1",
+                    "2001:0db8:0000:0000:0000:0000:0000:0001",
+                ),
+            ),
+            (
+                {
+                    CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
+                    CONF_HOST: "münchen.local",
+                    CONF_NETWORK_PORT: 502,
+                },
+                (
+                    "Lost münchen.local and xn--mnchen-3ya.local at 2026-12-29T09:15:00+00:00 "
+                    "fw 2.4.1 reg 41100"
+                ),
+                ("münchen.local", "xn--mnchen-3ya.local"),
+            ),
+        )
+
+        for idx, (entry_data, error_msg, forbidden) in enumerate(cases):
+            room = RoomConfig(key="unit_1", name="Living", profile="ii_fc", slave=2)
+            state = RoomState().with_read_health(
+                "flow", ReadHealth(last_attempt=ts, last_error=error_msg)
+            )
+            entry, coord = attach_loaded_entry(
+                hass,
+                rooms=[room],
+                states={"unit_1": state},
+                entry_id=f"redaction-entry-{idx}",
+                transport_diag=cast(
+                    dict[str, float | int | None],
+                    {
+                        "nested": {
+                            "endpoints": [error_msg],
+                            forbidden[0]: f"R00CAFE {error_msg}",
+                        }
+                    },
+                ),
+            )
+            hass.config_entries.async_update_entry(entry, data=entry_data, options=entry_data)
+            coord._last_job_error = MeltemModbusError(error_msg)
+            coord.room_runtime("unit_1").last_read_error = RoomReadError(error_msg, ts)
+
+            with patch.object(
+                coord, "async_discover_gateway_units", new=AsyncMock(return_value=[2])
+            ):
+                diag = await async_get_config_entry_diagnostics(hass, entry)
+            dumped_diag = json.dumps(diag, cls=ExtendedJSONEncoder)
+            health = await system_health_info(hass)
+            dumped_health = json.dumps(health, cls=ExtendedJSONEncoder)
+            data_health = coord.data_health_attributes("unit_1")
+            dumped_data_health = json.dumps(data_health, cls=ExtendedJSONEncoder)
+
+            for token in (*forbidden, "R00CAFE"):
+                assert token not in dumped_diag
+                assert token not in dumped_health
+                assert token not in dumped_data_health
+
+            # Timestamps, firmware versions, and register numbers must remain intact.
+            flow_last_error = data_health["flow"]["last_error"]
+            assert isinstance(flow_last_error, str)
+            for preserved in ("2026-12-29T09:15:00+00:00", "fw 2.4.1", "reg 41100"):
+                assert preserved in diag["coordinator"]["last_job_error"]
+                assert preserved in flow_last_error
+                assert preserved in health["last_job_error"]
+
+            await hass.config_entries.async_remove(entry.entry_id)
+
+        # Direct helper check: punycode CONF_HOST also redacts decoded Unicode IDN form,
+        # and ordinary version/timestamp strings are left untouched.
+        punycode_secrets = connection_secrets(
+            {
+                CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
+                CONF_HOST: "xn--mnchen-3ya.local",
+                CONF_NETWORK_PORT: 502,
+            }
+        )
+        assert "münchen.local" in punycode_secrets
+        assert "xn--mnchen-3ya.local" in punycode_secrets
+        preserved_text = "Timestamp 2026-12-29T09:15:00 firmware 1.2.3.4 register 41100"
+        assert redact_error(preserved_text, punycode_secrets) == preserved_text
+        assert redact_error("Failed münchen.local", punycode_secrets) == f"Failed {REDACTED}"
+
+    async def test_warning_logs_use_room_key_and_never_embed_room_name_setup_code(
+        self,
+        hass: HomeAssistant,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        setup_code = "R00BEEF"
+        secret_name = f"Meltem {setup_code}"
+        room = RoomConfig(
+            key="unit_1",
+            name=secret_name,
+            profile="ii_fc",
+            slave=2,
+            app_setup_code=setup_code,
+        )
+        coordinator, client = build_coordinator(hass, room)
+        try:
+            # 1) Write failure warning in write_controller.py
+            coordinator.data = {"unit_1": RoomState(operation_mode="manual")}
+            caplog.clear()
+            with (
+                caplog.at_level(logging.WARNING),
+                patch.object(
+                    client, "write_level", new=AsyncMock(side_effect=MeltemModbusError("timeout"))
+                ),
+                pytest.raises(HomeAssistantError),
+            ):
+                await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 60)
+
+            assert caplog.records
+            assert any("unit_1" in rec.message for rec in caplog.records)
+            assert all(setup_code not in rec.message for rec in caplog.records)
+            assert all(secret_name not in rec.message for rec in caplog.records)
+
+            # 2) Unknown-mode fallback warning in write_controller.py
+            coordinator.data = {"unit_1": RoomState(operation_mode=None)}
+            caplog.clear()
+            with (
+                caplog.at_level(logging.WARNING),
+                patch.object(client, "write_level", new=AsyncMock()),
+            ):
+                await coordinator.async_set_direction_level("unit_1", DIRECTION_SUPPLY, 50)
+
+            assert any("unit_1" in rec.message for rec in caplog.records)
+            assert all(setup_code not in rec.message for rec in caplog.records)
+            assert all(secret_name not in rec.message for rec in caplog.records)
+        finally:
+            await coordinator.async_shutdown()
+
+        # 3) Staged-mode-register warning in modbus_client.py
+        link = MockModbusConnection()
+        modbus_client = MeltemModbusClient(link.for_unit, port="/dev/ttyUSB0")
+        modbus_client._staged_mode_registers[room.slave] = frozenset({"extract_target_level"})
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            await modbus_client._write_mode_registers(room, "set_mode", ("mode", 3))
+
+        assert any(
+            "left staged by an interrupted command" in rec.message and "unit_1" in rec.message
+            for rec in caplog.records
+        )
+        assert all(setup_code not in rec.message for rec in caplog.records)
+        assert all(secret_name not in rec.message for rec in caplog.records)
 
     async def test_gateway_never_reads_cloud_or_credential_registers_41030_to_41098(
         self,

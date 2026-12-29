@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import base64
+import io
 import json
+import random
 import re
 import subprocess
 import tomllib
+import urllib.request
+import zlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -302,8 +307,18 @@ class TestReportHACompat:
         marker = "<!-- meltem-ha-ci:ha-compat:dev -->"
         runner = _FakeGHRunner(
             open_issues=[
-                {"number": 7, "title": "Unrelated issue", "body": "Nothing here"},
-                {"number": 19, "title": "Home Assistant dev compatibility failure", "body": marker},
+                {
+                    "number": 7,
+                    "title": "Unrelated issue",
+                    "body": "Nothing here",
+                    "author": {"login": "app/github-actions"},
+                },
+                {
+                    "number": 19,
+                    "title": "Home Assistant dev compatibility failure",
+                    "body": marker,
+                    "author": {"login": "app/github-actions"},
+                },
             ]
         )
         action = scheduled_ci_helpers.report_ha_compat(
@@ -325,7 +340,14 @@ class TestReportHACompat:
     def test_closes_open_issue_on_recovery_and_noops_when_none_open(self) -> None:
         marker = "<!-- meltem-ha-ci:ha-compat:beta-2027.1.0b1 -->"
         runner = _FakeGHRunner(
-            open_issues=[{"number": 23, "title": "HA beta failure", "body": f"{marker}\ndetails"}]
+            open_issues=[
+                {
+                    "number": 23,
+                    "title": "HA beta failure",
+                    "body": f"{marker}\ndetails",
+                    "author": {"login": "github-actions[bot]"},
+                }
+            ]
         )
         action = scheduled_ci_helpers.report_ha_compat(
             channel="beta",
@@ -499,6 +521,7 @@ class TestReportLinkCheck:
                     "number": 31,
                     "title": "Documentation link check found 2 broken link(s)",
                     "body": scheduled_ci_helpers.LINK_CHECK_MARKER,
+                    "author": {"login": "app/github-actions"},
                 }
             ]
         )
@@ -519,6 +542,7 @@ class TestReportLinkCheck:
                     "number": 31,
                     "title": "Documentation link check found 2 broken link(s)",
                     "body": scheduled_ci_helpers.LINK_CHECK_MARKER,
+                    "author": {"login": "github-actions"},
                 }
             ]
         )
@@ -759,6 +783,10 @@ class TestWorkflowAndLycheeConfig:
                         f"Direct GitHub expression interpolation in run: block "
                         f"({workflow_path.name}:{job_name})"
                     )
+                    assert "< <(" not in run_script, (
+                        f"Avoid Bash process substitution that hides command exit codes "
+                        f"({workflow_path.name}:{job_name})"
+                    )
 
     def test_lychee_toml_valid_and_regexes_compile(self) -> None:
         config_path = _REPO_ROOT / ".lychee.toml"
@@ -772,3 +800,386 @@ class TestWorkflowAndLycheeConfig:
         for pattern in excludes:
             assert isinstance(pattern, str)
             re.compile(pattern)
+
+
+class TestSecurityHardening:
+    """Regression tests for scheduled CI issue auth, Markdown escaping, HTTP, and bounds."""
+
+    def test_list_open_issues_filters_bot_authors_and_passes_author_flag(self) -> None:
+        marker = scheduled_ci_helpers.LINK_CHECK_MARKER
+        runner = _FakeGHRunner(
+            open_issues=[
+                {
+                    "number": 10,
+                    "title": "Spoofed public issue",
+                    "body": f"{marker}\nfake",
+                    "author": {"login": "external-attacker"},
+                },
+                {
+                    "number": 11,
+                    "title": "Missing author metadata",
+                    "body": f"{marker}\nno author",
+                },
+                {
+                    "number": 12,
+                    "title": "Bot issue (app login)",
+                    "body": f"{marker}\nok",
+                    "author": {"login": "app/github-actions"},
+                },
+                {
+                    "number": 13,
+                    "title": "Bot issue (bot login)",
+                    "body": f"{marker}\nok",
+                    "author": {"login": "github-actions[bot]"},
+                },
+                {
+                    "number": 14,
+                    "title": "Bot issue (short login)",
+                    "body": f"{marker}\nok",
+                    "author": {"login": "github-actions"},
+                },
+            ]
+        )
+
+        issues = scheduled_ci_helpers.list_open_issues("manndreas/meltem-ha", runner=runner)
+        assert [issue.number for issue in issues] == [12, 13, 14]
+        assert [issue.author_login for issue in issues] == [
+            "app/github-actions",
+            "github-actions[bot]",
+            "github-actions",
+        ]
+
+        list_call = runner.calls[0]
+        assert "--author" in list_call
+        assert list_call[list_call.index("--author") + 1] == "app/github-actions"
+        assert "--json" in list_call
+        assert list_call[list_call.index("--json") + 1] == "number,title,body,author"
+
+    def test_find_open_issue_by_marker_matches_only_first_non_empty_line(self) -> None:
+        dev_marker = "<!-- meltem-ha-ci:ha-compat:dev -->"
+        issues = [
+            scheduled_ci_helpers.OpenIssue(
+                number=1,
+                title="Link check issue quoting HA marker later",
+                body=f"{scheduled_ci_helpers.LINK_CHECK_MARKER}\n\n{dev_marker}\n",
+                author_login="github-actions[bot]",
+            ),
+            scheduled_ci_helpers.OpenIssue(
+                number=2,
+                title="Marker with trailing text on first line",
+                body=f"{dev_marker} extra\n",
+                author_login="github-actions[bot]",
+            ),
+            scheduled_ci_helpers.OpenIssue(
+                number=3,
+                title="Real HA dev tracking issue",
+                body=f"\n  {dev_marker}  \n\nBody text",
+                author_login="github-actions[bot]",
+            ),
+        ]
+
+        matched = scheduled_ci_helpers.find_open_issue_by_marker(issues, dev_marker)
+        assert matched is not None
+        assert matched.number == 3
+
+        not_matched = scheduled_ci_helpers.find_open_issue_by_marker(issues[:2], dev_marker)
+        assert not_matched is None
+
+    def test_link_check_markdown_neutralizes_untrusted_text_across_all_fields(self) -> None:
+        ha_marker = "<!-- meltem-ha-ci:ha-compat:dev -->"
+        malicious_payload = (
+            "`evil` ```fence```\r\n"
+            "@octocat [click](https://evil.example) ![](https://evil.example/p.png) "
+            f"{ha_marker}"
+        )
+        report = scheduled_ci_helpers.LinkCheckReport(
+            total=10,
+            successful=9,
+            excluded=0,
+            broken_count=1,
+            broken_by_file=(
+                (
+                    f"docs/{malicious_payload}",
+                    (
+                        scheduled_ci_helpers.BrokenLink(
+                            url=f"https://example.invalid/{malicious_payload}",
+                            status=f"HTTP 500 {malicious_payload}",
+                        ),
+                    ),
+                ),
+            ),
+            parse_error=f"Error {malicious_payload}",
+        )
+
+        title, body = scheduled_ci_helpers.build_link_check_issue(
+            report,
+            check_result="failure",
+            run_url="https://github.com/manndreas/meltem-ha/actions/runs/777",
+        )
+        summary = scheduled_ci_helpers.build_link_check_summary(
+            report,
+            check_result="failure",
+            run_url="https://github.com/manndreas/meltem-ha/actions/runs/777",
+        )
+
+        for rendered in (body, summary):
+            assert "\r" not in rendered
+            # Every line containing untrusted payload must keep it inside a 4-backtick code span.
+            payload_lines = [line for line in rendered.splitlines() if "@octocat" in line]
+            assert len(payload_lines) == 3  # parse_error, file_path heading, link bullet
+            for line in payload_lines:
+                assert "````" in line
+                assert not line.strip().startswith(ha_marker)
+
+        # Leading/trailing backtick padding follows CommonMark code span rules.
+        assert scheduled_ci_helpers._format_inline_code("`tick`", max_chars=64) == "`` `tick` ``"
+        assert (
+            scheduled_ci_helpers._format_inline_code("```triple\r\nline", max_chars=64)
+            == "```` ```triple line ````"
+        )
+
+        # Cross-workflow marker embedded in link report cannot hijack HA compat matching.
+        created_issue = scheduled_ci_helpers.OpenIssue(
+            number=99,
+            title=title,
+            body=body,
+            author_login="github-actions[bot]",
+        )
+        assert scheduled_ci_helpers.find_open_issue_by_marker([created_issue], ha_marker) is None
+        assert (
+            scheduled_ci_helpers.find_open_issue_by_marker(
+                [created_issue], scheduled_ci_helpers.LINK_CHECK_MARKER
+            )
+            == created_issue
+        )
+
+    def test_fetch_json_enforces_https_allowlist_safe_redirects_and_byte_bounds(self) -> None:
+        # Rejects non-HTTPS schemes, credentials, non-443 ports, whitespace, and unknown hosts.
+        for bad_url in (
+            "file:///etc/passwd",
+            "http://pypi.org/pypi/homeassistant/json",
+            "ftp://pypi.org/file",
+            "https://evil.example/pypi/homeassistant/json",
+            "https://pypi.org.evil.example/json",
+            "https://user:pass@pypi.org/json",
+            "https://pypi.org:8443/json",
+            "https://pypi.org/json\nHost: evil.example",
+        ):
+            with pytest.raises(scheduled_ci_helpers.ScheduledCIError, match="Refusing untrusted"):
+                scheduled_ci_helpers._fetch_json(bad_url, {})
+
+        # Opener includes HTTPSHandler and custom redirect handler, never HTTP/File/FTP handlers.
+        opener = scheduled_ci_helpers._build_safe_opener()
+        handler_types = tuple(type(h) for h in getattr(opener, "handlers", ()))
+        assert urllib.request.HTTPSHandler in handler_types
+        assert scheduled_ci_helpers._SafeFetchRedirectHandler in handler_types
+        assert urllib.request.HTTPHandler not in handler_types
+        assert urllib.request.FileHandler not in handler_types
+        assert urllib.request.FTPHandler not in handler_types
+
+        # Redirect handler blocks off-allowlist and HTTP downgrade redirects.
+        redirect_handler = scheduled_ci_helpers._SafeFetchRedirectHandler()
+        base_req = urllib.request.Request(
+            scheduled_ci_helpers.GITHUB_HA_CORE_DEV_COMMIT_URL,
+            headers={
+                "Authorization": "Bearer secret-token",
+                "Cookie": "session=abc",
+                "Accept": "application/vnd.github+json",
+            },
+        )
+        for bad_target in (
+            "http://api.github.com/repos/home-assistant/core/commits/dev",
+            "https://evil.example/steal",
+            "file:///etc/passwd",
+        ):
+            with pytest.raises(
+                scheduled_ci_helpers.ScheduledCIError, match="Refusing untrusted or non-HTTPS"
+            ):
+                redirect_handler.redirect_request(
+                    base_req, io.BytesIO(), 302, "Found", {}, bad_target
+                )
+
+        # Cross-host allowlisted redirect strips Authorization and Cookie headers.
+        cross_req = redirect_handler.redirect_request(
+            base_req,
+            io.BytesIO(),
+            302,
+            "Found",
+            {},
+            scheduled_ci_helpers.PYPI_HOMEASSISTANT_URL,
+        )
+        assert cross_req is not None
+        all_cross_keys = {k.lower() for k in (*cross_req.headers, *cross_req.unredirected_hdrs)}
+        assert "authorization" not in all_cross_keys
+        assert "cookie" not in all_cross_keys
+
+        # Same-host allowlisted redirect preserves Authorization.
+        same_req = redirect_handler.redirect_request(
+            base_req,
+            io.BytesIO(),
+            302,
+            "Found",
+            {},
+            "https://api.github.com/repos/home-assistant/core/commits/main",
+        )
+        assert same_req is not None
+        assert same_req.get_header("Authorization") == "Bearer secret-token"
+
+        # Bounded response read rejects responses exceeding max_bytes (both streamed & Content-Length).
+        class _FakeResponse:
+            def __init__(self, data: bytes, headers: dict[str, str] | None = None) -> None:
+                self._stream = io.BytesIO(data)
+                self.headers = headers or {}
+                self.chunked = False
+
+            def read(self, size: int = -1) -> bytes:
+                return self._stream.read(size)
+
+            def __enter__(self) -> _FakeResponse:
+                return self
+
+            def __exit__(self, *_args: object) -> None:
+                return None
+
+        class _FakeOpener(urllib.request.OpenerDirector):
+            def __init__(self, response: _FakeResponse) -> None:
+                super().__init__()
+                self._response = response
+
+            def open(self, *_args: Any, **_kwargs: Any) -> Any:
+                return self._response
+
+        with pytest.raises(scheduled_ci_helpers.ScheduledCIError, match="exceeded maximum size"):
+            scheduled_ci_helpers._fetch_json(
+                scheduled_ci_helpers.PYPI_HOMEASSISTANT_URL,
+                {},
+                max_bytes=16,
+                opener=_FakeOpener(_FakeResponse(b'{"releases": {"2027.1.0": []}}')),
+            )
+
+        with pytest.raises(scheduled_ci_helpers.ScheduledCIError, match="exceeded maximum size"):
+            scheduled_ci_helpers._fetch_json(
+                scheduled_ci_helpers.PYPI_HOMEASSISTANT_URL,
+                {},
+                max_bytes=16,
+                opener=_FakeOpener(_FakeResponse(b"{}", headers={"Content-Length": "9999"})),
+            )
+
+        valid = scheduled_ci_helpers._fetch_json(
+            scheduled_ci_helpers.PYPI_HOMEASSISTANT_URL,
+            {},
+            max_bytes=64,
+            opener=_FakeOpener(_FakeResponse(b'{"ok": true}')),
+        )
+        assert valid == {"ok": True}
+
+    def test_pypi_whitespace_padded_version_keys_are_rejected(self, tmp_path: Path) -> None:
+        assert scheduled_ci_helpers.parse_pep440_key(" 2027.1.0b1") is None
+        assert scheduled_ci_helpers.parse_pep440_key("2027.1.0b1\n") is None
+        assert scheduled_ci_helpers.parse_pep440_key("\t2027.1.0b1\r\n") is None
+
+        pyproject = _make_pyproject(tmp_path, ha_version="2026.12.3")
+        pypi_payload = {
+            "releases": {
+                " 2027.9.0b9\n": [{"yanked": False}],
+                "2027.8.0b1 ": [{"yanked": False}],
+                "2027.1.0b2": [{"yanked": False}],
+            }
+        }
+        target = scheduled_ci_helpers.resolve_ha_target(
+            "beta",
+            pyproject_path=pyproject,
+            fetch_json=lambda _u, _h: pypi_payload,
+        )
+        assert target.version == "2027.1.0b2"
+        for field in (target.version, target.ha_spec, target.pytest_ha_spec, target.marker_key):
+            assert "\n" not in field and "\r" not in field and field == field.strip()
+
+    def test_lychee_bounds_single_file_pack_cap_and_decompression_bomb_protection(
+        self, tmp_path: Path
+    ) -> None:
+        # Per-link url and status are truncated at parse time.
+        long_url = "https://example.invalid/" + ("a" * 700)
+        long_status = "Error " + ("b" * 400)
+        report_file = tmp_path / "long-fields.json"
+        report_file.write_text(
+            json.dumps(
+                {
+                    "total": 1,
+                    "successful": 0,
+                    "errors": 1,
+                    "error_map": {"README.md": [{"url": long_url, "status": long_status}]},
+                }
+            ),
+            encoding="utf-8",
+        )
+        parsed = scheduled_ci_helpers.parse_lychee_report(report_file)
+        link = parsed.broken_by_file[0][1][0]
+        assert len(link.url) <= scheduled_ci_helpers.MAX_LINK_URL_CHARS
+        assert link.url.endswith("...")
+        assert len(link.status) <= scheduled_ci_helpers.MAX_LINK_STATUS_CHARS
+        assert link.status.endswith("...")
+
+        # Oversized lychee JSON report returns clean parse_error without reading entire file.
+        oversized_file = tmp_path / "oversized.json"
+        oversized_file.write_bytes(b"{" + (b" " * 2048) + b"}")
+        oversized = scheduled_ci_helpers.parse_lychee_report(oversized_file, max_bytes=512)
+        assert "exceeds maximum allowed size" in oversized.parse_error
+        assert oversized.broken_by_file == ()
+
+        # Packing 1 single file with 100 high-entropy huge links stays <= MAX_PACKED_REPORT_B64_CHARS.
+        alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+        rng = random.Random(42)
+
+        def _high_entropy(length: int) -> str:
+            return "".join(rng.choices(alphabet, k=length))
+
+        huge_links = tuple(
+            scheduled_ci_helpers.BrokenLink(
+                url=f"https://example.invalid/{_high_entropy(480)}",
+                status=_high_entropy(240),
+            )
+            for _ in range(100)
+        )
+        single_file_report = scheduled_ci_helpers.LinkCheckReport(
+            total=100,
+            successful=0,
+            excluded=0,
+            broken_count=100,
+            broken_by_file=(("docs/single-file.md", huge_links),),
+        )
+        assert (
+            len(scheduled_ci_helpers._encode_link_report(single_file_report))
+            > scheduled_ci_helpers.MAX_PACKED_REPORT_B64_CHARS
+        )
+        packed = scheduled_ci_helpers.pack_link_report(single_file_report)
+        assert len(packed) <= scheduled_ci_helpers.MAX_PACKED_REPORT_B64_CHARS
+        unpacked = scheduled_ci_helpers.unpack_link_report(packed)
+        assert unpacked.parse_error == ""
+        kept_links = sum(len(links) for _, links in unpacked.broken_by_file)
+        assert 0 < kept_links < 100
+        assert unpacked.truncated_count == 100 - kept_links
+
+        # Oversized single link / parse_error falls back cleanly to bounded summary-only payload.
+        giant_error_report = scheduled_ci_helpers.LinkCheckReport(
+            total=1,
+            successful=0,
+            excluded=0,
+            broken_count=1,
+            broken_by_file=(("docs/a.md", (huge_links[0],)),),
+            parse_error=_high_entropy(40_000),
+        )
+        packed_fallback = scheduled_ci_helpers.pack_link_report(giant_error_report)
+        assert len(packed_fallback) <= scheduled_ci_helpers.MAX_PACKED_REPORT_B64_CHARS
+        unpacked_fallback = scheduled_ci_helpers.unpack_link_report(packed_fallback)
+        assert unpacked_fallback.broken_by_file == ()
+        assert unpacked_fallback.truncated_count == 1
+        assert len(unpacked_fallback.parse_error) <= scheduled_ci_helpers.MAX_PARSE_ERROR_CHARS
+
+        # Decompression bomb base64 payload returns a clean parse_error without OOM.
+        bomb_raw = b"0" * (scheduled_ci_helpers.MAX_UNPACKED_REPORT_BYTES + 65_536)
+        bomb_b64 = base64.b64encode(zlib.compress(bomb_raw, level=9)).decode("ascii")
+        assert len(bomb_b64) < 8_000
+        unpacked_bomb = scheduled_ci_helpers.unpack_link_report(bomb_b64)
+        assert "exceeds maximum unpacked size" in unpacked_bomb.parse_error
+        assert unpacked_bomb.broken_by_file == ()

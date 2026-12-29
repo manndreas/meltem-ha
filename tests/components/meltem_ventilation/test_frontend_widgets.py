@@ -1354,7 +1354,7 @@ class TestRoomOverviewWidget:
             "failed",
             error="port /dev/serial/by-id/usb-secret-gw failed for R00A123",
         )
-        failed = build_room_overview_response(hass, unit="slave_2", language="en")
+        failed = build_room_overview_response(hass, unit="slave_2", language="en", is_admin=True)
         assert failed["write_status"] == "failed"
         assert failed["write_status_detail"] is not None
         assert "failed for" in failed["write_status_detail"]
@@ -1949,7 +1949,7 @@ class TestUnitSettingsWidget:
         )
         coord._optional_reads.store_external_input_value("slave_2", "external_input_level", 70)
 
-        settings = build_unit_settings_response(hass, unit="slave_2", language="en")
+        settings = build_unit_settings_response(hass, unit="slave_2", language="en", is_admin=True)
         assert settings["found"] is True
         assert settings["operation_mode"] is None
         assert settings["supports_humidity_control"] is True
@@ -1969,7 +1969,7 @@ class TestUnitSettingsWidget:
             "failed",
             error="port /dev/serial/by-id/usb-secret-gw failed for R00A123",
         )
-        redacted = build_unit_settings_response(hass, unit="slave_2", language="en")
+        redacted = build_unit_settings_response(hass, unit="slave_2", language="en", is_admin=True)
         hum_failed = redacted["humidity_settings"][0]
         assert hum_failed["write_status_detail"] is not None
         assert "failed for" in hum_failed["write_status_detail"]
@@ -2009,7 +2009,9 @@ class TestUnitSettingsWidget:
         coord.write_confirmations.set_status(
             "slave_3", "external_input:external_input_level", "failed", error="bus busy"
         )
-        bath_settings = build_unit_settings_response(hass, unit="slave_3", language="en")
+        bath_settings = build_unit_settings_response(
+            hass, unit="slave_3", language="en", is_admin=True
+        )
         assert bath_settings["supports_humidity_control"] is False
         assert bath_settings["external_input_enabled"] is True
         assert bath_settings["external_input_settings"][0]["value"] == 60
@@ -2213,7 +2215,7 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
         assert filters_default["filters"][1]["fan_motor_hours"] is None
 
         # Default system health hides disabled-by-default metrics and redacts errors.
-        health_default = build_system_health_response(hass, language="en")
+        health_default = build_system_health_response(hass, language="en", is_admin=True)
         assert health_default["found"] is True
         assert "filters" not in health_default
         gw_default = health_default["gateway"]
@@ -2283,7 +2285,7 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
         assert zulu_filter["operating_hours"] == 1200
         assert zulu_filter["fan_motor_hours"] == 1100
 
-        health_opt = build_system_health_response(hass, language="de")
+        health_opt = build_system_health_response(hass, language="de", is_admin=True)
         assert health_opt["gateway"] is not None
         assert health_opt["gateway"]["reported_device_count"] == 4
         assert health_opt["gateway"]["uptime_days"] == 10.0

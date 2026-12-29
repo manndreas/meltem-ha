@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -41,6 +43,51 @@ class MeltemGatewayResetDiagnosticsButton(MeltemGatewayBaseEntity, ButtonEntity)
     def __init__(self, coordinator: MeltemDataUpdateCoordinator, entry_id: str) -> None:
         super().__init__(entry_id, self.entity_description.key)
         self.coordinator = coordinator
+        self._last_authorized_state: str | None = None
+        self._rejected_state: str | None = None
+        self._authorized_context: Context | None = None
+
+    def _raw_button_state(self) -> str | None:
+        """Read ButtonEntity's timestamp without caching into instance ``__dict__``."""
+
+        raw = cast(Any, ButtonEntity.state).func(self)
+        return raw if isinstance(raw, str) else None
+
+    def _is_unauthorized_user_write(self) -> bool:
+        """Return True when an interactive user context has not yet passed admin auth."""
+
+        return (
+            self._context is not None
+            and self._context.user_id is not None
+            and self._context is not self._authorized_context
+        )
+
+    @property  # type: ignore[misc]  # Gate ButtonEntity's pre-auth press timestamp until admin check passes
+    def state(self) -> str | None:
+        """Return the last authorized press timestamp."""
+
+        if self._is_unauthorized_user_write():
+            return self._last_authorized_state
+        raw_state = self._raw_button_state()
+        if raw_state is not None and raw_state == self._rejected_state:
+            return self._last_authorized_state
+        return raw_state
+
+    async def async_internal_added_to_hass(self) -> None:
+        await super().async_internal_added_to_hass()
+        self._rejected_state = None
+        self._last_authorized_state = self._raw_button_state()
+
+    @callback
+    def _async_write_ha_state(self) -> None:
+        """Defer state writes for interactive user contexts until admin auth succeeds."""
+
+        if self._is_unauthorized_user_write():
+            return
+        raw_state = self._raw_button_state()
+        if raw_state is None or raw_state != self._rejected_state:
+            self._last_authorized_state = raw_state
+        super()._async_write_ha_state()
 
     async def _async_require_admin_if_user(self) -> None:
         """Require an admin user for interactive calls while allowing automations/system calls."""
@@ -54,5 +101,24 @@ class MeltemGatewayResetDiagnosticsButton(MeltemGatewayBaseEntity, ButtonEntity)
             raise Unauthorized(context=context, entity_id=self.entity_id)
 
     async def async_press(self) -> None:
-        await self._async_require_admin_if_user()
+        try:
+            await self._async_require_admin_if_user()
+        except Unauthorized:
+            self._rejected_state = self._raw_button_state()
+            raise
+        raw_state = self._raw_button_state()
+        was_rejected = self._rejected_state is not None and self._rejected_state == raw_state
+        self._rejected_state = None
+        self._last_authorized_state = raw_state
+        context = self._context
+        if (
+            self.hass is not None
+            and self.entity_id is not None
+            and ((context is not None and context.user_id is not None) or was_rejected)
+        ):
+            self._authorized_context = context
+            try:
+                super()._async_write_ha_state()
+            finally:
+                self._authorized_context = None
         await self.coordinator.async_reset_cumulative_diagnostics()

@@ -18,6 +18,7 @@ from ..const import (
     profile_label,
     profile_max_airflow,
 )
+from ..diagnostics import SecretTarget
 from ..i18n import normalize_language, t
 from ..models import (
     EMPTY_ROOM_STATE,
@@ -207,7 +208,7 @@ def _room_control_snapshot(
     *,
     lang: str,
     is_admin: bool,
-    secret: str,
+    secret: SecretTarget,
 ) -> _RoomControlSnapshot:
     """Resolve live flows, operating mode, write status, and sensor target for one room."""
 
@@ -372,7 +373,7 @@ def build_house_overview_response(
     *,
     entry_id: str | None = None,
     language: str | None = None,
-    is_admin: bool = True,
+    is_admin: bool = False,
 ) -> HouseOverviewPayload:
     """Build the whole-house overview payload strictly from in-memory coordinator data."""
 
@@ -521,7 +522,7 @@ def build_room_overview_response(
     entity_id: str | None = None,
     entry_id: str | None = None,
     language: str | None = None,
-    is_admin: bool = True,
+    is_admin: bool = False,
 ) -> RoomOverviewPayload:
     """Build the single-room overview payload strictly from in-memory coordinator data."""
 
@@ -649,7 +650,7 @@ def build_cross_ventilation_response(
     *,
     entry_id: str | None = None,
     language: str | None = None,
-    is_admin: bool = True,
+    is_admin: bool = False,
 ) -> CrossVentilationPayload:
     """Build the cross-ventilation studio payload strictly from in-memory data."""
 
