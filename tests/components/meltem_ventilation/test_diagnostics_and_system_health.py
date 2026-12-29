@@ -1005,8 +1005,20 @@ class TestDiagnostics:
                 CONF_NETWORK_PORT: 502,
             }
         )
-        assert "fe80::1" in scoped
-        assert "fe80:0000:0000:0000:0000:0000:0000:0001" in scoped
+        assert {
+            "fe80::1%eth0",
+            "fe80:0000:0000:0000:0000:0000:0000:0001%eth0",
+            "fe80::1",
+            "fe80:0000:0000:0000:0000:0000:0000:0001",
+        } <= set(scoped)
+
+        assert "192.0.2.1" in connection_secrets(
+            {
+                CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
+                CONF_HOST: "192.0.2.1",
+                CONF_NETWORK_PORT: 502,
+            }
+        )
 
         # Overlong Unicode label and malformed punycode degrade cleanly without raising.
         bad_unicode = "ü" * 70 + ".local"

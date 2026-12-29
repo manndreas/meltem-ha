@@ -219,11 +219,21 @@ def _expand_endpoint_variants(candidate: str) -> list[str]:
         pass
     else:
         compressed = str(address)
-        exploded = address.exploded
-        variants.extend((compressed, exploded))
         if isinstance(address, ipaddress.IPv6Address) and address.scope_id is not None:
-            variants.append(compressed.split("%", 1)[0])
-            variants.append(exploded.split("%", 1)[0])
+            # Avoid calling .exploded on a scoped IPv6Address; some Python builds reject %scope.
+            base_address = ipaddress.IPv6Address(int(address))
+            base_compressed = str(base_address)
+            base_exploded = base_address.exploded
+            variants.extend(
+                (
+                    compressed,
+                    f"{base_exploded}%{address.scope_id}",
+                    base_compressed,
+                    base_exploded,
+                )
+            )
+        else:
+            variants.extend((compressed, address.exploded))
         return variants
 
     has_trailing_dot = cleaned.endswith(".") and bool(cleaned.rstrip("."))
