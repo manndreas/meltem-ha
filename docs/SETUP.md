@@ -76,6 +76,31 @@ Open the options via **Settings** → **Devices & services** → **Meltem Modbus
 - **Dashboard settings** toggles the built-in **Meltem** Lovelace sidebar
   dashboard on or off immediately without reloading the Modbus connection. See
   [Dashboard](./DASHBOARD.md) for details.
+- **Building physics & ventilation concept** applies immediately without
+  reloading the Modbus connection and adds zero extra Modbus traffic. It opens
+  two sub-steps:
+  - **Dwelling ventilation concept (DIN 1946-6):** enter the dwelling living
+    area (`10–1000 m²`; standard DIN 1946-6 formula range `30–210 m²`) and
+    thermal insulation level (**High** from 1995 / WSchV 95, `f_WS = 0.30`, or
+    **Low** for older buildings, `f_WS = 0.40`) to compute moisture-protection
+    (`FL`), reduced (`RL`), nominal (`NL`), and intensive (`IL`) airflow
+    targets, with optional **Specialist planner targets** (`FL ≤ RL ≤ NL ≤ IL`).
+    Clear all numeric fields to disable.
+  - **Room volumes & surface temperature sensors:** enter per-room volumes in
+    `m³` (for room and whole-house air change rate estimation in `h⁻¹`) and, on
+    humidity-capable units, optional external temperature sensors mounted on an
+    exterior wall or cold surface (for refined mold risk estimation). Leave a
+    field empty to disable it for that room.
+  See [Dashboard](./DASHBOARD.md#custommeltem-house-control-card) and
+  [Controls and entities](./CONTROLS.md) for details.
+- **Filter maintenance & reminders** applies immediately without reloading the
+  Modbus connection and adds zero extra Modbus traffic. Choose whether to show
+  intermediate filter inspection reminders (**Off**, **Half-yearly** at `182`
+  days remaining per DIN 1946-6, or a **Custom threshold** from `30` to `330`
+  remaining days) and toggle the autumn **Pre-heating-season hint**
+  (September–October when a filter change falls into the winter heating season).
+  See [Dashboard](./DASHBOARD.md#custommeltem-filter-maintenance-card) for
+  details.
 - **Rescan gateway units** reads the gateway's unit list again: new units are
   added and moved units are updated, and the profiles of all units can be
   changed in the same step. If previously configured units are no longer
@@ -95,58 +120,48 @@ theme.
 
 Full size: [Light](./images/screenshots/setup-connection-light.webp) · [Dark](./images/screenshots/setup-connection-dark.webp)
 
-<a href="./images/screenshots/setup-connection-dark.webp">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/setup-connection-dark.webp">
-    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/setup-connection-light.webp">
-    <img alt="Meltem Modbus setup wizard gateway connection step" src="./images/screenshots/setup-connection-dark.webp">
-  </picture>
-</a>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/setup-connection-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/setup-connection-light.webp">
+  <img alt="Meltem Modbus setup wizard gateway connection step" src="./images/screenshots/setup-connection-dark.webp">
+</picture>
 
 ### Setup Wizard — Unit Profiles
 
 Full size: [Light](./images/screenshots/setup-profiles-light.webp) · [Dark](./images/screenshots/setup-profiles-dark.webp)
 
-<a href="./images/screenshots/setup-profiles-dark.webp">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/setup-profiles-dark.webp">
-    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/setup-profiles-light.webp">
-    <img alt="Meltem Modbus setup wizard detected units and profile assignment" src="./images/screenshots/setup-profiles-dark.webp">
-  </picture>
-</a>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/setup-profiles-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/setup-profiles-light.webp">
+  <img alt="Meltem Modbus setup wizard detected units and profile assignment" src="./images/screenshots/setup-profiles-dark.webp">
+</picture>
 
 ### Integration & Unit Subentries
 
 Full size: [Light](./images/screenshots/integration-overview-light.webp) · [Dark](./images/screenshots/integration-overview-dark.webp)
 
-<a href="./images/screenshots/integration-overview-dark.webp">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/integration-overview-dark.webp">
-    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/integration-overview-light.webp">
-    <img alt="Meltem Modbus integration overview with gateway hub and unit subentries" src="./images/screenshots/integration-overview-dark.webp">
-  </picture>
-</a>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/integration-overview-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/integration-overview-light.webp">
+  <img alt="Meltem Modbus integration overview with gateway hub and unit subentries" src="./images/screenshots/integration-overview-dark.webp">
+</picture>
 
 ### Gateway Device Page
 
 Full size: [Light](./images/screenshots/device-gateway-light.webp) · [Dark](./images/screenshots/device-gateway-dark.webp)
 
-<a href="./images/screenshots/device-gateway-dark.webp">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/device-gateway-dark.webp">
-    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/device-gateway-light.webp">
-    <img alt="Meltem Gateway M-WRG-GW device page" src="./images/screenshots/device-gateway-dark.webp">
-  </picture>
-</a>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/device-gateway-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/device-gateway-light.webp">
+  <img alt="Meltem Gateway M-WRG-GW device page" src="./images/screenshots/device-gateway-dark.webp">
+</picture>
 
 ### Room Unit Device Page
 
 Full size: [Light](./images/screenshots/device-unit-light.webp) · [Dark](./images/screenshots/device-unit-dark.webp)
 
-<a href="./images/screenshots/device-unit-dark.webp">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/device-unit-dark.webp">
-    <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/device-unit-light.webp">
-    <img alt="Meltem room unit device page showing directional fan controls, sensors, and linked automations" src="./images/screenshots/device-unit-dark.webp">
-  </picture>
-</a>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/device-unit-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/device-unit-light.webp">
+  <img alt="Meltem room unit device page showing directional fan controls, sensors, and linked automations" src="./images/screenshots/device-unit-dark.webp">
+</picture>

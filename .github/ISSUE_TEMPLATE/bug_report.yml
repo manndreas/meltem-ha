@@ -7,10 +7,10 @@ body:
   - type: markdown
     attributes:
       value: |
-        Before opening an issue, check whether it has already been reported.
+        Before opening an issue, check [existing issues](https://github.com/manndreas/meltem-ha/issues) and make sure you are on the latest release.
         See the [diagnostics guide](https://github.com/manndreas/meltem-ha/blob/main/docs/DIAGNOSTICS.md) if useful.
-
         Do not post app setup codes, passwords, tokens, or full logs. Review diagnostic files and remove private details before attaching them.
+        Please report security vulnerabilities privately via [Security Advisories](https://github.com/manndreas/meltem-ha/security/advisories/new).
 
   - type: textarea
     id: summary
@@ -36,7 +36,7 @@ body:
     id: unit
     attributes:
       label: Affected unit(s), if relevant
-      description: Include the model from the type plate and the profile selected in the integration. Do not include the app setup code.
+      description: Include the model from the type plate, firmware version if known, and the profile selected in the integration. Do not include the app setup code.
       placeholder: |
         Model: M-WRG-S/Z-T-F
         Selected profile: M-WRG-S (-F)
@@ -48,11 +48,11 @@ body:
     id: environment
     attributes:
       label: Versions and connection
-      description: Add what you know; it is fine to leave unknown details out.
+      description: Home Assistant version is under **Settings → About**; Meltem Modbus version is under **Settings → Devices & services → Meltem Modbus**. Add what you know; it is fine to leave unknown details out.
       placeholder: |
-        Home Assistant: 2026.12.3
-        Meltem Modbus: 6.0.2
-        Gateway connection: USB, RTU-over-TCP bridge, or Modbus TCP (MBAP)
+        Home Assistant: 2026.x.y
+        Meltem Modbus: 6.x.y
+        Gateway connection: USB serial, RTU over TCP, or Modbus TCP (MBAP)
     validations:
       required: false
 
@@ -60,7 +60,12 @@ body:
     id: diagnostics
     attributes:
       label: Diagnostics or relevant log excerpt (optional)
-      description: Attach the integration diagnostics after creating the issue, if useful. Review it first; include only relevant log lines and redact private details.
+      description: >-
+        Attach the integration diagnostics (**Settings → Devices & services →
+        Meltem Modbus → ⋮ → Download diagnostics**) and, if useful, a relevant
+        debug log excerpt (see
+        [SUPPORT.md → Enabling debug logging](https://github.com/manndreas/meltem-ha/blob/main/SUPPORT.md#enabling-debug-logging)).
+        Review files first and redact any private details.
       placeholder: Include the affected entity state or the unit's last read error, if available.
     validations:
       required: false

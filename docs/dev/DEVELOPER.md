@@ -5,6 +5,10 @@ Home Assistant integration and the decisions behind them.
 
 Related documents:
 
+- [ADRS.md](ADRS.md): durable architectural decision records (core Modbus/HA
+  invariants, Material 3 UI, dashboard IA, and cross-repo sharing boundaries)
+- [plans/README.md](plans/README.md): active multi-slice implementation plans
+  and Remove-on-Ship lifecycle
 - `docs/dev/reference/`: manufacturer reference extracted from the original Meltem
   documents
 - `docs/dev/MELTEM.md`: observed register behaviour, gateway quirks, and traced
@@ -1401,13 +1405,18 @@ alongside the separate `.github/workflows/codeql.yml` workflow:
 - **Detect Changes & Hygiene:** runs `python3 -m tools.check_changed --hygiene`
   (verifying `codeql.yml`, 40-char commit-SHA pinning on all GitHub Actions,
   and executable bits), classifies changed PR scopes (`ha_meta`, `python`,
-  `frontend`, `frontend_browser`, `docs`), and emits a non-blocking hint if UI
-  or locale files changed without refreshing screenshots.
+  `docs_only_py`, `frontend`, `frontend_browser`, `docs`), and emits a
+  non-blocking hint if UI or locale files changed without refreshing
+  screenshots.
 - **Ruff:** `ruff format --check` and `ruff check` across `custom_components`,
   `tests`, and `tools`.
-- **Pytest:** `mypy --strict` (configured in `pyproject.toml`) across
-  `custom_components/meltem_ventilation`, `tests`, and `tools`, plus parallel
-  `pytest` with the `>= 98%` statement/branch coverage gate.
+- **Pytest:** when `python == true`, runs `mypy --strict` (configured in
+  `pyproject.toml`) across `custom_components/meltem_ventilation`, `tests`, and
+  `tools`, plus parallel `pytest` with the `>= 99.5%` branch coverage gate. On
+  docs-only PRs (`python == false` and `docs_only_py == true`), runs the fast
+  PR-blocking `pytest tests/tooling/test_docs_links.py` suite (relative links,
+  GFM heading anchors, and `ADRS.md` reference integrity) without spinning up
+  the full Home Assistant suite.
 - **Frontend JS:** `tools/generate_ws_types.py --check`,
   `tools/sync_translations.py --check`, Biome (`format:check`),
   `tsc --noEmit`, non-mutating `build:check`, JS syntax check, Vitest with V8
@@ -1428,9 +1437,9 @@ and `workflow_dispatch`, never blocking `main` or PRs) provide early warning:
   suite and reconciling at most one open tracking issue per HA version (or one
   rolling issue for `dev`) via `tools/scheduled_ci_helpers.py`.
 - **Docs Link Check (`.github/workflows/link-check.yml` + `.lychee.toml`):**
-  weekly `lychee` scan across `README.md` and `docs/` (including manufacturer
-  PDFs in `docs/dev/reference/`), reconciling one single tracking issue on
-  broken links and closing it automatically on recovery.
+  weekly `lychee` scan across root `*.md` files and `docs/` (including
+  manufacturer PDFs in `docs/dev/reference/`), reconciling one single tracking
+  issue on broken links and closing it automatically on recovery.
 
 ### Developer workflow & tooling
 
@@ -1458,8 +1467,9 @@ Common local `Makefile` targets:
 Key automation scripts:
 
 - `tools/check_changed.py`: single source of truth for `--hygiene` (CodeQL,
-  action SHA pins, executable bits), CI scope classification (`--github-outputs`),
-  PR screenshot staleness hints (`--screenshot-staleness`), and `make check-changed`.
+  action SHA pins, executable bits), single-pass CI scope classification and PR
+  screenshot staleness hints (`--github-output`, including `docs_only_py`), and
+  `make check-changed`.
 - `tools/scheduled_ci_helpers.py`: pure-stdlib helpers for resolving HA
   beta/dev targets, packing bounded log/lychee reports, and marker-based
   GitHub tracking-issue upsert/close in the scheduled workflows.

@@ -41,6 +41,8 @@ _HA_META_RE: Final = re.compile(r"^(custom_components/|blueprints/|hacs\.json$|R
 _PYTHON_RE: Final = re.compile(
     r"^(blueprints/|custom_components/|tests/|tools/|\.github/.*\.ya?ml$|hacs\.json$|CHANGELOG\.md$)"
 )
+_DOCS_ONLY_PY_RE: Final = re.compile(r"(?:\.md$|^docs/)")
+_DOCS_ONLY_PYTEST_TARGETS: Final[tuple[str, ...]] = ("tests/tooling/test_docs_links.py",)
 _FRONTEND_RE: Final = re.compile(
     r"^(frontend/|vitest\.(?:browser\.)?config\.ts$|biome\.json$|tsconfig\.json$|"
     r"custom_components/meltem_ventilation/frontend/|"
@@ -73,7 +75,14 @@ _SCOPE_PATTERNS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     ("frontend_browser", _BROWSER_RE),
     ("docs", _DOCS_RE),
 )
-_SCOPE_ORDER: Final[tuple[str, ...]] = tuple(name for name, _ in _SCOPE_PATTERNS)
+_SCOPE_ORDER: Final[tuple[str, ...]] = (
+    "ha_meta",
+    "python",
+    "docs_only_py",
+    "frontend",
+    "frontend_browser",
+    "docs",
+)
 _WORKFLOW_USES_RE: Final = re.compile(r"^\s*(?:-\s*)?uses:\s*['\"]?([^'\"#\s]+)['\"]?")
 _PINNED_ACTION_RE: Final = re.compile(r"^[^@]+@[0-9a-f]{40}$")
 
@@ -397,11 +406,22 @@ def classify_changes(
         or not normalized
         or any(_GLOBAL_RE.search(path) for path in normalized)
     ):
-        return dict.fromkeys(_SCOPE_ORDER, True)
+        return {scope: (scope != "docs_only_py") for scope in _SCOPE_ORDER}
 
-    return {
+    matched = {
         scope: any(pattern.search(path) for path in normalized)
         for scope, pattern in _SCOPE_PATTERNS
+    }
+    docs_only_py = not matched["python"] and any(
+        _DOCS_ONLY_PY_RE.search(path) for path in normalized
+    )
+    return {
+        "ha_meta": matched["ha_meta"],
+        "python": matched["python"],
+        "docs_only_py": docs_only_py,
+        "frontend": matched["frontend"],
+        "frontend_browser": matched["frontend_browser"],
+        "docs": matched["docs"],
     }
 
 
@@ -515,6 +535,27 @@ def _run_make(targets: Sequence[str], *, quiet: bool) -> int:
     return proc.returncode
 
 
+def _run_docs_only_pytest(*, quiet: bool) -> int:
+    """Run the fast docs link, anchor, and ADR pytest checks for docs-only local changes."""
+    pytest_bin = REPO_ROOT / ".venv" / "bin" / "pytest"
+    cmd = [
+        str(pytest_bin) if pytest_bin.is_file() else "pytest",
+        "-q" if quiet else "-v",
+        "--no-header",
+        "--tb=short",
+        *_DOCS_ONLY_PYTEST_TARGETS,
+    ]
+    try:
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, check=False)
+    except FileNotFoundError:
+        print(f"ERROR: Required command not found: {cmd[0]}", file=sys.stderr)
+        return _EXIT_NOT_FOUND
+    except OSError as exc:
+        print(f"ERROR: Failed to execute {cmd[0]}: {exc}", file=sys.stderr)
+        return 1
+    return proc.returncode
+
+
 def _parse_args(argv: Sequence[str] | None) -> _Options:
     # Disable prefix abbreviation so distinct flags like `--github-output` vs `--github-outputs`
     # are always explicit.
@@ -623,18 +664,27 @@ def _dispatch(options: _Options) -> int:
         print(f"No changed files relative to {options.base}; nothing to check.")
         return 0
 
+    docs_only_py = classify_changes(changed)["docs_only_py"]
     if options.dry_run:
         quiet_prefix = "QUIET=1 " if quiet else ""
+        extra = f" && pytest {' '.join(_DOCS_ONLY_PYTEST_TARGETS)}" if docs_only_py else ""
         print(
             f"[dry-run] Changed files ({len(changed)}): "
-            f"would run {quiet_prefix}make {' '.join(targets)}"
+            f"would run {quiet_prefix}make {' '.join(targets)}{extra}"
         )
         for path in changed:
             print(f"  {path}")
         return 0
 
     print(f"Changed files ({len(changed)}): running make {' '.join(targets)}", flush=True)
-    return _run_make(targets, quiet=quiet)
+    rc = _run_make(targets, quiet=quiet)
+    if rc != 0 or not docs_only_py:
+        return rc
+    print(
+        f"Running docs link, anchor, and ADR checks: pytest {' '.join(_DOCS_ONLY_PYTEST_TARGETS)}",
+        flush=True,
+    )
+    return _run_docs_only_pytest(quiet=quiet)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
