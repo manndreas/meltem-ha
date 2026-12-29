@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from argparse import ArgumentTypeError
@@ -12,7 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
-from tools import generate_ws_types, sync_translations
+from tools import _codegen, generate_ws_types, sync_translations
 
 from ._tool_helpers import raise_error as _raise
 
@@ -812,6 +813,304 @@ class TestFrontendCodegenTools:
         )
         assert sync_translations.main([]) == 1
         assert "unable to sync file: disk full" in capsys.readouterr().err
+
+    def test_codegen_helpers_diff_preview_symlink_and_crlf_guards(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        parser = _codegen.build_check_parser(description="demo", check_help="check")
+        assert parser.parse_args(["--check"]).check is True
+        with pytest.raises(SystemExit) as exit_info:
+            parser.parse_args(["--ch"])
+        assert exit_info.value.code == 2
+
+        repo_root = tmp_path / "repo"
+        repo_root.mkdir()
+        inside = repo_root / "a" / "b.ts"
+        outside = tmp_path / "other" / "c.ts"
+        assert _codegen.display_path(inside, repo_root) == "a/b.ts"
+        assert _codegen.display_path(outside, repo_root) == outside.as_posix()
+        assert _codegen.display_path(outside, repo_root, basename_fallback=True) == "c.ts"
+
+        assert _codegen.format_diff_preview("a\n", "a\n", label="x.ts") == ""
+        diff = _codegen.format_diff_preview(
+            "line1\nold\n", "line1\nnew\n", label="x.ts", max_lines=3
+        )
+        assert "a/x.ts" in diff
+        assert "more diff lines omitted" in diff
+
+        out_file = repo_root / "out.ts"
+        out_file.write_bytes(b"line1\r\n")
+        assert (
+            _codegen.check_or_write_text(out_file, "line1\n", check_only=True, label="out.ts")
+            is False
+        )
+        assert (
+            _codegen.check_or_write_text(out_file, "line1\n", check_only=False, label="out.ts")
+            is False
+        )
+        assert out_file.read_bytes() == b"line1\n"
+        assert (
+            _codegen.check_or_write_text(out_file, "line1\n", check_only=True, label="out.ts")
+            is True
+        )
+
+        # Invalid UTF-8 raises by default unless allow_invalid_utf8_drift is enabled.
+        out_file.write_bytes(b"\xff\xfe")
+        with pytest.raises(UnicodeDecodeError):
+            _codegen.check_or_write_text(out_file, "ok\n", check_only=True, label="out.ts")
+        assert (
+            _codegen.check_or_write_text(
+                out_file, "ok\n", check_only=True, label="out.ts", allow_invalid_utf8_drift=True
+            )
+            is False
+        )
+
+        # run_codegen_cli shows diff preview when requested and rejects symlinks.
+        out_file.write_text("stale\n", encoding="utf-8")
+        rc = _codegen.run_codegen_cli(
+            argv=["--check"],
+            description="demo",
+            check_help="check",
+            output_path=out_file,
+            repo_root=repo_root,
+            source_label="src.py",
+            sync_command="make sync",
+            render=lambda: "fresh\n",
+            show_diff=True,
+        )
+        assert rc == 1
+        diff_out = capsys.readouterr().out
+        assert "out of sync" in diff_out
+        assert "-stale" in diff_out
+        assert "+fresh" in diff_out
+
+        if os.name == "posix":
+            target = tmp_path / "real.ts"
+            target.write_text("fresh\n", encoding="utf-8")
+            link = repo_root / "link.ts"
+            link.symlink_to(target)
+            assert (
+                _codegen.run_codegen_cli(
+                    argv=["--check"],
+                    description="demo",
+                    check_help="check",
+                    output_path=link,
+                    repo_root=repo_root,
+                    source_label="src.py",
+                    sync_command="make sync",
+                    render=lambda: "fresh\n",
+                )
+                == 1
+            )
+            assert "is a symlink" in capsys.readouterr().err
+            assert (
+                _codegen.run_codegen_cli(
+                    argv=[],
+                    description="demo",
+                    check_help="check",
+                    output_path=link,
+                    repo_root=repo_root,
+                    source_label="src.py",
+                    sync_command="make sync",
+                    render=lambda: "updated\n",
+                )
+                == 1
+            )
+            assert "symlink" in capsys.readouterr().err
+            assert target.read_text(encoding="utf-8") == "fresh\n"
+
+    def test_generate_ws_types_supports_annotated_union_dedup_and_record_key_safety(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        schema = tmp_path / "hardened_schemas.py"
+        schema.write_text(
+            "import typing\n"
+            "from typing import Annotated, Dict, List, Literal, NotRequired, Optional, "
+            "ReadOnly, Tuple, TypedDict, Union\n\n"
+            'type KeyKind = Annotated[Literal["a", "b", "a", Literal["b", "c"]], "doc"]\n'
+            "type Num = int | float | int\n"
+            "type DedupUnion = Union[str, int, str, None]\n"
+            "type MaybeStr = Optional[str | None]\n\n"
+            "class Entry(TypedDict):\n"
+            '    ro_opt: Annotated[ReadOnly[NotRequired[Annotated[str, "trim"]]], "outer"]\n'
+            '    nested_ro: ReadOnly[Annotated[NotRequired[typing.Annotated[int, "gt=0"]], "inner"]]\n'
+            '    tags: List[Annotated[KeyKind, "tag"]]\n'
+            "    pair: Tuple[str, Annotated[int, 'n']]\n"
+            "    by_key: Dict[KeyKind, Num]\n"
+            "    by_union: dict[str | int | str, MaybeStr]\n",
+            encoding="utf-8",
+        )
+        rendered = generate_ws_types.generate_ts_source(schema)
+        assert 'export type KeyKind = "a" | "b" | "c";' in rendered
+        assert "export type Num = number;" in rendered
+        assert "export type DedupUnion = string | number | null;" in rendered
+        assert "export type MaybeStr = string | null;" in rendered
+        assert "  readonly ro_opt?: string;" in rendered
+        assert "  readonly nested_ro?: number;" in rendered
+        assert "  tags: KeyKind[];" in rendered
+        assert "  pair: readonly [string, number];" in rendered
+        assert "  by_key: Record<KeyKind, Num>;" in rendered
+        assert "  by_union: Record<string | number, MaybeStr>;" in rendered
+
+        for bad_source, pattern in (
+            (
+                "from typing import Annotated, TypedDict\n"
+                "class Bad(TypedDict):\n"
+                "    x: Annotated[int]\n",
+                "Malformed Annotated annotation",
+            ),
+            (
+                "from typing import Annotated\ntype Bad = Annotated[str]\n",
+                "Malformed Annotated annotation",
+            ),
+            (
+                "from typing import NotRequired, TypedDict\n"
+                "class Bad(TypedDict):\n"
+                "    x: NotRequired[int, str]\n",
+                "Malformed NotRequired annotation",
+            ),
+            (
+                "from typing import TypedDict\nclass Bad(TypedDict):\n    x: dict[bool, int]\n",
+                "Unsupported TypeScript Record key type",
+            ),
+            (
+                "from typing import TypedDict\n"
+                "class Bad(TypedDict):\n"
+                "    x: dict[str | None, int]\n",
+                "Unsupported TypeScript Record key type",
+            ),
+            (
+                "from typing import Any, TypedDict\nclass Bad(TypedDict):\n    x: dict[Any, int]\n",
+                "Unsupported TypeScript Record key type",
+            ),
+            (
+                "from typing import TypedDict\n"
+                "class Bad(TypedDict):\n"
+                "    x: dict[list[str], int]\n",
+                "Unsupported TypeScript Record key type",
+            ),
+            (
+                "from typing import TypedDict\n"
+                "class KeyObj(TypedDict):\n"
+                "    id: str\n"
+                "class Bad(TypedDict):\n"
+                "    x: dict[KeyObj, int]\n",
+                "Unsupported TypeScript Record key type",
+            ),
+            (
+                "from typing import TypedDict\nclass Bad(TypedDict):\n    x: dict[str]\n",
+                "Mapping annotation expects exactly two type arguments",
+            ),
+            (
+                "from typing import TypedDict\nclass Bad(TypedDict):\n    x: list[str, int]\n",
+                "Sequence annotation expects a single type argument",
+            ),
+            (
+                "from typing import TypedDict\n"
+                "class Bad(TypedDict):\n"
+                "    x: tuple[int, ..., str]\n",
+                "Unsupported variadic tuple annotation",
+            ),
+        ):
+            bad_file = tmp_path / "bad_record.py"
+            bad_file.write_text(bad_source, encoding="utf-8")
+            with pytest.raises(ValueError, match=pattern):
+                generate_ws_types.generate_ts_source(bad_file)
+
+        # CRLF drift in ws_types.ts fails --check even when logical lines match.
+        out_file = tmp_path / "ws_types.ts"
+        monkeypatch.setattr(generate_ws_types, "REPO_ROOT", tmp_path)
+        monkeypatch.setattr(generate_ws_types, "SCHEMAS_PATH", schema)
+        monkeypatch.setattr(generate_ws_types, "OUTPUT_PATH", out_file)
+        out_file.write_bytes(rendered.replace("\n", "\r\n").encode("utf-8"))
+        assert generate_ws_types.main(["--check"]) == 1
+
+    def test_sync_translations_rejects_bom_crlf_nan_infinity_and_prototype_keys(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        bom_file = tmp_path / "bom.json"
+        bom_file.write_bytes(b'\xef\xbb\xbf{"a": "ok"}\n')
+        crlf_file = tmp_path / "crlf.json"
+        crlf_file.write_bytes(b'{"a": "ok"}\r\n')
+        nan_file = tmp_path / "nan.json"
+        nan_file.write_text('{"a": NaN}\n', encoding="utf-8")
+        inf_file = tmp_path / "inf.json"
+        inf_file.write_text('{"a": Infinity}\n', encoding="utf-8")
+        neg_inf_file = tmp_path / "neg_inf.json"
+        neg_inf_file.write_text('{"a": -Infinity}\n', encoding="utf-8")
+        proto_file = tmp_path / "proto.json"
+        proto_file.write_text(
+            '{"__proto__": "x", "nested": {"constructor": "y", "prototype": "z"}}\n',
+            encoding="utf-8",
+        )
+
+        errors = sync_translations.validate_hassfest_strings(
+            [bom_file, crlf_file, nan_file, inf_file, neg_inf_file, proto_file]
+        )
+        assert any("bom.json: contains UTF-8 BOM" in err for err in errors)
+        assert any("crlf.json: contains CR/CRLF line endings" in err for err in errors)
+        assert any("nan.json: non-standard JSON constant 'NaN'" in err for err in errors)
+        assert any("inf.json: non-standard JSON constant 'Infinity'" in err for err in errors)
+        assert any("neg_inf.json: non-standard JSON constant '-Infinity'" in err for err in errors)
+        assert any("forbidden JavaScript prototype key '__proto__'" in err for err in errors)
+        assert any("forbidden JavaScript prototype key 'constructor'" in err for err in errors)
+        assert any("forbidden JavaScript prototype key 'prototype'" in err for err in errors)
+
+        # Prototype keys and invalid locale codes are rejected during card i18n generation.
+        locale_dir = tmp_path / "locale"
+        locale_dir.mkdir()
+        monkeypatch.setattr(sync_translations, "LOCALE_DIR", locale_dir)
+        (locale_dir / "bad locale!.json").write_text(
+            '{"common_ui": {"a": "b"}}\n', encoding="utf-8"
+        )
+        with pytest.raises(ValueError, match="invalid locale code"):
+            sync_translations.generate_card_i18n_sources()
+        (locale_dir / "bad locale!.json").unlink()
+
+        (locale_dir / "en.json").write_text(
+            '{"common_ui": {"constructor": "bad"}}\n', encoding="utf-8"
+        )
+        with pytest.raises(ValueError, match="forbidden JavaScript prototype key 'constructor'"):
+            sync_translations.generate_card_i18n_sources()
+
+        # Symlinked output directory is rejected by sync_card_i18n.
+        en_catalog = {
+            section.section_key: {"label": f"EN {section.section_key}"}
+            for section in sync_translations.CARD_I18N_SECTIONS
+        }
+        (locale_dir / "en.json").write_text(json.dumps(en_catalog) + "\n", encoding="utf-8")
+        if os.name == "posix":
+            real_out = tmp_path / "real_out"
+            real_out.mkdir()
+            link_out = tmp_path / "link_out"
+            link_out.symlink_to(real_out)
+            monkeypatch.setattr(sync_translations, "CARD_I18N_OUTPUT_DIR", link_out)
+            with pytest.raises(OSError, match="is a symlink; expected a directory"):
+                sync_translations.sync_card_i18n(check_only=True)
+
+        # Non-directory output path is also rejected cleanly.
+        file_as_dir = tmp_path / "not_a_dir"
+        file_as_dir.write_text("file\n", encoding="utf-8")
+        monkeypatch.setattr(sync_translations, "CARD_I18N_OUTPUT_DIR", file_as_dir)
+        with pytest.raises(OSError, match="is not a directory"):
+            sync_translations.sync_card_i18n(check_only=True)
+
+        # CRLF drift in translations/en.json fails --check and gets normalized on sync.
+        strings_path = tmp_path / "strings.json"
+        en_trans = tmp_path / "translations_en.json"
+        strings_path.write_bytes(b'{"a": "ok"}\n')
+        en_trans.write_bytes(b'{"a": "ok"}\r\n')
+        monkeypatch.setattr(sync_translations, "STRINGS_PATH", strings_path)
+        monkeypatch.setattr(sync_translations, "EN_TRANSLATION_PATH", en_trans)
+        assert sync_translations.sync_english_translation(check_only=True) is False
+        assert sync_translations.sync_english_translation(check_only=False) is False
+        assert en_trans.read_bytes() == b'{"a": "ok"}\n'
+        assert sync_translations.sync_english_translation(check_only=True) is True
+
+        # Abbreviated CLI flag is rejected explicitly.
+        with pytest.raises(SystemExit) as exit_info:
+            sync_translations.main(["--ch"])
+        assert exit_info.value.code == 2
 
 
 class TestGenerateBrandAssets:

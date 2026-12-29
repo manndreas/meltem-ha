@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
@@ -233,11 +235,13 @@ class TestCheckChangedAndHygiene:
 
         def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
             seen_cmds.append(cmd)
-            if cmd[:2] == ["git", "merge-base"]:
+            assert cmd[:3] == ["git", "-c", "core.quotepath=false"]
+            git_args = cmd[3:]
+            if git_args[:1] == ["merge-base"]:
                 return subprocess.CompletedProcess(cmd, 0, stdout="deadbeef\n", stderr="")
             if (
-                cmd[:5] == ["git", "diff", "--name-only", "--no-renames", "-z"]
-                and cmd[5] == "deadbeef"
+                git_args[:4] == ["diff", "--name-only", "--no-renames", "-z"]
+                and git_args[4] == "deadbeef"
             ):
                 # Rename across scopes emits both old and new paths unquoted under --no-renames -z.
                 return subprocess.CompletedProcess(
@@ -246,18 +250,21 @@ class TestCheckChangedAndHygiene:
                     stdout="custom_components/meltem_ventilation/old.py\x00docs/moved.txt\x00",
                     stderr="",
                 )
-            if cmd[:5] == ["git", "diff", "--name-only", "--no-renames", "-z"] and cmd[5] == "HEAD":
+            if (
+                git_args[:4] == ["diff", "--name-only", "--no-renames", "-z"]
+                and git_args[4] == "HEAD"
+            ):
                 return subprocess.CompletedProcess(
                     cmd, 0, stdout="docs/büro guide.md\x00docs/moved.txt\x00", stderr=""
                 )
             if (
-                cmd[:5] == ["git", "diff", "--name-only", "--no-renames", "-z"]
-                and cmd[5] == "--cached"
+                git_args[:4] == ["diff", "--name-only", "--no-renames", "-z"]
+                and git_args[4] == "--cached"
             ):
                 return subprocess.CompletedProcess(
                     cmd, 0, stdout="tools/staged_only.py\x00", stderr=""
                 )
-            if cmd[:4] == ["git", "ls-files", "-z", "--others"]:
+            if git_args[:3] == ["ls-files", "-z", "--others"]:
                 return subprocess.CompletedProcess(
                     cmd, 0, stdout="frontend/src/new card.ts\x00", stderr=""
                 )
@@ -274,11 +281,51 @@ class TestCheckChangedAndHygiene:
             "tools/staged_only.py",
         ]
         assert seen_cmds == [
-            ["git", "merge-base", "HEAD", "main"],
-            ["git", "diff", "--name-only", "--no-renames", "-z", "deadbeef", "HEAD", "--"],
-            ["git", "diff", "--name-only", "--no-renames", "-z", "HEAD", "--"],
-            ["git", "diff", "--name-only", "--no-renames", "-z", "--cached", "HEAD", "--"],
-            ["git", "ls-files", "-z", "--others", "--exclude-standard"],
+            ["git", "-c", "core.quotepath=false", "merge-base", "HEAD", "main"],
+            [
+                "git",
+                "-c",
+                "core.quotepath=false",
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "-z",
+                "deadbeef",
+                "HEAD",
+                "--",
+            ],
+            [
+                "git",
+                "-c",
+                "core.quotepath=false",
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "-z",
+                "HEAD",
+                "--",
+            ],
+            [
+                "git",
+                "-c",
+                "core.quotepath=false",
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "-z",
+                "--cached",
+                "HEAD",
+                "--",
+            ],
+            [
+                "git",
+                "-c",
+                "core.quotepath=false",
+                "ls-files",
+                "-z",
+                "--others",
+                "--exclude-standard",
+            ],
         ]
 
         assert check_changed.collect_pr_files("", "bbb") == []
@@ -293,6 +340,8 @@ class TestCheckChangedAndHygiene:
             ]
         assert run_mock.call_args.args[0] == [
             "git",
+            "-c",
+            "core.quotepath=false",
             "diff",
             "--name-only",
             "--no-renames",
@@ -546,7 +595,14 @@ class TestCheckChangedAndHygiene:
         )
         with patch.object(subprocess, "run", return_value=ls_proc) as run_mock:
             errors = check_changed.check_hygiene(tmp_path)
-        assert run_mock.call_args.args[0] == ["git", "ls-files", "-s", "-z"]
+        assert run_mock.call_args.args[0] == [
+            "git",
+            "-c",
+            "core.quotepath=false",
+            "ls-files",
+            "-s",
+            "-z",
+        ]
         assert any("CodeQL" in err for err in errors)
         assert any("notes für büro.txt" in err and "(+2 more)" in err for err in errors)
 
@@ -559,7 +615,7 @@ class TestCheckChangedAndHygiene:
         )
         with (
             patch.object(subprocess, "run", return_value=unreadable_ls),
-            patch.object(Path, "open", side_effect=OSError("permission denied")),
+            patch("tools.check_changed.os.open", side_effect=OSError("permission denied")),
         ):
             errors = check_changed.check_hygiene(tmp_path)
         assert any("unreadable: permission denied" in err for err in errors)
@@ -652,6 +708,145 @@ class TestCheckChangedAndHygiene:
         assert "RELEASE_SHA" in archive_step["env"]
         assert "needs.verify_ci.outputs.release_sha" in archive_step["env"]["RELEASE_SHA"]
 
+    def test_github_actions_scope_single_pass_output_dynamic_fences_and_nofollow(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        all_true = {
+            "ha_meta": True,
+            "python": True,
+            "frontend": True,
+            "frontend_browser": True,
+            "docs": True,
+        }
+        assert check_changed.classify_changes([".github/actions/setup/action.yml"]) == all_true
+        assert check_changed.select_targets(
+            [".github/actions/setup/action.yml"], include_browser=False, quiet=True
+        ) == ["check-ai"]
+        assert check_changed.classify_changes(["tools/_codegen.py"]) == {
+            "ha_meta": False,
+            "python": True,
+            "frontend": True,
+            "frontend_browser": False,
+            "docs": False,
+        }
+
+        # Single-pass --github-output resolves PR files once, appends cleanly across missing
+        # trailing newlines, and expands markdown fences past backticks in filenames.
+        gh_out = tmp_path / "github_output.txt"
+        gh_summary = tmp_path / "github_summary.md"
+        gh_out.write_text("existing=1", encoding="utf-8")
+        gh_summary.write_text("Previous line", encoding="utf-8")
+        monkeypatch.setenv("GITHUB_OUTPUT", str(gh_out))
+        monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(gh_summary))
+        monkeypatch.setenv("EVENT_NAME", "pull_request")
+        monkeypatch.setenv("BASE_SHA", "aaa")
+        monkeypatch.setenv("HEAD_SHA", "bbb")
+
+        tricky_ui_path = "frontend/src/```fence\nbreak.ts"
+        with patch.object(
+            check_changed, "collect_pr_files", return_value=[tricky_ui_path]
+        ) as pr_mock:
+            assert check_changed.main(["--github-output"]) == 0
+        pr_mock.assert_called_once_with("aaa", "bbb")
+
+        out_text = gh_out.read_text(encoding="utf-8")
+        assert out_text.startswith("existing=1\nha_meta=false\n")
+        assert "frontend=true\n" in out_text
+        assert "frontend_browser=true\n" in out_text
+
+        summary_text = gh_summary.read_text(encoding="utf-8")
+        assert summary_text.startswith("Previous line\n### Screenshots May Be Stale")
+        assert "````text\nfrontend/src/```fence\\nbreak.ts\n````\n" in summary_text
+        assert "::notice title=Screenshots may be stale::" in capsys.readouterr().out
+
+        # Non-PR single-pass run writes all-true outputs without touching summary or git.
+        gh_out.write_text("", encoding="utf-8")
+        gh_summary.write_text("", encoding="utf-8")
+        with patch.object(subprocess, "run", side_effect=AssertionError("git must not run")):
+            assert check_changed.main(["--github-output", "--event-name", "push"]) == 0
+        assert "docs=true\n" in gh_out.read_text(encoding="utf-8")
+        assert gh_summary.read_text(encoding="utf-8") == ""
+
+        # Symlinked GITHUB_OUTPUT is rejected cleanly via O_NOFOLLOW guard.
+        if os.name == "posix":
+            real_out = tmp_path / "real_out.txt"
+            real_out.write_text("", encoding="utf-8")
+            link_out = tmp_path / "link_out.txt"
+            link_out.symlink_to(real_out)
+            monkeypatch.setenv("GITHUB_OUTPUT", str(link_out))
+            assert check_changed.main(["--github-output", "--event-name", "push"]) == 1
+            assert "symlink" in capsys.readouterr().err
+
+        # Abbreviated mode flags are rejected explicitly.
+        with pytest.raises(SystemExit) as exit_info:
+            check_changed.main(["--github-out"])
+        assert exit_info.value.code == 2
+
+    def test_check_hygiene_scans_composite_actions_and_blocks_symlinks_and_path_traversal(
+        self, tmp_path: Path
+    ) -> None:
+        wf_dir = tmp_path / ".github" / "workflows"
+        action_dir = tmp_path / ".github" / "actions" / "composite"
+        wf_dir.mkdir(parents=True)
+        action_dir.mkdir(parents=True)
+        (wf_dir / "codeql.yml").write_text(
+            "steps:\n  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n",
+            encoding="utf-8",
+        )
+        (action_dir / "action.yml").write_text(
+            "runs:\n  steps:\n    - uses: actions/setup-python@v5\n",
+            encoding="utf-8",
+        )
+        traversal_ls = subprocess.CompletedProcess(
+            ["git", "-c", "core.quotepath=false", "ls-files", "-s", "-z"],
+            0,
+            stdout="100755 deadbeef 0\t../escape.sh\x00",
+            stderr="",
+        )
+        with patch.object(subprocess, "run", return_value=traversal_ls):
+            errors = check_changed.check_hygiene(tmp_path)
+        assert any(
+            ".github/actions/composite/action.yml:3 (actions/setup-python@v5)" in e for e in errors
+        )
+        assert any("../escape.sh" in e for e in errors)
+
+        # Symlinked codeql.yml is rejected as missing; symlinked composite action dirs are skipped.
+        if os.name == "posix":
+            outside = tmp_path / "outside.yml"
+            outside.write_text("steps:\n  - uses: actions/checkout@v4\n", encoding="utf-8")
+            (wf_dir / "codeql.yml").unlink()
+            (wf_dir / "codeql.yml").symlink_to(outside)
+            (action_dir / "action.yml").write_text(
+                "runs:\n  steps:\n    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n",
+                encoding="utf-8",
+            )
+            outside_dir = tmp_path / "outside_actions"
+            outside_dir.mkdir()
+            (outside_dir / "action.yml").write_text("uses: evil/action@main\n", encoding="utf-8")
+            (tmp_path / ".github" / "actions" / "linked").symlink_to(outside_dir)
+
+            empty_ls = subprocess.CompletedProcess(["git"], 0, stdout="", stderr="")
+            with patch.object(subprocess, "run", return_value=empty_ls):
+                sym_errors = check_changed.check_hygiene(tmp_path)
+            assert sym_errors == ["CodeQL workflow is missing"]
+
+    def test_ci_workflow_changes_job_uses_single_pass_github_output(self) -> None:
+        ci_path = check_changed.REPO_ROOT / ".github" / "workflows" / "ci.yml"
+        workflow = yaml.safe_load(ci_path.read_text(encoding="utf-8"))
+        changes = workflow["jobs"]["changes"]
+        assert set(changes["outputs"]) == {
+            "ha_meta",
+            "python",
+            "frontend",
+            "frontend_browser",
+            "docs",
+        }
+        filter_steps = [s for s in changes["steps"] if s.get("id") == "filter"]
+        assert len(filter_steps) == 1
+        assert "--github-output" in filter_steps[0]["run"]
+        assert "--github-outputs" not in filter_steps[0]["run"]
+        assert all("--screenshot-staleness" not in str(s.get("run", "")) for s in changes["steps"])
+
 
 class TestShipPrTool:
     @pytest.mark.parametrize("branch", ["main", "master", "HEAD"])
@@ -714,7 +909,11 @@ class TestShipPrTool:
         cmds: list[list[str]] = []
 
         def fake_run(
-            cmd: list[str], *, env: dict[str, str] | None = None, dry_run: bool = False
+            cmd: list[str],
+            *,
+            env: dict[str, str] | None = None,
+            dry_run: bool = False,
+            timeout: float = 0.0,
         ) -> int:
             cmds.append(cmd)
             return 0
@@ -819,7 +1018,11 @@ class TestShipPrTool:
         cmds: list[list[str]] = []
 
         def fake_run(
-            cmd: list[str], *, env: dict[str, str] | None = None, dry_run: bool = False
+            cmd: list[str],
+            *,
+            env: dict[str, str] | None = None,
+            dry_run: bool = False,
+            timeout: float = 0.0,
         ) -> int:
             cmds.append(cmd)
             return 0
@@ -888,7 +1091,11 @@ class TestShipPrTool:
         cmds.clear()
 
         def fail_edit(
-            cmd: list[str], *, env: dict[str, str] | None = None, dry_run: bool = False
+            cmd: list[str],
+            *,
+            env: dict[str, str] | None = None,
+            dry_run: bool = False,
+            timeout: float = 0.0,
         ) -> int:
             cmds.append(cmd)
             return 4 if cmd[:3] == ["gh", "pr", "edit"] else 0
@@ -912,7 +1119,11 @@ class TestShipPrTool:
         cmds: list[list[str]] = []
 
         def fake_run(
-            cmd: list[str], *, env: dict[str, str] | None = None, dry_run: bool = False
+            cmd: list[str],
+            *,
+            env: dict[str, str] | None = None,
+            dry_run: bool = False,
+            timeout: float = 0.0,
         ) -> int:
             cmds.append(cmd)
             return 0
@@ -1164,3 +1375,302 @@ class TestShipPrTool:
         with patch.object(ship_pr, "_current_branch", side_effect=RuntimeError("not a git repo")):
             assert ship_pr.main([]) == 1
         assert "ERROR: not a git repo" in capsys.readouterr().err
+
+    def test_timeouts_gh_prompt_disabled_auth_exit_4_and_signal_codes(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with pytest.raises(ValueError, match="must not be empty"):
+            ship_pr._run([])
+        with pytest.raises(ValueError, match="must not be empty"):
+            ship_pr._capture([])
+
+        # Subprocess timeouts map to exit code 124 in both _run and _capture.
+        with patch.object(
+            subprocess, "run", side_effect=subprocess.TimeoutExpired(["git", "push"], 5.0)
+        ):
+            assert ship_pr._run(["git", "push"], timeout=5.0) == 124
+        assert "timed out after 5s" in capsys.readouterr().err
+
+        with (
+            patch.object(
+                subprocess, "run", side_effect=subprocess.TimeoutExpired(["git", "status"], 3.0)
+            ),
+            pytest.raises(ship_pr._CommandError, match="timed out after 3s") as timeout_err,
+        ):
+            ship_pr._capture(["git", "status"], timeout=3.0)
+        assert timeout_err.value.returncode == 124
+
+        # Negative signal return codes normalize to 128 + signal.
+        with patch.object(
+            subprocess, "run", return_value=subprocess.CompletedProcess(["make"], -15)
+        ):
+            assert ship_pr._run(["make", "check-ai"]) == 143
+
+        # gh exit code 4 surfaces clear authentication guidance in both _run and _existing_pr_url.
+        with patch.object(
+            subprocess, "run", return_value=subprocess.CompletedProcess(["gh"], 4)
+        ) as gh_run_mock:
+            assert ship_pr._run(["gh", "pr", "create", "--fill"], env=ship_pr._gh_env()) == 4
+        assert gh_run_mock.call_args.kwargs["env"]["GH_PROMPT_DISABLED"] == "1"
+        assert "gh auth login" in capsys.readouterr().err
+
+        with (
+            patch.object(
+                ship_pr,
+                "_capture",
+                return_value=subprocess.CompletedProcess([], 4, "", "not logged in\n"),
+            ) as capture_mock,
+            pytest.raises(ship_pr._CommandError, match="not logged in") as auth_err,
+        ):
+            ship_pr._existing_pr_url()
+        assert auth_err.value.returncode == 4
+        assert capture_mock.call_args.kwargs["env"]["GH_PROMPT_DISABLED"] == "1"
+        assert capture_mock.call_args.kwargs["timeout"] == ship_pr._GH_QUERY_TIMEOUT_SECONDS
+
+        # All gh commands in _push_and_open_pr pass GH_PROMPT_DISABLED=1 and explicit timeouts.
+        recorded_calls: list[tuple[list[str], dict[str, str] | None, float]] = []
+
+        def _record_run(
+            cmd: list[str],
+            *,
+            env: dict[str, str] | None = None,
+            dry_run: bool = False,
+            timeout: float = 0.0,
+        ) -> int:
+            recorded_calls.append((list(cmd), dict(env) if env is not None else None, timeout))
+            return 0
+
+        with (
+            patch.object(ship_pr, "_current_branch", return_value="feat/hardened"),
+            patch.object(ship_pr, "_origin_default_branch", return_value="main"),
+            patch.object(ship_pr, "_in_progress_git_operation", return_value=None),
+            patch.object(ship_pr, "_working_tree_dirty", return_value=False),
+            patch.object(ship_pr, "_existing_pr_url", return_value=None),
+            patch.object(ship_pr, "_run", side_effect=_record_run),
+        ):
+            assert ship_pr.main(["--skip-check"]) == 0
+        assert [c[0][0] for c in recorded_calls] == ["git", "gh", "gh"]
+        assert recorded_calls[0][2] == ship_pr._GIT_WRITE_TIMEOUT_SECONDS
+        for _, env, timeout in recorded_calls[1:]:
+            assert env is not None and env["GH_PROMPT_DISABLED"] == "1"
+            assert timeout == ship_pr._GH_WRITE_TIMEOUT_SECONDS
+
+        # KeyboardInterrupt exits cleanly with 130.
+        with patch.object(ship_pr, "_ship", side_effect=KeyboardInterrupt):
+            assert ship_pr.main([]) == 130
+        assert "Aborted." in capsys.readouterr().err
+
+    @pytest.mark.parametrize(
+        ("marker", "expected_op"),
+        [
+            ("MERGE_HEAD", "merge"),
+            ("REBASE_HEAD", "rebase"),
+            ("rebase-merge", "rebase"),
+            ("rebase-apply", "rebase"),
+            ("CHERRY_PICK_HEAD", "cherry-pick"),
+            ("REVERT_HEAD", "revert"),
+            ("BISECT_LOG", "bisect"),
+        ],
+    )
+    def test_blocks_in_progress_git_operations(
+        self,
+        tmp_path: Path,
+        marker: str,
+        expected_op: str,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        git_dir = tmp_path / ".git"
+        git_dir.mkdir()
+        (git_dir / marker).write_text("active\n", encoding="utf-8")
+
+        with (
+            patch.object(ship_pr, "REPO_ROOT", tmp_path),
+            patch.object(
+                ship_pr,
+                "_capture",
+                return_value=subprocess.CompletedProcess([], 0, ".git\n", ""),
+            ),
+        ):
+            assert ship_pr._in_progress_git_operation() == expected_op
+
+        with (
+            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
+            patch.object(ship_pr, "_origin_default_branch", return_value="main"),
+            patch.object(ship_pr, "_in_progress_git_operation", return_value=expected_op),
+            patch.object(ship_pr, "_run") as mock_run,
+        ):
+            assert ship_pr.main(["--skip-check"]) == 2
+            mock_run.assert_not_called()
+        assert f"Git {expected_op} is currently in progress" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("code", ["DD", "AU", "UD", "UA", "DU", "AA", "UU"])
+    def test_blocks_unresolved_merge_conflicts_even_with_commit_flag(
+        self, code: str, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with (
+            patch.object(ship_pr, "_current_branch", return_value="feat/demo"),
+            patch.object(ship_pr, "_origin_default_branch", return_value="main"),
+            patch.object(ship_pr, "_in_progress_git_operation", return_value=None),
+            patch.object(
+                ship_pr,
+                "_capture",
+                return_value=subprocess.CompletedProcess([], 0, f"{code} conflict.py\n", ""),
+            ),
+            patch.object(ship_pr, "_run") as mock_run,
+        ):
+            assert ship_pr.main(["--skip-check", "--commit", "feat: try"]) == 2
+            mock_run.assert_not_called()
+        assert "unresolved merge conflicts" in capsys.readouterr().err
+
+    def test_rejects_invalid_branch_names_nul_multiline_options_and_abbreviated_flags(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        for bad_branch in ("feat..bad", "feat/bad name", "feat/.hidden", "feat/x.lock", "@"):
+            with patch.object(ship_pr, "_current_branch", return_value=bad_branch):
+                assert ship_pr.main(["--skip-check"]) == 2
+            assert "invalid branch name" in capsys.readouterr().err
+
+        with patch.object(ship_pr, "_current_branch", return_value="MAIN"):
+            assert ship_pr.main(["--skip-check"]) == 2
+        assert "Refusing to ship from 'MAIN'" in capsys.readouterr().err
+
+        assert ship_pr.main(["--title", "line1\nline2"]) == 2
+        assert "--title must not be empty" in capsys.readouterr().err
+        assert ship_pr.main(["--body", "bad\x00body"]) == 2
+        assert "--body must not contain NUL bytes" in capsys.readouterr().err
+        assert ship_pr.main(["--commit", "bad\x00msg"]) == 2
+        assert "--commit message must not be empty" in capsys.readouterr().err
+
+        with pytest.raises(SystemExit) as exit_info:
+            ship_pr.main(["--dry"])
+        assert exit_info.value.code == 2
+
+        # _in_progress_git_operation raises _CommandError when git rev-parse fails or is empty.
+        with (
+            patch.object(
+                ship_pr,
+                "_capture",
+                return_value=subprocess.CompletedProcess([], 128, "", "not a git repo\n"),
+            ),
+            pytest.raises(ship_pr._CommandError, match="not a git repo"),
+        ):
+            ship_pr._in_progress_git_operation()
+
+        with (
+            patch.object(
+                ship_pr,
+                "_capture",
+                return_value=subprocess.CompletedProcess([], 0, "\n", ""),
+            ),
+            pytest.raises(ship_pr._CommandError, match="Failed to locate git metadata"),
+        ):
+            ship_pr._in_progress_git_operation()
+
+
+class TestMakefile:
+    """Contract and functional tests for the hardened developer Makefile."""
+
+    def test_makefile_hardening_contracts(self) -> None:
+        makefile = (check_changed.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+
+        assert makefile.startswith(".DEFAULT_GOAL := help\n")
+        assert "PYTEST_WORKERS ?= auto" in makefile
+        assert "-n $(PYTEST_WORKERS)" in makefile
+        assert "coverage-tools" in makefile
+        assert "--cov=tools --cov-branch --cov-report=term-missing:skip-covered" in makefile
+        assert "npx " not in makefile
+        assert "./node_modules/.bin/vitest run --config vitest.browser.config.ts" in makefile
+        assert "trap 'cleanup_children; exit 129' HUP;" in makefile
+        assert 'if [ "$$rc_py" -ne 0 ]; then exit "$$rc_py"; fi;' in makefile
+        assert 'if [ "$$rc_js" -ne 0 ]; then exit "$$rc_js"; fi' in makefile
+
+        # sync runs format before codegen and bundling so Biome never invalidates the bundle.
+        sync_block = makefile.split("\nsync:\n", 1)[1].split("\n\n", 1)[0]
+        assert sync_block.index("format") < sync_block.index("ws-types i18n-sync")
+        assert sync_block.index("ws-types i18n-sync") < sync_block.index("frontend-build")
+
+        # Extension hooks are wired on developer targets.
+        for hook_var in (
+            "$(CHECK_CHANGED_ARGS)",
+            "$(SHIP_ARGS)",
+            "$(DEPLOY_ARGS)",
+            "$(BRAND_ASSETS_ARGS)",
+            "$(SCREENSHOT_ARGS)",
+            "$(TEST_ARGS)",
+            "$(COVERAGE_TOOLS_ARGS)",
+        ):
+            assert hook_var in makefile
+
+    def test_install_hooks_is_atomic_symlink_safe_and_protects_custom_hooks(
+        self, tmp_path: Path
+    ) -> None:
+        if os.name != "posix":
+            pytest.skip("Makefile hook permissions and symlinks test requires POSIX")
+
+        makefile_path = check_changed.REPO_ROOT / "Makefile"
+        init_proc = subprocess.run(
+            ["git", "init", "-q"],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert init_proc.returncode == 0, init_proc.stderr
+
+        def _run_install(*extra_args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["make", "-f", str(makefile_path), "install-hooks", *extra_args],
+                cwd=tmp_path,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        hook = tmp_path / ".git" / "hooks" / "pre-push"
+
+        # Fresh install creates executable managed hook with no leftover temp files.
+        res = _run_install()
+        assert res.returncode == 0, res.stderr
+        assert hook.is_file() and not hook.is_symlink()
+        assert stat.S_IMODE(hook.stat().st_mode) == 0o755
+        managed_text = hook.read_text(encoding="utf-8")
+        assert "Managed by Meltem Modbus" in managed_text
+        assert "exec make pre-push" in managed_text
+        assert list(hook.parent.glob(".pre-push.*")) == []
+
+        # Re-installing over a managed hook or legacy unmanaged meltem hook succeeds without FORCE.
+        assert _run_install().returncode == 0
+        hook.write_text(
+            "#!/usr/bin/env bash\nset -euo pipefail\nexec make pre-push\n", encoding="utf-8"
+        )
+        assert _run_install().returncode == 0
+        assert "Managed by Meltem Modbus" in hook.read_text(encoding="utf-8")
+
+        # Custom user hook is protected unless FORCE=1 is explicitly supplied.
+        hook.write_text("#!/usr/bin/env bash\necho custom\n", encoding="utf-8")
+        refused = _run_install()
+        assert refused.returncode != 0
+        assert "FORCE=1" in refused.stderr
+        assert "echo custom" in hook.read_text(encoding="utf-8")
+
+        forced = _run_install("FORCE=1")
+        assert forced.returncode == 0, forced.stderr
+        assert "Managed by Meltem Modbus" in hook.read_text(encoding="utf-8")
+
+        # Symlinked hook is ALWAYS refused, even with FORCE=1.
+        target = tmp_path / "external_script.sh"
+        target.write_text("#!/bin/sh\necho keep\n", encoding="utf-8")
+        hook.unlink()
+        hook.symlink_to(target)
+        sym_refused = _run_install("FORCE=1")
+        assert sym_refused.returncode != 0
+        assert "symlink" in sym_refused.stderr
+        assert target.read_text(encoding="utf-8") == "#!/bin/sh\necho keep\n"
+
+        # Non-regular directory at hook path is also refused, even with FORCE=1.
+        hook.unlink()
+        hook.mkdir()
+        dir_refused = _run_install("FORCE=1")
+        assert dir_refused.returncode != 0
+        assert "not a regular file" in dir_refused.stderr
+        assert hook.is_dir()

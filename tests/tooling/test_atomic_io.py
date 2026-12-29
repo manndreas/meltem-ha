@@ -203,3 +203,56 @@ def test_cleanup_unlink_oserror_is_suppressed_and_parent_error_propagates(
     blocking_file.write_text("blocker", encoding="utf-8")
     with pytest.raises(OSError):
         write_bytes_atomic(blocking_file / "child.bin", b"data")
+
+
+def test_atomic_writes_reject_symlinks_and_non_regular_targets(tmp_path: Path) -> None:
+    """Verify atomic writers refuse live/dangling symlinks, directories, and TOCTOU symlinks."""
+    directory_target = tmp_path / "target_dir"
+    directory_target.mkdir()
+    with pytest.raises(OSError, match="non-regular target"):
+        write_bytes_atomic(directory_target, b"data")
+    with pytest.raises(OSError, match="non-regular target"):
+        write_text_atomic(directory_target, "data\n")
+    assert directory_target.is_dir()
+    assert list(tmp_path.glob("*.tmp")) == []
+
+    if os.name != "posix":
+        return
+
+    real_file = tmp_path / "real.txt"
+    real_file.write_text("original\n", encoding="utf-8")
+    live_link = tmp_path / "live_link.txt"
+    live_link.symlink_to(real_file)
+
+    with pytest.raises(OSError, match="symlink target"):
+        write_text_atomic(live_link, "overwrite\n")
+    with pytest.raises(OSError, match="symlink target"):
+        write_bytes_atomic(live_link, b"overwrite")
+    assert live_link.is_symlink()
+    assert real_file.read_text(encoding="utf-8") == "original\n"
+    assert list(tmp_path.glob("*live_link*.tmp")) == []
+
+    dangling_link = tmp_path / "dangling.bin"
+    dangling_link.symlink_to(tmp_path / "missing_target.bin")
+    with pytest.raises(OSError, match="symlink target"):
+        write_bytes_atomic(dangling_link, b"payload")
+    assert dangling_link.is_symlink()
+    assert not (tmp_path / "missing_target.bin").exists()
+    assert list(tmp_path.glob("*dangling*.tmp")) == []
+
+    # Simulate a symlink appearing concurrently right before atomic replace.
+    race_target = tmp_path / "race.txt"
+    real_fsync = os.fsync
+
+    def _plant_symlink_during_fsync(fd: int) -> None:
+        real_fsync(fd)
+        race_target.symlink_to(real_file)
+
+    with (
+        patch("tools._atomic_io.os.fsync", side_effect=_plant_symlink_during_fsync),
+        pytest.raises(OSError, match="symlink target"),
+    ):
+        write_text_atomic(race_target, "raced\n")
+    assert race_target.is_symlink()
+    assert real_file.read_text(encoding="utf-8") == "original\n"
+    assert list(tmp_path.glob("*race*.tmp")) == []

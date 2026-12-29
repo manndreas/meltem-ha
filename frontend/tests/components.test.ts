@@ -82,7 +82,7 @@ function makePointerEvent(
   return Object.assign(new Event(type, { bubbles: true }), props);
 }
 
-type TooltipMountProps = Partial<Pick<MeltemTooltip, "text" | "label" | "position">> & {
+type TooltipMountProps = Partial<Pick<MeltemTooltip, "text" | "label" | "position" | "rich">> & {
   slotted?: Node[];
 };
 
@@ -92,7 +92,8 @@ async function mountTooltip(props: TooltipMountProps = {}): Promise<{
   bubble: HTMLElement;
 }> {
   const tip = document.createElement("mv-tooltip");
-  tip.text = props.text ?? "Balanced airflow info";
+  if (props.rich !== undefined) tip.rich = props.rich;
+  tip.text = props.text ?? (props.rich ? "" : "Balanced airflow info");
   if (props.label !== undefined) tip.label = props.label;
   if (props.position !== undefined) tip.position = props.position;
   if (props.slotted) tip.append(...props.slotted);
@@ -101,7 +102,7 @@ async function mountTooltip(props: TooltipMountProps = {}): Promise<{
   return {
     tip,
     btn: queryRequired<HTMLButtonElement>(tip.shadowRoot, "button.mv-tip-btn"),
-    bubble: queryRequired<HTMLElement>(tip.shadowRoot, "[role='tooltip']"),
+    bubble: queryRequired<HTMLElement>(tip.shadowRoot, "#mv-tip-bubble"),
   };
 }
 
@@ -560,6 +561,334 @@ describe("<mv-tooltip>", () => {
     await settle(tip);
     expect(addDocSpy).toHaveBeenCalledWith("pointerdown", expect.any(Function), true);
     expect(tip.hasAttribute("data-open")).toBe(true);
+  });
+
+  it("promotes popover before measuring geometry, anchors to trigger button, and guards InvalidStateError", async () => {
+    const { tip, btn, bubble } = await mountTooltip({
+      text: "Top-layer popover info",
+      label: "Popover info",
+    });
+
+    expect(bubble.getAttribute("popover")).toBe("manual");
+
+    let nativeOpen = false;
+    let openDuringMeasure: boolean | null = null;
+    const showPopover = vi.fn(() => {
+      nativeOpen = true;
+    });
+    const hidePopover = vi.fn(() => {
+      nativeOpen = false;
+    });
+    const nativeMatches = bubble.matches.bind(bubble);
+    vi.spyOn(bubble, "matches").mockImplementation((selector: string) =>
+      selector === ":popover-open" ? nativeOpen : nativeMatches(selector),
+    );
+    Object.assign(bubble, { showPopover, hidePopover });
+
+    const btnRectSpy = vi
+      .spyOn(btn, "getBoundingClientRect")
+      .mockReturnValue(makeRect({ top: 120, bottom: 144, left: 200, right: 224 }));
+    vi.spyOn(bubble, "getBoundingClientRect").mockImplementation(() => {
+      openDuringMeasure = nativeOpen;
+      return makeRect({ top: 0, bottom: 40, left: 132, right: 292 });
+    });
+
+    // Opening calls showPopover() BEFORE getBoundingClientRect(), sets fixed coords & viewport width.
+    btn.click();
+    await settle(tip);
+    expect(showPopover).toHaveBeenCalledTimes(1);
+    expect(openDuringMeasure).toBe(true);
+    expect(bubble.style.getPropertyValue("--mv-tip-x")).toBe("212px");
+    expect(bubble.style.getPropertyValue("--mv-tip-y")).toBe("73px");
+    expect(bubble.style.getPropertyValue("--mv-tip-vp-width")).toBe(`${window.innerWidth}px`);
+
+    // Resize while already open repositions without redundantly calling showPopover().
+    tip.position = "bottom";
+    await settle(tip);
+    expect(showPopover).toHaveBeenCalledTimes(1);
+    expect(bubble.style.getPropertyValue("--mv-tip-y")).toBe("151px");
+
+    // Closing calls hidePopover() once; repeat close() does not call hidePopover() again.
+    tip.close();
+    await settle(tip);
+    expect(hidePopover).toHaveBeenCalledTimes(1);
+    tip.close();
+    await settle(tip);
+    expect(hidePopover).toHaveBeenCalledTimes(1);
+
+    // Externally open :popover-open skips redundant showPopover() and still hides on close.
+    nativeOpen = true;
+    btn.click();
+    await settle(tip);
+    expect(showPopover).toHaveBeenCalledTimes(1);
+    tip.close();
+    await settle(tip);
+    expect(hidePopover).toHaveBeenCalledTimes(2);
+
+    // InvalidStateError from showPopover/hidePopover and unsupported :popover-open selector never throw.
+    vi.spyOn(bubble, "matches").mockImplementation((selector: string) => {
+      if (selector === ":popover-open") {
+        throw new DOMException("Unsupported selector", "SyntaxError");
+      }
+      return nativeMatches(selector);
+    });
+    showPopover.mockImplementation(() => {
+      throw new DOMException("Invalid state", "InvalidStateError");
+    });
+    hidePopover.mockImplementation(() => {
+      throw new DOMException("Invalid state", "InvalidStateError");
+    });
+    btn.click();
+    await settle(tip);
+    expect(tip.hasAttribute("data-open")).toBe(true);
+    expect(bubble.classList.contains("is-open")).toBe(true);
+
+    // Even if hidePopover throws after successful showPopover, disconnect/close cleans up cleanly.
+    showPopover.mockImplementation(() => {
+      nativeOpen = true;
+    });
+    tip.close();
+    await settle(tip);
+    btn.click();
+    await settle(tip);
+    tip.remove();
+    expect(tip.hasAttribute("data-open")).toBe(false);
+    btnRectSpy.mockRestore();
+  });
+
+  it("clamps RTL tooltips inline-start-first and handles zero-width viewports safely", async () => {
+    const { tip, btn, bubble } = await mountTooltip({
+      text: "RTL clamping info",
+      label: "RTL",
+    });
+    tip.style.direction = "rtl";
+
+    const origGetComputedStyle = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el: Element) => {
+      const style = origGetComputedStyle(el);
+      if (el === tip) {
+        return new Proxy(style, {
+          get(target, prop) {
+            if (prop === "direction") return "rtl";
+            const value = Reflect.get(target, prop, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+      }
+      return style;
+    });
+
+    // Left overflow in RTL shifts rightward into the viewport margin.
+    const bubbleRectSpy = vi
+      .spyOn(bubble, "getBoundingClientRect")
+      .mockReturnValue(makeRect({ top: 100, bottom: 140, left: -24, right: 136 }));
+    btn.click();
+    await settle(tip);
+    expect(bubble.style.getPropertyValue("--mv-tip-shift")).toBe("32px");
+
+    // Wide bubble overflowing both edges in RTL pins the right (reading-start) edge.
+    bubbleRectSpy.mockReturnValue(
+      makeRect({ top: 100, bottom: 140, left: -40, right: window.innerWidth + 60 }),
+    );
+    window.dispatchEvent(new Event("resize"));
+    expect(bubble.style.getPropertyValue("--mv-tip-shift")).toBe("-68px");
+
+    // Zero-width viewport bounds exit cleanly without throwing during resize or scroll.
+    const clientWidthSpy = vi
+      .spyOn(document.documentElement, "clientWidth", "get")
+      .mockReturnValue(0);
+    vi.stubGlobal("innerWidth", 0);
+    vi.stubGlobal("visualViewport", null);
+    window.dispatchEvent(new Event("resize"));
+    document.dispatchEvent(new Event("scroll"));
+    expect(bubble.classList.contains("is-top")).toBe(true);
+    clientWidthSpy.mockRestore();
+  });
+
+  it("dismisses on capture-phase scroll when trigger leaves viewport or clipped shadow ancestor scrollport", async () => {
+    const outerHost = document.createElement("div");
+    const outerShadow = outerHost.attachShadow({ mode: "open" });
+    const scrollBox = document.createElement("div");
+    scrollBox.style.overflowX = "auto";
+    scrollBox.style.overflowY = "auto";
+    const tip = document.createElement("mv-tooltip");
+    tip.text = "Scrolled tooltip";
+    tip.label = "Scroll";
+    scrollBox.appendChild(tip);
+    outerShadow.appendChild(scrollBox);
+    document.body.appendChild(outerHost);
+    await settle(tip);
+
+    const btn = queryRequired<HTMLButtonElement>(tip.shadowRoot, "button.mv-tip-btn");
+    const bubble = queryRequired<HTMLElement>(tip.shadowRoot, "#mv-tip-bubble");
+    const shadowAddSpy = vi.spyOn(outerShadow, "addEventListener");
+    const shadowRemoveSpy = vi.spyOn(outerShadow, "removeEventListener");
+
+    const scrollBoxRectSpy = vi
+      .spyOn(scrollBox, "getBoundingClientRect")
+      .mockReturnValue(makeRect({ top: 50, bottom: 250, left: 20, right: 320 }));
+    const btnRectSpy = vi
+      .spyOn(btn, "getBoundingClientRect")
+      .mockReturnValue(makeRect({ top: 120, bottom: 144, left: 100, right: 124 }));
+    vi.spyOn(bubble, "getBoundingClientRect").mockReturnValue(
+      makeRect({ top: 80, bottom: 113, left: 40, right: 184 }),
+    );
+
+    // Opening attaches capture-phase scroll listener to the enclosing ShadowRoot as well as document.
+    btn.click();
+    await settle(tip);
+    expect(shadowAddSpy).toHaveBeenCalledWith("scroll", expect.any(Function), {
+      capture: true,
+      passive: true,
+    });
+    expect(tip.hasAttribute("data-open")).toBe(true);
+
+    // Scrolling while anchor remains visible inside viewport and scrollBox keeps tooltip open.
+    outerShadow.dispatchEvent(new Event("scroll"));
+    await settle(tip);
+    expect(tip.hasAttribute("data-open")).toBe(true);
+
+    // Anchor scrolled vertically outside ancestor scrollBox dismisses tooltip and detaches shadow listener.
+    btnRectSpy.mockReturnValue(makeRect({ top: 10, bottom: 34, left: 100, right: 124 }));
+    outerShadow.dispatchEvent(new Event("scroll"));
+    await settle(tip);
+    expect(tip.hasAttribute("data-open")).toBe(false);
+    expect(shadowRemoveSpy).toHaveBeenCalledWith("scroll", expect.any(Function), true);
+
+    // Anchor scrolled horizontally outside ancestor scrollBox dismisses tooltip.
+    btnRectSpy.mockReturnValue(makeRect({ top: 120, bottom: 144, left: 100, right: 124 }));
+    btn.click();
+    await settle(tip);
+    btnRectSpy.mockReturnValue(makeRect({ top: 120, bottom: 144, left: 340, right: 364 }));
+    document.dispatchEvent(new Event("scroll"));
+    await settle(tip);
+    expect(tip.hasAttribute("data-open")).toBe(false);
+
+    // Anchor scrolled above/outside the viewport itself dismisses tooltip.
+    scrollBoxRectSpy.mockReturnValue(makeRect({ top: 0, bottom: 0, left: 0, right: 0 }));
+    btnRectSpy.mockReturnValue(makeRect({ top: 120, bottom: 144, left: 100, right: 124 }));
+    btn.click();
+    await settle(tip);
+    btnRectSpy.mockReturnValue(makeRect({ top: -30, bottom: -6, left: 100, right: 124 }));
+    document.dispatchEvent(new Event("scroll"));
+    await settle(tip);
+    expect(tip.hasAttribute("data-open")).toBe(false);
+
+    // Anchor scrolled horizontally outside the viewport dismisses tooltip.
+    btnRectSpy.mockReturnValue(makeRect({ top: 120, bottom: 144, left: 100, right: 124 }));
+    btn.click();
+    await settle(tip);
+    btnRectSpy.mockReturnValue(makeRect({ top: 120, bottom: 144, left: -40, right: -16 }));
+    document.dispatchEvent(new Event("scroll"));
+    await settle(tip);
+    expect(tip.hasAttribute("data-open")).toBe(false);
+
+    // Zero-size anchor rect does not spuriously dismiss on scroll.
+    btnRectSpy.mockReturnValue(makeRect({ top: 0, bottom: 0, left: 0, right: 0 }));
+    btn.click();
+    await settle(tip);
+    document.dispatchEvent(new Event("scroll"));
+    await settle(tip);
+    expect(tip.hasAttribute("data-open")).toBe(true);
+  });
+
+  it("supports rich slotted content with region ARIA, Tab passthrough, nested shadow nodes, and Escape focus return", async () => {
+    const contentWrap = document.createElement("div");
+    contentWrap.setAttribute("slot", "content");
+    const link = document.createElement("a");
+    link.href = "#details";
+    link.textContent = "Read guide";
+    const nestedShadowHost = document.createElement("span");
+    const nestedShadow = nestedShadowHost.attachShadow({ mode: "open" });
+    const nestedInner = document.createElement("em");
+    nestedInner.textContent = "Badge";
+    nestedShadow.appendChild(nestedInner);
+    contentWrap.append(link, nestedShadowHost);
+
+    const externalBtn = document.createElement("button");
+    document.body.appendChild(externalBtn);
+
+    const { tip, btn, bubble } = await mountTooltip({
+      label: "Heat recovery details",
+      slotted: [contentWrap],
+    });
+
+    // Presence of [slot="content"] automatically enables rich mode & ARIA region semantics.
+    expect(bubble.classList.contains("is-rich")).toBe(true);
+    expect(bubble.getAttribute("role")).toBe("region");
+    expect(bubble.getAttribute("aria-label")).toBe("Heat recovery details");
+    expect(btn.getAttribute("aria-controls")).toBe("mv-tip-bubble");
+    expect(btn.hasAttribute("aria-describedby")).toBe(false);
+
+    // Clicking inside the bubble stops propagation to enclosing clickable containers.
+    const bodyClicks = captureEvents(document.body, "click");
+    btn.click();
+    await settle(tip);
+    bubble.click();
+    expect(bodyClicks.rawEvents).toHaveLength(0);
+
+    // Tab on trigger in rich mode keeps the popover open; blur to slotted link or nested shadow child stays open.
+    btn.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+    btn.dispatchEvent(new FocusEvent("blur", { relatedTarget: link }));
+    bubble.dispatchEvent(new MouseEvent("mouseleave", { relatedTarget: nestedInner }));
+    await settle(tip);
+    expect(bubble.classList.contains("is-open")).toBe(true);
+
+    // Escape while focus is inside slotted content closes and restores focus to trigger without reopening.
+    link.focus();
+    const btnFocusSpy = vi.spyOn(btn, "focus").mockImplementation(() => {
+      btn.dispatchEvent(new FocusEvent("focus"));
+    });
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await settle(tip);
+    expect(bubble.classList.contains("is-open")).toBe(false);
+    expect(btnFocusSpy).toHaveBeenCalledTimes(1);
+    btnFocusSpy.mockRestore();
+
+    // Focus moving from slotted link to an external control closes via bubble focusout.
+    btn.dispatchEvent(new FocusEvent("focus"));
+    await settle(tip);
+    expect(bubble.classList.contains("is-open")).toBe(true);
+    bubble.dispatchEvent(new FocusEvent("focusout", { relatedTarget: externalBtn }));
+    await settle(tip);
+    expect(bubble.classList.contains("is-open")).toBe(false);
+
+    // Rich mode inside a ShadowRoot host restores focus when slotted child holds shadowRoot.activeElement.
+    const cardHost = document.createElement("div");
+    const cardShadow = cardHost.attachShadow({ mode: "open" });
+    const shadowTip = document.createElement("mv-tooltip");
+    shadowTip.rich = true;
+    shadowTip.label = "Shadow rich";
+    const shadowSlotBtn = document.createElement("button");
+    shadowSlotBtn.setAttribute("slot", "content");
+    shadowSlotBtn.textContent = "Action";
+    shadowTip.appendChild(shadowSlotBtn);
+    cardShadow.appendChild(shadowTip);
+    document.body.appendChild(cardHost);
+    await settle(shadowTip);
+
+    const shadowTrigger = queryRequired<HTMLButtonElement>(
+      shadowTip.shadowRoot,
+      "button.mv-tip-btn",
+    );
+    shadowTrigger.click();
+    await settle(shadowTip);
+    shadowSlotBtn.focus();
+    const shadowFocusSpy = vi.spyOn(shadowTrigger, "focus");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await settle(shadowTip);
+    expect(shadowTip.hasAttribute("data-open")).toBe(false);
+    expect(shadowFocusSpy).toHaveBeenCalledTimes(1);
+
+    // Clearing rich flag with no slotted content and empty text closes and renders nothing.
+    shadowSlotBtn.remove();
+    shadowTrigger.click();
+    await settle(shadowTip);
+    expect(shadowTip.hasAttribute("data-open")).toBe(true);
+    shadowTip.rich = false;
+    await settle(shadowTip);
+    expect(shadowTip.hasAttribute("data-open")).toBe(false);
+    expect(shadowTip.shadowRoot?.querySelector("button")).toBeNull();
   });
 });
 

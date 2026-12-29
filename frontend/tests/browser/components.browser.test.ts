@@ -316,6 +316,196 @@ describe("Meltem shared Lit components in real Chromium", () => {
     expect(bubble.classList.contains("is-open")).toBe(false);
   });
 
+  it("mv-tooltip escapes overflow:hidden cards and renders in the Top Layer above higher z-index sibling cards", async () => {
+    const stack = document.createElement("div");
+    stack.style.cssText = "position: relative; width: 320px; margin: 24px auto;";
+
+    // Upper card enforces a clipping stacking context with low z-index.
+    const upperCard = document.createElement("div");
+    upperCard.style.cssText =
+      "position: relative; z-index: 1; overflow: hidden; contain: layout paint; height: 56px; padding: 12px; box-sizing: border-box; background: #fff;";
+    const tip = createElementOf("mv-tooltip", MeltemTooltip);
+    tip.label = "Stacking check";
+    tip.position = "bottom";
+    tip.text =
+      "Top-layer popover must render above higher z-index sibling cards without being clipped by overflow hidden.";
+    upperCard.appendChild(tip);
+
+    // Later sibling card has a much higher z-index directly beneath the upper card.
+    const lowerCard = document.createElement("div");
+    lowerCard.style.cssText =
+      "position: relative; z-index: 999; height: 180px; background: #e3f2fd; border: 1px solid #90caf9;";
+    lowerCard.textContent = "Higher z-index sibling card";
+
+    stack.append(upperCard, lowerCard);
+    document.body.appendChild(stack);
+    await nextFrame(tip);
+
+    const trigger = queryRequired<HTMLButtonElement>(tip.shadowRoot, "button.mv-tip-btn");
+    const bubble = queryRequired<HTMLElement>(tip.shadowRoot, "#mv-tip-bubble");
+
+    expect(bubble.getAttribute("popover")).toBe("manual");
+    expect(bubble.matches(":popover-open")).toBe(false);
+
+    trigger.click();
+    await nextFrame(tip);
+    finishAnimations(bubble);
+
+    expect(bubble.matches(":popover-open")).toBe(true);
+    const bubbleStyle = getComputedStyle(bubble);
+    expect(bubbleStyle.position).toBe("fixed");
+    expect(bubbleStyle.overflow).toBe("visible");
+
+    const upperRect = upperCard.getBoundingClientRect();
+    const lowerRect = lowerCard.getBoundingClientRect();
+    const bubbleRect = bubble.getBoundingClientRect();
+    expect(bubbleRect.width).toBeGreaterThan(100);
+    expect(bubbleRect.height).toBeGreaterThan(24);
+    expect(bubbleRect.bottom).toBeGreaterThan(upperRect.bottom + 8);
+    expect(bubbleRect.bottom).toBeGreaterThan(lowerRect.top + 8);
+
+    // Sample a point strictly inside the bubble and overlapping the higher-z-index lower card.
+    const sampleX = bubbleRect.left + bubbleRect.width / 2;
+    const sampleY = Math.min(bubbleRect.bottom - 6, lowerRect.top + 20);
+    const hitStack = document.elementsFromPoint(sampleX, sampleY);
+    const tipIndex = hitStack.indexOf(tip);
+    const lowerCardIndex = hitStack.indexOf(lowerCard);
+    expect(tipIndex).toBe(0);
+    expect(lowerCardIndex).toBeGreaterThan(tipIndex);
+    expect(tip.shadowRoot?.elementFromPoint(sampleX, sampleY)).toBe(bubble);
+
+    // Closing removes the popover from the Top Layer so lowerCard receives pointer hits again.
+    trigger.click();
+    await nextFrame(tip);
+    expect(bubble.matches(":popover-open")).toBe(false);
+    expect(document.elementFromPoint(sampleX, sampleY)).toBe(lowerCard);
+  });
+
+  it("mv-tooltip preserves WCAG 1.4.13 hover bridge, supports rich slot, clamps LTR/RTL, and dismisses on scroll", async () => {
+    const stage = document.createElement("div");
+    stage.style.cssText = "position: relative; height: 1400px; width: 360px;";
+
+    const wrap = document.createElement("div");
+    wrap.style.cssText = "position: absolute; top: 180px; left: 160px;";
+    const tip = createElementOf("mv-tooltip", MeltemTooltip);
+    tip.label = "Hover bridge";
+    tip.text = "Pointer can cross the gap from trigger to tooltip without dismissal.";
+    wrap.appendChild(tip);
+
+    const outside = document.createElement("button");
+    outside.textContent = "Outside";
+    outside.style.cssText = "position: absolute; top: 20px; left: 20px;";
+
+    stage.append(outside, wrap);
+    document.body.appendChild(stage);
+    await nextFrame(tip);
+
+    const trigger = queryRequired<HTMLButtonElement>(tip.shadowRoot, "button.mv-tip-btn");
+    const bubble = queryRequired<HTMLElement>(tip.shadowRoot, "#mv-tip-bubble");
+
+    // Hover opens the popover and the unclipped ::after bridge spans the 7px gap to the bubble.
+    await userEvent.hover(trigger);
+    await nextFrame(tip);
+    finishAnimations(bubble);
+    expect(bubble.matches(":popover-open")).toBe(true);
+
+    const triggerRect = trigger.getBoundingClientRect();
+    const bubbleRect = bubble.getBoundingClientRect();
+    const gapX = triggerRect.left + triggerRect.width / 2;
+    const gapY = (bubbleRect.bottom + triggerRect.top) / 2;
+    expect(tip.shadowRoot?.elementFromPoint(gapX, gapY)).toBe(bubble);
+
+    // Moving pointer onto the bubble keeps it open; moving away dismisses it.
+    await userEvent.hover(bubble);
+    await nextFrame(tip);
+    expect(bubble.matches(":popover-open")).toBe(true);
+
+    await userEvent.hover(outside);
+    await nextFrame(tip);
+    expect(bubble.matches(":popover-open")).toBe(false);
+
+    // Window scroll dismisses an open tooltip once its trigger scrolls above the viewport.
+    trigger.click();
+    await nextFrame(tip);
+    expect(bubble.matches(":popover-open")).toBe(true);
+
+    window.scrollTo(0, 500);
+    await vi.waitFor(() => {
+      expect(bubble.matches(":popover-open")).toBe(false);
+    });
+    expect(tip.hasAttribute("data-open")).toBe(false);
+    window.scrollTo(0, 0);
+
+    // Ancestor scroll container: small scroll repositions; scrolling trigger out of scrollport dismisses.
+    const scroller = document.createElement("div");
+    scroller.style.cssText =
+      "position: fixed; top: 24px; left: 24px; width: 280px; height: 110px; overflow-y: auto; border: 1px solid #ccc;";
+    const inner = document.createElement("div");
+    inner.style.cssText = "height: 420px; padding-top: 32px; box-sizing: border-box;";
+    const scrollTip = createElementOf("mv-tooltip", MeltemTooltip);
+    scrollTip.label = "Scroll container";
+    scrollTip.position = "bottom";
+    scrollTip.text = "Tracks within scrollport and dismisses when scrolled away.";
+    inner.appendChild(scrollTip);
+    scroller.appendChild(inner);
+    document.body.appendChild(scroller);
+    await nextFrame(scrollTip);
+
+    const scrollBtn = queryRequired<HTMLButtonElement>(scrollTip.shadowRoot, "button.mv-tip-btn");
+    const scrollBubble = queryRequired<HTMLElement>(scrollTip.shadowRoot, "#mv-tip-bubble");
+    scrollBtn.click();
+    await nextFrame(scrollTip);
+    finishAnimations(scrollBubble);
+    const yBeforeScroll = scrollBubble.getBoundingClientRect().top;
+
+    scroller.scrollTop = 12;
+    scroller.dispatchEvent(new Event("scroll"));
+    await nextFrame(scrollTip);
+    expect(scrollBubble.matches(":popover-open")).toBe(true);
+    expect(scrollBubble.getBoundingClientRect().top).toBeLessThan(yBeforeScroll);
+
+    scroller.scrollTop = 220;
+    scroller.dispatchEvent(new Event("scroll"));
+    await nextFrame(scrollTip);
+    expect(scrollBubble.matches(":popover-open")).toBe(false);
+    expect(scrollTip.hasAttribute("data-open")).toBe(false);
+
+    // Rich slotted content opens in Top Layer, supports keyboard Tab into slotted link, and returns focus on Escape.
+    const richTip = createElementOf("mv-tooltip", MeltemTooltip);
+    richTip.label = "Rich formula";
+    richTip.style.cssText = "position: fixed; top: 180px; left: 24px;";
+    const slotBox = document.createElement("div");
+    slotBox.setAttribute("slot", "content");
+    const slotLink = document.createElement("a");
+    slotLink.href = "#formula";
+    slotLink.textContent = "Heat recovery formula";
+    slotBox.appendChild(slotLink);
+    richTip.appendChild(slotBox);
+    document.body.appendChild(richTip);
+    await nextFrame(richTip);
+
+    const richBtn = queryRequired<HTMLButtonElement>(richTip.shadowRoot, "button.mv-tip-btn");
+    const richBubble = queryRequired<HTMLElement>(richTip.shadowRoot, "#mv-tip-bubble");
+    expect(richBubble.classList.contains("is-rich")).toBe(true);
+    expect(richBubble.getAttribute("role")).toBe("region");
+    expect(richBtn.getAttribute("aria-controls")).toBe("mv-tip-bubble");
+
+    richBtn.focus();
+    await nextFrame(richTip);
+    expect(richBubble.matches(":popover-open")).toBe(true);
+
+    await userEvent.tab();
+    await nextFrame(richTip);
+    expect(document.activeElement).toBe(slotLink);
+    expect(richBubble.matches(":popover-open")).toBe(true);
+
+    await userEvent.keyboard("{Escape}");
+    await nextFrame(richTip);
+    expect(richBubble.matches(":popover-open")).toBe(false);
+    expect(document.activeElement).toBe(richTip);
+    expect(richTip.shadowRoot?.activeElement).toBe(richBtn);
+  });
+
   it("mv-airflow-slider renders Material 3 inside-track fill & 4px pill handle with zero overflow in LTR/RTL and commits once on change", async () => {
     const wrap = document.createElement("div");
     wrap.style.cssText = "width: 360px; padding: 12px; box-sizing: border-box;";

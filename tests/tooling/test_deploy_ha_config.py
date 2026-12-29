@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import errno
+import os
 import pprint
+import sys
 from collections.abc import Callable
 from dataclasses import FrozenInstanceError, fields
 from pathlib import Path
@@ -11,6 +14,7 @@ from unittest.mock import patch
 
 import pytest
 
+from tools import deploy_ha
 from tools._ha_deploy import config, models
 
 from ._deploy_helpers import make_isolated_spec, scrub_deploy_env
@@ -721,3 +725,185 @@ class TestEnvAndConfig:
             assert not hasattr(instance, "__dict__")
             with pytest.raises(FrozenInstanceError):
                 setattr(instance, attr, "mutated")
+
+    def test_load_env_file_hardening_nofollow_fstat_permissions_size_and_control_chars(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        real_env = tmp_path / "real.env"
+        real_env.write_text("SSH_HOST=ha.local\n", encoding="utf-8")
+        real_env.chmod(0o600)
+
+        # Symlinks (existing or dangling) are rejected for both optional and explicit env files.
+        sym_env = tmp_path / "sym.env"
+        sym_env.symlink_to(real_env)
+        for explicit in (False, True):
+            with pytest.raises(models.DeployConfigError, match="symbolic link"):
+                config.load_env_values(sym_env, explicit_env_file=explicit, fallback_environ={})
+
+        dangling_sym = tmp_path / "dangling.env"
+        dangling_sym.symlink_to(tmp_path / "nonexistent.env")
+        with pytest.raises(models.DeployConfigError, match="symbolic link"):
+            config.load_env_values(dangling_sym, explicit_env_file=False, fallback_environ={})
+
+        # Simulated TOCTOU symlink swap caught by O_NOFOLLOW ELOOP on os.open.
+        with (
+            patch(
+                "tools._ha_deploy.config.os.open",
+                side_effect=OSError(errno.ELOOP, "Too many levels of symbolic links"),
+            ),
+            pytest.raises(models.DeployConfigError, match="symbolic link"),
+        ):
+            config.load_env_values(real_env, explicit_env_file=True, fallback_environ={})
+
+        # Non-regular files (directories and FIFOs) are rejected via fstat without blocking.
+        dir_env = tmp_path / "env_dir"
+        dir_env.mkdir()
+        with pytest.raises(models.DeployConfigError, match="not a regular file"):
+            config.load_env_values(dir_env, explicit_env_file=True, fallback_environ={})
+
+        if hasattr(os, "mkfifo"):
+            fifo_env = tmp_path / "fifo.env"
+            os.mkfifo(fifo_env)
+            with pytest.raises(models.DeployConfigError, match="not a regular file"):
+                config.load_env_values(fifo_env, explicit_env_file=True, fallback_environ={})
+
+        # Oversized (> 1 MiB) env files are rejected.
+        huge_env = tmp_path / "huge.env"
+        huge_env.write_bytes(b"A=" + b"x" * (1024 * 1024) + b"\n")
+        huge_env.chmod(0o600)
+        with pytest.raises(models.DeployConfigError, match="exceeds maximum allowed size"):
+            config.load_env_values(huge_env, explicit_env_file=True, fallback_environ={})
+
+        # World-writable env files (S_IWOTH) are rejected on POSIX, permitted on win32.
+        world_writable = tmp_path / "ww.env"
+        world_writable.write_text("SSH_HOST=ha.local\n", encoding="utf-8")
+        world_writable.chmod(0o646)
+        try:
+            if sys.platform != "win32":
+                with pytest.raises(models.DeployConfigError, match="world-writable"):
+                    config.load_env_values(
+                        world_writable, explicit_env_file=True, fallback_environ={}
+                    )
+            monkeypatch.setattr(sys, "platform", "win32")
+            assert config.load_env_values(
+                world_writable, explicit_env_file=True, fallback_environ={}
+            ) == {"SSH_HOST": "ha.local"}
+        finally:
+            world_writable.chmod(0o600)
+        monkeypatch.undo()
+
+        # Control characters in .env lines or paths are rejected without leaking secret values.
+        for bad_line in (
+            "SSH_PASSWORD=top_secret\x00value",
+            "SSH_PASSWORD=top_secret\x1b[31mvalue",
+            "SSH_PASSWORD=top_secret\x7fvalue",
+            "KEY=val1\x85OTHER=val2",
+            "KEY=val\x0bnext",
+            "# comment with \x1b escape\nKEY=ok",
+            'KEY="val"#no-space-comment',
+            "\ufeff\ufeffHA_HOST=ha.local",
+        ):
+            with pytest.raises(models.DeployConfigError) as exc_info:
+                config.parse_env_text(bad_line)
+            assert "top_secret" not in str(exc_info.value)
+
+        with pytest.raises(models.DeployConfigError, match="control characters"):
+            config.load_env_values(
+                Path("/tmp/bad\n.env"), explicit_env_file=True, fallback_environ={}
+            )
+
+        # Newlines in SSH_PASSWORD and traversal/backslashes in SSH HA_CONFIG_DIR are rejected.
+        with pytest.raises(models.DeployConfigError, match="newline"):
+            config.build_deploy_config({"SSH_HOST": "ha.local", "SSH_PASSWORD": "pw\nnext"})
+        for bad_remote_dir in ("/config/../etc", "/config/./sub", r"/config\sub"):
+            with pytest.raises(models.DeployConfigError, match="backslashes"):
+                config.build_deploy_config(
+                    {"SSH_HOST": "ha.local", "HA_CONFIG_DIR": bad_remote_dir}
+                )
+        normalized_cfg = config.build_deploy_config(
+            {"SSH_HOST": "ha.local", "HA_CONFIG_DIR": "//config///"}
+        )
+        assert normalized_cfg.config_dir == "/config"
+
+    def test_blueprints_spec_and_model_invariants_and_env_example(self, tmp_path: Path) -> None:
+        assert deploy_ha.SPEC.blueprints_relpath == "blueprints/automation/meltem_ventilation"
+
+        for bad_bp in (
+            "",
+            "blueprints",
+            "blueprints/automation",
+            "custom_components/meltem_ventilation",
+            "blueprints/automation/../evil",
+            "blueprints/.hidden/meltem_ventilation",
+            "blueprints/-flag/meltem_ventilation",
+            r"blueprints\automation\meltem_ventilation",
+            "blueprints/automation/meltem\x00",
+            "C:/blueprints/automation/meltem",
+        ):
+            with pytest.raises(models.DeployConfigError, match="Invalid blueprints_relpath"):
+                models.DeploySpec(
+                    domain="meltem_ventilation",
+                    display_name="Meltem Modbus",
+                    github_repo="manndreas/meltem-ha",
+                    release_asset_prefix="meltem-ha",
+                    source_relpath="custom_components/meltem_ventilation",
+                    blueprints_relpath=bad_bp,
+                )
+
+        # SourcePayload requires blueprints_dir and blueprint_files to be paired.
+        bp_dir = tmp_path / "bp"
+        bp_dir.mkdir()
+        with pytest.raises(models.DeployConfigError, match="blueprints_dir and blueprint_files"):
+            models.SourcePayload(
+                source_kind="local",
+                source_label="Local",
+                version="6.0.2",
+                domain="meltem_ventilation",
+                root_dir=tmp_path,
+                files={"manifest.json": "abc"},
+                blueprints_dir=bp_dir,
+                blueprint_files={},
+            )
+        with pytest.raises(models.DeployConfigError, match="blueprints_dir and blueprint_files"):
+            models.SourcePayload(
+                source_kind="local",
+                source_label="Local",
+                version="6.0.2",
+                domain="meltem_ventilation",
+                root_dir=tmp_path,
+                files={"manifest.json": "abc"},
+                blueprints_dir=None,
+                blueprint_files={"away.yaml": "abc"},
+            )
+
+        # DeployPlan requires blueprints_remote and blueprints_diff to be paired.
+        spec = make_isolated_spec(tmp_path)
+        payload = models.SourcePayload(
+            "local", "Local", "6.0.2", "meltem_ventilation", tmp_path, {"manifest.json": "abc"}
+        )
+        remote_empty = models.RemoteState(False, None, {})
+        diff_empty = models.FileDiff((), (), ())
+        with pytest.raises(models.DeployConfigError, match="blueprints_remote and blueprints_diff"):
+            models.DeployPlan(
+                spec,
+                "local:/config",
+                payload,
+                remote_empty,
+                diff_empty,
+                "INSTALL",
+                None,
+                None,
+                blueprints_remote=remote_empty,
+                blueprints_diff=None,
+            )
+
+        # .env.example keeps deploy-only intro, includes security warnings, and parses cleanly.
+        env_example = (models.REPO_ROOT / ".env.example").read_text(encoding="utf-8")
+        assert "The integration itself and the test suite do not read this file." in env_example
+        assert "chmod 600 .env" in env_example
+        assert "world-writable" in env_example
+        assert "cleartext" in env_example
+        assert "--blueprints" in env_example
+        parsed_example = config.parse_env_text(env_example)
+        assert parsed_example["HA_CONFIG_DIR"] == "/config"
+        assert parsed_example["HA_TOKEN"] == ""

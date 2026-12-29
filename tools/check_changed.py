@@ -3,23 +3,39 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import re
+import stat
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import BinaryIO, Final, Literal, TextIO
 
 REPO_ROOT: Final = Path(__file__).resolve().parent.parent
 _EXIT_USAGE: Final = 2
 _EXIT_NOT_FOUND: Final = 127
 _MAX_REPORTED_HYGIENE_ITEMS: Final = 10
 
+_O_NOFOLLOW: Final[int] = int(getattr(os, "O_NOFOLLOW", 0))
+_O_BINARY: Final[int] = int(getattr(os, "O_BINARY", 0))
+_YAML_SUFFIXES: Final[frozenset[str]] = frozenset({".yml", ".yaml"})
+_BACKTICK_RUN_RE: Final = re.compile(r"`+")
+
 _GLOBAL_RE: Final = re.compile(
-    r"^(\.github/workflows/ci\.yml|pyproject\.toml|uv\.lock|"
-    r"package\.json|package-lock\.json|Makefile|tools/check_changed\.py|tools/ci_helpers\.py)$"
+    r"^(?:"
+    r"\.github/workflows/ci\.yml"
+    r"|\.github/actions/.*"
+    r"|pyproject\.toml"
+    r"|uv\.lock"
+    r"|package\.json"
+    r"|package-lock\.json"
+    r"|Makefile"
+    r"|tools/check_changed\.py"
+    r"|tools/ci_helpers\.py"
+    r")$"
 )
 _HA_META_RE: Final = re.compile(r"^(custom_components/|blueprints/|hacs\.json$|README\.md$)")
 _PYTHON_RE: Final = re.compile(
@@ -31,7 +47,7 @@ _FRONTEND_RE: Final = re.compile(
     r"custom_components/meltem_ventilation/strings\.json$|"
     r"custom_components/meltem_ventilation/translations/|"
     r"custom_components/meltem_ventilation/locale/|"
-    r"tools/generate_ws_types\.py$|tools/sync_translations\.py$)|\.m?js$"
+    r"tools/_codegen\.py$|tools/generate_ws_types\.py$|tools/sync_translations\.py$)|\.m?js$"
 )
 _BROWSER_RE: Final = re.compile(
     r"^(frontend/src/|frontend/tests/(?:browser|helpers)/|"
@@ -79,6 +95,7 @@ class _Options:
     browser: bool
     dry_run: bool
     hygiene: bool
+    github_output: bool
     github_outputs: bool
     screenshot_staleness: bool
     event_name: str
@@ -92,6 +109,86 @@ def _normalize_path(path: str) -> str:
     while normalized.startswith("./"):
         normalized = normalized[2:]
     return normalized
+
+
+def _is_regular_file(path: Path) -> bool:
+    """Return True when ``path`` exists as a regular file without following symlinks."""
+    try:
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def _is_regular_dir(path: Path) -> bool:
+    """Return True when ``path`` exists as a real directory without following symlinks."""
+    try:
+        return stat.S_ISDIR(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def _has_regular_repo_file(repo_root: Path, parts: Sequence[str]) -> bool:
+    """Return True when every intermediate segment is a real dir and leaf is a regular file."""
+    current = repo_root
+    for segment in parts[:-1]:
+        current = current / segment
+        if not _is_regular_dir(current):
+            return False
+    return _is_regular_file(current / parts[-1])
+
+
+def _open_nofollow_text(path: Path) -> TextIO:
+    """Open ``path`` for UTF-8 reading without following symlinks."""
+    fd = os.open(path, os.O_RDONLY | _O_NOFOLLOW | _O_BINARY)
+    try:
+        return os.fdopen(fd, "r", encoding="utf-8")
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+        raise
+
+
+def _open_nofollow_binary(
+    path: Path,
+    flags: int,
+    mode: int,
+    file_mode: Literal["rb", "r+b"],
+) -> BinaryIO:
+    """Open ``path`` in binary mode without following symlinks."""
+    fd = os.open(path, flags | _O_NOFOLLOW | _O_BINARY, mode)
+    try:
+        return os.fdopen(fd, file_mode)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+        raise
+
+
+def _read_text_nofollow(path: Path) -> str:
+    """Read UTF-8 text from ``path`` without following symlinks."""
+    with _open_nofollow_text(path) as fh:
+        return fh.read()
+
+
+def _starts_with_shebang(path: Path) -> bool:
+    """Read at most 2 bytes without following symlinks and report whether ``path`` starts with ``#!``."""
+    with _open_nofollow_binary(path, os.O_RDONLY, 0, "rb") as fh:
+        return fh.read(2) == b"#!"
+
+
+def _append_text_nofollow(path: Path, content: str) -> None:
+    """Append UTF-8 text to ``path`` without following symlinks, preserving line boundaries."""
+    if path.is_symlink():
+        raise OSError(f"Refusing to write through symlink: {path}")
+    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND
+    payload = content.encode("utf-8", errors="replace")
+    with _open_nofollow_binary(path, flags, 0o600, "r+b") as handle:
+        handle.seek(0, os.SEEK_END)
+        if handle.tell() > 0:
+            handle.seek(-1, os.SEEK_END)
+            if handle.read(1) != b"\n":
+                payload = b"\n" + payload
+        handle.write(payload)
 
 
 def _validate_git_ref(ref: str, *, label: str) -> str:
@@ -111,9 +208,10 @@ def _run_git(
     *,
     repo_root: Path = REPO_ROOT,
 ) -> subprocess.CompletedProcess[str]:
+    # Disable core.quotepath so non-ASCII filenames never get octal-escaped.
     try:
         return subprocess.run(
-            ["git", *args],
+            ["git", "-c", "core.quotepath=false", *args],
             cwd=repo_root,
             capture_output=True,
             text=True,
@@ -157,6 +255,7 @@ def collect_changed_files(base: str, *, repo_root: Path = REPO_ROOT) -> list[str
     merge_base = merge_base_lines[0].strip() if merge_base_lines else ""
     if not merge_base:
         raise GitCommandError(f"git merge-base HEAD {base_ref} returned empty output")
+    merge_base = _validate_git_ref(merge_base, label="merge-base")
 
     files: set[str] = set()
     files.update(_git_diff_names(merge_base, "HEAD", repo_root=repo_root))
@@ -187,20 +286,38 @@ def _format_sample(items: Sequence[str], *, limit: int = _MAX_REPORTED_HYGIENE_I
     return str(shown)
 
 
-def _check_unpinned_actions(workflows_dir: Path, repo_root: Path) -> list[str]:
-    """Return workflow action references that are not pinned to a 40-char commit SHA."""
+def _iter_action_yaml_files(repo_root: Path) -> list[Path]:
+    """Return sorted regular YAML files under ``.github/workflows`` and ``.github/actions``."""
+    github_dir = repo_root / ".github"
+    if not _is_regular_dir(github_dir):
+        return []
+
+    files: list[Path] = []
+    workflows_dir = github_dir / "workflows"
+    if _is_regular_dir(workflows_dir):
+        for child in sorted(workflows_dir.iterdir()):
+            if _is_regular_file(child) and child.suffix.lower() in _YAML_SUFFIXES:
+                files.append(child)
+
+    actions_dir = github_dir / "actions"
+    if _is_regular_dir(actions_dir):
+        for dirpath, dirnames, filenames in os.walk(actions_dir, followlinks=False):
+            current = Path(dirpath)
+            dirnames[:] = sorted(d for d in dirnames if _is_regular_dir(current / d))
+            for name in sorted(filenames):
+                candidate = current / name
+                if _is_regular_file(candidate) and candidate.suffix.lower() in _YAML_SUFFIXES:
+                    files.append(candidate)
+    return files
+
+
+def _check_unpinned_actions(repo_root: Path) -> list[str]:
+    """Return workflow or composite-action references not pinned to a 40-char commit SHA."""
     unpinned: list[str] = []
-    if not workflows_dir.is_dir():
-        return unpinned
-    workflow_files = sorted(
-        p
-        for p in workflows_dir.iterdir()
-        if p.is_file() and not p.is_symlink() and p.suffix.lower() in {".yml", ".yaml"}
-    )
-    for wf in workflow_files:
-        rel = wf.relative_to(repo_root).as_posix()
+    for yaml_file in _iter_action_yaml_files(repo_root):
+        rel = yaml_file.relative_to(repo_root).as_posix()
         try:
-            content = wf.read_text(encoding="utf-8")
+            content = _read_text_nofollow(yaml_file)
         except (OSError, UnicodeDecodeError) as exc:
             unpinned.append(f"{rel} (unreadable: {exc})")
             continue
@@ -233,12 +350,14 @@ def _check_executable_bits(repo_root: Path) -> list[str]:
         mode = meta.split(" ", 1)[0]
         if mode != "100755":
             continue
-        full_path = repo_root / rel_path
-        if full_path.is_symlink() or not full_path.is_file():
+        rel = Path(rel_path)
+        if not rel.parts or rel.is_absolute() or ".." in rel.parts:
+            bad_exec.append(rel_path)
+            continue
+        if not _has_regular_repo_file(repo_root, rel.parts):
             continue
         try:
-            with full_path.open("rb") as handle:
-                has_shebang = handle.read(2) == b"#!"
+            has_shebang = _starts_with_shebang(repo_root / rel)
         except OSError as exc:
             bad_exec.append(f"{rel_path} (unreadable: {exc})")
             continue
@@ -251,14 +370,12 @@ def _check_executable_bits(repo_root: Path) -> list[str]:
 
 
 def check_hygiene(repo_root: Path = REPO_ROOT) -> list[str]:
-    """Return repository hygiene errors (CodeQL, workflow SHA pins, executable bits)."""
+    """Return repository hygiene errors (CodeQL, workflow/action SHA pins, executable bits)."""
     errors: list[str] = []
-    workflows_dir = repo_root / ".github" / "workflows"
-    codeql_path = workflows_dir / "codeql.yml"
-    if not codeql_path.is_file() or codeql_path.is_symlink():
+    if not _has_regular_repo_file(repo_root, (".github", "workflows", "codeql.yml")):
         errors.append("CodeQL workflow is missing")
 
-    unpinned = _check_unpinned_actions(workflows_dir, repo_root)
+    unpinned = _check_unpinned_actions(repo_root)
     if unpinned:
         errors.append(
             f"Unpinned GitHub Actions (pin to a 40-char commit SHA): {_format_sample(unpinned)}"
@@ -342,10 +459,29 @@ def _emit_github_outputs(scopes: Mapping[str, bool]) -> None:
     lines = [f"{key}={'true' if scopes[key] else 'false'}" for key in _SCOPE_ORDER]
     output_path = os.environ.get("GITHUB_OUTPUT", "").strip()
     if output_path:
-        with Path(output_path).open("a", encoding="utf-8") as handle:
-            handle.write("\n".join(lines) + "\n")
+        _append_text_nofollow(Path(output_path), "\n".join(lines) + "\n")
     for line in lines:
         print(line)
+
+
+def _format_stale_screenshot_summary(ui_changed: Sequence[str]) -> str:
+    """Build a fenced Markdown details block safe against backticks or newlines in paths."""
+    safe_paths = [p.replace("\r", "\\r").replace("\n", "\\n") for p in ui_changed]
+    rendered = "\n".join(safe_paths)
+    max_ticks = max(
+        (len(match.group(0)) for match in _BACKTICK_RUN_RE.finditer(rendered)), default=0
+    )
+    fence = "`" * max(3, max_ticks + 1)
+    return (
+        "### Screenshots May Be Stale (Non-Blocking Hint)\n\n"
+        "This PR modifies frontend, dashboard, or locale files without touching "
+        "`docs/images/screenshots/`.\n"
+        "If the visible UI changed noticeably, refresh the light/dark screenshots with "
+        "`make screenshots`.\n\n"
+        "<details><summary>Changed UI / locale files</summary>\n\n"
+        f"{fence}text\n{rendered}\n{fence}\n"
+        "</details>\n"
+    )
 
 
 def _emit_screenshot_staleness(changed: Sequence[str]) -> None:
@@ -356,22 +492,12 @@ def _emit_screenshot_staleness(changed: Sequence[str]) -> None:
             "::notice title=Screenshots may be stale::UI, dashboard, or locale files changed "
             "without updating docs/images/screenshots/. Run `make screenshots` if visible UI changed."
         )
-        summary = (
-            "### Screenshots May Be Stale (Non-Blocking Hint)\n\n"
-            "This PR modifies frontend, dashboard, or locale files without touching "
-            "`docs/images/screenshots/`.\n"
-            "If the visible UI changed noticeably, refresh the light/dark screenshots with "
-            "`make screenshots`.\n\n"
-            "<details><summary>Changed UI / locale files</summary>\n\n"
-            "```text\n" + "\n".join(ui_changed) + "\n```\n"
-            "</details>\n"
-        )
+        summary = _format_stale_screenshot_summary(ui_changed)
     else:
         summary = "Screenshot staleness check: no unreflected UI/locale changes detected.\n"
 
     if summary_path:
-        with Path(summary_path).open("a", encoding="utf-8") as handle:
-            handle.write(summary)
+        _append_text_nofollow(Path(summary_path), summary)
 
 
 def _run_make(targets: Sequence[str], *, quiet: bool) -> int:
@@ -390,7 +516,9 @@ def _run_make(targets: Sequence[str], *, quiet: bool) -> int:
 
 
 def _parse_args(argv: Sequence[str] | None) -> _Options:
-    parser = argparse.ArgumentParser(description=__doc__)
+    # Disable prefix abbreviation so distinct flags like `--github-output` vs `--github-outputs`
+    # are always explicit.
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--base", default="main", help="Base ref to diff against (default: main)")
     parser.add_argument("--quiet", action="store_true", help="Enable compact AI-friendly output")
     parser.add_argument("--browser", action="store_true", help="Include Chromium browser tests")
@@ -405,7 +533,15 @@ def _parse_args(argv: Sequence[str] | None) -> _Options:
         action="store_true",
         help=(
             "Run repository hygiene checks "
-            "(CodeQL workflow, action SHA pins, executable bits) and exit."
+            "(CodeQL workflow, workflow/action SHA pins, executable bits) and exit."
+        ),
+    )
+    mode_group.add_argument(
+        "--github-output",
+        action="store_true",
+        help=(
+            "Single-pass CI mode: classify changed paths to GITHUB_OUTPUT and emit the "
+            "PR screenshot staleness summary in one git diff pass."
         ),
     )
     mode_group.add_argument(
@@ -418,21 +554,41 @@ def _parse_args(argv: Sequence[str] | None) -> _Options:
         action="store_true",
         help="Emit a non-blocking GitHub notice/summary when UI/locale changed without screenshots.",
     )
-    parser.add_argument("--event-name", default="pull_request", help="GitHub Actions event name.")
-    parser.add_argument("--base-sha", default="", help="Pull request base commit SHA.")
-    parser.add_argument("--head-sha", default="", help="Pull request head commit SHA.")
+    parser.add_argument(
+        "--event-name",
+        default=None,
+        help="GitHub Actions event name (defaults to $EVENT_NAME or 'pull_request').",
+    )
+    parser.add_argument(
+        "--base-sha",
+        default=None,
+        help="Pull request base commit SHA (defaults to $BASE_SHA).",
+    )
+    parser.add_argument(
+        "--head-sha",
+        default=None,
+        help="Pull request head commit SHA (defaults to $HEAD_SHA).",
+    )
     ns = parser.parse_args(argv)
+    event_name = (
+        os.environ.get("EVENT_NAME", "pull_request")
+        if ns.event_name is None
+        else str(ns.event_name)
+    )
+    base_sha = os.environ.get("BASE_SHA", "") if ns.base_sha is None else str(ns.base_sha)
+    head_sha = os.environ.get("HEAD_SHA", "") if ns.head_sha is None else str(ns.head_sha)
     return _Options(
         base=str(ns.base),
         quiet=bool(ns.quiet),
         browser=bool(ns.browser),
         dry_run=bool(ns.dry_run),
         hygiene=bool(ns.hygiene),
+        github_output=bool(ns.github_output),
         github_outputs=bool(ns.github_outputs),
         screenshot_staleness=bool(ns.screenshot_staleness),
-        event_name=str(ns.event_name),
-        base_sha=str(ns.base_sha),
-        head_sha=str(ns.head_sha),
+        event_name=event_name,
+        base_sha=base_sha,
+        head_sha=head_sha,
     )
 
 
@@ -442,6 +598,13 @@ def _dispatch(options: _Options) -> int:
         for err in errors:
             print(f"ERROR: {err}", file=sys.stderr)
         return 1 if errors else 0
+
+    if options.github_output:
+        changed = _resolve_ci_changed(options)
+        _emit_github_outputs(classify_changes(changed, event_name=options.event_name))
+        if options.event_name == "pull_request":
+            _emit_screenshot_staleness(changed)
+        return 0
 
     if options.github_outputs:
         changed = _resolve_ci_changed(options)

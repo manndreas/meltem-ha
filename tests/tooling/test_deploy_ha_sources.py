@@ -27,7 +27,9 @@ from ._deploy_helpers import (
     build_release_zip,
     build_tar_bytes,
     http_error,
+    make_blueprints_tree,
     make_integration_tree,
+    make_isolated_spec,
     scrub_deploy_env,
 )
 
@@ -1087,3 +1089,306 @@ class TestOfficialReleaseAndLocalSources:
             ],
         ):
             assert sources._describe_local_git_source(fake_repo) == "Local working tree"
+
+    def test_redirect_and_error_scrubbing_strips_ansi_bearer_and_credentials(
+        self, tmp_path: Path
+    ) -> None:
+        import ssl
+
+        # GitHub opener enforces TLSv1.2+.
+        captured_ctx: list[ssl.SSLContext] = []
+        real_create = ssl.create_default_context
+
+        def _capture_ctx() -> ssl.SSLContext:
+            ctx = real_create()
+            captured_ctx.append(ctx)
+            return ctx
+
+        with patch("tools._ha_deploy.sources.ssl.create_default_context", side_effect=_capture_ctx):
+            sources._build_github_opener()
+        assert len(captured_ctx) == 1
+        assert captured_ctx[0].minimum_version == ssl.TLSVersion.TLSv1_2
+
+        handler = sources.SafeGitHubRedirectHandler()
+        api_req = urllib.request.Request(
+            "https://api.github.com/repos/manndreas/meltem-ha/zipball/v6.0.2",
+            headers={
+                "Authorization": "Bearer ghp_super_secret_999",
+                "Proxy-Authorization": "Basic c2VjcmV0",
+            },
+        )
+
+        # Untrusted redirect closes fp and strips ANSI escapes, credentials, query, and token.
+        blocked_fp = MagicMock()
+        with pytest.raises(models.DeployRuntimeError) as exc_info:
+            handler.redirect_request(
+                api_req,
+                blocked_fp,
+                302,
+                "Found",
+                {},
+                "http://user:pw@evil.invalid/ghp_super_secret_999/\x1b[31m\x1b]0;title\x07?sig=leak#frag",
+            )
+        blocked_fp.close.assert_called_once()
+        err_msg = str(exc_info.value)
+        assert "untrusted or non-HTTPS" in err_msg
+        assert "ghp_super_secret_999" not in err_msg
+        assert "user:pw" not in err_msg
+        assert "sig=leak" not in err_msg
+        assert "\x1b" not in err_msg
+        assert "\x07" not in err_msg
+        assert "***" in err_msg
+
+        # Raw CRLF in Location is blocked even though urljoin strips ASCII CR/LF.
+        crlf_fp = MagicMock()
+        with pytest.raises(models.DeployRuntimeError, match="untrusted or non-HTTPS"):
+            handler.redirect_request(
+                api_req,
+                crlf_fp,
+                302,
+                "Found",
+                {},
+                "\r\nhttps://codeload.github.com/manndreas/meltem-ha/legacy.zip/v6.0.2",
+            )
+        crlf_fp.close.assert_called_once()
+
+        # Metadata and download network errors scrub ANSI escapes, env token, and Bearer headers.
+        env = {"GITHUB_TOKEN": "ghp_env_leak_123"}
+        with pytest.raises(models.DeployRuntimeError) as meta_exc:
+            sources._fetch_github_release_metadata(
+                deploy_ha.SPEC,
+                "latest",
+                env_values=env,
+                opener=lambda _r, _t: (_ for _ in ()).throw(
+                    urllib.error.URLError(
+                        "\x1b[31mProxy error Authorization: Bearer proxy_tok_456 and ghp_env_leak_123\x1b[0m"
+                    )
+                ),
+            )
+        meta_msg = str(meta_exc.value)
+        assert "ghp_env_leak_123" not in meta_msg
+        assert "proxy_tok_456" not in meta_msg
+        assert "Authorization: Bearer ***" in meta_msg
+        assert "\x1b" not in meta_msg
+
+        asset_url = (
+            "https://github.com/manndreas/meltem-ha/releases/download/v6.0.2/meltem-ha-v6.0.2.zip"
+        )
+
+        def _dl_fail_opener(req: urllib.request.Request, timeout: float) -> bytes:
+            del timeout
+            if "/releases/tags/v6.0.2" in req.full_url:
+                return json.dumps(
+                    {
+                        "tag_name": "v6.0.2",
+                        "assets": [
+                            {
+                                "name": "meltem-ha-v6.0.2.zip",
+                                "browser_download_url": asset_url,
+                            }
+                        ],
+                    }
+                ).encode("utf-8")
+            raise urllib.error.URLError("\x1b]0;pwn\x07Bearer leak_dl_tok ghp_env_leak_123")
+
+        with pytest.raises(models.DeployRuntimeError) as dl_exc:
+            sources.prepare_github_release_payload(
+                deploy_ha.SPEC,
+                "v6.0.2",
+                tmp_path / "ext_dl_scrub",
+                cache_dir=tmp_path / "cache_dl_scrub",
+                env_values=env,
+                opener=_dl_fail_opener,
+            )
+        dl_msg = str(dl_exc.value)
+        assert "leak_dl_tok" not in dl_msg
+        assert "ghp_env_leak_123" not in dl_msg
+        assert "\x1b" not in dl_msg
+        assert "\x07" not in dl_msg
+
+    def test_blueprints_payload_loading_for_local_github_git_and_rollback_guards(
+        self, tmp_path: Path
+    ) -> None:
+        # Local payload with blueprints succeeds and hashes blueprint files.
+        spec = make_isolated_spec(tmp_path / "local_bp", version="6.0.2", with_blueprints=True)
+        payload = sources.prepare_local_payload(
+            spec, skip_build_check=True, include_blueprints=True
+        )
+        assert (
+            payload.blueprints_dir
+            == spec.repo_root / "blueprints" / "automation" / "meltem_ventilation"
+        )
+        assert set(payload.blueprint_files) == {"away_mode.yaml", "window_open_pause.yaml"}
+
+        # Missing, empty, and symlinked blueprints directories raise DeployConfigError.
+        spec_no_bp = make_isolated_spec(tmp_path / "no_bp", version="6.0.2", with_blueprints=False)
+        with pytest.raises(models.DeployConfigError, match="Blueprints directory not found"):
+            sources.prepare_local_payload(
+                spec_no_bp, skip_build_check=True, include_blueprints=True
+            )
+
+        empty_bp_dir = spec_no_bp.repo_root / "blueprints" / "automation" / "meltem_ventilation"
+        empty_bp_dir.mkdir(parents=True)
+        with pytest.raises(models.DeployConfigError, match="No blueprint files found"):
+            sources.prepare_local_payload(
+                spec_no_bp, skip_build_check=True, include_blueprints=True
+            )
+
+        empty_bp_dir.rmdir()
+        outside_bp = tmp_path / "outside_bp"
+        outside_bp.mkdir()
+        (outside_bp / "away.yaml").write_text("blueprint:\n", encoding="utf-8")
+        empty_bp_dir.symlink_to(outside_bp, target_is_directory=True)
+        with pytest.raises(models.DeployConfigError, match="Symbolic link not allowed"):
+            sources.prepare_local_payload(
+                spec_no_bp, skip_build_check=True, include_blueprints=True
+            )
+
+        # GitHub release ZIP (direct and wrapped zipball) extracts blueprints when requested.
+        for label, prefix in (("direct", ""), ("zipball", "manndreas-meltem-ha-abc123/")):
+            rel_zip = build_release_zip(
+                tmp_path / f"rel_{label}.zip",
+                version="6.0.2",
+                prefix=prefix,
+                include_blueprints=True,
+            )
+            rel_bytes = rel_zip.read_bytes()
+
+            def _make_opener(data: bytes) -> Callable[[urllib.request.Request, float], bytes]:
+                def _open(req: urllib.request.Request, timeout: float) -> bytes:
+                    del timeout
+                    if "/releases/tags/v6.0.2" in req.full_url:
+                        return json.dumps(
+                            {
+                                "tag_name": "v6.0.2",
+                                "assets": [
+                                    {
+                                        "name": "meltem-ha-v6.0.2.zip",
+                                        "browser_download_url": "https://github.com/manndreas/meltem-ha/releases/download/v6.0.2/meltem-ha-v6.0.2.zip",
+                                    }
+                                ],
+                            }
+                        ).encode("utf-8")
+                    return data
+
+                return _open
+
+            gh_payload = sources.prepare_github_release_payload(
+                spec,
+                "v6.0.2",
+                tmp_path / f"ext_{label}",
+                cache_dir=tmp_path / f"cache_{label}",
+                opener=_make_opener(rel_bytes),
+                include_blueprints=True,
+            )
+            assert gh_payload.blueprints_dir is not None
+            assert set(gh_payload.blueprint_files) == {"away_mode.yaml"}
+
+        # Git tag release passes blueprints_relpath to git archive and extracts blueprints.
+        git_repo = tmp_path / "git_bp_repo"
+        make_integration_tree(
+            git_repo / "custom_components" / "meltem_ventilation", version="6.0.2"
+        )
+        make_blueprints_tree(git_repo, version="6.0.2")
+        tar_buf = io.BytesIO()
+        with tarfile.open(fileobj=tar_buf, mode="w") as tar:
+            for file_path in sorted(git_repo.rglob("*")):
+                if file_path.is_file():
+                    tar.add(file_path, arcname=file_path.relative_to(git_repo).as_posix())
+        git_tar_bytes = tar_buf.getvalue()
+        seen_archive_cmd: list[str] = []
+
+        def _fake_git_run(
+            cmd: Sequence[str], **kwargs: object
+        ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
+            del kwargs
+            cmd_list = list(cmd)
+            if cmd_list[:3] == ["git", "rev-parse", "--verify"]:
+                return subprocess.CompletedProcess(cmd_list, 0, "deadbeef\n", "")
+            if cmd_list[:3] == ["git", "archive", "--format=tar"]:
+                seen_archive_cmd.extend(cmd_list)
+                return subprocess.CompletedProcess(cmd_list, 0, git_tar_bytes, b"")
+            raise AssertionError(f"Unexpected git command: {cmd_list}")
+
+        with patch("tools._ha_deploy.sources.subprocess.run", side_effect=_fake_git_run):
+            git_payload = sources.prepare_git_release_payload(
+                spec,
+                "v6.0.2",
+                tmp_path / "git_bp_extract",
+                repo_root=git_repo,
+                include_blueprints=True,
+            )
+        assert "blueprints/automation/meltem_ventilation" in seen_archive_cmd
+        assert git_payload.blueprints_dir is not None
+        assert set(git_payload.blueprint_files) == {"away_mode.yaml", "window_open_pause.yaml"}
+
+        # Rollback rejects symlinked backup archives.
+        real_bk = tmp_path / "real_rb.tar.gz"
+        real_bk.write_bytes(b"placeholder")
+        sym_bk = tmp_path / "sym_rb.tar.gz"
+        sym_bk.symlink_to(real_bk)
+        with pytest.raises(models.DeployConfigError, match="Symbolic link not allowed"):
+            sources.prepare_rollback_payload(spec, sym_bk, tmp_path / "rb_sym")
+
+        # Rollback rejects control chars in path and oversized archives.
+        with pytest.raises(models.DeployConfigError, match="Invalid rollback backup path"):
+            sources.prepare_rollback_payload(spec, Path("/tmp/bad\n.tar.gz"), tmp_path / "rb_ctrl")
+        with (
+            patch.object(sources, "MAX_ARCHIVE_BYTES", 4),
+            pytest.raises(models.DeployConfigError, match="exceeds maximum allowed size"),
+        ):
+            sources.prepare_rollback_payload(spec, real_bk, tmp_path / "rb_big")
+
+        # _sanitize_url_for_error handles malformed, bad-port, scheme-only, and escape-only URLs.
+        assert sources._sanitize_url_for_error("http://[::bad") == "<malformed-url>"
+        assert (
+            sources._sanitize_url_for_error("https://evil.invalid:99999/path")
+            == "https://evil.invalid/path"
+        )
+        assert sources._sanitize_url_for_error("file:///etc/passwd") == "file:///etc/passwd"
+        assert sources._sanitize_url_for_error("\x1b[31m") == "<invalid-url>"
+
+        # Local payload rejects symlinked repo_root and control chars in manifest version.
+        sym_root = tmp_path / "sym_repo_root"
+        sym_root.symlink_to(spec.repo_root, target_is_directory=True)
+        with pytest.raises(models.DeployConfigError, match="Symbolic link not allowed"):
+            sources.prepare_local_payload(spec, repo_root=sym_root, skip_build_check=True)
+
+        bad_ver_dir = make_integration_tree(tmp_path / "ctrl_ver", version="6.0.2")
+        (bad_ver_dir / "manifest.json").write_text(
+            json.dumps({"domain": "meltem_ventilation", "version": "6.0.2\x1b[31m"}),
+            encoding="utf-8",
+        )
+        with pytest.raises(models.DeployConfigError, match="invalid control characters"):
+            sources._build_verified_payload(
+                spec, bad_ver_dir, source_kind="local", source_label="test"
+            )
+
+        # Oversized git archive output and symlink cache dir fail cleanly.
+        with (
+            patch(
+                "tools._ha_deploy.sources.subprocess.run",
+                side_effect=[
+                    subprocess.CompletedProcess(["git"], 0, "deadbeef\n", ""),
+                    subprocess.CompletedProcess(["git"], 0, b"x" * 32, b""),
+                ],
+            ),
+            patch.object(sources, "MAX_ARCHIVE_BYTES", 16),
+            pytest.raises(models.DeployRuntimeError, match="git archive output exceeds"),
+        ):
+            sources.prepare_git_release_payload(
+                spec, "v6.0.2", tmp_path / "git_big", repo_root=git_repo
+            )
+
+        sym_cache = tmp_path / "sym_cache_dir"
+        sym_cache.symlink_to(tmp_path, target_is_directory=True)
+        with pytest.raises(models.DeployRuntimeError, match="Refusing symlink in release cache"):
+            sources._resolve_cached_release_path(spec, sym_cache, "v6.0.2")
+
+        # _read_regular_file_bounded rejects non-regular files and oversized cached files.
+        dir_as_file = tmp_path / "not_a_file"
+        dir_as_file.mkdir()
+        with pytest.raises(models.DeployRuntimeError, match="non-regular archive"):
+            sources._read_regular_file_bounded(dir_as_file, max_bytes=1024)
+        with pytest.raises(models.DeployRuntimeError, match="exceeds maximum allowed size"):
+            sources._read_regular_file_bounded(real_bk, max_bytes=4)

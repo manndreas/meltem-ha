@@ -577,7 +577,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           expectLiveDot: true,
         });
 
-        // Write-status tooltip keeps >= 24px hitbox clearing stepper buttons and elevates its .us-section on open
+        // Write-status tooltip keeps >= 24px hitbox clearing stepper buttons and opens in the Top Layer without section z-index hacks
         const writeTip = requireEl<MeltemTooltip>(root, "mv-tooltip.us-write-tip", ctxLabel);
         const writeTipRoot = requireShadow(writeTip, `${ctxLabel} write-tip`);
         const writeTipBtn = requireEl<HTMLButtonElement>(
@@ -602,12 +602,18 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         }
 
         const tipSection = requireClosest(writeTip, ".us-section", ctxLabel);
+        const writeTipBubble = requireEl<HTMLElement>(
+          writeTipRoot,
+          "#mv-tip-bubble",
+          `${ctxLabel} write-tip bubble`,
+        );
         writeTipBtn.click();
         await writeTip.updateComplete;
-        expect(getComputedStyle(tipSection).zIndex).toBe("25");
-        writeTipBtn.click();
-        await writeTip.updateComplete;
+        expect(writeTipBubble.matches(":popover-open")).toBe(true);
         expect(getComputedStyle(tipSection).zIndex).toBe("auto");
+        writeTipBtn.click();
+        await writeTip.updateComplete;
+        expect(writeTipBubble.matches(":popover-open")).toBe(false);
 
         // German 230V external input fields (240 Min.) fit 360px 1+2 grid even while focused
         requireAll<HTMLButtonElement>(root, ".us-disclosure-btn", ctxLabel, 3);

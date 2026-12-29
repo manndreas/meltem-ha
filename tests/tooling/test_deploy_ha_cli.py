@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import re
+import shlex
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -13,7 +17,13 @@ import pytest
 from tools import deploy_ha
 from tools._ha_deploy import cli, ha_api, models, sources, transports
 
-from ._deploy_helpers import make_integration_tree, make_isolated_spec, scrub_deploy_env
+from ._deploy_helpers import (
+    build_release_zip,
+    make_blueprints_tree,
+    make_integration_tree,
+    make_isolated_spec,
+    scrub_deploy_env,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -741,9 +751,20 @@ class TestCliMainAndRestartVerification:
         monkeypatch.delenv("SSH_PASSWORD")
 
         # Plan summary sanitizes remote control/ANSI text and skips min-HA warning when satisfied.
-        make_integration_tree(
+        remote_target = make_integration_tree(
             ha_config / "custom_components" / "meltem_ventilation",
-            version="6.0.1\x1b[31m\nAction      : FAKE",
+            version="6.0.1",
+        )
+        (remote_target / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "domain": "meltem_ventilation",
+                    "name": "Meltem Modbus",
+                    "version": "6.0.1\x1b[31m\nAction      : FAKE",
+                }
+            )
+            + "\n",
+            encoding="utf-8",
         )
         env_local = tmp_path / "local.env"
         env_local.write_text(
@@ -801,7 +822,7 @@ class TestCliMainAndRestartVerification:
         ):
             cli._build_archive_bytes(payload)
 
-        # Backup path avoids colliding with an existing file in the same UTC second.
+        # Backup path uses random hex suffixes and retries on file or dangling-symlink collisions.
         from datetime import UTC, datetime
 
         fixed_now = datetime(2026, 12, 26, 15, 0, 0, tzinfo=UTC)
@@ -814,10 +835,48 @@ class TestCliMainAndRestartVerification:
 
         with patch("tools._ha_deploy.cli.datetime", _FixedDatetime):
             first_backup = cli._build_backup_path(spec, "6.0.1")
-            first_backup.parent.mkdir(parents=True, exist_ok=True)
-            first_backup.write_bytes(b"existing")
             second_backup = cli._build_backup_path(spec, "6.0.1")
-            assert second_backup.name == "meltem_ventilation-v6.0.1-20261226T150000Z-1.tar.gz"
+            assert first_backup != second_backup
+            assert re.fullmatch(
+                r"meltem_ventilation-v6\.0\.1-20261226T150000Z-[0-9a-f]{8}\.tar\.gz",
+                first_backup.name,
+            )
+            assert re.fullmatch(
+                r"meltem_ventilation-v6\.0\.1-20261226T150000Z-[0-9a-f]{8}\.tar\.gz",
+                second_backup.name,
+            )
+
+        spec.backup_dir.mkdir(parents=True, exist_ok=True)
+        existing_bk = spec.backup_dir / "meltem_ventilation-v6.0.1-20261226T150000Z-11111111.tar.gz"
+        existing_bk.write_bytes(b"existing")
+        dangling_bk = spec.backup_dir / "meltem_ventilation-v6.0.1-20261226T150000Z-22222222.tar.gz"
+        dangling_bk.symlink_to(tmp_path / "does-not-exist")
+        with (
+            patch("tools._ha_deploy.cli.datetime", _FixedDatetime),
+            patch(
+                "tools._ha_deploy.cli.secrets.token_hex",
+                side_effect=["11111111", "22222222", "abcdef01"],
+            ),
+        ):
+            chosen_backup = cli._build_backup_path(spec, "6.0.1")
+            assert (
+                chosen_backup.name == "meltem_ventilation-v6.0.1-20261226T150000Z-abcdef01.tar.gz"
+            )
+
+        with (
+            patch("tools._ha_deploy.cli.datetime", _FixedDatetime),
+            patch("tools._ha_deploy.cli.secrets.token_hex", return_value="11111111"),
+            pytest.raises(models.DeployRuntimeError, match="Could not allocate a unique backup"),
+        ):
+            cli._build_backup_path(spec, "6.0.1")
+
+        # Symlinked backup directory is rejected before creating backup archives.
+        sym_repo = tmp_path / "sym_bk_repo"
+        sym_spec = make_isolated_spec(sym_repo, version="6.0.2")
+        sym_spec.backup_dir.parent.mkdir(parents=True, exist_ok=True)
+        sym_spec.backup_dir.symlink_to(tmp_path)
+        with pytest.raises(models.DeployRuntimeError, match="symlink backup directory"):
+            cli._build_backup_path(sym_spec, "6.0.1")
 
         with (
             patch.object(Path, "exists", side_effect=OSError("permission denied")),
@@ -939,3 +998,337 @@ class TestCliMainAndRestartVerification:
         with patch("tools._ha_deploy.cli.tempfile.TemporaryDirectory", return_value=fake_tmp_dir):
             assert cli.main(spec, ["--offline"]) == 0
         assert "Could not remove temporary staging directory" in capsys.readouterr().err
+
+    def test_blueprints_cli_local_release_and_ssh_end_to_end(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Reject --blueprints when spec disables blueprints, with --rollback, or bare str argv.
+        spec_no_bp = make_isolated_spec(
+            tmp_path / "no_bp", version="6.0.2", blueprints_relpath=None
+        )
+        assert cli.main(spec_no_bp, ["--offline", "--blueprints"]) == 2
+        assert "does not configure blueprints" in capsys.readouterr().err
+
+        spec = make_isolated_spec(tmp_path / "bp_repo", version="6.0.2", with_blueprints=True)
+        assert cli.main(spec, ["--offline", "--blueprints", "--rollback", "bk.tar.gz"]) == 2
+        assert "--blueprints cannot be combined with --rollback" in capsys.readouterr().err
+
+        assert cli.main(spec, "--offline") == 2
+        assert "not a single string" in capsys.readouterr().err
+
+        # Offline dry run with --blueprints validates blueprints packaging too.
+        assert cli.main(spec, ["--offline", "--blueprints"]) == 0
+        assert "+ 2 blueprint(s)" in capsys.readouterr().out
+
+        # Local transport: dry-run, fresh apply, blueprint-only SYNC BLUEPRINTS, and backup.
+        ha_config = tmp_path / "ha_bp_local"
+        ha_config.mkdir()
+        assert (
+            cli.main(
+                spec,
+                [
+                    "--transport",
+                    "local",
+                    "--config-dir",
+                    str(ha_config),
+                    "--no-api",
+                    "--blueprints",
+                ],
+            )
+            == 0
+        )
+        dry_out = capsys.readouterr().out
+        assert "Action      : INSTALL" in dry_out
+        assert (
+            "Blueprints  : blueprints/automation/meltem_ventilation (not installed) — +2 added"
+            in dry_out
+        )
+
+        assert (
+            cli.main(
+                spec,
+                [
+                    "--transport",
+                    "local",
+                    "--config-dir",
+                    str(ha_config),
+                    "--no-api",
+                    "--blueprints",
+                    "--apply",
+                    "--yes",
+                ],
+            )
+            == 0
+        )
+        apply_out = capsys.readouterr().out
+        assert "Successfully synced blueprints (blueprints/automation/meltem_ventilation)." in (
+            apply_out
+        )
+        bp_target = ha_config / "blueprints" / "automation" / "meltem_ventilation"
+        assert (bp_target / "away_mode.yaml").is_file()
+        assert (bp_target / "window_open_pause.yaml").is_file()
+
+        # Modify only a blueprint on target: classifies as SYNC BLUEPRINTS and skips integration deploy.
+        (bp_target / "away_mode.yaml").write_text("blueprint:\n  name: Old\n", encoding="utf-8")
+        assert (
+            cli.main(
+                spec,
+                [
+                    "--transport",
+                    "local",
+                    "--config-dir",
+                    str(ha_config),
+                    "--no-api",
+                    "--blueprints",
+                ],
+            )
+            == 0
+        )
+        assert "Action      : SYNC BLUEPRINTS" in capsys.readouterr().out
+
+        with patch.object(
+            transports.LocalTransport,
+            "deploy_archive",
+            side_effect=AssertionError("integration should not be redeployed"),
+        ):
+            assert (
+                cli.main(
+                    spec,
+                    [
+                        "--transport",
+                        "local",
+                        "--config-dir",
+                        str(ha_config),
+                        "--no-api",
+                        "--blueprints",
+                        "--apply",
+                        "--yes",
+                    ],
+                )
+                == 0
+            )
+        sync_out = capsys.readouterr().out
+        assert "Backing up current remote blueprints" in sync_out
+        bp_backups = list(spec.backup_dir.glob("meltem_ventilation-blueprints-*.tar.gz"))
+        assert len(bp_backups) == 1
+        assert re.fullmatch(
+            r"meltem_ventilation-blueprints-\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz",
+            bp_backups[0].name,
+        )
+        assert "Away Mode 6.0.2" in (bp_target / "away_mode.yaml").read_text(encoding="utf-8")
+
+        # --release --blueprints deploys integration and blueprints from a GitHub release ZIP.
+        rel_zip = build_release_zip(
+            tmp_path / "rel_bp.zip", version="6.1.0", include_blueprints=True
+        )
+        rel_bytes = rel_zip.read_bytes()
+
+        def _fake_gh_opener(req: urllib.request.Request, timeout: float) -> bytes:
+            del timeout
+            if "/releases/tags/v6.1.0" in req.full_url:
+                return json.dumps(
+                    {
+                        "tag_name": "v6.1.0",
+                        "assets": [
+                            {
+                                "name": "meltem-ha-v6.1.0.zip",
+                                "browser_download_url": "https://github.com/manndreas/meltem-ha/releases/download/v6.1.0/meltem-ha-v6.1.0.zip",
+                            }
+                        ],
+                    }
+                ).encode("utf-8")
+            return rel_bytes
+
+        ha_rel = tmp_path / "ha_bp_release"
+        ha_rel.mkdir()
+        orig_prepare_gh = sources.prepare_github_release_payload
+
+        def _patched_prepare_gh(
+            s: models.DeploySpec,
+            tag: str,
+            temp_dir: Path,
+            **kwargs: Any,
+        ) -> models.SourcePayload:
+            return orig_prepare_gh(
+                s,
+                tag,
+                temp_dir,
+                cache_dir=tmp_path / "rel_cache",
+                opener=_fake_gh_opener,
+                include_blueprints=bool(kwargs.get("include_blueprints", False)),
+            )
+
+        with patch(
+            "tools._ha_deploy.cli.prepare_github_release_payload", side_effect=_patched_prepare_gh
+        ):
+            assert (
+                cli.main(
+                    spec,
+                    [
+                        "--transport",
+                        "local",
+                        "--config-dir",
+                        str(ha_rel),
+                        "--no-api",
+                        "--release",
+                        "v6.1.0",
+                        "--blueprints",
+                        "--apply",
+                        "--yes",
+                    ],
+                )
+                == 0
+            )
+        capsys.readouterr()
+        assert (
+            transports.LocalTransport(str(ha_rel)).inspect_remote("meltem_ventilation").version
+            == "6.1.0"
+        )
+        assert "Away Mode 6.1.0" in (
+            ha_rel / "blueprints" / "automation" / "meltem_ventilation" / "away_mode.yaml"
+        ).read_text(encoding="utf-8")
+
+        # SSH transport with --blueprints executes POSIX scripts cleanly against /bin/sh.
+        ha_ssh = tmp_path / "ha_bp_ssh"
+        ha_ssh.mkdir()
+        ssh_env = tmp_path / "ssh_bp.env"
+        ssh_env.write_text(
+            f"DEPLOY_TRANSPORT=ssh\nSSH_HOST=ha.local\nHA_CONFIG_DIR={ha_ssh}\n",
+            encoding="utf-8",
+        )
+
+        def _local_sh_ssh(
+            self: transports.SshTransport,
+            remote_command: str,
+            *,
+            stdin_bytes: bytes | None = None,
+            timeout: float = 120.0,
+        ) -> subprocess.CompletedProcess[bytes]:
+            del self, timeout
+            parts = shlex.split(remote_command)
+            assert parts[:2] == ["sh", "-c"]
+            return subprocess.run(
+                ["/bin/sh", "-c", parts[2]], input=stdin_bytes, capture_output=True, check=False
+            )
+
+        with patch.object(transports.SshTransport, "_run_ssh", _local_sh_ssh):
+            assert (
+                cli.main(
+                    spec,
+                    [
+                        "--env-file",
+                        str(ssh_env),
+                        "--no-api",
+                        "--blueprints",
+                        "--apply",
+                        "--yes",
+                    ],
+                )
+                == 0
+            )
+        capsys.readouterr()
+        assert (
+            ha_ssh / "blueprints" / "automation" / "meltem_ventilation" / "away_mode.yaml"
+        ).is_file()
+
+        # Blueprint deploy failure after backup prints blueprint backup hint on stderr.
+        make_blueprints_tree(ha_config, version="5.0.0")
+        with patch.object(
+            transports.LocalTransport,
+            "deploy_subdir_archive",
+            side_effect=models.DeployRuntimeError("bp swap boom"),
+        ):
+            assert (
+                cli.main(
+                    spec,
+                    [
+                        "--transport",
+                        "local",
+                        "--config-dir",
+                        str(ha_config),
+                        "--no-api",
+                        "--blueprints",
+                        "--apply",
+                        "--yes",
+                    ],
+                )
+                == 1
+            )
+        bp_err = capsys.readouterr().err
+        assert "Pre-deploy blueprints backup is saved at" in bp_err
+        assert "ERROR: bp swap boom" in bp_err
+
+    def test_cleartext_http_warning_warns_non_loopback_and_allows_loopback(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Non-loopback cleartext http:// origins emit a warning without leaking HA_TOKEN.
+        for remote_origin in (
+            "http://192.168.1.20:8123",
+            "http://homeassistant.local:8123",
+            "http://[fd00::1]:8123",
+        ):
+            cli._warn_api_transport_security(
+                models.HaApiConfig(origin=remote_origin, token="tok_secret_cleartext")
+            )
+            out = capsys.readouterr().out
+            assert f"unencrypted http:// ({remote_origin})" in out
+            assert "HA_TOKEN will be sent in cleartext" in out
+            assert "tok_secret_cleartext" not in out
+
+        # Loopback http:// origins (e.g. local HA or SSH tunnel) stay silent.
+        for loopback_origin in (
+            "http://127.0.0.1:8123",
+            "http://127.0.0.2:8123",
+            "http://localhost:8123",
+            "http://ha.localhost:8123",
+            "http://[::1]:8123",
+            "http://[::ffff:127.0.0.1]:8123",
+        ):
+            cli._warn_api_transport_security(
+                models.HaApiConfig(
+                    origin=loopback_origin, token="tok_secret_loopback", verify_tls=False
+                )
+            )
+            assert capsys.readouterr().out == ""
+
+        assert cli._is_loopback_origin("http://[::bad") is False
+        assert cli._is_loopback_origin("http://") is False
+
+        # HTTPS warns only when HA_VERIFY_TLS=false.
+        cli._warn_api_transport_security(
+            models.HaApiConfig(origin="https://ha.local:8123", token="tok_tls", verify_tls=False)
+        )
+        assert (
+            "HA_VERIFY_TLS=false disables TLS certificate verification." in capsys.readouterr().out
+        )
+
+        cli._warn_api_transport_security(
+            models.HaApiConfig(origin="https://ha.local:8123", token="tok_tls", verify_tls=True)
+        )
+        assert capsys.readouterr().out == ""
+
+        # End-to-end CLI emits cleartext warning for non-loopback http:// HA_URL.
+        spec = make_isolated_spec(tmp_path, version="6.0.2")
+        ha_config = tmp_path / "ha_cfg"
+        ha_config.mkdir()
+        env_file = tmp_path / "http.env"
+        env_file.write_text(
+            f"DEPLOY_TRANSPORT=local\n"
+            f"HA_CONFIG_DIR={ha_config}\n"
+            f"HA_URL=http://192.168.1.50:8123\n"
+            f"HA_TOKEN=tok_http_123\n",
+            encoding="utf-8",
+        )
+        fake_api = MagicMock(spec=ha_api.HaApiClient)
+        fake_api.check_api_root.return_value = "API running."
+        fake_api.get_instance_info.return_value = models.HaInstanceInfo(
+            version="2026.12.3",
+            location_name="Home",
+            state="RUNNING",
+            components=frozenset(),
+        )
+        with patch("tools._ha_deploy.cli.HaApiClient", return_value=fake_api):
+            assert cli.main(spec, ["--env-file", str(env_file)]) == 0
+        out_e2e = capsys.readouterr().out
+        assert "unencrypted http:// (http://192.168.1.50:8123)" in out_e2e
+        assert "tok_http_123" not in out_e2e
