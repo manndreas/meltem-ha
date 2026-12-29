@@ -390,6 +390,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         self._next_poll_delay = self._scheduler.tick_seconds
         self._cancel_poll_timer: CALLBACK_TYPE | None = None
         self._poll_running = False
+        self._unloading = False
         self._polling_stopped = False
         self._cancel_entity_registry_listener: CALLBACK_TYPE | None = hass.bus.async_listen(
             er.EVENT_ENTITY_REGISTRY_UPDATED,
@@ -475,6 +476,12 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         return self._cancel_poll_timer is not None
 
     @property
+    def is_unloading(self) -> bool:
+        """Return whether coordinator shutdown has started."""
+
+        return self._unloading
+
+    @property
     def polling_stopped(self) -> bool:
         """Return whether coordinator shutdown has stopped polling."""
 
@@ -488,7 +495,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         optional read takes effect right away and the wake-up time is exact.
         """
 
-        if self._polling_stopped or self.hass.is_stopping:
+        if self._unloading or self._polling_stopped or self.hass.is_stopping:
             # Home Assistant does not unload entries when it stops.
             return
         self._async_cancel_poll_timer()
@@ -504,7 +511,12 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         self._async_cancel_poll_timer()
         # "Enable polling for updates" off leaves refreshes to the user, as with
         # the update interval of a DataUpdateCoordinator.
-        if self._polling_stopped or self.hass.is_stopping or self._entry.pref_disable_polling:
+        if (
+            self._unloading
+            or self._polling_stopped
+            or self.hass.is_stopping
+            or self._entry.pref_disable_polling
+        ):
             return
         self._cancel_poll_timer = async_call_later(
             self.hass,
@@ -722,7 +734,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                 continue
             rooms_by_entity.setdefault(entity_id, []).append(room_key)
 
-        if rooms_by_entity and not self._polling_stopped:
+        if rooms_by_entity and not self._unloading and not self._polling_stopped:
             frozen_rooms_by_entity = {
                 entity_id: tuple(sorted(room_keys))
                 for entity_id, room_keys in rooms_by_entity.items()
@@ -730,7 +742,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
 
             @callback
             def _handle_surface_sensor_event(event: Event[EventStateChangedData]) -> None:
-                if self._polling_stopped:
+                if self._unloading or self._polling_stopped:
                     return
                 old_state = event.data.get("old_state")
                 new_state = event.data.get("new_state")
@@ -995,9 +1007,14 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             await validate()
 
     async def async_shutdown(self) -> None:
-        await self.self_test.async_shutdown()
-        self._polling_stopped = True
+        self._unloading = True
         self._async_cancel_poll_timer()
+        try:
+            # Keep _polling_stopped False until self-test finishes restoring
+            # baseline airflow; self_test aborts restore once polling_stopped is True.
+            await self.self_test.async_shutdown()
+        finally:
+            self._polling_stopped = True
         if self._cancel_entity_registry_listener is not None:
             self._cancel_entity_registry_listener()
             self._cancel_entity_registry_listener = None
@@ -1093,7 +1110,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
     ) -> None:
         """Sync optional room entity polling immediately when registry disablement changes."""
 
-        if self._polling_stopped:
+        if self._unloading or self._polling_stopped:
             return
         data = event.data
         entity_id = data.get("entity_id")
@@ -1193,7 +1210,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             scheduler_changed = True
         if scheduler_changed:
             self._schedule_next_tick()
-        if data_changed and not self._polling_stopped:
+        if data_changed and not self._unloading and not self._polling_stopped:
             self._notify_room_listeners(room.key)
 
     async def _async_read_optional_gateway_values_due(self) -> OptionalReadResult:

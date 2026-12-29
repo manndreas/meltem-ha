@@ -7,7 +7,7 @@ import json
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from unittest.mock import MagicMock, create_autospec
@@ -35,6 +35,8 @@ from custom_components.meltem_ventilation.const import (
 from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
 from custom_components.meltem_ventilation.diagnostics import (
+    _dataclass_to_dict,
+    _sanitize_value,
     async_get_config_entry_diagnostics,
     connection_secret,
     redact_error,
@@ -870,6 +872,103 @@ class TestDiagnostics:
         assert redact_error(None, _PORT) is None
         assert redact_error("", _PORT) == ""
         assert redact_error("Code R00AB12", "") == f"Code {REDACTED}"
+
+    @pytest.mark.parametrize(
+        ("is_unloading", "polling_stopped"),
+        [(True, False), (False, True)],
+        ids=("unloading", "polling-stopped"),
+    )
+    async def test_skips_live_gateway_probe_when_coordinator_is_stopping(
+        self,
+        hass: HomeAssistant,
+        is_unloading: bool,
+        polling_stopped: bool,
+    ) -> None:
+        entry = _entry(hass, loaded=True)
+        coordinator = entry.runtime_data.coordinator
+        coordinator.is_unloading = is_unloading
+        coordinator.polling_stopped = polling_stopped
+
+        result = await async_get_config_entry_diagnostics(hass, entry)
+
+        coordinator.async_discover_gateway_units.assert_not_awaited()
+        assert result["coordinator"]["gateway_units"] is None
+        assert result["coordinator"]["gateway_probe_error"] is None
+        assert result["coordinator"]["configured_room_count"] == 1
+
+    def test_dataclass_serializer_handles_cycles_shared_refs_tuples_and_datetimes(self) -> None:
+        @dataclass
+        class _Leaf:
+            label: str
+            recorded_at: datetime
+
+        @dataclass
+        class _Node:
+            name: str
+            coords: tuple[int, int]
+            shared_pair: tuple[_Leaf, _Leaf]
+            tags: frozenset[str]
+            meta: Mapping[str, object]
+            items: list[object] = field(default_factory=list)
+            self_ref: _Node | None = None
+
+        timestamp = datetime(2026, 11, 2, 12, 0, tzinfo=UTC)
+        shared_leaf = _Leaf(label="shared", recorded_at=timestamp)
+        shared_dict = {"k": "v"}
+        cyclic_list: list[object] = []
+        cyclic_tuple = (cyclic_list,)
+        cyclic_list.append(cyclic_tuple)
+
+        node = _Node(
+            name="root",
+            coords=(10, 20),
+            shared_pair=(shared_leaf, shared_leaf),
+            tags=frozenset({"alpha"}),
+            meta=MappingProxyType({"first": shared_dict, "second": shared_dict}),
+            items=[cyclic_tuple],
+        )
+        node.self_ref = node
+
+        serialized = _dataclass_to_dict(node)
+
+        assert serialized["name"] == "root"
+        assert serialized["coords"] == (10, 20)
+        assert isinstance(serialized["coords"], tuple)
+        assert isinstance(serialized["shared_pair"], tuple)
+        assert serialized["shared_pair"] == (
+            {"label": "shared", "recorded_at": timestamp},
+            {"label": "shared", "recorded_at": timestamp},
+        )
+        assert serialized["shared_pair"][0]["recorded_at"] is timestamp
+        assert serialized["tags"] == ["alpha"]
+        assert serialized["meta"] == {"first": {"k": "v"}, "second": {"k": "v"}}
+        assert serialized["self_ref"] == "<cycle>"
+        assert serialized["items"] == [(["<cycle>"],)]
+
+    async def test_diagnostics_breaks_cyclic_transport_containers_safely(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = _entry(hass)
+        coordinator = entry.runtime_data.coordinator
+        cyclic_dict: dict[str, object] = {"label": f"host {_PORT}"}
+        cyclic_dict["self"] = cyclic_dict
+        shared_list = ["item"]
+        cyclic_dict["first"] = shared_list
+        cyclic_dict["second"] = shared_list
+        coordinator.client.transport_diagnostics.return_value = cyclic_dict
+
+        result = await async_get_config_entry_diagnostics(hass, entry)
+        dumped = json.dumps(result, cls=JSONEncoder, allow_nan=False)
+        reloaded = json.loads(dumped)
+
+        assert _SECRET not in dumped
+        assert reloaded["coordinator"]["transport"] == {
+            "label": f"host {REDACTED}",
+            "self": "<cycle>",
+            "first": ["item"],
+            "second": ["item"],
+        }
+        assert _sanitize_value((1, "R00AB12")) == (1, REDACTED)
 
 
 class TestSystemHealth:

@@ -19,6 +19,15 @@ DEFAULT_LOCKFILE_PATH: Final = REPO_ROOT / "package-lock.json"
 
 _RUFF_SPEC_RE: Final = re.compile(r"^ruff==[0-9A-Za-z._+-]+$")
 _PLAYWRIGHT_VERSION_RE: Final = re.compile(r"^[0-9A-Za-z._+-]+$")
+EXPECTED_JOBS: Final[tuple[str, ...]] = (
+    "changes",
+    "hassfest",
+    "marketplace",
+    "ruff",
+    "frontend-js",
+    "frontend-browser",
+    "pytest",
+)
 _EXPECTED_SCOPES: Final[tuple[str, ...]] = (
     "ha_meta",
     "python",
@@ -155,6 +164,7 @@ def _evaluate_changes_scopes(
     outputs: Mapping[str, object],
     *,
     repo_private: bool,
+    already_missing: frozenset[str] = frozenset(),
 ) -> list[str]:
     errors: list[str] = []
     for scope in _EXPECTED_SCOPES:
@@ -173,6 +183,8 @@ def _evaluate_changes_scopes(
     for job, required in must_run.items():
         if not required:
             continue
+        if job in already_missing:
+            continue
         job_data = needs.get(job)
         if not isinstance(job_data, dict):
             errors.append(f"Required job '{job}' is missing from NEEDS_JSON.")
@@ -183,7 +195,12 @@ def _evaluate_changes_scopes(
     return errors
 
 
-def evaluate_gate(needs_json: str, *, repo_private: bool = False) -> GateEvaluation:
+def evaluate_gate(
+    needs_json: str,
+    *,
+    repo_private: bool = False,
+    expected_jobs: Sequence[str] = EXPECTED_JOBS,
+) -> GateEvaluation:
     """Validate GitHub Actions ``needs`` payload for the CI Gate job."""
     if not needs_json.strip():
         raise CIHelperError("NEEDS_JSON is required (pass --needs-json or set NEEDS_JSON).")
@@ -202,6 +219,14 @@ def evaluate_gate(needs_json: str, *, repo_private: bool = False) -> GateEvaluat
 
     status_lines: list[str] = []
     errors: list[str] = []
+    expected_set = frozenset(expected_jobs)
+    missing_jobs = [job for job in expected_jobs if job not in parsed]
+    if missing_jobs:
+        errors.append(f"Missing expected job(s) in NEEDS_JSON: {', '.join(missing_jobs)}.")
+    unexpected_jobs = sorted(name for name in parsed if name not in expected_set)
+    if unexpected_jobs:
+        errors.append(f"Unexpected job(s) in NEEDS_JSON: {', '.join(unexpected_jobs)}.")
+
     for name, data in parsed.items():
         if not isinstance(data, dict) or not isinstance(data.get("result"), str):
             errors.append(f"Malformed job entry '{name}' in NEEDS_JSON.")
@@ -223,7 +248,14 @@ def evaluate_gate(needs_json: str, *, repo_private: bool = False) -> GateEvaluat
         else:
             errors.append(f"Malformed 'changes.outputs' value: {raw_outputs!r}.")
             outputs = {}
-        errors.extend(_evaluate_changes_scopes(parsed, outputs, repo_private=repo_private))
+        errors.extend(
+            _evaluate_changes_scopes(
+                parsed,
+                outputs,
+                repo_private=repo_private,
+                already_missing=frozenset(missing_jobs),
+            )
+        )
 
     return GateEvaluation(status_lines=tuple(status_lines), errors=tuple(errors))
 

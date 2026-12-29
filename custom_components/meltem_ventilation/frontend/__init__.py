@@ -12,8 +12,10 @@ from homeassistant.config_entries import (
     ConfigEntryChange,
     ConfigEntryState,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.typing import NoEventData
 from homeassistant.util.hass_dict import HassKey
 
 from ..const import DOMAIN
@@ -63,12 +65,13 @@ __all__ = [
 
 @dataclass(slots=True)
 class _FrontendSetupState:
-    """Per-Home Assistant instance frontend registration flags and setup lock."""
+    """Per-Home Assistant instance frontend registration flags, listener unsubs, and setup lock."""
 
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     ws_registered: bool = False
-    lifecycle_listener_registered: bool = False
-    entity_registry_sync_registered: bool = False
+    lifecycle_unsub: CALLBACK_TYPE | None = None
+    entity_registry_unsub: CALLBACK_TYPE | None = None
+    stop_unsub: CALLBACK_TYPE | None = None
 
 
 _SETUP_STATE_KEY: Final[HassKey[_FrontendSetupState]] = HassKey(
@@ -96,16 +99,51 @@ def _setup_state(hass: HomeAssistant) -> _FrontendSetupState:
 
 
 @callback
-def _register_lifecycle_listener(hass: HomeAssistant) -> None:
+def _teardown_frontend_listeners(state: _FrontendSetupState) -> None:
+    """Detach active frontend listeners and reset listener registration state."""
+
+    state.stop_unsub = None
+    unsubs = (state.lifecycle_unsub, state.entity_registry_unsub)
+    state.lifecycle_unsub = None
+    state.entity_registry_unsub = None
+    for unsub in unsubs:
+        if unsub is not None:
+            unsub()
+
+
+@callback
+def _bind_stop_listener(
+    hass: HomeAssistant,
+    state: _FrontendSetupState,
+    unsub: CALLBACK_TYPE,
+) -> CALLBACK_TYPE:
+    """Attach a one-time HA stop cleanup listener, rolling back ``unsub`` on failure."""
+
+    if state.stop_unsub is None:
+
+        @callback
+        def _on_stop(_event: Event[NoEventData]) -> None:
+            _teardown_frontend_listeners(state)
+
+        try:
+            state.stop_unsub = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _on_stop)
+        except BaseException:
+            unsub()
+            raise
+    return unsub
+
+
+@callback
+def _register_lifecycle_listener(hass: HomeAssistant) -> CALLBACK_TYPE:
     """Sync the sidebar dashboard once a Meltem config entry settles into an unloaded state."""
 
-    pending = False
+    pending_handle: asyncio.Handle | None = None
     pending_entries: dict[str, ConfigEntry[Any]] = {}
 
     @callback
     def _flush_sidebar_sync() -> None:
-        nonlocal pending
-        pending = False
+        nonlocal pending_handle
+        pending_handle = None
         entries = list(pending_entries.values())
         pending_entries.clear()
         if hass.is_stopping or not any(entry.state in _UNLOADED_SYNC_STATES for entry in entries):
@@ -117,7 +155,7 @@ def _register_lifecycle_listener(hass: HomeAssistant) -> None:
 
     @callback
     def _on_config_entry_changed(change: ConfigEntryChange, entry: ConfigEntry[Any]) -> None:
-        nonlocal pending
+        nonlocal pending_handle
         if (
             hass.is_stopping
             or entry.domain != DOMAIN
@@ -128,11 +166,25 @@ def _register_lifecycle_listener(hass: HomeAssistant) -> None:
         # Defer by one loop tick so a reload (NOT_LOADED -> SETUP_IN_PROGRESS in the same
         # turn) does not tear down and flicker the sidebar panel mid-reload.
         pending_entries[entry.entry_id] = entry
-        if not pending:
-            pending = True
-            hass.loop.call_soon(_flush_sidebar_sync)
+        if pending_handle is None:
+            pending_handle = hass.loop.call_soon(_flush_sidebar_sync)
 
-    async_dispatcher_connect(hass, SIGNAL_CONFIG_ENTRY_CHANGED, _on_config_entry_changed)
+    unsub_dispatcher: CALLBACK_TYPE | None = async_dispatcher_connect(
+        hass, SIGNAL_CONFIG_ENTRY_CHANGED, _on_config_entry_changed
+    )
+
+    @callback
+    def _unsub() -> None:
+        nonlocal pending_handle, unsub_dispatcher
+        if pending_handle is not None:
+            pending_handle.cancel()
+            pending_handle = None
+        pending_entries.clear()
+        if unsub_dispatcher is not None:
+            unsub_dispatcher()
+            unsub_dispatcher = None
+
+    return _unsub
 
 
 async def async_setup_frontend(hass: HomeAssistant) -> None:
@@ -140,16 +192,21 @@ async def async_setup_frontend(hass: HomeAssistant) -> None:
 
     state = _setup_state(hass)
     async with state.lock:
+        if hass.is_stopping:
+            return
+
         if not state.ws_registered:
             register_ws_commands(hass)
             state.ws_registered = True
 
-        if not state.lifecycle_listener_registered:
-            _register_lifecycle_listener(hass)
-            state.lifecycle_listener_registered = True
+        if state.lifecycle_unsub is None:
+            state.lifecycle_unsub = _bind_stop_listener(
+                hass, state, _register_lifecycle_listener(hass)
+            )
 
-        if not state.entity_registry_sync_registered:
-            register_entity_registry_sync(hass)
-            state.entity_registry_sync_registered = True
+        if state.entity_registry_unsub is None:
+            state.entity_registry_unsub = _bind_stop_listener(
+                hass, state, register_entity_registry_sync(hass)
+            )
 
         await async_register_static_assets(hass)

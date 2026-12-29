@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager, suppress
 from copy import deepcopy
 from dataclasses import dataclass
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
@@ -38,6 +39,7 @@ from custom_components.meltem_ventilation import (
     async_setup_entry,
     async_unload_entry,
 )
+from custom_components.meltem_ventilation.config_flow import MeltemVentilationConfigFlow
 from custom_components.meltem_ventilation.const import (
     BASE_SUPPORTED_ENTITY_KEYS,
     CONF_CONNECTION_TYPE,
@@ -77,7 +79,11 @@ from custom_components.meltem_ventilation.identifiers import (
     room_entity_unique_id,
     room_identifiers,
 )
-from custom_components.meltem_ventilation.migration import _migrate_room_identity_fields
+from custom_components.meltem_ventilation.migration import (
+    CONFIG_ENTRY_MINOR_VERSION,
+    CONFIG_ENTRY_VERSION,
+    _migrate_room_identity_fields,
+)
 from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
 from custom_components.meltem_ventilation.modbus_helpers import (
     MeltemConnectionError,
@@ -325,6 +331,79 @@ class TestAsyncSetupEntry:
         assert not entry.update_listeners
         setup_mocks.coordinator_cls.return_value.async_shutdown.assert_awaited_once()
         setup_mocks.client_cls.return_value.shutdown.assert_called_once()
+
+    async def test_partial_platform_forward_failure_unloads_only_entry_loaded_platforms(
+        self,
+        hass: HomeAssistant,
+        setup_mocks: _SetupMocks,
+    ) -> None:
+        entry = _entry(hass, entry_id="failing-entry")
+        other_entry = _entry(hass, port="/dev/serial/by-id/other-device", entry_id="sibling-entry")
+        setup_mocks.forward.side_effect = RuntimeError("fan platform failed")
+
+        fake_platforms = [
+            SimpleNamespace(domain=Platform.SENSOR, config_entry=entry),
+            SimpleNamespace(domain=Platform.SENSOR, config_entry=entry),
+            SimpleNamespace(domain=Platform.BINARY_SENSOR, config_entry=entry),
+            SimpleNamespace(domain=Platform.FAN, config_entry=other_entry),
+            SimpleNamespace(domain=Platform.SWITCH, config_entry=None),
+        ]
+
+        with (
+            patch(
+                f"{_INIT}.entity_platform.async_get_platforms",
+                return_value=fake_platforms,
+            ),
+            patch.object(
+                hass.config_entries,
+                "async_unload_platforms",
+                autospec=True,
+                return_value=True,
+            ) as unload_platforms,
+            pytest.raises(RuntimeError, match="fan platform failed"),
+        ):
+            await async_setup_entry(hass, entry)
+
+        unload_platforms.assert_awaited_once_with(entry, (Platform.SENSOR, Platform.BINARY_SENSOR))
+        setup_mocks.coordinator_cls.return_value.async_shutdown.assert_awaited_once()
+        setup_mocks.client_cls.return_value.shutdown.assert_called_once()
+        assert not hasattr(entry, "runtime_data")
+
+    async def test_partial_platform_rollback_error_does_not_mask_setup_failure(
+        self,
+        hass: HomeAssistant,
+        setup_mocks: _SetupMocks,
+    ) -> None:
+        entry = _entry(hass)
+        setup_mocks.forward.side_effect = RuntimeError("platform setup failed")
+        fake_platforms = [SimpleNamespace(domain=Platform.SENSOR, config_entry=entry)]
+
+        with (
+            patch(
+                f"{_INIT}.entity_platform.async_get_platforms",
+                return_value=fake_platforms,
+            ),
+            patch.object(
+                hass.config_entries,
+                "async_unload_platforms",
+                autospec=True,
+                side_effect=RuntimeError("unload failed"),
+            ) as unload_platforms,
+            pytest.raises(RuntimeError, match="platform setup failed"),
+        ):
+            await async_setup_entry(hass, entry)
+
+        unload_platforms.assert_awaited_once_with(entry, (Platform.SENSOR,))
+        setup_mocks.coordinator_cls.return_value.async_shutdown.assert_awaited_once()
+        setup_mocks.client_cls.return_value.shutdown.assert_called_once()
+        assert not hasattr(entry, "runtime_data")
+
+    def test_hass_config_dir_is_isolated_in_tmp_path(
+        self, hass: HomeAssistant, tmp_path: Path
+    ) -> None:
+        config_dir = Path(hass.config.config_dir)
+        assert config_dir == tmp_path / "ha_config"
+        assert config_dir.is_dir()
 
     async def test_setup_cleanup_survives_coordinator_shutdown_failure(
         self, hass: HomeAssistant, setup_mocks: _SetupMocks
@@ -1094,17 +1173,21 @@ class TestAsyncMigrateEntry:
     ) -> None:
         assert _migrate_room_identity_fields(room) == expected
 
-    @pytest.mark.parametrize("minor_version", [2, 3], ids=("current", "newer-minor"))
-    async def test_migration_of_current_or_newer_minor_version_changes_nothing(
-        self, hass: HomeAssistant, minor_version: int
-    ) -> None:
-        entry = _entry(hass, minor_version=minor_version)
+    async def test_migration_of_current_version_changes_nothing(self, hass: HomeAssistant) -> None:
+        assert (CONFIG_ENTRY_VERSION, CONFIG_ENTRY_MINOR_VERSION) == (
+            MeltemVentilationConfigFlow.VERSION,
+            MeltemVentilationConfigFlow.MINOR_VERSION,
+        )
+        entry = _entry(hass, minor_version=CONFIG_ENTRY_MINOR_VERSION)
         before = (dict(entry.data), dict(entry.options), set(entry.subentries))
 
         assert await async_migrate_entry(hass, entry) is True
 
         assert (dict(entry.data), dict(entry.options), set(entry.subentries)) == before
-        assert (entry.version, entry.minor_version) == (2, minor_version)
+        assert (entry.version, entry.minor_version) == (
+            CONFIG_ENTRY_VERSION,
+            CONFIG_ENTRY_MINOR_VERSION,
+        )
 
     async def test_migration_renames_the_device_fault_entity(self, hass: HomeAssistant) -> None:
         entry = _entry(hass, minor_version=1)
@@ -1352,12 +1435,31 @@ class TestAsyncMigrateEntry:
         assert CONF_ROOMS not in entry.data
         assert not entry.subentries
 
-    async def test_migration_rejects_a_newer_major_version(self, hass: HomeAssistant) -> None:
-        entry = MockConfigEntry(domain=DOMAIN, data={CONF_PORT: _PORT}, version=3)
+    @pytest.mark.parametrize(
+        ("version", "minor_version"),
+        [(2, 3), (3, 1)],
+        ids=("newer-minor", "newer-major"),
+    )
+    async def test_migration_rejects_downgrade_from_newer_version(
+        self,
+        hass: HomeAssistant,
+        caplog: pytest.LogCaptureFixture,
+        version: int,
+        minor_version: int,
+    ) -> None:
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={CONF_PORT: _PORT},
+            version=version,
+            minor_version=minor_version,
+        )
         entry.add_to_hass(hass)
+        before = (dict(entry.data), dict(entry.options), set(entry.subentries))
 
         assert await async_migrate_entry(hass, entry) is False
-        assert (entry.version, entry.minor_version) == (3, 1)
+        assert (entry.version, entry.minor_version) == (version, minor_version)
+        assert (dict(entry.data), dict(entry.options), set(entry.subentries)) == before
+        assert "Cannot downgrade Meltem config entry" in caplog.text
 
 
 # ---------------------------------------------------------------------------
