@@ -54,6 +54,11 @@ from custom_components.meltem_ventilation.diagnostics import (
     connection_secrets,
     redact_error,
 )
+from custom_components.meltem_ventilation.filter_maintenance import (
+    MAX_ARTICLE_NUMBER_LENGTH,
+    MAX_NOTE_LENGTH,
+    FilterMaintenanceStore,
+)
 from custom_components.meltem_ventilation.frontend import (
     async_notify_frontend_update,
     async_sync_sidebar_dashboard,
@@ -70,6 +75,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     FRONTEND_CHUNKS_STATIC_URL,
     FRONTEND_STATIC_URL,
     SIGNAL_FRONTEND_UPDATE,
+    WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
     WS_TYPE_CANCEL_SELF_TEST,
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CLIMATE_MATRIX,
@@ -77,8 +83,10 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_DASHBOARD_CONFIG,
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
+    WS_TYPE_LOG_FILTER_CHANGE,
     WS_TYPE_ROOM_OVERVIEW,
     WS_TYPE_START_SELF_TEST,
+    WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
     WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
     WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
     WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
@@ -366,13 +374,13 @@ class TestWebSocketSecuritySurface:
             with pytest.raises(vol.Invalid):
                 dash_schema({"id": 1, "type": WS_TYPE_DASHBOARD_CONFIG, "section": bad_section})
 
-    async def test_all_19_ws_commands_enforce_bounded_clean_string_schemas(
+    async def test_all_21_ws_commands_enforce_bounded_clean_string_schemas(
         self, hass: HomeAssistant
     ) -> None:
         register_ws_commands(hass)
         ws_handlers = hass.data[WS_DOMAIN]
         meltem_cmds = {cmd for cmd in ws_handlers if cmd.startswith(f"{DOMAIN}/")}
-        assert len(meltem_cmds) == 19
+        assert len(meltem_cmds) == 21
 
         # Every command rejects oversized strings and ASCII control characters in all string fields.
         for cmd in meltem_cmds:
@@ -414,6 +422,78 @@ class TestWebSocketSecuritySurface:
                     for bad_scope in ("all", "room\n", "", "admin", None):
                         with pytest.raises(vol.Invalid):
                             schema({"id": 1, "type": cmd, "scope": bad_scope})
+
+    async def test_filter_maintenance_ws_action_schemas_enforce_bounds(
+        self, hass: HomeAssistant
+    ) -> None:
+        register_ws_commands(hass)
+        ws_handlers = hass.data[WS_DOMAIN]
+        ack_schema = ws_handlers[WS_TYPE_ACKNOWLEDGE_FILTER_CHECK][1]
+        assert ack_schema(
+            {
+                "id": 1,
+                "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+                "unit": "slave_2",
+                "entry_id": "entry-1",
+            }
+        )
+        with pytest.raises(vol.Invalid):
+            ack_schema({"id": 1, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK})
+        for bad_unit in ("u" * 257, "unit\x00", "unit\n", "unit\t", 123, None):
+            with pytest.raises(vol.Invalid):
+                ack_schema({"id": 1, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK, "unit": bad_unit})
+        with pytest.raises(vol.Invalid):
+            ack_schema(
+                {
+                    "id": 1,
+                    "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+                    "unit": "slave_2",
+                    "extra": "x",
+                }
+            )
+
+        log_schema = ws_handlers[WS_TYPE_LOG_FILTER_CHANGE][1]
+        assert log_schema(
+            {
+                "id": 1,
+                "type": WS_TYPE_LOG_FILTER_CHANGE,
+                "unit": "slave_2",
+                "entry_id": "entry-1",
+                "changed_at": "2026-06-15T10:00:00Z",
+                "article_number": "200335 + 200267",
+                "note": "Replaced both filters",
+                "annotate_latest": False,
+            }
+        )
+        with pytest.raises(vol.Invalid):
+            log_schema({"id": 1, "type": WS_TYPE_LOG_FILTER_CHANGE})
+        invalid_log_fields: tuple[tuple[str, tuple[object, ...]], ...] = (
+            ("unit", ("u" * 257, "unit\x00", "unit\n", "unit\t", 123, None)),
+            ("changed_at", ("d" * 65, "2026-06-15\n", "2026-06-15\x00", 123, None)),
+            (
+                "article_number",
+                ("a" * (MAX_ARTICLE_NUMBER_LENGTH + 1), "200335\x00", "200335\r", 123, None),
+            ),
+            (
+                "note",
+                ("n" * (MAX_NOTE_LENGTH + 1), "note\x00", "note\x1b", "note\n", 123, None),
+            ),
+            ("annotate_latest", ("true", 1, None)),
+        )
+        for field_name, bad_values in invalid_log_fields:
+            for bad_value in bad_values:
+                msg: dict[str, object] = {
+                    "id": 1,
+                    "type": WS_TYPE_LOG_FILTER_CHANGE,
+                    "unit": "slave_2",
+                    field_name: bad_value,
+                }
+                with pytest.raises(vol.Invalid):
+                    log_schema(msg)
+        with pytest.raises(vol.Invalid):
+            log_schema(
+                {"id": 1, "type": WS_TYPE_LOG_FILTER_CHANGE, "unit": "slave_2", "extra": "x"}
+            )
 
     async def test_unit_settings_hides_writable_entity_ids_and_revokes_on_live_push(
         self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
@@ -646,6 +726,8 @@ class TestWebSocketSecuritySurface:
         )
         for cmd, params in calls:
             payload = ws_call(hass, cmd, conn=non_admin, **params)
+            if cmd == WS_TYPE_FILTER_MAINTENANCE:
+                assert payload["can_manage"] is False
             if cmd == WS_TYPE_SYSTEM_HEALTH:
                 assert payload["issue_report_url"] is None
                 assert payload["self_test"] is None
@@ -762,6 +844,135 @@ class TestWebSocketSecuritySurface:
         assert admin_conn.results[-1] == (7, {"cancelled": True})
         assert runner._cancel_event.is_set() is True
         await runner.async_shutdown()
+
+    async def test_filter_maintenance_ws_commands_require_admin_and_fail_closed(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(subscriptions, "_COALESCE_DELAY_SECONDS", 0.0)
+
+        class _ErrorCapturingWsConnection(FakeWsConnection):
+            def __init__(self, *, user: Any) -> None:
+                super().__init__(is_admin=False)
+                self.user = user
+                self.errors: list[tuple[int, str, str]] = []
+
+            def send_error(self, msg_id: int, code: str, message: str) -> None:
+                self.errors.append((msg_id, code, message))
+
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        living_state = with_fresh_read_groups(
+            RoomState(days_until_filter_change=140, filter_change_due=False),
+            "filter",
+        )
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living],
+            states={"slave_2": living_state},
+            transport_diag={"seconds_since_any_answer": 1.0},
+        )
+        store = await FilterMaintenanceStore.async_create(hass, entry.entry_id)
+        coord.filter_maintenance = store
+        register_ws_commands(hass)
+        ack_handler, ack_schema = hass.data[WS_DOMAIN][WS_TYPE_ACKNOWLEDGE_FILTER_CHECK]
+        log_handler, log_schema = hass.data[WS_DOMAIN][WS_TYPE_LOG_FILTER_CHANGE]
+
+        # Read command gates can_manage strictly to admin and revokes it on live push.
+        assert ws_call(hass, WS_TYPE_FILTER_MAINTENANCE, is_admin=True)["can_manage"] is True
+        assert ws_call(hass, WS_TYPE_FILTER_MAINTENANCE, is_admin=False)["can_manage"] is False
+        sub_conn = FakeWsConnection(is_admin=True)
+        _, unsub = ws_subscribe(hass, WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE, conn=sub_conn, msg_id=1)
+        assert sub_conn.events[-1][1]["can_manage"] is True
+        sub_conn.user.is_admin = False
+        async_notify_frontend_update(hass, entry_id=entry.entry_id)
+        await _flush_coalesced()
+        assert sub_conn.events[-1][1]["can_manage"] is False
+        unsub()
+
+        # Non-admin and missing-user connections are blocked by @require_admin without mutation.
+        for blocked_user in (SimpleNamespace(is_admin=False), None):
+            conn = _ErrorCapturingWsConnection(user=blocked_user)
+            with pytest.raises(Unauthorized):
+                ack_handler(
+                    hass,
+                    conn,
+                    ack_schema(
+                        {"id": 1, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK, "unit": "slave_2"}
+                    ),
+                )
+            with pytest.raises(Unauthorized):
+                log_handler(
+                    hass,
+                    conn,
+                    log_schema({"id": 2, "type": WS_TYPE_LOG_FILTER_CHANGE, "unit": "slave_2"}),
+                )
+            assert conn.results == []
+            assert store.is_check_acknowledged("slave_2") is False
+            assert store.history("slave_2") == ()
+
+        # Spoofed non-bool truthy is_admin is rejected fail-closed by _connection_is_admin.
+        spoofed_conn = _ErrorCapturingWsConnection(user=SimpleNamespace(is_admin="yes"))
+        ack_handler(
+            hass,
+            spoofed_conn,
+            ack_schema({"id": 3, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK, "unit": "slave_2"}),
+        )
+        log_handler(
+            hass,
+            spoofed_conn,
+            log_schema({"id": 4, "type": WS_TYPE_LOG_FILTER_CHANGE, "unit": "slave_2"}),
+        )
+        await hass.async_block_till_done()
+        assert spoofed_conn.results == []
+        assert spoofed_conn.errors == [
+            (3, "unauthorized", "Unauthorized"),
+            (4, "unauthorized", "Unauthorized"),
+        ]
+        assert store.is_check_acknowledged("slave_2") is False
+        assert store.history("slave_2") == ()
+
+        # Admin connection succeeds cleanly on both filter maintenance commands.
+        admin_conn = _ErrorCapturingWsConnection(user=SimpleNamespace(is_admin=True))
+        ack_handler(
+            hass,
+            admin_conn,
+            ack_schema(
+                {
+                    "id": 5,
+                    "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+                    "unit": "slave_2",
+                    "entry_id": entry.entry_id,
+                }
+            ),
+        )
+        await hass.async_block_till_done()
+        assert admin_conn.errors == []
+        assert admin_conn.results[-1][0] == 5
+        assert admin_conn.results[-1][1]["acknowledged"] is True
+        assert admin_conn.results[-1][1]["unit_key"] == "slave_2"
+        assert store.is_check_acknowledged("slave_2") is True
+
+        log_handler(
+            hass,
+            admin_conn,
+            log_schema(
+                {
+                    "id": 6,
+                    "type": WS_TYPE_LOG_FILTER_CHANGE,
+                    "unit": "slave_2",
+                    "entry_id": entry.entry_id,
+                    "article_number": "200335 + 200267",
+                    "note": "Replaced both filters",
+                }
+            ),
+        )
+        await hass.async_block_till_done()
+        assert admin_conn.errors == []
+        assert admin_conn.results[-1][0] == 6
+        assert admin_conn.results[-1][1]["logged"] is True
+        assert admin_conn.results[-1][1]["unit_key"] == "slave_2"
+        assert admin_conn.results[-1][1]["source"] == "manual"
+        assert len(store.history("slave_2")) == 1
+        assert SIGNAL_FRONTEND_UPDATE not in hass.data.get(DATA_DISPATCHER, {})
 
     def test_widget_command_specs_match_builder_admin_signatures_and_fail_closed(self) -> None:
         for spec in WIDGET_COMMAND_SPECS:

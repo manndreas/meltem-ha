@@ -129,6 +129,13 @@ GATEWAY_DIN_COVERAGE_DESCRIPTION = SensorEntityDescription(
     entity_registry_enabled_default=False,
 )
 
+LAST_FILTER_CHANGE_DESCRIPTION = SensorEntityDescription(
+    key="last_filter_change",
+    device_class=SensorDeviceClass.TIMESTAMP,
+    entity_category=EntityCategory.DIAGNOSTIC,
+    entity_registry_enabled_default=False,
+)
+
 
 @dataclass(frozen=True, slots=True)
 class _GatewayDiagnosticState:
@@ -617,6 +624,8 @@ async def async_setup_entry(
             for description in ROOM_DIAGNOSTIC_DESCRIPTIONS
             if room_has_entity(room, description.key)
         )
+        if room_has_entity(room, LAST_FILTER_CHANGE_DESCRIPTION.key):
+            room_entities.append(MeltemLastFilterChangeSensor(coordinator, room))
         return room_entities
 
     async_add_room_entities(coordinator, async_add_entities, entities_of)
@@ -669,6 +678,42 @@ class MeltemRoomDiagnosticSensor(MeltemRoomDiagnosticEntity, SensorEntity):
     @property
     def native_value(self) -> datetime | None:
         return self.coordinator.last_successful_room_update(self.room.key)
+
+
+class MeltemLastFilterChangeSensor(MeltemRoomDiagnosticEntity, SensorEntity):
+    """Expose the timestamp of the most recent recorded filter change."""
+
+    entity_description = LAST_FILTER_CHANGE_DESCRIPTION
+    _unrecorded_attributes = frozenset({"source", "article_number", "history_count"})
+
+    def __init__(self, coordinator: MeltemDataUpdateCoordinator, room: RoomConfig) -> None:
+        super().__init__(coordinator, room, self.entity_description.key)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.coordinator.async_add_filter_maintenance_listener(self._handle_filter_update)
+        )
+
+    @callback
+    def _handle_filter_update(self) -> None:
+        self.async_write_ha_state()
+
+    @property
+    def native_value(self) -> datetime | None:
+        store = self.coordinator.filter_maintenance
+        return store.last_change_datetime(self.room.key) if store is not None else None
+
+    @property
+    def extra_state_attributes(self) -> Mapping[str, object] | None:
+        store = self.coordinator.filter_maintenance
+        if store is None or (last := store.last_change(self.room.key)) is None:
+            return None
+        return {
+            "source": last.source,
+            "article_number": last.article_number,
+            "history_count": len(store.history(self.room.key)),
+        }
 
 
 class _MeltemStaticRoomSensor(MeltemEntity, SensorEntity):

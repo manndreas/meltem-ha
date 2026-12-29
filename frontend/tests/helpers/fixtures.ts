@@ -15,8 +15,11 @@ import type {
   ClimateMatrixUnitPayload,
   CrossVentilationPayload,
   CrossVentilationUnitPayload,
+  FilterHistoryEntryPayload,
   FilterMaintenanceItemPayload,
   FilterMaintenancePayload,
+  FilterReferenceGuidePayload,
+  FilterReferenceItemPayload,
   HouseOverviewPayload,
   HouseUnitSummaryPayload,
   RoomOverviewPayload,
@@ -740,19 +743,94 @@ export function makeUnitSettingsPayload(
   };
 }
 
+export function makeFilterHistoryEntry(
+  overrides: Partial<FilterHistoryEntryPayload> = {},
+): FilterHistoryEntryPayload {
+  return {
+    changed_at: "2026-06-15T10:00:00+00:00",
+    source: "auto_detected",
+    previous_remaining_days: 12,
+    new_remaining_days: 365,
+    article_number: "200335 + 200267",
+    note: null,
+    ...overrides,
+  };
+}
+
+export function makeFilterReferenceItem(
+  overrides: Partial<FilterReferenceItemPayload> = {},
+): FilterReferenceItemPayload {
+  return {
+    article_number: "200335",
+    filter_type: "M-WRG-II FA",
+    position: "outdoor",
+    filter_class: "ISO ePM1 60% (F7)",
+    standard: true,
+    end_disc_color: "turquoise",
+    note_key: "outdoor_standard",
+    ...overrides,
+  };
+}
+
+export function makeFilterReferenceGuide(
+  overrides: Partial<FilterReferenceGuidePayload> = {},
+): FilterReferenceGuidePayload {
+  return {
+    series: "m_wrg_ii",
+    series_label: "M-WRG-II",
+    recommended_kit_articles: "200335 + 200267",
+    heat_exchanger_vacuum_allowed: true,
+    flaps_block_when_powered: false,
+    legacy_soiling_monitor_possible: false,
+    filters: [
+      makeFilterReferenceItem(),
+      makeFilterReferenceItem({
+        article_number: "200191",
+        filter_type: "M-WRG-II FK",
+        position: "outdoor",
+        filter_class: "ISO ePM2.5 55% (F7)",
+        standard: false,
+        end_disc_color: "turquoise",
+        note_key: "outdoor_carbon",
+      }),
+      makeFilterReferenceItem({
+        article_number: "200267",
+        filter_type: "M-WRG-II FS",
+        position: "extract",
+        filter_class: "ISO Coarse 60% (G4)",
+        standard: true,
+        end_disc_color: "yellow",
+        note_key: "extract_standard",
+      }),
+    ],
+    ...overrides,
+  };
+}
+
 export function makeFilterMaintenanceItem(
   overrides: Partial<FilterMaintenanceItemPayload> = {},
 ): FilterMaintenanceItemPayload {
   return {
+    unit_key: "slave_2",
     name: "Living Room",
     profile_label: "M-WRG-II (-FC)",
+    series: "m_wrg_ii",
     available: true,
     filter_change_due: false,
     days_until_filter_change: 142,
+    check_recommended: false,
+    check_acknowledged: false,
+    heating_season_hint: false,
+    last_changed_at: null,
+    last_change_source: null,
+    last_change_article_number: null,
+    history: [],
     operating_hours: null,
     fan_motor_hours: null,
     filter_entity_id: "binary_sensor.living_filter_due",
     days_entity_id: "sensor.living_filter_days",
+    check_entity_id: null,
+    last_change_entity_id: null,
     operating_hours_entity_id: null,
     fan_motor_hours_entity_id: null,
     navigation_path: "room-slave-2",
@@ -768,8 +846,12 @@ export function makeFilterMaintenancePayload(
     language: "en",
     server_now_utc: TEST_NOW_ISO,
     entry_id: "e1",
+    can_manage: false,
+    check_threshold_days: 182,
+    reference_guides: [makeFilterReferenceGuide()],
     filters: [
       makeFilterMaintenanceItem({
+        unit_key: "slave_3",
         name: "Bathroom",
         filter_change_due: true,
         days_until_filter_change: 0,
@@ -780,6 +862,7 @@ export function makeFilterMaintenancePayload(
         navigation_path: "room-slave-3",
       }),
       makeFilterMaintenanceItem({
+        unit_key: "slave_2",
         name: "Living Room",
         filter_change_due: false,
         days_until_filter_change: 142,

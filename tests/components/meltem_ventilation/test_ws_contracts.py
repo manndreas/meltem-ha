@@ -41,6 +41,10 @@ from custom_components.meltem_ventilation.environment import (
     MoldRiskBasis,
     MoldRiskLevel,
 )
+from custom_components.meltem_ventilation.filter_maintenance import (
+    FilterChangeSource,
+    FilterMaintenanceStore,
+)
 from custom_components.meltem_ventilation.frontend import (
     _widget_common as ws_widget_common,
 )
@@ -65,6 +69,7 @@ from custom_components.meltem_ventilation.frontend import (
 )
 from custom_components.meltem_ventilation.frontend import ws_api as ws_api_mod
 from custom_components.meltem_ventilation.frontend.const import (
+    WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
     WS_TYPE_CANCEL_SELF_TEST,
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CLIMATE_MATRIX,
@@ -72,6 +77,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_DASHBOARD_CONFIG,
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
+    WS_TYPE_LOG_FILTER_CHANGE,
     WS_TYPE_ROOM_OVERVIEW,
     WS_TYPE_START_SELF_TEST,
     WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
@@ -107,6 +113,12 @@ from custom_components.meltem_ventilation.models import (
     RoomState,
     WriteStatus,
     WriteValue,
+)
+from custom_components.meltem_ventilation.reference_facts import (
+    FilterEndDiscColor,
+    FilterNoteKey,
+    FilterPosition,
+    UnitSeries,
 )
 from custom_components.meltem_ventilation.self_test import (
     SelfTestRunner,
@@ -492,6 +504,19 @@ class _SelfTestStartContract(TypedDict):
 
 class _SelfTestCancelContract(TypedDict):
     cancelled: bool
+
+
+class _AcknowledgeFilterCheckContract(TypedDict):
+    acknowledged: bool
+    unit_key: str
+    acknowledged_at: str
+
+
+class _LogFilterChangeContract(TypedDict):
+    logged: bool
+    unit_key: str
+    changed_at: str
+    source: FilterChangeSource
 
 
 class _ErrorCapturingWsConnection(FakeWsConnection):
@@ -964,6 +989,8 @@ def _register_rich_entities(hass: HomeAssistant, entry: MockConfigEntry) -> None
             ("sensor", "heat_loss_energy"),
             ("sensor", "operating_hours"),
             ("sensor", "fan_motor_hours"),
+            ("binary_sensor", "filter_check_recommended"),
+            ("sensor", "last_filter_change"),
             ("sensor", "rf_signal_strength"),
             ("sensor", "rf_last_seen_age_seconds"),
             ("binary_sensor", "rf_comm_status"),
@@ -1080,6 +1107,25 @@ async def _setup_rich_meltem_entry(
     cumulative.record_request("success")
     cumulative.record_request("no_answer")
     coord.cumulative_diagnostics = cumulative
+    filter_store = await FilterMaintenanceStore.async_create(hass, entry.entry_id)
+    filter_store.observe_days("slave_2", 10, now=ts)
+    filter_store.observe_days("slave_2", 365, now=ts)
+    await filter_store.async_log_filter_change(
+        "slave_2",
+        article_number="200335 + 200267",
+        note="Annual filter kit",
+        annotate_latest=True,
+        now=ts,
+    )
+    await filter_store.async_acknowledge_check("slave_2", current_days=14, now=ts)
+    await filter_store.async_log_filter_change(
+        "slave_3",
+        article_number="200095",
+        note="Manual bath replacement",
+        current_days=0,
+        now=ts,
+    )
+    coord.filter_maintenance = filter_store
     _attach_rich_self_test_runner(coord, ts_iso=ts.isoformat())
     return entry, coord, transport_diag
 
@@ -1288,6 +1334,10 @@ def test_schema_literal_aliases_match_canonical_backend_types() -> None:
             _literal_values(ConnectionType),
             frozenset({CONNECTION_SERIAL, CONNECTION_RTU_OVER_TCP, CONNECTION_MODBUS_TCP}),
         ),
+        ws_schemas.FilterChangeSourceKind: (_literal_values(FilterChangeSource),),
+        ws_schemas.FilterEndDiscColorKind: (_literal_values(FilterEndDiscColor),),
+        ws_schemas.FilterNoteKeyKind: (_literal_values(FilterNoteKey),),
+        ws_schemas.FilterPositionKind: (_literal_values(FilterPosition),),
         ws_schemas.HeatRecoveryStatusKind: (_literal_values(HeatRecoveryEfficiencyStatus),),
         ws_schemas.LevelSourceKind: (
             _literal_values(LevelSource),
@@ -1302,6 +1352,7 @@ def test_schema_literal_aliases_match_canonical_backend_types() -> None:
         ws_schemas.SettingUnitKind: (
             frozenset(ws_widgets_maintenance._SETTING_UNIT_BY_KEY.values()),
         ),
+        ws_schemas.UnitSeriesKind: (_literal_values(UnitSeries),),
         ws_schemas.VentilationConceptSource: (_literal_values(VentilationConceptSource),),
         ws_schemas.VentilationLevelReached: (_literal_values(VentilationLevelReached),),
         ws_schemas.WriteStatusKind: (
@@ -1535,11 +1586,20 @@ async def test_filter_maintenance_and_system_health_ws_contracts(hass: HomeAssis
     """Validate filter maintenance and system health payloads across admin and transport modes."""
     entry, coord, _diag = await _setup_rich_meltem_entry(hass)
 
-    filters = build_filter_maintenance_response(hass, language="en")
+    filters = build_filter_maintenance_response(hass, language="en", is_admin=True)
     assert filters["found"] is True
+    assert filters["can_manage"] is True
+    assert filters["check_threshold_days"] == 182
     assert len(filters["filters"]) == 4
     assert filters["filters"][0]["filter_change_due"] is True
-    assert_matches_typeddict(filters, FilterMaintenancePayload, path="filter_maintenance")
+    assert [g["series"] for g in filters["reference_guides"]] == ["m_wrg_ii", "m_wrg_s"]
+    assert_matches_typeddict(filters, FilterMaintenancePayload, path="filter_maintenance.admin")
+
+    filters_user = build_filter_maintenance_response(hass, language="de", is_admin=False)
+    assert filters_user["can_manage"] is False
+    assert_matches_typeddict(
+        filters_user, FilterMaintenancePayload, path="filter_maintenance.non_admin"
+    )
 
     health_admin = build_system_health_response(hass, language="en", is_admin=True)
     assert health_admin["found"] is True
@@ -1722,7 +1782,7 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """All 19 WS commands (unloaded, live, push, fallback) must cover 100% of ``schemas.py``."""
+    """All 21 WS commands (unloaded, live, push, fallback) must cover 100% of ``schemas.py``."""
     monkeypatch.setattr(ws_subscriptions, "_COALESCE_DELAY_SECONDS", 0.0)
     coverage = _ContractCoverage()
     covered_commands: set[str] = set()
@@ -1779,7 +1839,28 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
     assert unloaded_cancel == {"cancelled": False}
     covered_commands.add(WS_TYPE_CANCEL_SELF_TEST)
 
-    # 2. Live rich state: dispatch all 19 WS commands (one-shot, subscribe initial, fallback).
+    ack_handler, ack_schema = hass.data["websocket_api"][WS_TYPE_ACKNOWLEDGE_FILTER_CHECK]
+    log_handler, log_schema = hass.data["websocket_api"][WS_TYPE_LOG_FILTER_CHANGE]
+    unloaded_filter_conn = _ErrorCapturingWsConnection(is_admin=True)
+    ack_handler(
+        hass,
+        unloaded_filter_conn,
+        ack_schema({"id": 91, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK, "unit": "slave_2"}),
+    )
+    log_handler(
+        hass,
+        unloaded_filter_conn,
+        log_schema({"id": 92, "type": WS_TYPE_LOG_FILTER_CHANGE, "unit": "slave_2"}),
+    )
+    await hass.async_block_till_done()
+    assert unloaded_filter_conn.errors == [
+        (91, "not_loaded", "Meltem integration is not loaded"),
+        (92, "not_loaded", "Meltem integration is not loaded"),
+    ]
+    covered_commands.add(WS_TYPE_ACKNOWLEDGE_FILTER_CHECK)
+    covered_commands.add(WS_TYPE_LOG_FILTER_CHANGE)
+
+    # 2. Live rich state: dispatch all 21 WS commands (one-shot, subscribe initial, fallback).
     entry, coord, _diag = await _setup_rich_meltem_entry(hass)
     _validate_dashboard_ws_contracts(hass, prefix="live.dashboard", loaded=True)
 
@@ -2017,6 +2098,39 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
     assert cancelled_res == {"cancelled": True}
     await runner.async_shutdown()
 
+    # Exercise both admin filter maintenance WS commands against the live store.
+    live_filter_conn = _ErrorCapturingWsConnection(is_admin=True)
+    ack_handler(
+        hass,
+        live_filter_conn,
+        ack_schema({"id": 201, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK, "unit": "slave_4"}),
+    )
+    log_handler(
+        hass,
+        live_filter_conn,
+        log_schema(
+            {
+                "id": 202,
+                "type": WS_TYPE_LOG_FILTER_CHANGE,
+                "unit": "slave_4",
+                "article_number": "200335 + 200267",
+                "note": "Replaced in contract test",
+            }
+        ),
+    )
+    await hass.async_block_till_done()
+    assert live_filter_conn.errors == []
+    assert_matches_typeddict(
+        live_filter_conn.results[0][1],
+        _AcknowledgeFilterCheckContract,
+        path="live.ws.acknowledge_filter_check",
+    )
+    assert_matches_typeddict(
+        live_filter_conn.results[1][1],
+        _LogFilterChangeContract,
+        path="live.ws.log_filter_change",
+    )
+
     # 5. Meta-assertions: 100% of registered Meltem WS commands and 100% of schemas.py contracts.
     registered_meltem_commands = {
         cmd for cmd in hass.data["websocket_api"] if cmd.startswith(f"{DOMAIN}/")
@@ -2025,6 +2139,8 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
         WS_TYPE_DASHBOARD_CONFIG,
         WS_TYPE_START_SELF_TEST,
         WS_TYPE_CANCEL_SELF_TEST,
+        WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+        WS_TYPE_LOG_FILTER_CHANGE,
     } | {cmd for spec in WIDGET_COMMAND_SPECS for cmd in (spec.ws_type, spec.subscribe_type)}
     assert registered_meltem_commands == expected_commands
     assert covered_commands == registered_meltem_commands

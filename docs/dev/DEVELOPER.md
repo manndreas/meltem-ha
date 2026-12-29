@@ -105,7 +105,34 @@ under-ventilation timers, notifies `async_add_building_physics_listener`
 entities, and dynamically binds or clears `async_track_state_change_event`
 subscriptions for configured external cold-surface temperature sensors
 (converting non-`°C` units via `TemperatureConverter` and pushing room frontend
-updates on sensor changes). Raw `41100..41102` values
+updates on sensor changes).
+
+Filter lifecycle tracking, DIN 1946-6 check reminders, and Meltem reference
+facts likewise add **zero extra Modbus traffic**:
+
+- `reference_facts.py` holds immutable, series-aware Meltem filter and
+  maintenance facts (`ReferenceFilterSpec`, `SeriesMaintenanceGuide`,
+  `maintenance_guides_for_profiles`) mirrored from
+  [reference/maintenance.md](reference/maintenance.md) for `M-WRG-II` and
+  `M-WRG-S / M-WRG-K`.
+- `filter_maintenance.py` (`FilterMaintenanceStore`) persists per-entry filter
+  lifecycle state and bounded maintenance history (`MAX_HISTORY_PER_UNIT = 20`)
+  in Home Assistant `Store` v1 (`meltem_ventilation_filter_maintenance_<entry_id>`)
+  using throttled delayed saves (`SAVE_DELAY_SECONDS` / `SAVE_INTERVAL_SECONDS`)
+  for passive `41027` observations and immediate flushes on explicit admin
+  actions and entry unload. `observe_days` detects physical filter resets
+  automatically when `41027` jumps upward by at least `30` days to at least
+  `200` days (`detect_filter_reset`), clearing any prior check acknowledgement.
+  Optional text inputs are sanitized and length-bounded (`article_number <= 32`,
+  `note <= 200`, rejecting control characters), and `diagnostics()` returns a
+  detached privacy-safe summary omitting free-text `note` values.
+- `filter_check_recommended` (`binary_sensor.py`) and `last_filter_change`
+  (`sensor.py`) remain disabled by default with unrecorded metadata attributes;
+  options saved under **Filter maintenance & reminders** apply live via
+  `coordinator.refresh_filter_maintenance_options()` without reloading the
+  config entry.
+
+Raw `41100..41102` values
 are retained before mode normalization for the diagnostics download.
 External-input configuration numbers (`42007..42009`, `number.py`) use
 independent single-register reads only while enabled and single-register FC06
@@ -1074,7 +1101,9 @@ Home Assistant shows each unit as its own entry under the gateway, with
 (`options_flow.py`) provides **Change request rate**, **Dashboard settings**
 (toggling the built-in sidebar dashboard), **Building physics & ventilation
 concept** (dwelling DIN 1946-6 targets, room volumes, and optional external
-cold-surface temperature sensors), and **Rescan gateway units**, which
+cold-surface temperature sensors), **Filter maintenance & reminders**
+(intermediate inspection threshold and autumn pre-heating-season hint), and
+**Rescan gateway units**, which
 adds, updates, and removes unit subentries in one step. Before removing units
 the gateway no longer reports, the `confirm_remove` step names them and
 defaults to keeping missing units with unused addresses (while removing any
@@ -1091,9 +1120,9 @@ entry. Units of a second gateway therefore no longer collide with the first;
 lifting `single_config_entry` is a separate product decision.
 
 An update listener reloads the entry when the gateway connection or unit subentries
-differ from what setup used (`_setup_snapshot`). Request-rate, dashboard, and
-building-physics settings apply live without a reload, and a rescan that
-changes several units schedules one reload.
+differ from what setup used (`_setup_snapshot`). Request-rate, dashboard,
+building-physics, and filter-maintenance settings apply live without a reload,
+and a rescan that changes several units schedules one reload.
 Flows that change a loaded entry therefore finish with `async_update_and_abort`
 and leave the reload to the listener; for an entry that is not loaded they
 reload directly.

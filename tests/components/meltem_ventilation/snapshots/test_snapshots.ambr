@@ -38,6 +38,16 @@
         'write_issues': dict({
         }),
       }),
+      'filter_maintenance': dict({
+        'slave_2': dict({
+          'check_acknowledged_at': None,
+          'history_count': 0,
+          'last_change_article_number': None,
+          'last_change_source': None,
+          'last_changed_at': None,
+          'last_observed_days': 120,
+        }),
+      }),
       'gateway_probe_error': None,
       'gateway_units': list([
         2,
@@ -275,6 +285,7 @@
             'extract_level',
             'fan_motor_hours',
             'filter_change_due',
+            'filter_check_recommended',
             'frost_protection_active',
             'heat_loss_energy',
             'heat_loss_power',
@@ -287,6 +298,7 @@
             'humidity_starting_point',
             'humidity_supply_air',
             'intensive',
+            'last_filter_change',
             'last_successful_update',
             'link_airflow',
             'modbus_slave_id',
@@ -758,6 +770,59 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'off',
+  })
+# ---
+# name: test_entities[binary_sensor][binary_sensor.meltem_modbus_unit_1_filter_check_recommended-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='unit' title='Unit 1'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('meltem_ventilation', 'app_setup_code:R000001'), ('meltem_ventilation', 'slave_2')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'binary_sensor.meltem_modbus_unit_1_filter_check_recommended',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Filter check recommended',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Filter check recommended',
+    'platform': 'meltem_ventilation',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'filter_check_recommended',
+    'unique_id': 'meltem_ventilation_01JMELTEMSNAPSHOTENTRY0000_slave_2_filter_check_recommended',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_entities[binary_sensor][binary_sensor.meltem_modbus_unit_1_filter_check_recommended-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'acknowledged': False,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 Filter check recommended',
+      'heating_season_hint': False,
+      'threshold_days': 182,
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.meltem_modbus_unit_1_filter_check_recommended',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
   })
 # ---
 # name: test_entities[binary_sensor][binary_sensor.meltem_modbus_unit_1_frost_protection_active-entry]
@@ -4157,6 +4222,57 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '214.2',
+  })
+# ---
+# name: test_entities[sensor][sensor.meltem_modbus_unit_1_last_filter_change-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': <ConfigSubentry subentry_type='unit' title='Unit 1'>,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('meltem_ventilation', 'app_setup_code:R000001'), ('meltem_ventilation', 'slave_2')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.meltem_modbus_unit_1_last_filter_change',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Last filter change',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Last filter change',
+    'platform': 'meltem_ventilation',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'last_filter_change',
+    'unique_id': 'meltem_ventilation_01JMELTEMSNAPSHOTENTRY0000_slave_2_last_filter_change',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_entities[sensor][sensor.meltem_modbus_unit_1_last_filter_change-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 Last filter change',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.meltem_modbus_unit_1_last_filter_change',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
   })
 # ---
 # name: test_entities[sensor][sensor.meltem_modbus_unit_1_last_successful_update-entry]

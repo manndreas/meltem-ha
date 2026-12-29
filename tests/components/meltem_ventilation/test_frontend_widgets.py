@@ -34,6 +34,12 @@ from custom_components.meltem_ventilation.const import (
 )
 from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
+from custom_components.meltem_ventilation.filter_maintenance import (
+    CONF_FILTER_CHECK_DAYS,
+    CONF_FILTER_CHECK_MODE,
+    CONF_FILTER_HEATING_SEASON_HINT,
+    FilterMaintenanceStore,
+)
 from custom_components.meltem_ventilation.frontend import (
     build_climate_history_meta_response,
     build_climate_matrix_response,
@@ -184,7 +190,10 @@ class TestWidgetPrimitivesAndRoomResolution:
 
         unloaded_filters = build_filter_maintenance_response(hass, language="de")
         assert unloaded_filters["found"] is False
+        assert unloaded_filters["can_manage"] is False
+        assert unloaded_filters["check_threshold_days"] is None
         assert unloaded_filters["filters"] == []
+        assert unloaded_filters["reference_guides"] == []
 
         unloaded_health = build_system_health_response(hass, language="de")
         assert unloaded_health["found"] is False
@@ -2958,6 +2967,150 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
         start_handler(hass, conn, start_schema({"id": 12, "type": WS_TYPE_START_SELF_TEST}))
         assert conn.errors[-1][0] == 12
         assert conn.errors[-1][1] == "invalid_unit"
+
+    async def test_filter_maintenance_lifecycle_guides_and_defensive_fallback(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        ts = dt_util.utcnow()
+        ii_room = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        s_room = RoomConfig(key="slave_3", name="Bath", profile="s_plain", slave=3)
+        ii_state = with_fresh_read_groups(
+            RoomState(days_until_filter_change=120, filter_change_due=False),
+            "filter",
+        )
+        s_state = with_fresh_read_groups(
+            RoomState(days_until_filter_change=250, filter_change_due=False),
+            "filter",
+        )
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[s_room, ii_room],
+            states={"slave_2": ii_state, "slave_3": s_state},
+            options={
+                CONF_FILTER_CHECK_MODE: "custom",
+                CONF_FILTER_CHECK_DAYS: 150,
+                CONF_FILTER_HEATING_SEASON_HINT: True,
+            },
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+        ents_ii = register_unit_entities(
+            hass,
+            entry,
+            "slave_2",
+            [
+                ("binary_sensor", "filter_check_recommended"),
+                ("sensor", "last_filter_change"),
+            ],
+        )
+        store = await FilterMaintenanceStore.async_create(hass, entry.entry_id)
+        store.observe_days("slave_2", 15, now=ts)
+        store.observe_days("slave_2", 365, now=ts)
+        await store.async_log_filter_change(
+            "slave_2",
+            article_number="200335 + 200267",
+            note="Spring change",
+            annotate_latest=True,
+            now=ts,
+        )
+        await store.async_log_filter_change(
+            "slave_3",
+            article_number="200095",
+            note="Manual bath change",
+            current_days=250,
+            now=ts,
+        )
+        coord.filter_maintenance = store
+        monkeypatch.setattr(
+            coord,
+            "filter_heating_season_hint",
+            lambda room_key: room_key == "slave_2",
+        )
+
+        payload_admin = build_filter_maintenance_response(hass, language="en", is_admin=True)
+        assert payload_admin["found"] is True
+        assert payload_admin["can_manage"] is True
+        assert payload_admin["check_threshold_days"] == 150
+        assert [g["series"] for g in payload_admin["reference_guides"]] == ["m_wrg_ii", "m_wrg_s"]
+        ii_guide, s_guide = payload_admin["reference_guides"]
+        assert ii_guide["recommended_kit_articles"] == "200335 + 200267"
+        assert ii_guide["heat_exchanger_vacuum_allowed"] is True
+        assert ii_guide["flaps_block_when_powered"] is False
+        assert ii_guide["legacy_soiling_monitor_possible"] is False
+        assert {f["end_disc_color"] for f in ii_guide["filters"]} == {"turquoise", "yellow"}
+        assert s_guide["recommended_kit_articles"] == "200095"
+        assert s_guide["heat_exchanger_vacuum_allowed"] is False
+        assert s_guide["flaps_block_when_powered"] is True
+        assert s_guide["legacy_soiling_monitor_possible"] is True
+        assert all(f["end_disc_color"] is None for f in s_guide["filters"])
+        assert {f["note_key"] for g in payload_admin["reference_guides"] for f in g["filters"]} == {
+            "outdoor_standard",
+            "outdoor_carbon",
+            "extract_standard",
+            "s_standard_both",
+            "s_outdoor_allergy",
+            "s_outdoor_carbon",
+        }
+        assert {f["position"] for g in payload_admin["reference_guides"] for f in g["filters"]} == {
+            "outdoor",
+            "extract",
+            "both",
+        }
+
+        # Sorting remains days ascending (120 before 250).
+        assert [item["unit_key"] for item in payload_admin["filters"]] == ["slave_2", "slave_3"]
+        living_item, bath_item = payload_admin["filters"]
+        assert living_item["series"] == "m_wrg_ii"
+        assert living_item["check_recommended"] is True
+        assert living_item["check_acknowledged"] is False
+        assert living_item["heating_season_hint"] is True
+        assert living_item["last_change_source"] == "auto_detected"
+        assert living_item["last_change_article_number"] == "200335 + 200267"
+        assert living_item["check_entity_id"] == ents_ii["filter_check_recommended"].entity_id
+        assert living_item["last_change_entity_id"] == ents_ii["last_filter_change"].entity_id
+        assert len(living_item["history"]) == 1
+        assert living_item["history"][0]["previous_remaining_days"] == 15
+        assert living_item["history"][0]["new_remaining_days"] == 365
+        assert living_item["history"][0]["note"] == "Spring change"
+
+        assert bath_item["series"] == "m_wrg_s"
+        assert bath_item["check_recommended"] is False
+        assert bath_item["heating_season_hint"] is False
+        assert bath_item["last_change_source"] == "manual"
+        assert bath_item["last_change_article_number"] == "200095"
+
+        # Acknowledging clears check_recommended and flips check_acknowledged=True.
+        await store.async_acknowledge_check("slave_2", current_days=120, now=ts)
+        after_ack = build_filter_maintenance_response(hass, language="de", is_admin=False)
+        assert after_ack["can_manage"] is False
+        living_after = _by_name(after_ack["filters"], "Living")
+        assert living_after["check_acknowledged"] is True
+        assert living_after["check_recommended"] is False
+
+        # Single series returns only that series' reference guide; mode="off" sets threshold None.
+        hass.config_entries.async_update_entry(
+            entry, options={CONF_FILTER_CHECK_MODE: "off", CONF_FILTER_HEATING_SEASON_HINT: False}
+        )
+        set_coordinator_rooms(coord, [ii_room], {"slave_2": ii_state})
+        single_off = build_filter_maintenance_response(hass, language="en")
+        assert single_off["check_threshold_days"] is None
+        assert [g["series"] for g in single_off["reference_guides"]] == ["m_wrg_ii"]
+        assert single_off["filters"][0]["check_recommended"] is False
+
+        # Defensive degradation when coordinator lacks optional filter lifecycle helpers.
+        monkeypatch.setattr(coord, "filter_maintenance", "not-a-store", raising=False)
+        monkeypatch.setattr(coord, "filter_check_config", None, raising=False)
+        monkeypatch.setattr(coord, "filter_check_recommended", None, raising=False)
+        monkeypatch.setattr(coord, "filter_heating_season_hint", None, raising=False)
+        degraded = build_filter_maintenance_response(hass, language="en")
+        assert degraded["check_threshold_days"] == 182
+        item = degraded["filters"][0]
+        assert item["check_recommended"] is True
+        assert item["check_acknowledged"] is False
+        assert item["heating_season_hint"] is False
+        assert item["last_changed_at"] is None
+        assert item["last_change_source"] is None
+        assert item["last_change_article_number"] is None
+        assert item["history"] == []
 
 
 class TestVentilationConceptAndMoldRiskWidgets:

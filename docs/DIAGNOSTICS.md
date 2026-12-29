@@ -71,8 +71,38 @@ successful unit response.
 
 ## Diagnostic entities
 
+Each Meltem unit provides these per-unit diagnostic entities:
+
+| Entity | Key / domain | Meaning | Enabled by default |
+| --- | --- | --- | --- |
+| Filter change due | `filter_change_due` (`binary_sensor`) | Unit reports its annual filter replacement interval (`41017`) is due | Yes |
+| Days until filter change | `days_until_filter_change` (`sensor`) | Remaining runtime days reported by the unit (`41027`) | Yes |
+| Filter check recommended | `filter_check_recommended` (`binary_sensor`) | Intermediate DIN 1946-6 / custom filter inspection reminder derived locally from `41027` with zero extra Modbus traffic | No |
+| Last filter change | `last_filter_change` (`sensor`, timestamp) | Timestamp of the most recent auto-detected or manually logged filter change, persisted locally per unit | No |
+| Data health | `data_health` (`binary_sensor`) | Reports stale read groups or recent failed, mismatched, or unconfirmed commands | Yes |
+| Reachable | `connectivity` (`binary_sensor`) | Unit availability based on recent successful unit responses | Yes |
+| Last successful update | `last_successful_update` (`sensor`, timestamp) | Latest successful supported read group answered by the unit itself | No |
+| Operating hours | `operating_hours` (`sensor`) | Total unit operating hours (`h`) | No |
+| Fan operating hours | `fan_motor_hours` (`sensor`) | Separate fan-motor operating hours counter (`h`) | No |
+| RF communication status | `rf_comm_status` (`binary_sensor`) | Unit RF communication status flag | No |
+| RF last-seen age | `rf_last_seen_age_seconds` (`sensor`) | Gateway-reported seconds since last RF reception (`401xx`) | No |
+| RF signal strength | `rf_signal_strength` (`sensor`) | Gateway-reported signed 16-bit RSSI (`401xx`, provisional `dBm`) | No |
+| Device fault | `device_fault` (`binary_sensor`) | Gateway-reported unit fault register (`40103`) | No |
+| Value error | `value_error_status` (`binary_sensor`) | Gateway-reported invalid-value flag (`40104`) | No |
+| Modbus slave ID | `modbus_slave_id` (`sensor`) | Configured Modbus address of the unit | No |
+| App setup code | `app_setup_code` (`sensor`) | One-shot read of the unit's R-code (`40000..40001`) | No |
+| Mold risk | `mold_risk` (`sensor`, `-F`/`-FC`/`O/VOC-AUL`) | Local orientation estimate (`low` / `elevated` / `high`) from extract air and optional surface temperature | No |
+
 **Filter change due**, **Days until filter change**, and **Data health** are
-enabled diagnostic entities by default. **Operating hours**, **RF communication
+enabled diagnostic entities by default. **Filter check recommended**
+(`filter_check_recommended`, `binary_sensor`, disabled by default) derives
+locally from `41027` with zero extra Modbus traffic and exposes `acknowledged`,
+`threshold_days`, and `heating_season_hint` as unrecorded attributes. **Last
+filter change** (`last_filter_change`, timestamp `sensor`, disabled by default)
+is persisted locally per unit across restarts (updated automatically when
+`41027` jumps upward after a physical filter reset or when an administrator
+logs a change) and exposes `source`, `article_number`, and `history_count` as
+unrecorded attributes. **Operating hours**, **RF communication
 status**, **Modbus slave ID**, and **Modbus endpoint** (on the gateway) remain
 disabled by default. **App setup code** is also
 disabled by default; enabling it reads the two identity registers `40000..40001`
@@ -205,7 +235,11 @@ also included under `coordinator.self_test`. Under
 DIN 1946-6 configuration (living area, insulation level, planner targets,
 configured room-volume and surface-sensor counts, and any active
 under-ventilation tracking timestamps) without raw room names, entity IDs, or
-secrets.
+secrets. Under `coordinator.filter_maintenance`, the download includes a
+per-unit filter lifecycle summary (`last_observed_days`,
+`check_acknowledged_at`, `history_count`, `last_changed_at`,
+`last_change_source`, and `last_change_article_number`); free-text maintenance
+notes (`note`) are intentionally excluded for privacy.
 
 ### Reporting a problem
 
@@ -560,12 +594,12 @@ For a typical 6-unit residential setup (**2× M-WRG-II**, **2× M-WRG-II (-F)**,
 
 | Scope | Enabled by default | Disabled by default | Total |
 | --- | ---: | ---: | ---: |
-| `M-WRG-S` / `M-WRG-II` (plain) | 15 | 13 | 28 |
-| `M-WRG-S (-F)` / `M-WRG-II (-F)` | 26 | 19 | 45 |
-| `M-WRG-S (-FC)` / `M-WRG-II (-FC)` | 30 | 19 | 49 |
-| `M-WRG-II (O/VOC-AUL)` | 31 | 21 | 52 |
-| Gateway (with humidity-capable units) | 5 | 20 | 25 |
-| **6-unit reference setup (total)** | **147** | **122** | **269** |
+| `M-WRG-S` / `M-WRG-II` (plain) | 15 | 16 | 31 |
+| `M-WRG-S (-F)` / `M-WRG-II (-F)` | 26 | 24 | 50 |
+| `M-WRG-S (-FC)` / `M-WRG-II (-FC)` | 30 | 24 | 54 |
+| `M-WRG-II (O/VOC-AUL)` | 31 | 26 | 57 |
+| Gateway (with humidity-capable units) | 5 | 21 | 26 |
+| **6-unit reference setup (total)** | **147** | **149** | **296** |
 
 In steady state (healthy polling with unchanged physical readings), the default
 entity set produces **0 recorder state rows per day**. On a realistic active
@@ -606,7 +640,7 @@ Enabling optional high-churn entities increases writes proportionally:
 
 The integration minimizes recorder growth out of the box:
 
-- **Disabled-by-default diagnostics and thermal power/energy**: 122 of 269
+- **Disabled-by-default diagnostics and thermal power/energy**: 149 of 296
   entities on the 6-unit reference setup stay disabled unless you explicitly
   enable them.
 - **Attribute exclusions (`_unrecorded_attributes`)**: volatile and UI-helper

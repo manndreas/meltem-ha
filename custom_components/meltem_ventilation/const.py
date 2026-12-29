@@ -467,7 +467,9 @@ READ_GROUP_ENTITY_KEYS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
                 "voc_supply_air",
             }
         ),
-        "filter": frozenset({"filter_change_due", "days_until_filter_change"}),
+        "filter": frozenset(
+            {"filter_change_due", "days_until_filter_change", "filter_check_recommended"}
+        ),
         "hours": frozenset({"operating_hours"}),
         "fan_hours": frozenset({"fan_motor_hours"}),
         "rf_last_seen": frozenset({"rf_last_seen_age_seconds"}),
@@ -576,6 +578,7 @@ ENTITY_DOMAIN_BY_KEY: Final[Mapping[str, EntityDomain]] = MappingProxyType(
                 "extract_air_flow",
                 "supply_air_flow",
                 "days_until_filter_change",
+                "last_filter_change",
                 "operating_hours",
                 "fan_motor_hours",
                 "rf_last_seen_age_seconds",
@@ -592,6 +595,7 @@ ENTITY_DOMAIN_BY_KEY: Final[Mapping[str, EntityDomain]] = MappingProxyType(
                 "error_status",
                 "frost_protection_active",
                 "filter_change_due",
+                "filter_check_recommended",
                 "dehumidification_possible",
                 "rf_comm_status",
                 "device_fault",

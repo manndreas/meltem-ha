@@ -36,17 +36,20 @@ frontend WebSocket commands are treated as security issues as well.
   status and control day-to-day ventilation. Static asset registration exposes only
   the compiled frontend bundle (`bundle/meltem-ventilation-strategy.js` and
   `bundle/chunks/`) and never overwrites foreign Lovelace dashboards or panels.
-- All 19 `meltem_ventilation/*` WebSocket commands comprise 17 strictly
+- All 21 `meltem_ventilation/*` WebSocket commands comprise 17 strictly
   read-only commands (1 dashboard configuration command, 8 one-shot card
-  queries, and 8 push subscriptions) that perform zero Modbus I/O, plus 2
-  admin-only self-test control commands (`meltem_ventilation/start_self_test`
-  and `meltem_ventilation/cancel_self_test`, guarded by
-  `@websocket_api.require_admin` and fail-closed `connection.user.is_admin is
-  True` checks with bounded string schemas). All inputs are validated against
-  bounded schemas that reject oversized strings, control characters, and
-  unknown view/section/scope values. Active push subscriptions are capped at
-  `64` per WebSocket connection (`too_many_subscriptions`) to bound listener
-  fan-out.
+  queries, and 8 push subscriptions) that perform zero Modbus I/O, plus 4
+  admin-only control and maintenance commands
+  (`meltem_ventilation/start_self_test`, `meltem_ventilation/cancel_self_test`,
+  `meltem_ventilation/acknowledge_filter_check`, and
+  `meltem_ventilation/log_filter_change`, all guarded by
+  `@websocket_api.require_admin` and fail-closed `_connection_is_admin`
+  (`connection.user.is_admin is True`) checks with bounded string schemas,
+  including `article_number <= 32`, `note <= 200`, and `changed_at <= 64`). All
+  inputs are validated against bounded schemas that reject oversized strings,
+  control characters, and unknown view/section/scope values. Active push
+  subscriptions are capped at `64` per WebSocket connection
+  (`too_many_subscriptions`) to bound listener fan-out.
 - `meltem_ventilation/dashboard_config` remains accessible to non-admin users so the
   built-in Lovelace sidebar strategy can render views (its payload contains no
   secrets), whereas the `meltem_ventilation.export_dashboard_config` YAML/JSON export
@@ -56,8 +59,9 @@ frontend WebSocket commands are treated as security issues as well.
   every one-shot call and on every live subscription push so admin revocation takes
   effect immediately. Non-admin users never receive `/config/...` admin URLs, raw
   redacted transport/write error strings, writable unit-setting entity IDs, the
-  gateway diagnostic reset button entity ID, or `issue_report_url` and `self_test`
-  fields in `system_health` payloads.
+  gateway diagnostic reset button entity ID, `can_manage: true` in
+  `meltem_ventilation/filter_maintenance` payloads, or `issue_report_url` and
+  `self_test` fields in `system_health` payloads.
 
 ### Non-Admin vs. Admin Capabilities
 
@@ -80,6 +84,11 @@ frontend WebSocket commands are treated as security issues as well.
     (`meltem_ventilation.run_self_test` in `services.py`, and
     `meltem_ventilation/start_self_test` / `meltem_ventilation/cancel_self_test`
     in `frontend/ws_api.py`)
+  - Acknowledging intermediate filter check reminders and logging or annotating
+    filter replacements (`meltem_ventilation.acknowledge_filter_check` and
+    `meltem_ventilation.log_filter_change` in `services.py`, and
+    `meltem_ventilation/acknowledge_filter_check` /
+    `meltem_ventilation/log_filter_change` in `frontend/ws_api.py`)
 - **Automations & system contexts** (`context.user_id is None`) remain permitted
   for all entity and service actions so Home Assistant automations and scripts
   continue to work without requiring an interactive user context.
@@ -103,8 +112,10 @@ frontend WebSocket commands are treated as security issues as well.
 - The prefilled **Report a problem** GitHub issue link (`issue_report.py`) uses
   the same recursive redaction rules, anonymizes unit names (`Unit 1`, `Unit 2`,
   ...), omits hosts, ports, serial device paths, app setup codes, gateway MAC
-  addresses, and cloud registers, and caps the encoded URL length at 4096
-  characters.
+  addresses, cloud registers, and free-text maintenance notes, and caps the
+  encoded URL length at 4096 characters. Free-text maintenance notes stored on
+  filter replacement records are also intentionally omitted from diagnostics
+  downloads (`coordinator.filter_maintenance`).
 
 ### Frontend Rendering
 

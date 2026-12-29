@@ -35,9 +35,18 @@ from .const import (
     HUMIDITY_PROFILES,
 )
 from .coordinator import MeltemDataUpdateCoordinator
+from .filter_maintenance import (
+    CONF_FILTER_CHECK_DAYS,
+    CONF_FILTER_CHECK_MODE,
+    CONF_FILTER_HEATING_SEASON_HINT,
+    MAX_FILTER_CHECK_DAYS,
+    MIN_FILTER_CHECK_DAYS,
+    FilterCheckConfig,
+)
 from .flow_helpers import (
     CONFIRM_REMOVE_SCHEMA,
     DIN_INSULATION_LEVEL_SELECTOR,
+    FILTER_CHECK_MODE_SELECTOR,
     MAX_REQUEST_RATE_SELECTOR,
     async_confirm_profile_mismatch_step,
     async_normalize_serial_port,
@@ -110,6 +119,15 @@ _ROOM_VOLUME_SELECTOR = NumberSelector(
 )
 _SURFACE_TEMPERATURE_SELECTOR = EntitySelector(
     EntitySelectorConfig(domain="sensor", device_class="temperature")
+)
+_FILTER_CHECK_DAYS_SELECTOR = NumberSelector(
+    NumberSelectorConfig(
+        min=MIN_FILTER_CHECK_DAYS,
+        max=MAX_FILTER_CHECK_DAYS,
+        step=1,
+        unit_of_measurement="d",
+        mode=NumberSelectorMode.BOX,
+    )
 )
 _PLANNER_OPTION_KEYS: tuple[str, ...] = (
     CONF_PLANNER_MOISTURE_PROTECTION,
@@ -200,8 +218,44 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
                 "edit_request_rate",
                 "dashboard_settings",
                 "building_physics",
+                "maintenance_settings",
                 "rescan_units",
             ],
+        )
+
+    async def async_step_maintenance_settings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Configure filter inspection reminders and heating-season hints."""
+
+        cfg = FilterCheckConfig.from_options(self.config_entry.options)
+        if user_input is not None:
+            options = self._options_payload()
+            options[CONF_FILTER_CHECK_MODE] = str(user_input[CONF_FILTER_CHECK_MODE])
+            options[CONF_FILTER_CHECK_DAYS] = int(user_input[CONF_FILTER_CHECK_DAYS])
+            options[CONF_FILTER_HEATING_SEASON_HINT] = bool(
+                user_input[CONF_FILTER_HEATING_SEASON_HINT]
+            )
+            return self.async_create_entry(title="", data=options)
+
+        return self.async_show_form(
+            step_id="maintenance_settings",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_FILTER_CHECK_MODE,
+                        default=cfg.mode,
+                    ): FILTER_CHECK_MODE_SELECTOR,
+                    vol.Required(
+                        CONF_FILTER_CHECK_DAYS,
+                        default=cfg.threshold_days,
+                    ): _FILTER_CHECK_DAYS_SELECTOR,
+                    vol.Required(
+                        CONF_FILTER_HEATING_SEASON_HINT,
+                        default=cfg.heating_season_hint,
+                    ): BooleanSelector(),
+                }
+            ),
         )
 
     async def async_step_building_physics(

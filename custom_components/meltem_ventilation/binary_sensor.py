@@ -111,6 +111,13 @@ DATA_HEALTH_DESCRIPTION = BinarySensorEntityDescription(
 )
 
 
+FILTER_CHECK_RECOMMENDED_DESCRIPTION = BinarySensorEntityDescription(
+    key="filter_check_recommended",
+    entity_category=EntityCategory.DIAGNOSTIC,
+    entity_registry_enabled_default=False,
+)
+
+
 # The coordinator serializes all gateway access itself.
 PARALLEL_UPDATES = 0
 
@@ -134,6 +141,8 @@ async def async_setup_entry(
         ]
         if room_has_entity(room, DATA_HEALTH_DESCRIPTION.key):
             entities.append(MeltemDataHealthBinarySensor(coordinator, room))
+        if room_has_entity(room, FILTER_CHECK_RECOMMENDED_DESCRIPTION.key):
+            entities.append(MeltemFilterCheckRecommendedBinarySensor(coordinator, room))
         if room_has_entity(room, ROOM_CONNECTIVITY_DESCRIPTION.key):
             entities.append(MeltemRoomConnectivitySensor(coordinator, room))
         return entities
@@ -305,3 +314,37 @@ class MeltemDataHealthBinarySensor(MeltemRoomDiagnosticEntity, BinarySensorEntit
         if self._cached_snapshot is not None:
             return self._cached_snapshot[1]
         return self.coordinator.data_health_attributes(self.room.key)
+
+
+class MeltemFilterCheckRecommendedBinarySensor(MeltemEntity, BinarySensorEntity):
+    """Recommend an intermediate filter inspection before the annual reset."""
+
+    entity_description = FILTER_CHECK_RECOMMENDED_DESCRIPTION
+    _unrecorded_attributes = frozenset({"acknowledged", "threshold_days", "heating_season_hint"})
+
+    def __init__(self, coordinator: MeltemDataUpdateCoordinator, room: RoomConfig) -> None:
+        super().__init__(coordinator, room, self.entity_description.key)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.coordinator.async_add_filter_maintenance_listener(self._handle_filter_update)
+        )
+
+    @callback
+    def _handle_filter_update(self) -> None:
+        self.async_write_ha_state()
+
+    @property
+    def is_on(self) -> bool | None:
+        return self.coordinator.filter_check_recommended(self.room.key)
+
+    @property
+    def extra_state_attributes(self) -> Mapping[str, object]:
+        store = self.coordinator.filter_maintenance
+        acknowledged = store.is_check_acknowledged(self.room.key) if store is not None else False
+        return {
+            "acknowledged": acknowledged,
+            "threshold_days": self.coordinator.filter_check_config().effective_threshold_days,
+            "heating_season_hint": self.coordinator.filter_heating_season_hint(self.room.key),
+        }

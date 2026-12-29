@@ -21,6 +21,7 @@ import { commands, page, userEvent } from "vitest/browser";
 
 import type { MeltemClimateChartCard } from "../../src/cards/climate_chart/climate-chart-card.ts";
 import type { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cross-vent-card.ts";
+import type { MeltemFilterMaintenanceCard } from "../../src/cards/filters/filter-maintenance-card.ts";
 import type { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
 import { houseCrossVentFavoritesStorageKey } from "../../src/cards/house/house-logic.ts";
 import type { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
@@ -31,6 +32,10 @@ import { MeltemTooltip } from "../../src/components/tooltip.ts";
 import type { RoomOverviewPayload } from "../../src/generated/ws_types.ts";
 import type { HomeAssistant } from "../../src/types.ts";
 import {
+  makeFilterHistoryEntry,
+  makeFilterMaintenanceItem,
+  makeFilterReferenceGuide,
+  makeFilterReferenceItem,
   makeSettingField,
   makeSystemHealthSelfTest,
   makeSystemHealthSelfTestStep,
@@ -751,6 +756,89 @@ function makeSelfTestCompletedHealthPayload() {
   });
 }
 
+function makeExpandedFilterMaintenancePayload() {
+  const guideII = makeFilterReferenceGuide();
+  const guideS = makeFilterReferenceGuide({
+    series: "m_wrg_s",
+    series_label: "M-WRG-S",
+    recommended_kit_articles: "200095",
+    heat_exchanger_vacuum_allowed: false,
+    flaps_block_when_powered: true,
+    legacy_soiling_monitor_possible: true,
+    filters: [
+      makeFilterReferenceItem({
+        article_number: "200095",
+        filter_type: "M-WRG-F",
+        position: "both",
+        filter_class: "ISO Coarse 60% (G4)",
+        standard: true,
+        end_disc_color: null,
+        note_key: "s_standard_both",
+      }),
+      makeFilterReferenceItem({
+        article_number: "200097",
+        filter_type: "M-WRG-F7",
+        position: "outdoor",
+        filter_class: "ISO ePM1 60% (F7)",
+        standard: false,
+        end_disc_color: null,
+        note_key: "s_outdoor_allergy",
+      }),
+    ],
+  });
+
+  return makeBrowserFilterPayload({
+    entry_id: "e1",
+    can_manage: true,
+    reference_guides: [guideII, guideS],
+    filters: [
+      makeFilterMaintenanceItem({
+        unit_key: "slave_2",
+        name: "Wohnzimmer",
+        profile_label: "M-WRG-II (-FC)",
+        series: "m_wrg_ii",
+        filter_change_due: false,
+        days_until_filter_change: 148,
+        check_recommended: true,
+        check_acknowledged: false,
+        heating_season_hint: true,
+        last_changed_at: "2026-06-15T10:00:00+00:00",
+        last_change_source: "auto_detected",
+        last_change_article_number: "200335 + 200267",
+        last_change_entity_id: "sensor.living_last_change",
+        operating_hours: 1940,
+        fan_motor_hours: 1850,
+        operating_hours_entity_id: "sensor.living_op",
+        fan_motor_hours_entity_id: "sensor.living_fan",
+        history: [
+          makeFilterHistoryEntry({
+            changed_at: "2026-06-15T10:00:00+00:00",
+            source: "auto_detected",
+            previous_remaining_days: 12,
+            new_remaining_days: 365,
+            article_number: "200335 + 200267",
+            note: "Beide Filter getauscht",
+          }),
+        ],
+        navigation_path: "room-slave-2",
+      }),
+      makeFilterMaintenanceItem({
+        unit_key: "slave_4",
+        name: "Badezimmer",
+        profile_label: "M-WRG-S (-F)",
+        series: "m_wrg_s",
+        filter_change_due: false,
+        days_until_filter_change: 215,
+        check_recommended: false,
+        check_acknowledged: true,
+        heating_season_hint: false,
+        history: [],
+        navigation_path: "room-slave-4",
+      }),
+    ],
+  });
+}
+
 function buildAllNineCardSpecs(): readonly CardAuditSpec[] {
   const chartMeta = makeBrowserChartMeta({
     humidity_starting_point: 55,
@@ -1296,6 +1384,51 @@ function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
       waitForSelector: "button.fm-filter-name-btn",
     },
     {
+      id: "filter_maintenance_expanded",
+      tag: "mv-browser-filter-maintenance-card",
+      config: {
+        show_header: true,
+        room_navigation_enabled: true,
+      },
+      makeHass: () => makeBrowserHass(makeExpandedFilterMaintenancePayload()),
+      waitForSelector: ".fm-check-callout",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "filter_maintenance_expanded");
+        const historyDetails = queryRequired<HTMLDetailsElement>(
+          root,
+          "details.fm-row-history",
+          "filter_maintenance_expanded",
+        );
+        if (!historyDetails.open) {
+          queryRequired<HTMLElement>(
+            historyDetails,
+            "summary.fm-row-history-summary",
+            "filter_maintenance_expanded",
+          ).click();
+          await card.updateComplete;
+        }
+        const guideDetails = queryRequired<HTMLDetailsElement>(
+          root,
+          "details.fm-guide-disclosure",
+          "filter_maintenance_expanded",
+        );
+        if (!guideDetails.open) {
+          queryRequired<HTMLElement>(
+            guideDetails,
+            "summary.fm-guide-summary",
+            "filter_maintenance_expanded",
+          ).click();
+          await card.updateComplete;
+        }
+        expect(historyDetails.open).toBe(true);
+        expect(guideDetails.open).toBe(true);
+        expect(root.querySelector(".fm-season-tip")).not.toBeNull();
+        expect(root.querySelector(".fm-ack-btn")).not.toBeNull();
+        expect(root.querySelector("form.fm-log-form")).not.toBeNull();
+        expect(root.querySelector(".fm-ref-filter-item")).not.toBeNull();
+      },
+    },
+    {
       id: "unit_settings_dirty_validation",
       tag: "mv-browser-unit-settings-card",
       config: {
@@ -1602,8 +1735,12 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
               }
             }
 
-            // 1g. Every <button> must declare explicit type="button" (avoid accidental form submit).
-            if (tag === "button" && el.getAttribute("type") !== "button") {
+            // 1g. Every <button> must declare explicit type="button" (or explicit type="submit" inside a <form>).
+            if (
+              tag === "button" &&
+              el.getAttribute("type") !== "button" &&
+              !(el.getAttribute("type") === "submit" && el.closest("form") !== null)
+            ) {
               violations.push(`${desc}: <button> missing explicit type="button"`);
             }
 
@@ -2022,6 +2159,104 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
       }
     }
   });
+
+  it("verifies WCAG 2.2 AA semantics, label associations, and Enter/Space disclosure operability for expanded filter maintenance card in Light and Dark modes", async () => {
+    const expandedPayload = makeExpandedFilterMaintenancePayload();
+
+    for (const dark of [false, true] as const) {
+      const mode = dark ? "Dark" : "Light";
+
+      await withMountedCard<MeltemFilterMaintenanceCard>(
+        {
+          tag: "mv-browser-filter-maintenance-card",
+          width: 960,
+          hostWidth: 880,
+          dark,
+          config: { show_header: true, room_navigation_enabled: true },
+          hass: makeBrowserHass(expandedPayload),
+          waitForSelector: ".fm-check-callout",
+        },
+        async ({ card, haCard }) => {
+          const root = requireShadowRoot(card, `${mode} filter_maintenance_expanded`);
+
+          // 1. Both <details> disclosures: no headings inside <summary>, Enter & Space toggle cleanly.
+          for (const [detailsSel, summarySel, label] of [
+            ["details.fm-row-history", "summary.fm-row-history-summary", "row history"],
+            ["details.fm-guide-disclosure", "summary.fm-guide-summary", "reference guide"],
+          ] as const) {
+            const details = queryRequired<HTMLDetailsElement>(
+              root,
+              detailsSel,
+              `${mode} filter ${label}`,
+            );
+            const summary = queryRequired<HTMLElement>(
+              details,
+              summarySel,
+              `${mode} filter ${label}`,
+            );
+            expect(
+              summary.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"]'),
+              `${mode} ${label} <summary> must not contain headings`,
+            ).toBeNull();
+            expect(
+              computeAccessibleName(summary),
+              `${mode} ${label} <summary> accessible name`,
+            ).not.toBe("");
+
+            expect(details.open, `${mode} ${label} starts collapsed`).toBe(false);
+            summary.focus();
+            await userEvent.keyboard("{Enter}");
+            await nextFrame(card);
+            expect(details.open, `${mode} ${label} opens with Enter`).toBe(true);
+            await userEvent.keyboard(" ");
+            await nextFrame(card);
+            expect(details.open, `${mode} ${label} closes with Space`).toBe(false);
+            await userEvent.keyboard(" ");
+            await nextFrame(card);
+            expect(details.open, `${mode} ${label} reopens with Space`).toBe(true);
+          }
+
+          // 2. Admin log form: aria-labelledby resolves & every input has an explicit <label for="id"> association.
+          const form = queryRequired<HTMLFormElement>(
+            root,
+            "form.fm-log-form",
+            `${mode} filter log form`,
+          );
+          const labelledBy = form.getAttribute("aria-labelledby")?.trim() ?? "";
+          expect(labelledBy, `${mode} form aria-labelledby`).not.toBe("");
+          expect(
+            root.getElementById(labelledBy)?.textContent?.trim(),
+            `${mode} form heading text`,
+          ).not.toBe("");
+
+          const inputs = Array.from(
+            form.querySelectorAll<HTMLInputElement>("input.fm-form-input, input.fm-form-checkbox"),
+          );
+          expect(inputs, `${mode} form inputs`).toHaveLength(3);
+          for (const input of inputs) {
+            expect(input.id, `${mode} input ${input.name} id`).not.toBe("");
+            const assocLabel = root.querySelector<HTMLLabelElement>(
+              `label[for="${CSS.escape(input.id)}"]`,
+            );
+            expect(
+              assocLabel,
+              `${mode} explicit <label for="${input.id}"> for ${input.name}`,
+            ).not.toBeNull();
+            expect(
+              computeAccessibleName(input),
+              `${mode} input ${input.name} accessible name`,
+            ).toBe(assocLabel?.textContent?.trim());
+          }
+
+          // 3. Decorative icons carry aria-hidden="true" and zero horizontal overflow.
+          for (const icon of Array.from(root.querySelectorAll("ha-icon"))) {
+            expect(icon.getAttribute("aria-hidden"), `${mode} icon aria-hidden`).toBe("true");
+          }
+          assertNoOverflow(haCard, `${mode} filter_maintenance_expanded`);
+        },
+      );
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -2039,7 +2274,8 @@ describe("WCAG 2.2 AA — Keyboard Operability & Focus Visibility (2.1.1 / 2.4.7
           s.id === "system_health_selftest_running" ||
           s.id === "system_health_selftest_results" ||
           s.id === "house_din_expanded" ||
-          s.id === "room_mold_risk_and_ach",
+          s.id === "room_mold_risk_and_ach" ||
+          s.id === "filter_maintenance_expanded",
       );
       const specs = [...buildAllNineCardSpecs(), ...extraInteractiveSpecs];
       const focusViolations: string[] = [];

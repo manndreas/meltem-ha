@@ -29,6 +29,7 @@ from custom_components.meltem_ventilation import flow_helpers
 from custom_components.meltem_ventilation.binary_sensor import (
     BINARY_SENSOR_DESCRIPTIONS,
     DATA_HEALTH_DESCRIPTION,
+    FILTER_CHECK_RECOMMENDED_DESCRIPTION,
     GATEWAY_CONNECTIVITY_DESCRIPTION,
     ROOM_CONNECTIVITY_DESCRIPTION,
 )
@@ -57,6 +58,7 @@ from custom_components.meltem_ventilation.sensor import (
     GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS,
     GATEWAY_DIN_COVERAGE_DESCRIPTION,
     GATEWAY_SENSOR_DESCRIPTIONS,
+    LAST_FILTER_CHANGE_DESCRIPTION,
     MODBUS_DEVICE_PATH_DESCRIPTION,
     MODBUS_SLAVE_ID_DESCRIPTION,
     MOLD_RISK_DESCRIPTION,
@@ -90,6 +92,7 @@ _ALL_SENSOR_DESCRIPTIONS: Final = (
     *SENSOR_DESCRIPTIONS,
     MOLD_RISK_DESCRIPTION,
     AIR_CHANGE_RATE_DESCRIPTION,
+    LAST_FILTER_CHANGE_DESCRIPTION,
     *THERMAL_ENERGY_DESCRIPTIONS,
     *GATEWAY_THERMAL_ENERGY_DESCRIPTIONS,
     *GATEWAY_SENSOR_DESCRIPTIONS,
@@ -103,6 +106,7 @@ _ALL_SENSOR_DESCRIPTIONS: Final = (
 )
 _ALL_BINARY_SENSOR_DESCRIPTIONS: Final = (
     *BINARY_SENSOR_DESCRIPTIONS,
+    FILTER_CHECK_RECOMMENDED_DESCRIPTION,
     GATEWAY_CONNECTIVITY_DESCRIPTION,
     ROOM_CONNECTIVITY_DESCRIPTION,
     DATA_HEALTH_DESCRIPTION,
@@ -944,8 +948,8 @@ class TestReleaseAndTestHarnessMetadata:
                 ws_constants[name] = value
 
         backend_ws_types = set(ws_constants.values())
-        assert len(ws_constants) >= 19, (
-            f"Expected at least 19 WS_TYPE_* constants, found {len(ws_constants)}"
+        assert len(ws_constants) >= 21, (
+            f"Expected at least 21 WS_TYPE_* constants, found {len(ws_constants)}"
         )
         assert len(backend_ws_types) == len(ws_constants), (
             "Duplicate WS_TYPE_* values in frontend/const.py"
@@ -955,6 +959,8 @@ class TestReleaseAndTestHarnessMetadata:
             frontend_const.WS_TYPE_DASHBOARD_CONFIG,
             frontend_const.WS_TYPE_START_SELF_TEST,
             frontend_const.WS_TYPE_CANCEL_SELF_TEST,
+            frontend_const.WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+            frontend_const.WS_TYPE_LOG_FILTER_CHANGE,
             *(cmd for spec in WIDGET_COMMAND_SPECS for cmd in (spec.ws_type, spec.subscribe_type)),
         }
         assert registered_ws_types == backend_ws_types

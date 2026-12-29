@@ -190,6 +190,37 @@ operating state afterwards:
 See [Per-unit self-test](./DIAGNOSTICS.md#per-unit-self-test) for tolerance
 thresholds, safety guards, and where results appear.
 
+### `meltem_ventilation.acknowledge_filter_check`
+
+Acknowledges the current intermediate filter inspection reminder for one Meltem
+unit until the unit's filter countdown resets or a new filter replacement is
+logged (performs zero Modbus traffic):
+
+- `unit` (required): Meltem unit device ID, unit key, or unit name.
+- **Permissions:** requires Home Assistant administrator rights when invoked by
+  an interactive user (automations and system contexts remain allowed).
+
+### `meltem_ventilation.log_filter_change`
+
+Records a manual filter replacement in the unit's local maintenance history or
+annotates the most recent history entry (for example, adding a Meltem article
+number or note to an automatically detected `41027` countdown reset), without
+issuing any Modbus traffic:
+
+- `unit` (required): Meltem unit device ID, unit key, or unit name.
+- `changed_at` (optional): ISO-8601 date or timestamp of the filter change
+  (defaults to the current time; ignored when `annotate_latest` is `true`).
+- `article_number` (optional): Meltem filter article number (e.g. `200335` or
+  `200095`, up to `32` characters, no control characters).
+- `note` (optional): short note about the filter change (up to `200`
+  characters, no control characters; omitted from diagnostics downloads and
+  issue reports).
+- `annotate_latest` (optional, default `false`): when `true` and a history
+  entry already exists for the unit, updates `article_number` and `note` on the
+  most recent entry instead of appending a new entry.
+- **Permissions:** requires Home Assistant administrator rights when invoked by
+  an interactive user (automations and system contexts remain allowed).
+
 ## Measured airflow, heat recovery, and command feedback
 
 **Airflow balance** is measured supply minus extract airflow, in m³/h. Positive
@@ -291,3 +322,31 @@ proof. When configured, a calm **sustained under-ventilation hint** appears if
 whole-home measured airflow remains continuously below the moisture-protection
 target for at least `6` hours, or if all units remain switched off (`0 m³/h`)
 for at least `24` hours.
+
+### Filter maintenance and reminders
+
+All intermediate filter check reminders, pre-heating-season hints, and local
+maintenance history tracking derive from the unit's existing `41027`
+(**Days until filter change**) readings with **zero extra Modbus traffic**.
+Meltem filters are disposable cartridges and should be checked and replaced
+(both outdoor and extract filters together) rather than washed or vacuumed.
+
+Configure reminder behavior under **Settings** → **Devices & services** →
+**Meltem Modbus** → **Configure** → **Filter maintenance & reminders**:
+
+- **Filter inspection reminder (`filter_check_mode`):** choose between
+  `half_year` (default: recommends an intermediate filter check once remaining
+  days reach `182` or below, following the DIN 1946-6 six-month recommendation),
+  `custom` (your own threshold), or `off` (unit annual countdown only).
+- **Custom reminder threshold (`filter_check_days`):** remaining days threshold
+  (`30–330` days, default `182`) used when `filter_check_mode` is set to
+  `custom`.
+- **Pre-heating-season hint (`filter_heating_season_hint`):** enabled by
+  default; shows a seasonal autumn hint (September–October) when a unit's
+  estimated filter replacement falls into the winter heating season
+  (November–March).
+
+Changes apply **live without reloading** the integration or interrupting Modbus
+polling. See [Filter maintenance card](./DASHBOARD.md#custommeltem-filter-maintenance-card)
+and [Diagnostic entities](./DIAGNOSTICS.md#diagnostic-entities) for the
+dashboard controls and optional per-unit entities.

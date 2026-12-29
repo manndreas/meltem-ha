@@ -2,6 +2,9 @@
   "conditions": {
     "filter_change_due": {
       "condition": "mdi:air-filter"
+    },
+    "filter_check_recommended": {
+      "condition": "mdi:filter-check-outline"
     }
   },
   "entity": {
@@ -20,6 +23,12 @@
       },
       "filter_change_due": {
         "default": "mdi:air-filter"
+      },
+      "filter_check_recommended": {
+        "default": "mdi:air-filter",
+        "state": {
+          "on": "mdi:filter-check-outline"
+        }
       },
       "frost_protection_active": {
         "default": "mdi:snowflake-thermometer",
@@ -178,6 +187,9 @@
       "heat_recovery_efficiency": {
         "default": "mdi:heat-wave"
       },
+      "last_filter_change": {
+        "default": "mdi:history"
+      },
       "last_successful_update": {
         "default": "mdi:clock-check-outline"
       },
@@ -213,8 +225,14 @@
     }
   },
   "services": {
+    "acknowledge_filter_check": {
+      "service": "mdi:check-circle-outline"
+    },
     "export_dashboard_config": {
       "service": "mdi:file-export-outline"
+    },
+    "log_filter_change": {
+      "service": "mdi:clipboard-check-outline"
     },
     "run_self_test": {
       "service": "mdi:check-decagram-outline"
@@ -229,6 +247,9 @@
   "triggers": {
     "filter_change_due": {
       "trigger": "mdi:air-filter"
+    },
+    "filter_check_recommended": {
+      "trigger": "mdi:filter-check-outline"
     }
   }
 }

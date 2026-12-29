@@ -118,6 +118,40 @@ For examples using the integration's **Filter change due** trigger or
 condition, see the [trigger guide](./TRIGGER_FILTER_CHANGE_DUE.md) and
 [condition guide](./CONDITION_FILTER_CHANGE_DUE.md).
 
+Following DIN 1946-6 (which recommends inspecting and changing filters every
+six months, and after one year at the latest), the integration also provides a
+**Filter check recommended** trigger and condition
+(`meltem_ventilation.filter_check_recommended`) backed by each unit's optional
+disabled-by-default **Filter check recommended** binary sensor. Enable that
+sensor on the units you want to monitor (and optionally adjust the threshold
+under **Configure** → **Filter maintenance & reminders**) to receive an
+intermediate notification alongside **Filter change due**. Meltem filters are
+disposable cartridges — check and replace both outdoor and extract filters
+rather than washing or vacuuming them.
+
+```yaml
+alias: Notify for half-year Meltem filter check
+description: Remind me halfway through the filter cycle (DIN 1946-6) to check or replace filters.
+triggers:
+  - trigger: meltem_ventilation.filter_check_recommended
+    target:
+      entity_id:
+        - binary_sensor.meltem_living_room_filter_check_recommended
+    options:
+      behavior: each
+      for: "00:00:00"
+conditions: []
+actions:
+  - action: persistent_notification.create
+    data:
+      title: Meltem filter check recommended
+      message: >-
+        Half-year filter check recommended for
+        {{ device_attr(trigger.entity_id, 'name') }}. Inspect the filters and
+        replace both cartridges if soiled (do not wash or vacuum fine filters).
+mode: single
+```
+
 ## Summer night cross ventilation
 
 This example uses `meltem_ventilation.set_cross_ventilation` at 23:00 on warm
