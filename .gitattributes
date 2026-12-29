@@ -11,11 +11,12 @@
 *.webp binary !eol
 
 # Generated artifacts and lockfiles: collapse in GitHub PR diffs and exclude
-# from repository language stats while keeping local `git diff` intact.
+# from repository language stats while keeping local `git diff` intact. Keep
+# Syrupy `*.ambr` contract snapshots uncollapsed so human reviewers inspect diffs.
 custom_components/meltem_ventilation/frontend/bundle/** linguist-generated=true
 frontend/src/generated/** linguist-generated=true
 custom_components/meltem_ventilation/translations/en.json linguist-generated=true
 docs/images/brand/*.svg linguist-generated=true
-*.ambr linguist-generated=true
+*.ambr -linguist-generated
 package-lock.json linguist-generated=true
 uv.lock linguist-generated=true

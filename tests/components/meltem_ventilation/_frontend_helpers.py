@@ -88,14 +88,24 @@ class _FrontendCoordinatorClient(FakeCoordinatorClient):
         return self._transport_diag if self._transport_diag is not None else {}
 
 
-class FakeWsConnection:
-    """Minimal ActiveConnection stub capturing WS replies, events, and unsubscribes."""
+_UNSET_USER: Final = object()
 
-    def __init__(self, *, fail_send: bool = False, is_admin: bool = True) -> None:
+
+class FakeWsConnection:
+    """Minimal ActiveConnection stub capturing WS replies, events, errors, and unsubscribes."""
+
+    def __init__(
+        self,
+        *,
+        fail_send: bool = False,
+        is_admin: bool = True,
+        user: Any = _UNSET_USER,
+    ) -> None:
         self.subscriptions: dict[int, Callable[[], None]] = {}
         self.results: list[tuple[int, Any]] = []
         self.events: list[tuple[int, Any]] = []
-        self.user: Any = SimpleNamespace(is_admin=is_admin)
+        self.errors: list[tuple[int, str, str]] = []
+        self.user: Any = SimpleNamespace(is_admin=is_admin) if user is _UNSET_USER else user
         self._fail_send = fail_send
 
     def send_result(self, msg_id: int, result: Any = None) -> None:
@@ -105,6 +115,9 @@ class FakeWsConnection:
         if self._fail_send:
             raise RuntimeError("socket closed")
         self.events.append((message["id"], message["event"]))
+
+    def send_error(self, msg_id: int, code: str, message: str) -> None:
+        self.errors.append((msg_id, code, message))
 
 
 def _register_device_entities(

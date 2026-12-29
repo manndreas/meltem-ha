@@ -45,6 +45,7 @@ from custom_components.meltem_ventilation.self_test import (
     SelfTestStepResult,
     SelfTestUnitReport,
     _compact_utc_timestamp,
+    _SavedUnitState,
 )
 from custom_components.meltem_ventilation.units import loaded_coordinator, unit_subentry_data
 from tools.mock_gateway import RtuTcpMockGateway
@@ -1375,3 +1376,26 @@ async def test_coordinator_shutdown_cancels_polling_while_still_restoring_self_t
     assert len(snapshot.units) == 1
     assert snapshot.units[0].restored is True
     assert snapshot.units[0].restore_error is None
+
+    # Unknown room key on self-test refresh returns None without I/O.
+    assert await coordinator.async_refresh_room_for_self_test("unknown_room") is None
+
+
+async def test_apply_saved_state_noops_when_levels_and_modes_are_missing() -> None:
+    room = _room("unit_1", "Unit 1", slave=2, profile="ii_plain")
+    coord = FakeCoordinator([room])
+    runner = _make_runner(coord, FakeClock())
+
+    await runner._async_apply_saved_state(
+        room,
+        _SavedUnitState(
+            operation_mode=OPERATION_MODE_MANUAL,
+            preset_mode=None,
+            supply_level=None,
+            extract_level=None,
+        ),
+    )
+
+    assert coord.airflow_writes == []
+    assert coord.mode_writes == []
+    assert coord.preset_writes == []

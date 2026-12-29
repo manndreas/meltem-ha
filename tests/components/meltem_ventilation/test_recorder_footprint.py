@@ -7,6 +7,7 @@ import math
 from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -814,8 +815,8 @@ class TestSixUnit24HourFootprint:
                 )
             # Keep monotonic staleness checks anchored cleanly during the steady loop.
             monkeypatch.setattr(
-                "custom_components.meltem_ventilation.read_health.time.monotonic",
-                lambda: 1.0,
+                "custom_components.meltem_ventilation.read_health.time",
+                SimpleNamespace(monotonic=lambda: 1.0),
             )
             coordinator.async_set_updated_data(dict(room_states))
             await hass.async_block_till_done()

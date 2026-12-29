@@ -1,4 +1,146 @@
 # serializer version: 1
+# name: test_dashboard_config
+  dict({
+    'title': 'Meltem Ventilation',
+    'views': list([
+      dict({
+        'icon': 'mdi:home-outline',
+        'max_columns': 2,
+        'path': 'overview',
+        'sections': list([
+          dict({
+            'cards': list([
+              dict({
+                'grid_options': dict({
+                  'columns': 'full',
+                  'rows': 'auto',
+                }),
+                'kpi_mode': 'air_quality',
+                'layout': 'full',
+                'show_header': True,
+                'type': 'custom:meltem-room-card',
+                'unit': 'slave_2',
+              }),
+            ]),
+            'type': 'grid',
+          }),
+          dict({
+            'cards': list([
+              dict({
+                'grid_options': dict({
+                  'columns': 'full',
+                  'rows': 'auto',
+                }),
+                'show_header': True,
+                'show_unit_badge': False,
+                'type': 'custom:meltem-heat-recovery-card',
+                'unit': 'slave_2',
+              }),
+            ]),
+            'type': 'grid',
+          }),
+          dict({
+            'cards': list([
+              dict({
+                'compact_title': True,
+                'default_metric': 'airflow',
+                'default_range': '24h',
+                'grid_options': dict({
+                  'columns': 'full',
+                  'rows': 'auto',
+                }),
+                'scope': 'room',
+                'show_header': True,
+                'show_profile_badge': False,
+                'type': 'custom:meltem-climate-chart-card',
+                'unit': 'slave_2',
+              }),
+            ]),
+            'type': 'grid',
+          }),
+          dict({
+            'cards': list([
+              dict({
+                'grid_options': dict({
+                  'columns': 'full',
+                  'rows': 'auto',
+                }),
+                'show_header': True,
+                'show_profile_badge': False,
+                'show_unit_badge': False,
+                'type': 'custom:meltem-unit-settings-card',
+                'unit': 'slave_2',
+              }),
+            ]),
+            'type': 'grid',
+          }),
+        ]),
+        'show_icon_and_title': True,
+        'title': 'Overview',
+        'type': 'sections',
+      }),
+      dict({
+        'icon': 'mdi:wrench-cog',
+        'max_columns': 2,
+        'path': 'maintenance',
+        'sections': list([
+          dict({
+            'cards': list([
+              dict({
+                'grid_options': dict({
+                  'columns': 'full',
+                  'rows': 'auto',
+                }),
+                'show_header': True,
+                'type': 'custom:meltem-filter-maintenance-card',
+              }),
+            ]),
+            'type': 'grid',
+          }),
+          dict({
+            'cards': list([
+              dict({
+                'grid_options': dict({
+                  'columns': 'full',
+                  'rows': 'auto',
+                }),
+                'show_header': True,
+                'type': 'custom:meltem-system-health-card',
+              }),
+            ]),
+            'type': 'grid',
+          }),
+          dict({
+            'cards': list([
+              dict({
+                'entities': list([
+                  'binary_sensor.meltem_gateway_m_wrg_gw_modbus_connection',
+                  'binary_sensor.meltem_modbus_unit_1_reachable',
+                  'binary_sensor.meltem_modbus_unit_1_device_error',
+                  'binary_sensor.meltem_modbus_unit_1_filter_change_due',
+                  'binary_sensor.meltem_modbus_unit_1_data_health',
+                ]),
+                'grid_options': dict({
+                  'columns': 'full',
+                  'rows': 'auto',
+                }),
+                'hours_to_show': 24,
+                'name_detail': 'auto',
+                'title': 'System & fault log',
+                'type': 'logbook',
+              }),
+            ]),
+            'column_span': 2,
+            'type': 'grid',
+          }),
+        ]),
+        'show_icon_and_title': True,
+        'title': 'System',
+        'type': 'sections',
+      }),
+    ]),
+  })
+# ---
 # name: test_diagnostics
   dict({
     'coordinator': dict({

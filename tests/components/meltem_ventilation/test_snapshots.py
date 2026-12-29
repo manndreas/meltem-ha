@@ -1,4 +1,4 @@
-"""Snapshot tests of every entity and of the diagnostics download."""
+"""Snapshot tests of every entity, diagnostics download, and generated dashboard."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from custom_components.meltem_ventilation.diagnostics import (
     async_get_config_entry_diagnostics,
 )
 from custom_components.meltem_ventilation.environment import absolute_humidity
+from custom_components.meltem_ventilation.frontend.dashboard import build_dashboard_config
 from custom_components.meltem_ventilation.gateway_reads import EMPTY_OPTIONAL_READ_RESULT
 from custom_components.meltem_ventilation.identifiers import (
     gateway_entity_unique_id,
@@ -223,6 +224,19 @@ async def test_diagnostics(
     assert _PORT not in serialized
     assert _APP_SETUP_CODE not in serialized
     assert diagnostics == snapshot
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_dashboard_config(
+    hass: HomeAssistant, snapshot: SnapshotAssertion, setup_entry: SetupEntry
+) -> None:
+    entry = await setup_entry(PLATFORMS)
+
+    dashboard = build_dashboard_config(hass, entry_id=entry.entry_id, language="en")
+    serialized = json.dumps(dashboard, default=str)
+    assert _PORT not in serialized
+    assert _APP_SETUP_CODE not in serialized
+    assert dashboard == snapshot
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 

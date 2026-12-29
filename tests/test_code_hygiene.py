@@ -27,7 +27,15 @@ EXCLUDED_DIRS: Final[frozenset[Path]] = frozenset(
     }
 )
 SKIP_DIR_NAMES: Final[frozenset[str]] = frozenset(
-    {"__pycache__", "node_modules", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+    {
+        "__pycache__",
+        "node_modules",
+        ".git",
+        ".venv",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+    }
 )
 SOURCE_EXTENSIONS: Final[frozenset[str]] = frozenset(
     {".py", ".pyi", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"}
@@ -36,7 +44,17 @@ SOURCE_EXTENSIONS: Final[frozenset[str]] = frozenset(
 STALE_ID_RULES: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     ("card_audit_id", re.compile(r"\b(?:CC|RM|HS|HRV|US|SH|CV|FM|CM)-\d+\b")),
     ("action_plan_id", re.compile(r"\bAP[- \t]?\d+\b")),
+    ("roadmap_package_id", re.compile(r"\bP1\d\b")),
+    ("work_package_id", re.compile(r"\bWP-\d+[A-Z0-9]*\b")),
+    ("priority_ux_bucket", re.compile(r"\bP\d[ \t]*[-–][ \t]*P\d[ \t]+UX\b", re.IGNORECASE)),
     ("review_finding_num", re.compile(r"\b(?:Minor|Nit)[ \t]*#\d+\b", re.IGNORECASE)),
+    (
+        "stale_review_phrasing",
+        re.compile(
+            r"(?<![a-z0-9])review(?:[ \t_-]+(?:fixes?|hardening|edge[ \t_-]+cases?))(?![a-z0-9])",
+            re.IGNORECASE,
+        ),
+    ),
     ("milestone_review_id", re.compile(r"\bM1[0-9]\b(?![.,]-?\d)")),
     ("review_id", re.compile(r"\bR\d{1,2}-\d{2}\b")),
     ("cross_boundary_id", re.compile(r"\bXB-\d+\b")),
@@ -46,10 +64,43 @@ STALE_ID_RULES: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     ("roadmap_slice", re.compile(r"\bSlices?[- \t]+\d+(?:\.\d+)?\b")),
     ("roadmap_stage", re.compile(r"\bStages?[- \t]+\d+(?:\.\d+)?\b")),
     ("idea_ref", re.compile(r"\bIdea[ \t]*#\d+\b", re.IGNORECASE)),
+    # Require compound/staged suffixes so single-unit Modbus slave labels like "Unit 1 (#2)"
+    # and CSS hex colors like "(#282828)" stay permitted.
+    (
+        "paren_backlog_ref",
+        re.compile(
+            r"\([ \t]*#[1-9]\d?(?:[ \t]*[,/&][ \t]*#[1-9]\d?|[ \t]+(?:S\d+|Stage[ \t]*\d+))+[ \t]*\)"
+        ),
+    ),
+    ("hash_stage_ref", re.compile(r"#\d+[ \t]+(?:Stages?|S\d+)\b")),
+    (
+        "audit_comment_marker",
+        re.compile(
+            r"(?:^|[ \t])(?:#|//)[ \t]*(?:\d+\)[ \t]*)?[HML]\d{1,2}(?:/[HML]\d{1,2})*\b[:\- \t]",
+            re.MULTILINE,
+        ),
+    ),
+    # Anchor bare '*' to line start so JSDoc continuation lines match without flagging multiplication.
+    (
+        "audit_block_comment_marker",
+        re.compile(
+            r"(?:^[ \t]*\*|/\*\*?)[ \t]*(?:\d+\)[ \t]*)?[HML]\d{1,2}(?:/[HML]\d{1,2})*\b[:\-]",
+            re.MULTILINE,
+        ),
+    ),
+    # Exclude single-digit "(M1)".."(M9)" so ISO filter class "(M6)" and PCB motor labels stay valid.
+    (
+        "audit_paren_marker",
+        re.compile(r"\((?:[HL]\d{1,2}|M[1-9]\d)(?:[ \t]*[/,&][ \t]*[HML]\d{1,2})*\)"),
+    ),
+    (
+        "audit_docstring_marker",
+        re.compile(r'(?:"""|\'\'\')[ \t]*[HML]\d{1,2}(?:/[HML]\d{1,2})*\b[:\-]'),
+    ),
     (
         "stale_test_name",
         re.compile(
-            r"\bdef[ \t]+test_(?:r|cg|td|ux|xb|ap|idea|slice|stage|phase|step)_?\d+(?=[_(])"
+            r"\bdef[ \t]+test_(?:r|cg|td|ux|xb|ap|p1|h|m|l|idea|slice|stage|phase|step)_?\d+(?=[_(])"
         ),
     ),
     (
@@ -69,16 +120,19 @@ def _build_combined_pattern(
     word_bounded: list[str] = []
     other: list[str] = []
     for rule_name, pattern in rules:
-        unsupported = pattern.flags & ~(re.IGNORECASE | re.UNICODE)
+        unsupported = pattern.flags & ~(re.IGNORECASE | re.MULTILINE | re.UNICODE)
         if unsupported:
             raise ValueError(f"Unsupported regex flags for {rule_name}: {unsupported!r}")
         expr = pattern.pattern
-        is_ci = bool(pattern.flags & re.IGNORECASE)
-        if expr.startswith(r"\b"):
+        inline_flags = ("i" if pattern.flags & re.IGNORECASE else "") + (
+            "m" if pattern.flags & re.MULTILINE else ""
+        )
+        prefix = f"(?{inline_flags}:" if inline_flags else "(?:"
+        if expr.startswith(r"\b") and not (pattern.flags & re.MULTILINE):
             body = expr[2:]
-            word_bounded.append(f"(?i:{body})" if is_ci else f"(?:{body})")
+            word_bounded.append(f"{prefix}{body})")
         else:
-            other.append(f"(?i:{expr})" if is_ci else f"(?:{expr})")
+            other.append(f"{prefix}{expr})")
     parts: list[str] = []
     if word_bounded:
         parts.append(r"\b(?:" + "|".join(word_bounded) + ")")
@@ -98,7 +152,7 @@ def _iter_source_files(
 ) -> Iterator[Path]:
     """Yield all non-generated source and test files across the repository."""
     for path in sorted(repo_root.iterdir()):
-        if path.suffix not in SOURCE_EXTENSIONS or path.is_symlink() or not path.is_file():
+        if path.suffix.lower() not in SOURCE_EXTENSIONS or path.is_symlink() or not path.is_file():
             continue
         if path == self_path:
             continue
@@ -106,7 +160,9 @@ def _iter_source_files(
 
     for rel_root in scan_roots:
         root = repo_root / rel_root
-        assert root.is_dir(), f"Configured scan root does not exist: {rel_root}"
+        assert root.is_dir() and not root.is_symlink(), (
+            f"Configured scan root does not exist: {rel_root}"
+        )
         for dirpath, dirnames, filenames in root.walk(follow_symlinks=False):
             dirnames[:] = sorted(
                 name
@@ -117,7 +173,11 @@ def _iter_source_files(
             )
             for filename in sorted(filenames):
                 path = dirpath / filename
-                if path.suffix not in SOURCE_EXTENSIONS or path.is_symlink() or not path.is_file():
+                if (
+                    path.suffix.lower() not in SOURCE_EXTENSIONS
+                    or path.is_symlink()
+                    or not path.is_file()
+                ):
                     continue
                 if path == self_path:
                     continue
@@ -144,6 +204,16 @@ def _scan_text_for_stale_ids(text: str) -> list[tuple[int, str, str]]:
 
     raw_findings.sort(key=lambda item: (item[0], item[1]))
     return [(line_no, rule_name, snippet) for line_no, _, rule_name, snippet in raw_findings]
+
+
+def test_scan_roots_and_excluded_dirs_exist() -> None:
+    """Keep configured scan roots and excluded generated dirs valid and non-stale."""
+    for rel_root in SCAN_ROOTS:
+        root = REPO_ROOT / rel_root
+        assert root.is_dir() and not root.is_symlink(), f"Invalid scan root: {rel_root}"
+    for excluded in EXCLUDED_DIRS:
+        assert excluded.is_relative_to(REPO_ROOT), f"Excluded dir outside repo: {excluded}"
+        assert excluded.is_dir(), f"Stale excluded dir no longer exists: {excluded}"
 
 
 def test_no_stale_tracking_ids_in_source_and_tests() -> None:
@@ -182,12 +252,14 @@ def test_iter_source_files_covers_repo_targets_and_prunes_excluded(tmp_path: Pat
     for excluded in EXCLUDED_DIRS:
         assert not any(path.is_relative_to(excluded) for path in scanned)
 
-    fake_repo = tmp_path / "repo"
+    # Place the synthetic repo inside a parent named 'node_modules' so ancestor path
+    # segments outside repo_root never suppress scanning.
+    fake_repo = tmp_path / "node_modules" / "repo"
     (fake_repo / "src" / "generated").mkdir(parents=True)
     (fake_repo / "src" / "__pycache__").mkdir(parents=True)
     (fake_repo / "root.ts").write_text("export {};\n", encoding="utf-8")
     (fake_repo / "notes.md").write_text("# CC-97\n", encoding="utf-8")
-    (fake_repo / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (fake_repo / "src" / "app.PY").write_text("x = 1\n", encoding="utf-8")
     (fake_repo / "src" / "generated" / "gen.ts").write_text("// CC-96\n", encoding="utf-8")
     (fake_repo / "src" / "__pycache__" / "cached.py").write_text("# CC-95\n", encoding="utf-8")
 
@@ -200,7 +272,7 @@ def test_iter_source_files_covers_repo_targets_and_prunes_excluded(tmp_path: Pat
             self_path=None,
         )
     ]
-    assert discovered == ["root.ts", "src/app.py"]
+    assert discovered == ["root.ts", "src/app.PY"]
 
 
 @pytest.mark.skipif(
@@ -236,6 +308,9 @@ def test_iter_source_files_skips_symlinks(tmp_path: Path) -> None:
 
 def test_stale_id_scanner_rejects_tracking_tags_and_allows_valid_strings() -> None:
     """Verify every stale-ID rule fires on synthetic tags and permits valid literals."""
+    rule_names = [name for name, _ in STALE_ID_RULES]
+    assert len(rule_names) == len(set(rule_names)), "Duplicate rule names in STALE_ID_RULES"
+
     synthetic_bad_cases: list[tuple[str, str]] = [
         ("card_audit_id", "// CC-14: Range group aria-label check"),
         ("card_audit_id", "// RM-14: Slider preview causes 0px vertical CLS"),
@@ -249,8 +324,16 @@ def test_stale_id_scanner_rejects_tracking_tags_and_allows_valid_strings() -> No
         ("action_plan_id", "// AP 6 multi-room house compare"),
         ("action_plan_id", "// AP-4: Responsive breakpoint sweep"),
         ("action_plan_id", "// AP7: compact mobile header"),
+        ("roadmap_package_id", 'describe("shared P10 primitives", () => {});'),
+        ("roadmap_package_id", "# Follow-up from P15 work package"),
+        ("work_package_id", "# Deferred to WP-3C1 cleanup"),
+        ("priority_ux_bucket", 'test("card covers P1-P3 UX flows: drill-down", () => {});'),
         ("review_finding_num", "// Minor #11: > 8 rooms assign secondary dash patterns"),
         ("review_finding_num", "// Nit #4: Compact badge padding"),
+        ("stale_review_phrasing", 'test("card covers review fixes: actuator faults", () => {});'),
+        ("stale_review_phrasing", 'test("card review hardening: fail-closed alert", () => {});'),
+        ("stale_review_phrasing", "def test_airflow_review_edge_cases() -> None:"),
+        ("stale_review_phrasing", "# Handle review edge case cleanly"),
         ("milestone_review_id", "// M16: Wrapped hero actions stay right-aligned"),
         ("review_id", "# Regression for R12-06 timeout"),
         ("cross_boundary_id", "# XB-03 cross-boundary guard"),
@@ -264,6 +347,23 @@ def test_stale_id_scanner_rejects_tracking_tags_and_allows_valid_strings() -> No
         ("roadmap_stage", "# Past Stage-2 transition hold"),
         ("roadmap_stage", "# Stages 1.2 rollout"),
         ("idea_ref", '"""Idea #29 harvest assistant."""'),
+        ("paren_backlog_ref", '"""Pre-cooling (#8 S1)."""'),
+        ("paren_backlog_ref", '"""Settings Hub (#26 Stage 0)."""'),
+        ("paren_backlog_ref", '"""Combined refs (#1, #2 & #3 S1)."""'),
+        ("hash_stage_ref", 'test("#5 S2: custom override", () => {});'),
+        ("hash_stage_ref", 'test("#5 Stage 2: custom override", () => {});'),
+        ("audit_comment_marker", "// H1: Untouched timestamp omits field"),
+        ("audit_comment_marker", "// 2) M12: Reconcile syncs entryId"),
+        ("audit_comment_marker", "// L10: Prototype keys never resolve"),
+        ("audit_comment_marker", "# H12/M9: Preserve seconds on inline edit"),
+        ("audit_block_comment_marker", "/* H1: Untouched timestamp omits field */"),
+        ("audit_block_comment_marker", "/** M12: Reconcile syncs entryId */"),
+        ("audit_block_comment_marker", " * L3: Preserve seconds on inline edit"),
+        ("audit_paren_marker", "# Prevent stale timer leak (M11)"),
+        ("audit_paren_marker", "# Guard duplicate dispatch (H10/L2)"),
+        ("audit_paren_marker", "# Protect against empty payload (L3)"),
+        ("audit_docstring_marker", '"""H3: Shared unlink guard."""'),
+        ("audit_docstring_marker", '"""L10: Reject duplicate snapshot key."""'),
         ("stale_test_name", "def test_cg01_foo() -> None:"),
         ("stale_test_name", "async def test_r10_bar() -> None:"),
         ("stale_test_name", "def test_idea25_baz() -> None:"),
@@ -272,6 +372,10 @@ def test_stale_id_scanner_rejects_tracking_tags_and_allows_valid_strings() -> No
         ("stale_test_name", "def test_stage_1_warmup() -> None:"),
         ("stale_test_name", "def test_slice2_hydration() -> None:"),
         ("stale_test_name", "def test_ap4_layout() -> None:"),
+        ("stale_test_name", "def test_p12_baz() -> None:"),
+        ("stale_test_name", "def test_h1_guard() -> None:"),
+        ("stale_test_name", "def test_m12_reset() -> None:"),
+        ("stale_test_name", "def test_l3_bounds() -> None:"),
         ("stale_test_name", "def test_cg01() -> None:"),
         ("stale_ts_test_title", 'test("H1: inline edit preserves seconds", () => {});'),
         ("stale_ts_test_title", 'test("H1/M9/M11: inline edit preserves seconds", () => {});'),
@@ -287,6 +391,11 @@ def test_stale_id_scanner_rejects_tracking_tags_and_allows_valid_strings() -> No
         )
 
     assert {rule for rule, _ in synthetic_bad_cases} == {rule for rule, _ in STALE_ID_RULES}
+
+    # Confirm hash_stage_ref matches independently without relying on paren/roadmap rules.
+    assert [rule for _, rule, _ in _scan_text_for_stale_ids("#5 S2: override")] == [
+        "hash_stage_ref"
+    ]
 
     # Verify multiline TypeScript test title detection, line ordering, and per-line deduplication.
     multiline_sample = (
@@ -313,6 +422,9 @@ def test_stale_id_scanner_rejects_tracking_tags_and_allows_valid_strings() -> No
         'setup_code = "R000001"',
         "# Hardware measurement HW-4 / W-17 documented in HARDWARE_BACKLOG.md",
         "# Motor labels M1 / M2 and capacitor C1 on PCB",
+        'filter_class = "ISO ePM10 60% (M6)"',
+        'unit_diag = "Unit 1 (#2): PASS"',
+        'name = "HA Dark (#282828)"',
         "# Single-register FC06 write to 42007",
         'expect(path).toContain("M0.00,120.00");',
         'expect(path).toContain("M12.00,120.00");',
@@ -321,6 +433,8 @@ def test_stale_id_scanner_rejects_tracking_tags_and_allows_valid_strings() -> No
         "# Frost protection stage 1 active",
         "const unitLabel = 'Unit #1';",
         'it("renders H1 heading for unit", () => {});',
+        "result = x * H1 - y",
+        "/* L2 cache */",
         "# handle minor\n#1. first step",
         "# consider idea\n#2. follow-up note",
         "# take a Slice\n1 + 1",
@@ -328,3 +442,11 @@ def test_stale_id_scanner_rejects_tracking_tags_and_allows_valid_strings() -> No
     for sample in valid_samples:
         matches = _scan_text_for_stale_ids(sample)
         assert not matches, f"Scanner falsely flagged valid sample {sample!r}: {matches}"
+
+    # Guard quantified audit rules against catastrophic backtracking (ReDoS).
+    rules_by_name = dict(STALE_ID_RULES)
+    assert rules_by_name["paren_backlog_ref"].search("(#1" + " S9" * 100 + "!") is None
+    assert rules_by_name["audit_paren_marker"].search("(H1" + "/M2" * 100 + "!") is None
+    assert rules_by_name["audit_comment_marker"].search("// " + "H1/" * 100 + "!") is None
+    assert rules_by_name["audit_block_comment_marker"].search("/* " + "H1/" * 100 + "!") is None
+    assert rules_by_name["stale_ts_test_title"].search('it("' + "H1/" * 100 + "!") is None

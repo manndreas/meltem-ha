@@ -1369,3 +1369,20 @@ class TestDashboardLayouts:
         second_card = gw1_dash["views"][0]["sections"][1]["cards"][0]
         first_card["grid_options"]["columns"] = 6
         assert second_card["grid_options"]["columns"] == "full"
+
+    async def test_climate_view_with_four_climate_rooms_omits_per_room_hrv_grid(
+        self, hass: HomeAssistant
+    ) -> None:
+        rooms = [
+            RoomConfig(key=f"slave_{slave}", name=f"Room {slave}", profile="ii_fc", slave=slave)
+            for slave in (2, 3, 4, 5)
+        ]
+        _attach_rooms(hass, rooms)
+
+        climate_view = build_view_config(hass, view=CLIMATE_VIEW_PATH, language="en")
+        _assert_valid_view(climate_view)
+        card_types = [section["cards"][0]["type"] for section in climate_view["sections"]]
+        assert card_types == [
+            "custom:meltem-climate-chart-card",
+            "custom:meltem-climate-matrix-card",
+        ]

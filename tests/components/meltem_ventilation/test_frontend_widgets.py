@@ -2869,20 +2869,12 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
         assert completed_user["self_test"] is None
 
     async def test_ws_start_and_cancel_self_test_handlers(self, hass: HomeAssistant) -> None:
-        class _ErrorCapturingWsConnection(FakeWsConnection):
-            def __init__(self, *, is_admin: bool = True) -> None:
-                super().__init__(is_admin=is_admin)
-                self.errors: list[tuple[int, str, str]] = []
-
-            def send_error(self, msg_id: int, code: str, message: str) -> None:
-                self.errors.append((msg_id, code, message))
-
         register_ws_commands(hass)
         start_handler, start_schema = hass.data[WS_DOMAIN][WS_TYPE_START_SELF_TEST]
         cancel_handler, cancel_schema = hass.data[WS_DOMAIN][WS_TYPE_CANCEL_SELF_TEST]
 
         # 1. Unloaded integration returns not_loaded / cancelled=False.
-        conn = _ErrorCapturingWsConnection(is_admin=True)
+        conn = FakeWsConnection(is_admin=True)
         start_handler(hass, conn, start_schema({"id": 1, "type": WS_TYPE_START_SELF_TEST}))
         assert conn.errors[-1] == (1, "not_loaded", "Meltem integration is not loaded")
 
@@ -3112,6 +3104,24 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
         assert item["heating_season_hint"] is False
         assert item["last_changed_at"] is None
         assert item["history"] == []
+
+        # Callable helpers returning unexpected types also degrade cleanly, and an
+        # unavailable filter read group returns None for check_recommended.
+        monkeypatch.setattr(coord, "filter_check_config", lambda: "invalid-config", raising=False)
+        monkeypatch.setattr(
+            coord,
+            "filter_check_recommended",
+            lambda _rk: "invalid-bool",
+            raising=False,
+        )
+        set_coordinator_rooms(
+            coord,
+            [ii_room],
+            {"slave_2": RoomState(days_until_filter_change=140, filter_change_due=False)},
+        )
+        stale_degraded = build_filter_maintenance_response(hass, language="en")
+        assert stale_degraded["check_threshold_days"] == 182
+        assert stale_degraded["filters"][0]["check_recommended"] is None
 
 
 class TestVentilationConceptAndMoldRiskWidgets:

@@ -131,27 +131,6 @@ _GATEWAY_AGGREGATES = {
 }
 
 
-class _MonotonicClock:
-    """Controllable monotonic clock for thermal energy integration tests."""
-
-    def __init__(self, now: float = 1000.0) -> None:
-        self.now = now
-
-    def monotonic(self) -> float:
-        return self.now
-
-
-def _patch_thermal_monotonic(
-    monkeypatch: pytest.MonkeyPatch, start: float = 1000.0
-) -> _MonotonicClock:
-    clock = _MonotonicClock(start)
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.thermal_energy.time.monotonic",
-        clock.monotonic,
-    )
-    return clock
-
-
 def _coordinator(
     state: RoomState | None = None,
     *,
@@ -1396,9 +1375,9 @@ class TestHeatRecoverySensors:
         assert observed_gateway_values == [99.25, 99.25]
 
     async def test_thermal_energy_uses_monotonic_clock_and_rejects_invalid_power(
-        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+        self, hass: HomeAssistant, clock: SimpleNamespace
     ) -> None:
-        clock = _patch_thermal_monotonic(monkeypatch, start=1000.0)
+        clock.now = 1000.0
         power_value: list[float | None] = [204.0]
         description = replace(
             HEAT_RECOVERY_ENERGY_DESCRIPTION,
@@ -1591,9 +1570,9 @@ class TestHeatRecoverySensors:
             assert sensor.native_value == pytest.approx(2.0 + both_delta, abs=1e-4)
 
     async def test_thermal_energy_trapezoidal_rule_gap_boundaries_and_overflow_guards(
-        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+        self, hass: HomeAssistant, clock: SimpleNamespace
     ) -> None:
-        clock = _patch_thermal_monotonic(monkeypatch, start=1000.0)
+        clock.now = 1000.0
         power_value: list[float | None] = [100.0]
         description = replace(
             HEAT_RECOVERY_ENERGY_DESCRIPTION,
@@ -1719,7 +1698,7 @@ class TestHeatRecoverySensors:
             )
 
     async def test_gateway_thermal_energy_uses_energy_entity_capability_key(
-        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+        self, hass: HomeAssistant, clock: SimpleNamespace
     ) -> None:
         # Room supports heat_recovery_energy/heat_loss_energy without the power keys;
         # gateway energy capability must align with GATEWAY_REQUIRED_ROOM_ENTITY.
@@ -1734,7 +1713,7 @@ class TestHeatRecoverySensors:
         coordinator.rooms = [energy_only_room]
         coordinator.data = {"unit_energy": _THERMAL_STATE_1}
 
-        clock = _patch_thermal_monotonic(monkeypatch, start=100.0)
+        clock.now = 100.0
         for description, expected_delta in (
             (GATEWAY_HEAT_RECOVERY_ENERGY_DESCRIPTION, 0.0034),
             (GATEWAY_HEAT_LOSS_ENERGY_DESCRIPTION, 0.0011),
@@ -1754,13 +1733,13 @@ class TestHeatRecoverySensors:
                 assert sensor.native_value == pytest.approx(expected_delta, abs=1e-4)
 
     async def test_heat_loss_energy_handles_one_sided_airflow_without_dropping_total(
-        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+        self, hass: HomeAssistant, clock: SimpleNamespace
     ) -> None:
         one_sided = replace(_THERMAL_STATE_1, extract_air_flow=0)
         coordinator = _coordinator(_THERMAL_STATE_1)
         sensor = MeltemHeatRecoveryEnergySensor(coordinator, _ROOM, HEAT_LOSS_ENERGY_DESCRIPTION)
         sensor.hass = hass
-        clock = _patch_thermal_monotonic(monkeypatch, start=100.0)
+        clock.now = 100.0
 
         with (
             patch.object(
@@ -2164,6 +2143,38 @@ class TestBuildingPhysicsSensors:
                 )
                 assert coordinator.room_surface_temperature("unit_1") is None
 
+                hass.states.async_set(
+                    "sensor.outer_wall_temp",
+                    "nan",
+                    {"unit_of_measurement": UnitOfTemperature.CELSIUS},
+                )
+                assert coordinator.room_surface_temperature("unit_1") is None
+
+                hass.states.async_set(
+                    "sensor.outer_wall_temp",
+                    "18.0",
+                    {"device_class": SensorDeviceClass.TEMPERATURE},
+                )
+                with patch.object(
+                    hass.config,
+                    "units",
+                    SimpleNamespace(temperature_unit="invalid"),
+                ):
+                    assert coordinator.room_surface_temperature("unit_1") is None
+
+                # Rebinding building physics unsubscribes prior surface listeners and skips
+                # unknown or plain-profile rooms cleanly.
+                hass.config_entries.async_update_entry(
+                    entry,
+                    options={
+                        CONF_SURFACE_TEMPERATURE_ENTITIES: {
+                            "unit_1": "sensor.outer_wall_temp",
+                            "unknown_room": "sensor.other_wall",
+                        }
+                    },
+                )
+                coordinator.refresh_building_physics_options()
+
                 # Attribute-only updates on the surface sensor do not trigger redundant writes.
                 hass.states.async_set(
                     "sensor.outer_wall_temp",
@@ -2179,6 +2190,17 @@ class TestBuildingPhysicsSensors:
                 )
                 await hass.async_block_till_done()
                 assert write_state.call_count == 0
+
+                # Surface sensor updates firing while unloading are ignored cleanly.
+                coordinator._unloading = True
+                hass.states.async_set(
+                    "sensor.outer_wall_temp",
+                    "12.0",
+                    {"unit_of_measurement": UnitOfTemperature.CELSIUS},
+                )
+                await hass.async_block_till_done()
+                assert write_state.call_count == 0
+                coordinator._unloading = False
         finally:
             _run_on_remove(sensor)
             await coordinator.async_shutdown()
@@ -2206,6 +2228,12 @@ class TestBuildingPhysicsSensors:
         coordinator.read_group_available.side_effect = None
         coordinator.read_group_available.return_value = True
         with patch.object(sensor, "async_write_ha_state") as write_state:
+            # Updates belonging to a different unit are ignored.
+            coordinator.room_updated.return_value = False
+            sensor._handle_coordinator_update()
+            write_state.assert_not_called()
+            coordinator.room_updated.return_value = True
+
             sensor._handle_coordinator_update()
             assert write_state.call_count == 1
             coordinator.data = {
@@ -2271,7 +2299,7 @@ class TestBuildingPhysicsSensors:
             await coordinator.async_shutdown()
 
     async def test_gateway_din_coverage_sensor_live_updates_and_under_ventilation(
-        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+        self, hass: HomeAssistant, clock: SimpleNamespace
     ) -> None:
         assert GATEWAY_DIN_COVERAGE_DESCRIPTION.native_unit_of_measurement == PERCENTAGE
         assert GATEWAY_DIN_COVERAGE_DESCRIPTION.state_class is SensorStateClass.MEASUREMENT
@@ -2279,15 +2307,7 @@ class TestBuildingPhysicsSensors:
         assert GATEWAY_DIN_COVERAGE_DESCRIPTION.entity_registry_enabled_default is False
         assert GATEWAY_DIN_COVERAGE_DESCRIPTION.entity_category is None
 
-        now_mono = 1000.0
-        monkeypatch.setattr(
-            "custom_components.meltem_ventilation.coordinator.time.monotonic",
-            lambda: now_mono,
-        )
-        monkeypatch.setattr(
-            "custom_components.meltem_ventilation.read_health.time.monotonic",
-            lambda: now_mono,
-        )
+        clock.now = 1000.0
 
         entry = MockConfigEntry(domain=DOMAIN, data={CONF_PORT: "/dev/ttyACM0"})
         entry.add_to_hass(hass)
@@ -2336,12 +2356,12 @@ class TestBuildingPhysicsSensors:
                         "unit_1": with_fresh_read_groups(
                             RoomState(supply_air_flow=10, extract_air_flow=10),
                             "flow",
-                            monotonic=now_mono,
+                            monotonic=clock.now,
                         ),
                         "unit_2": with_fresh_read_groups(
                             RoomState(supply_air_flow=10, extract_air_flow=10),
                             "flow",
-                            monotonic=now_mono,
+                            monotonic=clock.now,
                         ),
                     }
                 )
@@ -2354,36 +2374,36 @@ class TestBuildingPhysicsSensors:
 
                 # Intermediate elapsed-hour ticks below 6 h do not churn state writes.
                 write_state.reset_mock()
-                now_mono += 1.0 * 3600.0
+                clock.now += 1.0 * 3600.0
                 coordinator.async_set_updated_data(
                     {
                         "unit_1": with_fresh_read_groups(
                             RoomState(supply_air_flow=10, extract_air_flow=10),
                             "flow",
-                            monotonic=now_mono,
+                            monotonic=clock.now,
                         ),
                         "unit_2": with_fresh_read_groups(
                             RoomState(supply_air_flow=10, extract_air_flow=10),
                             "flow",
-                            monotonic=now_mono,
+                            monotonic=clock.now,
                         ),
                     }
                 )
                 assert write_state.call_count == 0
 
                 # Advance past 6.0 hours while still below FL -> under_ventilation_hint flips True.
-                now_mono += 5.5 * 3600.0
+                clock.now += 5.5 * 3600.0
                 coordinator.async_set_updated_data(
                     {
                         "unit_1": with_fresh_read_groups(
                             RoomState(supply_air_flow=10, extract_air_flow=10),
                             "flow",
-                            monotonic=now_mono,
+                            monotonic=clock.now,
                         ),
                         "unit_2": with_fresh_read_groups(
                             RoomState(supply_air_flow=10, extract_air_flow=10),
                             "flow",
-                            monotonic=now_mono,
+                            monotonic=clock.now,
                         ),
                     }
                 )
@@ -2399,12 +2419,12 @@ class TestBuildingPhysicsSensors:
                         "unit_1": with_fresh_read_groups(
                             RoomState(supply_air_flow=60, extract_air_flow=60),
                             "flow",
-                            monotonic=now_mono,
+                            monotonic=clock.now,
                         ),
                         "unit_2": with_fresh_read_groups(
                             RoomState(supply_air_flow=60, extract_air_flow=60),
                             "flow",
-                            monotonic=now_mono,
+                            monotonic=clock.now,
                         ),
                     }
                 )
@@ -2415,6 +2435,38 @@ class TestBuildingPhysicsSensors:
                 assert attrs["covers_nominal"] is True
                 assert attrs["under_ventilation_hint"] is False
                 assert attrs["below_moisture_protection_hours"] is None
+
+            # Exercise both uncached and cached _async_write_ha_state paths directly.
+            sensor.entity_id = "sensor.meltem_gateway_din_ventilation_coverage"
+            with patch.object(Entity, "_async_write_ha_state") as super_write:
+                sensor._async_write_ha_state()
+                assert super_write.call_count == 1
+                assert sensor.native_value == pytest.approx(113.2)
+
+                coordinator.async_set_updated_data(
+                    {
+                        "unit_1": with_fresh_read_groups(
+                            RoomState(supply_air_flow=30, extract_air_flow=30),
+                            "flow",
+                            monotonic=clock.now,
+                        ),
+                        "unit_2": with_fresh_read_groups(
+                            RoomState(supply_air_flow=30, extract_air_flow=30),
+                            "flow",
+                            monotonic=clock.now,
+                        ),
+                    }
+                )
+                assert super_write.call_count == 2
+                assert sensor.native_value == pytest.approx(56.6)
+
+            # Defensive guard: missing room state even if availability checks pass returns incomplete.
+            coordinator.data = {}
+            with (
+                patch.object(coordinator, "room_available", return_value=True),
+                patch.object(coordinator, "read_group_available", return_value=True),
+            ):
+                assert coordinator._whole_home_airflow_totals() == (None, None, False)
         finally:
             _run_on_remove(sensor)
             await coordinator.async_shutdown()

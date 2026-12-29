@@ -10,9 +10,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.storage import Store
 
+from custom_components.meltem_ventilation.const import DOMAIN
 from custom_components.meltem_ventilation.filter_maintenance import (
     CONF_FILTER_CHECK_DAYS,
     CONF_FILTER_CHECK_MODE,
@@ -909,3 +910,32 @@ async def test_diagnostics_filtering_pruning_and_detachment() -> None:
     assert set(store.diagnostics()) == {"living_room"}
     store.close()
     assert store.prune_unknown_rooms(()) is False
+
+
+async def test_coordinator_acknowledge_filter_check_error_and_offline_paths(
+    hass: HomeAssistant,
+) -> None:
+    from ._coordinator_test_helpers import build_coordinator
+
+    coordinator, _ = build_coordinator(hass)
+    try:
+        # Unknown room raises ServiceValidationError.
+        with pytest.raises(ServiceValidationError) as invalid_err:
+            await coordinator.async_acknowledge_filter_check("unknown_room")
+        assert invalid_err.value.translation_domain == DOMAIN
+        assert invalid_err.value.translation_key == "invalid_unit_device"
+
+        # Missing store raises HomeAssistantError.
+        coordinator.filter_maintenance = None
+        with pytest.raises(HomeAssistantError, match="unavailable"):
+            await coordinator.async_acknowledge_filter_check("unit_1")
+
+        # Offline / unavailable filter group still acknowledges cleanly with current_days=None.
+        store = await FilterMaintenanceStore.async_create(hass, coordinator.entry_id)
+        coordinator.filter_maintenance = store
+        coordinator.last_update_success = False
+        ack_at = await coordinator.async_acknowledge_filter_check("unit_1")
+        assert ack_at
+        assert store.unit_lifecycle("unit_1").check_acknowledged_days is None
+    finally:
+        await coordinator.async_shutdown()

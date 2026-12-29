@@ -1704,7 +1704,7 @@ class TestFilterMaintenanceServices:
         )
         assert setup.coordinator.filter_check_recommended("unit_2") is False
 
-        # Invalid unit raises invalid_unit_device.
+        # Invalid unit raises invalid_unit_device; blank unit or unloaded entry raises no_valid_units.
         with pytest.raises(ServiceValidationError) as invalid_err:
             await hass.services.async_call(
                 DOMAIN,
@@ -1713,3 +1713,22 @@ class TestFilterMaintenanceServices:
                 blocking=True,
             )
         _assert_ha_error(invalid_err.value, "invalid_unit_device", {"device": "nonexistent-unit"})
+
+        with pytest.raises(ServiceValidationError) as blank_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_ACKNOWLEDGE_FILTER_CHECK,
+                {ATTR_UNIT: "   "},
+                blocking=True,
+            )
+        _assert_ha_error(blank_err.value, "no_valid_units")
+
+        assert await hass.config_entries.async_unload(setup.entry_id)
+        with pytest.raises(ServiceValidationError) as unloaded_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_ACKNOWLEDGE_FILTER_CHECK,
+                {ATTR_UNIT: "unit_1"},
+                blocking=True,
+            )
+        _assert_ha_error(unloaded_err.value, "no_valid_units")

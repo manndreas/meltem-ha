@@ -528,3 +528,11 @@ class TestPollScheduler:
         assert "Backing off" in messages[0]
         assert all("Increasing" in msg for msg in messages[1:5])
         assert "reachable again" in messages[5]
+
+    def test_enable_job_returns_false_when_room_does_not_need_group(self) -> None:
+        restricted = replace(_ROOM_1, supported_entity_keys=frozenset({"supply_air_flow"}))
+        scheduler = PollScheduler([restricted], max_requests_per_second=2.0, now_fn=_Clock())
+        control_group = next(group for group in JOB_GROUPS if group.key == "control_settings")
+
+        assert scheduler.enable_job(restricted, control_group, due_now=True) is False
+        assert all(job.key != "control_settings" for job in scheduler.jobs)

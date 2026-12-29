@@ -425,6 +425,26 @@ class TestAsyncSetupEntry:
         setup_mocks.client_cls.return_value.shutdown.assert_called_once()
         sync_sidebar.assert_awaited_once_with(hass)
 
+    async def test_setup_cleanup_handles_filter_maintenance_store_creation_failure(
+        self, hass: HomeAssistant, setup_mocks: _SetupMocks
+    ) -> None:
+        entry = _entry(hass)
+
+        with (
+            patch(
+                f"{_INIT}.FilterMaintenanceStore.async_create",
+                new_callable=AsyncMock,
+                side_effect=RuntimeError("filter store boom"),
+            ),
+            patch(f"{_INIT}.async_sync_sidebar_dashboard", autospec=True) as sync_sidebar,
+            pytest.raises(RuntimeError, match="filter store boom"),
+        ):
+            await async_setup_entry(hass, entry)
+
+        assert not hasattr(entry, "runtime_data")
+        setup_mocks.client_cls.return_value.shutdown.assert_not_called()
+        sync_sidebar.assert_awaited_once_with(hass)
+
     @pytest.mark.parametrize(
         ("error", "raised"),
         [

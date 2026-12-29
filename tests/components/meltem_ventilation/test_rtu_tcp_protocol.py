@@ -25,6 +25,7 @@ from modbus_connection import (
     ModbusUnit,
 )
 from pytest_homeassistant.common import MockConfigEntry
+from tmodbus.transport.async_rtu import ModbusRtuProtocol
 
 from custom_components.meltem_ventilation.const import (
     CONF_CONNECTION_TYPE,
@@ -432,6 +433,14 @@ async def test_rtu_tcp_reassembles_fragmented_response_and_reuses_link(
     hass: HomeAssistant, socket_enabled: None
 ) -> None:
     requests: list[_RtuRequest] = []
+    received_chunks: list[bytes] = []
+    chunk_received = asyncio.Event()
+    original_data_received = ModbusRtuProtocol.data_received
+
+    def _observe_data_received(protocol: ModbusRtuProtocol, data: bytes) -> None:
+        received_chunks.append(data)
+        chunk_received.set()
+        original_data_received(protocol, data)
 
     async def handle(
         reader: asyncio.StreamReader, writer: asyncio.StreamWriter, bridge: _TcpBridge
@@ -441,19 +450,23 @@ async def test_rtu_tcp_reassembles_fragmented_response_and_reuses_link(
             response = _read_reply(request[0], 7)
             if len(requests) == 1:
                 for chunk in (response[:2], response[2:5], response[5:]):
+                    chunk_received.clear()
                     writer.write(chunk)
                     await writer.drain()
-                    await asyncio.sleep(0.015)
+                    await asyncio.wait_for(chunk_received.wait(), 2)
             else:
                 writer.write(response)
                 await writer.drain()
 
-    async with _tcp_bridge(handle) as bridge:
-        connection = RtuTcpGatewayConnection("127.0.0.1", bridge.port)
-        async with _rtu_client(hass, connection, 1) as (client, _units):
-            assert await client.async_read_gateway_node_count() == 7
-            assert await client.async_read_gateway_node_count() == 7
+    with patch.object(ModbusRtuProtocol, "data_received", _observe_data_received):
+        async with _tcp_bridge(handle) as bridge:
+            connection = RtuTcpGatewayConnection("127.0.0.1", bridge.port)
+            async with _rtu_client(hass, connection, 1) as (client, _units):
+                assert await client.async_read_gateway_node_count() == 7
+                assert await client.async_read_gateway_node_count() == 7
 
+    first_response = _read_reply(1, 7)
+    assert received_chunks[:3] == [first_response[:2], first_response[2:5], first_response[5:]]
     assert bridge.connections == 1
     assert requests == [
         (1, 3, REGISTER_GATEWAY_NUMBER_OF_NODES, 1),
@@ -576,7 +589,7 @@ async def test_rtu_tcp_connect_failure_and_timeout_are_connection_errors(
         nonlocal attempts
         attempts += 1
         if failure == "connect_timeout":
-            await asyncio.sleep(10)
+            await loop.create_future()
         raise ConnectionRefusedError("connection refused")
 
     connection = RtuTcpGatewayConnection("127.0.0.1", 5020)
