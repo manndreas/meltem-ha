@@ -48,16 +48,15 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 2. **App parity review (`M`, needs the user):** `TD-17` (side-by-side
    feature check against the official Meltem app; `H-15` checklist is ready in
    `LIVE_GATEWAY_TESTS.md`, best run together with the `TD-16` diagnosis).
-3. **Cross-repo alignment execution (5 gated, conflict-free waves):**
+3. **Cross-repo alignment execution (Waves 1–4 completed; optional Wave 5 gated on `TD-16`):**
    [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md)
    captures the verified `meltem-ha` ↔ `kraut-control` alignment analysis
    (retiring `TD-18`) and splits follow-up work into 18 disjoint work packages
-   across 5 waves: **Wave 1 (`#129`–`#134`, completed)**, **Wave 2
-   (`#136`–`#137`, completed)**, **Wave 3 (`#139`–`#142`, completed)**,
-   **Wave 4 (`TD-34` Step 2, `TD-39`, `TD-41`, `TD-47`, next — frontend
-   resilience/docs/ADRs/Linux baselines)**, and **Wave 5 (`TD-42`–`TD-44`,
-   optional deeper architecture & drift check — gated on fixing `TD-16`
-   first)**.
+   across 5 waves: **Waves 1–4 (`#129`–`#147`) are completed** (Wave 1
+   `#129`–`#134`, Wave 2 `#136`–`#137`, Wave 3 `#139`–`#142`, Wave 4
+   `#144`–`#147`); only optional **Wave 5 (`TD-42`–`TD-44`, deeper
+   architecture & cross-repo drift check)** remains — gated on diagnosing and
+   fixing live regression `TD-16` first.
 4. **HA Core compatibility & lower-priority hygiene (`S`–`M`):** `TD-12` (Home
    Assistant `2027.1` frontend/API compatibility review once `2027.1` ships;
    proactively monitored by `.github/workflows/ha-compat.yml`) and `TD-05`
@@ -79,13 +78,9 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | [`TD-12`](#td-12--home-assistant-20271-compatibility-review-frontend-state-model--skeleton-overlay) | HA Core / Frontend | Home Assistant `2027.1` review (`set hass()` state model, `ha-skeleton-overlay`, API deprecations) | `S`–`M` | Low–Medium | kraut-control `TD-40` counterpart |
 | [`TD-16`](#td-16--intensive-ventilation-cannot-be-switched-off-quick-modes-have-no-effect) | Protocol / Writes | **Bug:** intensive cannot be switched off ("expected off, unit reports on"); `Low` shown as active but the unit keeps running at 80 m³/h | `S` + `M` | Medium | user report 2026-12-28; **did not occur in `v6.0.2`** (regression window `v6.0.2..main`); `HW-13` suspected |
 | [`TD-17`](#td-17--side-by-side-functional-review-against-the-official-meltem-app) | Review / Protocol | Side-by-side functional review against the official Meltem app (every app function ↔ registers ↔ HA state ↔ cards) | `M` | Low–Medium | user proposal 2026-12-28; feeds `TD-16`, `TD-07`/`TD-11`, `HW-13` |
-| [`TD-34`](#td-34--enforce-canonical-linux-chromium-visual-regression-baselines-in-ci) | CI / Frontend Tests | Linux baselines Step 2 (`WP-1E2`: commit 29 Linux PNGs + retire `darwin` PNGs in Wave 4; Step 1 `WP-1E1` workflow/fonts/RPC with native `workflow_dispatch` `--ref <branch>` completed in `#134`) | `M` | Low | Alignment Wave 4 (`WP-1E2`; Step 1 `#134` done); kraut `TD-50` |
-| [`TD-39`](#td-39--adopt-confirmactioncontroller-strategy-fallbacks-ux-10-error-localization-and-controller-guards) | Frontend / WS | Adopt `ConfirmActionController` & RTL tabs, localized/Jinja2-safe `strategy.ts`, `UX-10` error localization (`ws_api`/`subscriptions`/`callHaService`), `SUPPORTED_CARD_LOCALES`, hardened `toast.ts`/controllers/`lazy_wrappers` | `M`–`L` | Low–Medium | Alignment Wave 4 (`WP-3A`); kraut `UX-10` |
-| [`TD-41`](#td-41--add-adrsmd-plans-lifecycle-markdownlint-hardening-and-pr-blocking-link-tests) | Docs / CI Governance | Add `ADRS.md` & `plans/README.md`, retire `#114` plans + fix `IDEAS.md` links, harden `.markdownlint-cli2.jsonc`, PR-blocking link/anchor/ADR tests + `docs_only_py` CI path, `hacs.json`/`bug_report.yml` | `M` | Low | Alignment Wave 4 (`WP-3C1`) |
 | [`TD-42`](#td-42--eliminate-any-in-tools-and-tighten-coordinatorclient-typing) | Python Quality | Eliminate all 72 AST `Any` in `tools/**/*.py`, remove `button.py:65` ignore, add `disabled_entities` to `CoordinatorClient.read_room` + test doubles (0 runtime `# type: ignore`) | `M` | Low | Alignment Wave 5a (`WP-4A`, gated on `TD-16`) |
 | [`TD-43`](#td-43--adopt-strenum-sorted-__all__-richer-i18npy-helpers-and-optional-logbookpy) | Backend / Quality | `StrEnum` for closed domain enums (lockstep `schemas.py`), sorted `__all__`, richer `i18n.py`, optional native `logbook.py`, frontend `Object.create(null)` hygiene | `M` | Low–Medium | Alignment Wave 5b (`WP-4B`, gated on `TD-16`) |
 | [`TD-44`](#td-44--decompose-coordinatorpy-package-style-and-add-cross-repo-drift-check) | Architecture / Tooling | Package-split 1,871-LOC `coordinator.py` (`coordinator/` facade preserving `conftest.py` patches) & add `tools/check_cross_repo_drift.py` | `L` | Medium | Alignment Wave 5b (`WP-4C`, gated on `TD-16`) |
-| [`TD-47`](#td-47--upgrade-agentsmd-and-run-documentation-freshness-audit) | Docs / Governance | Upgrade `AGENTS.md` (Repo Map, Invariants, Change Checklist, Comments) & fix `#114`–`#126` drift across `README`, `SECURITY`, `CONTROLS`, `DIAGNOSTICS`, `REMOVE_INTEGRATION`, `QUALITY_SCALE`, `FEATURE_INVENTORY` | `S` | Low | Alignment Wave 4 (`WP-3C2`) |
 
 ### UX Defects (`UX`)
 
@@ -547,37 +542,6 @@ Next step:
    turn findings into `TD`/`UX`/`HW` entries, and record parity gaps in
    `IDEAS.md`.
 
-### TD-34 — Enforce canonical Linux Chromium visual regression baselines in CI
-
-- **Priority:** high · **Effort:** `M` · **Risk:** Low · **Status:** open (Step 2 only) — Step 1 (`WP-1E1`, PR `#134`) completed; Step 2 (`WP-1E2`) scheduled for Alignment Wave 4 (counterpart: kraut-control `TD-50`)
-- **Evidence:** `vitest.browser.config.ts`, `frontend/tests/browser/__screenshots__/visual_regression.browser.test.ts/`, `.github/workflows/ci.yml`, `.github/workflows/update-visual-baselines.yml`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-04`, `A-23a`)
-
-Finding & next step:
-
-- **Step 1 (`WP-1E1`, PR `#134` — completed):** Added `.github/workflows/update-visual-baselines.yml` using GitHub Actions' native `workflow_dispatch` `--ref <branch>` selector (avoiding CodeQL `actions/cache-poisoning/poisonable-step` and `actions/untrusted-checkout/medium` alerts) with explicit `fonts-liberation fonts-noto-core`, added failure-diff artifact upload + pinned fonts to `ci.yml`, and added `isReducedMotionMode` RPC validation + `testTimeout: 15000` in `vitest.browser.config.ts`.
-- **Step 2 (`WP-1E2`, Wave 4 after `WP-3A` merges — remaining):** Dispatch `update-visual-baselines.yml` via `--ref <branch>` on `ubuntu-26.04`, commit all 29 canonical `*-chromium-linux.png` baselines, retire the 29 `*-chromium-darwin.png` files, and lock `vitest.browser.config.ts` (`exclude: process.platform === "linux" || updatingSnapshots ? [] : [VISUAL_REGRESSION_TEST]`) so Linux CI never skips visual tests.
-
-### TD-39 — Adopt `ConfirmActionController`, strategy fallbacks, `UX-10` error localization, and controller guards
-
-- **Priority:** high · **Effort:** `M`–`L` · **Risk:** Low–Medium · **Status:** open — Alignment Wave 4 (`WP-3A`, branch `feat/frontend-resilience-confirm-and-ux10`; counterpart: kraut-control `UX-10`)
-- **Evidence:** `custom_components/meltem_ventilation/frontend/{ws_api.py,subscriptions.py}`, `tools/sync_translations.py`, `frontend/src/{strategy.ts,errors.ts,toast.ts,registry.ts}`, `frontend/src/controllers/`, `frontend/src/cards/{shared.ts,lazy_wrappers.ts,cross_vent/cross-vent-card.ts}`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-10`, `A-18`, `A-21`, `A-23c`, `A-29`, `A-30`)
-
-Finding & next step:
-
-- Adopt `ConfirmActionController` (removing duplicate `EscapeController` confirm wiring in `cross-vent-card.ts`) & shared RTL `handleRovingTabKeydown()`, and add localized fallback error views, shape/bounds validation (`column_span` 1..4), and Jinja2/Markdown escaping in `strategy.ts`.
-- Resolve `UX-10` end to end: localize standard HA WS/core errors, add `language` + centralized `_send_ws_action_error` to the 3 admin WS commands in `ws_api.py`, localize `subscriptions.py:284` quota error and `callHaService` errors, emit `SUPPORTED_CARD_LOCALES` in `sync_translations.py` & wire into `cards/shared.ts:397`, and add 32-bit timer clamp, re-entrancy guard, and DE/EN aria-labels to `toast.ts`.
-- Harden `WidgetDataController` (`_gen` before `_teardown`, `adminChanged`, `refreshIfBoundaryExpired`), `IntervalController` (`_gen`/`_isHostConnected`/`_invoke`), `lazy_wrappers.ts` (`minHeight`, `aria-busy`, `aria-disabled`, card-scoped Retry `aria-label`), and `registry.ts` (`customElements` shape validation, shallow-copy, duplicate pruning).
-
-### TD-41 — Add `ADRS.md`, plans lifecycle, markdownlint hardening, and PR-blocking link tests
-
-- **Priority:** high · **Effort:** `M` · **Risk:** Low · **Status:** open — Alignment Wave 4 (`WP-3C1`, branch `docs/adrs-link-checks-and-ci-governance`)
-- **Evidence:** `.markdownlint-cli2.jsonc`, `hacs.json`, `.github/ISSUE_TEMPLATE/bug_report.yml`, `.github/workflows/{ci.yml,link-check.yml}`, `tools/{check_changed.py,ci_helpers.py}`, `docs/{DASHBOARD.md,SETUP.md}`, `docs/dev/{DEVELOPER.md,IDEAS.md,plans/}`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-09`, `A-22c`, `A-23d`, `A-35`, `A-36`)
-
-Finding & next step:
-
-- Add `docs/dev/ADRS.md` (distilling durable M3 `D1`–`D8`, 3-tab/2-subview UX, shared-tooling & scoped-token decisions) and `docs/dev/plans/README.md` (Remove-on-Ship, no `archive/` links); retire shipped `#114` plans + repoint all 6 links/refs in `docs/dev/IDEAS.md` (`L53,114,138,141,574,660`) & link `ADRS.md`/`plans/README.md` in `docs/dev/DEVELOPER.md`.
-- Harden `.markdownlint-cli2.jsonc`, remove 10 `-dark.webp` `<a>` wrappers in `docs/{DASHBOARD,SETUP}.md`, & document the 2 missing `options_flow.py` menu options (`building_physics` & `maintenance_settings`) in `docs/SETUP.md:67-86`; add `tests/tooling/test_docs_links.py` (relative links + GFM anchors with `assert len(md_files) >= 30` + ADR check); wire `docs_only_py` end-to-end across `check_changed.py`, `ci_helpers.py`, `ci.yml`, and tooling tests; widen `link-check.yml` to root `*.md`; align `hacs.json` (`hacs`, `render_readme`, NO `zip_release`) & `bug_report.yml`.
-
 ### TD-42 — Eliminate `Any` in `tools/` and tighten `CoordinatorClient` typing
 
 - **Priority:** medium · **Effort:** `M` · **Risk:** Low · **Status:** open — Alignment Wave 5a (`WP-4A`, optional, gated on `TD-16` fix, branch `refactor/tools-zero-any-and-protocols`)
@@ -605,16 +569,6 @@ Finding & next step:
 
 - Decompose `MeltemDataUpdateCoordinator` into a focused `coordinator/` package behind a thin `__init__.py` facade while preserving all Modbus lock/rate/register invariants and resolving `time`/`async_sleep`/`async_call_later`/`async_track_time_interval`/`async_notify_frontend_update` via the `coordinator` package facade (preserving `conftest.py` patch targets).
 - Add `tools/check_cross_repo_drift.py` enforcing parity on canonical pure-stdlib `tools/` modules, byte-identical headless TS controllers, and prefix-normalized M3 `tokens.ts` core.
-
-### TD-47 — Upgrade `AGENTS.md` and run documentation freshness audit
-
-- **Priority:** high · **Effort:** `S` · **Risk:** Low · **Status:** open — Alignment Wave 4 (`WP-3C2`, branch `docs/agents-upgrade-and-freshness-audit`)
-- **Evidence:** `AGENTS.md`, `README.md`, `SECURITY.md`, `docs/{CONTROLS.md,DIAGNOSTICS.md,REMOVE_INTEGRATION.md}`, `docs/dev/{INTEGRATION_QUALITY_SCALE.md,FEATURE_INVENTORY.md}`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-22b`, `A-31`)
-
-Finding & next step:
-
-- Upgrade `AGENTS.md` to kraut-control's structured Repo Map, numbered Invariants, Change Checklist, and Code Comments policy, adding the 5 missing backend modules and 2 missing services.
-- Fix verified `#114`–`#126` drift across `README.md`, `REMOVE_INTEGRATION.md`, `INTEGRATION_QUALITY_SCALE.md`, and `FEATURE_INVENTORY.md` (pre-`#114` snapshot stamp), and adopt `CONTROLS.md` setting-location map, `DIAGNOSTICS.md` symptom table, and `SECURITY.md` Out of Scope/`deploy_ha.py`/CodeQL/version-floor sections.
 
 ---
 

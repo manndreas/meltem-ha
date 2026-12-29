@@ -152,6 +152,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   all Meltem Lovelace cards so borders, selection states, dropdowns, and
   dividers remain clearly legible when Windows High Contrast Mode (Forced
   Colors) is enabled.
+- **Localized errors, resilient dashboard loading & keyboard navigation:**
+  Localized WebSocket, service, and dashboard strategy error messages in
+  German and English, added safe fallback dashboard views with
+  Jinja2/Markdown escaping, and hardened confirmation flows, RTL tab
+  keyboard navigation, lazy card placeholders, and live subscription
+  controllers.
 
 ### Removed
 
