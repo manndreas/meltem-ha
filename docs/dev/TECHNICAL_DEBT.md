@@ -18,7 +18,7 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 
 - **ID namespaces (strictly monotonic — never reuse retired IDs):**
   - `TD-xx` — Architecture, tooling, CI, protocol decoding, reverse-engineering
-    status, and review tasks *(next free: `TD-30`)*
+    status, and review tasks *(next free: `TD-45`)*
   - `UX-xx` — Verified user-facing UI/UX defects and layout polish *(next free:
     `UX-13`)*
   - *(Items migrated from the retired `docs/dev/TODO.md` note their former
@@ -48,10 +48,14 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 2. **App parity review (`M`, needs the user):** `TD-17` (side-by-side
    feature check against the official Meltem app; `H-15` checklist is ready in
    `LIVE_GATEWAY_TESTS.md`, best run together with the `TD-16` diagnosis).
-3. **Cross-repo alignment (`M` analysis):** `TD-18` (deep comparison with
-   kraut-control; parallel read-only subagents, then consolidated `TD`
-   entries in both repos, including porting the shipped Material 3 tokens and
-   primitives to kraut-control `#53`).
+3. **Cross-repo alignment execution (4 gated parallel rounds):**
+   [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md)
+   captures the verified `meltem-ha` ↔ `kraut-control` alignment analysis
+   (retiring `TD-18`) and splits follow-up work into 15 disjoint parallel work
+   packages: **Round 1 (`TD-30`–`TD-34`, immediate bugs/security/CI)**,
+   **Round 2 (`TD-35`–`TD-38`, static gates/tests/tooling)**, **Round 3
+   (`TD-39`–`TD-41`, frontend resilience/tooltips/docs)**, and **Round 4
+   (`TD-42`–`TD-44`, optional deeper architecture & shared-tooling cutover)**.
 4. **HA Core compatibility & lower-priority hygiene (`S`–`M`):** `TD-12` (Home
    Assistant `2027.1` frontend/API compatibility review once `2027.1` ships;
    proactively monitored by `.github/workflows/ha-compat.yml`) and `TD-05`
@@ -73,7 +77,21 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | [`TD-12`](#td-12--home-assistant-20271-compatibility-review-frontend-state-model--skeleton-overlay) | HA Core / Frontend | Home Assistant `2027.1` review (`set hass()` state model, `ha-skeleton-overlay`, API deprecations) | `S`–`M` | Low–Medium | kraut-control `TD-40` counterpart |
 | [`TD-16`](#td-16--intensive-ventilation-cannot-be-switched-off-quick-modes-have-no-effect) | Protocol / Writes | **Bug:** intensive cannot be switched off ("expected off, unit reports on"); `Low` shown as active but the unit keeps running at 80 m³/h | `S` + `M` | Medium | user report 2026-12-28; **did not occur in `v6.0.2`** (regression window `v6.0.2..main`); `HW-13` suspected |
 | [`TD-17`](#td-17--side-by-side-functional-review-against-the-official-meltem-app) | Review / Protocol | Side-by-side functional review against the official Meltem app (every app function ↔ registers ↔ HA state ↔ cards) | `M` | Low–Medium | user proposal 2026-12-28; feeds `TD-16`, `TD-07`/`TD-11`, `HW-13` |
-| [`TD-18`](#td-18--cross-repo-alignment-with-kraut-control-analysis-plan) | Cross-repo / Quality | Deep cross-repo alignment analysis with kraut-control (recent changes, code, tools, CI, tests, docs): bring both to the same high standard | `M` (analysis) + `L` (follow-ups) | Low (analysis) | user request 2026-12-28; plan only, not started; kraut-control `TD-47` |
+| [`TD-30`](#td-30--include-blueprints-in-release-zips-and-port-release-gate-hardening) | Release / CI | **Bug:** include PR `#126` `blueprints/` in release ZIPs, `check_changed`, & YAML checks + release-gate hardening | `S` | Low | Alignment Round 1 (`WP-1A`) |
+| [`TD-31`](#td-31--harden-dependabot-supply-chain-config-and-remediate-open-uvlock-advisories) | Security / Deps | Add 7-day Dependabot cooldown/commit-prefixes/action-grouping & remediate 5 open `orjson`/`pillow` `uv.lock` advisories | `S` | Low | Alignment Round 1 (`WP-1B`) |
+| [`TD-32`](#td-32--fix-event-loop-manifest-read-ws-msg_id-leak-panel-listener-leaks-and-teardown-guards) | Backend / Lifecycle | Fix blocking `issue_report.py` manifest read, WS `msg_id` quota leak, 4 leaked panel listeners, unload/cycle/downgrade guards | `S` | Low | Alignment Round 1 (`WP-1C`) |
+| [`TD-33`](#td-33--centralize-forced-colors-and-form-styles-for-m3-primitives-and-harden-screenshot-runner) | Frontend / Tooling | Centralize `@media (forced-colors: active)` & form styles in `tokens.ts`, update `UI_STYLE_GUIDE.md`, bind `capture_screenshots` to `127.0.0.1` + redacted logs | `S` | Low | Alignment Round 1 (`WP-1D`) |
+| [`TD-34`](#td-34--enforce-canonical-linux-chromium-visual-regression-baselines-in-ci) | CI / Frontend Tests | Generate canonical `ubuntu-26.04` visual regression baselines (stop silent Linux CI skip), upload failure diffs, validate browser RPC | `M` | Low | Alignment Round 1 (`WP-1E`); kraut `TD-50` |
+| [`TD-35`](#td-35--tighten-ruffmypy-static-gates-add-ast-purity-tests-and-unify-coercionpy-utc-helpers) | Python Quality | Add +7 Ruff rule sets, +5 Mypy error codes, AST purity tests for 19 HA-free modules, unify `coercion.py` UTC parsers | `S`–`M` | Low | Alignment Round 2 (`WP-2A`) |
+| [`TD-36`](#td-36--harden-python-test-coverage-isolation-anti-flake-and-code-hygiene) | Python Tests | Centralize `tmp_path` `config_dir`, close `time.monotonic`/`sleep` flakes, raise coverage gate (`precision=2`), canonical `FakeWsConnection`, dashboard snapshot, unify `test_code_hygiene.py` | `M` | Low | Alignment Round 2 (`WP-2B`) |
+| [`TD-37`](#td-37--converge-developer-tooling-_ha_deploy-ship_pr-check_changed-codegen-_atomic_io-makefile) | Developer Tooling | Add `--blueprints` & `.env`/redirect hardening to `_ha_deploy`, harden `ship_pr`, `check_changed`, `_atomic_io` (`lstat`), `_codegen`/i18n/WS-types, `Makefile` | `M` | Medium | Alignment Round 2 (`WP-2C`); shared-tooling prep |
+| [`TD-38`](#td-38--tighten-frontend-toolchain-vitest-coverage-gates-and-cssbuildcontrast-tests) | Frontend Tooling | Merge Biome/`tsconfig`/`package.json`/`build.mjs --check`, include `index.ts` & cards in Vitest 98% gates, harden `setup.ts`, `css_parity`, `build_pipeline`, `#e5e5e5`/`::placeholder` probes | `S` | Low | Alignment Round 2 (`WP-2D`) |
+| [`TD-39`](#td-39--adopt-confirmactioncontroller-strategy-fallbacks-ux-10-error-localization-and-controller-guards) | Frontend / WS | Adopt `ConfirmActionController` & RTL tabs, localized/Jinja2-safe `strategy.ts` fallbacks, localize HA/admin WS & `callHaService` errors (`UX-10`), harden `toast.ts`/controllers/`lazy_wrappers` | `M` | Low | Alignment Round 3 (`WP-3A`); kraut `UX-10` |
+| [`TD-40`](#td-40--solve-inter-card-tooltip-stacking-via-top-layer-popover-api) | Frontend / UX | Replace broken Shadow-DOM `:host(:has(...))` stacking with Top-Layer Popover API (`popover="manual"`) + rich-slot/RTL clamping | `M` | Medium | Alignment Round 3 (`WP-3B`); kraut `UX-13` |
+| [`TD-41`](#td-41--upgrade-agentsmd-run-doc-freshness-audit-add-adrsmd-and-pr-blocking-link-tests) | Docs / Governance | Upgrade `AGENTS.md`, fix `#114`–`#126` doc drift, add `ADRS.md` + CI check, harden `.markdownlint-cli2.jsonc`, `plans/README.md` cleanup, PR-blocking Markdown link/anchor tests + `docs_only_py` | `S` | Low | Alignment Round 3 (`WP-3C`) |
+| [`TD-42`](#td-42--eliminate-any-in-tools-and-tighten-coordinatorclient-typing) | Python Quality | Eliminate 72 AST `Any` in `tools/` via Protocols/`dict[str, object]`; add `disabled_entities` to `CoordinatorClient.read_room` (0 runtime `# type: ignore`) | `M` | Low | Alignment Round 4 (`WP-4A`, optional) |
+| [`TD-43`](#td-43--adopt-strenum-sorted-__all__-richer-i18npy-helpers-and-optional-logbookpy) | Backend / Quality | `StrEnum` for closed domain enums, sorted `__all__`, richer `i18n.py` formatters, optional native `logbook.py`, frontend `Object.create(null)` hygiene | `M` | Low | Alignment Round 4 (`WP-4B`, optional) |
+| [`TD-44`](#td-44--decompose-coordinatorpy-package-style-and-cut-over-shared-tooling-drift-check) | Architecture / Tooling | Package-split 1,871-LOC `coordinator.py` (`coordinator/` facade) & add cross-repo tooling drift check (or shared stdlib package cutover) | `L` | Medium | Alignment Round 4 (`WP-4C`, optional) |
 
 ### UX Defects (`UX`)
 
@@ -535,118 +553,158 @@ Next step:
    turn findings into `TD`/`UX`/`HW` entries, and record parity gaps in
    `IDEAS.md`.
 
-### TD-18 — Cross-repo alignment with kraut-control (analysis plan)
+### TD-30 — Include `blueprints/` in release ZIPs and port release-gate hardening
 
-- **Priority:** medium–high · **Effort:** `M` for the analysis (about 1 day of agent time + 1 review with the user), `L` for the follow-ups · **Risk:** Low (the analysis is read-only) · **Status:** open, **plan only, not started** (user request 2026-12-28; counterpart: kraut-control `TD-47`)
-- **Evidence:** both repos (`custom_components/`, `frontend/`, `tests/`, `frontend/tests/`, `tools/`, `Makefile`, `.github/workflows/`, `pyproject.toml`, `package.json`, `biome.json`, `docs/dev/`, `AGENTS.md`); earlier one-way alignments meltem-ha `#23`, `#64`, `#71` (kraut-control → meltem-ha); meltem-ha audit `#81`; kraut-control audit branch `refactor/full-codebase-audit` (Phases 1–8, **not merged into `main` yet**)
+- **Priority:** high · **Effort:** `S` · **Risk:** Low · **Status:** open — Alignment Round 1 (`WP-1A`, branch `fix/release-blueprints-and-gates`)
+- **Evidence:** `tools/release_helpers.py` (`_collect_archive_entries`, `wait_for_ci`, `SEMVER_TAG_RE`, `check_manifest_version`), `.github/workflows/release.yml`, `tools/check_changed.py` (`_HA_META_RE`), `tests/components/meltem_ventilation/test_metadata_and_translations.py` (`test_yaml_files_have_no_duplicate_keys`), [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-24`, `A-16`)
 
-Finding:
+Finding & next step:
 
-- User request: both repos were refactored and improved several times, but
-  mostly independently. Since the integrations are partly similar, many
-  learnings from one project very likely apply to the other but have not been
-  transferred. Goal: **both on the same high quality standard, tools working
-  alike.** Do a deep analysis of all recent changes, compare the code in
-  general, and find out what can be improved.
-- Size (2026-12-28, rough): meltem-ha about 22k lines of Python, 38k TS,
-  114k lines of tests, 278 commits (243 since 2026-10-01); kraut-control about
-  70k Python, 76k TS, 139k lines of tests, 202 commits. Same top-level layout
-  (Makefile targets, `tools/deploy_ha.py`, `ship_pr.py`, `check_changed.py`,
-  `sync_translations.py`, `generate_ws_types.py`, `capture_screenshots.py`,
-  `ci.yml`/`codeql.yml`/`release.yml`), but each repo has tools the other lacks
-  (meltem-ha: `release_helpers.py`, `ci_helpers.py`, `_atomic_io.py`,
-  `screenshots-debug`; kraut-control: `simulate_climate.py`, export-schema and
-  SVG generators, `ADRS.md`, backlog `archive/`).
-- Earlier alignments went only kraut-control → meltem-ha. Meltem-ha's later
-  audit (`#81`), test splits (`#102`/`#103`/`#105`), and tool hardening have
-  not flowed back.
-- Domain differences must be respected: meltem-ha is a Modbus device
-  integration (gateway safety, polling, write confirmation), kraut-control a
-  controller (pure `engine/`, `P0`–`P4`, multiple entries, irrigation). Every
-  finding needs a transferability verdict.
+- PR `#126` added four automation blueprints under `blueprints/automation/meltem_ventilation/`, but `tools/release_helpers.py:_collect_archive_entries` packages only `custom_components/` and `REQUIRED_TOP_LEVEL_FILES`, omitting `blueprints/` from release ZIPs. `tools/check_changed.py:_HA_META_RE` and `test_yaml_files_have_no_duplicate_keys` also omit `blueprints/`.
+- Include `blueprints/` in release archives, duplicate-YAML tests, and `_HA_META_RE`, and port kraut-control's release-gate hardening (`workflow_dispatch` ref guard, `git archive` on `RELEASE_SHA` in CI, `--paginate` + 30 s grace in `wait_for_ci`, strict SemVer regex, `hacs.json` name parity, `.pyd`/`.pyz`/cache excludes).
 
-Analysis plan (parallel, read-only subagents):
+### TD-31 — Harden Dependabot supply-chain config and remediate open `uv.lock` advisories
 
-1. **Phase 0 — Baseline (lead agent, `S`):** pin both `origin/main` SHAs.
-   Decide how to treat kraut-control's unmerged audit branch
-   (recommendation: merge it first or analyze it as the kraut-control
-   baseline, otherwise findings duplicate work already done). Build a change
-   inventory since the last alignment (`#71`) from the Conventional Commit
-   scopes, list existing cross-repo mentions in both backlogs, and fix the
-   output schema for all agents.
-2. **Phase 1 — Dimension analysis (parallel, one research agent per
-   dimension, each looks at both repos):**
-   1. Developer tooling: Makefile targets, hooks, `tools/*`, `pyproject.toml`,
-      `package.json`, ruff/mypy/biome configs, deploy/ship scripts.
-   2. CI/CD & release: workflows, release helpers, versioning, changelog and
-      release checklist, dependency pinning/overrides, CodeQL, hassfest/HACS.
-   3. HA backend architecture: config entries/subentries/flows, coordinator,
-      entity base classes, services, repairs, diagnostics, storage/migration,
-      translations, quality-scale docs.
-   4. Python code quality: typing strictness, error handling, logging,
-      hygiene tests, constants, module size, dead code.
-   5. Python tests: structure, fixtures, snapshots, speed, coverage gaps,
-      simulation/mock tools.
-   6. Frontend architecture: base card, controllers, lazy loading, WS
-      contract and type generation, i18n generation, errors/toasts, registry,
-      build pipeline.
-   7. Frontend primitives & style guide: `tokens.ts`, chrome helpers,
-      `UI_STYLE_GUIDE.md` section by section (align kraut-control `#53` with
-      the shipped Material 3 tokens and primitives in
-      [plans/ui-redesign-material3.md](plans/ui-redesign-material3.md)).
-   8. Frontend tests: Vitest, browser tests, CSS parity, contrast/a11y tests,
-      helpers.
-   9. Docs & process: README, user docs, `DEVELOPER.md`, `AGENTS.md`, backlog
-      formats (remove-on-ship vs. `archive/`, ADRs), plans.
-   10. **Learnings miners (2 agents, one per direction):** go through the
-       `fix`/`refactor` commits of one repo since `#71` and check whether the
-       other repo has the same bug class or lacks the improvement (e.g. race
-       guards, restart state, tooltip stacking, test splits).
-   11. Security & robustness: WS admin checks, input validation, secrets,
-       `SECURITY.md`, dependency advisories.
-3. **Output schema per finding:** dimension, title, state in meltem-ha, state
-   in kraut-control, better variant, direction (`M→K`, `K→M`, both to a new
-   standard), transferability (yes/partly/no + reason), benefit, effort, risk,
-   evidence (paths, commits). No edits, no commits.
-4. **Phase 2 — Verification (parallel verifier agents):** re-check the
-   evidence of every finding rated medium or higher, drop false positives,
-   merge duplicates across dimensions.
-5. **Phase 3 — Consolidation (lead agent):** one alignment matrix, prioritized;
-   review with the user; then create `TD` entries in both repos with
-   cross-references. Also evaluate whether shared tooling (shared dev package,
-   template, or a drift-check script) beats copy-sync for tools that should
-   stay identical.
-6. **Phase 4 (separate, later):** implement per item on feature branches.
+- **Priority:** high · **Effort:** `S` · **Risk:** Low · **Status:** open — Alignment Round 1 (`WP-1B`, branch `fix/dependabot-and-uv-advisories`)
+- **Evidence:** `.github/dependabot.yml`, `pyproject.toml`, `uv.lock`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-01`)
 
-Guardrails: read-only; exclude generated and vendored code (`bundle/`,
-`generated/`, `node_modules/`, `tmp/`, `uv.lock`, `package-lock.json`); fixed
-baseline SHAs; time-box per agent; findings must carry evidence. Suitable for
-a `run_workflow` fan-out (Phase 1 parallel → Phase 2 verification →
-consolidation).
+Finding & next step:
 
-Note (2026-12-28, shared developer tooling):
+- GitHub Dependabot currently flags 5 open pip advisories in `uv.lock`: 4 in `orjson==3.13.0` (1 critical, 2 high, 1 medium) and 1 in `pillow==13.0.0` (medium). `.github/dependabot.yml` also lacks a 7-day supply-chain cooldown, Conventional Commit prefixes (`chore(scope)`), and wildcard `github-actions` grouping.
+- Remediate the `orjson`/`pillow` advisories via `[tool.uv]` overrides/constraints or a patched Home Assistant bump, and port kraut-control's cooldown, commit-message, and `github-actions` grouping config (preserving meltem-ha's Modbus ignore rules).
 
-- One explicit expected outcome of Phase 3 is a decision on **maintaining the
-  developer tooling jointly** instead of drifting copies. Candidates:
-  `tools/check_changed` (`make check-changed`), the code-hygiene tests,
-  screenshot capture (`tools/capture_screenshots.py`), release and changelog
-  scripts, markdownlint/docs-lint configuration, and the shared CI building
-  blocks (including the scheduled HA beta/dev and link-check workflows shipped
-  in meltem-ha, kraut-control `TD-53`/`TD-56`).
-- Options to compare: a shared dev package (e.g. a small Python package or Git
-  submodule), a repository template (e.g. Copier) with periodic updates, or a
-  drift-check script that flags diverging copies in CI.
-- Also consider the other mirrored cross-repo items as alignment inputs:
-  kraut-control `TD-50` (visual regression, already shipped in meltem-ha),
-  kraut-control `TD-54`/`TD-57` (security & recorder footprint, already
-  shipped in meltem-ha), kraut-control `TD-55` (WCAG 2.2 AA accessibility
-  suite, already shipped in meltem-ha), and `IDEAS.md #26`/`#62` (shared design
-  tokens and primitives).
+### TD-32 — Fix event-loop manifest read, WS `msg_id` leak, panel listener leaks, and teardown guards
 
-Next step:
+- **Priority:** high · **Effort:** `S` · **Risk:** Low · **Status:** open — Alignment Round 1 (`WP-1C`, branch `fix/backend-lifecycle-and-ws-leaks`)
+- **Evidence:** `custom_components/meltem_ventilation/{__init__.py,migration.py,coordinator.py,units.py,diagnostics.py,issue_report.py}`, `custom_components/meltem_ventilation/frontend/{__init__.py,panel.py,subscriptions.py}`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-03`, `A-19`, `A-20`, `A-32`, `A-33`)
 
-- Decide on the kraut-control audit branch (merge first or include), then
-  start Phase 0/1.
+Finding & next step:
+
+- Warm `issue_report.py` `manifest.json` metadata at module import time instead of executing blocking disk I/O inside synchronous `@callback` WS handlers.
+- In `frontend/subscriptions.py:_send_initial`, unsubscribe any existing subscription sharing `msg_id` before overwriting `connection.subscriptions[msg_id]` (prevents orphaned listeners and per-connection quota leaks).
+- Set `coordinator._polling_stopped = True` before awaiting `self_test.async_shutdown()`, check it in `units.py:loaded_coordinator()`, guard `diagnostics.py` live Modbus probes against unloading entries, and replace `dataclasses.asdict()` with a cycle-safe deterministic walker.
+- Store and tear down all 4 frontend dispatcher/bus listener unsubs + pending `call_soon` handles on `EVENT_HOMEASSISTANT_STOP`, guard `_read_manifest_version` against `OSError`/`ValueError`, skip registering missing `_JS_FILE`, roll back `lovelace_data.dashboards` on panel failure, unwind partial platform setup via `entity_platform.async_get_platforms()`, and check tuple `(version, minor_version)` downgrades in `migration.py`.
+
+### TD-33 — Centralize Forced Colors and form styles for M3 primitives and harden screenshot runner
+
+- **Priority:** high · **Effort:** `S` · **Risk:** Low · **Status:** open — Alignment Round 1 (`WP-1D`, branch `fix/m3-forced-colors-and-screenshots-security`)
+- **Evidence:** `frontend/src/styles/tokens.ts`, `frontend/src/cards/{climate_chart/climate-chart-styles.ts,cross_vent/cross-vent-styles.ts,unit_settings/unit-settings-styles.ts}`, `docs/dev/UI_STYLE_GUIDE.md`, `tools/_screenshots/seeding.py`, `tools/capture_screenshots.py`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-25`, `A-22a`, `A-12d`, `A-05`)
+
+Finding & next step:
+
+- Shipped borderless Material 3 primitives rely on tonal fills and inset `box-shadow` with zero `@media (forced-colors: active)` rules in `tokens.ts`, degrading Windows High Contrast Mode. Centralize `forced-colors` fallbacks and shared form/select/divider primitives (`MV_SELECT_STYLES`, `.mv-divider-list`) in `tokens.ts`, and update `UI_STYLE_GUIDE.md` (Forced Colors, DIN 5008, `dir="ltr"` plot rule, fix stale tooltip `::after` text at L557).
+- Bind ephemeral demo Home Assistant explicitly to `server_host: 127.0.0.1` in `tools/_screenshots/seeding.py`, and add `_validate_base_url`, `_redact_secrets`, and `O_NOFOLLOW`/64 KiB bounded log reading to `tools/capture_screenshots.py`.
+
+### TD-34 — Enforce canonical Linux Chromium visual regression baselines in CI
+
+- **Priority:** high · **Effort:** `M` · **Risk:** Low · **Status:** open — Alignment Round 1 (`WP-1E`, branch `ci/visual-regression-linux-baselines`; counterpart: kraut-control `TD-50`)
+- **Evidence:** `vitest.browser.config.ts`, `frontend/tests/browser/__screenshots__/visual_regression.browser.test.ts/`, `.github/workflows/ci.yml`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-04`, `A-23a`)
+
+Finding & next step:
+
+- All 29 committed visual regression baselines are macOS-only (`*-chromium-darwin.png`), so `ubuntu-26.04` CI silently skips `visual_regression.browser.test.ts` and uploads no failure diffs.
+- Add a `workflow_dispatch` Linux baseline generator on `ubuntu-26.04`, commit canonical `*-linux.png` baselines, prevent silent Linux CI skips, upload diff artifacts on failure in `ci.yml`, and validate `setReducedMotion` RPC arguments + set `testTimeout: 15000` in `vitest.browser.config.ts`.
+
+### TD-35 — Tighten Ruff/Mypy static gates, add AST purity tests, and unify `coercion.py` UTC helpers
+
+- **Priority:** high · **Effort:** `S`–`M` · **Risk:** Low · **Status:** open — Alignment Round 2 (`WP-2A`, branch `refactor/strict-ruff-mypy-and-purity`)
+- **Evidence:** `pyproject.toml`, `custom_components/meltem_ventilation/{coercion.py,cumulative_diagnostics.py,filter_maintenance.py,self_test.py,coordinator.py}`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-26`, `A-27`, `A-07`)
+
+Finding & next step:
+
+- Enable kraut-control's +7 Ruff rule sets (`C4`, `PLE`, `PLW`, `RUF006`, `RUF022`, `SLOT`, `W`) and +5 Mypy error codes (`deprecated`, `exhaustive-match`, `redundant-self`, `unimported-reveal`, `unused-awaitable`), remove `yaml.*` override, and fix the verified hits (using named methods for `coordinator.py` `PLW0108` lambdas to keep monkeypatching intact).
+- Add AST import-boundary & purity tests guarding all 19 HA-free backend modules, and centralize the 3 duplicated ISO/UTC parsers into `coercion.py` (with `OverflowError` and `utcoffset() is None` guards).
+
+### TD-36 — Harden Python test coverage, isolation, anti-flake, and code hygiene
+
+- **Priority:** high · **Effort:** `M` · **Risk:** Low · **Status:** open — Alignment Round 2 (`WP-2B`, branch `test/python-coverage-antiflake-and-hygiene`)
+- **Evidence:** `pyproject.toml`, `.gitignore`, `.gitattributes`, `tests/test_code_hygiene.py`, `tests/components/meltem_ventilation/{conftest.py,_frontend_helpers.py,test_snapshots.py,test_coordinator_writes.py,test_rtu_tcp_protocol.py}`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-08`, `A-11`, `A-12a`, `A-12b`, `A-13`, `A-22d`, `A-23b`)
+
+Finding & next step:
+
+- Isolate `hass.config.config_dir` to `tmp_path` centrally in `conftest.py` and gitignore `tests/testing_config/`.
+- Eliminate the remaining 4 global `time.monotonic` patches, 8 wall-clock monotonic assertions, and wall-clock `asyncio.sleep` waits; enrich `FakeWsConnection` with `send_error()` (deleting 6 duplicates); add a Syrupy dashboard snapshot and uncollapse `*.ambr` diffs in `.gitattributes`.
+- Close the 99.24% branch-coverage drift (`diagnostics.py`, `button.py`, `coordinator.py`), raise `fail_under` with `precision = 2`, track `tools/` coverage, and merge kraut-control's expanded hygiene rules, `EXCLUDED_DIRS` existence assertions, and ReDoS guard into `tests/test_code_hygiene.py` (excluding false-positive rules for Meltem `(#2)` and `(M6)`).
+
+### TD-37 — Converge developer tooling (`_ha_deploy`, `ship_pr`, `check_changed`, codegen, `_atomic_io`, `Makefile`)
+
+- **Priority:** medium–high · **Effort:** `M` · **Risk:** Medium · **Status:** open — Alignment Round 2 (`WP-2C`, branch `refactor/tooling-hardening-and-deploy`; prepares Tier-1 shared stdlib package cutover)
+- **Evidence:** `tools/{deploy_ha.py,_ha_deploy/*,ship_pr.py,check_changed.py,_atomic_io.py,generate_ws_types.py,sync_translations.py}`, `Makefile`, `.env.example`, `.github/workflows/ci.yml`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-02`, `A-16`, `A-17`, `A-18`, `A-22d`, `A-34`)
+
+Finding & next step:
+
+- Add `--blueprints` deploy support, hardened `.env` loading (`O_NOFOLLOW`/`S_IWOTH`/1 MiB/control chars), `MAX_COMPRESSION_RATIO=100.0`, redirect ANSI/Bearer scrubbing, random-hex backups, and cleartext `http://` warning to `tools/_ha_deploy/` and `.env.example`.
+- Port kraut-control's `ship_pr.py` hardening (timeouts, `GH_PROMPT_DISABLED`, rebase/conflict checks, `gh` rc=4), `check_changed.py` hardening (`.github/actions/`, `core.quotepath=false`, `O_NOFOLLOW`, dynamic fences, single-pass `ci.yml`), `lstat` symlink checks in `_atomic_io.py`, shared `_codegen.py` + `Annotated`/`Record`-key/union-dedup in `generate_ws_types.py` + `SUPPORTED_CARD_LOCALES`/BOM/CRLF/NaN/prototype guards in `sync_translations.py`, `tools/__init__.py`, and hardened `Makefile` (`.DEFAULT_GOAL`, atomic `FORCE=1` `install-hooks`, direct `./node_modules/.bin/*`, `*_ARGS`).
+
+### TD-38 — Tighten frontend toolchain, Vitest coverage gates, and CSS/build/contrast tests
+
+- **Priority:** high · **Effort:** `S` · **Risk:** Low · **Status:** open — Alignment Round 2 (`WP-2D`, branch `chore/frontend-toolchain-and-coverage-gates`)
+- **Evidence:** `biome.json`, `tsconfig.json`, `package.json`, `frontend/build.mjs`, `vitest.config.ts`, `frontend/tests/{setup.ts,helpers/*,css_parity.test.ts,build_pipeline.test.ts,browser/a11y_contrast.browser.test.ts}`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-12c`, `A-15`, `A-23a`, `A-28`)
+
+Finding & next step:
+
+- Enable Biome `noNonNullAssertion: error` (overridden in `frontend/tests/**`), `noSkippedTests`, `noUnusedFunctionParameters/PrivateClassMembers`; add `noImplicitReturns`/`noUncheckedSideEffectImports` to `tsconfig.json`; add `license`/`engines.node` to `package.json`; stage `build.mjs --check` in `os.tmpdir()` with `emptyDirs` checks.
+- Include `frontend/src/index.ts` and `*-card`/`*-styles.ts` in Vitest 98% aggregate + ≥90–96% `perFile` coverage gates (`testTimeout: 30000`), isolate `setup.ts` teardown via `runStep()`, adopt browser-safe `createMockHass`, add HA Core `#e5e5e5` & `::placeholder` contrast probes, orphaned `*-styles.ts` check in `css_parity.test.ts`, and ReDoS/CWD checks in `build_pipeline.test.ts`.
+
+### TD-39 — Adopt `ConfirmActionController`, strategy fallbacks, `UX-10` error localization, and controller guards
+
+- **Priority:** high · **Effort:** `M` · **Risk:** Low · **Status:** open — Alignment Round 3 (`WP-3A`, branch `feat/frontend-resilience-confirm-and-ux10`; counterpart: kraut-control `UX-10`)
+- **Evidence:** `custom_components/meltem_ventilation/frontend/ws_api.py`, `frontend/src/{strategy.ts,errors.ts,toast.ts,registry.ts}`, `frontend/src/controllers/`, `frontend/src/cards/{shared.ts,lazy_wrappers.ts}`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-10`, `A-21`, `A-23c`, `A-29`, `A-30`)
+
+Finding & next step:
+
+- Adopt `ConfirmActionController` & shared RTL `handleRovingTabKeydown()`, and add localized fallback error views, shape/bounds validation (`column_span` 1..4), and Jinja2/Markdown escaping in `strategy.ts`.
+- Resolve `UX-10` end to end: localize standard HA WS/core errors, add `language` + centralized `_send_ws_action_error` to the 3 admin WS commands in `ws_api.py`, localize `callHaService` errors, and add 32-bit timer clamp, re-entrancy guard, and DE/EN aria-labels to `toast.ts`.
+- Harden `WidgetDataController` (`_gen` before `_teardown`), `IntervalController` (`_gen`/`_isHostConnected`/`_invoke`), `lazy_wrappers.ts` (`minHeight`, `aria-busy`, `aria-disabled` Retry), and `registry.ts` duplicate pruning.
+
+### TD-40 — Solve inter-card tooltip stacking via Top-Layer Popover API
+
+- **Priority:** high · **Effort:** `M` · **Risk:** Medium · **Status:** open — Alignment Round 3 (`WP-3B`, branch `fix/tooltip-popover-top-layer`; counterpart: kraut-control `UX-13`)
+- **Evidence:** `frontend/src/components/tooltip.ts`, `frontend/src/styles/tokens.ts` (L226), [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-06`)
+
+Finding & next step:
+
+- `:host(:has(mv-tooltip[data-open]))` in `tokens.ts` cannot pierce Shadow DOM, leaving `<mv-tooltip>` bubbles clipped behind later sibling cards (`container-type: inline-size` stacking contexts).
+- Migrate `<mv-tooltip>` to the browser Top-Layer Popover API (`popover="manual"` + `showPopover()`/`hidePopover()` with graceful fallback for `happy-dom`), preserve the genuine 24×24 DOM hitbox, `visualViewport` clamping, and `@starting-style` transitions, and add rich-slot mode + RTL-first horizontal clamping.
+
+### TD-41 — Upgrade `AGENTS.md`, run doc freshness audit, add `ADRS.md`, and PR-blocking link tests
+
+- **Priority:** high · **Effort:** `S` · **Risk:** Low · **Status:** open — Alignment Round 3 (`WP-3C`, branch `docs/governance-adrs-and-freshness`)
+- **Evidence:** `AGENTS.md`, `README.md`, `SECURITY.md`, `.markdownlint-cli2.jsonc`, `hacs.json`, `.github/ISSUE_TEMPLATE/bug_report.yml`, `.github/workflows/link-check.yml`, `docs/*.md`, `docs/dev/{INTEGRATION_QUALITY_SCALE.md,FEATURE_INVENTORY.md,plans/}`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-09`, `A-22b`, `A-22c`, `A-23d`, `A-31`, `A-35`, `A-36`)
+
+Finding & next step:
+
+- Upgrade `AGENTS.md` to kraut-control's structured Repo Map, numbered Invariants, Change Checklist, and Code Comments policy, adding the 5 missing backend modules and 2 missing services.
+- Fix verified `#114`–`#126` doc drift (`README.md`, `SETUP.md`, `REMOVE_INTEGRATION.md`, `INTEGRATION_QUALITY_SCALE.md`, `FEATURE_INVENTORY.md`), adopt `CONTROLS.md` setting-location map, `DIAGNOSTICS.md` symptom table, and `SECURITY.md` Out of Scope/`deploy_ha.py`/CodeQL/version-floor sections.
+- Add `docs/dev/ADRS.md` with CI ADR integrity check, harden `.markdownlint-cli2.jsonc` & remove `-dark.webp` `<a>` wrappers, add `docs/dev/plans/README.md` & retire shipped `#114` artifacts, add PR-blocking relative Markdown link & GFM anchor pytest + `docs_only_py` CI path, widen `link-check.yml` to root `*.md`, and align `hacs.json`/`bug_report.yml`.
+
+### TD-42 — Eliminate `Any` in `tools/` and tighten `CoordinatorClient` typing
+
+- **Priority:** medium · **Effort:** `M` · **Risk:** Low · **Status:** open — Alignment Round 4 (`WP-4A`, optional, branch `refactor/tools-zero-any-and-protocols`)
+- **Evidence:** `tools/*.py` (72 AST `Any`), `custom_components/meltem_ventilation/{models.py:520,coordinator.py:1567,button.py:65}`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-37`)
+
+Finding & next step:
+
+- Replace all 72 AST `Any` references in `tools/` with `dict[str, object]` and narrow structural Protocols (e.g. Playwright Protocols in `capture_screenshots.py`), and add `disabled_entities: frozenset[str] = frozenset()` to `CoordinatorClient.read_room` to eliminate the runtime `inspect.signature` + `# type: ignore[call-arg]` workaround.
+
+### TD-43 — Adopt `StrEnum`, sorted `__all__`, richer `i18n.py` helpers, and optional `logbook.py`
+
+- **Priority:** medium · **Effort:** `M` · **Risk:** Low · **Status:** open — Alignment Round 4 (`WP-4B`, optional, branch `refactor/strenum-i18n-and-logbook`)
+- **Evidence:** `custom_components/meltem_ventilation/{const.py,models.py,i18n.py}`, `frontend/src/`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-38`, `A-39`)
+
+Finding & next step:
+
+- Migrate closed domain string sets (`OperationMode`, `PresetMode`, `WriteStatus`, `DiagnosticSensorKey`) to `StrEnum`, declare sorted `__all__` on public facades, adopt kraut-control's `i18n.py` numeric/unit helpers (`t_or`, `format_number`, `format_unit`), optionally add native `logbook.py` descriptions for Modbus write/override/self-test events, and add `Object.create(null)` lookup hygiene in frontend maps.
+
+### TD-44 — Decompose `coordinator.py` package-style and cut over shared tooling drift check
+
+- **Priority:** medium · **Effort:** `L` · **Risk:** Medium · **Status:** open — Alignment Round 4 (`WP-4C`, optional, branch `refactor/coordinator-package-split`)
+- **Evidence:** `custom_components/meltem_ventilation/coordinator.py` (1,871 LOC / 114 methods), `tools/`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-39`, Section 1.1)
+
+Finding & next step:
+
+- Decompose `MeltemDataUpdateCoordinator` into a focused `coordinator/` package behind a thin `__init__.py` facade while preserving all Modbus lock/rate/register invariants.
+- Add the lightweight cross-repo tooling drift-check script (or complete the cutover to a SHA-pinned pure-stdlib `ha-integration-devtools` package once `kraut-control` Wave K2 converges on the same module signatures).
 
 ---
 
