@@ -82,8 +82,9 @@ from .ventilation_concept import (
     MIN_LIVING_AREA_M2,
     MIN_PLANNER_AIRFLOW_M3H,
     MIN_ROOM_VOLUME_M3,
+    DinInsulationLevel,
     VentilationConceptConfig,
-    validate_planner_levels,
+    validate_ventilation_concept_config,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -279,7 +280,7 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
         concept = VentilationConceptConfig.from_options(self.config_entry.options)
         errors: dict[str, str] = {}
         suggested_living_area: float | None = concept.living_area_m2
-        selected_insulation: str = concept.insulation_level
+        selected_insulation: DinInsulationLevel = concept.insulation_level
         suggested_planner: dict[str, float | None] = {
             CONF_PLANNER_MOISTURE_PROTECTION: concept.planner_moisture_protection_m3h,
             CONF_PLANNER_REDUCED: concept.planner_reduced_m3h,
@@ -290,19 +291,24 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
         if user_input is not None:
             raw_area = user_input.get(CONF_LIVING_AREA_M2)
             suggested_living_area = float(raw_area) if raw_area is not None else None
-            selected_insulation = str(user_input[CONF_DIN_INSULATION_LEVEL])
+            selected_insulation = (
+                "low" if str(user_input[CONF_DIN_INSULATION_LEVEL]) == "low" else "high"
+            )
             raw_planner = user_input.get(_SECTION_PLANNER_OVERRIDES)
             planner_input = raw_planner if isinstance(raw_planner, dict) else {}
             for key in _PLANNER_OPTION_KEYS:
                 raw_level = planner_input.get(key)
                 suggested_planner[key] = float(raw_level) if raw_level is not None else None
 
-            validation_error = validate_planner_levels(
-                moisture_protection=suggested_planner[CONF_PLANNER_MOISTURE_PROTECTION],
-                reduced=suggested_planner[CONF_PLANNER_REDUCED],
-                nominal=suggested_planner[CONF_PLANNER_NOMINAL],
-                intensive=suggested_planner[CONF_PLANNER_INTENSIVE],
+            candidate_config = VentilationConceptConfig(
+                living_area_m2=suggested_living_area,
+                insulation_level=selected_insulation,
+                planner_moisture_protection_m3h=suggested_planner[CONF_PLANNER_MOISTURE_PROTECTION],
+                planner_reduced_m3h=suggested_planner[CONF_PLANNER_REDUCED],
+                planner_nominal_m3h=suggested_planner[CONF_PLANNER_NOMINAL],
+                planner_intensive_m3h=suggested_planner[CONF_PLANNER_INTENSIVE],
             )
+            validation_error = validate_ventilation_concept_config(candidate_config)
             if validation_error is not None:
                 errors["base"] = validation_error
             else:
@@ -325,6 +331,9 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
                 for key in _PLANNER_OPTION_KEYS
             }
         )
+        planner_collapsed = not errors and not any(
+            v is not None for v in suggested_planner.values()
+        )
         return self.async_show_form(
             step_id="dwelling_concept",
             data_schema=vol.Schema(
@@ -336,9 +345,9 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
                         CONF_DIN_INSULATION_LEVEL,
                         default=selected_insulation,
                     ): _DIN_INSULATION_LEVEL_SELECTOR,
-                    vol.Optional(_SECTION_PLANNER_OVERRIDES): data_entry_flow.section(
+                    vol.Required(_SECTION_PLANNER_OVERRIDES): data_entry_flow.section(
                         planner_schema,
-                        {"collapsed": True},
+                        {"collapsed": planner_collapsed},
                     ),
                 }
             ),

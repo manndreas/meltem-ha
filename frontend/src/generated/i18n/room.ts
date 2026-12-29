@@ -45,14 +45,17 @@ export const ROOM_CARD_I18N = {
     "measured_actual_summary": "Measured: {value}",
     "retry_write": "Retry",
     "dew_point_label": "Dew point {value}",
+    "dew_point_short": "DP {value}",
     "mold_risk_elevated": "Elevated moisture",
-    "mold_risk_high": "Mold risk (est.)",
-    "mold_risk_tooltip_extract": "Estimate from extract air ({rh}, dew point {dew_point}) — consider increasing ventilation.",
-    "mold_risk_tooltip_surface": "Estimate at cold surface ({surface_rh} surface RH, margin {margin} K to dew point {dew_point}) — consider increasing ventilation.",
-    "mold_risk_tooltip_stopped": "Extract fan is stopped; reading may not reflect current room air.",
-    "mold_risk_disclaimer": "Orientation estimate only — actual risk depends on the coldest wall surface.",
+    "mold_risk_high": "Mold risk",
+    "mold_risk_stopped_suffix": "{label} · fan off",
+    "mold_risk_tooltip_extract": "Extract air {rh} (dew point {dew_point}) — orientation only, consider more ventilation.",
+    "mold_risk_tooltip_surface": "Cold surface ~{surface_rh} RH ({margin} °C above dew point {dew_point}) — orientation only, raise ventilation.",
+    "mold_risk_tooltip_stopped": "Fan is stopped — reading may lag behind room air.",
+    "mold_risk_disclaimer": "Orientation only — actual risk depends on the coldest wall surface.",
+    "air_change_rate_heading": "ACH",
     "air_change_rate_label": "{rate} h⁻¹",
-    "air_change_rate_tooltip": "Estimated air change rate ({rate} h⁻¹ for {volume} m³ room volume)."
+    "air_change_rate_tooltip": "Air change rate ({rate} h⁻¹ for {volume} m³ room volume)."
   },
   "de": {
     "power_on_restore": "Lüftung einschalten ({value} m³/h)",
@@ -94,14 +97,17 @@ export const ROOM_CARD_I18N = {
     "measured_actual_summary": "Ist-Wert: {value}",
     "retry_write": "Erneut versuchen",
     "dew_point_label": "Taupunkt {value}",
+    "dew_point_short": "TP {value}",
     "mold_risk_elevated": "Erhöhte Feuchte",
-    "mold_risk_high": "Schimmelrisiko (Schätzung)",
-    "mold_risk_tooltip_extract": "Schätzung aus Abluft ({rh}, Taupunkt {dew_point}) – Lüftung ggf. erhöhen.",
-    "mold_risk_tooltip_surface": "Schätzung an kalter Oberfläche ({surface_rh} Oberflächen-rF, Abstand {margin} K zum Taupunkt {dew_point}) – Lüftung ggf. erhöhen.",
-    "mold_risk_tooltip_stopped": "Abluftlüfter steht; Messwert spiegelt die aktuelle Raumluft ggf. nicht wider.",
-    "mold_risk_disclaimer": "Nur Orientierungsschätzung – das reale Risiko hängt von der kältesten Wandoberfläche ab.",
+    "mold_risk_high": "Schimmelrisiko",
+    "mold_risk_stopped_suffix": "{label} · Lüfter aus",
+    "mold_risk_tooltip_extract": "Abluft {rh} (Taupunkt {dew_point}) – nur Orientierung, Lüftung ggf. erhöhen.",
+    "mold_risk_tooltip_surface": "Kalte Wand ~{surface_rh} rF ({margin} °C über Taupunkt {dew_point}) – nur Orientierung, Lüftung erhöhen.",
+    "mold_risk_tooltip_stopped": "Lüfter steht – Messwert kann verzögert sein.",
+    "mold_risk_disclaimer": "Nur zur Orientierung – das reale Risiko hängt von der kältesten Wandoberfläche ab.",
+    "air_change_rate_heading": "Luftwechsel",
     "air_change_rate_label": "{rate} h⁻¹",
-    "air_change_rate_tooltip": "Geschätzte Luftwechselrate ({rate} h⁻¹ bei {volume} m³ Raumvolumen)."
+    "air_change_rate_tooltip": "Luftwechselrate ({rate} h⁻¹ bei {volume} m³ Raumvolumen)."
   }
 } as const;
 export type RoomCardI18nKey = keyof typeof ROOM_CARD_I18N.en;

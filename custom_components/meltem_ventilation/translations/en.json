@@ -233,7 +233,7 @@
       },
       "room_physics": {
         "title": "Room volumes & surface temperature sensors",
-        "description": "Configure room volumes (for air change rate estimation) and optional cold-surface temperature sensors (for refined mold risk estimation). Leave a field empty to disable it for that room.",
+        "description": "Configure room volumes (for air change rate estimation, e.g. area × ceiling height, 20 m² × 2.5 m = 50 m³) and optional cold-surface temperature sensors (for refined mold risk estimation). Leave a field empty to disable it for that room.",
         "data": {
           "volume_slave_2": "{slave_2_name} — Room volume",
           "surface_slave_2": "{slave_2_name} — Cold surface temperature sensor",
@@ -403,7 +403,7 @@
     },
     "filter_check_recommended": {
       "name": "Filter check recommended",
-      "description": "Triggers when one or more selected Meltem units (by device, area, or “Filter check recommended” entity) recommend an intermediate filter inspection.",
+      "description": "Triggers when one or more selected Meltem units (by device, area, or “Filter check recommended” entity) recommend an intermediate filter inspection. Note: the diagnostic “Filter check recommended” binary sensor is disabled by default and must be enabled on each targeted unit.",
       "fields": {
         "behavior": {
           "name": "Trigger when"
@@ -429,7 +429,7 @@
     },
     "filter_check_recommended": {
       "name": "Filter check recommended",
-      "description": "Checks whether one or more selected Meltem units (by device, area, or “Filter check recommended” entity) recommend an intermediate filter inspection.",
+      "description": "Checks whether one or more selected Meltem units (by device, area, or “Filter check recommended” entity) recommend an intermediate filter inspection. Note: the diagnostic “Filter check recommended” binary sensor is disabled by default and must be enabled on each targeted unit.",
       "fields": {
         "behavior": {
           "name": "Condition passes if"
@@ -812,32 +812,6 @@
           "description": "Meltem unit whose filter inspection reminder should be acknowledged (YAML calls also accept a unit name or unit key)."
         }
       }
-    },
-    "log_filter_change": {
-      "name": "Log filter change",
-      "description": "Records a filter replacement in the unit's maintenance history or annotates the most recent entry with an article number and note.",
-      "fields": {
-        "unit": {
-          "name": "Unit",
-          "description": "Meltem unit for which to record the filter change (YAML calls also accept a unit name or unit key)."
-        },
-        "changed_at": {
-          "name": "Changed at",
-          "description": "Optional ISO-8601 date or timestamp of the filter change (defaults to the current time)."
-        },
-        "article_number": {
-          "name": "Article number",
-          "description": "Optional Meltem filter article number (e.g. 200335 or 200095)."
-        },
-        "note": {
-          "name": "Note",
-          "description": "Optional short note about the filter change (at most 200 characters)."
-        },
-        "annotate_latest": {
-          "name": "Annotate latest entry",
-          "description": "Update the article number and note of the most recent history entry instead of adding a new entry."
-        }
-      }
     }
   },
   "exceptions": {
@@ -882,9 +856,6 @@
     },
     "self_test_already_running": {
       "message": "A unit self-test is already running for this gateway. Wait for it to finish or cancel it first."
-    },
-    "invalid_changed_at": {
-      "message": "Invalid filter change date or timestamp: {value}. Use an ISO-8601 date or datetime."
     }
   },
   "issues": {

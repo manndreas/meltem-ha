@@ -231,9 +231,6 @@
     "export_dashboard_config": {
       "service": "mdi:file-export-outline"
     },
-    "log_filter_change": {
-      "service": "mdi:clipboard-check-outline"
-    },
     "run_self_test": {
       "service": "mdi:check-decagram-outline"
     },

@@ -803,8 +803,6 @@ function makeExpandedFilterMaintenancePayload() {
         check_acknowledged: false,
         heating_season_hint: true,
         last_changed_at: "2026-06-15T10:00:00+00:00",
-        last_change_source: "auto_detected",
-        last_change_article_number: "200335 + 200267",
         last_change_entity_id: "sensor.living_last_change",
         operating_hours: 1940,
         fan_motor_hours: 1850,
@@ -813,11 +811,13 @@ function makeExpandedFilterMaintenancePayload() {
         history: [
           makeFilterHistoryEntry({
             changed_at: "2026-06-15T10:00:00+00:00",
-            source: "auto_detected",
             previous_remaining_days: 12,
             new_remaining_days: 365,
-            article_number: "200335 + 200267",
-            note: "Beide Filter getauscht",
+          }),
+          makeFilterHistoryEntry({
+            changed_at: "2025-06-10T09:00:00+00:00",
+            previous_remaining_days: 5,
+            new_remaining_days: 365,
           }),
         ],
         navigation_path: "room-slave-2",
@@ -991,7 +991,19 @@ function buildAllNineCardSpecs(): readonly CardAuditSpec[] {
         show_header: true,
         room_navigation_enabled: true,
       },
-      makeHass: () => makeBrowserHass(makeBrowserMatrixPayload()),
+      makeHass: () => {
+        const base = makeBrowserMatrixPayload();
+        return makeBrowserHass({
+          ...base,
+          units: base.units.map((u) =>
+            u.key === "slave_2"
+              ? { ...u, dew_point_extract_air: 12.1 }
+              : u.key === "slave_4"
+                ? { ...u, dew_point_extract_air: 15.8, mold_risk: "elevated" as const }
+                : u,
+          ),
+        });
+      },
       waitForSelector: ".cm-row",
     },
     {
@@ -1391,20 +1403,16 @@ function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
         room_navigation_enabled: true,
       },
       makeHass: () => makeBrowserHass(makeExpandedFilterMaintenancePayload()),
-      waitForSelector: ".fm-check-callout",
+      waitForSelector: ".fm-check-strip",
       afterMount: async (card) => {
         const root = requireShadowRoot(card, "filter_maintenance_expanded");
-        const historyDetails = queryRequired<HTMLDetailsElement>(
+        const historyToggle = queryRequired<HTMLButtonElement>(
           root,
-          "details.fm-row-history",
+          "button.fm-history-toggle",
           "filter_maintenance_expanded",
         );
-        if (!historyDetails.open) {
-          queryRequired<HTMLElement>(
-            historyDetails,
-            "summary.fm-row-history-summary",
-            "filter_maintenance_expanded",
-          ).click();
+        if (historyToggle.getAttribute("aria-expanded") !== "true") {
+          historyToggle.click();
           await card.updateComplete;
         }
         const guideDetails = queryRequired<HTMLDetailsElement>(
@@ -1420,11 +1428,15 @@ function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
           ).click();
           await card.updateComplete;
         }
-        expect(historyDetails.open).toBe(true);
+        expect(historyToggle.getAttribute("aria-expanded")).toBe("true");
+        expect(root.querySelector(".fm-history-panel")).not.toBeNull();
         expect(guideDetails.open).toBe(true);
         expect(root.querySelector(".fm-season-tip")).not.toBeNull();
         expect(root.querySelector(".fm-ack-btn")).not.toBeNull();
-        expect(root.querySelector("form.fm-log-form")).not.toBeNull();
+        expect(root.querySelector("form.fm-log-form")).toBeNull();
+        expect(root.querySelector('.fm-guide-tabs[role="tablist"]')).not.toBeNull();
+        expect(root.querySelector("a.fm-shop-link")).not.toBeNull();
+        expect(root.querySelector("a.fm-article-link")).not.toBeNull();
         expect(root.querySelector(".fm-ref-filter-item")).not.toBeNull();
       },
     },
@@ -1519,6 +1531,8 @@ function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
               below_moisture_protection_hours: 14.5,
               under_ventilation_hint: true,
               area_outside_standard_range: true,
+              total_room_volume_m3: 180,
+              house_air_change_rate: 0.53,
               entity_id: "sensor.meltem_gateway_din_ventilation_coverage",
             }),
             units: baseHouse.units.map((u, idx) => ({
@@ -1546,7 +1560,9 @@ function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
           await card.updateComplete;
         }
         expect(details.open).toBe(true);
-        expect(details.querySelector("progress.hc-din-progress")).not.toBeNull();
+        expect(details.querySelector('.hc-din-seg-track[role="progressbar"]')).not.toBeNull();
+        expect(details.querySelector("button.hc-din-details-btn")).not.toBeNull();
+        expect(details.querySelector(".hc-din-house-ach")).not.toBeNull();
         expect(details.querySelector(".hc-din-body .mv-alert-row.sev-warning")).not.toBeNull();
         expect(details.querySelectorAll(".hc-din-ach-chip").length).toBe(3);
       },
@@ -1713,8 +1729,13 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
                 if (!el.getAttribute("aria-valuemin") || !el.getAttribute("aria-valuemax")) {
                   violations.push(`${desc}: [role="progressbar"] missing valuemin/valuemax`);
                 }
-                if (!el.getAttribute("aria-valuetext")?.trim()) {
-                  violations.push(`${desc}: [role="progressbar"] missing aria-valuetext`);
+                if (
+                  !el.getAttribute("aria-valuetext")?.trim() &&
+                  !el.getAttribute("aria-valuenow")?.trim()
+                ) {
+                  violations.push(
+                    `${desc}: [role="progressbar"] missing aria-valuenow/aria-valuetext`,
+                  );
                 }
               }
             }
@@ -1970,6 +1991,8 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
         below_moisture_protection_hours: 14.5,
         under_ventilation_hint: true,
         area_outside_standard_range: true,
+        total_room_volume_m3: 180,
+        house_air_change_rate: 0.53,
         entity_id: "sensor.meltem_gateway_din_ventilation_coverage",
       }),
       units: baseHouseUnits.map((u, idx) => ({
@@ -2034,18 +2057,58 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
           await nextFrame(card);
           expect(details.open, `${mode} DIN reopens with Space`).toBe(true);
 
-          // Native <progress> carries a non-empty accessible name and valid numeric bounds.
-          const progress = queryRequired<HTMLProgressElement>(
+          // 4-segment DIN stage progress bar exposes valid progressbar ARIA attributes & bounds.
+          const progress = queryRequired<HTMLElement>(
             details,
-            "progress.hc-din-progress",
+            '.hc-din-seg-track[role="progressbar"]',
             `${mode} house DIN`,
           );
-          expect(computeAccessibleName(progress), `${mode} <progress> accessible name`).not.toBe(
+          expect(computeAccessibleName(progress), `${mode} progressbar accessible name`).not.toBe(
             "",
           );
-          expect(progress.max).toBe(100);
-          expect(progress.value).toBeGreaterThanOrEqual(0);
-          expect(progress.value).toBeLessThanOrEqual(progress.max);
+          expect(progress.getAttribute("aria-valuemin")).toBe("0");
+          expect(progress.getAttribute("aria-valuemax")).toBe("100");
+          const valueNow = Number(progress.getAttribute("aria-valuenow"));
+          expect(valueNow).toBeGreaterThanOrEqual(0);
+          expect(valueNow).toBeLessThanOrEqual(100);
+          expect(progress.querySelectorAll(".hc-din-seg")).toHaveLength(4);
+
+          const detailsBtn = queryRequired<HTMLButtonElement>(
+            details,
+            "button.hc-din-details-btn",
+            `${mode} house DIN details btn`,
+          );
+          expect(detailsBtn.getAttribute("type")).toBe("button");
+          expect(computeAccessibleName(detailsBtn)).not.toBe("");
+          const detailsBtnBox = measureRawTargetBox(detailsBtn);
+          expect(detailsBtnBox.width).toBeGreaterThanOrEqual(
+            WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX,
+          );
+          expect(detailsBtnBox.height).toBeGreaterThanOrEqual(
+            WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX,
+          );
+
+          // Whole-house ACH summary + tooltip
+          const houseAch = queryRequired(details, ".hc-din-house-ach", `${mode} house ACH`);
+          const houseAchTip = queryRequired<MeltemTooltip>(
+            houseAch,
+            "mv-tooltip",
+            `${mode} house ACH tooltip`,
+          );
+          await houseAchTip.updateComplete;
+          const houseAchTipBtn = queryRequired<HTMLButtonElement>(
+            requireShadowRoot(houseAchTip, `${mode} house ACH tip`),
+            "button.mv-tip-btn",
+            `${mode} house ACH tip btn`,
+          );
+          expect(computeAccessibleName(houseAchTipBtn)).not.toBe("");
+          const houseAchTipBox = measureRawTargetBox(houseAchTipBtn);
+          expect(houseAchTipBox.width).toBeGreaterThanOrEqual(
+            WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX,
+          );
+          expect(houseAchTipBox.height).toBeGreaterThanOrEqual(
+            WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX,
+          );
 
           // Target airflow levels use role="list" / role="listitem" with exactly one aria-current="step".
           const list = queryRequired(details, '.hc-din-stages[role="list"]', `${mode} house DIN`);
@@ -2108,21 +2171,34 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
             const root = requireShadowRoot(card, `${mode} room ${risk}`);
             await settleNestedLitComponents(root);
             const moldWrap = queryRequired(root, ".mv-mold-risk-wrap", `${mode} room ${risk}`);
-            const achWrap = queryRequired(root, ".mv-ach-wrap", `${mode} room ${risk}`);
             const moldBtn = queryRequired<HTMLButtonElement>(
               moldWrap,
-              `button.mv-kpi-chip.${risk === "high" ? "is-error" : "is-warn"}`,
+              `button.mv-kpi-chip.${risk === "high" ? "is-error" : "is-warn"}.mv-mold-risk-chip`,
               `${mode} room ${risk} mold chip`,
             );
-            const achBtn = queryRequired<HTMLButtonElement>(
-              achWrap,
-              "button.mv-kpi-chip",
-              `${mode} room ${risk} ACH chip`,
+            expect(moldBtn.textContent).not.toContain("Schätzung");
+            const achBtns = Array.from(
+              root.querySelectorAll<HTMLButtonElement>(".mv-metrics-grid button.mv-metric-item"),
+            ).filter((btn) => btn.textContent?.includes("h⁻¹"));
+            expect(achBtns, `${mode} room ${risk} inline ACH metric`).toHaveLength(1);
+            const achBtn = achBtns[0];
+            expect(root.querySelector(".mv-ach-wrap")).toBeNull();
+
+            // Humidity chip carries tinted state + inline touch-visible dew point.
+            const humBtn = queryRequired<HTMLButtonElement>(
+              root,
+              `.mv-metrics-grid button.mv-metric-item.${risk === "high" ? "is-error" : "is-warn"}`,
+              `${mode} room ${risk} humidity KPI`,
             );
+            expect(
+              queryRequired(humBtn, ".mv-kpi-chip-sub", `${mode} room ${risk} dew point`)
+                .textContent,
+            ).toContain("TP");
 
             for (const [el, label] of [
               [moldBtn, `${mode} room ${risk} mold chip`],
-              [achBtn, `${mode} room ${risk} ACH chip`],
+              [achBtn, `${mode} room ${risk} ACH metric`],
+              [humBtn, `${mode} room ${risk} humidity metric`],
             ] as const) {
               expect(el.getAttribute("type"), `${label} type`).toBe("button");
               expect(computeAccessibleName(el), `${label} accessible name`).not.toBe("");
@@ -2135,24 +2211,20 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
               );
             }
 
-            for (const wrap of [moldWrap, achWrap]) {
-              for (const icon of Array.from(wrap.querySelectorAll("ha-icon"))) {
-                expect(icon.getAttribute("aria-hidden")).toBe("true");
-              }
-              const tip = queryRequired<MeltemTooltip>(wrap, "mv-tooltip", `${mode} room tip`);
-              const tipBtn = queryRequired<HTMLButtonElement>(
-                requireShadowRoot(tip, `${mode} room tip`),
-                "button.mv-tip-btn",
-                `${mode} room tip btn`,
-              );
-              expect(computeAccessibleName(tipBtn)).not.toBe("");
-              expect(tipBtn.getAttribute("aria-describedby")).toBe("mv-tip-bubble");
-              const tipBox = measureRawTargetBox(tipBtn);
-              expect(tipBox.width).toBeGreaterThanOrEqual(WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX);
-              expect(tipBox.height).toBeGreaterThanOrEqual(
-                WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX,
-              );
+            for (const icon of Array.from(moldWrap.querySelectorAll("ha-icon"))) {
+              expect(icon.getAttribute("aria-hidden")).toBe("true");
             }
+            const tip = queryRequired<MeltemTooltip>(moldWrap, "mv-tooltip", `${mode} room tip`);
+            const tipBtn = queryRequired<HTMLButtonElement>(
+              requireShadowRoot(tip, `${mode} room tip`),
+              "button.mv-tip-btn",
+              `${mode} room tip btn`,
+            );
+            expect(computeAccessibleName(tipBtn)).not.toBe("");
+            expect(tipBtn.getAttribute("aria-describedby")).toBe("mv-tip-bubble");
+            const tipBox = measureRawTargetBox(tipBtn);
+            expect(tipBox.width).toBeGreaterThanOrEqual(WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX);
+            expect(tipBox.height).toBeGreaterThanOrEqual(WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX);
             assertNoOverflow(haCard, `${mode} room ${risk}`);
           },
         );
@@ -2160,7 +2232,7 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
     }
   });
 
-  it("verifies WCAG 2.2 AA semantics, label associations, and Enter/Space disclosure operability for expanded filter maintenance card in Light and Dark modes", async () => {
+  it("verifies WCAG 2.2 AA semantics, inline history disclosure, check-strip tooltip, and WAI-ARIA guide series tabs for expanded filter maintenance card in Light and Dark modes", async () => {
     const expandedPayload = makeExpandedFilterMaintenancePayload();
 
     for (const dark of [false, true] as const) {
@@ -2174,81 +2246,156 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
           dark,
           config: { show_header: true, room_navigation_enabled: true },
           hass: makeBrowserHass(expandedPayload),
-          waitForSelector: ".fm-check-callout",
+          waitForSelector: ".fm-check-strip",
         },
         async ({ card, haCard }) => {
           const root = requireShadowRoot(card, `${mode} filter_maintenance_expanded`);
+          await settleNestedLitComponents(root);
 
-          // 1. Both <details> disclosures: no headings inside <summary>, Enter & Space toggle cleanly.
-          for (const [detailsSel, summarySel, label] of [
-            ["details.fm-row-history", "summary.fm-row-history-summary", "row history"],
-            ["details.fm-guide-disclosure", "summary.fm-guide-summary", "reference guide"],
-          ] as const) {
-            const details = queryRequired<HTMLDetailsElement>(
-              root,
-              detailsSel,
-              `${mode} filter ${label}`,
-            );
-            const summary = queryRequired<HTMLElement>(
-              details,
-              summarySel,
-              `${mode} filter ${label}`,
-            );
-            expect(
-              summary.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"]'),
-              `${mode} ${label} <summary> must not contain headings`,
-            ).toBeNull();
-            expect(
-              computeAccessibleName(summary),
-              `${mode} ${label} <summary> accessible name`,
-            ).not.toBe("");
-
-            expect(details.open, `${mode} ${label} starts collapsed`).toBe(false);
-            summary.focus();
-            await userEvent.keyboard("{Enter}");
-            await nextFrame(card);
-            expect(details.open, `${mode} ${label} opens with Enter`).toBe(true);
-            await userEvent.keyboard(" ");
-            await nextFrame(card);
-            expect(details.open, `${mode} ${label} closes with Space`).toBe(false);
-            await userEvent.keyboard(" ");
-            await nextFrame(card);
-            expect(details.open, `${mode} ${label} reopens with Space`).toBe(true);
-          }
-
-          // 2. Admin log form: aria-labelledby resolves & every input has an explicit <label for="id"> association.
-          const form = queryRequired<HTMLFormElement>(
-            root,
-            "form.fm-log-form",
-            `${mode} filter log form`,
+          // 1. Inline history button toggles aria-expanded & controls .fm-history-panel (only for history.length >= 2)
+          const historyToggles = Array.from(
+            root.querySelectorAll<HTMLButtonElement>("button.fm-history-toggle"),
           );
-          const labelledBy = form.getAttribute("aria-labelledby")?.trim() ?? "";
-          expect(labelledBy, `${mode} form aria-labelledby`).not.toBe("");
+          expect(historyToggles, `${mode} single history toggle for >= 2 entries`).toHaveLength(1);
+          const historyToggle = historyToggles[0];
+          expect(historyToggle.getAttribute("type")).toBe("button");
+          expect(historyToggle.getAttribute("aria-expanded")).toBe("false");
+          const panelId = historyToggle.getAttribute("aria-controls")?.trim() ?? "";
+          expect(panelId, `${mode} history aria-controls`).not.toBe("");
+          expect(root.getElementById(panelId)).toBeNull();
+
+          historyToggle.focus();
+          await userEvent.keyboard("{Enter}");
+          await nextFrame(card);
+          expect(historyToggle.getAttribute("aria-expanded")).toBe("true");
+          const historyPanel = root.getElementById(panelId);
+          expect(historyPanel, `${mode} history panel rendered`).not.toBeNull();
+          await userEvent.keyboard(" ");
+          await nextFrame(card);
+          expect(historyToggle.getAttribute("aria-expanded")).toBe("false");
+          await userEvent.keyboard(" ");
+          await nextFrame(card);
+          expect(historyToggle.getAttribute("aria-expanded")).toBe("true");
+
+          // History panel sits immediately beneath .fm-meta-row and BEFORE .fm-check-strip
+          const firstRow = queryRequired(root, ".fm-filter-row", `${mode} first filter row`);
+          const metaRow = queryRequired(firstRow, ".fm-meta-row", `${mode} meta row`);
+          const checkStrip = queryRequired(firstRow, ".fm-check-strip", `${mode} check strip`);
+          expect(metaRow.nextElementSibling).toBe(root.getElementById(panelId));
+          expect(root.getElementById(panelId)?.nextElementSibling).toBe(checkStrip);
+
+          // Manual log form is removed
+          expect(root.querySelector("form.fm-log-form")).toBeNull();
+
+          // 2. Subtle check strip tooltip & admin ack button
+          const stripTip = queryRequired<MeltemTooltip>(
+            checkStrip,
+            "mv-tooltip",
+            `${mode} check strip tooltip`,
+          );
+          const stripTipBtn = queryRequired<HTMLButtonElement>(
+            requireShadowRoot(stripTip, `${mode} check strip tooltip`),
+            "button.mv-tip-btn",
+            `${mode} check strip tooltip btn`,
+          );
+          expect(computeAccessibleName(stripTipBtn)).not.toBe("");
+          const stripTipBox = measureRawTargetBox(stripTipBtn);
+          expect(stripTipBox.width).toBeGreaterThanOrEqual(
+            WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX,
+          );
+          expect(stripTipBox.height).toBeGreaterThanOrEqual(
+            WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX,
+          );
+          const ackBtn = queryRequired<HTMLButtonElement>(
+            checkStrip,
+            "button.fm-ack-btn",
+            `${mode} check strip ack btn`,
+          );
+          expect(ackBtn.getAttribute("type")).toBe("button");
+          expect(computeAccessibleName(ackBtn)).not.toBe("");
+
+          // 3. Reference guide <details>: no headings inside <summary>, Enter & Space toggle cleanly
+          const guideDetails = queryRequired<HTMLDetailsElement>(
+            root,
+            "details.fm-guide-disclosure",
+            `${mode} filter reference guide`,
+          );
+          const guideSummary = queryRequired<HTMLElement>(
+            guideDetails,
+            "summary.fm-guide-summary",
+            `${mode} filter reference guide`,
+          );
           expect(
-            root.getElementById(labelledBy)?.textContent?.trim(),
-            `${mode} form heading text`,
+            guideSummary.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"]'),
+            `${mode} guide <summary> must not contain headings`,
+          ).toBeNull();
+          expect(
+            computeAccessibleName(guideSummary),
+            `${mode} guide <summary> accessible name`,
           ).not.toBe("");
 
-          const inputs = Array.from(
-            form.querySelectorAll<HTMLInputElement>("input.fm-form-input, input.fm-form-checkbox"),
+          expect(guideDetails.open, `${mode} guide starts collapsed`).toBe(false);
+          guideSummary.focus();
+          await userEvent.keyboard("{Enter}");
+          await nextFrame(card);
+          expect(guideDetails.open, `${mode} guide opens with Enter`).toBe(true);
+          await userEvent.keyboard(" ");
+          await nextFrame(card);
+          expect(guideDetails.open, `${mode} guide closes with Space`).toBe(false);
+          await userEvent.keyboard(" ");
+          await nextFrame(card);
+          expect(guideDetails.open, `${mode} guide reopens with Space`).toBe(true);
+
+          // 4. WAI-ARIA series tablist roving tabindex & ArrowRight/ArrowLeft/Home/End keyboard switching
+          const tablist = queryRequired(
+            guideDetails,
+            '.fm-guide-tabs[role="tablist"]',
+            `${mode} guide tablist`,
           );
-          expect(inputs, `${mode} form inputs`).toHaveLength(3);
-          for (const input of inputs) {
-            expect(input.id, `${mode} input ${input.name} id`).not.toBe("");
-            const assocLabel = root.querySelector<HTMLLabelElement>(
-              `label[for="${CSS.escape(input.id)}"]`,
-            );
-            expect(
-              assocLabel,
-              `${mode} explicit <label for="${input.id}"> for ${input.name}`,
-            ).not.toBeNull();
-            expect(
-              computeAccessibleName(input),
-              `${mode} input ${input.name} accessible name`,
-            ).toBe(assocLabel?.textContent?.trim());
+          expect(computeAccessibleName(tablist)).not.toBe("");
+          const tabs = Array.from(tablist.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+          expect(tabs, `${mode} 2 series tabs`).toHaveLength(2);
+          expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+          expect(tabs[0].tabIndex).toBe(0);
+          expect(tabs[1].getAttribute("aria-selected")).toBe("false");
+          expect(tabs[1].tabIndex).toBe(-1);
+          const tabPanel = queryRequired(
+            guideDetails,
+            '.fm-guide-panel[role="tabpanel"]',
+            `${mode} guide tabpanel`,
+          );
+          expect(tabPanel.getAttribute("aria-labelledby")).toBe(tabs[0].id);
+
+          tabs[0].focus();
+          await userEvent.keyboard("{ArrowRight}");
+          await nextFrame(card);
+          expect(root.activeElement).toBe(tabs[1]);
+          expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+          expect(tabs[1].tabIndex).toBe(0);
+          expect(tabs[0].tabIndex).toBe(-1);
+          expect(tabPanel.getAttribute("aria-labelledby")).toBe(tabs[1].id);
+
+          await userEvent.keyboard("{Home}");
+          await nextFrame(card);
+          expect(root.activeElement).toBe(tabs[0]);
+          expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+
+          // 5. Official shop links expose safe https://shop.meltem.com/ hrefs, new-tab attributes, and accessible names
+          const shopLinks = Array.from(
+            guideDetails.querySelectorAll<HTMLAnchorElement>("a.fm-shop-link, a.fm-article-link"),
+          );
+          expect(shopLinks.length, `${mode} guide shop links`).toBeGreaterThanOrEqual(2);
+          for (const link of shopLinks) {
+            expect(link.href).toMatch(/^https:\/\/shop\.meltem\.com\//);
+            expect(link.target).toBe("_blank");
+            expect(link.rel).toContain("noopener");
+            expect(computeAccessibleName(link)).not.toBe("");
+            const box = measureRawTargetBox(link);
+            expect(box.width).toBeGreaterThanOrEqual(WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX);
+            expect(box.height).toBeGreaterThanOrEqual(WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX);
           }
 
-          // 3. Decorative icons carry aria-hidden="true" and zero horizontal overflow.
+          // 6. Decorative icons carry aria-hidden="true" and zero horizontal overflow.
           for (const icon of Array.from(root.querySelectorAll("ha-icon"))) {
             expect(icon.getAttribute("aria-hidden"), `${mode} icon aria-hidden`).toBe("true");
           }

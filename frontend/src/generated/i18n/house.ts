@@ -79,7 +79,10 @@ export const HOUSE_CARD_I18N = {
     "din_level_nominal": "Nominal",
     "din_level_intensive": "Intensive",
     "din_coverage_nominal": "{pct} of nominal",
-    "din_coverage_fl": "{pct} of moisture prot.",
+    "din_coverage_fl": "{pct} of moisture protection",
+    "din_target_ratio": "{current} / nominal target {target}",
+    "din_stage_progress_aria": "DIN 1946-6 stage progress: {level}",
+    "din_details_btn": "Details",
     "din_target_fl": "Moisture protection",
     "din_target_rl": "Reduced",
     "din_target_nl": "Nominal",
@@ -91,7 +94,9 @@ export const HOUSE_CARD_I18N = {
     "din_disclaimer": "Orientation only (not a compliance certificate); natural infiltration and window ventilation are not measured.",
     "din_under_vent_banner": "Below moisture protection for {hours} h — consider raising ventilation to prevent moisture buildup.",
     "din_waiting_totals": "Waiting for complete airflow readings from all units.",
-    "din_room_ach_heading": "Room air change rates"
+    "din_room_ach_heading": "Room air change rates",
+    "din_house_ach_summary": "Total: {rate} h⁻¹ ({volume} m³)",
+    "din_house_ach_tooltip": "{flow} m³/h across {volume} m³ configured room volume."
   },
   "de": {
     "title": "Gesamtlüftung",
@@ -168,6 +173,9 @@ export const HOUSE_CARD_I18N = {
     "din_level_intensive": "Intensivlüftung",
     "din_coverage_nominal": "{pct} Nennlüftung",
     "din_coverage_fl": "{pct} Feuchteschutz",
+    "din_target_ratio": "{current} / Ziel Nennlüftung {target}",
+    "din_stage_progress_aria": "DIN-1946-6-Stufenfortschritt: {level}",
+    "din_details_btn": "Details",
     "din_target_fl": "Feuchteschutz",
     "din_target_rl": "Reduziert",
     "din_target_nl": "Nennlüftung",
@@ -179,7 +187,9 @@ export const HOUSE_CARD_I18N = {
     "din_disclaimer": "Nur zur Orientierung (kein normativer Nachweis); Infiltration und Fensterlüftung werden nicht erfasst.",
     "din_under_vent_banner": "Seit {hours} Std. unter Feuchteschutz – Lüftung ggf. erhöhen, um Feuchteschäden vorzubeugen.",
     "din_waiting_totals": "Warte auf vollständige Luftstromwerte aller Geräte.",
-    "din_room_ach_heading": "Luftwechselraten pro Raum"
+    "din_room_ach_heading": "Luftwechselraten pro Raum",
+    "din_house_ach_summary": "Gesamt: {rate} h⁻¹ ({volume} m³)",
+    "din_house_ach_tooltip": "{flow} m³/h bezogen auf {volume} m³ konfigurierte Raumvolumina."
   }
 } as const;
 export type HouseCardI18nKey = keyof typeof HOUSE_CARD_I18N.en;

@@ -5,12 +5,13 @@ from __future__ import annotations
 import logging
 import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Literal
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -24,7 +25,6 @@ CONF_FILTER_CHECK_DAYS: Final = "filter_check_days"
 CONF_FILTER_HEATING_SEASON_HINT: Final = "filter_heating_season_hint"
 
 type FilterCheckMode = Literal["off", "half_year", "custom"]
-type FilterChangeSource = Literal["auto_detected", "manual"]
 
 FILTER_CHECK_MODES: Final[tuple[FilterCheckMode, ...]] = ("off", "half_year", "custom")
 DEFAULT_FILTER_CHECK_MODE: Final[FilterCheckMode] = "half_year"
@@ -33,11 +33,12 @@ MIN_FILTER_CHECK_DAYS: Final = 30
 MAX_FILTER_CHECK_DAYS: Final = 330
 DEFAULT_FILTER_HEATING_SEASON_HINT: Final = True
 
+MAX_PLAUSIBLE_FILTER_DAYS: Final = 400
 RESET_DETECT_MIN_JUMP_DAYS: Final = 30
 RESET_DETECT_MIN_NEW_DAYS: Final = 200
 MAX_HISTORY_PER_UNIT: Final = 20
-MAX_ARTICLE_NUMBER_LENGTH: Final = 32
-MAX_NOTE_LENGTH: Final = 200
+MAX_STORED_UNITS: Final = 256
+MAX_ROOM_KEY_LENGTH: Final = 64
 
 STORAGE_VERSION: Final = 1
 STORAGE_KEY_PREFIX: Final = f"{DOMAIN}_filter_maintenance"
@@ -46,7 +47,7 @@ SAVE_INTERVAL_SECONDS: Final = 60.0
 
 HEATING_SEASON_HINT_MONTHS: Final[frozenset[int]] = frozenset({9, 10})
 WINTER_DUE_MONTHS: Final[frozenset[int]] = frozenset({11, 12, 1, 2, 3})
-HEATING_SEASON_MAX_REMAINING_DAYS: Final = 185
+HEATING_SEASON_MAX_REMAINING_DAYS: Final = 212
 
 _CONTROL_CHAR_RE: Final = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -97,14 +98,11 @@ class FilterCheckConfig:
 
 @dataclass(frozen=True, slots=True)
 class FilterChangeRecord:
-    """One recorded filter replacement event for a ventilation unit."""
+    """One auto-detected filter replacement event for a ventilation unit."""
 
     changed_at: str
-    source: FilterChangeSource
     previous_remaining_days: int | None = None
     new_remaining_days: int | None = None
-    article_number: str | None = None
-    note: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,7 +123,9 @@ def detect_filter_reset(previous_days: int | None, new_days: int | None) -> bool
 
     if not is_strict_int(previous_days) or not is_strict_int(new_days):
         return False
-    if previous_days < 0 or new_days < 0:
+    if not (0 <= previous_days <= MAX_PLAUSIBLE_FILTER_DAYS):
+        return False
+    if not (0 <= new_days <= MAX_PLAUSIBLE_FILTER_DAYS):
         return False
     return (
         new_days - previous_days >= RESET_DETECT_MIN_JUMP_DAYS
@@ -145,7 +145,9 @@ def is_filter_check_recommended(
     threshold = config.effective_threshold_days
     if threshold is None or filter_change_due is True:
         return False
-    if not is_strict_int(days_until_filter_change) or days_until_filter_change < 0:
+    if not is_strict_int(days_until_filter_change) or not (
+        0 <= days_until_filter_change <= MAX_PLAUSIBLE_FILTER_DAYS
+    ):
         return None
     if days_until_filter_change == 0 or acknowledged:
         return False
@@ -173,18 +175,6 @@ def is_heating_season_hint_active(
     return due_date.month in WINTER_DUE_MONTHS
 
 
-def sanitize_article_number(value: str | None) -> str | None:
-    """Validate and normalize an optional filter article number."""
-
-    return _sanitize_text(value, field_name="article_number", max_length=MAX_ARTICLE_NUMBER_LENGTH)
-
-
-def sanitize_note(value: str | None) -> str | None:
-    """Validate and normalize an optional filter change note."""
-
-    return _sanitize_text(value, field_name="note", max_length=MAX_NOTE_LENGTH)
-
-
 class FilterMaintenanceStore:
     """Persist per-unit filter lifecycle state and maintenance history in HA storage."""
 
@@ -192,6 +182,7 @@ class FilterMaintenanceStore:
         self._store = store
         self._last_save_scheduled_at: float | None = None
         self._save_pending = False
+        self._dirty = False
         self._closed = False
         self._listeners: dict[object, Callable[[str | None], None]] = {}
         self._units: dict[str, UnitFilterLifecycle] = _load_units(stored)
@@ -242,10 +233,17 @@ class FilterMaintenanceStore:
         self._listeners.clear()
 
     async def async_flush(self) -> None:
-        """Persist the latest filter maintenance snapshot immediately."""
+        """Persist pending filter maintenance changes immediately."""
 
+        if not self._dirty:
+            return
         self._last_save_scheduled_at = time.monotonic()
-        await self._store.async_save(self._stored_data())
+        data = self._stored_data()
+        try:
+            await self._store.async_save(data)
+        except BaseException:
+            self._dirty = True
+            raise
 
     def observe_days(
         self,
@@ -256,7 +254,7 @@ class FilterMaintenanceStore:
     ) -> bool:
         """Observe reported remaining filter days and detect automatic filter resets."""
 
-        if self._closed or not is_strict_int(days) or days < 0:
+        if self._closed or not is_strict_int(days) or not (0 <= days <= MAX_PLAUSIBLE_FILTER_DAYS):
             return False
 
         unit = self._units.get(room_key, _EMPTY_LIFECYCLE)
@@ -265,7 +263,6 @@ class FilterMaintenanceStore:
         if detect_filter_reset(previous_days, days):
             record = FilterChangeRecord(
                 changed_at=_normalize_datetime_utc(now),
-                source="auto_detected",
                 previous_remaining_days=previous_days,
                 new_remaining_days=days,
             )
@@ -275,18 +272,27 @@ class FilterMaintenanceStore:
                 check_acknowledged_days=None,
                 history=(record, *unit.history)[:MAX_HISTORY_PER_UNIT],
             )
+            self._dirty = True
             self._schedule_save()
             self._notify_listeners(room_key)
             return True
 
-        if days != previous_days:
+        ack_cleared = (
+            unit.check_acknowledged_at is not None
+            and unit.check_acknowledged_days is not None
+            and days > unit.check_acknowledged_days
+        )
+        if days != previous_days or ack_cleared:
             self._units[room_key] = UnitFilterLifecycle(
                 last_observed_days=days,
-                check_acknowledged_at=unit.check_acknowledged_at,
-                check_acknowledged_days=unit.check_acknowledged_days,
+                check_acknowledged_at=None if ack_cleared else unit.check_acknowledged_at,
+                check_acknowledged_days=None if ack_cleared else unit.check_acknowledged_days,
                 history=unit.history,
             )
+            self._dirty = True
             self._schedule_save()
+            if ack_cleared:
+                self._notify_listeners(room_key)
 
         return False
 
@@ -295,94 +301,81 @@ class FilterMaintenanceStore:
         room_key: str,
         *,
         current_days: int | None = None,
+        threshold_days: int | None = None,
         now: datetime | None = None,
     ) -> str:
         """Record an intermediate filter check acknowledgement and flush immediately."""
 
         if self._closed:
-            return ""
+            raise HomeAssistantError("Filter maintenance store is closed")
+
+        ack_days = _opt_plausible_days(current_days)
+        unit = self._units.get(room_key, _EMPTY_LIFECYCLE)
+        if unit.check_acknowledged_at is not None and self.is_check_acknowledged(
+            room_key,
+            threshold_days=threshold_days,
+            current_days=ack_days,
+        ):
+            if ack_days is None or unit.check_acknowledged_days is not None:
+                return unit.check_acknowledged_at
 
         now_iso = _normalize_datetime_utc(now)
-        ack_days = _opt_non_negative_int(current_days)
-        unit = self._units.get(room_key, _EMPTY_LIFECYCLE)
         self._units[room_key] = UnitFilterLifecycle(
             last_observed_days=unit.last_observed_days,
             check_acknowledged_at=now_iso,
             check_acknowledged_days=ack_days,
             history=unit.history,
         )
+        self._dirty = True
         try:
             await self.async_flush()
         finally:
             self._notify_listeners(room_key)
         return now_iso
 
-    async def async_log_filter_change(
-        self,
-        room_key: str,
-        *,
-        changed_at: datetime | None = None,
-        article_number: str | None = None,
-        note: str | None = None,
-        annotate_latest: bool = False,
-        current_days: int | None = None,
-        now: datetime | None = None,
-    ) -> FilterChangeRecord:
-        """Record a manual filter change or annotate the latest history entry."""
+    def prune_unknown_rooms(self, valid_room_keys: Iterable[str]) -> bool:
+        """Remove stored lifecycle state for rooms no longer configured."""
 
-        clean_article = sanitize_article_number(article_number)
-        clean_note = sanitize_note(note)
         if self._closed:
-            raise RuntimeError("Filter maintenance store is closed")
-
-        unit = self._units.get(room_key, _EMPTY_LIFECYCLE)
-        if annotate_latest and unit.history:
-            latest = unit.history[0]
-            record = FilterChangeRecord(
-                changed_at=latest.changed_at,
-                source=latest.source,
-                previous_remaining_days=latest.previous_remaining_days,
-                new_remaining_days=latest.new_remaining_days,
-                article_number=clean_article,
-                note=clean_note,
-            )
-            self._units[room_key] = UnitFilterLifecycle(
-                last_observed_days=unit.last_observed_days,
-                check_acknowledged_at=unit.check_acknowledged_at,
-                check_acknowledged_days=unit.check_acknowledged_days,
-                history=(record, *unit.history[1:]),
-            )
-        else:
-            record = FilterChangeRecord(
-                changed_at=_normalize_datetime_utc(changed_at, fallback=now),
-                source="manual",
-                previous_remaining_days=_opt_non_negative_int(current_days),
-                new_remaining_days=None,
-                article_number=clean_article,
-                note=clean_note,
-            )
-            self._units[room_key] = UnitFilterLifecycle(
-                last_observed_days=unit.last_observed_days,
-                check_acknowledged_at=None,
-                check_acknowledged_days=None,
-                history=(record, *unit.history)[:MAX_HISTORY_PER_UNIT],
-            )
-
-        try:
-            await self.async_flush()
-        finally:
-            self._notify_listeners(room_key)
-        return record
+            return False
+        allowed = set(valid_room_keys)
+        stale = [key for key in self._units if key not in allowed]
+        if not stale:
+            return False
+        for key in stale:
+            del self._units[key]
+        self._dirty = True
+        self._schedule_save()
+        return True
 
     def unit_lifecycle(self, room_key: str) -> UnitFilterLifecycle:
         """Return the immutable lifecycle snapshot for one unit."""
 
         return self._units.get(room_key, _EMPTY_LIFECYCLE)
 
-    def is_check_acknowledged(self, room_key: str) -> bool:
+    def is_check_acknowledged(
+        self,
+        room_key: str,
+        *,
+        threshold_days: int | None = None,
+        current_days: int | None = None,
+    ) -> bool:
         """Return True if the unit's current check reminder has been acknowledged."""
 
-        return self.unit_lifecycle(room_key).check_acknowledged_at is not None
+        unit = self.unit_lifecycle(room_key)
+        if unit.check_acknowledged_at is None:
+            return False
+        ack_days = unit.check_acknowledged_days
+        if ack_days is not None:
+            if (
+                is_strict_int(current_days)
+                and 0 <= current_days <= MAX_PLAUSIBLE_FILTER_DAYS
+                and current_days > ack_days
+            ):
+                return False
+            if is_strict_int(threshold_days) and ack_days > threshold_days:
+                return False
+        return True
 
     def last_change(self, room_key: str) -> FilterChangeRecord | None:
         """Return the most recent recorded filter change for one unit, if any."""
@@ -401,21 +394,23 @@ class FilterMaintenanceStore:
 
         return self.unit_lifecycle(room_key).history
 
-    def diagnostics(self) -> dict[str, object]:
-        """Return a detached, privacy-safe per-room summary without free-text notes."""
+    def diagnostics(
+        self,
+        valid_room_keys: Iterable[str] | None = None,
+    ) -> dict[str, object]:
+        """Return a detached, privacy-safe per-room lifecycle summary."""
 
+        allowed = set(valid_room_keys) if valid_room_keys is not None else None
         summary: dict[str, object] = {}
         for room_key, unit in self._units.items():
+            if allowed is not None and room_key not in allowed:
+                continue
             latest = unit.history[0] if unit.history else None
             summary[room_key] = {
                 "last_observed_days": unit.last_observed_days,
                 "check_acknowledged_at": unit.check_acknowledged_at,
                 "history_count": len(unit.history),
                 "last_changed_at": latest.changed_at if latest is not None else None,
-                "last_change_source": latest.source if latest is not None else None,
-                "last_change_article_number": (
-                    latest.article_number if latest is not None else None
-                ),
             }
         return summary
 
@@ -448,6 +443,7 @@ class FilterMaintenanceStore:
 
     def _stored_data(self) -> dict[str, Any]:
         self._save_pending = False
+        self._dirty = False
         return {
             "units": {
                 room_key: {
@@ -457,11 +453,8 @@ class FilterMaintenanceStore:
                     "history": [
                         {
                             "changed_at": record.changed_at,
-                            "source": record.source,
                             "previous_remaining_days": record.previous_remaining_days,
                             "new_remaining_days": record.new_remaining_days,
-                            "article_number": record.article_number,
-                            "note": record.note,
                         }
                         for record in unit.history
                     ],
@@ -479,38 +472,18 @@ def _parse_filter_check_mode(value: object) -> FilterCheckMode:
             return DEFAULT_FILTER_CHECK_MODE
 
 
-def _parse_change_source(value: object) -> FilterChangeSource | None:
-    match value:
-        case "auto_detected" | "manual":
-            return value
-        case _:
-            return None
+def _opt_plausible_days(value: object) -> int | None:
+    return value if is_strict_int(value) and 0 <= value <= MAX_PLAUSIBLE_FILTER_DAYS else None
 
 
-def _opt_non_negative_int(value: object) -> int | None:
-    return value if is_strict_int(value) and value >= 0 else None
-
-
-def _sanitize_text(value: str | None, *, field_name: str, max_length: int) -> str | None:
-    if value is None:
-        return None
-    if _CONTROL_CHAR_RE.search(value):
-        raise ValueError(f"{field_name} must not contain control characters")
-    cleaned = value.strip()
-    if not cleaned:
-        return None
-    if len(cleaned) > max_length:
-        raise ValueError(f"{field_name} must be at most {max_length} characters")
-    return cleaned
-
-
-def _load_sanitized_text(value: object, *, max_length: int) -> str | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        return _sanitize_text(value, field_name="stored_field", max_length=max_length)
-    except ValueError:
-        return None
+def _valid_room_key(value: object) -> str | None:
+    if (
+        isinstance(value, str)
+        and 0 < len(value) <= MAX_ROOM_KEY_LENGTH
+        and not _CONTROL_CHAR_RE.search(value)
+    ):
+        return value
+    return None
 
 
 def _valid_timestamp_or_none(value: object) -> str | None:
@@ -539,35 +512,29 @@ def _load_record(value: object) -> FilterChangeRecord | None:
     if not isinstance(value, Mapping):
         return None
     changed_at = _valid_timestamp_or_none(value.get("changed_at"))
-    source = _parse_change_source(value.get("source"))
-    if changed_at is None or source is None:
+    if changed_at is None:
         return None
     return FilterChangeRecord(
         changed_at=changed_at,
-        source=source,
-        previous_remaining_days=_opt_non_negative_int(value.get("previous_remaining_days")),
-        new_remaining_days=_opt_non_negative_int(value.get("new_remaining_days")),
-        article_number=_load_sanitized_text(
-            value.get("article_number"), max_length=MAX_ARTICLE_NUMBER_LENGTH
-        ),
-        note=_load_sanitized_text(value.get("note"), max_length=MAX_NOTE_LENGTH),
+        previous_remaining_days=_opt_plausible_days(value.get("previous_remaining_days")),
+        new_remaining_days=_opt_plausible_days(value.get("new_remaining_days")),
     )
 
 
 def _load_unit(value: object) -> UnitFilterLifecycle | None:
     if not isinstance(value, Mapping):
         return None
-    last_observed_days = _opt_non_negative_int(value.get("last_observed_days"))
+    last_observed_days = _opt_plausible_days(value.get("last_observed_days"))
     check_acknowledged_at = _valid_timestamp_or_none(value.get("check_acknowledged_at"))
     check_acknowledged_days = (
-        _opt_non_negative_int(value.get("check_acknowledged_days"))
+        _opt_plausible_days(value.get("check_acknowledged_days"))
         if check_acknowledged_at is not None
         else None
     )
     raw_history = value.get("history")
     records: list[FilterChangeRecord] = []
     if isinstance(raw_history, list):
-        for item in raw_history:
+        for item in raw_history[: MAX_HISTORY_PER_UNIT * 4]:
             record = _load_record(item)
             if record is not None:
                 records.append(record)
@@ -591,8 +558,14 @@ def _load_units(stored: Mapping[str, Any] | None) -> dict[str, UnitFilterLifecyc
     if not isinstance(raw_units, Mapping):
         return {}
     units: dict[str, UnitFilterLifecycle] = {}
-    for room_key, raw_unit in raw_units.items():
-        if not isinstance(room_key, str) or not room_key:
+    inspected = 0
+    max_inspected = MAX_STORED_UNITS * 4
+    for raw_key, raw_unit in raw_units.items():
+        if len(units) >= MAX_STORED_UNITS or inspected >= max_inspected:
+            break
+        inspected += 1
+        room_key = _valid_room_key(raw_key)
+        if room_key is None:
             continue
         loaded = _load_unit(raw_unit)
         if loaded is not None:

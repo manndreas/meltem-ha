@@ -126,32 +126,3 @@ acknowledge_filter_check:
           entity:
             integration: meltem_ventilation
             domain: fan
-
-log_filter_change:
-  fields:
-    unit:
-      required: true
-      selector:
-        device:
-          filter:
-            integration: meltem_ventilation
-          entity:
-            integration: meltem_ventilation
-            domain: fan
-    changed_at:
-      required: false
-      selector:
-        text:
-    article_number:
-      required: false
-      selector:
-        text:
-    note:
-      required: false
-      selector:
-        text:
-    annotate_latest:
-      required: false
-      default: false
-      selector:
-        boolean:

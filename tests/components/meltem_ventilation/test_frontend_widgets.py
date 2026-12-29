@@ -3005,20 +3005,8 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
         store = await FilterMaintenanceStore.async_create(hass, entry.entry_id)
         store.observe_days("slave_2", 15, now=ts)
         store.observe_days("slave_2", 365, now=ts)
-        await store.async_log_filter_change(
-            "slave_2",
-            article_number="200335 + 200267",
-            note="Spring change",
-            annotate_latest=True,
-            now=ts,
-        )
-        await store.async_log_filter_change(
-            "slave_3",
-            article_number="200095",
-            note="Manual bath change",
-            current_days=250,
-            now=ts,
-        )
+        store.observe_days("slave_3", 20, now=ts)
+        store.observe_days("slave_3", 360, now=ts)
         coord.filter_maintenance = store
         monkeypatch.setattr(
             coord,
@@ -3036,12 +3024,19 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
         assert ii_guide["heat_exchanger_vacuum_allowed"] is True
         assert ii_guide["flaps_block_when_powered"] is False
         assert ii_guide["legacy_soiling_monitor_possible"] is False
+        assert ii_guide["shop_url"] == "https://shop.meltem.com/m-wrg-ii-ersatzfilter"
         assert {f["end_disc_color"] for f in ii_guide["filters"]} == {"turquoise", "yellow"}
         assert s_guide["recommended_kit_articles"] == "200095"
         assert s_guide["heat_exchanger_vacuum_allowed"] is False
         assert s_guide["flaps_block_when_powered"] is True
         assert s_guide["legacy_soiling_monitor_possible"] is True
+        assert s_guide["shop_url"] == "https://shop.meltem.com/m-wrg-ersatzfilter"
         assert all(f["end_disc_color"] is None for f in s_guide["filters"])
+        assert all(
+            f["shop_url"] == f"https://shop.meltem.com/search?q={f['article_number']}"
+            for g in payload_admin["reference_guides"]
+            for f in g["filters"]
+        )
         assert {f["note_key"] for g in payload_admin["reference_guides"] for f in g["filters"]} == {
             "outdoor_standard",
             "outdoor_carbon",
@@ -3063,20 +3058,28 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
         assert living_item["check_recommended"] is True
         assert living_item["check_acknowledged"] is False
         assert living_item["heating_season_hint"] is True
-        assert living_item["last_change_source"] == "auto_detected"
-        assert living_item["last_change_article_number"] == "200335 + 200267"
+        assert living_item["last_changed_at"] == ts.isoformat()
         assert living_item["check_entity_id"] == ents_ii["filter_check_recommended"].entity_id
         assert living_item["last_change_entity_id"] == ents_ii["last_filter_change"].entity_id
-        assert len(living_item["history"]) == 1
-        assert living_item["history"][0]["previous_remaining_days"] == 15
-        assert living_item["history"][0]["new_remaining_days"] == 365
-        assert living_item["history"][0]["note"] == "Spring change"
+        assert living_item["history"] == [
+            {
+                "changed_at": ts.isoformat(),
+                "previous_remaining_days": 15,
+                "new_remaining_days": 365,
+            }
+        ]
 
         assert bath_item["series"] == "m_wrg_s"
         assert bath_item["check_recommended"] is False
         assert bath_item["heating_season_hint"] is False
-        assert bath_item["last_change_source"] == "manual"
-        assert bath_item["last_change_article_number"] == "200095"
+        assert bath_item["last_changed_at"] == ts.isoformat()
+        assert bath_item["history"] == [
+            {
+                "changed_at": ts.isoformat(),
+                "previous_remaining_days": 20,
+                "new_remaining_days": 360,
+            }
+        ]
 
         # Acknowledging clears check_recommended and flips check_acknowledged=True.
         await store.async_acknowledge_check("slave_2", current_days=120, now=ts)
@@ -3108,8 +3111,6 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
         assert item["check_acknowledged"] is False
         assert item["heating_season_hint"] is False
         assert item["last_changed_at"] is None
-        assert item["last_change_source"] is None
-        assert item["last_change_article_number"] is None
         assert item["history"] == []
 
 
@@ -3155,6 +3156,7 @@ class TestVentilationConceptAndMoldRiskWidgets:
             total_extract_air_flow=25,
             totals_complete=True,
             below_moisture_protection_hours=6.36,
+            total_room_volume_m3=100.0,
         )
         assert evaluation is not None
         monkeypatch.setattr(coord, "ventilation_concept_config", lambda: cfg, raising=False)
@@ -3173,6 +3175,8 @@ class TestVentilationConceptAndMoldRiskWidgets:
         assert vc["covers_nominal"] is False
         assert vc["below_moisture_protection_hours"] == 6.4
         assert vc["under_ventilation_hint"] is True
+        assert vc["total_room_volume_m3"] == 100.0
+        assert vc["house_air_change_rate"] == 0.25
 
         din_alerts = [a for a in house_en["alerts"] if a["code"] == "din_under_ventilation"]
         assert len(din_alerts) == 1
@@ -3244,7 +3248,7 @@ class TestVentilationConceptAndMoldRiskWidgets:
         monkeypatch.setattr(coord, "room_volume_m3", volumes.get, raising=False)
         monkeypatch.setattr(coord, "room_surface_temperature", surface_temps.get, raising=False)
 
-        # 1. Extract-air high mold risk with moving extract fan emits calm info alert
+        # 1. Extract-air high mold risk with moving extract fan emits calm warning alert
         #    and falls back to humidity_extract_air when mold_risk entity is not enabled.
         room_high = build_room_overview_response(hass, unit="slave_2", language="en")
         assert room_high["dew_point_extract_air"] == 17.0
@@ -3258,11 +3262,16 @@ class TestVentilationConceptAndMoldRiskWidgets:
 
         mold_alerts = [a for a in room_high["alerts"] if a["code"] == "unit_mold_risk"]
         assert len(mold_alerts) == 1
-        assert mold_alerts[0]["severity"] == "info"
+        assert mold_alerts[0]["severity"] == "warning"
         assert mold_alerts[0]["entity_id"] == hum_ents["humidity_extract_air"].entity_id
 
         # When the dedicated mold_risk entity is enabled, the alert targets it directly.
-        mold_ents = register_unit_entities(hass, entry, "slave_2", [("sensor", "mold_risk")])
+        mold_ents = register_unit_entities(
+            hass,
+            entry,
+            "slave_2",
+            [("sensor", "mold_risk"), ("sensor", "air_change_rate")],
+        )
         room_high_with_entity = build_room_overview_response(hass, unit="slave_2", language="en")
         mold_alerts_direct = [
             a for a in room_high_with_entity["alerts"] if a["code"] == "unit_mold_risk"
@@ -3270,10 +3279,15 @@ class TestVentilationConceptAndMoldRiskWidgets:
         assert len(mold_alerts_direct) == 1
         assert mold_alerts_direct[0]["entity_id"] == mold_ents["mold_risk"].entity_id
 
-        # House overview and climate matrix expose ACH, dew point, and mold risk consistently.
+        # House overview and climate matrix expose ACH, entity ID, dew point, and mold risk consistently.
         house = build_house_overview_response(hass, language="en")
         assert _by_key(house["units"], "slave_2")["air_change_rate"] == 1.12
+        assert (
+            _by_key(house["units"], "slave_2")["air_change_rate_entity_id"]
+            == mold_ents["air_change_rate"].entity_id
+        )
         assert _by_key(house["units"], "slave_3")["air_change_rate"] == 2.0
+        assert _by_key(house["units"], "slave_3")["air_change_rate_entity_id"] is None
 
         matrix = build_climate_matrix_response(hass, language="en")
         matrix_living = _by_key(matrix["units"], "slave_2")
@@ -3308,7 +3322,7 @@ class TestVentilationConceptAndMoldRiskWidgets:
         assert room_surface["mold_risk_dew_point_margin_k"] is not None
         assert room_surface["mold_risk_dew_point_margin_k"] <= 2.0
         assert any(
-            a["code"] == "unit_mold_risk" and a["severity"] == "info"
+            a["code"] == "unit_mold_risk" and a["severity"] == "warning"
             for a in room_surface["alerts"]
         )
 

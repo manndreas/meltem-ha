@@ -29,6 +29,16 @@ type FilterNoteKey = Literal[
 FILTER_CHANGE_INTERVAL_DIN_DAYS: Final = 182
 FILTER_CHANGE_MAX_DAYS: Final = 365
 
+MELTEM_SHOP_BASE_URL: Final = "https://shop.meltem.com"
+_M_WRG_II_SHOP_URL: Final = f"{MELTEM_SHOP_BASE_URL}/m-wrg-ii-ersatzfilter"
+_M_WRG_S_SHOP_URL: Final = f"{MELTEM_SHOP_BASE_URL}/m-wrg-ersatzfilter"
+
+
+def filter_shop_search_url(article_number: str) -> str:
+    """Return the official Meltem Online Shop search URL for one filter article number."""
+
+    return f"{MELTEM_SHOP_BASE_URL}/search?q={article_number}"
+
 
 @dataclass(frozen=True, slots=True)
 class ReferenceFilterSpec:
@@ -41,6 +51,7 @@ class ReferenceFilterSpec:
     standard: bool
     end_disc_color: FilterEndDiscColor | None
     note_key: FilterNoteKey
+    shop_url: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +65,7 @@ class SeriesMaintenanceGuide:
     heat_exchanger_vacuum_allowed: bool
     flaps_block_when_powered: bool
     legacy_soiling_monitor_possible: bool
+    shop_url: str
 
 
 SERIES_ORDER: Final[tuple[UnitSeries, ...]] = ("m_wrg_ii", "m_wrg_s")
@@ -67,6 +79,7 @@ _M_WRG_II_FILTERS: Final[tuple[ReferenceFilterSpec, ...]] = (
         standard=True,
         end_disc_color="turquoise",
         note_key="outdoor_standard",
+        shop_url=filter_shop_search_url("200335"),
     ),
     ReferenceFilterSpec(
         article_number="200191",
@@ -76,6 +89,7 @@ _M_WRG_II_FILTERS: Final[tuple[ReferenceFilterSpec, ...]] = (
         standard=False,
         end_disc_color="turquoise",
         note_key="outdoor_carbon",
+        shop_url=filter_shop_search_url("200191"),
     ),
     ReferenceFilterSpec(
         article_number="200267",
@@ -85,6 +99,7 @@ _M_WRG_II_FILTERS: Final[tuple[ReferenceFilterSpec, ...]] = (
         standard=True,
         end_disc_color="yellow",
         note_key="extract_standard",
+        shop_url=filter_shop_search_url("200267"),
     ),
 )
 
@@ -97,6 +112,7 @@ _M_WRG_S_FILTERS: Final[tuple[ReferenceFilterSpec, ...]] = (
         standard=True,
         end_disc_color=None,
         note_key="s_standard_both",
+        shop_url=filter_shop_search_url("200095"),
     ),
     ReferenceFilterSpec(
         article_number="200350",
@@ -106,6 +122,7 @@ _M_WRG_S_FILTERS: Final[tuple[ReferenceFilterSpec, ...]] = (
         standard=False,
         end_disc_color=None,
         note_key="s_outdoor_allergy",
+        shop_url=filter_shop_search_url("200350"),
     ),
     ReferenceFilterSpec(
         article_number="200106",
@@ -115,6 +132,7 @@ _M_WRG_S_FILTERS: Final[tuple[ReferenceFilterSpec, ...]] = (
         standard=False,
         end_disc_color=None,
         note_key="s_outdoor_carbon",
+        shop_url=filter_shop_search_url("200106"),
     ),
 )
 
@@ -128,6 +146,7 @@ SERIES_MAINTENANCE_GUIDES: Final[Mapping[UnitSeries, SeriesMaintenanceGuide]] = 
             heat_exchanger_vacuum_allowed=True,
             flaps_block_when_powered=False,
             legacy_soiling_monitor_possible=False,
+            shop_url=_M_WRG_II_SHOP_URL,
         ),
         "m_wrg_s": SeriesMaintenanceGuide(
             series="m_wrg_s",
@@ -137,6 +156,7 @@ SERIES_MAINTENANCE_GUIDES: Final[Mapping[UnitSeries, SeriesMaintenanceGuide]] = 
             heat_exchanger_vacuum_allowed=False,
             flaps_block_when_powered=True,
             legacy_soiling_monitor_possible=True,
+            shop_url=_M_WRG_S_SHOP_URL,
         ),
     }
 )

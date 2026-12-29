@@ -10,7 +10,6 @@ from typing import cast
 import pytest
 
 from custom_components.meltem_ventilation.ventilation_concept import (
-    ALL_OFF_ALERT_HOURS,
     CONF_DIN_INSULATION_LEVEL,
     CONF_LIVING_AREA_M2,
     CONF_PLANNER_INTENSIVE,
@@ -33,6 +32,7 @@ from custom_components.meltem_ventilation.ventilation_concept import (
     MIN_PLANNER_AIRFLOW_M3H,
     MIN_ROOM_VOLUME_M3,
     UNDER_VENTILATION_ALERT_HOURS,
+    UNDER_VENTILATION_OUTAGE_GRACE_SECONDS,
     DinInsulationLevel,
     UnderVentilationTracker,
     VentilationConceptConfig,
@@ -41,6 +41,7 @@ from custom_components.meltem_ventilation.ventilation_concept import (
     evaluate_ventilation_concept,
     resolve_ventilation_targets,
     validate_planner_levels,
+    validate_ventilation_concept_config,
 )
 
 
@@ -61,7 +62,7 @@ def test_exported_constants() -> None:
     assert MIN_PLANNER_AIRFLOW_M3H == 1.0
     assert MAX_PLANNER_AIRFLOW_M3H == 2000.0
     assert UNDER_VENTILATION_ALERT_HOURS == 6.0
-    assert ALL_OFF_ALERT_HOURS == 24.0
+    assert UNDER_VENTILATION_OUTAGE_GRACE_SECONDS == 1800.0
 
 
 @pytest.mark.parametrize(
@@ -418,6 +419,82 @@ def test_validate_planner_levels(
     )
 
 
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        pytest.param(VentilationConceptConfig(), None, id="unconfigured"),
+        pytest.param(VentilationConceptConfig(living_area_m2=100.0), None, id="formula-only"),
+        pytest.param(
+            VentilationConceptConfig(
+                living_area_m2=100.0,
+                planner_moisture_protection_m3h=35.0,
+                planner_nominal_m3h=120.0,
+            ),
+            None,
+            id="mixed-monotonic",
+        ),
+        pytest.param(
+            VentilationConceptConfig(
+                living_area_m2=100.0,
+                planner_moisture_protection_m3h=90.0,
+            ),
+            "invalid_planner_order",
+            id="mixed-fl-above-formula-rl",
+        ),
+        pytest.param(
+            VentilationConceptConfig(
+                living_area_m2=100.0,
+                planner_reduced_m3h=20.0,
+            ),
+            "invalid_planner_order",
+            id="mixed-rl-below-formula-fl",
+        ),
+        pytest.param(
+            VentilationConceptConfig(
+                living_area_m2=100.0,
+                planner_nominal_m3h=150.0,
+            ),
+            "invalid_planner_order",
+            id="mixed-nl-above-formula-il",
+        ),
+        pytest.param(
+            VentilationConceptConfig(
+                living_area_m2=100.0,
+                planner_intensive_m3h=90.0,
+            ),
+            "invalid_planner_order",
+            id="mixed-il-below-formula-nl",
+        ),
+        pytest.param(
+            VentilationConceptConfig(
+                planner_moisture_protection_m3h=80.0,
+                planner_nominal_m3h=60.0,
+            ),
+            "invalid_planner_order",
+            id="planner-only-non-monotonic",
+        ),
+    ],
+)
+def test_validate_and_resolve_mixed_monotonicity(
+    config: VentilationConceptConfig,
+    expected: str | None,
+) -> None:
+    assert validate_ventilation_concept_config(config) == expected
+    if expected is not None:
+        assert resolve_ventilation_targets(config) is None
+        assert (
+            evaluate_ventilation_concept(
+                config,
+                total_supply_air_flow=100,
+                total_extract_air_flow=100,
+                totals_complete=True,
+            )
+            is None
+        )
+    elif config.is_configured:
+        assert resolve_ventilation_targets(config) is not None
+
+
 def test_evaluate_ventilation_concept_unconfigured_and_incomplete_totals() -> None:
     assert (
         evaluate_ventilation_concept(
@@ -453,7 +530,10 @@ def test_evaluate_ventilation_concept_unconfigured_and_incomplete_totals() -> No
         assert result.level_reached is None
         assert result.covers_moisture_protection is None
         assert result.covers_nominal is None
+        assert result.below_moisture_protection_hours is None
         assert result.under_ventilation_hint is False
+        assert result.total_room_volume_m3 is None
+        assert result.house_air_change_rate is None
 
 
 @pytest.mark.parametrize(
@@ -521,7 +601,7 @@ def test_evaluate_ventilation_concept_partial_planner_targets() -> None:
         below_moisture_protection_hours=12.0,
     )
     assert below is not None
-    assert below.level_reached == "below_moisture_protection"
+    assert below.level_reached is None
     assert below.covers_moisture_protection is None
     assert below.covers_nominal is False
     assert below.under_ventilation_hint is False
@@ -562,9 +642,8 @@ def test_evaluate_ventilation_concept_partial_planner_targets() -> None:
         pytest.param(20, 6.0, None, True, id="below-fl-at-threshold"),
         pytest.param(20, 12.0, None, True, id="below-fl-above-threshold"),
         pytest.param(40, 12.0, None, False, id="above-fl-clears-hint"),
-        pytest.param(0, None, 23.99, False, id="all-off-under-threshold"),
-        pytest.param(0, None, 24.0, True, id="all-off-at-threshold"),
-        pytest.param(10, None, 30.0, False, id="nonzero-flow-ignores-all-off-hours"),
+        pytest.param(0, None, 24.0, False, id="all-off-hours-alone-ignored"),
+        pytest.param(0, 6.0, None, True, id="zero-flow-uses-below-fl-hours"),
         pytest.param(0, math.nan, math.inf, False, id="non-finite-hours-ignored"),
         pytest.param(0, -5.0, -25.0, False, id="negative-hours-ignored"),
         pytest.param(0, cast(float, True), cast(float, True), False, id="bool-hours-ignored"),
@@ -589,6 +668,67 @@ def test_evaluate_ventilation_concept_under_ventilation_hint(
     assert result.under_ventilation_hint is expected_hint
 
 
+def test_evaluate_ventilation_concept_house_air_change_rate() -> None:
+    config = VentilationConceptConfig(living_area_m2=100.0)
+
+    valid = evaluate_ventilation_concept(
+        config,
+        total_supply_air_flow=100,
+        total_extract_air_flow=95,
+        totals_complete=True,
+        total_room_volume_m3=250.04,
+    )
+    assert valid is not None
+    assert valid.total_room_volume_m3 == 250.0
+    assert valid.house_air_change_rate == 0.4
+
+    zero_flow = evaluate_ventilation_concept(
+        config,
+        total_supply_air_flow=0,
+        total_extract_air_flow=0,
+        totals_complete=True,
+        total_room_volume_m3=200.0,
+    )
+    assert zero_flow is not None
+    assert zero_flow.total_room_volume_m3 == 200.0
+    assert zero_flow.house_air_change_rate == 0.0
+    assert math.copysign(1.0, zero_flow.house_air_change_rate) == 1.0
+
+    incomplete = evaluate_ventilation_concept(
+        config,
+        total_supply_air_flow=100,
+        total_extract_air_flow=100,
+        totals_complete=False,
+        total_room_volume_m3=250.0,
+    )
+    assert incomplete is not None
+    assert incomplete.total_room_volume_m3 == 250.0
+    assert incomplete.house_air_change_rate is None
+
+    overflow = evaluate_ventilation_concept(
+        config,
+        total_supply_air_flow=100,
+        total_extract_air_flow=100,
+        totals_complete=True,
+        total_room_volume_m3=1e-309,
+    )
+    assert overflow is not None
+    assert overflow.total_room_volume_m3 == 0.0
+    assert overflow.house_air_change_rate is None
+
+    for invalid_volume in (None, 0.0, -50.0, math.nan, math.inf, cast(float, True)):
+        result = evaluate_ventilation_concept(
+            config,
+            total_supply_air_flow=100,
+            total_extract_air_flow=100,
+            totals_complete=True,
+            total_room_volume_m3=invalid_volume,
+        )
+        assert result is not None
+        assert result.total_room_volume_m3 is None
+        assert result.house_air_change_rate is None
+
+
 def test_under_ventilation_tracker_lifecycle_and_monotonic_isolation() -> None:
     tracker = UnderVentilationTracker()
     t0 = datetime(2026, 1, 10, 8, 0, tzinfo=UTC)
@@ -596,10 +736,22 @@ def test_under_ventilation_tracker_lifecycle_and_monotonic_isolation() -> None:
     assert tracker.all_off_hours(1000.0) is None
     assert tracker.diagnostics() == {
         "below_moisture_protection_since": None,
-        "all_off_since": None,
+        "below_moisture_protection_accumulated_seconds": 0.0,
+        "paused": False,
     }
 
-    # Starts both timers when airflow is 0 and FL is 30.
+    # Incomplete poll before any streak starts is ignored cleanly.
+    tracker.observe(
+        now=t0,
+        now_monotonic=900.0,
+        moisture_protection_m3h=30.0,
+        current_airflow_m3h=None,
+        totals_complete=False,
+    )
+    assert tracker.below_moisture_protection_hours(900.0) is None
+    assert tracker.diagnostics()["paused"] is False
+
+    # Starts timer when airflow is 0 and FL is 30.
     tracker.observe(
         now=t0,
         now_monotonic=1000.0,
@@ -608,10 +760,11 @@ def test_under_ventilation_tracker_lifecycle_and_monotonic_isolation() -> None:
         totals_complete=True,
     )
     assert tracker.below_moisture_protection_hours(1000.0) == 0.0
-    assert tracker.all_off_hours(1000.0) == 0.0
+    assert tracker.all_off_hours(1000.0) is None
     assert tracker.diagnostics() == {
         "below_moisture_protection_since": t0.isoformat(),
-        "all_off_since": t0.isoformat(),
+        "below_moisture_protection_accumulated_seconds": 0.0,
+        "paused": False,
     }
 
     # Wall clock jumps forward by 48h, but monotonic only advances 2h -> elapsed is 2.0h.
@@ -624,59 +777,151 @@ def test_under_ventilation_tracker_lifecycle_and_monotonic_isolation() -> None:
         totals_complete=True,
     )
     assert tracker.below_moisture_protection_hours(1000.0 + 2 * 3600.0) == pytest.approx(2.0)
-    assert tracker.all_off_hours(1000.0 + 2 * 3600.0) == pytest.approx(2.0)
-    # Original UTC start timestamp is preserved.
-    assert tracker.diagnostics()["below_moisture_protection_since"] == t0.isoformat()
-    assert tracker.diagnostics()["all_off_since"] == t0.isoformat()
+    assert tracker.diagnostics() == {
+        "below_moisture_protection_since": t0.isoformat(),
+        "below_moisture_protection_accumulated_seconds": 7200.0,
+        "paused": False,
+    }
 
-    # Transient incomplete or invalid polls preserve active streaks.
-    for airflow, complete in [
-        (50, False),
-        (None, True),
-        (-5, True),
-        (cast(int, True), True),
-    ]:
+    # Brief transient incomplete/invalid polls (within 30 min grace) pause accumulation
+    # and hide hours while incomplete instead of counting unmeasured outage time.
+    outage_start = 1000.0 + 2 * 3600.0 + 60.0
+    for idx, (airflow, complete) in enumerate(
+        [
+            (50, False),
+            (None, True),
+            (-5, True),
+            (cast(int, True), True),
+        ]
+    ):
+        mono = outage_start + idx * 120.0
         tracker.observe(
-            now=t0 + timedelta(hours=3),
-            now_monotonic=1000.0 + 3 * 3600.0,
+            now=t0 + timedelta(hours=2, minutes=1 + idx * 2),
+            now_monotonic=mono,
             moisture_protection_m3h=30.0,
             current_airflow_m3h=airflow,
             totals_complete=complete,
         )
-    assert tracker.below_moisture_protection_hours(1000.0 + 3 * 3600.0) == pytest.approx(3.0)
-    assert tracker.all_off_hours(1000.0 + 3 * 3600.0) == pytest.approx(3.0)
+        assert tracker.below_moisture_protection_hours(mono) is None
+        assert tracker.diagnostics()["paused"] is True
 
-    # Non-zero airflow still below FL clears all-off timer but keeps below-FL streak.
+    # Resuming low airflow within the 30-minute grace period resumes from 2.0h without
+    # adding the unmeasured outage time.
+    resume_mono = outage_start + 600.0
     tracker.observe(
-        now=t0 + timedelta(hours=4),
-        now_monotonic=1000.0 + 4 * 3600.0,
+        now=t0 + timedelta(hours=2, minutes=11),
+        now_monotonic=resume_mono,
         moisture_protection_m3h=30.0,
         current_airflow_m3h=15,
         totals_complete=True,
     )
-    assert tracker.below_moisture_protection_hours(1000.0 + 6 * 3600.0) == pytest.approx(6.0)
-    assert tracker.all_off_hours(1000.0 + 6 * 3600.0) is None
+    assert tracker.below_moisture_protection_hours(resume_mono) == pytest.approx(2.0)
     assert tracker.diagnostics() == {
         "below_moisture_protection_since": t0.isoformat(),
-        "all_off_since": None,
+        "below_moisture_protection_accumulated_seconds": 7200.0,
+        "paused": False,
     }
 
-    # Earlier monotonic query clamps at 0.0 instead of negative.
-    assert tracker.below_moisture_protection_hours(500.0) == 0.0
+    # 4 more observed hours reach 6.0h total.
+    assert tracker.below_moisture_protection_hours(resume_mono + 4 * 3600.0) == pytest.approx(6.0)
 
-    # Recovery to >= FL clears both timers.
+    # Earlier monotonic query clamps additional delta at 0.0 instead of subtracting.
+    assert tracker.below_moisture_protection_hours(resume_mono - 500.0) == pytest.approx(2.0)
+
+    # Recovery to >= FL clears the streak.
     tracker.observe(
         now=t0 + timedelta(hours=7),
-        now_monotonic=1000.0 + 7 * 3600.0,
+        now_monotonic=resume_mono + 5 * 3600.0,
         moisture_protection_m3h=30.0,
         current_airflow_m3h=30,
         totals_complete=True,
     )
-    assert tracker.below_moisture_protection_hours(1000.0 + 7 * 3600.0) is None
-    assert tracker.all_off_hours(1000.0 + 7 * 3600.0) is None
+    assert tracker.below_moisture_protection_hours(resume_mono + 5 * 3600.0) is None
     assert tracker.diagnostics() == {
         "below_moisture_protection_since": None,
-        "all_off_since": None,
+        "below_moisture_protection_accumulated_seconds": 0.0,
+        "paused": False,
+    }
+
+
+def test_under_ventilation_tracker_resets_after_long_outage() -> None:
+    tracker = UnderVentilationTracker()
+    t0 = datetime(2026, 1, 10, 8, 0, tzinfo=UTC)
+
+    # Build 5 hours of observed low airflow.
+    tracker.observe(
+        now=t0,
+        now_monotonic=1000.0,
+        moisture_protection_m3h=30.0,
+        current_airflow_m3h=10,
+        totals_complete=True,
+    )
+    tracker.observe(
+        now=t0 + timedelta(hours=5),
+        now_monotonic=1000.0 + 5 * 3600.0,
+        moisture_protection_m3h=30.0,
+        current_airflow_m3h=10,
+        totals_complete=True,
+    )
+    assert tracker.below_moisture_protection_hours(1000.0 + 5 * 3600.0) == pytest.approx(5.0)
+
+    # Gateway goes offline for 7 hours with only a single incomplete poll at outage start.
+    outage_mono = 1000.0 + 5 * 3600.0 + 60.0
+    tracker.observe(
+        now=t0 + timedelta(hours=5, minutes=1),
+        now_monotonic=outage_mono,
+        moisture_protection_m3h=30.0,
+        current_airflow_m3h=None,
+        totals_complete=False,
+    )
+    assert tracker.below_moisture_protection_hours(outage_mono + 7 * 3600.0) is None
+
+    # One low sample after a 7-hour outage must start fresh at 0.0h, NOT fire at 5h/12h.
+    t_resume = t0 + timedelta(hours=12, minutes=1)
+    resume_mono = outage_mono + 7 * 3600.0
+    tracker.observe(
+        now=t_resume,
+        now_monotonic=resume_mono,
+        moisture_protection_m3h=30.0,
+        current_airflow_m3h=10,
+        totals_complete=True,
+    )
+    assert tracker.below_moisture_protection_hours(resume_mono) == 0.0
+    assert tracker.diagnostics() == {
+        "below_moisture_protection_since": t_resume.isoformat(),
+        "below_moisture_protection_accumulated_seconds": 0.0,
+        "paused": False,
+    }
+
+    # Repeated incomplete polls lasting past the grace period reset the streak immediately.
+    tracker.observe(
+        now=t_resume + timedelta(hours=1),
+        now_monotonic=resume_mono + 3600.0,
+        moisture_protection_m3h=30.0,
+        current_airflow_m3h=10,
+        totals_complete=True,
+    )
+    tracker.observe(
+        now=t_resume + timedelta(hours=1, minutes=1),
+        now_monotonic=resume_mono + 3660.0,
+        moisture_protection_m3h=30.0,
+        current_airflow_m3h=None,
+        totals_complete=False,
+    )
+    assert tracker.diagnostics()["paused"] is True
+
+    tracker.observe(
+        now=t_resume + timedelta(hours=1, minutes=32),
+        now_monotonic=resume_mono + 3660.0 + UNDER_VENTILATION_OUTAGE_GRACE_SECONDS + 1.0,
+        moisture_protection_m3h=30.0,
+        current_airflow_m3h=None,
+        totals_complete=False,
+    )
+    assert tracker.below_moisture_protection_hours(resume_mono + 6000.0) is None
+    assert tracker.diagnostics() == {
+        "below_moisture_protection_since": None,
+        "below_moisture_protection_accumulated_seconds": 0.0,
+        "paused": False,
     }
 
 
@@ -693,7 +938,6 @@ def test_under_ventilation_tracker_resets_on_missing_or_invalid_target() -> None
             totals_complete=True,
         )
         assert tracker.below_moisture_protection_hours(100.0) == 0.0
-        assert tracker.all_off_hours(100.0) == 0.0
 
         tracker.observe(
             now=t0 + timedelta(hours=1),
@@ -703,10 +947,10 @@ def test_under_ventilation_tracker_resets_on_missing_or_invalid_target() -> None
             totals_complete=True,
         )
         assert tracker.below_moisture_protection_hours(3700.0) is None
-        assert tracker.all_off_hours(3700.0) is None
         assert tracker.diagnostics() == {
             "below_moisture_protection_since": None,
-            "all_off_since": None,
+            "below_moisture_protection_accumulated_seconds": 0.0,
+            "paused": False,
         }
 
     # Explicit reset() also clears state.
@@ -719,4 +963,3 @@ def test_under_ventilation_tracker_resets_on_missing_or_invalid_target() -> None
     )
     tracker.reset()
     assert tracker.below_moisture_protection_hours(200.0) is None
-    assert tracker.all_off_hours(200.0) is None

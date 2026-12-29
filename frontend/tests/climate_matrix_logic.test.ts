@@ -42,5 +42,10 @@ describe("climate-matrix-logic dew point & mold risk helpers", () => {
     expect(formatMatrixDewPointTooltip(11.2, enTpl, "en", "K")).toBe("Dew pt. 284.3\u00a0K");
     expect(formatMatrixDewPointTooltip(11.2, deTpl, "de", "°C")).toBe("Taupunkt 11,2\u00a0°C");
     expect(formatMatrixDewPointTooltip(11.2, deTpl, "de", "°F")).toBe("Taupunkt 52,2\u00a0°F");
+
+    const enCompact = CLIMATE_MATRIX_CARD_I18N.en.dew_point_compact;
+    const deCompact = CLIMATE_MATRIX_CARD_I18N.de.dew_point_compact;
+    expect(formatMatrixDewPointTooltip(11.5, enCompact, "en", "°C")).toBe("DP 11.5\u00a0°C");
+    expect(formatMatrixDewPointTooltip(11.5, deCompact, "de", "°C")).toBe("TP 11,5\u00a0°C");
   });
 });

@@ -25,7 +25,6 @@ __all__ = [
     "ConnectionKind",
     "CrossVentilationPayload",
     "CrossVentilationUnitPayload",
-    "FilterChangeSourceKind",
     "FilterEndDiscColorKind",
     "FilterHistoryEntryPayload",
     "FilterMaintenanceItemPayload",
@@ -67,7 +66,6 @@ __all__ = [
 type AlertSeverity = Literal["error", "warning", "info"]
 type ClimateChartScope = Literal["room", "house"]
 type ConnectionKind = Literal["serial", "rtu_over_tcp", "modbus_tcp"]
-type FilterChangeSourceKind = Literal["auto_detected", "manual"]
 type FilterEndDiscColorKind = Literal["turquoise", "yellow"]
 type FilterNoteKeyKind = Literal[
     "outdoor_standard",
@@ -152,6 +150,8 @@ class VentilationConceptPayload(TypedDict):
     covers_nominal: bool | None
     below_moisture_protection_hours: float | None
     under_ventilation_hint: bool
+    total_room_volume_m3: float | None
+    house_air_change_rate: float | None
     entity_id: str | None
 
 
@@ -166,6 +166,7 @@ class HouseUnitSummaryPayload(TypedDict):
     supply_air_flow: int | None
     extract_air_flow: int | None
     air_change_rate: float | None
+    air_change_rate_entity_id: str | None
     operation_mode: str | None
     operation_mode_entity_id: str | None
     default_sensor_mode: str | None
@@ -437,14 +438,11 @@ class UnitSettingsPayload(TypedDict):
 
 
 class FilterHistoryEntryPayload(TypedDict):
-    """One recorded filter replacement event for a ventilation unit."""
+    """One auto-detected filter replacement event for a ventilation unit."""
 
     changed_at: str
-    source: FilterChangeSourceKind
     previous_remaining_days: int | None
     new_remaining_days: int | None
-    article_number: str | None
-    note: str | None
 
 
 class FilterReferenceItemPayload(TypedDict):
@@ -457,6 +455,7 @@ class FilterReferenceItemPayload(TypedDict):
     standard: bool
     end_disc_color: FilterEndDiscColorKind | None
     note_key: FilterNoteKeyKind
+    shop_url: str
 
 
 class FilterReferenceGuidePayload(TypedDict):
@@ -468,6 +467,7 @@ class FilterReferenceGuidePayload(TypedDict):
     heat_exchanger_vacuum_allowed: bool
     flaps_block_when_powered: bool
     legacy_soiling_monitor_possible: bool
+    shop_url: str
     filters: list[FilterReferenceItemPayload]
 
 
@@ -485,8 +485,6 @@ class FilterMaintenanceItemPayload(TypedDict):
     check_acknowledged: bool
     heating_season_hint: bool
     last_changed_at: str | None
-    last_change_source: FilterChangeSourceKind | None
-    last_change_article_number: str | None
     history: list[FilterHistoryEntryPayload]
     operating_hours: int | None
     fan_motor_hours: int | None

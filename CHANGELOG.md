@@ -46,39 +46,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     admin shortcuts.
   - **Dashboard export (`meltem_ventilation.export_dashboard_config`):** Export
     the generated dashboard or any individual view as editable YAML or JSON.
-- **DIN 1946-6 ventilation concept check & room air change rate:** Configure
-  living area, thermal insulation level, optional specialist planner targets,
+- **DIN 1946-6 ventilation concept check & air change rate:** Configure living
+  area, thermal insulation level, optional specialist planner targets (with
+  monotonic `FL ≤ RL ≤ NL ≤ IL` validation across formula and planner values),
   and per-room volumes live under **Configure** → **Building physics &
   ventilation concept** (without restarting the Modbus link) to show a
   collapsible DIN 1946-6 orientation summary on the whole-house card (reached
-  level, coverage bar, 4-stage targets, per-room air change rates in `h⁻¹`, and
-  a sustained under-ventilation hint) alongside optional disabled-by-default
-  **DIN 1946-6 nominal ventilation coverage** and per-room **Air change rate**
-  sensors.
+  level, 4-segment `FL | RL | NL | IL` stage progress bar, 4-stage targets,
+  automatic whole-house air change rate in `h⁻¹` when all room volumes are
+  configured, per-room air change rate chips in `h⁻¹`, and a sustained
+  under-ventilation hint) alongside optional disabled-by-default **DIN 1946-6
+  nominal ventilation coverage** and per-room **Air change rate** sensors.
 - **Room dew point & mold-risk indicator:** Derived locally from existing
   extract-air temperature and humidity readings on `-F`, `-FC`, and `O/VOC-AUL`
-  units with zero extra Modbus traffic — adds dew-point humidity tooltips and
-  calm elevated/high mold-risk orientation badges to the room and climate
-  overview cards, optional disabled-by-default **Extract air dew point** and
-  **Mold risk** sensors, and optional external cold-surface temperature sensor
-  binding for refined surface-humidity and dew-point margin estimates.
+  units with zero extra Modbus traffic — adds touch- and keyboard-visible dew
+  point (`DP` / `TP`) readouts and consistent humidity / **Mold risk**
+  orientation highlighting (with non-color icons and screen-reader labels)
+  across room (`full`, `compact`, `tile`) and climate-matrix views, optional
+  disabled-by-default **Extract air dew point** and **Mold risk** sensors, and
+  optional external cold-surface temperature sensor binding (redacted in
+  diagnostics downloads) for refined surface-humidity and dew-point margin
+  estimates.
 - **DIN 1946-6 half-year filter check reminder & heating-season hint:**
   Recommends inspecting or replacing filters halfway through the annual cycle
-  (default `182` days remaining, customizable or disableable live under
-  **Configure** → **Filter maintenance & reminders** with zero extra Modbus
-  traffic), with an optional autumn pre-heating-season tip, one-tap admin
-  acknowledgement, a `meltem_ventilation.filter_check_recommended` automation
-  trigger and condition, and an optional disabled-by-default **Filter check
-  recommended** binary sensor.
-- **Filter change history & built-in Meltem maintenance guide:** Automatically
-  records filter replacements when a unit's countdown resets, lets
-  administrators log manual changes or annotate entries with Meltem article
-  numbers and notes (in the **Filter maintenance** card or via
-  `meltem_ventilation.log_filter_change` and
-  `meltem_ventilation.acknowledge_filter_check`), exposes an optional
-  disabled-by-default **Last filter change** sensor, and adds a collapsible
-  series-aware Meltem filter article-number and safety guide (`M-WRG-II` /
-  `M-WRG-S`) directly to `custom:meltem-filter-maintenance-card`.
+  (default `182` days remaining, or a custom `30–330` day threshold,
+  configurable or disableable live under **Configure** → **Filter maintenance
+  & reminders** with zero extra Modbus traffic), with an optional autumn
+  pre-heating-season tip (September–October when replacement falls in winter),
+  one-tap admin **Mark checked** acknowledgement
+  (`meltem_ventilation.acknowledge_filter_check`), a
+  `meltem_ventilation.filter_check_recommended` automation trigger and
+  condition, and an optional disabled-by-default **Filter check recommended**
+  diagnostic binary sensor.
+- **Automatic filter-change history & built-in Meltem maintenance guide:**
+  Automatically detects filter replacements when a unit's `41027` countdown
+  resets and persists change timestamps and remaining-days transitions locally
+  in Home Assistant (surfacing the latest detected change on the optional
+  disabled-by-default **Last filter change** sensor and expandable per-unit
+  history on units with multiple detected changes), paired with a compact
+  series-aware Meltem filter & maintenance reference guide (`M-WRG-II` and/or
+  `M-WRG-S / M-WRG-K`, with series tabs on mixed setups, end-disc colour
+  coding, recommended standard kits, safety rules, and direct links to the
+  official Meltem Online Shop) in `custom:meltem-filter-maintenance-card`.
 - **Unit self-test (`meltem_ventilation.run_self_test` & System Health card):**
   Opt-in sequential airflow test (`20 → 50 → 80 m³/h`) for one or all units
   with tolerance checks, frost/fault/intensive safety guards, automatic state

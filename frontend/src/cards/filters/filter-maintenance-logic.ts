@@ -1,5 +1,5 @@
 /**
- * Pure urgency-classification, validation, and formatting helpers for
+ * Pure urgency-classification, URL validation, and formatting helpers for
  * `custom:meltem-filter-maintenance-card`.
  */
 
@@ -16,6 +16,8 @@ const _FILTER_SCALE_DAYS = 365;
 const _FILTER_WARN_DAYS = 30;
 const _MS_PER_DAY = 86_400_000;
 const _CONTROL_CHAR_RE = /\p{Cc}/u;
+const _TRAILING_PAREN_RE = /\s*\([^)]*\)\s*$/;
+const _MELTEM_SHOP_HOST = "shop.meltem.com";
 
 const _SAME_YEAR_DATE_OPTS: Readonly<Intl.DateTimeFormatOptions> = {
   month: "short",
@@ -28,8 +30,6 @@ const _CROSS_YEAR_DATE_OPTS: Readonly<Intl.DateTimeFormatOptions> = {
 };
 
 export const HOURS_PER_YEAR = 8_760;
-export const MAX_ARTICLE_NUMBER_LENGTH = 32;
-export const MAX_NOTE_LENGTH = 200;
 
 export type FilterUrgencyKind = "due" | "soon" | "ok" | "unavailable" | "unknown";
 
@@ -41,22 +41,6 @@ export interface FilterSummaryCounts {
   readonly unavailable: number;
   readonly unknown: number;
   readonly total: number;
-}
-
-export interface QuickArticleOption {
-  readonly value: string;
-  readonly label: string;
-  readonly isKit: boolean;
-}
-
-export type FilterFormValidationError =
-  "article_too_long" | "article_invalid_chars" | "note_too_long" | "note_invalid_chars";
-
-export interface FilterFormValidationResult {
-  readonly valid: boolean;
-  readonly articleNumber: string | null;
-  readonly note: string | null;
-  readonly error: FilterFormValidationError | null;
 }
 
 function _finiteDays(days: number | null | undefined): number | null {
@@ -77,22 +61,30 @@ export function filterUrgency(item: Readonly<FilterMaintenanceItemPayload>): Fil
 }
 
 /**
- * Filter bar fill percentage: remaining filter life (`100` fresh at 365 d ->
- * shrinks toward `0` as replacement approaches) for `ok` / `soon`, full-width
- * `100` alert bar when `due`, or `null` when unknown / unavailable.
+ * Filter bar elapsed-runtime percentage: grows steadily from `1` (fresh at
+ * 365 d) toward `99` as filter life is consumed, reaching `100` when `due`
+ * (`filter_change_due === true` or `days <= 0`), or `null` when unknown /
+ * unavailable.
  */
 export function filterBarPercent(item: Readonly<FilterMaintenanceItemPayload>): number | null {
   if (item.filter_change_due === true) return 100;
   const days = _finiteDays(item.days_until_filter_change);
   if (days === null) return null;
   if (days <= 0) return 100;
-  const remainingRatio = Math.min(1, Math.max(0, days / _FILTER_SCALE_DAYS));
-  return Math.round(remainingRatio * 100);
+  const clampedDays = Math.min(_FILTER_SCALE_DAYS, days);
+  return Math.min(
+    99,
+    Math.max(1, Math.round(((_FILTER_SCALE_DAYS - clampedDays) / _FILTER_SCALE_DAYS) * 100)),
+  );
 }
 
-/** Count units in each filter urgency bucket (plus half-year check reminders) across the list. */
+/**
+ * Count units in each filter urgency bucket (plus half-year check reminders)
+ * across the list, excluding units optimistically acknowledged by the user.
+ */
 export function summarizeFilters(
   filters: readonly Readonly<FilterMaintenanceItemPayload>[],
+  optimisticAckUnits?: ReadonlySet<string>,
 ): FilterSummaryCounts {
   let due = 0;
   let soon = 0;
@@ -102,7 +94,8 @@ export function summarizeFilters(
   let unknown = 0;
   for (const item of filters) {
     const urgency = filterUrgency(item);
-    if (item.check_recommended === true && urgency !== "due") {
+    const acknowledgedOptimistically = Boolean(optimisticAckUnits?.has(item.unit_key));
+    if (item.check_recommended === true && !acknowledgedOptimistically && urgency !== "due") {
       check += 1;
     }
     switch (urgency) {
@@ -138,19 +131,29 @@ export function filterBadgeTone(summary: FilterSummaryCounts): IconBadgeTone {
 }
 
 /**
- * Return true when units span at least two distinct non-empty profiles (mixed
- * filter kits). Uniform single-profile installations omit repeated row tags.
+ * Derive a compact series label (e.g. `M-WRG-II` or `M-WRG-S`) from a unit's
+ * `profile_label`, returning `""` when blank.
+ */
+export function shortSeriesLabel(item: Readonly<FilterMaintenanceItemPayload>): string {
+  const trimmed = item.profile_label.trim();
+  if (!trimmed) return "";
+  return trimmed.replace(_TRAILING_PAREN_RE, "").trim() || trimmed;
+}
+
+/**
+ * Return true when units span at least two distinct non-empty filter series
+ * (mixed filter kits). Uniform single-series installations omit repeated tags.
  */
 export function hasMixedFilterProfiles(
   filters: readonly Readonly<FilterMaintenanceItemPayload>[],
 ): boolean {
-  let firstProfile: string | null = null;
+  let firstSeries: string | null = null;
   for (const item of filters) {
-    const label = item.profile_label.trim();
+    const label = shortSeriesLabel(item);
     if (!label) continue;
-    if (firstProfile === null) {
-      firstProfile = label;
-    } else if (label !== firstProfile) {
+    if (firstSeries === null) {
+      firstSeries = label;
+    } else if (label !== firstSeries) {
       return true;
     }
   }
@@ -219,72 +222,26 @@ export function findSeriesGuide(
 }
 
 /**
- * Build deduplicated quick-pick article options (standard kit first, followed
- * by individual permitted filter articles) from a series reference guide.
+ * Strictly validate an external Meltem shop URL: requires `https://`, exact
+ * hostname `shop.meltem.com`, no credentials, no explicit port, and no control
+ * characters or backslashes.
  */
-export function buildQuickArticleOptions(
-  guide: Readonly<FilterReferenceGuidePayload> | null | undefined,
-): QuickArticleOption[] {
-  if (!guide) return [];
-  const options: QuickArticleOption[] = [];
-  const seen = new Set<string>();
-
-  const kit = guide.recommended_kit_articles.trim();
-  if (kit) {
-    seen.add(kit);
-    options.push({ value: kit, label: kit, isKit: true });
+export function isSafeMeltemShopUrl(url: string | null | undefined): boolean {
+  if (typeof url !== "string" || _CONTROL_CHAR_RE.test(url)) return false;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.includes("\\")) return false;
+  if (!trimmed.toLowerCase().startsWith("https://")) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
   }
-
-  for (const filter of guide.filters) {
-    const article = filter.article_number.trim();
-    if (!article || seen.has(article)) continue;
-    seen.add(article);
-    const type = filter.filter_type.trim();
-    options.push({
-      value: article,
-      label: type ? `${article} (${type})` : article,
-      isKit: false,
-    });
-  }
-
-  return options;
-}
-
-/** Validate and trim optional admin filter-change article number and note inputs. */
-export function validateFilterFormInput(
-  article: string | null | undefined,
-  note: string | null | undefined,
-): FilterFormValidationResult {
-  const rawArticle = typeof article === "string" ? article.trim() : "";
-  if (rawArticle && _CONTROL_CHAR_RE.test(rawArticle)) {
-    return { valid: false, articleNumber: null, note: null, error: "article_invalid_chars" };
-  }
-  if (rawArticle.length > MAX_ARTICLE_NUMBER_LENGTH) {
-    return { valid: false, articleNumber: null, note: null, error: "article_too_long" };
-  }
-
-  const rawNote = typeof note === "string" ? note.trim() : "";
-  if (rawNote && _CONTROL_CHAR_RE.test(rawNote)) {
-    return {
-      valid: false,
-      articleNumber: rawArticle || null,
-      note: null,
-      error: "note_invalid_chars",
-    };
-  }
-  if (rawNote.length > MAX_NOTE_LENGTH) {
-    return {
-      valid: false,
-      articleNumber: rawArticle || null,
-      note: null,
-      error: "note_too_long",
-    };
-  }
-
-  return {
-    valid: true,
-    articleNumber: rawArticle || null,
-    note: rawNote || null,
-    error: null,
-  };
+  return (
+    parsed.protocol === "https:" &&
+    parsed.hostname === _MELTEM_SHOP_HOST &&
+    parsed.username === "" &&
+    parsed.password === "" &&
+    parsed.port === ""
+  );
 }

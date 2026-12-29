@@ -1342,6 +1342,16 @@ class TestOptionsFlow:
         )
         assert form.get("type") == FlowResultType.FORM
         assert form.get("step_id") == "dwelling_concept"
+        initial_fields = cast(
+            list[dict[str, Any]],
+            probatio.to_field_list(_flow_schema(form), custom_serializer=cv.custom_serializer),
+        )
+        initial_by_name: dict[str, dict[str, Any]] = {
+            field["name"]: field for field in initial_fields
+        }
+        assert initial_by_name["planner_overrides"]["type"] == "expandable"
+        assert initial_by_name["planner_overrides"]["expanded"] is False
+        assert initial_by_name["planner_overrides"]["required"] is True
 
         with (
             patch.object(hass.config_entries, "async_schedule_reload") as mock_schedule_reload,
@@ -1388,7 +1398,8 @@ class TestOptionsFlow:
         assert by_name[CONF_DIN_INSULATION_LEVEL]["default"] == "low"
         planner_section = by_name["planner_overrides"]
         assert planner_section["type"] == "expandable"
-        assert planner_section["expanded"] is False
+        assert planner_section["expanded"] is True
+        assert planner_section["required"] is True
         planner_fields = cast(list[dict[str, Any]], planner_section["schema"])
         planner_by_name: dict[str, dict[str, Any]] = {
             field["name"]: field for field in planner_fields
@@ -1413,6 +1424,22 @@ class TestOptionsFlow:
             CONF_SHOW_SIDEBAR_DASHBOARD: False,
             CONF_DIN_INSULATION_LEVEL: DEFAULT_DIN_INSULATION_LEVEL,
         }
+
+        # Reopening after clearing planner overrides collapses the section again.
+        submenu_3 = await _async_open_option(hass, entry, "building_physics")
+        reopened_after_clear = await _async_configure(
+            hass, submenu_3["flow_id"], {"next_step_id": "dwelling_concept"}
+        )
+        cleared_fields = cast(
+            list[dict[str, Any]],
+            probatio.to_field_list(
+                _flow_schema(reopened_after_clear), custom_serializer=cv.custom_serializer
+            ),
+        )
+        cleared_by_name: dict[str, dict[str, Any]] = {
+            field["name"]: field for field in cleared_fields
+        }
+        assert cleared_by_name["planner_overrides"]["expanded"] is False
 
     async def test_dwelling_concept_validates_planner_order_and_recovers(
         self, hass: HomeAssistant, entry: MockConfigEntry
@@ -1439,10 +1466,40 @@ class TestOptionsFlow:
         assert invalid.get("type") == FlowResultType.FORM
         assert invalid.get("step_id") == "dwelling_concept"
         assert invalid.get("errors") == {"base": "invalid_planner_order"}
+        invalid_fields = cast(
+            list[dict[str, Any]],
+            probatio.to_field_list(_flow_schema(invalid), custom_serializer=cv.custom_serializer),
+        )
+        invalid_by_name = {field["name"]: field for field in invalid_fields}
+        assert invalid_by_name["planner_overrides"]["expanded"] is True
+
+        # Partial planner override exceeding formula-derived RL (74.2 m³/h for 100 m²) is rejected.
+        mixed_invalid = await _async_configure(
+            hass,
+            invalid["flow_id"],
+            {
+                CONF_LIVING_AREA_M2: 100.0,
+                CONF_DIN_INSULATION_LEVEL: "high",
+                "planner_overrides": {
+                    CONF_PLANNER_MOISTURE_PROTECTION: 90,
+                },
+            },
+        )
+        assert mixed_invalid.get("type") == FlowResultType.FORM
+        assert mixed_invalid.get("step_id") == "dwelling_concept"
+        assert mixed_invalid.get("errors") == {"base": "invalid_planner_order"}
+        mixed_fields = cast(
+            list[dict[str, Any]],
+            probatio.to_field_list(
+                _flow_schema(mixed_invalid), custom_serializer=cv.custom_serializer
+            ),
+        )
+        mixed_by_name = {field["name"]: field for field in mixed_fields}
+        assert mixed_by_name["planner_overrides"]["expanded"] is True
 
         fixed = await _async_configure(
             hass,
-            invalid["flow_id"],
+            mixed_invalid["flow_id"],
             {
                 CONF_LIVING_AREA_M2: 100.0,
                 CONF_DIN_INSULATION_LEVEL: "high",

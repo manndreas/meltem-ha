@@ -87,7 +87,7 @@ describe("climate matrix pure logic", () => {
     });
     expect(countMatrixColumns(fullCols)).toBe(8);
     expect(buildMatrixGridTemplate(fullCols)).toBe(
-      "minmax(124px, 1.5fr) minmax(68px, 0.85fr) minmax(56px, 0.72fr) minmax(52px, 0.64fr) minmax(76px, 0.86fr) minmax(72px, 0.82fr) minmax(56px, 0.72fr) minmax(40px, 0.48fr)",
+      "minmax(124px, 1.5fr) minmax(68px, 0.85fr) minmax(56px, 0.72fr) minmax(68px, 0.78fr) minmax(76px, 0.86fr) minmax(72px, 0.82fr) minmax(56px, 0.72fr) minmax(40px, 0.48fr)",
     );
 
     const plainCols = detectMatrixColumns([sampleMatrix().units[2]]);
@@ -866,12 +866,24 @@ describe("meltem-climate-matrix-card element", () => {
       expect(lbl.getAttribute("aria-hidden")).not.toBe("true");
     }
     const studyStaticCells = Array.from(rows[2].querySelectorAll(".cm-val-static"));
-    expect(studyStaticCells.some((elCell) => elCell.textContent?.includes("Temperature"))).toBe(
-      true,
-    );
+    expect(studyStaticCells.some((elCell) => elCell.textContent?.includes("Temp"))).toBe(true);
+    expect(studyStaticCells.some((elCell) => elCell.textContent?.includes("RH"))).toBe(true);
     expect(
-      studyStaticCells.some((elCell) => elCell.textContent?.includes("Dehumidification")),
+      studyStaticCells.some(
+        (elCell) =>
+          elCell.textContent?.includes("Drying") &&
+          elCell.textContent?.includes("Dehumidification"),
+      ),
     ).toBe(true);
+    // Visible mobile labels render on Temp, Humidity, and Dehum (never floating unlabeled on narrow screens).
+    const livingCells = Array.from(rows[0].querySelectorAll(".cm-cell"));
+    expect(livingCells[1].querySelector(".cm-cell-lbl")?.classList.contains("mv-sr-only")).toBe(
+      false,
+    );
+    expect(livingCells[2].querySelector(".cm-cell-lbl")?.classList.contains("mv-sr-only")).toBe(
+      false,
+    );
+    expect(livingCells[6].querySelector(".cm-cell-lbl")?.textContent?.trim()).toBe("Drying");
 
     // Online fallback room buttons prioritize extract_air_temperature over connectivity, then supply_air_flow.
     const moreInfo = captureEvents<{ entityId: string }>(el, "hass-more-info");
@@ -1507,47 +1519,59 @@ describe("meltem-climate-matrix-card element", () => {
     const rows = Array.from(el.shadowRoot?.querySelectorAll(".cm-row") ?? []);
     expect(rows).toHaveLength(4);
 
-    // Row 0 (low mold risk): normal neutral RH, dew point tooltip present.
+    // Row 0 (low mold risk): normal neutral RH, visible compact dew point subtext + dew point tooltip, no risk icon.
     const row0RhCell = rows[0].querySelectorAll(".cm-cell")[2];
     expect(row0RhCell.querySelector(".cm-val-main.is-pill")).toBeNull();
+    expect(row0RhCell.querySelector(".cm-risk-icon")).toBeNull();
+    expect(row0RhCell.querySelector(".cm-val-sub")?.textContent).toBe("DP 11.2\u00a0°C");
     expect(row0RhCell.querySelector(".cm-val-btn")?.getAttribute("title")).toBe(
       "Dew pt. 11.2\u00a0°C",
     );
 
-    // Row 1 (elevated mold risk with 61% RH): escalated to calm warn pill + dew point tooltip.
+    // Row 1 (elevated mold risk with 61% RH): warn pill + alert-outline icon + sr-only status + compact dew point.
     const row1RhCell = rows[1].querySelectorAll(".cm-cell")[2];
     expect(row1RhCell.querySelector(".cm-val-main.is-pill.is-warn")?.textContent).toBe("61%");
+    expect(row1RhCell.querySelector(".cm-risk-icon")?.getAttribute("icon")).toBe(
+      "mdi:alert-outline",
+    );
+    expect(row1RhCell.textContent).toContain("(Elevated moisture)");
+    expect(row1RhCell.querySelector(".cm-val-sub")?.textContent).toBe("DP 14.3\u00a0°C");
     expect(row1RhCell.querySelector(".cm-val-btn")?.getAttribute("title")).toBe(
       "Dew pt. 14.3\u00a0°C",
     );
 
-    // Row 2 (high mold risk): escalated to error pill + dew point tooltip.
+    // Row 2 (high mold risk): error pill + alert icon + sr-only status + compact dew point.
     const row2RhCell = rows[2].querySelectorAll(".cm-cell")[2];
     expect(row2RhCell.querySelector(".cm-val-main.is-pill.is-error")?.textContent).toBe("72%");
+    expect(row2RhCell.querySelector(".cm-risk-icon")?.getAttribute("icon")).toBe("mdi:alert");
+    expect(row2RhCell.textContent).toContain("(Mold risk)");
+    expect(row2RhCell.querySelector(".cm-val-sub")?.textContent).toBe("DP 16.5\u00a0°C");
     expect(row2RhCell.querySelector(".cm-val-btn")?.getAttribute("title")).toBe(
       "Dew pt. 16.5\u00a0°C",
     );
 
-    // Row 3 (offline): suppresses stale mold risk pill and dew point tooltip.
+    // Row 3 (offline): suppresses stale mold risk pill, risk icon, dew point subtext, and tooltip.
     const row3RhCell = rows[3].querySelectorAll(".cm-cell")[2];
     expect(row3RhCell.querySelector(".is-pill")).toBeNull();
+    expect(row3RhCell.querySelector(".cm-risk-icon")).toBeNull();
+    expect(row3RhCell.querySelector(".cm-val-sub")).toBeNull();
     expect(row3RhCell.querySelector(".cm-val-static")?.hasAttribute("title")).toBe(false);
 
-    // Live switch to imperial °F updates dew point tooltips immediately without re-subscribing.
+    // Live switch to imperial °F updates both dew point subtext and tooltips immediately without re-subscribing.
     el.hass = {
       ...sub.hass,
       config: { unit_system: { temperature: "°F" } },
     };
     await el.updateComplete;
-    expect(
-      el.shadowRoot
-        ?.querySelectorAll(".cm-row")[0]
-        ?.querySelectorAll(".cm-cell")[2]
-        ?.querySelector(".cm-val-btn")
-        ?.getAttribute("title"),
-    ).toBe("Dew pt. 52.2\u00a0°F");
+    const row0RhAfter = el.shadowRoot
+      ?.querySelectorAll(".cm-row")[0]
+      ?.querySelectorAll(".cm-cell")[2];
+    expect(row0RhAfter?.querySelector(".cm-val-btn")?.getAttribute("title")).toBe(
+      "Dew pt. 52.2\u00a0°F",
+    );
+    expect(row0RhAfter?.querySelector(".cm-val-sub")?.textContent).toBe("DP 52.2\u00a0°F");
 
-    // German locale renders "Taupunkt" with comma decimal separator.
+    // German locale renders "TP" subtext, "Taupunkt" tooltip, and localized sr-only mold risk status.
     const deEl = mountMatrixCard(
       { show_header: true, language: "de" },
       makeMockHass({
@@ -1561,15 +1585,25 @@ describe("meltem-climate-matrix-card element", () => {
                 dew_point_extract_air: 11.2,
                 mold_risk: "low",
               }),
+              sampleUnit({
+                key: "slave_3",
+                name: "Bad",
+                humidity_extract_air: 74,
+                dew_point_extract_air: 16.2,
+                mold_risk: "high",
+              }),
             ],
           }),
       }),
     );
     await settle(deEl);
-    const deRhBtn = deEl.shadowRoot
-      ?.querySelectorAll(".cm-row")[0]
-      ?.querySelectorAll(".cm-cell")[2]
-      ?.querySelector(".cm-val-btn");
+    const deRows = Array.from(deEl.shadowRoot?.querySelectorAll(".cm-row") ?? []);
+    const deRhBtn = deRows[0]?.querySelectorAll(".cm-cell")[2]?.querySelector(".cm-val-btn");
     expect(deRhBtn?.getAttribute("title")).toBe("Taupunkt 11,2\u00a0°C");
+    expect(deRhBtn?.querySelector(".cm-val-sub")?.textContent).toBe("TP 11,2\u00a0°C");
+    const deHighRhCell = deRows[1]?.querySelectorAll(".cm-cell")[2];
+    expect(deHighRhCell?.querySelector(".cm-risk-icon")?.getAttribute("icon")).toBe("mdi:alert");
+    expect(deHighRhCell?.textContent).toContain("(Schimmelrisiko)");
+    expect(deHighRhCell?.querySelector(".cm-val-sub")?.textContent).toBe("TP 16,2\u00a0°C");
   });
 });

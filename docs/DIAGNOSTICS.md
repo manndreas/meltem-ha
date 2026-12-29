@@ -78,7 +78,7 @@ Each Meltem unit provides these per-unit diagnostic entities:
 | Filter change due | `filter_change_due` (`binary_sensor`) | Unit reports its annual filter replacement interval (`41017`) is due | Yes |
 | Days until filter change | `days_until_filter_change` (`sensor`) | Remaining runtime days reported by the unit (`41027`) | Yes |
 | Filter check recommended | `filter_check_recommended` (`binary_sensor`) | Intermediate DIN 1946-6 / custom filter inspection reminder derived locally from `41027` with zero extra Modbus traffic | No |
-| Last filter change | `last_filter_change` (`sensor`, timestamp) | Timestamp of the most recent auto-detected or manually logged filter change, persisted locally per unit | No |
+| Last filter change | `last_filter_change` (`sensor`, timestamp) | Timestamp of the most recent automatically detected filter reset (`41027`), persisted locally per unit | No |
 | Data health | `data_health` (`binary_sensor`) | Reports stale read groups or recent failed, mismatched, or unconfirmed commands | Yes |
 | Reachable | `connectivity` (`binary_sensor`) | Unit availability based on recent successful unit responses | Yes |
 | Last successful update | `last_successful_update` (`sensor`, timestamp) | Latest successful supported read group answered by the unit itself | No |
@@ -100,8 +100,9 @@ locally from `41027` with zero extra Modbus traffic and exposes `acknowledged`,
 `threshold_days`, and `heating_season_hint` as unrecorded attributes. **Last
 filter change** (`last_filter_change`, timestamp `sensor`, disabled by default)
 is persisted locally per unit across restarts (updated automatically when
-`41027` jumps upward after a physical filter reset or when an administrator
-logs a change) and exposes `source`, `article_number`, and `history_count` as
+`41027` jumps upward by at least `30` days to at least `200` days, bounded to
+`<= 400` days, after a physical filter reset) and exposes
+`previous_remaining_days`, `new_remaining_days`, and `history_count` as
 unrecorded attributes. **Operating hours**, **RF communication
 status**, **Modbus slave ID**, and **Modbus endpoint** (on the gateway) remain
 disabled by default. **App setup code** is also
@@ -212,7 +213,9 @@ the next successful airflow read ends the refusal.
 
 The diagnostics download, System Health, and **Data health** error attributes
 redact the configured serial port or network host and R-codes, including
-R-codes in legacy unit previews and error messages. This does not change the
+R-codes in legacy unit previews and error messages; the diagnostics download
+also redacts `surface_temperature_entities` in `entry.options` so external
+room sensor entity IDs are never exported. This does not change the
 saved configuration, device registry, or optional app setup code entity. Review
 any download before sharing it because other contextual data, such as unit
 names, may still be present.
@@ -233,13 +236,12 @@ per-unit self-test has been run since the last reload, its latest results are
 also included under `coordinator.self_test`. Under
 `coordinator.building_physics`, the download includes a compact summary of the
 DIN 1946-6 configuration (living area, insulation level, planner targets,
-configured room-volume and surface-sensor counts, and any active
-under-ventilation tracking timestamps) without raw room names, entity IDs, or
-secrets. Under `coordinator.filter_maintenance`, the download includes a
-per-unit filter lifecycle summary (`last_observed_days`,
-`check_acknowledged_at`, `history_count`, `last_changed_at`,
-`last_change_source`, and `last_change_article_number`); free-text maintenance
-notes (`note`) are intentionally excluded for privacy.
+`room_volume_count`, `surface_sensor_count`, and any active
+under-ventilation tracking state) without raw room names, entity IDs, or
+secrets (`surface_temperature_entities` is redacted in `entry.options`). Under
+`coordinator.filter_maintenance`, the download includes a per-unit automatic
+filter lifecycle summary (`last_observed_days`, `check_acknowledged_at`,
+`history_count`, and `last_changed_at`).
 
 ### Reporting a problem
 
@@ -341,7 +343,7 @@ The gateway device provides these overview and diagnostic entities:
 | Total supply air flow | Sum of measured supply airflow in m³/h | Yes |
 | Total extract air flow | Sum of measured extract airflow in m³/h | Yes |
 | Total airflow balance | Total supply minus total extract airflow in m³/h | Yes |
-| DIN 1946-6 nominal ventilation coverage | Whole-home airflow coverage as a percentage of the configured DIN 1946-6 nominal target (unknown until configured) | No |
+| DIN 1946-6 nominal ventilation coverage | Whole-home airflow coverage as a percentage of the configured DIN 1946-6 nominal target, plus whole-house air change rate when all room volumes are configured (unknown until configured) | No |
 | Total heat recovery power | Sum of estimated heat recovery power in W across capable units (present when at least one `-F`, `-FC`, or `O/VOC-AUL` unit is configured) | No |
 | Total recovered heat energy | Cumulative total recovered heat energy in kWh across capable units (present when at least one `-F`, `-FC`, or `O/VOC-AUL` unit is configured) | No |
 | Total heat loss power | Sum of estimated ventilation heat loss power in W across capable units (present when at least one `-F`, `-FC`, or `O/VOC-AUL` unit is configured) | No |
@@ -651,8 +653,10 @@ The integration minimizes recorder growth out of the box:
   `sample_count` / `window_seconds` on rolling transport diagnostics, and
   per-category breakdowns on cumulative gateway counters.
 - **Change-gated diagnostic updates**: **Data health** skips state writes when
-  only healthy poll timestamps advance, and cumulative gateway counters only
-  write when a counter value or reset timestamp changes.
+  only healthy poll timestamps advance, **Mold risk** and **DIN 1946-6 nominal
+  ventilation coverage** skip writes when only volatile breakdown values or
+  elapsed timer intervals advance, and cumulative gateway counters only write
+  when a counter value or reset timestamp changes.
 - **Long-term statistics (`state_class`)**: continuous measurements use
   `measurement`, monotonic counters and cumulative energy sensors use
   `total_increasing`, and timestamps/identifiers omit `state_class`, so

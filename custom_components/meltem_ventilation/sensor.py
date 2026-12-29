@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from operator import attrgetter
 from typing import Final, Literal
@@ -32,6 +32,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coercion import opt_int_or_none
 from .const import GATEWAY_REQUIRED_ROOM_ENTITY
@@ -680,11 +681,25 @@ class MeltemRoomDiagnosticSensor(MeltemRoomDiagnosticEntity, SensorEntity):
         return self.coordinator.last_successful_room_update(self.room.key)
 
 
-class MeltemLastFilterChangeSensor(MeltemRoomDiagnosticEntity, SensorEntity):
-    """Expose the timestamp of the most recent recorded filter change."""
+class _MeltemStaticRoomSensor(MeltemEntity, SensorEntity):
+    """Room diagnostic sensor whose value is not driven by periodic room polls."""
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    async def async_added_to_hass(self) -> None:
+        """Skip subscribing to periodic room polls."""
+        await SensorEntity.async_added_to_hass(self)
+
+
+class MeltemLastFilterChangeSensor(_MeltemStaticRoomSensor):
+    """Expose the timestamp of the most recent auto-detected filter change."""
 
     entity_description = LAST_FILTER_CHANGE_DESCRIPTION
-    _unrecorded_attributes = frozenset({"source", "article_number", "history_count"})
+    _unrecorded_attributes = frozenset(
+        {"previous_remaining_days", "new_remaining_days", "history_count"}
+    )
 
     def __init__(self, coordinator: MeltemDataUpdateCoordinator, room: RoomConfig) -> None:
         super().__init__(coordinator, room, self.entity_description.key)
@@ -710,22 +725,10 @@ class MeltemLastFilterChangeSensor(MeltemRoomDiagnosticEntity, SensorEntity):
         if store is None or (last := store.last_change(self.room.key)) is None:
             return None
         return {
-            "source": last.source,
-            "article_number": last.article_number,
+            "previous_remaining_days": last.previous_remaining_days,
+            "new_remaining_days": last.new_remaining_days,
             "history_count": len(store.history(self.room.key)),
         }
-
-
-class _MeltemStaticRoomSensor(MeltemEntity, SensorEntity):
-    """Room diagnostic sensor whose value is not driven by periodic room polls."""
-
-    @property
-    def available(self) -> bool:
-        return True
-
-    async def async_added_to_hass(self) -> None:
-        """Skip subscribing to periodic room polls."""
-        await SensorEntity.async_added_to_hass(self)
 
 
 class MeltemRoomAppSetupCodeSensor(_MeltemStaticRoomSensor):
@@ -960,6 +963,17 @@ class MeltemModbusDevicePathSensor(MeltemGatewayBaseEntity, SensorEntity):
         self._attr_native_value = gateway_connection_from_data(entry.data).unique_id
 
 
+def _mold_risk_signature(
+    available: bool,
+    assessment: MoldRiskAssessment | None,
+) -> tuple[bool, str | None, str | None, bool | None]:
+    """Return the low-churn signature that merits a recorder state write."""
+
+    if not available or assessment is None:
+        return (available, None, None, None)
+    return (available, assessment.level, assessment.basis, assessment.extract_air_moving)
+
+
 class MeltemMoldRiskSensor(MeltemEntity, SensorEntity):
     """Expose indoor mold risk from extract air and optional surface temperature."""
 
@@ -978,6 +992,7 @@ class MeltemMoldRiskSensor(MeltemEntity, SensorEntity):
         super().__init__(coordinator, room, self.entity_description.key)
         self._cached_assessment: MoldRiskAssessment | None = None
         self._assessment_cached = False
+        self._last_signature: tuple[bool, str | None, str | None, bool | None] | None = None
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -985,30 +1000,62 @@ class MeltemMoldRiskSensor(MeltemEntity, SensorEntity):
             self.coordinator.async_add_building_physics_listener(self._handle_physics_update)
         )
 
+    def _compute_assessment(self) -> MoldRiskAssessment | None:
+        state = self.room_state
+        if not self.coordinator.read_group_available(self.room.key, "flow"):
+            state = replace(state, extract_air_flow=None)
+        return room_mold_risk(
+            state,
+            surface_temperature=self.coordinator.room_surface_temperature(self.room.key),
+        )
+
+    @callback
+    def _async_refresh_if_changed(self) -> None:
+        available = self.available
+        assessment = self._compute_assessment() if available else None
+        signature = _mold_risk_signature(available, assessment)
+        if signature == self._last_signature:
+            return
+        self._cached_assessment = assessment
+        self._assessment_cached = True
+        try:
+            self.async_write_ha_state()
+        finally:
+            self._cached_assessment = None
+            self._assessment_cached = False
+        self._last_signature = signature
+
     @callback
     def _handle_physics_update(self) -> None:
-        self.async_write_ha_state()
+        self._async_refresh_if_changed()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        if not self.coordinator.room_updated(self.room.key):
+            return
+        self._async_update_device_registry_versions()
+        self._async_refresh_if_changed()
 
     def _assessment(self) -> MoldRiskAssessment | None:
         if self._assessment_cached:
             return self._cached_assessment
-        return room_mold_risk(
-            self.room_state,
-            surface_temperature=self.coordinator.room_surface_temperature(self.room.key),
-        )
+        return self._compute_assessment()
 
     @callback
     def _async_write_ha_state(self) -> None:
-        self._cached_assessment = room_mold_risk(
-            self.room_state,
-            surface_temperature=self.coordinator.room_surface_temperature(self.room.key),
-        )
+        if self._assessment_cached:
+            super()._async_write_ha_state()
+            return
+        available = self.available
+        assessment = self._compute_assessment() if available else None
+        self._cached_assessment = assessment
         self._assessment_cached = True
         try:
             super()._async_write_ha_state()
         finally:
             self._cached_assessment = None
             self._assessment_cached = False
+        self._last_signature = _mold_risk_signature(available, assessment)
 
     @property
     def native_value(self) -> str | None:
@@ -1063,6 +1110,31 @@ class MeltemAirChangeRateSensor(MeltemEntity, SensorEntity):
         )
 
 
+def _din_coverage_signature(
+    evaluation: VentilationConceptEvaluation | None,
+) -> tuple[object, ...]:
+    """Return the non-timer DIN coverage signature that merits a recorder state write."""
+
+    if evaluation is None:
+        return (None,)
+    targets = evaluation.targets
+    return (
+        evaluation.nominal_coverage_pct,
+        evaluation.level_reached,
+        evaluation.covers_moisture_protection,
+        evaluation.covers_nominal,
+        evaluation.under_ventilation_hint,
+        targets.source,
+        targets.area_outside_standard_range,
+        targets.moisture_protection_m3h,
+        targets.reduced_m3h,
+        targets.nominal_m3h,
+        targets.intensive_m3h,
+        evaluation.total_room_volume_m3,
+        evaluation.house_air_change_rate,
+    )
+
+
 class MeltemGatewayDinCoverageSensor(MeltemGatewayEntity, SensorEntity):
     """Expose whole-home DIN 1946-6 nominal ventilation coverage in percent."""
 
@@ -1076,6 +1148,8 @@ class MeltemGatewayDinCoverageSensor(MeltemGatewayEntity, SensorEntity):
             "moisture_protection_coverage_pct",
             "current_airflow_m3h",
             "below_moisture_protection_hours",
+            "total_room_volume_m3",
+            "house_air_change_rate",
         }
     )
 
@@ -1083,35 +1157,65 @@ class MeltemGatewayDinCoverageSensor(MeltemGatewayEntity, SensorEntity):
         super().__init__(coordinator, entry_id, self.entity_description.key)
         self._cached_evaluation: VentilationConceptEvaluation | None = None
         self._evaluation_cached = False
+        self._last_signature: tuple[object, ...] | None = None
 
     async def async_added_to_hass(self) -> None:
-        await super().async_added_to_hass()
+        # Register change-gated refreshes instead of unconditional timer writes so
+        # routine 10 s ticks and elapsed-hour increments do not churn the recorder.
+        await CoordinatorEntity.async_added_to_hass(self)
+        self.async_on_remove(
+            self.coordinator.async_add_diagnostic_listener(self._async_refresh_if_changed)
+        )
         self.async_on_remove(
             self.coordinator.async_add_building_physics_listener(self._handle_physics_update)
         )
 
-    @callback
-    def _handle_physics_update(self) -> None:
-        self.async_write_ha_state()
-
-    def _evaluation(self) -> VentilationConceptEvaluation | None:
-        if self._evaluation_cached:
-            return self._cached_evaluation
+    def _compute_evaluation(self) -> VentilationConceptEvaluation | None:
         evaluation = self.coordinator.ventilation_concept_evaluation()
         return evaluation if isinstance(evaluation, VentilationConceptEvaluation) else None
 
     @callback
+    def _async_refresh_if_changed(self) -> None:
+        evaluation = self._compute_evaluation()
+        signature = _din_coverage_signature(evaluation)
+        if signature == self._last_signature:
+            return
+        self._cached_evaluation = evaluation
+        self._evaluation_cached = True
+        try:
+            self.async_write_ha_state()
+        finally:
+            self._cached_evaluation = None
+            self._evaluation_cached = False
+        self._last_signature = signature
+
+    @callback
+    def _handle_physics_update(self) -> None:
+        self._async_refresh_if_changed()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self._async_refresh_if_changed()
+
+    def _evaluation(self) -> VentilationConceptEvaluation | None:
+        if self._evaluation_cached:
+            return self._cached_evaluation
+        return self._compute_evaluation()
+
+    @callback
     def _async_write_ha_state(self) -> None:
-        evaluation = self.coordinator.ventilation_concept_evaluation()
-        self._cached_evaluation = (
-            evaluation if isinstance(evaluation, VentilationConceptEvaluation) else None
-        )
+        if self._evaluation_cached:
+            super()._async_write_ha_state()
+            return
+        evaluation = self._compute_evaluation()
+        self._cached_evaluation = evaluation
         self._evaluation_cached = True
         try:
             super()._async_write_ha_state()
         finally:
             self._cached_evaluation = None
             self._evaluation_cached = False
+        self._last_signature = _din_coverage_signature(evaluation)
 
     @property
     def native_value(self) -> float | None:
@@ -1142,4 +1246,6 @@ class MeltemGatewayDinCoverageSensor(MeltemGatewayEntity, SensorEntity):
                 if evaluation.below_moisture_protection_hours is not None
                 else None
             ),
+            "total_room_volume_m3": evaluation.total_room_volume_m3,
+            "house_air_change_rate": evaluation.house_air_change_rate,
         }

@@ -242,6 +242,8 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
       pill?: boolean;
       subText?: string | null;
       title?: string | null;
+      riskIcon?: string | null;
+      riskSrText?: string | null;
       srValueText?: string;
       srMetricLabel?: string;
       showMobileLabel?: boolean;
@@ -252,6 +254,8 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
     const isMuted = valueText === "—";
     const subText = opts?.subText ?? null;
     const title = opts?.title?.trim() || "";
+    const riskIcon = !isMuted ? (opts?.riskIcon ?? null) : null;
+    const riskSrText = !isMuted ? (opts?.riskSrText ?? null) : null;
     const toneCls = isMuted ? " is-muted" : chipToneClass(tone);
     const pillCls = opts?.pill && !isMuted ? " is-pill" : "";
     const targetEntityId = !isMuted || subText ? _cleanEntityId(entityId) : undefined;
@@ -260,6 +264,9 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
       ? this._t("open_details", { unit: unitName, metric: fullMetricLabel })
       : null;
     const mobileLabelCls = opts?.showMobileLabel ? "cm-cell-lbl" : "cm-cell-lbl mv-sr-only";
+    const riskIconEl = riskIcon
+      ? html`<ha-icon class="cm-risk-icon" icon=${riskIcon} aria-hidden="true"></ha-icon>`
+      : nothing;
     const inner = html`
       <span class="cm-val-inner">
         <span class=${mobileLabelCls}>${opts?.showMobileLabel ? metricLabel : fullMetricLabel} </span>
@@ -269,8 +276,9 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
                 <span class="cm-val-main${toneCls}${pillCls}" aria-hidden="true">${valueText}</span>
                 <span class="mv-sr-only">${opts.srValueText}</span>
               `
-            : html`<span class="cm-val-main${toneCls}${pillCls}">${valueText}</span>`
+            : html`<span class="cm-val-main${toneCls}${pillCls}">${riskIconEl}${valueText}</span>`
         }
+        ${riskSrText ? html`<span class="mv-sr-only"> (${riskSrText})</span>` : nothing}
         ${subText ? html` <span class="cm-val-sub">${subText}</span>` : nothing}
         ${openDetailsSr ? html`<span class="mv-sr-only">${formatDashSep(lang)}${openDetailsSr}</span>` : nothing}
       </span>
@@ -309,7 +317,8 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
         <div class="cm-cell cm-cell-dehum" role="cell">
           <span class="cm-val-static">
             <span class="cm-val-inner">
-              <span class="cm-cell-lbl mv-sr-only">${labels.col_dehum_aria} </span>
+              <span class="cm-cell-lbl">${labels.col_dehum} </span>
+              <span class="mv-sr-only">${labels.col_dehum_aria} </span>
               <span class="cm-val-main is-muted">—</span>
             </span>
           </span>
@@ -329,6 +338,7 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
     return html`
       <div class="cm-cell cm-cell-dehum" role="cell">
         <span class="cm-dehum-wrap">
+          <span class="cm-cell-lbl">${labels.col_dehum}</span>
           <ha-icon
             class="cm-dehum-icon ${dehumPossible ? "is-ok" : "is-muted"}"
             icon=${icon}
@@ -463,6 +473,20 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
       lang,
       dewPointUnit,
     );
+    const dewPointSub = formatMatrixDewPointTooltip(
+      dewPoint,
+      labels.dew_point_compact,
+      lang,
+      dewPointUnit,
+    );
+    const moldRiskIcon =
+      moldRisk === "high" ? "mdi:alert" : moldRisk === "elevated" ? "mdi:alert-outline" : null;
+    const moldRiskSr =
+      moldRisk === "high"
+        ? labels.mold_risk_high_sr
+        : moldRisk === "elevated"
+          ? labels.mold_risk_elevated_sr
+          : null;
 
     const co2 = isOnline ? _finiteNumber(unit.co2_extract_air) : null;
     const co2Tone = co2ChipTone(co2);
@@ -513,6 +537,7 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
           cols.hasTemp
             ? this._renderMetricCell(unitName, labels.col_temp, tempText, tempEntity, lang, {
                 srMetricLabel: common.temperature,
+                showMobileLabel: true,
               })
             : nothing
         }
@@ -529,7 +554,11 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
                   srMetricLabel: common.humidity,
                   tone: humidityTone,
                   pill: _isAlertPillTone(humidityTone),
+                  subText: dewPointSub,
                   title: humidityTitle,
+                  riskIcon: moldRiskIcon,
+                  riskSrText: moldRiskSr,
+                  showMobileLabel: true,
                 },
               )
             : nothing

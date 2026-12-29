@@ -14,24 +14,43 @@ function _compactMatrixRules(maxWidth: number, scope = ""): CSSResult {
       }
 
       ${p}.cm-row {
-        display: flex;
-        flex-wrap: wrap;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         align-items: center;
-        gap: 8px 12px;
+        row-gap: 6px;
+        column-gap: 0;
         padding: 10px 12px;
       }
 
       ${p}.cm-room-cell {
-        flex: 1 1 160px;
+        grid-column: 1 / 2;
+        align-self: stretch;
+        display: flex;
+        align-items: center;
         min-width: 0;
+        padding-inline-end: 8px;
       }
 
       ${p}.cm-cell-airflow {
-        margin-inline-start: auto;
-        flex-shrink: 0;
+        grid-column: 2 / 3;
+        align-self: stretch;
+        justify-content: flex-end;
+        padding-inline-start: 8px;
+      }
+
+      ${p}.cm-row:has(.cm-cell:not(.cm-cell-airflow)) .cm-room-cell,
+      ${p}.cm-row:has(.cm-cell:not(.cm-cell-airflow)) .cm-cell-airflow {
+        padding-block-end: 6px;
+        margin-block-end: 2px;
+        border-block-end: 1px solid var(--mv-divider);
       }
 
       ${p}.cm-cell:not(.cm-cell-airflow) {
+        justify-content: flex-start;
+        padding-inline-end: 8px;
+      }
+
+      ${p}.cm-dehum-wrap {
         justify-content: flex-start;
       }
 
@@ -45,8 +64,9 @@ function _compactMatrixRules(maxWidth: number, scope = ""): CSSResult {
 
       ${p}.cm-val-inner {
         flex-direction: row;
-        align-items: baseline;
-        gap: 4px;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 2px 5px;
       }
 
       ${p}.cm-cell-lbl {
@@ -306,11 +326,31 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     box-sizing: border-box;
     display: inline-flex;
     align-items: center;
+    gap: 3px;
     min-height: 22px;
     padding: 2px 8px;
     border-radius: var(--mv-radius-pill);
     font-size: var(--mv-font-xs);
     border: 1px solid transparent;
+  }
+
+  .cm-risk-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 13px;
+    height: 13px;
+    --mdc-icon-size: 13px;
+    line-height: 1;
+    flex-shrink: 0;
+  }
+
+  .cm-val-main.is-pill.is-warn .cm-risk-icon {
+    color: var(--mv-warn-accent);
+  }
+
+  .cm-val-main.is-pill.is-error .cm-risk-icon {
+    color: var(--mv-error-accent);
   }
 
   @supports (text-box: trim-both cap alphabetic) {

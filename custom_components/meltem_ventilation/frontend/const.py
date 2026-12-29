@@ -27,7 +27,6 @@ WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH: Final = f"{DOMAIN}/subscribe_system_health"
 WS_TYPE_START_SELF_TEST: Final = f"{DOMAIN}/start_self_test"
 WS_TYPE_CANCEL_SELF_TEST: Final = f"{DOMAIN}/cancel_self_test"
 WS_TYPE_ACKNOWLEDGE_FILTER_CHECK: Final = f"{DOMAIN}/acknowledge_filter_check"
-WS_TYPE_LOG_FILTER_CHANGE: Final = f"{DOMAIN}/log_filter_change"
 
 SIGNAL_FRONTEND_UPDATE: Final = f"{DOMAIN}_frontend_update"
 FRONTEND_STATIC_URL: Final = f"/{DOMAIN}_static/meltem-ventilation-strategy.js"

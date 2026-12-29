@@ -2132,9 +2132,101 @@ class TestBuildingPhysicsSensors:
                 attrs_unavailable = sensor.extra_state_attributes
                 assert attrs_unavailable is not None
                 assert attrs_unavailable["basis"] == "extract_air"
+
+                # Invalid non-temperature units, unitless non-temperature sensors, and
+                # out-of-range temperatures are rejected safely.
+                hass.states.async_set(
+                    "sensor.outer_wall_temp", "55.0", {"unit_of_measurement": "%"}
+                )
+                assert coordinator.room_surface_temperature("unit_1") is None
+
+                hass.states.async_set("sensor.outer_wall_temp", "18.0", {})
+                assert coordinator.room_surface_temperature("unit_1") is None
+
+                hass.states.async_set(
+                    "sensor.outer_wall_temp",
+                    "18.0",
+                    {"device_class": SensorDeviceClass.TEMPERATURE},
+                )
+                assert coordinator.room_surface_temperature("unit_1") == pytest.approx(18.0)
+
+                hass.states.async_set(
+                    "sensor.outer_wall_temp",
+                    "-60.0",
+                    {"unit_of_measurement": UnitOfTemperature.CELSIUS},
+                )
+                assert coordinator.room_surface_temperature("unit_1") is None
+
+                hass.states.async_set(
+                    "sensor.outer_wall_temp",
+                    "120.0",
+                    {"unit_of_measurement": UnitOfTemperature.CELSIUS},
+                )
+                assert coordinator.room_surface_temperature("unit_1") is None
+
+                # Attribute-only updates on the surface sensor do not trigger redundant writes.
+                hass.states.async_set(
+                    "sensor.outer_wall_temp",
+                    "19.0",
+                    {"unit_of_measurement": UnitOfTemperature.CELSIUS, "battery": 90},
+                )
+                await hass.async_block_till_done()
+                write_state.reset_mock()
+                hass.states.async_set(
+                    "sensor.outer_wall_temp",
+                    "19.0",
+                    {"unit_of_measurement": UnitOfTemperature.CELSIUS, "battery": 89},
+                )
+                await hass.async_block_till_done()
+                assert write_state.call_count == 0
         finally:
             _run_on_remove(sensor)
             await coordinator.async_shutdown()
+
+    def test_mold_risk_gates_extract_air_flow_on_flow_group_and_signature_gates_ticks(
+        self,
+    ) -> None:
+        coordinator = _coordinator(
+            RoomState(
+                extract_air_temperature=21.0,
+                humidity_extract_air=55,
+                extract_air_flow=35,
+            )
+        )
+        coordinator.room_surface_temperature.return_value = None
+        coordinator.read_group_available.side_effect = lambda _room, group: group != "flow"
+        sensor = MeltemMoldRiskSensor(coordinator, _ROOM)
+
+        # When flow group is unavailable, extract_air_moving is None (not stale True).
+        attrs = sensor.extra_state_attributes
+        assert attrs is not None
+        assert attrs["extract_air_moving"] is None
+
+        # Signature gating skips redundant state writes on small 0.1 °C temperature ticks.
+        coordinator.read_group_available.side_effect = None
+        coordinator.read_group_available.return_value = True
+        with patch.object(sensor, "async_write_ha_state") as write_state:
+            sensor._handle_coordinator_update()
+            assert write_state.call_count == 1
+            coordinator.data = {
+                "unit_1": RoomState(
+                    extract_air_temperature=21.1,
+                    humidity_extract_air=55,
+                    extract_air_flow=35,
+                )
+            }
+            sensor._handle_coordinator_update()
+            assert write_state.call_count == 1
+            # Changing risk level triggers an immediate state write.
+            coordinator.data = {
+                "unit_1": RoomState(
+                    extract_air_temperature=21.1,
+                    humidity_extract_air=76,
+                    extract_air_flow=35,
+                )
+            }
+            sensor._handle_coordinator_update()
+            assert write_state.call_count == 2
 
     async def test_air_change_rate_sensor_computes_and_updates_on_option_change(
         self, hass: HomeAssistant
@@ -2217,12 +2309,13 @@ class TestBuildingPhysicsSensors:
                 assert sensor.native_value is None
                 assert sensor.extra_state_attributes is None
 
-                # Configure 100 m² high insulation: NL=106.0 m³/h, FL=31.8 m³/h.
+                # Configure 100 m² high insulation + room volumes for all rooms.
                 hass.config_entries.async_update_entry(
                     entry,
                     options={
                         CONF_LIVING_AREA_M2: 100.0,
                         CONF_DIN_INSULATION_LEVEL: "high",
+                        CONF_ROOM_VOLUMES: {"unit_1": 60.0, "unit_2": 40.0},
                     },
                 )
                 coordinator.refresh_building_physics_options()
@@ -2234,6 +2327,8 @@ class TestBuildingPhysicsSensors:
                 assert attrs["nominal_m3h"] == 106.0
                 assert attrs["moisture_protection_m3h"] == 31.8
                 assert attrs["current_airflow_m3h"] is None
+                assert attrs["total_room_volume_m3"] == 100.0
+                assert attrs["house_air_change_rate"] is None
 
                 # Supply 10 + 10 = 20 m³/h < FL (31.8) starts under-ventilation timer.
                 coordinator.async_set_updated_data(
@@ -2255,9 +2350,11 @@ class TestBuildingPhysicsSensors:
                 assert attrs is not None
                 assert attrs["level_reached"] == "below_moisture_protection"
                 assert attrs["under_ventilation_hint"] is False
+                assert attrs["house_air_change_rate"] == pytest.approx(0.2)
 
-                # Advance 6.5 hours while still below FL -> under_ventilation_hint becomes True.
-                now_mono += 6.5 * 3600.0
+                # Intermediate elapsed-hour ticks below 6 h do not churn state writes.
+                write_state.reset_mock()
+                now_mono += 1.0 * 3600.0
                 coordinator.async_set_updated_data(
                     {
                         "unit_1": with_fresh_read_groups(
@@ -2272,6 +2369,25 @@ class TestBuildingPhysicsSensors:
                         ),
                     }
                 )
+                assert write_state.call_count == 0
+
+                # Advance past 6.0 hours while still below FL -> under_ventilation_hint flips True.
+                now_mono += 5.5 * 3600.0
+                coordinator.async_set_updated_data(
+                    {
+                        "unit_1": with_fresh_read_groups(
+                            RoomState(supply_air_flow=10, extract_air_flow=10),
+                            "flow",
+                            monotonic=now_mono,
+                        ),
+                        "unit_2": with_fresh_read_groups(
+                            RoomState(supply_air_flow=10, extract_air_flow=10),
+                            "flow",
+                            monotonic=now_mono,
+                        ),
+                    }
+                )
+                assert write_state.call_count == 1
                 attrs = sensor.extra_state_attributes
                 assert attrs is not None
                 assert attrs["under_ventilation_hint"] is True
@@ -2305,7 +2421,7 @@ class TestBuildingPhysicsSensors:
 
 
 class TestLastFilterChangeSensor:
-    async def test_last_filter_change_stays_available_offline_and_omits_note(
+    async def test_last_filter_change_stays_available_offline_and_skips_diagnostic_timer(
         self, hass: HomeAssistant, freezer: FrozenDateTimeFactory
     ) -> None:
         freezer.move_to("2026-10-15T09:30:00+00:00")
@@ -2331,36 +2447,26 @@ class TestLastFilterChangeSensor:
         assert sensor.entity_category is EntityCategory.DIAGNOSTIC
         assert sensor.entity_registry_enabled_default is False
         assert sensor._unrecorded_attributes == frozenset(
-            {"source", "article_number", "history_count"}
+            {"previous_remaining_days", "new_remaining_days", "history_count"}
         )
 
         try:
-            with patch.object(sensor, "async_write_ha_state") as write_state:
+            with (
+                patch.object(sensor, "async_write_ha_state") as write_state,
+                patch.object(
+                    coordinator,
+                    "async_add_diagnostic_listener",
+                    wraps=coordinator.async_add_diagnostic_listener,
+                ) as diag_listener_spy,
+            ):
                 await sensor.async_added_to_hass()
+                diag_listener_spy.assert_not_called()
 
                 # Stays available even before any poll or during an outage.
                 coordinator.last_update_success = False
                 assert sensor.available is True
                 assert sensor.native_value is None
                 assert sensor.extra_state_attributes is None
-
-                # Logging a manual change updates immediately and omits free-text note.
-                await coordinator.async_log_filter_change(
-                    "unit_1",
-                    changed_at=datetime(2026, 10, 12, 14, 0, tzinfo=UTC),
-                    article_number="200335",
-                    note="Private free-text note",
-                )
-                assert write_state.call_count == 1
-                assert sensor.native_value == datetime(2026, 10, 12, 14, 0, tzinfo=UTC)
-                attrs = sensor.extra_state_attributes
-                assert attrs is not None
-                assert attrs == {
-                    "source": "manual",
-                    "article_number": "200335",
-                    "history_count": 1,
-                }
-                assert "note" not in attrs
 
                 # Auto-detected reset via coordinator updates sensor immediately.
                 coordinator.last_update_success = True
@@ -2379,12 +2485,12 @@ class TestLastFilterChangeSensor:
                         )
                     }
                 )
-                assert write_state.call_count >= 1
+                assert write_state.call_count == 1
                 assert sensor.native_value == datetime(2026, 10, 15, 9, 30, tzinfo=UTC)
                 assert sensor.extra_state_attributes == {
-                    "source": "auto_detected",
-                    "article_number": None,
-                    "history_count": 2,
+                    "previous_remaining_days": 80,
+                    "new_remaining_days": 365,
+                    "history_count": 1,
                 }
         finally:
             _run_on_remove(sensor)

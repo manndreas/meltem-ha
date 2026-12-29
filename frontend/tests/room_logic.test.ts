@@ -24,8 +24,10 @@ import {
   fanSpinDurationSeconds,
   filterChipTone,
   formatDehumidifyTooltip,
+  formatDewPointShort,
   formatHumidityKpiTooltip,
   hrvStatusTooltip,
+  humidityMoldTone,
   isFrostSplitBlocked,
   isRoomStopped,
   isTransientWriteStatus,
@@ -1231,10 +1233,83 @@ describe("room-logic pure helpers", () => {
     // air_quality mode omits temperature and humidity.
     const aqOnly = buildTileKpis(fourSensorPayload, enCommon, "air_quality", "en");
     expect(aqOnly.map((k) => k.key)).toEqual(["co2", "voc"]);
+
+    // Tile humidity pill tints consistently for elevated/high mold risk and softens high when fan stopped.
+    const tileElevated = buildTileKpis(
+      makeRoomPayload({ mold_risk: "elevated", mold_risk_extract_air_moving: true }),
+      enCommon,
+      "all",
+      "en",
+      "°C",
+      enRoom,
+    );
+    expect(tileElevated[1]).toMatchObject({
+      key: "humidity",
+      icon: "mdi:water-alert-outline",
+      tone: "warn",
+      srStatus: "Elevated moisture",
+    });
+    const tileHigh = buildTileKpis(
+      makeRoomPayload({ mold_risk: "high", mold_risk_extract_air_moving: true }),
+      enCommon,
+      "all",
+      "en",
+      "°C",
+      enRoom,
+    );
+    expect(tileHigh[1]).toMatchObject({
+      key: "humidity",
+      icon: "mdi:water-alert-outline",
+      tone: "error",
+      srStatus: "Mold risk",
+    });
+    const tileHighStopped = buildTileKpis(
+      makeRoomPayload({ mold_risk: "high", mold_risk_extract_air_moving: false }),
+      enCommon,
+      "all",
+      "en",
+      "°C",
+      enRoom,
+    );
+    expect(tileHighStopped[1]).toMatchObject({
+      key: "humidity",
+      icon: "mdi:water-alert-outline",
+      tone: "warn",
+      srStatus: "Mold risk",
+    });
+    const tileOffline = buildTileKpis(
+      makeRoomPayload({ available: false, mold_risk: "high" }),
+      enCommon,
+      "all",
+      "en",
+      "°C",
+      enRoom,
+    );
+    expect(tileOffline[1]).toMatchObject({
+      key: "humidity",
+      icon: "mdi:water-percent",
+      tone: "neutral",
+    });
+    expect(tileOffline[1].srStatus).toBeUndefined();
   });
 
   it("formats humidity dew-point tooltips, calm mold risk chips, and air change rate chips", () => {
     const deRoom = ROOM_CARD_I18N.de;
+
+    // Humidity mold tone mapping and compact inline dew-point formatter.
+    expect(humidityMoldTone(null)).toBe("neutral");
+    expect(humidityMoldTone("low")).toBe("neutral");
+    expect(humidityMoldTone("elevated")).toBe("warn");
+    expect(humidityMoldTone("elevated", false)).toBe("warn");
+    expect(humidityMoldTone("high", true)).toBe("error");
+    expect(humidityMoldTone("high", null)).toBe("error");
+    expect(humidityMoldTone("high", false)).toBe("warn");
+
+    expect(formatDewPointShort(null, enRoom, "en")).toBeNull();
+    expect(formatDewPointShort(Number.NaN, enRoom, "en")).toBeNull();
+    expect(formatDewPointShort(15.6, enRoom, "en", "°C")).toBe("DP 15.6\u00a0°C");
+    expect(formatDewPointShort(15.6, deRoom, "de", "°C")).toBe("TP 15,6\u00a0°C");
+    expect(formatDewPointShort(15.6, enRoom, "en", "°F")).toBe("DP 60.1\u00a0°F");
 
     // Humidity dew-point tooltip enrichment across units, locales, non-finite guards, and existing tooltips.
     expect(formatHumidityKpiTooltip(null, enRoom, "en")).toBeNull();
@@ -1259,7 +1334,7 @@ describe("room-logic pure helpers", () => {
       computeMoldRiskChip(makeRoomPayload({ available: false, mold_risk: "high" }), enRoom, "en"),
     ).toBeNull();
 
-    // Elevated risk from extract air produces warn tone + extract-air tooltip + disclaimer.
+    // Elevated risk from extract air produces warn tone + concise extract-air tooltip (< 160 chars).
     const elevated = computeMoldRiskChip(
       makeRoomPayload({
         humidity_extract_air: 68,
@@ -1276,15 +1351,17 @@ describe("room-logic pure helpers", () => {
       level: "elevated",
       label: "Elevated moisture",
       tone: "warn",
-      muted: false,
+      stopped: false,
       icon: "mdi:water-alert-outline",
     });
     expect(elevated?.tooltip).toContain("68%");
     expect(elevated?.tooltip).toContain("15.4\u00a0°C");
-    expect(elevated?.tooltip).toContain(enRoom.mold_risk_disclaimer);
+    expect(elevated?.tooltip).toContain("orientation only");
+    expect(elevated?.tooltip).not.toContain(enRoom.mold_risk_disclaimer);
     expect(elevated?.tooltip).not.toContain(enRoom.mold_risk_tooltip_stopped);
+    expect((elevated?.tooltip ?? "").length).toBeLessThan(160);
 
-    // High risk from cold surface temperature produces error tone + surface tooltip (with °F dew point, K margin).
+    // High risk from cold surface temperature produces error tone + concise surface tooltip.
     const highSurface = computeMoldRiskChip(
       makeRoomPayload({
         dew_point_extract_air: 13.4,
@@ -1300,14 +1377,15 @@ describe("room-logic pure helpers", () => {
     );
     expect(highSurface).toMatchObject({
       level: "high",
-      label: "Mold risk (est.)",
+      label: "Mold risk",
       tone: "error",
-      muted: false,
+      stopped: false,
     });
-    expect(highSurface?.tooltip).toContain("84% surface RH");
-    expect(highSurface?.tooltip).toContain("margin 2.1 K");
+    expect(highSurface?.tooltip).toContain("~84% RH");
+    expect(highSurface?.tooltip).toContain("2.1 °C above dew point");
     expect(highSurface?.tooltip).toContain("56.1\u00a0°F");
-    expect(highSurface?.tooltip).toContain(enRoom.mold_risk_disclaimer);
+    expect(highSurface?.tooltip).not.toContain(enRoom.mold_risk_disclaimer);
+    expect((highSurface?.tooltip ?? "").length).toBeLessThan(160);
 
     // Surface basis with missing surface RH/margin falls back cleanly to extract-air template.
     const surfaceFallback = computeMoldRiskChip(
@@ -1322,10 +1400,10 @@ describe("room-logic pure helpers", () => {
       enRoom,
       "en",
     );
-    expect(surfaceFallback?.tooltip).toContain("extract air (—, dew point —)");
+    expect(surfaceFallback?.tooltip).toContain("Extract air — (dew point —)");
     expect(surfaceFallback?.tooltip).not.toContain("NaN");
 
-    // Stagnant extract air (fan stopped) downgrades to neutral muted chip and appends stopped note in German.
+    // Stagnant extract air (fan stopped) keeps calm warning tone, appends stopped suffix & note in German.
     const stoppedDe = computeMoldRiskChip(
       makeRoomPayload({
         humidity_extract_air: 74,
@@ -1340,16 +1418,17 @@ describe("room-logic pure helpers", () => {
     );
     expect(stoppedDe).toMatchObject({
       level: "high",
-      label: "Schimmelrisiko (Schätzung)",
-      tone: "neutral",
-      muted: true,
+      label: "Schimmelrisiko · Lüfter aus",
+      tone: "warn",
+      stopped: true,
     });
     expect(stoppedDe?.tooltip).toContain("74\u00a0%");
     expect(stoppedDe?.tooltip).toContain("16,2\u00a0°C");
-    expect(stoppedDe?.tooltip).toContain(deRoom.mold_risk_disclaimer);
+    expect(stoppedDe?.tooltip).not.toContain(deRoom.mold_risk_disclaimer);
     expect(stoppedDe?.tooltip).toContain(deRoom.mold_risk_tooltip_stopped);
+    expect((stoppedDe?.tooltip ?? "").length).toBeLessThan(160);
 
-    // Air change rate chip handles offline, null, negative, non-finite, zero, integer/fractional volume, and DE locale.
+    // Air change rate metric suppresses offline, null, negative, non-finite, zero, and stopped rooms.
     expect(
       computeAirChangeRateChip(makeRoomPayload({ air_change_rate: null }), enRoom, "en"),
     ).toBeNull();
@@ -1372,11 +1451,20 @@ describe("room-logic pure helpers", () => {
         enRoom,
         "en",
       ),
-    ).toEqual({
-      label: "0.00 h⁻¹",
-      icon: "mdi:weather-windy",
-      tooltip: "Estimated air change rate (0.00 h⁻¹ for 45 m³ room volume).",
-    });
+    ).toBeNull();
+    expect(
+      computeAirChangeRateChip(
+        makeRoomPayload({
+          operation_mode: "off",
+          supply_level: 0,
+          extract_level: 0,
+          air_change_rate: 0.3,
+          room_volume_m3: 45,
+        }),
+        enRoom,
+        "en",
+      ),
+    ).toBeNull();
     expect(
       computeAirChangeRateChip(
         makeRoomPayload({ air_change_rate: 0.75, room_volume_m3: 53.5 }),
@@ -1384,9 +1472,22 @@ describe("room-logic pure helpers", () => {
         "de",
       ),
     ).toEqual({
+      heading: "Luftwechsel",
       label: "0,75\u00a0h⁻¹",
       icon: "mdi:weather-windy",
-      tooltip: "Geschätzte Luftwechselrate (0,75\u00a0h⁻¹ bei 53,5\u00a0m³ Raumvolumen).",
+      tooltip: "Luftwechselrate (0,75\u00a0h⁻¹ bei 53,5\u00a0m³ Raumvolumen).",
+    });
+    expect(
+      computeAirChangeRateChip(
+        makeRoomPayload({ air_change_rate: 0.6, room_volume_m3: 45 }),
+        enRoom,
+        "en",
+      ),
+    ).toEqual({
+      heading: "ACH",
+      label: "0.60 h⁻¹",
+      icon: "mdi:weather-windy",
+      tooltip: "Air change rate (0.60 h⁻¹ for 45 m³ room volume).",
     });
     expect(
       computeAirChangeRateChip(
@@ -1395,6 +1496,7 @@ describe("room-logic pure helpers", () => {
         "en",
       ),
     ).toEqual({
+      heading: "ACH",
       label: "0.60 h⁻¹",
       icon: "mdi:weather-windy",
       tooltip: null,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -49,7 +50,7 @@ MAX_ROOM_VOLUME_M3: Final = 2000.0
 MIN_PLANNER_AIRFLOW_M3H: Final = 1.0
 MAX_PLANNER_AIRFLOW_M3H: Final = 2000.0
 UNDER_VENTILATION_ALERT_HOURS: Final = 6.0
-ALL_OFF_ALERT_HOURS: Final = 24.0
+UNDER_VENTILATION_OUTAGE_GRACE_SECONDS: Final = 1800.0
 
 # Value and derivative of -0.002 * A^2 + 1.15 * A + 11.0 at A = 210.0 m².
 _DIN_BASE_AT_MAX_STANDARD_AREA: Final = 164.3
@@ -148,7 +149,9 @@ def _determine_level_reached(
     for level, threshold in thresholds:
         if threshold is not None and current_airflow_m3h >= threshold:
             return level
-    return "below_moisture_protection"
+    if targets.moisture_protection_m3h is not None:
+        return "below_moisture_protection"
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -251,6 +254,8 @@ class VentilationConceptEvaluation:
     covers_nominal: bool | None
     below_moisture_protection_hours: float | None
     under_ventilation_hint: bool
+    total_room_volume_m3: float | None = None
+    house_air_change_rate: float | None = None
 
 
 def din_1946_6_base_nominal(living_area_m2: float) -> float:
@@ -270,10 +275,10 @@ def din_1946_6_base_nominal(living_area_m2: float) -> float:
     )
 
 
-def resolve_ventilation_targets(
+def _resolve_raw_targets(
     config: VentilationConceptConfig,
 ) -> DinVentilationTargets | None:
-    """Resolve DIN 1946-6 airflow targets from living area and planner overrides."""
+    """Resolve DIN 1946-6 airflow targets before monotonicity verification."""
 
     if not config.is_configured:
         return None
@@ -329,6 +334,27 @@ def resolve_ventilation_targets(
     )
 
 
+def resolve_ventilation_targets(
+    config: VentilationConceptConfig,
+) -> DinVentilationTargets | None:
+    """Resolve DIN 1946-6 airflow targets from living area and planner overrides."""
+
+    targets = _resolve_raw_targets(config)
+    if targets is None:
+        return None
+    if (
+        validate_planner_levels(
+            moisture_protection=targets.moisture_protection_m3h,
+            reduced=targets.reduced_m3h,
+            nominal=targets.nominal_m3h,
+            intensive=targets.intensive_m3h,
+        )
+        is not None
+    ):
+        return None
+    return targets
+
+
 def validate_planner_levels(
     *,
     moisture_protection: float | None,
@@ -347,6 +373,20 @@ def validate_planner_levels(
     return None
 
 
+def validate_ventilation_concept_config(config: VentilationConceptConfig) -> str | None:
+    """Validate monotonicity (FL <= RL <= NL <= IL) across resolved airflow targets."""
+
+    targets = _resolve_raw_targets(config)
+    if targets is None:
+        return None
+    return validate_planner_levels(
+        moisture_protection=targets.moisture_protection_m3h,
+        reduced=targets.reduced_m3h,
+        nominal=targets.nominal_m3h,
+        intensive=targets.intensive_m3h,
+    )
+
+
 def evaluate_ventilation_concept(
     config: VentilationConceptConfig,
     *,
@@ -355,6 +395,7 @@ def evaluate_ventilation_concept(
     totals_complete: bool,
     below_moisture_protection_hours: float | None = None,
     all_off_hours: float | None = None,
+    total_room_volume_m3: float | None = None,
 ) -> VentilationConceptEvaluation | None:
     """Evaluate whole-home airflow totals against resolved DIN 1946-6 targets."""
 
@@ -386,22 +427,29 @@ def evaluate_ventilation_concept(
         else None
     )
 
-    below_hours = _opt_non_negative_hours(below_moisture_protection_hours)
-    off_hours = _opt_non_negative_hours(all_off_hours)
+    below_hours = (
+        _opt_non_negative_hours(below_moisture_protection_hours)
+        if current_airflow_m3h is not None
+        else None
+    )
 
     under_ventilation_hint = (
         current_airflow_m3h is not None
         and fl_target is not None
         and current_airflow_m3h < fl_target
-        and (
-            (below_hours is not None and below_hours >= UNDER_VENTILATION_ALERT_HOURS)
-            or (
-                current_airflow_m3h == 0
-                and off_hours is not None
-                and off_hours >= ALL_OFF_ALERT_HOURS
-            )
-        )
+        and below_hours is not None
+        and below_hours >= UNDER_VENTILATION_ALERT_HOURS
     )
+
+    resolved_volume_m3: float | None = None
+    house_ach: float | None = None
+    if is_finite_number(total_room_volume_m3) and total_room_volume_m3 > 0.0:
+        volume_float = float(total_room_volume_m3)
+        resolved_volume_m3 = round(volume_float, 1) + 0.0
+        if current_airflow_m3h is not None:
+            rate = current_airflow_m3h / volume_float
+            if math.isfinite(rate):
+                house_ach = round(rate, 2) + 0.0
 
     return VentilationConceptEvaluation(
         targets=targets,
@@ -413,6 +461,8 @@ def evaluate_ventilation_concept(
         covers_nominal=covers_nl,
         below_moisture_protection_hours=below_hours,
         under_ventilation_hint=under_ventilation_hint,
+        total_room_volume_m3=resolved_volume_m3,
+        house_air_change_rate=house_ach,
     )
 
 
@@ -420,17 +470,17 @@ class UnderVentilationTracker:
     """Track sustained periods below moisture-protection airflow using monotonic time."""
 
     __slots__ = (
-        "_all_off_since_monotonic",
-        "_all_off_since_utc",
-        "_below_fl_since_monotonic",
+        "_below_fl_accumulated_seconds",
         "_below_fl_since_utc",
+        "_incomplete_since_monotonic",
+        "_last_observed_monotonic",
     )
 
     def __init__(self) -> None:
-        self._below_fl_since_monotonic: float | None = None
+        self._below_fl_accumulated_seconds: float = 0.0
         self._below_fl_since_utc: datetime | None = None
-        self._all_off_since_monotonic: float | None = None
-        self._all_off_since_utc: datetime | None = None
+        self._last_observed_monotonic: float | None = None
+        self._incomplete_since_monotonic: float | None = None
 
     def observe(
         self,
@@ -457,48 +507,65 @@ class UnderVentilationTracker:
             or not is_strict_int(current_airflow_m3h)
             or current_airflow_m3h < 0
         ):
+            if self._below_fl_since_utc is None:
+                return
+            self._last_observed_monotonic = None
+            if self._incomplete_since_monotonic is None:
+                self._incomplete_since_monotonic = now_monotonic
+            elif (
+                now_monotonic - self._incomplete_since_monotonic
+                > UNDER_VENTILATION_OUTAGE_GRACE_SECONDS
+            ):
+                self.reset()
             return
 
-        if current_airflow_m3h < moisture_protection_m3h:
-            if self._below_fl_since_monotonic is None:
-                self._below_fl_since_monotonic = now_monotonic
-                self._below_fl_since_utc = now
-        else:
-            self._below_fl_since_monotonic = None
-            self._below_fl_since_utc = None
+        if current_airflow_m3h >= moisture_protection_m3h:
+            self.reset()
+            return
 
-        if current_airflow_m3h == 0:
-            if self._all_off_since_monotonic is None:
-                self._all_off_since_monotonic = now_monotonic
-                self._all_off_since_utc = now
-        else:
-            self._all_off_since_monotonic = None
-            self._all_off_since_utc = None
+        if (
+            self._incomplete_since_monotonic is not None
+            and now_monotonic - self._incomplete_since_monotonic
+            > UNDER_VENTILATION_OUTAGE_GRACE_SECONDS
+        ):
+            self.reset()
+
+        if self._below_fl_since_utc is None:
+            self._below_fl_since_utc = now
+            self._below_fl_accumulated_seconds = 0.0
+        elif self._last_observed_monotonic is not None:
+            self._below_fl_accumulated_seconds += max(
+                0.0, now_monotonic - self._last_observed_monotonic
+            )
+
+        self._last_observed_monotonic = now_monotonic
+        self._incomplete_since_monotonic = None
 
     def below_moisture_protection_hours(self, now_monotonic: float) -> float | None:
-        """Return elapsed hours continuously below moisture-protection airflow."""
+        """Return observed hours below moisture-protection airflow, or None when paused."""
 
-        if self._below_fl_since_monotonic is None:
+        if self._below_fl_since_utc is None or self._last_observed_monotonic is None:
             return None
-        return max(0.0, now_monotonic - self._below_fl_since_monotonic) / 3600.0
+        elapsed = self._below_fl_accumulated_seconds + max(
+            0.0, now_monotonic - self._last_observed_monotonic
+        )
+        return elapsed / 3600.0
 
     def all_off_hours(self, now_monotonic: float) -> float | None:
-        """Return elapsed hours with zero total airflow."""
+        """Return None; all-off duration is subsumed by below-moisture-protection tracking."""
 
-        if self._all_off_since_monotonic is None:
-            return None
-        return max(0.0, now_monotonic - self._all_off_since_monotonic) / 3600.0
+        return None
 
     def reset(self) -> None:
         """Clear all active under-ventilation timers."""
 
-        self._below_fl_since_monotonic = None
+        self._below_fl_accumulated_seconds = 0.0
         self._below_fl_since_utc = None
-        self._all_off_since_monotonic = None
-        self._all_off_since_utc = None
+        self._last_observed_monotonic = None
+        self._incomplete_since_monotonic = None
 
     def diagnostics(self) -> dict[str, object]:
-        """Return JSON-serializable diagnostic timestamps for active timers."""
+        """Return JSON-serializable diagnostic state for active under-ventilation tracking."""
 
         return {
             "below_moisture_protection_since": (
@@ -506,7 +573,10 @@ class UnderVentilationTracker:
                 if self._below_fl_since_utc is not None
                 else None
             ),
-            "all_off_since": (
-                self._all_off_since_utc.isoformat() if self._all_off_since_utc is not None else None
+            "below_moisture_protection_accumulated_seconds": (
+                round(self._below_fl_accumulated_seconds, 1) + 0.0
+            ),
+            "paused": (
+                self._below_fl_since_utc is not None and self._last_observed_monotonic is None
             ),
         }

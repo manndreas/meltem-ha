@@ -193,31 +193,10 @@ thresholds, safety guards, and where results appear.
 ### `meltem_ventilation.acknowledge_filter_check`
 
 Acknowledges the current intermediate filter inspection reminder for one Meltem
-unit until the unit's filter countdown resets or a new filter replacement is
-logged (performs zero Modbus traffic):
+unit until the unit's filter countdown resets (or remaining days rise above the
+acknowledged value), performing zero Modbus traffic:
 
 - `unit` (required): Meltem unit device ID, unit key, or unit name.
-- **Permissions:** requires Home Assistant administrator rights when invoked by
-  an interactive user (automations and system contexts remain allowed).
-
-### `meltem_ventilation.log_filter_change`
-
-Records a manual filter replacement in the unit's local maintenance history or
-annotates the most recent history entry (for example, adding a Meltem article
-number or note to an automatically detected `41027` countdown reset), without
-issuing any Modbus traffic:
-
-- `unit` (required): Meltem unit device ID, unit key, or unit name.
-- `changed_at` (optional): ISO-8601 date or timestamp of the filter change
-  (defaults to the current time; ignored when `annotate_latest` is `true`).
-- `article_number` (optional): Meltem filter article number (e.g. `200335` or
-  `200095`, up to `32` characters, no control characters).
-- `note` (optional): short note about the filter change (up to `200`
-  characters, no control characters; omitted from diagnostics downloads and
-  issue reports).
-- `annotate_latest` (optional, default `false`): when `true` and a history
-  entry already exists for the unit, updates `article_number` and `note` on the
-  most recent entry instead of appending a new entry.
 - **Permissions:** requires Home Assistant administrator rights when invoked by
   an interactive user (automations and system contexts remain allowed).
 
@@ -297,8 +276,10 @@ recorder database compact unless you opt in:
   airflow (`max(total supply, total extract)` when every configured unit
   reports valid airflow) against the four DIN 1946-6 ventilation levels
   (moisture protection `FL`, reduced `RL`, nominal `NL`, and intensive `IL`),
-  exposing the resolved targets, reached level, coverage booleans, and
-  under-ventilation hint in its attributes.
+  exposing the resolved targets, reached level, coverage booleans,
+  under-ventilation hint, and — when every configured room has a volume in
+  `m³` and airflow totals are complete — total dwelling volume and whole-house
+  air change rate (`h⁻¹`) in its attributes.
 
 Configure the optional inputs under **Settings** → **Devices & services** →
 **Meltem Modbus** → **Configure** → **Building physics & ventilation concept**:
@@ -308,28 +289,38 @@ Configure the optional inputs under **Settings** → **Devices & services** →
   thermal insulation level (`high` for buildings from 1995 / WSchV 95,
   `f_WS = 0.30`; or `low` for older buildings, `f_WS = 0.40`), and/or enter
   optional specialist planner targets (`FL ≤ RL ≤ NL ≤ IL`) that take
-  precedence over the living-area formula. Clear all numeric fields to disable
-  the concept check.
+  precedence over the living-area formula. Ordering (`FL ≤ RL ≤ NL ≤ IL`) is
+  validated across the merged formula and planner values, and the planner
+  overrides section expands automatically whenever overrides are configured or
+  a validation error occurs. Clear all numeric fields to disable the concept
+  check.
 - **Room volumes & surface temperature sensors:** enter optional per-room
-  volumes (`m³`) for air change rate estimation, and optional external
-  cold-surface temperature sensors (`sensor` with `temperature` device class)
-  for humidity-capable units.
+  volumes (`m³`) for per-room (and, when all rooms have a volume, whole-house)
+  air change rate estimation, and optional external cold-surface temperature
+  sensors (`sensor` with `temperature` device class) for humidity-capable
+  units.
 
 Changes apply **live without reloading** the integration or interrupting Modbus
 polling. Because natural infiltration and window ventilation are not measured,
 the DIN 1946-6 check is strictly an orientation aid and not a formal compliance
 proof. When configured, a calm **sustained under-ventilation hint** appears if
 whole-home measured airflow remains continuously below the moisture-protection
-target for at least `6` hours, or if all units remain switched off (`0 m³/h`)
-for at least `24` hours.
+target for at least `6` hours (including while all units are switched off; the
+timer pauses during short communication outages).
 
 ### Filter maintenance and reminders
 
 All intermediate filter check reminders, pre-heating-season hints, and local
 maintenance history tracking derive from the unit's existing `41027`
 (**Days until filter change**) readings with **zero extra Modbus traffic**.
-Meltem filters are disposable cartridges and should be checked and replaced
-(both outdoor and extract filters together) rather than washed or vacuumed.
+When `41027` jumps upward by at least `30` days to at least `200` days (within
+`<= 400` days), the integration automatically records the detected filter
+replacement timestamp and remaining-days transition locally in Home Assistant,
+clears any prior inspection acknowledgement, and surfaces the latest detected
+change on the optional disabled-by-default `sensor.<unit>_last_filter_change`
+(`TIMESTAMP`) entity as well as in the **Filter maintenance** card. Meltem
+filters are disposable cartridges and should be checked and replaced (both
+outdoor and extract filters together) rather than washed or vacuumed.
 
 Configure reminder behavior under **Settings** → **Devices & services** →
 **Meltem Modbus** → **Configure** → **Filter maintenance & reminders**:
@@ -345,6 +336,15 @@ Configure reminder behavior under **Settings** → **Devices & services** →
   default; shows a seasonal autumn hint (September–October) when a unit's
   estimated filter replacement falls into the winter heating season
   (November–March).
+
+Administrators can acknowledge an active inspection reminder with **Mark
+checked** in the **Filter maintenance** card or via
+`meltem_ventilation.acknowledge_filter_check`. To automate on intermediate
+inspection reminders with the `meltem_ventilation.filter_check_recommended`
+trigger or condition, first enable the opt-in diagnostic binary sensor
+`binary_sensor.<unit>_filter_check_recommended` on each targeted unit (it is
+disabled by default, and disabled entities are not matched by triggers or
+conditions).
 
 Changes apply **live without reloading** the integration or interrupting Modbus
 polling. See [Filter maintenance card](./DASHBOARD.md#custommeltem-filter-maintenance-card)

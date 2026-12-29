@@ -300,6 +300,8 @@ def _ventilation_concept_payload(
             evaluation.below_moisture_protection_hours, 1
         ),
         "under_ventilation_hint": evaluation.under_ventilation_hint,
+        "total_room_volume_m3": opt_finite_round(evaluation.total_room_volume_m3, 1),
+        "house_air_change_rate": opt_finite_round(evaluation.house_air_change_rate, 2),
         "entity_id": gw_entities.get("gateway_din_ventilation_coverage"),
     }
 
@@ -525,6 +527,7 @@ def build_house_overview_response(
                 "supply_air_flow": ctrl.supply,
                 "extract_air_flow": ctrl.extract,
                 "air_change_rate": unit_ach,
+                "air_change_rate_entity_id": room_entities.get("air_change_rate"),
                 "operation_mode": ctrl.operation_mode,
                 "operation_mode_entity_id": ctrl.operation_mode_entity_id,
                 "default_sensor_mode": ctrl.default_sensor_mode,

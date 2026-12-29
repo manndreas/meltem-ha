@@ -233,7 +233,7 @@
       },
       "room_physics": {
         "title": "Raumvolumen & Oberflächentemperatur-Sensoren",
-        "description": "Raumvolumen (für die Schätzung der Luftwechselrate) und optionale Oberflächentemperatur-Sensoren (für eine genauere Schimmelrisiko-Bewertung) festlegen. Feld leer lassen, um die jeweilige Angabe für diesen Raum zu deaktivieren.",
+        "description": "Raumvolumen (für die Schätzung der Luftwechselrate, z.\u00a0B. Fläche × Deckenhöhe, 20\u00a0m² × 2,5\u00a0m = 50\u00a0m³) und optionale Oberflächentemperatur-Sensoren (für eine genauere Schimmelrisiko-Bewertung) festlegen. Feld leer lassen, um die jeweilige Angabe für diesen Raum zu deaktivieren.",
         "data": {
           "volume_slave_2": "{slave_2_name} – Raumvolumen",
           "surface_slave_2": "{slave_2_name} – Oberflächentemperatur-Sensor",
@@ -403,7 +403,7 @@
     },
     "filter_check_recommended": {
       "name": "Filterprüfung empfohlen",
-      "description": "Wird ausgelöst, wenn ein oder mehrere ausgewählte Meltem-Geräte (über Gerät, Bereich oder die Entität „Filterprüfung empfohlen“) eine Zwischenprüfung der Filter empfehlen.",
+      "description": "Wird ausgelöst, wenn ein oder mehrere ausgewählte Meltem-Geräte (über Gerät, Bereich oder die Entität „Filterprüfung empfohlen“) eine Zwischenprüfung der Filter empfehlen. Hinweis: Der Diagnose-Binärsensor „Filterprüfung empfohlen“ ist standardmäßig deaktiviert und muss am jeweiligen Gerät aktiviert werden.",
       "fields": {
         "behavior": {
           "name": "Auslösen, sobald"
@@ -429,7 +429,7 @@
     },
     "filter_check_recommended": {
       "name": "Filterprüfung empfohlen",
-      "description": "Prüft, ob ein oder mehrere ausgewählte Meltem-Geräte (über Gerät, Bereich oder die Entität „Filterprüfung empfohlen“) eine Zwischenprüfung der Filter empfehlen.",
+      "description": "Prüft, ob ein oder mehrere ausgewählte Meltem-Geräte (über Gerät, Bereich oder die Entität „Filterprüfung empfohlen“) eine Zwischenprüfung der Filter empfehlen. Hinweis: Der Diagnose-Binärsensor „Filterprüfung empfohlen“ ist standardmäßig deaktiviert und muss am jeweiligen Gerät aktiviert werden.",
       "fields": {
         "behavior": {
           "name": "Bedingung erfüllt, wenn"
@@ -812,32 +812,6 @@
           "description": "Meltem-Gerät, dessen Filterprüfungs-Erinnerung bestätigt werden soll (in YAML ist auch ein Gerätename oder Geräteschlüssel zulässig)."
         }
       }
-    },
-    "log_filter_change": {
-      "name": "Filterwechsel protokollieren",
-      "description": "Erfasst einen Filterwechsel in der Wartungshistorie eines Meltem-Geräts oder ergänzt den neuesten Eintrag um Artikelnummer und Notiz.",
-      "fields": {
-        "unit": {
-          "name": "Gerät",
-          "description": "Meltem-Gerät, für das der Filterwechsel protokolliert werden soll (in YAML ist auch ein Gerätename oder Geräteschlüssel zulässig)."
-        },
-        "changed_at": {
-          "name": "Wechselzeitpunkt",
-          "description": "Optionales Datum oder Zeitstempel im ISO-8601-Format (Standard: aktueller Zeitpunkt)."
-        },
-        "article_number": {
-          "name": "Artikelnummer",
-          "description": "Optionale Meltem-Filterartikelnummer (z.\u00a0B. 200335 oder 200095)."
-        },
-        "note": {
-          "name": "Notiz",
-          "description": "Optionale kurze Notiz zum Filterwechsel (maximal 200 Zeichen)."
-        },
-        "annotate_latest": {
-          "name": "Neuesten Eintrag ergänzen",
-          "description": "Artikelnummer und Notiz im neuesten Historieneintrag aktualisieren, statt einen neuen Eintrag anzulegen."
-        }
-      }
     }
   },
   "exceptions": {
@@ -882,9 +856,6 @@
     },
     "self_test_already_running": {
       "message": "Für dieses Gateway läuft bereits ein Geräte-Selbsttest. Bitte warten, bis er abgeschlossen ist, oder ihn zuerst abbrechen."
-    },
-    "invalid_changed_at": {
-      "message": "Ungültiges Datum oder ungültiger Zeitstempel für den Filterwechsel: {value}. Bitte ein ISO-8601-Datum oder einen Zeitstempel angeben."
     }
   },
   "issues": {

@@ -948,8 +948,8 @@ class TestReleaseAndTestHarnessMetadata:
                 ws_constants[name] = value
 
         backend_ws_types = set(ws_constants.values())
-        assert len(ws_constants) >= 21, (
-            f"Expected at least 21 WS_TYPE_* constants, found {len(ws_constants)}"
+        assert len(ws_constants) >= 20, (
+            f"Expected at least 20 WS_TYPE_* constants, found {len(ws_constants)}"
         )
         assert len(backend_ws_types) == len(ws_constants), (
             "Duplicate WS_TYPE_* values in frontend/const.py"
@@ -960,7 +960,6 @@ class TestReleaseAndTestHarnessMetadata:
             frontend_const.WS_TYPE_START_SELF_TEST,
             frontend_const.WS_TYPE_CANCEL_SELF_TEST,
             frontend_const.WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
-            frontend_const.WS_TYPE_LOG_FILTER_CHANGE,
             *(cmd for spec in WIDGET_COMMAND_SPECS for cmd in (spec.ws_type, spec.subscribe_type)),
         }
         assert registered_ws_types == backend_ws_types

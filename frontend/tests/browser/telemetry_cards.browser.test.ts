@@ -1798,17 +1798,36 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       cleanup();
     }
 
-    // Light & Dark WCAG 2.1 AA contrast across headers, warning/error pills, offline rows, and dehumidification icons.
+    // Light & Dark WCAG 2.1 AA contrast across headers, warning/error pills, dew-point sub-values, WCAG 1.4.1 risk icons, offline rows, and dehumidification icons.
     // Give the offline unit a registered climate sensor entity so selectMatrixUnits keeps it alongside climate rooms.
     const matrixContrastPayload = makeBrowserMatrixPayload({
-      units: matrixPayload.units.map((u) =>
-        u.available
-          ? u
-          : {
-              ...u,
-              entities: { ...u.entities, extract_air_temperature: "sensor.bath_t" },
-            },
-      ),
+      units: matrixPayload.units.map((u) => {
+        if (!u.available) {
+          return {
+            ...u,
+            entities: { ...u.entities, extract_air_temperature: "sensor.bath_t" },
+          };
+        }
+        if (u.key === "slave_2") {
+          return { ...u, dew_point_extract_air: 12.1 };
+        }
+        if (u.key === "slave_4") {
+          return {
+            ...u,
+            dew_point_extract_air: 15.8,
+            mold_risk: "elevated" as const,
+          };
+        }
+        if (u.key === "slave_3") {
+          return {
+            ...u,
+            humidity_extract_air: 74,
+            dew_point_extract_air: 16.4,
+            mold_risk: "high" as const,
+          };
+        }
+        return u;
+      }),
     });
     for (const dark of [false, true] as const) {
       const mode = dark ? "Dark" : "Light";
@@ -1832,6 +1851,60 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         4.5,
         `${mode} .cm-col-head`,
         parseComputedOpacity(colHeadSt.opacity),
+      );
+
+      // Visible dew-point sub-values under rF + WCAG 1.4.1 risk icons + SR labels inside colored rF pills
+      const dewSubs = Array.from(root.querySelectorAll<HTMLElement>(".cm-val-sub")).filter((el) =>
+        el.textContent?.includes("TP"),
+      );
+      expect(dewSubs.length, `${mode} visible dew-point sub-values`).toBeGreaterThanOrEqual(3);
+      const firstRowBg = compositeCssOver(
+        getComputedStyle(requireEl(root, ".cm-row")).backgroundColor,
+        cardBg,
+      );
+      for (const sub of dewSubs) {
+        const subSt = getComputedStyle(sub);
+        expectContrastAtLeast(
+          subSt.color,
+          firstRowBg,
+          4.5,
+          `${mode} .cm-val-sub dew point`,
+          parseComputedOpacity(subSt.opacity),
+        );
+      }
+
+      const warnRiskIcon = requireEl(root, ".cm-val-main.is-pill.is-warn .cm-risk-icon");
+      expect(warnRiskIcon.getAttribute("icon")).toBe("mdi:alert-outline");
+      const warnRiskPill = warnRiskIcon.closest<HTMLElement>(".cm-val-main.is-pill.is-warn");
+      expect(warnRiskPill?.parentElement?.querySelector(".mv-sr-only")?.textContent).toContain(
+        "Erhöhte Feuchte",
+      );
+      const warnRiskBg = compositeCssOver(
+        getComputedStyle(warnRiskPill as HTMLElement).backgroundColor,
+        cardBg,
+      );
+      expectContrastAtLeast(
+        getComputedStyle(warnRiskIcon).color,
+        warnRiskBg,
+        3.0,
+        `${mode} warn .cm-risk-icon`,
+      );
+
+      const errRiskIcon = requireEl(root, ".cm-val-main.is-pill.is-error .cm-risk-icon");
+      expect(errRiskIcon.getAttribute("icon")).toBe("mdi:alert");
+      const errRiskPill = errRiskIcon.closest<HTMLElement>(".cm-val-main.is-pill.is-error");
+      expect(errRiskPill?.parentElement?.querySelector(".mv-sr-only")?.textContent).toContain(
+        "Schimmelrisiko",
+      );
+      const errRiskBg = compositeCssOver(
+        getComputedStyle(errRiskPill as HTMLElement).backgroundColor,
+        cardBg,
+      );
+      expectContrastAtLeast(
+        getComputedStyle(errRiskIcon).color,
+        errRiskBg,
+        3.0,
+        `${mode} error .cm-risk-icon`,
       );
 
       for (const pillSel of [".cm-val-main.is-pill.is-warn", ".cm-val-main.is-pill.is-error"]) {
@@ -1977,9 +2050,40 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
 
       cleanup();
     }
+
+    // 412px mobile 2-band layout: room + airflow header band separated by divider from 2-col metric band with Temp./rF/Trocknen labels
+    {
+      const { card, haCard, cleanup } = await mountCard<MeltemClimateMatrixCard>({
+        tag: "mv-browser-climate-matrix-card",
+        width: 412,
+        hostWidth: 396,
+        config: { show_header: true, room_navigation_enabled: true },
+        hass: makeBrowserHass(matrixContrastPayload),
+        waitForSelector: ".cm-row",
+      });
+      const root = requireShadowRoot(card, "matrix mobile 2-band@412");
+      assertNoOverflow(haCard, "matrix mobile 2-band@412");
+      const firstRow = requireEl(root, ".cm-row");
+      const roomCell = requireEl(firstRow, ".cm-room-cell");
+      const flowCell = requireEl(firstRow, ".cm-cell-airflow");
+      expect(getComputedStyle(roomCell).borderBottomStyle).toBe("solid");
+      expect(getComputedStyle(flowCell).borderBottomStyle).toBe("solid");
+      expect(
+        Math.abs(roomCell.getBoundingClientRect().top - flowCell.getBoundingClientRect().top),
+      ).toBeLessThanOrEqual(2);
+      const visibleLabels = Array.from(firstRow.querySelectorAll<HTMLElement>(".cm-cell-lbl"))
+        .filter(
+          (el) => !el.classList.contains("mv-sr-only") && getComputedStyle(el).display !== "none",
+        )
+        .map((el) => el.textContent?.trim());
+      expect(visibleLabels).toEqual(expect.arrayContaining(["Temp.", "rF", "Trocknen"]));
+      expect(firstRow.textContent).toContain("TP");
+      assertNonOverlappingTargets(collectRowInteractiveTargets(firstRow), "matrix@412 first row");
+      cleanup();
+    }
   });
 
-  it("meltem-filter-maintenance-card supports half-year check acknowledgement, heating-season hints, history & admin logging, series-filtered Meltem guide, and responsive LTR/RTL/Dark layout", async () => {
+  it("meltem-filter-maintenance-card renders compact elapsed bar, uniform meta row, inline history, subtle check strip with optimistic ack, tabbed Meltem guide with shop links, and responsive LTR/RTL/Dark layout", async () => {
     const guideII = makeFilterReferenceGuide();
     const guideS = makeFilterReferenceGuide({
       series: "m_wrg_s",
@@ -2026,6 +2130,16 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         reference_guides: [guideII, guideS],
         filters: [
           makeFilterMaintenanceItem({
+            unit_key: "slave_3",
+            name: "Gäste-WC",
+            profile_label: "M-WRG-S (-F)",
+            series: "m_wrg_s",
+            filter_change_due: true,
+            days_until_filter_change: 0,
+            history: [],
+            navigation_path: "room-slave-3",
+          }),
+          makeFilterMaintenanceItem({
             unit_key: "slave_2",
             name: "Wohnzimmer",
             profile_label: "M-WRG-II (-FC)",
@@ -2036,8 +2150,6 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
             check_acknowledged: false,
             heating_season_hint: true,
             last_changed_at: "2026-06-15T10:00:00+00:00",
-            last_change_source: "auto_detected",
-            last_change_article_number: "200335 + 200267",
             last_change_entity_id: "sensor.living_last_change",
             operating_hours: 9420,
             fan_motor_hours: 9100,
@@ -2046,11 +2158,13 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
             history: [
               makeFilterHistoryEntry({
                 changed_at: "2026-06-15T10:00:00+00:00",
-                source: "auto_detected",
                 previous_remaining_days: 12,
                 new_remaining_days: 365,
-                article_number: "200335 + 200267",
-                note: "Pollensaison, beide Filter gewechselt",
+              }),
+              makeFilterHistoryEntry({
+                changed_at: "2025-06-10T09:00:00+00:00",
+                previous_remaining_days: 5,
+                new_remaining_days: 365,
               }),
             ],
             navigation_path: "room-slave-2",
@@ -2065,14 +2179,20 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
             check_recommended: false,
             check_acknowledged: true,
             heating_season_hint: false,
-            history: [],
+            history: [
+              makeFilterHistoryEntry({
+                changed_at: "2026-07-01T08:00:00+00:00",
+                previous_remaining_days: 18,
+                new_remaining_days: 365,
+              }),
+            ],
             navigation_path: "room-slave-4",
           }),
         ],
       });
 
-    // 1. Admin interactive flow: half-year check ack, heating-season hint, last-change more-info,
-    //    row history toggle, quick-pick kit, annotate_latest submit, and series-filtered guide.
+    // 1. Admin interactive flow: compact header, elapsed bar polarity, uniform meta row with mixed series,
+    //    inline history toggle (only >= 2 entries), check-strip tooltip + optimistic ack, and tabbed Meltem shop guide.
     const adminPayload = buildPayload(true);
     const sentMessages: Array<Readonly<HassWebSocketMessage>> = [];
     {
@@ -2086,17 +2206,90 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
           sentMessages.push(msg);
           return { ok: true };
         }),
-        waitForSelector: ".fm-check-callout",
+        waitForSelector: ".fm-check-strip",
       });
 
       const root = requireShadowRoot(card, "filter maintenance admin");
+      const rows = Array.from(root.querySelectorAll<HTMLElement>(".fm-filter-row"));
+      expect(rows).toHaveLength(3);
 
-      // Half-year check callout + admin acknowledge WS call
-      const callout = requireEl(root, ".fm-check-callout", "half-year check callout");
-      expect(callout.textContent).toContain("Halbzeit-Check");
-      expect(callout.textContent).toContain("DIN 1946-6");
+      // Elapsed runtime bar polarity: due -> 100%, 150 d left -> 59%, 210 d left -> 42%
+      expect(requireEl(rows[0], ".fm-bar-track").getAttribute("aria-valuenow")).toBe("100");
+      expect(requireEl(rows[0], ".fm-bar-fill.due").getAttribute("style")).toContain("width: 100%");
+      expect(requireEl(rows[1], ".fm-bar-track").getAttribute("aria-valuenow")).toBe("59");
+      expect(requireEl(rows[2], ".fm-bar-track").getAttribute("aria-valuenow")).toBe("42");
 
-      const ackBtn = requireEl<HTMLButtonElement>(callout, "button.fm-ack-btn", "ack button");
+      // Single-line compact row header & mixed-series label in uniform-height .fm-meta-row below the bar
+      const livingStatus = requireEl(rows[1], ".fm-status-readout");
+      expect(livingStatus.textContent).toContain("Noch 150");
+      expect(livingStatus.textContent).toContain("ca.");
+      const livingMetaRow = requireEl(rows[1], ".fm-meta-row");
+      expect(livingMetaRow.getBoundingClientRect().height).toBeGreaterThanOrEqual(28);
+      expect(requireEl(livingMetaRow, ".fm-profile-tag").textContent?.trim()).toBe("M-WRG-II");
+      expect(requireEl(rows[2], ".fm-meta-row .fm-profile-tag").textContent?.trim()).toBe(
+        "M-WRG-S",
+      );
+
+      // Ghost .fm-history-toggle shown ONLY for history.length >= 2 (living has 2; bath has 1 -> hidden)
+      expect(rows[2].querySelector(".fm-history-toggle")).toBeNull();
+      const historyToggle = requireEl<HTMLButtonElement>(
+        rows[1],
+        "button.fm-history-toggle",
+        "living history toggle",
+      );
+      expect(historyToggle.getAttribute("aria-expanded")).toBe("false");
+      expect(historyToggle.textContent).toContain("Verlauf (2)");
+      historyToggle.click();
+      await card.updateComplete;
+      expect(historyToggle.getAttribute("aria-expanded")).toBe("true");
+
+      // .fm-history-panel sits immediately beneath .fm-meta-row and BEFORE .fm-check-strip
+      const historyPanel = requireEl(rows[1], ".fm-history-panel", "living history panel");
+      const checkStrip = requireEl(rows[1], ".fm-check-strip", "half-year check strip");
+      expect(livingMetaRow.nextElementSibling).toBe(historyPanel);
+      expect(historyPanel.nextElementSibling).toBe(checkStrip);
+      const historyItems = Array.from(historyPanel.querySelectorAll(".fm-history-item"));
+      expect(historyItems).toHaveLength(2);
+      expect(historyItems[0].textContent).toContain("12 → 365");
+      expect(root.querySelector("form.fm-log-form")).toBeNull();
+
+      // Heating-season hint + last-changed metadata & hass-more-info click
+      const seasonTip = requireEl(rows[1], ".fm-season-tip", "heating-season hint");
+      expect(seasonTip.textContent).toContain("Heizperiode");
+
+      const lastChangeBtn = Array.from(
+        rows[1].querySelectorAll<HTMLButtonElement>("button.fm-meta-link"),
+      ).find((b) => b.textContent?.includes("Wechsel:"));
+      expect(lastChangeBtn, "last-change button").toBeDefined();
+      const moreInfoIds: string[] = [];
+      const onMoreInfo = (ev: Event): void => {
+        const detail = (ev as CustomEvent<{ entityId?: string }>).detail;
+        if (detail?.entityId) moreInfoIds.push(detail.entityId);
+      };
+      card.addEventListener("hass-more-info", onMoreInfo);
+      lastChangeBtn?.click();
+      card.removeEventListener("hass-more-info", onMoreInfo);
+      expect(moreInfoIds).toEqual(["sensor.living_last_change"]);
+
+      // Subtle single-line .fm-check-strip with <mv-tooltip> + admin ack button + optimistic ack
+      expect(checkStrip.textContent).toContain("Halbzeit-Check");
+      const checkTip = requireEl<MeltemTooltip>(checkStrip, "mv-tooltip", "check strip tooltip");
+      await checkTip.updateComplete;
+      const checkTipBtn = requireEl<HTMLButtonElement>(
+        requireShadowRoot(checkTip, "check strip tooltip"),
+        "button.mv-tip-btn",
+      );
+      checkTipBtn.click();
+      await checkTip.updateComplete;
+      const checkTipBubble = requireEl(
+        requireShadowRoot(checkTip, "check strip tooltip open"),
+        ".mv-tip-bubble.is-open",
+      );
+      expect(checkTipBubble.textContent).toContain("DIN 1946-6");
+      checkTipBtn.click();
+      await checkTip.updateComplete;
+
+      const ackBtn = requireEl<HTMLButtonElement>(checkStrip, "button.fm-ack-btn", "ack button");
       ackBtn.click();
       await vi.waitFor(() => {
         expect(
@@ -2111,105 +2304,15 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         unit: "slave_2",
         entry_id: "e1",
       });
+      // Optimistic ack immediately hides .fm-check-strip and shows .fm-checked-pill
+      expect(rows[1].querySelector(".fm-check-strip")).toBeNull();
+      expect(requireEl(rows[1], ".fm-checked-pill").textContent).toContain("Geprüft");
 
-      // Heating-season hint + last-changed metadata & hass-more-info click
-      const seasonTip = requireEl(root, ".fm-season-tip", "heating-season hint");
-      expect(seasonTip.textContent).toContain("Heizperiode");
-
-      const lastChangeBtn = requireEl<HTMLButtonElement>(
-        root,
-        "button.fm-meta-last-change",
-        "last-change button",
-      );
-      expect(lastChangeBtn.textContent).toContain("200335 + 200267");
-      expect(lastChangeBtn.textContent).toContain("erkannt");
-
-      const moreInfoIds: string[] = [];
-      const onMoreInfo = (ev: Event): void => {
-        const detail = (ev as CustomEvent<{ entityId?: string }>).detail;
-        if (detail?.entityId) moreInfoIds.push(detail.entityId);
-      };
-      card.addEventListener("hass-more-info", onMoreInfo);
-      lastChangeBtn.click();
-      card.removeEventListener("hass-more-info", onMoreInfo);
-      expect(moreInfoIds).toEqual(["sensor.living_last_change"]);
-
-      // Per-row <details class="fm-row-history"> toggle, entries, quick-pick kit, annotate_latest, and submit
-      const historyDetails = requireEl<HTMLDetailsElement>(
-        root,
-        "details.fm-row-history",
-        "row history disclosure",
-      );
-      expect(historyDetails.open).toBe(false);
-      requireEl<HTMLElement>(historyDetails, "summary.fm-row-history-summary").click();
-      await card.updateComplete;
-      expect(historyDetails.open).toBe(true);
-
-      const historyItem = requireEl(historyDetails, ".fm-history-item", "history entry");
-      expect(historyItem.textContent).toContain("12 → 365 T.");
-      expect(historyItem.textContent).toContain("200335 + 200267");
-      expect(historyItem.textContent).toContain("Pollensaison, beide Filter gewechselt");
-
-      const quickBtns = Array.from(
-        historyDetails.querySelectorAll<HTMLButtonElement>("button.fm-quick-article-btn"),
-      );
-      expect(quickBtns.length).toBeGreaterThanOrEqual(4);
-      expect(quickBtns[0].textContent).toContain("200335 + 200267");
-      quickBtns[0].click();
-      await card.updateComplete;
-
-      const articleInput = requireEl<HTMLInputElement>(
-        historyDetails,
-        'input.fm-form-input[name="article_number"]',
-        "article input",
-      );
-      expect(articleInput.value).toBe("200335 + 200267");
-
-      const noteInput = requireEl<HTMLInputElement>(
-        historyDetails,
-        'input.fm-form-input[name="note"]',
-        "note input",
-      );
-      noteInput.value = "Beide Patronen ersetzt";
-      noteInput.dispatchEvent(new Event("input", { bubbles: true }));
-      await card.updateComplete;
-
-      const annotateCheckbox = requireEl<HTMLInputElement>(
-        historyDetails,
-        'input.fm-form-checkbox[name="annotate_latest"]',
-        "annotate_latest checkbox",
-      );
-      annotateCheckbox.click();
-      await card.updateComplete;
-      expect(annotateCheckbox.checked).toBe(true);
-
-      const submitBtn = requireEl<HTMLButtonElement>(
-        historyDetails,
-        'form.fm-log-form button.fm-form-submit[type="submit"]',
-        "log form submit",
-      );
-      submitBtn.click();
-      await vi.waitFor(() => {
-        expect(sentMessages.some((m) => m.type === "meltem_ventilation/log_filter_change")).toBe(
-          true,
-        );
-      });
-      await card.updateComplete;
-      expect(sentMessages.find((m) => m.type === "meltem_ventilation/log_filter_change")).toEqual({
-        type: "meltem_ventilation/log_filter_change",
-        unit: "slave_2",
-        entry_id: "e1",
-        annotate_latest: true,
-        article_number: "200335 + 200267",
-        note: "Beide Patronen ersetzt",
-      });
-      expect(articleInput.value).toBe("");
-      expect(noteInput.value).toBe("");
-      expect(annotateCheckbox.checked).toBe(false);
-
-      // Footer <details class="fm-guide-disclosure"> toggle with both M-WRG-II and M-WRG-S guidance
+      // Reference guide top divider + segmented WAI-ARIA series tabs + official shop links + swatches
+      const guideWrap = requireEl(root, ".fm-guide-wrap", "guide section wrapper");
+      expect(getComputedStyle(guideWrap).borderTopStyle).toBe("solid");
       const guideDetails = requireEl<HTMLDetailsElement>(
-        root,
+        guideWrap,
         "details.fm-guide-disclosure",
         "Meltem guide disclosure",
       );
@@ -2218,22 +2321,54 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       await card.updateComplete;
       expect(guideDetails.open).toBe(true);
 
+      const tabs = Array.from(
+        guideDetails.querySelectorAll<HTMLButtonElement>('.fm-guide-tabs [role="tab"]'),
+      );
+      expect(tabs).toHaveLength(2);
+      expect(tabs[0].textContent?.trim()).toBe("M-WRG-II");
+      expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+      expect(tabs[1].textContent?.trim()).toBe("M-WRG-S");
+      expect(tabs[1].getAttribute("aria-selected")).toBe("false");
+
+      // M-WRG-II active panel: series shop link, article links, turquoise/yellow swatches, maintenance bullets
+      const seriesShopLink = requireEl<HTMLAnchorElement>(
+        guideDetails,
+        "a.fm-shop-link",
+        "M-WRG-II shop link",
+      );
+      expect(seriesShopLink.href).toBe("https://shop.meltem.com/m-wrg-ii-ersatzfilter");
+      const iiArticleLinks = Array.from(
+        guideDetails.querySelectorAll<HTMLAnchorElement>("a.fm-article-link"),
+      );
+      expect(iiArticleLinks.map((a) => a.href)).toEqual([
+        "https://shop.meltem.com/search?q=200335",
+        "https://shop.meltem.com/search?q=200191",
+        "https://shop.meltem.com/search?q=200267",
+      ]);
       const guideBody = requireEl(guideDetails, ".fm-guide-body", "guide body");
       expect(guideBody.textContent).toContain("DIN 1946-6");
       expect(guideBody.textContent).toContain("Einweg-Filterpatronen");
       expect(guideBody.textContent).toContain("Netzschalter");
-      // M-WRG-II articles & turquoise/yellow end discs
-      expect(guideBody.textContent).toContain("200335");
-      expect(guideBody.textContent).toContain("200191");
-      expect(guideBody.textContent).toContain("200267");
       expect(guideBody.querySelector(".fm-disc-dot.is-turquoise")).not.toBeNull();
       expect(guideBody.querySelector(".fm-disc-dot.is-yellow")).not.toBeNull();
-      expect(guideBody.textContent).toContain("türkis");
-      expect(guideBody.textContent).toContain("gelb");
-      // M-WRG-S articles, flap warning, no-vacuum warning, legacy soiling note
-      expect(guideBody.textContent).toContain("200095");
-      expect(guideBody.textContent).toContain("200097");
-      expect(guideBody.textContent).toContain("200096");
+      expect(guideBody.textContent).toContain("Endscheibe: türkis");
+      expect(guideBody.textContent).toContain("Endscheibe: gelb");
+
+      // Switch to M-WRG-S tab: updates shop link, articles, flap warning, no-vacuum warning, legacy note
+      tabs[1].click();
+      await card.updateComplete;
+      expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+      expect(requireEl<HTMLAnchorElement>(guideDetails, "a.fm-shop-link").href).toBe(
+        "https://shop.meltem.com/m-wrg-ersatzfilter",
+      );
+      const sArticleLinks = Array.from(
+        guideDetails.querySelectorAll<HTMLAnchorElement>("a.fm-article-link"),
+      );
+      expect(sArticleLinks.map((a) => a.href)).toEqual([
+        "https://shop.meltem.com/search?q=200095",
+        "https://shop.meltem.com/search?q=200097",
+        "https://shop.meltem.com/search?q=200096",
+      ]);
       expect(guideBody.textContent).toContain("Luftklappen");
       expect(guideBody.textContent).toContain("nicht absaugen");
       expect(guideBody.textContent).toContain("05/2017");
@@ -2241,7 +2376,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       cleanup();
     }
 
-    // 2. Non-admin (can_manage: false) hides .fm-ack-btn and .fm-log-form while keeping read-only views
+    // 2. Non-admin (can_manage: false) hides .fm-ack-btn while keeping check strip, history toggle, and guide
     {
       const nonAdminPayload = buildPayload(false);
       const { card, cleanup } = await mountCard<MeltemFilterMaintenanceCard>({
@@ -2250,18 +2385,16 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         hostWidth: 640,
         config: { show_header: true, room_navigation_enabled: true },
         hass: makeBrowserHass(nonAdminPayload),
-        waitForSelector: ".fm-check-callout",
+        waitForSelector: ".fm-check-strip",
       });
       const root = requireShadowRoot(card, "filter maintenance non-admin");
-      expect(root.querySelector(".fm-check-callout")).not.toBeNull();
+      expect(root.querySelector(".fm-check-strip")).not.toBeNull();
       expect(root.querySelector(".fm-ack-btn")).toBeNull();
-      // Only unit with history renders a read-only history disclosure; empty unit hides it.
-      const histories = Array.from(root.querySelectorAll<HTMLDetailsElement>(".fm-row-history"));
-      expect(histories).toHaveLength(1);
-      requireEl<HTMLElement>(histories[0], "summary.fm-row-history-summary").click();
+      const toggles = Array.from(root.querySelectorAll<HTMLButtonElement>(".fm-history-toggle"));
+      expect(toggles).toHaveLength(1);
+      toggles[0].click();
       await card.updateComplete;
-      expect(histories[0].open).toBe(true);
-      expect(root.querySelector(".fm-history-item")).not.toBeNull();
+      expect(root.querySelectorAll(".fm-history-item")).toHaveLength(2);
       expect(root.querySelector(".fm-log-form")).toBeNull();
       expect(root.querySelector(".fm-guide-disclosure")).not.toBeNull();
       cleanup();
@@ -2285,7 +2418,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         waitForSelector: ".fm-guide-disclosure",
       });
       const root = requireShadowRoot(card, `filter maintenance ${sc.label}`);
-      requireEl<HTMLElement>(root, "summary.fm-row-history-summary").click();
+      requireEl<HTMLButtonElement>(root, "button.fm-history-toggle").click();
       requireEl<HTMLElement>(root, "summary.fm-guide-summary").click();
       await card.updateComplete;
 
@@ -2294,9 +2427,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       assertNoOverflow(document.documentElement, `filter maintenance ${sc.label} document`);
 
       const controls = Array.from(
-        root.querySelectorAll<HTMLElement>(
-          "button, a[href], summary, input.fm-form-input, .fm-form-checkbox-row",
-        ),
+        root.querySelectorAll<HTMLElement>("button, a[href], summary"),
       ).filter((el) => {
         const r = el.getBoundingClientRect();
         return r.width > 0 && r.height > 0;

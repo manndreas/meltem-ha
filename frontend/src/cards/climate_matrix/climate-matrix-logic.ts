@@ -55,7 +55,7 @@ const _BASE_MATRIX_TRACKS = ["minmax(124px, 1.5fr)", "minmax(68px, 0.85fr)"] as 
 
 const _OPTIONAL_COLUMN_TRACKS: readonly (readonly [keyof MatrixColumns, string])[] = [
   ["hasTemp", "minmax(56px, 0.72fr)"],
-  ["hasHumidity", "minmax(52px, 0.64fr)"],
+  ["hasHumidity", "minmax(68px, 0.78fr)"],
   ["hasCo2", "minmax(76px, 0.86fr)"],
   ["hasVoc", "minmax(72px, 0.82fr)"],
   ["hasHrv", "minmax(56px, 0.72fr)"],

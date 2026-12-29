@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  buildQuickArticleOptions,
   filterBadgeTone,
   filterBarPercent,
   filterUrgency,
@@ -11,15 +10,13 @@ import {
   formatOperatingHoursYears,
   HOURS_PER_YEAR,
   hasMixedFilterProfiles,
-  MAX_ARTICLE_NUMBER_LENGTH,
-  MAX_NOTE_LENGTH,
+  isSafeMeltemShopUrl,
+  shortSeriesLabel,
   summarizeFilters,
-  validateFilterFormInput,
 } from "../src/cards/filters/filter-maintenance-logic.ts";
 import {
   makeFilterMaintenanceItem as makeFilter,
   makeFilterReferenceGuide as makeGuide,
-  makeFilterReferenceItem as makeRefItem,
   TEST_NOW_MS as NOW_MS,
 } from "./helpers/fixtures.ts";
 
@@ -62,29 +59,44 @@ describe("filter-maintenance-logic", () => {
     }
   });
 
-  it("computes remaining filter-life bar percentages for ok/soon and full alert bar for due", () => {
+  it("computes unified elapsed-runtime bar percentages from 1% fresh to 99% nearly due and 100% due", () => {
     expect(filterBarPercent(makeFilter({ filter_change_due: true }))).toBe(100);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: -1 }))).toBe(100);
+    expect(
+      filterBarPercent(
+        makeFilter({ filter_change_due: true, days_until_filter_change: Number.NaN }),
+      ),
+    ).toBe(100);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: -5 }))).toBe(100);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: -0.4 }))).toBe(100);
     expect(filterBarPercent(makeFilter({ days_until_filter_change: 0 }))).toBe(100);
-    expect(Object.is(filterBarPercent(makeFilter({ days_until_filter_change: 1 })), 0)).toBe(true);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 30 }))).toBe(8);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 0.4 }))).toBe(100);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 0.5 }))).toBe(99);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 1 }))).toBe(99);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 15 }))).toBe(96);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 30 }))).toBe(92);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 142 }))).toBe(61);
     expect(filterBarPercent(makeFilter({ days_until_filter_change: 182 }))).toBe(50);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 365 }))).toBe(100);
-    expect(filterBarPercent(makeFilter({ days_until_filter_change: 500 }))).toBe(100);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 363 }))).toBe(1);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 365 }))).toBe(1);
+    expect(filterBarPercent(makeFilter({ days_until_filter_change: 500 }))).toBe(1);
     expect(filterBarPercent(makeFilter({ days_until_filter_change: null }))).toBeNull();
     expect(filterBarPercent(makeFilter({ days_until_filter_change: Number.NaN }))).toBeNull();
+    expect(
+      filterBarPercent(makeFilter({ days_until_filter_change: Number.POSITIVE_INFINITY })),
+    ).toBeNull();
   });
 
-  it("summarizes filter urgency and half-year check counts and maps header badge tones", () => {
-    const mixed = summarizeFilters([
-      makeFilter({ filter_change_due: true, check_recommended: true }),
-      makeFilter({ days_until_filter_change: 20, check_recommended: true }),
-      makeFilter({ days_until_filter_change: 150, check_recommended: true }),
-      makeFilter({ days_until_filter_change: 250, check_recommended: false }),
-      makeFilter({ available: false, days_until_filter_change: null }),
-      makeFilter({ available: true, days_until_filter_change: null }),
-    ]);
+  it("summarizes filter urgency, half-year check counts, and optimistic acknowledgements", () => {
+    const filters = [
+      makeFilter({ unit_key: "slave_1", filter_change_due: true, check_recommended: true }),
+      makeFilter({ unit_key: "slave_2", days_until_filter_change: 20, check_recommended: true }),
+      makeFilter({ unit_key: "slave_3", days_until_filter_change: 150, check_recommended: true }),
+      makeFilter({ unit_key: "slave_4", days_until_filter_change: 250, check_recommended: false }),
+      makeFilter({ unit_key: "slave_5", available: false, days_until_filter_change: null }),
+      makeFilter({ unit_key: "slave_6", available: true, days_until_filter_change: null }),
+    ];
     // Due unit with check_recommended=true is excluded from `check` count.
+    const mixed = summarizeFilters(filters);
     expect(mixed).toEqual({
       due: 1,
       soon: 1,
@@ -94,6 +106,10 @@ describe("filter-maintenance-logic", () => {
       unknown: 1,
       total: 6,
     });
+
+    // Optimistically acknowledged unit is excluded from `check` count immediately.
+    const withOptimistic = summarizeFilters(filters, new Set(["slave_3"]));
+    expect(withOptimistic.check).toBe(1);
 
     expect(filterBadgeTone(mixed)).toBe("error");
     expect(
@@ -130,13 +146,19 @@ describe("filter-maintenance-logic", () => {
     expect(filterBadgeTone(summarizeFilters([]))).toBe("off");
   });
 
-  it("detects mixed filter profiles while ignoring blank and padded labels", () => {
+  it("derives short series labels and detects mixed filter series while ignoring blank labels", () => {
+    expect(shortSeriesLabel(makeFilter({ profile_label: "M-WRG-II (-FC)" }))).toBe("M-WRG-II");
+    expect(shortSeriesLabel(makeFilter({ profile_label: "  M-WRG-S (-F)  " }))).toBe("M-WRG-S");
+    expect(shortSeriesLabel(makeFilter({ profile_label: "M-WRG-II" }))).toBe("M-WRG-II");
+    expect(shortSeriesLabel(makeFilter({ profile_label: "   " }))).toBe("");
+    expect(shortSeriesLabel(makeFilter({ profile_label: "(-FC)" }))).toBe("(-FC)");
+
     expect(hasMixedFilterProfiles([])).toBe(false);
     expect(hasMixedFilterProfiles([makeFilter({ profile_label: "M-WRG-II" })])).toBe(false);
     expect(
       hasMixedFilterProfiles([
-        makeFilter({ profile_label: "  M-WRG-II  " }),
-        makeFilter({ profile_label: "M-WRG-II" }),
+        makeFilter({ profile_label: "  M-WRG-II (-F)  " }),
+        makeFilter({ profile_label: "M-WRG-II (-FC)" }),
       ]),
     ).toBe(false);
     expect(
@@ -215,109 +237,25 @@ describe("filter-maintenance-logic", () => {
     expect(findSeriesGuide([guideII, guideS], "m_wrg_s")).toBe(guideS);
   });
 
-  it("builds deduplicated quick-pick article options from a series guide", () => {
-    expect(buildQuickArticleOptions(null)).toEqual([]);
-    expect(buildQuickArticleOptions(undefined)).toEqual([]);
+  it("strictly validates Meltem shop URLs to HTTPS on shop.meltem.com without credentials or control characters", () => {
+    expect(isSafeMeltemShopUrl("https://shop.meltem.com/m-wrg-ii-ersatzfilter")).toBe(true);
+    expect(isSafeMeltemShopUrl("  https://shop.meltem.com/search?q=200335  ")).toBe(true);
+    expect(isSafeMeltemShopUrl("HTTPS://SHOP.MELTEM.COM/m-wrg-ersatzfilter")).toBe(true);
 
-    const iiOptions = buildQuickArticleOptions(makeGuide());
-    expect(iiOptions).toEqual([
-      { value: "200335 + 200267", label: "200335 + 200267", isKit: true },
-      { value: "200335", label: "200335 (M-WRG-II FA)", isKit: false },
-      { value: "200191", label: "200191 (M-WRG-II FK)", isKit: false },
-      { value: "200267", label: "200267 (M-WRG-II FS)", isKit: false },
-    ]);
-
-    // Series S: kit article "200095" matches first filter -> deduplicated; blank article skipped; blank type falls back to article only.
-    const sGuide = makeGuide({
-      series: "m_wrg_s",
-      series_label: "M-WRG-S",
-      recommended_kit_articles: "200095",
-      filters: [
-        makeRefItem({ article_number: "200095", filter_type: "M-WRG-F" }),
-        makeRefItem({ article_number: "   ", filter_type: "Ignored" }),
-        makeRefItem({ article_number: "200097", filter_type: "M-WRG-F7" }),
-        makeRefItem({ article_number: "200096", filter_type: "   " }),
-      ],
-    });
-    expect(buildQuickArticleOptions(sGuide)).toEqual([
-      { value: "200095", label: "200095", isKit: true },
-      { value: "200097", label: "200097 (M-WRG-F7)", isKit: false },
-      { value: "200096", label: "200096", isKit: false },
-    ]);
-
-    // Guide without recommended_kit_articles still yields individual filter articles.
-    const noKit = makeGuide({
-      recommended_kit_articles: "   ",
-      filters: [makeRefItem({ article_number: "200335", filter_type: "M-WRG-II FA" })],
-    });
-    expect(buildQuickArticleOptions(noKit)).toEqual([
-      { value: "200335", label: "200335 (M-WRG-II FA)", isKit: false },
-    ]);
-  });
-
-  it("validates and trims optional article number and note inputs against length and control-char limits", () => {
-    expect(validateFilterFormInput(null, undefined)).toEqual({
-      valid: true,
-      articleNumber: null,
-      note: null,
-      error: null,
-    });
-    expect(validateFilterFormInput("   ", "   ")).toEqual({
-      valid: true,
-      articleNumber: null,
-      note: null,
-      error: null,
-    });
-    expect(validateFilterFormInput("  200335 + 200267  ", "  Pollen season  ")).toEqual({
-      valid: true,
-      articleNumber: "200335 + 200267",
-      note: "Pollen season",
-      error: null,
-    });
-    expect(
-      validateFilterFormInput("A".repeat(MAX_ARTICLE_NUMBER_LENGTH), "N".repeat(MAX_NOTE_LENGTH)),
-    ).toEqual({
-      valid: true,
-      articleNumber: "A".repeat(MAX_ARTICLE_NUMBER_LENGTH),
-      note: "N".repeat(MAX_NOTE_LENGTH),
-      error: null,
-    });
-
-    expect(validateFilterFormInput("200335\nBAD", "ok")).toEqual({
-      valid: false,
-      articleNumber: null,
-      note: null,
-      error: "article_invalid_chars",
-    });
-    expect(validateFilterFormInput("A".repeat(MAX_ARTICLE_NUMBER_LENGTH + 1), "ok")).toEqual({
-      valid: false,
-      articleNumber: null,
-      note: null,
-      error: "article_too_long",
-    });
-    expect(validateFilterFormInput("200335", "Line1\tLine2")).toEqual({
-      valid: false,
-      articleNumber: "200335",
-      note: null,
-      error: "note_invalid_chars",
-    });
-    expect(validateFilterFormInput("", "Line1\x00Line2")).toEqual({
-      valid: false,
-      articleNumber: null,
-      note: null,
-      error: "note_invalid_chars",
-    });
-    expect(validateFilterFormInput("200335", "X".repeat(MAX_NOTE_LENGTH + 1))).toEqual({
-      valid: false,
-      articleNumber: "200335",
-      note: null,
-      error: "note_too_long",
-    });
-    expect(validateFilterFormInput("", "X".repeat(MAX_NOTE_LENGTH + 1))).toEqual({
-      valid: false,
-      articleNumber: null,
-      note: null,
-      error: "note_too_long",
-    });
+    expect(isSafeMeltemShopUrl(null)).toBe(false);
+    expect(isSafeMeltemShopUrl(undefined)).toBe(false);
+    expect(isSafeMeltemShopUrl("")).toBe(false);
+    expect(isSafeMeltemShopUrl("   ")).toBe(false);
+    expect(isSafeMeltemShopUrl("http://shop.meltem.com/m-wrg-ii-ersatzfilter")).toBe(false);
+    expect(isSafeMeltemShopUrl("javascript:alert(1)")).toBe(false);
+    expect(isSafeMeltemShopUrl("https://evil.example/shop.meltem.com")).toBe(false);
+    expect(isSafeMeltemShopUrl("https://sub.shop.meltem.com/search?q=200335")).toBe(false);
+    expect(isSafeMeltemShopUrl("https://shop.meltem.com.evil.example/search")).toBe(false);
+    expect(isSafeMeltemShopUrl("https://user:pass@shop.meltem.com/search")).toBe(false);
+    expect(isSafeMeltemShopUrl("https://user@shop.meltem.com/search")).toBe(false);
+    expect(isSafeMeltemShopUrl("https://shop.meltem.com:8443/search")).toBe(false);
+    expect(isSafeMeltemShopUrl("https://shop.meltem.com/search\nfoo")).toBe(false);
+    expect(isSafeMeltemShopUrl("https://shop.meltem.com/search\\foo")).toBe(false);
+    expect(isSafeMeltemShopUrl("https://[invalid")).toBe(false);
   });
 });

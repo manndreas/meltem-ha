@@ -3,7 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 import { MeltemHouseControlCard } from "../src/cards/house/house-card.ts";
 import type { VentilationLevelReached } from "../src/generated/ws_types.ts";
 import { defineElementOnce } from "../src/registry.ts";
-import { makeHousePayload, makeHouseUnit, makeVentilationConcept } from "./helpers/fixtures.ts";
+import {
+  makeAlertItem,
+  makeHousePayload,
+  makeHouseUnit,
+  makeVentilationConcept,
+} from "./helpers/fixtures.ts";
 import { captureEvents, makeSubHass } from "./helpers/hass.ts";
 import {
   CARD_TAG,
@@ -26,7 +31,7 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     expect(queryEl(card, ".hc-din-disclosure")).toBeNull();
   });
 
-  it("renders collapsible formula-based DIN disclosure with accessible summary, native progress, 4 stages, and more-info trigger", async () => {
+  it("renders collapsible formula-based DIN disclosure with 4-segment progress bar, target ratio, 4 stages, and Details trigger", async () => {
     const { hass } = makeSubHass(
       makeHousePayload({
         ventilation_concept: makeVentilationConcept(),
@@ -49,24 +54,34 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
       "DIN 1946-6 ventilation concept",
     );
     expect(summary.querySelector(".hc-din-level-badge")?.textContent).toContain("Reduced");
+    expect(summary.querySelector(".hc-din-level-badge")?.classList.contains("is-info")).toBe(true);
     expect(summary.querySelector(".hc-din-summary-cov")?.textContent).toBe("87% of nominal");
 
-    // Native <progress> follows accessibility rules: no tabindex, no fallback text, has aria-label.
-    const progress = requireEl<HTMLProgressElement>(card, "progress.hc-din-progress");
-    expect(progress.value).toBe(87);
-    expect(progress.max).toBe(100);
-    expect(progress.hasAttribute("tabindex")).toBe(false);
-    expect(progress.textContent).toBe("");
-    expect(progress.getAttribute("aria-label")).toBe(
-      "DIN 1946-6 ventilation concept: 87% of nominal",
+    // Body header shows current / nominal target ratio and Details button without duplicating coverage text.
+    expect(requireEl(card, ".hc-din-current-flow").textContent).toBe(
+      "105\u00a0m³/h / nominal target 120.2\u00a0m³/h",
     );
-    expect(progress.classList.contains("tone-neutral")).toBe(true);
+    expect(requireEl(card, ".hc-din-body").textContent).not.toContain("87% of nominal");
+
+    // 4-segment progress bar aligns 1:1 with FL | RL | NL | IL and exposes accessible progressbar semantics.
+    const segTrack = requireEl(card, '.hc-din-seg-track[role="progressbar"]');
+    expect(segTrack.getAttribute("aria-label")).toBe("DIN 1946-6 stage progress: Reduced");
+    expect(segTrack.getAttribute("aria-valuemin")).toBe("0");
+    expect(segTrack.getAttribute("aria-valuemax")).toBe("100");
+    expect(segTrack.getAttribute("aria-valuenow")).toBe("65");
+    const segs = queryAll(card, ".hc-din-seg");
+    expect(segs.map((el) => el.getAttribute("data-stage"))).toEqual(["fl", "rl", "nl", "il"]);
+    expect(
+      segs.map((el) => el.querySelector<HTMLElement>(".hc-din-seg-fill")?.style.inlineSize),
+    ).toEqual(["100%", "100%", "58%", "0%"]);
+    expect(segs[0].querySelector(".hc-din-seg-fill")?.classList.contains("tone-info")).toBe(true);
 
     // 4-stage target grid highlights currently reached RL stage with checkmark + aria-current.
     const stages = queryAll(card, ".hc-din-stage");
     expect(stages).toHaveLength(4);
     expect(stages.map((el) => el.getAttribute("data-stage"))).toEqual(["fl", "rl", "nl", "il"]);
     expect(stages[1].classList.contains("is-current")).toBe(true);
+    expect(stages[1].classList.contains("tone-info")).toBe(true);
     expect(stages[1].getAttribute("aria-current")).toBe("step");
     expect(stages[1].querySelector(".hc-din-stage-check")?.getAttribute("icon")).toBe("mdi:check");
     expect(stages[0].classList.contains("is-current")).toBe(false);
@@ -79,9 +94,12 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     expect(queryEl(card, ".hc-din-waiting")).toBeNull();
     expect(queryEl(card, ".hc-din-ach-block")).toBeNull();
 
-    // Clicking the entity-backed coverage button dispatches hass-more-info.
+    // Clicking the Details button dispatches hass-more-info.
     const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
-    requireButton(card, ".hc-din-entity-btn").click();
+    const detailsBtn = requireButton(card, ".hc-din-details-btn");
+    expect(detailsBtn.textContent).toContain("Details");
+    expect(detailsBtn.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:open-in-new");
+    detailsBtn.click();
     expect(moreInfo.events.map((e) => e.entityId)).toEqual([
       "sensor.meltem_gateway_din_ventilation_coverage",
     ]);
@@ -110,15 +128,17 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
       expect(queryEl(card, ".hc-din-disclosure")).not.toBeNull();
     });
 
-    expect(requireEl(card, ".hc-din-summary-cov").textContent).toBe("111% of moisture prot.");
-    expect(requireEl<HTMLProgressElement>(card, ".hc-din-progress").value).toBe(100);
+    expect(requireEl(card, ".hc-din-summary-cov").textContent).toBe("111% of moisture protection");
+    expect(requireEl(card, ".hc-din-current-flow").textContent).toBe("50\u00a0m³/h");
+    const segTrack = requireEl(card, ".hc-din-seg-track");
+    expect(segTrack.getAttribute("aria-valuenow")).toBe("100");
+    expect(queryAll(card, ".hc-din-seg")).toHaveLength(1);
     expect(queryAll(card, ".hc-din-stage")).toHaveLength(1);
     expect(requireEl(card, '.hc-din-stage[data-stage="fl"]').classList.contains("is-current")).toBe(
       true,
     );
     expect(requireEl(card, ".hc-din-source").textContent).toBe("Custom planner values");
-    expect(queryEl(card, ".hc-din-entity-btn")).toBeNull();
-    expect(requireEl(card, ".hc-din-progress-label").textContent).toBe("111% of moisture prot.");
+    expect(queryEl(card, ".hc-din-details-btn")).toBeNull();
 
     // Mixed source + area_outside_standard_range renders mixed source label and area range warning note.
     push(
@@ -140,14 +160,14 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
   it("applies exact semantic tones across all 5 DIN level_reached states", async () => {
     const cases: ReadonlyArray<{
       readonly level: VentilationLevelReached;
-      readonly badgeClass: string | null;
-      readonly progressClass: string;
+      readonly badgeClass: string;
+      readonly fillClass: string;
     }> = [
-      { level: "below_moisture_protection", badgeClass: "is-warn", progressClass: "tone-warn" },
-      { level: "moisture_protection", badgeClass: "is-info", progressClass: "tone-info" },
-      { level: "reduced", badgeClass: null, progressClass: "tone-neutral" },
-      { level: "nominal", badgeClass: "is-ok", progressClass: "tone-ok" },
-      { level: "intensive", badgeClass: "is-ok", progressClass: "tone-ok" },
+      { level: "below_moisture_protection", badgeClass: "is-warn", fillClass: "tone-warn" },
+      { level: "moisture_protection", badgeClass: "tone-neutral", fillClass: "tone-neutral" },
+      { level: "reduced", badgeClass: "is-info", fillClass: "tone-info" },
+      { level: "nominal", badgeClass: "is-ok", fillClass: "tone-ok" },
+      { level: "intensive", badgeClass: "is-ok", fillClass: "tone-ok" },
     ];
 
     const { hass, push } = makeSubHass(
@@ -168,18 +188,12 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
       );
       await card.updateComplete;
       const badge = requireEl(card, ".hc-din-level-badge");
-      if (tc.badgeClass) {
-        expect(badge.classList.contains(tc.badgeClass)).toBe(true);
-      } else {
-        expect(badge.classList.contains("is-warn")).toBe(false);
-        expect(badge.classList.contains("is-info")).toBe(false);
-        expect(badge.classList.contains("is-ok")).toBe(false);
-      }
-      expect(requireEl(card, ".hc-din-progress").classList.contains(tc.progressClass)).toBe(true);
+      expect(badge.classList.contains(tc.badgeClass)).toBe(true);
+      expect(requireEl(card, ".hc-din-seg-fill").classList.contains(tc.fillClass)).toBe(true);
     }
   });
 
-  it("handles incomplete totals (null level/flow) and sustained under-ventilation banner", async () => {
+  it("handles incomplete totals (null level/flow) and deduplicates sustained under-ventilation banner against top alert", async () => {
     const { hass, push } = makeSubHass(
       makeHousePayload({
         ventilation_concept: makeVentilationConcept({
@@ -199,18 +213,20 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
 
     const badge = requireEl(card, ".hc-din-level-badge");
     expect(badge.classList.contains("is-muted")).toBe(true);
+    expect(badge.classList.contains("tone-neutral")).toBe(true);
     expect(badge.textContent).toContain("Waiting");
     expect(queryEl(card, ".hc-din-summary-cov")).toBeNull();
-    expect(queryEl(card, "progress.hc-din-progress")).toBeNull();
+    expect(queryEl(card, ".hc-din-seg-track")).toBeNull();
     expect(requireEl(card, ".hc-din-waiting").textContent).toContain(
       "Waiting for complete airflow readings from all units.",
     );
-    // Entity button still allows inspecting the entity even while totals are pending.
-    expect(requireButton(card, ".hc-din-entity-btn").textContent).toContain("Open details");
+    // Details button still allows inspecting the entity even while totals are pending.
+    expect(requireButton(card, ".hc-din-details-btn").textContent).toContain("Details");
 
-    // Sustained under-ventilation banner appears when hint is true and hours are finite.
+    // Sustained under-ventilation banner appears as full warning row when no top alert duplicates it.
     push(
       makeHousePayload({
+        alerts: [],
         ventilation_concept: makeVentilationConcept({
           current_airflow_m3h: 20,
           nominal_coverage_pct: 16.6,
@@ -223,9 +239,36 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     await card.updateComplete;
     const warning = requireEl(card, ".hc-din-body .mv-alert-row.sev-warning");
     expect(warning.textContent).toContain("Below moisture protection for 6.5 h");
+    expect(queryEl(card, ".hc-din-under-vent-note")).toBeNull();
+
+    // When top alerts already include din_under_ventilation, downgrade body note to compact muted line.
+    push(
+      makeHousePayload({
+        alerts: [
+          makeAlertItem({
+            code: "din_under_ventilation",
+            severity: "warning",
+            title: "Below moisture protection",
+            detail: "6.5 h",
+          }),
+        ],
+        ventilation_concept: makeVentilationConcept({
+          current_airflow_m3h: 20,
+          nominal_coverage_pct: 16.6,
+          level_reached: "below_moisture_protection",
+          below_moisture_protection_hours: 6.5,
+          under_ventilation_hint: true,
+        }),
+      }),
+    );
+    await card.updateComplete;
+    expect(queryEl(card, ".hc-din-body .mv-alert-row.sev-warning")).toBeNull();
+    expect(requireEl(card, ".hc-din-under-vent-note").textContent).toContain(
+      "Below moisture protection for 6.5 h",
+    );
   });
 
-  it("renders room air-change-rate chips with optional room navigation and German locale formatting", async () => {
+  it("renders whole-house ACH summary, interactive/more-info/static room ACH chips, and German locale formatting", async () => {
     window.history.replaceState(null, "", "/meltem-ventilation/overview");
     const { hass, push } = makeSubHass(
       makeHousePayload({
@@ -233,11 +276,24 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
           area_outside_standard_range: true,
           below_moisture_protection_hours: 4.5,
           under_ventilation_hint: true,
+          house_air_change_rate: 0.48,
+          total_room_volume_m3: 280,
+          current_airflow_m3h: 135,
         }),
         units: [
-          makeHouseUnit({ key: "slave_2", name: "Living", air_change_rate: 0.45 }),
+          makeHouseUnit({
+            key: "slave_2",
+            name: "Living",
+            air_change_rate: 0.45,
+            air_change_rate_entity_id: "sensor.living_ach",
+          }),
           makeHouseUnit({ key: "slave_3", name: "Bedroom", air_change_rate: null }),
-          makeHouseUnit({ key: "slave_4", name: "Bath", air_change_rate: 1.2 }),
+          makeHouseUnit({
+            key: "slave_4",
+            name: "Bath",
+            air_change_rate: 1.2,
+            air_change_rate_entity_id: null,
+          }),
         ],
       }),
     );
@@ -246,12 +302,27 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
       expect(queryEl(card, ".hc-din-ach-block")).not.toBeNull();
     });
 
-    // Standalone card renders static non-interactive ACH chips.
+    // Whole-house ACH summary + tooltip renders alongside room ACH heading.
     expect(requireEl(card, ".hc-din-ach-heading").textContent).toBe("Room air change rates");
-    const staticChips = queryAll(card, ".hc-din-ach-chips span.hc-din-ach-chip");
-    expect(staticChips).toHaveLength(2);
-    expect(staticChips[0].textContent).toContain("Living: 0.45\u00a0h⁻¹");
-    expect(staticChips[1].textContent).toContain("Bath: 1.20\u00a0h⁻¹");
+    expect(requireEl(card, ".hc-din-house-ach-text").textContent?.trim()).toBe(
+      "Total: 0.48 h⁻¹ (280 m³)",
+    );
+    const houseAchTip = requireEl<HTMLElement & { text: string }>(
+      card,
+      ".hc-din-house-ach mv-tooltip",
+    );
+    expect(houseAchTip.text).toBe("135 m³/h across 280 m³ configured room volume.");
+
+    // Standalone card: unit with air_change_rate_entity_id opens More Info; unit without renders static muted span.
+    const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
+    const achMoreInfoBtn = requireButton(card, ".hc-din-ach-chips button.hc-din-ach-chip");
+    expect(achMoreInfoBtn.textContent).toContain("Living: 0.45\u00a0h⁻¹");
+    achMoreInfoBtn.click();
+    expect(moreInfo.events.map((e) => e.entityId)).toEqual(["sensor.living_ach"]);
+
+    const staticChips = queryAll(card, ".hc-din-ach-chips span.hc-din-ach-chip.is-static");
+    expect(staticChips).toHaveLength(1);
+    expect(staticChips[0].textContent).toContain("Bath: 1.20\u00a0h⁻¹");
 
     // Enabling room navigation turns ACH chips into clickable navigation buttons.
     card.setConfig({ show_header: true, room_navigation_enabled: true });
@@ -273,6 +344,9 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
           area_outside_standard_range: true,
           below_moisture_protection_hours: 4.5,
           under_ventilation_hint: true,
+          house_air_change_rate: 0.48,
+          total_room_volume_m3: 280,
+          current_airflow_m3h: 135,
         }),
         units: [
           makeHouseUnit({ key: "slave_2", name: "Wohnzimmer", air_change_rate: 0.45 }),
@@ -284,6 +358,9 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     expect(requireEl(card, ".hc-din-title").textContent?.trim()).toBe("DIN 1946-6 Lüftungskonzept");
     expect(requireEl(card, ".hc-din-level-badge").textContent).toContain("Reduziert");
     expect(requireEl(card, ".hc-din-summary-cov").textContent).toBe("87\u00a0% Nennlüftung");
+    expect(requireEl(card, ".hc-din-current-flow").textContent).toBe(
+      "135\u00a0m³/h / Ziel Nennlüftung 120,2\u00a0m³/h",
+    );
     expect(requireEl(card, '.hc-din-stage[data-stage="fl"] .hc-din-stage-val').textContent).toBe(
       "36,1\u00a0m³/h",
     );
@@ -295,6 +372,9 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
       "Seit 4,5\u00a0Std. unter Feuchteschutz",
     );
     expect(requireEl(card, ".hc-din-ach-heading").textContent).toBe("Luftwechselraten pro Raum");
+    expect(requireEl(card, ".hc-din-house-ach-text").textContent?.trim()).toBe(
+      "Gesamt: 0,48\u00a0h⁻¹ (280\u00a0m³)",
+    );
     expect(requireEl(card, ".hc-din-ach-chip").textContent).toContain("Wohnzimmer: 0,45\u00a0h⁻¹");
     expect(requireEl(card, ".hc-din-disclaimer").textContent).toContain("Nur zur Orientierung");
   });

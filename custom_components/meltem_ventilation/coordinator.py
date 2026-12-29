@@ -23,6 +23,7 @@ from datetime import datetime, timedelta
 from types import MappingProxyType
 from typing import Any, Final, NoReturn
 
+from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import CALLBACK_TYPE, Event, HassJob, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -44,6 +45,7 @@ from .const import (
     DEFAULT_SCAN_SLAVE_END,
     DEFAULT_SCAN_SLAVE_START,
     DOMAIN,
+    HUMIDITY_PROFILES,
     OPTIONAL_DIAGNOSTIC_READ_GROUPS,
     OPTIONAL_ROOM_ENTITY_KEYS,
     READ_GROUP_ENTITY_KEYS,
@@ -55,7 +57,6 @@ from .const import (
 from .cumulative_diagnostics import CumulativeDiagnostics
 from .diagnostics import connection_secrets, redact_error
 from .filter_maintenance import (
-    FilterChangeRecord,
     FilterCheckConfig,
     FilterMaintenanceStore,
     is_filter_check_recommended,
@@ -122,6 +123,8 @@ ROOM_SILENT_AFTER_SECONDS: Final = 120.0
 # How often diagnostics that age without a read, such as connectivity, refresh.
 LOCAL_DIAGNOSTIC_REFRESH_INTERVAL: Final = timedelta(seconds=10)
 CUMULATIVE_DIAGNOSTIC_REFRESH_INTERVAL: Final = timedelta(seconds=60)
+_MIN_SURFACE_TEMPERATURE_C: Final = -50.0
+_MAX_SURFACE_TEMPERATURE_C: Final = 100.0
 
 __all__ = [
     "MeltemDataUpdateCoordinator",
@@ -570,6 +573,19 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
 
         return self.ventilation_concept_config().room_volume(room_key)
 
+    def total_configured_room_volume_m3(self) -> float | None:
+        """Return total configured room volume in m³ when every room has a positive volume."""
+
+        if not self.rooms:
+            return None
+        total = 0.0
+        for room in self.rooms:
+            volume = self.room_volume_m3(room.key)
+            if volume is None or volume <= 0.0:
+                return None
+            total += volume
+        return round(total, 1) + 0.0
+
     def room_surface_temperature(self, room_key: str) -> float | None:
         """Return the bound external surface temperature in °C for ``room_key``, if valid."""
 
@@ -586,14 +602,29 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         if not math.isfinite(value):
             return None
         raw_unit = state.attributes.get("unit_of_measurement")
-        if (
-            isinstance(raw_unit, str)
-            and raw_unit != UnitOfTemperature.CELSIUS
-            and raw_unit in TemperatureConverter.VALID_UNITS
+        if isinstance(raw_unit, str):
+            if raw_unit not in TemperatureConverter.VALID_UNITS:
+                return None
+            unit = raw_unit
+        elif (
+            raw_unit is None
+            and state.attributes.get("device_class") == SensorDeviceClass.TEMPERATURE
         ):
-            converted = TemperatureConverter.convert(value, raw_unit, UnitOfTemperature.CELSIUS)
-            return converted + 0.0 if math.isfinite(converted) else None
-        return value + 0.0
+            unit = self.hass.config.units.temperature_unit
+            if unit not in TemperatureConverter.VALID_UNITS:
+                return None
+        else:
+            return None
+        temp_c = (
+            value
+            if unit == UnitOfTemperature.CELSIUS
+            else TemperatureConverter.convert(value, unit, UnitOfTemperature.CELSIUS)
+        )
+        if not math.isfinite(temp_c) or not (
+            _MIN_SURFACE_TEMPERATURE_C <= temp_c <= _MAX_SURFACE_TEMPERATURE_C
+        ):
+            return None
+        return temp_c + 0.0
 
     def _whole_home_airflow_totals(self) -> tuple[int | None, int | None, bool]:
         """Compute total supply and extract airflow across all configured rooms."""
@@ -653,6 +684,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                 now_mono
             ),
             all_off_hours=self._under_ventilation.all_off_hours(now_mono),
+            total_room_volume_m3=self.total_configured_room_volume_m3(),
         )
 
     @callback
@@ -685,6 +717,9 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         surface_map = self.ventilation_concept_config().surface_temperature_entities
         rooms_by_entity: dict[str, list[str]] = {}
         for room_key, entity_id in surface_map.items():
+            room = self._rooms_by_key.get(room_key)
+            if room is None or room.profile not in HUMIDITY_PROFILES:
+                continue
             rooms_by_entity.setdefault(entity_id, []).append(room_key)
 
         if rooms_by_entity and not self._polling_stopped:
@@ -696,6 +731,18 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             @callback
             def _handle_surface_sensor_event(event: Event[EventStateChangedData]) -> None:
                 if self._polling_stopped:
+                    return
+                old_state = event.data.get("old_state")
+                new_state = event.data.get("new_state")
+                if (
+                    old_state is not None
+                    and new_state is not None
+                    and old_state.state == new_state.state
+                    and old_state.attributes.get("unit_of_measurement")
+                    == new_state.attributes.get("unit_of_measurement")
+                    and old_state.attributes.get("device_class")
+                    == new_state.attributes.get("device_class")
+                ):
                     return
                 entity_id = event.data["entity_id"]
                 self._notify_building_physics_listeners()
@@ -786,15 +833,21 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         ):
             return None
         state = self.safe_data.get(room_key, EMPTY_ROOM_STATE)
+        cfg = self.filter_check_config()
+        days = state.days_until_filter_change
         ack = (
-            self.filter_maintenance.is_check_acknowledged(room_key)
+            self.filter_maintenance.is_check_acknowledged(
+                room_key,
+                threshold_days=cfg.effective_threshold_days,
+                current_days=days,
+            )
             if self.filter_maintenance is not None
             else False
         )
         return is_filter_check_recommended(
-            days_until_filter_change=state.days_until_filter_change,
+            days_until_filter_change=days,
             filter_change_due=state.filter_change_due,
-            config=self.filter_check_config(),
+            config=cfg,
             acknowledged=ack,
         )
 
@@ -812,7 +865,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             days_until_filter_change=state.days_until_filter_change,
             filter_change_due=state.filter_change_due,
             config=self.filter_check_config(),
-            now=dt_util.utcnow(),
+            now=dt_util.now(),
         )
 
     async def async_acknowledge_filter_check(self, room_key: str) -> str:
@@ -836,45 +889,8 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         return await self.filter_maintenance.async_acknowledge_check(
             room_key,
             current_days=current_days,
+            threshold_days=self.filter_check_config().effective_threshold_days,
         )
-
-    async def async_log_filter_change(
-        self,
-        room_key: str,
-        *,
-        changed_at: datetime | None = None,
-        article_number: str | None = None,
-        note: str | None = None,
-        annotate_latest: bool = False,
-    ) -> FilterChangeRecord:
-        """Record a manual filter replacement or annotate the latest history entry."""
-
-        if self.room_config(room_key) is None:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="invalid_unit_device",
-                translation_placeholders={"device": room_key},
-            )
-        if self.filter_maintenance is None:
-            raise HomeAssistantError("Filter maintenance store is unavailable")
-        current_days: int | None = None
-        if (
-            self.last_update_success
-            and self.room_available(room_key)
-            and self.read_group_available(room_key, "filter")
-        ):
-            current_days = self.safe_data.get(room_key, EMPTY_ROOM_STATE).days_until_filter_change
-        try:
-            return await self.filter_maintenance.async_log_filter_change(
-                room_key,
-                changed_at=changed_at,
-                article_number=article_number,
-                note=note,
-                annotate_latest=annotate_latest,
-                current_days=current_days,
-            )
-        except ValueError as err:
-            raise ServiceValidationError(str(err)) from err
 
     @property
     def safe_data(self) -> dict[str, RoomState]:

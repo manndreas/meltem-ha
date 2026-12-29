@@ -748,7 +748,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             expect(getComputedStyle(tag).display).not.toBe("none");
           }
 
-          // Due row uses semantic error pill with 100% alert bar; healthy row uses 2-line readout and remaining-life bar (142/365 -> 39%)
+          // Due row uses semantic error pill with 100% alert bar; healthy row uses single-line readout and elapsed-runtime bar ((365-142)/365 -> 61%)
           const dueStatus = requireEl(root, '.fm-filter-status[data-urgency="due"]', ctxLabel);
           expect(dueStatus.classList.contains("mv-chip")).toBe(true);
           expect(dueStatus.classList.contains("is-error")).toBe(true);
@@ -760,7 +760,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
 
           const bars = requireAll(root, '.fm-bar-track[role="progressbar"]', ctxLabel, 2);
           expect(bars[0].getAttribute("aria-valuenow")).toBe("100");
-          expect(bars[1].getAttribute("aria-valuenow")).toBe("39");
+          expect(bars[1].getAttribute("aria-valuenow")).toBe("61");
 
           if (width === 1280) {
             const filterTop = requireEl(root, ".fm-filter-top", ctxLabel);
@@ -769,7 +769,6 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             const drillIcon = requireEl(nameBtn, ".mv-drill-icon", ctxLabel);
             const statusChip = requireEl(filterTop, ".fm-filter-status", ctxLabel);
             expect(getComputedStyle(nameBtn).alignItems).toBe("center");
-            expect(getComputedStyle(nameText).alignItems).toBe("baseline");
             const textMid = verticalMid(nameText.getBoundingClientRect());
             expect(
               Math.abs(textMid - verticalMid(drillIcon.getBoundingClientRect())),
@@ -877,7 +876,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           // Mixed interactive hour link + static hour span share the same vertical center on 440px
           if (width === 440) {
             const metaLink = requireEl(root, ".fm-meta-link", ctxLabel);
-            const metaSpan = requireEl(root, ".fm-filter-meta > span", ctxLabel);
+            const metaSpan = requireEl(root, ".fm-meta-row .fm-meta-static", ctxLabel);
             expect(
               Math.abs(
                 verticalMid(metaLink.getBoundingClientRect()) -

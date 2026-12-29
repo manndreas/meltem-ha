@@ -36,7 +36,6 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_DASHBOARD_CONFIG,
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
-    WS_TYPE_LOG_FILTER_CHANGE,
     WS_TYPE_ROOM_OVERVIEW,
     WS_TYPE_START_SELF_TEST,
     WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
@@ -620,7 +619,6 @@ class TestWsCommandsAndSchemas:
             WS_TYPE_START_SELF_TEST,
             WS_TYPE_CANCEL_SELF_TEST,
             WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
-            WS_TYPE_LOG_FILTER_CHANGE,
             WS_TYPE_HOUSE_OVERVIEW,
             WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
             WS_TYPE_ROOM_OVERVIEW,
@@ -642,6 +640,7 @@ class TestWsCommandsAndSchemas:
         assert meltem_commands == expected_commands
         assert "meltem_ventilation/maintenance_overview" not in ws_handlers
         assert "meltem_ventilation/subscribe_maintenance_overview" not in ws_handlers
+        assert "meltem_ventilation/log_filter_change" not in ws_handlers
 
     async def test_widget_command_specs_match_builder_signatures_and_schemas(
         self, hass: HomeAssistant
@@ -653,7 +652,6 @@ class TestWsCommandsAndSchemas:
             WS_TYPE_START_SELF_TEST,
             WS_TYPE_CANCEL_SELF_TEST,
             WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
-            WS_TYPE_LOG_FILTER_CHANGE,
         }
 
         ack_schema = ws_handlers[WS_TYPE_ACKNOWLEDGE_FILTER_CHECK][1]
@@ -670,25 +668,6 @@ class TestWsCommandsAndSchemas:
         )
         with pytest.raises(vol.Invalid):
             ack_schema({"id": 1, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK})
-
-        log_schema = ws_handlers[WS_TYPE_LOG_FILTER_CHANGE][1]
-        assert (
-            log_schema(
-                {
-                    "id": 1,
-                    "type": WS_TYPE_LOG_FILTER_CHANGE,
-                    "unit": "slave_2",
-                    "entry_id": "e1",
-                    "changed_at": "2026-06-15",
-                    "article_number": "200335",
-                    "note": "Replaced",
-                    "annotate_latest": True,
-                }
-            )["type"]
-            == WS_TYPE_LOG_FILTER_CHANGE
-        )
-        with pytest.raises(vol.Invalid):
-            log_schema({"id": 1, "type": WS_TYPE_LOG_FILTER_CHANGE})
 
         start_schema = ws_handlers[WS_TYPE_START_SELF_TEST][1]
         assert (
@@ -1261,7 +1240,6 @@ class TestWsAdminGatingAndZeroModbus:
 
         register_ws_commands(hass)
         ack_handler, ack_schema = hass.data[WS_DOMAIN][WS_TYPE_ACKNOWLEDGE_FILTER_CHECK]
-        log_handler, log_schema = hass.data[WS_DOMAIN][WS_TYPE_LOG_FILTER_CHANGE]
 
         # 1. Unloaded integration returns not_loaded cleanly.
         admin_conn = _ErrorCapturingWsConnection(is_admin=True)
@@ -1270,15 +1248,9 @@ class TestWsAdminGatingAndZeroModbus:
             admin_conn,
             ack_schema({"id": 1, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK, "unit": "slave_2"}),
         )
-        log_handler(
-            hass,
-            admin_conn,
-            log_schema({"id": 2, "type": WS_TYPE_LOG_FILTER_CHANGE, "unit": "slave_2"}),
-        )
         await hass.async_block_till_done()
         assert admin_conn.errors == [
             (1, "not_loaded", "Meltem integration is not loaded"),
-            (2, "not_loaded", "Meltem integration is not loaded"),
         ]
 
         # 2. Loaded integration with a FilterMaintenanceStore.
@@ -1304,12 +1276,6 @@ class TestWsAdminGatingAndZeroModbus:
                 user_conn,
                 ack_schema({"id": 3, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK, "unit": "slave_2"}),
             )
-        with pytest.raises(Unauthorized):
-            log_handler(
-                hass,
-                user_conn,
-                log_schema({"id": 4, "type": WS_TYPE_LOG_FILTER_CHANGE, "unit": "slave_2"}),
-            )
 
         # Invalid unit (unknown or whitespace-only) returns invalid_unit.
         for msg_id, bad_unit in ((5, "nonexistent"), (6, "   ")):
@@ -1320,33 +1286,11 @@ class TestWsAdminGatingAndZeroModbus:
                     {"id": msg_id, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK, "unit": bad_unit}
                 ),
             )
-        log_handler(
-            hass,
-            admin_conn,
-            log_schema({"id": 7, "type": WS_TYPE_LOG_FILTER_CHANGE, "unit": "nonexistent"}),
-        )
         await hass.async_block_till_done()
-        assert admin_conn.errors[-3:] == [
+        assert admin_conn.errors[-2:] == [
             (5, "invalid_unit", "Meltem unit not found"),
             (6, "invalid_unit", "Meltem unit not found"),
-            (7, "invalid_unit", "Meltem unit not found"),
         ]
-
-        # Invalid changed_at returns invalid_date without calling coordinator.
-        log_handler(
-            hass,
-            admin_conn,
-            log_schema(
-                {
-                    "id": 8,
-                    "type": WS_TYPE_LOG_FILTER_CHANGE,
-                    "unit": "slave_2",
-                    "changed_at": "not-a-valid-date",
-                }
-            ),
-        )
-        await hass.async_block_till_done()
-        assert admin_conn.errors[-1] == (8, "invalid_date", "Invalid changed_at date or timestamp")
 
         # Admin acknowledge succeeds and persists acknowledgement.
         ack_handler(
@@ -1362,93 +1306,27 @@ class TestWsAdminGatingAndZeroModbus:
         assert isinstance(ack_res[1]["acknowledged_at"], str) and ack_res[1]["acknowledged_at"]
         assert store.is_check_acknowledged("slave_2") is True
 
-        # Admin log_filter_change supports date-only strings (UTC midnight) and annotation.
-        log_handler(
+        # Closed store raises HomeAssistantError and maps cleanly to store_unavailable.
+        store.close()
+        ack_handler(
             hass,
             admin_conn,
-            log_schema(
-                {
-                    "id": 10,
-                    "type": WS_TYPE_LOG_FILTER_CHANGE,
-                    "unit": "slave_2",
-                    "changed_at": "2026-06-15",
-                    "article_number": "200335 + 200267",
-                    "note": "Summer change",
-                }
-            ),
+            ack_schema({"id": 10, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK, "unit": "slave_2"}),
         )
         await hass.async_block_till_done()
-        log_res = admin_conn.results[-1]
-        assert log_res == (
+        assert admin_conn.errors[-1] == (
             10,
-            {
-                "logged": True,
-                "unit_key": "slave_2",
-                "changed_at": "2026-06-15T00:00:00+00:00",
-                "source": "manual",
-            },
-        )
-
-        # Annotate latest preserves changed_at/source while updating article/note.
-        log_handler(
-            hass,
-            admin_conn,
-            log_schema(
-                {
-                    "id": 11,
-                    "type": WS_TYPE_LOG_FILTER_CHANGE,
-                    "unit": "slave_2",
-                    "article_number": "200191 + 200267",
-                    "note": "Activated carbon",
-                    "annotate_latest": True,
-                }
-            ),
-        )
-        await hass.async_block_till_done()
-        assert admin_conn.results[-1][0] == 11
-        latest = store.last_change("slave_2")
-        assert latest is not None
-        assert latest.changed_at == "2026-06-15T00:00:00+00:00"
-        assert latest.article_number == "200191 + 200267"
-        assert latest.note == "Activated carbon"
-
-        # ISO datetime with timezone offset normalizes to UTC.
-        log_handler(
-            hass,
-            admin_conn,
-            log_schema(
-                {
-                    "id": 12,
-                    "type": WS_TYPE_LOG_FILTER_CHANGE,
-                    "unit": "slave_2",
-                    "changed_at": "2026-10-01T14:30:00+02:00",
-                }
-            ),
-        )
-        await hass.async_block_till_done()
-        assert admin_conn.results[-1] == (
-            12,
-            {
-                "logged": True,
-                "unit_key": "slave_2",
-                "changed_at": "2026-10-01T12:30:00+00:00",
-                "source": "manual",
-            },
+            "store_unavailable",
+            "Filter maintenance store is closed",
         )
 
         # Coordinator ServiceValidationError maps to invalid_input; HomeAssistantError to store_unavailable.
         async def _raise_validation(*_args: object, **_kwargs: object) -> object:
-            raise ServiceValidationError("Bad article number")
+            raise ServiceValidationError("Bad unit")
 
         async def _raise_unavailable(*_args: object, **_kwargs: object) -> object:
             raise HomeAssistantError("Store unavailable")
 
-        monkeypatch.setattr(coord, "async_log_filter_change", _raise_validation)
-        log_handler(
-            hass,
-            admin_conn,
-            log_schema({"id": 13, "type": WS_TYPE_LOG_FILTER_CHANGE, "unit": "slave_2"}),
-        )
         monkeypatch.setattr(coord, "async_acknowledge_filter_check", _raise_validation)
         ack_handler(
             hass,
@@ -1456,25 +1334,13 @@ class TestWsAdminGatingAndZeroModbus:
             ack_schema({"id": 14, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK, "unit": "slave_2"}),
         )
         await hass.async_block_till_done()
-        assert admin_conn.errors[-2:] == [
-            (13, "invalid_input", "Bad article number"),
-            (14, "invalid_input", "Bad article number"),
-        ]
+        assert admin_conn.errors[-1] == (14, "invalid_input", "Bad unit")
 
-        monkeypatch.setattr(coord, "async_log_filter_change", _raise_unavailable)
         monkeypatch.setattr(coord, "async_acknowledge_filter_check", _raise_unavailable)
-        log_handler(
-            hass,
-            admin_conn,
-            log_schema({"id": 15, "type": WS_TYPE_LOG_FILTER_CHANGE, "unit": "slave_2"}),
-        )
         ack_handler(
             hass,
             admin_conn,
             ack_schema({"id": 16, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK, "unit": "slave_2"}),
         )
         await hass.async_block_till_done()
-        assert admin_conn.errors[-2:] == [
-            (15, "store_unavailable", "Store unavailable"),
-            (16, "store_unavailable", "Store unavailable"),
-        ]
+        assert admin_conn.errors[-1] == (16, "store_unavailable", "Store unavailable")
