@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import math
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -22,14 +23,22 @@ from datetime import datetime, timedelta
 from types import MappingProxyType
 from typing import Any, Final, NoReturn
 
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import CALLBACK_TYPE, Event, HassJob, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.helpers.event import (
+    EventStateChangedData,
+    async_call_later,
+    async_track_state_change_event,
+    async_track_time_interval,
+)
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_conversion import TemperatureConverter
 
 from . import read_health
+from .coercion import is_strict_int
 from .const import (
     DEFAULT_SCAN_SLAVE_END,
     DEFAULT_SCAN_SLAVE_START,
@@ -86,6 +95,13 @@ from .polling import (
 )
 from .self_test import SelfTestRunner
 from .units import resolve_unit_display_name
+from .ventilation_concept import (
+    UnderVentilationTracker,
+    VentilationConceptConfig,
+    VentilationConceptEvaluation,
+    evaluate_ventilation_concept,
+    resolve_ventilation_targets,
+)
 from .write_controller import WriteController
 
 _LOGGER = logging.getLogger(__name__)
@@ -253,6 +269,9 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         self._gateway_lock = asyncio.Lock()
         self._last_job_error: MeltemModbusError | None = None
         self._startup_states: dict[str, RoomState] = {}
+        self._under_ventilation = UnderVentilationTracker()
+        self._building_physics_listeners: dict[object, CALLBACK_TYPE] = {}
+        self._unsub_surface_sensors: CALLBACK_TYPE | None = None
 
         # Optional disabled-by-default room diagnostic and operating-hours
         # entities stay unpolled until enabled in the entity registry or
@@ -381,6 +400,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
 
     @callback
     def async_update_listeners(self) -> None:
+        self._observe_under_ventilation()
         updated_rooms = self._updated_rooms
         gateway_diag_updated = self._pending_gateway_diagnostics_push
         self._pending_gateway_diagnostics_push = False
@@ -523,6 +543,166 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
 
         return remove_listener
 
+    def ventilation_concept_config(self) -> VentilationConceptConfig:
+        """Return the parsed DIN 1946-6 and room-physics configuration."""
+
+        return VentilationConceptConfig.from_options(self._entry.options)
+
+    def room_volume_m3(self, room_key: str) -> float | None:
+        """Return the configured room volume in m³ for ``room_key``, if set."""
+
+        return self.ventilation_concept_config().room_volume(room_key)
+
+    def room_surface_temperature(self, room_key: str) -> float | None:
+        """Return the bound external surface temperature in °C for ``room_key``, if valid."""
+
+        entity_id = self.ventilation_concept_config().surface_temperature_entity(room_key)
+        if entity_id is None:
+            return None
+        state = self.hass.states.get(entity_id)
+        if state is None:
+            return None
+        try:
+            value = float(state.state)
+        except TypeError, ValueError:
+            return None
+        if not math.isfinite(value):
+            return None
+        raw_unit = state.attributes.get("unit_of_measurement")
+        if (
+            isinstance(raw_unit, str)
+            and raw_unit != UnitOfTemperature.CELSIUS
+            and raw_unit in TemperatureConverter.VALID_UNITS
+        ):
+            converted = TemperatureConverter.convert(value, raw_unit, UnitOfTemperature.CELSIUS)
+            return converted + 0.0 if math.isfinite(converted) else None
+        return value + 0.0
+
+    def _whole_home_airflow_totals(self) -> tuple[int | None, int | None, bool]:
+        """Compute total supply and extract airflow across all configured rooms."""
+
+        if not self.rooms or not self.last_update_success:
+            return None, None, False
+        total_supply = 0
+        total_extract = 0
+        data = self.safe_data
+        for room in self.rooms:
+            if not self.room_available(room.key) or not self.read_group_available(room.key, "flow"):
+                return None, None, False
+            state = data.get(room.key)
+            if state is None:
+                return None, None, False
+            supply = state.supply_air_flow
+            extract = state.extract_air_flow
+            if not is_strict_int(supply) or not is_strict_int(extract) or supply < 0 or extract < 0:
+                return None, None, False
+            total_supply += supply
+            total_extract += extract
+        return total_supply, total_extract, True
+
+    def _observe_under_ventilation(self) -> None:
+        """Update sustained under-ventilation timers from the latest room totals."""
+
+        config = self.ventilation_concept_config()
+        targets = resolve_ventilation_targets(config)
+        total_supply, total_extract, totals_complete = self._whole_home_airflow_totals()
+        current_airflow = (
+            max(total_supply, total_extract)
+            if totals_complete and total_supply is not None and total_extract is not None
+            else None
+        )
+        self._under_ventilation.observe(
+            now=dt_util.utcnow(),
+            now_monotonic=time.monotonic(),
+            moisture_protection_m3h=(
+                targets.moisture_protection_m3h if targets is not None else None
+            ),
+            current_airflow_m3h=current_airflow,
+            totals_complete=totals_complete,
+        )
+
+    def ventilation_concept_evaluation(self) -> VentilationConceptEvaluation | None:
+        """Evaluate current whole-home airflow against configured DIN 1946-6 targets."""
+
+        config = self.ventilation_concept_config()
+        total_supply, total_extract, totals_complete = self._whole_home_airflow_totals()
+        now_mono = time.monotonic()
+        return evaluate_ventilation_concept(
+            config,
+            total_supply_air_flow=total_supply,
+            total_extract_air_flow=total_extract,
+            totals_complete=totals_complete,
+            below_moisture_protection_hours=self._under_ventilation.below_moisture_protection_hours(
+                now_mono
+            ),
+            all_off_hours=self._under_ventilation.all_off_hours(now_mono),
+        )
+
+    @callback
+    def async_add_building_physics_listener(self, update_callback: CALLBACK_TYPE) -> CALLBACK_TYPE:
+        """Register a callback notified when building-physics options or bound sensors change."""
+
+        key = object()
+        self._building_physics_listeners[key] = update_callback
+
+        @callback
+        def remove_listener() -> None:
+            self._building_physics_listeners.pop(key, None)
+
+        return remove_listener
+
+    @callback
+    def _notify_building_physics_listeners(self) -> None:
+        for update_callback in tuple(self._building_physics_listeners.values()):
+            update_callback()
+
+    @callback
+    def refresh_building_physics_options(self) -> None:
+        """Apply updated building-physics options and rebind surface temperature listeners."""
+
+        self._observe_under_ventilation()
+        if self._unsub_surface_sensors is not None:
+            self._unsub_surface_sensors()
+            self._unsub_surface_sensors = None
+
+        surface_map = self.ventilation_concept_config().surface_temperature_entities
+        rooms_by_entity: dict[str, list[str]] = {}
+        for room_key, entity_id in surface_map.items():
+            rooms_by_entity.setdefault(entity_id, []).append(room_key)
+
+        if rooms_by_entity and not self._polling_stopped:
+            frozen_rooms_by_entity = {
+                entity_id: tuple(sorted(room_keys))
+                for entity_id, room_keys in rooms_by_entity.items()
+            }
+
+            @callback
+            def _handle_surface_sensor_event(event: Event[EventStateChangedData]) -> None:
+                if self._polling_stopped:
+                    return
+                entity_id = event.data["entity_id"]
+                self._notify_building_physics_listeners()
+                for affected_room_key in frozen_rooms_by_entity.get(entity_id, ()):
+                    async_notify_frontend_update(
+                        self.hass,
+                        entry_id=self._entry_id,
+                        room_key=affected_room_key,
+                        topic=FRONTEND_TOPIC_ROOM,
+                    )
+
+            self._unsub_surface_sensors = async_track_state_change_event(
+                self.hass,
+                tuple(frozen_rooms_by_entity),
+                _handle_surface_sensor_event,
+            )
+
+        self._notify_building_physics_listeners()
+
+    def under_ventilation_diagnostics(self) -> dict[str, object]:
+        """Return JSON-serializable sustained under-ventilation diagnostic timestamps."""
+
+        return self._under_ventilation.diagnostics()
+
     @property
     def safe_data(self) -> dict[str, RoomState]:
         """Return the current room state map, or an empty dict before the first poll."""
@@ -632,6 +812,10 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         if self._cancel_entity_registry_listener is not None:
             self._cancel_entity_registry_listener()
             self._cancel_entity_registry_listener = None
+        if self._unsub_surface_sensors is not None:
+            self._unsub_surface_sensors()
+            self._unsub_surface_sensors = None
+        self._building_physics_listeners.clear()
         self._diagnostic_timers.shutdown()
         self._cumulative_diagnostic_timers.shutdown()
         self._optional_reads.shutdown()

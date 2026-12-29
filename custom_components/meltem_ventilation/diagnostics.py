@@ -27,6 +27,7 @@ from .models import (
 )
 from .self_test import SelfTestRunner
 from .units import unit_subentries
+from .ventilation_concept import VentilationConceptConfig
 from .write_confirmation import WriteConfirmations
 
 if TYPE_CHECKING:
@@ -386,6 +387,36 @@ def _serialize_room_state(state: RoomState, secrets: SecretTarget) -> dict[str, 
     return data
 
 
+def _building_physics_diagnostics(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> dict[str, Any] | None:
+    """Return building-physics configuration and under-ventilation state without secrets."""
+
+    config_fn = getattr(coordinator, "ventilation_concept_config", None)
+    if not callable(config_fn):
+        return None
+    config = config_fn()
+    if not isinstance(config, VentilationConceptConfig):
+        return None
+    uv_fn = getattr(coordinator, "under_ventilation_diagnostics", None)
+    uv_raw = uv_fn() if callable(uv_fn) else None
+    under_ventilation = uv_raw if isinstance(uv_raw, dict) else None
+    return {
+        "configured": config.is_configured,
+        "living_area_m2": config.living_area_m2,
+        "insulation_level": config.insulation_level,
+        "planner_targets_m3h": {
+            "moisture_protection": config.planner_moisture_protection_m3h,
+            "reduced": config.planner_reduced_m3h,
+            "nominal": config.planner_nominal_m3h,
+            "intensive": config.planner_intensive_m3h,
+        },
+        "room_volume_count": len(config.room_volumes_m3),
+        "surface_sensor_count": len(config.surface_temperature_entities),
+        "under_ventilation": under_ventilation,
+    }
+
+
 def _snapshot_coordinator(
     coordinator: MeltemDataUpdateCoordinator, secrets: SecretTarget
 ) -> dict[str, Any]:
@@ -415,8 +446,10 @@ def _snapshot_coordinator(
         if isinstance(self_test_runner, SelfTestRunner)
         else None
     )
+    building_physics = _building_physics_diagnostics(coordinator)
     last_job_error = coordinator.last_job_error
     return {
+        "building_physics": building_physics,
         "last_update_success": coordinator.last_update_success,
         "next_poll_delay_seconds": opt_finite_round(coordinator.next_poll_delay, 3),
         "poll_scheduled": coordinator.poll_scheduled,

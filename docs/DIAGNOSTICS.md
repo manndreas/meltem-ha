@@ -200,7 +200,12 @@ one live gateway unit-list scan for `coordinator.gateway_units` (bounded by a
 10-second timeout); if the scan fails or times out, the error is recorded under
 `coordinator.gateway_probe_error` and the download still completes. If a
 per-unit self-test has been run since the last reload, its latest results are
-also included under `coordinator.self_test`.
+also included under `coordinator.self_test`. Under
+`coordinator.building_physics`, the download includes a compact summary of the
+DIN 1946-6 configuration (living area, insulation level, planner targets,
+configured room-volume and surface-sensor counts, and any active
+under-ventilation tracking timestamps) without raw room names, entity IDs, or
+secrets.
 
 ### Reporting a problem
 
@@ -302,6 +307,7 @@ The gateway device provides these overview and diagnostic entities:
 | Total supply air flow | Sum of measured supply airflow in m³/h | Yes |
 | Total extract air flow | Sum of measured extract airflow in m³/h | Yes |
 | Total airflow balance | Total supply minus total extract airflow in m³/h | Yes |
+| DIN 1946-6 nominal ventilation coverage | Whole-home airflow coverage as a percentage of the configured DIN 1946-6 nominal target (unknown until configured) | No |
 | Total heat recovery power | Sum of estimated heat recovery power in W across capable units (present when at least one `-F`, `-FC`, or `O/VOC-AUL` unit is configured) | No |
 | Total recovered heat energy | Cumulative total recovered heat energy in kWh across capable units (present when at least one `-F`, `-FC`, or `O/VOC-AUL` unit is configured) | No |
 | Total heat loss power | Sum of estimated ventilation heat loss power in W across capable units (present when at least one `-F`, `-FC`, or `O/VOC-AUL` unit is configured) | No |

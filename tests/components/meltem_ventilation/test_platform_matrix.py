@@ -83,6 +83,7 @@ _BASE_SENSORS: Final[frozenset[str]] = frozenset(
         "app_setup_code",
         "modbus_slave_id",
         "airflow_balance",
+        "air_change_rate",
         "last_successful_update",
     }
 )
@@ -96,6 +97,8 @@ _HUMIDITY_SENSORS: Final[frozenset[str]] = frozenset(
         "humidity_supply_air",
         "absolute_humidity_extract_air",
         "absolute_humidity_supply_air",
+        "dew_point_extract_air",
+        "mold_risk",
         "heat_recovery_efficiency",
         "heat_recovery_power",
         "heat_recovery_energy",
@@ -520,7 +523,9 @@ async def test_gateway_entities_are_created_once_on_the_gateway(
         "gateway_extract_air_flow",
         "gateway_airflow_delta",
     }
-    primary_gateway_keys = airflow_gateway_keys | thermal_gateway_keys
+    primary_gateway_keys = (
+        airflow_gateway_keys | thermal_gateway_keys | {"gateway_din_ventilation_coverage"}
+    )
     for entity in entities:
         key = entity.unique_id.removeprefix(prefix)
         assert entity.domain == GATEWAY_ENTITY_PLATFORM_BY_KEY[key].value

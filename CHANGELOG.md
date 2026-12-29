@@ -46,6 +46,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     admin shortcuts.
   - **Dashboard export (`meltem_ventilation.export_dashboard_config`):** Export
     the generated dashboard or any individual view as editable YAML or JSON.
+- **DIN 1946-6 ventilation concept check & room air change rate:** Configure
+  living area, thermal insulation level, optional specialist planner targets,
+  and per-room volumes live under **Configure** → **Building physics &
+  ventilation concept** (without restarting the Modbus link) to show a
+  collapsible DIN 1946-6 orientation summary on the whole-house card (reached
+  level, coverage bar, 4-stage targets, per-room air change rates in `h⁻¹`, and
+  a sustained under-ventilation hint) alongside optional disabled-by-default
+  **DIN 1946-6 nominal ventilation coverage** and per-room **Air change rate**
+  sensors.
+- **Room dew point & mold-risk indicator:** Derived locally from existing
+  extract-air temperature and humidity readings on `-F`, `-FC`, and `O/VOC-AUL`
+  units with zero extra Modbus traffic — adds dew-point humidity tooltips and
+  calm elevated/high mold-risk orientation badges to the room and climate
+  overview cards, optional disabled-by-default **Extract air dew point** and
+  **Mold risk** sensors, and optional external cold-surface temperature sensor
+  binding for refined surface-humidity and dew-point margin estimates.
 - **Unit self-test (`meltem_ventilation.run_self_test` & System Health card):**
   Opt-in sequential airflow test (`20 → 50 → 80 m³/h`) for one or all units
   with tolerance checks, frost/fault/intensive safety guards, automatic state

@@ -43,7 +43,16 @@ export const ROOM_CARD_I18N = {
     "frost_split_blocked": "Frost protection active — unbalanced airflow is disabled.",
     "power_restore_title": "Turn on ({airflow} m³/h)",
     "measured_actual_summary": "Measured: {value}",
-    "retry_write": "Retry"
+    "retry_write": "Retry",
+    "dew_point_label": "Dew point {value}",
+    "mold_risk_elevated": "Elevated moisture",
+    "mold_risk_high": "Mold risk (est.)",
+    "mold_risk_tooltip_extract": "Estimate from extract air ({rh}, dew point {dew_point}) — consider increasing ventilation.",
+    "mold_risk_tooltip_surface": "Estimate at cold surface ({surface_rh} surface RH, margin {margin} K to dew point {dew_point}) — consider increasing ventilation.",
+    "mold_risk_tooltip_stopped": "Extract fan is stopped; reading may not reflect current room air.",
+    "mold_risk_disclaimer": "Orientation estimate only — actual risk depends on the coldest wall surface.",
+    "air_change_rate_label": "{rate} h⁻¹",
+    "air_change_rate_tooltip": "Estimated air change rate ({rate} h⁻¹ for {volume} m³ room volume)."
   },
   "de": {
     "power_on_restore": "Lüftung einschalten ({value} m³/h)",
@@ -83,7 +92,16 @@ export const ROOM_CARD_I18N = {
     "frost_split_blocked": "Frostschutz aktiv – einseitiger Luftstrom gesperrt.",
     "power_restore_title": "Einschalten ({airflow} m³/h)",
     "measured_actual_summary": "Ist-Wert: {value}",
-    "retry_write": "Erneut versuchen"
+    "retry_write": "Erneut versuchen",
+    "dew_point_label": "Taupunkt {value}",
+    "mold_risk_elevated": "Erhöhte Feuchte",
+    "mold_risk_high": "Schimmelrisiko (Schätzung)",
+    "mold_risk_tooltip_extract": "Schätzung aus Abluft ({rh}, Taupunkt {dew_point}) – Lüftung ggf. erhöhen.",
+    "mold_risk_tooltip_surface": "Schätzung an kalter Oberfläche ({surface_rh} Oberflächen-rF, Abstand {margin} K zum Taupunkt {dew_point}) – Lüftung ggf. erhöhen.",
+    "mold_risk_tooltip_stopped": "Abluftlüfter steht; Messwert spiegelt die aktuelle Raumluft ggf. nicht wider.",
+    "mold_risk_disclaimer": "Nur Orientierungsschätzung – das reale Risiko hängt von der kältesten Wandoberfläche ab.",
+    "air_change_rate_label": "{rate} h⁻¹",
+    "air_change_rate_tooltip": "Geschätzte Luftwechselrate ({rate} h⁻¹ bei {volume} m³ Raumvolumen)."
   }
 } as const;
 export type RoomCardI18nKey = keyof typeof ROOM_CARD_I18N.en;

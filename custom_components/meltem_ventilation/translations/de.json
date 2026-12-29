@@ -40,6 +40,12 @@
         "maintenance": "Wartung & System",
         "room": "Einzelraum-Detailansicht"
       }
+    },
+    "din_insulation_level": {
+      "options": {
+        "high": "Hoher Wärmeschutz (ab 1995 / WSchV 95, f_WS = 0,30)",
+        "low": "Geringer Wärmeschutz (Altbau, f_WS = 0,40)"
+      }
     }
   },
   "config": {
@@ -157,11 +163,118 @@
     "step": {
       "init": {
         "title": "Meltem Modbus konfigurieren",
-        "description": "Abfragerate ändern, Dashboard-Einstellungen anpassen oder das Gateway nach neuen, verschobenen oder entfernten Geräten durchsuchen. Das Profil eines einzelnen Geräts lässt sich über **Profil ändern** an diesem Gerät anpassen.",
+        "description": "Abfragerate ändern, Dashboard-Einstellungen anpassen, Bauphysik und DIN-1946-6-Lüftungskonzept konfigurieren oder das Gateway nach neuen, verschobenen oder entfernten Geräten durchsuchen. Das Profil eines einzelnen Geräts lässt sich über **Profil ändern** an diesem Gerät anpassen.",
         "menu_options": {
           "edit_request_rate": "Abfragerate ändern",
           "dashboard_settings": "Dashboard-Einstellungen",
+          "building_physics": "Bauphysik & Lüftungskonzept",
           "rescan_units": "Geräteliste neu scannen"
+        }
+      },
+      "building_physics": {
+        "title": "Bauphysik & Lüftungskonzept",
+        "description": "Lüftungsziele nach DIN 1946-6 für die Wohneinheit sowie Raumvolumen und Oberflächentemperatur-Sensoren je Raum festlegen. Änderungen wirken sofort ohne Neustart der Modbus-Verbindung.",
+        "menu_options": {
+          "dwelling_concept": "Wohnungs-Lüftungskonzept (DIN 1946-6)",
+          "room_physics": "Raumvolumen & Oberflächentemperatur-Sensoren"
+        }
+      },
+      "dwelling_concept": {
+        "title": "Wohnungs-Lüftungskonzept (DIN 1946-6)",
+        "description": "Wohnfläche eingeben, um die DIN-1946-6-Zielvolumenströme für Feuchteschutz, reduzierte Lüftung, Nennlüftung und Intensivlüftung zu berechnen, oder Werte aus einem Fachplanungs-Lüftungskonzept eintragen. Zum Deaktivieren alle Zahlenfelder leeren.",
+        "data": {
+          "living_area_m2": "Wohnfläche",
+          "din_insulation_level": "Wärmeschutzniveau"
+        },
+        "data_description": {
+          "living_area_m2": "Nutzfläche der Wohneinheit in m² (10–1000\u00a0m²; Normbereich der DIN-1946-6-Formel: 30–210\u00a0m²). Leer lassen, um nur Planerwerte zu nutzen oder die Berechnung zu deaktivieren.",
+          "din_insulation_level": "Bestimmt den Faktor f_WS für den Feuchteschutz nach DIN 1946-6 bei Berechnung aus der Wohnfläche."
+        },
+        "sections": {
+          "planner_overrides": {
+            "name": "Fachplaner-Zielwerte (optional)",
+            "description": "Einzelne DIN-1946-6-Stufen mit Werten aus einem Fachplanungs-Lüftungskonzept überschreiben. Leer lassen, um die Wohnflächenformel zu verwenden.",
+            "data": {
+              "planner_moisture_protection_m3h": "Feuchteschutz (FL)",
+              "planner_reduced_m3h": "Reduzierte Lüftung (RL)",
+              "planner_nominal_m3h": "Nennlüftung (NL)",
+              "planner_intensive_m3h": "Intensivlüftung (IL)"
+            },
+            "data_description": {
+              "planner_moisture_protection_m3h": "Zielvolumenstrom für den Feuchteschutz in m³/h (darf höhere Stufen nicht überschreiten).",
+              "planner_reduced_m3h": "Zielvolumenstrom für die reduzierte Lüftung in m³/h.",
+              "planner_nominal_m3h": "Zielvolumenstrom für die Nennlüftung in m³/h.",
+              "planner_intensive_m3h": "Zielvolumenstrom für die Intensivlüftung in m³/h."
+            }
+          }
+        }
+      },
+      "room_physics": {
+        "title": "Raumvolumen & Oberflächentemperatur-Sensoren",
+        "description": "Raumvolumen (für die Schätzung der Luftwechselrate) und optionale Oberflächentemperatur-Sensoren (für eine genauere Schimmelrisiko-Bewertung) festlegen. Feld leer lassen, um die jeweilige Angabe für diesen Raum zu deaktivieren.",
+        "data": {
+          "volume_slave_2": "{slave_2_name} – Raumvolumen",
+          "surface_slave_2": "{slave_2_name} – Oberflächentemperatur-Sensor",
+          "volume_slave_3": "{slave_3_name} – Raumvolumen",
+          "surface_slave_3": "{slave_3_name} – Oberflächentemperatur-Sensor",
+          "volume_slave_4": "{slave_4_name} – Raumvolumen",
+          "surface_slave_4": "{slave_4_name} – Oberflächentemperatur-Sensor",
+          "volume_slave_5": "{slave_5_name} – Raumvolumen",
+          "surface_slave_5": "{slave_5_name} – Oberflächentemperatur-Sensor",
+          "volume_slave_6": "{slave_6_name} – Raumvolumen",
+          "surface_slave_6": "{slave_6_name} – Oberflächentemperatur-Sensor",
+          "volume_slave_7": "{slave_7_name} – Raumvolumen",
+          "surface_slave_7": "{slave_7_name} – Oberflächentemperatur-Sensor",
+          "volume_slave_8": "{slave_8_name} – Raumvolumen",
+          "surface_slave_8": "{slave_8_name} – Oberflächentemperatur-Sensor",
+          "volume_slave_9": "{slave_9_name} – Raumvolumen",
+          "surface_slave_9": "{slave_9_name} – Oberflächentemperatur-Sensor",
+          "volume_slave_10": "{slave_10_name} – Raumvolumen",
+          "surface_slave_10": "{slave_10_name} – Oberflächentemperatur-Sensor",
+          "volume_slave_11": "{slave_11_name} – Raumvolumen",
+          "surface_slave_11": "{slave_11_name} – Oberflächentemperatur-Sensor",
+          "volume_slave_12": "{slave_12_name} – Raumvolumen",
+          "surface_slave_12": "{slave_12_name} – Oberflächentemperatur-Sensor",
+          "volume_slave_13": "{slave_13_name} – Raumvolumen",
+          "surface_slave_13": "{slave_13_name} – Oberflächentemperatur-Sensor",
+          "volume_slave_14": "{slave_14_name} – Raumvolumen",
+          "surface_slave_14": "{slave_14_name} – Oberflächentemperatur-Sensor",
+          "volume_slave_15": "{slave_15_name} – Raumvolumen",
+          "surface_slave_15": "{slave_15_name} – Oberflächentemperatur-Sensor",
+          "volume_slave_16": "{slave_16_name} – Raumvolumen",
+          "surface_slave_16": "{slave_16_name} – Oberflächentemperatur-Sensor"
+        },
+        "data_description": {
+          "volume_slave_2": "Raumvolumen von {slave_2_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+          "surface_slave_2": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_2_name}.",
+          "volume_slave_3": "Raumvolumen von {slave_3_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+          "surface_slave_3": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_3_name}.",
+          "volume_slave_4": "Raumvolumen von {slave_4_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+          "surface_slave_4": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_4_name}.",
+          "volume_slave_5": "Raumvolumen von {slave_5_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+          "surface_slave_5": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_5_name}.",
+          "volume_slave_6": "Raumvolumen von {slave_6_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+          "surface_slave_6": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_6_name}.",
+          "volume_slave_7": "Raumvolumen von {slave_7_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+          "surface_slave_7": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_7_name}.",
+          "volume_slave_8": "Raumvolumen von {slave_8_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+          "surface_slave_8": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_8_name}.",
+          "volume_slave_9": "Raumvolumen von {slave_9_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+          "surface_slave_9": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_9_name}.",
+          "volume_slave_10": "Raumvolumen von {slave_10_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+          "surface_slave_10": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_10_name}.",
+          "volume_slave_11": "Raumvolumen von {slave_11_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+          "surface_slave_11": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_11_name}.",
+          "volume_slave_12": "Raumvolumen von {slave_12_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+          "surface_slave_12": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_12_name}.",
+          "volume_slave_13": "Raumvolumen von {slave_13_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+          "surface_slave_13": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_13_name}.",
+          "volume_slave_14": "Raumvolumen von {slave_14_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+          "surface_slave_14": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_14_name}.",
+          "volume_slave_15": "Raumvolumen von {slave_15_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+          "surface_slave_15": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_15_name}.",
+          "volume_slave_16": "Raumvolumen von {slave_16_name} in m³ zur Berechnung der Luftwechselrate (h⁻¹).",
+          "surface_slave_16": "Optionaler externer Temperatursensor an einer Außenwand oder kalten Oberfläche in {slave_16_name}."
         }
       },
       "dashboard_settings": {
@@ -249,6 +362,7 @@
     },
     "error": {
       "cannot_connect": "Verbindung zum Meltem-Gateway fehlgeschlagen.",
+      "invalid_planner_order": "Die Planer-Zielvolumenströme müssen aufsteigend sortiert sein (FL ≤ RL ≤ NL ≤ IL).",
       "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Bitte sicherstellen, dass die Geräte bereits über die Meltem-App am M-WRG-GW-Gateway eingerichtet sind, bevor erneut gescannt wird."
     }
   },
@@ -305,6 +419,20 @@
       },
       "absolute_humidity_supply_air": {
         "name": "Absolute Zuluftfeuchte"
+      },
+      "dew_point_extract_air": {
+        "name": "Abluft-Taupunkt"
+      },
+      "mold_risk": {
+        "name": "Schimmelrisiko",
+        "state": {
+          "low": "Niedrig",
+          "elevated": "Erhöht",
+          "high": "Hoch"
+        }
+      },
+      "air_change_rate": {
+        "name": "Luftwechselrate"
       },
       "heat_recovery_efficiency": {
         "name": "Wärmerückgewinnungsgrad"
@@ -395,6 +523,9 @@
       },
       "gateway_airflow_delta": {
         "name": "Gesamte Volumenstrombilanz"
+      },
+      "gateway_din_ventilation_coverage": {
+        "name": "DIN-1946-6-Nennlüftungsabdeckung"
       },
       "gateway_heat_recovery_power": {
         "name": "Gesamte Wärmerückgewinnungsleistung"

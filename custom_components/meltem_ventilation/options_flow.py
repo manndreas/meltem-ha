@@ -6,26 +6,38 @@ import logging
 from typing import Any
 
 import probatio as vol
-from homeassistant import config_entries
+from homeassistant import config_entries, data_entry_flow
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlowResult,
     ConfigSubentry,
 )
-from homeassistant.helpers.selector import BooleanSelector
+from homeassistant.helpers.selector import (
+    BooleanSelector,
+    EntitySelector,
+    EntitySelectorConfig,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
+)
 
 from .const import (
     CONF_MAX_REQUESTS_PER_SECOND,
     CONF_NAME_IS_DEVICE_NAME,
+    CONF_PROFILE,
     CONF_SHOW_SIDEBAR_DASHBOARD,
     CONF_SLAVE,
     CONF_UNIT_KEY,
     DEFAULT_MAX_REQUESTS_PER_SECOND,
+    DEFAULT_SCAN_SLAVE_END,
+    DEFAULT_SCAN_SLAVE_START,
     DEFAULT_SHOW_SIDEBAR_DASHBOARD,
+    HUMIDITY_PROFILES,
 )
 from .coordinator import MeltemDataUpdateCoordinator
 from .flow_helpers import (
     CONFIRM_REMOVE_SCHEMA,
+    DIN_INSULATION_LEVEL_SELECTOR,
     MAX_REQUEST_RATE_SELECTOR,
     async_confirm_profile_mismatch_step,
     async_normalize_serial_port,
@@ -46,8 +58,73 @@ from .gateway_connection import gateway_connection_from_data
 from .modbus_helpers import MeltemModbusError
 from .models import UnitProbeResult
 from .units import loaded_coordinator, unit_data, unit_rooms, unit_subentries, unit_subentry
+from .ventilation_concept import (
+    CONF_DIN_INSULATION_LEVEL,
+    CONF_LIVING_AREA_M2,
+    CONF_PLANNER_INTENSIVE,
+    CONF_PLANNER_MOISTURE_PROTECTION,
+    CONF_PLANNER_NOMINAL,
+    CONF_PLANNER_REDUCED,
+    CONF_ROOM_VOLUMES,
+    CONF_SURFACE_TEMPERATURE_ENTITIES,
+    MAX_LIVING_AREA_M2,
+    MAX_PLANNER_AIRFLOW_M3H,
+    MAX_ROOM_VOLUME_M3,
+    MIN_LIVING_AREA_M2,
+    MIN_PLANNER_AIRFLOW_M3H,
+    MIN_ROOM_VOLUME_M3,
+    VentilationConceptConfig,
+    validate_planner_levels,
+)
 
 _LOGGER = logging.getLogger(__name__)
+
+_SECTION_PLANNER_OVERRIDES = "planner_overrides"
+_LIVING_AREA_SELECTOR = NumberSelector(
+    NumberSelectorConfig(
+        min=MIN_LIVING_AREA_M2,
+        max=MAX_LIVING_AREA_M2,
+        step=0.5,
+        unit_of_measurement="m²",
+        mode=NumberSelectorMode.BOX,
+    )
+)
+_DIN_INSULATION_LEVEL_SELECTOR = DIN_INSULATION_LEVEL_SELECTOR
+_PLANNER_AIRFLOW_SELECTOR = NumberSelector(
+    NumberSelectorConfig(
+        min=MIN_PLANNER_AIRFLOW_M3H,
+        max=MAX_PLANNER_AIRFLOW_M3H,
+        step=1,
+        unit_of_measurement="m³/h",
+        mode=NumberSelectorMode.BOX,
+    )
+)
+_ROOM_VOLUME_SELECTOR = NumberSelector(
+    NumberSelectorConfig(
+        min=MIN_ROOM_VOLUME_M3,
+        max=MAX_ROOM_VOLUME_M3,
+        step=0.5,
+        unit_of_measurement="m³",
+        mode=NumberSelectorMode.BOX,
+    )
+)
+_SURFACE_TEMPERATURE_SELECTOR = EntitySelector(
+    EntitySelectorConfig(domain="sensor", device_class="temperature")
+)
+_PLANNER_OPTION_KEYS: tuple[str, ...] = (
+    CONF_PLANNER_MOISTURE_PROTECTION,
+    CONF_PLANNER_REDUCED,
+    CONF_PLANNER_NOMINAL,
+    CONF_PLANNER_INTENSIVE,
+)
+
+
+def _optional_suggested(key: str, suggested_value: object | None) -> vol.Optional:
+    """Return an optional schema key carrying ``suggested_value`` when set."""
+
+    if suggested_value is None:
+        return vol.Optional(key)
+    return vol.Optional(key, description={"suggested_value": suggested_value})
 
 
 class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
@@ -122,8 +199,158 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
             menu_options=[
                 "edit_request_rate",
                 "dashboard_settings",
+                "building_physics",
                 "rescan_units",
             ],
+        )
+
+    async def async_step_building_physics(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose between dwelling ventilation concept and per-room physics settings."""
+
+        return self.async_show_menu(
+            step_id="building_physics",
+            menu_options=[
+                "dwelling_concept",
+                "room_physics",
+            ],
+        )
+
+    async def async_step_dwelling_concept(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Configure dwelling-level DIN 1946-6 ventilation concept parameters."""
+
+        concept = VentilationConceptConfig.from_options(self.config_entry.options)
+        errors: dict[str, str] = {}
+        suggested_living_area: float | None = concept.living_area_m2
+        selected_insulation: str = concept.insulation_level
+        suggested_planner: dict[str, float | None] = {
+            CONF_PLANNER_MOISTURE_PROTECTION: concept.planner_moisture_protection_m3h,
+            CONF_PLANNER_REDUCED: concept.planner_reduced_m3h,
+            CONF_PLANNER_NOMINAL: concept.planner_nominal_m3h,
+            CONF_PLANNER_INTENSIVE: concept.planner_intensive_m3h,
+        }
+
+        if user_input is not None:
+            raw_area = user_input.get(CONF_LIVING_AREA_M2)
+            suggested_living_area = float(raw_area) if raw_area is not None else None
+            selected_insulation = str(user_input[CONF_DIN_INSULATION_LEVEL])
+            raw_planner = user_input.get(_SECTION_PLANNER_OVERRIDES)
+            planner_input = raw_planner if isinstance(raw_planner, dict) else {}
+            for key in _PLANNER_OPTION_KEYS:
+                raw_level = planner_input.get(key)
+                suggested_planner[key] = float(raw_level) if raw_level is not None else None
+
+            validation_error = validate_planner_levels(
+                moisture_protection=suggested_planner[CONF_PLANNER_MOISTURE_PROTECTION],
+                reduced=suggested_planner[CONF_PLANNER_REDUCED],
+                nominal=suggested_planner[CONF_PLANNER_NOMINAL],
+                intensive=suggested_planner[CONF_PLANNER_INTENSIVE],
+            )
+            if validation_error is not None:
+                errors["base"] = validation_error
+            else:
+                options = self._options_payload()
+                if suggested_living_area is not None:
+                    options[CONF_LIVING_AREA_M2] = suggested_living_area
+                else:
+                    options.pop(CONF_LIVING_AREA_M2, None)
+                options[CONF_DIN_INSULATION_LEVEL] = selected_insulation
+                for key in _PLANNER_OPTION_KEYS:
+                    if (level := suggested_planner[key]) is not None:
+                        options[key] = level
+                    else:
+                        options.pop(key, None)
+                return self.async_create_entry(title="", data=options)
+
+        planner_schema = vol.Schema(
+            {
+                _optional_suggested(key, suggested_planner[key]): _PLANNER_AIRFLOW_SELECTOR
+                for key in _PLANNER_OPTION_KEYS
+            }
+        )
+        return self.async_show_form(
+            step_id="dwelling_concept",
+            data_schema=vol.Schema(
+                {
+                    _optional_suggested(
+                        CONF_LIVING_AREA_M2, suggested_living_area
+                    ): _LIVING_AREA_SELECTOR,
+                    vol.Required(
+                        CONF_DIN_INSULATION_LEVEL,
+                        default=selected_insulation,
+                    ): _DIN_INSULATION_LEVEL_SELECTOR,
+                    vol.Optional(_SECTION_PLANNER_OVERRIDES): data_entry_flow.section(
+                        planner_schema,
+                        {"collapsed": True},
+                    ),
+                }
+            ),
+            errors=errors,
+        )
+
+    async def async_step_room_physics(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Configure per-room volumes and optional cold-surface temperature sensors."""
+
+        rooms_sorted = [
+            (slave, room)
+            for slave, room in sorted(self._existing_rooms.items())
+            if DEFAULT_SCAN_SLAVE_START <= slave <= DEFAULT_SCAN_SLAVE_END
+        ]
+        if user_input is not None:
+            options = self._options_payload()
+            room_volumes: dict[str, float] = {}
+            surface_entities: dict[str, str] = {}
+            for slave, room in rooms_sorted:
+                room_key = str(room[CONF_UNIT_KEY])
+                raw_volume = user_input.get(f"volume_slave_{slave}")
+                if raw_volume is not None:
+                    room_volumes[room_key] = float(raw_volume)
+                if room.get(CONF_PROFILE) in HUMIDITY_PROFILES:
+                    raw_entity = user_input.get(f"surface_slave_{slave}")
+                    if isinstance(raw_entity, str) and raw_entity.strip():
+                        surface_entities[room_key] = raw_entity.strip()
+            if room_volumes:
+                options[CONF_ROOM_VOLUMES] = room_volumes
+            else:
+                options.pop(CONF_ROOM_VOLUMES, None)
+            if surface_entities:
+                options[CONF_SURFACE_TEMPERATURE_ENTITIES] = surface_entities
+            else:
+                options.pop(CONF_SURFACE_TEMPERATURE_ENTITIES, None)
+            return self.async_create_entry(title="", data=options)
+
+        concept = VentilationConceptConfig.from_options(self.config_entry.options)
+        names_by_slave = device_names_by_slave(
+            self.hass,
+            self.config_entry.entry_id,
+            (room for _, room in rooms_sorted),
+        )
+        schema_fields: dict[Any, Any] = {}
+        placeholders: dict[str, str] = {}
+        for slave, room in rooms_sorted:
+            room_key = str(room[CONF_UNIT_KEY])
+            display_name = names_by_slave.get(slave) or str(room.get("name") or f"Unit {slave}")
+            placeholders[f"slave_{slave}_name"] = display_name
+            schema_fields[
+                _optional_suggested(f"volume_slave_{slave}", concept.room_volume(room_key))
+            ] = _ROOM_VOLUME_SELECTOR
+            if room.get(CONF_PROFILE) in HUMIDITY_PROFILES:
+                schema_fields[
+                    _optional_suggested(
+                        f"surface_slave_{slave}",
+                        concept.surface_temperature_entity(room_key),
+                    )
+                ] = _SURFACE_TEMPERATURE_SELECTOR
+
+        return self.async_show_form(
+            step_id="room_physics",
+            data_schema=vol.Schema(schema_fields),
+            description_placeholders=placeholders,
         )
 
     async def async_step_dashboard_settings(

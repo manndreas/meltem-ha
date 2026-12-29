@@ -36,7 +36,11 @@ from custom_components.meltem_ventilation.const import (
 )
 from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
-from custom_components.meltem_ventilation.environment import HeatRecoveryEfficiencyStatus
+from custom_components.meltem_ventilation.environment import (
+    HeatRecoveryEfficiencyStatus,
+    MoldRiskBasis,
+    MoldRiskLevel,
+)
 from custom_components.meltem_ventilation.frontend import (
     _widget_common as ws_widget_common,
 )
@@ -114,6 +118,12 @@ from custom_components.meltem_ventilation.self_test import (
     SelfTestUnitReport,
     SelfTestUnitVerdict,
 )
+from custom_components.meltem_ventilation.ventilation_concept import (
+    VentilationConceptConfig,
+    VentilationConceptSource,
+    VentilationLevelReached,
+    evaluate_ventilation_concept,
+)
 from tools import generate_ws_types
 
 from ._frontend_helpers import (
@@ -135,7 +145,7 @@ _SERIAL_PORT: Final = "/dev/serial/by-id/usb-meltem"
 _SETUP_CODES: Final[tuple[str, ...]] = ("R00A001", "R00A002", "R00A005")
 _SERIAL_SECRETS: Final[tuple[str, ...]] = (_SERIAL_PORT, *_SETUP_CODES)
 _RESERVED_LITERAL_VALUES: Final[Mapping[typing.TypeAliasType, frozenset[str]]] = MappingProxyType(
-    {ws_schemas.AlertSeverity: frozenset({"info"})}
+    {}
 )
 
 
@@ -908,6 +918,7 @@ def _register_rich_entities(hass: HomeAssistant, entry: MockConfigEntry) -> None
             ("sensor", "gateway_heat_recovery_energy"),
             ("sensor", "gateway_heat_loss_power"),
             ("sensor", "gateway_heat_loss_energy"),
+            ("sensor", "gateway_din_ventilation_coverage"),
             ("sensor", "gateway_connected_devices"),
             ("sensor", "gateway_uptime"),
             ("sensor", "gateway_rf_load_current_hour"),
@@ -940,6 +951,9 @@ def _register_rich_entities(hass: HomeAssistant, entry: MockConfigEntry) -> None
             ("sensor", "absolute_humidity_extract_air"),
             ("sensor", "absolute_humidity_supply_air"),
             ("binary_sensor", "dehumidification_possible"),
+            ("sensor", "dew_point_extract_air"),
+            ("sensor", "mold_risk"),
+            ("sensor", "air_change_rate"),
             ("sensor", "co2_extract_air"),
             ("sensor", "voc_supply_air"),
             ("sensor", "voc_extract_air"),
@@ -1279,6 +1293,8 @@ def test_schema_literal_aliases_match_canonical_backend_types() -> None:
             _literal_values(LevelSource),
             frozenset({LEVEL_SOURCE_PENDING, LEVEL_SOURCE_TARGET, LEVEL_SOURCE_MEASURED}),
         ),
+        ws_schemas.MoldRiskBasis: (_literal_values(MoldRiskBasis),),
+        ws_schemas.MoldRiskLevel: (_literal_values(MoldRiskLevel),),
         ws_schemas.SelfTestStepKey: (_literal_values(SelfTestStepKey),),
         ws_schemas.SelfTestStepVerdict: (_literal_values(SelfTestStepVerdict),),
         ws_schemas.SelfTestUnitVerdict: (_literal_values(SelfTestUnitVerdict),),
@@ -1286,6 +1302,8 @@ def test_schema_literal_aliases_match_canonical_backend_types() -> None:
         ws_schemas.SettingUnitKind: (
             frozenset(ws_widgets_maintenance._SETTING_UNIT_BY_KEY.values()),
         ),
+        ws_schemas.VentilationConceptSource: (_literal_values(VentilationConceptSource),),
+        ws_schemas.VentilationLevelReached: (_literal_values(VentilationLevelReached),),
         ws_schemas.WriteStatusKind: (
             _literal_values(WriteStatus),
             frozenset(ws_widget_common._WRITE_STATUS_PRIORITY),
@@ -1824,7 +1842,8 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
         for _case, _sub_conn, unsub in active_subs:
             unsub()
 
-    # 4. Exercise remaining Literal branches (pending level_source, HRV edge statuses, TCP links).
+    # 4. Exercise remaining Literal branches (pending level_source, HRV edge statuses, TCP links,
+    # DIN 1946-6 ventilation concept levels/sources, mold risk levels/bases, room volume & ACH).
     set_optimistic_levels(coord, "slave_2", (60, 0))
     assert_matches_typeddict(
         ws_call(hass, WS_TYPE_ROOM_OVERVIEW, unit="slave_2", language="en"),
@@ -1844,6 +1863,107 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
             coverage=coverage,
         )
     coord.data["slave_4"] = original_bedroom
+
+    # Exercise MoldRiskLevel (low/elevated/high), MoldRiskBasis (extract_air/surface_temperature),
+    # room_volume_m3, air_change_rate, and AlertSeverity="info" via unit_mold_risk.
+    room_volumes = {"slave_2": 48.0, "slave_4": 35.0}
+    surface_temps: dict[str, float] = {}
+    monkeypatch.setattr(coord, "room_volume_m3", room_volumes.get, raising=False)
+    monkeypatch.setattr(coord, "room_surface_temperature", surface_temps.get, raising=False)
+
+    # Extract-air elevated (RH 68%) and high (RH 78%, moving extract air -> info alert).
+    for humidity, suffix in ((68, "mold_elevated"), (78, "mold_high_extract")):
+        coord.data["slave_4"] = replace(original_bedroom, humidity_extract_air=humidity)
+        room_mold = ws_call(hass, WS_TYPE_ROOM_OVERVIEW, unit="slave_4", language="en")
+        assert_matches_typeddict(
+            room_mold,
+            RoomOverviewPayload,
+            path=f"live.ws.room_overview.{suffix}",
+            coverage=coverage,
+        )
+        if suffix == "mold_high_extract":
+            assert any(
+                a["code"] == "unit_mold_risk" and a["severity"] == "info"
+                for a in room_mold["alerts"]
+            )
+
+    # Surface-temperature basis populates mold_risk_surface_rh & mold_risk_dew_point_margin_k.
+    surface_temps["slave_4"] = 12.0
+    coord.data["slave_4"] = replace(original_bedroom, humidity_extract_air=58)
+    assert_matches_typeddict(
+        ws_call(hass, WS_TYPE_ROOM_OVERVIEW, unit="slave_4", language="en"),
+        RoomOverviewPayload,
+        path="live.ws.room_overview.mold_surface",
+        coverage=coverage,
+    )
+    surface_temps.clear()
+    coord.data["slave_4"] = original_bedroom
+
+    # Exercise VentilationConceptPayload across all sources and all 5 VentilationLevelReached
+    # values plus sustained under-ventilation hint.
+    din_cases: tuple[tuple[str, VentilationConceptConfig, int, float | None], ...] = (
+        (
+            "din_below_fl",
+            VentilationConceptConfig(living_area_m2=100.0),
+            20,
+            7.5,
+        ),
+        (
+            "din_fl",
+            VentilationConceptConfig(living_area_m2=100.0),
+            40,
+            None,
+        ),
+        (
+            "din_mixed_rl",
+            VentilationConceptConfig(living_area_m2=100.0, planner_reduced_m3h=70.0),
+            80,
+            None,
+        ),
+        (
+            "din_planner_nl",
+            VentilationConceptConfig(
+                planner_moisture_protection_m3h=30.0,
+                planner_reduced_m3h=65.0,
+                planner_nominal_m3h=100.0,
+                planner_intensive_m3h=130.0,
+            ),
+            110,
+            None,
+        ),
+        (
+            "din_il",
+            VentilationConceptConfig(living_area_m2=100.0),
+            160,
+            None,
+        ),
+    )
+    for label, concept_cfg, airflow, below_hours in din_cases:
+        evaluation = evaluate_ventilation_concept(
+            concept_cfg,
+            total_supply_air_flow=airflow,
+            total_extract_air_flow=airflow,
+            totals_complete=True,
+            below_moisture_protection_hours=below_hours,
+        )
+        monkeypatch.setattr(
+            coord, "ventilation_concept_config", lambda cfg=concept_cfg: cfg, raising=False
+        )
+        monkeypatch.setattr(
+            coord, "ventilation_concept_evaluation", lambda ev=evaluation: ev, raising=False
+        )
+        house_din = ws_call(hass, WS_TYPE_HOUSE_OVERVIEW, language="en")
+        assert_matches_typeddict(
+            house_din,
+            HouseOverviewPayload,
+            path=f"live.ws.house_overview.{label}",
+            coverage=coverage,
+        )
+        if label == "din_below_fl":
+            assert any(
+                a["code"] == "din_under_ventilation" and a["severity"] == "warning"
+                for a in house_din["alerts"]
+            )
 
     for conn_type, port in ((CONNECTION_RTU_OVER_TCP, 5020), (CONNECTION_MODBUS_TCP, 502)):
         hass.config_entries.async_update_entry(

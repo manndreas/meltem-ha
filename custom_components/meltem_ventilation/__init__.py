@@ -336,6 +336,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
             max_requests_per_second=max_requests_per_second,
             cumulative_diagnostics=cumulative_diagnostics,
         )
+        coordinator.refresh_building_physics_options()
         entry.runtime_data = MeltemRuntimeData(
             coordinator=coordinator, setup_snapshot=_setup_snapshot(entry)
         )
@@ -396,6 +397,7 @@ async def _async_reload_on_change(hass: HomeAssistant, entry: MeltemIntegrationC
     if runtime_data is None or runtime_data.reload_scheduled:
         return
     if _setup_snapshot(entry) == runtime_data.setup_snapshot:
+        runtime_data.coordinator.refresh_building_physics_options()
         await async_sync_sidebar_dashboard(hass)
         async_notify_frontend_update(hass, topic="config")
         return

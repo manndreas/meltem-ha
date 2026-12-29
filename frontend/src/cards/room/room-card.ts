@@ -39,6 +39,7 @@ import {
   MeltemWidgetCard,
 } from "../base_card.ts";
 import {
+  type ChipToneOption,
   chipToneClass,
   type IconBadgeTone,
   iconBadgeToneClass,
@@ -54,7 +55,6 @@ import { cardMeta } from "../meta.ts";
 import {
   buildEntityWatchKey,
   type CardTone,
-  type ChipTone,
   callHaService,
   canNavigateRoom,
   co2ChipTone,
@@ -75,9 +75,11 @@ import {
   type CommonLabels,
   clampAirflow,
   computeActualMismatchText,
+  computeAirChangeRateChip,
   computeAirflowHeadline,
   computeMeasuredSummaryValue,
   computeModeBadge,
+  computeMoldRiskChip,
   computeRoomBadgeTone,
   computeRoomCardTone,
   computeRoomFanVisual,
@@ -90,6 +92,7 @@ import {
   effectiveTargetPair,
   filterChipTone,
   formatDehumidifyTooltip,
+  formatHumidityKpiTooltip,
   hrvStatusTooltip,
   isFrostSplitBlocked,
   isRoomStopped,
@@ -361,6 +364,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       resolveTemperatureUnit(hass, _cleanEntityId(entities.extract_air_temperature)),
       resolveTemperatureUnit(hass, _cleanEntityId(entities.supply_air_temperature)),
       resolveTemperatureUnit(hass, _cleanEntityId(entities.outdoor_air_temperature)),
+      resolveTemperatureUnit(hass, _cleanEntityId(entities.dew_point_extract_air)),
     ].join("|");
   }
 
@@ -1126,7 +1130,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     srLabel?: boolean;
     value?: string;
     entityId?: string;
-    tone?: ChipTone;
+    tone?: ChipToneOption;
     title?: string;
     ariaLabel?: string;
   }): TemplateResult {
@@ -1792,7 +1796,8 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     label: string,
     value: string,
     entityId: string | undefined,
-    tone: ChipTone = "neutral",
+    tone: ChipToneOption = "neutral",
+    title?: string,
   ): TemplateResult {
     return this._renderEntityMetric({
       baseClass: "mv-metric-item mv-kpi-chip",
@@ -1801,6 +1806,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       value,
       entityId,
       tone,
+      title,
     });
   }
 
@@ -1809,7 +1815,8 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     label: string,
     value: string,
     entityId: string | undefined,
-    tone: ChipTone = "neutral",
+    tone: ChipToneOption = "neutral",
+    title?: string,
   ): TemplateResult {
     return this._renderEntityMetric({
       baseClass: "mv-chip mv-kpi-chip",
@@ -1818,6 +1825,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       value,
       entityId,
       tone,
+      title,
     });
   }
 
@@ -1883,14 +1891,24 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       );
     }
 
+    const dewPointEntity = _cleanEntityId(data.entities.dew_point_extract_air);
+    const dewPointUnit = resolveTemperatureUnit(this._widget.hass, dewPointEntity);
     const humidity = _finiteNumber(data.humidity_extract_air);
     if (showCoreClimate && data.supports_humidity && humidity !== null) {
+      const humidityTitle = formatHumidityKpiTooltip(
+        data.dew_point_extract_air,
+        room,
+        lang,
+        dewPointUnit,
+      );
       metrics.push(
         this._renderMetricItem(
           "mdi:water-percent",
           common.humidity,
           formatPercent(humidity, 0, lang),
           data.entities.humidity_extract_air,
+          "neutral",
+          humidityTitle ?? undefined,
         ),
       );
     }
@@ -1968,6 +1986,45 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         <span class="mv-dehum-wrap">
           ${dehumBadge}
           <mv-tooltip .text=${tipText} .label=${common.dehumidify_possible}></mv-tooltip>
+        </span>
+      `;
+      if (compact) metrics.push(wrapped);
+      else callouts.push(wrapped);
+    }
+
+    const achChip = showCoreClimate ? computeAirChangeRateChip(data, room, lang) : null;
+    if (achChip) {
+      const achEntity =
+        _cleanEntityId(data.entities.air_change_rate) ??
+        _cleanEntityId(data.entities.supply_air_flow);
+      const achItem = this._renderMetricItem(achChip.icon, "", achChip.label, achEntity, "neutral");
+      metrics.push(
+        achChip.tooltip
+          ? html`
+              <span class="mv-ach-wrap">
+                ${achItem}
+                <mv-tooltip .text=${achChip.tooltip} .label=${achChip.label}></mv-tooltip>
+              </span>
+            `
+          : achItem,
+      );
+    }
+
+    const moldRisk =
+      kpiMode !== "none" ? computeMoldRiskChip(data, room, lang, dewPointUnit) : null;
+    if (moldRisk) {
+      const moldEntity =
+        _cleanEntityId(data.entities.mold_risk) ??
+        _cleanEntityId(data.entities.dew_point_extract_air) ??
+        _cleanEntityId(data.entities.humidity_extract_air);
+      const moldTone: ChipToneOption = moldRisk.muted ? "muted" : moldRisk.tone;
+      const moldBadge = compact
+        ? this._renderMetricItem(moldRisk.icon, "", moldRisk.label, moldEntity, moldTone)
+        : this._renderKpiChip(moldRisk.icon, "", moldRisk.label, moldEntity, moldTone);
+      const wrapped = html`
+        <span class="mv-mold-risk-wrap">
+          ${moldBadge}
+          <mv-tooltip .text=${moldRisk.tooltip} .label=${moldRisk.label}></mv-tooltip>
         </span>
       `;
       if (compact) metrics.push(wrapped);

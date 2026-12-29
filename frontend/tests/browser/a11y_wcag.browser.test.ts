@@ -36,6 +36,7 @@ import {
   makeSystemHealthSelfTestStep,
   makeSystemHealthSelfTestUnit,
   makeSystemHealthUnit,
+  makeVentilationConcept,
 } from "../helpers/fixtures.ts";
 import { makeSubHass } from "../helpers/hass.ts";
 import {
@@ -74,6 +75,7 @@ const MAX_TAB_STEPS_PER_CARD = 140;
 
 const INTERACTIVE_SELECTOR = [
   "button",
+  "summary",
   "a[href]",
   'input:not([type="hidden"])',
   "select",
@@ -1362,6 +1364,95 @@ function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
         expect(root.querySelector("a.sh-report-issue-link")).not.toBeNull();
       },
     },
+    {
+      id: "house_din_expanded",
+      tag: "mv-browser-house-card",
+      config: {
+        show_header: true,
+        room_navigation_enabled: true,
+        cross_ventilation_path: "cross-ventilation",
+      },
+      makeHass: () => {
+        const baseHouse = makeBrowserHousePayload();
+        return makeBrowserHass(
+          makeBrowserHousePayload({
+            ventilation_concept: makeVentilationConcept({
+              level_reached: "reduced",
+              current_airflow_m3h: 96,
+              nominal_coverage_pct: 79.9,
+              moisture_protection_coverage_pct: 265.9,
+              covers_moisture_protection: true,
+              covers_nominal: false,
+              below_moisture_protection_hours: 14.5,
+              under_ventilation_hint: true,
+              area_outside_standard_range: true,
+              entity_id: "sensor.meltem_gateway_din_ventilation_coverage",
+            }),
+            units: baseHouse.units.map((u, idx) => ({
+              ...u,
+              air_change_rate: idx === 0 ? 0.62 : idx === 1 ? 0.48 : 0.71,
+            })),
+          }),
+        );
+      },
+      waitForSelector: "details.hc-din-disclosure",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "house_din_expanded");
+        const details = queryRequired<HTMLDetailsElement>(
+          root,
+          "details.hc-din-disclosure",
+          "house_din_expanded",
+        );
+        const summary = queryRequired<HTMLElement>(
+          details,
+          "summary.hc-din-summary",
+          "house_din_expanded",
+        );
+        if (!details.open) {
+          summary.click();
+          await card.updateComplete;
+        }
+        expect(details.open).toBe(true);
+        expect(details.querySelector("progress.hc-din-progress")).not.toBeNull();
+        expect(details.querySelector(".hc-din-body .mv-alert-row.sev-warning")).not.toBeNull();
+        expect(details.querySelectorAll(".hc-din-ach-chip").length).toBe(3);
+      },
+    },
+    {
+      id: "room_mold_risk_and_ach",
+      tag: "mv-browser-room-card",
+      config: {
+        unit: "slave_2",
+        layout: "full",
+        show_header: true,
+        show_kpis: true,
+      },
+      makeHass: () => {
+        const baseEntities = makeBrowserRoomPayload().entities;
+        return makeBrowserHass(
+          makeBrowserRoomPayload({
+            humidity_extract_air: 72,
+            dew_point_extract_air: 16.2,
+            mold_risk: "high",
+            mold_risk_basis: "surface_temperature",
+            mold_risk_surface_rh: 84,
+            mold_risk_dew_point_margin_k: 1.4,
+            mold_risk_extract_air_moving: true,
+            room_volume_m3: 48,
+            air_change_rate: 0.62,
+            entities: {
+              ...baseEntities,
+              humidity_extract_air: "sensor.living_rh",
+              dew_point_extract_air: "sensor.living_dew_point",
+              mold_risk: "sensor.living_mold_risk",
+              air_change_rate: "sensor.living_ach",
+            },
+            alerts: [],
+          }),
+        );
+      },
+      waitForSelector: ".mv-mold-risk-wrap",
+    },
   ];
 }
 
@@ -1728,6 +1819,209 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
       },
     );
   });
+
+  it("verifies WCAG 2.2 AA semantics and keyboard operability for expanded DIN 1946-6 house disclosure and room mold-risk / air-change-rate chips in Light and Dark modes", async () => {
+    const baseHouseUnits = makeBrowserHousePayload().units;
+    const dinPayload = makeBrowserHousePayload({
+      ventilation_concept: makeVentilationConcept({
+        level_reached: "reduced",
+        current_airflow_m3h: 96,
+        nominal_coverage_pct: 79.9,
+        moisture_protection_coverage_pct: 265.9,
+        covers_moisture_protection: true,
+        covers_nominal: false,
+        below_moisture_protection_hours: 14.5,
+        under_ventilation_hint: true,
+        area_outside_standard_range: true,
+        entity_id: "sensor.meltem_gateway_din_ventilation_coverage",
+      }),
+      units: baseHouseUnits.map((u, idx) => ({
+        ...u,
+        air_change_rate: idx === 0 ? 0.62 : idx === 1 ? 0.48 : 0.71,
+      })),
+    });
+
+    const baseRoomEntities = makeBrowserRoomPayload().entities;
+    const roomEntities = {
+      ...baseRoomEntities,
+      humidity_extract_air: "sensor.living_rh",
+      dew_point_extract_air: "sensor.living_dew_point",
+      mold_risk: "sensor.living_mold_risk",
+      air_change_rate: "sensor.living_ach",
+    };
+
+    for (const dark of [false, true] as const) {
+      const mode = dark ? "Dark" : "Light";
+
+      // 1. House card expanded DIN 1946-6 disclosure semantics & keyboard toggle.
+      await withMountedCard<MeltemHouseControlCard>(
+        {
+          tag: "mv-browser-house-card",
+          width: 960,
+          hostWidth: 920,
+          dark,
+          config: { show_header: true, room_navigation_enabled: true },
+          hass: makeBrowserHass(dinPayload),
+          waitForSelector: "details.hc-din-disclosure",
+        },
+        async ({ card, haCard }) => {
+          const root = requireShadowRoot(card, `${mode} house DIN`);
+          const details = queryRequired<HTMLDetailsElement>(
+            root,
+            "details.hc-din-disclosure",
+            `${mode} house DIN`,
+          );
+          const summary = queryRequired<HTMLElement>(
+            details,
+            "summary.hc-din-summary",
+            `${mode} house DIN`,
+          );
+
+          // No heading element or heading role may be nested inside <summary>.
+          expect(
+            summary.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"]'),
+            `${mode} <summary> must not contain headings`,
+          ).toBeNull();
+          expect(computeAccessibleName(summary), `${mode} <summary> accessible name`).not.toBe("");
+
+          // Keyboard Enter & Space toggle native <details> disclosure cleanly.
+          expect(details.open).toBe(false);
+          summary.focus();
+          await userEvent.keyboard("{Enter}");
+          await nextFrame(card);
+          expect(details.open, `${mode} DIN opens with Enter`).toBe(true);
+          await userEvent.keyboard(" ");
+          await nextFrame(card);
+          expect(details.open, `${mode} DIN closes with Space`).toBe(false);
+          await userEvent.keyboard(" ");
+          await nextFrame(card);
+          expect(details.open, `${mode} DIN reopens with Space`).toBe(true);
+
+          // Native <progress> carries a non-empty accessible name and valid numeric bounds.
+          const progress = queryRequired<HTMLProgressElement>(
+            details,
+            "progress.hc-din-progress",
+            `${mode} house DIN`,
+          );
+          expect(computeAccessibleName(progress), `${mode} <progress> accessible name`).not.toBe(
+            "",
+          );
+          expect(progress.max).toBe(100);
+          expect(progress.value).toBeGreaterThanOrEqual(0);
+          expect(progress.value).toBeLessThanOrEqual(progress.max);
+
+          // Target airflow levels use role="list" / role="listitem" with exactly one aria-current="step".
+          const list = queryRequired(details, '.hc-din-stages[role="list"]', `${mode} house DIN`);
+          const items = Array.from(list.querySelectorAll<HTMLElement>('[role="listitem"]'));
+          expect(items).toHaveLength(4);
+          expect(items.filter((el) => el.getAttribute("aria-current") === "step")).toHaveLength(1);
+
+          // Under-ventilation warning banner & room ACH chips expose valid decorative icons and accessible names.
+          const warning = queryRequired(
+            details,
+            ".hc-din-body .mv-alert-row.sev-warning",
+            `${mode} house DIN warning`,
+          );
+          expect(warning.textContent?.trim()).not.toBe("");
+          for (const icon of Array.from(details.querySelectorAll("ha-icon"))) {
+            expect(icon.getAttribute("aria-hidden"), `${mode} DIN icon aria-hidden`).toBe("true");
+          }
+          const achChips = Array.from(
+            details.querySelectorAll<HTMLButtonElement>(".hc-din-ach-chip"),
+          );
+          expect(achChips).toHaveLength(3);
+          for (const chip of achChips) {
+            expect(chip.getAttribute("type")).toBe("button");
+            expect(computeAccessibleName(chip)).not.toBe("");
+            const box = measureRawTargetBox(chip);
+            expect(box.width).toBeGreaterThanOrEqual(WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX);
+            expect(box.height).toBeGreaterThanOrEqual(WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX);
+          }
+          assertNoOverflow(haCard, `${mode} house DIN expanded`);
+        },
+      );
+
+      // 2. Room card with elevated and high mold risk + air change rate chips.
+      for (const risk of ["elevated", "high"] as const) {
+        await withMountedCard<MeltemRoomCard>(
+          {
+            tag: "mv-browser-room-card",
+            width: 420,
+            hostWidth: 404,
+            dark,
+            config: { unit: "slave_2", layout: "full", show_header: true, show_kpis: true },
+            hass: makeBrowserHass(
+              makeBrowserRoomPayload({
+                humidity_extract_air: risk === "high" ? 73 : 65,
+                dew_point_extract_air: risk === "high" ? 16.4 : 14.9,
+                mold_risk: risk,
+                mold_risk_basis: risk === "high" ? "surface_temperature" : "extract_air",
+                mold_risk_surface_rh: risk === "high" ? 84 : null,
+                mold_risk_dew_point_margin_k: risk === "high" ? 1.3 : null,
+                mold_risk_extract_air_moving: true,
+                room_volume_m3: 48,
+                air_change_rate: 0.62,
+                entities: roomEntities,
+                alerts: [],
+              }),
+            ),
+            waitForSelector: ".mv-mold-risk-wrap",
+          },
+          async ({ card, haCard }) => {
+            const root = requireShadowRoot(card, `${mode} room ${risk}`);
+            await settleNestedLitComponents(root);
+            const moldWrap = queryRequired(root, ".mv-mold-risk-wrap", `${mode} room ${risk}`);
+            const achWrap = queryRequired(root, ".mv-ach-wrap", `${mode} room ${risk}`);
+            const moldBtn = queryRequired<HTMLButtonElement>(
+              moldWrap,
+              `button.mv-kpi-chip.${risk === "high" ? "is-error" : "is-warn"}`,
+              `${mode} room ${risk} mold chip`,
+            );
+            const achBtn = queryRequired<HTMLButtonElement>(
+              achWrap,
+              "button.mv-kpi-chip",
+              `${mode} room ${risk} ACH chip`,
+            );
+
+            for (const [el, label] of [
+              [moldBtn, `${mode} room ${risk} mold chip`],
+              [achBtn, `${mode} room ${risk} ACH chip`],
+            ] as const) {
+              expect(el.getAttribute("type"), `${label} type`).toBe("button");
+              expect(computeAccessibleName(el), `${label} accessible name`).not.toBe("");
+              const box = measureRawTargetBox(el);
+              expect(box.width, `${label} width`).toBeGreaterThanOrEqual(
+                WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX,
+              );
+              expect(box.height, `${label} height`).toBeGreaterThanOrEqual(
+                WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX,
+              );
+            }
+
+            for (const wrap of [moldWrap, achWrap]) {
+              for (const icon of Array.from(wrap.querySelectorAll("ha-icon"))) {
+                expect(icon.getAttribute("aria-hidden")).toBe("true");
+              }
+              const tip = queryRequired<MeltemTooltip>(wrap, "mv-tooltip", `${mode} room tip`);
+              const tipBtn = queryRequired<HTMLButtonElement>(
+                requireShadowRoot(tip, `${mode} room tip`),
+                "button.mv-tip-btn",
+                `${mode} room tip btn`,
+              );
+              expect(computeAccessibleName(tipBtn)).not.toBe("");
+              expect(tipBtn.getAttribute("aria-describedby")).toBe("mv-tip-bubble");
+              const tipBox = measureRawTargetBox(tipBtn);
+              expect(tipBox.width).toBeGreaterThanOrEqual(WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX);
+              expect(tipBox.height).toBeGreaterThanOrEqual(
+                WCAG_MIN_TARGET_PX - TARGET_TOLERANCE_PX,
+              );
+            }
+            assertNoOverflow(haCard, `${mode} room ${risk}`);
+          },
+        );
+      }
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1740,11 +2034,14 @@ describe("WCAG 2.2 AA — Keyboard Operability & Focus Visibility (2.1.1 / 2.4.7
     { label: "mobile Dark (360px)", width: 360, hostWidth: 344, dark: true },
   ] as const) {
     it(`tabs cleanly through all 9 cards and expanded self-test states at ${scenario.label} with >= 2px high-contrast :focus-visible outline, unobscured focus, and zero keyboard trap`, async () => {
-      const selfTestSpecs = buildSecondaryVariantSpecs().filter(
+      const extraInteractiveSpecs = buildSecondaryVariantSpecs().filter(
         (s) =>
-          s.id === "system_health_selftest_running" || s.id === "system_health_selftest_results",
+          s.id === "system_health_selftest_running" ||
+          s.id === "system_health_selftest_results" ||
+          s.id === "house_din_expanded" ||
+          s.id === "room_mold_risk_and_ach",
       );
-      const specs = [...buildAllNineCardSpecs(), ...selfTestSpecs];
+      const specs = [...buildAllNineCardSpecs(), ...extraInteractiveSpecs];
       const focusViolations: string[] = [];
 
       for (const spec of specs) {

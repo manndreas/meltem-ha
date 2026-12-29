@@ -27,7 +27,11 @@
     "unit_frost_title": "{unit}: Frostschutz aktiv",
     "unit_frost_detail": "Einseitige Lüftung und Querlüftung sind bei aktivem Frostschutz gesperrt.",
     "unit_filter_title": "{unit}: Filterwechsel fällig",
-    "unit_filter_detail": "Filter des Lüftungsgeräts austauschen."
+    "unit_filter_detail": "Filter des Lüftungsgeräts austauschen.",
+    "din_under_ventilation_title": "Lüftung unter DIN-1946-6-Feuchteschutz",
+    "din_under_ventilation_detail": "Der Gesamtluftstrom liegt seit längerer Zeit unter dem DIN-1946-6-Feuchteschutz (nur zur Orientierung, kein normativer Nachweis). Lüftung ggf. erhöhen.",
+    "unit_mold_risk_title": "{unit}: Hohes Schimmelrisiko (Schätzung)",
+    "unit_mold_risk_detail": "Geschätzt aus Abluft- oder Oberflächenwerten (nur zur Orientierung). Lüftung ggf. erhöhen, um Feuchte abzuführen."
   },
   "write_status": {
     "mismatch_detail": "Erwartet: {expected}, Gerät meldet: {actual}.",
@@ -146,7 +150,16 @@
     "frost_split_blocked": "Frostschutz aktiv – einseitiger Luftstrom gesperrt.",
     "power_restore_title": "Einschalten ({airflow} m³/h)",
     "measured_actual_summary": "Ist-Wert: {value}",
-    "retry_write": "Erneut versuchen"
+    "retry_write": "Erneut versuchen",
+    "dew_point_label": "Taupunkt {value}",
+    "mold_risk_elevated": "Erhöhte Feuchte",
+    "mold_risk_high": "Schimmelrisiko (Schätzung)",
+    "mold_risk_tooltip_extract": "Schätzung aus Abluft ({rh}, Taupunkt {dew_point}) – Lüftung ggf. erhöhen.",
+    "mold_risk_tooltip_surface": "Schätzung an kalter Oberfläche ({surface_rh} Oberflächen-rF, Abstand {margin} K zum Taupunkt {dew_point}) – Lüftung ggf. erhöhen.",
+    "mold_risk_tooltip_stopped": "Abluftlüfter steht; Messwert spiegelt die aktuelle Raumluft ggf. nicht wider.",
+    "mold_risk_disclaimer": "Nur Orientierungsschätzung – das reale Risiko hängt von der kältesten Wandoberfläche ab.",
+    "air_change_rate_label": "{rate} h⁻¹",
+    "air_change_rate_tooltip": "Geschätzte Luftwechselrate ({rate} h⁻¹ bei {volume} m³ Raumvolumen)."
   },
   "house_card": {
     "title": "Gesamtlüftung",
@@ -214,7 +227,27 @@
     "custom_use_all_off": "Zum Ausschalten aller Geräte „Alle aus“ nutzen.",
     "batch_progress": "Wird angewendet {done}/{total}…",
     "retry_remaining": "Verbleibende wiederholen",
-    "partial_totals_count": "{online}/{total}"
+    "partial_totals_count": "{online}/{total}",
+    "din_section_title": "DIN 1946-6 Lüftungskonzept",
+    "din_level_below_moisture_protection": "Unter Feuchteschutz",
+    "din_level_moisture_protection": "Feuchteschutz",
+    "din_level_reduced": "Reduziert",
+    "din_level_nominal": "Nennlüftung",
+    "din_level_intensive": "Intensivlüftung",
+    "din_coverage_nominal": "{pct} Nennlüftung",
+    "din_coverage_fl": "{pct} Feuchteschutz",
+    "din_target_fl": "Feuchteschutz",
+    "din_target_rl": "Reduziert",
+    "din_target_nl": "Nennlüftung",
+    "din_target_il": "Intensivlüftung",
+    "din_source_formula": "DIN-1946-6-Flächenformel ({area} m²)",
+    "din_source_planner": "Eigene Planerwerte",
+    "din_source_mixed": "DIN 1946-6 ({area} m²) + Planerwerte",
+    "din_area_range_note": "Fläche außerhalb des 30–210-m²-Formelbereichs – für höhere Genauigkeit eigene Planerwerte angeben.",
+    "din_disclaimer": "Nur zur Orientierung (kein normativer Nachweis); Infiltration und Fensterlüftung werden nicht erfasst.",
+    "din_under_vent_banner": "Seit {hours} Std. unter Feuchteschutz – Lüftung ggf. erhöhen, um Feuchteschäden vorzubeugen.",
+    "din_waiting_totals": "Warte auf vollständige Luftstromwerte aller Geräte.",
+    "din_room_ach_heading": "Luftwechselraten pro Raum"
   },
   "cross_vent_card": {
     "title": "Querlüftungs-Studio",
@@ -607,6 +640,7 @@
     "dehum_tooltip_aria": "Entfeuchtungs-Info für {unit}",
     "open_details": "{unit}: Details zu {metric} öffnen",
     "airflow_aria": "Zuluft {supply}, Abluft {extract}",
-    "hrv_power_hint": "{power} W"
+    "hrv_power_hint": "{power} W",
+    "dew_point_short": "Taupunkt {value}"
   }
 }

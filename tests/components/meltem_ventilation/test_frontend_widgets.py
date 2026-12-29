@@ -50,6 +50,10 @@ from custom_components.meltem_ventilation.frontend import (
 from custom_components.meltem_ventilation.frontend._widget_common import (
     _format_write_value,
     avg_outdoor_temp,
+    coordinator_room_surface_temp,
+    coordinator_room_volume,
+    coordinator_ventilation_concept_config,
+    coordinator_ventilation_concept_evaluation,
     float_opt,
     optional_room_read_available,
     optional_room_thermal_power,
@@ -95,6 +99,10 @@ from custom_components.meltem_ventilation.self_test import (
 )
 from custom_components.meltem_ventilation.services import _distribute_airflow
 from custom_components.meltem_ventilation.units import device_area_name
+from custom_components.meltem_ventilation.ventilation_concept import (
+    VentilationConceptConfig,
+    evaluate_ventilation_concept,
+)
 
 from ._frontend_helpers import (
     FakeWsConnection,
@@ -2950,3 +2958,254 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
         start_handler(hass, conn, start_schema({"id": 12, "type": WS_TYPE_START_SELF_TEST}))
         assert conn.errors[-1][0] == 12
         assert conn.errors[-1][1] == "invalid_unit"
+
+
+class TestVentilationConceptAndMoldRiskWidgets:
+    async def test_ventilation_concept_populated_unconfigured_and_under_ventilation_alert(
+        self,
+        hass: HomeAssistant,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        bath = RoomConfig(key="slave_3", name="Bath", profile="s_plain", slave=3)
+        living_state = with_fresh_read_groups(
+            RoomState(supply_air_flow=15, extract_air_flow=15, operation_mode="manual"),
+            "flow",
+            "flow_control",
+        )
+        bath_state = with_fresh_read_groups(
+            RoomState(supply_air_flow=10, extract_air_flow=10, operation_mode="manual"),
+            "flow",
+            "flow_control",
+        )
+        _entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living, bath],
+            states={"slave_2": living_state, "slave_3": bath_state},
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+
+        # Unconfigured concept returns None cleanly and emits no DIN alert.
+        monkeypatch.setattr(
+            coord, "ventilation_concept_config", VentilationConceptConfig, raising=False
+        )
+        monkeypatch.setattr(coord, "ventilation_concept_evaluation", lambda: None, raising=False)
+        unconfigured = build_house_overview_response(hass, language="en")
+        assert unconfigured["ventilation_concept"] is None
+        assert not any(a["code"] == "din_under_ventilation" for a in unconfigured["alerts"])
+
+        # Configured DIN concept with sustained under-ventilation populates payload and warning alert.
+        cfg = VentilationConceptConfig(living_area_m2=100.46)
+        evaluation = evaluate_ventilation_concept(
+            cfg,
+            total_supply_air_flow=25,
+            total_extract_air_flow=25,
+            totals_complete=True,
+            below_moisture_protection_hours=6.36,
+        )
+        assert evaluation is not None
+        monkeypatch.setattr(coord, "ventilation_concept_config", lambda: cfg, raising=False)
+        monkeypatch.setattr(
+            coord, "ventilation_concept_evaluation", lambda: evaluation, raising=False
+        )
+        house_en = build_house_overview_response(hass, language="en")
+        vc = house_en["ventilation_concept"]
+        assert vc is not None
+        assert vc["source"] == "din_formula"
+        assert vc["living_area_m2"] == 100.5
+        assert vc["area_outside_standard_range"] is False
+        assert vc["current_airflow_m3h"] == 25
+        assert vc["level_reached"] == "below_moisture_protection"
+        assert vc["covers_moisture_protection"] is False
+        assert vc["covers_nominal"] is False
+        assert vc["below_moisture_protection_hours"] == 6.4
+        assert vc["under_ventilation_hint"] is True
+
+        din_alerts = [a for a in house_en["alerts"] if a["code"] == "din_under_ventilation"]
+        assert len(din_alerts) == 1
+        assert din_alerts[0]["severity"] == "warning"
+        assert din_alerts[0]["unit_key"] is None
+        assert din_alerts[0]["navigation_path"] is None
+        assert "DIN 1946-6" in din_alerts[0]["title"]
+
+        house_de = build_house_overview_response(hass, language="de")
+        din_alerts_de = [a for a in house_de["alerts"] if a["code"] == "din_under_ventilation"]
+        assert len(din_alerts_de) == 1
+        assert "DIN-1946-6" in din_alerts_de[0]["title"]
+
+        # Above moisture protection clears the alert and reports reached level.
+        ok_eval = evaluate_ventilation_concept(
+            cfg,
+            total_supply_air_flow=110,
+            total_extract_air_flow=110,
+            totals_complete=True,
+            below_moisture_protection_hours=None,
+        )
+        monkeypatch.setattr(coord, "ventilation_concept_evaluation", lambda: ok_eval, raising=False)
+        house_ok = build_house_overview_response(hass, language="en")
+        assert house_ok["ventilation_concept"] is not None
+        assert house_ok["ventilation_concept"]["level_reached"] == "nominal"
+        assert house_ok["ventilation_concept"]["under_ventilation_hint"] is False
+        assert not any(a["code"] == "din_under_ventilation" for a in house_ok["alerts"])
+
+    async def test_room_dew_point_mold_risk_bases_stopped_fan_and_ach(
+        self,
+        hass: HomeAssistant,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        bath = RoomConfig(key="slave_3", name="Bath", profile="s_plain", slave=3)
+        living_state = with_fresh_read_groups(
+            RoomState(
+                supply_air_flow=45,
+                extract_air_flow=45,
+                extract_air_temperature=21.0,
+                humidity_extract_air=78,
+                humidity_supply_air=45,
+                absolute_humidity_extract_air=14.3,
+                absolute_humidity_supply_air=7.5,
+                operation_mode="manual",
+            ),
+            "flow",
+            "flow_control",
+            "temperature",
+            "air_quality",
+        )
+        bath_state = with_fresh_read_groups(
+            RoomState(supply_air_flow=30, extract_air_flow=30, operation_mode="manual"),
+            "flow",
+            "flow_control",
+        )
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living, bath],
+            states={"slave_2": living_state, "slave_3": bath_state},
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+        hum_ents = register_unit_entities(
+            hass, entry, "slave_2", [("sensor", "humidity_extract_air")]
+        )
+
+        volumes: dict[str, float] = {"slave_2": 40.0, "slave_3": 15.0}
+        surface_temps: dict[str, float] = {}
+        monkeypatch.setattr(coord, "room_volume_m3", volumes.get, raising=False)
+        monkeypatch.setattr(coord, "room_surface_temperature", surface_temps.get, raising=False)
+
+        # 1. Extract-air high mold risk with moving extract fan emits calm info alert
+        #    and falls back to humidity_extract_air when mold_risk entity is not enabled.
+        room_high = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert room_high["dew_point_extract_air"] == 17.0
+        assert room_high["mold_risk"] == "high"
+        assert room_high["mold_risk_basis"] == "extract_air"
+        assert room_high["mold_risk_surface_rh"] is None
+        assert room_high["mold_risk_dew_point_margin_k"] is None
+        assert room_high["mold_risk_extract_air_moving"] is True
+        assert room_high["room_volume_m3"] == 40.0
+        assert room_high["air_change_rate"] == 1.12
+
+        mold_alerts = [a for a in room_high["alerts"] if a["code"] == "unit_mold_risk"]
+        assert len(mold_alerts) == 1
+        assert mold_alerts[0]["severity"] == "info"
+        assert mold_alerts[0]["entity_id"] == hum_ents["humidity_extract_air"].entity_id
+
+        # When the dedicated mold_risk entity is enabled, the alert targets it directly.
+        mold_ents = register_unit_entities(hass, entry, "slave_2", [("sensor", "mold_risk")])
+        room_high_with_entity = build_room_overview_response(hass, unit="slave_2", language="en")
+        mold_alerts_direct = [
+            a for a in room_high_with_entity["alerts"] if a["code"] == "unit_mold_risk"
+        ]
+        assert len(mold_alerts_direct) == 1
+        assert mold_alerts_direct[0]["entity_id"] == mold_ents["mold_risk"].entity_id
+
+        # House overview and climate matrix expose ACH, dew point, and mold risk consistently.
+        house = build_house_overview_response(hass, language="en")
+        assert _by_key(house["units"], "slave_2")["air_change_rate"] == 1.12
+        assert _by_key(house["units"], "slave_3")["air_change_rate"] == 2.0
+
+        matrix = build_climate_matrix_response(hass, language="en")
+        matrix_living = _by_key(matrix["units"], "slave_2")
+        matrix_bath = _by_key(matrix["units"], "slave_3")
+        assert matrix_living["dew_point_extract_air"] == 17.0
+        assert matrix_living["mold_risk"] == "high"
+        assert matrix_bath["dew_point_extract_air"] is None
+        assert matrix_bath["mold_risk"] is None
+
+        # 2. Extract fan stopped suppresses unit_mold_risk alert even at high mold risk.
+        coord.data["slave_2"] = replace(living_state, supply_air_flow=0, extract_air_flow=0)
+        room_stopped = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert room_stopped["mold_risk"] == "high"
+        assert room_stopped["mold_risk_extract_air_moving"] is False
+        assert room_stopped["air_change_rate"] == 0.0
+        assert not any(a["code"] == "unit_mold_risk" for a in room_stopped["alerts"])
+
+        # 3. Moderate RH (55%) alone is low risk (no alert), but cold wall surface triggers
+        #    surface_temperature basis with surface RH, dew point margin, and high-risk info alert.
+        coord.data["slave_2"] = replace(living_state, humidity_extract_air=55)
+        room_low = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert room_low["mold_risk"] == "low"
+        assert room_low["mold_risk_basis"] == "extract_air"
+        assert not any(a["code"] == "unit_mold_risk" for a in room_low["alerts"])
+
+        surface_temps["slave_2"] = 13.0
+        room_surface = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert room_surface["mold_risk"] == "high"
+        assert room_surface["mold_risk_basis"] == "surface_temperature"
+        assert room_surface["mold_risk_surface_rh"] is not None
+        assert room_surface["mold_risk_surface_rh"] > 80.0
+        assert room_surface["mold_risk_dew_point_margin_k"] is not None
+        assert room_surface["mold_risk_dew_point_margin_k"] <= 2.0
+        assert any(
+            a["code"] == "unit_mold_risk" and a["severity"] == "info"
+            for a in room_surface["alerts"]
+        )
+
+        # Elevated risk (68% RH, no cold surface) does NOT emit an alert.
+        surface_temps.clear()
+        coord.data["slave_2"] = replace(living_state, humidity_extract_air=68)
+        room_elevated = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert room_elevated["mold_risk"] == "elevated"
+        assert not any(a["code"] == "unit_mold_risk" for a in room_elevated["alerts"])
+
+        # Plain unit never reports dew point or mold risk.
+        room_plain = build_room_overview_response(hass, unit="slave_3", language="en")
+        assert room_plain["dew_point_extract_air"] is None
+        assert room_plain["mold_risk"] is None
+        assert room_plain["room_volume_m3"] == 15.0
+        assert room_plain["air_change_rate"] == 2.0
+
+    def test_defensive_coordinator_helpers_handle_missing_and_invalid_values(self) -> None:
+        class _MinimalCoordinator:
+            pass
+
+        class _BadCoordinator:
+            def room_volume_m3(self, _room_key: str) -> object:
+                return float("nan")
+
+            def room_surface_temperature(self, _room_key: str) -> object:
+                return float("inf")
+
+            def ventilation_concept_config(self) -> object:
+                return "not-a-config"
+
+            def ventilation_concept_evaluation(self) -> object:
+                return 123
+
+        class _ZeroVolumeCoordinator:
+            def room_volume_m3(self, _room_key: str) -> object:
+                return 0.0
+
+        minimal = _MinimalCoordinator()
+        bad = _BadCoordinator()
+        zero = _ZeroVolumeCoordinator()
+
+        assert coordinator_room_volume(minimal, "slave_2") is None  # type: ignore[arg-type]
+        assert coordinator_room_surface_temp(minimal, "slave_2") is None  # type: ignore[arg-type]
+        assert coordinator_ventilation_concept_config(minimal) is None  # type: ignore[arg-type]
+        assert coordinator_ventilation_concept_evaluation(minimal) is None  # type: ignore[arg-type]
+
+        assert coordinator_room_volume(bad, "slave_2") is None  # type: ignore[arg-type]
+        assert coordinator_room_surface_temp(bad, "slave_2") is None  # type: ignore[arg-type]
+        assert coordinator_ventilation_concept_config(bad) is None  # type: ignore[arg-type]
+        assert coordinator_ventilation_concept_evaluation(bad) is None  # type: ignore[arg-type]
+
+        assert coordinator_room_volume(zero, "slave_2") is None  # type: ignore[arg-type]

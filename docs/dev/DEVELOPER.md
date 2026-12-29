@@ -84,7 +84,28 @@ returns `0 W` when both fans are stopped and `None` during one-sided airflow),
 while `MeltemHeatRecoveryEnergySensor` and `MeltemGatewayHeatRecoveryEnergySensor`
 (`thermal_energy.py`) integrate fresh power samples into default-disabled
 persisted `kWh` (`RestoreSensor`, room and gateway totals) and skip outage gaps
-over 180 seconds. Raw `41100..41102` values
+over 180 seconds.
+
+Building-physics and DIN 1946-6 calculations add zero Modbus traffic and keep
+all four dedicated sensors (`dew_point_extract_air`, `mold_risk`,
+`air_change_rate`, and `gateway_din_ventilation_coverage`) disabled by default
+with volatile breakdown attributes excluded via `_unrecorded_attributes` on
+`MeltemMoldRiskSensor` and `MeltemGatewayDinCoverageSensor`. Pure psychrometric
+and room helpers in `environment.py` (`dew_point`, `surface_relative_humidity`,
+`mold_risk` / `MoldRiskAssessment`, `air_change_rate`, and their `room_*`
+wrappers) pair with `ventilation_concept.py` (`VentilationConceptConfig`,
+`din_1946_6_base_nominal` using the DIN 1946-6:2019-12 quadratic curve up to
+`210 m²` with `C¹` tangent continuation above `210 m²`,
+`resolve_ventilation_targets`, `validate_planner_levels`,
+`evaluate_ventilation_concept`, and monotonic `UnderVentilationTracker`).
+Options saved under **Building physics & ventilation concept** apply live
+without reloading the config entry: `_async_reload_on_change` in `__init__.py`
+calls `coordinator.refresh_building_physics_options()`, which re-evaluates
+under-ventilation timers, notifies `async_add_building_physics_listener`
+entities, and dynamically binds or clears `async_track_state_change_event`
+subscriptions for configured external cold-surface temperature sensors
+(converting non-`°C` units via `TemperatureConverter` and pushing room frontend
+updates on sensor changes). Raw `41100..41102` values
 are retained before mode normalization for the diagnostics download.
 External-input configuration numbers (`42007..42009`, `number.py`) use
 independent single-register reads only while enabled and single-register FC06
@@ -1051,7 +1072,9 @@ Home Assistant shows each unit as its own entry under the gateway, with
 **Add unit** (`subentry_flow.MeltemUnitSubentryFlow.async_step_user`) and
 **Change profile** (`async_step_reconfigure`). The options flow
 (`options_flow.py`) provides **Change request rate**, **Dashboard settings**
-(toggling the built-in sidebar dashboard), and **Rescan gateway units**, which
+(toggling the built-in sidebar dashboard), **Building physics & ventilation
+concept** (dwelling DIN 1946-6 targets, room volumes, and optional external
+cold-surface temperature sensors), and **Rescan gateway units**, which
 adds, updates, and removes unit subentries in one step. Before removing units
 the gateway no longer reports, the `confirm_remove` step names them and
 defaults to keeping missing units with unused addresses (while removing any
@@ -1068,9 +1091,9 @@ entry. Units of a second gateway therefore no longer collide with the first;
 lifting `single_config_entry` is a separate product decision.
 
 An update listener reloads the entry when the gateway connection or unit subentries
-differ from what setup used (`_setup_snapshot`). Request-rate and dashboard
-settings apply live without a reload, and a rescan that changes several units
-schedules one reload.
+differ from what setup used (`_setup_snapshot`). Request-rate, dashboard, and
+building-physics settings apply live without a reload, and a rescan that
+changes several units schedules one reload.
 Flows that change a loaded entry therefore finish with `async_update_and_abort`
 and leave the reload to the listener; for an entry that is not loaded they
 reload directly.

@@ -1454,4 +1454,122 @@ describe("meltem-climate-matrix-card element", () => {
       "sensor.storage_extract_flow",
     ]);
   });
+
+  it("enriches humidity cells with dew point tooltips and mold risk tone escalation without adding columns", async () => {
+    const sub = makeSubHass(
+      sampleMatrix({
+        units: [
+          sampleUnit({
+            key: "slave_low",
+            name: "Living room",
+            humidity_extract_air: 54,
+            dew_point_extract_air: 11.2,
+            mold_risk: "low",
+            entities: {
+              ...sampleUnit().entities,
+              dew_point_extract_air: "sensor.living_dew_point",
+            },
+          }),
+          sampleUnit({
+            key: "slave_elevated",
+            name: "Bedroom",
+            humidity_extract_air: 61,
+            dew_point_extract_air: 14.3,
+            mold_risk: "elevated",
+          }),
+          sampleUnit({
+            key: "slave_high",
+            name: "Bathroom",
+            humidity_extract_air: 72,
+            dew_point_extract_air: 16.5,
+            mold_risk: "high",
+          }),
+          sampleUnit({
+            key: "slave_offline",
+            name: "Guest",
+            available: false,
+            humidity_extract_air: 78,
+            dew_point_extract_air: 17.0,
+            mold_risk: "high",
+          }),
+        ],
+      }),
+      { config: { unit_system: { temperature: "°C" } } },
+    );
+
+    const el = mountMatrixCard({ show_header: true }, sub.hass);
+    await settle(el);
+
+    // Column count stays unchanged (no extra columns added).
+    const table = el.shadowRoot?.querySelector<HTMLElement>(".cm-table");
+    expect(table?.getAttribute("data-cols")).toBe("7");
+
+    const rows = Array.from(el.shadowRoot?.querySelectorAll(".cm-row") ?? []);
+    expect(rows).toHaveLength(4);
+
+    // Row 0 (low mold risk): normal neutral RH, dew point tooltip present.
+    const row0RhCell = rows[0].querySelectorAll(".cm-cell")[2];
+    expect(row0RhCell.querySelector(".cm-val-main.is-pill")).toBeNull();
+    expect(row0RhCell.querySelector(".cm-val-btn")?.getAttribute("title")).toBe(
+      "Dew pt. 11.2\u00a0°C",
+    );
+
+    // Row 1 (elevated mold risk with 61% RH): escalated to calm warn pill + dew point tooltip.
+    const row1RhCell = rows[1].querySelectorAll(".cm-cell")[2];
+    expect(row1RhCell.querySelector(".cm-val-main.is-pill.is-warn")?.textContent).toBe("61%");
+    expect(row1RhCell.querySelector(".cm-val-btn")?.getAttribute("title")).toBe(
+      "Dew pt. 14.3\u00a0°C",
+    );
+
+    // Row 2 (high mold risk): escalated to error pill + dew point tooltip.
+    const row2RhCell = rows[2].querySelectorAll(".cm-cell")[2];
+    expect(row2RhCell.querySelector(".cm-val-main.is-pill.is-error")?.textContent).toBe("72%");
+    expect(row2RhCell.querySelector(".cm-val-btn")?.getAttribute("title")).toBe(
+      "Dew pt. 16.5\u00a0°C",
+    );
+
+    // Row 3 (offline): suppresses stale mold risk pill and dew point tooltip.
+    const row3RhCell = rows[3].querySelectorAll(".cm-cell")[2];
+    expect(row3RhCell.querySelector(".is-pill")).toBeNull();
+    expect(row3RhCell.querySelector(".cm-val-static")?.hasAttribute("title")).toBe(false);
+
+    // Live switch to imperial °F updates dew point tooltips immediately without re-subscribing.
+    el.hass = {
+      ...sub.hass,
+      config: { unit_system: { temperature: "°F" } },
+    };
+    await el.updateComplete;
+    expect(
+      el.shadowRoot
+        ?.querySelectorAll(".cm-row")[0]
+        ?.querySelectorAll(".cm-cell")[2]
+        ?.querySelector(".cm-val-btn")
+        ?.getAttribute("title"),
+    ).toBe("Dew pt. 52.2\u00a0°F");
+
+    // German locale renders "Taupunkt" with comma decimal separator.
+    const deEl = mountMatrixCard(
+      { show_header: true, language: "de" },
+      makeMockHass({
+        language: "de",
+        callWS: async () =>
+          sampleMatrix({
+            language: "de",
+            units: [
+              sampleUnit({
+                humidity_extract_air: 54,
+                dew_point_extract_air: 11.2,
+                mold_risk: "low",
+              }),
+            ],
+          }),
+      }),
+    );
+    await settle(deEl);
+    const deRhBtn = deEl.shadowRoot
+      ?.querySelectorAll(".cm-row")[0]
+      ?.querySelectorAll(".cm-cell")[2]
+      ?.querySelector(".cm-val-btn");
+    expect(deRhBtn?.getAttribute("title")).toBe("Taupunkt 11,2\u00a0°C");
+  });
 });

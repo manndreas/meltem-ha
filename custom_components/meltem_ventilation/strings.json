@@ -40,6 +40,12 @@
         "maintenance": "Maintenance & system",
         "room": "Single room detail"
       }
+    },
+    "din_insulation_level": {
+      "options": {
+        "high": "High thermal insulation (from 1995 / WSchV 95, f_WS = 0.30)",
+        "low": "Low thermal insulation (older building, f_WS = 0.40)"
+      }
     }
   },
   "config": {
@@ -157,11 +163,118 @@
     "step": {
       "init": {
         "title": "Configure Meltem Modbus",
-        "description": "Choose whether to change the request rate, adjust dashboard settings, or scan the gateway for new, moved, or removed units. To change the profile of a single unit, use **Change profile** on that unit.",
+        "description": "Choose whether to change the request rate, adjust dashboard settings, configure building physics and the DIN 1946-6 ventilation concept, or scan the gateway for new, moved, or removed units. To change the profile of a single unit, use **Change profile** on that unit.",
         "menu_options": {
           "edit_request_rate": "Change request rate",
           "dashboard_settings": "Dashboard settings",
+          "building_physics": "Building physics & ventilation concept",
           "rescan_units": "Rescan gateway units"
+        }
+      },
+      "building_physics": {
+        "title": "Building physics & ventilation concept",
+        "description": "Configure dwelling-level DIN 1946-6 ventilation targets or per-room volume and cold-surface temperature sensors. Changes apply immediately without restarting the Modbus connection.",
+        "menu_options": {
+          "dwelling_concept": "Dwelling ventilation concept (DIN 1946-6)",
+          "room_physics": "Room volumes & surface temperature sensors"
+        }
+      },
+      "dwelling_concept": {
+        "title": "Dwelling ventilation concept (DIN 1946-6)",
+        "description": "Enter the dwelling living area to calculate DIN 1946-6 moisture-protection, reduced, nominal, and intensive airflow targets, or enter values from a specialist ventilation concept below. Clear all numeric fields to disable.",
+        "data": {
+          "living_area_m2": "Living area",
+          "din_insulation_level": "Thermal insulation level"
+        },
+        "data_description": {
+          "living_area_m2": "Usable living area of the dwelling in m² (10–1000 m²; DIN 1946-6 standard formula range is 30–210 m²). Leave empty to use only planner targets or disable.",
+          "din_insulation_level": "Determines the moisture-protection factor f_WS in DIN 1946-6 when calculated from living area."
+        },
+        "sections": {
+          "planner_overrides": {
+            "name": "Specialist planner targets (optional)",
+            "description": "Override individual DIN 1946-6 airflow levels with values from a specialist ventilation concept. Leave empty to use the living-area formula.",
+            "data": {
+              "planner_moisture_protection_m3h": "Moisture protection (FL)",
+              "planner_reduced_m3h": "Reduced ventilation (RL)",
+              "planner_nominal_m3h": "Nominal ventilation (NL)",
+              "planner_intensive_m3h": "Intensive ventilation (IL)"
+            },
+            "data_description": {
+              "planner_moisture_protection_m3h": "Target airflow for moisture protection in m³/h (must not exceed higher levels).",
+              "planner_reduced_m3h": "Target airflow for reduced ventilation in m³/h.",
+              "planner_nominal_m3h": "Target airflow for nominal ventilation in m³/h.",
+              "planner_intensive_m3h": "Target airflow for intensive ventilation in m³/h."
+            }
+          }
+        }
+      },
+      "room_physics": {
+        "title": "Room volumes & surface temperature sensors",
+        "description": "Configure room volumes (for air change rate estimation) and optional cold-surface temperature sensors (for refined mold risk estimation). Leave a field empty to disable it for that room.",
+        "data": {
+          "volume_slave_2": "{slave_2_name} — Room volume",
+          "surface_slave_2": "{slave_2_name} — Cold surface temperature sensor",
+          "volume_slave_3": "{slave_3_name} — Room volume",
+          "surface_slave_3": "{slave_3_name} — Cold surface temperature sensor",
+          "volume_slave_4": "{slave_4_name} — Room volume",
+          "surface_slave_4": "{slave_4_name} — Cold surface temperature sensor",
+          "volume_slave_5": "{slave_5_name} — Room volume",
+          "surface_slave_5": "{slave_5_name} — Cold surface temperature sensor",
+          "volume_slave_6": "{slave_6_name} — Room volume",
+          "surface_slave_6": "{slave_6_name} — Cold surface temperature sensor",
+          "volume_slave_7": "{slave_7_name} — Room volume",
+          "surface_slave_7": "{slave_7_name} — Cold surface temperature sensor",
+          "volume_slave_8": "{slave_8_name} — Room volume",
+          "surface_slave_8": "{slave_8_name} — Cold surface temperature sensor",
+          "volume_slave_9": "{slave_9_name} — Room volume",
+          "surface_slave_9": "{slave_9_name} — Cold surface temperature sensor",
+          "volume_slave_10": "{slave_10_name} — Room volume",
+          "surface_slave_10": "{slave_10_name} — Cold surface temperature sensor",
+          "volume_slave_11": "{slave_11_name} — Room volume",
+          "surface_slave_11": "{slave_11_name} — Cold surface temperature sensor",
+          "volume_slave_12": "{slave_12_name} — Room volume",
+          "surface_slave_12": "{slave_12_name} — Cold surface temperature sensor",
+          "volume_slave_13": "{slave_13_name} — Room volume",
+          "surface_slave_13": "{slave_13_name} — Cold surface temperature sensor",
+          "volume_slave_14": "{slave_14_name} — Room volume",
+          "surface_slave_14": "{slave_14_name} — Cold surface temperature sensor",
+          "volume_slave_15": "{slave_15_name} — Room volume",
+          "surface_slave_15": "{slave_15_name} — Cold surface temperature sensor",
+          "volume_slave_16": "{slave_16_name} — Room volume",
+          "surface_slave_16": "{slave_16_name} — Cold surface temperature sensor"
+        },
+        "data_description": {
+          "volume_slave_2": "Room volume of {slave_2_name} in m³ for estimating the air change rate (h⁻¹).",
+          "surface_slave_2": "Optional external temperature sensor on an exterior wall or cold surface in {slave_2_name}.",
+          "volume_slave_3": "Room volume of {slave_3_name} in m³ for estimating the air change rate (h⁻¹).",
+          "surface_slave_3": "Optional external temperature sensor on an exterior wall or cold surface in {slave_3_name}.",
+          "volume_slave_4": "Room volume of {slave_4_name} in m³ for estimating the air change rate (h⁻¹).",
+          "surface_slave_4": "Optional external temperature sensor on an exterior wall or cold surface in {slave_4_name}.",
+          "volume_slave_5": "Room volume of {slave_5_name} in m³ for estimating the air change rate (h⁻¹).",
+          "surface_slave_5": "Optional external temperature sensor on an exterior wall or cold surface in {slave_5_name}.",
+          "volume_slave_6": "Room volume of {slave_6_name} in m³ for estimating the air change rate (h⁻¹).",
+          "surface_slave_6": "Optional external temperature sensor on an exterior wall or cold surface in {slave_6_name}.",
+          "volume_slave_7": "Room volume of {slave_7_name} in m³ for estimating the air change rate (h⁻¹).",
+          "surface_slave_7": "Optional external temperature sensor on an exterior wall or cold surface in {slave_7_name}.",
+          "volume_slave_8": "Room volume of {slave_8_name} in m³ for estimating the air change rate (h⁻¹).",
+          "surface_slave_8": "Optional external temperature sensor on an exterior wall or cold surface in {slave_8_name}.",
+          "volume_slave_9": "Room volume of {slave_9_name} in m³ for estimating the air change rate (h⁻¹).",
+          "surface_slave_9": "Optional external temperature sensor on an exterior wall or cold surface in {slave_9_name}.",
+          "volume_slave_10": "Room volume of {slave_10_name} in m³ for estimating the air change rate (h⁻¹).",
+          "surface_slave_10": "Optional external temperature sensor on an exterior wall or cold surface in {slave_10_name}.",
+          "volume_slave_11": "Room volume of {slave_11_name} in m³ for estimating the air change rate (h⁻¹).",
+          "surface_slave_11": "Optional external temperature sensor on an exterior wall or cold surface in {slave_11_name}.",
+          "volume_slave_12": "Room volume of {slave_12_name} in m³ for estimating the air change rate (h⁻¹).",
+          "surface_slave_12": "Optional external temperature sensor on an exterior wall or cold surface in {slave_12_name}.",
+          "volume_slave_13": "Room volume of {slave_13_name} in m³ for estimating the air change rate (h⁻¹).",
+          "surface_slave_13": "Optional external temperature sensor on an exterior wall or cold surface in {slave_13_name}.",
+          "volume_slave_14": "Room volume of {slave_14_name} in m³ for estimating the air change rate (h⁻¹).",
+          "surface_slave_14": "Optional external temperature sensor on an exterior wall or cold surface in {slave_14_name}.",
+          "volume_slave_15": "Room volume of {slave_15_name} in m³ for estimating the air change rate (h⁻¹).",
+          "surface_slave_15": "Optional external temperature sensor on an exterior wall or cold surface in {slave_15_name}.",
+          "volume_slave_16": "Room volume of {slave_16_name} in m³ for estimating the air change rate (h⁻¹).",
+          "surface_slave_16": "Optional external temperature sensor on an exterior wall or cold surface in {slave_16_name}."
         }
       },
       "dashboard_settings": {
@@ -249,6 +362,7 @@
     },
     "error": {
       "cannot_connect": "Failed to connect to the Meltem gateway.",
+      "invalid_planner_order": "Planner airflow targets must be in non-decreasing order (FL ≤ RL ≤ NL ≤ IL).",
       "no_devices_found": "No supported Meltem M-WRG units were found on the gateway. Make sure the units are already added and configured on the M-WRG-GW gateway via the Meltem app before rescanning."
     }
   },
@@ -305,6 +419,20 @@
       },
       "absolute_humidity_supply_air": {
         "name": "Absolute supply air humidity"
+      },
+      "dew_point_extract_air": {
+        "name": "Extract air dew point"
+      },
+      "mold_risk": {
+        "name": "Mold risk",
+        "state": {
+          "low": "Low",
+          "elevated": "Elevated",
+          "high": "High"
+        }
+      },
+      "air_change_rate": {
+        "name": "Air change rate"
       },
       "heat_recovery_efficiency": {
         "name": "Heat recovery efficiency"
@@ -395,6 +523,9 @@
       },
       "gateway_airflow_delta": {
         "name": "Total airflow balance"
+      },
+      "gateway_din_ventilation_coverage": {
+        "name": "DIN 1946-6 nominal ventilation coverage"
       },
       "gateway_heat_recovery_power": {
         "name": "Total heat recovery power"

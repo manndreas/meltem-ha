@@ -46,10 +46,14 @@ from .entity import (
     room_has_entity,
 )
 from .environment import (
+    MoldRiskAssessment,
+    room_air_change_rate,
+    room_dew_point,
     room_heat_loss_power,
     room_heat_recovery_efficiency,
     room_heat_recovery_efficiency_status,
     room_heat_recovery_power,
+    room_mold_risk,
 )
 from .gateway_connection import gateway_connection_from_data
 from .modbus_helpers import MeltemModbusError
@@ -66,6 +70,7 @@ from .thermal_energy import (
     MeltemHeatRecoveryEnergySensor,
 )
 from .units import GatewayAggregate, GatewayAggregateKey, gateway_aggregate
+from .ventilation_concept import VentilationConceptEvaluation
 
 _LOGGER = logging.getLogger(__name__)
 _SECONDS_PER_DAY: Final = 86_400
@@ -96,6 +101,31 @@ MODBUS_DEVICE_PATH_DESCRIPTION = SensorEntityDescription(
 APP_SETUP_CODE_DESCRIPTION = SensorEntityDescription(
     key="app_setup_code",
     entity_category=EntityCategory.DIAGNOSTIC,
+    entity_registry_enabled_default=False,
+)
+
+MOLD_RISK_DESCRIPTION = SensorEntityDescription(
+    key="mold_risk",
+    device_class=SensorDeviceClass.ENUM,
+    options=["low", "elevated", "high"],
+    state_class=None,
+    entity_category=EntityCategory.DIAGNOSTIC,
+    entity_registry_enabled_default=False,
+)
+
+AIR_CHANGE_RATE_DESCRIPTION = SensorEntityDescription(
+    key="air_change_rate",
+    native_unit_of_measurement="h⁻¹",
+    state_class=SensorStateClass.MEASUREMENT,
+    suggested_display_precision=2,
+    entity_registry_enabled_default=False,
+)
+
+GATEWAY_DIN_COVERAGE_DESCRIPTION = SensorEntityDescription(
+    key="gateway_din_ventilation_coverage",
+    native_unit_of_measurement=PERCENTAGE,
+    state_class=SensorStateClass.MEASUREMENT,
+    suggested_display_precision=0,
     entity_registry_enabled_default=False,
 )
 
@@ -390,6 +420,16 @@ SENSOR_DESCRIPTIONS: tuple[MeltemSensorDescription, ...] = (
         extra_read_groups=("temperature",),
     ),
     MeltemSensorDescription(
+        key="dew_point_extract_air",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        suggested_display_precision=1,
+        entity_registry_enabled_default=False,
+        extra_read_groups=("temperature",),
+        value_fn=room_dew_point,
+    ),
+    MeltemSensorDescription(
         key="heat_recovery_efficiency",
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
@@ -548,6 +588,8 @@ async def async_setup_entry(
         MeltemCumulativeGatewayDiagnosticSensor(coordinator, entry.entry_id, description)
         for description in CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS
     )
+    if gateway_has_entity(coordinator.rooms, GATEWAY_DIN_COVERAGE_DESCRIPTION.key):
+        entities.append(MeltemGatewayDinCoverageSensor(coordinator, entry.entry_id))
     async_add_entities(entities)
 
     def entities_of(room: RoomConfig) -> list[SensorEntity]:
@@ -561,6 +603,10 @@ async def async_setup_entry(
             for description in SENSOR_DESCRIPTIONS
             if room_has_entity(room, description.key)
         )
+        if room_has_entity(room, MOLD_RISK_DESCRIPTION.key):
+            room_entities.append(MeltemMoldRiskSensor(coordinator, room))
+        if room_has_entity(room, AIR_CHANGE_RATE_DESCRIPTION.key):
+            room_entities.append(MeltemAirChangeRateSensor(coordinator, room))
         room_entities.extend(
             MeltemHeatRecoveryEnergySensor(coordinator, room, description)
             for description in THERMAL_ENERGY_DESCRIPTIONS
@@ -867,3 +913,188 @@ class MeltemModbusDevicePathSensor(MeltemGatewayBaseEntity, SensorEntity):
     def __init__(self, entry: MeltemIntegrationConfigEntry) -> None:
         super().__init__(entry.entry_id, self.entity_description.key)
         self._attr_native_value = gateway_connection_from_data(entry.data).unique_id
+
+
+class MeltemMoldRiskSensor(MeltemEntity, SensorEntity):
+    """Expose indoor mold risk from extract air and optional surface temperature."""
+
+    entity_description = MOLD_RISK_DESCRIPTION
+    _extra_read_groups = ("temperature",)
+    _unrecorded_attributes = frozenset(
+        {
+            "dew_point_c",
+            "surface_relative_humidity",
+            "dew_point_margin_k",
+            "extract_air_moving",
+        }
+    )
+
+    def __init__(self, coordinator: MeltemDataUpdateCoordinator, room: RoomConfig) -> None:
+        super().__init__(coordinator, room, self.entity_description.key)
+        self._cached_assessment: MoldRiskAssessment | None = None
+        self._assessment_cached = False
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.coordinator.async_add_building_physics_listener(self._handle_physics_update)
+        )
+
+    @callback
+    def _handle_physics_update(self) -> None:
+        self.async_write_ha_state()
+
+    def _assessment(self) -> MoldRiskAssessment | None:
+        if self._assessment_cached:
+            return self._cached_assessment
+        return room_mold_risk(
+            self.room_state,
+            surface_temperature=self.coordinator.room_surface_temperature(self.room.key),
+        )
+
+    @callback
+    def _async_write_ha_state(self) -> None:
+        self._cached_assessment = room_mold_risk(
+            self.room_state,
+            surface_temperature=self.coordinator.room_surface_temperature(self.room.key),
+        )
+        self._assessment_cached = True
+        try:
+            super()._async_write_ha_state()
+        finally:
+            self._cached_assessment = None
+            self._assessment_cached = False
+
+    @property
+    def native_value(self) -> str | None:
+        assessment = self._assessment()
+        return assessment.level if assessment is not None else None
+
+    @property
+    def extra_state_attributes(self) -> Mapping[str, object] | None:
+        assessment = self._assessment()
+        if assessment is None:
+            return None
+        return {
+            "basis": assessment.basis,
+            "dew_point_c": round(assessment.dew_point_c, 1) + 0.0,
+            "surface_relative_humidity": (
+                round(assessment.surface_relative_humidity, 1) + 0.0
+                if assessment.surface_relative_humidity is not None
+                else None
+            ),
+            "dew_point_margin_k": (
+                round(assessment.dew_point_margin_k, 1) + 0.0
+                if assessment.dew_point_margin_k is not None
+                else None
+            ),
+            "extract_air_moving": assessment.extract_air_moving,
+        }
+
+
+class MeltemAirChangeRateSensor(MeltemEntity, SensorEntity):
+    """Expose estimated room air change rate when room volume is configured."""
+
+    entity_description = AIR_CHANGE_RATE_DESCRIPTION
+
+    def __init__(self, coordinator: MeltemDataUpdateCoordinator, room: RoomConfig) -> None:
+        super().__init__(coordinator, room, self.entity_description.key)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.coordinator.async_add_building_physics_listener(self._handle_physics_update)
+        )
+
+    @callback
+    def _handle_physics_update(self) -> None:
+        self.async_write_ha_state()
+
+    @property
+    def native_value(self) -> float | None:
+        return room_air_change_rate(
+            self.room_state,
+            self.coordinator.room_volume_m3(self.room.key),
+        )
+
+
+class MeltemGatewayDinCoverageSensor(MeltemGatewayEntity, SensorEntity):
+    """Expose whole-home DIN 1946-6 nominal ventilation coverage in percent."""
+
+    entity_description = GATEWAY_DIN_COVERAGE_DESCRIPTION
+    _unrecorded_attributes = frozenset(
+        {
+            "moisture_protection_m3h",
+            "reduced_m3h",
+            "nominal_m3h",
+            "intensive_m3h",
+            "moisture_protection_coverage_pct",
+            "current_airflow_m3h",
+            "below_moisture_protection_hours",
+        }
+    )
+
+    def __init__(self, coordinator: MeltemDataUpdateCoordinator, entry_id: str) -> None:
+        super().__init__(coordinator, entry_id, self.entity_description.key)
+        self._cached_evaluation: VentilationConceptEvaluation | None = None
+        self._evaluation_cached = False
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.coordinator.async_add_building_physics_listener(self._handle_physics_update)
+        )
+
+    @callback
+    def _handle_physics_update(self) -> None:
+        self.async_write_ha_state()
+
+    def _evaluation(self) -> VentilationConceptEvaluation | None:
+        if self._evaluation_cached:
+            return self._cached_evaluation
+        evaluation = self.coordinator.ventilation_concept_evaluation()
+        return evaluation if isinstance(evaluation, VentilationConceptEvaluation) else None
+
+    @callback
+    def _async_write_ha_state(self) -> None:
+        evaluation = self.coordinator.ventilation_concept_evaluation()
+        self._cached_evaluation = (
+            evaluation if isinstance(evaluation, VentilationConceptEvaluation) else None
+        )
+        self._evaluation_cached = True
+        try:
+            super()._async_write_ha_state()
+        finally:
+            self._cached_evaluation = None
+            self._evaluation_cached = False
+
+    @property
+    def native_value(self) -> float | None:
+        evaluation = self._evaluation()
+        return evaluation.nominal_coverage_pct if evaluation is not None else None
+
+    @property
+    def extra_state_attributes(self) -> Mapping[str, object] | None:
+        evaluation = self._evaluation()
+        if evaluation is None:
+            return None
+        targets = evaluation.targets
+        return {
+            "source": targets.source,
+            "level_reached": evaluation.level_reached,
+            "covers_moisture_protection": evaluation.covers_moisture_protection,
+            "covers_nominal": evaluation.covers_nominal,
+            "under_ventilation_hint": evaluation.under_ventilation_hint,
+            "area_outside_standard_range": targets.area_outside_standard_range,
+            "moisture_protection_m3h": targets.moisture_protection_m3h,
+            "reduced_m3h": targets.reduced_m3h,
+            "nominal_m3h": targets.nominal_m3h,
+            "intensive_m3h": targets.intensive_m3h,
+            "moisture_protection_coverage_pct": evaluation.moisture_protection_coverage_pct,
+            "current_airflow_m3h": evaluation.current_airflow_m3h,
+            "below_moisture_protection_hours": (
+                round(evaluation.below_moisture_protection_hours, 1) + 0.0
+                if evaluation.below_moisture_protection_hours is not None
+                else None
+            ),
+        }

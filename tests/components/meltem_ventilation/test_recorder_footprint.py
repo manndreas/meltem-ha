@@ -47,22 +47,31 @@ from custom_components.meltem_ventilation.number import (
 )
 from custom_components.meltem_ventilation.read_health import data_health_attributes
 from custom_components.meltem_ventilation.sensor import (
+    AIR_CHANGE_RATE_DESCRIPTION,
     APP_SETUP_CODE_DESCRIPTION,
     CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS,
     GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS,
+    GATEWAY_DIN_COVERAGE_DESCRIPTION,
     GATEWAY_SENSOR_DESCRIPTIONS,
     MODBUS_DEVICE_PATH_DESCRIPTION,
     MODBUS_SLAVE_ID_DESCRIPTION,
+    MOLD_RISK_DESCRIPTION,
     ROOM_DIAGNOSTIC_DESCRIPTIONS,
     SENSOR_DESCRIPTIONS,
     MeltemCumulativeGatewayDiagnosticSensor,
     MeltemGatewayAggregateSensor,
     MeltemGatewayDiagnosticSensor,
+    MeltemGatewayDinCoverageSensor,
+    MeltemMoldRiskSensor,
     MeltemSensorEntity,
 )
 from custom_components.meltem_ventilation.thermal_energy import (
     GATEWAY_THERMAL_ENERGY_DESCRIPTIONS,
     THERMAL_ENERGY_DESCRIPTIONS,
+)
+from custom_components.meltem_ventilation.ventilation_concept import (
+    DinVentilationTargets,
+    VentilationConceptEvaluation,
 )
 
 from .common import TEST_ENTRY_ID, mock_coordinator, patch_meltem_client, setup_meltem_entry
@@ -75,6 +84,8 @@ _ROOM_DESCRIPTIONS: dict[str, EntityDescription] = {
     desc.key: desc
     for desc in (
         *SENSOR_DESCRIPTIONS,
+        MOLD_RISK_DESCRIPTION,
+        AIR_CHANGE_RATE_DESCRIPTION,
         *THERMAL_ENERGY_DESCRIPTIONS,
         *ROOM_DIAGNOSTIC_DESCRIPTIONS,
         MODBUS_SLAVE_ID_DESCRIPTION,
@@ -92,6 +103,7 @@ _GATEWAY_DESCRIPTIONS: dict[str, EntityDescription] = {
         MODBUS_DEVICE_PATH_DESCRIPTION,
         *GATEWAY_SENSOR_DESCRIPTIONS,
         *GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS,
+        GATEWAY_DIN_COVERAGE_DESCRIPTION,
         *GATEWAY_THERMAL_ENERGY_DESCRIPTIONS,
         *CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS,
         GATEWAY_CONNECTIVITY_DESCRIPTION,
@@ -102,6 +114,8 @@ _ALL_SENSOR_DESCRIPTIONS: dict[str, SensorEntityDescription] = {
     desc.key: desc
     for desc in (
         *SENSOR_DESCRIPTIONS,
+        MOLD_RISK_DESCRIPTION,
+        AIR_CHANGE_RATE_DESCRIPTION,
         *THERMAL_ENERGY_DESCRIPTIONS,
         *ROOM_DIAGNOSTIC_DESCRIPTIONS,
         MODBUS_SLAVE_ID_DESCRIPTION,
@@ -109,6 +123,7 @@ _ALL_SENSOR_DESCRIPTIONS: dict[str, SensorEntityDescription] = {
         MODBUS_DEVICE_PATH_DESCRIPTION,
         *GATEWAY_SENSOR_DESCRIPTIONS,
         *GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS,
+        GATEWAY_DIN_COVERAGE_DESCRIPTION,
         *GATEWAY_THERMAL_ENERGY_DESCRIPTIONS,
         *CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS,
     )
@@ -117,16 +132,16 @@ _ALL_SENSOR_DESCRIPTIONS: dict[str, SensorEntityDescription] = {
 # Exact default-enabled and default-disabled entity counts per profile.
 # Updating these budgets requires an intentional review of recorder impact.
 _EXPECTED_PROFILE_COUNTS: dict[str, tuple[int, int]] = {
-    "s_plain": (15, 13),
-    "s_f": (26, 19),
-    "s_fc": (30, 19),
-    "ii_plain": (15, 13),
-    "ii_f": (26, 19),
-    "ii_fc": (30, 19),
-    "ii_fc_voc": (31, 21),
+    "s_plain": (15, 14),
+    "s_f": (26, 22),
+    "s_fc": (30, 22),
+    "ii_plain": (15, 14),
+    "ii_f": (26, 22),
+    "ii_fc": (30, 22),
+    "ii_fc_voc": (31, 24),
 }
-_EXPECTED_GATEWAY_COUNTS_PLAIN: tuple[int, int] = (5, 16)
-_EXPECTED_GATEWAY_COUNTS_WITH_HUMIDITY: tuple[int, int] = (5, 20)
+_EXPECTED_GATEWAY_COUNTS_PLAIN: tuple[int, int] = (5, 17)
+_EXPECTED_GATEWAY_COUNTS_WITH_HUMIDITY: tuple[int, int] = (5, 21)
 
 # 6-unit reference installation: 2x ii_plain, 2x ii_f, 2x ii_fc + gateway.
 _REFERENCE_SIX_UNIT_PROFILES: tuple[tuple[str, str, str, int], ...] = (
@@ -138,7 +153,7 @@ _REFERENCE_SIX_UNIT_PROFILES: tuple[tuple[str, str, str, int], ...] = (
     ("unit_6", "Bedroom", "ii_fc", 7),
 )
 _REFERENCE_SIX_UNIT_ENABLED_TOTAL = 147
-_REFERENCE_SIX_UNIT_DISABLED_TOTAL = 122
+_REFERENCE_SIX_UNIT_DISABLED_TOTAL = 137
 _ACTIVE_24H_STATE_WRITE_BUDGET = 6_500
 
 # High-churn or optional entities that must stay disabled by default.
@@ -146,6 +161,9 @@ _MUST_BE_DISABLED_BY_DEFAULT: frozenset[str] = frozenset(
     {
         "absolute_humidity_extract_air",
         "absolute_humidity_supply_air",
+        "dew_point_extract_air",
+        "mold_risk",
+        "air_change_rate",
         "heat_recovery_power",
         "heat_loss_power",
         "heat_recovery_energy",
@@ -175,6 +193,7 @@ _MUST_BE_DISABLED_BY_DEFAULT: frozenset[str] = frozenset(
         "gateway_response_time",
         "gateway_success_rate",
         "gateway_last_answer",
+        "gateway_din_ventilation_coverage",
         "gateway_heat_recovery_power",
         "gateway_heat_loss_power",
         "gateway_heat_recovery_energy",
@@ -440,6 +459,81 @@ class TestUnrecordedAttributesGuards:
         entity = MeltemSensorEntity(mock_coordinator(data={"unit_1": state}), room, desc)
         assert set(entity.extra_state_attributes or {}) == {"calculation_status"}
 
+    def test_mold_risk_excludes_high_churn_psychrometric_attributes(self) -> None:
+        room = RoomConfig(key="unit_1", name="Living Room", profile="ii_f", slave=2)
+        state = RoomState(
+            extract_air_temperature=21.0,
+            humidity_extract_air=60,
+            extract_air_flow=30,
+        )
+        coordinator = mock_coordinator(data={"unit_1": state})
+        coordinator.room_surface_temperature.return_value = 15.0
+        entity = MeltemMoldRiskSensor(coordinator, room)
+        attrs = dict(entity.extra_state_attributes or {})
+
+        assert set(attrs) == {
+            "basis",
+            "dew_point_c",
+            "surface_relative_humidity",
+            "dew_point_margin_k",
+            "extract_air_moving",
+        }
+        recorded = _recorded_attrs_for(
+            "sensor.meltem_unit_1_mold_risk",
+            str(entity.native_value),
+            attrs,
+            entity._unrecorded_attributes,
+        )
+        assert recorded == {"basis": "surface_temperature"}
+
+    def test_gateway_din_coverage_excludes_numeric_detail_attributes(self) -> None:
+        coordinator = mock_coordinator()
+        coordinator.ventilation_concept_evaluation.return_value = VentilationConceptEvaluation(
+            targets=DinVentilationTargets(
+                moisture_protection_m3h=31.8,
+                reduced_m3h=74.2,
+                nominal_m3h=106.0,
+                intensive_m3h=137.8,
+                source="din_formula",
+                area_outside_standard_range=False,
+            ),
+            current_airflow_m3h=80,
+            moisture_protection_coverage_pct=251.6,
+            nominal_coverage_pct=75.5,
+            level_reached="reduced",
+            covers_moisture_protection=True,
+            covers_nominal=False,
+            below_moisture_protection_hours=None,
+            under_ventilation_hint=False,
+        )
+        entity = MeltemGatewayDinCoverageSensor(coordinator, TEST_ENTRY_ID)
+        attrs = dict(entity.extra_state_attributes or {})
+
+        expected_unrecorded = {
+            "moisture_protection_m3h",
+            "reduced_m3h",
+            "nominal_m3h",
+            "intensive_m3h",
+            "moisture_protection_coverage_pct",
+            "current_airflow_m3h",
+            "below_moisture_protection_hours",
+        }
+        assert expected_unrecorded <= entity._unrecorded_attributes
+        recorded = _recorded_attrs_for(
+            "sensor.meltem_gateway_din_ventilation_coverage",
+            str(entity.native_value),
+            attrs,
+            entity._unrecorded_attributes,
+        )
+        assert set(recorded) == {
+            "source",
+            "level_reached",
+            "covers_moisture_protection",
+            "covers_nominal",
+            "under_ventilation_hint",
+            "area_outside_standard_range",
+        }
+
 
 # ---------------------------------------------------------------------------
 #  3. state_class invariants across all sensors
@@ -468,6 +562,7 @@ class TestSensorStateClassInvariants:
             "modbus_slave_id",
             "app_setup_code",
             "modbus_device_path",
+            "mold_risk",
         }
         measurement_keys = (
             set(_ALL_SENSOR_DESCRIPTIONS) - total_increasing_keys - non_statistical_keys

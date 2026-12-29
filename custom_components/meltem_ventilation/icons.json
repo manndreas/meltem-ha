@@ -97,6 +97,9 @@
       }
     },
     "sensor": {
+      "air_change_rate": {
+        "default": "mdi:weather-windy"
+      },
       "airflow_balance": {
         "default": "mdi:scale-balance"
       },
@@ -105,6 +108,9 @@
       },
       "days_until_filter_change": {
         "default": "mdi:calendar-clock"
+      },
+      "dew_point_extract_air": {
+        "default": "mdi:thermometer-water"
       },
       "extract_air_flow": {
         "default": "mdi:home-export-outline"
@@ -117,6 +123,9 @@
       },
       "gateway_connected_devices": {
         "default": "mdi:counter"
+      },
+      "gateway_din_ventilation_coverage": {
+        "default": "mdi:home-analytics"
       },
       "gateway_extract_air_flow": {
         "default": "mdi:home-export-outline"
@@ -177,6 +186,9 @@
       },
       "modbus_slave_id": {
         "default": "mdi:numeric"
+      },
+      "mold_risk": {
+        "default": "mdi:water-alert-outline"
       },
       "operating_hours": {
         "default": "mdi:fan-clock"

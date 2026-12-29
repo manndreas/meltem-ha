@@ -86,7 +86,10 @@ labeled **Linked** / **Split** switch chip, frost-protection guard on split
 writes, one-tap balance equalization, atomic `meltem_ventilation.set_airflow`
 writes, quick modes (`Low`, `Medium`, `High`), intensive override, zero-shift
 inline write confirmation and retry feedback, alerts, and clickable
-climate/air-quality chips.
+climate/air-quality chips (including extract-air dew point in humidity
+tooltips, calm orientation badges when estimated mold risk is `elevated` or
+`high`, and an optional room air change rate chip in `h⁻¹` whenever a room
+volume is configured).
 
 Supports three layouts: `full` (complete room controls for room detail views
 and standalone dashboards), `compact` (tighter spacing for multi-room grids),
@@ -122,7 +125,13 @@ recovery/loss chips (when enabled), an active cross-ventilation banner with
 one-tap return to balanced airflow or **Sensor control** (when sensor-capable
 units are configured), collapsible house alerts (opening native `more-info`
 dialogs on standalone dashboards, or jumping to room subviews when
-`room_navigation_enabled: true`), and aggregate pending/write-issue confirmation
+`room_navigation_enabled: true`), an optional collapsible **DIN 1946-6
+ventilation concept** disclosure (shown only when configured under
+**Configure** → **Building physics & ventilation concept**, displaying the
+reached ventilation level badge, coverage bar, 4-stage `FL` / `RL` / `NL` /
+`IL` target overview, per-room air change rate chips in `h⁻¹`, a sustained
+under-ventilation hint when airflow stays below moisture protection, and an
+orientation-only disclaimer), and aggregate pending/write-issue confirmation
 badges.
 
 The **All units** action row consolidates whole-house controls into 5 pills:
@@ -276,7 +285,9 @@ show_header: true
 Compact, de-noised live room-by-room comparison table showing one row per
 configured unit: room name, active mode chip (suppressing routine normal
 `Manual` pills so active modes and alerts stand out), native `m³/h` airflow,
-indoor temperature (`°C`), relative humidity (`%`), CO₂/VOC (`ppm`), HRV
+indoor temperature (`°C`), relative humidity (`%`, with extract-air dew point
+in the tooltip and a calm orientation indicator when estimated mold risk is
+`elevated` or `high`), CO₂/VOC (`ppm`), HRV
 efficiency (`%`), and dehumidification status icon, with one-tap drill-down to
 each room subview (when `room_navigation_enabled: true`) or `more-info`
 fallback on standalone dashboards. Automatically inserted into the **Climate**

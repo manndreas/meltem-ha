@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Final
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from ..coercion import is_finite_number, opt_str
+from ..coercion import is_finite_number, opt_finite_round, opt_int_or_none, opt_str
 from ..const import (
     LEVEL_SOURCE_PENDING,
     PRESET_MODE_INACTIVE,
@@ -19,6 +19,7 @@ from ..const import (
     profile_max_airflow,
 )
 from ..diagnostics import SecretTarget
+from ..environment import room_air_change_rate
 from ..i18n import normalize_language, t
 from ..models import (
     EMPTY_ROOM_STATE,
@@ -31,9 +32,13 @@ from ..models import (
 from ._widget_common import (
     WRITE_ISSUE_STATUSES,
     avg_outdoor_temp,
+    coordinator_room_volume,
+    coordinator_ventilation_concept_config,
+    coordinator_ventilation_concept_evaluation,
     detect_active_cross_ventilation,
     empty_cross_ventilation,
     entry_secret,
+    float_opt,
     latest_write_status,
     optional_house_thermal_power,
     optional_room_thermal_power,
@@ -58,6 +63,7 @@ from .schemas import (
     HouseUnitSummaryPayload,
     LevelSourceKind,
     RoomOverviewPayload,
+    VentilationConceptPayload,
     WriteStatusKind,
 )
 
@@ -73,6 +79,7 @@ _HOUSE_GATEWAY_ENTITY_KEYS: Final[tuple[str, ...]] = (
     "gateway_heat_recovery_energy",
     "gateway_heat_loss_power",
     "gateway_heat_loss_energy",
+    "gateway_din_ventilation_coverage",
 )
 
 _ROOM_OVERVIEW_ENTITY_KEYS: Final[tuple[str, ...]] = (
@@ -102,6 +109,9 @@ _ROOM_OVERVIEW_ENTITY_KEYS: Final[tuple[str, ...]] = (
     "absolute_humidity_extract_air",
     "absolute_humidity_supply_air",
     "dehumidification_possible",
+    "dew_point_extract_air",
+    "mold_risk",
+    "air_change_rate",
     "co2_extract_air",
     "voc_supply_air",
     "voc_extract_air",
@@ -257,6 +267,57 @@ def _gateway_offline_alert(lang: str, gw_entities: Mapping[str, str]) -> AlertIt
     }
 
 
+def _ventilation_concept_payload(
+    coordinator: MeltemDataUpdateCoordinator,
+    gw_entities: Mapping[str, str],
+) -> VentilationConceptPayload | None:
+    """Build the DIN 1946-6 ventilation concept payload when configured."""
+
+    evaluation = coordinator_ventilation_concept_evaluation(coordinator)
+    if evaluation is None:
+        return None
+    config = coordinator_ventilation_concept_config(coordinator)
+    targets = evaluation.targets
+    return {
+        "source": targets.source,
+        "living_area_m2": (
+            opt_finite_round(config.living_area_m2, 1) if config is not None else None
+        ),
+        "area_outside_standard_range": targets.area_outside_standard_range,
+        "moisture_protection_m3h": float_opt(targets.moisture_protection_m3h),
+        "reduced_m3h": float_opt(targets.reduced_m3h),
+        "nominal_m3h": float_opt(targets.nominal_m3h),
+        "intensive_m3h": float_opt(targets.intensive_m3h),
+        "current_airflow_m3h": opt_int_or_none(evaluation.current_airflow_m3h),
+        "moisture_protection_coverage_pct": opt_finite_round(
+            evaluation.moisture_protection_coverage_pct, 1
+        ),
+        "nominal_coverage_pct": opt_finite_round(evaluation.nominal_coverage_pct, 1),
+        "level_reached": evaluation.level_reached,
+        "covers_moisture_protection": evaluation.covers_moisture_protection,
+        "covers_nominal": evaluation.covers_nominal,
+        "below_moisture_protection_hours": opt_finite_round(
+            evaluation.below_moisture_protection_hours, 1
+        ),
+        "under_ventilation_hint": evaluation.under_ventilation_hint,
+        "entity_id": gw_entities.get("gateway_din_ventilation_coverage"),
+    }
+
+
+def _din_under_ventilation_alert(lang: str, gw_entities: Mapping[str, str]) -> AlertItemPayload:
+    """Build the calm sustained under-ventilation warning alert for house overview cards."""
+
+    return {
+        "code": "din_under_ventilation",
+        "severity": "warning",
+        "title": t(lang, "alerts.din_under_ventilation_title"),
+        "detail": t(lang, "alerts.din_under_ventilation_detail"),
+        "unit_key": None,
+        "entity_id": gw_entities.get("gateway_din_ventilation_coverage"),
+        "navigation_path": None,
+    }
+
+
 def _empty_house_overview(lang: str, now_iso: str) -> HouseOverviewPayload:
     """Return an empty house-overview payload when no loaded gateway is available."""
 
@@ -283,6 +344,7 @@ def _empty_house_overview(lang: str, now_iso: str) -> HouseOverviewPayload:
         "heat_recovery_energy_kwh": None,
         "heat_loss_power_w": None,
         "heat_loss_energy_kwh": None,
+        "ventilation_concept": None,
         "active_cross_ventilation": empty_cross_ventilation(),
         "gateway_entities": {},
         "alerts": [],
@@ -334,6 +396,14 @@ def _empty_room_overview(lang: str, now_iso: str, entry_id: str | None) -> RoomO
         "absolute_humidity_extract_air": None,
         "absolute_humidity_supply_air": None,
         "dehumidification_possible": None,
+        "dew_point_extract_air": None,
+        "mold_risk": None,
+        "mold_risk_basis": None,
+        "mold_risk_surface_rh": None,
+        "mold_risk_dew_point_margin_k": None,
+        "mold_risk_extract_air_moving": None,
+        "room_volume_m3": None,
+        "air_change_rate": None,
         "co2_extract_air": None,
         "voc_supply_air": None,
         "voc_extract_air": None,
@@ -431,11 +501,19 @@ def build_house_overview_response(
             write_issue_unit_count += 1
 
         filter_ok = ctrl.available and coordinator.read_group_available(room.key, "filter")
+        flow_ok = ctrl.available and coordinator.read_group_available(room.key, "flow")
         temp_ok = ctrl.available and coordinator.read_group_available(room.key, "temperature")
         if (outdoor_temp := _finite_outdoor_temperature(room, state, temp_ok=temp_ok)) is not None:
             outdoor_temps.append(outdoor_temp)
             if outdoor_temp_entity_id is None:
                 outdoor_temp_entity_id = room_entities.get("outdoor_air_temperature")
+
+        room_vol = coordinator_room_volume(coordinator, room.key)
+        unit_ach = (
+            opt_finite_round(room_air_change_rate(state, room_vol), 2)
+            if flow_ok and room_vol is not None
+            else None
+        )
 
         units.append(
             {
@@ -446,6 +524,7 @@ def build_house_overview_response(
                 "available": ctrl.available,
                 "supply_air_flow": ctrl.supply,
                 "extract_air_flow": ctrl.extract,
+                "air_change_rate": unit_ach,
                 "operation_mode": ctrl.operation_mode,
                 "operation_mode_entity_id": ctrl.operation_mode_entity_id,
                 "default_sensor_mode": ctrl.default_sensor_mode,
@@ -461,6 +540,10 @@ def build_house_overview_response(
             }
         )
         alerts.extend(unit_alerts(hass, coordinator, room, lang, entities=room_entities))
+
+    ventilation_concept = _ventilation_concept_payload(coordinator, gw_entities)
+    if ventilation_concept is not None and ventilation_concept["under_ventilation_hint"]:
+        alerts.append(_din_under_ventilation_alert(lang, gw_entities))
 
     # Stable severity sort keeps gateway_offline first and prioritizes errors across all rooms.
     alerts.sort(key=lambda alert: _ALERT_SEVERITY_RANK[alert["severity"]])
@@ -506,6 +589,7 @@ def build_house_overview_response(
             gw_entities.get("gateway_heat_loss_energy"),
             available=energy_available,
         ),
+        "ventilation_concept": ventilation_concept,
         "active_cross_ventilation": detect_active_cross_ventilation(
             (unit["name"], unit["supply_air_flow"], unit["extract_air_flow"]) for unit in units
         ),
@@ -565,6 +649,12 @@ def build_room_overview_response(
     )
     snap = room_climate_snapshot(coordinator, room, state, entities, available=available)
     thermal_ok = snap.temp_ok and snap.flow_ok
+    room_vol = coordinator_room_volume(coordinator, room.key)
+    room_ach = (
+        opt_finite_round(room_air_change_rate(state, room_vol), 2)
+        if snap.flow_ok and room_vol is not None
+        else None
+    )
 
     return {
         "found": True,
@@ -609,6 +699,14 @@ def build_room_overview_response(
         "absolute_humidity_extract_air": snap.absolute_humidity_extract_air,
         "absolute_humidity_supply_air": snap.absolute_humidity_supply_air,
         "dehumidification_possible": snap.dehumidification_possible,
+        "dew_point_extract_air": snap.dew_point_extract_air,
+        "mold_risk": snap.mold_risk,
+        "mold_risk_basis": snap.mold_risk_basis,
+        "mold_risk_surface_rh": snap.mold_risk_surface_rh,
+        "mold_risk_dew_point_margin_k": snap.mold_risk_dew_point_margin_k,
+        "mold_risk_extract_air_moving": snap.mold_risk_extract_air_moving,
+        "room_volume_m3": room_vol,
+        "air_change_rate": room_ach,
         "co2_extract_air": snap.co2_extract_air,
         "voc_supply_air": snap.voc_supply_air,
         "voc_extract_air": snap.voc_extract_air,

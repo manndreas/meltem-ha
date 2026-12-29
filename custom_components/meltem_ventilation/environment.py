@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+from dataclasses import dataclass
 from typing import Final, Literal
 
 from .coercion import is_finite_number
@@ -11,10 +12,22 @@ from .models import RoomState
 
 _LOGGER = logging.getLogger(__name__)
 
+# Magnus-Tetens saturation vapor pressure coefficients over water.
+_MAGNUS_A: Final = 17.67
+_MAGNUS_B: Final = 243.5
+
 # Standard volumetric heat capacity of air in Wh/(m³·K) per DIN V 18599 / EN 12792.
 VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K: Final = 0.34
 # Minimum indoor-to-outdoor temperature spread for a stable efficiency ratio.
 MIN_EFFICIENCY_DELTA_T_C: Final = 2.0
+
+# Mold risk thresholds for indoor extract air and optional cold-surface readings.
+MOLD_RISK_ELEVATED_RH: Final = 65.0
+MOLD_RISK_HIGH_RH: Final = 75.0
+MOLD_RISK_ELEVATED_SURFACE_RH: Final = 70.0
+MOLD_RISK_HIGH_SURFACE_RH: Final = 80.0
+MOLD_RISK_ELEVATED_DEW_MARGIN_K: Final = 4.0
+MOLD_RISK_HIGH_DEW_MARGIN_K: Final = 2.0
 
 type HeatRecoveryEfficiencyStatus = Literal[
     "ok",
@@ -22,6 +35,27 @@ type HeatRecoveryEfficiencyStatus = Literal[
     "fans_stopped",
     "temperature_spread_too_small",
 ]
+type MoldRiskLevel = Literal["low", "elevated", "high"]
+type MoldRiskBasis = Literal["extract_air", "surface_temperature"]
+
+
+@dataclass(frozen=True, slots=True)
+class MoldRiskAssessment:
+    """Indoor mold risk classification and supporting psychrometric metrics."""
+
+    level: MoldRiskLevel
+    basis: MoldRiskBasis
+    dew_point_c: float
+    surface_relative_humidity: float | None
+    dew_point_margin_k: float | None
+    extract_air_moving: bool | None
+
+
+def _magnus_exponent(temperature: float) -> float | None:
+    """Return the Magnus-Tetens exponent ``a * T / (b + T)`` when finite."""
+
+    exponent = _MAGNUS_A * temperature / (_MAGNUS_B + temperature)
+    return exponent if math.isfinite(exponent) else None
 
 
 def _validated_thermal_inputs(
@@ -75,12 +109,12 @@ def absolute_humidity(temperature: float | None, humidity: float | None) -> floa
     if (
         is_finite_number(temperature)
         and is_finite_number(humidity)
-        and temperature > -243.5
+        and temperature > -_MAGNUS_B
         and 0 <= humidity <= 100
     ):
         result = (
             6.112
-            * math.exp(17.67 * temperature / (temperature + 243.5))
+            * math.exp(_MAGNUS_A * temperature / (temperature + _MAGNUS_B))
             * humidity
             * 2.1674
             / (273.15 + temperature)
@@ -93,6 +127,143 @@ def absolute_humidity(temperature: float | None, humidity: float | None) -> floa
         humidity,
     )
     return None
+
+
+def dew_point(temperature: float | None, humidity: float | None) -> float | None:
+    """Estimate dew point temperature in °C from °C and relative humidity percent."""
+
+    if temperature is None or humidity is None:
+        return None
+    if (
+        is_finite_number(temperature)
+        and is_finite_number(humidity)
+        and temperature > -_MAGNUS_B
+        and 0 <= humidity <= 100
+    ):
+        if humidity == 0:
+            return None
+        exponent = _magnus_exponent(temperature)
+        if exponent is not None:
+            gamma = math.log(humidity / 100.0) + exponent
+            denominator = _MAGNUS_A - gamma
+            result = _MAGNUS_B * gamma / denominator if denominator > 0 else math.nan
+            if math.isfinite(result):
+                return result + 0.0
+    _LOGGER.warning(
+        "Cannot calculate dew point from temperature %s and humidity %s",
+        temperature,
+        humidity,
+    )
+    return None
+
+
+def surface_relative_humidity(
+    air_temperature: float | None,
+    air_humidity: float | None,
+    surface_temperature: float | None,
+) -> float | None:
+    """Estimate relative humidity in percent at a surface of temperature ``surface_temperature``."""
+
+    if not (
+        is_finite_number(air_temperature)
+        and is_finite_number(air_humidity)
+        and is_finite_number(surface_temperature)
+    ):
+        return None
+    if air_temperature <= -_MAGNUS_B or surface_temperature <= -_MAGNUS_B:
+        return None
+    if not 0 <= air_humidity <= 100:
+        return None
+    air_exp = _magnus_exponent(air_temperature)
+    surface_exp = _magnus_exponent(surface_temperature)
+    if air_exp is None or surface_exp is None:
+        return None
+    if air_humidity == 0:
+        return 0.0
+    try:
+        ratio = math.exp(air_exp - surface_exp)
+    except OverflowError:
+        return 100.0
+    return min(100.0, max(0.0, air_humidity * ratio)) + 0.0
+
+
+def _classify_mold_risk(
+    humidity: float,
+    *,
+    surface_rh: float | None = None,
+    dew_point_margin_k: float | None = None,
+) -> MoldRiskLevel:
+    if (
+        humidity >= MOLD_RISK_HIGH_RH
+        or (surface_rh is not None and surface_rh >= MOLD_RISK_HIGH_SURFACE_RH)
+        or (dew_point_margin_k is not None and dew_point_margin_k <= MOLD_RISK_HIGH_DEW_MARGIN_K)
+    ):
+        return "high"
+    if (
+        humidity >= MOLD_RISK_ELEVATED_RH
+        or (surface_rh is not None and surface_rh >= MOLD_RISK_ELEVATED_SURFACE_RH)
+        or (
+            dew_point_margin_k is not None and dew_point_margin_k <= MOLD_RISK_ELEVATED_DEW_MARGIN_K
+        )
+    ):
+        return "elevated"
+    return "low"
+
+
+def mold_risk(
+    temperature: float | None,
+    humidity: float | None,
+    *,
+    surface_temperature: float | None = None,
+    extract_air_moving: bool | None = None,
+) -> MoldRiskAssessment | None:
+    """Assess indoor mold risk from extract air and optional cold-surface temperature."""
+
+    dp = dew_point(temperature, humidity)
+    if dp is None or temperature is None or humidity is None:
+        return None
+    if is_finite_number(surface_temperature) and surface_temperature > -_MAGNUS_B:
+        surface_rh = surface_relative_humidity(temperature, humidity, surface_temperature)
+        margin = (surface_temperature - dp) + 0.0
+        return MoldRiskAssessment(
+            level=_classify_mold_risk(
+                humidity,
+                surface_rh=surface_rh,
+                dew_point_margin_k=margin,
+            ),
+            basis="surface_temperature",
+            dew_point_c=dp,
+            surface_relative_humidity=surface_rh,
+            dew_point_margin_k=margin,
+            extract_air_moving=extract_air_moving,
+        )
+    return MoldRiskAssessment(
+        level=_classify_mold_risk(humidity),
+        basis="extract_air",
+        dew_point_c=dp,
+        surface_relative_humidity=None,
+        dew_point_margin_k=None,
+        extract_air_moving=extract_air_moving,
+    )
+
+
+def air_change_rate(
+    supply_air_flow: int | None,
+    extract_air_flow: int | None,
+    room_volume_m3: float | None,
+) -> float | None:
+    """Estimate room air change rate in h⁻¹ from supply/extract airflow and room volume."""
+
+    if not (
+        is_finite_number(supply_air_flow)
+        and is_finite_number(extract_air_flow)
+        and is_finite_number(room_volume_m3)
+    ):
+        return None
+    if supply_air_flow < 0 or extract_air_flow < 0 or room_volume_m3 <= 0:
+        return None
+    rate = max(supply_air_flow, extract_air_flow) / room_volume_m3
+    return rate + 0.0 if math.isfinite(rate) else None
 
 
 def dehumidification_possible(
@@ -267,3 +438,33 @@ def room_heat_loss_power(state: RoomState) -> float | None:
     """Return sensible ventilation heat-loss power for one room in W."""
 
     return heat_loss_power(*_room_thermal_args(state))
+
+
+def room_dew_point(state: RoomState) -> float | None:
+    """Return the extract-air dew point in °C for one room state."""
+
+    return dew_point(state.extract_air_temperature, state.humidity_extract_air)
+
+
+def room_mold_risk(
+    state: RoomState,
+    *,
+    surface_temperature: float | None = None,
+) -> MoldRiskAssessment | None:
+    """Return the mold risk assessment for one room state."""
+
+    extract_air_moving = (
+        state.extract_air_flow > 0 if is_finite_number(state.extract_air_flow) else None
+    )
+    return mold_risk(
+        state.extract_air_temperature,
+        state.humidity_extract_air,
+        surface_temperature=surface_temperature,
+        extract_air_moving=extract_air_moving,
+    )
+
+
+def room_air_change_rate(state: RoomState, room_volume_m3: float | None) -> float | None:
+    """Return the estimated air change rate in h⁻¹ for one room state."""
+
+    return air_change_rate(state.supply_air_flow, state.extract_air_flow, room_volume_m3)
