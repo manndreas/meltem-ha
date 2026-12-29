@@ -18,7 +18,10 @@ export const CLIMATE_MATRIX_CARD_I18N = {
     "open_details": "{unit}: open {metric} details",
     "airflow_aria": "Supply {supply}, extract {extract}",
     "hrv_power_hint": "{power} W",
-    "dew_point_short": "Dew pt. {value}"
+    "dew_point_short": "Dew pt. {value}",
+    "dew_point_compact": "DP {value}",
+    "mold_risk_elevated_sr": "Elevated moisture",
+    "mold_risk_high_sr": "Mold risk"
   },
   "de": {
     "title": "Raumklima-Übersicht",
@@ -33,7 +36,10 @@ export const CLIMATE_MATRIX_CARD_I18N = {
     "open_details": "{unit}: Details zu {metric} öffnen",
     "airflow_aria": "Zuluft {supply}, Abluft {extract}",
     "hrv_power_hint": "{power} W",
-    "dew_point_short": "Taupunkt {value}"
+    "dew_point_short": "Taupunkt {value}",
+    "dew_point_compact": "TP {value}",
+    "mold_risk_elevated_sr": "Erhöhte Feuchte",
+    "mold_risk_high_sr": "Schimmelrisiko"
   }
 } as const;
 export type ClimateMatrixCardI18nKey = keyof typeof CLIMATE_MATRIX_CARD_I18N.en;

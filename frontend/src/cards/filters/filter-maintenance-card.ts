@@ -1,11 +1,14 @@
 /**
  * `custom:meltem-filter-maintenance-card` — Standalone resident-facing filter
  * replacement countdown, DIN 1946-6 half-year check reminders, heating-season
- * hints, maintenance history & admin logging, and curated Meltem reference
- * guide for Meltem Modbus.
+ * hints, detected filter-change history, and curated Meltem filters & shop
+ * reference guide for Meltem Modbus.
  */
 
+import "../../components/tooltip.ts";
+
 import { html, nothing, type PropertyDeclarations, type TemplateResult } from "lit";
+import { repeat } from "lit/directives/repeat.js";
 
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
@@ -21,12 +24,14 @@ import type {
   FilterPositionKind,
   FilterReferenceGuidePayload,
   FilterReferenceItemPayload,
+  UnitSeriesKind,
 } from "../../generated/ws_types.ts";
-import { formatInteger } from "../../shared/format.ts";
+import { formatInteger, formatPercent } from "../../shared/format.ts";
 import {
   MV_BUTTON_STYLES,
   MV_CARD_CHROME_STYLES,
   MV_CHIP_STYLES,
+  MV_SEGMENTED_STYLES,
   MV_TOKENS,
 } from "../../styles/tokens.ts";
 import { showToast } from "../../toast.ts";
@@ -51,8 +56,6 @@ import {
   tCard,
 } from "../shared.ts";
 import {
-  buildQuickArticleOptions,
-  type FilterFormValidationError,
   type FilterSummaryCounts,
   type FilterUrgencyKind,
   filterBadgeTone,
@@ -63,10 +66,9 @@ import {
   formatFilterChangeDate,
   formatOperatingHoursYears,
   hasMixedFilterProfiles,
-  MAX_ARTICLE_NUMBER_LENGTH,
-  MAX_NOTE_LENGTH,
+  isSafeMeltemShopUrl,
+  shortSeriesLabel,
   summarizeFilters,
-  validateFilterFormInput,
 } from "./filter-maintenance-logic.ts";
 import { FILTER_MAINTENANCE_CARD_STYLES } from "./filter-maintenance-styles.ts";
 
@@ -97,22 +99,10 @@ interface RowStatusSpec {
   readonly accessibleText: string;
 }
 
-interface UnitFormDraft {
-  readonly articleNumber: string;
-  readonly note: string;
-  readonly annotateLatest: boolean;
-}
-
-const _EMPTY_DRAFT: UnitFormDraft = {
-  articleNumber: "",
-  note: "",
-  annotateLatest: false,
-};
-
 const _WS_TYPE = "meltem_ventilation/filter_maintenance";
 const _WS_SUB_TYPE = "meltem_ventilation/subscribe_filter_maintenance";
 const _WS_ACK_CHECK_TYPE = "meltem_ventilation/acknowledge_filter_check";
-const _WS_LOG_CHANGE_TYPE = "meltem_ventilation/log_filter_change";
+const _DEFAULT_CHECK_THRESHOLD_DAYS = 182;
 
 const _POSITION_I18N: Readonly<Record<FilterPositionKind, FilterMaintenanceCardI18nKey>> = {
   outdoor: "guide_position_outdoor",
@@ -146,6 +136,19 @@ function _isFiniteDays(value: number | null | undefined): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+function _isCustomCheckThreshold(days: number | null | undefined): days is number {
+  return (
+    typeof days === "number" &&
+    Number.isFinite(days) &&
+    days > 0 &&
+    Math.round(days) !== _DEFAULT_CHECK_THRESHOLD_DAYS
+  );
+}
+
+function _sanitizeIdSegment(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_-]/g, "_");
+}
+
 export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
   FilterMaintenanceCardConfig,
   FilterMaintenancePayload
@@ -155,9 +158,10 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
   static override properties: PropertyDeclarations = {
     ...MeltemWidgetCard.properties,
     _ackBusyUnits: { state: true },
-    _formBusyUnits: { state: true },
-    _formDrafts: { state: true },
-    _actionError: { state: true },
+    _optimisticAckUnits: { state: true },
+    _openHistoryUnits: { state: true },
+    _rowErrors: { state: true },
+    _selectedGuideSeries: { state: true },
     _statusAnnouncement: { state: true },
   };
 
@@ -166,13 +170,15 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     MV_CARD_CHROME_STYLES,
     MV_CHIP_STYLES,
     MV_BUTTON_STYLES,
+    MV_SEGMENTED_STYLES,
     FILTER_MAINTENANCE_CARD_STYLES,
   ];
 
   declare private _ackBusyUnits: ReadonlySet<string>;
-  declare private _formBusyUnits: ReadonlySet<string>;
-  declare private _formDrafts: Readonly<Record<string, UnitFormDraft>>;
-  declare private _actionError: string | null;
+  declare private _optimisticAckUnits: ReadonlySet<string>;
+  declare private _openHistoryUnits: ReadonlySet<string>;
+  declare private _rowErrors: Readonly<Record<string, string>>;
+  declare private _selectedGuideSeries: UnitSeriesKind | null;
   declare private _statusAnnouncement: string;
 
   private readonly _instanceId = ++_cardInstanceSeq;
@@ -184,9 +190,10 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
       initialConfig: {},
     });
     this._ackBusyUnits = new Set();
-    this._formBusyUnits = new Set();
-    this._formDrafts = {};
-    this._actionError = null;
+    this._optimisticAckUnits = new Set();
+    this._openHistoryUnits = new Set();
+    this._rowErrors = {};
+    this._selectedGuideSeries = null;
     this._statusAnnouncement = "";
   }
 
@@ -216,31 +223,70 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     return buildEntityWatchKey(this._widget.hass?.states, ids);
   }
 
+  protected override _onPayload(payload: FilterMaintenancePayload): void {
+    const byKey = new Map(payload.filters.map((item) => [item.unit_key, item]));
+
+    if (this._optimisticAckUnits.size > 0) {
+      const nextAck = new Set(this._optimisticAckUnits);
+      let changed = false;
+      for (const unitKey of this._optimisticAckUnits) {
+        const item = byKey.get(unitKey);
+        if (!item || item.check_recommended === false || item.check_acknowledged === true) {
+          nextAck.delete(unitKey);
+          changed = true;
+        }
+      }
+      if (changed) {
+        this._optimisticAckUnits = nextAck;
+      }
+    }
+
+    if (this._openHistoryUnits.size > 0) {
+      const nextOpen = new Set<string>();
+      let changed = false;
+      for (const unitKey of this._openHistoryUnits) {
+        const item = byKey.get(unitKey);
+        if (item && item.history.length >= 2) {
+          nextOpen.add(unitKey);
+        } else {
+          changed = true;
+        }
+      }
+      if (changed) {
+        this._openHistoryUnits = nextOpen;
+      }
+    }
+
+    const errorKeys = Object.keys(this._rowErrors);
+    if (errorKeys.length > 0) {
+      let changed = false;
+      const nextErrors: Record<string, string> = {};
+      for (const key of errorKeys) {
+        if (byKey.has(key)) {
+          nextErrors[key] = this._rowErrors[key];
+        } else {
+          changed = true;
+        }
+      }
+      if (changed) {
+        this._rowErrors = nextErrors;
+      }
+    }
+
+    if (
+      this._selectedGuideSeries !== null &&
+      !findSeriesGuide(payload.reference_guides, this._selectedGuideSeries)
+    ) {
+      this._selectedGuideSeries = null;
+    }
+  }
+
   private _t(key: FilterMaintenanceCardI18nKey, vars?: Record<string, string | number>): string {
     return tCard(FILTER_MAINTENANCE_CARD_I18N, this._lang(), key, vars);
   }
 
   private _common(key: CommonUiI18nKey, vars?: Record<string, string | number>): string {
     return tCard(COMMON_UI_I18N, this._lang(), key, vars);
-  }
-
-  private _getDraft(unitKey: string): UnitFormDraft {
-    return Object.hasOwn(this._formDrafts, unitKey) ? this._formDrafts[unitKey] : _EMPTY_DRAFT;
-  }
-
-  private _updateDraft(unitKey: string, patch: Partial<UnitFormDraft>): void {
-    const current = this._getDraft(unitKey);
-    this._formDrafts = {
-      ...this._formDrafts,
-      [unitKey]: { ...current, ...patch },
-    };
-    if (this._actionError) {
-      this._actionError = null;
-    }
-  }
-
-  private _applyQuickArticle(unitKey: string, value: string): void {
-    this._updateDraft(unitKey, { articleNumber: value });
   }
 
   private _setAckBusy(unitKey: string, busy: boolean): void {
@@ -253,33 +299,65 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     this._ackBusyUnits = next;
   }
 
-  private _setFormBusy(unitKey: string, busy: boolean): void {
-    const next = new Set(this._formBusyUnits);
-    if (busy) {
-      next.add(unitKey);
-    } else {
-      next.delete(unitKey);
+  private _setRowError(unitKey: string, message: string | null): void {
+    if (message === null) {
+      if (!Object.hasOwn(this._rowErrors, unitKey)) return;
+      const next = { ...this._rowErrors };
+      delete next[unitKey];
+      this._rowErrors = next;
+      return;
     }
-    this._formBusyUnits = next;
+    this._rowErrors = {
+      ...this._rowErrors,
+      [unitKey]: message,
+    };
   }
 
-  private _guardImeKeydown = (ev: KeyboardEvent): void => {
-    if (ev.isComposing && ev.key === "Enter") {
-      ev.preventDefault();
+  private _toggleHistory(unitKey: string): void {
+    const next = new Set(this._openHistoryUnits);
+    if (next.has(unitKey)) {
+      next.delete(unitKey);
+    } else {
+      next.add(unitKey);
     }
-  };
+    this._openHistoryUnits = next;
+  }
 
-  private _validationErrorReason(code: FilterFormValidationError): string {
-    switch (code) {
-      case "article_too_long":
-        return `article_number <= ${MAX_ARTICLE_NUMBER_LENGTH}`;
-      case "article_invalid_chars":
-        return "article_number";
-      case "note_too_long":
-        return `note <= ${MAX_NOTE_LENGTH}`;
-      case "note_invalid_chars":
-        return "note";
+  private _selectGuideSeries(series: UnitSeriesKind): void {
+    if (this._selectedGuideSeries !== series) {
+      this._selectedGuideSeries = series;
     }
+  }
+
+  private _handleGuideTabKeydown(
+    ev: KeyboardEvent,
+    guides: readonly FilterReferenceGuidePayload[],
+    activeSeries: UnitSeriesKind,
+  ): void {
+    if (ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey || guides.length < 2) return;
+    const currentIdx = guides.findIndex((g) => g.series === activeSeries);
+    if (currentIdx < 0) return;
+
+    const isRtl = this.matches(":dir(rtl)");
+    let nextIdx: number | null = null;
+    if (ev.key === "ArrowRight") {
+      nextIdx = (currentIdx + (isRtl ? -1 : 1) + guides.length) % guides.length;
+    } else if (ev.key === "ArrowLeft") {
+      nextIdx = (currentIdx + (isRtl ? 1 : -1) + guides.length) % guides.length;
+    } else if (ev.key === "Home") {
+      nextIdx = 0;
+    } else if (ev.key === "End") {
+      nextIdx = guides.length - 1;
+    }
+    if (nextIdx === null) return;
+
+    ev.preventDefault();
+    const nextSeries = guides[nextIdx].series;
+    this._selectGuideSeries(nextSeries);
+    const tabId = `fm-${this._instanceId}-guide-tab-${nextSeries}`;
+    void this.updateComplete.then(() => {
+      this.shadowRoot?.getElementById(tabId)?.focus();
+    });
   }
 
   private async _handleAcknowledgeCheck(
@@ -289,13 +367,15 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     if (this._ackBusyUnits.has(item.unit_key)) return;
     const hass = this._widget.hass;
     if (typeof hass?.callWS !== "function") {
-      this._actionError = this._t("filter_form_error", {
+      const errorText = this._t("filter_check_ack_error", {
         reason: this._common("unavailable"),
       });
+      this._setRowError(item.unit_key, errorText);
+      showToast(errorText, { host: this, kind: "error" });
       return;
     }
 
-    this._actionError = null;
+    this._setRowError(item.unit_key, null);
     this._setAckBusy(item.unit_key, true);
     try {
       const msg: HassWebSocketMessage = {
@@ -308,6 +388,10 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
       await hass.callWS(msg);
       if (!this.isConnected) return;
 
+      const nextAck = new Set(this._optimisticAckUnits);
+      nextAck.add(item.unit_key);
+      this._optimisticAckUnits = nextAck;
+
       const unitName = item.name.trim() || item.unit_key;
       const toastText = this._t("filter_check_ack_toast", { unit: unitName });
       this._statusAnnouncement = toastText;
@@ -319,74 +403,12 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     } catch (err: unknown) {
       if (!this.isConnected) return;
       const reason = extractHaErrorMessage(err, undefined, this._lang());
-      this._actionError = this._t("filter_form_error", { reason });
+      const errorText = this._t("filter_check_ack_error", { reason });
+      this._setRowError(item.unit_key, errorText);
+      showToast(errorText, { host: this, kind: "error" });
     } finally {
       if (this.isConnected) {
         this._setAckBusy(item.unit_key, false);
-      }
-    }
-  }
-
-  private async _handleLogFormSubmit(
-    ev: SubmitEvent,
-    item: FilterMaintenanceItemPayload,
-    data: FilterMaintenancePayload,
-  ): Promise<void> {
-    ev.preventDefault();
-    if (this._formBusyUnits.has(item.unit_key)) return;
-
-    const draft = this._getDraft(item.unit_key);
-    const validated = validateFilterFormInput(draft.articleNumber, draft.note);
-    if (!validated.valid && validated.error) {
-      this._actionError = this._t("filter_form_error", {
-        reason: this._validationErrorReason(validated.error),
-      });
-      return;
-    }
-
-    const hass = this._widget.hass;
-    if (typeof hass?.callWS !== "function") {
-      this._actionError = this._t("filter_form_error", {
-        reason: this._common("unavailable"),
-      });
-      return;
-    }
-
-    this._actionError = null;
-    this._setFormBusy(item.unit_key, true);
-    try {
-      const msg: HassWebSocketMessage = {
-        type: _WS_LOG_CHANGE_TYPE,
-        unit: item.unit_key,
-        annotate_latest: Boolean(draft.annotateLatest && item.history.length > 0),
-      };
-      const entryId = data.entry_id?.trim();
-      if (entryId) msg.entry_id = entryId;
-      if (validated.articleNumber !== null) msg.article_number = validated.articleNumber;
-      if (validated.note !== null) msg.note = validated.note;
-
-      await hass.callWS(msg);
-      if (!this.isConnected) return;
-
-      this._formDrafts = {
-        ...this._formDrafts,
-        [item.unit_key]: _EMPTY_DRAFT,
-      };
-      const unitName = item.name.trim() || item.unit_key;
-      const toastText = this._t("filter_form_saved_toast", { unit: unitName });
-      this._statusAnnouncement = toastText;
-      showToast(toastText, { host: this, kind: "success" });
-
-      if (!this._widget.isSubscribed) {
-        void this._widget.refresh();
-      }
-    } catch (err: unknown) {
-      if (!this.isConnected) return;
-      const reason = extractHaErrorMessage(err, undefined, this._lang());
-      this._actionError = this._t("filter_form_error", { reason });
-    } finally {
-      if (this.isConnected) {
-        this._setFormBusy(item.unit_key, false);
       }
     }
   }
@@ -472,14 +494,14 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     });
     const estDate = formatEstimatedDueDate(item.days_until_filter_change, nowMs, lang);
     const dueDate = estDate ? this._t("filter_due_date", { date: estDate }) : null;
+    const fullText = dueDate ? `${baseStatus} · ${dueDate}` : baseStatus;
     if (urgency === "soon") {
-      const text = dueDate ? `${baseStatus} · ${dueDate}` : baseStatus;
-      return { primary: text, secondary: null, accessibleText: text };
+      return { primary: fullText, secondary: null, accessibleText: fullText };
     }
     return {
       primary: baseStatus,
       secondary: dueDate,
-      accessibleText: dueDate ? `${baseStatus} ${dueDate}` : baseStatus,
+      accessibleText: fullText,
     };
   }
 
@@ -519,7 +541,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     const readoutContent = isMuted
       ? html`<span class="fm-status-secondary">${status.primary}</span>`
       : status.secondary
-        ? html`<span class="fm-status-primary">${status.primary}</span> <span class="fm-status-secondary">${status.secondary}</span>`
+        ? html`<span class="fm-status-primary">${status.primary}</span><span class="fm-status-sep"> · </span><span class="fm-status-secondary">${status.secondary}</span>`
         : html`<span class="fm-status-primary">${status.primary}</span>`;
 
     if (targetEntity) {
@@ -540,8 +562,8 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     spec: HoursMetaSpec,
     unitLabel: string,
     lang: string,
-  ): TemplateResult | typeof nothing {
-    if (spec.hours === null) return nothing;
+  ): TemplateResult | null {
+    if (spec.hours === null) return null;
     const exactText = this._t(spec.exactKey, {
       [spec.exactVar]: formatInteger(spec.hours, lang),
     });
@@ -558,68 +580,87 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
           aria-label=${unitLabel ? `${unitLabel}: ${displayText}` : nothing}
           @click=${() => dispatchMoreInfo(this, entityId)}
         >
-          ${displayText}
+          <span class="fm-meta-link-text">${displayText}</span>
         </button>
       `;
     }
-    return html`<span title=${title}>${displayText}</span>`;
+    return html`<span class="fm-meta-static" title=${title}>${displayText}</span>`;
   }
 
   private _renderLastChangeMeta(
     item: FilterMaintenanceItemPayload,
     unitLabel: string,
     lang: string,
-  ): TemplateResult | typeof nothing {
+  ): TemplateResult | null {
     const formattedDate = formatFilterChangeDate(item.last_changed_at, lang);
-    if (!formattedDate) return nothing;
+    if (!formattedDate) return null;
     const dateText = this._t("filter_last_changed", { date: formattedDate });
-    const sourceText =
-      item.last_change_source === "manual"
-        ? this._t("filter_source_manual")
-        : item.last_change_source === "auto_detected"
-          ? this._t("filter_source_auto")
-          : "";
-    const article = item.last_change_article_number?.trim() || "";
     const entityId = _cleanEntityId(item.last_change_entity_id);
-    const fullText = [dateText, sourceText, article].filter(Boolean).join(" ");
-    const inner = html`
-      <span>${dateText}</span>
-      ${sourceText ? html`<span class="fm-source-tag">${sourceText}</span>` : nothing}
-      ${article ? html`<span class="fm-article-code">${article}</span>` : nothing}
-    `;
-
     if (entityId) {
       return html`
         <button
           type="button"
-          class="fm-meta-link fm-meta-last-change"
-          aria-label=${unitLabel ? `${unitLabel}: ${fullText}` : nothing}
+          class="fm-meta-link"
+          aria-label=${unitLabel ? `${unitLabel}: ${dateText}` : nothing}
           @click=${() => dispatchMoreInfo(this, entityId)}
         >
-          ${inner}
+          <span class="fm-meta-link-text">${dateText}</span>
         </button>
       `;
     }
-    return html`<span class="fm-meta-last-change">${inner}</span>`;
+    return html`<span class="fm-meta-static">${dateText}</span>`;
   }
 
-  private _renderCheckCallout(
+  private _renderHistoryEntry(entry: FilterHistoryEntryPayload, lang: string): TemplateResult {
+    const dateLabel = formatFilterChangeDate(entry.changed_at, lang) ?? entry.changed_at;
+    const hasJump =
+      _isFiniteDays(entry.previous_remaining_days) && _isFiniteDays(entry.new_remaining_days);
+    const jumpText = hasJump
+      ? this._t("filter_history_days_jump", {
+          prev: formatInteger(entry.previous_remaining_days, lang),
+          next: formatInteger(entry.new_remaining_days, lang),
+        })
+      : "";
+
+    return html`
+      <li class="fm-history-item">
+        <span class="fm-history-date">${dateLabel}</span>
+        ${jumpText ? html`<span class="fm-history-jump">${jumpText}</span>` : nothing}
+      </li>
+    `;
+  }
+
+  private _renderCheckStrip(
     item: FilterMaintenanceItemPayload,
     data: FilterMaintenancePayload,
+    lang: string,
   ): TemplateResult {
     const busy = this._ackBusyUnits.has(item.unit_key);
+    const isCustom = _isCustomCheckThreshold(data.check_threshold_days);
+    const labelText = isCustom
+      ? this._t("filter_check_custom_badge", {
+          days: formatInteger(data.check_threshold_days, lang),
+        })
+      : this._t("filter_check_badge");
+    const tipText = isCustom
+      ? this._t("filter_check_custom_hint", {
+          days: formatInteger(data.check_threshold_days, lang),
+        })
+      : this._t("filter_check_hint");
+
     return html`
-      <div class="fm-check-callout">
-        <div class="fm-check-callout-main">
+      <div class="fm-check-strip">
+        <div class="fm-check-strip-main">
           <ha-icon
-            class="fm-check-callout-icon"
-            icon="mdi:calendar-check-outline"
+            class="fm-check-strip-icon"
+            icon="mdi:information-outline"
             aria-hidden="true"
           ></ha-icon>
-          <div class="fm-check-callout-text">
-            <span class="fm-check-callout-title">${this._t("filter_check_badge")}</span>
-            <span class="fm-check-callout-hint">${this._t("filter_check_hint")}</span>
-          </div>
+          <span class="fm-check-strip-label">${labelText}</span>
+          <mv-tooltip
+            .text=${tipText}
+            .label=${this._t("filter_check_tooltip_aria")}
+          ></mv-tooltip>
         </div>
         ${
           data.can_manage
@@ -640,196 +681,9 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     `;
   }
 
-  private _renderHistoryEntry(entry: FilterHistoryEntryPayload, lang: string): TemplateResult {
-    const dateLabel = formatFilterChangeDate(entry.changed_at, lang) ?? entry.changed_at;
-    const sourceText =
-      entry.source === "manual" ? this._t("filter_source_manual") : this._t("filter_source_auto");
-    const hasJump =
-      _isFiniteDays(entry.previous_remaining_days) && _isFiniteDays(entry.new_remaining_days);
-    const jumpText = hasJump
-      ? this._t("filter_history_days_jump", {
-          prev: formatInteger(entry.previous_remaining_days, lang),
-          next: formatInteger(entry.new_remaining_days, lang),
-        })
-      : "";
-    const article = entry.article_number?.trim() || "";
-    const note = entry.note?.trim() || "";
-
-    return html`
-      <li class="fm-history-item">
-        <div class="fm-history-item-head">
-          <span class="fm-history-date">${dateLabel}</span>
-          <span class="fm-source-tag">${sourceText}</span>
-          ${jumpText ? html`<span class="fm-history-jump">${jumpText}</span>` : nothing}
-          ${article ? html`<span class="fm-article-code">${article}</span>` : nothing}
-        </div>
-        ${note ? html`<p class="fm-history-note">${note}</p>` : nothing}
-      </li>
-    `;
-  }
-
-  private _renderRowHistory(
-    item: FilterMaintenanceItemPayload,
-    data: FilterMaintenancePayload,
-    rowIndex: number,
-    lang: string,
-  ): TemplateResult | typeof nothing {
-    if (item.history.length === 0 && !data.can_manage) return nothing;
-    const summaryLabel =
-      item.history.length > 0
-        ? this._t("filter_history_toggle", { count: item.history.length })
-        : this._t("filter_history_toggle_empty");
-    const draft = this._getDraft(item.unit_key);
-    const formBusy = this._formBusyUnits.has(item.unit_key);
-    const idPrefix = `fm-${this._instanceId}-${rowIndex}`;
-    const headingId = `${idPrefix}-log-heading`;
-    const articleId = `${idPrefix}-article`;
-    const noteId = `${idPrefix}-note`;
-    const annotateId = `${idPrefix}-annotate`;
-    const quickOptions = buildQuickArticleOptions(
-      findSeriesGuide(data.reference_guides, item.series),
-    );
-
-    return html`
-      <details class="fm-row-history">
-        <summary class="fm-row-history-summary">${summaryLabel}</summary>
-        <div class="fm-row-history-body">
-          ${
-            item.history.length > 0
-              ? html`
-                  <ul class="fm-history-list">
-                    ${item.history.map((entry) => this._renderHistoryEntry(entry, lang))}
-                  </ul>
-                `
-              : html`<p class="fm-history-empty">${this._t("filter_history_empty")}</p>`
-          }
-          ${
-            data.can_manage
-              ? html`
-                  <form
-                    class="fm-log-form"
-                    aria-labelledby=${headingId}
-                    @submit=${(ev: SubmitEvent) => void this._handleLogFormSubmit(ev, item, data)}
-                  >
-                    <div id=${headingId} class="fm-log-form-heading">
-                      ${this._t("filter_log_change_heading")}
-                    </div>
-                    ${
-                      quickOptions.length > 0
-                        ? html`
-                            <div class="fm-quick-articles">
-                              ${quickOptions.map(
-                                (opt) => html`
-                                  <button
-                                    type="button"
-                                    class="mv-btn-secondary fm-quick-article-btn"
-                                    ?disabled=${formBusy}
-                                    @click=${() => this._applyQuickArticle(item.unit_key, opt.value)}
-                                  >
-                                    <span>${
-                                      opt.isKit
-                                        ? this._t("filter_quick_kit_label", { articles: opt.value })
-                                        : opt.label
-                                    }</span>
-                                  </button>
-                                `,
-                              )}
-                            </div>
-                          `
-                        : nothing
-                    }
-                    <div class="fm-form-field">
-                      <label class="fm-form-label" for=${articleId}>
-                        ${this._t("filter_form_article_label")}
-                      </label>
-                      <input
-                        class="fm-form-input"
-                        type="text"
-                        id=${articleId}
-                        name="article_number"
-                        maxlength=${MAX_ARTICLE_NUMBER_LENGTH}
-                        autocorrect="off"
-                        autocapitalize="none"
-                        spellcheck="false"
-                        enterkeyhint="next"
-                        placeholder=${this._t("filter_form_article_placeholder")}
-                        .value=${draft.articleNumber}
-                        ?disabled=${formBusy}
-                        @input=${(ev: Event) => {
-                          const el = ev.currentTarget as HTMLInputElement;
-                          this._updateDraft(item.unit_key, { articleNumber: el.value });
-                        }}
-                        @keydown=${this._guardImeKeydown}
-                      />
-                    </div>
-                    <div class="fm-form-field">
-                      <label class="fm-form-label" for=${noteId}>
-                        ${this._t("filter_form_note_label")}
-                      </label>
-                      <input
-                        class="fm-form-input"
-                        type="text"
-                        id=${noteId}
-                        name="note"
-                        maxlength=${MAX_NOTE_LENGTH}
-                        enterkeyhint="done"
-                        placeholder=${this._t("filter_form_note_placeholder")}
-                        .value=${draft.note}
-                        ?disabled=${formBusy}
-                        @input=${(ev: Event) => {
-                          const el = ev.currentTarget as HTMLInputElement;
-                          this._updateDraft(item.unit_key, { note: el.value });
-                        }}
-                        @keydown=${this._guardImeKeydown}
-                      />
-                    </div>
-                    ${
-                      item.history.length > 0
-                        ? html`
-                            <div class="fm-form-checkbox-row">
-                              <input
-                                class="fm-form-checkbox"
-                                type="checkbox"
-                                id=${annotateId}
-                                name="annotate_latest"
-                                .checked=${draft.annotateLatest}
-                                ?disabled=${formBusy}
-                                @change=${(ev: Event) => {
-                                  const el = ev.currentTarget as HTMLInputElement;
-                                  this._updateDraft(item.unit_key, { annotateLatest: el.checked });
-                                }}
-                              />
-                              <label class="fm-form-checkbox-label" for=${annotateId}>
-                                ${this._t("filter_annotate_latest_toggle")}
-                              </label>
-                            </div>
-                          `
-                        : nothing
-                    }
-                    <div class="fm-form-actions">
-                      <button
-                        type="submit"
-                        class="mv-btn-primary fm-form-submit"
-                        ?disabled=${formBusy}
-                      >
-                        <span>${
-                          formBusy ? this._t("filter_form_saving") : this._t("filter_form_save")
-                        }</span>
-                      </button>
-                    </div>
-                  </form>
-                `
-              : nothing
-          }
-        </div>
-      </details>
-    `;
-  }
-
   private _renderFilterRow(
     item: FilterMaintenanceItemPayload,
     data: FilterMaintenancePayload,
-    rowIndex: number,
     nowMs: number,
     showProfile: boolean,
   ): TemplateResult {
@@ -845,22 +699,71 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     const fallbackNameEntity = targetEntity ?? opEntityId ?? fanEntityId;
     const opHours = _finiteNonNegativeHours(item.operating_hours);
     const fanHours = _finiteNonNegativeHours(item.fan_motor_hours);
-    const lastChangeMeta = this._renderLastChangeMeta(item, item.name.trim(), lang);
-    const showCheckedBadge =
-      item.check_acknowledged === true && item.check_recommended === false && urgency !== "due";
-    const hasMeta =
-      opHours !== null || fanHours !== null || lastChangeMeta !== nothing || showCheckedBadge;
-    const showCheckCallout = item.check_recommended === true && urgency !== "due";
-    const showHeatingTip = item.heating_season_hint === true && urgency !== "due";
-    const canNav = canNavigateRoom(item.navigation_path, this._config.room_navigation_enabled);
     const unitLabel = item.name.trim();
-    const profileLabel = showProfile ? item.profile_label.trim() : "";
-    const nameText = html`
-      <span class="fm-filter-name-text">
-        <span>${item.name}</span>
-        ${profileLabel ? html`<span class="fm-profile-tag">${profileLabel}</span>` : nothing}
-      </span>
-    `;
+    const profileLabel = showProfile ? shortSeriesLabel(item) : "";
+
+    const isOptimisticallyAcked = this._optimisticAckUnits.has(item.unit_key);
+    const isAcknowledged = item.check_acknowledged === true || isOptimisticallyAcked;
+    const showCheckStrip =
+      item.check_recommended === true && !isOptimisticallyAcked && urgency !== "due";
+    const showCheckedBadge = isAcknowledged && !showCheckStrip && urgency !== "due";
+    const showHeatingTip = item.heating_season_hint === true && urgency !== "due";
+
+    const textMetaNodes: TemplateResult[] = [];
+    if (profileLabel) {
+      textMetaNodes.push(html`<span class="fm-profile-tag">${profileLabel}</span>`);
+    }
+    const opMeta = this._renderHoursMeta(
+      {
+        hours: opHours,
+        entityId: opEntityId,
+        exactKey: "filter_hours",
+        exactVar: "op",
+        yearsKey: "filter_hours_years",
+      },
+      unitLabel,
+      lang,
+    );
+    if (opMeta) textMetaNodes.push(opMeta);
+    const fanMeta = this._renderHoursMeta(
+      {
+        hours: fanHours,
+        entityId: fanEntityId,
+        exactKey: "filter_motor_hours",
+        exactVar: "fan",
+        yearsKey: "filter_motor_hours_years",
+      },
+      unitLabel,
+      lang,
+    );
+    if (fanMeta) textMetaNodes.push(fanMeta);
+    const lastChangeMeta = this._renderLastChangeMeta(item, unitLabel, lang);
+    if (lastChangeMeta) textMetaNodes.push(lastChangeMeta);
+
+    const showHistoryToggle = item.history.length >= 2;
+    const isHistoryOpen = showHistoryToggle && this._openHistoryUnits.has(item.unit_key);
+    const historyPanelId = `fm-${this._instanceId}-hist-${_sanitizeIdSegment(item.unit_key)}`;
+    const hasMetaRow = textMetaNodes.length > 0 || showCheckedBadge || showHistoryToggle;
+
+    const canNav = canNavigateRoom(item.navigation_path, this._config.room_navigation_enabled);
+    const nameText = html`<span class="fm-filter-name-text">${item.name}</span>`;
+    const barAriaLabel = unitLabel
+      ? pct !== null
+        ? this._t("filter_bar_aria", { unit: unitLabel, pct: formatPercent(pct, 0, lang) })
+        : `${unitLabel}: ${this._t("title")}`
+      : this._t("title");
+
+    const rowError = Object.hasOwn(this._rowErrors, item.unit_key)
+      ? this._rowErrors[item.unit_key]
+      : null;
+    const rowErrorContent = rowError
+      ? renderDismissibleErrorBox(
+          rowError,
+          this._common("close"),
+          () => this._setRowError(item.unit_key, null),
+          null,
+        )
+      : nothing;
 
     return html`
       <div class="fm-filter-row" role="listitem">
@@ -907,44 +810,47 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
           aria-valuemax="100"
           aria-valuenow=${pct ?? nothing}
           aria-valuetext=${status.accessibleText}
-          aria-label=${unitLabel ? this._t("filter_bar_aria", { unit: unitLabel }) : this._t("title")}
+          aria-label=${barAriaLabel}
         >
           <div class="fm-bar-fill ${urgency}" style="width: ${pct ?? 0}%"></div>
         </div>
         ${
-          hasMeta
+          hasMetaRow
             ? html`
-                <div class="fm-filter-meta">
-                  ${this._renderHoursMeta(
-                    {
-                      hours: opHours,
-                      entityId: opEntityId,
-                      exactKey: "filter_hours",
-                      exactVar: "op",
-                      yearsKey: "filter_hours_years",
-                    },
-                    unitLabel,
-                    lang,
-                  )}
-                  ${this._renderHoursMeta(
-                    {
-                      hours: fanHours,
-                      entityId: fanEntityId,
-                      exactKey: "filter_motor_hours",
-                      exactVar: "fan",
-                      yearsKey: "filter_motor_hours_years",
-                    },
-                    unitLabel,
-                    lang,
-                  )}
-                  ${lastChangeMeta}
+                <div class="fm-meta-row">
+                  <div class="fm-meta-items">
+                    ${textMetaNodes.map(
+                      (node, idx) =>
+                        html`${idx > 0 ? html`<span class="fm-meta-sep" aria-hidden="true">·</span>` : nothing}${node}`,
+                    )}
+                    ${
+                      showCheckedBadge
+                        ? html`
+                            <span class="mv-chip is-compact is-ok fm-checked-pill">
+                              <ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>
+                              <span>${this._t("filter_check_acknowledged")}</span>
+                            </span>
+                          `
+                        : nothing
+                    }
+                  </div>
                   ${
-                    showCheckedBadge
+                    showHistoryToggle
                       ? html`
-                          <span class="fm-checked-badge">
-                            <ha-icon icon="mdi:check-circle-outline" aria-hidden="true"></ha-icon>
-                            <span>${this._t("filter_check_acknowledged")}</span>
-                          </span>
+                          <button
+                            type="button"
+                            class="fm-history-toggle"
+                            aria-expanded=${isHistoryOpen ? "true" : "false"}
+                            aria-controls=${historyPanelId}
+                            @click=${() => this._toggleHistory(item.unit_key)}
+                          >
+                            <span>${this._t("filter_history_toggle", { count: item.history.length })}</span>
+                            <ha-icon
+                              class=${isHistoryOpen ? "fm-history-chevron is-open" : "fm-history-chevron"}
+                              icon="mdi:chevron-down"
+                              aria-hidden="true"
+                            ></ha-icon>
+                          </button>
                         `
                       : nothing
                   }
@@ -952,18 +858,35 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
               `
             : nothing
         }
-        ${showCheckCallout ? this._renderCheckCallout(item, data) : nothing}
         ${
-          showHeatingTip
+          isHistoryOpen
             ? html`
-                <div class="fm-season-tip">
-                  <ha-icon icon="mdi:weather-sunset" aria-hidden="true"></ha-icon>
-                  <span>${this._t("filter_heating_season_hint")}</span>
+                <div id=${historyPanelId} class="fm-history-panel">
+                  <div class="fm-history-heading">${this._t("filter_history_heading")}</div>
+                  <ul class="fm-history-list">
+                    ${item.history.map((entry) => this._renderHistoryEntry(entry, lang))}
+                  </ul>
                 </div>
               `
             : nothing
         }
-        ${this._renderRowHistory(item, data, rowIndex, lang)}
+        ${showCheckStrip ? this._renderCheckStrip(item, data, lang) : nothing}
+        ${renderLiveRegion({
+          content: rowErrorContent,
+          role: "alert",
+          politeness: "assertive",
+          extraClass: "fm-row-error",
+        })}
+        ${
+          showHeatingTip
+            ? html`
+                <p class="fm-season-tip">
+                  <ha-icon icon="mdi:weather-sunset" aria-hidden="true"></ha-icon>
+                  <span>${this._t("filter_heating_season_hint")}</span>
+                </p>
+              `
+            : nothing
+        }
       </div>
     `;
   }
@@ -975,60 +898,60 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
       flt.end_disc_color === "turquoise" || flt.end_disc_color === "yellow"
         ? flt.end_disc_color
         : null;
-    const discLabel =
+    const discColorLabel =
       discColor === "turquoise"
         ? this._t("guide_disc_turquoise")
         : discColor === "yellow"
           ? this._t("guide_disc_yellow")
           : "";
+    const safeShopUrl = isSafeMeltemShopUrl(flt.shop_url) ? flt.shop_url.trim() : null;
+    const articleAria = `${this._t("guide_article_shop_aria", { article: flt.article_number })} (${this._common("opens_in_new_tab")})`;
 
     return html`
       <li class="fm-ref-filter-item">
         <div class="fm-ref-filter-head">
-          <span class="fm-article-code">${flt.article_number}</span>
-          <span class="fm-ref-filter-type">${flt.filter_type}</span>
-          <span class="fm-ref-filter-class">${flt.filter_class}</span>
-          <span class="fm-ref-tag">${positionLabel}</span>
-          <span class=${flt.standard ? "fm-ref-badge is-standard" : "fm-ref-badge"}>
-            ${flt.standard ? this._t("guide_standard_badge") : this._t("guide_optional_badge")}
+          <span class="fm-ref-filter-lead">
+            ${
+              safeShopUrl
+                ? html`
+                    <a
+                      class="fm-article-link"
+                      href=${safeShopUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label=${articleAria}
+                    >
+                      <code>${flt.article_number}</code>
+                      <ha-icon
+                        class="fm-article-link-icon"
+                        icon="mdi:open-in-new"
+                        aria-hidden="true"
+                      ></ha-icon>
+                    </a>
+                  `
+                : html`<code class="fm-article-code">${flt.article_number}</code>`
+            }
+            <span class="fm-ref-filter-type">${flt.filter_type}</span>
+            <span class=${flt.standard ? "fm-ref-badge is-standard" : "fm-ref-badge"}>
+              ${flt.standard ? this._t("guide_standard_badge") : this._t("guide_optional_badge")}
+            </span>
           </span>
+          <span class="fm-ref-pos">${positionLabel}</span>
+        </div>
+        <div class="fm-ref-filter-sub">
+          <span class="fm-ref-filter-detail">${flt.filter_class} · ${noteLabel}</span>
           ${
             discColor
               ? html`
-                  <span class="fm-disc-indicator">
+                  <span class="fm-disc-badge">
                     <span class="fm-disc-dot is-${discColor}" aria-hidden="true"></span>
-                    <span>${discLabel}</span>
+                    <span>${this._t("guide_disc_label", { color: discColorLabel })}</span>
                   </span>
                 `
               : nothing
           }
         </div>
-        <span class="fm-ref-filter-note">${noteLabel}</span>
       </li>
-    `;
-  }
-
-  private _renderSeriesGuide(guide: FilterReferenceGuidePayload): TemplateResult {
-    return html`
-      <div class="fm-guide-section">
-        <div class="fm-guide-subheading">
-          ${this._t("guide_filters_heading", { series: guide.series_label })}
-        </div>
-        <ul class="fm-guide-bullets">
-          ${guide.flaps_block_when_powered ? html`<li>${this._t("guide_safety_flaps_s")}</li>` : nothing}
-          <li>
-            ${this._t(guide.heat_exchanger_vacuum_allowed ? "guide_plan_a_ii" : "guide_plan_a_s")}
-          </li>
-          ${
-            guide.legacy_soiling_monitor_possible
-              ? html`<li>${this._t("guide_legacy_soiling_s")}</li>`
-              : nothing
-          }
-        </ul>
-        <ul class="fm-ref-filter-list">
-          ${guide.filters.map((flt) => this._renderReferenceFilterItem(flt))}
-        </ul>
-      </div>
     `;
   }
 
@@ -1036,32 +959,145 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     guides: readonly FilterReferenceGuidePayload[],
   ): TemplateResult | typeof nothing {
     if (guides.length === 0) return nothing;
+    const activeGuide = findSeriesGuide(guides, this._selectedGuideSeries) ?? guides[0];
+    const hasMultiple = guides.length > 1;
+    const guidePanelId = `fm-${this._instanceId}-guide-panel`;
+    const activeTabId = `fm-${this._instanceId}-guide-tab-${activeGuide.series}`;
+    const safeSeriesShopUrl = isSafeMeltemShopUrl(activeGuide.shop_url)
+      ? activeGuide.shop_url.trim()
+      : null;
+    const kitArticles = activeGuide.recommended_kit_articles.trim();
+    const hasAnyArticleLink = activeGuide.filters.some((f) => isSafeMeltemShopUrl(f.shop_url));
+
     return html`
-      <details class="fm-guide-disclosure">
-        <summary class="fm-guide-summary">
-          <span class="fm-guide-summary-start">
-            <ha-icon
-              class="fm-guide-icon"
-              icon="mdi:book-open-variant-outline"
-              aria-hidden="true"
-            ></ha-icon>
-            <span>${this._t("guide_toggle_title")}</span>
-          </span>
-        </summary>
-        <div class="fm-guide-body">
-          <div class="fm-guide-section">
-            <div class="fm-guide-subheading">${this._t("guide_intervals_heading")}</div>
-            <ul class="fm-guide-bullets">
-              <li>${this._t("guide_interval_din")}</li>
-              <li>${this._t("guide_interval_max")}</li>
-              <li>${this._t("guide_interval_both")}</li>
-              <li>${this._t("guide_no_cleaning")}</li>
-              <li>${this._t("guide_safety_mains")}</li>
-            </ul>
+      <div class="fm-guide-wrap">
+        <details class="fm-guide-disclosure">
+          <summary class="fm-guide-summary">
+            <span class="fm-guide-summary-start">
+              <ha-icon
+                class="fm-guide-icon"
+                icon="mdi:book-open-variant-outline"
+                aria-hidden="true"
+              ></ha-icon>
+              <span>${this._t("guide_toggle_title")}</span>
+            </span>
+          </summary>
+          <div class="fm-guide-body">
+            <div class="fm-guide-topbar">
+              ${
+                hasMultiple
+                  ? html`
+                      <div
+                        class="mv-segmented fm-guide-tabs"
+                        role="tablist"
+                        aria-label=${this._t("guide_series_tabs_aria")}
+                        @keydown=${(ev: KeyboardEvent) =>
+                          this._handleGuideTabKeydown(ev, guides, activeGuide.series)}
+                      >
+                        ${guides.map((g) => {
+                          const selected = g.series === activeGuide.series;
+                          return html`
+                            <button
+                              type="button"
+                              role="tab"
+                              id=${`fm-${this._instanceId}-guide-tab-${g.series}`}
+                              class="mv-seg-btn fm-guide-tab"
+                              aria-selected=${selected ? "true" : "false"}
+                              aria-controls=${guidePanelId}
+                              tabindex=${selected ? "0" : "-1"}
+                              @click=${() => this._selectGuideSeries(g.series)}
+                            >
+                              <span>${g.series_label}</span>
+                            </button>
+                          `;
+                        })}
+                      </div>
+                    `
+                  : html`
+                      <div class="fm-guide-subheading">
+                        ${this._t("guide_filters_heading", { series: activeGuide.series_label })}
+                      </div>
+                    `
+              }
+              ${
+                safeSeriesShopUrl
+                  ? html`
+                      <a
+                        class="fm-shop-link"
+                        href=${safeSeriesShopUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <span>${this._t("guide_shop_series_link", { series: activeGuide.series_label })}</span>
+                        <span class="mv-sr-only"> (${this._common("opens_in_new_tab")})</span>
+                        <ha-icon
+                          class="fm-shop-link-icon"
+                          icon="mdi:open-in-new"
+                          aria-hidden="true"
+                        ></ha-icon>
+                      </a>
+                    `
+                  : nothing
+              }
+            </div>
+            <div
+              id=${guidePanelId}
+              class="fm-guide-panel"
+              role=${hasMultiple ? "tabpanel" : nothing}
+              aria-labelledby=${hasMultiple ? activeTabId : nothing}
+            >
+              ${
+                kitArticles || hasAnyArticleLink
+                  ? html`
+                      <div class="fm-guide-kit-bar">
+                        ${
+                          kitArticles
+                            ? html`<span class="fm-guide-kit-text">${this._t("guide_kit_label", { articles: kitArticles })}</span>`
+                            : nothing
+                        }
+                        ${
+                          hasAnyArticleLink
+                            ? html`<span class="fm-guide-shop-hint">${this._t("guide_article_shop_hint")}</span>`
+                            : nothing
+                        }
+                      </div>
+                    `
+                  : nothing
+              }
+              <ul class="fm-ref-filter-list">
+                ${activeGuide.filters.map((flt) => this._renderReferenceFilterItem(flt))}
+              </ul>
+              <div class="fm-guide-section">
+                <div class="fm-guide-subheading">${this._t("guide_intervals_heading")}</div>
+                <ul class="fm-guide-bullets">
+                  <li>${this._t("guide_interval_din")}</li>
+                  <li>${this._t("guide_interval_max")}</li>
+                  <li>${this._t("guide_interval_both")}</li>
+                  <li>${this._t("guide_no_cleaning")}</li>
+                  <li>${this._t("guide_safety_mains")}</li>
+                  ${
+                    activeGuide.flaps_block_when_powered
+                      ? html`<li>${this._t("guide_safety_flaps_s")}</li>`
+                      : nothing
+                  }
+                  <li>
+                    ${this._t(
+                      activeGuide.heat_exchanger_vacuum_allowed
+                        ? "guide_plan_a_ii"
+                        : "guide_plan_a_s",
+                    )}
+                  </li>
+                  ${
+                    activeGuide.legacy_soiling_monitor_possible
+                      ? html`<li>${this._t("guide_legacy_soiling_s")}</li>`
+                      : nothing
+                  }
+                </ul>
+              </div>
+            </div>
           </div>
-          ${guides.map((guide) => this._renderSeriesGuide(guide))}
-        </div>
-      </details>
+        </details>
+      </div>
     `;
   }
 
@@ -1081,19 +1117,9 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     if (chrome) return chrome;
     const resolvedData = data as FilterMaintenancePayload;
 
-    const summary = summarizeFilters(resolvedData.filters);
+    const summary = summarizeFilters(resolvedData.filters, this._optimisticAckUnits);
     const showProfile = hasMixedFilterProfiles(resolvedData.filters);
     const nowMs = this._widget.serverNowMs(Date.now());
-    const actionErrorContent = this._actionError
-      ? renderDismissibleErrorBox(
-          this._actionError,
-          this._common("close"),
-          () => {
-            this._actionError = null;
-          },
-          null,
-        )
-      : nothing;
 
     return html`
       <ha-card>
@@ -1104,18 +1130,14 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
           this._widget.retry,
           "fm-post-error",
         )}
-        ${renderLiveRegion({
-          content: actionErrorContent,
-          role: "alert",
-          politeness: "assertive",
-          extraClass: "fm-action-error",
-        })}
         <div class="mv-sr-only" role="status" aria-live="polite" aria-atomic="true">
           ${this._statusAnnouncement}
         </div>
         <div class="fm-filter-list" role="list">
-          ${resolvedData.filters.map((item, idx) =>
-            this._renderFilterRow(item, resolvedData, idx, nowMs, showProfile),
+          ${repeat(
+            resolvedData.filters,
+            (item) => item.unit_key,
+            (item) => this._renderFilterRow(item, resolvedData, nowMs, showProfile),
           )}
         </div>
         ${this._renderReferenceGuideFooter(resolvedData.reference_guides)}

@@ -84,18 +84,20 @@ export interface TileKpiItem {
   readonly value: string;
   readonly entityId: string | undefined;
   readonly tone: ChipTone;
+  readonly srStatus?: string;
 }
 
 export interface MoldRiskChipInfo {
   readonly level: Exclude<MoldRiskLevel, "low">;
   readonly label: string;
   readonly tone: ChipTone;
-  readonly muted: boolean;
+  readonly stopped: boolean;
   readonly icon: string;
   readonly tooltip: string;
 }
 
 export interface AirChangeRateChipInfo {
+  readonly heading: string;
   readonly label: string;
   readonly icon: string;
   readonly tooltip: string | null;
@@ -800,6 +802,30 @@ export function formatDehumidifyTooltip(
   );
 }
 
+/** Map room mold-risk status to the semantic humidity KPI tone (shared by full, compact, and tile layouts). */
+export function humidityMoldTone(
+  moldRisk: MoldRiskLevel | null | undefined,
+  extractAirMoving?: boolean | null,
+): ChipTone {
+  if (moldRisk === "elevated") return "warn";
+  if (moldRisk === "high") {
+    return extractAirMoving === false ? "warn" : "error";
+  }
+  return "neutral";
+}
+
+/** Format a compact inline dew-point string (`DP 15.6 °C` / `TP 15,6 °C`), or `null` when unavailable. */
+export function formatDewPointShort(
+  dewPointC: number | null | undefined,
+  room: RoomLabels,
+  lang: string,
+  tempUnit: string | null | undefined = "°C",
+): string | null {
+  const dewPoint = _finiteNumber(dewPointC);
+  if (dewPoint === null) return null;
+  return room.dew_point_short.replaceAll("{value}", formatTemperature(dewPoint, 1, lang, tempUnit));
+}
+
 /** Enrich an optional humidity KPI tooltip with the formatted extract-air dew point. */
 export function formatHumidityKpiTooltip(
   dewPointC: number | null | undefined,
@@ -819,8 +845,8 @@ export function formatHumidityKpiTooltip(
 }
 
 /**
- * Build the calm mold-risk indicator chip and orientation tooltip for `elevated` or `high`
- * states while the room is online, or `null` when risk is `low`, unknown, or offline.
+ * Build the calm mold-risk indicator chip and concise orientation tooltip for `elevated`
+ * or `high` states while the room is online, or `null` when risk is `low`, unknown, or offline.
  */
 export function computeMoldRiskChip(
   data: RoomOverviewPayload,
@@ -832,8 +858,11 @@ export function computeMoldRiskChip(
     return null;
   }
   const stopped = data.mold_risk_extract_air_moving === false;
-  const tone: ChipTone = stopped ? "neutral" : data.mold_risk === "high" ? "error" : "warn";
-  const label = data.mold_risk === "high" ? room.mold_risk_high : room.mold_risk_elevated;
+  const tone: ChipTone = humidityMoldTone(data.mold_risk, data.mold_risk_extract_air_moving);
+  const baseLabel = data.mold_risk === "high" ? room.mold_risk_high : room.mold_risk_elevated;
+  const label = stopped
+    ? room.mold_risk_stopped_suffix.replaceAll("{label}", baseLabel)
+    : baseLabel;
   const dewPointText = formatTemperature(data.dew_point_extract_air, 1, lang, tempUnit);
   const surfaceRh = _finiteNumber(data.mold_risk_surface_rh);
   const marginK = _finiteNumber(data.mold_risk_dew_point_margin_k);
@@ -850,33 +879,31 @@ export function computeMoldRiskChip(
       .replaceAll("{dew_point}", dewPointText);
   }
 
-  const parts = [mainTip, room.mold_risk_disclaimer];
-  if (stopped) {
-    parts.push(room.mold_risk_tooltip_stopped);
-  }
+  const tooltip = stopped ? `${mainTip} ${room.mold_risk_tooltip_stopped}` : mainTip;
 
   return {
     level: data.mold_risk,
     label,
     tone,
-    muted: stopped,
+    stopped,
     icon: "mdi:water-alert-outline",
-    tooltip: parts.join(" "),
+    tooltip,
   };
 }
 
 /**
- * Format the optional air change rate chip (`h⁻¹`) and room-volume tooltip
- * when a finite non-negative rate is present on an online room, or `null` otherwise.
+ * Format the optional labeled air change rate metric (`h⁻¹`) and room-volume tooltip
+ * when a finite positive rate is present on an online, running room, or `null` when
+ * stopped, offline, zero, or unavailable.
  */
 export function computeAirChangeRateChip(
   data: RoomOverviewPayload,
   room: RoomLabels,
   lang: string,
 ): AirChangeRateChipInfo | null {
-  if (!data.available) return null;
+  if (!data.available || isRoomStopped(data)) return null;
   const rate = _finiteNonNegative(data.air_change_rate);
-  if (rate === null) return null;
+  if (rate === null || rate <= 0) return null;
   const rateText = formatDecimal(rate, 2, lang);
   const label = room.air_change_rate_label.replaceAll("{rate}", rateText);
   const volume = _finiteNonNegative(data.room_volume_m3);
@@ -892,6 +919,7 @@ export function computeAirChangeRateChip(
           )
       : null;
   return {
+    heading: room.air_change_rate_heading,
     label,
     icon: "mdi:weather-windy",
     tooltip,
@@ -993,6 +1021,7 @@ export function buildTileKpis(
   kpiMode: RoomKpiMode,
   lang: string,
   tempUnit: string | null | undefined = "°C",
+  room?: RoomLabels,
 ): TileKpiItem[] {
   if (kpiMode === "none") return [];
 
@@ -1013,13 +1042,23 @@ export function buildTileKpis(
 
   const humidity = _finiteNumber(data.humidity_extract_air);
   if (includeClimate && data.supports_humidity && humidity !== null) {
+    const humTone = data.available
+      ? humidityMoldTone(data.mold_risk, data.mold_risk_extract_air_moving)
+      : "neutral";
+    const humSrStatus =
+      humTone !== "neutral" && room
+        ? data.mold_risk === "high"
+          ? room.mold_risk_high
+          : room.mold_risk_elevated
+        : undefined;
     items.push({
       key: "humidity",
-      icon: "mdi:water-percent",
+      icon: humTone !== "neutral" ? "mdi:water-alert-outline" : "mdi:water-percent",
       label: common.humidity,
       value: formatPercent(humidity, 0, lang),
       entityId: data.entities.humidity_extract_air,
-      tone: "neutral",
+      tone: humTone,
+      ...(humSrStatus ? { srStatus: humSrStatus } : {}),
     });
   }
 

@@ -462,6 +462,7 @@ def _build_reference_guide(guide: SeriesMaintenanceGuide) -> FilterReferenceGuid
             "standard": spec.standard,
             "end_disc_color": spec.end_disc_color,
             "note_key": spec.note_key,
+            "shop_url": spec.shop_url,
         }
         for spec in guide.filters
     ]
@@ -472,6 +473,7 @@ def _build_reference_guide(guide: SeriesMaintenanceGuide) -> FilterReferenceGuid
         "heat_exchanger_vacuum_allowed": guide.heat_exchanger_vacuum_allowed,
         "flaps_block_when_powered": guide.flaps_block_when_powered,
         "legacy_soiling_monitor_possible": guide.legacy_soiling_monitor_possible,
+        "shop_url": guide.shop_url,
         "filters": filters,
     }
 
@@ -514,7 +516,15 @@ def build_filter_maintenance_response(
         filter_ok = available and coordinator.read_group_available(room.key, "filter")
         filter_due = state.filter_change_due if filter_ok else None
         days_left = state.days_until_filter_change if filter_ok else None
-        check_acknowledged = store.is_check_acknowledged(room.key) if store is not None else False
+        check_acknowledged = (
+            store.is_check_acknowledged(
+                room.key,
+                threshold_days=cfg.effective_threshold_days,
+                current_days=days_left,
+            )
+            if store is not None
+            else False
+        )
         check_recommended = _coordinator_filter_check_recommended(
             coordinator,
             room.key,
@@ -530,11 +540,8 @@ def build_filter_maintenance_response(
         history: list[FilterHistoryEntryPayload] = [
             {
                 "changed_at": record.changed_at,
-                "source": record.source,
                 "previous_remaining_days": record.previous_remaining_days,
                 "new_remaining_days": record.new_remaining_days,
-                "article_number": record.article_number,
-                "note": record.note,
             }
             for record in records
         ]
@@ -551,8 +558,6 @@ def build_filter_maintenance_response(
             "check_acknowledged": check_acknowledged,
             "heating_season_hint": heating_season_hint,
             "last_changed_at": latest.changed_at if latest is not None else None,
-            "last_change_source": latest.source if latest is not None else None,
-            "last_change_article_number": latest.article_number if latest is not None else None,
             "history": history,
             "operating_hours": optional_room_value(
                 coordinator,

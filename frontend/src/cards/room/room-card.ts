@@ -92,8 +92,10 @@ import {
   effectiveTargetPair,
   filterChipTone,
   formatDehumidifyTooltip,
+  formatDewPointShort,
   formatHumidityKpiTooltip,
   hrvStatusTooltip,
+  humidityMoldTone,
   isFrostSplitBlocked,
   isRoomStopped,
   isTransientWriteStatus,
@@ -1129,15 +1131,19 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     label?: string;
     srLabel?: boolean;
     value?: string;
+    subValue?: string;
+    srStatus?: string;
     entityId?: string;
     tone?: ChipToneOption;
+    extraClass?: string;
     title?: string;
     ariaLabel?: string;
   }): TemplateResult {
     const entityId = _cleanEntityId(opts.entityId);
     const title = opts.title?.trim() || "";
     const ariaLabel = opts.ariaLabel?.trim() || "";
-    const cls = `${opts.baseClass}${chipToneClass(opts.tone)}`;
+    const extraCls = opts.extraClass?.trim() ? ` ${opts.extraClass.trim()}` : "";
+    const cls = `${opts.baseClass}${chipToneClass(opts.tone)}${extraCls}`;
     const content = html`
       <ha-icon icon=${opts.icon} aria-hidden="true"></ha-icon>
       ${
@@ -1150,6 +1156,8 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
           : nothing
       }
       ${opts.value ? html`<span class="mv-kpi-chip-val">${opts.value}</span>` : nothing}
+      ${opts.subValue ? html`<span class="mv-kpi-chip-sub">· ${opts.subValue}</span>` : nothing}
+      ${!entityId && opts.srStatus ? html`<span class="mv-sr-only"> (${opts.srStatus})</span>` : nothing}
     `;
     if (entityId) {
       return html`
@@ -1798,14 +1806,18 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     entityId: string | undefined,
     tone: ChipToneOption = "neutral",
     title?: string,
+    extraClass?: string,
+    subValue?: string,
   ): TemplateResult {
     return this._renderEntityMetric({
       baseClass: "mv-metric-item mv-kpi-chip",
       icon,
       label,
       value,
+      subValue,
       entityId,
       tone,
+      extraClass,
       title,
     });
   }
@@ -1817,6 +1829,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     entityId: string | undefined,
     tone: ChipToneOption = "neutral",
     title?: string,
+    extraClass?: string,
   ): TemplateResult {
     return this._renderEntityMetric({
       baseClass: "mv-chip mv-kpi-chip",
@@ -1825,6 +1838,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       value,
       entityId,
       tone,
+      extraClass,
       title,
     });
   }
@@ -1901,14 +1915,22 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         lang,
         dewPointUnit,
       );
+      const dewPointSub = !compact
+        ? formatDewPointShort(data.dew_point_extract_air, room, lang, dewPointUnit)
+        : null;
+      const humidityTone = data.available
+        ? humidityMoldTone(data.mold_risk, data.mold_risk_extract_air_moving)
+        : "neutral";
       metrics.push(
         this._renderMetricItem(
           "mdi:water-percent",
           common.humidity,
           formatPercent(humidity, 0, lang),
           data.entities.humidity_extract_air,
-          "neutral",
+          humidityTone,
           humidityTitle ?? undefined,
+          undefined,
+          dewPointSub ?? undefined,
         ),
       );
     }
@@ -1997,16 +2019,19 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       const achEntity =
         _cleanEntityId(data.entities.air_change_rate) ??
         _cleanEntityId(data.entities.supply_air_flow);
-      const achItem = this._renderMetricItem(achChip.icon, "", achChip.label, achEntity, "neutral");
       metrics.push(
-        achChip.tooltip
-          ? html`
-              <span class="mv-ach-wrap">
-                ${achItem}
-                <mv-tooltip .text=${achChip.tooltip} .label=${achChip.label}></mv-tooltip>
-              </span>
-            `
-          : achItem,
+        this._renderEntityMetric({
+          baseClass: "mv-metric-item mv-kpi-chip",
+          icon: achChip.icon,
+          label: achChip.heading,
+          value: achChip.label,
+          entityId: achEntity,
+          tone: "neutral",
+          title: achChip.tooltip ?? undefined,
+          ariaLabel: achChip.tooltip
+            ? `${achChip.heading} ${achChip.label} — ${achChip.tooltip}`
+            : undefined,
+        }),
       );
     }
 
@@ -2017,10 +2042,28 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         _cleanEntityId(data.entities.mold_risk) ??
         _cleanEntityId(data.entities.dew_point_extract_air) ??
         _cleanEntityId(data.entities.humidity_extract_air);
-      const moldTone: ChipToneOption = moldRisk.muted ? "muted" : moldRisk.tone;
+      const moldExtraClass = moldRisk.stopped
+        ? "mv-mold-risk-chip is-stopped"
+        : "mv-mold-risk-chip";
       const moldBadge = compact
-        ? this._renderMetricItem(moldRisk.icon, "", moldRisk.label, moldEntity, moldTone)
-        : this._renderKpiChip(moldRisk.icon, "", moldRisk.label, moldEntity, moldTone);
+        ? this._renderMetricItem(
+            moldRisk.icon,
+            "",
+            moldRisk.label,
+            moldEntity,
+            moldRisk.tone,
+            undefined,
+            moldExtraClass,
+          )
+        : this._renderKpiChip(
+            moldRisk.icon,
+            "",
+            moldRisk.label,
+            moldEntity,
+            moldRisk.tone,
+            undefined,
+            moldExtraClass,
+          );
       const wrapped = html`
         <span class="mv-mold-risk-wrap">
           ${moldBadge}
@@ -2098,6 +2141,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         this._widget.hass,
         _cleanEntityId(data.entities.extract_air_temperature),
       ),
+      room,
     );
     const canOpenMain = Boolean(navPath || moreInfoEntity);
     const onMainClick = () => {
@@ -2272,13 +2316,16 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
               ? html`
                   <div class="mv-tile-kpis">
                     ${tileKpis.map((item) => {
-                      const ariaText = `${item.label}: ${item.value}`;
+                      const ariaText = item.srStatus
+                        ? `${item.label}: ${item.value} (${item.srStatus})`
+                        : `${item.label}: ${item.value}`;
                       return this._renderEntityMetric({
                         baseClass: "mv-metric-item mv-kpi-chip mv-tile-kpi-item",
                         icon: item.icon,
                         label: item.label,
                         srLabel: true,
                         value: item.value,
+                        srStatus: item.srStatus,
                         entityId: item.entityId,
                         tone: item.tone,
                         title: ariaText,
@@ -2489,6 +2536,14 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       return this._renderTileLayout(view);
     }
 
+    const hasMoldRiskChip =
+      view.kpiMode !== "none" &&
+      resolvedData.available &&
+      (resolvedData.mold_risk === "elevated" || resolvedData.mold_risk === "high");
+    const displayedAlerts = hasMoldRiskChip
+      ? resolvedData.alerts.filter((alert) => alert.code !== "unit_mold_risk")
+      : resolvedData.alerts;
+
     return html`
       <ha-card class="mv-room-card tone-${view.tone} ${view.compact ? "is-compact" : ""}">
         ${renderLiveRegion({
@@ -2501,7 +2556,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
 
         <div class="mv-stack">
           ${renderPostLoadErrorBanner(err, common.retry, this._widget.retry)}
-          ${this._renderAlerts(resolvedData.alerts, resolvedData.name)}
+          ${this._renderAlerts(displayedAlerts, resolvedData.name)}
           ${this._renderHero(view)}
           ${this._renderStatusStrip(view)}
           ${this._renderSliders(view)}

@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import lru_cache
 from types import MappingProxyType
@@ -564,8 +564,9 @@ def room_climate_snapshot(
     mold_assessment = None
     if hum_both_ok:
         dew_point_val = opt_finite_round(room_dew_point(state), 1)
+        mold_state = state if flow_ok else replace(state, extract_air_flow=None)
         mold_assessment = room_mold_risk(
-            state,
+            mold_state,
             surface_temperature=coordinator_room_surface_temp(coordinator, room.key),
         )
 
@@ -986,6 +987,7 @@ def unit_alerts(
     nav_path: str | None = None
 
     available = coordinator.last_update_success and coordinator.room_available(room.key)
+    flow_ok = available and coordinator.read_group_available(room.key, "flow")
     status_ok = available and coordinator.read_group_available(room.key, "status")
     filter_ok = available and coordinator.read_group_available(room.key, "filter")
     temp_ok = available and coordinator.read_group_available(room.key, "temperature")
@@ -1044,8 +1046,9 @@ def unit_alerts(
     if filter_ok and state.filter_change_due is True:
         _add("unit_filter", "warning", "filter_change_due")
     if available and room.profile in HUMIDITY_PROFILES and temp_ok and aq_ok:
+        mold_state = state if flow_ok else replace(state, extract_air_flow=None)
         assessment = room_mold_risk(
-            state,
+            mold_state,
             surface_temperature=coordinator_room_surface_temp(coordinator, room.key),
         )
         if (
@@ -1056,5 +1059,5 @@ def unit_alerts(
             mold_entity_key = (
                 "mold_risk" if "mold_risk" in resolved_entities else "humidity_extract_air"
             )
-            _add("unit_mold_risk", "info", mold_entity_key)
+            _add("unit_mold_risk", "warning", mold_entity_key)
     return alerts

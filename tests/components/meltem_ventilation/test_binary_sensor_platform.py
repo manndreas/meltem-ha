@@ -728,7 +728,7 @@ class TestFilterCheckRecommendedBinarySensor:
                     "heating_season_hint": False,
                 }
                 assert len(store.history("unit_1")) == 1
-                assert store.history("unit_1")[0].source == "auto_detected"
+                assert store.history("unit_1")[0].new_remaining_days == 360
 
                 # Live options change (custom 250 days, hint off) updates without reload.
                 coordinator.async_set_updated_data(

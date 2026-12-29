@@ -122,11 +122,16 @@ Following DIN 1946-6 (which recommends inspecting and changing filters every
 six months, and after one year at the latest), the integration also provides a
 **Filter check recommended** trigger and condition
 (`meltem_ventilation.filter_check_recommended`) backed by each unit's optional
-disabled-by-default **Filter check recommended** binary sensor. Enable that
-sensor on the units you want to monitor (and optionally adjust the threshold
-under **Configure** → **Filter maintenance & reminders**) to receive an
-intermediate notification alongside **Filter change due**. Meltem filters are
-disposable cartridges — check and replace both outdoor and extract filters
+disabled-by-default diagnostic binary sensor
+(`binary_sensor.<unit>_filter_check_recommended`). **Important:** you must
+enable `binary_sensor.<unit>_filter_check_recommended` on every targeted unit
+before triggers or conditions can match it (disabled entities are ignored, and
+conditions require at least one enabled participating entity). You can adjust
+the reminder threshold (`30–330` days, default `182` days) under **Configure**
+→ **Filter maintenance & reminders**, and administrators can acknowledge an
+active reminder via **Mark checked** in the **Filter maintenance** card or the
+`meltem_ventilation.acknowledge_filter_check` service action. Meltem filters
+are disposable cartridges — check and replace both outdoor and extract filters
 rather than washing or vacuuming them.
 
 ```yaml

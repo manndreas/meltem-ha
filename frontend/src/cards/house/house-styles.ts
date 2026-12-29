@@ -491,8 +491,9 @@ export const HOUSE_CARD_STYLES = css`
     max-width: 100%;
   }
 
-  .hc-din-level-badge:where(:not(.is-ok):not(.is-warn):not(.is-error):not(.is-info)) {
-    background: var(--mv-surface-card);
+  .hc-din-level-badge.tone-neutral {
+    background: var(--mv-surface-recessed);
+    border: 1px solid var(--mv-divider);
   }
 
   .hc-din-summary-cov {
@@ -509,6 +510,27 @@ export const HOUSE_CARD_STYLES = css`
     gap: 10px;
     padding: 10px 12px 12px;
     border-block-start: 1px solid var(--mv-divider);
+  }
+
+  .hc-din-under-vent-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    font-size: var(--mv-font-xs);
+    line-height: var(--mv-lh-normal);
+    color: var(--mv-subtle-muted);
+  }
+
+  .hc-din-under-vent-note ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 15px;
+    block-size: 15px;
+    --mdc-icon-size: 15px;
+    margin-block-start: 2px;
+    color: var(--mv-warn-accent);
+    flex-shrink: 0;
   }
 
   .hc-din-waiting {
@@ -548,75 +570,101 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .hc-din-current-flow {
-    display: inline-flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: 6px;
     font-size: var(--mv-font-s);
     font-weight: 600;
     color: var(--primary-text-color);
     font-variant-numeric: tabular-nums;
   }
 
-  .hc-din-progress-label {
-    font-size: var(--mv-font-xs);
-    font-weight: 500;
-    color: var(--mv-subtle-muted);
-  }
-
-  .hc-din-entity-btn {
-    margin-inline-start: auto;
-    background: var(--mv-surface-card);
-  }
-
-  .hc-din-progress {
+  .hc-din-details-btn {
     appearance: none;
-    display: block;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 28px;
+    margin: 0;
+    margin-inline-start: auto;
+    padding: 3px 8px;
+    border-radius: var(--mv-radius-pill);
+    border: 1px solid var(--mv-divider);
+    background: transparent;
+    color: var(--mv-subtle-muted);
+    font-family: inherit;
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    line-height: 1.2;
+    cursor: pointer;
+    --mdc-icon-size: 14px;
+    transition:
+      background-color var(--mv-dur-fast) var(--mv-ease-standard),
+      color var(--mv-dur-fast) var(--mv-ease-standard),
+      border-color var(--mv-dur-fast) var(--mv-ease-standard);
+  }
+
+  .hc-din-details-btn ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 14px;
+    block-size: 14px;
+    line-height: 1;
+    flex-shrink: 0;
+  }
+
+  .hc-din-details-btn:hover {
+    background: var(--mv-surface-tonal-hover);
+    color: var(--primary-text-color);
+    border-color: var(--mv-border-strong);
+  }
+
+  .hc-din-details-btn:focus-visible {
+    outline: var(--mv-focus-ring);
+    outline-offset: 2px;
+  }
+
+  .hc-din-seg-track {
+    display: grid;
+    grid-template-columns: repeat(var(--hc-din-seg-cols, 4), minmax(0, 1fr));
+    gap: 6px;
     inline-size: 100%;
+  }
+
+  .hc-din-seg {
+    display: block;
     block-size: 6px;
-    border: 0 solid;
     border-radius: var(--mv-radius-pill);
     background: var(--mv-surface-recessed);
     overflow: clip;
-    --hc-din-bar-fill: var(--mv-primary-accent);
-    --hc-din-bar-dur: var(--mv-dur-slow);
   }
 
-  .hc-din-progress.tone-ok {
-    --hc-din-bar-fill: var(--mv-recovery-accent);
-  }
-
-  .hc-din-progress.tone-info {
-    --hc-din-bar-fill: var(--mv-supply-accent);
-  }
-
-  .hc-din-progress.tone-warn {
-    --hc-din-bar-fill: var(--mv-warn-accent);
-  }
-
-  .hc-din-progress.tone-neutral {
-    --hc-din-bar-fill: var(--mv-primary-accent);
-  }
-
-  .hc-din-progress::-webkit-progress-bar {
-    background: transparent;
-  }
-
-  .hc-din-progress::-webkit-progress-value {
-    background: var(--hc-din-bar-fill);
+  .hc-din-seg-fill {
+    display: block;
+    block-size: 100%;
     border-radius: var(--mv-radius-pill);
-    transition: inline-size var(--hc-din-bar-dur) var(--mv-ease-standard);
+    background: var(--mv-primary-accent);
+    transition: inline-size var(--mv-dur-slow) var(--mv-ease-standard);
   }
 
-  .hc-din-progress::-moz-progress-bar {
-    background: var(--hc-din-bar-fill);
-    border-radius: var(--mv-radius-pill);
-    transition: inline-size var(--hc-din-bar-dur) var(--mv-ease-standard);
+  .hc-din-seg-fill.tone-ok {
+    background: var(--mv-recovery-accent);
+  }
+
+  .hc-din-seg-fill.tone-info {
+    background: var(--mv-supply-accent);
+  }
+
+  .hc-din-seg-fill.tone-warn {
+    background: var(--mv-warn-accent);
+  }
+
+  .hc-din-seg-fill.tone-neutral {
+    background: var(--mv-control-border);
   }
 
   .hc-din-stages {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+    grid-template-columns: repeat(var(--hc-din-seg-cols, 4), minmax(0, 1fr));
     gap: 6px;
   }
 
@@ -633,8 +681,8 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .hc-din-stage.is-current {
-    background: var(--mv-active-fill);
-    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
+    background: var(--mv-surface-recessed);
+    box-shadow: inset 0 0 0 1.5px var(--mv-control-border);
   }
 
   .hc-din-stage.is-current.tone-ok {
@@ -645,6 +693,16 @@ export const HOUSE_CARD_STYLES = css`
   .hc-din-stage.is-current.tone-info {
     background: var(--mv-tint-info);
     box-shadow: inset 0 0 0 1.5px var(--mv-supply-accent);
+  }
+
+  .hc-din-stage.is-current.tone-warn {
+    background: var(--mv-tint-warn);
+    box-shadow: inset 0 0 0 1.5px var(--mv-warn-accent);
+  }
+
+  .hc-din-stage.is-current.tone-neutral {
+    background: var(--mv-surface-recessed);
+    box-shadow: inset 0 0 0 1.5px var(--mv-control-border);
   }
 
   .hc-din-stage-head {
@@ -672,7 +730,7 @@ export const HOUSE_CARD_STYLES = css`
     inline-size: 14px;
     block-size: 14px;
     --mdc-icon-size: 14px;
-    color: var(--mv-primary-accent);
+    color: var(--mv-subtle-muted);
     flex-shrink: 0;
   }
 
@@ -682,6 +740,10 @@ export const HOUSE_CARD_STYLES = css`
 
   .hc-din-stage.is-current.tone-info .hc-din-stage-check {
     color: var(--mv-supply-accent);
+  }
+
+  .hc-din-stage.is-current.tone-warn .hc-din-stage-check {
+    color: var(--mv-warn-accent);
   }
 
   .hc-din-stage-val {
@@ -706,11 +768,36 @@ export const HOUSE_CARD_STYLES = css`
     min-width: 0;
   }
 
+  .hc-din-ach-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    min-width: 0;
+  }
+
   .hc-din-ach-heading {
     font-size: var(--mv-font-xs);
     font-weight: 600;
     line-height: 1.25;
     color: var(--mv-subtle-muted);
+  }
+
+  .hc-din-house-ach {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-inline-start: auto;
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    line-height: 1.25;
+    color: var(--primary-text-color);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .hc-din-house-ach-text {
+    white-space: nowrap;
   }
 
   .hc-din-ach-chips {
@@ -723,11 +810,17 @@ export const HOUSE_CARD_STYLES = css`
     background: var(--mv-surface-card);
   }
 
+  .hc-din-ach-chip.is-static {
+    background: var(--mv-surface-recessed);
+    color: var(--mv-subtle-muted);
+    cursor: default;
+  }
+
   .hc-din-meta {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    padding-block-start: 6px;
+    gap: 5px;
+    padding-block-start: 8px;
     border-block-start: 1px solid var(--mv-divider);
     font-size: var(--mv-font-xs);
     line-height: var(--mv-lh-normal);
@@ -736,13 +829,16 @@ export const HOUSE_CARD_STYLES = css`
 
   .hc-din-source {
     font-weight: 600;
-    color: var(--mv-subtle-muted);
+    color: var(--primary-text-color);
   }
 
   .hc-din-area-note {
     display: inline-flex;
     align-items: flex-start;
-    gap: 5px;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: var(--mv-radius-s);
+    background: var(--mv-tint-warn);
     color: var(--primary-text-color);
   }
 
@@ -763,6 +859,17 @@ export const HOUSE_CARD_STYLES = css`
     overflow-wrap: anywhere;
   }
 
+  @media (pointer: coarse) {
+    .hc-din-summary {
+      min-height: 44px;
+    }
+
+    .hc-din-details-btn,
+    button.hc-din-ach-chip {
+      min-height: 40px;
+    }
+  }
+
   @media (prefers-reduced-motion: no-preference) {
     .hc-din-summary-start::before {
       transition: rotate var(--mv-dur-normal) var(--mv-ease-standard);
@@ -779,10 +886,11 @@ export const HOUSE_CARD_STYLES = css`
   @media (forced-colors: active) {
     .hc-din-disclosure,
     .hc-din-stage,
-    .hc-din-progress {
+    .hc-din-seg {
       border: 1px solid CanvasText;
     }
 
+    .hc-din-seg-fill,
     .hc-din-summary-start::before {
       background-color: CanvasText;
     }
@@ -1177,6 +1285,14 @@ export const HOUSE_CARD_STYLES = css`
       grid-template-columns: 1fr;
       gap: 4px;
     }
+
+    .hc-din-summary-end {
+      margin-inline-start: 22px;
+    }
+
+    .hc-din-stages {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -1184,20 +1300,10 @@ export const HOUSE_CARD_STYLES = css`
     .mv-balance-fill,
     .mv-house-chevron,
     .hc-din-summary,
+    .hc-din-details-btn,
+    .hc-din-seg-fill,
     .hc-din-summary-start::before,
     .hc-din-disclosure::details-content {
-      transition: none;
-    }
-
-    .hc-din-progress {
-      --hc-din-bar-dur: 0ms;
-    }
-
-    .hc-din-progress::-webkit-progress-value {
-      transition: none;
-    }
-
-    .hc-din-progress::-moz-progress-bar {
       transition: none;
     }
 

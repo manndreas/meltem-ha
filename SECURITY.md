@@ -36,20 +36,21 @@ frontend WebSocket commands are treated as security issues as well.
   status and control day-to-day ventilation. Static asset registration exposes only
   the compiled frontend bundle (`bundle/meltem-ventilation-strategy.js` and
   `bundle/chunks/`) and never overwrites foreign Lovelace dashboards or panels.
-- All 21 `meltem_ventilation/*` WebSocket commands comprise 17 strictly
+- All 20 `meltem_ventilation/*` WebSocket commands comprise 17 strictly
   read-only commands (1 dashboard configuration command, 8 one-shot card
-  queries, and 8 push subscriptions) that perform zero Modbus I/O, plus 4
+  queries, and 8 push subscriptions) that perform zero Modbus I/O, plus 3
   admin-only control and maintenance commands
   (`meltem_ventilation/start_self_test`, `meltem_ventilation/cancel_self_test`,
-  `meltem_ventilation/acknowledge_filter_check`, and
-  `meltem_ventilation/log_filter_change`, all guarded by
+  and `meltem_ventilation/acknowledge_filter_check`, all guarded by
   `@websocket_api.require_admin` and fail-closed `_connection_is_admin`
-  (`connection.user.is_admin is True`) checks with bounded string schemas,
-  including `article_number <= 32`, `note <= 200`, and `changed_at <= 64`). All
+  (`connection.user.is_admin is True`) checks with bounded string schemas). All
   inputs are validated against bounded schemas that reject oversized strings,
   control characters, and unknown view/section/scope values. Active push
   subscriptions are capped at `64` per WebSocket connection
   (`too_many_subscriptions`) to bound listener fan-out.
+- Curated filter replacement reference guides expose read-only manufacturer links
+  strictly under `https://shop.meltem.com/` (series catalog pages and article
+  search URLs derived from curated numeric article numbers).
 - `meltem_ventilation/dashboard_config` remains accessible to non-admin users so the
   built-in Lovelace sidebar strategy can render views (its payload contains no
   secrets), whereas the `meltem_ventilation.export_dashboard_config` YAML/JSON export
@@ -84,11 +85,9 @@ frontend WebSocket commands are treated as security issues as well.
     (`meltem_ventilation.run_self_test` in `services.py`, and
     `meltem_ventilation/start_self_test` / `meltem_ventilation/cancel_self_test`
     in `frontend/ws_api.py`)
-  - Acknowledging intermediate filter check reminders and logging or annotating
-    filter replacements (`meltem_ventilation.acknowledge_filter_check` and
-    `meltem_ventilation.log_filter_change` in `services.py`, and
-    `meltem_ventilation/acknowledge_filter_check` /
-    `meltem_ventilation/log_filter_change` in `frontend/ws_api.py`)
+  - Acknowledging intermediate filter check reminders
+    (`meltem_ventilation.acknowledge_filter_check` in `services.py`, and
+    `meltem_ventilation/acknowledge_filter_check` in `frontend/ws_api.py`)
 - **Automations & system contexts** (`context.user_id is None`) remain permitted
   for all entity and service actions so Home Assistant automations and scripts
   continue to work without requiring an interactive user context.
@@ -99,10 +98,11 @@ frontend WebSocket commands are treated as security issues as well.
   attributes recursively redact serial device paths (`CONF_PORT`), network hosts
   (`CONF_HOST`, including raw/normalized/expanded IPv6 forms, bracketed IPv6 literals,
   trailing dots, and Unicode/punycode IDN hostnames), resolved IPv4/IPv6 socket
-  endpoint literals in `OSError`/transport messages, and unit app setup codes (`R` +
-  6 hex digits and `app_setup_code` fields) across config entry metadata, unit
-  subentries, room configs, nested transport diagnostics, write confirmations, and
-  read/probe error messages.
+  endpoint literals in `OSError`/transport messages, external surface temperature
+  sensor entity IDs (`CONF_SURFACE_TEMPERATURE_ENTITIES`), and unit app setup codes
+  (`R` + 6 hex digits and `app_setup_code` fields) across config entry metadata,
+  unit subentries, room configs, nested transport diagnostics, write confirmations,
+  and read/probe error messages.
 - Note that Home Assistant's state machine exposes standard entity attributes
   (including redacted per-group `last_error` strings on
   `binary_sensor.<unit>_data_health`) to authenticated users, whereas Meltem's custom
@@ -112,10 +112,8 @@ frontend WebSocket commands are treated as security issues as well.
 - The prefilled **Report a problem** GitHub issue link (`issue_report.py`) uses
   the same recursive redaction rules, anonymizes unit names (`Unit 1`, `Unit 2`,
   ...), omits hosts, ports, serial device paths, app setup codes, gateway MAC
-  addresses, cloud registers, and free-text maintenance notes, and caps the
-  encoded URL length at 4096 characters. Free-text maintenance notes stored on
-  filter replacement records are also intentionally omitted from diagnostics
-  downloads (`coordinator.filter_maintenance`).
+  addresses, and cloud registers, and caps the encoded URL length at 4096
+  characters.
 
 ### Frontend Rendering
 

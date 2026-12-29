@@ -10,6 +10,7 @@ from custom_components.meltem_ventilation.const import MODEL_PROFILES
 from custom_components.meltem_ventilation.reference_facts import (
     FILTER_CHANGE_INTERVAL_DIN_DAYS,
     FILTER_CHANGE_MAX_DAYS,
+    MELTEM_SHOP_BASE_URL,
     REFERENCE_FILTERS_BY_ARTICLE,
     SERIES_MAINTENANCE_GUIDES,
     SERIES_ORDER,
@@ -17,6 +18,7 @@ from custom_components.meltem_ventilation.reference_facts import (
     SeriesMaintenanceGuide,
     UnitSeries,
     filter_by_article_number,
+    filter_shop_search_url,
     filters_for_profile,
     filters_for_series,
     maintenance_guide_for_series,
@@ -29,6 +31,8 @@ class TestReferenceConstantsAndImmutability:
     def test_change_interval_constants(self) -> None:
         assert FILTER_CHANGE_INTERVAL_DIN_DAYS == 182
         assert FILTER_CHANGE_MAX_DAYS == 365
+        assert MELTEM_SHOP_BASE_URL == "https://shop.meltem.com"
+        assert filter_shop_search_url("200335") == "https://shop.meltem.com/search?q=200335"
 
     def test_mappings_and_dataclasses_are_immutable(self) -> None:
         assert SERIES_ORDER == ("m_wrg_ii", "m_wrg_s")
@@ -98,6 +102,7 @@ class TestFilterCatalogAndMaintenanceGuides:
                     standard=True,
                     end_disc_color="turquoise",
                     note_key="outdoor_standard",
+                    shop_url="https://shop.meltem.com/search?q=200335",
                 ),
                 ReferenceFilterSpec(
                     article_number="200191",
@@ -107,6 +112,7 @@ class TestFilterCatalogAndMaintenanceGuides:
                     standard=False,
                     end_disc_color="turquoise",
                     note_key="outdoor_carbon",
+                    shop_url="https://shop.meltem.com/search?q=200191",
                 ),
                 ReferenceFilterSpec(
                     article_number="200267",
@@ -116,12 +122,14 @@ class TestFilterCatalogAndMaintenanceGuides:
                     standard=True,
                     end_disc_color="yellow",
                     note_key="extract_standard",
+                    shop_url="https://shop.meltem.com/search?q=200267",
                 ),
             ),
             recommended_kit_articles="200335 + 200267",
             heat_exchanger_vacuum_allowed=True,
             flaps_block_when_powered=False,
             legacy_soiling_monitor_possible=False,
+            shop_url="https://shop.meltem.com/m-wrg-ii-ersatzfilter",
         )
         assert filters_for_series("m_wrg_ii") == guide.filters
 
@@ -140,6 +148,7 @@ class TestFilterCatalogAndMaintenanceGuides:
                     standard=True,
                     end_disc_color=None,
                     note_key="s_standard_both",
+                    shop_url="https://shop.meltem.com/search?q=200095",
                 ),
                 ReferenceFilterSpec(
                     article_number="200350",
@@ -149,6 +158,7 @@ class TestFilterCatalogAndMaintenanceGuides:
                     standard=False,
                     end_disc_color=None,
                     note_key="s_outdoor_allergy",
+                    shop_url="https://shop.meltem.com/search?q=200350",
                 ),
                 ReferenceFilterSpec(
                     article_number="200106",
@@ -158,14 +168,23 @@ class TestFilterCatalogAndMaintenanceGuides:
                     standard=False,
                     end_disc_color=None,
                     note_key="s_outdoor_carbon",
+                    shop_url="https://shop.meltem.com/search?q=200106",
                 ),
             ),
             recommended_kit_articles="200095",
             heat_exchanger_vacuum_allowed=False,
             flaps_block_when_powered=True,
             legacy_soiling_monitor_possible=True,
+            shop_url="https://shop.meltem.com/m-wrg-ersatzfilter",
         )
         assert filters_for_series("m_wrg_s") == guide.filters
+
+    def test_all_shop_urls_use_official_meltem_shop_origin(self) -> None:
+        for guide in SERIES_MAINTENANCE_GUIDES.values():
+            assert guide.shop_url.startswith("https://shop.meltem.com/")
+            for spec in guide.filters:
+                assert spec.shop_url == f"https://shop.meltem.com/search?q={spec.article_number}"
+                assert spec.shop_url.startswith("https://shop.meltem.com/")
 
     def test_catalog_contains_all_six_unique_article_numbers(self) -> None:
         all_specs = filters_for_series("m_wrg_ii") + filters_for_series("m_wrg_s")

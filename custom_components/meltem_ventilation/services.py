@@ -6,7 +6,6 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Any, Final
 
 import probatio as vol
@@ -29,14 +28,12 @@ from homeassistant.helpers.target import (
     async_extract_referenced_entity_ids,
 )
 from homeassistant.helpers.typing import VolDictType
-from homeassistant.util import dt as dt_util
 from homeassistant.util.yaml import dump as dump_yaml
 
 from .coercion import is_finite_number, is_strict_int, opt_str
 from .const import DOMAIN, profile_max_airflow
 from .coordinator import MeltemDataUpdateCoordinator
 from .diagnostics import connection_secrets, redact_error
-from .filter_maintenance import MAX_ARTICLE_NUMBER_LENGTH, MAX_NOTE_LENGTH
 from .frontend.const import (
     CLIMATE_VIEW_PATH,
     CROSS_VENTILATION_VIEW_PATH,
@@ -55,7 +52,6 @@ SERVICE_SET_CROSS_VENTILATION: Final = "set_cross_ventilation"
 SERVICE_EXPORT_DASHBOARD_CONFIG: Final = "export_dashboard_config"
 SERVICE_RUN_SELF_TEST: Final = "run_self_test"
 SERVICE_ACKNOWLEDGE_FILTER_CHECK: Final = "acknowledge_filter_check"
-SERVICE_LOG_FILTER_CHANGE: Final = "log_filter_change"
 
 ATTR_SUPPLY_AIRFLOW: Final = "supply_airflow"
 ATTR_EXTRACT_AIRFLOW: Final = "extract_airflow"
@@ -67,10 +63,6 @@ ATTR_FORMAT: Final = "format"
 ATTR_LANGUAGE: Final = "language"
 ATTR_VIEW: Final = "view"
 ATTR_UNIT: Final = "unit"
-ATTR_CHANGED_AT: Final = "changed_at"
-ATTR_ARTICLE_NUMBER: Final = "article_number"
-ATTR_NOTE: Final = "note"
-ATTR_ANNOTATE_LATEST: Final = "annotate_latest"
 
 _EXPORT_FORMATS: Final = ("yaml", "json")
 _EXPORT_LANGUAGES: Final = available_locales()
@@ -154,15 +146,6 @@ _ACKNOWLEDGE_FILTER_CHECK_FIELDS: VolDictType = {
     vol.Required(ATTR_UNIT): _bounded_service_string,
 }
 _ACKNOWLEDGE_FILTER_CHECK_SCHEMA: Final = vol.Schema(_ACKNOWLEDGE_FILTER_CHECK_FIELDS)
-
-_LOG_FILTER_CHANGE_FIELDS: VolDictType = {
-    vol.Required(ATTR_UNIT): _bounded_service_string,
-    vol.Optional(ATTR_CHANGED_AT): _bounded_service_string,
-    vol.Optional(ATTR_ARTICLE_NUMBER): _bounded_text(MAX_ARTICLE_NUMBER_LENGTH),
-    vol.Optional(ATTR_NOTE): _bounded_text(MAX_NOTE_LENGTH),
-    vol.Optional(ATTR_ANNOTATE_LATEST, default=False): cv.boolean,
-}
-_LOG_FILTER_CHANGE_SCHEMA: Final = vol.Schema(_LOG_FILTER_CHANGE_FIELDS)
 
 
 @dataclass(slots=True, frozen=True)
@@ -630,56 +613,12 @@ def _resolve_single_unit(
     return coordinator, room
 
 
-def _parse_changed_at(raw: str | None) -> datetime | None:
-    """Parse an optional ISO-8601 date or datetime string into UTC."""
-
-    if raw is None:
-        return None
-    text = raw.strip()
-    if not text:
-        return None
-    parsed_dt = dt_util.parse_datetime(text)
-    if parsed_dt is not None:
-        if parsed_dt.tzinfo is None:
-            parsed_dt = parsed_dt.replace(tzinfo=dt_util.get_default_time_zone())
-        return parsed_dt.astimezone(UTC)
-    parsed_date = dt_util.parse_date(text)
-    if parsed_date is not None:
-        local_dt = datetime(
-            parsed_date.year,
-            parsed_date.month,
-            parsed_date.day,
-            tzinfo=dt_util.get_default_time_zone(),
-        )
-        return local_dt.astimezone(UTC)
-    raise ServiceValidationError(
-        translation_domain=DOMAIN,
-        translation_key="invalid_changed_at",
-        translation_placeholders={"value": text},
-    )
-
-
 async def _async_handle_acknowledge_filter_check(hass: HomeAssistant, call: ServiceCall) -> None:
     """Acknowledge the current intermediate filter inspection reminder for one unit."""
 
     await _async_require_admin_user(hass, call.context)
     coordinator, room = _resolve_single_unit(hass, call.data[ATTR_UNIT])
     await coordinator.async_acknowledge_filter_check(room.key)
-
-
-async def _async_handle_log_filter_change(hass: HomeAssistant, call: ServiceCall) -> None:
-    """Record a manual filter replacement or annotate the latest history entry."""
-
-    await _async_require_admin_user(hass, call.context)
-    coordinator, room = _resolve_single_unit(hass, call.data[ATTR_UNIT])
-    changed_at = _parse_changed_at(call.data.get(ATTR_CHANGED_AT))
-    await coordinator.async_log_filter_change(
-        room.key,
-        changed_at=changed_at,
-        article_number=call.data.get(ATTR_ARTICLE_NUMBER),
-        note=call.data.get(ATTR_NOTE),
-        annotate_latest=bool(call.data[ATTR_ANNOTATE_LATEST]),
-    )
 
 
 @callback
@@ -700,9 +639,6 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     async def handle_acknowledge_filter_check(call: ServiceCall) -> None:
         await _async_handle_acknowledge_filter_check(hass, call)
-
-    async def handle_log_filter_change(call: ServiceCall) -> None:
-        await _async_handle_log_filter_change(hass, call)
 
     if not hass.services.has_service(DOMAIN, SERVICE_SET_AIRFLOW):
         hass.services.async_register(
@@ -740,11 +676,4 @@ def async_register_services(hass: HomeAssistant) -> None:
             SERVICE_ACKNOWLEDGE_FILTER_CHECK,
             handle_acknowledge_filter_check,
             schema=_ACKNOWLEDGE_FILTER_CHECK_SCHEMA,
-        )
-    if not hass.services.has_service(DOMAIN, SERVICE_LOG_FILTER_CHANGE):
-        hass.services.async_register(
-            DOMAIN,
-            SERVICE_LOG_FILTER_CHANGE,
-            handle_log_filter_change,
-            schema=_LOG_FILTER_CHANGE_SCHEMA,
         )

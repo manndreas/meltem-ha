@@ -15,8 +15,9 @@
         'room_volume_count': 0,
         'surface_sensor_count': 0,
         'under_ventilation': dict({
-          'all_off_since': None,
+          'below_moisture_protection_accumulated_seconds': 0.0,
           'below_moisture_protection_since': None,
+          'paused': False,
         }),
       }),
       'configured_room_count': 1,
@@ -42,8 +43,6 @@
         'slave_2': dict({
           'check_acknowledged_at': None,
           'history_count': 0,
-          'last_change_article_number': None,
-          'last_change_source': None,
           'last_changed_at': None,
           'last_observed_days': 120,
         }),

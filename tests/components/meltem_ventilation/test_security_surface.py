@@ -54,11 +54,7 @@ from custom_components.meltem_ventilation.diagnostics import (
     connection_secrets,
     redact_error,
 )
-from custom_components.meltem_ventilation.filter_maintenance import (
-    MAX_ARTICLE_NUMBER_LENGTH,
-    MAX_NOTE_LENGTH,
-    FilterMaintenanceStore,
-)
+from custom_components.meltem_ventilation.filter_maintenance import FilterMaintenanceStore
 from custom_components.meltem_ventilation.frontend import (
     async_notify_frontend_update,
     async_sync_sidebar_dashboard,
@@ -83,7 +79,6 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_DASHBOARD_CONFIG,
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
-    WS_TYPE_LOG_FILTER_CHANGE,
     WS_TYPE_ROOM_OVERVIEW,
     WS_TYPE_START_SELF_TEST,
     WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
@@ -137,6 +132,9 @@ from custom_components.meltem_ventilation.services import (
 )
 from custom_components.meltem_ventilation.system_health import system_health_info
 from custom_components.meltem_ventilation.units import unit_subentry_data
+from custom_components.meltem_ventilation.ventilation_concept import (
+    CONF_SURFACE_TEMPERATURE_ENTITIES,
+)
 from custom_components.meltem_ventilation.write_confirmation import WriteConfirmations
 from tests._paths import REPO_ROOT
 
@@ -374,13 +372,13 @@ class TestWebSocketSecuritySurface:
             with pytest.raises(vol.Invalid):
                 dash_schema({"id": 1, "type": WS_TYPE_DASHBOARD_CONFIG, "section": bad_section})
 
-    async def test_all_21_ws_commands_enforce_bounded_clean_string_schemas(
+    async def test_all_20_ws_commands_enforce_bounded_clean_string_schemas(
         self, hass: HomeAssistant
     ) -> None:
         register_ws_commands(hass)
         ws_handlers = hass.data[WS_DOMAIN]
         meltem_cmds = {cmd for cmd in ws_handlers if cmd.startswith(f"{DOMAIN}/")}
-        assert len(meltem_cmds) == 21
+        assert len(meltem_cmds) == 20
 
         # Every command rejects oversized strings and ASCII control characters in all string fields.
         for cmd in meltem_cmds:
@@ -450,49 +448,6 @@ class TestWebSocketSecuritySurface:
                     "unit": "slave_2",
                     "extra": "x",
                 }
-            )
-
-        log_schema = ws_handlers[WS_TYPE_LOG_FILTER_CHANGE][1]
-        assert log_schema(
-            {
-                "id": 1,
-                "type": WS_TYPE_LOG_FILTER_CHANGE,
-                "unit": "slave_2",
-                "entry_id": "entry-1",
-                "changed_at": "2026-06-15T10:00:00Z",
-                "article_number": "200335 + 200267",
-                "note": "Replaced both filters",
-                "annotate_latest": False,
-            }
-        )
-        with pytest.raises(vol.Invalid):
-            log_schema({"id": 1, "type": WS_TYPE_LOG_FILTER_CHANGE})
-        invalid_log_fields: tuple[tuple[str, tuple[object, ...]], ...] = (
-            ("unit", ("u" * 257, "unit\x00", "unit\n", "unit\t", 123, None)),
-            ("changed_at", ("d" * 65, "2026-06-15\n", "2026-06-15\x00", 123, None)),
-            (
-                "article_number",
-                ("a" * (MAX_ARTICLE_NUMBER_LENGTH + 1), "200335\x00", "200335\r", 123, None),
-            ),
-            (
-                "note",
-                ("n" * (MAX_NOTE_LENGTH + 1), "note\x00", "note\x1b", "note\n", 123, None),
-            ),
-            ("annotate_latest", ("true", 1, None)),
-        )
-        for field_name, bad_values in invalid_log_fields:
-            for bad_value in bad_values:
-                msg: dict[str, object] = {
-                    "id": 1,
-                    "type": WS_TYPE_LOG_FILTER_CHANGE,
-                    "unit": "slave_2",
-                    field_name: bad_value,
-                }
-                with pytest.raises(vol.Invalid):
-                    log_schema(msg)
-        with pytest.raises(vol.Invalid):
-            log_schema(
-                {"id": 1, "type": WS_TYPE_LOG_FILTER_CHANGE, "unit": "slave_2", "extra": "x"}
             )
 
     async def test_unit_settings_hides_writable_entity_ids_and_revokes_on_live_push(
@@ -874,7 +829,6 @@ class TestWebSocketSecuritySurface:
         coord.filter_maintenance = store
         register_ws_commands(hass)
         ack_handler, ack_schema = hass.data[WS_DOMAIN][WS_TYPE_ACKNOWLEDGE_FILTER_CHECK]
-        log_handler, log_schema = hass.data[WS_DOMAIN][WS_TYPE_LOG_FILTER_CHANGE]
 
         # Read command gates can_manage strictly to admin and revokes it on live push.
         assert ws_call(hass, WS_TYPE_FILTER_MAINTENANCE, is_admin=True)["can_manage"] is True
@@ -899,15 +853,8 @@ class TestWebSocketSecuritySurface:
                         {"id": 1, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK, "unit": "slave_2"}
                     ),
                 )
-            with pytest.raises(Unauthorized):
-                log_handler(
-                    hass,
-                    conn,
-                    log_schema({"id": 2, "type": WS_TYPE_LOG_FILTER_CHANGE, "unit": "slave_2"}),
-                )
             assert conn.results == []
             assert store.is_check_acknowledged("slave_2") is False
-            assert store.history("slave_2") == ()
 
         # Spoofed non-bool truthy is_admin is rejected fail-closed by _connection_is_admin.
         spoofed_conn = _ErrorCapturingWsConnection(user=SimpleNamespace(is_admin="yes"))
@@ -916,21 +863,14 @@ class TestWebSocketSecuritySurface:
             spoofed_conn,
             ack_schema({"id": 3, "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK, "unit": "slave_2"}),
         )
-        log_handler(
-            hass,
-            spoofed_conn,
-            log_schema({"id": 4, "type": WS_TYPE_LOG_FILTER_CHANGE, "unit": "slave_2"}),
-        )
         await hass.async_block_till_done()
         assert spoofed_conn.results == []
         assert spoofed_conn.errors == [
             (3, "unauthorized", "Unauthorized"),
-            (4, "unauthorized", "Unauthorized"),
         ]
         assert store.is_check_acknowledged("slave_2") is False
-        assert store.history("slave_2") == ()
 
-        # Admin connection succeeds cleanly on both filter maintenance commands.
+        # Admin connection succeeds cleanly on acknowledge_filter_check.
         admin_conn = _ErrorCapturingWsConnection(user=SimpleNamespace(is_admin=True))
         ack_handler(
             hass,
@@ -950,28 +890,6 @@ class TestWebSocketSecuritySurface:
         assert admin_conn.results[-1][1]["acknowledged"] is True
         assert admin_conn.results[-1][1]["unit_key"] == "slave_2"
         assert store.is_check_acknowledged("slave_2") is True
-
-        log_handler(
-            hass,
-            admin_conn,
-            log_schema(
-                {
-                    "id": 6,
-                    "type": WS_TYPE_LOG_FILTER_CHANGE,
-                    "unit": "slave_2",
-                    "entry_id": entry.entry_id,
-                    "article_number": "200335 + 200267",
-                    "note": "Replaced both filters",
-                }
-            ),
-        )
-        await hass.async_block_till_done()
-        assert admin_conn.errors == []
-        assert admin_conn.results[-1][0] == 6
-        assert admin_conn.results[-1][1]["logged"] is True
-        assert admin_conn.results[-1][1]["unit_key"] == "slave_2"
-        assert admin_conn.results[-1][1]["source"] == "manual"
-        assert len(store.history("slave_2")) == 1
         assert SIGNAL_FRONTEND_UPDATE not in hass.data.get(DATA_DISPATCHER, {})
 
     def test_widget_command_specs_match_builder_admin_signatures_and_fail_closed(self) -> None:
@@ -1736,6 +1654,30 @@ class TestDiagnosticsRedactionAndRegisterExclusion:
         preserved_text = "Timestamp 2026-12-29T09:15:00 firmware 1.2.3.4 register 41100"
         assert redact_error(preserved_text, punycode_secrets) == preserved_text
         assert redact_error("Failed münchen.local", punycode_secrets) == f"Failed {REDACTED}"
+
+    async def test_diagnostics_redacts_surface_temperature_entity_ids(
+        self, hass: HomeAssistant
+    ) -> None:
+        secret_entity_id = "sensor.private_master_bedroom_north_wall_temp"
+        room = RoomConfig(key="unit_1", name="Living", profile="ii_fc", slave=2)
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[room],
+            states={"unit_1": RoomState()},
+            options={CONF_SURFACE_TEMPERATURE_ENTITIES: {"unit_1": secret_entity_id}},
+            entry_id="redaction-surface-entities",
+        )
+        try:
+            with patch.object(
+                coord, "async_discover_gateway_units", new=AsyncMock(return_value=[2])
+            ):
+                diag = await async_get_config_entry_diagnostics(hass, entry)
+            dumped = json.dumps(diag, cls=ExtendedJSONEncoder)
+            assert secret_entity_id not in dumped
+            assert diag["entry"]["options"][CONF_SURFACE_TEMPERATURE_ENTITIES] == REDACTED
+            assert diag["coordinator"]["building_physics"]["surface_sensor_count"] == 1
+        finally:
+            await hass.config_entries.async_remove(entry.entry_id)
 
     async def test_warning_logs_use_room_key_and_never_embed_room_name_setup_code(
         self,

@@ -1184,3 +1184,102 @@ class TestPurposeSpecificAutomation:
         finally:
             unsub()
             condition.async_unload()
+
+    async def test_filter_conditions_all_behavior_requires_non_empty_states(
+        self, hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    ) -> None:
+        """Verify behavior='all' returns False on empty/disabled/unavailable entity sets."""
+        freezer.move_to(datetime(2026, 10, 29, 10, 0, tzinfo=UTC))
+        setup = _create_two_unit_filter_setup(hass)
+        ent_reg = er.async_get(hass)
+        entry = hass.config_entries.async_entries(DOMAIN)[0]
+        subentries_by_title = {sub.title: sub.subentry_id for sub in entry.subentries.values()}
+
+        # Register filter_check_recommended disabled by default (matching real setup).
+        living_check = ent_reg.async_get_or_create(
+            BINARY_SENSOR_DOMAIN,
+            DOMAIN,
+            room_entity_unique_id(entry.entry_id, "unit_1", FILTER_CHECK_RECOMMENDED_ENTITY_KEY),
+            config_entry=entry,
+            config_subentry_id=subentries_by_title["Living Room"],
+            device_id=setup.living_device_id,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+            translation_key=FILTER_CHECK_RECOMMENDED_ENTITY_KEY,
+        )
+        bedroom_check = ent_reg.async_get_or_create(
+            BINARY_SENSOR_DOMAIN,
+            DOMAIN,
+            room_entity_unique_id(entry.entry_id, "unit_2", FILTER_CHECK_RECOMMENDED_ENTITY_KEY),
+            config_entry=entry,
+            config_subentry_id=subentries_by_title["Bedroom"],
+            device_id=setup.bedroom_device_id,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+            translation_key=FILTER_CHECK_RECOMMENDED_ENTITY_KEY,
+        )
+
+        both_devices = {"device_id": [setup.living_device_id, setup.bedroom_device_id]}
+        with ExitStack() as stack:
+            due_all = await _setup_condition(
+                stack, hass, target=both_devices, options={"behavior": "all"}
+            )
+            due_all_for = await _setup_condition(
+                stack,
+                hass,
+                target=both_devices,
+                options={"behavior": "all", "for": timedelta(minutes=5)},
+            )
+            check_all = FilterCheckRecommendedCondition(
+                hass, ConditionConfig(target=both_devices, options={"behavior": "all"})
+            )
+            await check_all.async_setup()
+            stack.callback(check_all.async_unload)
+
+            check_all_for = FilterCheckRecommendedCondition(
+                hass,
+                ConditionConfig(
+                    target=both_devices,
+                    options={"behavior": "all", "for": timedelta(minutes=5)},
+                ),
+            )
+            await check_all_for.async_setup()
+            stack.callback(check_all_for.async_unload)
+
+            # Empty / missing states and unavailable states must never evaluate vacuously True.
+            assert due_all.async_check() is False
+            assert due_all_for.async_check() is False
+            assert check_all.async_check() is False
+            assert check_all_for.async_check() is False
+
+            hass.states.async_set(setup.living_filter_entity_id, STATE_UNAVAILABLE)
+            hass.states.async_set(setup.bedroom_filter_entity_id, STATE_UNKNOWN)
+            assert due_all.async_check() is False
+            assert due_all_for.async_check() is False
+
+            # Even with lingering states on disabled entities, disabled entities yield False.
+            hass.states.async_set(living_check.entity_id, STATE_ON)
+            hass.states.async_set(bedroom_check.entity_id, STATE_ON)
+            assert check_all.async_check() is False
+            assert check_all_for.async_check() is False
+
+            # Enabling filter_check_recommended entities allows behavior='all' to succeed.
+            ent_reg.async_update_entity(living_check.entity_id, disabled_by=None)
+            ent_reg.async_update_entity(bedroom_check.entity_id, disabled_by=None)
+            hass.states.async_set(living_check.entity_id, STATE_ON)
+            hass.states.async_set(bedroom_check.entity_id, STATE_OFF)
+            assert check_all.async_check() is False
+
+            hass.states.async_set(bedroom_check.entity_id, STATE_ON)
+            assert check_all.async_check() is True
+            assert check_all_for.async_check() is False
+
+            # FilterChangeDueCondition with all enabled matching entities on + duration.
+            hass.states.async_set(setup.living_filter_entity_id, STATE_ON)
+            hass.states.async_set(setup.bedroom_filter_entity_id, STATE_ON)
+            assert due_all.async_check() is True
+            assert due_all_for.async_check() is False
+
+            freezer.tick(timedelta(minutes=5))
+            assert due_all_for.async_check() is True
+            assert check_all_for.async_check() is True

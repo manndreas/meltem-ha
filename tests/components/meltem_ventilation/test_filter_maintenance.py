@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 
 from custom_components.meltem_ventilation.filter_maintenance import (
@@ -22,10 +23,11 @@ from custom_components.meltem_ventilation.filter_maintenance import (
     FILTER_CHECK_MODES,
     HEATING_SEASON_HINT_MONTHS,
     HEATING_SEASON_MAX_REMAINING_DAYS,
-    MAX_ARTICLE_NUMBER_LENGTH,
     MAX_FILTER_CHECK_DAYS,
     MAX_HISTORY_PER_UNIT,
-    MAX_NOTE_LENGTH,
+    MAX_PLAUSIBLE_FILTER_DAYS,
+    MAX_ROOM_KEY_LENGTH,
+    MAX_STORED_UNITS,
     MIN_FILTER_CHECK_DAYS,
     RESET_DETECT_MIN_JUMP_DAYS,
     RESET_DETECT_MIN_NEW_DAYS,
@@ -41,8 +43,6 @@ from custom_components.meltem_ventilation.filter_maintenance import (
     detect_filter_reset,
     is_filter_check_recommended,
     is_heating_season_hint_active,
-    sanitize_article_number,
-    sanitize_note,
 )
 
 _FIXED_UTC_NOW = datetime(2026, 9, 15, 10, 30, tzinfo=UTC)
@@ -184,6 +184,9 @@ def test_filter_check_config_from_options_invalid_values_fall_back(
         (100, True, False),
         (-1, 365, False),
         (10, -1, False),
+        (10, MAX_PLAUSIBLE_FILTER_DAYS + 1, False),
+        (10, 65535, False),
+        (MAX_PLAUSIBLE_FILTER_DAYS + 1, 365, False),
         (180, 179, False),
         (180, 180, False),
         (170, 199, False),
@@ -194,6 +197,7 @@ def test_filter_check_config_from_options_invalid_values_fall_back(
         (365 - RESET_DETECT_MIN_JUMP_DAYS, 365, True),
         (365 - RESET_DETECT_MIN_JUMP_DAYS + 1, 365, False),
         (10, 365, True),
+        (10, MAX_PLAUSIBLE_FILTER_DAYS, True),
     ],
 )
 def test_detect_filter_reset_boundaries(
@@ -251,6 +255,15 @@ def test_is_filter_check_recommended_modes_and_edge_cases() -> None:
         is_filter_check_recommended(
             days_until_filter_change=-1,
             filter_change_due=None,
+            config=half_year,
+            acknowledged=False,
+        )
+        is None
+    )
+    assert (
+        is_filter_check_recommended(
+            days_until_filter_change=MAX_PLAUSIBLE_FILTER_DAYS + 1,
+            filter_change_due=False,
             config=half_year,
             acknowledged=False,
         )
@@ -327,6 +340,7 @@ def test_is_heating_season_hint_active_all_months_and_boundaries() -> None:
 
     assert HEATING_SEASON_HINT_MONTHS == frozenset({9, 10})
     assert WINTER_DUE_MONTHS == frozenset({11, 12, 1, 2, 3})
+    assert HEATING_SEASON_MAX_REMAINING_DAYS == 212
 
     for month in range(1, 13):
         now = datetime(2026, month, 15, 12, 0, tzinfo=UTC)
@@ -338,6 +352,7 @@ def test_is_heating_season_hint_active_all_months_and_boundaries() -> None:
         )
         assert active is (month in HEATING_SEASON_HINT_MONTHS)
 
+    sept_1 = datetime(2026, 9, 1, 12, 0, tzinfo=UTC)
     sept_15 = datetime(2026, 9, 15, 12, 0, tzinfo=UTC)
     oct_15 = datetime(2026, 10, 15, 12, 0, tzinfo=UTC)
 
@@ -380,6 +395,17 @@ def test_is_heating_season_hint_active_all_months_and_boundaries() -> None:
         )
         is False
     )
+    # Early September with due date at end of March (211 days -> March 31) -> True
+    assert (sept_1 + timedelta(days=211)).month == 3
+    assert (
+        is_heating_season_hint_active(
+            days_until_filter_change=211,
+            filter_change_due=False,
+            config=enabled,
+            now=sept_1,
+        )
+        is True
+    )
     # Due in every winter month (Nov, Dec, Jan, Feb, Mar) -> True
     for days_to_winter in (50, 80, 110, 140, 175):
         due_month = (sept_15 + timedelta(days=days_to_winter)).month
@@ -393,7 +419,7 @@ def test_is_heating_season_hint_active_all_months_and_boundaries() -> None:
             )
             is True
         )
-    # Within max remaining days (185) from Oct 15 lands in April -> False
+    # Within max remaining days from Oct 15 lands in May -> False
     assert (
         is_heating_season_hint_active(
             days_until_filter_change=HEATING_SEASON_MAX_REMAINING_DAYS,
@@ -415,42 +441,6 @@ def test_is_heating_season_hint_active_all_months_and_boundaries() -> None:
     )
 
 
-def test_sanitize_article_number_and_note() -> None:
-    assert sanitize_article_number(None) is None
-    assert sanitize_article_number("") is None
-    assert sanitize_article_number("    ") is None
-    assert sanitize_article_number("  F7-12345  ") == "F7-12345"
-    assert sanitize_article_number(" " + "A" * MAX_ARTICLE_NUMBER_LENGTH + " ") == (
-        "A" * MAX_ARTICLE_NUMBER_LENGTH
-    )
-
-    assert sanitize_note(None) is None
-    assert sanitize_note("") is None
-    assert sanitize_note("   ") is None
-    assert sanitize_note("  Changed both filters  ") == "Changed both filters"
-    assert sanitize_note(" " + "N" * MAX_NOTE_LENGTH + " ") == "N" * MAX_NOTE_LENGTH
-
-    with pytest.raises(ValueError, match="article_number"):
-        sanitize_article_number("A" * (MAX_ARTICLE_NUMBER_LENGTH + 1))
-
-    with pytest.raises(ValueError, match="note"):
-        sanitize_note("N" * (MAX_NOTE_LENGTH + 1))
-
-    for bad in (
-        "abc\x00def",
-        "abc\ndef",
-        "abc\rdef",
-        "abc\tdef",
-        "abc\x1fdef",
-        "abc\x7fdef",
-        "ok\n",
-    ):
-        with pytest.raises(ValueError, match="control characters"):
-            sanitize_article_number(bad)
-        with pytest.raises(ValueError, match="control characters"):
-            sanitize_note(bad)
-
-
 async def test_persistence_roundtrip_and_remove(hass: HomeAssistant) -> None:
     store = await FilterMaintenanceStore.async_create(hass, "entry_roundtrip")
     assert store.unit_lifecycle("living_room") == UnitFilterLifecycle()
@@ -465,32 +455,24 @@ async def test_persistence_roundtrip_and_remove(hass: HomeAssistant) -> None:
         await store.async_acknowledge_check("living_room", current_days=120, now=ack_time)
         == ack_time.isoformat()
     )
-    assert store.is_check_acknowledged("living_room") is True
+    assert store.is_check_acknowledged("living_room", threshold_days=182, current_days=120) is True
 
     reset_time = datetime(2026, 9, 1, 9, 15, tzinfo=_CET_PLUS_2)
     assert store.observe_days("living_room", 365, now=reset_time) is True
     assert store.is_check_acknowledged("living_room") is False
+    await store.async_flush()
 
-    annotated = await store.async_log_filter_change(
-        "living_room",
-        article_number="  M-WRG-F7  ",
-        note="  Replaced after summer  ",
-        annotate_latest=True,
-    )
-    assert annotated == FilterChangeRecord(
+    expected_record = FilterChangeRecord(
         changed_at="2026-09-01T07:15:00+00:00",
-        source="auto_detected",
         previous_remaining_days=120,
         new_remaining_days=365,
-        article_number="M-WRG-F7",
-        note="Replaced after summer",
     )
 
     restored = await FilterMaintenanceStore.async_create(hass, "entry_roundtrip")
     assert restored.unit_lifecycle("living_room") == store.unit_lifecycle("living_room")
-    assert restored.last_change("living_room") == annotated
+    assert restored.last_change("living_room") == expected_record
     assert restored.last_change_datetime("living_room") == datetime(2026, 9, 1, 7, 15, tzinfo=UTC)
-    assert restored.history("living_room") == (annotated,)
+    assert restored.history("living_room") == (expected_record,)
 
     await FilterMaintenanceStore.async_remove(hass, "entry_roundtrip")
     assert await _entry_store(hass, "entry_roundtrip").async_load() is None
@@ -520,7 +502,7 @@ async def test_async_create_recovers_from_load_errors_and_malformed_storage(
     assert "Could not load Meltem filter maintenance data" in caplog.text
 
 
-def test_defensive_loading_discards_malformed_entries_and_enforces_limits() -> None:
+def test_defensive_loading_ignores_legacy_fields_and_enforces_limits() -> None:
     assert FilterMaintenanceStore(_make_store(), {"units": "not-a-mapping"}).diagnostics() == {}
 
     many_records = [
@@ -530,7 +512,7 @@ def test_defensive_loading_discards_malformed_entries_and_enforces_limits() -> N
             "previous_remaining_days": day,
             "new_remaining_days": 365,
             "article_number": f"ART-{day}",
-            "note": f"Note {day}",
+            "note": f"Legacy note {day}",
         }
         for day in range(1, MAX_HISTORY_PER_UNIT + 6)
     ]
@@ -541,6 +523,8 @@ def test_defensive_loading_discards_malformed_entries_and_enforces_limits() -> N
             "units": {
                 123: {"last_observed_days": 100},
                 "": {"last_observed_days": 100},
+                "k" * (MAX_ROOM_KEY_LENGTH + 1): {"last_observed_days": 100},
+                "bad\nkey": {"last_observed_days": 100},
                 "not_a_mapping": "bad",
                 "all_invalid": {
                     "last_observed_days": -5,
@@ -548,29 +532,30 @@ def test_defensive_loading_discards_malformed_entries_and_enforces_limits() -> N
                     "check_acknowledged_days": 100,
                     "history": "not-a-list",
                 },
+                "glitch_days": {
+                    "last_observed_days": 65535,
+                    "check_acknowledged_at": None,
+                    "history": [],
+                },
                 "overflow_ack": {
                     "last_observed_days": True,
                     "check_acknowledged_at": "0001-01-01T00:00:00+02:00",
                     "check_acknowledged_days": 50,
                     "history": [
                         "not-a-mapping",
-                        {"changed_at": "bad-ts", "source": "manual"},
-                        {"changed_at": "2026-02-01T10:00:00Z", "source": "unknown"},
+                        {"changed_at": "bad-ts"},
                         {
                             "changed_at": "2026-02-01T10:00:00Z",
                             "source": "manual",
                             "previous_remaining_days": -1,
-                            "new_remaining_days": True,
-                            "article_number": 999,
-                            "note": "bad\x00note",
+                            "new_remaining_days": 65535,
+                            "article_number": "200335",
+                            "note": "legacy note ignored",
                         },
                         {
                             "changed_at": "2026-02-02T10:00:00+02:00",
-                            "source": "auto_detected",
                             "previous_remaining_days": 12,
                             "new_remaining_days": 360,
-                            "article_number": "A" * (MAX_ARTICLE_NUMBER_LENGTH + 5),
-                            "note": "N" * (MAX_NOTE_LENGTH + 5),
                         },
                     ],
                 },
@@ -593,19 +578,13 @@ def test_defensive_loading_discards_malformed_entries_and_enforces_limits() -> N
     assert overflow_unit.history == (
         FilterChangeRecord(
             changed_at="2026-02-01T10:00:00+00:00",
-            source="manual",
             previous_remaining_days=None,
             new_remaining_days=None,
-            article_number=None,
-            note=None,
         ),
         FilterChangeRecord(
             changed_at="2026-02-02T08:00:00+00:00",
-            source="auto_detected",
             previous_remaining_days=12,
             new_remaining_days=360,
-            article_number=None,
-            note=None,
         ),
     )
 
@@ -615,10 +594,28 @@ def test_defensive_loading_discards_malformed_entries_and_enforces_limits() -> N
     assert trimmed_unit.check_acknowledged_days == 250
     assert len(trimmed_unit.history) == MAX_HISTORY_PER_UNIT
     assert trimmed_unit.history[0].changed_at == "2026-01-01T10:00:00+00:00"
-    assert trimmed_unit.history[-1].article_number == f"ART-{MAX_HISTORY_PER_UNIT}"
+    assert trimmed_unit.history[-1].previous_remaining_days == MAX_HISTORY_PER_UNIT
 
 
-def test_observe_days_debouncing_reset_trimming_and_closed_guard(
+def test_defensive_loading_caps_stored_units_and_history_inspection() -> None:
+    huge_units = {
+        f"unit_{idx}": {"last_observed_days": 100} for idx in range(MAX_STORED_UNITS + 50)
+    }
+    store = FilterMaintenanceStore(_make_store(), {"units": huge_units})
+    assert len(store.diagnostics()) == MAX_STORED_UNITS
+
+    # Corrupted huge history list is bounded before iterating all entries.
+    huge_history = ["invalid"] * (MAX_HISTORY_PER_UNIT * 4) + [
+        {"changed_at": "2026-05-01T12:00:00+00:00", "previous_remaining_days": 10}
+    ]
+    bounded = FilterMaintenanceStore(
+        _make_store(),
+        {"units": {"room": {"last_observed_days": 100, "history": huge_history}}},
+    )
+    assert bounded.history("room") == ()
+
+
+def test_observe_days_debouncing_glitch_rejection_reset_trimming_and_closed_guard(
     monotonic_clock: _MonotonicClock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -628,10 +625,12 @@ def test_observe_days_debouncing_reset_trimming_and_closed_guard(
     events: list[str | None] = []
     store.add_listener(events.append)
 
-    # Invalid inputs ignored
+    # Invalid and implausible glitch inputs ignored
     assert store.observe_days("room", None) is False
     assert store.observe_days("room", -1) is False
     assert store.observe_days("room", cast(int, True)) is False
+    assert store.observe_days("room", MAX_PLAUSIBLE_FILTER_DAYS + 1) is False
+    assert store.observe_days("room", 65535) is False
     mock_store.async_delay_save.assert_not_called()
 
     # First observation updates days and schedules save without notifying listeners
@@ -639,6 +638,12 @@ def test_observe_days_debouncing_reset_trimming_and_closed_guard(
     assert store.unit_lifecycle("room").last_observed_days == 180
     assert mock_store.async_delay_save.call_count == 1
     assert mock_store.async_delay_save.call_args.args[1] == SAVE_DELAY_SECONDS
+    assert events == []
+
+    # 0xFFFF hardware glitch after valid reading must NOT trigger a false reset
+    assert store.observe_days("room", 65535) is False
+    assert store.unit_lifecycle("room").last_observed_days == 180
+    assert store.history("room") == ()
     assert events == []
 
     # Unchanged observation does not schedule save
@@ -657,7 +662,6 @@ def test_observe_days_debouncing_reset_trimming_and_closed_guard(
     latest = store.last_change("room")
     assert latest == FilterChangeRecord(
         changed_at=expected_now,
-        source="auto_detected",
         previous_remaining_days=100,
         new_remaining_days=365,
     )
@@ -706,6 +710,33 @@ def test_delayed_save_rate_limiting_and_coalescing(monotonic_clock: _MonotonicCl
     assert second_delay == SAVE_INTERVAL_SECONDS - 15.0
 
 
+async def test_flush_short_circuits_when_clean_and_preserves_dirty_on_error(
+    monotonic_clock: _MonotonicClock,
+) -> None:
+    mock_store = _make_store()
+    store = FilterMaintenanceStore(mock_store, None)
+
+    # Clean store never writes to disk on flush (protects history during failed setup retries).
+    await store.async_flush()
+    mock_store.async_save.assert_not_called()
+
+    # Mutate -> flush writes once; subsequent flush without changes is a no-op.
+    store.observe_days("room", 150)
+    await store.async_flush()
+    assert mock_store.async_save.await_count == 1
+    await store.async_flush()
+    assert mock_store.async_save.await_count == 1
+
+    # Failed flush keeps dirty flag set so a later flush retries.
+    store.observe_days("room", 149)
+    mock_store.async_save.side_effect = RuntimeError("disk full")
+    with pytest.raises(RuntimeError, match="disk full"):
+        await store.async_flush()
+    mock_store.async_save.side_effect = None
+    await store.async_flush()
+    assert mock_store.async_save.await_count == 3
+
+
 async def test_flush_preserves_concurrent_schedule_save_timestamp(
     monotonic_clock: _MonotonicClock,
 ) -> None:
@@ -717,6 +748,8 @@ async def test_flush_preserves_concurrent_schedule_save_timestamp(
         store.observe_days("room", 150)
 
     mock_store.async_save.side_effect = _async_save
+    store.observe_days("room", 151)
+    mock_store.async_delay_save.reset_mock()
 
     await store.async_flush()
     assert mock_store.async_delay_save.call_count == 1
@@ -732,7 +765,7 @@ async def test_flush_preserves_concurrent_schedule_save_timestamp(
     assert mock_store.async_delay_save.call_args.args[1] == SAVE_DELAY_SECONDS
 
 
-async def test_acknowledge_check_and_closed_and_flush_failure(
+async def test_acknowledge_check_active_days_validation_noop_and_closed_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     expected_now = _freeze_utcnow(monkeypatch)
@@ -749,124 +782,49 @@ async def test_acknowledge_check_and_closed_and_flush_failure(
     assert notified == ["bath"]
     mock_store.async_save.assert_awaited_once()
 
-    # Flush error still notifies listeners
+    # Providing concrete days when previously None updates state; flush error still notifies.
     mock_store.async_save.side_effect = RuntimeError("disk full")
     with pytest.raises(RuntimeError, match="disk full"):
-        await store.async_acknowledge_check("bath", current_days=90)
+        await store.async_acknowledge_check("bath", current_days=150)
     assert notified == ["bath", "bath"]
-    assert store.unit_lifecycle("bath").check_acknowledged_days == 90
+    assert store.unit_lifecycle("bath").check_acknowledged_days == 150
 
-    # Closed store returns "" without saving or notifying
+    # Active check_acknowledged_days validation against current_days & threshold_days.
+    assert store.is_check_acknowledged("bath", threshold_days=182, current_days=150) is True
+    assert store.is_check_acknowledged("bath", threshold_days=182, current_days=140) is True
+    assert store.is_check_acknowledged("bath", threshold_days=182, current_days=160) is False
+    assert store.is_check_acknowledged("bath", threshold_days=120, current_days=110) is False
+
+    # Redundant re-acknowledgement (same or lower current_days under valid threshold) is a no-op.
     mock_store.async_save.reset_mock()
     mock_store.async_save.side_effect = None
-    store.close()
-    assert await store.async_acknowledge_check("bath", current_days=80) == ""
+    later = datetime(2026, 9, 20, 10, 0, tzinfo=UTC)
+    assert (
+        await store.async_acknowledge_check("bath", current_days=140, threshold_days=182, now=later)
+        == expected_now
+    )
     mock_store.async_save.assert_not_called()
 
-
-async def test_log_filter_change_manual_annotate_validation_and_errors(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    expected_now = _freeze_utcnow(monkeypatch)
-    mock_store = _make_store()
-    store = FilterMaintenanceStore(mock_store, None)
-    notified: list[str | None] = []
-    store.add_listener(notified.append)
-
-    # Validation errors happen before mutating or saving
-    with pytest.raises(ValueError, match="article_number"):
-        await store.async_log_filter_change("office", article_number="BAD\nART")
-    with pytest.raises(ValueError, match="note"):
-        await store.async_log_filter_change("office", note="X" * (MAX_NOTE_LENGTH + 1))
-    assert store.history("office") == ()
-    mock_store.async_save.assert_not_called()
-
-    # Acknowledge check first to prove manual change clears acknowledgement
-    await store.async_acknowledge_check("office", current_days=120)
-    assert store.is_check_acknowledged("office") is True
-
-    # annotate_latest=True when history is empty falls back to creating a manual record
-    first = await store.async_log_filter_change(
-        "office",
-        article_number=" F7-01 ",
-        note=" Initial replacement ",
-        annotate_latest=True,
-        current_days=120,
+    # Lowering threshold below ack_days invalidates previous ack, so re-acking updates & flushes.
+    assert (
+        await store.async_acknowledge_check("bath", current_days=110, threshold_days=120, now=later)
+        == later.isoformat()
     )
-    assert first == FilterChangeRecord(
-        changed_at=expected_now,
-        source="manual",
-        previous_remaining_days=120,
-        new_remaining_days=None,
-        article_number="F7-01",
-        note="Initial replacement",
-    )
-    assert store.is_check_acknowledged("office") is False
+    assert store.unit_lifecycle("bath").check_acknowledged_days == 110
+    mock_store.async_save.assert_awaited_once()
 
-    # Naive changed_at is treated as UTC; aware non-UTC is converted to UTC
-    second = await store.async_log_filter_change(
-        "office",
-        changed_at=datetime(2026, 10, 5, 14, 0),
-        current_days=-10,
-    )
-    assert second.changed_at == "2026-10-05T14:00:00+00:00"
-    assert second.previous_remaining_days is None
+    # Small upward countdown increase (< 30 days) clears acknowledgement and notifies listeners.
+    notified.clear()
+    assert store.observe_days("bath", 125) is False
+    assert store.unit_lifecycle("bath").check_acknowledged_at is None
+    assert store.unit_lifecycle("bath").check_acknowledged_days is None
+    assert notified == ["bath"]
 
-    third = await store.async_log_filter_change(
-        "office",
-        changed_at=datetime(2026, 11, 5, 14, 0, tzinfo=_CET_PLUS_2),
-        now=datetime(2026, 11, 6, 0, 0, tzinfo=UTC),
-        article_number="G4-99",
-        note="Winter set",
-    )
-    assert third.changed_at == "2026-11-05T12:00:00+00:00"
-    assert len(store.history("office")) == 3
-
-    # Annotating latest keeps changed_at, source, remaining days, and acknowledgement
-    await store.async_acknowledge_check("office", current_days=180)
-    updated = await store.async_log_filter_change(
-        "office",
-        article_number="  ",
-        note="Updated note",
-        annotate_latest=True,
-    )
-    assert updated == FilterChangeRecord(
-        changed_at="2026-11-05T12:00:00+00:00",
-        source="manual",
-        previous_remaining_days=None,
-        new_remaining_days=None,
-        article_number=None,
-        note="Updated note",
-    )
-    assert store.is_check_acknowledged("office") is True
-    assert len(store.history("office")) == 3
-
-    # Using fallback `now` when `changed_at` is None
-    fallback_dt = datetime(2026, 12, 1, 9, 0, tzinfo=_CET_PLUS_2)
-    fourth = await store.async_log_filter_change("office", now=fallback_dt)
-    assert fourth.changed_at == "2026-12-01T07:00:00+00:00"
-
-    # Trim to MAX_HISTORY_PER_UNIT on manual logs
-    for idx in range(MAX_HISTORY_PER_UNIT):
-        await store.async_log_filter_change(
-            "office",
-            changed_at=datetime(2027, 1, idx + 1, 12, 0, tzinfo=UTC),
-        )
-    assert len(store.history("office")) == MAX_HISTORY_PER_UNIT
-
-    # Flush failure still notifies listeners
-    before_count = len(notified)
-    mock_store.async_save.side_effect = RuntimeError("save error")
-    with pytest.raises(RuntimeError, match="save error"):
-        await store.async_log_filter_change("office")
-    assert len(notified) == before_count + 1
-
-    # Closed store raises RuntimeError without saving
+    # Closed store raises HomeAssistantError without saving or notifying.
     mock_store.async_save.reset_mock()
-    mock_store.async_save.side_effect = None
     store.close()
-    with pytest.raises(RuntimeError, match="closed"):
-        await store.async_log_filter_change("office", article_number="F7")
+    with pytest.raises(HomeAssistantError, match="closed"):
+        await store.async_acknowledge_check("bath", current_days=80)
     mock_store.async_save.assert_not_called()
 
 
@@ -891,7 +849,7 @@ async def test_listener_removal_closed_and_error_isolation(
     remove_boom()
     remove_boom()
     remove_ok()
-    await store.async_acknowledge_check("bedroom", current_days=99)
+    await store.async_acknowledge_check("bedroom", current_days=110)
     assert received == ["bedroom"]
 
     store.close()
@@ -899,17 +857,11 @@ async def test_listener_removal_closed_and_error_isolation(
     remove_closed()
 
 
-async def test_diagnostics_excludes_notes_and_is_detached() -> None:
+async def test_diagnostics_filtering_pruning_and_detachment() -> None:
     store = FilterMaintenanceStore(_make_store(), None)
     store.observe_days("empty_history_room", 200)
     store.observe_days("living_room", 100)
-    await store.async_log_filter_change(
-        "living_room",
-        changed_at=datetime(2026, 8, 1, 12, 0, tzinfo=UTC),
-        article_number="M-WRG-F7-SET",
-        note="Private supplier invoice #998877 from John Doe",
-        current_days=100,
-    )
+    store.observe_days("living_room", 365, now=datetime(2026, 8, 1, 12, 0, tzinfo=UTC))
     ack_iso = await store.async_acknowledge_check(
         "living_room",
         current_days=180,
@@ -923,25 +875,25 @@ async def test_diagnostics_excludes_notes_and_is_detached() -> None:
             "check_acknowledged_at": None,
             "history_count": 0,
             "last_changed_at": None,
-            "last_change_source": None,
-            "last_change_article_number": None,
         },
         "living_room": {
-            "last_observed_days": 100,
+            "last_observed_days": 365,
             "check_acknowledged_at": ack_iso,
             "history_count": 1,
             "last_changed_at": "2026-08-01T12:00:00+00:00",
-            "last_change_source": "manual",
-            "last_change_article_number": "M-WRG-F7-SET",
         },
     }
 
+    # Filtering by valid_room_keys excludes orphaned rooms.
+    filtered = store.diagnostics(valid_room_keys=("living_room",))
+    assert set(filtered) == {"living_room"}
+
     serialized = json.dumps(snapshot)
-    assert "Private supplier" not in serialized
-    assert "John Doe" not in serialized
+    assert "last_change_source" not in serialized
+    assert "last_change_article_number" not in serialized
     assert "note" not in serialized
 
-    # Mutating returned snapshot does not affect internal state
+    # Mutating returned snapshot does not affect internal state.
     living = snapshot["living_room"]
     assert isinstance(living, dict)
     living["history_count"] = 999
@@ -950,3 +902,10 @@ async def test_diagnostics_excludes_notes_and_is_detached() -> None:
     living_after = store.diagnostics()["living_room"]
     assert isinstance(living_after, dict)
     assert living_after["history_count"] == 1
+
+    # Pruning unknown rooms removes orphaned keys cleanly.
+    assert store.prune_unknown_rooms(("living_room",)) is True
+    assert store.prune_unknown_rooms(("living_room",)) is False
+    assert set(store.diagnostics()) == {"living_room"}
+    store.close()
+    assert store.prune_unknown_rooms(()) is False

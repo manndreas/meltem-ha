@@ -28,13 +28,15 @@ from .models import (
 )
 from .self_test import SelfTestRunner
 from .units import unit_subentries
-from .ventilation_concept import VentilationConceptConfig
+from .ventilation_concept import CONF_SURFACE_TEMPERATURE_ENTITIES, VentilationConceptConfig
 from .write_confirmation import WriteConfirmations
 
 if TYPE_CHECKING:
     from .coordinator import MeltemDataUpdateCoordinator
 
-TO_REDACT: Final[frozenset[str]] = frozenset({CONF_PORT, CONF_HOST})
+TO_REDACT: Final[frozenset[str]] = frozenset(
+    {CONF_PORT, CONF_HOST, CONF_SURFACE_TEMPERATURE_ENTITIES}
+)
 _ROOM_TEXT_FIELDS: Final[frozenset[str]] = frozenset({"name", "preview"})
 DIAGNOSTICS_PROBE_TIMEOUT_SECONDS = 10.0
 # Codes are formatted as R plus six uppercase hex digits, so that form is redacted

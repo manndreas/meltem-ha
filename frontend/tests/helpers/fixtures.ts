@@ -232,6 +232,7 @@ export function makeHouseUnit(
     write_status: null,
     write_status_detail: null,
     air_change_rate: null,
+    air_change_rate_entity_id: null,
     navigation_path: `room-${overrides.key}`,
     ...overrides,
   };
@@ -257,6 +258,8 @@ export function makeVentilationConcept(
     covers_nominal: false,
     below_moisture_protection_hours: null,
     under_ventilation_hint: false,
+    total_room_volume_m3: null,
+    house_air_change_rate: null,
     entity_id: "sensor.meltem_gateway_din_ventilation_coverage",
     ...overrides,
   };
@@ -748,11 +751,8 @@ export function makeFilterHistoryEntry(
 ): FilterHistoryEntryPayload {
   return {
     changed_at: "2026-06-15T10:00:00+00:00",
-    source: "auto_detected",
     previous_remaining_days: 12,
     new_remaining_days: 365,
-    article_number: "200335 + 200267",
-    note: null,
     ...overrides,
   };
 }
@@ -760,14 +760,16 @@ export function makeFilterHistoryEntry(
 export function makeFilterReferenceItem(
   overrides: Partial<FilterReferenceItemPayload> = {},
 ): FilterReferenceItemPayload {
+  const article = overrides.article_number ?? "200335";
   return {
-    article_number: "200335",
+    article_number: article,
     filter_type: "M-WRG-II FA",
     position: "outdoor",
     filter_class: "ISO ePM1 60% (F7)",
     standard: true,
     end_disc_color: "turquoise",
     note_key: "outdoor_standard",
+    shop_url: `https://shop.meltem.com/search?q=${article}`,
     ...overrides,
   };
 }
@@ -775,10 +777,15 @@ export function makeFilterReferenceItem(
 export function makeFilterReferenceGuide(
   overrides: Partial<FilterReferenceGuidePayload> = {},
 ): FilterReferenceGuidePayload {
+  const series = overrides.series ?? "m_wrg_ii";
   return {
-    series: "m_wrg_ii",
+    series,
     series_label: "M-WRG-II",
     recommended_kit_articles: "200335 + 200267",
+    shop_url:
+      series === "m_wrg_s"
+        ? "https://shop.meltem.com/m-wrg-ersatzfilter"
+        : "https://shop.meltem.com/m-wrg-ii-ersatzfilter",
     heat_exchanger_vacuum_allowed: true,
     flaps_block_when_powered: false,
     legacy_soiling_monitor_possible: false,
@@ -822,8 +829,6 @@ export function makeFilterMaintenanceItem(
     check_acknowledged: false,
     heating_season_hint: false,
     last_changed_at: null,
-    last_change_source: null,
-    last_change_article_number: null,
     history: [],
     operating_hours: null,
     fan_motor_hours: null,

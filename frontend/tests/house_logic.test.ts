@@ -22,7 +22,10 @@ import {
   dinLevelIcon,
   dinLevelLabel,
   dinLevelTone,
+  dinStageSegmentFills,
+  formatDinHouseAirChange,
   formatDinSourceLabel,
+  formatDinTargetRatio,
   formatDinUnderVentBanner,
   HOUSE_QUICK_PRESETS,
   hasAnyHouseIntensive,
@@ -1629,8 +1632,8 @@ describe("house-logic pure helpers", () => {
 
   it("maps DIN 1946-6 ventilation levels to semantic tones, icons, and localized labels", () => {
     expect(dinLevelTone("below_moisture_protection")).toBe("warn");
-    expect(dinLevelTone("moisture_protection")).toBe("info");
-    expect(dinLevelTone("reduced")).toBe("neutral");
+    expect(dinLevelTone("moisture_protection")).toBe("neutral");
+    expect(dinLevelTone("reduced")).toBe("info");
     expect(dinLevelTone("nominal")).toBe("ok");
     expect(dinLevelTone("intensive")).toBe("ok");
     expect(dinLevelTone(null)).toBe("neutral");
@@ -1697,7 +1700,7 @@ describe("house-logic pure helpers", () => {
     expect(flFallbackEn).toEqual({
       basis: "fl",
       rawPct: 92.6,
-      label: "93% of moisture prot.",
+      label: "93% of moisture protection",
       progressValue: 93,
       progressMax: 100,
     });
@@ -1851,9 +1854,19 @@ describe("house-logic pure helpers", () => {
     );
 
     const achUnits = [
-      makeHouseUnit({ key: "slave_2", name: "Living", air_change_rate: 0.45 }),
+      makeHouseUnit({
+        key: "slave_2",
+        name: "Living",
+        air_change_rate: 0.45,
+        air_change_rate_entity_id: " sensor.living_ach ",
+      }),
       makeHouseUnit({ key: "slave_3", name: "Bedroom", air_change_rate: null }),
-      makeHouseUnit({ key: "slave_4", name: "Bath", air_change_rate: 0 }),
+      makeHouseUnit({
+        key: "slave_4",
+        name: "Bath",
+        air_change_rate: 0,
+        air_change_rate_entity_id: "   ",
+      }),
       makeHouseUnit({ key: "slave_5", name: "Bad", air_change_rate: -0.2 }),
       makeHouseUnit({ key: "slave_6", name: "NaN", air_change_rate: Number.NaN }),
     ];
@@ -1865,6 +1878,7 @@ describe("house-logic pure helpers", () => {
         formattedRate: "0.45\u00a0h⁻¹",
         label: "Living: 0.45\u00a0h⁻¹",
         navigationPath: "room-slave_2",
+        entityId: "sensor.living_ach",
       },
       {
         key: "slave_4",
@@ -1873,6 +1887,7 @@ describe("house-logic pure helpers", () => {
         formattedRate: "0.00\u00a0h⁻¹",
         label: "Bath: 0.00\u00a0h⁻¹",
         navigationPath: "room-slave_4",
+        entityId: null,
       },
     ]);
     expect(collectRoomAirChangeRates([achUnits[0]], "de")[0].label).toBe("Living: 0,45\u00a0h⁻¹");
@@ -1885,5 +1900,175 @@ describe("house-logic pure helpers", () => {
     );
     expect(resolveDinEntityId(makeVentilationConcept({ entity_id: "   " }))).toBeNull();
     expect(resolveDinEntityId(makeVentilationConcept({ entity_id: null }))).toBeNull();
+  });
+
+  it("computes 4-segment DIN stage fills, target ratio labels, and whole-house air change summaries", () => {
+    // Standard 4-stage ramp: 135 m³/h across FL=52.5, RL=122.6, NL=175.2, IL=227.7 -> [100, 100, 24, 0].
+    expect(
+      dinStageSegmentFills(
+        makeVentilationConcept({
+          moisture_protection_m3h: 52.5,
+          reduced_m3h: 122.6,
+          nominal_m3h: 175.2,
+          intensive_m3h: 227.7,
+          current_airflow_m3h: 135,
+        }),
+      ),
+    ).toEqual([100, 100, 24, 0]);
+
+    // Below FL, exact boundaries, and above IL.
+    expect(
+      dinStageSegmentFills(
+        makeVentilationConcept({
+          moisture_protection_m3h: 50,
+          reduced_m3h: 100,
+          nominal_m3h: 150,
+          intensive_m3h: 200,
+          current_airflow_m3h: 25,
+        }),
+      ),
+    ).toEqual([50, 0, 0, 0]);
+    expect(
+      dinStageSegmentFills(
+        makeVentilationConcept({
+          moisture_protection_m3h: 50,
+          reduced_m3h: 100,
+          nominal_m3h: 150,
+          intensive_m3h: 200,
+          current_airflow_m3h: 240,
+        }),
+      ),
+    ).toEqual([100, 100, 100, 100]);
+
+    // Null, zero, negative, or non-finite current flow returns all zeros.
+    expect(dinStageSegmentFills(makeVentilationConcept({ current_airflow_m3h: null }))).toEqual([
+      0, 0, 0, 0,
+    ]);
+    expect(dinStageSegmentFills(makeVentilationConcept({ current_airflow_m3h: 0 }))).toEqual([
+      0, 0, 0, 0,
+    ]);
+    expect(dinStageSegmentFills(makeVentilationConcept({ current_airflow_m3h: -10 }))).toEqual([
+      0, 0, 0, 0,
+    ]);
+    expect(
+      dinStageSegmentFills(makeVentilationConcept({ current_airflow_m3h: Number.NaN })),
+    ).toEqual([0, 0, 0, 0]);
+
+    // Missing/null intermediate planner thresholds and non-increasing thresholds degrade gracefully.
+    expect(
+      dinStageSegmentFills(
+        makeVentilationConcept({
+          moisture_protection_m3h: 45,
+          reduced_m3h: null,
+          nominal_m3h: 120,
+          intensive_m3h: null,
+          current_airflow_m3h: 82.5,
+        }),
+      ),
+    ).toEqual([100, 0, 50, 0]);
+    expect(
+      dinStageSegmentFills(
+        makeVentilationConcept({
+          moisture_protection_m3h: 60,
+          reduced_m3h: 60,
+          nominal_m3h: 50,
+          intensive_m3h: -5,
+          current_airflow_m3h: 55,
+        }),
+      ),
+    ).toEqual([92, 0, 100, 0]);
+
+    // Target ratio formatting in EN/DE, fallback without nominal target, and null current flow.
+    expect(
+      formatDinTargetRatio(
+        makeVentilationConcept({ current_airflow_m3h: 105, nominal_m3h: 120.2 }),
+        enHouse,
+        enCommon,
+        "en",
+      ),
+    ).toBe("105\u00a0m³/h / nominal target 120.2\u00a0m³/h");
+    expect(
+      formatDinTargetRatio(
+        makeVentilationConcept({ current_airflow_m3h: 135, nominal_m3h: 175.2 }),
+        deHouse,
+        deCommon,
+        "de",
+      ),
+    ).toBe("135\u00a0m³/h / Ziel Nennlüftung 175,2\u00a0m³/h");
+    expect(
+      formatDinTargetRatio(
+        makeVentilationConcept({ current_airflow_m3h: 50, nominal_m3h: null }),
+        enHouse,
+        enCommon,
+        "en",
+      ),
+    ).toBe("50\u00a0m³/h");
+    expect(
+      formatDinTargetRatio(
+        makeVentilationConcept({ current_airflow_m3h: null }),
+        enHouse,
+        enCommon,
+        "en",
+      ),
+    ).toBeNull();
+
+    // Whole-house air change summary and tooltip across EN/DE, missing flow, and invalid numbers.
+    expect(formatDinHouseAirChange(makeVentilationConcept(), enHouse, "en")).toBeNull();
+    expect(
+      formatDinHouseAirChange(
+        makeVentilationConcept({
+          house_air_change_rate: 0.48,
+          total_room_volume_m3: 280,
+          current_airflow_m3h: 135,
+        }),
+        enHouse,
+        "en",
+      ),
+    ).toEqual({
+      label: "Total: 0.48 h⁻¹ (280 m³)",
+      tooltip: "135 m³/h across 280 m³ configured room volume.",
+    });
+    expect(
+      formatDinHouseAirChange(
+        makeVentilationConcept({
+          house_air_change_rate: 0.48,
+          total_room_volume_m3: 280.5,
+          current_airflow_m3h: 135,
+        }),
+        deHouse,
+        "de",
+      ),
+    ).toEqual({
+      label: "Gesamt: 0,48\u00a0h⁻¹ (280,5\u00a0m³)",
+      tooltip: "135\u00a0m³/h bezogen auf 280,5\u00a0m³ konfigurierte Raumvolumina.",
+    });
+    expect(
+      formatDinHouseAirChange(
+        makeVentilationConcept({
+          house_air_change_rate: 0.48,
+          total_room_volume_m3: 280,
+          current_airflow_m3h: null,
+        }),
+        enHouse,
+        "en",
+      ),
+    ).toEqual({
+      label: "Total: 0.48 h⁻¹ (280 m³)",
+      tooltip: null,
+    });
+    expect(
+      formatDinHouseAirChange(
+        makeVentilationConcept({ house_air_change_rate: -0.1, total_room_volume_m3: 280 }),
+        enHouse,
+        "en",
+      ),
+    ).toBeNull();
+    expect(
+      formatDinHouseAirChange(
+        makeVentilationConcept({ house_air_change_rate: 0.5, total_room_volume_m3: 0 }),
+        enHouse,
+        "en",
+      ),
+    ).toBeNull();
   });
 });

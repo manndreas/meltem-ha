@@ -678,12 +678,22 @@ export const ROOM_CARD_STYLES = css`
     font-variant-numeric: tabular-nums;
   }
 
+  .mv-kpi-chip-sub {
+    color: var(--mv-subtle-muted);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+
   .mv-dehum-wrap,
-  .mv-ach-wrap,
   .mv-mold-risk-wrap {
     display: inline-flex;
     align-items: center;
     gap: 8px;
+  }
+
+  .mv-mold-risk-chip.is-stopped {
+    border: 1px dashed var(--mv-warn-accent);
+    background: var(--mv-tint-warn);
   }
 
   .mv-room-card.is-compact .mv-room-profile {

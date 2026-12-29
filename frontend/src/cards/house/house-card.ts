@@ -99,11 +99,15 @@ import {
   computeHouseSensorState,
   computeHouseStatusPill,
   computeHouseWriteStatus,
+  type DinStageKey,
   defaultHouseCustomAirflow,
   dinLevelIcon,
   dinLevelLabel,
   dinLevelTone,
+  dinStageSegmentFills,
+  formatDinHouseAirChange,
   formatDinSourceLabel,
+  formatDinTargetRatio,
   formatDinUnderVentBanner,
   HOUSE_QUICK_PRESETS,
   type HouseCardConfig,
@@ -127,6 +131,12 @@ import { HOUSE_CARD_STYLES } from "./house-styles.ts";
 const _COLLAPSED_ALERT_LIMIT = 2;
 const _MAINTENANCE_VIEW_PATH = "maintenance";
 const _TEMPLATE_PARAM_RE = /\{([^{}]+)\}/g;
+const _DIN_STAGE_INDEX: Readonly<Record<DinStageKey, 0 | 1 | 2 | 3>> = {
+  fl: 0,
+  rl: 1,
+  nl: 2,
+  il: 3,
+};
 
 interface PendingRetryBatch {
   readonly targets: readonly SequentialUnitWriteTarget[];
@@ -404,7 +414,12 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       data.ventilation_concept?.entity_id,
     ];
     for (const unit of data.units) {
-      ids.push(unit.preset_mode_entity_id, unit.operation_mode_entity_id, unit.intensive_entity_id);
+      ids.push(
+        unit.preset_mode_entity_id,
+        unit.operation_mode_entity_id,
+        unit.intensive_entity_id,
+        unit.air_change_rate_entity_id,
+      );
     }
     for (const alert of data.alerts) {
       ids.push(alert.entity_id);
@@ -1709,25 +1724,32 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     const levelIcon = dinLevelIcon(concept.level_reached);
     const coverage = computeDinCoverage(concept, house, lang);
     const stages = buildDinTargetStages(concept, house, common, lang);
+    const segmentFills = dinStageSegmentFills(concept);
+    const targetRatioLabel = formatDinTargetRatio(concept, house, common, lang);
     const sourceLabel = formatDinSourceLabel(concept, house, lang);
     const underVentBanner = formatDinUnderVentBanner(concept, house, lang);
+    const hasTopUnderVentAlert = data.alerts.some((a) => a.code === "din_under_ventilation");
     const roomAchItems = collectRoomAirChangeRates(data.units, lang);
+    const houseAchSummary = formatDinHouseAirChange(concept, house, lang);
     const entityId = resolveDinEntityId(concept);
     const allowRoomNav = this._config.room_navigation_enabled === true;
-    const currentFlow = _isFiniteNumber(concept.current_airflow_m3h)
-      ? `${Math.round(concept.current_airflow_m3h)}\u00a0${common.m3h_unit}`
-      : null;
+    const hasCurrentFlow = _isFiniteNumber(concept.current_airflow_m3h);
 
     const levelChipToneCls =
       concept.level_reached === null
-        ? "is-muted"
+        ? "is-muted tone-neutral"
         : levelTone === "neutral"
-          ? ""
+          ? "tone-neutral"
           : `is-${levelTone}`;
 
-    const progressAriaLabel = coverage.label
-      ? `${house.din_section_title}: ${coverage.label}`
-      : house.din_section_title;
+    const showSegBar = hasCurrentFlow && stages.length > 0;
+    const displayedFills = stages.map((stage) => segmentFills[_DIN_STAGE_INDEX[stage.key]]);
+    const stageProgressNow =
+      displayedFills.length > 0
+        ? Math.round(displayedFills.reduce((sum, v) => sum + v, 0) / displayedFills.length)
+        : 0;
+    const progressAriaLabel = _interpolate(house.din_stage_progress_aria, { level: levelLabel });
+    const stageColsStyle = stages.length !== 4 ? `--hc-din-seg-cols:${stages.length}` : nothing;
 
     return html`
       <details class="hc-din-disclosure">
@@ -1756,16 +1778,23 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
         <div class="hc-din-body">
           ${
             underVentBanner !== null
-              ? renderAlertRow({
-                  severity: "warning",
-                  icon: "mdi:alert-outline",
-                  title: underVentBanner,
-                })
+              ? hasTopUnderVentAlert
+                ? html`
+                    <div class="hc-din-under-vent-note">
+                      <ha-icon icon="mdi:clock-alert-outline" aria-hidden="true"></ha-icon>
+                      <span>${underVentBanner}</span>
+                    </div>
+                  `
+                : renderAlertRow({
+                    severity: "warning",
+                    icon: "mdi:alert-outline",
+                    title: underVentBanner,
+                  })
               : nothing
           }
 
           ${
-            currentFlow === null
+            !hasCurrentFlow
               ? html`
                   <div class="hc-din-waiting">
                     <ha-icon icon="mdi:clock-outline" aria-hidden="true"></ha-icon>
@@ -1776,40 +1805,62 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
           }
 
           ${
-            coverage.progressValue !== null || currentFlow !== null || entityId !== null
+            targetRatioLabel !== null || entityId !== null || showSegBar
               ? html`
                   <div class="hc-din-progress-block">
-                    <div class="hc-din-progress-head">
-                      <span class="hc-din-current-flow">
-                        ${currentFlow !== null ? html`<span>${currentFlow}</span>` : nothing}
-                        ${
-                          coverage.label !== null && entityId === null
-                            ? html`<span class="hc-din-progress-label">${coverage.label}</span>`
-                            : nothing
-                        }
-                      </span>
-                      ${
-                        entityId !== null
-                          ? renderEntityChip(this, {
-                              icon: coverage.label !== null ? "mdi:gauge" : "mdi:open-in-new",
-                              label: coverage.label ?? common.open_details,
-                              entityId,
-                              compact: true,
-                              title: common.open_details,
-                              extraClass: "hc-din-entity-btn",
-                            })
-                          : nothing
-                      }
-                    </div>
                     ${
-                      coverage.progressValue !== null
+                      targetRatioLabel !== null || entityId !== null
                         ? html`
-                            <progress
-                              class="hc-din-progress tone-${levelTone}"
-                              value=${coverage.progressValue}
-                              max=${coverage.progressMax}
+                            <div class="hc-din-progress-head">
+                              ${
+                                targetRatioLabel !== null
+                                  ? html`<span class="hc-din-current-flow">${targetRatioLabel}</span>`
+                                  : nothing
+                              }
+                              ${
+                                entityId !== null
+                                  ? html`
+                                      <button
+                                        type="button"
+                                        class="hc-din-details-btn"
+                                        title=${common.open_details}
+                                        aria-label=${`${house.din_details_btn}${formatDashSep(lang)}${house.din_section_title}`}
+                                        @click=${() => dispatchMoreInfo(this, entityId)}
+                                      >
+                                        <span>${house.din_details_btn}</span>
+                                        <ha-icon icon="mdi:open-in-new" aria-hidden="true"></ha-icon>
+                                      </button>
+                                    `
+                                  : nothing
+                              }
+                            </div>
+                          `
+                        : nothing
+                    }
+                    ${
+                      showSegBar
+                        ? html`
+                            <div
+                              class="hc-din-seg-track"
+                              role="progressbar"
                               aria-label=${progressAriaLabel}
-                            ></progress>
+                              aria-valuemin="0"
+                              aria-valuemax="100"
+                              aria-valuenow=${stageProgressNow}
+                              style=${stageColsStyle}
+                            >
+                              ${stages.map((stage) => {
+                                const fill = segmentFills[_DIN_STAGE_INDEX[stage.key]];
+                                return html`
+                                  <span class="hc-din-seg" data-stage=${stage.key}>
+                                    <span
+                                      class="hc-din-seg-fill tone-${levelTone}"
+                                      style=${`inline-size: ${fill}%;`}
+                                    ></span>
+                                  </span>
+                                `;
+                              })}
+                            </div>
                           `
                         : nothing
                     }
@@ -1821,7 +1872,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
           ${
             stages.length > 0
               ? html`
-                  <div class="hc-din-stages" role="list">
+                  <div class="hc-din-stages" role="list" style=${stageColsStyle}>
                     ${stages.map(
                       (stage) => html`
                         <div
@@ -1855,23 +1906,64 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
           }
 
           ${
-            roomAchItems.length > 0
+            roomAchItems.length > 0 || houseAchSummary !== null
               ? html`
                   <div class="hc-din-ach-block">
-                    <span class="hc-din-ach-heading">${house.din_room_ach_heading}</span>
-                    <div class="hc-din-ach-chips">
-                      ${roomAchItems.map((room) =>
-                        renderEntityChip(this, {
-                          icon: "mdi:weather-windy",
-                          label: room.label,
-                          compact: true,
-                          extraClass: "hc-din-ach-chip",
-                          onClick: canNavigateRoom(room.navigationPath, allowRoomNav)
-                            ? () => navigateToLovelacePath(room.navigationPath, { host: this })
-                            : undefined,
-                        }),
-                      )}
+                    <div class="hc-din-ach-head">
+                      <span class="hc-din-ach-heading">${house.din_room_ach_heading}</span>
+                      ${
+                        houseAchSummary !== null
+                          ? html`
+                              <span class="hc-din-house-ach">
+                                <span
+                                  class="hc-din-house-ach-text"
+                                  title=${houseAchSummary.tooltip ?? nothing}
+                                >
+                                  ${houseAchSummary.label}
+                                </span>
+                                ${
+                                  houseAchSummary.tooltip !== null
+                                    ? html`
+                                        <mv-tooltip
+                                          .text=${houseAchSummary.tooltip}
+                                          .label=${houseAchSummary.label}
+                                        ></mv-tooltip>
+                                      `
+                                    : nothing
+                                }
+                              </span>
+                            `
+                          : nothing
+                      }
                     </div>
+                    ${
+                      roomAchItems.length > 0
+                        ? html`
+                            <div class="hc-din-ach-chips">
+                              ${roomAchItems.map((room) => {
+                                const canNav = canNavigateRoom(room.navigationPath, allowRoomNav);
+                                const achEntityId = canNav
+                                  ? undefined
+                                  : (room.entityId ?? undefined);
+                                const isInteractive = canNav || Boolean(achEntityId);
+                                return renderEntityChip(this, {
+                                  icon: "mdi:weather-windy",
+                                  label: room.label,
+                                  compact: true,
+                                  extraClass: isInteractive
+                                    ? "hc-din-ach-chip"
+                                    : "hc-din-ach-chip is-static",
+                                  onClick: canNav
+                                    ? () =>
+                                        navigateToLovelacePath(room.navigationPath, { host: this })
+                                    : undefined,
+                                  entityId: achEntityId,
+                                });
+                              })}
+                            </div>
+                          `
+                        : nothing
+                    }
                   </div>
                 `
               : nothing

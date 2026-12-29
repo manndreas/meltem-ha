@@ -89,23 +89,32 @@ over 180 seconds.
 Building-physics and DIN 1946-6 calculations add zero Modbus traffic and keep
 all four dedicated sensors (`dew_point_extract_air`, `mold_risk`,
 `air_change_rate`, and `gateway_din_ventilation_coverage`) disabled by default
-with volatile breakdown attributes excluded via `_unrecorded_attributes` on
-`MeltemMoldRiskSensor` and `MeltemGatewayDinCoverageSensor`. Pure psychrometric
-and room helpers in `environment.py` (`dew_point`, `surface_relative_humidity`,
-`mold_risk` / `MoldRiskAssessment`, `air_change_rate`, and their `room_*`
-wrappers) pair with `ventilation_concept.py` (`VentilationConceptConfig`,
+with volatile breakdown attributes excluded via `_unrecorded_attributes` and
+change-gated state writes on `MeltemMoldRiskSensor` and
+`MeltemGatewayDinCoverageSensor`. Pure psychrometric and room helpers in
+`environment.py` (`dew_point`, `surface_relative_humidity`, `mold_risk` /
+`MoldRiskAssessment`, `air_change_rate`, and their `room_*` wrappers) pair with
+`ventilation_concept.py` (`VentilationConceptConfig`,
 `din_1946_6_base_nominal` using the DIN 1946-6:2019-12 quadratic curve up to
 `210 m²` with `C¹` tangent continuation above `210 m²`,
 `resolve_ventilation_targets`, `validate_planner_levels`,
-`evaluate_ventilation_concept`, and monotonic `UnderVentilationTracker`).
-Options saved under **Building physics & ventilation concept** apply live
+`validate_ventilation_concept_config` enforcing `FL ≤ RL ≤ NL ≤ IL`
+monotonicity across merged formula and planner overrides,
+`evaluate_ventilation_concept` including optional whole-house
+`total_room_volume_m3` / `house_air_change_rate` when all configured rooms have
+a volume, and monotonic `UnderVentilationTracker` with
+`UNDER_VENTILATION_OUTAGE_GRACE_SECONDS` outage-pause handling).
+Options saved under **Building physics & ventilation concept** (where the
+planner overrides section expands automatically when overrides are configured
+or a validation error occurs) apply live
 without reloading the config entry: `_async_reload_on_change` in `__init__.py`
 calls `coordinator.refresh_building_physics_options()`, which re-evaluates
 under-ventilation timers, notifies `async_add_building_physics_listener`
 entities, and dynamically binds or clears `async_track_state_change_event`
 subscriptions for configured external cold-surface temperature sensors
-(converting non-`°C` units via `TemperatureConverter` and pushing room frontend
-updates on sensor changes).
+(converting non-`°C` units via `TemperatureConverter`, redacting
+`surface_temperature_entities` in diagnostics downloads, and pushing room
+frontend updates on sensor changes).
 
 Filter lifecycle tracking, DIN 1946-6 check reminders, and Meltem reference
 facts likewise add **zero extra Modbus traffic**:
@@ -114,21 +123,28 @@ facts likewise add **zero extra Modbus traffic**:
   maintenance facts (`ReferenceFilterSpec`, `SeriesMaintenanceGuide`,
   `maintenance_guides_for_profiles`) mirrored from
   [reference/maintenance.md](reference/maintenance.md) for `M-WRG-II` and
-  `M-WRG-S / M-WRG-K`.
-- `filter_maintenance.py` (`FilterMaintenanceStore`) persists per-entry filter
-  lifecycle state and bounded maintenance history (`MAX_HISTORY_PER_UNIT = 20`)
-  in Home Assistant `Store` v1 (`meltem_ventilation_filter_maintenance_<entry_id>`)
-  using throttled delayed saves (`SAVE_DELAY_SECONDS` / `SAVE_INTERVAL_SECONDS`)
-  for passive `41027` observations and immediate flushes on explicit admin
-  actions and entry unload. `observe_days` detects physical filter resets
-  automatically when `41027` jumps upward by at least `30` days to at least
-  `200` days (`detect_filter_reset`), clearing any prior check acknowledgement.
-  Optional text inputs are sanitized and length-bounded (`article_number <= 32`,
-  `note <= 200`, rejecting control characters), and `diagnostics()` returns a
-  detached privacy-safe summary omitting free-text `note` values.
+  `M-WRG-S / M-WRG-K`, including `M-WRG-II` end-disc colour coding
+  (`end_disc_color`), standard kit strings (`recommended_kit_articles`), and
+  curated read-only Meltem Online Shop URLs (`MELTEM_SHOP_BASE_URL` =
+  `https://shop.meltem.com/`, `filter_shop_search_url`).
+- `filter_maintenance.py` (`FilterMaintenanceStore`) persists per-entry
+  automatic filter lifecycle state and bounded detected-change history
+  (`MAX_HISTORY_PER_UNIT = 20`) in Home Assistant `Store` v1
+  (`meltem_ventilation_filter_maintenance_<entry_id>`) using throttled delayed
+  saves (`SAVE_DELAY_SECONDS` / `SAVE_INTERVAL_SECONDS`) for passive `41027`
+  observations and immediate flushes on admin check acknowledgements
+  (`async_acknowledge_check`) and entry unload. `observe_days` detects physical
+  filter resets automatically via `detect_filter_reset` when `41027` jumps
+  upward by at least `30` days to at least `200` days (within `<= 400` days),
+  recording `FilterChangeRecord` (`changed_at`, `previous_remaining_days`,
+  `new_remaining_days`) and clearing any prior check acknowledgement.
+  `diagnostics()` returns a detached per-unit lifecycle summary
+  (`last_observed_days`, `check_acknowledged_at`, `history_count`,
+  `last_changed_at`).
 - `filter_check_recommended` (`binary_sensor.py`) and `last_filter_change`
-  (`sensor.py`) remain disabled by default with unrecorded metadata attributes;
-  options saved under **Filter maintenance & reminders** apply live via
+  (`sensor.py`, exposing `previous_remaining_days`, `new_remaining_days`, and
+  `history_count` as unrecorded attributes) remain disabled by default; options
+  saved under **Filter maintenance & reminders** apply live via
   `coordinator.refresh_filter_maintenance_options()` without reloading the
   config entry.
 
@@ -138,10 +154,11 @@ External-input configuration numbers (`42007..42009`, `number.py`) use
 independent single-register reads only while enabled and single-register FC06
 writes with post-write settle and readback confirmation, sharing the gateway
 lock and transport rate limit. At most one such room read is added per
-scheduler tick; disabled entities trigger none. Integration service actions
-(`services.py`, `services.yaml`) are registered in `async_setup`; the airflow
-actions (`set_airflow`, `set_cross_ventilation`) write explicit `m³/h` targets
-in one Mode-1/3/4 commit per unit via `coordinator.async_set_airflow`.
+scheduler tick; disabled entities trigger none. Five integration service
+actions (`services.py`, `services.yaml`) are registered in `async_setup`:
+`set_airflow`, `set_cross_ventilation` (both writing explicit `m³/h` targets
+in one Mode-1/3/4 commit per unit via `coordinator.async_set_airflow`),
+`export_dashboard_config`, `run_self_test`, and `acknowledge_filter_check`.
 The CO2/VOC measurements use ppm and normal air-quality polling. Supply-air
 CO2 (`41012`) and extract-air VOC (`41008`) exist only on the VOC profile,
 where they are decoded from the `41006..41013` block it reads anyway; the
@@ -1240,12 +1257,19 @@ requiring no external HACS frontend resources:
   `rf_*`, cumulative counters, or thermal power/energy). Those values appear
   automatically only while the corresponding entity is enabled in Home
   Assistant.
-- **Permission boundaries:** All WebSocket commands validate bounded inputs,
-  re-evaluate `connection.user.is_admin` on every build/push, and suppress
-  admin config URLs, raw error strings, and writable unit-setting entity IDs
-  for non-admins; backend writes to configuration numbers, diagnostic counter
-  resets, and dashboard config exports also enforce `Unauthorized` for
-  authenticated non-admin users (see [SECURITY.md](../../SECURITY.md)).
+- **Permission boundaries & WebSocket surface:** `frontend/ws_api.py` registers
+  **20** `meltem_ventilation/*` WebSocket commands in total: **17** strictly
+  read-only commands (1 dashboard configuration command, 8 one-shot card
+  queries, and 8 push subscriptions) that perform zero Modbus I/O, plus **3**
+  admin-only control and maintenance commands
+  (`meltem_ventilation/start_self_test`, `meltem_ventilation/cancel_self_test`,
+  and `meltem_ventilation/acknowledge_filter_check`). All commands validate
+  bounded inputs, re-evaluate `connection.user.is_admin` on every build/push,
+  and suppress admin config URLs, raw error strings, and writable unit-setting
+  entity IDs for non-admins; backend writes to configuration numbers,
+  diagnostic counter resets, and dashboard config exports also enforce
+  `Unauthorized` for authenticated non-admin users (see
+  [SECURITY.md](../../SECURITY.md)).
 - **Typed wire contracts & coalesced push updates:**
   `custom_components/meltem_ventilation/frontend/schemas.py` (`TypedDict`) is
   compiled into `frontend/src/generated/ws_types.ts` by

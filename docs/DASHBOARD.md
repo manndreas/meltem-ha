@@ -86,10 +86,13 @@ labeled **Linked** / **Split** switch chip, frost-protection guard on split
 writes, one-tap balance equalization, atomic `meltem_ventilation.set_airflow`
 writes, quick modes (`Low`, `Medium`, `High`), intensive override, zero-shift
 inline write confirmation and retry feedback, alerts, and clickable
-climate/air-quality chips (including extract-air dew point in humidity
-tooltips, calm orientation badges when estimated mold risk is `elevated` or
-`high`, and an optional room air change rate chip in `h⁻¹` whenever a room
-volume is configured).
+climate/air-quality chips (including inline touch- and keyboard-visible
+extract-air dew point `DP` / `TP` alongside humidity, consistent humidity and
+concise **Mold risk** / **Schimmelrisiko** orientation highlighting across
+`full`, `compact`, and `tile` layouts with non-color icons and screen-reader
+labels — plus a fan-off qualifier when extract air is stopped — and a labeled
+room air change rate readout in `h⁻¹` whenever a room volume is configured,
+automatically hidden while the unit is stopped or offline).
 
 Supports three layouts: `full` (complete room controls for room detail views
 and standalone dashboards), `compact` (tighter spacing for multi-room grids),
@@ -128,11 +131,13 @@ dialogs on standalone dashboards, or jumping to room subviews when
 `room_navigation_enabled: true`), an optional collapsible **DIN 1946-6
 ventilation concept** disclosure (shown only when configured under
 **Configure** → **Building physics & ventilation concept**, displaying the
-reached ventilation level badge, coverage bar, 4-stage `FL` / `RL` / `NL` /
-`IL` target overview, per-room air change rate chips in `h⁻¹`, a sustained
-under-ventilation hint when airflow stays below moisture protection, and an
-orientation-only disclaimer), and aggregate pending/write-issue confirmation
-badges.
+reached ventilation level badge, a 4-segment stage progress bar
+(`FL | RL | NL | IL`), 4-stage `FL` / `RL` / `NL` / `IL` target overview,
+optional automatic whole-house air change rate (`h⁻¹`) computed whenever all
+configured rooms have a volume in `m³` and airflow totals are complete,
+per-room air change rate chips in `h⁻¹`, a sustained under-ventilation hint
+when airflow stays below moisture protection, and an orientation-only
+disclaimer), and aggregate pending/write-issue confirmation badges.
 
 The **All units** action row consolidates whole-house controls into 5 pills:
 
@@ -285,10 +290,11 @@ show_header: true
 Compact, de-noised live room-by-room comparison table showing one row per
 configured unit: room name, active mode chip (suppressing routine normal
 `Manual` pills so active modes and alerts stand out), native `m³/h` airflow,
-indoor temperature (`°C`), relative humidity (`%`, with extract-air dew point
-in the tooltip and a calm orientation indicator when estimated mold risk is
-`elevated` or `high`), CO₂/VOC (`ppm`), HRV
-efficiency (`%`), and dehumidification status icon, with one-tap drill-down to
+indoor temperature (`°C`), relative humidity (`%`, with inline touch- and
+keyboard-visible extract-air dew point `DP` / `TP` and consistent humidity /
+**Mold risk** / **Schimmelrisiko** highlighting using non-color warning icons
+and screen-reader labels), CO₂/VOC (`ppm`), HRV efficiency (`%`), and
+dehumidification status icon, with one-tap drill-down to
 each room subview (when `room_navigation_enabled: true`) or `more-info`
 fallback on standalone dashboards. Automatically inserted into the **Climate**
 tab whenever `2` or more climate-capable units are configured (omitting the
@@ -337,28 +343,33 @@ admin clutter:
 - **Urgency-sorted countdowns & reminders:** header urgency summary (*All OK* /
   *check recommended* / *due soon* / *due*), remaining-life bars (`100 %` fresh
   → `0 %` due, `≤ 30 d` warning, healthy) with 2-line healthy readouts (days
-  left + estimated due date), DIN 1946-6 half-year check reminders (default
-  `≤ 182` days remaining, configurable under **Configure** → **Filter
-  maintenance & reminders**) with one-tap admin acknowledgement, optional
-  autumn pre-heating-season tips (September–October when replacement falls into
-  winter), automatic hiding of uniform profile badges when all units share the
-  same model/profile, strictly opt-in device and fan-motor operating hours, and
-  one-tap `more-info` drill-down (or room subview navigation when
+  left + estimated due date), subtle DIN 1946-6 half-year check reminders
+  (default `≤ 182` days remaining, or custom `30–330` days under **Configure**
+  → **Filter maintenance & reminders**) with an admin **Mark checked** button
+  (`meltem_ventilation.acknowledge_filter_check`), optional autumn
+  pre-heating-season tips (September–October when replacement falls into
+  November–March), automatic hiding of uniform profile badges when all units
+  share the same model/profile, strictly opt-in device and fan-motor operating
+  hours, and one-tap `more-info` drill-down (or room subview navigation when
   `room_navigation_enabled: true`).
-- **Maintenance history & admin logging:** automatically records filter
-  replacements when a unit's `41027` countdown resets (showing the last change
-  date and per-unit history) and lets Home Assistant administrators log a
-  manual replacement or annotate the latest entry with series-matched
-  quick-pick Meltem article numbers and optional notes.
-- **Series-aware Meltem reference guide (collapsed by default):** shows only
-  the Meltem series actually configured in your installation (`M-WRG-II` and/or
-  `M-WRG-S / M-WRG-K`), listing permitted filter article numbers, filter
-  classes, recommended kits, DIN 1946-6 / annual replacement intervals, and
-  practical safety rules — explicitly noting that disposable fine filters must
-  not be washed or vacuumed (always replace outdoor and extract filters
-  together), that the unit must be switched off before changing cartridges (on
-  `M-WRG-S`, open flaps block removal while powered), and that `M-WRG-S` heat
-  exchangers must not be vacuumed.
+- **Automatic filter-change history:** automatically detects physical filter
+  replacements when a unit's `41027` countdown resets (remaining-days jump
+  `>= 30` days to `>= 200` days, bounded to `<= 400` days) and stores change
+  timestamps and remaining-days transitions locally in Home Assistant — showing
+  the latest detected change date per unit alongside an inline expandable
+  history list on units with `>= 2` detected changes.
+- **Compact Meltem filter & maintenance reference guide (collapsed by
+  default):** filtered to the Meltem series installed in your setup
+  (`M-WRG-II` and/or `M-WRG-S / M-WRG-K`, with series tabs when mixed), listing
+  permitted filter article numbers, filter classes, `M-WRG-II` end-disc colour
+  coding (turquoise outdoor / yellow extract), recommended standard kits,
+  direct links to the official
+  [Meltem Online Shop](https://shop.meltem.com/), DIN 1946-6 / annual
+  replacement intervals, and practical safety rules — explicitly noting that
+  disposable fine filters must not be washed or vacuumed (always replace
+  outdoor and extract filters together), that the unit must be switched off
+  before changing cartridges (on `M-WRG-S`, open flaps block removal while
+  powered), and that `M-WRG-S` heat exchangers must not be vacuumed.
 
 Shown in the **System** tab and designed to drop cleanly into any general Home
 Assistant maintenance dashboard.

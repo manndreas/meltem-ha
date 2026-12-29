@@ -10,8 +10,6 @@ export type ClimateChartScope = "room" | "house";
 
 export type ConnectionKind = "serial" | "rtu_over_tcp" | "modbus_tcp";
 
-export type FilterChangeSourceKind = "auto_detected" | "manual";
-
 export type FilterEndDiscColorKind = "turquoise" | "yellow";
 
 export type FilterNoteKeyKind = "outdoor_standard" | "outdoor_carbon" | "extract_standard" | "s_standard_both" | "s_outdoor_allergy" | "s_outdoor_carbon";
@@ -78,6 +76,8 @@ export interface VentilationConceptPayload {
   covers_nominal: boolean | null;
   below_moisture_protection_hours: number | null;
   under_ventilation_hint: boolean;
+  total_room_volume_m3: number | null;
+  house_air_change_rate: number | null;
   entity_id: string | null;
 }
 
@@ -90,6 +90,7 @@ export interface HouseUnitSummaryPayload {
   supply_air_flow: number | null;
   extract_air_flow: number | null;
   air_change_rate: number | null;
+  air_change_rate_entity_id: string | null;
   operation_mode: string | null;
   operation_mode_entity_id: string | null;
   default_sensor_mode: string | null;
@@ -340,11 +341,8 @@ export interface UnitSettingsPayload {
 
 export interface FilterHistoryEntryPayload {
   changed_at: string;
-  source: FilterChangeSourceKind;
   previous_remaining_days: number | null;
   new_remaining_days: number | null;
-  article_number: string | null;
-  note: string | null;
 }
 
 export interface FilterReferenceItemPayload {
@@ -355,6 +353,7 @@ export interface FilterReferenceItemPayload {
   standard: boolean;
   end_disc_color: FilterEndDiscColorKind | null;
   note_key: FilterNoteKeyKind;
+  shop_url: string;
 }
 
 export interface FilterReferenceGuidePayload {
@@ -364,6 +363,7 @@ export interface FilterReferenceGuidePayload {
   heat_exchanger_vacuum_allowed: boolean;
   flaps_block_when_powered: boolean;
   legacy_soiling_monitor_possible: boolean;
+  shop_url: string;
   filters: FilterReferenceItemPayload[];
 }
 
@@ -379,8 +379,6 @@ export interface FilterMaintenanceItemPayload {
   check_acknowledged: boolean;
   heating_season_hint: boolean;
   last_changed_at: string | null;
-  last_change_source: FilterChangeSourceKind | null;
-  last_change_article_number: string | null;
   history: FilterHistoryEntryPayload[];
   operating_hours: number | null;
   fan_motor_hours: number | null;

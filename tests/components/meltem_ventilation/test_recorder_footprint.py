@@ -531,6 +531,8 @@ class TestUnrecordedAttributesGuards:
             "moisture_protection_coverage_pct",
             "current_airflow_m3h",
             "below_moisture_protection_hours",
+            "total_room_volume_m3",
+            "house_air_change_rate",
         }
         assert expected_unrecorded <= entity._unrecorded_attributes
         recorded = _recorded_attrs_for(
@@ -554,9 +556,8 @@ class TestUnrecordedAttributesGuards:
         store.is_check_acknowledged.return_value = False
         store.last_change.return_value = FilterChangeRecord(
             changed_at="2026-10-15T08:00:00+00:00",
-            source="manual",
-            article_number="200335",
-            note="Should not be exposed",
+            previous_remaining_days=12,
+            new_remaining_days=365,
         )
         store.history.return_value = (store.last_change.return_value,)
 
@@ -582,8 +583,11 @@ class TestUnrecordedAttributesGuards:
 
         last_change_entity = MeltemLastFilterChangeSensor(coordinator, room)
         last_change_attrs = dict(last_change_entity.extra_state_attributes or {})
-        assert set(last_change_attrs) == {"source", "article_number", "history_count"}
-        assert "note" not in last_change_attrs
+        assert set(last_change_attrs) == {
+            "previous_remaining_days",
+            "new_remaining_days",
+            "history_count",
+        }
         assert set(last_change_attrs) <= last_change_entity._unrecorded_attributes
         assert (
             _recorded_attrs_for(

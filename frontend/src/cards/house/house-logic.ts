@@ -181,6 +181,12 @@ export interface DinRoomAirChangeItem {
   readonly formattedRate: string;
   readonly label: string;
   readonly navigationPath: string;
+  readonly entityId: string | null;
+}
+
+export interface DinHouseAirChangeSummary {
+  readonly label: string;
+  readonly tooltip: string | null;
 }
 
 const _DEFAULT_HOUSE_AIRFLOW_CAP = 100;
@@ -1156,14 +1162,109 @@ export function dinLevelTone(level: VentilationLevelReached | null): ChipTone {
     case "below_moisture_protection":
       return "warn";
     case "moisture_protection":
+      return "neutral";
+    case "reduced":
       return "info";
     case "nominal":
     case "intensive":
       return "ok";
-    case "reduced":
     case null:
       return "neutral";
   }
+}
+
+/**
+ * Compute per-stage 0..100 fill percentages across `[FL, RL, NL, IL]` so a
+ * 4-segment progress bar aligns 1:1 with the 4 DIN 1946-6 stage cards.
+ * Handles null/missing intermediate thresholds gracefully (e.g. planner subsets)
+ * and returns `[0, 0, 0, 0]` when current airflow is unavailable or non-positive.
+ */
+export function dinStageSegmentFills(
+  concept: Readonly<VentilationConceptPayload>,
+): readonly [number, number, number, number] {
+  if (!_isFiniteNumber(concept.current_airflow_m3h) || concept.current_airflow_m3h <= 0) {
+    return [0, 0, 0, 0];
+  }
+  const current = concept.current_airflow_m3h;
+  const thresholds: readonly [number | null, number | null, number | null, number | null] = [
+    concept.moisture_protection_m3h,
+    concept.reduced_m3h,
+    concept.nominal_m3h,
+    concept.intensive_m3h,
+  ];
+  const fills: [number, number, number, number] = [0, 0, 0, 0];
+  let prev = 0;
+  for (let i = 0; i < 4; i += 1) {
+    const hi = thresholds[i];
+    if (!_isFiniteNumber(hi) || hi < 0) {
+      fills[i] = 0;
+      continue;
+    }
+    if (hi <= prev) {
+      fills[i] = current >= hi ? 100 : 0;
+      continue;
+    }
+    if (current <= prev) {
+      fills[i] = 0;
+    } else if (current >= hi) {
+      fills[i] = 100;
+    } else {
+      fills[i] = Math.min(100, Math.max(0, Math.round(((current - prev) / (hi - prev)) * 100)));
+    }
+    prev = hi;
+  }
+  return fills;
+}
+
+/**
+ * Format the expanded DIN body header flow ratio (`{current} / nominal target {target}`
+ * when nominal target is known, else just `{current}`), or `null` when flow is unknown.
+ */
+export function formatDinTargetRatio(
+  concept: Readonly<VentilationConceptPayload>,
+  labels: HouseLabels,
+  common: CommonLabels,
+  lang: string,
+): string | null {
+  if (!_isFiniteNumber(concept.current_airflow_m3h)) {
+    return null;
+  }
+  const current = `${Math.round(concept.current_airflow_m3h)}\u00a0${common.m3h_unit}`;
+  if (_isFiniteNumber(concept.nominal_m3h) && concept.nominal_m3h >= 0) {
+    const target = `${_formatCompactDinNumber(concept.nominal_m3h, lang)}\u00a0${common.m3h_unit}`;
+    return labels.din_target_ratio.replaceAll("{current}", current).replaceAll("{target}", target);
+  }
+  return current;
+}
+
+/**
+ * Format the whole-house air change rate summary (`Total: 0.48 h⁻¹ (280 m³)`)
+ * and optional flow/volume tooltip when both house ACH and total volume are finite.
+ */
+export function formatDinHouseAirChange(
+  concept: Readonly<VentilationConceptPayload>,
+  labels: HouseLabels,
+  lang: string,
+): DinHouseAirChangeSummary | null {
+  if (
+    !_isFiniteNumber(concept.house_air_change_rate) ||
+    concept.house_air_change_rate < 0 ||
+    !_isFiniteNumber(concept.total_room_volume_m3) ||
+    concept.total_room_volume_m3 <= 0
+  ) {
+    return null;
+  }
+  const rate = formatDecimal(concept.house_air_change_rate, 2, lang);
+  const volume = _formatCompactDinNumber(concept.total_room_volume_m3, lang);
+  const label = labels.din_house_ach_summary
+    .replaceAll("{rate}", rate)
+    .replaceAll("{volume}", volume);
+  const tooltip = _isFiniteNumber(concept.current_airflow_m3h)
+    ? labels.din_house_ach_tooltip
+        .replaceAll("{flow}", String(Math.round(concept.current_airflow_m3h)))
+        .replaceAll("{volume}", volume)
+    : null;
+  return { label, tooltip };
 }
 
 /** Return the localized status label for a DIN 1946-6 ventilation level (or waiting when null). */
@@ -1361,6 +1462,7 @@ export function collectRoomAirChangeRates(
       formattedRate,
       label: `${unit.name}: ${formattedRate}`,
       navigationPath: unit.navigation_path,
+      entityId: _cleanId(unit.air_change_rate_entity_id),
     });
   }
   return items;
