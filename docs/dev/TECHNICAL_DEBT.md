@@ -52,13 +52,13 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
    [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md)
    captures the verified `meltem-ha` ↔ `kraut-control` alignment analysis
    (retiring `TD-18`) and splits follow-up work into 18 disjoint work packages
-   across 5 waves: **Wave 1 (`TD-30`–`TD-34` Step 1, `TD-45`, immediate
-   bugs/security/CI)**, **Wave 2 (`TD-35`, `TD-38`, strict static & frontend
-   gates first)**, **Wave 3 (`TD-36`, `TD-37`, `TD-40`, `TD-46`, canonical
-   tooling/coverage/Popover tooltips)**, **Wave 4 (`TD-34` Step 2, `TD-39`,
-   `TD-41`, `TD-47`, frontend resilience/docs/ADRs/Linux baselines)**, and
-   **Wave 5 (`TD-42`–`TD-44`, optional deeper architecture & drift check —
-   gated on fixing `TD-16` first)**.
+   across 5 waves: **Wave 1 (`#129`–`#134`, completed)**, **Wave 2 (`TD-35`,
+   `TD-38`, next — strict static & frontend gates first)**, **Wave 3 (`TD-36`,
+   `TD-37`, `TD-40`, `TD-46`, canonical tooling/coverage/Popover tooltips)**,
+   **Wave 4 (`TD-34` Step 2, `TD-39`, `TD-41`, `TD-47`, frontend
+   resilience/docs/ADRs/Linux baselines)**, and **Wave 5 (`TD-42`–`TD-44`,
+   optional deeper architecture & drift check — gated on fixing `TD-16`
+   first)**.
 4. **HA Core compatibility & lower-priority hygiene (`S`–`M`):** `TD-12` (Home
    Assistant `2027.1` frontend/API compatibility review once `2027.1` ships;
    proactively monitored by `.github/workflows/ha-compat.yml`) and `TD-05`
@@ -80,11 +80,7 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | [`TD-12`](#td-12--home-assistant-20271-compatibility-review-frontend-state-model--skeleton-overlay) | HA Core / Frontend | Home Assistant `2027.1` review (`set hass()` state model, `ha-skeleton-overlay`, API deprecations) | `S`–`M` | Low–Medium | kraut-control `TD-40` counterpart |
 | [`TD-16`](#td-16--intensive-ventilation-cannot-be-switched-off-quick-modes-have-no-effect) | Protocol / Writes | **Bug:** intensive cannot be switched off ("expected off, unit reports on"); `Low` shown as active but the unit keeps running at 80 m³/h | `S` + `M` | Medium | user report 2026-12-28; **did not occur in `v6.0.2`** (regression window `v6.0.2..main`); `HW-13` suspected |
 | [`TD-17`](#td-17--side-by-side-functional-review-against-the-official-meltem-app) | Review / Protocol | Side-by-side functional review against the official Meltem app (every app function ↔ registers ↔ HA state ↔ cards) | `M` | Low–Medium | user proposal 2026-12-28; feeds `TD-16`, `TD-07`/`TD-11`, `HW-13` |
-| [`TD-30`](#td-30--include-blueprints-in-release-zips-and-port-release-gate-hardening) | Release / CI | **Bug:** include PR `#126` `blueprints/` in release ZIPs, `_HA_META_RE`, & YAML checks + release-gate & `ci_helpers` hardening | `S` | Low | Alignment Wave 1 (`WP-1A`) |
-| [`TD-31`](#td-31--harden-dependabot-supply-chain-config-and-remediate-open-uvlock-advisories) | Security / Deps | Add 7-day Dependabot cooldown/commit-prefixes/action-grouping; remediate `pillow` override & audit-dismiss `meteorjson`-mitigated `orjson` alerts | `S` | Low–Medium | Alignment Wave 1 (`WP-1B`) |
-| [`TD-32`](#td-32--harden-core-lifecycle-hardware-safe-teardown-diagnostics-and-test-config_dir-isolation) | Backend / Lifecycle | Add `coordinator._unloading` (protecting `self_test` restore!), cycle-safe `diagnostics.py`, partial-platform cleanup, minor downgrade & UUID guards, `hass_config_dir` isolation | `M` | Medium | Alignment Wave 1 (`WP-1C1`) |
-| [`TD-33`](#td-33--centralize-forced-colors-and-form-styles-for-m3-primitives-and-harden-screenshot-runner) | Frontend / Tooling | Centralize `@media (forced-colors: active)` & form/divider styles in `tokens.ts`, update `UI_STYLE_GUIDE.md`, bind `capture_screenshots` to `127.0.0.1` + redacted logs | `S`–`M` | Low | Alignment Wave 1 (`WP-1D`) |
-| [`TD-34`](#td-34--enforce-canonical-linux-chromium-visual-regression-baselines-in-ci) | CI / Frontend Tests | 2-step Linux baselines (`WP-1E1` workflow + pinned fonts + RPC check in Wave 1; `WP-1E2` 29 Linux PNGs + retire `darwin` PNGs in Wave 4) | `M` | Low | Alignment Waves 1 & 4 (`WP-1E1`/`1E2`); kraut `TD-50` |
+| [`TD-34`](#td-34--enforce-canonical-linux-chromium-visual-regression-baselines-in-ci) | CI / Frontend Tests | Linux baselines Step 2 (`WP-1E2`: commit 29 Linux PNGs + retire `darwin` PNGs in Wave 4; Step 1 `WP-1E1` workflow/fonts/RPC with native `workflow_dispatch` `--ref <branch>` completed in `#134`) | `M` | Low | Alignment Wave 4 (`WP-1E2`; Step 1 `#134` done); kraut `TD-50` |
 | [`TD-35`](#td-35--tighten-ruffmypy-static-gates-add-ast-purity-tests-and-unify-coercionpy-utc-helpers) | Python Quality | Add +7 Ruff rule sets, +5 Mypy error codes, transitive AST purity tests for 18 HA-free modules, unify `coercion.py` UTC parsers, remove `test_mock_gateway` sleeps | `M` | Low | Alignment Wave 2 (`WP-2A`) |
 | [`TD-36`](#td-36--harden-python-test-coverage-anti-flake-test-doubles-and-code-hygiene) | Python Tests | Close `custom_components` branch-coverage drift & raise gate (`precision=2`), remove remaining `time.monotonic`/sleep flakes, canonical `FakeWsConnection`, dashboard snapshot, unify `test_code_hygiene.py` | `M` | Low | Alignment Wave 3 (`WP-2B`) |
 | [`TD-37`](#td-37--converge-tools_ha_deploy-with-blueprints-and-security-hardening) | Developer Tooling | Add `--blueprints`, hardened `.env` (`O_NOFOLLOW`/`S_IWOTH`/1 MiB), `MAX_COMPRESSION_RATIO`, redirect ANSI/Bearer scrub, random-hex backups, `http://` warning to `_ha_deploy` & `.env.example` | `M` | Medium | Alignment Wave 3 (`WP-2C1`); canonical reference |
@@ -95,7 +91,6 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | [`TD-42`](#td-42--eliminate-any-in-tools-and-tighten-coordinatorclient-typing) | Python Quality | Eliminate all 72 AST `Any` in `tools/**/*.py`, remove `button.py:65` ignore, add `disabled_entities` to `CoordinatorClient.read_room` + test doubles (0 runtime `# type: ignore`) | `M` | Low | Alignment Wave 5a (`WP-4A`, gated on `TD-16`) |
 | [`TD-43`](#td-43--adopt-strenum-sorted-__all__-richer-i18npy-helpers-and-optional-logbookpy) | Backend / Quality | `StrEnum` for closed domain enums (lockstep `schemas.py`), sorted `__all__`, richer `i18n.py`, optional native `logbook.py`, frontend `Object.create(null)` hygiene | `M` | Low–Medium | Alignment Wave 5b (`WP-4B`, gated on `TD-16`) |
 | [`TD-44`](#td-44--decompose-coordinatorpy-package-style-and-add-cross-repo-drift-check) | Architecture / Tooling | Package-split 1,871-LOC `coordinator.py` (`coordinator/` facade preserving `conftest.py` patches) & add `tools/check_cross_repo_drift.py` | `L` | Medium | Alignment Wave 5b (`WP-4C`, gated on `TD-16`) |
-| [`TD-45`](#td-45--fix-event-loop-manifest-read-ws-msg_id-leak-and-panel-listener-leaks) | Frontend Backend / WS | Warm `issue_report.py` `@lru_cache` at import, unsubscribe duplicate WS `msg_id`, tear down all 4 panel listeners + `call_soon` on stop, manifest guard, `has_js_file`, dashboard rollback | `S` | Low | Alignment Wave 1 (`WP-1C2`) |
 | [`TD-46`](#td-46--converge-shared-stdlib-tooling-core-ship_pr-check_changed-codegen-_atomic_io-and-makefile) | Developer Tooling | Harden `ship_pr`, `check_changed` (single-pass `ci.yml`), `_atomic_io` (`lstat`), `_codegen`/WS-types/i18n (zero-TS-diff), `tools/__init__.py`, `Makefile` (`sync: format`, `PYTEST_WORKERS`, `coverage-tools`) | `M` | Low | Alignment Wave 3 (`WP-2C2`); canonical reference |
 | [`TD-47`](#td-47--upgrade-agentsmd-and-run-documentation-freshness-audit) | Docs / Governance | Upgrade `AGENTS.md` (Repo Map, Invariants, Change Checklist, Comments) & fix `#114`–`#126` drift across `README`, `SECURITY`, `CONTROLS`, `DIAGNOSTICS`, `REMOVE_INTEGRATION`, `QUALITY_SCALE`, `FEATURE_INVENTORY` | `S` | Low | Alignment Wave 4 (`WP-3C2`) |
 
@@ -559,56 +554,15 @@ Next step:
    turn findings into `TD`/`UX`/`HW` entries, and record parity gaps in
    `IDEAS.md`.
 
-### TD-30 — Include `blueprints/` in release ZIPs and port release-gate hardening
-
-- **Priority:** high · **Effort:** `S` · **Risk:** Low · **Status:** open — Alignment Wave 1 (`WP-1A`, branch `fix/release-blueprints-and-gates`)
-- **Evidence:** `tools/release_helpers.py`, `tools/ci_helpers.py`, `.github/workflows/release.yml`, `tools/check_changed.py` (`_HA_META_RE`), `tests/components/meltem_ventilation/test_metadata_and_translations.py`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-24`, `A-16`)
-
-Finding & next step:
-
-- PR `#126` added four automation blueprints under `blueprints/automation/meltem_ventilation/`, but `tools/release_helpers.py:_collect_archive_entries` packages only `custom_components/` and `REQUIRED_TOP_LEVEL_FILES`, omitting `blueprints/` from manual release ZIPs. `tools/check_changed.py:_HA_META_RE` and `test_yaml_files_have_no_duplicate_keys` also omit `blueprints/`.
-- Include `blueprints/` in release archives, duplicate-YAML tests, and `_HA_META_RE` (keep `hacs.json` without `zip_release: true`), add `--git-ref <sha>` `git archive` CI mode while preserving filesystem `dry-run` and `tmp_path` tests, port `workflow_dispatch` ref guard, `gh api --paginate --slurp` + 30 s grace, strict SemVer regex, `hacs.json` name parity (updating `_make_release_repo`), `.pyd`/`.pyz`/cache excludes, and `expected_jobs` completeness in `tools/ci_helpers.py`.
-
-### TD-31 — Harden Dependabot supply-chain config and remediate open `uv.lock` advisories
-
-- **Priority:** high · **Effort:** `S` · **Risk:** Low–Medium · **Status:** open — Alignment Wave 1 (`WP-1B`, branch `fix/dependabot-and-uv-advisories`)
-- **Evidence:** `.github/dependabot.yml`, `pyproject.toml`, `uv.lock`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-01`)
-
-Finding & next step:
-
-- GitHub Dependabot flags 5 open pip advisories in dev-only `uv.lock`: 4 in `orjson==3.13.0` and 1 in `pillow==13.0.0`, both hard-pinned (`==`) by `homeassistant==2026.12.3` (which neutralizes `orjson==3.13.0` at runtime via `meteorjson-orjson==0.1.0` `.pth` redirect; no patched `orjson > 3.13.0` exists on PyPI). `.github/dependabot.yml` also lacks a 7-day supply-chain cooldown, `chore(scope)` prefixes, and wildcard `github-actions` grouping.
-- Port kraut-control's cooldown, commit-message, and `github-actions` grouping config (preserving Modbus ignores); test `[tool.uv] override-dependencies` (never `constraint-dependencies`) for `pillow > 13.0.0` if available; and dismiss the unpatched dev-only `orjson==3.13.0` (and `pillow` if unpatched) alerts via GitHub API with explicit audit rationale.
-
-### TD-32 — Harden core lifecycle, hardware-safe teardown, diagnostics, and test `config_dir` isolation
-
-- **Priority:** high · **Effort:** `M` · **Risk:** Medium · **Status:** open — Alignment Wave 1 (`WP-1C1`, branch `fix/core-lifecycle-diagnostics-and-isolation`)
-- **Evidence:** `custom_components/meltem_ventilation/{__init__.py,migration.py,coordinator.py,units.py,diagnostics.py,automation.py}`, `tests/components/meltem_ventilation/conftest.py`, `.gitignore`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-20`, `A-33`, `A-08`)
-
-Finding & next step:
-
-- Add a dedicated `coordinator._unloading = True` (`is_unloading`) flag + cancel poll timer **before** `await self.self_test.async_shutdown()`, keeping `self._polling_stopped = True` **after** `self_test.async_shutdown()` finishes so cooperative self-test hardware baseline restoration is never aborted mid-unload.
-- Check `getattr(c, "is_unloading", False) is True or getattr(c, "polling_stopped", False) is True` in `units.py:loaded_coordinator()`; skip only the live Modbus `async_discover_gateway_units()` probe on unload/shutdown in `diagnostics.py` (preserving `NOT_LOADED` unit tests) and replace `dataclasses.asdict()` with a cycle-safe `fields(obj)` walker preserving `tuple` and `datetime` intact (zero `test_snapshots.ambr` diff).
-- Unwind partial platform setup in `__init__.py` via `entity_platform.async_get_platforms()`, check tuple `(version, minor_version)` downgrades in `migration.py`, add `entry.entity_id != entity_id` UUID guard in `automation.py`, and override native `hass_config_dir` (`tmp_path / "ha_config"`) in `conftest.py` + gitignore `tests/testing_config/`.
-
-### TD-33 — Centralize Forced Colors and form styles for M3 primitives and harden screenshot runner
-
-- **Priority:** high · **Effort:** `S`–`M` · **Risk:** Low · **Status:** open — Alignment Wave 1 (`WP-1D`, branch `fix/m3-forced-colors-and-screenshots-security`)
-- **Evidence:** `frontend/src/styles/tokens.ts`, `frontend/src/cards/{climate_chart,cross_vent,system_health,unit_settings}`, `docs/dev/UI_STYLE_GUIDE.md`, `tools/_screenshots/seeding.py`, `tools/capture_screenshots.py`, `tests/tooling/test_tool_screenshots.py`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-25`, `A-22a`, `A-12d`, `A-05`)
-
-Finding & next step:
-
-- Centralize `@media (forced-colors: active)` fallbacks, `MV_SELECT_STYLES` (incl. `.sh-selftest-select`, re-exporting from `climate-chart-styles.ts`), and `MV_DIVIDER_LIST_STYLES` (preserving exact `padding: 10px 0` + own `prefers-reduced-motion` block) in `tokens.ts`, and update `UI_STYLE_GUIDE.md` (Forced Colors, DIN 5008, `dir="ltr"` plots, fix stale tooltip `::after` text at L557).
-- Bind ephemeral demo Home Assistant explicitly to `server_host: 127.0.0.1` in `tools/_screenshots/seeding.py`, and add `_validate_base_url`, `_redact_secrets`, and `getattr(os, "O_NOFOLLOW", 0)` / 64 KiB bounded tail reading (preserving `_print_hass_log_tail(log_path, lines=80)`) to `tools/capture_screenshots.py`.
-
 ### TD-34 — Enforce canonical Linux Chromium visual regression baselines in CI
 
-- **Priority:** high · **Effort:** `M` · **Risk:** Low · **Status:** open — Alignment Waves 1 & 4 (`WP-1E1` + `WP-1E2`; counterpart: kraut-control `TD-50`)
-- **Evidence:** `vitest.browser.config.ts`, `frontend/tests/browser/__screenshots__/visual_regression.browser.test.ts/`, `.github/workflows/ci.yml`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-04`, `A-23a`)
+- **Priority:** high · **Effort:** `M` · **Risk:** Low · **Status:** open (Step 2 only) — Step 1 (`WP-1E1`, PR `#134`) completed; Step 2 (`WP-1E2`) scheduled for Alignment Wave 4 (counterpart: kraut-control `TD-50`)
+- **Evidence:** `vitest.browser.config.ts`, `frontend/tests/browser/__screenshots__/visual_regression.browser.test.ts/`, `.github/workflows/ci.yml`, `.github/workflows/update-visual-baselines.yml`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-04`, `A-23a`)
 
 Finding & next step:
 
-- **Step 1 (`WP-1E1`, Wave 1):** Add `.github/workflows/update-visual-baselines.yml` (`workflow_dispatch` with `branch` input + explicit `fonts-liberation fonts-noto-core`), add failure-diff artifact upload + pinned fonts to `ci.yml`, and validate `setReducedMotion` RPC arguments + set `testTimeout: 15000` in `vitest.browser.config.ts`.
-- **Step 2 (`WP-1E2`, Wave 4 after `WP-3A` merges):** Dispatch `update-visual-baselines.yml` on `ubuntu-26.04`, commit all 29 canonical `*-chromium-linux.png` baselines, retire the 29 `*-chromium-darwin.png` files, and lock `vitest.browser.config.ts` (`exclude: process.platform === "linux" || updatingSnapshots ? [] : [VISUAL_REGRESSION_TEST]`) so Linux CI never skips visual tests.
+- **Step 1 (`WP-1E1`, PR `#134` — completed):** Added `.github/workflows/update-visual-baselines.yml` using GitHub Actions' native `workflow_dispatch` `--ref <branch>` selector (avoiding CodeQL `actions/cache-poisoning/poisonable-step` and `actions/untrusted-checkout/medium` alerts) with explicit `fonts-liberation fonts-noto-core`, added failure-diff artifact upload + pinned fonts to `ci.yml`, and added `isReducedMotionMode` RPC validation + `testTimeout: 15000` in `vitest.browser.config.ts`.
+- **Step 2 (`WP-1E2`, Wave 4 after `WP-3A` merges — remaining):** Dispatch `update-visual-baselines.yml` via `--ref <branch>` on `ubuntu-26.04`, commit all 29 canonical `*-chromium-linux.png` baselines, retire the 29 `*-chromium-darwin.png` files, and lock `vitest.browser.config.ts` (`exclude: process.platform === "linux" || updatingSnapshots ? [] : [VISUAL_REGRESSION_TEST]`) so Linux CI never skips visual tests.
 
 ### TD-35 — Tighten Ruff/Mypy static gates, add AST purity tests, and unify `coercion.py` UTC helpers
 
@@ -707,17 +661,6 @@ Finding & next step:
 
 - Decompose `MeltemDataUpdateCoordinator` into a focused `coordinator/` package behind a thin `__init__.py` facade while preserving all Modbus lock/rate/register invariants and resolving `time`/`async_sleep`/`async_call_later`/`async_track_time_interval`/`async_notify_frontend_update` via the `coordinator` package facade (preserving `conftest.py` patch targets).
 - Add `tools/check_cross_repo_drift.py` enforcing parity on canonical pure-stdlib `tools/` modules, byte-identical headless TS controllers, and prefix-normalized M3 `tokens.ts` core.
-
-### TD-45 — Fix event-loop manifest read, WS `msg_id` leak, and panel listener leaks
-
-- **Priority:** high · **Effort:** `S` · **Risk:** Low · **Status:** open — Alignment Wave 1 (`WP-1C2`, branch `fix/panel-subscriptions-and-issue-report`)
-- **Evidence:** `custom_components/meltem_ventilation/{issue_report.py,frontend/__init__.py,frontend/panel.py,frontend/subscriptions.py}`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-03`, `A-19`, `A-32`)
-
-Finding & next step:
-
-- Keep `@lru_cache(maxsize=1)` on `cached_manifest_metadata()` and warm once at import in `issue_report.py` (making `_clear_manifest_cache` non-autouse in `test_issue_report.py` with re-warm teardown).
-- In `frontend/subscriptions.py:_send_initial`, unsubscribe any prior subscription sharing `msg_id` before overwriting `connection.subscriptions[msg_id]`.
-- Preserve `_FrontendSetupState` + `state.lock`, store & tear down all 4 listener unsubs (`frontend/__init__.py` dispatcher + `panel.py` ER/DR/AR) and pending `call_soon` handles on `EVENT_HOMEASSISTANT_STOP`, guard `_read_manifest_version` against `OSError`/`ValueError`, add `has_js_file` static-route guard, and roll back `lovelace_data.dashboards` on panel registration failure.
 
 ### TD-46 — Converge shared stdlib tooling core (`ship_pr`, `check_changed`, codegen, `_atomic_io`, and `Makefile`)
 
