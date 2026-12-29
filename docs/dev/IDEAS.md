@@ -671,18 +671,23 @@ and exploratory concepts.
   - Cons / risks: coupling of release cycles; versioning and publishing
     overhead for a package; repo-specific needs (house card, Field Guide) must
     not leak into the shared layer.
-- **Decision (2026-12-29 alignment, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md)):**
+- **Decision (2026-12-29 alignment, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md); to be recorded in `ADRS.md` under `TD-41`):**
   - **Reject Option (a) (shared npm custom-element package):** Home Assistant
     shares one global `window.customElements` registry; two integrations
     shipping different versions of an unprefixed element silently pin whichever
-    loads first, and external packages complicate static `css_parity.test.ts`
+    loads first, and external packages break static `css_parity.test.ts`
     parsing.
-  - **Adopt Option (b)+(c) hybrid:** keep CSS variables and custom element tags
-    strictly integration-scoped (`--mv-*`/`<mv-*>` vs. `--kc-*`/`<kc-*>`);
-    converge both `tokens.ts` files onto one canonical Material 3 core token
-    spec (including `@media (forced-colors: active)`, `TD-33`) and the shared
-    Top-Layer Popover API tooltip (`TD-40`), enforced by a lightweight
-    cross-repo token/primitive parity check once kraut-control `#53` lands.
+  - **Adopt 3-tier repo-local parity model (`TD-44` drift check):**
+    1. *Custom elements & tags:* strictly integration-scoped (`<mv-*>` vs.
+       `<kc-*>`, `--mv-*` vs. `--kc-*`).
+    2. *Pure headless Lit controllers & helpers* (`confirm_action.ts`,
+       `card_width.ts`, `animation_visibility.ts`, `interval.ts`, `escape.ts`,
+       `registry.ts`): zero custom elements or CSS prefixes — maintain as
+       **byte-identical** files guarded by `tools/check_cross_repo_drift.py`.
+    3. *Core M3 `tokens.ts` & `<*-tooltip>` (`TD-33`, `TD-40`):* delimit the
+       shared core block above domain palettes and enforce prefix-normalized
+       (`mv` ↔ `kc`) parity via `tools/check_cross_repo_drift.py` once
+       kraut-control `#53` lands.
 
 ### 28. "What's new" hint after updates
 
