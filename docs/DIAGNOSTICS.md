@@ -165,11 +165,12 @@ support; unsupported optional RF and fan-hour diagnostics do not trigger it), or
 while a recent command has failed, mismatched, or remained unconfirmed (pending
 commands become unconfirmed after 30 seconds, and unhealthy command outcomes
 flag **Data health** for 10 minutes). Its attributes show details per group and
-for recent commands and are excluded from the recorder. It refreshes locally
-every 10 seconds, without extra Modbus requests, so stale readings, confirmation
+for recent commands and are excluded from the recorder. It checks locally every
+10 seconds, without extra Modbus requests, so stale readings, confirmation
 deadlines, and expired command warnings are reflected even while polling is
-paused. Before any unit state is known, it reports unknown rather than
-unavailable.
+paused, while routine healthy polls that only advance timestamps do not emit
+redundant state changes. Before any unit state is known, it reports unknown
+rather than unavailable.
 
 An interrupted command may already have reached the unit. It is marked
 unconfirmed, and direction or operating-mode changes that depend on the old
@@ -326,10 +327,10 @@ sharing the connection are not blocked by this policy.
 
 The mean response time uses successful attempts only and excludes waiting for
 the gateway lock, read-rate limit, and retry delays. Both sensors expose
-`sample_count` and `window_seconds`. With no samples the success rate is
-unknown; with no successful samples the mean response time is unknown. Samples
-expire even without further traffic. The window resets on integration reload
-and is bounded to 10,000 attempts.
+`sample_count` and `window_seconds` (both excluded from the recorder). With no
+samples the success rate is unknown; with no successful samples the mean
+response time is unknown. Samples expire even without further traffic. The
+window resets on integration reload and is bounded to 10,000 attempts.
 
 ### Connected device count
 
@@ -480,6 +481,134 @@ timeout, so that the bridge's error response arrives before the integration
 gives up on the request. Because the bridge itself sends these error
 responses (`0x0A` or `0x0B`), **Modbus connection** can stay on while units
 behind it are unavailable; see [Gateway diagnostics](#gateway-diagnostics).
+
+## Recorder and database footprint
+
+Although the integration polls airflow every 10 seconds and temperatures every
+60 seconds, Home Assistant only writes a recorder row when an entity's state or
+attributes actually change.
+
+### Measured 6-unit baseline
+
+For a typical 6-unit residential setup (**2× M-WRG-II**, **2× M-WRG-II (-F)**,
+**2× M-WRG-II (-FC)** plus the gateway device):
+
+| Scope | Enabled by default | Disabled by default | Total |
+| --- | ---: | ---: | ---: |
+| `M-WRG-S` / `M-WRG-II` (plain) | 15 | 13 | 28 |
+| `M-WRG-S (-F)` / `M-WRG-II (-F)` | 26 | 19 | 45 |
+| `M-WRG-S (-FC)` / `M-WRG-II (-FC)` | 30 | 19 | 49 |
+| `M-WRG-II (O/VOC-AUL)` | 31 | 21 | 52 |
+| Gateway (with humidity-capable units) | 5 | 20 | 25 |
+| **6-unit reference setup (total)** | **147** | **122** | **269** |
+
+In steady state (healthy polling with unchanged physical readings), the default
+entity set produces **0 recorder state rows per day**. On a realistic active
+heating day with diurnal temperature, humidity, and CO2 drift, shower/cooking
+peaks, sensor-controlled airflow modulation, and a daily boost:
+
+| Entity group | Estimated state rows / day | Share |
+| --- | ---: | ---: |
+| Temperatures (6 units, 18 sensors) | ~2,050 | ~42 % |
+| Heat recovery efficiency (4 units) | ~830 | ~17 % |
+| Humidity, CO2, and dehumidification (4 units) | ~690 | ~14 % |
+| Room airflow and balance sensors (6 units) | ~450 | ~9 % |
+| Directional fans (6 units, 12 fans) | ~440 | ~9 % |
+| Gateway airflow aggregates (3 sensors) | ~420 | ~9 % |
+| Filter countdown, status flags, and controls | ~10 | < 1 % |
+| Data health and connectivity (healthy day) | 0 | 0 % |
+| **Total (active day, default entities)** | **~4,900** | **100 %** |
+
+Using Home Assistant's typical SQLite overhead (~120–180 bytes per `states` row
+including indexes and shared `state_attributes`), this corresponds to roughly
+**0.6–0.9 MB/day**, or **6–9 MB** across Home Assistant's default 10-day purge
+window.
+
+Enabling optional high-churn entities increases writes proportionally:
+
+- **Last successful update** (`last_successful_update`) and **Last Modbus
+  response** (`gateway_last_answer`) update on every poll (~13,000 rows/day per
+  unit or ~78,000/day on the gateway).
+- **Mean response time** (`gateway_response_time`) and **Successful Modbus
+  requests (5 min)** (`gateway_success_rate`) refresh on rolling-window changes.
+- **Heat recovery energy** / **Heat loss energy** (per-unit and gateway)
+  integrate power continuously during heating periods.
+- **Uptime** (`gateway_uptime`), **UTC clock** (`gateway_utc_clock`), and **RF
+  last-seen age** (`rf_last_seen_age_seconds`) advance every 60 seconds
+  (~1,440 rows/day each).
+
+### Automatic recorder optimizations
+
+The integration minimizes recorder growth out of the box:
+
+- **Disabled-by-default diagnostics and thermal power/energy**: 122 of 269
+  entities on the 6-unit reference setup stay disabled unless you explicitly
+  enable them.
+- **Attribute exclusions (`_unrecorded_attributes`)**: volatile and UI-helper
+  attributes stay available live in Home Assistant without bloating the
+  `state_attributes` table — including per-group read health and `writes` on
+  **Data health**, `opposite_airflow` / `level_source` / write-fallback flags
+  on directional `fan` entities, `unknown_units` on gateway aggregates,
+  `sample_count` / `window_seconds` on rolling transport diagnostics, and
+  per-category breakdowns on cumulative gateway counters.
+- **Change-gated diagnostic updates**: **Data health** skips state writes when
+  only healthy poll timestamps advance, and cumulative gateway counters only
+  write when a counter value or reset timestamp changes.
+- **Long-term statistics (`state_class`)**: continuous measurements use
+  `measurement`, monotonic counters and cumulative energy sensors use
+  `total_increasing`, and timestamps/identifiers omit `state_class`, so
+  Home Assistant compacts hourly statistics cleanly while purging raw states
+  after 10 days.
+
+### Recommended `recorder:` exclusions
+
+For SD-card or minimal-database installations, you can add an exclusion block
+to `configuration.yaml` (adjust the entity globs if you renamed devices or
+created entity IDs in another language).
+
+**Conservative (keeps all climate, air-quality, airflow, and Climate History
+card data intact):** excludes diagnostic entities and any high-churn optional
+sensors you may have enabled:
+
+```yaml
+recorder:
+  exclude:
+    entity_globs:
+      - binary_sensor.meltem_*_data_health
+      - binary_sensor.meltem_*_reachable
+      - binary_sensor.meltem_*_modbus_connection
+      - sensor.meltem_*_last_successful_update
+      - sensor.meltem_*_last_modbus_response
+      - sensor.meltem_*_mean_response_time
+      - sensor.meltem_*_successful_modbus_requests*
+      - sensor.meltem_*_rf_last_seen_age
+      - sensor.meltem_*_rf_signal_strength
+      - sensor.meltem_*_uptime
+      - sensor.meltem_*_utc_clock
+```
+
+**Aggressive (smallest footprint):** also excludes airflow, fan, balance,
+efficiency, and gateway aggregate history. Note that excluding airflow or heat
+recovery efficiency removes those series from Home Assistant history graphs and
+from the integration's **Climate History** card (live values in room and house
+cards continue to work normally):
+
+```yaml
+recorder:
+  exclude:
+    entity_globs:
+      - binary_sensor.meltem_*_data_health
+      - binary_sensor.meltem_*_reachable
+      - binary_sensor.meltem_*_modbus_connection
+      - fan.meltem_*
+      - sensor.meltem_*_airflow_balance
+      - sensor.meltem_*_extract_air_flow
+      - sensor.meltem_*_supply_air_flow
+      - sensor.meltem_*_total_airflow_balance
+      - sensor.meltem_*_total_extract_air_flow
+      - sensor.meltem_*_total_supply_air_flow
+      - sensor.meltem_*_heat_recovery_efficiency
+```
 
 ## Logs
 

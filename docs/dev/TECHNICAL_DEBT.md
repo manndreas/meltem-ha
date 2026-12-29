@@ -45,12 +45,9 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
    [H-15 Session 1](LIVE_GATEWAY_TESTS.md#h-15--side-by-side-app-parity-review-and-intensive-override-diagnosis)
    `v6.0.2` control test/bisect and read-only capture, then add the exact
    live-captured reproduction to `test_control_sequences.py` and fix.
-2. **Security, bus efficiency & proactive CI (`S`–`M`):** `TD-25` (security
-   review of the HTTP/WebSocket, panel permissions, frontend rendering, and
-   diagnostics redaction surface), `TD-27` (recorder/database footprint review
-   on a 6-unit installation), `TD-29` (skip unconditional polling of 7
-   disabled-by-default room diagnostic & operating-hours entities), and `TD-24`
-   (scheduled CI against Home Assistant beta/dev).
+2. **Proactive CI (`S`–`M`):** `TD-24` (scheduled CI against Home Assistant
+   beta/dev) and `TD-28` (scheduled link check for docs and manufacturer
+   references).
 3. **App parity review (`M`, needs the user):** `TD-17` (side-by-side
    feature check against the official Meltem app; `H-15` checklist is ready in
    `LIVE_GATEWAY_TESTS.md`, best run together with the `TD-16` diagnosis).
@@ -59,9 +56,8 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
    entries in both repos, including porting the shipped Material 3 tokens and
    primitives to kraut-control `#53`).
 5. **HA Core compatibility & lower-priority hygiene (`S`–`M`):** `TD-12` (Home
-   Assistant `2027.1` frontend/API compatibility review once `2027.1` ships),
-   `TD-05` (startup timings when user measurements are available), and `TD-28`
-   (scheduled link check for docs and manufacturer references).
+   Assistant `2027.1` frontend/API compatibility review once `2027.1` ships)
+   and `TD-05` (startup timings when user measurements are available).
 
 ---
 
@@ -81,10 +77,7 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | [`TD-17`](#td-17--side-by-side-functional-review-against-the-official-meltem-app) | Review / Protocol | Side-by-side functional review against the official Meltem app (every app function ↔ registers ↔ HA state ↔ cards) | `M` | Low–Medium | user proposal 2026-12-28; feeds `TD-16`, `TD-07`/`TD-11`, `HW-13` |
 | [`TD-18`](#td-18--cross-repo-alignment-with-kraut-control-analysis-plan) | Cross-repo / Quality | Deep cross-repo alignment analysis with kraut-control (recent changes, code, tools, CI, tests, docs): bring both to the same high standard | `M` (analysis) + `L` (follow-ups) | Low (analysis) | user request 2026-12-28; plan only, not started; kraut-control `TD-47` |
 | [`TD-24`](#td-24--scheduled-ci-against-home-assistant-beta-and-dev) | CI / HA Core | Scheduled CI run against Home Assistant beta/dev (allowed to fail, opens an issue) | `S`–`M` | Low | both repos pin exactly `homeassistant==2026.12.3`; kraut-control `TD-53` |
-| [`TD-25`](#td-25--security-review-of-the-httpwebsocket-and-rendering-surface) | Security | Security review of WebSocket commands, panel, frontend rendering, and diagnostics redaction | `S`–`M` | Low (review) | kraut-control `TD-54` |
-| [`TD-27`](#td-27--recorder-and-database-footprint-review) | Runtime / Recorder | Measure the recorder/database footprint (rows per day for a 6-unit install) and tune entity defaults and recorder exclusions | `S` | Low | proposal 2026-12-28; kraut-control `TD-57` |
 | [`TD-28`](#td-28--scheduled-link-check-for-docs-and-reference-sources) | Docs / CI | Scheduled link check for user docs and the manufacturer sources in `reference/` | `S` | Low | proposal 2026-12-28; kraut-control `TD-56` |
-| [`TD-29`](#td-29--skip-unconditional-polling-of-disabled-by-default-diagnostic-and-operating-hours-entities) | Runtime / Polling | Skip polling 7 disabled-by-default room diagnostic & operating-hours entities when disabled in the entity registry | `S`–`M` | Low–Medium | verified 2026-12-28 (`polling.py:72-95`; ~30 bridge-local req/min on 6 units + 2 hourly req/unit) |
 
 ### UX Defects (`UX`)
 
@@ -686,68 +679,6 @@ Proposal:
 Risks/costs: beta dependency resolution can break for unrelated reasons
 (noise); limit to one issue per HA version.
 
-### TD-25 — Security review of the HTTP/WebSocket and rendering surface
-
-- **Priority:** medium · **Effort:** `S`–`M` · **Risk:** Low (review only) · **Status:** open (cross-repo proposal 2026-12-28; counterpart: kraut-control `TD-54`)
-- **Evidence:** `frontend/ws_api.py`, `frontend/subscriptions.py`,
-  `frontend/panel.py` (panel registered with `require_admin=False`),
-  `diagnostics.py`, `frontend/schemas.py`, `frontend/src/`
-
-Finding:
-
-- The integration exposes custom WebSocket commands and subscriptions that
-  read state and trigger Modbus writes, a sidebar panel available to
-  non-admin users, and diagnostics downloads. There has been no dedicated
-  security pass over who may call what and what leaves the system.
-- Assessment (score `B`): low effort; a write path to physical devices and
-  the diagnostics output are worth one explicit review.
-
-Proposal:
-
-1. Inventory all WebSocket commands and services: read vs. write, admin vs.
-   non-admin, input validation (schemas, ranges, unit IDs), and rate limits
-   against write bursts on the radio link.
-2. Decide and document the intended permission model (e.g. non-admin users
-   may control ventilation but not change dashboard or integration settings).
-3. Check frontend rendering for unescaped user-controlled strings (room
-   names, entity names) and confirm no raw HTML rendering is used.
-4. Verify diagnostics redaction (serial paths, host names, gateway data; never
-   the cloud range `41030..41098`).
-5. Record findings as `TD` items; add regression tests for any fix.
-
-### TD-27 — Recorder and database footprint review
-
-- **Priority:** medium · **Effort:** `S` · **Risk:** Low · **Status:** open (proposal 2026-12-28; counterpart: kraut-control `TD-57`)
-- **Evidence:** `sensor.py`, `binary_sensor.py`, `thermal_energy.py`,
-  `cumulative_diagnostics.py` (entity descriptions, `entity_registry_enabled_default`,
-  `_unrecorded_attributes`), `polling.py` (refresh intervals),
-  `docs/dev/DEVELOPER.md` (recorder notes)
-
-Finding:
-
-- Each unit creates many entities (airflows, temperatures, humidity/CO2/VOC
-  on sensor units, levels, modes, diagnostics), and airflow values refresh
-  frequently. Some attributes are already excluded from the recorder and
-  some entities are disabled by default, but nobody has measured how much
-  the Home Assistant database grows per day on a typical installation.
-- On SD-card or small-SSD systems (Raspberry Pi), high-frequency state
-  changes inflate the database, slow down history graphs, and wear storage.
-- Assessment (score `B`): small effort, prevents a slow-burning problem that
-  users usually blame on the integration only much later.
-
-Proposal:
-
-1. Measure on a 6-unit installation (live or mock gateway with realistic
-   timing): state changes and attribute writes per entity per day, database
-   growth per day.
-2. Review per entity: needed in history? Right `state_class` for long-term
-   statistics? Suitable default (disabled for diagnostics)? Suppress no-op
-   updates and jitter (e.g. rounding, only write on real change).
-3. Document recommended `recorder` exclusions and the expected footprint in
-   the user docs.
-4. Add a regression check (test) for the number of recorded attributes and
-   default-enabled entities per unit profile.
-
 ### TD-28 — Scheduled link check for docs and reference sources
 
 - **Priority:** low · **Effort:** `S` · **Risk:** Low · **Status:** open (proposal 2026-12-28; counterpart: kraut-control `TD-56`)
@@ -776,48 +707,6 @@ Proposal:
 
 Risks/costs: false positives from bot protection or rate limits (allowlist,
 retries, cache).
-
-### TD-29 — Skip unconditional polling of disabled-by-default diagnostic and operating-hours entities
-
-- **Priority:** medium · **Effort:** `S`–`M` · **Risk:** Low–Medium (scheduler & diagnostic availability) · **Status:** open (verified 2026-12-28 during feature inventory)
-- **Evidence:** `custom_components/meltem_ventilation/polling.py` (`JOB_GROUPS`, lines `72–95`), `custom_components/meltem_ventilation/const.py` (`READ_GROUP_ENTITY_KEYS`, `OPTIONAL_DIAGNOSTIC_READ_GROUPS`, `STATUS_REFRESH_SECONDS`, `OPERATING_HOURS_REFRESH_SECONDS`), `custom_components/meltem_ventilation/modbus_client.py` (`_BRIDGE_RF_COMPONENTS`, `operating_hours`, `fan_motor_hours`), `custom_components/meltem_ventilation/sensor.py`, `custom_components/meltem_ventilation/binary_sensor.py`
-
-Finding:
-
-- Seven room diagnostic and operating-hours entities are disabled by default in
-  Home Assistant (`entity_registry_enabled_default=False`), yet `JOB_GROUPS` in
-  `polling.py:72–95` still schedules and executes their Modbus read groups
-  unconditionally for every configured unit:
-  - `rf_comm_status` (polled every `60 s` in the `status` group)
-  - `device_fault`, `value_error_status`, `rf_last_seen_age_seconds`, and
-    `rf_signal_strength` (polled every `60 s` in the `rf` group — 4
-    bridge-local requests/min per unit; together with `rf_comm_status`, ~30
-    bridge-local requests/min on a 6-unit installation)
-  - `operating_hours` and `fan_motor_hours` (polled every `3600 s` in the
-    `hours` group — 2 hourly requests/unit)
-- Although gateway-local RF registers do not consume 868.3 MHz radio airtime,
-  they still share the serialized Modbus gateway lock and
-  `max_requests_per_second` token bucket (`HW-2`, `HW-6`), slowing startup
-  (`TD-05`) and competing with airflow polls and user commands even when all 7
-  entities remain disabled.
-- Note that the `status` group also carries enabled entities (`error_status`,
-  `frost_protection_active`) and `hours` carries firmware reads; gating must
-  skip only disabled individual components or jobs whose entities are all
-  disabled, while preserving `TestRequestShapes` register ranges and opt-in
-  payload semantics in `system_health` and `filter_maintenance`.
-
-Proposal:
-
-1. Check the Home Assistant entity registry before scheduling optional
-   diagnostic/hours jobs or adding individual optional components in
-   `modbus_client.py` (mirroring how the 230 V external-input entities are
-   already gated).
-2. Trigger a targeted refresh when a user enables one of these entities in the
-   UI via the existing entity-registry listener, and stop polling it again if
-   later disabled.
-3. Add coordinator/scheduler unit tests covering disabled vs. enabled
-   transitions and verify zero regressions in `TestRequestShapes` and
-   `system_health` / `filter_maintenance` card payloads.
 
 ---
 

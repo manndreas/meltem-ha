@@ -22,7 +22,7 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coercion import is_finite_number
@@ -154,6 +154,17 @@ class _MeltemNumberEntity(MeltemEntity, NumberEntity):
         super().__init__(coordinator, room, description.key)
         self.entity_description = description
 
+    async def _async_require_admin_if_user(self) -> None:
+        """Require an admin user for interactive writes while allowing automations/system calls."""
+
+        context = self._context
+        if context is None or context.user_id is None:
+            return
+        auth = getattr(self.hass, "auth", None)
+        user = await auth.async_get_user(context.user_id) if auth is not None else None
+        if user is None or getattr(user, "is_admin", False) is not True:
+            raise Unauthorized(context=context, entity_id=self.entity_id)
+
     def _coerce_native_int(self, value: float) -> int:
         """Validate that a number value is finite and within limits before rounding."""
 
@@ -184,6 +195,7 @@ class MeltemControlSettingNumber(_MeltemNumberEntity):
         return float(value) if value is not None else None
 
     async def async_set_native_value(self, value: float) -> None:
+        await self._async_require_admin_if_user()
         await self.coordinator.async_set_control_setting(
             self.room.key, self.entity_description.key, self._coerce_native_int(value)
         )
@@ -245,6 +257,7 @@ class MeltemExternalInputNumber(_MeltemNumberEntity):
         return float(value) if value is not None else None
 
     async def async_set_native_value(self, value: float) -> None:
+        await self._async_require_admin_if_user()
         await self.coordinator.async_set_external_input_setting(
             self.room.key, self.entity_description.key, self._coerce_native_int(value)
         )

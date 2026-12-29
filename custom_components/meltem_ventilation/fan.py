@@ -77,6 +77,19 @@ class MeltemDirectionalFanEntity(MeltemEntity, RestoreEntity, FanEntity):
     _attr_supported_features = (
         FanEntityFeature.SET_SPEED | FanEntityFeature.TURN_OFF | FanEntityFeature.TURN_ON
     )
+    # Live UI/diagnostic attributes mirror the opposite fan or write state and
+    # would bloat the recorder state_attributes table without adding history value.
+    _unrecorded_attributes = frozenset(
+        {
+            "opposite_airflow",
+            "opposite_airflow_known",
+            "level_source",
+            "last_write_fallback",
+            "next_write_fallback",
+            "operating_mode_known",
+            "fan_write_may_override_mode",
+        }
+    )
 
     def __init__(
         self,

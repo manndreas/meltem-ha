@@ -26,3 +26,60 @@ Meltem Modbus runs locally inside Home Assistant and communicates with physical
 Meltem ventilation units over Modbus TCP/RTU. Reports about unintended Modbus
 writes, bypassing write-confirmation or safety guards, or unsafe exposure of
 frontend WebSocket commands are treated as security issues as well.
+
+## Permission Model & Security Boundaries
+
+### Sidebar Panel & WebSocket API
+
+- The built-in Meltem Lovelace sidebar dashboard registers with `require_admin=False`
+  in read-only YAML mode so non-admin Home Assistant users can view room climate
+  status and control day-to-day ventilation. Static asset registration exposes only
+  the compiled frontend bundle (`bundle/meltem-ventilation-strategy.js` and
+  `bundle/chunks/`) and never overwrites foreign Lovelace dashboards or panels.
+- All 17 `meltem_ventilation/*` WebSocket commands (1 dashboard configuration
+  command, 8 one-shot card queries, and 8 push subscriptions) are strictly read-only
+  and perform zero Modbus I/O. Inputs are validated against bounded schemas that
+  reject oversized strings, control characters, and unknown view/section/scope values.
+- WebSocket builders check `connection.user.is_admin is True` (failing closed when
+  missing or non-boolean) on every one-shot call and on every live subscription push
+  so admin revocation takes effect immediately. Non-admin users never receive
+  `/config/...` admin URLs, raw redacted transport/write error strings, writable
+  unit-setting entity IDs, or the gateway diagnostic reset button entity ID.
+
+### Non-Admin vs. Admin Capabilities
+
+- **Non-admin users** may view the sidebar dashboard and perform day-to-day
+  ventilation control: fan airflow/presets, operation mode select, intensive and
+  link-airflow switches, `meltem_ventilation.set_airflow`, and
+  `meltem_ventilation.set_cross_ventilation`.
+- **Admin-only actions** raise Home Assistant `Unauthorized` when invoked by an
+  authenticated non-admin user (`context.user_id is not None` and `user is None` or
+  `user.is_admin is not True`):
+  - Writing unit configuration settings (`MeltemControlSettingNumber` and
+    `MeltemExternalInputNumber` in `number.py`)
+  - Resetting cumulative gateway diagnostic counters
+    (`MeltemGatewayResetDiagnosticsButton` in `button.py`)
+  - Exporting Lovelace dashboard YAML/JSON configuration
+    (`meltem_ventilation.export_dashboard_config` in `services.py`)
+- **Automations & system contexts** (`context.user_id is None`) remain permitted
+  for all entity and service actions so Home Assistant automations and scripts
+  continue to work without requiring an interactive user context.
+
+### Diagnostics & Hardware Register Safety
+
+- Diagnostics downloads redact serial device paths (`CONF_PORT`), network hosts
+  (`CONF_HOST`, including bracketed IPv6 literals and trailing dots), and unit app
+  setup codes (`R` + 6 hex digits and `app_setup_code` fields) across config entry
+  metadata, unit subentries, room configs, transport diagnostics, write
+  confirmations, and read/probe error messages.
+- Gateway cloud/credential registers `41030..41098` on Modbus unit ID `1` are never
+  read or written anywhere in the integration or diagnostics probes.
+
+### Frontend Rendering
+
+- Custom Lovelace cards render exclusively via Lit `html` tagged templates
+  (automatic escaping) or `textContent` DOM nodes. Raw HTML/script sinks
+  (`unsafeHTML`, `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`,
+  `eval`, `new Function`) are forbidden, and all navigation and external `href`
+  bindings pass through strict URL/path normalizers that reject executable schemes,
+  protocol-relative URLs, backslashes, and control characters.

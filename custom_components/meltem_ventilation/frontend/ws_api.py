@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
@@ -12,6 +13,10 @@ from homeassistant.core import HomeAssistant, callback
 
 from ..coercion import opt_str
 from .const import (
+    CLIMATE_VIEW_PATH,
+    CROSS_VENTILATION_VIEW_PATH,
+    MAINTENANCE_VIEW_PATH,
+    OVERVIEW_VIEW_PATH,
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CLIMATE_MATRIX,
     WS_TYPE_CROSS_VENTILATION,
@@ -49,15 +54,74 @@ from .widgets import (
 )
 
 _CLIMATE_CHART_SCOPES: Final[tuple[str, ...]] = ("room", "house")
+_DASHBOARD_VIEWS: Final[frozenset[str]] = frozenset(
+    {
+        OVERVIEW_VIEW_PATH,
+        CROSS_VENTILATION_VIEW_PATH,
+        CLIMATE_VIEW_PATH,
+        MAINTENANCE_VIEW_PATH,
+        "room",
+    }
+)
+_DASHBOARD_SECTIONS: Final[frozenset[str]] = frozenset(
+    {
+        "house",
+        "room",
+        "hrv",
+        "climate_chart",
+        "unit_settings",
+        "system_health",
+        "cross_ventilation",
+        "climate_matrix",
+        "filters",
+    }
+)
+_MAX_LANGUAGE_LENGTH: Final = 32
+_MAX_IDENTIFIER_LENGTH: Final = 256
+_MAX_SELECTOR_LENGTH: Final = 64
+_CONTROL_CHAR_RE: Final = re.compile(r"[\x00-\x1f\x7f]")
 _ROOM_ONLY_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset({FRONTEND_TOPIC_ROOM})
+
+
+def _bounded_str(max_length: int) -> Callable[[Any], str]:
+    def _validate(value: Any) -> str:
+        if not isinstance(value, str):
+            raise vol.Invalid("Expected a string value")
+        if len(value) > max_length:
+            raise vol.Invalid(f"String exceeds maximum length of {max_length} characters")
+        if _CONTROL_CHAR_RE.search(value):
+            raise vol.Invalid("String must not contain control characters")
+        return value
+
+    return _validate
+
+
+def _optional_enum_str(allowed: frozenset[str], label: str) -> Callable[[Any], str]:
+    base = _bounded_str(_MAX_SELECTOR_LENGTH)
+
+    def _validate(value: Any) -> str:
+        text = base(value)
+        cleaned = text.strip()
+        if cleaned and cleaned not in allowed:
+            raise vol.Invalid(f"Unsupported {label}: {cleaned!r}")
+        return text
+
+    return _validate
+
+
+_LANGUAGE_SCHEMA: Final = _bounded_str(_MAX_LANGUAGE_LENGTH)
+_IDENTIFIER_SCHEMA: Final = _bounded_str(_MAX_IDENTIFIER_LENGTH)
+_VIEW_SCHEMA: Final = _optional_enum_str(_DASHBOARD_VIEWS, "view")
+_SECTION_SCHEMA: Final = _optional_enum_str(_DASHBOARD_SECTIONS, "section")
+
 _DASHBOARD_CONFIG_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
     {
         vol.Required("type"): WS_TYPE_DASHBOARD_CONFIG,
-        vol.Optional("language"): str,
-        vol.Optional("entry_id"): str,
-        vol.Optional("view"): str,
-        vol.Optional("section"): str,
-        vol.Optional("unit"): str,
+        vol.Optional("language"): _LANGUAGE_SCHEMA,
+        vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
+        vol.Optional("view"): _VIEW_SCHEMA,
+        vol.Optional("section"): _SECTION_SCHEMA,
+        vol.Optional("unit"): _IDENTIFIER_SCHEMA,
     }
 )
 
@@ -148,13 +212,13 @@ WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
 def _widget_command_schema(ws_type: str, spec: WidgetCommandSpec) -> vol.Schema:
     fields: dict[vol.Marker, Any] = {
         vol.Required("type"): ws_type,
-        vol.Optional("language"): str,
-        vol.Optional("entry_id"): str,
+        vol.Optional("language"): _LANGUAGE_SCHEMA,
+        vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
     }
     if spec.include_unit:
-        fields[vol.Optional("unit")] = str
+        fields[vol.Optional("unit")] = _IDENTIFIER_SCHEMA
     if spec.include_entity_id:
-        fields[vol.Optional("entity_id")] = str
+        fields[vol.Optional("entity_id")] = _IDENTIFIER_SCHEMA
     if spec.include_scope:
         fields[vol.Optional("scope")] = vol.In(_CLIMATE_CHART_SCOPES)
     return websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(fields)

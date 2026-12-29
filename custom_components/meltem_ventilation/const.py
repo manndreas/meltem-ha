@@ -478,6 +478,24 @@ OPTIONAL_DIAGNOSTIC_READ_GROUPS: Final[frozenset[str]] = frozenset(
     {"rf_last_seen", "rf_signal", "device_fault", "value_error", "fan_hours"}
 )
 
+# Disabled-by-default room diagnostic and operating-hours entities that each
+# require dedicated Modbus reads and are skipped until enabled in HA.
+OPTIONAL_ROOM_ENTITY_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "rf_comm_status",
+        "device_fault",
+        "value_error_status",
+        "rf_last_seen_age_seconds",
+        "rf_signal_strength",
+        "operating_hours",
+        "fan_motor_hours",
+    }
+)
+
+# Read groups that stay active even while their optional entities are disabled
+# because they also deliver always-needed device metadata (e.g. sw_version).
+ALWAYS_POLLED_SUPPORTED_READ_GROUPS: Final[frozenset[str]] = frozenset({"hours"})
+
 # Diagnostic of the airflow reads and write outcomes, present while a unit has airflow.
 DATA_HEALTH_ENTITY_KEY: Final = "data_health"
 

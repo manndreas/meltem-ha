@@ -5,6 +5,7 @@ from __future__ import annotations
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import MeltemDataUpdateCoordinator
@@ -41,5 +42,17 @@ class MeltemGatewayResetDiagnosticsButton(MeltemGatewayBaseEntity, ButtonEntity)
         super().__init__(entry_id, self.entity_description.key)
         self.coordinator = coordinator
 
+    async def _async_require_admin_if_user(self) -> None:
+        """Require an admin user for interactive calls while allowing automations/system calls."""
+
+        context = self._context
+        if context is None or context.user_id is None:
+            return
+        auth = getattr(self.hass, "auth", None)
+        user = await auth.async_get_user(context.user_id) if auth is not None else None
+        if user is None or getattr(user, "is_admin", False) is not True:
+            raise Unauthorized(context=context, entity_id=self.entity_id)
+
     async def async_press(self) -> None:
+        await self._async_require_admin_if_user()
         await self.coordinator.async_reset_cumulative_diagnostics()

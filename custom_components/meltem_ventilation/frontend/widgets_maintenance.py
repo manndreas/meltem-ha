@@ -194,6 +194,7 @@ def _build_setting_field(
     unit: SettingUnitKind,
     *,
     entity_id: str | None,
+    enabled: bool | None = None,
     limits: tuple[int, int, int],
     value: int | None,
     write_key: str | None,
@@ -218,7 +219,7 @@ def _build_setting_field(
     return {
         "key": key,
         "entity_id": entity_id,
-        "enabled": entity_id is not None,
+        "enabled": entity_id is not None if enabled is None else enabled,
         "value": value,
         "min_value": min_val,
         "max_value": max_val,
@@ -291,22 +292,26 @@ def build_unit_settings_response(
     def _control_fields(
         specs: tuple[tuple[str, SettingUnitKind], ...],
     ) -> list[SettingFieldPayload]:
-        return [
-            _build_setting_field(
-                coordinator,
-                room.key,
-                key,
-                unit_label,
-                entity_id=entities.get(key),
-                limits=CONTROL_SETTING_LIMITS[key],
-                value=opt_int_or_none(getattr(state, key, None)) if ctrl_ok else None,
-                write_key=f"{CONTROL_SETTING_WRITE_PREFIX}{key}",
-                lang=lang,
-                secret=secret,
-                include_errors=is_admin,
+        fields: list[SettingFieldPayload] = []
+        for key, unit_label in specs:
+            field_entity_id = entities.get(key)
+            fields.append(
+                _build_setting_field(
+                    coordinator,
+                    room.key,
+                    key,
+                    unit_label,
+                    entity_id=field_entity_id if is_admin else None,
+                    enabled=field_entity_id is not None,
+                    limits=CONTROL_SETTING_LIMITS[key],
+                    value=opt_int_or_none(getattr(state, key, None)) if ctrl_ok else None,
+                    write_key=f"{CONTROL_SETTING_WRITE_PREFIX}{key}",
+                    lang=lang,
+                    secret=secret,
+                    include_errors=is_admin,
+                )
             )
-            for key, unit_label in specs
-        ]
+        return fields
 
     humidity_fields = _control_fields(_HUMIDITY_CONTROL_FIELDS) if supports_humidity else []
     co2_fields = _control_fields(_CO2_CONTROL_FIELDS) if supports_co2 else []
@@ -320,7 +325,8 @@ def build_unit_settings_response(
                 room.key,
                 key,
                 unit_label,
-                entity_id=field_entity_id,
+                entity_id=field_entity_id if is_admin else None,
+                enabled=is_enabled,
                 limits=EXTERNAL_INPUT_LIMITS[key],
                 # Strictly opt-in: only inspect cached value when the entity is enabled and available.
                 value=(

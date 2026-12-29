@@ -94,6 +94,18 @@ JOB_GROUPS: Final[tuple[JobGroup, ...]] = (
     ),
 )
 
+JOB_GROUPS_BY_KEY: Final[Mapping[str, JobGroup]] = MappingProxyType(
+    {job_group.key: job_group for job_group in JOB_GROUPS}
+)
+
+READ_GROUP_JOB_KEY: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        group_key: job_group.key
+        for job_group in JOB_GROUPS
+        for group_key in job_group.refresh_plan.read_groups()
+    }
+)
+
 READ_GROUP_INTERVAL_SECONDS: Final[Mapping[str, int]] = MappingProxyType(
     {
         group_key: job_group.interval_seconds
@@ -113,7 +125,13 @@ class PollJob:
     interval_seconds: int
     next_due: float
 
-    def never_read(self, room: RoomConfig, states: Mapping[str, RoomState]) -> bool:
+    def never_read(
+        self,
+        room: RoomConfig,
+        states: Mapping[str, RoomState],
+        *,
+        disabled_entities: frozenset[str] = frozenset(),
+    ) -> bool:
         """Return whether an expected group of this job has no successful read yet.
 
         Optional diagnostic groups only count when the job covers nothing else
@@ -121,7 +139,7 @@ class PollJob:
         """
 
         state = states.get(self.room_key, EMPTY_ROOM_STATE)
-        groups = self.refresh_plan.read_groups_for(room)
+        groups = self.refresh_plan.read_groups_for(room, disabled_entities=disabled_entities)
         primary_groups = tuple(
             group_key for group_key in groups if group_key not in OPTIONAL_DIAGNOSTIC_READ_GROUPS
         )
@@ -153,18 +171,35 @@ class PollJob:
         return interval
 
 
-def room_needs_job(room: RoomConfig, group: JobGroup) -> bool:
-    """Return whether a room has any entity a job group refreshes."""
+def room_needs_job(
+    room: RoomConfig,
+    group: JobGroup,
+    *,
+    disabled_entities: frozenset[str] = frozenset(),
+) -> bool:
+    """Return whether a room has any active read group a job group refreshes."""
 
-    return room.supports_any(group.entity_keys)
+    return bool(group.refresh_plan.read_groups_for(room, disabled_entities=disabled_entities))
 
 
-def build_jobs(rooms: Sequence[RoomConfig], now: float) -> list[PollJob]:
+def build_jobs(
+    rooms: Sequence[RoomConfig],
+    now: float,
+    *,
+    disabled_entities_by_room: Mapping[str, frozenset[str]] | None = None,
+) -> list[PollJob]:
     """Return one job per room and group, staggered across the group interval."""
 
+    disabled_map = disabled_entities_by_room or {}
     jobs: list[PollJob] = []
     for group in JOB_GROUPS:
-        group_rooms = [room for room in rooms if room_needs_job(room, group)]
+        group_rooms = [
+            room
+            for room in rooms
+            if room_needs_job(
+                room, group, disabled_entities=disabled_map.get(room.key, frozenset())
+            )
+        ]
         if not group_rooms:
             continue
         # Without the spread a group would fire for every room at once.
@@ -240,11 +275,14 @@ class PollScheduler:
         *,
         max_requests_per_second: float,
         now_fn: Callable[[], float] = time.monotonic,
+        disabled_entities_by_room: Mapping[str, frozenset[str]] | None = None,
     ) -> None:
         self._now = now_fn
         self._started_at = self._now()
         # Jobs are precomputed once and then executed in a due-time round robin.
-        self.jobs: list[PollJob] = build_jobs(rooms, self._started_at)
+        self.jobs: list[PollJob] = build_jobs(
+            rooms, self._started_at, disabled_entities_by_room=disabled_entities_by_room
+        )
         self.startup_jobs: list[PollJob] | None = None
         self._startup_turn = True
         self.last_read_started: float | None = None
@@ -380,6 +418,51 @@ class PollScheduler:
                 job.next_due = due_at
                 changed = True
         return changed
+
+    def enable_job(
+        self,
+        room: RoomConfig,
+        group: JobGroup,
+        *,
+        due_now: bool = True,
+        disabled_entities: frozenset[str] = frozenset(),
+    ) -> bool:
+        """Ensure ``group`` is scheduled for ``room`` and optionally move it due now."""
+
+        if not room_needs_job(room, group, disabled_entities=disabled_entities):
+            return False
+        now = self._now()
+        for job in self.jobs:
+            if job.room_key == room.key and job.key == group.key:
+                if due_now and job.next_due > now:
+                    job.next_due = now
+                    return True
+                return False
+        self.jobs.append(
+            PollJob(
+                key=group.key,
+                room_key=room.key,
+                refresh_plan=group.refresh_plan,
+                interval_seconds=group.interval_seconds,
+                next_due=now if due_now else now + group.interval_seconds,
+            )
+        )
+        return True
+
+    def remove_job(self, room_key: str, group_key: str) -> bool:
+        """Remove any scheduled poll job for ``(room_key, group_key)``."""
+
+        before = len(self.jobs)
+        self.jobs = [
+            job for job in self.jobs if not (job.room_key == room_key and job.key == group_key)
+        ]
+        if self.startup_jobs is not None:
+            self.startup_jobs = [
+                job
+                for job in self.startup_jobs
+                if not (job.room_key == room_key and job.key == group_key)
+            ]
+        return len(self.jobs) != before
 
     def next_tick_delay(
         self,

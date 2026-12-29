@@ -3,19 +3,21 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Any, Final
 
 import probatio as vol
 from homeassistant.const import ENTITY_MATCH_ALL, Platform
 from homeassistant.core import (
+    Context,
     HomeAssistant,
     ServiceCall,
     ServiceResponse,
     SupportsResponse,
     callback,
 )
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -67,6 +69,18 @@ _EXPORT_VIEWS: Final = (
     MAINTENANCE_VIEW_PATH,
     "room",
 )
+_MAX_CROSS_VENTILATION_DEVICES: Final = 128
+_MAX_IDENTIFIER_LENGTH: Final = 256
+_CONTROL_CHAR_RE: Final = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _bounded_service_string(value: Any) -> str:
+    text = cv.string(value)
+    if len(text) > _MAX_IDENTIFIER_LENGTH:
+        raise vol.Invalid(f"Value exceeds maximum length of {_MAX_IDENTIFIER_LENGTH} characters")
+    if _CONTROL_CHAR_RE.search(text):
+        raise vol.Invalid("Value must not contain control characters")
+    return text
 
 
 def _coerce_int(value: Any) -> int:
@@ -90,8 +104,16 @@ _SET_AIRFLOW_FIELDS: VolDictType = {
 _SET_AIRFLOW_SCHEMA: Final = vol.Schema(_SET_AIRFLOW_FIELDS)
 
 _SET_CROSS_VENTILATION_FIELDS: VolDictType = {
-    vol.Required(ATTR_SUPPLY_DEVICES): vol.All(cv.ensure_list, [cv.string]),
-    vol.Required(ATTR_EXTRACT_DEVICES): vol.All(cv.ensure_list, [cv.string]),
+    vol.Required(ATTR_SUPPLY_DEVICES): vol.All(
+        cv.ensure_list,
+        vol.Length(max=_MAX_CROSS_VENTILATION_DEVICES),
+        [_bounded_service_string],
+    ),
+    vol.Required(ATTR_EXTRACT_DEVICES): vol.All(
+        cv.ensure_list,
+        vol.Length(max=_MAX_CROSS_VENTILATION_DEVICES),
+        [_bounded_service_string],
+    ),
     vol.Required(ATTR_AIRFLOW): _coerce_int,
     vol.Optional(ATTR_BALANCE_AIRFLOW, default=True): cv.boolean,
 }
@@ -101,7 +123,7 @@ _EXPORT_DASHBOARD_CONFIG_FIELDS: VolDictType = {
     vol.Optional(ATTR_FORMAT, default="yaml"): vol.In(_EXPORT_FORMATS),
     vol.Optional(ATTR_LANGUAGE): vol.In(_EXPORT_LANGUAGES),
     vol.Optional(ATTR_VIEW): vol.In(_EXPORT_VIEWS),
-    vol.Optional(ATTR_UNIT): cv.string,
+    vol.Optional(ATTR_UNIT): _bounded_service_string,
 }
 _EXPORT_DASHBOARD_CONFIG_SCHEMA: Final = vol.Schema(_EXPORT_DASHBOARD_CONFIG_FIELDS)
 
@@ -445,9 +467,23 @@ async def _async_handle_set_cross_ventilation(hass: HomeAssistant, call: Service
     )
 
 
-def _handle_export_dashboard_config(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
+async def _async_require_admin_user(hass: HomeAssistant, context: Context) -> None:
+    """Require an admin user when an authenticated user invokes an admin-only service."""
+
+    if context.user_id is None:
+        return
+    auth = getattr(hass, "auth", None)
+    user = await auth.async_get_user(context.user_id) if auth is not None else None
+    if user is None or getattr(user, "is_admin", False) is not True:
+        raise Unauthorized(context=context)
+
+
+async def _async_handle_export_dashboard_config(
+    hass: HomeAssistant, call: ServiceCall
+) -> ServiceResponse:
     """Export the generated Lovelace dashboard (or one view) as editable YAML or JSON."""
 
+    await _async_require_admin_user(hass, call.context)
     export_format: str = call.data[ATTR_FORMAT]
     language_arg: str | None = call.data.get(ATTR_LANGUAGE)
     resolved_lang = normalize_language(language_arg or hass.config.language)
@@ -508,7 +544,7 @@ def async_register_services(hass: HomeAssistant) -> None:
         await _async_handle_set_cross_ventilation(hass, call)
 
     async def handle_export_dashboard_config(call: ServiceCall) -> ServiceResponse:
-        return _handle_export_dashboard_config(hass, call)
+        return await _async_handle_export_dashboard_config(hass, call)
 
     if not hass.services.has_service(DOMAIN, SERVICE_SET_AIRFLOW):
         hass.services.async_register(

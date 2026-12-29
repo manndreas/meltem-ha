@@ -27,6 +27,7 @@ from custom_components.meltem_ventilation.binary_sensor import (
 from custom_components.meltem_ventilation.const import (
     AIRFLOW_STALE_AFTER_SECONDS,
     DOMAIN,
+    OPTIONAL_ROOM_ENTITY_KEYS,
     READ_FAILURE_THRESHOLD,
     REGISTER_CO2_EXTRACT_AIR,
     REGISTER_DEVICE_FAULT,
@@ -262,6 +263,7 @@ class TestReadOneJob:
     ) -> None:
         room = replace(ROOM_1, supported_entity_keys=frozenset({"rf_comm_status"}))
         async with real_client_coordinator(hass, room) as (coordinator, _, link, _):
+            coordinator.set_optional_room_entity_enabled(room.key, "rf_comm_status", True)
             unit = link.for_unit(room.slave)
             unit.holding[REGISTER_RF_COMM_STATUS] = 0
             coordinator.data = {"unit_1": RoomState(target_level=20)}
@@ -280,6 +282,7 @@ class TestReadOneJob:
         self, hass: HomeAssistant
     ) -> None:
         async with real_client_coordinator(hass, ROOM_1) as (coordinator, _, link, _):
+            coordinator.set_optional_room_entity_enabled("unit_1", "rf_comm_status", True)
             unit = link.for_unit(ROOM_1.slave)
             unit.fail_read(REGISTER_ERROR_STATUS, IllegalDataAddressError())
             unit.holding[REGISTER_RF_COMM_STATUS] = 0
@@ -301,6 +304,13 @@ class TestReadOneJob:
     ) -> None:
         _bind_modbus_clock(monkeypatch, clock)
         async with real_client_coordinator(hass, ROOM_1) as (coordinator, client, link, _):
+            for key in (
+                "rf_last_seen_age_seconds",
+                "device_fault",
+                "value_error_status",
+                "rf_signal_strength",
+            ):
+                coordinator.set_optional_room_entity_enabled("unit_1", key, True)
             unit = link.for_unit(ROOM_1.slave)
             unit.holding.update(
                 {
@@ -411,6 +421,13 @@ class TestReadOneJob:
             link,
             _,
         ):
+            for key in (
+                "rf_last_seen_age_seconds",
+                "device_fault",
+                "value_error_status",
+                "rf_signal_strength",
+            ):
+                coordinator.set_optional_room_entity_enabled("unit_1", key, True)
             unit = link.for_unit(ROOM_1.slave)
             for register in refused_registers:
                 unit.holding[register] = 0
@@ -870,6 +887,9 @@ class TestReadOneJob:
     ) -> None:
         room = replace(ROOM_1, profile="ii_fc_voc")
         coordinator, client = build_polling_coordinator(hass, room)
+        # Enable optional room entities so rf and fan_hours failure isolation is exercised too.
+        for key in OPTIONAL_ROOM_ENTITY_KEYS:
+            coordinator.set_optional_room_entity_enabled(room.key, key, True)
         read_groups = group.refresh_plan.read_groups()
         neighbor_group = "flow" if "status" in read_groups else "status"
         previous_time = dt_util.utcnow()

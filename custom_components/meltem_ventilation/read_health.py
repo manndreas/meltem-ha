@@ -130,8 +130,9 @@ def record_read_failures(
     error: Exception,
     *,
     timed_out: bool = True,
+    disabled_entities: frozenset[str] = frozenset(),
 ) -> RoomState:
-    """Record a failed read for the groups of a plan that the room has."""
+    """Record a failed read for the active groups of a plan that the room has."""
 
     attempted_at = dt_util.utcnow()
     message = str(error)
@@ -140,7 +141,7 @@ def record_read_failures(
             group_key: state.read_health_for(group_key).failed(
                 attempted_at, message, timed_out=timed_out
             )
-            for group_key in refresh_plan.read_groups_for(room)
+            for group_key in refresh_plan.read_groups_for(room, disabled_entities=disabled_entities)
         }
     )
 

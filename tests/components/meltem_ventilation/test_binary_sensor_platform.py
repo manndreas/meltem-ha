@@ -321,24 +321,29 @@ class TestBinarySensorEntityCreation:
         assert MeltemDataHealthBinarySensor(coordinator, _ROOM).available is True
 
     @pytest.mark.parametrize(
-        "build",
+        ("build", "expected_callback_name"),
         [
             pytest.param(
                 lambda c: MeltemGatewayConnectivitySensor(c, TEST_ENTRY_ID),
+                "async_write_ha_state",
                 id="gateway-connectivity",
             ),
             pytest.param(
                 lambda c: MeltemRoomConnectivitySensor(c, _ROOM),
+                "async_write_ha_state",
                 id="room-connectivity",
             ),
             pytest.param(
                 lambda c: MeltemDataHealthBinarySensor(c, _ROOM),
+                "_async_refresh_if_changed",
                 id="data-health",
             ),
         ],
     )
     async def test_local_diagnostic_binary_sensors_subscribe_to_diagnostic_timer(
-        self, build: Callable[[MagicMock], Entity]
+        self,
+        build: Callable[[MagicMock], Entity],
+        expected_callback_name: str,
     ) -> None:
         coordinator = mock_coordinator()
         entity = build(coordinator)
@@ -346,9 +351,93 @@ class TestBinarySensorEntityCreation:
         await entity.async_added_to_hass()
 
         coordinator.async_add_diagnostic_listener.assert_called_once_with(
-            entity.async_write_ha_state
+            getattr(entity, expected_callback_name)
         )
         coordinator.async_add_listener.assert_called_once()
+
+    def test_data_health_suppresses_steady_state_timestamp_only_writes(self) -> None:
+        """Healthy polls that only advance timestamps must not emit state changes."""
+        coordinator = mock_coordinator()
+        coordinator.data_health_stale.return_value = False
+        coordinator.data_health_attributes.return_value = {
+            "flow": {
+                "last_attempt": "2026-11-02T12:00:00+00:00",
+                "last_successful_read": "2026-11-02T12:00:00+00:00",
+                "consecutive_failures": 0,
+                "last_error": None,
+                "stale": False,
+            },
+            "writes": {},
+        }
+        entity = MeltemDataHealthBinarySensor(coordinator, _ROOM)
+
+        with patch.object(Entity, "_async_write_ha_state", autospec=True):
+            entity._async_write_ha_state()
+
+        with patch.object(entity, "async_write_ha_state") as write_state:
+            # Routine healthy poll advances timestamps only -> no state write.
+            coordinator.data_health_attributes.return_value = {
+                "flow": {
+                    "last_attempt": "2026-11-02T12:00:10+00:00",
+                    "last_successful_read": "2026-11-02T12:00:10+00:00",
+                    "consecutive_failures": 0,
+                    "last_error": None,
+                    "stale": False,
+                },
+                "writes": {},
+            }
+            entity._handle_coordinator_update()
+            entity._async_refresh_if_changed()
+            write_state.assert_not_called()
+
+            # A read failure increments consecutive_failures -> writes immediately.
+            coordinator.data_health_attributes.return_value = {
+                "flow": {
+                    "last_attempt": "2026-11-02T12:00:20+00:00",
+                    "last_successful_read": "2026-11-02T12:00:10+00:00",
+                    "consecutive_failures": 1,
+                    "last_error": "timeout",
+                    "stale": False,
+                },
+                "writes": {},
+            }
+            entity._handle_coordinator_update()
+            assert write_state.call_count == 1
+
+            # Staleness transition -> writes immediately.
+            coordinator.data_health_stale.return_value = True
+            coordinator.data_health_attributes.return_value = {
+                "flow": {
+                    "last_attempt": "2026-11-02T12:00:40+00:00",
+                    "last_successful_read": "2026-11-02T12:00:10+00:00",
+                    "consecutive_failures": 3,
+                    "last_error": "timeout",
+                    "stale": True,
+                },
+                "writes": {},
+            }
+            entity._async_refresh_if_changed()
+            assert write_state.call_count == 2
+
+            # Write confirmation change -> writes immediately.
+            coordinator.data_health_attributes.return_value = {
+                "flow": {
+                    "last_attempt": "2026-11-02T12:00:40+00:00",
+                    "last_successful_read": "2026-11-02T12:00:10+00:00",
+                    "consecutive_failures": 3,
+                    "last_error": "timeout",
+                    "stale": True,
+                },
+                "writes": {"airflow_levels": {"status": "failed", "error": "timeout"}},
+            }
+            entity._async_refresh_if_changed()
+            assert write_state.call_count == 3
+
+            # Another room updating is still ignored.
+            coordinator.room_updated.return_value = False
+            coordinator.data_health_stale.return_value = False
+            entity._handle_coordinator_update()
+            assert write_state.call_count == 3
 
 
 # ---------------------------------------------------------------------------

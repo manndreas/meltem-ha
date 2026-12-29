@@ -73,6 +73,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   English/German labels, lowered the `set_cross_ventilation` default airflow
   from `50` to `30 m³/h`, and excluded the gateway device from filter
   automation pickers.
+- **Lower gateway traffic & database writes:** Stopped polling disabled-by-default
+  room diagnostic and operating-hours entities until enabled in Home Assistant
+  (saving ~30 requests/min and 12 requests/hr on a 6-unit installation),
+  eliminated redundant `data_health` recorder rows on routine healthy polls,
+  excluded volatile fan and gateway-transport attributes from the recorder, and
+  added a recorder footprint guide to [docs/DIAGNOSTICS.md](./docs/DIAGNOSTICS.md).
+- **Administrator permissions & security hardening:** Required Home Assistant
+  administrator rights to change unit configuration settings, reset gateway
+  diagnostic counters, or export dashboard configuration while keeping everyday
+  ventilation controls and automations available to non-admin users, tightened
+  WebSocket and service input validation, and broadened privacy redaction in
+  diagnostics downloads (documented in [SECURITY.md](./SECURITY.md)).
 
 ### Removed
 

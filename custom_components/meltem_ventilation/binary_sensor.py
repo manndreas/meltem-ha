@@ -16,7 +16,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntityDescription,
 )
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DATA_HEALTH_ENTITY_KEY, READ_GROUP_ENTITY_KEYS
@@ -191,6 +191,50 @@ class MeltemBinarySensorEntity(MeltemEntity, BinarySensorEntity):
         return self._value_fn(self.room_state)
 
 
+def _freeze_attribute_value(value: object) -> object:
+    """Convert nested mappings and sequences into immutable, comparable tuples."""
+
+    if isinstance(value, Mapping):
+        return tuple((key, _freeze_attribute_value(item)) for key, item in sorted(value.items()))
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze_attribute_value(item) for item in value)
+    return value
+
+
+def _data_health_signature(
+    is_on: bool | None,
+    attributes: Mapping[str, object],
+) -> tuple[bool | None, tuple[tuple[str, bool, bool, object, object, object], ...], object]:
+    """Return the non-timestamp health signature that merits a state write.
+
+    Home Assistant's recorder inserts a ``states`` row for every
+    ``EVENT_STATE_CHANGED`` even when only ``_unrecorded_attributes`` changed.
+    Ignoring pure timestamp advances during steady-state healthy polling keeps
+    the recorder free of thousands of redundant ``off`` rows per day while
+    still reporting startup, staleness, failure, recovery, and write changes
+    immediately.
+    """
+
+    groups: list[tuple[str, bool, bool, object, object, object]] = []
+    for group_key, value in sorted(attributes.items()):
+        if group_key == "writes":
+            continue
+        if isinstance(value, Mapping):
+            groups.append(
+                (
+                    group_key,
+                    value.get("last_attempt") is not None,
+                    value.get("last_successful_read") is not None,
+                    value.get("consecutive_failures"),
+                    value.get("last_error"),
+                    value.get("stale"),
+                )
+            )
+        else:
+            groups.append((group_key, False, False, None, None, _freeze_attribute_value(value)))
+    return (is_on, tuple(groups), _freeze_attribute_value(attributes.get("writes")))
+
+
 class MeltemDataHealthBinarySensor(MeltemRoomDiagnosticEntity, BinarySensorEntity):
     """Report stale read groups and expose their last outcomes."""
 
@@ -200,11 +244,64 @@ class MeltemDataHealthBinarySensor(MeltemRoomDiagnosticEntity, BinarySensorEntit
 
     def __init__(self, coordinator: MeltemDataUpdateCoordinator, room: RoomConfig) -> None:
         super().__init__(coordinator, room, self.entity_description.key)
+        self._last_health_signature: object | None = None
+        self._cached_snapshot: tuple[bool | None, Mapping[str, object]] | None = None
+
+    async def async_added_to_hass(self) -> None:
+        # Register the change-gated refresh instead of unconditional writes so
+        # routine 10 s ticks and healthy polls do not fire redundant state changes.
+        await MeltemEntity.async_added_to_hass(self)
+        self.async_on_remove(
+            self.coordinator.async_add_diagnostic_listener(self._async_refresh_if_changed)
+        )
+
+    @callback
+    def _async_write_ha_state(self) -> None:
+        if self._cached_snapshot is not None:
+            super()._async_write_ha_state()
+            return
+        snapshot = (
+            self.coordinator.data_health_stale(self.room.key),
+            self.coordinator.data_health_attributes(self.room.key),
+        )
+        self._cached_snapshot = snapshot
+        try:
+            super()._async_write_ha_state()
+        finally:
+            self._cached_snapshot = None
+        self._last_health_signature = _data_health_signature(*snapshot)
+
+    @callback
+    def _async_refresh_if_changed(self) -> None:
+        snapshot = (
+            self.coordinator.data_health_stale(self.room.key),
+            self.coordinator.data_health_attributes(self.room.key),
+        )
+        signature = _data_health_signature(*snapshot)
+        if signature == self._last_health_signature:
+            return
+        self._cached_snapshot = snapshot
+        try:
+            self.async_write_ha_state()
+        finally:
+            self._cached_snapshot = None
+        self._last_health_signature = signature
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        if not self.coordinator.room_updated(self.room.key):
+            return
+        self._async_update_device_registry_versions()
+        self._async_refresh_if_changed()
 
     @property
     def is_on(self) -> bool | None:
+        if self._cached_snapshot is not None:
+            return self._cached_snapshot[0]
         return self.coordinator.data_health_stale(self.room.key)
 
     @property
     def extra_state_attributes(self) -> Mapping[str, object]:
+        if self._cached_snapshot is not None:
+            return self._cached_snapshot[1]
         return self.coordinator.data_health_attributes(self.room.key)
