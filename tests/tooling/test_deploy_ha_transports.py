@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import stat
 import subprocess
@@ -17,7 +18,13 @@ import pytest
 from tools import deploy_ha
 from tools._ha_deploy import archives, models, sources, transports
 
-from ._deploy_helpers import TarEntry, build_tar_bytes, make_integration_tree, scrub_deploy_env
+from ._deploy_helpers import (
+    TarEntry,
+    build_tar_bytes,
+    make_blueprints_tree,
+    make_integration_tree,
+    scrub_deploy_env,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -1003,3 +1010,169 @@ class TestLocalAndSshTransports:
         ):
             pw_transport._run_ssh("true")
         assert "-n secret%s\\pw" not in str(os_err.value)
+
+    def test_subdir_blueprints_lifecycle_on_local_and_ssh_transports(self, tmp_path: Path) -> None:
+        bp_rel = "blueprints/automation/meltem_ventilation"
+        bp_src_v1 = make_blueprints_tree(tmp_path / "bp_v1", version="6.0.2")
+        bp_files_v1 = archives.collect_directory_hashes(bp_src_v1)
+        bp_tar_v1 = archives.build_clean_tar_gz(bp_src_v1, bp_files_v1)
+        check_file = sorted(bp_files_v1)[0]
+
+        bp_src_v2 = make_blueprints_tree(
+            tmp_path / "bp_v2", version="6.1.0", extra_files={"extra.yaml": "blueprint:\n"}
+        )
+        (bp_src_v2 / "window_open_pause.yaml").unlink()
+        bp_files_v2 = archives.collect_directory_hashes(bp_src_v2)
+        bp_tar_v2 = archives.build_clean_tar_gz(bp_src_v2, bp_files_v2)
+        check_file_v2 = sorted(bp_files_v2)[0]
+
+        # LocalTransport: install, inspect, backup, update (removes stale blueprint), and guards.
+        local_cfg = tmp_path / "local_ha"
+        local_cfg.mkdir()
+        local_t = transports.LocalTransport(str(local_cfg))
+        assert local_t.inspect_subdir(bp_rel).installed is False
+        assert local_t.backup_subdir(bp_rel, tmp_path / "none_bp.tar.gz") is False
+
+        local_t.deploy_subdir_archive(
+            bp_rel, bp_tar_v1, len(bp_files_v1), check_file, bp_files_v1[check_file]
+        )
+        state1 = local_t.inspect_subdir(bp_rel)
+        assert state1.installed is True
+        assert state1.files == bp_files_v1
+        if os.name == "posix":
+            assert stat.S_IMODE((local_cfg / bp_rel).stat().st_mode) == 0o755
+
+        bp_backup = tmp_path / "local_bp_backup.tar.gz"
+        assert local_t.backup_subdir(bp_rel, bp_backup) is True
+        assert bp_backup.is_file()
+
+        local_t.deploy_subdir_archive(
+            bp_rel, bp_tar_v2, len(bp_files_v2), check_file_v2, bp_files_v2[check_file_v2]
+        )
+        state2 = local_t.inspect_subdir(bp_rel)
+        assert state2.files == bp_files_v2
+        assert "window_open_pause.yaml" not in state2.files
+        assert "extra.yaml" in state2.files
+
+        # Empty blueprints dir skips creating an un-restorable backup archive.
+        empty_bp = local_cfg / "blueprints" / "automation" / "empty_ns"
+        empty_bp.mkdir(parents=True)
+        assert (
+            local_t.backup_subdir("blueprints/automation/empty_ns", tmp_path / "empty_bp_bk.tar.gz")
+            is False
+        )
+        assert not (tmp_path / "empty_bp_bk.tar.gz").exists()
+
+        # Ancestor symlink and invalid rel_subdir are rejected.
+        outside = tmp_path / "outside_bp"
+        outside.mkdir()
+        (local_cfg / "blueprints" / "linked_parent").symlink_to(outside, target_is_directory=True)
+        with pytest.raises(models.DeployRuntimeError, match="symlink parent"):
+            local_t.inspect_subdir("blueprints/linked_parent/meltem_ventilation")
+        for bad_subdir in ("", ".storage/foo", "blueprints/../etc", r"blueprints\a", "C:/bp"):
+            with pytest.raises(models.DeployConfigError, match="Invalid target subdirectory"):
+                local_t.inspect_subdir(bad_subdir)
+
+        # SshTransport: execute generated POSIX scripts against /bin/sh for blueprints subdir.
+        ssh_cfg_dir = tmp_path / "ssh_ha"
+        ssh_cfg_dir.mkdir()
+        ssh_t = transports.SshTransport(
+            models.SshConfig(host="ha.local", port=22, user="root", config_dir=str(ssh_cfg_dir))
+        )
+        ssh_cmd = ssh_t._base_ssh_cmd()
+        assert "ForwardAgent=no" in ssh_cmd
+        assert "ForwardX11=no" in ssh_cmd
+        assert "ClearAllForwardings=yes" in ssh_cmd
+
+        captured_scripts: list[str] = []
+
+        def _sh_runner(
+            remote_command: str,
+            *,
+            stdin_bytes: bytes | None = None,
+            timeout: float = 120.0,
+        ) -> subprocess.CompletedProcess[bytes]:
+            del timeout
+            parts = shlex.split(remote_command)
+            assert parts[:2] == ["sh", "-c"]
+            captured_scripts.append(parts[2])
+            return subprocess.run(
+                ["/bin/sh", "-c", parts[2]], input=stdin_bytes, capture_output=True, check=False
+            )
+
+        with patch.object(ssh_t, "_run_ssh", side_effect=_sh_runner):
+            assert ssh_t.inspect_subdir(bp_rel).installed is False
+            ssh_t.deploy_subdir_archive(
+                bp_rel, bp_tar_v1, len(bp_files_v1), check_file, bp_files_v1[check_file]
+            )
+            # Verify SSH deploy script uses random-hex nonce for staging/prev directories.
+            assert re.search(r'STAMP="\$\$-"[0-9]+-[0-9a-f]{12}', captured_scripts[-1])
+
+            ssh_state1 = ssh_t.inspect_subdir(bp_rel)
+            assert ssh_state1.installed is True
+            assert ssh_state1.files == bp_files_v1
+
+            ssh_bp_bk = tmp_path / "ssh_bp_backup.tar.gz"
+            assert ssh_t.backup_subdir(bp_rel, ssh_bp_bk) is True
+            assert ssh_bp_bk.is_file()
+
+            ssh_t.deploy_subdir_archive(
+                bp_rel, bp_tar_v2, len(bp_files_v2), check_file_v2, bp_files_v2[check_file_v2]
+            )
+            ssh_state2 = ssh_t.inspect_subdir(bp_rel)
+            assert ssh_state2.files == bp_files_v2
+
+            # Ancestor symlink is rejected by POSIX inspect script.
+            (ssh_cfg_dir / "blueprints" / "sym_ancestor").symlink_to(
+                outside, target_is_directory=True
+            )
+            with pytest.raises(models.DeployRuntimeError, match="ANCESTOR_IS_SYMLINK"):
+                ssh_t.inspect_subdir("blueprints/sym_ancestor/meltem_ventilation")
+
+        # ANSI escapes in SSH error output are scrubbed cleanly.
+        ansi_proc = subprocess.CompletedProcess(
+            ["ssh"], 1, b"", b"\x1b[31mRemote error\x1b[0m\x1b]0;spoof\x07"
+        )
+        with pytest.raises(models.DeployRuntimeError) as ansi_err:
+            ssh_t._check_ssh_rc(ansi_proc, "test")
+        assert "\x1b" not in str(ansi_err.value)
+        assert "\x07" not in str(ansi_err.value)
+        assert "Remote error" in str(ansi_err.value)
+
+        # Additional LocalTransport defensive guards: symlink config_dir, non-dir parent,
+        # bad check_file/check_sha256, oversized archive, symlink backup dest, and bad manifest.
+        sym_cfg = tmp_path / "sym_ha_cfg"
+        sym_cfg.symlink_to(local_cfg, target_is_directory=True)
+        with pytest.raises(models.DeployConfigError, match="symbolic link is not allowed"):
+            transports.LocalTransport(str(sym_cfg))
+
+        (local_cfg / "not_a_dir_parent").write_text("file", encoding="utf-8")
+        with pytest.raises(models.DeployRuntimeError, match="Parent path exists but is not"):
+            local_t.inspect_subdir("not_a_dir_parent/child")
+
+        for bad_check in ("", "../evil", r"a\b", "C:a"):
+            with pytest.raises(models.DeployConfigError, match="Invalid check_file"):
+                local_t.deploy_subdir_archive(bp_rel, bp_tar_v1, 1, bad_check, "abc")
+        with pytest.raises(models.DeployConfigError, match="Invalid check_sha256"):
+            local_t.deploy_subdir_archive(bp_rel, bp_tar_v1, 1, "away_mode.yaml", "  ")
+        with (
+            patch.object(transports, "MAX_ARCHIVE_BYTES", 4),
+            pytest.raises(models.DeployRuntimeError, match="exceeds maximum allowed size"),
+        ):
+            local_t.deploy_subdir_archive(bp_rel, bp_tar_v1, 1, "away_mode.yaml", "abc")
+
+        sym_dest = tmp_path / "sym_dest.tar.gz"
+        sym_dest.symlink_to(bp_backup)
+        with pytest.raises(models.DeployRuntimeError, match="symlink backup destination"):
+            local_t.backup_subdir(bp_rel, sym_dest)
+
+        # Oversized, symlinked, or non-regular manifest.json inspects safely as version=None.
+        big_manifest = tmp_path / "big_manifest.json"
+        big_manifest.write_bytes(b" " * (transports._MAX_MANIFEST_BYTES + 1))
+        assert transports._read_optional_manifest_version(big_manifest) is None
+        sym_manifest = tmp_path / "sym_manifest.json"
+        sym_manifest.symlink_to(big_manifest)
+        assert transports._read_optional_manifest_version(sym_manifest) is None
+        dir_manifest = tmp_path / "dir_manifest"
+        dir_manifest.mkdir()
+        assert transports._read_optional_manifest_version(dir_manifest) is None

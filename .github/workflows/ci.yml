@@ -46,26 +46,14 @@ jobs:
       - name: Check repository hygiene
         run: python3 -m tools.check_changed --hygiene
 
-      - name: Classify changed paths
+      - name: Classify changed paths & screenshot staleness
         id: filter
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: >-
-          python3 -m tools.check_changed --github-outputs
-          --event-name "${EVENT_NAME}"
-          --base-sha "${BASE_SHA}"
-          --head-sha "${HEAD_SHA}"
-
-      - name: Check whether UI/locale changes may have made README screenshots stale
-        if: ${{ github.event_name == 'pull_request' }}
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: >-
-          python3 -m tools.check_changed --screenshot-staleness
+          python3 -m tools.check_changed --github-output
           --event-name "${EVENT_NAME}"
           --base-sha "${BASE_SHA}"
           --head-sha "${HEAD_SHA}"
