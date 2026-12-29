@@ -40,6 +40,15 @@ jobs:
       prerelease: ${{ steps.release_meta.outputs.prerelease }}
 
     steps:
+      - name: Validate workflow_dispatch ref
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF}" != "refs/heads/main" ] && [[ "${GITHUB_REF}" != refs/tags/v* ]]; then
+            echo "::error::Manual releases must be dispatched from 'main' or a 'v*' tag (got '${GITHUB_REF}')."
+            exit 1
+          fi
+
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,7 +67,8 @@ jobs:
       - name: Resolve release commit
         id: release_commit
         run: |
-          SHA="$(git rev-parse HEAD)"
+          set -euo pipefail
+          SHA="$(git rev-parse --verify HEAD^{commit})"
           if ! [[ "${SHA}" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::Unexpected commit SHA '${SHA}'."
             exit 1
@@ -100,8 +110,9 @@ jobs:
 
       - name: Build release archive
         env:
+          RELEASE_SHA: ${{ needs.verify_ci.outputs.release_sha }}
           ZIP_NAME: ${{ needs.verify_ci.outputs.zip_name }}
-        run: python3 -m tools.release_helpers build-archive
+        run: python3 -m tools.release_helpers build-archive --git-ref "${RELEASE_SHA}"
 
       - name: Extract release notes from CHANGELOG.md
         env:

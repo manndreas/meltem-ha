@@ -92,7 +92,17 @@ def loaded_coordinator(entry: ConfigEntry[Any] | None) -> MeltemDataUpdateCoordi
     if entry is None or entry.state is not ConfigEntryState.LOADED:
         return None
     runtime_data: MeltemRuntimeData | None = getattr(entry, "runtime_data", None)
-    return runtime_data.coordinator if runtime_data is not None else None
+    if runtime_data is None:
+        return None
+    coordinator = runtime_data.coordinator
+    # Compare with ``is True`` so mock doubles with auto-created attributes are not
+    # mistaken for shutting-down coordinators.
+    if (
+        getattr(coordinator, "is_unloading", False) is True
+        or getattr(coordinator, "polling_stopped", False) is True
+    ):
+        return None
+    return coordinator
 
 
 def unit_subentries(entry: ConfigEntry[Any]) -> list[ConfigSubentry]:

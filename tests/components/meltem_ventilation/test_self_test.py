@@ -37,7 +37,7 @@ from custom_components.meltem_ventilation.diagnostics import (
 )
 from custom_components.meltem_ventilation.gateway_connection import RtuTcpGatewayConnection
 from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
-from custom_components.meltem_ventilation.models import RoomConfig, RoomState
+from custom_components.meltem_ventilation.models import MeltemRuntimeData, RoomConfig, RoomState
 from custom_components.meltem_ventilation.self_test import (
     SELF_TEST_STEPS,
     SelfTestRunner,
@@ -46,7 +46,7 @@ from custom_components.meltem_ventilation.self_test import (
     SelfTestUnitReport,
     _compact_utc_timestamp,
 )
-from custom_components.meltem_ventilation.units import unit_subentry_data
+from custom_components.meltem_ventilation.units import loaded_coordinator, unit_subentry_data
 from tools.mock_gateway import RtuTcpMockGateway
 
 
@@ -1293,3 +1293,83 @@ async def test_e2e_diagnostics_includes_self_test_and_redacts_connection(
         redacted_error = diag_redacted["coordinator"]["self_test"]["units"][0]["restore_error"]
         assert "127.0.0.1" not in redacted_error
         assert "R1234AB" not in redacted_error
+
+
+async def test_coordinator_shutdown_cancels_polling_while_still_restoring_self_test_baseline(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Shutdown marks unloading and cancels polling without aborting self-test baseline restore."""
+    from .common import FakeCoordinatorClient
+
+    room = _room("unit_1", "Unit 1", slave=2, profile="ii_plain")
+    client = FakeCoordinatorClient(allow_writes=True)
+    client.next_read_state = _healthy_state(supply=35, extract=35, preset_mode="medium")
+    coordinator = MeltemDataUpdateCoordinator(
+        hass,
+        config_entry=entry,
+        client=client,
+        rooms=[room],
+        max_requests_per_second=10.0,
+    )
+    entry.runtime_data = MeltemRuntimeData(coordinator=coordinator)
+    entry.mock_state(hass, ConfigEntryState.LOADED)
+
+    sleep_started = asyncio.Event()
+    never = asyncio.Event()
+    restore_observations: list[tuple[bool, bool, bool, bool]] = []
+
+    async def _blocking_sleep(_seconds: float) -> None:
+        sleep_started.set()
+        await never.wait()
+
+    original_set_preset = coordinator.async_set_preset_mode
+
+    async def _observe_restore_preset(room_key: str, preset_mode: str) -> None:
+        # While self-test restores hardware baseline, unloading is active, poll timers are
+        # cancelled, loaded_coordinator hides the entry, and polling_stopped stays False.
+        restore_observations.append(
+            (
+                coordinator.is_unloading,
+                coordinator.polling_stopped,
+                coordinator.poll_scheduled,
+                loaded_coordinator(entry) is None,
+            )
+        )
+        # Attempts to trigger or re-arm polling during unloading must be no-ops.
+        await coordinator.async_poll()
+        coordinator._async_schedule_poll(1.0)
+        assert coordinator.poll_scheduled is False
+        await original_set_preset(room_key, preset_mode)
+
+    monkeypatch.setattr(coordinator, "async_set_preset_mode", _observe_restore_preset)
+    monkeypatch.setattr(
+        "custom_components.meltem_ventilation.write_controller.WRITE_SETTLE_SECONDS", 0.0
+    )
+    monkeypatch.setattr(coordinator.self_test, "_sleep", _blocking_sleep)
+
+    # Arm a live poll timer before shutdown so we verify it is cancelled before restore waits.
+    coordinator._async_schedule_poll(60.0)
+    assert coordinator.poll_scheduled is True
+    assert coordinator.is_unloading is False
+    assert coordinator.polling_stopped is False
+    assert loaded_coordinator(entry) is coordinator
+
+    coordinator.self_test.start_background(hass, entry)
+    await asyncio.wait_for(sleep_started.wait(), timeout=2.0)
+    assert coordinator.self_test.is_running is True
+
+    await coordinator.async_shutdown()
+
+    assert restore_observations == [(True, False, False, True)]
+    assert coordinator.is_unloading is True
+    assert coordinator.polling_stopped is True
+    assert coordinator.poll_scheduled is False
+    assert loaded_coordinator(entry) is None
+    assert client.write_preset_mode_calls == [("unit_1", "medium")]
+    snapshot = coordinator.self_test.snapshot()
+    assert snapshot.status == "cancelled"
+    assert len(snapshot.units) == 1
+    assert snapshot.units[0].restored is True
+    assert snapshot.units[0].restore_error is None

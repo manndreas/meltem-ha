@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from types import MappingProxyType, SimpleNamespace
 from typing import Any, cast
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState, ConfigSubentry
@@ -203,6 +203,18 @@ class TestLoadedCoordinator:
 
         entry.mock_state(hass, ConfigEntryState.LOADED)
         assert loaded_coordinator(entry) is coordinator
+
+        coordinator.is_unloading = True
+        assert loaded_coordinator(entry) is None
+
+        coordinator.is_unloading = False
+        coordinator.polling_stopped = True
+        assert loaded_coordinator(entry) is None
+
+        # A bare MagicMock has truthy auto-created attributes; only an explicit True stops access.
+        mock_only = MagicMock()
+        entry.runtime_data = MeltemRuntimeData(coordinator=mock_only)
+        assert loaded_coordinator(entry) is mock_only
 
         delattr(entry, "runtime_data")
         assert loaded_coordinator(entry) is None
