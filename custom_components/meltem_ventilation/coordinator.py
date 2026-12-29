@@ -13,6 +13,7 @@ values in ``overlay.py``, and write outcomes in ``write_confirmation.py``.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
@@ -21,8 +22,9 @@ from datetime import datetime, timedelta
 from types import MappingProxyType
 from typing import Any, Final, NoReturn
 
-from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, Event, HassJob, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -33,6 +35,7 @@ from .const import (
     DEFAULT_SCAN_SLAVE_START,
     DOMAIN,
     OPTIONAL_DIAGNOSTIC_READ_GROUPS,
+    OPTIONAL_ROOM_ENTITY_KEYS,
     READ_GROUP_ENTITY_KEYS,
     REGISTER_CURRENT_LEVEL,
     Direction,
@@ -52,7 +55,7 @@ from .gateway_reads import (
     OptionalGatewayRead,
     OptionalReadResult,
 )
-from .identifiers import gateway_identifier
+from .identifiers import gateway_identifier, room_entity_unique_id
 from .levels import LevelPair
 from .missing_sensors import MissingSensorIssues
 from .modbus_helpers import MeltemConnectionError, MeltemModbusError
@@ -64,6 +67,7 @@ from .models import (
     ReadJobOutcome,
     RefreshPlan,
     RoomConfig,
+    RoomRead,
     RoomReadError,
     RoomRuntime,
     RoomState,
@@ -73,9 +77,12 @@ from .models import (
 from .new_units import NewUnitIssue
 from .polling import (
     AIRFLOW_REFRESH_PLAN,
+    JOB_GROUPS_BY_KEY,
+    READ_GROUP_JOB_KEY,
     TRANSPORT_BACKOFF_START_SECONDS,
     PollJob,
     PollScheduler,
+    room_needs_job,
 )
 from .units import resolve_unit_display_name
 from .write_controller import WriteController
@@ -96,6 +103,47 @@ __all__ = [
     "ROOM_SILENT_AFTER_SECONDS",
     "ROOM_UNAVAILABLE_AFTER_FAILURES",
 ]
+
+
+def _clear_optional_entity_field(state: RoomState, entity_key: str) -> RoomState:
+    """Clear one optional room entity's cached value on ``state`` if populated."""
+
+    match entity_key:
+        case "rf_comm_status":
+            return (
+                replace(state, rf_comm_status=None) if state.rf_comm_status is not None else state
+            )
+        case "device_fault":
+            return replace(state, device_fault=None) if state.device_fault is not None else state
+        case "value_error_status":
+            return (
+                replace(state, value_error_status=None)
+                if state.value_error_status is not None
+                else state
+            )
+        case "rf_last_seen_age_seconds":
+            return (
+                replace(state, rf_last_seen_age_seconds=None)
+                if state.rf_last_seen_age_seconds is not None
+                else state
+            )
+        case "rf_signal_strength":
+            return (
+                replace(state, rf_signal_strength=None)
+                if state.rf_signal_strength is not None
+                else state
+            )
+        case "operating_hours":
+            return (
+                replace(state, operating_hours=None) if state.operating_hours is not None else state
+            )
+        case "fan_motor_hours":
+            return (
+                replace(state, fan_motor_hours=None) if state.fan_motor_hours is not None else state
+            )
+        case _:
+            return state
+
 
 # Bridge-local 401xx RF diagnostics answer from the gateway cache even while
 # the ventilation unit itself is powered off or out of RF range.
@@ -205,10 +253,33 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         self._last_job_error: MeltemModbusError | None = None
         self._startup_states: dict[str, RoomState] = {}
 
+        # Optional disabled-by-default room diagnostic and operating-hours
+        # entities stay unpolled until enabled in the entity registry or
+        # mounted via MeltemEntity.async_added_to_hass.
+        self._optional_room_entity_uid_map: dict[str, tuple[str, str]] = {
+            room_entity_unique_id(self._entry_id, room.key, entity_key): (room.key, entity_key)
+            for room in rooms
+            for entity_key in OPTIONAL_ROOM_ENTITY_KEYS
+            if room.supports(entity_key)
+        }
+        self._optional_room_entity_id_map: dict[str, tuple[str, str]] = {}
+        self._enabled_optional_entities: dict[str, set[str]] = {room.key: set() for room in rooms}
+        registry = er.async_get(hass)
+        for reg_entry in er.async_entries_for_config_entry(registry, self._entry_id):
+            if (target := self._optional_room_entity_uid_map.get(reg_entry.unique_id)) is None:
+                continue
+            room_key, entity_key = target
+            self._optional_room_entity_id_map[reg_entry.entity_id] = target
+            if reg_entry.disabled_by is None:
+                self._enabled_optional_entities[room_key].add(entity_key)
+
         self._scheduler = PollScheduler(
             rooms,
             max_requests_per_second=max_requests_per_second,
             now_fn=lambda: time.monotonic(),
+            disabled_entities_by_room={
+                room.key: self._disabled_optional_entities(room.key) for room in rooms
+            },
         )
 
         self.missing_sensors = MissingSensorIssues(
@@ -280,6 +351,10 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         self._cancel_poll_timer: CALLBACK_TYPE | None = None
         self._poll_running = False
         self._polling_stopped = False
+        self._cancel_entity_registry_listener: CALLBACK_TYPE | None = hass.bus.async_listen(
+            er.EVENT_ENTITY_REGISTRY_UPDATED,
+            self._async_handle_entity_registry_updated,
+        )
 
     @property
     def poll_jobs(self) -> list[PollJob]:
@@ -551,6 +626,9 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
     async def async_shutdown(self) -> None:
         self._polling_stopped = True
         self._async_cancel_poll_timer()
+        if self._cancel_entity_registry_listener is not None:
+            self._cancel_entity_registry_listener()
+            self._cancel_entity_registry_listener = None
         self._diagnostic_timers.shutdown()
         self._cumulative_diagnostic_timers.shutdown()
         self._optional_reads.shutdown()
@@ -595,6 +673,141 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         """Return one enabled external-input reading while it is recent."""
 
         return self._optional_reads.external_input_value(room_key, key)
+
+    def optional_room_entity_enabled(self, room_key: str, entity_key: str) -> bool:
+        """Return whether one optional room entity is enabled for polling."""
+
+        return entity_key in self._enabled_optional_entities.get(room_key, ())
+
+    def _disabled_optional_entities(self, room_key: str) -> frozenset[str]:
+        """Return the optional room entities currently disabled for ``room_key``."""
+
+        enabled = self._enabled_optional_entities.get(room_key)
+        if not enabled:
+            return OPTIONAL_ROOM_ENTITY_KEYS
+        return OPTIONAL_ROOM_ENTITY_KEYS - enabled
+
+    def _disabled_optional_entities_for_plan(
+        self, room_key: str, refresh_plan: RefreshPlan
+    ) -> frozenset[str]:
+        """Return disabled optional entities relevant to ``refresh_plan``."""
+
+        disabled = self._disabled_optional_entities(room_key)
+        if not disabled:
+            return frozenset()
+        plan_entities = frozenset().union(
+            *(READ_GROUP_ENTITY_KEYS[group] for group in refresh_plan.read_groups())
+        )
+        return disabled & plan_entities
+
+    @callback
+    def _async_handle_entity_registry_updated(
+        self, event: Event[er.EventEntityRegistryUpdatedData]
+    ) -> None:
+        """Sync optional room entity polling immediately when registry disablement changes."""
+
+        if self._polling_stopped:
+            return
+        data = event.data
+        entity_id = data.get("entity_id")
+        if not isinstance(entity_id, str):
+            return
+        old_entity_id = data.get("old_entity_id")
+        if isinstance(old_entity_id, str) and old_entity_id != entity_id:
+            if (moved := self._optional_room_entity_id_map.pop(old_entity_id, None)) is not None:
+                self._optional_room_entity_id_map[entity_id] = moved
+
+        if data.get("action") == "remove":
+            if (removed := self._optional_room_entity_id_map.pop(entity_id, None)) is not None:
+                room_key, entity_key = removed
+                self.set_optional_room_entity_enabled(room_key, entity_key, False)
+            return
+
+        reg_entry = er.async_get(self.hass).async_get(entity_id)
+        if reg_entry is None or reg_entry.config_entry_id != self._entry_id:
+            return
+        target = self._optional_room_entity_uid_map.get(reg_entry.unique_id)
+        if target is None:
+            return
+        room_key, entity_key = target
+        self._optional_room_entity_id_map[entity_id] = target
+        self.set_optional_room_entity_enabled(room_key, entity_key, reg_entry.disabled_by is None)
+
+    def set_optional_room_entity_enabled(
+        self, room_key: str, entity_key: str, enabled: bool
+    ) -> None:
+        """Poll an optional room diagnostic or operating-hours entity only while enabled."""
+
+        if entity_key not in OPTIONAL_ROOM_ENTITY_KEYS:
+            raise ValueError(f"Unsupported optional room entity {entity_key!r}")
+        room = self._rooms_by_key.get(room_key)
+        if room is None or not room.supports(entity_key):
+            return
+        enabled_set = self._enabled_optional_entities[room_key]
+        if (entity_key in enabled_set) == enabled:
+            return
+        if enabled:
+            enabled_set.add(entity_key)
+            self._on_optional_room_entity_enabled(room, entity_key)
+        else:
+            enabled_set.discard(entity_key)
+            self._on_optional_room_entity_disabled(room, entity_key)
+
+    def _on_optional_room_entity_enabled(self, room: RoomConfig, entity_key: str) -> None:
+        read_group = read_health.read_group_for_entity(entity_key)
+        if read_group is None:
+            return
+        # If operating_hours is enabled after hours already succeeded for software_version
+        # alone, clear the prior hours health while operating_hours is still unread so a
+        # failed targeted refresh retries promptly instead of waiting an hour.
+        if entity_key == "operating_hours":
+            for store in (self.data, self._startup_states):
+                if isinstance(store, dict) and (state := store.get(room.key)) is not None:
+                    if (
+                        state.operating_hours is None
+                        and state.read_health_for("hours").last_successful_read is not None
+                    ):
+                        store[room.key] = state.without_read_health("hours")
+        job_group = JOB_GROUPS_BY_KEY[READ_GROUP_JOB_KEY[read_group]]
+        disabled = self._disabled_optional_entities(room.key)
+        if self._scheduler.enable_job(room, job_group, due_now=True, disabled_entities=disabled):
+            self._schedule_next_tick()
+
+    def _on_optional_room_entity_disabled(self, room: RoomConfig, entity_key: str) -> None:
+        read_group = read_health.read_group_for_entity(entity_key)
+        if read_group is None:
+            return
+        job_key = READ_GROUP_JOB_KEY[read_group]
+        job_group = JOB_GROUPS_BY_KEY[job_key]
+        disabled = self._disabled_optional_entities(room.key)
+        scheduler_changed = False
+        if not room_needs_job(room, job_group, disabled_entities=disabled):
+            scheduler_changed = self._scheduler.remove_job(room.key, job_key)
+
+        data_changed = False
+        needs_shared_refresh = False
+        for store in (self.data, self._startup_states):
+            if not isinstance(store, dict) or (state := store.get(room.key)) is None:
+                continue
+            cleaned = _clear_optional_entity_field(state, entity_key)
+            if read_group in OPTIONAL_DIAGNOSTIC_READ_GROUPS:
+                cleaned = cleaned.without_read_health(read_group)
+            elif cleaned.read_health_for(read_group).last_error is not None:
+                cleaned = cleaned.without_read_health(read_group)
+                needs_shared_refresh = True
+            if cleaned != state:
+                store[room.key] = cleaned
+                if store is self.data:
+                    data_changed = True
+
+        if needs_shared_refresh and self._scheduler.enable_job(
+            room, job_group, due_now=True, disabled_entities=disabled
+        ):
+            scheduler_changed = True
+        if scheduler_changed:
+            self._schedule_next_tick()
+        if data_changed and not self._polling_stopped:
+            self._notify_room_listeners(room.key)
 
     async def _async_read_optional_gateway_values_due(self) -> OptionalReadResult:
         """Read due optional values under the lock and return gateway/room update info."""
@@ -776,7 +989,11 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                 attempted=job_result.attempted,
                 quarantined=not job_result.attempted and self.client.read_quarantined(room.slave),
                 startup=startup,
-                never_read=job.never_read(room, updated_data),
+                never_read=job.never_read(
+                    room,
+                    updated_data,
+                    disabled_entities=self._disabled_optional_entities(room.key),
+                ),
                 was_silent=was_silent,
                 room_silent=self._room_silent(job.room_key),
             )
@@ -931,6 +1148,31 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         async with self._gateway_lock:
             return await self.client.probe_slave_details(slave)
 
+    async def _async_client_read_room(
+        self,
+        room: RoomConfig,
+        previous_state: RoomState,
+        refresh_plan: RefreshPlan,
+        disabled_entities: frozenset[str],
+    ) -> RoomRead:
+        """Invoke ``client.read_room``, forwarding ``disabled_entities`` when accepted."""
+
+        read_room = self.client.read_room
+        if disabled_entities:
+            params: Mapping[str, inspect.Parameter]
+            try:
+                params = inspect.signature(read_room).parameters
+            except TypeError, ValueError:
+                params = {}
+            if "disabled_entities" in params:
+                return await read_room(  # type: ignore[call-arg]
+                    room,
+                    previous_state,
+                    refresh_plan,
+                    disabled_entities=disabled_entities,
+                )
+        return await read_room(room, previous_state, refresh_plan)
+
     async def _async_read_room_and_recover(
         self,
         room: RoomConfig,
@@ -942,10 +1184,13 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
     ) -> _RoomReadResult:
         """Read one room's register groups and record failures on transport error."""
 
+        disabled = self._disabled_optional_entities_for_plan(room.key, refresh_plan)
         error: MeltemModbusError | None = connection_error
         if error is None:
             try:
-                refreshed, outcome = await self.client.read_room(room, previous_state, refresh_plan)
+                refreshed, outcome = await self._async_client_read_room(
+                    room, previous_state, refresh_plan, disabled
+                )
             except MeltemModbusError as err:
                 if job_key is not None:
                     _LOGGER.debug("Failed to read room %s for job %s: %s", room.key, job_key, err)
@@ -965,7 +1210,9 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                     succeeded=read_health.job_read_succeeded(room, outcome, refresh_plan),
                 )
 
-        refreshed = read_health.record_read_failures(previous_state, room, refresh_plan, error)
+        refreshed = read_health.record_read_failures(
+            previous_state, room, refresh_plan, error, disabled_entities=disabled
+        )
         return _RoomReadResult(
             state=refreshed,
             outcome=None,
@@ -1170,6 +1417,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         runtime = self._runtimes[job.room_key]
         room = runtime.room
         plan = job.refresh_plan
+        disabled = self._disabled_optional_entities_for_plan(room.key, plan)
         previous_state = previous_states.get(room.key, EMPTY_ROOM_STATE)
         read = await self._async_read_room_and_recover(room, previous_state, plan, job_key=job.key)
         refreshed_state = read.state
@@ -1178,7 +1426,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             error = self._last_job_error = read.error
             link_failure = True
             runtime.read_failures += 1
-            failed_groups: Iterable[str] = plan.read_groups_for(room)
+            failed_groups: Iterable[str] = plan.read_groups_for(room, disabled_entities=disabled)
         else:
             outcome = read.outcome
             self.missing_sensors.record(room, outcome)

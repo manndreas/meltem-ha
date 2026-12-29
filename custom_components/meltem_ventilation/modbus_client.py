@@ -497,16 +497,27 @@ class MeltemModbusClient:
         room: RoomConfig,
         previous_state: RoomState | None = None,
         refresh_plan: RefreshPlan | None = None,
+        *,
+        disabled_entities: frozenset[str] = frozenset(),
     ) -> RoomState:
         """Read one room like ``read_room`` and return only its state."""
 
-        return (await self.read_room(room, previous_state, refresh_plan)).state
+        return (
+            await self.read_room(
+                room,
+                previous_state,
+                refresh_plan,
+                disabled_entities=disabled_entities,
+            )
+        ).state
 
     async def read_room(
         self,
         room: RoomConfig,
         previous_state: RoomState | None = None,
         refresh_plan: RefreshPlan | None = None,
+        *,
+        disabled_entities: frozenset[str] = frozenset(),
     ) -> RoomRead:
         """Read all relevant state for one room and report what the read did.
 
@@ -523,16 +534,20 @@ class MeltemModbusClient:
             device = self._room_device(room)
             job = _ReadJob()
             answered_before = self._policy.answered_requests
-            due = _due_fields(room, refresh_plan)
+            due = _due_fields(room, refresh_plan, disabled_entities=disabled_entities)
             updated = await self._poll(device, _due_reads(due), job, slave=room.slave)
             fresh = _fresh_values(device, due, updated, job)
             state = replace(previous_state, **fresh) if fresh else previous_state
             if refresh_plan.refresh_airflow:
-                block = await self._read_mode_block(room, device, job)
+                block = await self._read_mode_block(
+                    room, device, job, disabled_entities=disabled_entities
+                )
                 if block is not None or "airflow" in updated:
                     state = apply_mode_read(room, state, block)
             answered = self._policy.answered_requests > answered_before
-            supported_groups = refresh_plan.read_groups_for(room)
+            supported_groups = refresh_plan.read_groups_for(
+                room, disabled_entities=disabled_entities
+            )
             health_updates = _updated_read_health(previous_state, supported_groups, job)
             recorded = frozenset(health_updates)
             supported = frozenset(supported_groups)
@@ -816,7 +831,12 @@ class MeltemModbusClient:
     # ------------------------------------------------------------------
 
     async def _read_mode_block(
-        self, room: RoomConfig, device: MeltemRoomDevice, job: _ReadJob
+        self,
+        room: RoomConfig,
+        device: MeltemRoomDevice,
+        job: _ReadJob,
+        *,
+        disabled_entities: frozenset[str] = frozenset(),
     ) -> ModeRead | None:
         """Read the read-only current-state map, backing off on exception responses.
 
@@ -824,7 +844,7 @@ class MeltemModbusClient:
         or protocol error skips the rest of the job.
         """
 
-        if not room.supports_any(_MODE_ENTITY_KEYS):
+        if not room.supports_any(_MODE_ENTITY_KEYS - disabled_entities):
             return None
         key = (room.slave, "mode_status")
         if self._mode_backoff.is_active(key):
@@ -874,7 +894,12 @@ class MeltemModbusClient:
 # ----------------------------------------------------------------------
 
 
-def _due_fields(room: RoomConfig, plan: RefreshPlan) -> dict[str, _FieldRead]:
+def _due_fields(
+    room: RoomConfig,
+    plan: RefreshPlan,
+    *,
+    disabled_entities: frozenset[str] = frozenset(),
+) -> dict[str, _FieldRead]:
     """Map every ``RoomState`` field this plan reads to where it comes from.
 
     The order is the gateway's usual read order: each component is read at the
@@ -892,7 +917,7 @@ def _due_fields(room: RoomConfig, plan: RefreshPlan) -> dict[str, _FieldRead]:
         attribute: str | None = None,
         gated: bool = True,
     ) -> None:
-        if when and (not gated or room.supports(name)):
+        if when and (not gated or (room.supports(name) and name not in disabled_entities)):
             due[name] = _FieldRead(component, attribute or name, group)
 
     extended = room.profile not in PLAIN_PROFILES

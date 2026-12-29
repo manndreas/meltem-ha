@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from .coordinator import MeltemDataUpdateCoordinator
 
 TO_REDACT: Final[frozenset[str]] = frozenset({CONF_PORT, CONF_HOST})
+_ROOM_TEXT_FIELDS: Final[frozenset[str]] = frozenset({"name", "preview"})
 DIAGNOSTICS_PROBE_TIMEOUT_SECONDS = 10.0
 # Codes are formatted as R plus six uppercase hex digits, so that form is redacted
 # even inside other text; any other casing only as a separate word, which keeps
@@ -137,6 +138,21 @@ def redact_error(message: str | None, port: str) -> str | None:
     return _SETUP_CODE.sub(REDACTED, redacted) if redacted else redacted
 
 
+def _redact_room_text_fields(data: dict[str, Any], port: str) -> dict[str, Any]:
+    for key in _ROOM_TEXT_FIELDS:
+        if isinstance(value := data.get(key), str):
+            data[key] = redact_port(value, port)
+    return data
+
+
+def _redact_transport_diagnostics(transport: Mapping[str, Any], port: str) -> dict[str, Any]:
+    redacted = dict(async_redact_data(dict(transport), TO_REDACT))
+    return {
+        key: redact_port(value, port) if isinstance(value, str) else value
+        for key, value in redacted.items()
+    }
+
+
 def _serialize_entry(entry: MeltemIntegrationConfigEntry, port: str) -> dict[str, Any]:
     return {
         "entry_id": entry.entry_id,
@@ -149,23 +165,25 @@ def _serialize_entry(entry: MeltemIntegrationConfigEntry, port: str) -> dict[str
         "units": [
             {
                 "subentry_id": subentry.subentry_id,
-                "title": subentry.title,
-                "unique_id": subentry.unique_id,
-                "data": dict(subentry.data),
+                "title": redact_port(subentry.title, port),
+                "unique_id": redact_port(subentry.unique_id, port),
+                "data": _redact_room_text_fields(
+                    dict(async_redact_data(dict(subentry.data), TO_REDACT)), port
+                ),
             }
             for subentry in unit_subentries(entry)
         ],
     }
 
 
-def _serialize_room(room: RoomConfig) -> dict[str, Any]:
+def _serialize_room(room: RoomConfig, port: str) -> dict[str, Any]:
     """Convert a room config to plain diagnostics data.
 
     ``supported_entity_keys`` is a frozenset, which the diagnostics JSON encoder
     would otherwise render as an opaque type marker.
     """
 
-    data = asdict(room)
+    data = _redact_room_text_fields(asdict(room), port)
     if room.supported_entity_keys is not None:
         data["supported_entity_keys"] = sorted(room.supported_entity_keys)
     return data
@@ -191,7 +209,7 @@ def _snapshot_coordinator(coordinator: MeltemDataUpdateCoordinator, port: str) -
     """Capture coordinator state before any live diagnostics probe runs."""
 
     rooms = list(coordinator.rooms)
-    transport = dict(coordinator.client.transport_diagnostics())
+    transport = _redact_transport_diagnostics(coordinator.client.transport_diagnostics(), port)
     cumulative = getattr(coordinator, "cumulative_diagnostics", None)
     cumulative_snapshot = (
         cumulative.diagnostics() if isinstance(cumulative, CumulativeDiagnostics) else None
@@ -233,7 +251,7 @@ def _snapshot_coordinator(coordinator: MeltemDataUpdateCoordinator, port: str) -
         "unavailable_rooms": [
             room.key for room in rooms if not coordinator.room_available(room.key)
         ],
-        "rooms": [_serialize_room(room) for room in rooms],
+        "rooms": [_serialize_room(room, port) for room in rooms],
         "room_states": {
             room_key: _serialize_room_state(room_state, port)
             for room_key, room_state in coordinator.safe_data.items()

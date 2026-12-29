@@ -1,0 +1,1165 @@
+"""Security surface tests for WebSocket API, services, entities, panel, diagnostics, and UI."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from collections.abc import AsyncIterator, Mapping, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Final, cast
+from unittest.mock import AsyncMock, create_autospec, patch
+
+import probatio as vol
+import pytest
+from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER
+from homeassistant.components import frontend as ha_frontend
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.components.lovelace.const import LOVELACE_DATA
+from homeassistant.components.websocket_api.const import DOMAIN as WS_DOMAIN
+from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import Unauthorized
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import DATA_DISPATCHER
+from homeassistant.helpers.json import ExtendedJSONEncoder
+from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
+from modbus_connection.mock import MockModbusConnection
+from pytest_homeassistant.common import MockConfigEntry
+
+from custom_components.meltem_ventilation.button import MeltemGatewayResetDiagnosticsButton
+from custom_components.meltem_ventilation.const import (
+    CONF_CONNECTION_TYPE,
+    CONF_HOST,
+    CONF_NETWORK_PORT,
+    CONF_PORT,
+    CONNECTION_MODBUS_TCP,
+    CONNECTION_RTU_OVER_TCP,
+    CONNECTION_SERIAL,
+    DOMAIN,
+    OPERATION_MODE_HUMIDITY_CONTROL,
+)
+from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
+from custom_components.meltem_ventilation.device import MeltemGateway
+from custom_components.meltem_ventilation.diagnostics import async_get_config_entry_diagnostics
+from custom_components.meltem_ventilation.frontend import (
+    async_notify_frontend_update,
+    async_sync_sidebar_dashboard,
+    subscriptions,
+)
+from custom_components.meltem_ventilation.frontend import panel as frontend_panel
+from custom_components.meltem_ventilation.frontend.const import (
+    DASHBOARD_URL_PATH,
+    FRONTEND_CHUNKS_STATIC_URL,
+    FRONTEND_STATIC_URL,
+    SIGNAL_FRONTEND_UPDATE,
+    WS_TYPE_CLIMATE_HISTORY_META,
+    WS_TYPE_CLIMATE_MATRIX,
+    WS_TYPE_CROSS_VENTILATION,
+    WS_TYPE_DASHBOARD_CONFIG,
+    WS_TYPE_FILTER_MAINTENANCE,
+    WS_TYPE_HOUSE_OVERVIEW,
+    WS_TYPE_ROOM_OVERVIEW,
+    WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
+    WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
+    WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
+    WS_TYPE_SYSTEM_HEALTH,
+    WS_TYPE_UNIT_SETTINGS,
+)
+from custom_components.meltem_ventilation.frontend.panel import async_register_static_assets
+from custom_components.meltem_ventilation.frontend.ws_api import (
+    WIDGET_COMMAND_SPECS,
+    register_ws_commands,
+)
+from custom_components.meltem_ventilation.identifiers import (
+    gateway_entity_unique_id,
+    room_entity_unique_id,
+    room_identifier,
+)
+from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
+from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
+from custom_components.meltem_ventilation.models import (
+    GatewayRfStatistics,
+    MeltemRuntimeData,
+    ReadHealth,
+    ReadJobOutcome,
+    RoomConfig,
+    RoomRead,
+    RoomReadError,
+    RoomState,
+)
+from custom_components.meltem_ventilation.number import (
+    CONTROL_SETTING_DESCRIPTIONS,
+    EXTERNAL_INPUT_NUMBER_DESCRIPTIONS,
+    MeltemControlSettingNumber,
+    MeltemExternalInputNumber,
+)
+from custom_components.meltem_ventilation.services import (
+    ATTR_AIRFLOW,
+    ATTR_EXTRACT_AIRFLOW,
+    ATTR_EXTRACT_DEVICES,
+    ATTR_FORMAT,
+    ATTR_SUPPLY_AIRFLOW,
+    ATTR_SUPPLY_DEVICES,
+    ATTR_UNIT,
+    SERVICE_EXPORT_DASHBOARD_CONFIG,
+    SERVICE_SET_AIRFLOW,
+    SERVICE_SET_CROSS_VENTILATION,
+)
+from custom_components.meltem_ventilation.units import unit_subentry_data
+from custom_components.meltem_ventilation.write_confirmation import WriteConfirmations
+from tests._paths import REPO_ROOT
+
+from ._frontend_helpers import (
+    FakeWsConnection,
+    attach_loaded_entry,
+    register_gateway_entities,
+    register_unit_entities,
+    ws_call,
+    ws_subscribe,
+)
+from .common import (
+    mock_coordinator,
+    patch_meltem_client,
+    setup_meltem_entry,
+    with_fresh_read_groups,
+)
+
+_CLOUD_CREDENTIAL_REGISTERS: Final = frozenset(range(41030, 41099))
+_FRONTEND_SRC_DIR: Final = REPO_ROOT / "frontend" / "src"
+_FRONTEND_GENERATED_DIR: Final = _FRONTEND_SRC_DIR / "generated"
+_FRONTEND_SOURCE_EXTS: Final = frozenset({".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs"})
+_FORBIDDEN_DOM_SINKS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
+    ("unsafeHTML", re.compile(r"\bunsafeHTML\b")),
+    ("unsafeSVG", re.compile(r"\bunsafeSVG\b")),
+    ("innerHTML", re.compile(r"\binnerHTML\b")),
+    ("outerHTML", re.compile(r"\bouterHTML\b")),
+    ("insertAdjacentHTML", re.compile(r"\binsertAdjacentHTML\b")),
+    ("document.write", re.compile(r"\bdocument\.write\b")),
+    ("eval", re.compile(r"\beval\s*\(")),
+    ("new Function", re.compile(r"\bnew\s+Function\b")),
+    ("window.open", re.compile(r"\bwindow\.open\b")),
+    ("dangerouslySetInnerHTML", re.compile(r"\bdangerouslySetInnerHTML\b")),
+    ("srcdoc", re.compile(r"\bsrcdoc\b")),
+    ("DOMParser", re.compile(r"\bDOMParser\b")),
+    ("createContextualFragment", re.compile(r"\bcreateContextualFragment\b")),
+    ("location.href assignment", re.compile(r"\blocation\.href\s*=")),
+    ("location.assign/replace", re.compile(r"\blocation\.(?:assign|replace)\s*\(")),
+)
+
+
+async def _flush_coalesced() -> None:
+    """Drain zero-delay coalesced WS push callbacks."""
+
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+
+async def _create_auth_contexts(
+    hass: HomeAssistant,
+) -> tuple[Context, Context, Context, Context]:
+    """Return ``(admin_ctx, regular_ctx, unknown_user_ctx, automation_ctx)``."""
+
+    admin_user = await hass.auth.async_create_user("Meltem Admin", group_ids=[GROUP_ID_ADMIN])
+    regular_user = await hass.auth.async_create_user("Meltem Viewer", group_ids=[GROUP_ID_USER])
+    assert admin_user.is_admin is True
+    assert regular_user.is_admin is False
+    return (
+        Context(user_id=admin_user.id),
+        Context(user_id=regular_user.id),
+        Context(user_id="deleted-or-unknown-user-id"),
+        Context(user_id=None),
+    )
+
+
+@pytest.fixture
+async def loaded_security_entry(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> AsyncIterator[tuple[MockConfigEntry, Any, dict[str, AsyncMock]]]:
+    """Load a full two-unit Meltem entry with real entity platforms and mocked client writes."""
+
+    write_level = AsyncMock()
+    write_unbalanced = AsyncMock()
+    write_mode = AsyncMock()
+    write_preset = AsyncMock()
+    write_control = AsyncMock(return_value=30)
+    write_external = AsyncMock(return_value=60)
+    ok_read_room = RoomRead(
+        state=with_fresh_read_groups(
+            RoomState(
+                supply_air_flow=40,
+                extract_air_flow=40,
+                operation_mode="manual",
+                preset_mode="inactive",
+                intensive_active=False,
+                humidity_starting_point=55,
+                humidity_min_level=30,
+                humidity_max_level=80,
+                co2_starting_point=800,
+                co2_min_level=20,
+                co2_max_level=90,
+            ),
+            "flow",
+            "flow_control",
+            "intensive",
+            "status",
+            "control_settings",
+        ),
+        outcome=ReadJobOutcome(
+            attempted_groups=frozenset(
+                {"flow", "flow_control", "intensive", "status", "control_settings"}
+            ),
+            recorded_groups=frozenset(
+                {"flow", "flow_control", "intensive", "status", "control_settings"}
+            ),
+            answered=True,
+            value_groups=frozenset(
+                {"flow", "flow_control", "intensive", "status", "control_settings"}
+            ),
+            unit_success_groups=frozenset(
+                {"flow", "flow_control", "intensive", "status", "control_settings"}
+            ),
+        ),
+    )
+    patch_meltem_client(
+        monkeypatch,
+        resolve_port=True,
+        async_read_gateway_node_count=2,
+        async_read_gateway_rf_statistics=GatewayRfStatistics(10, 20, 0.1, 0.1),
+        read_room=ok_read_room,
+        write_level=write_level,
+        write_unbalanced_levels=write_unbalanced,
+        write_operating_mode=write_mode,
+        write_preset_mode=write_preset,
+        write_control_setting=write_control,
+        async_write_external_input_setting=write_external,
+    )
+    assert await async_setup_component(hass, DOMAIN, {})
+    rooms = [
+        {
+            "key": "unit_1",
+            "name": "Living",
+            "slave": 2,
+            "profile": "ii_fc",
+            "preview": "ID 1 | CO2",
+        },
+        {
+            "key": "unit_2",
+            "name": "Bedroom",
+            "slave": 3,
+            "profile": "ii_f",
+            "preview": "ID 2 | Hum",
+        },
+    ]
+    entry = await setup_meltem_entry(hass, rooms=rooms)
+    coordinator = entry.runtime_data.coordinator
+    coordinator.async_set_updated_data(
+        {
+            "unit_1": with_fresh_read_groups(
+                RoomState(
+                    supply_air_flow=40,
+                    extract_air_flow=40,
+                    operation_mode="manual",
+                    preset_mode="inactive",
+                    intensive_active=False,
+                    humidity_starting_point=55,
+                    humidity_min_level=20,
+                    humidity_max_level=80,
+                    co2_starting_point=800,
+                    co2_min_level=20,
+                    co2_max_level=90,
+                ),
+                "flow",
+                "flow_control",
+                "intensive",
+                "status",
+                "control_settings",
+            ),
+            "unit_2": with_fresh_read_groups(
+                RoomState(
+                    supply_air_flow=30,
+                    extract_air_flow=30,
+                    operation_mode="manual",
+                    preset_mode="inactive",
+                    intensive_active=False,
+                    humidity_starting_point=50,
+                    humidity_min_level=20,
+                    humidity_max_level=70,
+                ),
+                "flow",
+                "flow_control",
+                "intensive",
+                "status",
+                "control_settings",
+            ),
+        }
+    )
+    mocks = {
+        "write_level": write_level,
+        "write_unbalanced": write_unbalanced,
+        "write_mode": write_mode,
+        "write_preset": write_preset,
+        "write_control": write_control,
+        "write_external": write_external,
+    }
+    try:
+        yield entry, coordinator, mocks
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+class TestWebSocketSecuritySurface:
+    async def test_dashboard_config_schema_validates_views_sections_and_bounds(
+        self, hass: HomeAssistant
+    ) -> None:
+        register_ws_commands(hass)
+        dash_schema = hass.data[WS_DOMAIN][WS_TYPE_DASHBOARD_CONFIG][1]
+
+        for valid_view in ("overview", "cross-ventilation", "climate", "maintenance", "room", " "):
+            assert dash_schema({"id": 1, "type": WS_TYPE_DASHBOARD_CONFIG, "view": valid_view})
+        for bad_view in ("admin", "../overview", "room\n", "room\x00", "x" * 65, 42):
+            with pytest.raises(vol.Invalid):
+                dash_schema({"id": 1, "type": WS_TYPE_DASHBOARD_CONFIG, "view": bad_view})
+
+        for valid_section in (
+            "house",
+            "room",
+            "hrv",
+            "climate_chart",
+            "unit_settings",
+            "system_health",
+            "cross_ventilation",
+            "climate_matrix",
+            "filters",
+            "  ",
+        ):
+            assert dash_schema(
+                {"id": 1, "type": WS_TYPE_DASHBOARD_CONFIG, "section": valid_section}
+            )
+        for bad_section in ("secrets", "gateway", "house\r", "house\x7f", "x" * 65, ["house"]):
+            with pytest.raises(vol.Invalid):
+                dash_schema({"id": 1, "type": WS_TYPE_DASHBOARD_CONFIG, "section": bad_section})
+
+    async def test_all_17_ws_commands_enforce_bounded_clean_string_schemas(
+        self, hass: HomeAssistant
+    ) -> None:
+        register_ws_commands(hass)
+        ws_handlers = hass.data[WS_DOMAIN]
+        meltem_cmds = {cmd for cmd in ws_handlers if cmd.startswith(f"{DOMAIN}/")}
+        assert len(meltem_cmds) == 17
+
+        # Every command rejects oversized strings and ASCII control characters in all string fields.
+        for cmd in meltem_cmds:
+            schema = ws_handlers[cmd][1]
+            for bad_lang in ("e" * 33, "en\n", "en\x00", "de\t", "de\x1b", 123, None):
+                with pytest.raises(vol.Invalid):
+                    schema({"id": 1, "type": cmd, "language": bad_lang})
+            for bad_entry in ("e" * 257, "e1\x00", "e1\r\n", "e1\x7f", 123, None):
+                with pytest.raises(vol.Invalid):
+                    schema({"id": 1, "type": cmd, "entry_id": bad_entry})
+
+        for spec in WIDGET_COMMAND_SPECS:
+            for cmd in (spec.ws_type, spec.subscribe_type):
+                schema = ws_handlers[cmd][1]
+                if spec.include_unit:
+                    for bad_unit in ("u" * 257, "unit\x00", "unit\n", "unit\t", 123):
+                        with pytest.raises(vol.Invalid):
+                            schema({"id": 1, "type": cmd, "unit": bad_unit})
+                if spec.include_entity_id:
+                    for bad_ent in ("f" * 257, "fan.x\x00", "fan.x\n", "fan.x\x1f", 123):
+                        with pytest.raises(vol.Invalid):
+                            schema({"id": 1, "type": cmd, "entity_id": bad_ent})
+                if spec.include_scope:
+                    for bad_scope in ("all", "room\n", "", "admin", None):
+                        with pytest.raises(vol.Invalid):
+                            schema({"id": 1, "type": cmd, "scope": bad_scope})
+
+    async def test_unit_settings_hides_writable_entity_ids_and_revokes_on_live_push(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(subscriptions, "_COALESCE_DELAY_SECONDS", 0.0)
+        ts = dt_util.utcnow()
+        fresh = ReadHealth(last_attempt=ts, last_successful_read=ts)
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        living_state = with_fresh_read_groups(
+            RoomState(
+                humidity_starting_point=55,
+                humidity_min_level=20,
+                humidity_max_level=80,
+                co2_starting_point=800,
+                co2_min_level=20,
+                co2_max_level=90,
+                humidity_extract_air=50,
+                co2_extract_air=700,
+            ),
+            "air_quality",
+            "control_settings",
+            "flow_control",
+        )
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living],
+            states={"slave_2": living_state},
+            transport_diag={"seconds_since_any_answer": 1.0},
+        )
+        register_unit_entities(
+            hass,
+            entry,
+            "slave_2",
+            [
+                ("number", "humidity_starting_point"),
+                ("number", "humidity_min_level"),
+                ("number", "humidity_max_level"),
+                ("number", "co2_starting_point"),
+                ("number", "external_input_level"),
+            ],
+        )
+        coord.set_external_input_enabled("slave_2", "external_input_level", True)
+        monkeypatch.setattr(
+            coord,
+            "external_input_value",
+            lambda room_key, key: (
+                60 if room_key == "slave_2" and key == "external_input_level" else None
+            ),
+        )
+        coord.write_confirmations.record_pending(
+            "slave_2", "control_setting:humidity_starting_point", 60, baseline=fresh
+        )
+        coord.write_confirmations.set_status(
+            "slave_2",
+            "control_setting:humidity_starting_point",
+            "failed",
+            error="Write failed on /dev/serial/by-id/usb-meltem",
+        )
+
+        # Admin gets writable entity_ids, device_url, and redacted write error details.
+        admin_res = ws_call(hass, WS_TYPE_UNIT_SETTINGS, is_admin=True, unit="slave_2")
+        assert admin_res["device_url"] is not None
+        assert admin_res["external_input_enabled"] is True
+        admin_hum = next(
+            f for f in admin_res["humidity_settings"] if f["key"] == "humidity_starting_point"
+        )
+        admin_ext = next(
+            f for f in admin_res["external_input_settings"] if f["key"] == "external_input_level"
+        )
+        assert admin_hum["entity_id"] is not None
+        assert admin_hum["enabled"] is True
+        assert admin_hum["value"] == 55
+        assert admin_hum["write_status_detail"] is not None
+        assert "/dev/serial/by-id/usb-meltem" not in admin_hum["write_status_detail"]
+        assert admin_ext["entity_id"] is not None
+        assert admin_ext["enabled"] is True
+        assert admin_ext["value"] == 60
+
+        # Non-admin sees read-only values, but no writable entity_ids, device_url, or raw errors.
+        non_admin_res = ws_call(hass, WS_TYPE_UNIT_SETTINGS, is_admin=False, unit="slave_2")
+        assert non_admin_res["device_url"] is None
+        assert non_admin_res["external_input_enabled"] is True
+        for group in ("humidity_settings", "co2_settings", "external_input_settings"):
+            for field in non_admin_res[group]:
+                assert field["entity_id"] is None
+        non_admin_hum = next(
+            f for f in non_admin_res["humidity_settings"] if f["key"] == "humidity_starting_point"
+        )
+        non_admin_ext = next(
+            f
+            for f in non_admin_res["external_input_settings"]
+            if f["key"] == "external_input_level"
+        )
+        assert non_admin_hum["enabled"] is True
+        assert non_admin_hum["value"] == 55
+        assert non_admin_hum["write_status_detail"] is None
+        assert non_admin_ext["enabled"] is True
+        assert non_admin_ext["value"] == 60
+
+        # Live admin revocation on subscribe_unit_settings immediately strips entity_ids & URL.
+        conn = FakeWsConnection(is_admin=True)
+        _, unsub = ws_subscribe(
+            hass, WS_TYPE_SUBSCRIBE_UNIT_SETTINGS, conn=conn, msg_id=1, unit="slave_2"
+        )
+        initial = conn.events[-1][1]
+        assert initial["device_url"] is not None
+        assert any(f["entity_id"] is not None for f in initial["humidity_settings"])
+
+        conn.user.is_admin = False
+        async_notify_frontend_update(hass, entry_id=entry.entry_id, room_key="slave_2")
+        await _flush_coalesced()
+
+        assert len(conn.events) == 2
+        revoked = conn.events[-1][1]
+        assert revoked["device_url"] is None
+        for group in ("humidity_settings", "co2_settings", "external_input_settings"):
+            assert all(f["entity_id"] is None for f in revoked[group])
+        unsub()
+        assert SIGNAL_FRONTEND_UPDATE not in hass.data.get(DATA_DISPATCHER, {})
+
+    async def test_live_admin_revocation_on_room_overview_and_system_health_subscriptions(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(subscriptions, "_COALESCE_DELAY_SECONDS", 0.0)
+        ts = dt_util.utcnow()
+        fresh = ReadHealth(last_attempt=ts, last_successful_read=ts)
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        living_state = RoomState(supply_air_flow=40, extract_air_flow=40).with_read_health(
+            "flow",
+            ReadHealth(
+                last_attempt=ts,
+                last_successful_read=ts,
+                consecutive_failures=1,
+                last_error="Timeout on /dev/serial/by-id/usb-meltem",
+            ),
+        )
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living],
+            states={"slave_2": living_state},
+            transport_diag={"seconds_since_any_answer": 1.0},
+        )
+        register_gateway_entities(hass, entry, [("button", "gateway_reset_diagnostics")])
+        coord._last_job_error = MeltemModbusError("Bus down on /dev/serial/by-id/usb-meltem")
+        coord.room_runtime("slave_2").last_read_error = RoomReadError(
+            "Room read error on /dev/serial/by-id/usb-meltem", ts
+        )
+        coord.write_confirmations.record_pending(
+            "slave_2", "airflow_levels", (50, 50), baseline=fresh
+        )
+        coord.write_confirmations.set_status(
+            "slave_2",
+            "airflow_levels",
+            "failed",
+            error="Write failed on /dev/serial/by-id/usb-meltem",
+        )
+
+        room_conn = FakeWsConnection(is_admin=True)
+        _, unsub_room = ws_subscribe(
+            hass, WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW, conn=room_conn, msg_id=10, unit="slave_2"
+        )
+        health_conn = FakeWsConnection(is_admin=True)
+        _, unsub_health = ws_subscribe(
+            hass, WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH, conn=health_conn, msg_id=11
+        )
+        assert room_conn.events[-1][1]["write_status_detail"] is not None
+        assert health_conn.events[-1][1]["units"][0]["last_room_error"] is not None
+        assert any(
+            g["last_error"] is not None
+            for g in health_conn.events[-1][1]["units"][0]["read_groups"]
+        )
+
+        room_conn.user.is_admin = False
+        health_conn.user.is_admin = False
+        async_notify_frontend_update(hass, entry_id=entry.entry_id, room_key="slave_2")
+        await _flush_coalesced()
+
+        assert room_conn.events[-1][1]["write_status_detail"] is None
+        revoked_health = health_conn.events[-1][1]
+        assert revoked_health["integration_url"] is None
+        assert revoked_health["repairs_url"] is None
+        assert revoked_health["gateway"]["device_url"] is None
+        assert revoked_health["gateway"]["last_job_error"] is None
+        assert revoked_health["cumulative"]["reset_button_entity_id"] is None
+        unit_health = revoked_health["units"][0]
+        assert unit_health["device_url"] is None
+        assert unit_health["last_room_error"] is None
+        assert all(g["last_error"] is None for g in unit_health["read_groups"])
+        assert all(w["last_error"] is None for w in unit_health["recent_writes"])
+
+        unsub_room()
+        unsub_health()
+        assert SIGNAL_FRONTEND_UPDATE not in hass.data.get(DATA_DISPATCHER, {})
+
+    async def test_unrestricted_ws_builders_leak_no_secrets_urls_or_errors(
+        self, hass: HomeAssistant
+    ) -> None:
+        living = RoomConfig(
+            key="slave_2",
+            name="Living",
+            profile="ii_fc",
+            slave=2,
+            app_setup_code="R00BEEF",
+        )
+        _entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living],
+            states={"slave_2": RoomState(supply_air_flow=40, extract_air_flow=40)},
+            port="/dev/serial/by-id/usb-secret-bridge",
+            transport_diag={"seconds_since_any_answer": 1.0},
+        )
+        coord._last_job_error = MeltemModbusError("Fatal /dev/serial/by-id/usb-secret-bridge")
+
+        non_admin = FakeWsConnection(is_admin=False)
+        calls: tuple[tuple[str, dict[str, Any]], ...] = (
+            (WS_TYPE_DASHBOARD_CONFIG, {}),
+            (WS_TYPE_CLIMATE_HISTORY_META, {"scope": "room", "unit": "slave_2"}),
+            (WS_TYPE_CLIMATE_MATRIX, {}),
+            (WS_TYPE_FILTER_MAINTENANCE, {}),
+            (WS_TYPE_HOUSE_OVERVIEW, {}),
+            (WS_TYPE_ROOM_OVERVIEW, {"unit": "slave_2"}),
+            (WS_TYPE_CROSS_VENTILATION, {}),
+            (WS_TYPE_UNIT_SETTINGS, {"unit": "slave_2"}),
+            (WS_TYPE_SYSTEM_HEALTH, {}),
+        )
+        for cmd, params in calls:
+            payload = ws_call(hass, cmd, conn=non_admin, **params)
+            serialized = json.dumps(payload, cls=ExtendedJSONEncoder)
+            assert "usb-secret-bridge" not in serialized, cmd
+            assert "R00BEEF" not in serialized, cmd
+            assert "/config/" not in serialized, cmd
+            assert "Fatal" not in serialized, cmd
+
+
+class TestAuthorizationAndServiceHardening:
+    async def test_non_admin_blocked_on_config_numbers_reset_button_and_export_while_admin_and_automation_allowed(
+        self,
+        hass: HomeAssistant,
+        monkeypatch: pytest.MonkeyPatch,
+        loaded_security_entry: tuple[MockConfigEntry, Any, dict[str, AsyncMock]],
+    ) -> None:
+        entry, coordinator, mocks = loaded_security_entry
+        admin_ctx, regular_ctx, unknown_ctx, auto_ctx = await _create_auth_contexts(hass)
+        ent_reg = er.async_get(hass)
+
+        control_ent_id = ent_reg.async_get_entity_id(
+            "number", DOMAIN, room_entity_unique_id(entry.entry_id, "unit_1", "humidity_min_level")
+        )
+        assert control_ent_id is not None
+
+        # Enable an external-input number and the gateway diagnostic reset button in the registry.
+        ext_ent_id = ent_reg.async_get_entity_id(
+            "number",
+            DOMAIN,
+            room_entity_unique_id(entry.entry_id, "unit_1", "external_input_level"),
+        )
+        reset_ent_id = ent_reg.async_get_entity_id(
+            "button", DOMAIN, gateway_entity_unique_id(entry.entry_id, "gateway_reset_diagnostics")
+        )
+        assert ext_ent_id is not None
+        assert reset_ent_id is not None
+        ent_reg.async_update_entity(ext_ent_id, disabled_by=None)
+        ent_reg.async_update_entity(reset_ent_id, disabled_by=None)
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+        coordinator = entry.runtime_data.coordinator
+        monkeypatch.setattr(
+            coordinator,
+            "external_input_value",
+            lambda room_key, key: (
+                50 if room_key == "unit_1" and key == "external_input_level" else None
+            ),
+        )
+        coordinator.async_set_updated_data(
+            {
+                "unit_1": with_fresh_read_groups(
+                    RoomState(
+                        humidity_starting_point=55,
+                        humidity_min_level=20,
+                        humidity_max_level=80,
+                    ),
+                    "control_settings",
+                )
+            }
+        )
+        cumulative = await CumulativeDiagnostics.async_create(hass, coordinator.entry_id)
+        coordinator.cumulative_diagnostics = cumulative
+        cumulative.record_request("success")
+        assert cumulative.request_attempts == 1
+
+        # Non-admin and unknown authenticated users are rejected with Unauthorized.
+        for blocked_ctx in (regular_ctx, unknown_ctx):
+            with pytest.raises(Unauthorized):
+                await hass.services.async_call(
+                    "number",
+                    "set_value",
+                    {ATTR_ENTITY_ID: control_ent_id, "value": 30},
+                    blocking=True,
+                    context=blocked_ctx,
+                )
+            with pytest.raises(Unauthorized):
+                await hass.services.async_call(
+                    "number",
+                    "set_value",
+                    {ATTR_ENTITY_ID: ext_ent_id, "value": 60},
+                    blocking=True,
+                    context=blocked_ctx,
+                )
+            with pytest.raises(Unauthorized):
+                await hass.services.async_call(
+                    "button",
+                    "press",
+                    {ATTR_ENTITY_ID: reset_ent_id},
+                    blocking=True,
+                    context=blocked_ctx,
+                )
+            with pytest.raises(Unauthorized):
+                await hass.services.async_call(
+                    DOMAIN,
+                    SERVICE_EXPORT_DASHBOARD_CONFIG,
+                    {ATTR_FORMAT: "yaml"},
+                    blocking=True,
+                    return_response=True,
+                    context=blocked_ctx,
+                )
+
+        mocks["write_control"].assert_not_awaited()
+        mocks["write_external"].assert_not_awaited()
+        assert cumulative.request_attempts == 1
+
+        # Admin users and automations (user_id=None) are permitted on all admin-gated actions.
+        for allowed_ctx in (admin_ctx, auto_ctx):
+            mocks["write_control"].reset_mock()
+            mocks["write_external"].reset_mock()
+            cumulative.record_request("success")
+            assert cumulative.request_attempts >= 1
+
+            await hass.services.async_call(
+                "number",
+                "set_value",
+                {ATTR_ENTITY_ID: control_ent_id, "value": 30},
+                blocking=True,
+                context=allowed_ctx,
+            )
+            mocks["write_control"].assert_awaited_once()
+
+            await hass.services.async_call(
+                "number",
+                "set_value",
+                {ATTR_ENTITY_ID: ext_ent_id, "value": 60},
+                blocking=True,
+                context=allowed_ctx,
+            )
+            mocks["write_external"].assert_awaited_once()
+
+            await hass.services.async_call(
+                "button",
+                "press",
+                {ATTR_ENTITY_ID: reset_ent_id},
+                blocking=True,
+                context=allowed_ctx,
+            )
+            assert cumulative.request_attempts == 0
+
+            exported = await hass.services.async_call(
+                DOMAIN,
+                SERVICE_EXPORT_DASHBOARD_CONFIG,
+                {ATTR_FORMAT: "json"},
+                blocking=True,
+                return_response=True,
+                context=allowed_ctx,
+            )
+            assert isinstance(exported, dict)
+            assert exported["format"] == "json"
+
+    async def test_number_and_button_fail_closed_when_hass_missing_for_user_context(self) -> None:
+        coordinator = mock_coordinator()
+        room = RoomConfig(key="unit_1", name="Unit 1", profile="ii_f", slave=2)
+        control_num = MeltemControlSettingNumber(coordinator, room, CONTROL_SETTING_DESCRIPTIONS[0])
+        ext_num = MeltemExternalInputNumber(
+            coordinator, room, EXTERNAL_INPUT_NUMBER_DESCRIPTIONS[0]
+        )
+        reset_btn = MeltemGatewayResetDiagnosticsButton(coordinator, "entry-1")
+
+        user_ctx = Context(user_id="some-user")
+        for entity in (control_num, ext_num, reset_btn):
+            entity.async_set_context(user_ctx)
+
+        with pytest.raises(Unauthorized):
+            await control_num.async_set_native_value(50.0)
+        with pytest.raises(Unauthorized):
+            await ext_num.async_set_native_value(50.0)
+        with pytest.raises(Unauthorized):
+            await reset_btn.async_press()
+
+        coordinator.async_set_control_setting.assert_not_awaited()
+        coordinator.async_set_external_input_setting.assert_not_awaited()
+        coordinator.async_reset_cumulative_diagnostics.assert_not_awaited()
+
+    async def test_non_admin_user_can_control_day_to_day_ventilation(
+        self,
+        hass: HomeAssistant,
+        loaded_security_entry: tuple[MockConfigEntry, Any, dict[str, AsyncMock]],
+    ) -> None:
+        entry, _coordinator, mocks = loaded_security_entry
+        _admin_ctx, regular_ctx, _unknown_ctx, _auto_ctx = await _create_auth_contexts(hass)
+        ent_reg = er.async_get(hass)
+        dev_reg = dr.async_get(hass)
+
+        def _ent(domain: str, room_key: str, key: str) -> str:
+            ent_id = ent_reg.async_get_entity_id(
+                domain, DOMAIN, room_entity_unique_id(entry.entry_id, room_key, key)
+            )
+            assert ent_id is not None
+            return ent_id
+
+        fan_id = _ent("fan", "unit_1", "supply_level")
+        mode_id = _ent("select", "unit_1", "operation_mode")
+        preset_id = _ent("select", "unit_1", "preset_mode")
+        intensive_id = _ent("switch", "unit_1", "intensive")
+        link_id = _ent("switch", "unit_1", "link_airflow")
+
+        dev_1 = dev_reg.async_get_device_by_identifier(room_identifier("unit_1"), entry.entry_id)
+        dev_2 = dev_reg.async_get_device_by_identifier(room_identifier("unit_2"), entry.entry_id)
+        assert dev_1 is not None and dev_2 is not None
+
+        await hass.services.async_call(
+            "fan",
+            "set_percentage",
+            {ATTR_ENTITY_ID: fan_id, "percentage": 50},
+            blocking=True,
+            context=regular_ctx,
+        )
+        assert mocks["write_level"].await_count + mocks["write_unbalanced"].await_count >= 1
+
+        await hass.services.async_call(
+            "select",
+            "select_option",
+            {ATTR_ENTITY_ID: mode_id, "option": OPERATION_MODE_HUMIDITY_CONTROL},
+            blocking=True,
+            context=regular_ctx,
+        )
+        mocks["write_mode"].assert_awaited()
+
+        await hass.services.async_call(
+            "select",
+            "select_option",
+            {ATTR_ENTITY_ID: preset_id, "option": "medium"},
+            blocking=True,
+            context=regular_ctx,
+        )
+        mocks["write_preset"].assert_awaited()
+
+        await hass.services.async_call(
+            "switch",
+            "turn_on",
+            {ATTR_ENTITY_ID: intensive_id},
+            blocking=True,
+            context=regular_ctx,
+        )
+        await hass.services.async_call(
+            "switch",
+            "turn_off",
+            {ATTR_ENTITY_ID: link_id},
+            blocking=True,
+            context=regular_ctx,
+        )
+
+        mocks["write_unbalanced"].reset_mock()
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_AIRFLOW,
+            {ATTR_SUPPLY_AIRFLOW: 60, ATTR_EXTRACT_AIRFLOW: 40},
+            target={"device_id": dev_1.id},
+            blocking=True,
+            context=regular_ctx,
+        )
+        mocks["write_unbalanced"].assert_awaited_once()
+
+        mocks["write_unbalanced"].reset_mock()
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_CROSS_VENTILATION,
+            {
+                ATTR_SUPPLY_DEVICES: [dev_1.id],
+                ATTR_EXTRACT_DEVICES: [dev_2.id],
+                ATTR_AIRFLOW: 40,
+            },
+            blocking=True,
+            context=regular_ctx,
+        )
+        assert mocks["write_unbalanced"].await_count == 2
+
+    async def test_service_schemas_bound_device_lists_and_reject_control_characters(
+        self, hass: HomeAssistant
+    ) -> None:
+        assert await async_setup_component(hass, DOMAIN, {})
+
+        # Oversized device list (> 128) rejected before hitting coordinator.
+        with pytest.raises(vol.Invalid):
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_CROSS_VENTILATION,
+                {
+                    ATTR_SUPPLY_DEVICES: [f"dev-{i}" for i in range(129)],
+                    ATTR_EXTRACT_DEVICES: ["dev-x"],
+                    ATTR_AIRFLOW: 40,
+                },
+                blocking=True,
+            )
+
+        # Oversized or control-char device IDs rejected.
+        for bad_id in ("d" * 257, "dev\x00id", "dev\nid"):
+            with pytest.raises(vol.Invalid):
+                await hass.services.async_call(
+                    DOMAIN,
+                    SERVICE_SET_CROSS_VENTILATION,
+                    {
+                        ATTR_SUPPLY_DEVICES: [bad_id],
+                        ATTR_EXTRACT_DEVICES: ["dev-x"],
+                        ATTR_AIRFLOW: 40,
+                    },
+                    blocking=True,
+                )
+
+        # Oversized or control-char unit identifier on export_dashboard_config rejected.
+        for bad_unit in ("u" * 257, "unit\x00", "unit\r\n"):
+            with pytest.raises(vol.Invalid):
+                await hass.services.async_call(
+                    DOMAIN,
+                    SERVICE_EXPORT_DASHBOARD_CONFIG,
+                    {ATTR_UNIT: bad_unit},
+                    blocking=True,
+                    return_response=True,
+                )
+
+
+class TestPanelSecurityInvariants:
+    async def test_static_paths_expose_only_bundle_entry_and_chunks(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        registered: list[StaticPathConfig] = []
+
+        async def _capture(configs: Sequence[StaticPathConfig]) -> None:
+            registered.extend(configs)
+
+        monkeypatch.setattr(
+            hass,
+            "http",
+            SimpleNamespace(async_register_static_paths=AsyncMock(side_effect=_capture)),
+        )
+        await async_register_static_assets(hass)
+
+        assert registered
+        bundle_root = frontend_panel._BUNDLE_DIR
+        for cfg in registered:
+            target = Path(cfg.path)
+            assert cfg.url_path in {FRONTEND_STATIC_URL, FRONTEND_CHUNKS_STATIC_URL}
+            assert target in {frontend_panel._JS_FILE, frontend_panel._CHUNKS_DIR}
+            assert target.is_relative_to(bundle_root)
+            assert target != frontend_panel._FRONTEND_DIR
+
+    async def test_sidebar_sync_never_clobbers_or_removes_foreign_panel_or_dashboard(
+        self, hass: HomeAssistant
+    ) -> None:
+        foreign_dashboard = object()
+        lovelace_data = SimpleNamespace(dashboards={DASHBOARD_URL_PATH: foreign_dashboard})
+        cast(dict[object, object], hass.data)[LOVELACE_DATA] = lovelace_data
+
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        attach_loaded_entry(hass, rooms=[living], states={"slave_2": RoomState()})
+
+        with (
+            patch.object(ha_frontend, "async_panel_exists", return_value=True),
+            patch.object(ha_frontend, "async_register_built_in_panel") as register_panel,
+            patch.object(ha_frontend, "async_remove_panel") as remove_panel,
+        ):
+            await async_sync_sidebar_dashboard(hass)
+            assert lovelace_data.dashboards[DASHBOARD_URL_PATH] is foreign_dashboard
+            register_panel.assert_not_called()
+
+            # Even when removing all Meltem entries, foreign dashboards/panels remain untouched.
+            await async_sync_sidebar_dashboard(
+                hass,
+                removing_entry_id=hass.config_entries.async_entries(DOMAIN)[0].entry_id,
+            )
+            assert lovelace_data.dashboards[DASHBOARD_URL_PATH] is foreign_dashboard
+            remove_panel.assert_not_called()
+
+
+class TestDiagnosticsRedactionAndRegisterExclusion:
+    @pytest.mark.parametrize(
+        ("entry_data", "leaked_tokens"),
+        [
+            pytest.param(
+                {
+                    CONF_CONNECTION_TYPE: CONNECTION_SERIAL,
+                    CONF_PORT: "/dev/serial/by-id/usb-secret-adapter",
+                },
+                ("/dev/serial/by-id/usb-secret-adapter", "usb-secret-adapter"),
+                id="serial-path",
+            ),
+            pytest.param(
+                {
+                    CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
+                    CONF_HOST: "meltem-secret.internal",
+                    CONF_NETWORK_PORT: 502,
+                },
+                ("meltem-secret.internal",),
+                id="hostname",
+            ),
+            pytest.param(
+                {
+                    CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
+                    CONF_HOST: "[2001:db8::abcd]",
+                    CONF_NETWORK_PORT: 502,
+                },
+                ("2001:db8::abcd",),
+                id="ipv6-bracketed",
+            ),
+            pytest.param(
+                {
+                    CONF_CONNECTION_TYPE: CONNECTION_RTU_OVER_TCP,
+                    CONF_HOST: "bridge-secret.lan.",
+                    CONF_NETWORK_PORT: 5020,
+                },
+                ("bridge-secret.lan",),
+                id="hostname-trailing-dot",
+            ),
+        ],
+    )
+    async def test_diagnostics_redacts_secrets_across_all_fields(
+        self,
+        hass: HomeAssistant,
+        entry_data: Mapping[str, object],
+        leaked_tokens: tuple[str, ...],
+    ) -> None:
+        raw_secret = leaked_tokens[0]
+        setup_code = "R00CAFE"
+        room = RoomConfig(
+            key="unit_1",
+            name=f"Living on {raw_secret} ({setup_code})",
+            profile="ii_fc",
+            slave=2,
+            preview=f"ID 1 | {raw_secret} | {setup_code}",
+            app_setup_code=setup_code,
+        )
+        coordinator = mock_coordinator(
+            data={
+                "unit_1": RoomState().with_read_health(
+                    "flow",
+                    ReadHealth(last_error=f"Read error on {raw_secret} for {setup_code}"),
+                )
+            }
+        )
+        coordinator.client = create_autospec(MeltemModbusClient, instance=True)
+        coordinator.rooms = [room]
+        coordinator.state_room_count = 1
+        coordinator.last_job_error = MeltemModbusError(f"Job failed on {raw_secret} ({setup_code})")
+        coordinator.last_room_errors = {
+            "unit_1": RoomReadError(
+                f"Room failed on {raw_secret} ({setup_code})",
+                datetime(2026, 12, 1, 12, 0, tzinfo=UTC),
+            )
+        }
+        coordinator.next_poll_delay = 0.5
+        coordinator.poll_scheduled = True
+        coordinator.async_discover_gateway_units.side_effect = MeltemModbusError(
+            f"Probe failed on {raw_secret} ({setup_code})"
+        )
+        coordinator.client.transport_diagnostics.return_value = {
+            "consecutive_timeouts": 1,
+            "endpoint": f"tcp://{raw_secret}:502",
+            CONF_HOST: raw_secret,
+        }
+        coordinator.write_confirmations = WriteConfirmations()
+        coordinator.write_confirmations.record_pending("unit_1", "airflow_levels", (40, 40))
+        coordinator.write_confirmations.set_status(
+            "unit_1",
+            "airflow_levels",
+            "failed",
+            error=f"Write failed on {raw_secret} for {setup_code}",
+        )
+
+        subentry_payload = unit_subentry_data(
+            {
+                "key": "unit_1",
+                "name": f"Living on {raw_secret} ({setup_code})",
+                "slave": 2,
+                "profile": "ii_fc",
+                "preview": f"Preview {raw_secret} {setup_code}",
+                "app_setup_code": setup_code,
+            }
+        )
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title=f"Meltem ({raw_secret}) {setup_code}",
+            data=dict(entry_data),
+            options=dict(entry_data),
+            subentries_data=[subentry_payload],
+            source="user",
+        )
+        entry.add_to_hass(hass)
+        entry.runtime_data = MeltemRuntimeData(coordinator=coordinator)
+
+        result = await async_get_config_entry_diagnostics(hass, entry)
+        dumped = json.dumps(result, cls=ExtendedJSONEncoder)
+
+        assert setup_code not in dumped
+        for token in leaked_tokens:
+            assert token not in dumped
+
+    async def test_gateway_never_reads_cloud_or_credential_registers_41030_to_41098(
+        self,
+    ) -> None:
+        link = MockModbusConnection()
+        link.for_unit(1).holding.update(
+            {
+                41012: [0x0011, 0x2233, 0x4455],
+                41015: [0x5678, 0x6700],
+                41019: [1000, 0],
+                42100: [5, 4, 0, 0, 0, 0],
+                43901: 2,
+                43902: [2, 3],
+            }
+        )
+        gateway = MeltemGateway(link.for_unit(1))
+
+        # Verify every declared register range on gateway components avoids 41030..41098.
+        for attr in ("node_count", "mac", "uptime", "utc_clock", "rf_statistics"):
+            component = getattr(gateway, attr)
+            base_offset = getattr(component, "_base_offset", 0)
+            for start, end in component.register_ranges:
+                addresses = set(range(start + base_offset, end + base_offset + 1))
+                assert addresses.isdisjoint(_CLOUD_CREDENTIAL_REGISTERS), attr
+
+        # Verify every gateway read method avoids 41030..41098 at runtime.
+        recorded_addresses: set[int] = set()
+        unit = link.for_unit(1)
+        original_read_holding = unit.read_holding_registers
+
+        async def _recording_read_holding(address: int, count: int) -> list[int]:
+            recorded_addresses.update(range(address, address + count))
+            return await original_read_holding(address, count)
+
+        with patch.object(unit, "read_holding_registers", side_effect=_recording_read_holding):
+            await gateway.async_read_mac()
+            await gateway.async_read_uptime()
+            await gateway.async_read_utc_clock()
+            count = await gateway.async_read_node_count()
+            await gateway.async_read_node_addresses(count)
+            await gateway.async_read_rf_statistics()
+
+        assert recorded_addresses
+        assert recorded_addresses.isdisjoint(_CLOUD_CREDENTIAL_REGISTERS)
+
+
+class TestFrontendRenderingSecurityGuard:
+    def test_frontend_source_has_no_raw_html_or_dynamic_eval_sinks(self) -> None:
+        assert _FRONTEND_SRC_DIR.is_dir()
+        scanned = 0
+        violations: list[str] = []
+
+        for dirpath, dirnames, filenames in _FRONTEND_SRC_DIR.walk(follow_symlinks=False):
+            dirnames[:] = sorted(
+                name
+                for name in dirnames
+                if (dirpath / name) != _FRONTEND_GENERATED_DIR and not (dirpath / name).is_symlink()
+            )
+            for filename in sorted(filenames):
+                path = dirpath / filename
+                if path.suffix not in _FRONTEND_SOURCE_EXTS or path.is_symlink():
+                    continue
+                scanned += 1
+                text = path.read_text(encoding="utf-8")
+                rel = path.relative_to(REPO_ROOT).as_posix()
+                for sink_name, pattern in _FORBIDDEN_DOM_SINKS:
+                    for match in pattern.finditer(text):
+                        line_no = text.count("\n", 0, match.start()) + 1
+                        violations.append(f"{rel}:{line_no} [{sink_name}]")
+
+        assert scanned > 20
+        assert not violations, "Forbidden DOM/script sinks found:\n" + "\n".join(violations)

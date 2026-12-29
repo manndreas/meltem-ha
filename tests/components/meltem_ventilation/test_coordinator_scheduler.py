@@ -575,7 +575,9 @@ class TestStartupWithRealClient:
                     status_sensor._handle_coordinator_update()
                 assert status_sensor.available
                 assert all(
-                    state.error_status is False and state.operating_hours == 0
+                    state.error_status is False
+                    and state.operating_hours is None
+                    and state.software_version == 0
                     for state in coordinator.safe_data.values()
                 )
                 assert all(

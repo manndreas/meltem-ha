@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Final, Literal, NamedTuple, Never, Protocol
 
 from .coercion import is_finite_number
 from .const import (
+    ALWAYS_POLLED_SUPPORTED_READ_GROUPS,
     CO2_PROFILES,
     DATA_HEALTH_ENTITY_KEY,
     ENTITY_PROFILES,
@@ -91,6 +92,20 @@ class RoomConfig:
         if self.supported_entity_keys is None:
             return next(iter(entity_keys), _MISSING) is not _MISSING
         return not self.supported_entity_keys.isdisjoint(entity_keys)
+
+
+def read_group_active_for(
+    room: RoomConfig,
+    group_key: str,
+    *,
+    disabled_entities: frozenset[str] = frozenset(),
+) -> bool:
+    """Return whether ``group_key`` should be polled for ``room``."""
+
+    entity_keys = READ_GROUP_ENTITY_KEYS[group_key]
+    if not disabled_entities or group_key in ALWAYS_POLLED_SUPPORTED_READ_GROUPS:
+        return room.supports_any(entity_keys)
+    return room.supports_any(entity_keys - disabled_entities)
 
 
 def room_has_entity(room: RoomConfig, entity_key: str) -> bool:
@@ -328,6 +343,17 @@ class RoomState:
         group_health.update(updates)
         return replace(self, group_read_health=tuple(sorted(group_health.items())))
 
+    def without_read_health(self, *group_keys: str) -> RoomState:
+        """Return a copy with the specified read groups removed from health tracking."""
+
+        if not group_keys or not self.group_read_health:
+            return self
+        drop = set(group_keys)
+        remaining = tuple(entry for entry in self.group_read_health if entry[0] not in drop)
+        if len(remaining) == len(self.group_read_health):
+            return self
+        return replace(self, group_read_health=remaining)
+
 
 # Bridge-local 401xx fields come from the gateway even when the unit itself has
 # never answered over RF, so they do not count as real unit data.
@@ -421,13 +447,18 @@ class RefreshPlan:
             groups.append("control_settings")
         return tuple(groups)
 
-    def read_groups_for(self, room: RoomConfig) -> tuple[str, ...]:
-        """Return the read-health groups of this plan that ``room`` supports."""
+    def read_groups_for(
+        self,
+        room: RoomConfig,
+        *,
+        disabled_entities: frozenset[str] = frozenset(),
+    ) -> tuple[str, ...]:
+        """Return the read-health groups of this plan that ``room`` polls."""
 
         return tuple(
             group_key
             for group_key in self.read_groups()
-            if room.supports_any(READ_GROUP_ENTITY_KEYS[group_key])
+            if read_group_active_for(room, group_key, disabled_entities=disabled_entities)
         )
 
 

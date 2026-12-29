@@ -584,14 +584,23 @@ read is fresh. Bridge-local `401xx` RF diagnostic entities
 (`rf_last_seen_age_seconds`, `rf_signal_strength`, `device_fault`,
 `value_error_status`) stay available while their gateway-side read group is
 fresh even during unit RF outages, and `modbus_slave_id` and `app_setup_code`
-stay available as static/on-demand room sensors. Airflow uses a
+stay available as static/on-demand room sensors. All seven disabled-by-default
+room diagnostic and operating-hours entities (`OPTIONAL_ROOM_ENTITY_KEYS`:
+`rf_comm_status`, `device_fault`, `value_error_status`,
+`rf_last_seen_age_seconds`, `rf_signal_strength`, `operating_hours`,
+`fan_motor_hours`) are skipped by the Modbus client and poll scheduler while
+disabled in Home Assistant, and trigger an immediate targeted refresh when
+enabled (while keeping `error_status`, `frost_protection_active`, and
+`software_version` polled). Airflow uses a
 30-second freshness limit; other groups use three
 times their polling interval. Control entities (fans, selects, the intensive
 switch) stay available while the unit answers and report `unknown` values
 instead, so a command can still be sent. The `data_health` diagnostic binary
 sensor exposes per-group read status and write confirmation details without
-issuing extra gateway requests; its attributes are excluded from the recorder
-because they change on every poll. The Home Assistant system-health page lists
+issuing extra gateway requests; it gates state updates on semantic health
+changes (ignoring routine poll-timestamp advances) and excludes its attributes
+from the recorder, alongside volatile directional-fan and gateway-transport
+attributes. The Home Assistant system-health page lists
 stale groups per unit as plain text, because its dialog does not render nested
 values.
 
@@ -1150,6 +1159,12 @@ requiring no external HACS frontend resources:
   `rf_*`, cumulative counters, or thermal power/energy). Those values appear
   automatically only while the corresponding entity is enabled in Home
   Assistant.
+- **Permission boundaries:** All WebSocket commands validate bounded inputs,
+  re-evaluate `connection.user.is_admin` on every build/push, and suppress
+  admin config URLs, raw error strings, and writable unit-setting entity IDs
+  for non-admins; backend writes to configuration numbers, diagnostic counter
+  resets, and dashboard config exports also enforce `Unauthorized` for
+  authenticated non-admin users (see [SECURITY.md](../../SECURITY.md)).
 - **Typed wire contracts & coalesced push updates:**
   `custom_components/meltem_ventilation/frontend/schemas.py` (`TypedDict`) is
   compiled into `frontend/src/generated/ws_types.ts` by

@@ -18,6 +18,7 @@ from .const import (
     GATEWAY_NAME,
     GATEWAY_REQUIRED_ROOM_ENTITY,
     INTEGRATION_NAME,
+    OPTIONAL_ROOM_ENTITY_KEYS,
     product_metadata,
     profile_label,
 )
@@ -218,6 +219,16 @@ class MeltemEntity(CoordinatorEntity[MeltemDataUpdateCoordinator]):
             return
         self._async_update_device_registry_versions()
         super()._handle_coordinator_update()
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        if self._entity_key in OPTIONAL_ROOM_ENTITY_KEYS:
+            self.coordinator.set_optional_room_entity_enabled(self.room.key, self._entity_key, True)
+            self.async_on_remove(
+                lambda: self.coordinator.set_optional_room_entity_enabled(
+                    self.room.key, self._entity_key, False
+                )
+            )
 
     @callback
     def _async_update_device_registry_versions(self) -> None:

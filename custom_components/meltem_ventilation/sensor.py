@@ -679,6 +679,8 @@ class MeltemGatewayDiagnosticSensor(MeltemGatewayEntity, SensorEntity):
     """Expose local diagnostics and optionally polled gateway registers."""
 
     entity_description: MeltemGatewaySensorDescription
+    # Rolling-window request sample counts change on every poll and need not be stored.
+    _unrecorded_attributes = frozenset({"sample_count", "window_seconds"})
 
     def __init__(
         self,
