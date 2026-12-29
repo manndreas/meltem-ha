@@ -172,7 +172,9 @@ function _clampFrac(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
-function _hasFiniteEnvelope(pt: ChartPoint): boolean {
+function _hasFiniteEnvelope(
+  pt: ChartPoint,
+): pt is ChartPoint & { readonly min: number; readonly max: number } {
   return (
     pt.min !== undefined &&
     pt.max !== undefined &&
@@ -652,8 +654,8 @@ function _computeCrosshairExtraLine(opts: {
     const pt = effectiveMap[visibleSeries[0].key]?.[hoverIdx];
     if (pt && pt.t === hoverTimeMs && _hasFiniteEnvelope(pt)) {
       return text.t("tooltip_minmax", {
-        min: formatChartValue(renderMetric, pt.min!, lang, displayUnit, renderHumidityMode),
-        max: formatChartValue(renderMetric, pt.max!, lang, displayUnit, renderHumidityMode),
+        min: formatChartValue(renderMetric, pt.min, lang, displayUnit, renderHumidityMode),
+        max: formatChartValue(renderMetric, pt.max, lang, displayUnit, renderHumidityMode),
       });
     }
   }

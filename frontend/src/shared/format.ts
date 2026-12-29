@@ -20,7 +20,10 @@ function _cleanTag(value: unknown): string | null {
 
 function _cacheSet<V>(cache: Map<string, V>, key: string, value: V): void {
   if (cache.size >= _MAX_INTL_CACHE) {
-    cache.delete(cache.keys().next().value!);
+    for (const oldest of cache.keys()) {
+      cache.delete(oldest);
+      break;
+    }
   }
   cache.set(key, value);
 }

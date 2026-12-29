@@ -9,6 +9,7 @@ import type { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts
 import type { MeltemHeatRecoveryCard } from "../../src/cards/hrv/hrv-card.ts";
 import type { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
 import type { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
+import type { MeltemUnitSettingsCard } from "../../src/cards/unit_settings/unit-settings-card.ts";
 import type { MeltemAirflowSlider } from "../../src/components/airflow_slider.ts";
 import type { MeltemTooltip } from "../../src/components/tooltip.ts";
 import type { RoomOverviewPayload } from "../../src/generated/ws_types.ts";
@@ -445,6 +446,45 @@ function assertTextContrast(
   const fg = renderedForeground(el, baseBg, stopAt);
   const bg = renderedBackground(el, baseBg, stopAt);
   expect(contrastRatio(fg, bg), label).toBeGreaterThanOrEqual(wcagTextMinContrast(style));
+}
+
+function assertPlaceholderContrast(
+  el: HTMLInputElement | HTMLTextAreaElement,
+  baseBg: Readonly<RgbColor>,
+  label: string,
+  stopAt?: Element,
+): void {
+  const style = getComputedStyle(el);
+  assertVisibleBox(el, style, label);
+  expect(
+    Number.parseFloat(style.fontSize),
+    `${label} >= ${MIN_READABLE_FONT_PX}px readability floor`,
+  ).toBeGreaterThanOrEqual(MIN_READABLE_FONT_PX);
+  const phStyle = getComputedStyle(el, "::placeholder");
+  const rawPh = parseRgba(phStyle.color);
+  const phOpacity = parseOpacity(phStyle.opacity);
+  const fg = compositeThroughAncestors(
+    [rawPh[0], rawPh[1], rawPh[2], rawPh[3] * phOpacity],
+    el,
+    baseBg,
+    stopAt,
+  );
+  const bg = renderedBackground(el, baseBg, stopAt);
+  expect(contrastRatio(fg, bg), label).toBeGreaterThanOrEqual(wcagTextMinContrast(style));
+}
+
+/**
+ * Apply Home Assistant Core theme overrides on top of `applyHaTheme(dark)`:
+ * `#e5e5e5` primary text in Dark mode and `#e5e5e5` secondary background in Light mode.
+ */
+function applyHaCoreTheme(dark: boolean): RgbColor {
+  const cardBg = applyHaTheme(dark);
+  if (dark) {
+    document.documentElement.style.setProperty("--primary-text-color", "#e5e5e5");
+  } else {
+    document.documentElement.style.setProperty("--secondary-background-color", "#e5e5e5");
+  }
+  return cardBg;
 }
 
 function assertBoxContrastAgainstBackdrop(
@@ -1408,6 +1448,81 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
               cv.haCard,
             );
           }
+
+          // Favorite save-bar text input & ::placeholder contrast in Light & Dark themes
+          queryRequired<HTMLButtonElement>(
+            root,
+            ".mv-cv-save-trigger",
+            `${mode} cross_vent save trigger`,
+          ).click();
+          await cv.card.updateComplete;
+          const saveInput = queryRequired<HTMLInputElement>(
+            root,
+            ".mv-cv-save-input",
+            `${mode} cross_vent save input`,
+          );
+          saveInput.value = "";
+          saveInput.dispatchEvent(new Event("input"));
+          await cv.card.updateComplete;
+          assertTextContrast(saveInput, cv.cardBg, `${mode} .mv-cv-save-input text`, cv.haCard);
+          assertPlaceholderContrast(
+            saveInput,
+            cv.cardBg,
+            `${mode} .mv-cv-save-input::placeholder`,
+            cv.haCard,
+          );
+        },
+      );
+
+      // 1a-ii. Unit settings number input text & ::placeholder contrast in Light & Dark themes
+      await withMountedCard<MeltemUnitSettingsCard>(
+        {
+          tag: "mv-browser-unit-settings-card",
+          width: 1280,
+          hostWidth: 520,
+          dark,
+          config: { unit: "slave_2", show_header: true, default_expand_curves: true },
+          hass: makeBrowserHass(
+            makeBrowserUnitSettingsPayload({
+              language: "en",
+              humidity_settings: [
+                makeSettingField({
+                  key: "humidity_starting_point",
+                  entity_id: "number.living_h_start",
+                  value: null,
+                  min_value: 40,
+                  max_value: 80,
+                  step: 1,
+                }),
+                makeSettingField({
+                  key: "humidity_min_level",
+                  entity_id: "number.living_h_min",
+                  value: 20,
+                }),
+              ],
+            }),
+            "en",
+          ),
+          waitForSelector: "input.us-num-input",
+        },
+        (us) => {
+          const root = requireShadowRoot(us.card, `${mode} unit_settings`);
+          for (const anim of root.getAnimations()) {
+            anim.finish();
+          }
+          const numInput = queryRequired<HTMLInputElement>(
+            root,
+            "input.us-num-input",
+            `${mode} unit_settings input`,
+          );
+          expect(numInput.disabled, `${mode} .us-num-input must be enabled`).toBe(false);
+          assertTextContrast(numInput, us.cardBg, `${mode} .us-num-input text`, us.haCard);
+          assertPlaceholderContrast(
+            numInput,
+            us.cardBg,
+            `${mode} .us-num-input::placeholder`,
+            us.haCard,
+          );
         },
       );
 
@@ -2579,11 +2694,16 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
         wrap.dir = "ltr";
       }
 
-      // 4. Light & Dark WCAG 2.1 AA / SC 1.4.11 contrast for tokens, focus rings, icon badges, semantic chips, alert bars, and control borders
+      // 4. Light, Dark, and HA Core (#e5e5e5) WCAG 2.1 AA / SC 1.4.11 contrast for tokens, focus rings, icon badges, semantic chips, alert bars, and control borders
       const greenCard = queryRequired(probeRoot, "ha-card.tone-green", "MvTokenProbe");
-      for (const dark of [false, true] as const) {
-        const mode = dark ? "Dark" : "Light";
-        const cardBg = applyHaTheme(dark);
+      const tokenThemes = [
+        { mode: "Light", apply: () => applyHaTheme(false) },
+        { mode: "Dark", apply: () => applyHaTheme(true) },
+        { mode: "HA Core Light (#e5e5e5)", apply: () => applyHaCoreTheme(false) },
+        { mode: "HA Core Dark (#e5e5e5)", apply: () => applyHaCoreTheme(true) },
+      ] as const;
+      for (const { mode, apply } of tokenThemes) {
+        const cardBg = apply();
         await probe.updateComplete;
         flushCssTransitions(probeRoot);
         const subtleBg = compositeOver(

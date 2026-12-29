@@ -1,8 +1,12 @@
 {
   "name": "meltem-ventilation-frontend",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "TypeScript + Lit Lovelace strategies and custom cards for Meltem Modbus",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "format": "biome check --write",
     "format:check": "biome check",
