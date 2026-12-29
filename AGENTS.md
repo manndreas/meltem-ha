@@ -1,7 +1,8 @@
 # AGENTS.md
 
-Guidance for AI agents and contributors working in this repository. Rationale,
-hardware observations, and visual standards live in
+Guidance for AI agents and contributors working in this repository. Durable
+architectural decisions, rationale, hardware observations, and visual standards
+live in [docs/dev/ADRS.md](./docs/dev/ADRS.md),
 [docs/dev/DEVELOPER.md](./docs/dev/DEVELOPER.md),
 [docs/dev/MELTEM.md](./docs/dev/MELTEM.md), and
 [docs/dev/UI_STYLE_GUIDE.md](./docs/dev/UI_STYLE_GUIDE.md); this file holds the
@@ -89,10 +90,10 @@ and review the diff line by line.
 | `config_flow.py`, `options_flow.py`, `subentry_flow.py`, `flow_helpers.py`, `migration.py`, `missing_sensors.py`, `new_units.py`, `repairs.py` | Setup, USB discovery, and gateway reconfigure (`config_flow.py`), 5-item options menu (`options_flow.py`), unit subentry add/change-profile flow (`subentry_flow.py`), shared gateway probes & profile forms (`flow_helpers.py`), schema migrations (`migration.py`), and interactive repair detection & fix flows for missing sensors and newly paired gateway units (`missing_sensors.py`, `new_units.py`, `repairs.py`) |
 | `services.py` + `services.yaml`, `automation.py`, `trigger.py` + `triggers.yaml`, `condition.py` + `conditions.yaml` | All 5 service actions (`set_airflow`, `set_cross_ventilation`, `export_dashboard_config`, `run_self_test`, `acknowledge_filter_check`) and both purpose-specific filter automation triggers & conditions (`filter_change_due`, `filter_check_recommended`) |
 | `manifest.json`, `strings.json`, `translations/{en,de}.json`, `icons.json`, `i18n.py`, `locale/{en,de}.json`, `brand/` | HA integration metadata & single source of truth for version (`manifest.json`), English/German HA UI strings & state-aware icons, zero-dependency runtime localization synced into `frontend/src/generated/i18n/*.ts`, and local `256×256` / `@2x` HA brand PNGs |
-| `frontend/` (repo root) & `custom_components/meltem_ventilation/frontend/` | TypeScript + Lit Lovelace strategies, Material 3 design system (`styles/tokens.ts`), `<mv-airflow-slider>`, Top-Layer Popover `<mv-tooltip>`, 6 ReactiveControllers, and 9 code-split custom cards compiled via `esbuild` (`frontend/build.mjs`) into `bundle/meltem-ventilation-strategy.js` + `bundle/chunks/`, backed by Python builders (`dashboard.py`), widget payload builders (`widgets.py` facade over `widgets_overview.py`, `widgets_climate.py`, `widgets_maintenance.py`, `_widget_common.py`), sidebar panel (`panel.py`), 20 declarative WS commands (`ws_api.py`), typed WS schemas (`schemas.py` → `frontend/src/generated/ws_types.ts`), constants (`const.py`), and coalesced push subscriptions (`subscriptions.py`) |
+| `frontend/` (repo root) & `custom_components/meltem_ventilation/frontend/` | TypeScript + Lit Lovelace strategies, Material 3 design system (`styles/tokens.ts`), `<mv-airflow-slider>`, Top-Layer Popover `<mv-tooltip>`, 7 ReactiveControllers, and 9 code-split custom cards compiled via `esbuild` (`frontend/build.mjs`) into `bundle/meltem-ventilation-strategy.js` + `bundle/chunks/`, backed by Python builders (`dashboard.py`), widget payload builders (`widgets.py` facade over `widgets_overview.py`, `widgets_climate.py`, `widgets_maintenance.py`, `_widget_common.py`), sidebar panel (`panel.py`), 20 declarative WS commands (`ws_api.py`), typed WS schemas (`schemas.py` → `frontend/src/generated/ws_types.ts`), constants (`const.py`), and coalesced push subscriptions (`subscriptions.py`) |
 | `blueprints/automation/meltem_ventilation/` | 4 ready-to-import Home Assistant automation blueprints (`bathroom_humidity_boost.yaml`, `window_open_pause.yaml`, `away_mode.yaml`, `maintenance_and_fault_notifications.yaml`), schema- and runtime-validated by `tests/components/meltem_ventilation/test_blueprints.py` |
-| `docs/` & `docs/dev/` | User-facing integration, setup, dashboard, control, automation, diagnostics, and removal guides (`docs/`); developer docs (`docs/dev/`): `DEVELOPER.md`, `MELTEM.md`, `UI_STYLE_GUIDE.md`, `reference/` (summaries of manufacturer PDFs; originals live in gitignored `docs/meltem/`), `HARDWARE_BACKLOG.md`, `LIVE_GATEWAY_TESTS.md`, `SETTING_RE_BACKLOG.md`, `TECHNICAL_DEBT.md`, `IDEAS.md`, `RELEASING.md`, `MOCK_GATEWAY.md`, `INTEGRATION_QUALITY_SCALE.md`, and `FEATURE_INVENTORY.md` |
-| `tests/` | Integration tests (`tests/components/meltem_ventilation/`, incl. shared `common.py`, E2E `test_mock_gateway.py`, `test_module_purity.py`, `test_security_surface.py`, `test_blueprints.py`, `test_snapshots.py`), developer-tool tests (`tests/tooling/`), repository-wide tracking-ID hygiene (`tests/test_code_hygiene.py`), and shared `tests/_paths.py` (`REPO_ROOT`) |
+| `docs/` & `docs/dev/` | User-facing integration, setup, dashboard, control, automation, diagnostics, and removal guides (`docs/`); developer docs (`docs/dev/`): [ADRS.md](./docs/dev/ADRS.md) (durable architectural decisions `ADR-1`–`ADR-9`), `DEVELOPER.md`, `MELTEM.md`, `UI_STYLE_GUIDE.md`, [plans/README.md](./docs/dev/plans/README.md) (active multi-slice plans & Remove-on-Ship lifecycle), `reference/` (summaries of manufacturer PDFs; originals live in gitignored `docs/meltem/`), `HARDWARE_BACKLOG.md`, `LIVE_GATEWAY_TESTS.md`, `SETTING_RE_BACKLOG.md`, `TECHNICAL_DEBT.md`, `IDEAS.md`, `RELEASING.md`, `MOCK_GATEWAY.md`, `INTEGRATION_QUALITY_SCALE.md`, and `FEATURE_INVENTORY.md` |
+| `tests/` | Integration tests (`tests/components/meltem_ventilation/`, incl. shared `common.py`, E2E `test_mock_gateway.py`, `test_module_purity.py`, `test_security_surface.py`, `test_blueprints.py`, `test_snapshots.py`), developer-tool & docs-governance tests (`tests/tooling/`, incl. [test_docs_links.py](./tests/tooling/test_docs_links.py) for PR-blocking relative Markdown links, GFM heading anchors, and ADR reference integrity), repository-wide tracking-ID hygiene (`tests/test_code_hygiene.py`), and shared `tests/_paths.py` (`REPO_ROOT`) |
 | `tools/` | Live-gateway scripts (`tools/_link.py`, `mock_gateway.py`, benchmarks, register scanners/watchers) and local/CI workflows (`_atomic_io.py`, `_codegen.py`, `check_changed.py`, `ci_helpers.py`, `release_helpers.py`, `scheduled_ci_helpers.py`, `ship_pr.py`, `generate_ws_types.py`, `sync_translations.py`, `generate_brand_assets.py`, `capture_screenshots.py` + `_screenshots/`, and `deploy_ha.py` + `_ha_deploy/` using local `.env` from `.env.example` with optional `--blueprints` sync) |
 
 ## Invariants
@@ -146,7 +147,10 @@ and review the diff line by line.
    matching topic in `docs/dev/MELTEM.md`; `docs/dev/LIVE_GATEWAY_TESTS.md`
    holds procedures, not results). Track debt/defects in
    `docs/dev/TECHNICAL_DEBT.md` (`TD-xx` / `UX-xx`) and feature ideas in
-   `docs/dev/IDEAS.md` (`#n`), referencing items only by permanent ID.
+   `docs/dev/IDEAS.md` (`#n`), referencing items only by permanent ID. Record
+   durable architectural decisions in [docs/dev/ADRS.md](./docs/dev/ADRS.md)
+   and retire completed multi-slice plans per
+   [docs/dev/plans/README.md](./docs/dev/plans/README.md).
 
 ## Change Checklist
 
@@ -161,7 +165,7 @@ When you change… update all of these together:
 | Trigger, condition, or blueprint | `automation.py`, `trigger.py` / `condition.py`, `triggers.yaml` / `conditions.yaml`, `strings.json` + translations, `icons.json`, `blueprints/automation/meltem_ventilation/`, `test_blueprints.py`, `docs/AUTOMATION_EXAMPLES.md`, and `README.md` |
 | WebSocket payload schemas (`frontend/schemas.py`) | `make ws-types` (`frontend/src/generated/ws_types.ts`), `npm run typecheck`, `make frontend-build` (or `make sync`), and `test_ws_contracts.py` |
 | Config-entry data or options schema | `migration.py` (if data schema changed), `config_flow.py` / `options_flow.py` / `subentry_flow.py`, `diagnostics.py` redaction, `docs/SETUP.md`, and `docs/CONTROLS.md` |
-| Visible frontend cards, tooltips, or dashboard layout | Follow [docs/dev/UI_STYLE_GUIDE.md](./docs/dev/UI_STYLE_GUIDE.md) (HA-native M3 tokens, Top-Layer Popover tooltips, `@media (forced-colors: active)`, Light/Dark WCAG 2.2 AA contrast, `360px` mobile zero-overflow, RTL); run `make sync && make check-full`; update `test_snapshots.py` if dashboard JSON changed; regenerate README/docs screenshots via `make screenshots` when visuals change noticeably |
+| Visible frontend cards, tooltips, or dashboard layout | Follow [docs/dev/UI_STYLE_GUIDE.md](./docs/dev/UI_STYLE_GUIDE.md) (HA-native M3 tokens, Top-Layer Popover tooltips, `@media (forced-colors: active)`, Light/Dark WCAG 2.2 AA contrast, `360px` mobile zero-overflow, RTL); run `make sync && make check-full`; update `test_snapshots.py` if dashboard JSON changed; refresh canonical Linux visual baselines via `.github/workflows/update-visual-baselines.yml` (`workflow_dispatch --ref <branch>`) if intentional visual changes affect card snapshots; regenerate README/docs screenshots via `make screenshots` when visuals change noticeably |
 | Release version metadata | `custom_components/meltem_ventilation/manifest.json` + `CHANGELOG.md`, rehearse with `python3 -m tools.release_helpers dry-run`, and follow [docs/dev/RELEASING.md](./docs/dev/RELEASING.md) |
 
 ## Code Comments
@@ -205,8 +209,14 @@ narration:
   `noImplicitReturns`, `noUncheckedSideEffectImports`, `erasableSyntaxOnly`,
   `verbatimModuleSyntax`), non-mutating `build:check`, parallel `node --check`,
   Vitest V8 coverage gates (`98/96/98/98` aggregate + per-file floors in
-  `vitest.config.ts`), Markdownlint (`markdownlint-cli2`), and real-Chromium
-  Playwright Vitest Browser Mode (`make test-browser`).
+  `vitest.config.ts`), Markdownlint (`markdownlint-cli2`, zero raw `<a>` tags),
+  PR-blocking [tests/tooling/test_docs_links.py](./tests/tooling/test_docs_links.py)
+  (relative Markdown links, GFM heading anchors, and ADR reference integrity,
+  run even on docs-only PRs via the `docs_only_py` CI path), and real-Chromium
+  Playwright Vitest Browser Mode (`make test-browser`;
+  `vitest.browser.config.ts` enforces all 29 canonical `*-chromium-linux.png`
+  visual regression baselines fail-closed on Linux CI — refresh via
+  `update-visual-baselines.yml` `workflow_dispatch --ref <branch>`).
 - **CI, security & repo hygiene:** `make hygiene`
   (`tools/check_changed.py --hygiene`) verifies `.github/workflows/codeql.yml`
   exists, every third-party GitHub Action in `.github/` is pinned to a 40-char
