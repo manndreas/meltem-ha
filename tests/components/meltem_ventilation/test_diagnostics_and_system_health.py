@@ -36,9 +36,11 @@ from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoo
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
 from custom_components.meltem_ventilation.diagnostics import (
     _dataclass_to_dict,
+    _expand_endpoint_variants,
     _sanitize_value,
     async_get_config_entry_diagnostics,
     connection_secret,
+    connection_secrets,
     redact_error,
     redact_port,
 )
@@ -969,6 +971,96 @@ class TestDiagnostics:
             "second": ["item"],
         }
         assert _sanitize_value((1, "R00AB12")) == (1, REDACTED)
+
+    @pytest.mark.parametrize(
+        ("message", "expected"),
+        [
+            ("bad tuple port ('192.0.2.1', 70000)", "bad tuple port ('192.0.2.1', 70000)"),
+            ("bad tuple ip ('999.999.999.999', 502)", "bad tuple ip ('999.999.999.999', 502)"),
+            ("bad v6 port [2001:db8::1]:99999", "bad v6 port [2001:db8::1]:99999"),
+            ("bad v6 ip [::::1]:502", "bad v6 ip [::::1]:502"),
+            ("v4 in brackets [192.0.2.1]:502", "v4 in brackets [192.0.2.1]:502"),
+            ("bad v4 port 192.0.2.1:99999", "bad v4 port 192.0.2.1:99999"),
+            ("bad v4 ip 999.999.999.999:502", "bad v4 ip 999.999.999.999:502"),
+            (
+                "valid ('192.0.2.1', 502) [2001:db8::1]:502 192.0.2.1:502",
+                f"valid ('{REDACTED}', 502) [{REDACTED}]:502 {REDACTED}:502",
+            ),
+        ],
+    )
+    def test_socket_endpoint_redaction_validates_ips_and_ports(
+        self, message: str, expected: str
+    ) -> None:
+        assert redact_error(message, ()) == expected
+
+    def test_endpoint_secret_expansion_handles_ipv6_scope_idna_errors_and_target_dedup(
+        self,
+    ) -> None:
+        assert _expand_endpoint_variants("   ") == []
+
+        scoped = connection_secrets(
+            {
+                CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
+                CONF_HOST: "fe80::1%eth0",
+                CONF_NETWORK_PORT: 502,
+            }
+        )
+        assert {
+            "fe80::1%eth0",
+            "fe80:0000:0000:0000:0000:0000:0000:0001%eth0",
+            "fe80::1",
+            "fe80:0000:0000:0000:0000:0000:0000:0001",
+        } <= set(scoped)
+
+        assert "192.0.2.1" in connection_secrets(
+            {
+                CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
+                CONF_HOST: "192.0.2.1",
+                CONF_NETWORK_PORT: 502,
+            }
+        )
+
+        # Overlong Unicode label and malformed punycode degrade cleanly without raising.
+        bad_unicode = "ü" * 70 + ".local"
+        assert bad_unicode in connection_secrets(
+            {
+                CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
+                CONF_HOST: bad_unicode,
+                CONF_NETWORK_PORT: 502,
+            }
+        )
+        bad_punycode = "xn--invalid---label.local"
+        assert bad_punycode in connection_secrets(
+            {
+                CONF_CONNECTION_TYPE: CONNECTION_MODBUS_TCP,
+                CONF_HOST: bad_punycode,
+                CONF_NETWORK_PORT: 502,
+            }
+        )
+
+        # Blank entries are ignored and trailing-dot duplicates prefer the trailing-dot form.
+        assert (
+            redact_port(
+                "Lost meltem.local and meltem.local.",
+                ("", "  ", "meltem.local.", "meltem.local"),
+            )
+            == f"Lost {REDACTED} and {REDACTED}"
+        )
+
+    @pytest.mark.parametrize(
+        "getter",
+        [None, lambda: "not-a-config"],
+        ids=("non-callable", "invalid-return"),
+    )
+    async def test_building_physics_diagnostics_returns_none_for_invalid_config(
+        self, hass: HomeAssistant, getter: object
+    ) -> None:
+        entry = _entry(hass)
+        entry.runtime_data.coordinator.ventilation_concept_config = getter
+
+        result = await async_get_config_entry_diagnostics(hass, entry)
+
+        assert result["coordinator"]["building_physics"] is None
 
 
 class TestSystemHealth:

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from dataclasses import replace
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Final
 from unittest.mock import AsyncMock, patch
 
@@ -1527,12 +1527,12 @@ class TestCancelledWrites:
         assert coordinator.room_runtime("unit_1").uncertain_flow is None
 
     async def test_cancelled_control_setting_reschedules_readback_and_normalizes_expected(
-        self, hass: HomeAssistant
+        self, hass: HomeAssistant, clock: SimpleNamespace
     ) -> None:
         coordinator, client = _build_coordinator(hass, [_UNIT_F])
         coordinator.data = {"unit_1": RoomState(humidity_min_level=10, humidity_max_level=100)}
         control_job = next(job for job in coordinator.poll_jobs if job.key == "control_settings")
-        control_job.next_due = time.monotonic() + 300.0
+        control_job.next_due = clock.now + 300.0
 
         with (
             patch.object(client, "write_control_setting", new=_cancelled()),
@@ -1540,7 +1540,7 @@ class TestCancelledWrites:
         ):
             await coordinator.async_set_control_setting("unit_1", "humidity_min_level", 54)
 
-        assert control_job.next_due <= time.monotonic() + TRANSPORT_READ_RECOVERY_SECONDS + 1.0
+        assert control_job.next_due == pytest.approx(clock.now + TRANSPORT_READ_RECOVERY_SECONDS)
         # Raw 54 normalized to 50 so setting max=50 is valid and readback 50 confirms.
         assert _confirmation(coordinator, "control_setting:humidity_min_level").expected_value == 50
         client.next_read_state = RoomState(humidity_min_level=50, humidity_max_level=50)
@@ -1551,13 +1551,13 @@ class TestCancelledWrites:
         )
 
         # Cancellation during settle sleep after write succeeded also reschedules readback.
-        control_job.next_due = time.monotonic() + 300.0
+        control_job.next_due = clock.now + 300.0
         with (
             patch(_SLEEP, new=_cancelled()),
             pytest.raises(asyncio.CancelledError),
         ):
             await coordinator.async_set_control_setting("unit_1", "humidity_starting_point", 60)
-        assert control_job.next_due <= time.monotonic() + TRANSPORT_READ_RECOVERY_SECONDS + 1.0
+        assert control_job.next_due == pytest.approx(clock.now + TRANSPORT_READ_RECOVERY_SECONDS)
 
     async def test_cancelled_write_during_intensive_stays_uncertain_until_override_ends(
         self, hass: HomeAssistant
@@ -1601,12 +1601,12 @@ class TestCancelledWrites:
         assert coordinator.flow_write_uncertain("unit_1") is False
 
     async def test_cancelled_failure_reconciliation_refresh_marks_flow_uncertain(
-        self, hass: HomeAssistant
+        self, hass: HomeAssistant, clock: SimpleNamespace
     ) -> None:
         coordinator, client = _build_coordinator(hass, [_UNIT_1])
         coordinator.data = _fresh(RoomState(operation_mode="manual", target_level=40))
         flow_job = next(job for job in coordinator.poll_jobs if job.key == "flow")
-        flow_job.next_due = time.monotonic() + 300.0
+        flow_job.next_due = clock.now + 300.0
 
         with (
             patch.object(client, "write_level", new=_failing("apply failed")),
@@ -1616,7 +1616,7 @@ class TestCancelledWrites:
             await coordinator.async_set_airflow("unit_1", 70, 70)
 
         assert coordinator.flow_write_uncertain("unit_1") is True
-        assert flow_job.next_due <= time.monotonic() + TRANSPORT_READ_RECOVERY_SECONDS + 1.0
+        assert flow_job.next_due == pytest.approx(clock.now + TRANSPORT_READ_RECOVERY_SECONDS)
 
 
 class TestAirflowWriteConfirmation:
@@ -2614,11 +2614,12 @@ class TestControlSettingWrites:
     async def test_failed_control_setting_during_read_pause_reschedules_without_flow_uncertainty(
         self,
         hass: HomeAssistant,
+        clock: SimpleNamespace,
     ) -> None:
         coordinator, client = _build_coordinator(hass, [_UNIT_F])
         coordinator.data = _fresh(RoomState(operation_mode="manual", target_level=40))
         control_job = next(job for job in coordinator.poll_jobs if job.key == "control_settings")
-        control_job.next_due = time.monotonic() + 300.0
+        control_job.next_due = clock.now + 300.0
         unattempted_read = RoomRead(coordinator.data["unit_1"], ReadJobOutcome())
 
         with (
@@ -2630,7 +2631,7 @@ class TestControlSettingWrites:
 
         assert err.value.translation_key == "write_failed"
         assert coordinator.flow_write_uncertain("unit_1") is False
-        assert control_job.next_due <= time.monotonic() + TRANSPORT_READ_RECOVERY_SECONDS + 1.0
+        assert control_job.next_due == pytest.approx(clock.now + TRANSPORT_READ_RECOVERY_SECONDS)
 
     async def test_unknown_control_setting_key_surfaces_write_failed(
         self,

@@ -695,15 +695,6 @@ class TestWebSocketSecuritySurface:
     async def test_self_test_ws_commands_require_admin_and_fail_closed(
         self, hass: HomeAssistant
     ) -> None:
-        class _ErrorCapturingWsConnection(FakeWsConnection):
-            def __init__(self, *, user: Any) -> None:
-                super().__init__(is_admin=False)
-                self.user = user
-                self.errors: list[tuple[int, str, str]] = []
-
-            def send_error(self, msg_id: int, code: str, message: str) -> None:
-                self.errors.append((msg_id, code, message))
-
         living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
         living_state = with_fresh_read_groups(
             RoomState(supply_air_flow=40, extract_air_flow=40), "flow"
@@ -728,7 +719,7 @@ class TestWebSocketSecuritySurface:
 
         # Non-admin and missing-user connections are blocked by @require_admin and never mutate state.
         for blocked_user in (SimpleNamespace(is_admin=False), None):
-            conn = _ErrorCapturingWsConnection(user=blocked_user)
+            conn = FakeWsConnection(user=blocked_user)
             with pytest.raises(Unauthorized):
                 start_handler(
                     hass,
@@ -745,7 +736,7 @@ class TestWebSocketSecuritySurface:
             assert runner.is_running is False
 
         # Non-bool truthy is_admin is rejected fail-closed by the inner _connection_is_admin guard.
-        spoofed_conn = _ErrorCapturingWsConnection(user=SimpleNamespace(is_admin="yes"))
+        spoofed_conn = FakeWsConnection(user=SimpleNamespace(is_admin="yes"))
         start_handler(
             hass,
             spoofed_conn,
@@ -764,7 +755,7 @@ class TestWebSocketSecuritySurface:
         assert runner.is_running is False
 
         # Admin connection starts and cancels the self-test cleanly.
-        admin_conn = _ErrorCapturingWsConnection(user=SimpleNamespace(is_admin=True))
+        admin_conn = FakeWsConnection(user=SimpleNamespace(is_admin=True))
         start_handler(
             hass,
             admin_conn,
@@ -782,7 +773,7 @@ class TestWebSocketSecuritySurface:
         assert runner.is_running is True
 
         # Non-admin cannot cancel an active self-test started by an admin.
-        non_admin = _ErrorCapturingWsConnection(user=SimpleNamespace(is_admin=False))
+        non_admin = FakeWsConnection(user=SimpleNamespace(is_admin=False))
         with pytest.raises(Unauthorized):
             cancel_handler(
                 hass,
@@ -804,15 +795,6 @@ class TestWebSocketSecuritySurface:
         self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(subscriptions, "_COALESCE_DELAY_SECONDS", 0.0)
-
-        class _ErrorCapturingWsConnection(FakeWsConnection):
-            def __init__(self, *, user: Any) -> None:
-                super().__init__(is_admin=False)
-                self.user = user
-                self.errors: list[tuple[int, str, str]] = []
-
-            def send_error(self, msg_id: int, code: str, message: str) -> None:
-                self.errors.append((msg_id, code, message))
 
         living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
         living_state = with_fresh_read_groups(
@@ -844,7 +826,7 @@ class TestWebSocketSecuritySurface:
 
         # Non-admin and missing-user connections are blocked by @require_admin without mutation.
         for blocked_user in (SimpleNamespace(is_admin=False), None):
-            conn = _ErrorCapturingWsConnection(user=blocked_user)
+            conn = FakeWsConnection(user=blocked_user)
             with pytest.raises(Unauthorized):
                 ack_handler(
                     hass,
@@ -857,7 +839,7 @@ class TestWebSocketSecuritySurface:
             assert store.is_check_acknowledged("slave_2") is False
 
         # Spoofed non-bool truthy is_admin is rejected fail-closed by _connection_is_admin.
-        spoofed_conn = _ErrorCapturingWsConnection(user=SimpleNamespace(is_admin="yes"))
+        spoofed_conn = FakeWsConnection(user=SimpleNamespace(is_admin="yes"))
         ack_handler(
             hass,
             spoofed_conn,
@@ -871,7 +853,7 @@ class TestWebSocketSecuritySurface:
         assert store.is_check_acknowledged("slave_2") is False
 
         # Admin connection succeeds cleanly on acknowledge_filter_check.
-        admin_conn = _ErrorCapturingWsConnection(user=SimpleNamespace(is_admin=True))
+        admin_conn = FakeWsConnection(user=SimpleNamespace(is_admin=True))
         ack_handler(
             hass,
             admin_conn,
@@ -910,14 +892,6 @@ class TestWebSocketSecuritySurface:
     async def test_per_connection_ws_subscription_cap_enforced_and_reclaimed(
         self, hass: HomeAssistant
     ) -> None:
-        class _ErrorCapturingWsConnection(FakeWsConnection):
-            def __init__(self, *, fail_send: bool = False, is_admin: bool = True) -> None:
-                super().__init__(fail_send=fail_send, is_admin=is_admin)
-                self.errors: list[tuple[int, str, str]] = []
-
-            def send_error(self, msg_id: int, code: str, message: str) -> None:
-                self.errors.append((msg_id, code, message))
-
         class _SlottedWsConnection:
             """Emulates Home Assistant ActiveConnection (__slots__ without __weakref__)."""
 
@@ -952,7 +926,7 @@ class TestWebSocketSecuritySurface:
         cap = subscriptions.MAX_SUBSCRIPTIONS_PER_CONNECTION
         assert cap == 64
 
-        for conn in (_ErrorCapturingWsConnection(is_admin=False), _SlottedWsConnection()):
+        for conn in (FakeWsConnection(is_admin=False), _SlottedWsConnection()):
             unsubs: list[Callable[[], None]] = []
             for msg_id in range(1, cap + 1):
                 sub_handler(
@@ -987,7 +961,7 @@ class TestWebSocketSecuritySurface:
             )
 
             # A separate connection can still subscribe independently.
-            other_conn = _ErrorCapturingWsConnection(is_admin=False)
+            other_conn = FakeWsConnection(is_admin=False)
             sub_handler(hass, other_conn, {"id": 1, "type": WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW})
             assert 1 in other_conn.subscriptions
             assert not other_conn.errors
@@ -1011,7 +985,7 @@ class TestWebSocketSecuritySurface:
 
         # Reusing the same msg_id repeatedly must release the prior quota slot and listeners
         # on both weakrefable and slotted connections.
-        for conn in (_ErrorCapturingWsConnection(is_admin=False), _SlottedWsConnection()):
+        for conn in (FakeWsConnection(is_admin=False), _SlottedWsConnection()):
             for msg_id in range(1, cap):
                 sub_handler(
                     hass,
@@ -1051,7 +1025,7 @@ class TestWebSocketSecuritySurface:
             assert SIGNAL_FRONTEND_UPDATE not in hass.data.get(DATA_DISPATCHER, {})
 
         # A failed initial send must roll back its subscription count slot cleanly.
-        failing_conn = _ErrorCapturingWsConnection(fail_send=True, is_admin=False)
+        failing_conn = FakeWsConnection(fail_send=True, is_admin=False)
         with pytest.raises(RuntimeError, match="socket closed"):
             sub_handler(hass, failing_conn, {"id": 1, "type": WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW})
         assert subscriptions._active_subscription_count(cast(Any, failing_conn)) == 0

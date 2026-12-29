@@ -38,6 +38,7 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_SOFTWARE_VERSION,
     REGISTER_VALUE_ERROR_STATUS,
 )
+from custom_components.meltem_ventilation.coordinator import _clear_optional_entity_field
 from custom_components.meltem_ventilation.frontend.widgets_maintenance import (
     build_filter_maintenance_response,
     build_system_health_response,
@@ -763,3 +764,104 @@ class TestCoordinatorLifecycleAndRegistryGating:
             finally:
                 await restarted.async_shutdown()
                 client.shutdown()
+
+    async def test_optional_room_polling_defensive_registry_and_shared_error_paths(
+        self, hass: HomeAssistant, clock: SimpleNamespace
+    ) -> None:
+        state_with_hours = RoomState(operating_hours=100, software_version=421)
+        assert _clear_optional_entity_field(state_with_hours, "supply_air_flow") is state_with_hours
+
+        async with real_client_coordinator(hass, ROOM_1, max_requests_per_second=10.0) as (
+            coordinator,
+            _,
+            link,
+            entry,
+        ):
+            unit = link.for_unit(ROOM_1.slave)
+            _seed_unit(unit)
+            registry = er.async_get(hass)
+            rssi_entry = registry.async_get_or_create(
+                Platform.SENSOR,
+                DOMAIN,
+                room_entity_unique_id(entry.entry_id, ROOM_1.key, "rf_signal_strength"),
+                config_entry=entry,
+                disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+            )
+
+            # Unknown room key is ignored cleanly.
+            coordinator.set_optional_room_entity_enabled("missing_room", "rf_signal_strength", True)
+
+            # Defensive guard when read_group_for_entity returns None.
+            with patch.object(read_health, "read_group_for_entity", return_value=None):
+                coordinator._on_optional_room_entity_enabled(ROOM_1, "rf_signal_strength")
+                coordinator._on_optional_room_entity_disabled(ROOM_1, "rf_signal_strength")
+
+            # Enable via registry, rename entity_id, then remove renamed entity -> polling stops.
+            with patch.object(hass.config_entries, "async_schedule_reload"):
+                registry.async_update_entity(rssi_entry.entity_id, disabled_by=None)
+                assert coordinator.optional_room_entity_enabled(ROOM_1.key, "rf_signal_strength")
+                renamed = registry.async_update_entity(
+                    rssi_entry.entity_id,
+                    new_entity_id="sensor.meltem_custom_rssi",
+                )
+                assert renamed.entity_id == "sensor.meltem_custom_rssi"
+                registry.async_remove(renamed.entity_id)
+            assert not coordinator.optional_room_entity_enabled(ROOM_1.key, "rf_signal_strength")
+
+            # Malformed ER event (non-str entity_id), rename of an untracked entity,
+            # and events during unloading are handled cleanly.
+            from homeassistant.core import Event
+
+            coordinator._async_handle_entity_registry_updated(
+                Event(er.EVENT_ENTITY_REGISTRY_UPDATED, {"entity_id": None})  # type: ignore[arg-type]
+            )
+            coordinator._async_handle_entity_registry_updated(
+                Event(
+                    er.EVENT_ENTITY_REGISTRY_UPDATED,
+                    {
+                        "action": "update",
+                        "entity_id": "sensor.untracked_new",
+                        "old_entity_id": "sensor.untracked_old",
+                    },  # type: ignore[arg-type]
+                )
+            )
+            coordinator._unloading = True
+            coordinator._async_handle_entity_registry_updated(
+                Event(er.EVENT_ENTITY_REGISTRY_UPDATED, {"entity_id": "sensor.x"})  # type: ignore[arg-type]
+            )
+            coordinator._unloading = False
+
+            # Disabling operating_hours when shared "hours" group had an error clears the error
+            # and schedules an immediate shared refresh, even when present in _startup_states only.
+            coordinator.set_optional_room_entity_enabled(ROOM_1.key, "operating_hours", True)
+            failed_hours = ReadHealth(
+                last_attempt=dt_util.utcnow(),
+                consecutive_failures=1,
+                last_error="hours timeout",
+            )
+            coordinator.data = {ROOM_1.key: RoomState()}
+            coordinator._startup_states = {
+                ROOM_1.key: RoomState(operating_hours=1200).with_read_health("hours", failed_hours)
+            }
+            hours_job = next(job for job in coordinator.poll_jobs if job.key == "hours")
+            hours_job.next_due = clock.now + 3600.0
+
+            coordinator.set_optional_room_entity_enabled(ROOM_1.key, "operating_hours", False)
+            assert hours_job.next_due <= clock.now
+            assert coordinator._startup_states[ROOM_1.key].operating_hours is None
+            assert (
+                coordinator._startup_states[ROOM_1.key].read_health_for("hours").last_error is None
+            )
+
+            # _async_client_read_room degrades cleanly when inspect.signature raises ValueError.
+            with patch(
+                "custom_components.meltem_ventilation.coordinator.inspect.signature",
+                side_effect=ValueError("no signature"),
+            ):
+                result = await coordinator._async_client_read_room(
+                    ROOM_1,
+                    EMPTY_ROOM_STATE,
+                    RefreshPlan.only(refresh_airflow=True),
+                    frozenset({"operating_hours"}),
+                )
+            assert result.state.supply_air_flow == 30

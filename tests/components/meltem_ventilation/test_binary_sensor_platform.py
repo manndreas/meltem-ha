@@ -29,6 +29,7 @@ from custom_components.meltem_ventilation.binary_sensor import (
     MeltemFilterCheckRecommendedBinarySensor,
     MeltemGatewayConnectivitySensor,
     MeltemRoomConnectivitySensor,
+    _data_health_signature,
     async_setup_entry,
 )
 from custom_components.meltem_ventilation.const import (
@@ -774,3 +775,32 @@ class TestFilterCheckRecommendedBinarySensor:
             while entity._on_remove:
                 entity._on_remove.pop()()
             await coordinator.async_shutdown()
+
+
+def test_data_health_signature_freezes_non_mapping_entries() -> None:
+    sig_a = _data_health_signature(
+        False,
+        {
+            "flow": {"last_attempt": "2026-11-02T12:00:00+00:00", "stale": False},
+            "extra_note": ["a", "b"],
+            "writes": {},
+        },
+    )
+    sig_b = _data_health_signature(
+        False,
+        {
+            "flow": {"last_attempt": "2026-11-02T12:05:00+00:00", "stale": False},
+            "extra_note": ["a", "b"],
+            "writes": {},
+        },
+    )
+    sig_c = _data_health_signature(
+        False,
+        {
+            "flow": {"last_attempt": "2026-11-02T12:05:00+00:00", "stale": False},
+            "extra_note": ["a", "c"],
+            "writes": {},
+        },
+    )
+    assert sig_a == sig_b
+    assert sig_a != sig_c

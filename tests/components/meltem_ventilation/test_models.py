@@ -167,6 +167,14 @@ class TestRoomState:
         assert state.read_health_for("temperature") == h2
         assert state.read_health_for("hours") is EMPTY_READ_HEALTH
 
+        # without_read_health no-ops on empty input, empty state, and unknown group keys.
+        assert EMPTY_ROOM_STATE.without_read_health("flow") is EMPTY_ROOM_STATE
+        assert state.without_read_health() is state
+        assert state.without_read_health("hours") is state
+        trimmed = state.without_read_health("flow")
+        assert trimmed.read_health_for("flow") is EMPTY_READ_HEALTH
+        assert trimmed.read_health_for("status") == h2
+
 
 class TestRefreshPlan:
     def test_full_plan_covers_all_read_groups_without_duplicates(self) -> None:

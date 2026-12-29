@@ -36,10 +36,6 @@ def _freeze_now(freezer: FrozenDateTimeFactory) -> None:
     freezer.move_to(_NOW)
 
 
-def _set_monotonic(monkeypatch: pytest.MonkeyPatch, now: float = 1000.0) -> None:
-    monkeypatch.setattr(read_health, "time", SimpleNamespace(monotonic=lambda: now))
-
-
 def _ok_health(at: datetime = _NOW, *, monotonic: float | None = None) -> ReadHealth:
     return ReadHealth(
         last_attempt=at,
@@ -107,17 +103,16 @@ def test_freshness_changes_only_after_the_time_limit(
     ids=("wall-clock-forward", "wall-clock-back"),
 )
 def test_monotonic_age_decides_across_wall_clock_jumps(
-    monkeypatch: pytest.MonkeyPatch,
+    clock: SimpleNamespace,
     wall_clock_jump: timedelta,
     monotonic_age: float,
     stale: bool,
 ) -> None:
     """A clock jump, such as the first NTP sync on a host without RTC, does not age values."""
 
-    _set_monotonic(monkeypatch)
     read_at = _NOW - wall_clock_jump
     state = RoomState().with_read_health(
-        "hours", _ok_health(read_at, monotonic=1000.0 - monotonic_age)
+        "hours", _ok_health(read_at, monotonic=clock.now - monotonic_age)
     )
 
     assert read_health.group_fresh(state, "hours") is (not stale)
@@ -131,12 +126,11 @@ def test_a_failed_read_keeps_the_monotonic_stamp_of_the_last_success() -> None:
     assert health.last_success_monotonic == 12.5
 
 
-def test_a_group_without_any_successful_read_is_too_old(monkeypatch: pytest.MonkeyPatch) -> None:
-    _set_monotonic(monkeypatch)
+def test_a_group_without_any_successful_read_is_too_old(clock: SimpleNamespace) -> None:
     empty = RoomState()
 
     assert read_health.read_too_old("flow", ReadHealth()) is True
-    assert read_health.read_too_old("flow", ReadHealth(last_success_monotonic=1000.0)) is True
+    assert read_health.read_too_old("flow", ReadHealth(last_success_monotonic=clock.now)) is True
     assert read_health.group_fresh(empty, "flow") is False
     assert read_health.group_available(empty, "flow") is False
     assert read_health.group_stale(empty, "flow") is None
@@ -155,10 +149,9 @@ def test_a_group_without_any_successful_read_is_too_old(monkeypatch: pytest.Monk
     ids=("before-limit", "at-limit", "past-limit"),
 )
 def test_monotonic_freshness_boundary(
-    monkeypatch: pytest.MonkeyPatch, group: str, stale_after: int, delta: float, stale: bool
+    clock: SimpleNamespace, group: str, stale_after: int, delta: float, stale: bool
 ) -> None:
-    _set_monotonic(monkeypatch)
-    health = _ok_health(monotonic=1000.0 - (stale_after + delta))
+    health = _ok_health(monotonic=clock.now - (stale_after + delta))
 
     assert read_health.read_too_old(group, health) is stale
 
@@ -403,9 +396,9 @@ def test_a_read_after_the_baseline_counts_whatever_the_wall_clock_did(
 
 
 def test_read_since_detects_new_monotonic_read_at_same_wall_clock(
-    monkeypatch: pytest.MonkeyPatch,
+    clock: SimpleNamespace,
 ) -> None:
-    _set_monotonic(monkeypatch, 110.0)
+    clock.now = 110.0
     baseline = _ok_health(monotonic=100.0)
     later = _ok_health(monotonic=110.0)
     unchanged_state = RoomState().with_read_health("flow_control", baseline)

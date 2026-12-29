@@ -18,6 +18,7 @@ from modbus_connection import (
     AcknowledgeError,
     GatewayTargetError,
     IllegalDataAddressError,
+    ModbusError,
     ModbusProtocolError,
     ModbusTimeoutError,
 )
@@ -1304,6 +1305,24 @@ class TestReadHealth:
             assert health.last_error == "Invalid mode status readback"
             assert health.last_successful_read is None
             assert group not in outcome.unit_success_groups
+
+    async def test_mode_status_generic_modbus_error_records_error_without_backoff_or_silence(
+        self, client: MeltemModbusClient, unit: MockModbusUnit
+    ) -> None:
+        _seed(unit, flow=(30, 30))
+        with patch.object(
+            ModeStatus,
+            "async_update",
+            AsyncMock(side_effect=ModbusError("unexpected modbus error")),
+        ):
+            state, outcome = await client.read_room(_PLAIN, RoomState(), _FLOW)
+
+        assert state.supply_air_flow == 30
+        assert not client._mode_backoff.is_active((2, "mode_status"))
+        for group in ("flow_control", "intensive"):
+            health = state.read_health_for(group)
+            assert health.last_error == "unexpected modbus error"
+            assert group in outcome.errors
 
     async def test_other_modbus_exceptions_do_not_back_off_airflow_reads(
         self, client: MeltemModbusClient, unit: MockModbusUnit

@@ -9,8 +9,10 @@ from unittest.mock import patch
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
+from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER
 from homeassistant.const import STATE_UNAVAILABLE, EntityCategory
-from homeassistant.core import HomeAssistant, State
+from homeassistant.core import Context, HomeAssistant, State
+from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import EntityPlatform
@@ -198,5 +200,57 @@ async def test_restores_last_pressed_timestamp_on_reload(
     await button.async_internal_added_to_hass()
     try:
         assert button.state == expected_state
+    finally:
+        await button.async_internal_will_remove_from_hass()
+
+
+async def test_unauthorized_press_hides_pre_auth_timestamp_until_authorized_press(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    admin_user = await hass.auth.async_create_user("Admin", group_ids=[GROUP_ID_ADMIN])
+    regular_user = await hass.auth.async_create_user("Viewer", group_ids=[GROUP_ID_USER])
+
+    coordinator = mock_coordinator()
+    button = MeltemGatewayResetDiagnosticsButton(coordinator, TEST_ENTRY_ID)
+    button.hass = hass
+    button.entity_id = _RESET_BUTTON_ENTITY_ID
+    button.platform = cast(EntityPlatform, SimpleNamespace(platform_name=DOMAIN, config_entry=None))
+
+    await button.async_internal_added_to_hass()
+    try:
+        with patch.object(Entity, "_async_write_ha_state") as super_write:
+            # 1. Authorized admin press records timestamp T1.
+            freezer.move_to("2026-11-02T12:00:00+00:00")
+            button.async_set_context(Context(user_id=admin_user.id))
+            await button._async_press_action()
+            assert button.state == "2026-11-02T12:00:00+00:00"
+            assert super_write.call_count == 1
+            button.async_set_context(Context())
+
+            # 2. Unauthorized user press at T2: while in flight and after rejection,
+            # both ``state`` and unrelated state writes keep exposing T1 instead of T2.
+            freezer.move_to("2026-11-02T12:05:00+00:00")
+            unauth_ctx = Context(user_id=regular_user.id)
+            button.async_set_context(unauth_ctx)
+            assert button.state == "2026-11-02T12:00:00+00:00"
+            with pytest.raises(Unauthorized):
+                await button._async_press_action()
+            assert super_write.call_count == 1
+            button.async_set_context(Context())
+
+            assert button._raw_button_state() == "2026-11-02T12:05:00+00:00"
+            assert button.state == "2026-11-02T12:00:00+00:00"
+            button.async_write_ha_state()
+            assert super_write.call_count == 2
+            assert button.state == "2026-11-02T12:00:00+00:00"
+
+            # 3. Subsequent authorized admin press at T3 clears the rejected marker and updates state.
+            freezer.move_to("2026-11-02T12:10:00+00:00")
+            button.async_set_context(Context(user_id=admin_user.id))
+            await button._async_press_action()
+            button.async_set_context(Context())
+            assert button.state == "2026-11-02T12:10:00+00:00"
+            assert super_write.call_count == 3
     finally:
         await button.async_internal_will_remove_from_hass()

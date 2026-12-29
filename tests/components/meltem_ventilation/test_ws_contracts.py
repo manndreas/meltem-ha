@@ -510,17 +510,6 @@ class _AcknowledgeFilterCheckContract(TypedDict):
     acknowledged_at: str
 
 
-class _ErrorCapturingWsConnection(FakeWsConnection):
-    """FakeWsConnection variant capturing ``send_error`` replies for contract tests."""
-
-    def __init__(self, *, is_admin: bool = True) -> None:
-        super().__init__(is_admin=is_admin)
-        self.errors: list[tuple[int, str, str]] = []
-
-    def send_error(self, msg_id: int, code: str, message: str) -> None:
-        self.errors.append((msg_id, code, message))
-
-
 def _build_rich_self_test_units(
     ts_iso: str,
     *,
@@ -1800,7 +1789,7 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
         coverage=coverage,
     )
 
-    unloaded_start_conn = _ErrorCapturingWsConnection(is_admin=True)
+    unloaded_start_conn = FakeWsConnection(is_admin=True)
     ws_api_mod.register_ws_commands(hass)
     start_handler, start_schema = hass.data["websocket_api"][WS_TYPE_START_SELF_TEST]
     start_handler(
@@ -1819,7 +1808,7 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
     covered_commands.add(WS_TYPE_CANCEL_SELF_TEST)
 
     ack_handler, ack_schema = hass.data["websocket_api"][WS_TYPE_ACKNOWLEDGE_FILTER_CHECK]
-    unloaded_filter_conn = _ErrorCapturingWsConnection(is_admin=True)
+    unloaded_filter_conn = FakeWsConnection(is_admin=True)
     ack_handler(
         hass,
         unloaded_filter_conn,
@@ -2071,7 +2060,7 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
     await runner.async_shutdown()
 
     # Exercise admin filter maintenance WS command against the live store.
-    live_filter_conn = _ErrorCapturingWsConnection(is_admin=True)
+    live_filter_conn = FakeWsConnection(is_admin=True)
     ack_handler(
         hass,
         live_filter_conn,

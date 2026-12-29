@@ -1298,19 +1298,11 @@ class TestWsAdminGatingAndZeroModbus:
     async def test_filter_maintenance_ws_action_handlers(
         self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        class _ErrorCapturingWsConnection(FakeWsConnection):
-            def __init__(self, *, is_admin: bool = True) -> None:
-                super().__init__(is_admin=is_admin)
-                self.errors: list[tuple[int, str, str]] = []
-
-            def send_error(self, msg_id: int, code: str, message: str) -> None:
-                self.errors.append((msg_id, code, message))
-
         register_ws_commands(hass)
         ack_handler, ack_schema = hass.data[WS_DOMAIN][WS_TYPE_ACKNOWLEDGE_FILTER_CHECK]
 
         # 1. Unloaded integration returns not_loaded cleanly.
-        admin_conn = _ErrorCapturingWsConnection(is_admin=True)
+        admin_conn = FakeWsConnection(is_admin=True)
         ack_handler(
             hass,
             admin_conn,
@@ -1337,7 +1329,7 @@ class TestWsAdminGatingAndZeroModbus:
         coord.filter_maintenance = store
 
         # Non-admin raises Unauthorized without modifying store.
-        user_conn = _ErrorCapturingWsConnection(is_admin=False)
+        user_conn = FakeWsConnection(is_admin=False)
         with pytest.raises(Unauthorized):
             ack_handler(
                 hass,
