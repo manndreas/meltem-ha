@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import errno
 import ipaddress
 import os
 import re
+import stat
+import sys
 import urllib.parse
 from collections.abc import Mapping
 from pathlib import Path
@@ -25,15 +28,31 @@ from .models import (
 type StrictHostKeyChecking = Literal["yes", "accept-new"]
 type SemVerKey = tuple[int, int, int, int, tuple[tuple[int, int | str], ...]]
 
+_MAX_ENV_FILE_BYTES: Final[int] = 1 * 1024 * 1024
+# Use O_NOFOLLOW + O_NONBLOCK when supported to prevent TOCTOU symlink swaps and FIFO blocking.
+_ENV_OPEN_FLAGS: Final[int] = (
+    os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+)
+_SYMLINK_ERRNOS: Final[frozenset[int]] = frozenset(
+    code for code in (errno.ELOOP, getattr(errno, "EMLINK", None)) if isinstance(code, int)
+)
+
+# ASCII C0, DEL, and C1 control ranges (prevents terminal escape / header / NUL injection).
+_CONTROL_CHAR_RE: Final = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+# Raw .env lines allow horizontal tab alongside CR/LF line endings but no other control bytes.
+_RAW_ENV_CONTROL_RE: Final = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+_PASSWORD_FORBIDDEN_RE: Final = re.compile(r"[\x00\r\n]")
+_ENV_LINE_SPLIT_RE: Final = re.compile(r"\r\n|\n|\r")
 _VALID_ENV_KEY_RE: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _EXPORT_PREFIX_RE: Final = re.compile(r"^export[ \t]+")
-_INLINE_COMMENT_RE: Final = re.compile(r"\s+#")
-_TRAILING_COMMENT_RE: Final = re.compile(r"\s*(?:#.*)?")
+_INLINE_COMMENT_RE: Final = re.compile(r"[ \t]+#")
+_TRAILING_COMMENT_RE: Final = re.compile(r"\A(?:[ \t]*|[ \t]+#.*)\Z")
 _VALID_HOST_LABEL_RE: Final = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$", re.IGNORECASE)
 _NUMERIC_OR_DOT_RE: Final = re.compile(r"^[0-9.]+$")
 _VALID_IPV6_SCOPE_RE: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _VALID_PORT_RE: Final = re.compile(r"^[0-9]{1,5}$")
 _VALID_TOKEN_RE: Final = re.compile(r"^[A-Za-z0-9._-]+$")
+_MULTI_SLASH_RE: Final = re.compile(r"/+")
 _DOUBLE_QUOTE_ESCAPE_RE: Final = re.compile(r'\\([nrt"\\])')
 # Accepts SemVer ("6.1.0-rc.2+build") and HA PEP 440 calendar betas ("2026.12.3b1").
 _VERSION_RE: Final = re.compile(
@@ -59,18 +78,29 @@ __all__ = [
 ]
 
 
+def _strip_clean(value: str, *, error_message: str) -> str:
+    if _CONTROL_CHAR_RE.search(value):
+        raise DeployConfigError(error_message)
+    return value.strip()
+
+
 def parse_env_text(text: str) -> dict[str, str]:
     """Parse a .env file using POSIX-compatible KEY=VALUE rules without external packages."""
     values: dict[str, str] = {}
-    for line_no, raw_line in enumerate(text.removeprefix("\ufeff").splitlines(), start=1):
-        line = raw_line.strip()
+    body = text.removeprefix("\ufeff")
+    for line_no, raw_line in enumerate(_ENV_LINE_SPLIT_RE.split(body), start=1):
+        if _RAW_ENV_CONTROL_RE.search(raw_line):
+            raise DeployConfigError(
+                f"Invalid .env syntax at line {line_no}: control characters are not allowed."
+            )
+        line = raw_line.strip(" \t")
         if not line or line.startswith("#"):
             continue
         line = _EXPORT_PREFIX_RE.sub("", line, count=1)
         if "=" not in line:
             raise DeployConfigError(f"Invalid .env syntax at line {line_no}: missing '='.")
         key, raw_value = line.split("=", 1)
-        key = key.strip()
+        key = key.strip(" \t")
         if not _VALID_ENV_KEY_RE.fullmatch(key):
             raise DeployConfigError(f"Invalid .env variable name at line {line_no}: {key!r}.")
         values[key] = _unquote_env_value(raw_value, line_no)
@@ -104,21 +134,27 @@ def _parse_quoted_env_value(value: str, line_no: int) -> str:
 
 
 def _unquote_env_value(raw_value: str, line_no: int) -> str:
-    stripped = raw_value.lstrip()
+    stripped = raw_value.strip(" \t")
     if not stripped:
         return ""
     if stripped[0] in {"'", '"'}:
         return _parse_quoted_env_value(stripped, line_no)
-    return _INLINE_COMMENT_RE.split(raw_value, maxsplit=1)[0].strip()
+    # Split on unquoted raw_value before stripping so "KEY= # comment" resolves to "".
+    return _INLINE_COMMENT_RE.split(raw_value, maxsplit=1)[0].strip(" \t")
 
 
 def _expand_user_path(raw_path: str, *, name: str) -> Path:
     if "\x00" in raw_path:
         raise DeployConfigError(f"{name} contains an invalid NUL byte.")
+    if _CONTROL_CHAR_RE.search(raw_path):
+        raise DeployConfigError(f"Invalid {name}: contains control characters.")
     try:
-        return Path(raw_path).expanduser()
+        expanded = Path(raw_path).expanduser()
     except RuntimeError as err:
         raise DeployConfigError(f"Could not expand {name}: {err}") from err
+    if _CONTROL_CHAR_RE.search(str(expanded)):
+        raise DeployConfigError(f"Invalid {name}: contains control characters.")
+    return expanded
 
 
 def _resolve_existing_file(raw_path: str, *, name: str, missing_prefix: str) -> str:
@@ -132,6 +168,55 @@ def _resolve_existing_file(raw_path: str, *, name: str, missing_prefix: str) -> 
     return str(expanded)
 
 
+def _read_env_file(env_file: Path, *, explicit_env_file: bool) -> str | None:
+    resolved_env_file = _expand_user_path(str(env_file), name="--env-file")
+    if resolved_env_file.is_symlink():
+        raise DeployConfigError(f"Refusing symbolic link env file: {resolved_env_file}")
+    try:
+        fd = os.open(resolved_env_file, _ENV_OPEN_FLAGS)
+        try:
+            fstat_res = os.fstat(fd)
+            if not stat.S_ISREG(fstat_res.st_mode):
+                raise DeployConfigError(f"Env file is not a regular file: {resolved_env_file}")
+            if sys.platform != "win32" and (fstat_res.st_mode & stat.S_IWOTH):
+                raise DeployConfigError(
+                    f"Refusing world-writable env file (run chmod 600): {resolved_env_file}"
+                )
+            if fstat_res.st_size > _MAX_ENV_FILE_BYTES:
+                raise DeployConfigError(
+                    f"Env file exceeds maximum allowed size ({_MAX_ENV_FILE_BYTES // 1024} KiB): "
+                    f"{resolved_env_file}"
+                )
+        except BaseException:
+            os.close(fd)
+            raise
+        with os.fdopen(fd, "rb") as handle:
+            raw_bytes = handle.read(_MAX_ENV_FILE_BYTES + 1)
+    except FileNotFoundError:
+        if explicit_env_file:
+            raise DeployConfigError(
+                f"Specified env file does not exist: {resolved_env_file}"
+            ) from None
+        return None
+    except OSError as err:
+        if err.errno in _SYMLINK_ERRNOS:
+            raise DeployConfigError(
+                f"Refusing symbolic link env file: {resolved_env_file}"
+            ) from err
+        raise DeployConfigError(f"Unable to read env file {resolved_env_file}: {err}") from err
+    if len(raw_bytes) > _MAX_ENV_FILE_BYTES:
+        raise DeployConfigError(
+            f"Env file exceeds maximum allowed size ({_MAX_ENV_FILE_BYTES // 1024} KiB): "
+            f"{resolved_env_file}"
+        )
+    try:
+        return raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as err:
+        raise DeployConfigError(
+            f"Unable to read env file {resolved_env_file}: invalid UTF-8 ({err})"
+        ) from err
+
+
 def load_env_values(
     env_file: Path,
     *,
@@ -140,25 +225,20 @@ def load_env_values(
 ) -> dict[str, str]:
     """Load configuration from ``env_file`` (preferred) falling back to process environment."""
     base = dict(os.environ if fallback_environ is None else fallback_environ)
-    resolved_env_file = _expand_user_path(str(env_file), name="--env-file")
-    try:
-        if resolved_env_file.is_file():
-            text = resolved_env_file.read_text(encoding="utf-8-sig")
-        else:
-            if explicit_env_file:
-                raise DeployConfigError(f"Specified env file does not exist: {resolved_env_file}")
-            return base
-    except (OSError, UnicodeDecodeError) as err:
-        raise DeployConfigError(f"Unable to read env file {resolved_env_file}: {err}") from err
-    # Any key present in .env (even when empty) overrides stale shell environment values.
-    base.update(parse_env_text(text))
+    text = _read_env_file(env_file, explicit_env_file=explicit_env_file)
+    if text is not None:
+        # Any key present in .env (even when empty) overrides stale shell environment values.
+        base.update(parse_env_text(text))
     return base
 
 
 def _parse_bool(value: str | None, *, default: bool, name: str) -> bool:
     if value is None:
         return default
-    normalized = value.strip().lower()
+    normalized = _strip_clean(
+        value,
+        error_message=f"Invalid boolean for {name}: expected true/false.",
+    ).lower()
     if not normalized:
         return default
     if normalized in _TRUE_BOOL_VALUES:
@@ -173,7 +253,10 @@ def _format_url_host(host: str) -> str:
 
 
 def _validate_hostname(host: str, name: str) -> str:
-    cleaned = host.strip()
+    cleaned = _strip_clean(
+        host,
+        error_message=f"Set {name} to a valid hostname or IP address in .env.",
+    )
     if not cleaned:
         raise DeployConfigError(f"Set {name} in .env (or pass --env-file).")
     has_left = cleaned.startswith("[")
@@ -215,7 +298,10 @@ def _validate_hostname(host: str, name: str) -> str:
 def _validate_port(raw_port: str | None, *, default: int, name: str) -> int:
     if raw_port is None:
         return default
-    text = raw_port.strip()
+    text = _strip_clean(
+        raw_port,
+        error_message=f"Set {name} to an integer from 1 to 65535.",
+    )
     if not text:
         return default
     if not _VALID_PORT_RE.fullmatch(text):
@@ -262,13 +348,22 @@ def _parse_ha_url_origin(raw_url: str) -> str:
 
 
 def _build_ha_api_config(env: Mapping[str, str]) -> HaApiConfig | None:
-    token = env.get("HA_TOKEN", "").strip()
-    raw_url = env.get("HA_URL", "").strip()
-    raw_host = env.get("HA_HOST", "").strip()
+    token = _strip_clean(
+        env.get("HA_TOKEN", ""),
+        error_message="HA_TOKEN contains characters not valid in a Home Assistant token.",
+    )
     if not token:
         return None
     if not _VALID_TOKEN_RE.fullmatch(token):
         raise DeployConfigError("HA_TOKEN contains characters not valid in a Home Assistant token.")
+    raw_url = _strip_clean(
+        env.get("HA_URL", ""),
+        error_message="HA_URL must be a plain http:// or https:// origin.",
+    )
+    raw_host = _strip_clean(
+        env.get("HA_HOST", ""),
+        error_message="Set HA_HOST to a valid hostname or IP address in .env.",
+    )
     if not raw_url and not raw_host:
         raise DeployConfigError("HA_TOKEN is set, so set either HA_URL or HA_HOST in .env.")
 
@@ -277,7 +372,13 @@ def _build_ha_api_config(env: Mapping[str, str]) -> HaApiConfig | None:
     else:
         host = _validate_hostname(raw_host, "HA_HOST")
         port = _validate_port(env.get("HA_PORT"), default=8123, name="HA_PORT")
-        scheme = env.get("HA_SCHEME", "https").strip().lower() or "https"
+        scheme = (
+            _strip_clean(
+                env.get("HA_SCHEME", "https"),
+                error_message="HA_SCHEME must be 'http' or 'https'.",
+            ).lower()
+            or "https"
+        )
         if scheme not in _VALID_SCHEMES:
             raise DeployConfigError("HA_SCHEME must be 'http' or 'https'.")
         origin = f"{scheme}://{_format_url_host(host)}:{port}"
@@ -294,13 +395,37 @@ def _build_ha_api_config(env: Mapping[str, str]) -> HaApiConfig | None:
     return HaApiConfig(origin=origin, token=token, verify_tls=verify_tls, ca_bundle=ca_bundle)
 
 
-def _build_ssh_config(env: Mapping[str, str], remote_config_dir: str) -> SshConfig:
-    if not remote_config_dir.startswith("/") or "\x00" in remote_config_dir:
+def _normalize_remote_config_dir(remote_config_dir: str) -> str:
+    if not remote_config_dir.startswith("/") or _CONTROL_CHAR_RE.search(remote_config_dir):
         raise DeployConfigError("HA_CONFIG_DIR for SSH transport must be an absolute POSIX path.")
-    ssh_host_raw = env.get("SSH_HOST", "").strip() or env.get("HA_HOST", "").strip()
+    if "\\" in remote_config_dir or any(
+        part in {".", ".."} for part in remote_config_dir.split("/")
+    ):
+        raise DeployConfigError(
+            "HA_CONFIG_DIR for SSH transport must not contain backslashes or '.'/'..' segments."
+        )
+    return _MULTI_SLASH_RE.sub("/", remote_config_dir).rstrip("/") or "/"
+
+
+def _build_ssh_config(env: Mapping[str, str], remote_config_dir: str) -> SshConfig:
+    normalized_config_dir = _normalize_remote_config_dir(remote_config_dir)
+    raw_ssh_host = _strip_clean(
+        env.get("SSH_HOST", ""),
+        error_message="Set SSH_HOST to a valid hostname or IP address in .env.",
+    )
+    ssh_host_raw = raw_ssh_host or _strip_clean(
+        env.get("HA_HOST", ""),
+        error_message="Set SSH_HOST to a valid hostname or IP address in .env.",
+    )
     ssh_host = _validate_hostname(ssh_host_raw, "SSH_HOST")
     ssh_port = _validate_port(env.get("SSH_PORT"), default=22, name="SSH_PORT")
-    ssh_user = env.get("SSH_USER", "root").strip() or "root"
+    ssh_user = (
+        _strip_clean(
+            env.get("SSH_USER", "root"),
+            error_message="SSH_USER contains invalid characters.",
+        )
+        or "root"
+    )
     if not _VALID_SSH_USER_RE.fullmatch(ssh_user):
         raise DeployConfigError("SSH_USER contains invalid characters.")
     raw_ssh_key = env.get("SSH_KEY_PATH", "").strip()
@@ -312,9 +437,18 @@ def _build_ssh_config(env: Mapping[str, str], remote_config_dir: str) -> SshConf
         else None
     )
     ssh_password = env.get("SSH_PASSWORD", "") or None
-    if ssh_password is not None and "\x00" in ssh_password:
-        raise DeployConfigError("SSH_PASSWORD must not contain NUL bytes.")
-    raw_strict_host = env.get("SSH_STRICT_HOST_KEY_CHECKING", "yes").strip().lower() or "yes"
+    if ssh_password is not None and _PASSWORD_FORBIDDEN_RE.search(ssh_password):
+        raise DeployConfigError("SSH_PASSWORD must not contain NUL or newline characters.")
+    raw_strict_host = (
+        _strip_clean(
+            env.get("SSH_STRICT_HOST_KEY_CHECKING", "yes"),
+            error_message=(
+                "SSH_STRICT_HOST_KEY_CHECKING must be 'yes' (recommended) or 'accept-new'; "
+                "disabling host-key verification is not permitted."
+            ),
+        ).lower()
+        or "yes"
+    )
     if raw_strict_host not in _VALID_STRICT_HOST_KEY_CHECKING:
         raise DeployConfigError(
             "SSH_STRICT_HOST_KEY_CHECKING must be 'yes' (recommended) or 'accept-new'; "
@@ -325,7 +459,7 @@ def _build_ssh_config(env: Mapping[str, str], remote_config_dir: str) -> SshConf
         host=ssh_host,
         port=ssh_port,
         user=ssh_user,
-        config_dir=remote_config_dir.rstrip("/") or "/",
+        config_dir=normalized_config_dir,
         key_path=ssh_key,
         password=ssh_password,
         strict_host_key_checking=strict_host,
@@ -343,7 +477,13 @@ def build_deploy_config(
     raw_transport_source = (
         env.get("DEPLOY_TRANSPORT", "ssh") if transport_override is None else transport_override
     )
-    raw_transport = raw_transport_source.strip().lower() or "ssh"
+    raw_transport = (
+        _strip_clean(
+            raw_transport_source,
+            error_message="DEPLOY_TRANSPORT must be 'ssh' or 'local'.",
+        ).lower()
+        or "ssh"
+    )
     if raw_transport not in _VALID_TRANSPORTS:
         raise DeployConfigError("DEPLOY_TRANSPORT must be 'ssh' or 'local'.")
     transport: TransportKind = "local" if raw_transport == "local" else "ssh"
@@ -380,7 +520,8 @@ def _tokenize_prerelease(raw: str) -> tuple[tuple[int, int | str], ...]:
 
 def parse_semver(version: str) -> SemVerKey:
     """Convert SemVer or HA PEP 440 calendar version into a sortable tuple (stable > prerelease)."""
-    match = _VERSION_RE.fullmatch(version.strip())
+    cleaned = _strip_clean(version, error_message=f"Unrecognized version: {version!r}")
+    match = _VERSION_RE.fullmatch(cleaned)
     if not match:
         raise DeployConfigError(f"Unrecognized version: {version!r}")
     major, minor, patch = int(match.group(1)), int(match.group(2)), int(match.group(3))

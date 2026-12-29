@@ -8,13 +8,15 @@ import hashlib
 import io
 import json
 import lzma
+import math
+import os
 import re
 import stat
 import tarfile
 import zipfile
 import zlib
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import IO, Any, Final
 
@@ -29,7 +31,10 @@ from .models import (
     FileDiff,
 )
 
+MAX_COMPRESSION_RATIO: Final[float] = 100.0
+
 __all__ = [
+    "MAX_COMPRESSION_RATIO",
     "build_clean_tar_gz",
     "collect_directory_hashes",
     "compute_diff",
@@ -41,13 +46,19 @@ __all__ = [
     "write_atomic_archive",
 ]
 
-_EXCLUDED_DIR_NAMES: Final[frozenset[str]] = frozenset({"__pycache__"})
+_EXCLUDED_DIR_NAMES: Final[frozenset[str]] = frozenset({"__pycache__", "__MACOSX"})
 _EXCLUDED_FILE_NAMES: Final[frozenset[str]] = frozenset({".DS_Store", "Thumbs.db"})
 _EXCLUDED_SUFFIXES: Final[frozenset[str]] = frozenset({".pyc", ".pyo"})
 _WINDOWS_DRIVE_PREFIX_RE: Final = re.compile(r"^[A-Za-z]:")
+# ASCII C0, DEL, and C1 control ranges (blocks NUL crashes and terminal escape injection).
+_CONTROL_CHAR_RE: Final = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _STREAM_CHUNK_SIZE: Final[int] = 65_536
 _MIB: Final[int] = 1024 * 1024
-_MAX_TAR_TRAILING_PADDING_BYTES: Final[int] = _MIB
+# Only enforce compression ratio once decompressed bytes exceed 1 MiB so tiny repetitive files pass.
+_RATIO_CHECK_MIN_BYTES: Final[int] = _MIB
+_TAR_HEADER_OVERHEAD_PER_ENTRY: Final[int] = 2048
+_TAR_TRAILER_SLACK_BYTES: Final[int] = 65_536
+_O_NOFOLLOW: Final[int] = getattr(os, "O_NOFOLLOW", 0)
 
 
 def _format_byte_limit(max_bytes: int) -> str:
@@ -56,20 +67,75 @@ def _format_byte_limit(max_bytes: int) -> str:
     return f"{max_bytes} bytes"
 
 
+def _validate_extraction_limits(
+    *, max_files: int, max_bytes: int, max_compression_ratio: float
+) -> None:
+    if isinstance(max_files, bool) or max_files < 1:
+        raise DeployConfigError(f"max_files must be a positive integer, got {max_files!r}.")
+    if isinstance(max_bytes, bool) or max_bytes < 1:
+        raise DeployConfigError(f"max_bytes must be a positive integer, got {max_bytes!r}.")
+    if (
+        isinstance(max_compression_ratio, bool)
+        or not math.isfinite(max_compression_ratio)
+        or max_compression_ratio <= 0
+    ):
+        raise DeployConfigError(
+            f"max_compression_ratio must be a finite positive number, got {max_compression_ratio!r}."
+        )
+
+
+def _max_tar_stream_bytes(
+    *,
+    max_files: int,
+    max_bytes: int,
+    archive_size: int,
+    max_compression_ratio: float,
+) -> int:
+    structural_cap = (
+        max_bytes + max_files * _TAR_HEADER_OVERHEAD_PER_ENTRY + _TAR_TRAILER_SLACK_BYTES
+    )
+    if archive_size <= 0:
+        return structural_cap
+    ratio_cap = max(_RATIO_CHECK_MIN_BYTES, int(archive_size * max_compression_ratio))
+    return min(structural_cap, ratio_cap)
+
+
+def _measure_tar_stream_size(tar_stream: IO[bytes] | Path) -> int:
+    if isinstance(tar_stream, Path):
+        return max(1, tar_stream.stat().st_size)
+    if isinstance(tar_stream, io.BytesIO):
+        with tar_stream.getbuffer() as view:
+            return max(1, view.nbytes - tar_stream.tell())
+    try:
+        if tar_stream.seekable():
+            pos = tar_stream.tell()
+            end = tar_stream.seek(0, io.SEEK_END)
+            tar_stream.seek(pos, io.SEEK_SET)
+            return max(1, end - pos)
+    except OSError, ValueError:
+        return 0
+    return 0
+
+
 @dataclass(slots=True)
 class _ExtractionTracker:
-    """Tracks bounded entry count (files + dirs) and total extracted bytes across archive entries."""
+    """Tracks bounded entry count, extracted bytes, compression ratio, and duplicate targets."""
 
     max_files: int
     max_bytes: int
+    compressed_size: int = 0
+    max_compression_ratio: float = MAX_COMPRESSION_RATIO
+    ratio_min_bytes: int = _RATIO_CHECK_MIN_BYTES
     entries: int = 0
     total_bytes: int = 0
+    seen_files: set[Path] = field(default_factory=set)
 
     def __post_init__(self) -> None:
-        if self.max_files < 0:
-            raise ValueError(f"max_files must be non-negative, got {self.max_files}")
-        if self.max_bytes < 0:
-            raise ValueError(f"max_bytes must be non-negative, got {self.max_bytes}")
+        _validate_extraction_limits(
+            max_files=self.max_files,
+            max_bytes=self.max_bytes,
+            max_compression_ratio=self.max_compression_ratio,
+        )
 
     def count_entry(self) -> None:
         self.entries += 1
@@ -77,6 +143,11 @@ class _ExtractionTracker:
             raise DeployRuntimeError(
                 f"Archive exceeds maximum safe entry count ({self.max_files})."
             )
+
+    def register_file(self, key: Path, *, member_name: str) -> None:
+        if key in self.seen_files:
+            raise DeployRuntimeError(f"Refusing archive with duplicate file entry: {member_name!r}")
+        self.seen_files.add(key)
 
     def check_size_budget(self, expected_size: int) -> None:
         if expected_size < 0:
@@ -94,34 +165,55 @@ class _ExtractionTracker:
                 f"Archive exceeds maximum safe extracted size "
                 f"({_format_byte_limit(self.max_bytes)})."
             )
+        if (
+            self.compressed_size > 0
+            and self.total_bytes >= self.ratio_min_bytes
+            and self.total_bytes > self.compressed_size * self.max_compression_ratio
+        ):
+            raise DeployRuntimeError(
+                f"Archive exceeds maximum safe compression ratio "
+                f"({self.max_compression_ratio:g}:1)."
+            )
 
-    def copy_file(self, src: IO[bytes], target: Path) -> None:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        opened = False
+    def copy_file(self, src: IO[bytes], target: Path, *, member_name: str) -> None:
+        self.register_file(target, member_name=member_name)
+        target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+        # O_CREAT | O_EXCL | O_NOFOLLOW blocks symlink races and pre-existing file clobbering.
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW, 0o600)
         try:
-            with target.open("wb") as dst:
-                opened = True
-                while chunk := src.read(_STREAM_CHUNK_SIZE):
+            with os.fdopen(fd, "wb") as dst:
+                while True:
+                    remaining = self.max_bytes - self.total_bytes
+                    chunk = src.read(min(_STREAM_CHUNK_SIZE, remaining + 1))
+                    if not chunk:
+                        break
                     self.add_bytes(len(chunk))
                     dst.write(chunk)
         except BaseException:
-            if opened:
-                with contextlib.suppress(OSError):
-                    target.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                target.unlink(missing_ok=True)
             raise
 
 
 def _is_excluded_path(rel_path: Path) -> bool:
+    if any(part in _EXCLUDED_DIR_NAMES for part in rel_path.parts[:-1]):
+        return True
     name = rel_path.name
     return (
         name in _EXCLUDED_FILE_NAMES
         or name.startswith("._")
-        or rel_path.suffix in _EXCLUDED_SUFFIXES
+        or rel_path.suffix.lower() in _EXCLUDED_SUFFIXES
     )
 
 
 def _raise_walk_error(err: OSError) -> None:
     raise err
+
+
+def _hash_regular_file(file_path: Path) -> str:
+    fd = os.open(file_path, os.O_RDONLY | _O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def collect_directory_hashes(root: Path, *, allow_symlinks: bool = False) -> dict[str, str]:
@@ -150,8 +242,7 @@ def collect_directory_hashes(root: Path, *, allow_symlinks: bool = False) -> dic
                 if allow_symlinks:
                     continue
                 raise DeployConfigError(f"Unsupported non-regular file in source: {file_path}")
-            with file_path.open("rb") as handle:
-                hashes[rel.as_posix()] = hashlib.file_digest(handle, "sha256").hexdigest()
+            hashes[rel.as_posix()] = _hash_regular_file(file_path)
     return hashes
 
 
@@ -176,7 +267,7 @@ def read_manifest(root: Path) -> dict[str, Any]:
 def read_min_ha_version(repo_root: Path = REPO_ROOT) -> str | None:
     """Read minimum Home Assistant version from ``hacs.json`` when available."""
     hacs_path = repo_root / "hacs.json"
-    if not hacs_path.is_file():
+    if hacs_path.is_symlink() or not hacs_path.is_file():
         return None
     try:
         data = json.loads(hacs_path.read_text(encoding="utf-8"))
@@ -185,7 +276,7 @@ def read_min_ha_version(repo_root: Path = REPO_ROOT) -> str | None:
     if not isinstance(data, dict):
         return None
     version = data.get("homeassistant")
-    if isinstance(version, str):
+    if isinstance(version, str) and not _CONTROL_CHAR_RE.search(version):
         cleaned = version.strip()
         return cleaned or None
     return None
@@ -207,7 +298,7 @@ def _make_clean_tarinfo(
 
 
 def _validate_source_relpath(rel_posix: str) -> PurePosixPath:
-    if "\x00" in rel_posix or "\\" in rel_posix:
+    if _CONTROL_CHAR_RE.search(rel_posix) or "\\" in rel_posix:
         raise DeployConfigError(f"Invalid relative source path: {rel_posix!r}")
     if rel_posix.startswith("/") or _WINDOWS_DRIVE_PREFIX_RE.match(rel_posix):
         raise DeployConfigError(f"Invalid relative source path: {rel_posix!r}")
@@ -270,13 +361,15 @@ def build_clean_tar_gz(root: Path, files: Mapping[str, str]) -> bytes:
             resolved_file = file_path.resolve()
             if not resolved_file.is_relative_to(root_resolved) or not resolved_file.is_file():
                 raise DeployConfigError(f"Unsupported non-regular file in source: {file_path}")
-            data = resolved_file.read_bytes()
-            tar.addfile(
-                _make_clean_tarinfo(
-                    rel.as_posix(), entry_type=tarfile.REGTYPE, mode=0o644, size=len(data)
-                ),
-                io.BytesIO(data),
-            )
+            fd = os.open(resolved_file, os.O_RDONLY | _O_NOFOLLOW)
+            with os.fdopen(fd, "rb") as src_handle:
+                size = os.fstat(src_handle.fileno()).st_size
+                tar.addfile(
+                    _make_clean_tarinfo(
+                        rel.as_posix(), entry_type=tarfile.REGTYPE, mode=0o644, size=size
+                    ),
+                    src_handle,
+                )
     return buffer.getvalue()
 
 
@@ -296,6 +389,10 @@ def _normalize_safe_archive_path(member_name: str) -> PurePosixPath | None:
     """Validate and normalize an archive member path, returning None for the archive root '.'."""
     if "\x00" in member_name:
         raise DeployRuntimeError(f"Refusing archive entry containing NUL byte: {member_name!r}")
+    if _CONTROL_CHAR_RE.search(member_name):
+        raise DeployRuntimeError(
+            f"Refusing archive entry with invalid control characters: {member_name!r}"
+        )
     normalized = member_name.replace("\\", "/")
     if normalized.startswith("/") or _WINDOWS_DRIVE_PREFIX_RE.match(normalized):
         raise DeployRuntimeError(f"Refusing archive with absolute path: {member_name!r}")
@@ -313,7 +410,9 @@ def _resolve_safe_member_target(
     dest_resolved: Path, member_name: str, *, is_symlink: bool
 ) -> Path | None:
     if is_symlink:
-        raise DeployRuntimeError(f"Refusing archive containing symlink: {member_name!r}")
+        raise DeployRuntimeError(
+            f"Refusing archive containing symlink or hardlink: {member_name!r}"
+        )
     rel = _normalize_safe_archive_path(member_name)
     if rel is None:
         return None
@@ -338,17 +437,21 @@ def _extract_zip_entry(
             f"Refusing archive entry with unsupported Unix file mode: {info.filename!r}"
         )
     tracker.count_entry()
-    is_dir = info.is_dir() or info.filename.endswith("\\") or mode == stat.S_IFDIR
+    is_dir_name = info.is_dir() or info.filename.endswith("\\")
     if target is None:
-        if not is_dir:
+        if mode == stat.S_IFREG or not is_dir_name:
             raise DeployRuntimeError(f"Refusing archive entry with invalid path: {info.filename!r}")
         return
-    if is_dir:
-        target.mkdir(parents=True, exist_ok=True)
+    if (mode == stat.S_IFDIR and not is_dir_name) or (mode == stat.S_IFREG and is_dir_name):
+        raise DeployRuntimeError(
+            f"Refusing archive entry with inconsistent directory mode: {info.filename!r}"
+        )
+    if is_dir_name:
+        target.mkdir(mode=0o755, parents=True, exist_ok=True)
         return
     tracker.check_size_budget(info.file_size)
     with zf.open(info, "r") as src:
-        tracker.copy_file(src, target)
+        tracker.copy_file(src, target, member_name=info.filename)
 
 
 def safe_extract_zip(
@@ -357,11 +460,25 @@ def safe_extract_zip(
     *,
     max_files: int = MAX_ARCHIVE_FILES,
     max_bytes: int = MAX_EXTRACTED_BYTES,
+    max_compression_ratio: float = MAX_COMPRESSION_RATIO,
 ) -> None:
     """Safely extract a zip archive rejecting Zip-Slip, symlinks, special modes, and bombs."""
+    _validate_extraction_limits(
+        max_files=max_files,
+        max_bytes=max_bytes,
+        max_compression_ratio=max_compression_ratio,
+    )
+    if destination.is_symlink():
+        raise DeployRuntimeError(f"Refusing to extract into symlink destination: {destination}")
     dest_resolved = destination.resolve()
-    tracker = _ExtractionTracker(max_files=max_files, max_bytes=max_bytes)
     try:
+        archive_size = max(1, zip_path.stat().st_size)
+        tracker = _ExtractionTracker(
+            max_files=max_files,
+            max_bytes=max_bytes,
+            compressed_size=archive_size,
+            max_compression_ratio=max_compression_ratio,
+        )
         with zipfile.ZipFile(zip_path, "r") as zf:
             for info in zf.infolist():
                 _extract_zip_entry(zf, info, dest_resolved, tracker)
@@ -376,6 +493,15 @@ def safe_extract_zip(
         RuntimeError,
     ) as err:
         raise DeployRuntimeError(f"Failed to extract zip archive {zip_path.name}: {err}") from err
+
+
+def _drain_gzip_stream(gz: gzip.GzipFile, *, max_stream_bytes: int) -> None:
+    """Read a GzipFile to EOF so trailing frames, CRC32, and ISIZE are verified within bounds."""
+    while gz.read(_STREAM_CHUNK_SIZE):
+        if gz.tell() > max_stream_bytes:
+            raise DeployRuntimeError(
+                "Archive gzip stream exceeds maximum safe extracted size (uncompressed stream limit)."
+            )
 
 
 def _extract_tar_members(
@@ -399,14 +525,14 @@ def _extract_tar_members(
                 )
             continue
         if member.isdir():
-            target.mkdir(parents=True, exist_ok=True)
+            target.mkdir(mode=0o755, parents=True, exist_ok=True)
             continue
         tracker.check_size_budget(member.size)
         extracted = tar.extractfile(member)
         if extracted is None:
             raise DeployRuntimeError(f"Unable to read tar file entry: {member.name!r}")
         with extracted:
-            tracker.copy_file(extracted, target)
+            tracker.copy_file(extracted, target, member_name=member.name)
 
 
 def safe_extract_tar(
@@ -415,23 +541,52 @@ def safe_extract_tar(
     *,
     max_files: int = MAX_ARCHIVE_FILES,
     max_bytes: int = MAX_EXTRACTED_BYTES,
+    max_compression_ratio: float = MAX_COMPRESSION_RATIO,
 ) -> None:
     """Safely extract a tar/tar.gz archive rejecting traversal, symlinks, special files, and bombs."""
+    _validate_extraction_limits(
+        max_files=max_files,
+        max_bytes=max_bytes,
+        max_compression_ratio=max_compression_ratio,
+    )
+    if destination.is_symlink():
+        raise DeployRuntimeError(f"Refusing to extract into symlink destination: {destination}")
     dest_resolved = destination.resolve()
-    tracker = _ExtractionTracker(max_files=max_files, max_bytes=max_bytes)
     try:
-        if isinstance(tar_stream, Path):
-            with tarfile.open(tar_stream, "r:*") as tar:
-                _extract_tar_members(tar, dest_resolved, tracker)
-        else:
-            with tarfile.open(fileobj=tar_stream, mode="r:*") as tar:
-                _extract_tar_members(tar, dest_resolved, tracker)
+        archive_size = _measure_tar_stream_size(tar_stream)
+        tracker = _ExtractionTracker(
+            max_files=max_files,
+            max_bytes=max_bytes,
+            compressed_size=archive_size,
+            max_compression_ratio=max_compression_ratio,
+        )
+        tar_ctx = (
+            tarfile.open(tar_stream, "r:*")
+            if isinstance(tar_stream, Path)
+            else tarfile.open(fileobj=tar_stream, mode="r:*")
+        )
+        with tar_ctx as tar:
+            _extract_tar_members(tar, dest_resolved, tracker)
+            if isinstance(tar.fileobj, gzip.GzipFile):
+                _drain_gzip_stream(
+                    tar.fileobj,
+                    max_stream_bytes=_max_tar_stream_bytes(
+                        max_files=max_files,
+                        max_bytes=max_bytes,
+                        archive_size=archive_size,
+                        max_compression_ratio=max_compression_ratio,
+                    ),
+                )
+    except DeployRuntimeError:
+        raise
     except (tarfile.TarError, zlib.error, lzma.LZMAError, EOFError, OSError) as err:
         raise DeployRuntimeError(f"Failed to extract tar archive: {err}") from err
 
 
 def write_atomic_archive(destination: Path, archive_bytes: bytes) -> None:
     """Atomically write an archive with ``0600`` permissions via a unique ``.part`` sibling."""
+    if destination.is_symlink():
+        raise DeployRuntimeError(f"Refusing to overwrite symlink backup destination: {destination}")
     try:
         write_bytes_atomic(
             destination,
@@ -475,6 +630,7 @@ def _sanitize_tar_member(
     if member.isdir():
         out_tar.addfile(_make_clean_tarinfo(clean_name, entry_type=tarfile.DIRTYPE, mode=0o755))
         return True
+    tracker.register_file(Path(clean_name), member_name=member.name)
     extracted = tar.extractfile(member)
     if extracted is None:
         raise DeployRuntimeError(f"Unable to read tar file entry: {member.name!r}")
@@ -492,11 +648,22 @@ def sanitize_and_validate_tar_gz_backup(
     *,
     max_files: int = MAX_ARCHIVE_FILES,
     max_bytes: int = MAX_EXTRACTED_BYTES,
+    max_compression_ratio: float = MAX_COMPRESSION_RATIO,
 ) -> bytes:
     """Validate a gzipped tar backup stream and strip links/special files so --rollback works."""
+    _validate_extraction_limits(
+        max_files=max_files,
+        max_bytes=max_bytes,
+        max_compression_ratio=max_compression_ratio,
+    )
     if not archive_bytes:
         raise DeployRuntimeError("Remote backup stream was empty.")
-    tracker = _ExtractionTracker(max_files=max_files, max_bytes=max_bytes)
+    tracker = _ExtractionTracker(
+        max_files=max_files,
+        max_bytes=max_bytes,
+        compressed_size=len(archive_bytes),
+        max_compression_ratio=max_compression_ratio,
+    )
     cleaned = io.BytesIO()
     total_entries = 0
     kept_entries = 0
@@ -511,16 +678,16 @@ def sanitize_and_validate_tar_gz_backup(
                     total_entries += 1
                     if _sanitize_tar_member(tar, out_tar, member, tracker):
                         kept_entries += 1
-            # Drain remaining padding bytes so GzipFile verifies the CRC32/ISIZE trailer.
-            trailing_limit = max(_MAX_TAR_TRAILING_PADDING_BYTES, max_bytes)
-            trailing_seen = 0
-            while chunk := gz_in.read(_STREAM_CHUNK_SIZE):
-                trailing_seen += len(chunk)
-                if trailing_seen > trailing_limit:
-                    raise DeployRuntimeError(
-                        f"Archive exceeds maximum safe extracted size "
-                        f"({_format_byte_limit(max_bytes)})."
-                    )
+            # Drain remaining padding bytes so GzipFile verifies the CRC32/ISIZE trailer within bounds.
+            _drain_gzip_stream(
+                gz_in,
+                max_stream_bytes=_max_tar_stream_bytes(
+                    max_files=max_files,
+                    max_bytes=max_bytes,
+                    archive_size=len(archive_bytes),
+                    max_compression_ratio=max_compression_ratio,
+                ),
+            )
     except DeployRuntimeError:
         raise
     except (tarfile.TarError, zlib.error, EOFError, OSError) as err:
