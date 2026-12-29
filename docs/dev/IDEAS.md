@@ -15,7 +15,7 @@ and exploratory concepts.
 
 ## How to Use This Backlog
 
-- **IDs are permanent and monotonic** (`#1..#35`; *next free ID: `#36`*) so
+- **IDs are permanent and monotonic** (`#1..#37`; *next free ID: `#38`*) so
   cross-references in [TECHNICAL_DEBT.md](./TECHNICAL_DEBT.md),
   [HARDWARE_BACKLOG.md](./HARDWARE_BACKLOG.md), design plans, and git history
   stay valid. *(Items migrated from the retired `docs/dev/TODO.md` note their
@@ -40,6 +40,8 @@ and exploratory concepts.
 
 | Prio | ID | Area | Topic | Effort | Risk | Depends on / Notes |
 | --- | --- | --- | --- | --- | --- | --- |
+| **P1** | **#36** | Protocol / Config | Full local device settings via `40911`/`40949` tag protocol (27 user tags: intensive flow/duration, keypad LOW/MED/HIGH & key 4, cross-air, standby, buzzer, interval/temp params, 2-sensor VOC; all configurable via HA entities + collapsible dashboard sections) | `L` | `Medium` | hardware-proven 2026-12-29 (`fw 2326` & `2584`); cloud-free app parity; strict user-tag allowlist; feeds `#5` (`ADR-6`) |
+| **P2** | **#37** | Protocol / Schedule | Local app programs (`3/231` Interval, `2/224` Temp, `3/226` Summer-Night) & full weekly schedule CRUD (`41126` toggle + `49000..49017` `READ/ADD/EDIT/DELETE`) with HA entities + dashboard UI | `L` | `Medium` | hardware-proven 2026-12-29 on `M-WRG-II`; builds on `TD-11`; feeds `#5` (`ADR-6`) |
 | **P2** | **#16** | House / Cross-vent | Cross-ventilation favorites: HA server-side `Store` sync across devices + YAML preset unification *(Stage 1 browser-local dropdown shipped)* | `M` | `Low`–`Medium` | Stage 1 shipped in Material 3 redesign; Stage 2 open; links `#10` (4) |
 | **P2** | **#35** | Safety / Fire | Smoke detector coupling: a bound HA smoke/heat detector switches all units off (latched, with notification) | `S`–`M` | `Medium` | proposal 2026-12-28; hardware input `O/EGG-AUS` exists but is optional and not Modbus-visible; links `#10` (fireplace guard); kraut-control `#66` |
 | **P3** | **#20** | Frontend / HA fit | Tile card features: quick controls (presets, airflow) inside HA's native tile card | `M` | `Low` | proposal 2026-12-28; deferred post-`TD-12`; `<mv-airflow-slider>` kept decoupled in M3 redesign |
@@ -128,11 +130,10 @@ and exploratory concepts.
     System, the cross-ventilation subview, and one subview per room
     (`_overview_view`, `_climate_view`, `_maintenance_view`, `_room_subview`).
     System combines filter maintenance, system health, and the 24 h logbook.
-  - Open work that would add more settings: app program naming
-    ([TD-11](TECHNICAL_DEBT.md#td-11--name-the-app-programs-and-the-time-program-state)),
-    external-sensor demand control (`#3`), raw register diagnostics (`#1`), and
-    shortcut configuration
-    ([TD-09](TECHNICAL_DEBT.md#td-09--shortcut-configuration-in-the-shadow-ranges-511xx--520xx)).
+  - Open work that would add more settings: full local device settings (`#36`),
+    local app programs and weekly schedule parity (`#37`), external-sensor
+    demand control (`#3`), and raw register diagnostics (`#1`). Note that `#36`
+    and `#37` together satisfy the `ADR-6` re-evaluation trigger once they ship.
 - **User idea:** a new dashboard tab for (yet to be defined) dashboard and
   device settings.
 - **UX review verdict ([ADR-6](ADRS.md#adr-6-three-tab-and-two-subview-dashboard-architecture-and-deferred-settings-view), 2026-12-28 — deferred):**
@@ -802,3 +803,79 @@ and exploratory concepts.
   - Latched until acknowledged, or auto-release after the alarm clears?
   - Also offer it as an automation blueprint first, before a built-in option?
   - Per floor/zone (`#9`) or always the whole dwelling?
+
+### 36. Full local device settings via the `40911`/`40949` tag protocol
+
+- **Priority:** `P1` · **Effort:** `L` · **Risk:** `Medium` (NVM writes on unit, shared tag selector bus pacing) · **Status:** open (hardware-proven 2026-12-29 on `M-WRG-II` `fw 2326` & `2584`; user priority: full cloud-free app parity, all configurable via HA entities + clear dashboard UI)
+- **Protocol evidence (2026-12-29):**
+  - Standard `FC 0x06` + `FC 0x03` (no `FC 0x10`, no cloud) reads all **27/27**
+    user-facing Meltem app parameters via `40911 = <tag>` → `40901..40902`
+    (32-bit low-word-first; settled in `< 250 ms` across all 6 units including
+    previously cold `0x05` units) and persists changes via four `FC 0x06`
+    writes `40949..40952 = [tag, 0, val_lo, val_hi]` → status `40954 == 2` +
+    readback verification. Physically verified on tag `12` (intensive run-on
+    duration) and tag `13` (keypad LOW airflow). See
+    [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md) and
+    [tags-409xx-w9-hw1-programs.txt](measurements/2026-12-29/tags-409xx-w9-hw1-programs.txt).
+- **Idea (Option B — complete user-setting parity):**
+  - Expose every safe user-facing setting as a dedicated `EntityCategory.CONFIG`
+    entity (`number` / `switch`) per unit (profile-gated where needed, e.g.
+    `M-WRG-II` key 4 and 2-sensor VOC/CO2 only on matching profiles):
+    - **Intensive:** airflow (`11`), run-on duration (`12`)
+    - **Keypad presets:** `LOW` (`13`), `MED` (`14`), `HIGH` (`15`), plus key 4
+      extract/supply (`44`, `45` on `M-WRG-II`)
+    - **Cross-ventilation defaults:** supply-only supply/extract (`43`, `42`),
+      extract-only supply/extract (`47`, `46`)
+    - **Standby & acoustics:** standby pause (`7`), sample time (`8`), sample
+      airflow (`9`), close flaps (`10`), filter buzzer (`76`)
+    - **App program parameters:** interval operating/pause airflow (`66`, `67`)
+      and operating/pause time (`68`, `69`); temperature program airflow (`65`)
+      and min/max supply temperature (`81`, `82`, raw `°C × 2`)
+    - **Two-sensor VOC/CO2 (VOC profile only):** enable (`151`), VOC threshold
+      (`152`), min supply airflow (`153`), delay (`154`)
+  - **Dashboard UX:** organize all settings cleanly in collapsible sections on
+    the unit settings card (with batched Save/Discard to avoid Modbus write
+    bursts) and show the actual configured `m³/h` values on the Room Card's
+    `LOW`/`MED`/`HIGH`/`Intensive` buttons (plus configured duration for
+    intensive).
+- **Guardrails & architecture:**
+  - **Strict compile-time allowlist** of verified user-facing tags ONLY — never
+    expose or write service, calibration, frost-tuning, boot, RF-disable, or
+    factory-reset tags (`APK_ANALYSIS.md`).
+  - **Bus-friendly refresh:** serialize all `40911`/`40901`/`40949` accesses
+    under the gateway lock; read tags once on startup (low-priority background
+    pass) and on-demand after writes (or infrequent hourly refresh) so normal
+    polling is never slowed down and app-selector contention is avoided.
+  - Because `M-WRG-S` tag behavior is not yet hardware-checked, gate/gracefully
+    skip tags that return `0x02`/`0x05` on older firmware.
+- **Design prerequisite:** write a focused design plan under `docs/dev/plans/`
+  before implementation (entity matrix, profile gating, bus budget, collapsible
+  `meltem-unit-settings-card` layout, and mock-gateway tag emulation).
+
+### 37. Local app programs and weekly schedule parity (`41120` / `41126` / `490xx`)
+
+- **Priority:** `P2` · **Effort:** `L` · **Risk:** `Medium` (unit schedule NVM writes, weekday/index handling) · **Status:** open (hardware-proven 2026-12-29 on `M-WRG-II` `fw 2326`; builds on `TD-11` read-only decode; user priority: full app parity via HA entities + dashboard UI)
+- **Protocol evidence (2026-12-29):**
+  - **App programs start/stop locally** via `41120/41121 + 41132 = 0`:
+    Interval (`3/231`), Temperature (`2/224`), and even Summer-Night (`3/226`,
+    which has no button in the official app!).
+  - **Weekly schedule enable/disable locally** via `41126 = 1` (enable) /
+    `41126 = 3` (disable) + `41132 = 0`, reflected immediately in `41106`
+    (`0` = none, `1` = active, `3` = stored/inactive).
+  - **Full weekly schedule CRUD locally** via `FC 0x06` + `FC 0x03` on
+    `49011..49017` (`[idx, dayOfWeek(0=Mon..6=Sun), hour, minute, mode, sub1,
+    sub2]`) + `49000` (`READ = 0`, `EDIT = 1`, `DELETE = 2`, `DELETEALL = 3`,
+    `ADD = 4`), confirmed by `49001 == 3` (finished) and `49002 == 0` (OK; `1`
+    on empty slot). Raw trace:
+    [schedule-490xx-crud-slave3.txt](measurements/2026-12-29/schedule-490xx-crud-slave3.txt).
+- **Idea:**
+  - Allow starting/stopping Interval, Temperature, and Summer-Night programs
+    through HA entities/services (building on the `TD-11` read-only decode).
+  - Expose a `switch` entity per unit to enable/disable the stored weekly
+    schedule (`41126 = 1/3` ↔ `41106`).
+  - Expose schedule inspection and full CRUD (`READ`/`ADD`/`EDIT`/`DELETE`, up
+    to 42 points / 6 per day) via HA services + WebSocket API + a clean
+    dashboard schedule editor (using `#36` / `#5` settings architecture).
+- **Design prerequisite:** write a focused design plan under `docs/dev/plans/`
+  covering slot compaction/indexing semantics on `DELETE`, concurrent app edits,
+  weekday boundaries, bus budget, and mock-gateway schedule emulation.

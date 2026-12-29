@@ -180,6 +180,26 @@ registers are unknown after a restart, is set again whenever a read reports
 intensive, and is reset by every successful write that zeroes the registers.
 A running override is still kept underneath base-mode writes.
 
+### W-9 Turbo measurement on 2026-12-29
+
+On slave `4` (`M-WRG-II`, software `2326`), starting from baseline LOW
+(`[3, 228, 0, 0, 0, 0, 0]`, `10/10 m³/h`), intensive duration (tag `12`) was
+temporarily lowered from `15` to `1` minute via the local tag-write protocol
+(`40949..40952 = [12, 0, 1, 0]`, confirmed via `40911 = 12` → `40901 = 1`,
+`40954 = 2`). Starting intensive over Modbus (`41123 = 3`, `41124 = 227`,
+`41132 = 0`) entered `[0, 0, 0, 3, 227, 0, 0]` (`41113 = 0x02A9`, `80/80 m³/h`)
+and naturally timed out at ~63 s: `41100..41106` returned to
+`[3, 228, 0, 0, 0, 0, 0]` (`10/10 m³/h`, `41113 = 0x01A9`), while
+`41120..41124` **remained `[3, 228, 0, 3, 227]`**. Sending a bare commit
+(`41132 = 0` alone) immediately re-triggered intensive within 4 s
+(`[0, 0, 0, 3, 227, 0, 0]`, `41113 = 0x02A9`, `80/80 m³/h` by 14 s). Tag `12`
+was restored to `15` minutes and slave `4` restored to OFF (`41016 = 0`
+throughout). Raw trace:
+[tags-409xx-w9-hw1-programs.txt](measurements/2026-12-29/tags-409xx-w9-hw1-programs.txt).
+
+**Status:** directly confirmed at the register level; the amended HW-1 write
+rule is validated on hardware.
+
 ---
 
 ## HW-2 — Writes block the whole gateway for several seconds
@@ -561,7 +581,7 @@ airflow freshness limit. W-20 and W-21 settled it with **A** and **C**, see
 ## HW-3 — Ambiguous encoding above `200` in the unbalanced target registers
 
 Priority: low
-Status: parked
+Status: resolved (W-11 confirmed linear `200 + n` encoding on 2026-12-29; Candidate A/C)
 Affected code: `mode_codec._decode_target_level`
 
 ### Observation (HW-3)
@@ -620,6 +640,28 @@ Tests: [W-11](LIVE_GATEWAY_TESTS.md#w-11--shortcut-encoding-200--n-on-the-unit),
   linear, replace the arithmetic with a lookup table.
 - **C — narrow the accepted window.** Accept only `200 + n` where the result is
   within the profile range *and* `n <= 20`, making the intent explicit.
+
+### W-11 measurement on 2026-12-29
+
+On slave `4` (`M-WRG-II`, software `2326`), direct unbalanced shortcut writes
+with `41120 = 4` confirmed linear `200 + airflow / 10` encoding in both
+directions (`41016 = 0` throughout, slave `4` restored to OFF afterwards):
+
+| Written `41120..41122` | `41100..41106` (15 s & 40 s) | Measured `41020..41021` | `41113` | Client decode |
+| --- | --- | --- | --- | --- |
+| `[4, 0, 203]` | `[4, 0, 203, 0, 0, 0, 0]` | `[30, 0]` | `0x09A9` | `extract_only`, `0/30` |
+| `[4, 0, 205]` | `[4, 0, 205, 0, 0, 0, 0]` | `[50, 0]` | `0x09A9` | `extract_only`, `0/50` |
+| `[4, 0, 207]` | `[4, 0, 207, 0, 0, 0, 0]` | `[70, 0]` | `0x09A9` | `extract_only`, `0/70` |
+| `[4, 205, 0]` | `[4, 205, 0, 0, 0, 0, 0]` | `[0, 50]` | `0x09A9` | `supply_only`, `50/0` |
+
+In addition, the HW-16 balanced sweep on the same unit confirmed that firmware
+normalizes balanced 10 m³/h multiples (`10`, `20`, `30`) to `201`, `202`, `203`
+in `41101`, while non-multiples stay in raw `0..200` units (`32`, `36`, `44`,
+`48`, `52`, `56`). Raw trace:
+[hw16-w11-hw12-slave4.txt](measurements/2026-12-29/hw16-w11-hw12-slave4.txt).
+
+**Decision:** Candidate **A** holds — the linear `200 + airflow / 10` decoding
+in `mode_codec._decode_target_level` is hardware-verified.
 
 ---
 
@@ -1582,7 +1624,7 @@ the short test does not justify changing either.
 ## HW-8 — An interrupted mode command leaves staged registers for the next commit
 
 Priority: medium
-Status: open
+Status: resolved (W-19 confirmed on 2026-12-29; Candidate B selected together with TD-16 fix)
 Affected code: `modbus_client._write_mode_registers`, `modbus_client.clear_intensive`,
 `modbus_client.write_preset_mode`
 
@@ -1648,6 +1690,34 @@ Tests: [W-19](LIVE_GATEWAY_TESTS.md#w-19--staged-registers-and-a-later-partial-c
 - **C — refuse intensive on** while registers are staged, but keep intensive
   off allowed, until a fan, mode, or off command has committed the base
   registers again.
+
+### W-19 measurement on 2026-12-29
+
+On slave `5` (`M-WRG-II`, software `2584`, baseline LOW `[3, 228, 0, 0, 0, 0, 3]`,
+`30/30 m³/h`), `before-W19` and `after-W19` `all_known` snapshots were taken and
+`41016` stayed `0` throughout:
+
+- **Part A (partial commit via intensive start/stop):** staging unbalanced
+  `41120 = 4`, `41121 = 40` (20 m³/h), `41122 = 60` (30 m³/h) **without**
+  `41132 = 0` left `41100..41106` at `[3, 228, 0, 0, 0, 0, 3]` (`30/30 m³/h`)
+  while `41120..41124` held `[4, 40, 60, 0, 0]`. Writing intensive start
+  (`41123 = 3`, `41124 = 227`, `41132 = 0`) entered intensive (`100/100 m³/h`,
+  `41120..41124 = [4, 40, 60, 3, 227]`), and clearing intensive
+  (`41123 = 0`, `41124 = 0`, `41132 = 0`) **immediately activated the staged
+  unbalanced mode** `[4, 202, 203, 0, 0, 0, 3]` (`flow = [30, 20]`). Every
+  `41132 = 0` commit therefore applies the entire staged `41120..41124` block.
+- **Part B (5-minute persistence):** after restoring LOW, staging
+  `41120 = 4`, `41121 = 40`, `41122 = 60` without `41132 = 0` and polling once
+  per minute for **5 full minutes** kept `41120..41124 = [4, 40, 60, 0, 0]`
+  unchanged without expiring. Writing `41132 = 0` alone after 5 minutes
+  immediately activated `[4, 202, 203, 0, 0, 0, 3]` (`flow = [30, 20]`) within
+  5 s. Slave `5` was restored to LOW (`30/30 m³/h`). Raw trace:
+  [hw8-w19-staged-slave5.txt](measurements/2026-12-29/hw8-w19-staged-slave5.txt).
+
+**Decision:** Candidate **B** — rewriting the known base mode `41120..41122`
+together with `41123/41124 = 0` in `clear_intensive()` (required anyway by the
+[TD-16](TECHNICAL_DEBT.md#td-16--intensive-ventilation-cannot-be-switched-off-quick-modes-have-no-effect)
+fix) both ends intensive reliably and overwrites any stale staged base registers.
 
 ---
 
@@ -1972,10 +2042,8 @@ Tests: [H-10](LIVE_GATEWAY_TESTS.md#h-10--rtu-over-tcp-through-a-real-bridge).
 ## HW-12 — Legacy mode word `41113`
 
 Priority: low
-Status: in progress (H-11 app-mode watch completed on slave `4`; other units,
-one-sided modes, and sensor modes remain untested)
-Affected code: none yet; candidates are `mode_codec.py` and the raw register
-diagnostics of [IDEAS.md #1](IDEAS.md#1-raw-register-diagnostics)
+Status: resolved (2026-12-29 full mode map confirmed; Candidate A/B — keep `41100..41106` primary, do not poll `41113`)
+Affected code: none; `41100..41106` remains the sole polled status block
 
 ### Observation (HW-12)
 
@@ -2042,15 +2110,38 @@ Tests: [H-11](LIVE_GATEWAY_TESTS.md#h-11--app-modes-and-41113).
   shortcut direction, if the nibble is consistent on all units and readable
   without errors; this needs a request-budget review before adding a read.
 
+### Controlled mode-map measurement on 2026-12-29
+
+Across all six `M-WRG-II` units (software `2326` and `2584`), `41113` answered
+cleanly on every read during the 2026-12-29 campaign and produced a complete,
+consistent mode-nibble table (`low byte = 0xA9` constant):
+
+| Observed `41113` | High nibble | Active modes observed |
+| --- | ---: | --- |
+| `0x00A9` (`169`) | `0` | OFF (`41100 = 1`) |
+| `0x01A9` (`425`) | `1` | **All** keypad presets: LOW (`3/228`), MED (`3/229`), and HIGH (`3/230`) |
+| `0x02A9` (`681`) | `2` | Intensive / BOOST (`41103..41104 = 3/227`), from Modbus, App, and Keypad (`fw 2326` & `2584`) |
+| `0x09A9` (`2473`) | `9` | Balanced manual (`3/201..203` & raw `3/32..56`), unbalanced (`4/202/204`), extract-only (`4/0/203..207`), supply-only (`4/205/0`), and app programs (`3/231` Interval, `2/224` Temp, `3/226` Night) |
+
+This explains the previously "UNKNOWN" nibble `9` in the APK catalog: firmware
+uses `0x09A9` for all non-preset `41120` manual, unbalanced, directional, and
+program modes. Because `41113` collapses LOW/MED/HIGH into `0x01A9` and all
+manual/unbalanced/program states into `0x09A9`, it is strictly coarser than
+`41100..41106`. Raw traces:
+[hw16-w11-hw12-slave4.txt](measurements/2026-12-29/hw16-w11-hw12-slave4.txt),
+[td11-app-programs-watch.txt](measurements/2026-12-29/td11-app-programs-watch.txt).
+
+**Decision:** Candidate **A/B** — do not poll `41113`; keep `41100..41106` as
+the single authoritative mode-status read.
+
 ---
 
 ## HW-13 — Temporary override status `41103..41105`
 
-Priority: medium
-Status: in progress (app-started BOOST observed on 2026-11-03; keypad and
-other override sources remain untested)
+Priority: high
+Status: in progress (measured 2026-12-29: T-13 180/180 pass, all 3 override sources & TD-16 root cause proven; ready for Candidate B + TD-16 fix)
 Affected code: `mode_codec._mode_status_reports_intensive`,
-`mode_codec.apply_mode_read`, `device/components.ModeStatus`
+`mode_codec.apply_mode_read`, `device/components.ModeStatus`, `modbus_client.clear_intensive`, `write_controller.async_deactivate_intensive`
 
 ### Observation (HW-13)
 
@@ -2136,12 +2227,65 @@ and the extra reads in
 - **C — B plus the external input** as its own read-only state, if its
   override code is distinct and repeatable.
 
+### T-13 benchmark, keypad H-6, and TD-16 root-cause proof on 2026-12-29
+
+1. **T-13 block-read benchmark (`41100:7` vs `41100:3`):** 30 rounds on all
+   six `M-WRG-II` units (slaves `2..7`, software `2326` and `2584`) succeeded
+   **180/180 (100%)** for both blocks, with zero errors and identical
+   `41100..41102` values. Total 30-round latency was `3435.5–3440.3 ms` for
+   `41100×7` (~114.6 ms/request including 100 ms gap) vs. `3533.1–3538.7 ms`
+   for `41100×3` — zero latency penalty for reading all 7 registers
+   `41100..41106`. Trace:
+   [t13-mode-status-benchmark.txt](measurements/2026-12-29/t13-mode-status-benchmark.txt).
+2. **All three intensive triggers produce the identical status block:**
+   - **Modbus-started** (`41123=3, 41124=227, 41132=0`, slaves `5` & `6`):
+     `41100..41106 = [0, 0, 0, 3, 227, 0, 3]`, `41113 = 0x02A9`.
+   - **App-started BOOST** (slave `7`):
+     `41100..41106 = [0, 0, 0, 3, 227, 0, 3]`, `41120..41121 = [0, 0]`,
+     `41123..41124 = [3, 227]`.
+   - **Keypad-started (H-6)** (untouched slave `3`, `41120..41124 = 0x05`):
+     `41100..41106 = [0, 0, 0, 3, 227, 0, 0]`, `41113 = 0x02A9`, `flow = [80, 80]`.
+3. **TD-16 root cause proven across all three sources:**
+   - Calling `clear_intensive()` alone (`41123 = 0`, `41124 = 0`, `41132 = 0`
+     **without** writing `41120..41121`) **silently fails to end intensive**
+     whenever `41120..41121` does not already hold a valid Modbus base mode:
+     - **Slave `6` (`fw 2326`, `41120..41121 = 0x05`, Modbus-started intensive):**
+       `clear_intensive()` left the unit in `[0, 0, 0, 3, 227, 0, 3]`
+       (`80/80 m³/h`) at +2 s and +12 s (reproducing the exact HA mismatch
+       *"expected off, unit reports on"*). Writing `write_preset_mode('low')`
+       (`41123=0, 41124=0, 41120=3, 41121=228, 41132=0`) ended intensive
+       immediately in 2 s. Repeating `intensive` → `clear_intensive()` *after*
+       `41120..41121` held `[3, 228]` then succeeded immediately in 2 s.
+     - **Slave `7` (`fw 2326`, App-started BOOST, `41120..41121 = [0, 0]`):**
+       `clear_intensive()` zeroed `41123..41124` to `[0, 0]` yet the unit stayed
+       in `[0, 0, 0, 3, 227, 0, 3]` (`80/80 m³/h`) at +1 s, +5 s, +11 s.
+       `write_preset_mode('low')` ended it immediately.
+     - **Slave `3` (`fw 2326`, Keypad-started intensive, `41120..41121 = 0x05`):**
+       `clear_intensive()` left `[0, 0, 0, 3, 227, 0, 0]` (`80/80 m³/h`) at
+       +3 s and +13 s. `write_preset_mode('low')` ended it in 3 s
+       (`[3, 228, 0, 0, 0, 0, 0]`, flow `10/10 m³/h` by +13 s).
+     - **Slave `5` (`fw 2584`, `41120..41121 = [3, 228]` already populated):**
+       both `clear_intensive()` and `write_preset_mode('low')` ended intensive
+       in 2 s (`100/100 → 30/30 m³/h`).
+   - Trace:
+     [td16-hw13-override-repro.txt](measurements/2026-12-29/td16-hw13-override-repro.txt).
+4. **App programs do NOT use `41100 = 0`:** live captures on slaves `3` and `6`
+   confirmed that Interval (`3/231`), Temperature (`2/224`), and Summer-Night
+   (`3/226`) report directly in `41100..41101` with `41103..41105 = [0, 0, 0]`.
+   None of the six units has a wired external 230 V input, so external-input
+   override subcodes remain untested and are handled generically by Candidate B.
+
+**Decision:** Implement **Candidate B** (`ModeStatus` expanded to
+`41100..41106` covering both `HW-13` and `TD-11`) **plus** update
+`clear_intensive()` / `async_deactivate_intensive()` to write the known base
+mode (`41120..41122`) alongside `41123=0, 41124=0, 41132=0`.
+
 ---
 
 ## HW-14 — Detecting a silent unit through `40101`
 
 Priority: medium
-Status: open
+Status: in progress (H-14 measured on 2026-12-29/30: exact 1800 s threshold & instant power-on recovery proven; ready for Candidate B/C)
 Affected code: `coordinator` availability (`ROOM_SILENT_AFTER_SECONDS`),
 `read_health.py`, the `rf_comm_status` binary sensor
 
@@ -2195,6 +2339,39 @@ Tests: [H-14](LIVE_GATEWAY_TESTS.md#h-14--silent-unit-and-40101).
   warning in **Data health**, if `40100` proves to be a reliable age.
 - **D — enable RF communication status by default** if B is not adopted, so
   users can at least see the condition.
+
+### H-14 measurement on 2026-12-29/30
+
+Slave `2` (`M-WRG-II`, software `2326`, unbalanced `[4, 202, 204]`,
+`40/20 m³/h`) was physically powered off while a read-only watcher polled
+`40100..40103`, `41020..41021`, `41100..41106`, `41000`, and `41016` across
+all six slaves every 30 s (slaves `3..7` served as a live control group):
+
+- **Control group (`s3..s7`):** across 69 rounds (~34 min), every healthy unit
+  reset `40100` (`rf_last_seen_age_seconds`) roughly every 30 s (all readings
+  `12–30 s` after round 0, `40101 = 0`).
+- **Powered-off slave `2` (`40100` & `40101`):** `40100` climbed strictly
+  linearly by `+30 s` per 30 s (`9 s` at `00:02:01` → `909 s` at `00:17:01` →
+  `1779 s` at `00:31:31` with `40101 = 0`). At **`00:32:01` (`age = 1809 s`)**,
+  `40101` flipped **`0 → 1`** — confirming the exact **`1800 s` (30-minute)**
+  firmware threshold.
+- **Official Meltem app correlation:** the user confirmed the app showed no
+  error throughout `age < 1800 s` (`40101 = 0`) and immediately displayed
+  *"Bitte prüfe die Gateway- und Geräteverbindung"* once `40101` flipped to `1`.
+- **Gateway cache while silent:** even after `40101 = 1` (`age = 1809..1929 s`),
+  the gateway kept answering all unit reads with the frozen pre-power-off cache
+  (`flow = [40, 20]`, `mode = [4, 202, 204, 0, 0, 0, 0]`, `40103 = 0`,
+  `41016 = 0`) and zero timeouts.
+- **Power-on recovery:** upon restoring power (~`00:34:26`), `40101` cleared
+  immediately (`1 → 0`) on the first received radio frame (`00:34:31`,
+  `age = 5 s`). The unit booted into `[3, 202, 0, 0, 0, 0, 0]` (`20/20 m³/h`)
+  rather than its prior unbalanced state and was restored to `[4, 202, 204]`
+  (`40/20 m³/h`) afterwards. Raw trace:
+  [hw14-h14-poweroff-watch.txt](measurements/2026-12-29/hw14-h14-poweroff-watch.txt).
+
+**Decision:** Candidate **B** (or **C**, using `40100` for an earlier Data
+Health warning since healthy units stay ≤ 60 s) is fully backed by hardware
+data.
 
 ---
 
@@ -2273,13 +2450,23 @@ paired unit and, if the person agrees, while it is unplugged from the gateway.
   bridge, but only fits if the gateway's own endpoint does not use them for a
   unit it still reaches.
 
+### T-14 re-check on 2026-12-29
+
+On the Ethernet-connected, cloud-bound `M-WRG-GW` (gateway uptime `12114 s`,
+USB serial closed prior to the check), a read-only TCP connection attempt to
+port `502` on the gateway's LAN address immediately failed with
+`ConnectionRefusedError` (`Errno 61`), reproducing the post-window refusal seen
+on 2026-11-03. Native gateway port `502` therefore remains unreliable on a
+running cloud-connected gateway; dedicated MBAP-to-RTU bridge validation stays
+open.
+
 ---
 
 ## HW-16 — Measured airflow stays unchanged after small target changes
 
 Priority: low
-Status: open (user report 2026-12-27; needs measurement)
-Affected code: none identified; display in `frontend/src/cards/room/room-logic.ts`
+Status: resolved (measured 2026-12-29 — firmware step quantization confirmed; no integration bug)
+Affected code: none; display in `frontend/src/cards/room/room-logic.ts`
 (`computeActualMismatchText()`), measured values from `41020..41021`
 
 ### Observation (HW-16)
@@ -2321,3 +2508,33 @@ writes from `41020/41021`.
   `18` vs. `20`) on other units?
 - How does the card behave when the measured block is stale or failing; is a
   stale measured value visibly marked?
+
+### Low-airflow sweep on 2026-12-29
+
+On slave `4` (`M-WRG-II`, software `2326`), balanced manual targets were swept
+across `10..30 m³/h` in 2 m³/h steps, reading `41100..41106`, `41113`,
+`41020..41021`, and `41016` at +5 s, +20 s, and +40 s per step (`41016 = 0`
+throughout):
+
+| Target (`m³/h`) | Written raw `41121` | Status `41101` (40 s) | Measured `41020..41021` (40 s) | Observation |
+| ---: | ---: | ---: | --- | --- |
+| `20` | `40` | `202` | `[20, 20]` | Normalized to `200 + 2` |
+| `16` | `32` | `32` | `[16, 16]` | Followed accurately (no snap to 10/20) |
+| `18` | `36` | `36` | `[18, 18]` | Followed accurately |
+| `20` | `40` | `202` | `[20, 20]` | Normalized to `202` |
+| `22` | `44` | `44` | `[20, 20]` | Stable `−2 m³/h` firmware quantization |
+| `24` | `48` | `48` | `[24, 24]` | Followed accurately |
+| `26` | `52` | `52` | `[26, 26]` | Followed accurately |
+| `28` | `56` | `56` | `[26, 26]` | Stable `−2 m³/h` firmware quantization |
+| `30` | `60` | `203` | `[30, 30]` | Normalized to `200 + 3` |
+| `20` | `40` | `202` | `[20, 20]` | Normalized to `202` |
+| `10` | `20` | `201` | `[10, 10]` | Normalized to `200 + 1` |
+
+**Conclusion:** the `M-WRG-II` follows fine low-airflow targets down to
+`10 m³/h` (settling in ~15–20 s), but exhibits repeatable `−2 m³/h` fan-speed
+table quantization at specific steps (`22 → 20`, `28 → 26`; consistent with the
+user's `20 → 18` report on another unit). Multiples of 10 are normalized into
+`200 + n` in `41101`, while intermediate values stay in raw `0..200` units.
+This confirms the card's `Ist` mismatch hint is honest hardware feedback rather
+than an integration write bug. Raw trace:
+[hw16-w11-hw12-slave4.txt](measurements/2026-12-29/hw16-w11-hw12-slave4.txt).

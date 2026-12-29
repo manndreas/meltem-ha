@@ -79,12 +79,45 @@ What is not yet justified:
 - assuming that app-visible settings map cleanly onto one flat range of simple
   holding registers
 
-Current project decision as of `2026-04-01`:
+Current project decision as of `2026-12-29`:
 
-- pause deeper local settings reverse engineering for now
-- treat this as a parked research topic, not an active product roadmap item
-- only revisit it if a new register family, payload hint, or vendor-side clue
-  appears
+- **BREAKTHROUGH — Local Modbus RTU access to BOTH the parameter tag protocol
+  and the weekly schedule protocol is confirmed on real hardware (`M-WRG-II`,
+  software `2326` and `2584`) using standard `FC 0x06` + `FC 0x03` only (no
+  `FC 0x10`, no cloud dependency)!**
+- With explicit user authorization for a scoped exception to the `40xxx` rule
+  on slave `3`, live tests established:
+  - **Tag read (`40911` → `40901..40902`):** writing a tag number to `40911`
+    via `FC 0x06` makes `40901..40902` (32-bit low-word-first) return the
+    stored setting on **all 6 units** (including previously cold `0x05` units)
+    in **< 250 ms** (already settled at the first `249 ms` sample, zero stale
+    values). All **27/27 user-facing app tags** (intensive flow/duration `11..12`,
+    keypad LOW/MED/HIGH & key 4 `13..15, 44..45`, cross-air `42..43, 46..47`,
+    2-sensor VOC/CO2 `151..154`, standby `7..10`, filter buzzer `76`, interval
+    `66..69`, temperature program `65, 81, 82`) read cleanly with `41016 = 0`.
+  - **Tag write (`40949..40952` → `40954`):** writing `[tag, 0, val_lo, val_hi]`
+    via four individual `FC 0x06` writes persisted cleanly with `40954 = 2`,
+    verified physically on slave `3` (`fw 2326`):
+    - Tag `12` (intensive duration) `30 → 15 min` (read back `15`; separately
+      setting `15 → 1 min` on slave `4` physically shortened the unit's
+      intensive run-on timer to ~63 s before restoring `15 min`).
+    - Tag `13` (keypad LOW) `20 → 10 m³/h` physically lowered measured airflow
+      from `[20, 20]` to `[10, 10]` within 2.5 s while staying in `[3, 228]`.
+  - **Weekly schedule CRUD (`49000..49002`, `49011..49017`, `41126`):** all
+    four `49000` operations (`READ = 0`, `EDIT = 1`, `DELETE = 2`, `ADD = 4`)
+    plus schedule enable/disable (`41126 = 1/3` + `41132 = 0`) succeeded via
+    `FC 0x06` on slave `3` (`49001 = 3` finished, `49002 = 0` OK / `1` empty).
+  - **Safety boundary:** service/calibration/NVM/factory-reset/RF-disable tags
+    remain **strictly forbidden** — any integration feature MUST enforce a
+    strict allowlist of verified user-facing tags only.
+- **Next step:** promoted out of exploratory RE into concrete product ideas
+  [IDEAS.md #36](IDEAS.md#36-full-local-device-settings-via-the-4091140949-tag-protocol)
+  and
+  [IDEAS.md #37](IDEAS.md#37-local-app-programs-and-weekly-schedule-parity-41120--41126--490xx).
+  Raw sanitized traces:
+  [tags-409xx-w9-hw1-programs.txt](measurements/2026-12-29/tags-409xx-w9-hw1-programs.txt)
+  and
+  [schedule-490xx-crud-slave3.txt](measurements/2026-12-29/schedule-490xx-crud-slave3.txt).
 
 ## Measurement log
 
@@ -630,21 +663,13 @@ Stop pursuing a family for now if:
 The point is to find a stable local write model, not to spend unlimited time
 on speculative search.
 
-Current status after the app-setting A-B-A runs:
+Current status after the 2026-12-29 local tag & schedule breakthrough:
 
-- local persistence is well supported, but a directly usable local write
-  sequence for app-side defaults is still missing
-- the 2026-10-09 run-on-time A-B-A test still found no direct setting field;
-  only shadow/meta drift was observed
-- the 2026-11-03 app-only A-B-A tests for LOW, MED, intensive airflow/duration,
-  and extract/supply shortcuts made `40901` follow the last saved value, then
-  its restore; tests after LOW started with the previous setting's restored
-  value. Expanded known-island snapshots found no direct per-setting register;
-  only shadow/meta words, RF readings, and temperature values changed
-- the exhaustive MED A-B-A scan showed one initially correlated address,
-  `59001`, but targeted rereads at MED 40 did not change it from `4482`; no
-  setting register is confirmed by the broad scan
-- the vendor Modbus table does not document keypad-default writes; no
-  `40xxx` write was attempted
-- further progress needs a documented local write sequence or a separately
-  reviewed change to the live-test safety rules, not an unverified blind write
+- The local Modbus RTU write paths for both user-facing app settings
+  (`40911`/`40901..40902`/`40949..40952`/`40954`) and weekly schedules
+  (`49000..49002`/`49011..49017`/`41126`) are now proven on `M-WRG-II`
+  (`fw 2326` and `fw 2584`) using standard `FC 0x06` + `FC 0x03`.
+- Remaining open RE scope is limited to `M-WRG-S` verification (hardware not on
+  hand) and keeping service/calibration tags strictly excluded. Productization
+  is tracked in [IDEAS.md #36](IDEAS.md#36-full-local-device-settings-via-the-4091140949-tag-protocol)
+  and [IDEAS.md #37](IDEAS.md#37-local-app-programs-and-weekly-schedule-parity-41120--41126--490xx).
