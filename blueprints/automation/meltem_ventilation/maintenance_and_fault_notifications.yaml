@@ -1,0 +1,184 @@
+blueprint:
+  name: "Meltem: Filter, fault, and offline notifications"
+  description: >-
+    Send notifications when a Meltem unit reports a filter change due, an
+    optional DIN 1946-6 half-year filter check reminder, a device fault or
+    data-health problem, or goes offline past a configurable grace period.
+
+    Custom notification actions can use the variables `alert_title`,
+    `alert_message`, `alert_category` (`filter_due`, `filter_check`, `problem`,
+    or `offline`), `unit_name`, and `trigger_entity_id`.
+  domain: automation
+  author: Meltem Modbus
+  homeassistant:
+    min_version: "2026.12.3"
+  source_url: https://github.com/manndreas/meltem-ha/blob/main/blueprints/automation/meltem_ventilation/maintenance_and_fault_notifications.yaml
+  input:
+    filter_due_target:
+      name: Filter change due units
+      description: >-
+        Meltem devices, areas, floors, labels, or Filter change due entities to
+        watch using the native `meltem_ventilation.filter_change_due` trigger.
+      selector:
+        target:
+          entity:
+            - integration: meltem_ventilation
+              domain: binary_sensor
+              device_class: problem
+    problem_sensors:
+      name: Error and data-health sensors (optional)
+      description: >-
+        Unit Error status, Data health, Device fault, or RF communication
+        status binary sensors. Leave Filter change due entities out of this
+        list since they are already handled above.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: meltem_ventilation
+              domain: binary_sensor
+              device_class: problem
+    connectivity_sensors:
+      name: Offline / connectivity sensors (optional)
+      description: >-
+        Unit or gateway Connectivity binary sensors to monitor for extended
+        outages.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: meltem_ventilation
+              domain: binary_sensor
+              device_class: connectivity
+    problem_delay:
+      name: Problem grace period
+      description: >-
+        How long a fault or data-health sensor must stay active before
+        notifying, filtering out brief transient glitches.
+      default:
+        minutes: 5
+      selector:
+        duration:
+    offline_delay:
+      name: Offline grace period
+      description: >-
+        How long a unit or gateway connectivity sensor must stay disconnected
+        before notifying.
+      default:
+        minutes: 10
+      selector:
+        duration:
+    enable_persistent_notification:
+      name: Create Home Assistant persistent notification
+      description: >-
+        Show the alert in Home Assistant's Notifications sidebar panel.
+      default: true
+      selector:
+        boolean:
+    notify_actions:
+      name: Notification actions (optional)
+      description: >-
+        Optional additional actions such as `notify.mobile_app_*`. Templates
+        may reference `{{ alert_title }}`, `{{ alert_message }}`,
+        `{{ alert_category }}`, `{{ unit_name }}`, and
+        `{{ trigger_entity_id }}`.
+      default: []
+      selector:
+        action: {}
+    advanced:
+      name: Advanced options
+      icon: mdi:tune
+      collapsed: true
+      input:
+        filter_check_sensors:
+          name: Half-year filter check sensors (optional)
+          description: >-
+            Optional `Filter check recommended` binary sensors (disabled by
+            default; enable them on each unit before selecting).
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - integration: meltem_ventilation
+                  domain: binary_sensor
+
+mode: queued
+max: 10
+max_exceeded: silent
+
+variables:
+  enable_persistent_notification: !input enable_persistent_notification
+  notify_actions: !input notify_actions
+
+triggers:
+  - trigger: meltem_ventilation.filter_change_due
+    id: filter_due
+    target: !input filter_due_target
+    options:
+      behavior: each
+      for: "00:00:00"
+  - trigger: state
+    id: filter_check
+    entity_id: !input filter_check_sensors
+    to: "on"
+  - trigger: state
+    id: problem
+    entity_id: !input problem_sensors
+    to: "on"
+    for: !input problem_delay
+  - trigger: state
+    id: offline
+    entity_id: !input connectivity_sensors
+    to: "off"
+    for: !input offline_delay
+
+conditions: []
+
+actions:
+  - variables:
+      trigger_entity_id: "{{ trigger.entity_id }}"
+      alert_category: "{{ trigger.id }}"
+      unit_name: >-
+        {{ device_attr(trigger.entity_id, 'name_by_user')
+           or device_attr(trigger.entity_id, 'name')
+           or state_attr(trigger.entity_id, 'friendly_name')
+           or trigger.entity_id }}
+      sensor_name: "{{ state_attr(trigger.entity_id, 'friendly_name') or trigger.entity_id }}"
+      alert_title: >-
+        {% if trigger.id == 'filter_due' %}
+          Meltem filter change due: {{ unit_name }}
+        {% elif trigger.id == 'filter_check' %}
+          Meltem filter check recommended: {{ unit_name }}
+        {% elif trigger.id == 'offline' %}
+          Meltem unit offline: {{ unit_name }}
+        {% else %}
+          Meltem fault or health alert: {{ unit_name }}
+        {% endif %}
+      alert_message: >-
+        {% if trigger.id == 'filter_due' %}
+          Filter change is due for {{ unit_name }}. Replace both outdoor and extract disposable filter cartridges and reset the timer on the unit.
+        {% elif trigger.id == 'filter_check' %}
+          Half-year filter inspection recommended for {{ unit_name }} (DIN 1946-6). Inspect both cartridges and replace if soiled, then mark checked in the Filter maintenance card.
+        {% elif trigger.id == 'offline' %}
+          {{ unit_name }} ({{ sensor_name }}) has been disconnected past the configured grace period. Check power, RF link, and gateway health.
+        {% else %}
+          {{ sensor_name }} on {{ unit_name }} has reported a problem past the configured grace period. Check the Meltem System Health view or download diagnostics.
+        {% endif %}
+
+  - if:
+      - condition: template
+        value_template: "{{ enable_persistent_notification }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          title: "{{ alert_title }}"
+          message: "{{ alert_message }}"
+          notification_id: "meltem_{{ alert_category }}_{{ trigger_entity_id | replace('.', '_') }}"
+
+  - if:
+      - condition: template
+        value_template: "{{ notify_actions | length > 0 }}"
+    then: !input notify_actions

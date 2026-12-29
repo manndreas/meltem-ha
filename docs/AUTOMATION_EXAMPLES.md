@@ -1,4 +1,33 @@
-# Automation examples
+# Automation examples and blueprints
+
+## Ready-to-import automation blueprints
+
+Four tested Home Assistant automation blueprints live under
+[`blueprints/automation/meltem_ventilation/`](../blueprints/automation/meltem_ventilation/)
+and can be imported directly via **My Home Assistant**:
+
+| Blueprint | What it does | Key defaults | Import |
+| --- | --- | --- | --- |
+| [Bathroom humidity boost](../blueprints/automation/meltem_ventilation/bathroom_humidity_boost.yaml) | Boosts one or more units when humidity (unit sensor or external HA sensor) stays above the high threshold and restores once humidity drops below the hysteresis reset threshold or the safety timeout expires. Optional **Intensive ventilation** switch or custom restore actions under **Advanced**. | High `65 %` (`1 min`), reset `55 %` (`5 min`), max `45 min`, boost `80 m³/h`, restore `30 m³/h` | [![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmanndreas%2Fmeltem-ha%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fmeltem_ventilation%2Fbathroom_humidity_boost.yaml) |
+| [Pause ventilation when window opens](../blueprints/automation/meltem_ventilation/window_open_pause.yaml) | Turns off or lowers a room unit after one or more window/door sensors stay open past a grace delay, and restores ventilation once **all** selected openings are closed again. Optional custom restore actions under **Advanced**. | Open delay `30 s`, close delay `30 s`, open `0 m³/h`, restore `30 m³/h` | [![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmanndreas%2Fmeltem-ha%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fmeltem_ventilation%2Fwindow_open_pause.yaml) |
+| [Away and vacation mode](../blueprints/automation/meltem_ventilation/away_mode.yaml) | Switches targeted units to a low away airflow (or off) when `zone.home` reaches `0`, a `person` leaves `home`, or an `input_boolean` turns `on`, and restores normal ventilation on return. Survives Home Assistant restarts and ignores `unknown`/`unavailable` states. | Departure `15 min`, return `1 min`, away `15 m³/h`, home `30 m³/h` | [![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmanndreas%2Fmeltem-ha%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fmeltem_ventilation%2Faway_mode.yaml) |
+| [Filter, fault, and offline notifications](../blueprints/automation/meltem_ventilation/maintenance_and_fault_notifications.yaml) | Alerts via Home Assistant persistent notifications and/or custom notification actions (`notify.mobile_app_*`, etc.) when **Filter change due** triggers, an optional **Filter check recommended** sensor activates, an error/data-health sensor stays active, or a unit/gateway goes offline. | Problem delay `5 min`, offline delay `10 min`, persistent notifications on | [![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmanndreas%2Fmeltem-ha%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fmeltem_ventilation%2Fmaintenance_and_fault_notifications.yaml) |
+
+> [!TIP]
+> **Gateway pacing and debounce advice:** The `M-WRG-GW` gateway relays commands
+> over an 868.3 MHz radio link where each unit write takes roughly `1.5 s`
+> sequentially. Keep the debounce and grace delays (`30 s` for window contacts,
+> `1–5 min` for humidity, `15 min` for departures), prefer a single
+> `meltem_ventilation.set_airflow` target over separate supply/extract fan
+> calls, and avoid stacking multiple competing automations on the same unit.
+>
+> For custom notification actions in the notifications blueprint, templates can
+> reference `{{ alert_title }}`, `{{ alert_message }}`, `{{ alert_category }}`,
+> `{{ unit_name }}`, and `{{ trigger_entity_id }}`.
+
+---
+
+## Manual YAML examples
 
 Replace example entity and device IDs with the IDs from your Home Assistant instance.
 

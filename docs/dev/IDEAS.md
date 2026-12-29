@@ -41,7 +41,6 @@ and exploratory concepts.
 | Prio | ID | Area | Topic | Effort | Risk | Depends on / Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | **P2** | **#16** | House / Cross-vent | Cross-ventilation favorites: HA server-side `Store` sync across devices + YAML preset unification *(Stage 1 browser-local dropdown shipped)* | `M` | `Low`–`Medium` | Stage 1 shipped in Material 3 redesign; Stage 2 open; links `#10` (4) |
-| **P2** | **#19** | Automation / Docs | Ship Home Assistant automation blueprints (bathroom humidity boost, away mode, filter/fault notifications, window open → room off) | `S`–`M` | `Low` | proposal 2026-12-28; uses existing services/triggers; low-risk stepping stone before `#14` / `#3` |
 | **P2** | **#35** | Safety / Fire | Smoke detector coupling: a bound HA smoke/heat detector switches all units off (latched, with notification) | `S`–`M` | `Medium` | proposal 2026-12-28; hardware input `O/EGG-AUS` exists but is optional and not Modbus-visible; links `#10` (fireplace guard); kraut-control `#66` |
 | **P3** | **#20** | Frontend / HA fit | Tile card features: quick controls (presets, airflow) inside HA's native tile card | `M` | `Low` | proposal 2026-12-28; deferred post-`TD-12`; `<mv-airflow-slider>` kept decoupled in M3 redesign |
 | **P3** | **#23** | Scenes | Away mode with snapshot/restore of all units | `M` | `Medium` | proposal 2026-12-28; check `scene.create` snapshots first; overlaps `#10` |
@@ -554,36 +553,6 @@ and exploratory concepts.
   - Should unbalanced server-side favorites (`balance_airflow: false`) require
     a one-tap confirmation when launched from the House card dropdown?
 
-### 19. Ship Home Assistant automation blueprints
-
-- **Priority:** `P2` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open (proposal 2026-12-28)
-- **Idea:**
-  - Ship a few ready-made blueprints (`blueprints/automation/meltem_ventilation/`,
-    importable via "My Home Assistant" links from the README) on top of the
-    existing services, triggers, and conditions:
-    - **Bathroom humidity boost:** humidity rise or threshold (unit sensor or
-      any external HA sensor) → higher level or intensive for N minutes →
-      back to the previous mode.
-    - **Away / vacation:** person/zone or input_boolean → all units `Low`
-      (or off) → restore on return (simple variant of `#23`).
-    - **Notifications:** filter change due, unit offline/silent, error status
-      → notify service of choice.
-    - **Window open → room off:** window/door contact → room unit off after a
-      delay, restore when closed.
-- **Assessment (score `A-`):**
-  - Pros: high user value for little code; no new autonomous logic inside the
-    integration (the user owns the automation); covers the most common
-    requests and serves as a low-risk stepping stone before `#14` / `#3`;
-    good documentation material.
-  - Cons / risks: blueprints are public API (input names must stay stable);
-    each needs a short test (blueprint schema validation in CI); write
-    bursts on the radio link if users combine many automations (document
-    sensible delays, `HW-2`).
-- **Open questions:**
-  - Which three to start with?
-  - Repository location and validation (`hass --script check_config` or a
-    schema test)?
-
 ### 20. Tile card features for Meltem units
 
 - **Priority:** `P3` · **Effort:** `M` · **Risk:** `Low` · **Status:** open, deferred post-`TD-12` (2026-12-28 redesign decision)
@@ -625,7 +594,7 @@ and exploratory concepts.
   - Cons / risks: custom integrations cannot ship sentences to the default
     agent the same way core does; options are registered intents plus
     documented custom sentences (`config/custom_sentences/`), or sentence
-    triggers in blueprints (`#19`). Needs a German and English sentence set.
+    triggers in automation blueprints (`blueprints/automation/meltem_ventilation/`). Needs a German and English sentence set.
 - **Next step:** check the current mechanism for integration-provided
   intents/sentences, then decide between built-in support and documented
   examples.
@@ -642,7 +611,7 @@ and exploratory concepts.
     unbalanced custom values by hand is tedious.
   - Cons / risks: first check whether HA's `scene.create` with
     `snapshot_entities` already restores the directional fan and mode
-    entities correctly (reproduce state); if yes, a blueprint (`#19`) or
+    entities correctly (reproduce state); if yes, an automation blueprint (extending `away_mode.yaml`) or
     documentation may be enough. A built-in version needs persistent storage
     and burst-safe restore writes across all units (`HW-2`); overlaps the
     timed scenes in `#10`.
@@ -809,8 +778,8 @@ and exploratory concepts.
     the radio link (sequence it, confirm each unit, retry, `HW-2`); false
     alarms (steam, cooking) stop ventilation until acknowledged, so the
     acknowledgement must be easy; active cross-ventilation and automations
-    (`#10`, `#14`, blueprints `#19`) must not restart units while latched.
+    (`#10`, `#14`, and the shipped automation blueprints) must not restart units while latched.
 - **Open questions:**
   - Latched until acknowledged, or auto-release after the alarm clears?
-  - Also offer it as a blueprint (`#19`) first, before a built-in option?
+  - Also offer it as an automation blueprint first, before a built-in option?
   - Per floor/zone (`#9`) or always the whole dwelling?

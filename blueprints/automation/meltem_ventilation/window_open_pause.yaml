@@ -1,0 +1,154 @@
+blueprint:
+  name: "Meltem: Pause ventilation when window opens"
+  description: >-
+    Turn off or lower a room's Meltem ventilation unit when one or more window
+    or door sensors stay open past a grace period, and restore airflow once all
+    selected openings are closed again.
+
+    Uses debounce delays and `mode: single` so brief door or window openings do
+    not send unnecessary Modbus writes over the 868.3 MHz gateway link.
+  domain: automation
+  author: Meltem Modbus
+  homeassistant:
+    min_version: "2026.12.3"
+  source_url: https://github.com/manndreas/meltem-ha/blob/main/blueprints/automation/meltem_ventilation/window_open_pause.yaml
+  input:
+    window_sensors:
+      name: Window or door sensor(s)
+      description: >-
+        One or more contact sensors for the room. Ventilation pauses when any
+        selected sensor stays open and only restores after all of them are
+        closed.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: binary_sensor
+              device_class: window
+            - domain: binary_sensor
+              device_class: door
+            - domain: binary_sensor
+              device_class: opening
+    target_units:
+      name: Meltem ventilation unit(s)
+      description: >-
+        Meltem unit, area, floor, label, or fan entity in the affected room.
+      selector:
+        target:
+          entity:
+            - integration: meltem_ventilation
+              domain: fan
+    open_delay:
+      name: Delay before pausing
+      description: >-
+        Grace period after opening before pausing ventilation, preventing bus
+        writes on brief openings.
+      default:
+        seconds: 30
+      selector:
+        duration:
+    close_delay:
+      name: Delay before restoring
+      description: >-
+        Wait time after all selected windows and doors are closed before
+        restoring ventilation.
+      default:
+        seconds: 30
+      selector:
+        duration:
+    open_airflow:
+      name: Airflow while open
+      description: >-
+        Balanced supply and extract airflow in m³/h while a window or door is
+        open (`0` switches the unit off).
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          unit_of_measurement: "m³/h"
+    restore_airflow:
+      name: Restore airflow
+      description: >-
+        Balanced supply and extract airflow in m³/h to restore once all
+        selected windows and doors are closed (ignored when custom restore
+        actions are configured under Advanced).
+      default: 30
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          unit_of_measurement: "m³/h"
+    advanced:
+      name: Advanced options
+      icon: mdi:tune
+      collapsed: true
+      input:
+        custom_restore_actions:
+          name: Custom restore actions (optional)
+          description: >-
+            Optional actions to run when restoring ventilation instead of
+            setting Restore airflow (for example restoring a quick mode or
+            sensor control mode).
+          default: []
+          selector:
+            action: {}
+
+mode: single
+max_exceeded: silent
+
+variables:
+  window_sensors: !input window_sensors
+  open_airflow: !input open_airflow
+  restore_airflow: !input restore_airflow
+  custom_restore_actions: !input custom_restore_actions
+
+triggers:
+  - trigger: state
+    entity_id: !input window_sensors
+    to: "on"
+    for: !input open_delay
+
+conditions: []
+
+actions:
+  - alias: Pause or lower ventilation while window is open
+    action: meltem_ventilation.set_airflow
+    target: !input target_units
+    data:
+      supply_airflow: "{{ open_airflow | int }}"
+      extract_airflow: "{{ open_airflow | int }}"
+
+  - alias: Wait until all selected windows and doors remain closed
+    repeat:
+      sequence:
+        - if:
+            - condition: template
+              value_template: >-
+                {{ expand(window_sensors) | selectattr('state', 'eq', 'on') | list | count > 0 }}
+          then:
+            - wait_for_trigger:
+                - trigger: template
+                  value_template: >-
+                    {{ expand(window_sensors) | selectattr('state', 'eq', 'on') | list | count == 0 }}
+                  for: !input close_delay
+          else:
+            - delay: !input close_delay
+      until:
+        - condition: template
+          value_template: >-
+            {{ expand(window_sensors) | selectattr('state', 'eq', 'on') | list | count == 0 }}
+
+  - alias: Restore ventilation after closing
+    if:
+      - condition: template
+        value_template: "{{ custom_restore_actions | length > 0 }}"
+    then: !input custom_restore_actions
+    else:
+      - action: meltem_ventilation.set_airflow
+        target: !input target_units
+        data:
+          supply_airflow: "{{ restore_airflow | int }}"
+          extract_airflow: "{{ restore_airflow | int }}"

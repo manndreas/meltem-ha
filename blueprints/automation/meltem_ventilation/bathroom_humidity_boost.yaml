@@ -1,0 +1,212 @@
+blueprint:
+  name: "Meltem: Bathroom humidity boost"
+  description: >-
+    Boost one or more Meltem ventilation units when humidity stays above a high
+    threshold (using either the unit's extract-air humidity sensor or any
+    external Home Assistant humidity sensor), and restore normal airflow once
+    humidity drops below a hysteresis reset threshold or the maximum boost
+    duration expires.
+
+    Uses debounce delays and `mode: single` to avoid repeated Modbus writes on
+    the 868.3 MHz gateway radio link.
+  domain: automation
+  author: Meltem Modbus
+  homeassistant:
+    min_version: "2026.12.3"
+  source_url: https://github.com/manndreas/meltem-ha/blob/main/blueprints/automation/meltem_ventilation/bathroom_humidity_boost.yaml
+  input:
+    humidity_sensor:
+      name: Humidity sensor
+      description: >-
+        Relative humidity sensor to monitor (Meltem extract-air humidity sensor
+        or any external Home Assistant humidity sensor).
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: humidity
+    target_units:
+      name: Meltem ventilation unit(s)
+      description: >-
+        Meltem unit, area, floor, label, or fan entity to boost via atomic
+        `meltem_ventilation.set_airflow` writes.
+      selector:
+        target:
+          entity:
+            - integration: meltem_ventilation
+              domain: fan
+    humidity_high_threshold:
+      name: High humidity threshold
+      description: Start boosting when humidity stays above this percentage.
+      default: 65
+      selector:
+        number:
+          min: 30
+          max: 95
+          step: 1
+          unit_of_measurement: "%"
+    humidity_low_threshold:
+      name: Reset humidity threshold
+      description: >-
+        End boosting once humidity stays below this percentage. Keep this below
+        the high threshold (hysteresis) to prevent rapid cycling.
+      default: 55
+      selector:
+        number:
+          min: 20
+          max: 90
+          step: 1
+          unit_of_measurement: "%"
+    above_duration:
+      name: Trigger debounce delay
+      description: >-
+        How long humidity must stay above the high threshold before boosting.
+      default:
+        minutes: 1
+      selector:
+        duration:
+    below_duration:
+      name: Run-on delay after humidity drops
+      description: >-
+        How long humidity must stay below the reset threshold before restoring
+        normal ventilation.
+      default:
+        minutes: 5
+      selector:
+        duration:
+    max_boost_duration:
+      name: Maximum boost duration
+      description: >-
+        Safety timeout after which normal ventilation is restored even if
+        humidity has not dropped below the reset threshold.
+      default:
+        minutes: 45
+      selector:
+        duration:
+    boost_airflow:
+      name: Boost airflow
+      description: >-
+        Balanced supply and extract airflow in m³/h during the boost (ignored
+        when an Intensive ventilation switch is configured under Advanced).
+      default: 80
+      selector:
+        number:
+          min: 10
+          max: 100
+          step: 1
+          unit_of_measurement: "m³/h"
+    restore_airflow:
+      name: Restore airflow
+      description: >-
+        Balanced supply and extract airflow in m³/h to restore after the boost
+        (ignored when an Intensive ventilation switch or custom restore actions
+        are configured under Advanced).
+      default: 30
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          unit_of_measurement: "m³/h"
+    advanced:
+      name: Advanced options
+      icon: mdi:tune
+      collapsed: true
+      input:
+        intensive_switch:
+          name: Intensive ventilation switch (optional)
+          description: >-
+            Optional: select the unit's Intensive ventilation switch (not the
+            Link supply and extract air switch) to use the unit's built-in
+            intensive override instead of writing a fixed boost airflow. Turning
+            the switch off returns to the unit's underlying mode.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - integration: meltem_ventilation
+                  domain: switch
+        custom_restore_actions:
+          name: Custom restore actions (optional)
+          description: >-
+            Optional actions to run when the boost ends instead of setting
+            Restore airflow (for example restoring a quick mode or sensor
+            control mode).
+          default: []
+          selector:
+            action: {}
+
+mode: single
+max_exceeded: silent
+
+variables:
+  humidity_sensor: !input humidity_sensor
+  humidity_low_threshold: !input humidity_low_threshold
+  boost_airflow: !input boost_airflow
+  restore_airflow: !input restore_airflow
+  intensive_switch: !input intensive_switch
+  custom_restore_actions: !input custom_restore_actions
+
+triggers:
+  - trigger: numeric_state
+    entity_id: !input humidity_sensor
+    above: !input humidity_high_threshold
+    for: !input above_duration
+
+conditions: []
+
+actions:
+  - alias: Start humidity boost
+    if:
+      - condition: template
+        value_template: "{{ intensive_switch | string | trim | length > 0 }}"
+    then:
+      - action: switch.turn_on
+        target:
+          entity_id: "{{ intensive_switch }}"
+    else:
+      - action: meltem_ventilation.set_airflow
+        target: !input target_units
+        data:
+          supply_airflow: "{{ boost_airflow | int }}"
+          extract_airflow: "{{ boost_airflow | int }}"
+
+  - alias: Wait for humidity to drop below reset threshold or safety timeout
+    if:
+      - condition: template
+        value_template: >-
+          {{ states(humidity_sensor) | float(humidity_low_threshold | float) >= (humidity_low_threshold | float) }}
+    then:
+      - wait_for_trigger:
+          - trigger: numeric_state
+            entity_id: !input humidity_sensor
+            below: !input humidity_low_threshold
+            for: !input below_duration
+        timeout: !input max_boost_duration
+        continue_on_timeout: true
+    else:
+      - delay: !input below_duration
+
+  - alias: Restore ventilation after boost
+    choose:
+      - conditions:
+          - condition: template
+            value_template: "{{ intensive_switch | string | trim | length > 0 }}"
+        sequence:
+          - action: switch.turn_off
+            target:
+              entity_id: "{{ intensive_switch }}"
+          - if:
+              - condition: template
+                value_template: "{{ custom_restore_actions | length > 0 }}"
+            then: !input custom_restore_actions
+      - conditions:
+          - condition: template
+            value_template: "{{ custom_restore_actions | length > 0 }}"
+        sequence: !input custom_restore_actions
+    default:
+      - action: meltem_ventilation.set_airflow
+        target: !input target_units
+        data:
+          supply_airflow: "{{ restore_airflow | int }}"
+          extract_airflow: "{{ restore_airflow | int }}"

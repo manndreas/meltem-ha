@@ -83,6 +83,15 @@ class TestCheckChangedAndHygiene:
             "frontend_browser": False,
             "docs": False,
         }
+        assert check_changed.classify_changes(
+            ["blueprints/automation/meltem_ventilation/away_mode.yaml"]
+        ) == {
+            "ha_meta": False,
+            "python": True,
+            "frontend": False,
+            "frontend_browser": False,
+            "docs": False,
+        }
         assert check_changed.classify_changes(["tools/generate_ws_types.py"]) == {
             "ha_meta": False,
             "python": True,

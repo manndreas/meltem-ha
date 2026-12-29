@@ -23,7 +23,7 @@ _GLOBAL_RE: Final = re.compile(
 )
 _HA_META_RE: Final = re.compile(r"^(custom_components/|hacs\.json$|README\.md$)")
 _PYTHON_RE: Final = re.compile(
-    r"^(custom_components/|tests/|tools/|\.github/.*\.ya?ml$|hacs\.json$|CHANGELOG\.md$)"
+    r"^(blueprints/|custom_components/|tests/|tools/|\.github/.*\.ya?ml$|hacs\.json$|CHANGELOG\.md$)"
 )
 _FRONTEND_RE: Final = re.compile(
     r"^(frontend/|vitest\.(?:browser\.)?config\.ts$|biome\.json$|tsconfig\.json$|"
