@@ -1,6 +1,3 @@
-import { existsSync, readdirSync } from "node:fs";
-import { resolve } from "node:path";
-
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
 import type { BrowserCommand } from "vitest/node";
@@ -8,14 +5,7 @@ import type { BrowserCommand } from "vitest/node";
 type ReducedMotionMode = "reduce" | "no-preference" | null;
 
 const VISUAL_REGRESSION_TEST = "frontend/tests/browser/visual_regression.browser.test.ts";
-const VISUAL_BASELINES_DIR = resolve(
-  import.meta.dirname,
-  "frontend/tests/browser/__screenshots__/visual_regression.browser.test.ts",
-);
 const updatingSnapshots = process.argv.includes("--update") || process.argv.includes("-u");
-const hasPlatformVisualBaselines =
-  existsSync(VISUAL_BASELINES_DIR) &&
-  readdirSync(VISUAL_BASELINES_DIR).some((file) => file.endsWith(`-${process.platform}.png`));
 
 function isReducedMotionMode(value: unknown): value is ReducedMotionMode {
   return value === "reduce" || value === "no-preference" || value === null;
@@ -40,7 +30,8 @@ export default defineConfig({
   test: {
     testTimeout: 15000,
     include: ["frontend/tests/browser/**/*.browser.test.ts"],
-    exclude: updatingSnapshots || hasPlatformVisualBaselines ? [] : [VISUAL_REGRESSION_TEST],
+    // Canonical baselines are Linux-only; fail closed on Linux and skip elsewhere unless updating.
+    exclude: process.platform === "linux" || updatingSnapshots ? [] : [VISUAL_REGRESSION_TEST],
     browser: {
       enabled: true,
       headless: true,
