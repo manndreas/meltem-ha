@@ -760,7 +760,7 @@ async def test_mbap_bridge_single_client_reconnects_cleanly_after_rtu_error(
         bridge = MbapRtuTcpMockBridge(
             "127.0.0.1",
             rtu_port,
-            backend_timeout=0.05 if fault == "timeout" else 1.0,
+            backend_timeout=0.25 if fault == "timeout" else 2.0,
             single_client=True,
             bridge_exceptions=True,
             gateway=gateway if pass_gateway else None,
@@ -831,31 +831,106 @@ async def test_mbap_bridge_single_client_retries_rejected_reconnect_without_gate
         assert attempts == 3
 
 
+@pytest.mark.parametrize(
+    "release_before_retry",
+    [True, False],
+    ids=["idle-before-retry", "frees-on-rejected-retry"],
+)
 async def test_mbap_bridge_single_client_recovers_when_gateway_idle_wait_times_out(
-    socket_enabled: None,
+    socket_enabled: None, release_before_retry: bool
 ) -> None:
-    gateway = RtuTcpMockGateway({2: "ii_f"}, single_client=True, response_delay=0.12)
-    async with _running_gateway(gateway) as rtu_port:
-        bridge = MbapRtuTcpMockBridge(
-            "127.0.0.1",
-            rtu_port,
-            backend_timeout=0.04,
-            single_client=True,
-            bridge_exceptions=True,
-            gateway=gateway,
-        )
-        async with (
-            _running_mbap_bridge(bridge) as mbap_port,
-            _tcp_client(mbap_port) as (reader, writer),
-        ):
-            await _send(writer, _mbap_read_request(1, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
-            assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (1, b"\x83\x0b")
+    gateway = RtuTcpMockGateway({2: "ii_f"}, single_client=True)
+    handler_entered = asyncio.Event()
+    release_handler = asyncio.Event()
+    rejected_reconnect = asyncio.Event()
+    real_handle_client = gateway._handle_client
+    real_send_reply = gateway._send_reply
 
-            # Once the delayed handler finishes and frees the single-client slot, reads recover.
-            gateway.set_delay(0.0)
-            await asyncio.wait_for(gateway.wait_until_idle(), 2)
-            await _send(writer, _mbap_read_request(2, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
-            assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (2, _HUMIDITY_PDU)
+    async def _observe_single_client_rejection(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        was_busy = gateway._active_clients > 0
+        await real_handle_client(reader, writer)
+        if was_busy:
+            rejected_reconnect.set()
+            release_handler.set()
+
+    async def _hold_first_reply(
+        writer: asyncio.StreamWriter,
+        response: bytes,
+        *,
+        fault: str | None,
+        late_reply: bytes | None,
+    ) -> bytes | None:
+        if not handler_entered.is_set():
+            handler_entered.set()
+            await release_handler.wait()
+        return await real_send_reply(writer, response, fault=fault, late_reply=late_reply)
+
+    with (
+        patch.object(gateway, "_handle_client", side_effect=_observe_single_client_rejection),
+        patch.object(gateway, "_send_reply", side_effect=_hold_first_reply),
+    ):
+        async with _running_gateway(gateway) as rtu_port:
+            bridge = MbapRtuTcpMockBridge(
+                "127.0.0.1",
+                rtu_port,
+                backend_timeout=2.0,
+                single_client=True,
+                bridge_exceptions=True,
+                gateway=gateway,
+            )
+            real_read_rtu_response = bridge._read_rtu_response
+            timed_out_first = False
+
+            async def _timeout_first_exchange_once_gateway_blocked(
+                reader: asyncio.StreamReader, unit_id: int, request_function: int
+            ) -> bytes:
+                nonlocal timed_out_first
+                if not timed_out_first:
+                    timed_out_first = True
+                    await handler_entered.wait()
+                    # Shorten backend_timeout only for the imminent _close_backend
+                    # idle-wait check, which deterministically times out while the
+                    # gateway handler stays blocked on release_handler.
+                    bridge.backend_timeout = 0.02
+                    raise TimeoutError
+                return await real_read_rtu_response(reader, unit_id, request_function)
+
+            with patch.object(
+                bridge,
+                "_read_rtu_response",
+                side_effect=_timeout_first_exchange_once_gateway_blocked,
+            ):
+                async with (
+                    _running_mbap_bridge(bridge) as mbap_port,
+                    _tcp_client(mbap_port) as (reader, writer),
+                ):
+                    try:
+                        await _send(writer, _mbap_read_request(1, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
+                        assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (
+                            1,
+                            b"\x83\x0b",
+                        )
+                        assert handler_entered.is_set()
+                        assert not gateway._idle.is_set()
+                        assert bridge._backend_just_closed is True
+
+                        if release_before_retry:
+                            release_handler.set()
+                            await asyncio.wait_for(gateway.wait_until_idle(), 2)
+
+                        # Restore a generous timeout so recovery never races CPU contention.
+                        bridge.backend_timeout = 2.0
+                        await _send(writer, _mbap_read_request(2, 2, REGISTER_HUMIDITY_EXTRACT_AIR))
+                        assert await asyncio.wait_for(_read_mbap_response(reader), 2) == (
+                            2,
+                            _HUMIDITY_PDU,
+                        )
+                        assert rejected_reconnect.is_set() is (not release_before_retry)
+                        assert bridge._backend_just_closed is False
+                    finally:
+                        release_handler.set()
 
 
 async def test_mbap_bridge_closes_fresh_backend_when_exchange_is_cancelled() -> None:

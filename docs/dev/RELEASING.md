@@ -13,9 +13,9 @@ they never disagree:
 | Stage | Maintainer / Agent | `.github/workflows/release.yml` + `tools/release_helpers.py` |
 | --- | --- | --- |
 | Version & changelog | Pick SemVer version, bump `manifest.json`, move `CHANGELOG.md` entries, update compare links, check `hacs.json` | Validates SemVer tag format (`vX.Y.Z` or `vX.Y.Z-<pre>`) and verifies `manifest.json` domain and version parity |
-| Quality & assets | Run `make sync`, `make check-full`, `make brand-assets-check` (if needed), `make screenshots` (if UI/copy changed), and hardware checks | Verifies a completed successful `CI` (`ci.yml`) run on `main` for the exact release commit SHA (polls up to 30 min if in progress) |
+| Quality & assets | Run `make sync`, `make check-full`, `make brand-assets-check` (if needed), `make screenshots` (if UI/copy changed), the mandatory ~10-minute live-gateway smoke checklist (`make deploy`), and deeper `LIVE_GATEWAY_TESTS.md` checks when Modbus/polling/write paths changed | Verifies a completed successful `CI` (`ci.yml`) run on `main` for the exact release commit SHA (polls up to 30 min if in progress) |
 | Local rehearsal | Run `python3 -m tools.release_helpers dry-run` to inspect parity, ZIP contents, and extracted notes | Re-runs the same deterministic archive builder and changelog extractor on the tagged commit |
-| Release PR & tag | Open `chore(release): prepare vX.Y.Z` PR, squash-merge to `main`, confirm `main` CI is green, push tag `vX.Y.Z` (or dispatch `release.yml`) | Ensures any existing `refs/tags/vX.Y.Z` (unwrapping annotated tags) resolves to the same commit SHA |
+| Release PR & tag | Open `chore(release): prepare vX.Y.Z` PR (including the §3 live-gateway smoke-check block), squash-merge to `main`, confirm `main` CI is green, push tag `vX.Y.Z` (or dispatch `release.yml`) | Ensures any existing `refs/tags/vX.Y.Z` (unwrapping annotated tags) resolves to the same commit SHA |
 | Publish & verify | Verify GitHub Release page, ZIP asset, and notes; optionally test live with `make deploy-official` | Builds deterministic `meltem-ha-vX.Y.Z.zip`, sets `--prerelease` for prerelease tags, extracts `CHANGELOG.md` notes, and creates/updates the GitHub Release |
 
 ---
@@ -94,33 +94,87 @@ they never disagree:
 
 ## 3. Live-gateway & hardware sanity expectations
 
-Match hardware validation to what changed since the previous release:
+### Mandatory pre-release hardware smoke checklist (~10 minutes)
 
-- **Docs, translations, frontend/dashboard, or pure refactoring releases** (no
-  changes to `device/components.py`, `device/transport.py`, `modbus_client.py`,
-  `mode_codec.py`, `polling.py`, or `write_controller.py`): `make check-full`
-  plus an optional software smoke check against the local mock gateway
-  ([MOCK_GATEWAY.md](MOCK_GATEWAY.md)) are sufficient.
-- **Modbus, register, transport, polling, or write-sequence changes:** Validate
-  on a live `M-WRG-GW` gateway following the phases and hard safety rules in
+Run a short live-gateway hardware smoke check before **every** release —
+regardless of which files changed (including frontend, dashboard, translation,
+or refactoring releases). End-to-end regressions can arise from coordinator,
+overlay, or card interactions even when the raw register write sequences did
+not change.
+
+1. Deploy the release branch to a Home Assistant instance connected to a live
+   `M-WRG-GW` gateway (using local gitignored `.env`; see
+   [CONTRIBUTING.md](../../CONTRIBUTING.md#deploying-to-a-home-assistant-instance)):
+
+   ```bash
+   make deploy-check
+   make deploy
+   ```
+
+2. Work through the checklist on a released test unit (and two units for
+   cross-ventilation), restoring the baseline state afterwards:
+   1. **Clean startup:** check `ha core logs | grep meltem_ventilation` for
+      zero new errors or warnings, and confirm entities and dashboard cards
+      render normally.
+   2. **Quick modes:** select `Low`, `Medium`, and `High` on one unit and
+      verify target confirmation and airflow response.
+   3. **Intensive override:** switch Intensive **on** (verify active airflow),
+      then switch Intensive **off** (verify return to the previous base mode);
+      also test switching **Intensive on → `Low`** directly.
+   4. **Custom airflow:** set a custom balanced airflow and a custom unbalanced
+      airflow (different supply and extract targets) and verify confirmation.
+   5. **House-wide power off / on:** test **All off** and **All on** from the
+      House card (or restore baseline) and verify every unit responds cleanly.
+   6. **Cross-ventilation:** start and stop cross-ventilation across two units
+      and restore baseline.
+   7. **Clean feedback & logs:** confirm zero stale "deviating feedback"
+      (`mismatch` / `unconfirmed`) warnings on cards or entities and zero new
+      errors in `ha core logs`.
+
+3. **Record in the release PR:** include a compact smoke-check block in the
+   `chore(release): prepare vX.Y.Z` PR description:
+
+   ```markdown
+   ### Live-gateway hardware smoke check
+
+   - **Date:** YYYY-MM-DD
+   - **Target version:** `vX.Y.Z`
+   - **Tested unit(s):** <model / profile / firmware, e.g. M-WRG-II (`ii_f`), FW 2584>
+   - **Results:**
+     - [ ] 1. Clean startup & card rendering
+     - [ ] 2. Quick modes (`Low`, `Medium`, `High`)
+     - [ ] 3. Intensive on → off and Intensive on → `Low`
+     - [ ] 4. Custom airflow (balanced & unbalanced)
+     - [ ] 5. House card All off / All on (or baseline restore)
+     - [ ] 6. Cross-ventilation start / stop & baseline restore
+     - [ ] 7. Zero stale deviating-feedback warnings & zero new errors in `ha core logs`
+   - **Notes:** <any observations, anomalies, or follow-up links>
+   ```
+
+### Automated mock tests, deeper live tests, and mock smoke checks
+
+- **Automated CI control-sequence tests vs. live smoke check:** The automated
+  end-to-end control-sequence tests
+  (`tests/components/meltem_ventilation/test_control_sequences.py` against
+  `tools/mock_gateway.py`) catch software and state-machine regressions in CI.
+  The mandatory 10-minute live checklist above covers what the mock cannot
+  reproduce: 868.3 MHz radio timing, real gateway and unit firmware behavior,
+  and real Home Assistant frontend interaction.
+- **Deeper live-gateway validation (mandatory for Modbus/write changes):**
+  Whenever `device/components.py`, `device/transport.py`, `modbus_client.py`,
+  `mode_codec.py`, `polling.py`, or `write_controller.py` changed, also
+  validate the affected behavior on a live `M-WRG-GW` gateway using the deeper
+  phases and hard safety rules in
   [LIVE_GATEWAY_TESTS.md](LIVE_GATEWAY_TESTS.md) (one process on the serial
   port; never write `30000`/`30002`; never read gateway `41030..41098`; keep
   component `register_ranges` unchanged unless backed by benchmarks). Record
   each measurement once under its item in
   [HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md) or topic in
   [MELTEM.md](MELTEM.md).
-- **Optional live Home Assistant smoke test:** Before cutting the release,
-  deploy the local tree to a configured Home Assistant instance (using local
-  gitignored `.env`; see
-  [CONTRIBUTING.md](../../CONTRIBUTING.md#deploying-to-a-home-assistant-instance)):
-
-  ```bash
-  make deploy-check
-  make deploy
-  ```
-
-  Verify startup logs (`ha core logs | grep meltem_ventilation`), entities, and
-  dashboard rendering.
+- **Local mock gateway (optional during development):** For pre-PR development
+  and UI iteration without physical hardware, use the local mock gateway
+  ([MOCK_GATEWAY.md](MOCK_GATEWAY.md)). It does not replace the mandatory
+  pre-release live smoke check above.
 
 ## 4. Documentation & changelog preparation
 

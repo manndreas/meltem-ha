@@ -41,26 +41,24 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 
 1. **Bug, high (`S` diagnosis, `M` fix):** `TD-16` (intensive cannot be
    switched off; `Low` does not take effect while the unit keeps running at
-   80 m³/h; regression since `v6.0.2`). First a `v6.0.2` control test and
-   bisect, then field data and the override decode.
-2. **Safety net from the `TD-16` lesson (`S`–`M`):** `TD-21` (end-to-end
-   control-sequence tests against the mock gateway, written together with the
-   `TD-16` fix), `TD-22` (mandatory hardware smoke checklist before every
-   release), and `TD-20` (flaky MBAP recovery test).
-3. **Security, bus efficiency & proactive CI (`S`–`M`):** `TD-25` (security
+   80 m³/h; regression since `v6.0.2`). Run the prepared
+   [H-15 Session 1](LIVE_GATEWAY_TESTS.md#h-15--side-by-side-app-parity-review-and-intensive-override-diagnosis)
+   `v6.0.2` control test/bisect and read-only capture, then add the exact
+   live-captured reproduction to `test_control_sequences.py` and fix.
+2. **Security, bus efficiency & proactive CI (`S`–`M`):** `TD-25` (security
    review of the HTTP/WebSocket, panel permissions, frontend rendering, and
    diagnostics redaction surface), `TD-27` (recorder/database footprint review
    on a 6-unit installation), `TD-29` (skip unconditional polling of 7
    disabled-by-default room diagnostic & operating-hours entities), and `TD-24`
    (scheduled CI against Home Assistant beta/dev).
-4. **App parity review (`M`, needs the user):** `TD-17` (side-by-side
-   feature check against the official Meltem app; best done together with the
-   `TD-16` diagnosis).
-5. **Cross-repo alignment (`M` analysis):** `TD-18` (deep comparison with
+3. **App parity review (`M`, needs the user):** `TD-17` (side-by-side
+   feature check against the official Meltem app; `H-15` checklist is ready in
+   `LIVE_GATEWAY_TESTS.md`, best run together with the `TD-16` diagnosis).
+4. **Cross-repo alignment (`M` analysis):** `TD-18` (deep comparison with
    kraut-control; parallel read-only subagents, then consolidated `TD`
    entries in both repos, including porting the shipped Material 3 tokens and
    primitives to kraut-control `#53`).
-6. **HA Core compatibility & lower-priority hygiene (`S`–`M`):** `TD-12` (Home
+5. **HA Core compatibility & lower-priority hygiene (`S`–`M`):** `TD-12` (Home
    Assistant `2027.1` frontend/API compatibility review once `2027.1` ships),
    `TD-05` (startup timings when user measurements are available), and `TD-28`
    (scheduled link check for docs and manufacturer references).
@@ -82,9 +80,6 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | [`TD-16`](#td-16--intensive-ventilation-cannot-be-switched-off-quick-modes-have-no-effect) | Protocol / Writes | **Bug:** intensive cannot be switched off ("expected off, unit reports on"); `Low` shown as active but the unit keeps running at 80 m³/h | `S` + `M` | Medium | user report 2026-12-28; **did not occur in `v6.0.2`** (regression window `v6.0.2..main`); `HW-13` suspected |
 | [`TD-17`](#td-17--side-by-side-functional-review-against-the-official-meltem-app) | Review / Protocol | Side-by-side functional review against the official Meltem app (every app function ↔ registers ↔ HA state ↔ cards) | `M` | Low–Medium | user proposal 2026-12-28; feeds `TD-16`, `TD-07`/`TD-11`, `HW-13` |
 | [`TD-18`](#td-18--cross-repo-alignment-with-kraut-control-analysis-plan) | Cross-repo / Quality | Deep cross-repo alignment analysis with kraut-control (recent changes, code, tools, CI, tests, docs): bring both to the same high standard | `M` (analysis) + `L` (follow-ups) | Low (analysis) | user request 2026-12-28; plan only, not started; kraut-control `TD-47` |
-| [`TD-20`](#td-20--flaky-mbap-recovery-test-under-parallel-runs) | Tests / CI | Flaky `test_mbap_bridge_single_client_recovers_when_gateway_idle_wait_times_out`: fails under parallel `make check-changed`, passes alone | `S` | Low | seen during PR #106 |
-| [`TD-21`](#td-21--end-to-end-control-sequence-tests-against-the-mock-gateway) | Tests / Writes | End-to-end control-sequence tests against the mock gateway (intensive on → off → `Low`, off → preset, cross-vent start/stop) asserting register sequence and final state | `M` | Low | lesson from `TD-16`; complements its decode tests |
-| [`TD-22`](#td-22--mandatory-hardware-smoke-checklist-before-every-release) | Release / Process | Mandatory short hardware smoke checklist on a live gateway before **every** release, not only for Modbus changes | `S` | Low | lesson from `TD-16`; extends `RELEASING.md` §3 |
 | [`TD-24`](#td-24--scheduled-ci-against-home-assistant-beta-and-dev) | CI / HA Core | Scheduled CI run against Home Assistant beta/dev (allowed to fail, opens an issue) | `S`–`M` | Low | both repos pin exactly `homeassistant==2026.12.3`; kraut-control `TD-53` |
 | [`TD-25`](#td-25--security-review-of-the-httpwebsocket-and-rendering-surface) | Security | Security review of WebSocket commands, panel, frontend rendering, and diagnostics redaction | `S`–`M` | Low (review) | kraut-control `TD-54` |
 | [`TD-27`](#td-27--recorder-and-database-footprint-review) | Runtime / Recorder | Measure the recorder/database footprint (rows per day for a 6-unit install) and tune entity defaults and recorder exclusions | `S` | Low | proposal 2026-12-28; kraut-control `TD-57` |
@@ -437,21 +432,20 @@ Finding:
 
 Next step:
 
-1. **Control test & bisect (`S`, needs the user):** roll the same unit back to
-   `v6.0.2` (`tools/deploy_ha.py` deploy/rollback) and repeat "intensive on →
-   off" and "intensive on → `Low`". If `6.0.2` works, it is a code regression,
-   so run `git bisect` over `v6.0.2..main` (about 7 steps; check `#99`/`#101`,
-   `#81`, and `#33` first). If `6.0.2` fails too, the cause is device state or
-   configuration (continue with step 2).
-2. **Diagnosis (`S`, needs the user):** Which unit/slave and profile? How
-   was intensive started (room card, house card, app, keypad)? Is an external
-   input wired or enabled in the unit settings? Does the override end by itself
-   after the run-on time or when the contact opens? Which integration version
-   is deployed? While the state lasts, read `41100..41106`, `41123..41125`,
-   `41020..41021`, and `40101` read-only (`tools/raw_requests.py` /
-   `tools/watch_register_changes.py`) and enable HA debug logs for
-   `custom_components.meltem_ventilation`. Record the result in `HW-13` as a
-   field report.
+1. **Control test & bisect (`S`, needs the user):** follow
+   [H-15 Step 1A](LIVE_GATEWAY_TESTS.md#step-1a--v602-control-test-and-bisect-prep)
+   to roll the same unit back to `v6.0.2` (`tools/deploy_ha.py`
+   deploy/rollback) and repeat "intensive on → off" and "intensive on →
+   `Low`". If `6.0.2` works, it is a code regression, so run `git bisect` over
+   `v6.0.2..main` (about 7 steps; check `#99`/`#101`, `#81`, and `#33` first).
+   If `6.0.2` fails too, the cause is device state or configuration (continue
+   with step 2).
+2. **Diagnosis (`S`, needs the user):** follow
+   [H-15 Step 1B](LIVE_GATEWAY_TESTS.md#step-1b--read-only-capture-while-override-is-active)
+   to capture metadata, HA debug logs, diagnostics (`mode_status_raw`), and
+   read-only registers (`41100..41106`, `41123..41125`, `41020..41021`,
+   `40100..40101`, `42006..42009`). Record the result in `HW-13` as a field
+   report.
 3. **Fix (`M`, after the diagnosis):** implement `HW-13` candidate B/C: read
    `41103..41105` with the status map (block `41100..41106` per T-13
    benchmark; also enables `TD-11`), report intensive only for
@@ -463,9 +457,13 @@ Next step:
 4. **UX:** while an override is active, do not highlight the base preset as
    active; show it as "applies after the override" (applies to the room card,
    house card, and the `select` entity).
-5. Regression tests for: decoding `0/0` with `41103..41105 = 0/0/0` vs.
-   `3/227/0` vs. another code, the deactivate mismatch message, and the preset
-   display during an override.
+5. **Regression tests:** extend the end-to-end mock-gateway suite
+   (`tests/components/meltem_ventilation/test_control_sequences.py` and
+   `tools/_mock_model.py`, which already provide `0/0` override status and
+   external-override emulation) with the live-captured `TD-16` reproduction
+   (red → green), plus unit tests for decoding `0/0` with `41103..41105 =
+   0/0/0` vs. `3/227/0` vs. another code, the deactivate mismatch message, and
+   the preset display during an override.
 
 ### TD-17 — Side-by-side functional review against the official Meltem app
 
@@ -539,11 +537,11 @@ Assessment (score `A-`):
 
 Next step:
 
-1. Prepare the checklist as an `H-15` test entry in `LIVE_GATEWAY_TESTS.md`
-   (columns: app action, expected registers, HA entity, card, result, notes)
-   and choose the released unit.
+1. Checklist prepared as
+   [H-15](LIVE_GATEWAY_TESTS.md#h-15--side-by-side-app-parity-review-and-intensive-override-diagnosis)
+   in `LIVE_GATEWAY_TESTS.md`; choose the released unit in `P-4`.
 2. Session 1 (priority): items 1, 2, and 5 (also covers `TD-16`). Session 2:
-   items 3, 4, and 6.
+   items 3, 4, 6, and 7.
 3. Record the results under `docs/dev/measurements/<date>/` and in `MELTEM.md`,
    turn findings into `TD`/`UX`/`HW` entries, and record parity gaps in
    `IDEAS.md`.
@@ -658,96 +656,6 @@ Next step:
 
 - Decide on the kraut-control audit branch (merge first or include), then
   start Phase 0/1.
-
-### TD-20 — Flaky MBAP recovery test under parallel runs
-
-- **Priority:** medium · **Effort:** `S` · **Risk:** Low · **Status:** open (observed 2026-12-28 during PR #106)
-- **Evidence:** `tests/components/meltem_ventilation/test_mock_gateway.py`
-  (`test_mbap_bridge_single_client_recovers_when_gateway_idle_wait_times_out`),
-  `make check-changed` (parallel pytest)
-
-Finding:
-
-- The test failed once during a parallel `make check-changed` run on a
-  docs-only change and passed when run alone. The name suggests a timing
-  dependency (idle-wait timeout of the single-client MBAP bridge), which is
-  sensitive to CPU contention from parallel workers.
-- Assessment (score `B+`): small effort, real value. Flaky tests erode trust
-  in CI, cause needless re-runs, and can hide real regressions in exactly the
-  transport code they are meant to protect.
-
-Proposal:
-
-1. Reproduce with repeated parallel runs (e.g. `pytest -n auto --count=50`
-   or a loop) and capture the failing assertion.
-2. Replace wall-clock waits with deterministic synchronization (events,
-   injected clock, or explicit readiness signals of the mock bridge) instead
-   of only widening timeouts.
-3. If a quick fix is not possible, mark the test `serial` or isolate it with a
-   documented reason, never silently skip it.
-
-### TD-21 — End-to-end control-sequence tests against the mock gateway
-
-- **Priority:** high (together with the `TD-16` fix) · **Effort:** `M` · **Risk:** Low (tests only) · **Status:** open (proposal 2026-12-28)
-- **Evidence:** `TD-16`, `tools/mock_gateway` / `MOCK_GATEWAY.md`,
-  `write_controller.py`, `mode_codec.py`, `write_confirmation.py`,
-  `tests/components/meltem_ventilation/test_mock_gateway.py`
-
-Finding:
-
-- `TD-16` is a regression since `v6.0.2` that no test caught, even though the
-  write path itself is statically equivalent. Existing tests mostly cover
-  single writes and decoding in isolation, not **sequences of user actions**
-  with the resulting register writes, readback, and the HA state shown
-  afterwards.
-- Assessment (score `A-`): high value, low risk. It turns the user-visible
-  control flows into executable specifications and protects the most
-  sensitive area (writes over the 868 MHz radio link) against the next
-  refactoring.
-
-Proposal:
-
-1. Scenario tests that drive the real coordinator and services against the
-   mock gateway: intensive on → off → `Low`; off → preset; preset → custom
-   airflow (balanced and unbalanced); cross-ventilation start → stop; mode
-   change while a previous write is still unconfirmed.
-2. Assert (a) the exact register write sequence including `APPLY`, (b) the
-   readback/confirmation result, and (c) the final entity state (no stale
-   "deviating feedback" warning).
-3. Let the mock gateway emulate the known device quirks (`HW-1`, `HW-8`,
-   `HW-13` override status) so the scenarios also cover the suspected
-   `TD-16` path.
-4. Write the `TD-16` reproduction as the first scenario (red), then fix.
-
-### TD-22 — Mandatory hardware smoke checklist before every release
-
-- **Priority:** medium · **Effort:** `S` · **Risk:** Low · **Status:** open (proposal 2026-12-28)
-- **Evidence:** `docs/dev/RELEASING.md` §3 "Live-gateway & hardware sanity
-  expectations", `docs/dev/LIVE_GATEWAY_TESTS.md`, `TD-16`
-
-Finding:
-
-- `RELEASING.md` currently requires live-gateway validation only when Modbus,
-  register, transport, polling, or write-sequence files changed; frontend,
-  dashboard, and refactoring releases rely on `make check-full` plus an
-  optional mock smoke check. About 80 commits after `v6.0.2` (cards,
-  coordinator, audit refactorings) produced `TD-16` without touching the write
-  sequence itself, so the file-based rule did not trigger a live check.
-- Assessment (score `B+`): cheap insurance; ten minutes on real hardware
-  before a tag catches regressions that only show up end-to-end.
-
-Proposal:
-
-1. Add a short, mandatory checklist to `RELEASING.md` for **every** release
-   (about 10 minutes on a live gateway via `make deploy`): each quick mode
-   on one unit, intensive on/off, custom airflow balanced/unbalanced, all
-   off/on from the house card, start/stop cross-ventilation, no "deviating
-   feedback" warnings, no new errors in `ha core logs`.
-2. Record the result (date, version, firmware, pass/fail) in the release PR
-   description.
-3. Keep the deeper phases in `LIVE_GATEWAY_TESTS.md` for Modbus changes as
-   today. Once `TD-21` exists, the checklist can shrink to what the mock
-   cannot reproduce (radio timing, real firmware behavior).
 
 ### TD-24 — Scheduled CI against Home Assistant beta and dev
 

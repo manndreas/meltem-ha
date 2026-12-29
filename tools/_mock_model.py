@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Final, TypeGuard
+from typing import Any, Final, Literal, TypeGuard
 
 from custom_components.meltem_ventilation.const import (
     APP_UNBALANCED_PRESET_BASE,
@@ -97,6 +97,15 @@ ACKNOWLEDGE: Final = 0x05
 
 INITIAL_UPTIME_SECONDS: Final = 12345
 REGISTER_MAP_FORMAT: Final = 1
+
+# Temporary override status registers observed alongside 41100..41102 = 0/0/0
+# (MELTEM.md, "App-started BOOST override status on 2026-11-03"; HW-13).
+REGISTER_OVERRIDE_MODE_STATUS: Final = 41103
+REGISTER_OVERRIDE_SUPPLY_MODE_STATUS: Final = 41104
+REGISTER_OVERRIDE_EXTRACT_MODE_STATUS: Final = 41105
+
+type IntensiveStatusEncoding = Literal["3/227", "0/0"]
+_INTENSIVE_STATUS_ENCODINGS: Final[frozenset[str]] = frozenset({"3/227", "0/0"})
 
 # An inclusive ``(first, last)`` register range.
 type RegisterRange = tuple[int, int]
@@ -334,17 +343,44 @@ def _airflow(raw_level: int, max_airflow: int, *, quick_modes: bool = True) -> i
 
 
 def _status(
-    mode: int, supply: int, extract: int, extract_airflow: int | None, supply_airflow: int | None
+    mode: int,
+    supply: int,
+    extract: int,
+    extract_airflow: int | None,
+    supply_airflow: int | None,
+    *,
+    override: tuple[int, int, int] = (0, 0, 0),
 ) -> dict[int, int]:
     updates = {
         REGISTER_MODE_STATUS: mode,
         REGISTER_SUPPLY_MODE_STATUS: supply,
         REGISTER_EXTRACT_MODE_STATUS: extract,
+        REGISTER_OVERRIDE_MODE_STATUS: override[0],
+        REGISTER_OVERRIDE_SUPPLY_MODE_STATUS: override[1],
+        REGISTER_OVERRIDE_EXTRACT_MODE_STATUS: override[2],
     }
     if extract_airflow is not None and supply_airflow is not None:
         updates[REGISTER_EXTRACT_AIR_FLOW] = extract_airflow
         updates[REGISTER_SUPPLY_AIR_FLOW] = supply_airflow
     return updates
+
+
+@dataclass(frozen=True, slots=True)
+class _ExternalOverride:
+    override_mode: int
+    override_sub_mode: int
+    airflow: int
+
+
+def _external_override_updates(override: _ExternalOverride) -> dict[int, int]:
+    return _status(
+        0,
+        0,
+        0,
+        override.airflow,
+        override.airflow,
+        override=(override.override_mode, override.override_sub_mode, 0),
+    )
 
 
 @dataclass(slots=True)
@@ -356,6 +392,8 @@ class _Device:
     refused: set[int] = field(default_factory=set)
     written: set[int] = field(default_factory=set)
     pending: tuple[float, dict[int, int]] | None = None
+    external_override: _ExternalOverride | None = None
+    pre_override_airflow: tuple[int, int] | None = None
 
     def readable(self, register: int) -> bool:
         return (
@@ -383,17 +421,21 @@ class MockGatewayModel:
         silent_units: Iterable[int] = (),
         warmup_seconds: float = 0.0,
         settle_seconds: float = 0.0,
+        intensive_status_encoding: IntensiveStatusEncoding = "3/227",
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], float] = time.time,
     ) -> None:
         _validate_seconds(warmup_seconds, "warm-up and settle times must be non-negative")
         _validate_seconds(settle_seconds, "warm-up and settle times must be non-negative")
+        self._intensive_status_encoding: IntensiveStatusEncoding = "3/227"
+        self.intensive_status_encoding = intensive_status_encoding
         self._clock = clock
         self._wall_clock = wall_clock
         self.warmup_seconds = warmup_seconds
         self.settle_seconds = settle_seconds
         self.clock_offset = 0
         self.writes = 0
+        self.write_history: list[tuple[int, int, int]] = []
         self._devices: dict[int, _Device] = {
             GATEWAY_ADDRESS: _Device(None, gateway_registers(), GATEWAY_READABLE_RANGES)
         }
@@ -427,6 +469,35 @@ class MockGatewayModel:
             for address, device in self._devices.items()
             if device.profile is not None
         }
+
+    @property
+    def intensive_status_encoding(self) -> IntensiveStatusEncoding:
+        """Return how Modbus-committed intensive is reported in ``41100..41105``."""
+
+        return self._intensive_status_encoding
+
+    @intensive_status_encoding.setter
+    def intensive_status_encoding(self, value: IntensiveStatusEncoding) -> None:
+        if value not in _INTENSIVE_STATUS_ENCODINGS:
+            raise ValueError(
+                f"unknown intensive status encoding {value!r}; choose from '3/227' or '0/0'"
+            )
+        self._intensive_status_encoding = value
+
+    def writes_for(self, address: int) -> list[tuple[int, int]]:
+        """Return accepted ``(register, value)`` writes recorded for ``address``."""
+
+        self.check_address(address)
+        return [
+            (register, value)
+            for written_address, register, value in self.write_history
+            if written_address == address
+        ]
+
+    def clear_write_history(self) -> None:
+        """Clear the recorded FC06 write history."""
+
+        self.write_history.clear()
 
     @property
     def warmup_remaining(self) -> float:
@@ -489,6 +560,11 @@ class MockGatewayModel:
             ]
             if device.pending is not None:
                 details.append(f"settling for {max(0.0, device.pending[0] - self._clock()):.1f} s")
+            if device.external_override is not None:
+                details.append(
+                    f"external override {device.external_override.override_mode}/"
+                    f"{device.external_override.override_sub_mode}"
+                )
             if device.written:
                 details.append(f"readable set registers {_format_registers(device.written)}")
             if device.refused:
@@ -537,6 +613,7 @@ class MockGatewayModel:
         if register in SET_REGISTERS:
             device.written.add(register)
         self.writes += 1
+        self.write_history.append((address, register, value))
         if register == REGISTER_APPLY and value == 0:
             self._commit(device)
         return None
@@ -610,16 +687,25 @@ class MockGatewayModel:
         device = self._unit(address)
         assert device.profile is not None
         max_airflow = profile_max_airflow(device.profile)
+        is_intensive = False
         if supply in _APP_NAMED_MODES:
             if extract is not None:
                 raise ValueError(f"extract airflow cannot be combined with {supply!r}")
             if supply == "off":
                 updates = _status(MODE_OFF, 0, 0, 0, 0)
             elif supply == "intensive":
-                # An override started in the app showed 0/0/0 (MELTEM.md, "Read-only
-                # mode status at 41100..41102").
+                # An override started in the app showed 0/0/0 with 41103..41105 =
+                # 3/227/0 (MELTEM.md, "App-started BOOST override status on 2026-11-03").
+                is_intensive = True
                 airflow = _airflow(PRESET_MODE_CODE_INTENSIVE, max_airflow)
-                updates = _status(0, 0, 0, airflow, airflow)
+                updates = _status(
+                    0,
+                    0,
+                    0,
+                    airflow,
+                    airflow,
+                    override=(MODE_MANUAL, PRESET_MODE_CODE_INTENSIVE, 0),
+                )
             else:
                 code = QUICK_MODE_CODES[supply]
                 airflow = _airflow(code, max_airflow)
@@ -634,7 +720,72 @@ class MockGatewayModel:
             mode = MODE_MANUAL if supply_raw == extract_raw else MODE_UNBALANCED
             updates = _status(mode, supply_raw, extract_raw, extract_airflow, supply_airflow)
         device.pending = None
+        if device.external_override is not None:
+            return
+        if is_intensive:
+            self._capture_pre_override_airflow(device)
+        else:
+            device.pre_override_airflow = None
         device.registers.update(updates)
+
+    def expire_intensive(self, address: int) -> None:
+        """Emulate an intensive override timing out while 41123/41124 stay latched (HW-1).
+
+        Leaves ``41123/41124`` untouched, clears ``41103..41105`` to ``0/0/0``,
+        and restores ``41100..41102`` and ``41020..41021`` from the base mode in
+        ``41120..41122``.
+        """
+
+        device = self._unit(address)
+        device.pending = None
+        if device.external_override is not None:
+            return
+        updates = self._base_mode_updates(device)
+        self._restore_pre_override_airflow(device, updates)
+        device.registers.update(updates)
+
+    def set_external_override(
+        self,
+        address: int,
+        active: bool,
+        *,
+        override_mode: int = 0,
+        override_sub_mode: int = 0,
+        airflow: int | None = None,
+    ) -> None:
+        """Force or release a non-Modbus temporary override on one unit (HW-13)."""
+
+        device = self._unit(address)
+        assert device.profile is not None
+        if not isinstance(active, bool):
+            raise ValueError("active must be a boolean")
+        if not active:
+            device.pending = None
+            device.external_override = None
+            updates = self._mode_updates(device)
+            if not self._intensive_latched(device):
+                self._restore_pre_override_airflow(device, updates)
+            device.registers.update(updates)
+            return
+        if not _is_u16(override_mode) or not _is_u16(override_sub_mode):
+            raise ValueError("override mode and sub-mode must be between 0 and 65535")
+        max_airflow = profile_max_airflow(device.profile)
+        if airflow is None:
+            effective_airflow = min(
+                device.registers.get(REGISTER_EXTERNAL_INPUT_LEVEL, 0), max_airflow
+            )
+        else:
+            if not _is_int(airflow) or not 0 <= airflow <= max_airflow:
+                raise ValueError(f"the airflow must be between 0 and {max_airflow} m3/h")
+            effective_airflow = airflow
+        self._settle(device, force=True)
+        self._capture_pre_override_airflow(device)
+        device.external_override = _ExternalOverride(
+            override_mode=override_mode,
+            override_sub_mode=override_sub_mode,
+            airflow=effective_airflow,
+        )
+        device.registers.update(_external_override_updates(device.external_override))
 
     def reboot(self, warmup_seconds: float | None = None) -> None:
         """Restart the gateway: uptime restarts, warm-up begins, set registers lock."""
@@ -784,6 +935,11 @@ class MockGatewayModel:
 
     def _commit(self, device: _Device) -> None:
         updates = self._mode_updates(device)
+        if device.external_override is None:
+            if self._intensive_latched(device):
+                self._capture_pre_override_airflow(device)
+            else:
+                self._restore_pre_override_airflow(device, updates)
         if self.settle_seconds:
             device.pending = (self._clock() + self.settle_seconds, updates)
         else:
@@ -796,23 +952,49 @@ class MockGatewayModel:
             device.pending = None
 
     @staticmethod
-    def _mode_updates(device: _Device) -> dict[int, int]:
+    def _intensive_latched(device: _Device) -> bool:
+        return (
+            device.registers.get(REGISTER_PRESET_MODE) == MODE_MANUAL
+            and device.registers.get(REGISTER_PRESET_VALUE) == PRESET_MODE_CODE_INTENSIVE
+        )
+
+    @staticmethod
+    def _capture_pre_override_airflow(device: _Device) -> None:
+        if device.pre_override_airflow is None:
+            device.pre_override_airflow = (
+                device.registers.get(REGISTER_EXTRACT_AIR_FLOW, 0),
+                device.registers.get(REGISTER_SUPPLY_AIR_FLOW, 0),
+            )
+
+    @staticmethod
+    def _restore_pre_override_airflow(device: _Device, updates: dict[int, int]) -> None:
+        if REGISTER_EXTRACT_AIR_FLOW not in updates and device.pre_override_airflow is not None:
+            updates[REGISTER_EXTRACT_AIR_FLOW], updates[REGISTER_SUPPLY_AIR_FLOW] = (
+                device.pre_override_airflow
+            )
+        device.pre_override_airflow = None
+
+    def _mode_updates(self, device: _Device) -> dict[int, int]:
         assert device.profile is not None
-        registers = device.registers
-        mode = registers.get(REGISTER_MODE, MODE_MANUAL)
-        level = registers.get(REGISTER_CURRENT_LEVEL, 0)
-        extract = registers.get(REGISTER_EXTRACT_AIR_TARGET_LEVEL, level)
+        if device.external_override is not None:
+            return _external_override_updates(device.external_override)
         max_airflow = profile_max_airflow(device.profile)
         # Intensive stays active while the shadow registers still hold 3/227,
         # even when the base registers switch the unit off (MELTEM.md, W-8).
-        # Reporting 3/227/227 here (versus 0/0/0 in ``app_change``) is a mock
-        # choice so both intensive status encodings in ``mode_codec`` are
-        # exercised.
-        if (
-            registers.get(REGISTER_PRESET_MODE) == MODE_MANUAL
-            and registers.get(REGISTER_PRESET_VALUE) == PRESET_MODE_CODE_INTENSIVE
-        ):
+        # Reporting 3/227/227 by default (versus 0/0/0 when configured or in
+        # ``app_change``) lets tests exercise both intensive status encodings in
+        # ``mode_codec``.
+        if self._intensive_latched(device):
             airflow = _airflow(PRESET_MODE_CODE_INTENSIVE, max_airflow)
+            if self._intensive_status_encoding == "0/0":
+                return _status(
+                    0,
+                    0,
+                    0,
+                    airflow,
+                    airflow,
+                    override=(MODE_MANUAL, PRESET_MODE_CODE_INTENSIVE, 0),
+                )
             return _status(
                 MODE_MANUAL,
                 PRESET_MODE_CODE_INTENSIVE,
@@ -820,6 +1002,16 @@ class MockGatewayModel:
                 airflow,
                 airflow,
             )
+        return self._base_mode_updates(device)
+
+    @staticmethod
+    def _base_mode_updates(device: _Device) -> dict[int, int]:
+        assert device.profile is not None
+        registers = device.registers
+        mode = registers.get(REGISTER_MODE, MODE_MANUAL)
+        level = registers.get(REGISTER_CURRENT_LEVEL, 0)
+        extract = registers.get(REGISTER_EXTRACT_AIR_TARGET_LEVEL, level)
+        max_airflow = profile_max_airflow(device.profile)
         if mode == MODE_SENSOR_CONTROL:
             status = level | SENSOR_STATUS_BIT
             return _status(mode, status, status, None, None)

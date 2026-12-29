@@ -93,7 +93,7 @@ no observation backs are marked as mock choices.
 | The set registers `41120..41124` answer reads with `0x05` until they are written in the current gateway session; written ones read back. `41132` is never readable. | [Set-register readback](MELTEM.md#set-register-readback-at-4112041124) |
 | During an RF warm-up (`--warmup-seconds`, `reboot`, `warmup`), units answer `41000..41006`, `41009..41011`, and `41016..41021` with `0x05` while other blocks answer. | [Request pacing and block reads](MELTEM.md#request-pacing-and-block-reads), T-8 |
 | Writing `41132 = 0` commits the set registers to the status map `41100..41102` and the airflow `41020..41021`, optionally after `--settle-ms`. | [Operating mode and set registers](MELTEM.md#operating-mode-and-set-registers) |
-| Intensive (`41123 = 3`, `41124 = 227`) keeps running, also after switching off, while both registers still hold `3`/`227` (clearing either ends it on commit); its status reads `3/227/227`. An intensive start from the app (`app ADDR intensive`) reads `0/0/0`. | [Read-only mode status](MELTEM.md#read-only-mode-status-at-4110041102), W-8; `3/227/227` is a mock choice |
+| Intensive (`41123 = 3`, `41124 = 227`) keeps running, also after switching off, while both registers still hold `3`/`227` (clearing either ends it on commit); its status reads `3/227/227` by default, or `0/0/0` with `41103..41105 = 3/227/0` when `intensive_status_encoding="0/0"`. An intensive start from the app (`app ADDR intensive`) reads `0/0/0` with `41103..41105 = 3/227/0`. | [Read-only mode status](MELTEM.md#read-only-mode-status-at-4110041102), W-8, [HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105); `3/227/227` is a mock choice |
 | Sensor control reports the written value with bit `32` set (`112`, `176`, `48`). | Community decode, see [Status values without hardware evidence](MELTEM.md#status-values-without-hardware-evidence) |
 | Uptime counts up from `12345` s and restarts at `0` after `reboot`; the UTC clock follows the host clock plus `clock OFFSET_S`. | Mock choice |
 | Quick-mode airflow: LOW 20, MEDIUM 30, HIGH 60, intensive 80 m³/h (capped at the profile maximum). | Mock choice; intensive ran at 80/80 m³/h in W-8 |
@@ -253,6 +253,31 @@ so a simulator left running on `5020` does not collide with the test suite.
 `RtuTcpMockGateway.execute()` runs the runtime commands directly, and
 `MockGatewayModel` takes injectable clocks to step through warm-ups and settle
 delays.
+
+`MockGatewayModel` also exposes Python-only helpers for end-to-end control
+tests (such as `tests/components/meltem_ventilation/test_control_sequences.py`):
+
+- **Write history:** `write_history` records every accepted FC06 write as
+  `(address, register, value)`; `writes_for(address)` returns the
+  `(register, value)` sequence for one unit, and `clear_write_history()` resets
+  the log between actions without changing the cumulative `writes` counter.
+- **Intensive status encoding:** `intensive_status_encoding="0/0"` switches
+  Modbus-committed intensive from the default `3/227/227` status map to the
+  observed `41100..41102 = 0/0/0` plus `41103..41105 = 3/227/0` encoding
+  ([HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105)).
+- **Intensive self-expiry (`expire_intensive(address)`):** emulates the unit
+  ending an intensive run on its own while `41123`/`41124` stay latched at
+  `3`/`227`, so any later commit that omits clearing them re-triggers intensive
+  ([HW-1](HARDWARE_BACKLOG.md#hw-1--intensive-shadow-registers-survive-a-power-off-write)).
+- **External temporary override (`set_external_override(address, active, ...)`):**
+  forces `41100..41102 = 0/0/0`, `41103..41105 = [override_mode, override_sub_mode, 0]`,
+  and override airflow (defaulting to `42007` capped at the profile maximum)
+  across Modbus commits until released, at which point status and airflow
+  immediately recompute from the committed set registers
+  ([HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105)).
+- **Staged registers:** writing `41120..41122` without `41132 = 0` stages
+  those registers on the unit until the next commit, matching
+  [HW-8](HARDWARE_BACKLOG.md#hw-8--an-interrupted-mode-command-leaves-staged-registers-for-the-next-commit).
 
 The POSIX-only RTU protocol tests in `test_serial_protocol.py` keep their own
 pseudo-terminal simulator: they test the serial transport, which the TCP mock

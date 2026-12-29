@@ -1415,6 +1415,231 @@ repeats if needed.
   is off. HW-14 candidate B needs `40101 = 1` within the off period; candidate
   C needs `40100` to rise steadily while the unit is off.
 
+### H-15 — Side-by-side app parity review and intensive-override diagnosis
+
+- **Checks:**
+  - [TD-16](TECHNICAL_DEBT.md#td-16--intensive-ventilation-cannot-be-switched-off-quick-modes-have-no-effect):
+    intensive ventilation cannot be switched off and `Low` has no effect
+    (regression check against `v6.0.2`).
+  - [TD-17](TECHNICAL_DEBT.md#td-17--side-by-side-functional-review-against-the-official-meltem-app):
+    systematic side-by-side functional parity check against the official
+    Meltem app (app action ↔ registers ↔ HA entity state ↔ dashboard cards,
+    plus HA → app).
+  - [HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105):
+    override source decoding in `41103..41105` (app, HA, keypad, external
+    input).
+  - [TD-11](TECHNICAL_DEBT.md#td-11--name-the-app-programs-and-the-time-program-state):
+    app program codes (`3/226`, `3/231`, `2/224`) and time-program state in
+    `41106`.
+  - [HW-14](HARDWARE_BACKLOG.md#hw-14--detecting-a-silent-unit-through-40101):
+    `40101` / `40100` and app vs. HA offline display during link loss.
+- **Type:** H; the person operates the official Meltem app, Home Assistant UI,
+  keypad, and (where wired) external input. The agent prepares the checklist,
+  watches registers and logs, evaluates findings, and records the outcome.
+- **Guardrails:**
+  - Run only on unit(s) released in [P-4](#p-4--ask-the-person-once); follow
+    every limit, write-pacing rule, and abort criterion in
+    [Safety rules](#safety-rules).
+  - **Two-pass workflow on USB serial:** Home Assistant holds the gateway's
+    USB serial port exclusively, so `tools/` cannot run while Home Assistant
+    is connected (unless the gateway is accessed through an RTU-over-TCP
+    bridge that allows a separate observation session, and still never run two
+    Modbus clients on the serial port simultaneously):
+    - **Pass A (Home Assistant running):** inspect entities, dashboard cards,
+      debug logs, and diagnostics downloads (including `mode_status_raw`).
+    - **Pass B (Home Assistant stopped, serial port free):** run read-only
+      `tools/` reads and watchers (`tools.raw_requests`,
+      `tools.watch_register_changes`, `tools.capture_setting_family`) while
+      repeating the app, keypad, or external-input actions.
+  - **Hard warning — never open the app's gateway setup or pairing pages:**
+    those pages write gateway credentials and cloud binding into
+    `41030..41098` on slave `1`
+    ([APK_ANALYSIS.md](APK_ANALYSIS.md#gateway-modbus-tcp-frames)). Never read
+    `41030..41098` on slave `1` either.
+  - Verify every action physically (fan sound/airflow, keypad LEDs within
+    ~10 s) and account for the app's cloud round-trip latency.
+  - For every persistent setting change, follow an A-B-A cycle (snapshot
+    before, change one setting, capture diff, restore baseline, verify after;
+    see [Before and after every W test](#before-and-after-every-w-test),
+    [H-7](#h-7--setting-families), and
+    [Appendix A](#appendix-a--restoring-a-unit)). Never leave intensive
+    running or a unit switched off longer than agreed.
+
+#### Session 1 — `TD-16` control test, bisect, and core mode/override parity (priority)
+
+##### Step 1A — `v6.0.2` control test and bisect prep
+
+1. On a single released test unit, deploy the current tree with `make deploy`
+   (note the exact commit SHA) and test two transitions: **intensive on →
+   off** and **intensive on → `Low`**. Record entity states, card warnings,
+   and whether physical airflow drops.
+2. Deploy official release `v6.0.2` to the same Home Assistant instance (pass
+   `--release-source git` if offline; `deploy_ha` saves a pre-deploy backup
+   under `tmp/ha-backups/`):
+
+   ```powershell
+   & $py -m tools.deploy_ha --release v6.0.2 --apply --restart
+   ```
+
+   POSIX equivalent (from the repository root):
+
+   ```bash
+   .venv/bin/python -m tools.deploy_ha --release v6.0.2 --apply --restart
+   ```
+
+3. Repeat **intensive on → off** and **intensive on → `Low`** on the exact
+   same unit using Home Assistant's entity controls (`v6.0.2` predates the
+   custom dashboard cards).
+4. Restore the local tree afterwards using the pre-deploy backup or
+   `make deploy`:
+
+   ```powershell
+   & $py -m tools.deploy_ha --rollback tmp\ha-backups\<file>.tar.gz --apply --restart
+   ```
+
+   POSIX equivalent:
+
+   ```bash
+   .venv/bin/python -m tools.deploy_ha --rollback tmp/ha-backups/<file>.tar.gz --apply --restart
+   # or: make deploy
+   ```
+
+5. **Branch rule:**
+   - **If `v6.0.2` works and current `main` fails:** confirmed code
+     regression — run `git bisect` over `v6.0.2..main` (roughly 7 steps),
+     checking `#99`/`#101` (stale intensive clear), `#81` (`write_controller.py`
+     extraction), and `#33` (backend hardening) first.
+   - **If `v6.0.2` fails too:** device or configuration state (for example a
+     foreign override or RF-link state) — proceed straight to Step 1B.
+
+##### Step 1B — Read-only capture while override is active
+
+- **Pass A (Home Assistant running):**
+  1. Enable debug logging for `custom_components.meltem_ventilation` (for
+     example via `logger.set_level`).
+  2. Record:
+     - unit slave address, configured profile, and firmware version (`40004`);
+     - deployed integration version / commit SHA;
+     - how intensive started (room card, house card, Meltem app, keypad, or
+       external 230 V input);
+     - whether an external 230 V control input is wired or enabled in unit
+       settings;
+     - whether the fan physically remains at intensive airflow and whether
+       the override stops by itself after the run-on time (or when an external
+       contact opens);
+     - `rf_comm_status` and any mismatch / "deviating feedback" text shown on
+       cards or entities.
+  3. Download the Home Assistant diagnostics JSON while the override is active
+     and after attempting to stop it (confirm `mode_status_raw` is present).
+- **Pass B (Home Assistant stopped, serial port free):**
+  Verify the port is free ([P-3](#p-3--port-is-free-and-the-gateway-answers)),
+  then capture the active override state read-only. On USB serial, either stop
+  Home Assistant right after triggering the override in Pass A, or trigger and
+  clear intensive via the Meltem app, unit keypad, and (if wired) external
+  input while the watcher runs. (Watching live while Home Assistant writes
+  requires an RTU-over-TCP bridge; never open a USB serial port from two
+  processes.)
+
+  Point-in-time read-only snapshot (`tools.raw_requests`):
+
+  ```powershell
+  & $py -m tools.raw_requests --port $port --slave $s --read 41100:7 --read 41123:3 --read 41020:2 --read 40100:2 --read 42006:4 |
+      Tee-Object "$out\H-15-override-snapshot-slave$s.txt"
+  ```
+
+  POSIX equivalent:
+
+  ```bash
+  .venv/bin/python -m tools.raw_requests --port "$port" --slave "$s" \
+    --read 41100:7 --read 41123:3 --read 41020:2 --read 40100:2 --read 42006:4 |
+    tee "$out/H-15-override-snapshot-slave$s.txt"
+  ```
+
+  Live change watcher (`tools.watch_register_changes`) while starting and
+  stopping intensive via HA (between restarts or over a bridge), the Meltem
+  app, keypad, and (if wired) external input:
+
+  ```powershell
+  & $py -m tools.watch_register_changes --port $port --slave $s --range 41100:7 --range 41123:3 --range 41020:2 --range 40101:1 --interval 2 |
+      Tee-Object "$out\H-15-override-watch-slave$s.txt"
+  ```
+
+  POSIX equivalent:
+
+  ```bash
+  .venv/bin/python -m tools.watch_register_changes --port "$port" --slave "$s" \
+    --range 41100:7 --range 41123:3 --range 41020:2 --range 40101:1 --interval 2 |
+    tee "$out/H-15-override-watch-slave$s.txt"
+  ```
+
+  *(Note: `41123..41125` may return exception `0x05` if no set write occurred
+  since the last gateway restart; `raw_requests` and `watch_register_changes`
+  report that per range and continue reading the remaining ranges.)*
+
+##### Step 1C — Session 1 parity matrix (modes, intensive/overrides, parallel use)
+
+Copy this table into `$out\SUMMARY.md` and run Pass A (HA running, compare
+entities/cards and app) and Pass B (HA stopped, watcher active for app/keypad/
+external-input steps) on the released unit. Check both directions (app → HA
+and HA → app) where applicable.
+
+| Case | App / HA Action | Registers to Watch | Expected HA Entity & Card State | Result | Notes |
+| --- | --- | --- | --- | --- | --- |
+| Standby / off | Switch unit off in app; repeat from HA and verify app display | `41100..41102` (`1/0/0`), `41020..41021` (`0/0`) | `operation_mode = off`, fans `0/0 m³/h`, card shows Off, no mismatch | | |
+| Quick modes (`LOW` / `MED` / `HIGH`) | Select `LOW`, `MED`, `HIGH` in app; repeat from HA room card and verify app display | `41100..41102` (`3/228`, `3/229`, `3/230`), `41020..41021` | `preset_mode` matches `low` / `medium` / `high`, target confirmed, matching card pill active | | |
+| Manual balanced target | Set balanced target (e.g. `40 m³/h`) in app; repeat via HA slider/fan entity | `41100..41102` (`3 / 200+airflow/10`), `41121`, `41020..41021` | `operation_mode = manual`, `target_level = 40`, balanced airflow shown, no preset active | | |
+| Unbalanced / one-sided | Set different supply/extract targets (e.g. `30 / 50 m³/h`) in HA; test app `Abluft` / `Zuluft` shortcut (cancel settings dialog unless authorized per [H-11](#h-11--app-modes-and-41113)) | `41100..41102`, `41020..41021` | `operation_mode = unbalanced` (or `extract_only` / `supply_only`), supply/extract targets and measured flows match | | |
+| Sensor modes (if fitted: `-F` / `-FC`) | Select humidity control, CO2 control, and automatic in app and HA | `41100..41102` (`2/112`, `2/144\|176\|208`, `2/16\|48\|80`), `41020..41021` | `operation_mode` matches `humidity_control` / `co2_control` / `automatic`; record raw `41101` ([W-13](#w-13--sensor-control-modes)) | | |
+| Intensive — app start & stop | Start BOOST/intensive in app, wait ≥ 30 s, stop via original mode in app (note [H-13](#h-13--override-and-program-status)); repeat stopping via HA `intensive off` and `Low` | `41100..41106`, `41123..41125`, `41020..41021` | `41100..41101 = 0/0`, `41103..41104 = 3/227`, `intensive_active = True`; stops cleanly to base mode without mismatch | | |
+| Intensive — HA start & stop (`TD-16`) | Start intensive from HA room card and house card; test `intensive on → off`, `intensive on → Low`, and `intensive on → unit off` | `41100..41106`, `41123..41125`, `41020..41021` | Intensive activates, clears cleanly on stop/`Low`/off; card does not falsely show `Low` active while override persists; zero deviating-feedback warnings | | |
+| Intensive — keypad start & stop | Start intensive on the unit keypad ([H-6](#h-6--keypad-leds-and-physical-state)), inspect HA/registers, stop on keypad; repeat trying to stop from HA | `41100..41106`, `41123..41125`, `41020..41021` | Record `41103..41105` code (`HW-13`); verify whether HA reports intensive and whether HA can end a keypad override | | |
+| Intensive — natural timeout | Start intensive (HA or app), let it run out ([W-9](#w-9--intensive-ends-by-itself)), then send a non-preset write (manual or humidity control) | `41100..41106`, `41123..41125`, `41020..41021` | Base mode resumes at timeout; subsequent APPLY does not restart intensive | | |
+| External 230 V input override (if wired) | Activate external input until airflow rises; try HA `intensive off` and `Low`; release contact and wait for run-on time (`42009`) | `41100..41106`, `41123..41125`, `41020..41021`, `42006..42009` | Record `41100..41105` (`HW-13` / `TD-16`); note whether `0/0` causes false intensive display and mismatch on HA stop | | |
+| Parallel app change during pending HA write / optimistic overlay | Send a mode or airflow command in HA and immediately select a different mode in the app while HA confirmation or optimistic overlay is active | `41100..41106`, `41020..41021`, HA logs & card state | HA supersedes cleanly and converges to the unit's actual state after refresh; no stuck overlay or permanent mismatch warning | | |
+
+#### Session 2 — App programs, persistent settings, link failure, and feature gaps
+
+Before changing any persistent setting, take a baseline capture with
+`capture_setting_family --family all_known --label before-H15-<setting>`,
+change one setting at a time, capture with `--compare-latest`, revert to the
+original value, and verify the post-restore diff (subtracting noise from
+[R-11](#r-11--shadow-ranges-and-their-noise); see
+[SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md)).
+
+| Case | App / HA Action | Registers to Watch | Expected HA Entity & Card State | Result | Notes |
+| --- | --- | --- | --- | --- | --- |
+| Time program (`TD-11`) | If a schedule already exists, activate and deactivate it in the app without editing switch points ([H-13](#h-13--override-and-program-status)) | `41100..41106` (`41106`: `0`/`1`/`3` or `2`/`4`), `41020..41021` | Record `41106` values; verify HA reflects any switch-point mode change without false mismatch warnings | | |
+| Interval program (`TD-11`) | Start interval program on app Interval page, observe ≥ 60 s, restore original mode | `41100..41106` (check `3/231`), `41020..41021` | Record raw `41100..41106` and current HA display (manual with measured airflow pending `TD-11`) | | |
+| Temperature / night program (`TD-11`) | Start temperature program on app Temperature page (and night ventilation if exposed), observe ≥ 60 s, restore original mode | `41100..41106` (check `2/224`, `3/226`), `41020..41021` | Record raw `41100..41106` and current HA display (unknown mode / manual pending `TD-11`) | | |
+| Preset airflows (`LOW` / `MED` / `HIGH`, A-B-A) | Change one preset airflow by one step in app, verify effect, restore original value | `41020..41021`, `all_known` (`511xx`/`520xx`), optional `40901` ([H-12](#h-12--app-settings-page-and-40901)) | Note any register that moves in both directions; HA reflects updated measured airflow while preset is active | | |
+| Intensive airflow & duration (A-B-A) | Change intensive airflow or duration by one step in app, verify, restore original value | `all_known`, `41020..41021` (if tested while active) | Note any register tracking the change; restore baseline cleanly | | |
+| Humidity & CO2 curves (A-B-A, sensor units) | Change one setting (`42000..42005`) in app, compare with HA `number` entities & Unit Settings card, restore; repeat HA → app | `42000..42005`, `all_known` | HA and app agree on every parameter value and unit; no side effects on other registers | | |
+| External 230 V input settings (A-B-A) | Compare app values with HA external-input entities / Unit Settings card; change one of `42007..42009` A-B-A and restore (never write `42006` over Modbus) | `42006..42009`, `all_known` | HA and app agree on level (`42007`), switch-on delay (`42008`), and run-on time (`42009`); record `42006` read-only | | |
+| Buzzer / acoustic signal (A-B-A) | Toggle acoustic signal in app, capture diff, restore original state | `all_known` (subtracting [R-11](#r-11--shadow-ranges-and-their-noise) noise) | Record whether any register follows the toggle in both directions | | |
+| Filter days & filter reset check | Compare remaining filter days (`41027`) and filter-due flag (`41017`) between app and HA; inspect whether the app offers a filter reset (do **not** trigger a real reset without explicit approval) | `41027`, `41017`, `all_known` | HA filter days and filter-due sensor match app; if a reset is explicitly approved, capture whether any undocumented register changes | | |
+| Link failure — mains-off / RF loss (`HW-14`) | With explicit agreement (≤ 5 min quick check or combined with [H-14](#h-14--silent-unit-and-40101) for > 30 min), switch unit off at fuse/plug, compare app offline state vs. HA availability, Data Health, and `rf_comm_status`, then power back on | `40100..40101`, `41020..41021`, `41100..41102` | Record exact time `40101` flips, `40100` progression, and when app vs. HA mark the unit offline and recovered | | |
+| Feature-gap inventory | Review remaining app pages (never gateway setup/pairing!) and list functions present only in the app or only in HA | *(none — UI inspection)* | Gap list ready for [IDEAS.md](IDEAS.md) | | |
+
+#### Pass and recording
+
+- **Pass:** informational and diagnostic. Restore every touched unit to its
+  baseline state and confirm `41016 = 0` and settled airflow before finishing.
+- **Recording:** keep raw captures, logs, and HA diagnostics downloads in
+  `$out` and summarize them in `$out\SUMMARY.md` per
+  [Recording results](#recording-results). Copy essential reviewed captures
+  into `docs/dev/measurements/<date>/`. Write each finding up once in its
+  canonical document:
+  - Override register evidence (`41103..41105`, `TD-16` field report) under
+    [HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105)
+    in [HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md), and link-loss evidence
+    under [HW-14](HARDWARE_BACKLOG.md#hw-14--detecting-a-silent-unit-through-40101).
+  - Confirmed register, program, and app-parity observations in
+    [MELTEM.md](MELTEM.md).
+  - Diagnosis outcome, bisect commit (if regression), and updated status in
+    [TECHNICAL_DEBT.md](TECHNICAL_DEBT.md) (`TD-16`, `TD-17`, `TD-11`,
+    `TD-07`).
+  - Feature-gap inventory in [IDEAS.md](IDEAS.md).
+
 ## HW-7 — Post-release tmodbus validation
 
 `4.0.0` has been released. The measurements below remain open post-release

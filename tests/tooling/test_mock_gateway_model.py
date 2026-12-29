@@ -75,6 +75,8 @@ from tools._mock_model import (
     MAX_REGISTER_COUNT,
     NO_HUMIDITY_VALUE,
     NO_SENSOR_VALUE,
+    REGISTER_OVERRIDE_MODE_STATUS,
+    IntensiveStatusEncoding,
     MockGatewayModel,
     RegisterMapError,
     load_register_map,
@@ -114,6 +116,7 @@ def _model(
     silent_units: Iterable[int] = (),
     warmup_seconds: float = 0,
     settle_seconds: float = 0,
+    intensive_status_encoding: IntensiveStatusEncoding = "3/227",
 ) -> tuple[MockGatewayModel, _Clock]:
     clock = _Clock()
     model = MockGatewayModel(
@@ -122,6 +125,7 @@ def _model(
         silent_units=silent_units,
         warmup_seconds=warmup_seconds,
         settle_seconds=settle_seconds,
+        intensive_status_encoding=intensive_status_encoding,
         clock=clock,
         wall_clock=lambda: _WALL_CLOCK,
     )
@@ -1109,3 +1113,257 @@ def test_invalid_model_arguments_are_rejected() -> None:
         model.check_address(9)
     with pytest.raises(ValueError):
         model.check_address(True)
+    with pytest.raises(ValueError):
+        MockGatewayModel({2: "ii_plain"}, intensive_status_encoding="invalid")  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        model.intensive_status_encoding = "invalid"  # type: ignore[assignment]
+
+
+def test_write_history_records_accepted_writes_per_unit() -> None:
+    model, _ = _model({2: "ii_fc_voc", 3: "ii_f"})
+    assert model.write_history == []
+    assert model.writes_for(2) == []
+    assert model.writes_for(3) == []
+
+    # Rejected writes are not added to write_history.
+    model.refuse(2, (REGISTER_EXTRACT_AIR_TARGET_LEVEL, REGISTER_EXTRACT_AIR_TARGET_LEVEL))
+    assert model.write(2, REGISTER_EXTRACT_AIR_TARGET_LEVEL, 60) == ILLEGAL_DATA_ADDRESS
+    assert model.write(2, REGISTER_CURRENT_LEVEL, 0x10000) == ILLEGAL_DATA_VALUE
+    assert model.write(GATEWAY_ADDRESS, REGISTER_GATEWAY_NUMBER_OF_NODES, 3) == ILLEGAL_DATA_ADDRESS
+    assert model.write_history == []
+    assert model.writes == 0
+
+    _write_all(model, ((REGISTER_MODE, MODE_MANUAL), (REGISTER_CURRENT_LEVEL, 100)), address=2)
+    _write_all(
+        model,
+        ((REGISTER_MODE, MODE_MANUAL), (REGISTER_CURRENT_LEVEL, PRESET_MODE_CODE_LOW)),
+        address=3,
+    )
+
+    assert model.write_history == [
+        (2, REGISTER_MODE, MODE_MANUAL),
+        (2, REGISTER_CURRENT_LEVEL, 100),
+        (2, REGISTER_APPLY, 0),
+        (3, REGISTER_MODE, MODE_MANUAL),
+        (3, REGISTER_CURRENT_LEVEL, PRESET_MODE_CODE_LOW),
+        (3, REGISTER_APPLY, 0),
+    ]
+    assert model.writes_for(2) == [
+        (REGISTER_MODE, MODE_MANUAL),
+        (REGISTER_CURRENT_LEVEL, 100),
+        (REGISTER_APPLY, 0),
+    ]
+    assert model.writes_for(3) == [
+        (REGISTER_MODE, MODE_MANUAL),
+        (REGISTER_CURRENT_LEVEL, PRESET_MODE_CODE_LOW),
+        (REGISTER_APPLY, 0),
+    ]
+    assert model.writes == 6
+
+    model.clear_write_history()
+    assert model.write_history == []
+    assert model.writes_for(2) == []
+    assert model.writes == 6
+
+    with pytest.raises(ValueError):
+        model.writes_for(9)
+    with pytest.raises(ValueError):
+        model.writes_for(True)
+
+
+def test_intensive_status_encoding_and_override_registers() -> None:
+    model, _ = _model(intensive_status_encoding="0/0")
+    assert model.intensive_status_encoding == "0/0"
+
+    _write_all(
+        model,
+        ((REGISTER_PRESET_MODE, MODE_MANUAL), (REGISTER_PRESET_VALUE, PRESET_MODE_CODE_INTENSIVE)),
+    )
+    assert _status_and_airflow(model) == ([0, 0, 0], [80, 80])
+    assert _read_words(model, 2, REGISTER_OVERRIDE_MODE_STATUS, 3) == [
+        MODE_MANUAL,
+        PRESET_MODE_CODE_INTENSIVE,
+        0,
+    ]
+
+    _write_all(model, ((REGISTER_PRESET_MODE, 0), (REGISTER_PRESET_VALUE, 0)))
+    assert _status_and_airflow(model) == ([MODE_MANUAL, 80, 80], [40, 40])
+    assert _read_words(model, 2, REGISTER_OVERRIDE_MODE_STATUS, 3) == [0, 0, 0]
+
+    # Switching encoding via property updates subsequent commits.
+    model.intensive_status_encoding = "3/227"
+    _write_all(
+        model,
+        ((REGISTER_PRESET_MODE, MODE_MANUAL), (REGISTER_PRESET_VALUE, PRESET_MODE_CODE_INTENSIVE)),
+    )
+    assert _status_and_airflow(model) == (
+        [MODE_MANUAL, PRESET_MODE_CODE_INTENSIVE, PRESET_MODE_CODE_INTENSIVE],
+        [80, 80],
+    )
+    assert _read_words(model, 2, REGISTER_OVERRIDE_MODE_STATUS, 3) == [0, 0, 0]
+
+    # App-triggered intensive sets 0/0/0 + 41103..41105 = [3, 227, 0]; non-intensive clears them.
+    model.app_change(2, "intensive")
+    assert _status_and_airflow(model) == ([0, 0, 0], [80, 80])
+    assert _read_words(model, 2, REGISTER_OVERRIDE_MODE_STATUS, 3) == [
+        MODE_MANUAL,
+        PRESET_MODE_CODE_INTENSIVE,
+        0,
+    ]
+    model.app_change(2, "low")
+    assert _status_and_airflow(model) == (
+        [MODE_MANUAL, PRESET_MODE_CODE_LOW, PRESET_MODE_CODE_LOW],
+        [20, 20],
+    )
+    assert _read_words(model, 2, REGISTER_OVERRIDE_MODE_STATUS, 3) == [0, 0, 0]
+
+
+@pytest.mark.parametrize("encoding", ["3/227", "0/0"])
+def test_expire_intensive_leaves_shadow_registers_latched(
+    encoding: IntensiveStatusEncoding,
+) -> None:
+    model, _ = _model(intensive_status_encoding=encoding)
+    expected_intensive_status = (
+        [0, 0, 0]
+        if encoding == "0/0"
+        else [MODE_MANUAL, PRESET_MODE_CODE_INTENSIVE, PRESET_MODE_CODE_INTENSIVE]
+    )
+
+    _write_all(
+        model,
+        (
+            (REGISTER_MODE, MODE_SENSOR_CONTROL),
+            (REGISTER_CURRENT_LEVEL, MODE_HUMIDITY_CONTROL_VALUE),
+        ),
+    )
+    assert _status_and_airflow(model) == ([MODE_SENSOR_CONTROL, 112, 112], [40, 40])
+
+    _write_all(
+        model,
+        ((REGISTER_PRESET_MODE, MODE_MANUAL), (REGISTER_PRESET_VALUE, PRESET_MODE_CODE_INTENSIVE)),
+    )
+    assert _status_and_airflow(model) == (expected_intensive_status, [80, 80])
+
+    # Self-expiry clears status/override registers and restores base mode while keeping 41123/41124.
+    model.expire_intensive(2)
+    assert _read_words(model, 2, REGISTER_PRESET_MODE, 2) == [
+        MODE_MANUAL,
+        PRESET_MODE_CODE_INTENSIVE,
+    ]
+    assert _read_words(model, 2, REGISTER_OVERRIDE_MODE_STATUS, 3) == [0, 0, 0]
+    assert _status_and_airflow(model) == ([MODE_SENSOR_CONTROL, 112, 112], [40, 40])
+
+    # Any later commit that does not clear 41123/41124 re-triggers intensive (HW-1).
+    _write_all(model, ((REGISTER_MODE, MODE_MANUAL), (REGISTER_CURRENT_LEVEL, 100)))
+    assert _status_and_airflow(model) == (expected_intensive_status, [80, 80])
+
+    # Clearing 41123/41124 in the commit lets the base mode apply cleanly.
+    _write_all(
+        model,
+        (
+            (REGISTER_PRESET_MODE, 0),
+            (REGISTER_PRESET_VALUE, 0),
+            (REGISTER_MODE, MODE_MANUAL),
+            (REGISTER_CURRENT_LEVEL, 100),
+        ),
+    )
+    assert _read_words(model, 2, REGISTER_OVERRIDE_MODE_STATUS, 3) == [0, 0, 0]
+    assert _status_and_airflow(model) == ([MODE_MANUAL, 100, 100], [50, 50])
+
+    with pytest.raises(ValueError):
+        model.expire_intensive(GATEWAY_ADDRESS)
+    with pytest.raises(ValueError):
+        model.expire_intensive(9)
+
+
+def test_external_override_masks_status_until_released() -> None:
+    model, clock = _model({2: "ii_fc_voc", 3: "s_plain"}, settle_seconds=2.0)
+
+    # Default airflow uses REGISTER_EXTERNAL_INPUT_LEVEL capped by profile max.
+    model.set_register(3, REGISTER_EXTERNAL_INPUT_LEVEL, 100)
+    model.set_external_override(2, True)
+    model.set_external_override(3, True, override_mode=12, override_sub_mode=100)
+    assert _status_and_airflow(model, address=2) == ([0, 0, 0], [60, 60])
+    assert _read_words(model, 2, REGISTER_OVERRIDE_MODE_STATUS, 3) == [0, 0, 0]
+    assert _status_and_airflow(model, address=3) == ([0, 0, 0], [_S_MAX, _S_MAX])
+    assert _read_words(model, 3, REGISTER_OVERRIDE_MODE_STATUS, 3) == [12, 100, 0]
+    assert "external override 12/100" in model.describe()
+
+    # Explicit override mode/sub-mode and airflow stay active across Modbus commits.
+    model.set_external_override(2, True, override_mode=12, override_sub_mode=60, airflow=80)
+    assert _status_and_airflow(model, address=2) == ([0, 0, 0], [80, 80])
+    assert _read_words(model, 2, REGISTER_OVERRIDE_MODE_STATUS, 3) == [12, 60, 0]
+
+    _write_all(
+        model,
+        (
+            (REGISTER_PRESET_MODE, 0),
+            (REGISTER_PRESET_VALUE, 0),
+            (REGISTER_MODE, MODE_MANUAL),
+            (REGISTER_CURRENT_LEVEL, PRESET_MODE_CODE_LOW),
+        ),
+        address=2,
+    )
+    assert model.peek(2, REGISTER_MODE, 2) == [MODE_MANUAL, PRESET_MODE_CODE_LOW]
+    assert _status_and_airflow(model, address=2) == ([0, 0, 0], [80, 80])
+    assert _read_words(model, 2, REGISTER_OVERRIDE_MODE_STATUS, 3) == [12, 60, 0]
+    clock.now += 5.0
+    assert _status_and_airflow(model, address=2) == ([0, 0, 0], [80, 80])
+    # App changes and expire_intensive also leave an active external override intact.
+    model.app_change(2, "high")
+    model.expire_intensive(2)
+    assert _status_and_airflow(model, address=2) == ([0, 0, 0], [80, 80])
+
+    # Releasing the override immediately applies the base mode stored underneath.
+    model.set_external_override(2, False)
+    assert _status_and_airflow(model, address=2) == (
+        [MODE_MANUAL, PRESET_MODE_CODE_LOW, PRESET_MODE_CODE_LOW],
+        [20, 20],
+    )
+    assert _read_words(model, 2, REGISTER_OVERRIDE_MODE_STATUS, 3) == [0, 0, 0]
+
+    # Invalid arguments are rejected.
+    with pytest.raises(ValueError):
+        model.set_external_override(GATEWAY_ADDRESS, True)
+    with pytest.raises(ValueError):
+        model.set_external_override(9, True)
+    with pytest.raises(ValueError):
+        model.set_external_override(2, 1)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        model.set_external_override(2, True, override_mode=-1)
+    with pytest.raises(ValueError):
+        model.set_external_override(2, True, override_sub_mode=0x10000)
+    with pytest.raises(ValueError):
+        model.set_external_override(2, True, override_mode=True)
+    with pytest.raises(ValueError):
+        model.set_external_override(2, True, airflow=-1)
+    with pytest.raises(ValueError):
+        model.set_external_override(2, True, airflow=101)
+    with pytest.raises(ValueError):
+        model.set_external_override(3, True, airflow=98)
+    with pytest.raises(ValueError):
+        model.set_external_override(2, True, airflow=True)
+
+
+def test_staged_registers_persist_without_apply_until_next_commit() -> None:
+    model, _ = _model()
+
+    # Partial unbalanced write staged without 41132 = 0 leaves status unchanged (HW-8).
+    assert model.write(2, REGISTER_MODE, MODE_UNBALANCED) is None
+    assert model.write(2, REGISTER_CURRENT_LEVEL, 60) is None
+    assert model.peek(2, REGISTER_MODE, 2) == [MODE_UNBALANCED, 60]
+    assert _status_and_airflow(model) == ([MODE_MANUAL, 80, 80], [40, 40])
+
+    # A later intensive commit activates intensive while the staged base registers remain.
+    _write_all(
+        model,
+        ((REGISTER_PRESET_MODE, MODE_MANUAL), (REGISTER_PRESET_VALUE, PRESET_MODE_CODE_INTENSIVE)),
+    )
+    assert _status_and_airflow(model) == (
+        [MODE_MANUAL, PRESET_MODE_CODE_INTENSIVE, PRESET_MODE_CODE_INTENSIVE],
+        [80, 80],
+    )
+
+    # Clearing intensive without rewriting base registers exposes the staged unbalanced mode.
+    _write_all(model, ((REGISTER_PRESET_MODE, 0), (REGISTER_PRESET_VALUE, 0)))
+    assert _status_and_airflow(model) == ([MODE_UNBALANCED, 60, 80], [40, 30])
