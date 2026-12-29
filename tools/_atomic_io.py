@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import stat
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -13,6 +14,18 @@ __all__ = [
     "write_bytes_atomic",
     "write_text_atomic",
 ]
+
+
+def _reject_non_regular_target(path: Path) -> None:
+    """Refuse to overwrite an existing symlink or non-regular file target."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(st.st_mode):
+        raise OSError(f"Refusing to overwrite symlink target: {path}")
+    if not stat.S_ISREG(st.st_mode):
+        raise OSError(f"Refusing to overwrite non-regular target: {path}")
 
 
 def _write_atomic[HandleT: IO[bytes] | IO[str]](
@@ -25,6 +38,7 @@ def _write_atomic[HandleT: IO[bytes] | IO[str]](
     fsync: bool,
 ) -> None:
     """Write via a same-directory ``mkstemp`` file and atomically replace ``path``."""
+    _reject_non_regular_target(path)
     resolved_prefix = f".{path.name}." if prefix is None else prefix
     path.parent.mkdir(parents=True, exist_ok=True)
     part_path: Path | None = None
@@ -49,6 +63,7 @@ def _write_atomic[HandleT: IO[bytes] | IO[str]](
             handle.flush()
             if fsync:
                 os.fsync(handle.fileno())
+        _reject_non_regular_target(path)
         part_path.replace(path)
         part_path = None
     finally:

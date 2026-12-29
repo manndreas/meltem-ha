@@ -8,11 +8,11 @@ job without installing Python test dependencies.
 
 from __future__ import annotations
 
-import argparse
 import ast
 import json
 import sys
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final
@@ -20,7 +20,15 @@ from typing import Final
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tools._atomic_io import write_text_atomic
+from tools._codegen import display_path, run_codegen_cli
+
+__all__ = (
+    "OUTPUT_PATH",
+    "REPO_ROOT",
+    "SCHEMAS_PATH",
+    "generate_ts_source",
+    "main",
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCHEMAS_PATH = REPO_ROOT / "custom_components" / "meltem_ventilation" / "frontend" / "schemas.py"
@@ -46,18 +54,30 @@ _SCALAR_TS_TYPES: Final[Mapping[str, str]] = MappingProxyType(
 _FIELD_QUALIFIERS: Final[frozenset[str]] = frozenset({"NotRequired", "Required", "ReadOnly"})
 _TYPING_MODULES: Final[frozenset[str]] = frozenset({"typing", "typing_extensions"})
 _TYPING_SUBSCRIPTS: Final[frozenset[str]] = frozenset(
-    {"Literal", "Optional", "Union", "Mapping", "Sequence"}
+    {"Annotated", "Dict", "List", "Literal", "Mapping", "Optional", "Sequence", "Tuple", "Union"}
 )
 _COLLECTIONS_ABC_SUBSCRIPTS: Final[frozenset[str]] = frozenset({"Mapping", "Sequence"})
+_MIN_ANNOTATED_ARGS: Final = 2
+
+_INVALID_RECORD_KEY_ARMS: Final[frozenset[str]] = frozenset(
+    {"boolean", "null", "unknown", "true", "false"}
+)
+_INVALID_RECORD_KEY_PREFIXES: Final[tuple[str, ...]] = (
+    "Array<",
+    "ReadonlyArray<",
+    "Record<",
+    "Readonly<",
+    "readonly ",
+)
 
 
-def _display_path(path: Path) -> Path:
-    """Return ``path`` relative to ``REPO_ROOT`` when inside the repository."""
+@dataclass(frozen=True, slots=True)
+class _ConvertContext:
+    """Immutable traversal context threaded through annotation AST conversion."""
 
-    try:
-        return path.relative_to(REPO_ROOT)
-    except ValueError:
-        return path
+    declared_types: frozenset[str]
+    typeddict_names: frozenset[str] = frozenset()
+    allow_forward_ref: bool = True
 
 
 def _resolve_qualified_name(node: ast.expr) -> tuple[str | None, str] | None:
@@ -89,16 +109,13 @@ def _is_typeddict_base(node: ast.expr) -> bool:
     )
 
 
-def _field_qualifier_name(node: ast.expr) -> str | None:
-    """Return the field qualifier name if ``node`` is ``NotRequired``/``Required``/``ReadOnly``."""
+def _typing_wrapper_name(node: ast.expr) -> str | None:
+    """Return ``Annotated`` or field qualifier name if ``node`` refers to one."""
 
     resolved = _resolve_qualified_name(node)
-    if (
-        resolved is not None
-        and (resolved[0] is None or resolved[0] in _TYPING_MODULES)
-        and resolved[1] in _FIELD_QUALIFIERS
-    ):
-        return resolved[1]
+    if resolved is not None and (resolved[0] is None or resolved[0] in _TYPING_MODULES):
+        if resolved[1] == "Annotated" or resolved[1] in _FIELD_QUALIFIERS:
+            return resolved[1]
     return None
 
 
@@ -116,6 +133,14 @@ def _subscript_base_name(node: ast.expr) -> str | None:
     if module == "collections.abc" and name in _COLLECTIONS_ABC_SUBSCRIPTS:
         return name
     return None
+
+
+def _unwrap_annotated_slice(node: ast.Subscript) -> ast.expr:
+    """Validate and return the underlying type expression from ``Annotated[T, ...]``."""
+
+    if not isinstance(node.slice, ast.Tuple) or len(node.slice.elts) < _MIN_ANNOTATED_ARGS:
+        raise ValueError(f"Malformed Annotated annotation: {ast.dump(node)}")
+    return node.slice.elts[0]
 
 
 def _parse_forward_ref(expr: str) -> ast.expr:
@@ -139,14 +164,31 @@ def _format_array_type(inner: str, *, readonly: bool = False) -> str:
     return f"Array<{inner}>" if needs_group else f"{inner}[]"
 
 
-def _convert_literal_arg(node: ast.expr) -> str:
-    """Convert a single ``Literal[...]`` argument AST node into TypeScript."""
+def _is_ellipsis(node: ast.expr) -> bool:
+    """Return ``True`` when ``node`` is the ``...`` literal."""
+
+    return isinstance(node, ast.Constant) and node.value is Ellipsis
+
+
+def _is_valid_record_key_arm(arm: str, typeddict_names: frozenset[str]) -> bool:
+    """Return ``True`` when a converted TS union arm is assignable to TS ``PropertyKey``."""
+
+    return (
+        arm not in _INVALID_RECORD_KEY_ARMS
+        and arm not in typeddict_names
+        and not arm.endswith("[]")
+        and not arm.startswith(_INVALID_RECORD_KEY_PREFIXES)
+    )
+
+
+def _convert_literal_arg(node: ast.expr) -> list[str]:
+    """Convert a single ``Literal[...]`` argument AST node into one or more TS literal arms."""
 
     if isinstance(node, ast.Constant):
         if node.value is None:
-            return "null"
+            return ["null"]
         if isinstance(node.value, (bool, int, str)):
-            return json.dumps(node.value)
+            return [json.dumps(node.value)]
     if (
         isinstance(node, ast.UnaryOp)
         and isinstance(node.op, (ast.USub, ast.UAdd))
@@ -154,82 +196,101 @@ def _convert_literal_arg(node: ast.expr) -> str:
         and type(node.operand.value) is int
     ):
         value = -node.operand.value if isinstance(node.op, ast.USub) else node.operand.value
-        return json.dumps(value)
+        return [json.dumps(value)]
     if isinstance(node, ast.Subscript) and _subscript_base_name(node.value) == "Literal":
         return _convert_literal_slice(node.slice)
     raise ValueError(f"Unsupported Literal argument AST: {ast.dump(node)}")
 
 
-def _convert_literal_slice(sl: ast.expr) -> str:
-    """Convert the slice of a ``Literal[...]`` subscript into a TS union."""
+def _convert_literal_slice(sl: ast.expr) -> list[str]:
+    """Convert the slice of a ``Literal[...]`` subscript into deduplicated TS literal arms."""
 
     elts = sl.elts if isinstance(sl, ast.Tuple) else [sl]
     if not elts:
         raise ValueError("Literal[...] requires at least one argument")
-    return " | ".join(_convert_literal_arg(e) for e in elts)
+    arms: list[str] = []
+    for elt in elts:
+        arms.extend(_convert_literal_arg(elt))
+    return list(dict.fromkeys(arms))
 
 
-def _convert_union_slice(sl: ast.expr, declared_types: frozenset[str]) -> str:
-    """Convert the slice of a ``Union[...]`` subscript into a TS union."""
+def _convert_union_slice(sl: ast.expr, ctx: _ConvertContext) -> list[str]:
+    """Convert the slice of a ``Union[...]`` subscript into deduplicated TS union arms."""
 
     elts = sl.elts if isinstance(sl, ast.Tuple) else [sl]
     if not elts:
         raise ValueError("Union[...] requires at least one type argument")
-    return " | ".join(_convert_annotation(e, declared_types) for e in elts)
+    arms: list[str] = []
+    for elt in elts:
+        arms.extend(_collect_type_arms(elt, ctx))
+    return list(dict.fromkeys(arms))
 
 
-def _convert_tuple_slice(sl: ast.expr, declared_types: frozenset[str]) -> str:
+def _convert_tuple_slice(sl: ast.expr, ctx: _ConvertContext) -> str:
     """Convert the slice of a ``tuple[...]`` subscript into a readonly TS array or tuple."""
 
-    if (
-        isinstance(sl, ast.Tuple)
-        and len(sl.elts) == 2
-        and isinstance(sl.elts[1], ast.Constant)
-        and sl.elts[1].value is Ellipsis
-    ):
-        return _format_array_type(_convert_annotation(sl.elts[0], declared_types), readonly=True)
     elts = sl.elts if isinstance(sl, ast.Tuple) else [sl]
-    inner = ", ".join(_convert_annotation(e, declared_types) for e in elts)
+    if len(elts) == 2 and _is_ellipsis(elts[1]) and not _is_ellipsis(elts[0]):
+        return _format_array_type(_convert_inner(elts[0], ctx), readonly=True)
+    if any(_is_ellipsis(elt) for elt in elts):
+        raise ValueError(f"Unsupported variadic tuple annotation: {ast.dump(sl)}")
+    inner = ", ".join(_convert_inner(elt, ctx) for elt in elts)
     return f"readonly [{inner}]"
 
 
-def _convert_subscript(base: str, sl: ast.expr, declared_types: frozenset[str]) -> str | None:
-    """Convert a supported generic subscript annotation into TypeScript, or return ``None``."""
+def _convert_record_slice(sl: ast.expr, *, readonly: bool, ctx: _ConvertContext) -> str:
+    """Convert ``dict[K, V]`` / ``Mapping[K, V]`` into TS ``Record`` / ``Readonly<Record>``."""
 
+    if not isinstance(sl, ast.Tuple) or len(sl.elts) != 2:
+        raise ValueError(f"Mapping annotation expects exactly two type arguments: {ast.dump(sl)}")
+    key_arms = _collect_type_arms(sl.elts[0], ctx)
+    bad_keys = [arm for arm in key_arms if not _is_valid_record_key_arm(arm, ctx.typeddict_names)]
+    if bad_keys:
+        raise ValueError(f"Unsupported TypeScript Record key type(s): {', '.join(bad_keys)}")
+    val_ts = _convert_inner(sl.elts[1], ctx)
+    record = f"Record<{' | '.join(key_arms)}, {val_ts}>"
+    return f"Readonly<{record}>" if readonly else record
+
+
+def _convert_subscript_arms(
+    node: ast.Subscript, base: str, ctx: _ConvertContext
+) -> list[str] | None:
+    """Convert a supported generic subscript annotation into TS union arms, or return ``None``."""
+
+    sl = node.slice
     if base in _FIELD_QUALIFIERS:
         raise ValueError(
             f"Field qualifier {base!r} is only valid at the top level of a TypedDict field"
         )
+    if base == "Annotated":
+        return _collect_type_arms(_unwrap_annotated_slice(node), ctx)
     if base == "Literal":
         return _convert_literal_slice(sl)
     if base == "Optional":
         if isinstance(sl, ast.Tuple):
             raise ValueError(f"Optional[...] expects a single type argument: {ast.dump(sl)}")
-        return f"{_convert_annotation(sl, declared_types)} | null"
+        return list(dict.fromkeys([*_collect_type_arms(sl, ctx), "null"]))
     if base == "Union":
-        return _convert_union_slice(sl, declared_types)
-    if base in ("list", "Sequence"):
-        return _format_array_type(
-            _convert_annotation(sl, declared_types), readonly=base == "Sequence"
-        )
-    if base in ("dict", "Mapping") and isinstance(sl, ast.Tuple) and len(sl.elts) == 2:
-        k = _convert_annotation(sl.elts[0], declared_types)
-        v = _convert_annotation(sl.elts[1], declared_types)
-        record = f"Record<{k}, {v}>"
-        return f"Readonly<{record}>" if base == "Mapping" else record
-    if base == "tuple":
-        return _convert_tuple_slice(sl, declared_types)
+        return _convert_union_slice(sl, ctx)
+    if base in ("list", "List", "Sequence"):
+        if isinstance(sl, ast.Tuple):
+            raise ValueError(f"Sequence annotation expects a single type argument: {ast.dump(sl)}")
+        return [_format_array_type(_convert_inner(sl, ctx), readonly=base == "Sequence")]
+    if base in ("dict", "Dict", "Mapping"):
+        return [_convert_record_slice(sl, readonly=base == "Mapping", ctx=ctx)]
+    if base in ("tuple", "Tuple"):
+        return [_convert_tuple_slice(sl, ctx)]
     return None
 
 
-def _convert_annotation(node: ast.expr, declared_types: frozenset[str]) -> str:
-    """Convert a Python type annotation AST node into a TypeScript type string."""
+def _collect_type_arms(node: ast.expr, ctx: _ConvertContext) -> list[str]:
+    """Convert a Python type annotation AST node into ordered, deduplicated TS union arms."""
 
     if isinstance(node, ast.Name):
         if (scalar := _SCALAR_TS_TYPES.get(node.id)) is not None:
-            return scalar
-        if node.id in declared_types:
-            return node.id
+            return [scalar]
+        if node.id in ctx.declared_types:
+            return [node.id]
         raise ValueError(
             f"Unknown or non-local schema type {node.id!r}; declare it in frontend/schemas.py"
         )
@@ -237,31 +298,54 @@ def _convert_annotation(node: ast.expr, declared_types: frozenset[str]) -> str:
     if isinstance(node, ast.Attribute):
         resolved = _resolve_qualified_name(node)
         if resolved is not None and resolved[0] in _TYPING_MODULES and resolved[1] == "Any":
-            return "unknown"
+            return ["unknown"]
 
     if isinstance(node, ast.Constant):
         if node.value is None:
-            return "null"
-        if isinstance(node.value, str):
-            return _convert_annotation(_parse_forward_ref(node.value), declared_types)
+            return ["null"]
+        if isinstance(node.value, str) and ctx.allow_forward_ref:
+            nested_ctx = _ConvertContext(
+                declared_types=ctx.declared_types,
+                typeddict_names=ctx.typeddict_names,
+                allow_forward_ref=False,
+            )
+            return _collect_type_arms(_parse_forward_ref(node.value), nested_ctx)
 
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
-        left = _convert_annotation(node.left, declared_types)
-        right = _convert_annotation(node.right, declared_types)
-        return f"{left} | {right}"
+        left = _collect_type_arms(node.left, ctx)
+        right = _collect_type_arms(node.right, ctx)
+        return list(dict.fromkeys([*left, *right]))
 
     if isinstance(node, ast.Subscript):
         base = _subscript_base_name(node.value)
         if base is not None:
-            converted = _convert_subscript(base, node.slice, declared_types)
+            converted = _convert_subscript_arms(node, base, ctx)
             if converted is not None:
                 return converted
 
     raise ValueError(f"Unsupported schema annotation AST: {ast.dump(node)}")
 
 
+def _convert_inner(node: ast.expr, ctx: _ConvertContext) -> str:
+    """Convert a nested annotation AST node into a deduplicated TypeScript type string."""
+
+    return " | ".join(_collect_type_arms(node, ctx))
+
+
+def _convert_annotation(
+    node: ast.expr,
+    declared_types: frozenset[str],
+    *,
+    typeddict_names: frozenset[str] = frozenset(),
+) -> str:
+    """Convert a Python type annotation AST node into a TypeScript type string."""
+
+    ctx = _ConvertContext(declared_types=declared_types, typeddict_names=typeddict_names)
+    return _convert_inner(node, ctx)
+
+
 def _unwrap_field_qualifiers(node: ast.expr, *, total: bool) -> tuple[ast.expr, bool, bool]:
-    """Strip outer ``NotRequired``/``Required``/``ReadOnly`` wrappers on a TypedDict field."""
+    """Strip outer ``Annotated``/``NotRequired``/``Required``/``ReadOnly`` TypedDict wrappers."""
 
     explicit_optional: bool | None = None
     readonly = False
@@ -272,9 +356,14 @@ def _unwrap_field_qualifiers(node: ast.expr, *, total: bool) -> tuple[ast.expr, 
             continue
         if not isinstance(current, ast.Subscript):
             break
-        wrapper = _field_qualifier_name(current.value)
+        wrapper = _typing_wrapper_name(current.value)
         if wrapper is None:
             break
+        if wrapper == "Annotated":
+            current = _unwrap_annotated_slice(current)
+            continue
+        if isinstance(current.slice, ast.Tuple):
+            raise ValueError(f"Malformed {wrapper} annotation: {ast.dump(current)}")
         if wrapper == "ReadOnly":
             readonly = True
         else:
@@ -413,7 +502,7 @@ def _render_typeddict(
         inner, optional, readonly = _unwrap_field_qualifiers(item.annotation, total=total)
         prefix = "readonly " if readonly else ""
         opt_mark = "?" if optional else ""
-        ts_type = _convert_annotation(inner, declared_types)
+        ts_type = _convert_annotation(inner, declared_types, typeddict_names=typeddict_names)
         lines.append(f"  {prefix}{field_name}{opt_mark}: {ts_type};")
     lines.append("}")
     return "\n".join(lines)
@@ -429,7 +518,9 @@ def generate_ts_source(schemas_path: Path | None = None) -> str:
 
     for stmt in tree.body:
         if isinstance(stmt, ast.TypeAlias) and isinstance(stmt.name, ast.Name):
-            ts_type = _convert_annotation(stmt.value, declared_types)
+            ts_type = _convert_annotation(
+                stmt.value, declared_types, typeddict_names=typeddict_names
+            )
             blocks.append(f"export type {stmt.name.id} = {ts_type};")
         elif isinstance(stmt, ast.ClassDef) and stmt in typeddict_nodes:
             blocks.append(_render_typeddict(stmt, declared_types, typeddict_names))
@@ -440,52 +531,17 @@ def generate_ts_source(schemas_path: Path | None = None) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     """Regenerate ``frontend/src/generated/ws_types.ts`` or verify sync with ``--check``."""
 
-    parser = argparse.ArgumentParser(
-        description="Generate TypeScript WebSocket payload types from frontend/schemas.py."
+    return run_codegen_cli(
+        argv=argv,
+        description="Generate TypeScript WebSocket payload types from frontend/schemas.py.",
+        check_help="Check whether frontend/src/generated/ws_types.ts is in sync without writing.",
+        output_path=OUTPUT_PATH,
+        repo_root=REPO_ROOT,
+        source_label=display_path(SCHEMAS_PATH, REPO_ROOT),
+        sync_command="make ws-types",
+        render=lambda: generate_ts_source(SCHEMAS_PATH),
+        artifact_label="types",
     )
-    parser.add_argument(
-        "--check",
-        action="store_true",
-        help="Check whether frontend/src/generated/ws_types.ts is in sync without writing.",
-    )
-    args = parser.parse_args(argv)
-
-    rel_schema = _display_path(SCHEMAS_PATH).as_posix()
-    rel_out = _display_path(OUTPUT_PATH).as_posix()
-    try:
-        rendered = generate_ts_source(SCHEMAS_PATH)
-    except (OSError, SyntaxError, ValueError) as err:
-        print(f"ERROR: Failed to generate types from {rel_schema}: {err}", file=sys.stderr)
-        return 1
-
-    if args.check:
-        current: str | None
-        try:
-            current = OUTPUT_PATH.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            current = None
-        except UnicodeDecodeError as err:
-            print(
-                f"ERROR: {rel_out} is not valid UTF-8 ({err}) — run `make ws-types`.",
-                file=sys.stderr,
-            )
-            return 1
-        except OSError as err:
-            print(f"ERROR: Could not read {rel_out}: {err}", file=sys.stderr)
-            return 1
-        if current != rendered:
-            print(f"ERROR: {rel_out} is out of sync with {rel_schema} — run `make ws-types`.")
-            return 1
-        print(f"OK: {rel_out} is in sync ({len(rendered.splitlines())} lines).")
-        return 0
-
-    try:
-        write_text_atomic(OUTPUT_PATH, rendered)
-    except OSError as err:
-        print(f"ERROR: Could not write {rel_out}: {err}", file=sys.stderr)
-        return 1
-    print(f"Generated {rel_out} ({len(rendered.splitlines())} lines)")
-    return 0
 
 
 if __name__ == "__main__":

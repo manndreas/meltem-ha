@@ -6,8 +6,9 @@ Ensures:
 - ``frontend/src/generated/i18n/*.ts`` modules are generated deterministically from
   the frontend card sections in ``locale/*.json`` so each card's lazy chunk bundles
   only its own translations plus shared ``common_ui`` strings
-- Every ``translations/*.json`` and ``locale/*.json`` parses without duplicate keys
-  and shares identical key trees, list lengths, and ``{placeholder}`` token sets with EN
+- Every ``translations/*.json`` and ``locale/*.json`` parses strictly without BOM/CRLF,
+  non-standard JSON constants (``NaN``/``Infinity``), duplicate keys, or prototype-pollution
+  keys and shares identical key trees, list lengths, and ``{placeholder}`` token sets with EN
 - Hassfest string rules (valid lowercase translation keys, non-empty string values,
   valid format placeholders, and no quoted ``'{placeholder}'`` / ``"{placeholder}"``
   tokens across dicts and lists) hold across all translation files.
@@ -15,9 +16,9 @@ Ensures:
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
+import stat
 import string
 import sys
 from collections import Counter
@@ -28,7 +29,13 @@ from typing import Any, Final, NamedTuple
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tools._atomic_io import write_text_atomic
+from tools._codegen import (
+    build_check_parser,
+    check_or_write_text,
+    display_path,
+    dump_ts_json,
+    read_regular_utf8_text,
+)
 
 REPO_ROOT: Final = Path(__file__).resolve().parent.parent
 COMPONENT_DIR: Final = REPO_ROOT / "custom_components" / "meltem_ventilation"
@@ -38,8 +45,11 @@ TRANSLATIONS_DIR: Final = COMPONENT_DIR / "translations"
 LOCALE_DIR: Final = COMPONENT_DIR / "locale"
 CARD_I18N_OUTPUT_DIR: Final = REPO_ROOT / "frontend" / "src" / "generated" / "i18n"
 
+_UTF8_BOM: Final[str] = "\ufeff"
 _QUOTED_PLACEHOLDER_RE: Final = re.compile(r"""(['"])\{[^{}]+\}\1""")
 _HASSFEST_KEY_RE: Final = re.compile(r"^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$")
+_LOCALE_CODE_RE: Final = re.compile(r"^[a-z]{2,3}(?:[-_][a-z0-9]{2,8})*$")
+_FORBIDDEN_TS_KEYS: Final[frozenset[str]] = frozenset({"__proto__", "constructor", "prototype"})
 _FORMATTER: Final = string.Formatter()
 
 _CARD_I18N_HEADER: Final[tuple[str, ...]] = (
@@ -105,10 +115,7 @@ CARD_I18N_SECTIONS: Final[tuple[CardI18nSection, ...]] = (
 def _display_path(path: Path) -> str:
     """Return a repo-relative POSIX path when possible, otherwise the filename."""
 
-    try:
-        return path.relative_to(REPO_ROOT).as_posix()
-    except ValueError:
-        return path.name
+    return display_path(path, REPO_ROOT, basename_fallback=True)
 
 
 def _same_path(left: Path, right: Path) -> bool:
@@ -117,33 +124,71 @@ def _same_path(left: Path, right: Path) -> bool:
     return left == right or left.resolve() == right.resolve()
 
 
+def _validate_text_hygiene(raw: str, rel: str) -> list[str]:
+    """Reject UTF-8 BOM and CR/CRLF line endings to enforce clean UTF-8 LF files."""
+
+    errors: list[str] = []
+    if raw.startswith(_UTF8_BOM):
+        errors.append(f"{rel}: contains UTF-8 BOM")
+    if "\r" in raw:
+        errors.append(f"{rel}: contains CR/CRLF line endings (expected LF)")
+    return errors
+
+
+def _reject_non_standard_json_constant(token: str) -> Any:
+    """Reject RFC 8259-invalid JSON constants (NaN, Infinity, -Infinity)."""
+
+    raise ValueError(f"non-standard JSON constant {token!r} is not allowed")
+
+
+def _validate_ts_key(key: str, context: str) -> None:
+    """Reject keys that mutate JS object prototypes or shadow ``Object.prototype``."""
+
+    if key in _FORBIDDEN_TS_KEYS:
+        raise ValueError(f"{context}: forbidden JavaScript prototype key {key!r}")
+
+
 def _load_json_object(path: Path) -> tuple[dict[str, Any] | None, list[str]]:
-    """Load a JSON object from ``path``, rejecting duplicate keys at every nesting level."""
+    """Load a JSON object strictly, rejecting BOM/CRLF, NaN/Infinity, duplicates, and proto keys."""
 
     rel = _display_path(path)
     try:
-        raw = path.read_text(encoding="utf-8")
+        raw = read_regular_utf8_text(path, label=rel)
     except FileNotFoundError:
         return None, [f"{rel}: file not found"]
     except (OSError, UnicodeDecodeError) as exc:
         return None, [f"{rel}: unable to read file: {exc}"]
 
+    hygiene_errors = _validate_text_hygiene(raw, rel)
+    if hygiene_errors:
+        return None, hygiene_errors
+
     errors: list[str] = []
 
-    def _reject_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    def _validate_object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         mapping: dict[str, Any] = {}
-        reported: set[str] = set()
+        reported_dup: set[str] = set()
+        reported_proto: set[str] = set()
         for key, value in pairs:
-            if key in mapping and key not in reported:
+            if key in _FORBIDDEN_TS_KEYS and key not in reported_proto:
+                errors.append(f"{rel}: forbidden JavaScript prototype key {key!r}")
+                reported_proto.add(key)
+            if key in mapping and key not in reported_dup:
                 errors.append(f"{rel}: duplicate JSON key {key!r}")
-                reported.add(key)
+                reported_dup.add(key)
             mapping[key] = value
         return mapping
 
     try:
-        data = json.loads(raw, object_pairs_hook=_reject_duplicates)
+        data = json.loads(
+            raw,
+            object_pairs_hook=_validate_object_pairs,
+            parse_constant=_reject_non_standard_json_constant,
+        )
     except json.JSONDecodeError as exc:
         return None, [f"{rel}: invalid JSON: {exc}"]
+    except ValueError as exc:
+        return None, [f"{rel}: {exc}"]
 
     if not isinstance(data, dict):
         errors.append(f"{rel}: root must be a JSON object")
@@ -352,33 +397,20 @@ def validate_hassfest_strings(paths: Sequence[Path]) -> list[str]:
 def _sync_text_file(path: Path, expected: str, *, check_only: bool) -> bool:
     """Compare ``path`` to ``expected`` and optionally update it; return True if already in sync."""
 
-    if path.is_file():
-        try:
-            if path.read_text(encoding="utf-8") == expected:
-                return True
-        except UnicodeDecodeError:
-            pass
-    if not check_only:
-        write_text_atomic(path, expected)
-    return False
+    return check_or_write_text(
+        path,
+        expected,
+        check_only=check_only,
+        label=_display_path(path),
+        allow_invalid_utf8_drift=True,
+    )
 
 
 def sync_english_translation(*, check_only: bool = False) -> bool:
     """Sync ``translations/en.json`` from ``strings.json``; return True if already in sync."""
 
-    return _sync_text_file(
-        EN_TRANSLATION_PATH, STRINGS_PATH.read_text(encoding="utf-8"), check_only=check_only
-    )
-
-
-def _dump_ts_json(obj: Any) -> str:
-    """Serialize JSON safely for embedding as a TypeScript ``as const`` literal."""
-
-    return (
-        json.dumps(obj, ensure_ascii=False, indent=2)
-        .replace("\u2028", "\\u2028")
-        .replace("\u2029", "\\u2029")
-    )
+    expected = read_regular_utf8_text(STRINGS_PATH, label=_display_path(STRINGS_PATH))
+    return _sync_text_file(EN_TRANSLATION_PATH, expected, check_only=check_only)
 
 
 def _load_locale_catalogs() -> tuple[list[str], dict[str, dict[str, Any]]]:
@@ -388,6 +420,8 @@ def _load_locale_catalogs() -> tuple[list[str], dict[str, dict[str, Any]]]:
     seen_codes: set[str] = set()
     for path in paths:
         code = path.stem.lower()
+        if not _LOCALE_CODE_RE.fullmatch(code):
+            raise ValueError(f"{_display_path(path)}: invalid locale code {path.stem!r}")
         if code in seen_codes:
             raise ValueError(f"Duplicate locale code {code!r} in {_display_path(LOCALE_DIR)}")
         seen_codes.add(code)
@@ -425,6 +459,8 @@ def generate_card_i18n_sources() -> dict[str, str]:
                 raise ValueError(
                     f"locale/{code}.json section '{section.section_key}' must be a flat string map"
                 )
+            for key in raw_sec:
+                _validate_ts_key(key, f"locale/{code}.json section '{section.section_key}'")
             if code != "en" and set(raw_sec) != set(section_map["en"]):
                 raise ValueError(
                     f"locale/{code}.json section '{section.section_key}' "
@@ -444,7 +480,7 @@ def generate_card_i18n_sources() -> dict[str, str]:
                     "",
                 ]
             )
-        payload_json = _dump_ts_json(section_map)
+        payload_json = dump_ts_json(section_map)
         lines.append(f"export const {section.export_name} = {payload_json} as const;")
         lines.append(f"export type {section.type_name} = keyof typeof {section.export_name}.en;")
         lines.append("")
@@ -453,10 +489,26 @@ def generate_card_i18n_sources() -> dict[str, str]:
     return outputs
 
 
+def _inspect_output_dir(output_dir: Path) -> bool:
+    """Validate ``output_dir`` via ``lstat``; return True if present as a real directory."""
+
+    rel = _display_path(output_dir)
+    try:
+        st = output_dir.lstat()
+    except FileNotFoundError:
+        return False
+    if stat.S_ISLNK(st.st_mode):
+        raise OSError(f"{rel}: is a symlink; expected a directory")
+    if not stat.S_ISDIR(st.st_mode):
+        raise OSError(f"{rel}: is not a directory")
+    return True
+
+
 def sync_card_i18n(*, check_only: bool = False) -> bool:
     """Sync ``frontend/src/generated/i18n/*.ts``; return True if already in sync."""
 
     expected_files = generate_card_i18n_sources()
+    dir_exists = _inspect_output_dir(CARD_I18N_OUTPUT_DIR)
     in_sync = True
 
     for filename, expected_src in expected_files.items():
@@ -465,7 +517,7 @@ def sync_card_i18n(*, check_only: bool = False) -> bool:
         ):
             in_sync = False
 
-    if CARD_I18N_OUTPUT_DIR.is_dir():
+    if dir_exists:
         for existing in sorted(CARD_I18N_OUTPUT_DIR.glob("*.ts")):
             if existing.name not in expected_files and (
                 existing.is_file() or existing.is_symlink()
@@ -495,13 +547,9 @@ def _check_english_sync(*, check_only: bool) -> list[str]:
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint for ``make i18n-sync`` and CI parity checks."""
 
-    parser = argparse.ArgumentParser(
-        description="Sync English translation, generate per-card i18n modules, and validate locales."
-    )
-    parser.add_argument(
-        "--check",
-        action="store_true",
-        help="Fail without modifying files if generated translation artifacts are out of sync.",
+    parser = build_check_parser(
+        description="Sync English translation, generate per-card i18n modules, and validate locales.",
+        check_help="Fail without modifying files if generated translation artifacts are out of sync.",
     )
     args = parser.parse_args(argv)
 

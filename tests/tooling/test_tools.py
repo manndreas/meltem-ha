@@ -50,6 +50,18 @@ _TMODBUS_NON_IO_ATTRS = frozenset(
 )
 
 
+def test_tools_package_is_importable_with_shared_core_modules() -> None:
+    """Verify ``tools`` is a proper package exposing its shared stdlib core modules."""
+
+    import tools
+    from tools import _atomic_io, _codegen
+
+    assert tools.__file__ is not None
+    assert tools.__file__.endswith("tools/__init__.py")
+    assert callable(_atomic_io.write_text_atomic)
+    assert callable(_codegen.run_codegen_cli)
+
+
 def test_link_settings_match_the_integration() -> None:
     """The tools keep their own copy, so it must not drift from the integration."""
 
