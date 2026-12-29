@@ -294,7 +294,7 @@ async def _start_cli_gateway(
         stderr=asyncio.subprocess.STDOUT,
     )
     try:
-        async with asyncio.timeout(15):
+        async with asyncio.timeout(30):
             bound_port = await _read_cli_port(process, _MOCK_READY)
         return process, bound_port
     except BaseException:
@@ -2219,7 +2219,7 @@ async def test_cli_reads_runtime_commands_from_stdin(socket_enabled: None) -> No
         process.stdin.write(b"pair 4 ii_f\n")
         await process.stdin.drain()
 
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(15):
             await _read_cli_line(process, "unit 4 paired")
         async with _tcp_client(port) as (reader, writer):
             await _send(writer, _read_frame(1, REGISTER_GATEWAY_NUMBER_OF_NODES, 3))

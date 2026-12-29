@@ -637,6 +637,15 @@ export const ROOM_CARD_STYLES = css`
     font-variant-numeric: tabular-nums;
   }
 
+  .mv-kpi-row .mv-chip,
+  .mv-kpi-row .mv-chip-main {
+    min-height: 28px;
+  }
+
+  .mv-kpi-row .mv-chip.is-stopped .mv-chip-main {
+    min-height: 26px;
+  }
+
   .mv-metrics-grid .mv-dehum-wrap,
   .mv-metrics-grid .mv-mold-risk-wrap {
     margin-inline: 2px;

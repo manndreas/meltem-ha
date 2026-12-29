@@ -2909,6 +2909,13 @@ describe("Meltem control cards in real Chromium", () => {
     expect(elevatedTipBtn.getBoundingClientRect().right).toBeLessThanOrEqual(
       elevatedWrapRect.right + 0.5,
     );
+    // All footer pills (Humidity metric pill, Elevated moisture tooltip pill, Filter chip) share identical height.
+    expect(
+      Math.abs(
+        elevatedWrapRect.height - (humidityBtn as HTMLElement).getBoundingClientRect().height,
+      ),
+      "Elevated moisture pill matches Humidity metric pill height",
+    ).toBeLessThanOrEqual(0.5);
     const elevatedMoldBgRest = resolvedBg(elevatedMoldWrap, elevated.cardBg);
     elevatedMoldWrap.style.transition = "none";
     await withHover(
@@ -3059,6 +3066,16 @@ describe("Meltem control cards in real Chromium", () => {
       assertNoOverflow(stopped.haCard, `room-mold-stopped-${layout}@360`);
       const stoppedWrap = requireEl(stopped.card.shadowRoot, ".mv-mold-risk-wrap");
       const stoppedChip = requireEl<HTMLButtonElement>(stoppedWrap, "button.mv-chip-main");
+      const stoppedHumBtn = requireEl<HTMLButtonElement>(
+        stopped.card.shadowRoot,
+        ".mv-metrics-grid button.mv-metric-item.is-warn",
+      );
+      expect(
+        Math.abs(
+          stoppedWrap.getBoundingClientRect().height - stoppedHumBtn.getBoundingClientRect().height,
+        ),
+        `stopped mold pill matches humidity pill height (${layout})`,
+      ).toBeLessThanOrEqual(0.5);
       expect(stoppedWrap.classList.contains("is-error")).toBe(false);
       expect(getComputedStyle(stoppedWrap).borderTopStyle).toBe("dashed");
       expect(stoppedChip.textContent).toContain("Schimmelrisiko");

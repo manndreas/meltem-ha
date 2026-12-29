@@ -1993,7 +1993,6 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         label: html`<span class="mv-kpi-chip-val">${common.dehumidify_possible}</span>`,
         entityId: data.entities.dehumidification_possible,
         tone: "ok",
-        compact,
         extraClass: "mv-kpi-chip mv-dehum-wrap",
         tooltip: { text: tipText, label: common.dehumidify_possible },
       });
@@ -2037,7 +2036,6 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         label: html`<span class="mv-kpi-chip-val">${moldRisk.label}</span>`,
         entityId: moldEntity,
         tone: moldRisk.tone,
-        compact,
         extraClass: moldExtraClass,
         tooltip: { text: moldRisk.tooltip, label: moldRisk.label },
       });
