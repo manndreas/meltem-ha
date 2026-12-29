@@ -146,6 +146,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   non-admin users, tightened WebSocket and service input validation, and
   broadened privacy redaction in diagnostics downloads (documented in
   [SECURITY.md](./SECURITY.md)).
+- **Windows High Contrast / Forced Colors accessibility:** Added native
+  high-contrast styling and unified form-control and divider-list styles across
+  all Meltem Lovelace cards so borders, selection states, dropdowns, and
+  dividers remain clearly legible when Windows High Contrast Mode (Forced
+  Colors) is enabled.
 
 ### Removed
 
@@ -167,6 +172,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   writes and thermal energy calculations more strictly, prevented duplicate
   addresses during rescans, fixed `entity_id: all` and exclusion targeting in
   services, and hardened privacy redaction in diagnostics downloads.
+- **Release archive blueprints:** Included automation `blueprints/` in GitHub
+  Release ZIP archives so manual ZIP installations ship all blueprints
+  alongside the integration.
+- **Lifecycle, diagnostics, panel & WebSocket reliability:** Preserved unit
+  self-test airflow restoration during config-entry unload, cleaned up partial
+  platform setups and minor-version downgrades safely, eliminated blocking
+  event-loop manifest reads and duplicate WebSocket subscription or sidebar
+  listener leaks, made diagnostics serialization cycle-safe during shutdown,
+  and hardened automation entity-registry filtering.
 
 ## [6.0.2] - 2026-12-18
 
