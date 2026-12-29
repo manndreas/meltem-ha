@@ -2052,7 +2052,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
         onRetry: this._widget.retry,
         emptyIcon: "mdi:heart-pulse",
         errorFirst: true,
-      })!;
+      });
     }
 
     const overall = overallSystemHealth(data);

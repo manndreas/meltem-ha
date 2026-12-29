@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { compareDirectories, ESBUILD_TARGET, minifyLitTemplates, runBuild } from "../build.mjs";
@@ -94,7 +95,7 @@ describe("minifyLitTemplates", () => {
     expect(out).toContain('"  keep \\"escaped\\"   spaces  "');
     expect(out).toContain("--fn: my-url(a b)}");
     expect(out).not.toContain(";}");
-    expect(out).toContain("const unclosed = css`.a{color: red;/* unclosed comment`;");
+    expect(out).toContain("const unclosed = css`.a{color: red;/* unclosed  comment`;");
   });
 
   it("minifies HTML/SVG templates while preserving <pre>, <textarea>, <text>, <tspan>, expressions, JS comments, strings, and regexes", () => {
@@ -205,24 +206,87 @@ const plainText = \`
     expect(minifyLitTemplates(unterminatedPlain)).toBe(unterminatedPlain);
   });
 
-  it("preserves CSS custom-property space toggles and escaped unquoted url() values", () => {
+  it("preserves CSS custom-property space toggles, escaped unquoted url() values, and stateful CSS across interpolations", () => {
     const input = `
       const S = css\`
+        /* note \${ver} don't break quote tracking */
         :host {
           --toggle-a: ;
+          --empty-multiline:
+            ;
+          --empty-comment: /* keep space */ ;
           color: red;
           --toggle-b: ;
         }
+        .no-semi {
+          --bare-empty:   }
         .bg {
+          content: "prefix \${label} ; { } suffix";
           background-image: url(foo\\)bar  baz.png);
           mask-image: url      (a  b.svg);;
+          --interp-url: url(https://example.com/\${asset} ; v=1);
         }
       \`;
     `;
     const out = minifyLitTemplates(input);
-    expect(out).toContain("--toggle-a: ;color: red;--toggle-b: }");
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: asserting literal TS template syntax in minified source
+    expect(out).toContain("/* note ${ver} don't break quote tracking */");
+    expect(out).toContain(
+      "--toggle-a: ;--empty-multiline: ;--empty-comment: ;color: red;--toggle-b: ;}",
+    );
+    expect(out).toContain(".no-semi{--bare-empty: }");
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: asserting literal TS template syntax in minified source
+    expect(out).toContain('content: "prefix ${label} ; { } suffix";');
     expect(out).toContain("url(foo\\)bar  baz.png)");
-    expect(out).toContain("mask-image: url      (a  b.svg)}");
+    expect(out).toContain("mask-image: url      (a  b.svg);");
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: asserting literal TS template syntax in minified source
+    expect(out).toContain("--interp-url: url(https://example.com/${asset} ; v=1)}");
+  });
+
+  it("preserves whitespace inside <code>, <script>, and <style> alongside <pre>/<textarea> and avoids ReDoS on pathological input", () => {
+    const input = `
+      const tpl = html\`
+        <div>
+          <code>
+            const x = 1;
+              const y = 2;
+          </code>
+          <script>
+            // keep script newline
+            init();
+          </script>
+          <style>
+            .raw {
+              color: red;
+            }
+          </STYLE >
+          <span>1 < 2 && </ 1></span>
+        </div>
+      \`;
+    `;
+    const out = minifyLitTemplates(input);
+    expect(out).toContain(
+      "<code>\n            const x = 1;\n              const y = 2;\n          </code>",
+    );
+    expect(out).toContain(
+      "<script>\n            // keep script newline\n            init();\n          </script>",
+    );
+    expect(out).toContain(
+      "<style>\n            .raw {\n              color: red;\n            }\n          </STYLE >",
+    );
+    expect(out).toContain("<span>1 < 2 && </ 1></span>");
+
+    // Pathological unclosed comment runs must finish in linear time (ReDoS guard).
+    const hugeCss = `const s = css\`${"/* ".repeat(20_000)}${" ".repeat(20_000)}\`;`;
+    const hugeHtml = `const h = html\`${"<!-- ".repeat(20_000)}${" ".repeat(20_000)}\`;`;
+    const start = performance.now();
+    const cssOut = minifyLitTemplates(hugeCss);
+    const htmlOut = minifyLitTemplates(hugeHtml);
+    const elapsedMs = performance.now() - start;
+
+    expect(elapsedMs).toBeLessThan(1000);
+    expect(cssOut.startsWith("const s = css`/* ")).toBe(true);
+    expect(htmlOut.startsWith("const h = html`<!-- ")).toBe(true);
   });
 
   it("preserves whitespace in <pre>/<textarea>/<text>/<tspan> with dynamic attributes, comments, case-insensitive tags, and quoted attrs", () => {
@@ -435,6 +499,48 @@ describe("compareDirectories", () => {
       changed: [],
     });
   });
+
+  it("detects unexpected empty directories, file-vs-directory collisions, and non-regular filesystem entries", () => {
+    const tmpRoot = makeTempDir("mv-compare-specials-");
+    const dirA = path.join(tmpRoot, "expected");
+    const dirB = path.join(tmpRoot, "actual");
+    fs.mkdirSync(path.join(dirA, "chunks", "empty-ok"), { recursive: true });
+    fs.mkdirSync(path.join(dirB, "chunks", "empty-ok"), { recursive: true });
+    writeTreeFile(dirA, "same.js", "1");
+    writeTreeFile(dirB, "same.js", "1");
+
+    // Matching empty directories are allowed; unexpected empty dirs and collisions are flagged.
+    expect(compareDirectories(dirA, dirB)).toEqual({
+      equal: true,
+      expectedCount: 1,
+      missing: [],
+      extra: [],
+      changed: [],
+    });
+
+    writeTreeFile(dirA, "dir-collision.js", "file");
+    fs.mkdirSync(path.join(dirB, "dir-collision.js"), { recursive: true });
+    fs.mkdirSync(path.join(dirB, "stale-empty"), { recursive: true });
+
+    const expectedExtra = ["dir-collision.js/", "stale-empty/"];
+    // On POSIX systems with `mkfifo`, verify non-regular FIFO entries are also detected.
+    if (process.platform !== "win32") {
+      const fifoPath = path.join(dirB, "rogue.fifo");
+      const fifoRes = spawnSync("mkfifo", [fifoPath], { encoding: "utf8" });
+      if (fifoRes.status === 0) {
+        expectedExtra.push("rogue.fifo");
+        expectedExtra.sort();
+      }
+    }
+
+    expect(compareDirectories(dirA, dirB)).toEqual({
+      equal: false,
+      expectedCount: 2,
+      missing: ["dir-collision.js"],
+      extra: expectedExtra,
+      changed: [],
+    });
+  });
 });
 
 describe("runBuild", () => {
@@ -559,6 +665,61 @@ describe("runBuild", () => {
     expect(fs.readFileSync(entryFile, "utf8")).not.toContain("// mutated");
     expect(fs.readdirSync(tmpRoot)).toEqual(["bundle"]);
     expect(await runBuild({ check: true, targetOutdir: targetDir })).toBe(true);
+  });
+
+  it("stages --check in os.tmpdir() without creating parent dirs, preserves umask mode, rejects root outdir, and is CWD-independent", async () => {
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const tmpRoot = makeTempDir("mv-build-hardening-");
+
+    // --check against a non-existent nested directory never creates the missing parent or leaks tmpdir entries.
+    const beforeTmp = new Set(
+      fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith("mv-bundle-check-")),
+    );
+    const nonexistentParent = path.join(tmpRoot, "never-created");
+    const checkMissing = await runBuild({
+      check: true,
+      targetOutdir: path.join(nonexistentParent, "bundle"),
+    });
+    expect(checkMissing).toBe(false);
+    expect(fs.existsSync(nonexistentParent)).toBe(false);
+    const afterTmp = fs
+      .readdirSync(os.tmpdir())
+      .filter((name) => name.startsWith("mv-bundle-check-") && !beforeTmp.has(name));
+    expect(afterTmp).toEqual([]);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+
+    // Filesystem root is rejected cleanly.
+    await expect(
+      runBuild({ check: false, targetOutdir: path.parse(tmpRoot).root }),
+    ).rejects.toThrow(/filesystem root/i);
+
+    // Write build preserves readable directory permissions (never 0700 from mkdtempSync).
+    const outA = path.join(tmpRoot, "out-a");
+    expect(await runBuild({ check: false, targetOutdir: outA })).toBe(true);
+    expect(logSpy).toHaveBeenCalled();
+    if (process.platform !== "win32") {
+      const mode = fs.statSync(outA).mode & 0o777;
+      expect(
+        mode & 0o055,
+        `expected group/other readable bundle dir, got 0${mode.toString(8)}`,
+      ).not.toBe(0);
+    }
+
+    // Building from another CWD produces byte-for-byte identical output (absWorkingDir + preserveSymlinks).
+    const outOtherCwd = path.join(tmpRoot, "out-cwd");
+    const cwdRes = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { runBuild } from ${JSON.stringify(pathToFileURL(BUILD_SCRIPT).href)}; const ok = await runBuild({ check: false, targetOutdir: ${JSON.stringify(outOtherCwd)} }); if (!ok) process.exit(1);`,
+      ],
+      { cwd: os.tmpdir(), encoding: "utf8", timeout: 20_000 },
+    );
+    expect(cwdRes.error).toBeUndefined();
+    expect(cwdRes.status, cwdRes.stderr).toBe(0);
+    expect(compareDirectories(outA, outOtherCwd).equal).toBe(true);
   });
 });
 

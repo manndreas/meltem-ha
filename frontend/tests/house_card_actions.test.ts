@@ -1218,4 +1218,23 @@ describe("<meltem-house-control-card> whole-house actions", () => {
     expect(callService).not.toHaveBeenCalled();
     expect(toasts.events.map((e) => e.message)).toContain("Sensor control is already active");
   });
+
+  it("dismisses the open custom airflow panel on Escape", async () => {
+    const { hass } = makeSubHass(makeHousePayload());
+    const card = mountHouse({ show_header: true, language: "en" }, hass);
+    await vi.waitFor(() => {
+      expect(queryEl(card, ".mv-preset-custom")).not.toBeNull();
+    });
+
+    // Escape closes the open Custom airflow panel.
+    requireButton(card, ".mv-preset-custom").click();
+    await card.updateComplete;
+    expect(queryEl(card, ".mv-custom-panel")).not.toBeNull();
+
+    const customEsc = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    document.dispatchEvent(customEsc);
+    await card.updateComplete;
+    expect(customEsc.defaultPrevented).toBe(true);
+    expect(queryEl(card, ".mv-custom-panel")).toBeNull();
+  });
 });

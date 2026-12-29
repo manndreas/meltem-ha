@@ -11,6 +11,8 @@
       "frontend/**/*.ts",
       "frontend/**/*.mts",
       "frontend/**/*.mjs",
+      "tools/**/*.mts",
+      "tools/**/*.mjs",
       "vitest.config.ts",
       "vitest.browser.config.ts",
       "biome.json",
@@ -39,23 +41,38 @@
       "preset": "recommended",
       "correctness": {
         "noUndeclaredVariables": "error",
+        "noUnusedFunctionParameters": "error",
         "noUnusedImports": "error",
+        "noUnusedPrivateClassMembers": "error",
         "noUnusedVariables": "error"
       },
       "style": {
-        "noNonNullAssertion": "off"
+        "noNonNullAssertion": "error"
       },
       "suspicious": {
         "noConstantBinaryExpressions": "error",
         "noDuplicateDependencies": "error",
         "noExplicitAny": "error",
         "noFocusedTests": "error",
+        "noSkippedTests": "error",
         "noTsIgnore": "error",
         "noUnassignedVariables": "error",
         "noVar": "error"
       }
     }
   },
+  "overrides": [
+    {
+      "includes": ["frontend/tests/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noNonNullAssertion": "off"
+          }
+        }
+      }
+    }
+  ],
   "assist": {
     "enabled": true,
     "actions": {
