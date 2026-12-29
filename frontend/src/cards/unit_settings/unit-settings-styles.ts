@@ -46,12 +46,6 @@ export const UNIT_SETTINGS_STYLES = css`
     min-width: 0;
   }
 
-  /* Elevate active container-query section above sibling sections while a tooltip is open. */
-  .us-section:has(mv-tooltip[data-open]) {
-    position: relative;
-    z-index: 25;
-  }
-
   /* ── Visual Control Curve SVG ───────────────────────────────────────────── */
   .us-curve-wrap {
     border-radius: var(--mv-radius-m);

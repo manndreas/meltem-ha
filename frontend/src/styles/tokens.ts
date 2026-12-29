@@ -220,10 +220,9 @@ export const MV_TOKENS = css`
     }
   }
 
-  /* Elevate active card above grid siblings so floating tooltips & menus never clip under neighbors. */
+  /* Elevate active card above grid siblings so floating menus never clip under neighbors. */
   :host(:hover),
-  :host(:focus-within),
-  :host(:has(mv-tooltip[data-open])) {
+  :host(:focus-within) {
     position: relative;
     z-index: 20;
   }
