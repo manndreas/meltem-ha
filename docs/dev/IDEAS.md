@@ -50,7 +50,7 @@ and exploratory concepts.
 | **P3** | **#29** | Docs | User documentation website (e.g. MkDocs Material on GitHub Pages, bilingual, search) built from `docs/` | `M` | `Low` | cross-repo; kraut-control `#65` |
 | **P3** | **#32** | Energy / Reports | Heating cost savings in € (recovered heat × heating price, heat pump COP, minus fan power from `#12`) plus a monthly/annual ventilation report | `S`–`M` | `Low` | builds on `heat_recovery_energy`; net savings need `#12` |
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
-| **P3** | **#5** | Dashboard / UX | Dedicated "Settings" dashboard view for dashboard and device settings | `M` | `Low`–`Medium` | ex `TODO-12`; `ux-review-2026-12.md` verdict: deferred until 2–3 dashboard-editable features ship |
+| **P3** | **#5** | Dashboard / UX | Dedicated "Settings" dashboard view for dashboard and device settings | `M` | `Low`–`Medium` | ex `TODO-12`; [ADR-6](ADRS.md#adr-6-three-tab-and-two-subview-dashboard-architecture-and-deferred-settings-view): deferred until 2–3 dashboard-editable features ship |
 | **P4** | **#1** | Diagnostics | Raw register diagnostics (`async_read_raw()`) | `S`–`M` | `Medium` | ex `TODO-5`; must exclude gateway `41030..41098` |
 | **P4** | **#2** | Discovery | Discover RTU-over-TCP bridges via mDNS (`_modbus._tcp`) | `S`–`M` | `Low`–`Medium` | ex `TODO-7`; verify HA mDNS reliability |
 | **P4** | **#9** | Cross-vent | Floor/zone awareness for cross-ventilation | `M` | `Low`–`Medium` | ex `TODO-22`; could reuse HA floor/area registries |
@@ -111,7 +111,7 @@ and exploratory concepts.
 
 ### 5. Dedicated "Settings" dashboard view for dashboard and device settings
 
-- **Priority:** `P3` · **Effort:** `M` · **Risk:** `Low`–`Medium` · **Status:** deferred (`ux-review-2026-12.md`, 2026-12-28; re-evaluate once 2–3 concrete dashboard-editable features ship) *(formerly `TODO-12`)*
+- **Priority:** `P3` · **Effort:** `M` · **Risk:** `Low`–`Medium` · **Status:** deferred ([ADR-6](ADRS.md#adr-6-three-tab-and-two-subview-dashboard-architecture-and-deferred-settings-view), 2026-12-28; re-evaluate once 2–3 concrete dashboard-editable features ship) *(formerly `TODO-12`)*
 - **Finding:**
   - Settings are spread over four places today:
     1. **Integration options flow** (`options_flow.py`): only
@@ -135,10 +135,11 @@ and exploratory concepts.
     ([TD-09](TECHNICAL_DEBT.md#td-09--shortcut-configuration-in-the-shadow-ranges-511xx--520xx)).
 - **User idea:** a new dashboard tab for (yet to be defined) dashboard and
   device settings.
-- **UX review verdict (`docs/dev/plans/ux-review-2026-12.md`, 2026-12-28 — deferred):**
+- **UX review verdict ([ADR-6](ADRS.md#adr-6-three-tab-and-two-subview-dashboard-architecture-and-deferred-settings-view), 2026-12-28 — deferred):**
   - Keep the 3-tab (`Overview`, `Climate` / `History`, `System`) + 2-subview
     (`Cross-ventilation`, `Room`) macro-architecture
-    ([plans/ui-redesign-material3.md](plans/ui-redesign-material3.md)).
+    ([ADR-6](ADRS.md#adr-6-three-tab-and-two-subview-dashboard-architecture-and-deferred-settings-view),
+    [UI_STYLE_GUIDE.md](UI_STYLE_GUIDE.md)).
   - Integration options (`show_sidebar_dashboard`, `max_requests_per_second`,
     gateway/unit setup, rescans) stay in native HA flows; per-room control
     curves (`meltem-unit-settings-card`) remain next to live room telemetry and
@@ -162,8 +163,9 @@ and exploratory concepts.
     gateway; per-room curves would move away from the live room context; a
     dashboard strategy view has no storage of its own, so "dashboard
     preferences" would need integration options or per-browser `localStorage`.
-  - kraut-control keeps hardware wiring in native HA flows (`ADR-13`) and shows
-    only a read-only overview in its Settings Hub (`IDEAS.md #40`).
+  - kraut-control keeps hardware wiring in native HA flows (see kraut-control
+    `ADRS.md`) and shows only a read-only overview in its Settings Hub
+    (`IDEAS.md #40`).
 
 ### 9. Floor/zone awareness for cross-ventilation (general question)
 
@@ -571,7 +573,8 @@ and exploratory concepts.
     respect the same write-confirmation and deviation feedback as the cards.
 - **Preparation done (2026-12-28):**
   - In the Material 3 redesign
-    ([plans/ui-redesign-material3.md](plans/ui-redesign-material3.md)),
+    ([ADR-5](ADRS.md#adr-5-interactive-controls-waapi-motion-and-architectural-house-flow),
+    [UI_STYLE_GUIDE.md](UI_STYLE_GUIDE.md)),
     `<mv-airflow-slider>` and the pure airflow/preset helpers were intentionally
     kept decoupled from `MeltemWidgetCard` so post-`TD-12` Tile card features
     can wrap the tested Material 3 primitives directly. Until then,
@@ -657,7 +660,8 @@ and exploratory concepts.
 - **Priority:** `P3` · **Effort:** `L` · **Risk:** `Medium` · **Status:** open (cross-repo proposal 2026-12-28; counterpart: kraut-control `#62`)
 - **Idea:**
   - Now that `meltem-ha`'s Material 3 redesign
-    ([plans/ui-redesign-material3.md](plans/ui-redesign-material3.md)) has
+    ([ADR-4](ADRS.md#adr-4-material-3-tonal-surfaces-borderless-primitives-and-forced-colors-accessibility),
+    [UI_STYLE_GUIDE.md](UI_STYLE_GUIDE.md)) has
     shipped, keep design tokens (colors, spacing, radii, typography, motion) and
     common primitives (chips, segmented buttons, menus, sliders, chart frame,
     tooltips, section headers) in one place when porting to kraut-control
@@ -671,7 +675,7 @@ and exploratory concepts.
   - Cons / risks: coupling of release cycles; versioning and publishing
     overhead for a package; repo-specific needs (house card, Field Guide) must
     not leak into the shared layer.
-- **Decision (2026-12-29 alignment, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md); to be recorded in `ADRS.md` under `TD-41`):**
+- **Decision (2026-12-29 alignment, recorded in [ADR-9](ADRS.md#adr-9-scoped-frontend-custom-elements-and-three-tier-cross-repo-parity)):**
   - **Reject Option (a) (shared npm custom-element package):** Home Assistant
     shares one global `window.customElements` registry; two integrations
     shipping different versions of an unprefixed element silently pin whichever

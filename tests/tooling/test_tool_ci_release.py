@@ -171,6 +171,7 @@ class TestCIHelpers:
                 "outputs": {
                     "ha_meta": "true",
                     "python": "true",
+                    "docs_only_py": "false",
                     "frontend": "true",
                     "frontend_browser": "true",
                     "docs": "true",
@@ -193,13 +194,48 @@ class TestCIHelpers:
         assert ci_helpers.evaluate_gate(json.dumps(private_ok), repo_private=True).ok
         assert not ci_helpers.evaluate_gate(json.dumps(private_ok), repo_private=False).ok
 
-        # Docs-only requires frontend-js (for markdownlint) and permits skipping python/ha_meta.
+        # Docs-only PR requires both frontend-js (markdownlint) and pytest (docs link/ADR suite)
+        # while permitting skipping ruff, hassfest, marketplace, and frontend-browser.
         docs_only = {
             "changes": {
                 "result": "success",
                 "outputs": {
                     "ha_meta": "false",
                     "python": "false",
+                    "docs_only_py": "true",
+                    "frontend": "false",
+                    "frontend_browser": "false",
+                    "docs": "true",
+                },
+            },
+            "hassfest": {"result": "skipped"},
+            "marketplace": {"result": "skipped"},
+            "ruff": {"result": "skipped"},
+            "frontend-js": {"result": "success"},
+            "frontend-browser": {"result": "skipped"},
+            "pytest": {"result": "success"},
+        }
+        assert ci_helpers.evaluate_gate(json.dumps(docs_only)).ok
+
+        docs_skip_pytest = json.loads(json.dumps(docs_only))
+        docs_skip_pytest["pytest"] = {"result": "skipped"}
+        ev_skip_pytest = ci_helpers.evaluate_gate(json.dumps(docs_skip_pytest))
+        assert not ev_skip_pytest.ok
+        assert any("pytest" in err for err in ev_skip_pytest.errors)
+
+        docs_only["frontend-js"] = {"result": "skipped"}
+        ev_skip = ci_helpers.evaluate_gate(json.dumps(docs_only))
+        assert not ev_skip.ok
+        assert any("frontend-js" in err for err in ev_skip.errors)
+
+        # Config-only docs change (e.g. .markdownlint-cli2.jsonc) permits skipping pytest.
+        lint_cfg_only = {
+            "changes": {
+                "result": "success",
+                "outputs": {
+                    "ha_meta": "false",
+                    "python": "false",
+                    "docs_only_py": "false",
                     "frontend": "false",
                     "frontend_browser": "false",
                     "docs": "true",
@@ -212,12 +248,7 @@ class TestCIHelpers:
             "frontend-browser": {"result": "skipped"},
             "pytest": {"result": "skipped"},
         }
-        assert ci_helpers.evaluate_gate(json.dumps(docs_only)).ok
-
-        docs_only["frontend-js"] = {"result": "skipped"}
-        ev_skip = ci_helpers.evaluate_gate(json.dumps(docs_only))
-        assert not ev_skip.ok
-        assert any("frontend-js" in err for err in ev_skip.errors)
+        assert ci_helpers.evaluate_gate(json.dumps(lint_cfg_only)).ok
 
         # Invalid scope value or missing required job fails gate.
         bad_scope = json.loads(json.dumps(all_ok))
@@ -263,6 +294,7 @@ class TestCIHelpers:
                 "outputs": {
                     "ha_meta": "false",
                     "python": "false",
+                    "docs_only_py": "false",
                     "frontend": "false",
                     "frontend_browser": "false",
                     "docs": "false",
@@ -296,12 +328,14 @@ class TestCIHelpers:
         )
         assert any("Unexpected job(s)" in err and "pytests" in err for err in ev_misspelled.errors)
 
-        # Verify ci.yml ci-gate.needs stays in lockstep with ci_helpers.EXPECTED_JOBS.
+        # Verify ci.yml ci-gate.needs and changes.outputs stay in lockstep with ci_helpers.
         ci_workflow = yaml.safe_load(
             (ci_helpers.REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         )
         ci_gate_needs = ci_workflow["jobs"]["ci-gate"]["needs"]
         assert tuple(ci_gate_needs) == ci_helpers.EXPECTED_JOBS
+        changes_outputs = ci_workflow["jobs"]["changes"]["outputs"]
+        assert tuple(changes_outputs) == ci_helpers._EXPECTED_SCOPES
 
     def test_cli_main_subcommands(
         self,
@@ -323,6 +357,7 @@ class TestCIHelpers:
                 "outputs": {
                     "ha_meta": "false",
                     "python": "false",
+                    "docs_only_py": "false",
                     "frontend": "false",
                     "frontend_browser": "false",
                     "docs": "false",

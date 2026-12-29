@@ -1,11 +1,24 @@
 {
+  "$schema": "https://raw.githubusercontent.com/DavidAnson/markdownlint-cli2/v0.25.0/schema/markdownlint-cli2-config-schema.json",
+  // Honor root .gitignore for direct glob runs without walking subtrees for nested .gitignore files.
+  "gitignore": ".gitignore",
+  // Exclude .git (exposed by dot:true) and local environments/deps even without .gitignore or in editors.
+  "ignores": [
+    "**/.git/**",
+    "**/node_modules/**",
+    "**/.venv/**",
+    "**/.venv-screenshots/**"
+  ],
   "config": {
+    // Allow unwrapped prose paragraphs, tables, and long links.
     "MD013": false,
+    // Allow repeated release headings (Added/Changed/Fixed) in CHANGELOG.md.
     "MD024": {
       "siblings_only": true
     },
+    // Allow GitHub dark/light prefers-color-scheme <picture> blocks.
     "MD033": {
-      "allowed_elements": ["a", "img", "picture", "source"]
+      "allowed_elements": ["picture", "source", "img"]
     }
   }
 }

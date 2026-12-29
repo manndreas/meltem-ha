@@ -32,6 +32,7 @@ jobs:
     outputs:
       ha_meta: ${{ steps.filter.outputs.ha_meta }}
       python: ${{ steps.filter.outputs.python }}
+      docs_only_py: ${{ steps.filter.outputs.docs_only_py }}
       frontend: ${{ steps.filter.outputs.frontend }}
       frontend_browser: ${{ steps.filter.outputs.frontend_browser }}
       docs: ${{ steps.filter.outputs.docs }}
@@ -261,7 +262,7 @@ jobs:
   pytest:
     name: Pytest
     needs: changes
-    if: ${{ needs.changes.outputs.python == 'true' }}
+    if: ${{ needs.changes.outputs.python == 'true' || needs.changes.outputs.docs_only_py == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -284,6 +285,7 @@ jobs:
         run: uv sync --frozen --group dev
 
       - name: Cache mypy state
+        if: ${{ needs.changes.outputs.python == 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .mypy_cache
@@ -292,10 +294,16 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-py${{ env.PYTHON_VERSION }}-mypy-${{ hashFiles('uv.lock', 'pyproject.toml') }}-
 
       - name: Run mypy
+        if: ${{ needs.changes.outputs.python == 'true' }}
         run: uv run --no-sync mypy
 
       - name: Run test suite with coverage gate
+        if: ${{ needs.changes.outputs.python == 'true' }}
         run: uv run --no-sync pytest -n auto --dist worksteal --cov --cov-report=term
+
+      - name: Run docs link, anchor, and ADR checks (docs-only PR)
+        if: ${{ needs.changes.outputs.python != 'true' && needs.changes.outputs.docs_only_py == 'true' }}
+        run: uv run --no-sync pytest tests/tooling/test_docs_links.py
 
   ci-gate:
     name: CI Gate
