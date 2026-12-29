@@ -26,7 +26,7 @@ from ..const import (
     profile_max_airflow,
 )
 from ..cumulative_diagnostics import CumulativeDiagnostics
-from ..diagnostics import connection_secret, redact_error
+from ..diagnostics import SecretTarget, connection_secrets, redact_error
 from ..i18n import normalize_language
 from ..models import (
     EMPTY_READ_HEALTH,
@@ -161,7 +161,7 @@ def _device_url(device_id: str | None, *, is_admin: bool) -> str | None:
 
 def _redacted_error_or_none(
     message: object,
-    secret: str,
+    secret: SecretTarget,
     *,
     include_errors: bool,
 ) -> str | None:
@@ -199,8 +199,8 @@ def _build_setting_field(
     value: int | None,
     write_key: str | None,
     lang: str,
-    secret: str,
-    include_errors: bool = True,
+    secret: SecretTarget,
+    include_errors: bool = False,
 ) -> SettingFieldPayload:
     min_val, max_val, step = limits
     write_status, write_detail = (
@@ -237,7 +237,7 @@ def build_unit_settings_response(
     entity_id: str | None = None,
     entry_id: str | None = None,
     language: str | None = None,
-    is_admin: bool = True,
+    is_admin: bool = False,
 ) -> UnitSettingsPayload:
     """Build sensor control curves and opt-in external-input metadata without Modbus reads."""
 
@@ -480,7 +480,7 @@ def _build_unit_read_groups(
     room: RoomConfig,
     state: RoomState,
     *,
-    secret: str,
+    secret: SecretTarget,
     include_errors: bool,
 ) -> list[SystemHealthReadGroupPayload]:
     health_by_group = dict(state.group_read_health)
@@ -517,7 +517,7 @@ def _build_unit_recent_writes(
     now: datetime,
     now_monotonic: float,
     lang: str,
-    secret: str,
+    secret: SecretTarget,
     include_errors: bool,
 ) -> list[SystemHealthWriteItemPayload]:
     room_writes = coordinator.write_confirmations.for_room(room_key)
@@ -548,7 +548,7 @@ def _build_cumulative_payload(
     coordinator: MeltemDataUpdateCoordinator,
     gw_entities: Mapping[str, str],
     *,
-    is_admin: bool = True,
+    is_admin: bool = False,
 ) -> SystemHealthCumulativeCountersPayload:
     cumulative = getattr(coordinator, "cumulative_diagnostics", None)
     cum = cumulative if isinstance(cumulative, CumulativeDiagnostics) else None
@@ -587,7 +587,7 @@ def _build_system_health_gateway(
     *,
     connection_type: ConnectionKind,
     available_count: int,
-    secret: str,
+    secret: SecretTarget,
     is_admin: bool,
 ) -> SystemHealthGatewayPayload:
     transport = coordinator.client.transport_diagnostics()
@@ -662,7 +662,7 @@ def _build_system_health_unit(
     now: datetime,
     now_monotonic: float,
     lang: str,
-    secret: str,
+    secret: SecretTarget,
     is_admin: bool,
 ) -> SystemHealthUnitPayload:
     state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
@@ -755,7 +755,7 @@ def build_system_health_response(
     *,
     entry_id: str | None = None,
     language: str | None = None,
-    is_admin: bool = True,
+    is_admin: bool = False,
 ) -> SystemHealthPayload:
     """Build gateway link telemetry, unit read/write health, and cumulative stats from memory."""
 
@@ -778,7 +778,7 @@ def build_system_health_response(
 
     entry = hass.config_entries.async_get_entry(coordinator.entry_id)
     entry_data = entry.data if entry is not None else None
-    secret = connection_secret(entry_data) if entry_data is not None else ""
+    secret = connection_secrets(entry_data) if entry_data is not None else ()
     connection_type = _connection_kind(entry_data)
     now_monotonic = time.monotonic()
     entity_index = resolve_entry_entity_index(

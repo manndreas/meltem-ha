@@ -843,7 +843,7 @@ class WriteController:
             _LOGGER.warning(
                 "Room %s (slave %s): opposite airflow is unknown; set both "
                 "directions to %s m3/h in balanced manual mode",
-                room.name,
+                room.key,
                 room.slave,
                 level,
             )
@@ -851,7 +851,7 @@ class WriteController:
             _LOGGER.warning(
                 "Room %s (slave %s): operating mode was unknown; the fan "
                 "command may have overridden it",
-                room.name,
+                room.key,
                 room.slave,
             )
         runtime.level_fallback = (fallback, baseline)
@@ -868,7 +868,7 @@ class WriteController:
     def _raise_write_failed(
         self, room: RoomConfig, err: MeltemModbusError | HomeAssistantError
     ) -> NoReturn:
-        _LOGGER.warning("Failed to send the command to %s: %s", room.name, err)
+        _LOGGER.warning("Failed to send the command to %s: %s", room.key, err)
         raise HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key="write_failed",

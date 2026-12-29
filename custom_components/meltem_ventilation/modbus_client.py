@@ -812,7 +812,7 @@ class MeltemModbusClient:
                     _LOGGER.warning(
                         "Room %s (slave %s): %s also applies %s, left staged by an "
                         "interrupted command",
-                        room.name,
+                        room.key,
                         room.slave,
                         action,
                         ", ".join(sorted(left_over)),

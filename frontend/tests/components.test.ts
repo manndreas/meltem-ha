@@ -1521,6 +1521,51 @@ describe("shared card chrome templates", () => {
     ).toBe(false);
   });
 
+  it("blocks backslash and protocol-relative menu hrefs and enforces rel on external menu links", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+
+    render(
+      renderMenuPanel({
+        open: true,
+        ariaLabel: "Navigation links",
+        items: [
+          { label: "Internal", href: "/meltem/cross-vent" },
+          { label: "External HTTPS", href: "https://example.com/docs" },
+          { label: "External HTTP", href: "http://example.com/help" },
+          { label: "Leading slash backslash", href: "/\\evil.example" },
+          { label: "Protocol relative", href: "//evil.example" },
+          { label: "Double backslash", href: "\\\\evil.example" },
+          { label: "External backslash", href: "https://example.com\\foo" },
+        ],
+      }),
+      host,
+    );
+
+    const items = Array.from(host.querySelectorAll<HTMLElement>(".mv-menu-item"));
+    expect(items).toHaveLength(7);
+
+    // Root-relative internal link renders <a> without external rel.
+    expect(items[0]?.tagName).toBe("A");
+    expect(items[0]?.getAttribute("href")).toBe("/meltem/cross-vent");
+    expect(items[0]?.hasAttribute("rel")).toBe(false);
+
+    // Valid external links render <a> with rel="noopener noreferrer".
+    expect(items[1]?.tagName).toBe("A");
+    expect(items[1]?.getAttribute("href")).toBe("https://example.com/docs");
+    expect(items[1]?.getAttribute("rel")).toBe("noopener noreferrer");
+
+    expect(items[2]?.tagName).toBe("A");
+    expect(items[2]?.getAttribute("href")).toBe("http://example.com/help");
+    expect(items[2]?.getAttribute("rel")).toBe("noopener noreferrer");
+
+    // Backslash and protocol-relative URLs fall back safely to <button>.
+    for (const idx of [3, 4, 5, 6]) {
+      expect(items[idx]?.tagName).toBe("BUTTON");
+      expect(items[idx]?.hasAttribute("href")).toBe(false);
+    }
+  });
+
   it("renders static and interactive alert rows with severity fallbacks", () => {
     const host = document.createElement("div");
 
@@ -1780,6 +1825,10 @@ describe("shared card chrome templates", () => {
       "https://example.com/\npath",
       "https://example.com/\r\npath",
       "https://example.com\t",
+      "https://example.com\\foo",
+      "http://example.com\\bar",
+      "/\\evil.example",
+      "\\\\evil.example",
       "\u0000https://example.com",
       "\u001fhttps://example.com",
     ];
@@ -1788,6 +1837,8 @@ describe("shared card chrome templates", () => {
         nothing,
       );
     }
+    render(renderExternalLink({ href: "https://example.com\\foo", label: "Support" }), host);
+    expect(host.querySelector("a")).toBeNull();
     expect(renderExternalLink({ href: "https://ko-fi.com/manndreas", label: "" })).toBe(nothing);
     expect(renderExternalLink({ href: "https://ko-fi.com/manndreas", label: "   " })).toBe(nothing);
     expect(renderExternalLink({ href: null as unknown as string, label: "Support" })).toBe(nothing);

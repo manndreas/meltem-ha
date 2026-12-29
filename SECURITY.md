@@ -40,11 +40,18 @@ frontend WebSocket commands are treated as security issues as well.
   command, 8 one-shot card queries, and 8 push subscriptions) are strictly read-only
   and perform zero Modbus I/O. Inputs are validated against bounded schemas that
   reject oversized strings, control characters, and unknown view/section/scope values.
-- WebSocket builders check `connection.user.is_admin is True` (failing closed when
-  missing or non-boolean) on every one-shot call and on every live subscription push
-  so admin revocation takes effect immediately. Non-admin users never receive
-  `/config/...` admin URLs, raw redacted transport/write error strings, writable
-  unit-setting entity IDs, or the gateway diagnostic reset button entity ID.
+  Active push subscriptions are capped at `64` per WebSocket connection
+  (`too_many_subscriptions`) to bound listener fan-out.
+- `meltem_ventilation/dashboard_config` remains accessible to non-admin users so the
+  built-in Lovelace sidebar strategy can render views (its payload contains no
+  secrets), whereas the `meltem_ventilation.export_dashboard_config` YAML/JSON export
+  service action is admin-only.
+- WebSocket builders default to fail-closed (`is_admin=False`) and check
+  `connection.user.is_admin is True` (failing closed when missing or non-boolean) on
+  every one-shot call and on every live subscription push so admin revocation takes
+  effect immediately. Non-admin users never receive `/config/...` admin URLs, raw
+  redacted transport/write error strings, writable unit-setting entity IDs, or the
+  gateway diagnostic reset button entity ID.
 
 ### Non-Admin vs. Admin Capabilities
 
@@ -58,7 +65,9 @@ frontend WebSocket commands are treated as security issues as well.
   - Writing unit configuration settings (`MeltemControlSettingNumber` and
     `MeltemExternalInputNumber` in `number.py`)
   - Resetting cumulative gateway diagnostic counters
-    (`MeltemGatewayResetDiagnosticsButton` in `button.py`)
+    (`button.<gateway>_reset_diagnostics` / `MeltemGatewayResetDiagnosticsButton` in
+    `button.py`), which blocks both the counter reset and entity state/event mutation
+    for non-admin users
   - Exporting Lovelace dashboard YAML/JSON configuration
     (`meltem_ventilation.export_dashboard_config` in `services.py`)
 - **Automations & system contexts** (`context.user_id is None`) remain permitted
@@ -67,11 +76,18 @@ frontend WebSocket commands are treated as security issues as well.
 
 ### Diagnostics & Hardware Register Safety
 
-- Diagnostics downloads redact serial device paths (`CONF_PORT`), network hosts
-  (`CONF_HOST`, including bracketed IPv6 literals and trailing dots), and unit app
-  setup codes (`R` + 6 hex digits and `app_setup_code` fields) across config entry
-  metadata, unit subentries, room configs, transport diagnostics, write
-  confirmations, and read/probe error messages.
+- Diagnostics downloads, Home Assistant `system_health`, and `data_health` entity
+  attributes recursively redact serial device paths (`CONF_PORT`), network hosts
+  (`CONF_HOST`, including raw/normalized/expanded IPv6 forms, bracketed IPv6 literals,
+  trailing dots, and Unicode/punycode IDN hostnames), resolved IPv4/IPv6 socket
+  endpoint literals in `OSError`/transport messages, and unit app setup codes (`R` +
+  6 hex digits and `app_setup_code` fields) across config entry metadata, unit
+  subentries, room configs, nested transport diagnostics, write confirmations, and
+  read/probe error messages.
+- Note that Home Assistant's state machine exposes standard entity attributes
+  (including redacted per-group `last_error` strings on
+  `binary_sensor.<unit>_data_health`) to authenticated users, whereas Meltem's custom
+  WebSocket payloads omit raw error details entirely for non-admin connections.
 - Gateway cloud/credential registers `41030..41098` on Modbus unit ID `1` are never
   read or written anywhere in the integration or diagnostics probes.
 

@@ -992,7 +992,7 @@ class TestDirectionalWrites:
         assert err.value.translation_key == "write_failed"
         assert len(caplog.records) == 1
         assert caplog.records[0].levelno == logging.WARNING
-        assert caplog.records[0].message == f"Failed to send the command to {_UNIT_1.name}: x"
+        assert caplog.records[0].message == f"Failed to send the command to {_UNIT_1.key}: x"
         assert coordinator.level_write_fallback("unit_1") is None
         assert coordinator.room_runtime("unit_1").level_fallback is None
 

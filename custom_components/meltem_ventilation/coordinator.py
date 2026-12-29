@@ -43,7 +43,7 @@ from .const import (
     LevelWriteFallback,
 )
 from .cumulative_diagnostics import CumulativeDiagnostics
-from .diagnostics import connection_secret, redact_error
+from .diagnostics import connection_secrets, redact_error
 from .frontend.subscriptions import (
     FRONTEND_TOPIC_DIAGNOSTICS,
     FRONTEND_TOPIC_ROOM,
@@ -1377,10 +1377,10 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
     def data_health_attributes(self, room_key: str) -> dict[str, dict[str, object]]:
         """Return per-group read health and write outcomes for one room."""
 
-        secret = connection_secret(self._entry.data)
+        secrets = connection_secrets(self._entry.data)
 
         def _redact(message: str | None) -> str | None:
-            return redact_error(message, secret)
+            return redact_error(message, secrets)
 
         return read_health.data_health_attributes(
             self._rooms_by_key[room_key],

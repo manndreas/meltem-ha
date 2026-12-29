@@ -12,7 +12,7 @@ from homeassistant.core import HomeAssistant, callback
 from .coercion import opt_str
 from .const import DOMAIN
 from .coordinator import MeltemDataUpdateCoordinator
-from .diagnostics import connection_secret, redact_error
+from .diagnostics import connection_secrets, redact_error
 from .models import RoomConfig
 from .units import loaded_coordinator
 
@@ -21,7 +21,7 @@ from .units import loaded_coordinator
 class _LoadedEntry:
     entry: ConfigEntry[Any]
     coordinator: MeltemDataUpdateCoordinator
-    secret: str
+    secrets: tuple[str, ...]
 
 
 @callback
@@ -42,7 +42,7 @@ async def system_health_info(hass: HomeAssistant) -> dict[str, Any]:
     """
 
     loaded = [
-        _LoadedEntry(entry, coordinator, connection_secret(entry.data))
+        _LoadedEntry(entry, coordinator, connection_secrets(entry.data))
         for entry in hass.config_entries.async_loaded_entries(DOMAIN)
         if (coordinator := loaded_coordinator(entry)) is not None
     ]
@@ -55,17 +55,17 @@ async def system_health_info(hass: HomeAssistant) -> dict[str, Any]:
     stale_groups: list[str] = []
     multi_entry = len(loaded) > 1
     for item in loaded:
-        prefix = f"{_entry_label(item.entry, item.secret)}: " if multi_entry else ""
+        prefix = f"{_entry_label(item.entry, item.secrets)}: " if multi_entry else ""
         if (last_job_error := item.coordinator.last_job_error) is not None:
             error_text = _format_error(
                 str(last_job_error),
-                item.secret,
+                item.secrets,
                 fallback=type(last_job_error).__name__,
             )
             job_errors.append(f"{prefix}{error_text}")
         _collect_room_issues(
             item.coordinator,
-            item.secret,
+            item.secrets,
             prefix,
             unit_errors=unit_errors,
             unavailable=unavailable,
@@ -85,23 +85,25 @@ async def system_health_info(hass: HomeAssistant) -> dict[str, Any]:
     }
 
 
-def _entry_label(entry: ConfigEntry[Any], secret: str) -> str:
+def _entry_label(entry: ConfigEntry[Any], secrets: tuple[str, ...]) -> str:
     """Return a user-facing entry label with secrets and R-codes redacted."""
 
     title = opt_str(entry.title)
-    return redact_error(title, secret) if title is not None else entry.entry_id
+    return redact_error(title, secrets) if title is not None else entry.entry_id
 
 
-def _format_error(message: str, secret: str, *, fallback: str) -> str:
+def _format_error(message: str, secrets: tuple[str, ...], *, fallback: str) -> str:
     """Return a single-line redacted error summary, or ``fallback`` when blank."""
 
-    return " ".join(redact_error(message, secret).split()) or fallback
+    return " ".join(redact_error(message, secrets).split()) or fallback
 
 
-def _unit_label(coordinator: MeltemDataUpdateCoordinator, room: RoomConfig, secret: str) -> str:
+def _unit_label(
+    coordinator: MeltemDataUpdateCoordinator, room: RoomConfig, secrets: tuple[str, ...]
+) -> str:
     """Return a user-facing room label with secrets and R-codes redacted."""
 
-    return redact_error(opt_str(coordinator.unit_display_name(room)) or room.key, secret)
+    return redact_error(opt_str(coordinator.unit_display_name(room)) or room.key, secrets)
 
 
 def _stale_groups_for_room(coordinator: MeltemDataUpdateCoordinator, room_key: str) -> list[str]:
@@ -116,7 +118,7 @@ def _stale_groups_for_room(coordinator: MeltemDataUpdateCoordinator, room_key: s
 
 def _collect_room_issues(
     coordinator: MeltemDataUpdateCoordinator,
-    secret: str,
+    secrets: tuple[str, ...],
     prefix: str,
     *,
     unit_errors: list[str],
@@ -136,9 +138,9 @@ def _collect_room_issues(
         stale = _stale_groups_for_room(coordinator, room.key)
         if error is None and not is_unavailable and not stale:
             continue
-        label = _unit_label(coordinator, room, secret)
+        label = _unit_label(coordinator, room, secrets)
         if error is not None:
-            message = _format_error(error.message, secret, fallback="unknown error")
+            message = _format_error(error.message, secrets, fallback="unknown error")
             unit_errors.append(
                 f"{prefix}{label}: {message} ({error.at.isoformat(timespec='seconds')})"
             )

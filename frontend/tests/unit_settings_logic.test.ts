@@ -175,6 +175,52 @@ describe("unit settings pure logic", () => {
       humidity_settings: [startField, maxField],
     });
     expect(isSettingFieldWritable(missingPartnerPayload, maxField)).toBe(false);
+
+    // Non-admin redacted payload (enabled: true, entity_id: null) stays read-only and non-writable.
+    const nonAdminBase = sampleSettings({
+      device_url: null,
+      external_input_enabled: true,
+    });
+    const nonAdminPayload = {
+      ...nonAdminBase,
+      humidity_settings: nonAdminBase.humidity_settings.map((f) => ({
+        ...f,
+        enabled: true,
+        entity_id: null,
+      })),
+      co2_settings: nonAdminBase.co2_settings.map((f) => ({
+        ...f,
+        enabled: true,
+        entity_id: null,
+      })),
+      external_input_settings: [
+        makeSettingField({
+          key: "external_input_level",
+          entity_id: null,
+          enabled: true,
+          value: 40,
+          min_value: 10,
+        }),
+      ],
+    };
+    const nonAdminDrafts = {
+      humidity_starting_point: 65,
+      co2_min_level: 40,
+      external_input_level: 50,
+    };
+    for (const field of [
+      ...nonAdminPayload.humidity_settings,
+      ...nonAdminPayload.co2_settings,
+      ...nonAdminPayload.external_input_settings,
+    ]) {
+      expect(isSettingFieldWritable(nonAdminPayload, field, nonAdminDrafts)).toBe(false);
+    }
+    expect(effectiveSettingValue(nonAdminPayload.humidity_settings[0], nonAdminDrafts)).toBe(60);
+    expect(effectiveSettingValue(nonAdminPayload.external_input_settings[0], nonAdminDrafts)).toBe(
+      40,
+    );
+    expect(computeDirtyKeys(nonAdminPayload, nonAdminDrafts)).toEqual([]);
+    expect(buildOrderedSettingWrites(nonAdminPayload, nonAdminDrafts)).toEqual([]);
   });
 
   it("orders sequential min/max writes safely across raise, lower, expand, unknown-partner, and corrupted states", () => {

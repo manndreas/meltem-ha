@@ -4,20 +4,23 @@ from __future__ import annotations
 
 import argparse
 import base64
+import http.client
 import json
 import os
 import re
+import ssl
 import subprocess
 import sys
 import tempfile
 import tomllib
 import urllib.error
+import urllib.parse
 import urllib.request
 import zlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Literal
+from typing import Any, Final, Literal, override
 
 REPO_ROOT: Final = Path(__file__).resolve().parent.parent
 DEFAULT_PYPROJECT_PATH: Final = REPO_ROOT / "pyproject.toml"
@@ -27,6 +30,8 @@ GITHUB_HA_CORE_DEV_COMMIT_URL: Final = (
     "https://api.github.com/repos/home-assistant/core/commits/dev"
 )
 DEFAULT_HTTP_TIMEOUT_SECONDS: Final = 30
+MAX_HTTP_RESPONSE_BYTES: Final = 32 * 1024 * 1024
+_HTTP_READ_CHUNK_BYTES: Final = 65_536
 USER_AGENT: Final = "meltem-ha-scheduled-ci/1.0"
 
 MAX_ISSUE_BODY_CHARS: Final = 12_000
@@ -34,9 +39,24 @@ MAX_EXCERPT_LINES: Final = 60
 MAX_EXCERPT_BYTES: Final = 4_000
 MAX_BROKEN_LINKS_SHOWN: Final = 100
 MAX_PACKED_REPORT_B64_CHARS: Final = 32_000
+MAX_LYCHEE_REPORT_BYTES: Final = 16 * 1024 * 1024
+MAX_UNPACKED_REPORT_BYTES: Final = 1_048_576
+MAX_LINK_URL_CHARS: Final = 512
+MAX_LINK_STATUS_CHARS: Final = 256
+MAX_LINK_FILE_PATH_CHARS: Final = 256
+MAX_PARSE_ERROR_CHARS: Final = 256
 
 HA_COMPAT_MARKER_PREFIX: Final = "meltem-ha-ci:ha-compat:"
 LINK_CHECK_MARKER: Final = "<!-- meltem-ha-ci:link-check -->"
+
+_ALLOWED_FETCH_HOSTS: Final[frozenset[str]] = frozenset({"pypi.org", "api.github.com"})
+_SENSITIVE_REDIRECT_HEADERS: Final[frozenset[str]] = frozenset(
+    {"authorization", "cookie", "proxy-authorization"}
+)
+_TRUSTED_BOT_AUTHORS: Final[frozenset[str]] = frozenset(
+    {"app/github-actions", "github-actions[bot]", "github-actions"}
+)
+_CONTROL_CHAR_RE: Final = re.compile(r"[\x00-\x1f\x7f]+")
 
 EXCLUDED_COMPAT_DEV_PACKAGES: Final[frozenset[str]] = frozenset(
     {
@@ -149,6 +169,7 @@ class OpenIssue:
     number: int
     title: str
     body: str
+    author_login: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -282,10 +303,12 @@ def extract_compat_extra_deps(
 def parse_pep440_key(version: str, *, allow_dev: bool = True) -> Pep440Key | None:
     """Parse a standard PEP 440 version string into a comparable sort key.
 
-    Returns ``None`` for unrecognized version strings or when ``allow_dev`` is
-    ``False`` and the version carries a ``.devN`` suffix.
+    Returns ``None`` for unrecognized or whitespace-padded version strings, or
+    when ``allow_dev`` is ``False`` and the version carries a ``.devN`` suffix.
     """
-    match = _PEP440_RE.fullmatch(version.strip())
+    if not version or version != version.strip():
+        return None
+    match = _PEP440_RE.fullmatch(version)
     if not match:
         return None
     dev_raw = match.group("dev")
@@ -323,13 +346,139 @@ def parse_pep440_key(version: str, *, allow_dev: bool = True) -> Pep440Key | Non
     return (epoch, release, stage, pre_rank, pre_num, post_flag, post_num, dev_flag, dev_num)
 
 
-def _fetch_json(url: str, headers: Mapping[str, str]) -> object:
+def _has_control_or_whitespace(value: str) -> bool:
+    return any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+
+
+def _is_allowed_fetch_url(url: str) -> bool:
+    if not url or _has_control_or_whitespace(url):
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        return False
+    if (
+        parsed.scheme != "https"
+        or not url.lower().startswith("https://")
+        or not parsed.hostname
+        or "@" in parsed.netloc
+        or parsed.netloc.endswith(":")
+        or parsed.username is not None
+        or parsed.password is not None
+        or port not in {None, 443}
+    ):
+        return False
+    return parsed.hostname.lower() in _ALLOWED_FETCH_HOSTS
+
+
+def _strip_sensitive_headers(req: urllib.request.Request) -> None:
+    for header_map in (req.headers, req.unredirected_hdrs):
+        for key in [k for k in header_map if k.lower() in _SENSITIVE_REDIRECT_HEADERS]:
+            del header_map[key]
+
+
+class _SafeFetchRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Allow HTTPS redirects only to allowlisted hosts, stripping credentials cross-host."""
+
+    @override
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        try:
+            target = urllib.parse.urljoin(req.full_url, newurl)
+        except ValueError as exc:
+            raise ScheduledCIError(
+                f"Refusing untrusted or non-HTTPS redirect target: {newurl!r}"
+            ) from exc
+        if not _is_allowed_fetch_url(target):
+            raise ScheduledCIError(f"Refusing untrusted or non-HTTPS redirect target: {target!r}")
+        redirected = super().redirect_request(req, fp, code, msg, headers, target)
+        if redirected is None:
+            return None
+        origin_host = (urllib.parse.urlsplit(req.full_url).hostname or "").lower()
+        target_host = (urllib.parse.urlsplit(target).hostname or "").lower()
+        if origin_host != target_host:
+            _strip_sensitive_headers(redirected)
+        return redirected
+
+
+def _build_safe_opener() -> urllib.request.OpenerDirector:
+    """Build an HTTPS-only opener (no http://, file://, or ftp://) with safe redirects."""
+    opener = urllib.request.OpenerDirector()
+    for handler in (
+        urllib.request.ProxyHandler(),
+        urllib.request.UnknownHandler(),
+        urllib.request.HTTPSHandler(context=ssl.create_default_context()),
+        urllib.request.HTTPDefaultErrorHandler(),
+        _SafeFetchRedirectHandler(),
+        urllib.request.HTTPErrorProcessor(),
+    ):
+        opener.add_handler(handler)
+    return opener
+
+
+def _parse_declared_content_length(response: Any) -> int | None:
+    if getattr(response, "chunked", False):
+        return None
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return None
+    get_all = getattr(headers, "get_all", None)
+    raw_values = get_all("Content-Length") if callable(get_all) else [headers.get("Content-Length")]
+    cleaned_values = {v.strip() for v in (raw_values or ()) if isinstance(v, str)}
+    if len(cleaned_values) != 1:
+        return None
+    cleaned = next(iter(cleaned_values))
+    return int(cleaned) if cleaned.isascii() and cleaned.isdigit() else None
+
+
+def _fetch_json(
+    url: str,
+    headers: Mapping[str, str],
+    *,
+    max_bytes: int = MAX_HTTP_RESPONSE_BYTES,
+    opener: urllib.request.OpenerDirector | None = None,
+) -> object:
+    if not _is_allowed_fetch_url(url):
+        raise ScheduledCIError(f"Refusing untrusted or non-HTTPS URL: {url!r}")
     req_headers = {"User-Agent": USER_AGENT, **headers}
     request = urllib.request.Request(url, headers=req_headers)
+    active_opener = _build_safe_opener() if opener is None else opener
     try:
-        with urllib.request.urlopen(request, timeout=DEFAULT_HTTP_TIMEOUT_SECONDS) as response:
-            raw = response.read().decode("utf-8")
-    except (urllib.error.URLError, TimeoutError, OSError, UnicodeDecodeError) as exc:
+        with active_opener.open(request, timeout=DEFAULT_HTTP_TIMEOUT_SECONDS) as response:
+            declared_length = _parse_declared_content_length(response)
+            if declared_length is not None and declared_length > max_bytes:
+                raise ScheduledCIError(
+                    f"HTTP response from {url} exceeded maximum size ({max_bytes} bytes)."
+                )
+            buf = bytearray()
+            limit = max_bytes + 1
+            while len(buf) < limit:
+                chunk = response.read(min(_HTTP_READ_CHUNK_BYTES, limit - len(buf)))
+                if not chunk:
+                    break
+                buf.extend(chunk)
+            if len(buf) > max_bytes:
+                raise ScheduledCIError(
+                    f"HTTP response from {url} exceeded maximum size ({max_bytes} bytes)."
+                )
+            raw = bytes(buf).decode("utf-8")
+    except ScheduledCIError:
+        raise
+    except (
+        urllib.error.URLError,
+        http.client.HTTPException,
+        TimeoutError,
+        OSError,
+        UnicodeDecodeError,
+    ) as exc:
         raise ScheduledCIError(f"HTTP request to {url} failed: {exc}") from exc
 
     try:
@@ -363,7 +512,11 @@ def _resolve_beta_target(
 
     candidates: list[tuple[Pep440Key, str]] = []
     for raw_ver, files in releases.items():
-        if not isinstance(raw_ver, str) or not _is_usable_pypi_release(files):
+        if (
+            not isinstance(raw_ver, str)
+            or raw_ver != raw_ver.strip()
+            or not _is_usable_pypi_release(files)
+        ):
             continue
         key = parse_pep440_key(raw_ver, allow_dev=False)
         if key is not None:
@@ -399,6 +552,10 @@ def _resolve_dev_target(
     headers: dict[str, str] = {"Accept": "application/vnd.github+json"}
     token = (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
     if token:
+        if _has_control_or_whitespace(token):
+            raise ScheduledCIError(
+                "GH_TOKEN / GITHUB_TOKEN must not contain whitespace or control characters."
+            )
         headers["Authorization"] = f"Bearer {token}"
 
     payload = fetch_json(GITHUB_HA_CORE_DEV_COMMIT_URL, headers)
@@ -511,6 +668,28 @@ def decode_excerpt_b64(encoded: str) -> str:
     return extract_log_excerpt(raw_bytes.decode("utf-8", errors="replace"))
 
 
+def _truncate_text(text: str, *, max_chars: int) -> str:
+    cleaned = text.strip()
+    if len(cleaned) <= max_chars:
+        return cleaned
+    if max_chars <= 3:
+        return cleaned[:max_chars]
+    return cleaned[: max_chars - 3].rstrip() + "..."
+
+
+def _format_inline_code(text: str, *, max_chars: int) -> str:
+    """Render untrusted text as a single-line CommonMark inline code span."""
+    cleaned = re.sub(r"\s+", " ", _CONTROL_CHAR_RE.sub(" ", text)).strip()
+    if not cleaned:
+        return "` `"
+    cleaned = _truncate_text(cleaned, max_chars=max_chars)
+    longest = max((len(match.group(0)) for match in re.finditer(r"`+", cleaned)), default=0)
+    fence = "`" * (longest + 1)
+    if cleaned.startswith(("`", " ")) or cleaned.endswith(("`", " ")):
+        return f"{fence} {cleaned} {fence}"
+    return f"{fence}{cleaned}{fence}"
+
+
 def _wrap_code_block(content: str, lang: str = "text") -> str:
     longest = 0
     for match in re.finditer(r"`+", content):
@@ -558,10 +737,13 @@ def _extract_lychee_error_map(payload: Mapping[str, object]) -> dict[str, list[B
             for entry in entries:
                 if not isinstance(entry, dict):
                     continue
-                url = str(entry.get("url") or "").strip()
+                url = _truncate_text(str(entry.get("url") or ""), max_chars=MAX_LINK_URL_CHARS)
                 if not url:
                     continue
-                status = _format_lychee_status(entry.get("status"))
+                status = _truncate_text(
+                    _format_lychee_status(entry.get("status")),
+                    max_chars=MAX_LINK_STATUS_CHARS,
+                )
                 dest.append(BrokenLink(url=url, status=status))
         if grouped:
             break
@@ -580,6 +762,7 @@ def parse_lychee_report(
     report_path: Path,
     *,
     max_links: int = MAX_BROKEN_LINKS_SHOWN,
+    max_bytes: int = MAX_LYCHEE_REPORT_BYTES,
 ) -> LinkCheckReport:
     """Parse a lychee JSON report file into a bounded :class:`LinkCheckReport`."""
     if not report_path.is_file():
@@ -592,7 +775,8 @@ def parse_lychee_report(
             parse_error=f"lychee report file not found: {report_path}",
         )
     try:
-        raw_text = report_path.read_text(encoding="utf-8", errors="replace").strip()
+        with report_path.open("rb") as handle:
+            raw_bytes = handle.read(max_bytes + 1)
     except OSError as exc:
         return LinkCheckReport(
             total=0,
@@ -602,6 +786,20 @@ def parse_lychee_report(
             broken_by_file=(),
             parse_error=f"Failed to read lychee report {report_path}: {exc}",
         )
+
+    if len(raw_bytes) > max_bytes:
+        return LinkCheckReport(
+            total=0,
+            successful=0,
+            excluded=0,
+            broken_count=0,
+            broken_by_file=(),
+            parse_error=(
+                f"lychee report exceeds maximum allowed size ({max_bytes} bytes): {report_path}"
+            ),
+        )
+
+    raw_text = raw_bytes.decode("utf-8", errors="replace").strip()
 
     if not raw_text:
         return LinkCheckReport(
@@ -662,26 +860,67 @@ def parse_lychee_report(
     )
 
 
+def _encode_link_report(report: LinkCheckReport) -> str:
+    payload = json.dumps(report.to_compact_dict(), separators=(",", ":")).encode("utf-8")
+    return base64.b64encode(zlib.compress(payload, level=9)).decode("ascii")
+
+
+def _trim_link_report(report: LinkCheckReport, *, max_total_links: int) -> LinkCheckReport:
+    trimmed_groups: list[tuple[str, tuple[BrokenLink, ...]]] = []
+    shown = 0
+    for file_path, links in report.broken_by_file:
+        if shown >= max_total_links:
+            break
+        remaining = max_total_links - shown
+        slice_items = links[:remaining]
+        if slice_items:
+            trimmed_groups.append((file_path, slice_items))
+            shown += len(slice_items)
+    total_original_links = sum(len(links) for _, links in report.broken_by_file)
+    total_broken = max(report.broken_count, total_original_links)
+    return LinkCheckReport(
+        total=report.total,
+        successful=report.successful,
+        excluded=report.excluded,
+        broken_count=report.broken_count,
+        broken_by_file=tuple(trimmed_groups),
+        truncated_count=max(report.truncated_count, max(0, total_broken - shown)),
+        parse_error=report.parse_error,
+    )
+
+
 def pack_link_report(report: LinkCheckReport) -> str:
     """Compress and base64-encode a :class:`LinkCheckReport` for GitHub job outputs."""
-    payload = json.dumps(report.to_compact_dict(), separators=(",", ":")).encode("utf-8")
-    encoded = base64.b64encode(zlib.compress(payload, level=9)).decode("ascii")
-    if len(encoded) > MAX_PACKED_REPORT_B64_CHARS:
-        trimmed = LinkCheckReport(
-            total=report.total,
-            successful=report.successful,
-            excluded=report.excluded,
-            broken_count=report.broken_count,
-            broken_by_file=report.broken_by_file[:10],
-            truncated_count=max(
-                report.truncated_count,
-                report.broken_count - sum(len(links) for _, links in report.broken_by_file[:10]),
-            ),
-            parse_error=report.parse_error,
+    encoded = _encode_link_report(report)
+    if len(encoded) <= MAX_PACKED_REPORT_B64_CHARS:
+        return encoded
+
+    total_links = sum(len(links) for _, links in report.broken_by_file)
+    summary_only = _trim_link_report(report, max_total_links=0)
+    best_encoded = _encode_link_report(summary_only)
+    if len(best_encoded) > MAX_PACKED_REPORT_B64_CHARS:
+        compact_summary = LinkCheckReport(
+            total=summary_only.total,
+            successful=summary_only.successful,
+            excluded=summary_only.excluded,
+            broken_count=summary_only.broken_count,
+            broken_by_file=(),
+            truncated_count=summary_only.truncated_count,
+            parse_error=_truncate_text(summary_only.parse_error, max_chars=MAX_PARSE_ERROR_CHARS),
         )
-        payload = json.dumps(trimmed.to_compact_dict(), separators=(",", ":")).encode("utf-8")
-        encoded = base64.b64encode(zlib.compress(payload, level=9)).decode("ascii")
-    return encoded
+        return _encode_link_report(compact_summary)
+
+    lo = 1
+    hi = total_links - 1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        candidate = _encode_link_report(_trim_link_report(report, max_total_links=mid))
+        if len(candidate) <= MAX_PACKED_REPORT_B64_CHARS:
+            best_encoded = candidate
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best_encoded
 
 
 def unpack_link_report(encoded: str) -> LinkCheckReport:
@@ -697,7 +936,30 @@ def unpack_link_report(encoded: str) -> LinkCheckReport:
             parse_error="Missing packed link-check report payload.",
         )
     try:
-        raw_bytes = zlib.decompress(base64.b64decode(cleaned.encode("ascii"), validate=True))
+        compressed = base64.b64decode(cleaned.encode("ascii"), validate=True)
+        decomp = zlib.decompressobj()
+        raw_bytes = decomp.decompress(compressed, MAX_UNPACKED_REPORT_BYTES + 1)
+        if len(raw_bytes) > MAX_UNPACKED_REPORT_BYTES or decomp.unconsumed_tail:
+            return LinkCheckReport(
+                total=0,
+                successful=0,
+                excluded=0,
+                broken_count=0,
+                broken_by_file=(),
+                parse_error=(
+                    "Packed link-check report exceeds maximum unpacked size "
+                    f"({MAX_UNPACKED_REPORT_BYTES} bytes)."
+                ),
+            )
+        if not decomp.eof:
+            return LinkCheckReport(
+                total=0,
+                successful=0,
+                excluded=0,
+                broken_count=0,
+                broken_by_file=(),
+                parse_error="Packed link-check report is truncated or malformed.",
+            )
         parsed: object = json.loads(raw_bytes.decode("utf-8"))
     except (ValueError, UnicodeError, zlib.error, json.JSONDecodeError) as exc:
         return LinkCheckReport(
@@ -773,7 +1035,7 @@ def _run_gh(args: Sequence[str], *, runner: RunCmdFn = subprocess.run) -> str:
 
 
 def list_open_issues(repo: str, *, runner: RunCmdFn = subprocess.run) -> list[OpenIssue]:
-    """Return open issues for ``repo`` using ``gh issue list``."""
+    """Return open bot-authored issues for ``repo`` using ``gh issue list``."""
     clean_repo = _validate_repo(repo)
     raw = _run_gh(
         [
@@ -783,10 +1045,12 @@ def list_open_issues(repo: str, *, runner: RunCmdFn = subprocess.run) -> list[Op
             clean_repo,
             "--state",
             "open",
+            "--author",
+            "app/github-actions",
             "--limit",
             "100",
             "--json",
-            "number,title,body",
+            "number,title,body,author",
         ],
         runner=runner,
     )
@@ -805,21 +1069,30 @@ def list_open_issues(repo: str, *, runner: RunCmdFn = subprocess.run) -> list[Op
         number = entry.get("number")
         title = entry.get("title")
         body = entry.get("body")
+        author = entry.get("author")
+        author_login = str(author.get("login") or "").strip() if isinstance(author, dict) else ""
+        if author_login.lower() not in _TRUSTED_BOT_AUTHORS:
+            continue
         if isinstance(number, int) and not isinstance(number, bool):
             issues.append(
                 OpenIssue(
                     number=number,
                     title=str(title or ""),
                     body=str(body or ""),
+                    author_login=author_login,
                 )
             )
     return issues
 
 
+def _first_non_empty_line(text: str) -> str:
+    return next((line.strip() for line in text.splitlines() if line.strip()), "")
+
+
 def find_open_issue_by_marker(issues: Sequence[OpenIssue], marker: str) -> OpenIssue | None:
-    """Return the first open issue whose body contains ``marker`` verbatim."""
+    """Return the first open issue whose first non-empty body line equals ``marker``."""
     for issue in issues:
-        if marker in issue.body:
+        if _first_non_empty_line(issue.body) == marker:
             return issue
     return None
 
@@ -841,7 +1114,7 @@ def upsert_tracking_issue(
     """Create or update a single deduplicated open tracking issue keyed by ``marker``."""
     clean_repo = _validate_repo(repo)
     bounded_body = _truncate_issue_body(body)
-    if marker not in bounded_body:
+    if _first_non_empty_line(bounded_body) != marker:
         raise ScheduledCIError("Tracking issue body is missing its deduplication marker.")
 
     if dry_run:
@@ -1091,12 +1364,13 @@ def report_ha_compat(
 def _format_broken_links_markdown(report: LinkCheckReport) -> list[str]:
     lines: list[str] = []
     for file_path, links in report.broken_by_file:
-        lines.append(f"#### `{file_path}`")
+        safe_file = _format_inline_code(file_path, max_chars=MAX_LINK_FILE_PATH_CHARS)
+        lines.append(f"#### {safe_file}")
         lines.append("")
         for link in links:
-            safe_url = link.url.replace("`", "'")
-            safe_status = link.status.replace("\n", " ").strip()
-            lines.append(f"- `{safe_url}` — {safe_status}")
+            safe_url = _format_inline_code(link.url, max_chars=MAX_LINK_URL_CHARS)
+            safe_status = _format_inline_code(link.status, max_chars=MAX_LINK_STATUS_CHARS)
+            lines.append(f"- {safe_url} — {safe_status}")
         lines.append("")
     if report.truncated_count > 0:
         lines.append(
@@ -1128,7 +1402,8 @@ def build_link_check_summary(
     if run_url:
         lines.append(f"- **Workflow run:** {run_url}")
     if report.parse_error:
-        lines.extend(["", f"> Report error: {report.parse_error}"])
+        safe_error = _format_inline_code(report.parse_error, max_chars=MAX_PARSE_ERROR_CHARS)
+        lines.extend(["", f"> Report error: {safe_error}"])
     if report.broken_by_file:
         lines.extend(["", "### Broken links by file", ""])
         lines.extend(_format_broken_links_markdown(report))
@@ -1159,7 +1434,8 @@ def build_link_check_issue(
     if run_url:
         lines.append(f"- **Workflow run:** {run_url}")
     if report.parse_error:
-        lines.extend(["", f"- **Report error:** `{report.parse_error}`"])
+        safe_error = _format_inline_code(report.parse_error, max_chars=MAX_PARSE_ERROR_CHARS)
+        lines.extend(["", f"- **Report error:** {safe_error}"])
     if report.broken_by_file:
         lines.extend(["", "### Broken links by file", ""])
         lines.extend(_format_broken_links_markdown(report))

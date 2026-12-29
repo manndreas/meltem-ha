@@ -8,6 +8,7 @@ import json
 import logging
 from collections.abc import Callable, Mapping
 from typing import Any, Final, Literal
+from weakref import WeakKeyDictionary
 
 from homeassistant.components import websocket_api
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
@@ -20,6 +21,47 @@ from .const import SIGNAL_FRONTEND_UPDATE
 _LOGGER = logging.getLogger(__name__)
 # Coalesce rapid multi-entity updates into a single WS payload build/push.
 _COALESCE_DELAY_SECONDS: Final = 0.05
+# Bound per-connection push subscriptions to prevent unbounded listener fan-out.
+MAX_SUBSCRIPTIONS_PER_CONNECTION: Final = 64
+
+# Track active Meltem subscriptions per connection without holding strong
+# references that would keep disconnected connections alive. Home Assistant's
+# ActiveConnection uses __slots__ without __weakref__, so non-weakrefable
+# connections fall back to keying by id(connection) (cleaned up in unsubscribe()).
+_ACTIVE_SUBSCRIPTIONS_WEAK: WeakKeyDictionary[Any, int] = WeakKeyDictionary()
+_ACTIVE_SUBSCRIPTIONS_BY_ID: dict[int, int] = {}
+
+
+def _active_subscription_count(connection: websocket_api.ActiveConnection) -> int:
+    try:
+        return _ACTIVE_SUBSCRIPTIONS_WEAK.get(connection, 0)
+    except TypeError:
+        return _ACTIVE_SUBSCRIPTIONS_BY_ID.get(id(connection), 0)
+
+
+def _increment_subscription_count(connection: websocket_api.ActiveConnection) -> None:
+    try:
+        _ACTIVE_SUBSCRIPTIONS_WEAK[connection] = _ACTIVE_SUBSCRIPTIONS_WEAK.get(connection, 0) + 1
+    except TypeError:
+        conn_id = id(connection)
+        _ACTIVE_SUBSCRIPTIONS_BY_ID[conn_id] = _ACTIVE_SUBSCRIPTIONS_BY_ID.get(conn_id, 0) + 1
+
+
+def _decrement_subscription_count(connection: websocket_api.ActiveConnection) -> None:
+    try:
+        current = _ACTIVE_SUBSCRIPTIONS_WEAK.get(connection, 0)
+        if current <= 1:
+            _ACTIVE_SUBSCRIPTIONS_WEAK.pop(connection, None)
+        else:
+            _ACTIVE_SUBSCRIPTIONS_WEAK[connection] = current - 1
+    except TypeError:
+        conn_id = id(connection)
+        current = _ACTIVE_SUBSCRIPTIONS_BY_ID.get(conn_id, 0)
+        if current <= 1:
+            _ACTIVE_SUBSCRIPTIONS_BY_ID.pop(conn_id, None)
+        else:
+            _ACTIVE_SUBSCRIPTIONS_BY_ID[conn_id] = current - 1
+
 
 type FrontendUpdateTopic = Literal["all", "room", "diagnostics", "config"]
 
@@ -143,6 +185,7 @@ class _WidgetSubscription:
         self._unsub_stop: CALLBACK_TYPE | None = hass.bus.async_listen_once(
             EVENT_HOMEASSISTANT_STOP, self._on_hass_stop
         )
+        _increment_subscription_count(connection)
 
     @callback
     def _update_scope(self, payload: Mapping[str, Any]) -> None:
@@ -209,6 +252,7 @@ class _WidgetSubscription:
         if not self._active:
             return
         self._active = False
+        _decrement_subscription_count(self._connection)
         if self._pending_handle is not None:
             self._pending_handle.cancel()
             self._pending_handle = None
@@ -233,6 +277,13 @@ def subscribe_widget_payload(
 ) -> None:
     """Send initial payload and push coalesced changed updates until client unsubscribes."""
 
+    if _active_subscription_count(connection) >= MAX_SUBSCRIPTIONS_PER_CONNECTION:
+        connection.send_error(
+            msg_id,
+            "too_many_subscriptions",
+            "Maximum Meltem subscriptions per connection reached",
+        )
+        return
     initial = build_payload()
     if hass.is_stopping:
         _send_initial(connection, msg_id, initial, _noop_unsubscribe)

@@ -885,4 +885,109 @@ describe("MeltemUnitSettingsCard rendering & configuration", () => {
     expect(el.shadowRoot?.querySelector('[data-section="external_input"]')).toBeNull();
     expect(el.shadowRoot?.querySelector(".us-optin-box")).toBeNull();
   });
+
+  it("renders non-admin payload strictly read-only with all controls disabled and no admin links or service calls", async () => {
+    const base = sampleSettings({
+      language: "en",
+      device_url: null,
+      external_input_enabled: true,
+    });
+    const nonAdminPayload = {
+      ...base,
+      humidity_settings: base.humidity_settings.map((field) => ({
+        ...field,
+        enabled: true,
+        entity_id: null,
+      })),
+      co2_settings: base.co2_settings.map((field) => ({
+        ...field,
+        enabled: true,
+        entity_id: null,
+      })),
+      external_input_settings: [
+        makeSettingField({
+          key: "external_input_level",
+          entity_id: null,
+          enabled: true,
+          value: 40,
+          min_value: 10,
+          max_value: 100,
+          step: 10,
+        }),
+        makeSettingField({
+          key: "external_input_on_delay",
+          entity_id: null,
+          enabled: true,
+          value: 5,
+          min_value: 0,
+          max_value: 240,
+          step: 1,
+          unit: "min",
+        }),
+        makeSettingField({
+          key: "external_input_run_on",
+          entity_id: null,
+          enabled: false,
+          value: null,
+          min_value: 0,
+          max_value: 240,
+          step: 1,
+          unit: "min",
+        }),
+      ],
+    };
+
+    const { hass, callService } = makeSubHass(nonAdminPayload);
+    const el = mountSettingsCard(
+      { unit: "slave_2", language: "en", default_expand_curves: true },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(getNumInputs(el)).toHaveLength(6);
+    });
+
+    // Expand the external input section so all enabled read-only controls are mounted.
+    getDisclosureBtn(el, "section", "external_input").click();
+    await el.updateComplete;
+
+    // Current values still render read-only across humidity, CO2, and external-input fields.
+    const inputs = getNumInputs(el);
+    expect(inputs.map((input) => input.value)).toEqual([
+      "60",
+      "20",
+      "50",
+      "800",
+      "30",
+      "80",
+      "40",
+      "5",
+    ]);
+
+    // Every numeric input and every -/+ stepper button must be disabled.
+    for (const input of inputs) {
+      expect(input.disabled).toBe(true);
+    }
+    const stepButtons = Array.from(
+      el.shadowRoot?.querySelectorAll<HTMLButtonElement>(".us-step-btn") ?? [],
+    );
+    expect(stepButtons).toHaveLength(inputs.length * 2);
+    for (const btn of stepButtons) {
+      expect(btn.disabled).toBe(true);
+    }
+
+    // No Save bar and no admin-only "Open device settings" link render.
+    expect(el.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+    expect(el.shadowRoot?.querySelector(".us-optin-box")).toBeNull();
+    expect(el.shadowRoot?.querySelector(".us-ext-footnote-link")).toBeNull();
+    expect(el.shadowRoot?.querySelector("a")).toBeNull();
+    expect(el.shadowRoot?.textContent).not.toContain("Open device settings");
+
+    // Interacting with disabled steppers does not create drafts, show a Save bar, or call services.
+    for (const btn of stepButtons) {
+      btn.click();
+    }
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+    expect(callService).not.toHaveBeenCalled();
+  });
 });

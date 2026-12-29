@@ -165,7 +165,11 @@ jobs:
         run: |
           set -o pipefail
           uv venv --python "${PYTHON_VERSION}" .venv-compat
-          mapfile -t EXTRA_DEPS < <(python3 -m tools.scheduled_ci_helpers compat-extra-deps)
+          EXTRA_DEPS_OUT="$(python3 -m tools.scheduled_ci_helpers compat-extra-deps)"
+          EXTRA_DEPS=()
+          if [ -n "${EXTRA_DEPS_OUT}" ]; then
+            mapfile -t EXTRA_DEPS <<< "${EXTRA_DEPS_OUT}"
+          fi
           uv pip install --python .venv-compat/bin/python --prerelease=allow \
             "${HA_SPEC}" \
             "${PYTEST_HA_SPEC}" \
@@ -214,7 +218,11 @@ jobs:
         run: |
           set -o pipefail
           uv venv --python "${PYTHON_VERSION}" .venv-compat
-          mapfile -t EXTRA_DEPS < <(python3 -m tools.scheduled_ci_helpers compat-extra-deps)
+          EXTRA_DEPS_OUT="$(python3 -m tools.scheduled_ci_helpers compat-extra-deps)"
+          EXTRA_DEPS=()
+          if [ -n "${EXTRA_DEPS_OUT}" ]; then
+            mapfile -t EXTRA_DEPS <<< "${EXTRA_DEPS_OUT}"
+          fi
           uv pip install --python .venv-compat/bin/python --prerelease=allow \
             "${HA_SPEC}" \
             "${PYTEST_HA_SPEC}" \
