@@ -1,16 +1,11 @@
 name: Update Visual Baselines
 
 on:
+  # Select the target branch via the GitHub UI branch selector or `--ref <branch>`.
   workflow_dispatch:
-    inputs:
-      branch:
-        description: "Target branch or PR branch to check out when generating Linux visual baselines"
-        required: false
-        default: "main"
-        type: string
 
 concurrency:
-  group: update-visual-baselines-${{ inputs.branch || github.ref_name }}
+  group: update-visual-baselines-${{ github.ref }}
   cancel-in-progress: true
 
 permissions: {}
@@ -31,54 +26,9 @@ jobs:
       contents: read
 
     steps:
-      - name: Validate target branch input
-        id: target
-        env:
-          RAW_BRANCH: ${{ inputs.branch }}
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import os
-          import re
-          import subprocess
-          import sys
-
-          raw = os.environ.get("RAW_BRANCH", "").strip()
-          branch = raw.removeprefix("refs/heads/")
-          if not branch:
-              sys.exit("::error::Input 'branch' must not be empty.")
-          if (
-              branch == "HEAD"
-              or branch.startswith(("-", "/", ".", "refs/"))
-              or branch.endswith(("/", ".", ".lock"))
-              or ".." in branch
-              or "//" in branch
-              or "@{" in branch
-              or "/." in branch
-              or ".lock/" in branch
-              or not re.fullmatch(r"[A-Za-z0-9._/-]+", branch)
-          ):
-              sys.exit(f"::error::Invalid git branch name: {raw!r}")
-
-          check = subprocess.run(
-              ["git", "check-ref-format", f"refs/heads/{branch}"],
-              check=False,
-              capture_output=True,
-              text=True,
-          )
-          if check.returncode != 0:
-              sys.exit(f"::error::Git rejected branch name {raw!r}.")
-
-          out_path = os.environ.get("GITHUB_OUTPUT", "").strip()
-          if out_path:
-              with open(out_path, "a", encoding="utf-8") as fh:
-                  fh.write(f"branch={branch}\n")
-          PY
-
-      - name: Check out target branch
+      - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/heads/${{ steps.target.outputs.branch }}
           persist-credentials: false
 
       - name: Set up Node.js
@@ -126,7 +76,7 @@ jobs:
 
       - name: Summarize generated Linux visual baselines
         env:
-          TARGET_BRANCH: ${{ steps.target.outputs.branch }}
+          TARGET_BRANCH: ${{ github.ref_name }}
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
