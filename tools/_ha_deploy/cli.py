@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import ipaddress
 import math
 import os
 import re
+import secrets
 import shlex
 import sys
 import tempfile
@@ -28,6 +30,7 @@ from .models import (
     DeployRuntimeError,
     DeploySpec,
     FileDiff,
+    HaApiConfig,
     HaInstanceInfo,
     RemoteState,
     SourcePayload,
@@ -47,6 +50,7 @@ type DeployAction = Literal[
     "UPDATE",
     "DOWNGRADE",
     "SYNC",
+    "SYNC BLUEPRINTS",
     "UPDATE (same version)",
 ]
 type EffectiveDeployAction = Literal[
@@ -55,20 +59,32 @@ type EffectiveDeployAction = Literal[
     "UPDATE",
     "DOWNGRADE",
     "SYNC",
+    "SYNC BLUEPRINTS",
     "UPDATE (same version)",
 ]
 
 _DIFF_SAMPLE_LIMIT: Final[int] = 10
 _MAX_DISPLAYED_LOG_LINES: Final[int] = 15
 _MAX_BACKUP_VERSION_LEN: Final[int] = 64
+_MAX_BACKUP_PATH_ATTEMPTS: Final[int] = 100
 _MAX_RESTART_TIMEOUT_SECONDS: Final[float] = 86_400.0
 _CONFIRM_YES_ANSWERS: Final[frozenset[str]] = frozenset({"y", "yes"})
 _TOKEN_ENV_KEYS: Final[tuple[str, ...]] = ("HA_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")
 _PASSWORD_ENV_KEY: Final[str] = "SSH_PASSWORD"
 _UNSAFE_BACKUP_VERSION_RE: Final = re.compile(r"[^A-Za-z0-9._-]+")
-_ANSI_ESCAPE_RE: Final = re.compile(r"\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
-_INLINE_CONTROL_RE: Final = re.compile(r"[\x00-\x1f\x7f]+")
-_MULTILINE_CONTROL_RE: Final = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+")
+_MULTI_DOT_RE: Final = re.compile(r"\.{2,}")
+_MULTI_UNDERSCORE_RE: Final = re.compile(r"_{2,}")
+# Strip 7-bit/8-bit OSC/DCS/SOS/PM/APC, CSI, and 2-byte ESC terminal control sequences.
+_ANSI_STRING_RE: Final = re.compile(
+    r"(?:\x1b[PX^_\]]|[\x90\x98\x9d-\x9f])[^\x07\x1b\x9c\r\n]*(?:\x07|\x1b\\|\x9c)?"
+)
+_ANSI_CSI_RE: Final = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]")
+_ANSI_ESC_RE: Final = re.compile(r"\x1b[\x20-\x2f]*[\x30-\x7e]")
+_INLINE_CONTROL_RE: Final = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+_MULTILINE_CONTROL_RE: Final = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]+")
+_AUTH_HEADER_RE: Final = re.compile(
+    r"(?i)\b((?:proxy-)?authorization\s*[:=]\s*(?:bearer|basic|token)\s+|bearer\s+)[^\s,;\"']+"
+)
 
 __all__ = [
     "DeployAction",
@@ -113,22 +129,28 @@ def _collect_secrets(
     return tuple(sorted(candidates, key=len, reverse=True))
 
 
-def _redact_secrets(text: str, secrets: Sequence[str]) -> str:
-    for secret in secrets:
+def _redact_secrets(text: str, secret_values: Sequence[str]) -> str:
+    for secret in secret_values:
         if secret in text:
             text = text.replace(secret, "***")
-    return text
+    return _AUTH_HEADER_RE.sub(r"\1***", text)
 
 
-def _sanitize_inline(text: str, *, secrets: Sequence[str] = ()) -> str:
-    cleaned = _redact_secrets(text, secrets)
-    cleaned = _ANSI_ESCAPE_RE.sub("", cleaned)
+def _strip_escape_sequences(text: str) -> str:
+    without_strings = _ANSI_STRING_RE.sub("", text)
+    without_csi = _ANSI_CSI_RE.sub("", without_strings)
+    return _ANSI_ESC_RE.sub("", without_csi)
+
+
+def _sanitize_inline(text: str, *, secret_values: Sequence[str] = ()) -> str:
+    cleaned = _redact_secrets(text, secret_values)
+    cleaned = _strip_escape_sequences(cleaned)
     return _INLINE_CONTROL_RE.sub(" ", cleaned).strip()
 
 
-def _sanitize_multiline(text: str, *, secrets: Sequence[str] = ()) -> str:
-    cleaned = _redact_secrets(text, secrets)
-    cleaned = _ANSI_ESCAPE_RE.sub("", cleaned)
+def _sanitize_multiline(text: str, *, secret_values: Sequence[str] = ()) -> str:
+    cleaned = _redact_secrets(text, secret_values)
+    cleaned = _strip_escape_sequences(cleaned)
     cleaned = cleaned.replace("\r\n", "\n").replace("\r", "\n")
     return _MULTILINE_CONTROL_RE.sub("", cleaned)
 
@@ -145,7 +167,8 @@ def _format_archive_size(num_bytes: int) -> str:
 
 
 def _format_display_path(path: Path, repo_root: Path) -> str:
-    return str(path.relative_to(repo_root)) if path.is_relative_to(repo_root) else str(path)
+    raw = str(path.relative_to(repo_root)) if path.is_relative_to(repo_root) else str(path)
+    return _sanitize_inline(raw)
 
 
 def _validate_positive_timeout(value: float, *, name: str) -> float:
@@ -176,15 +199,56 @@ def _resolve_rollback_path(raw_path: str | Path) -> Path:
         raise DeployConfigError(f"Could not expand --rollback: {err}") from err
 
 
-def classify_action(payload: SourcePayload, remote: RemoteState, diff: FileDiff) -> DeployAction:
+def _is_loopback_origin(origin: str) -> bool:
+    """Return True when ``origin`` points to a loopback host (localhost, 127.0.0.0/8, ::1)."""
+    try:
+        host = (urllib.parse.urlsplit(origin).hostname or "").rstrip(".").lower()
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        addr = ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        return False
+    if addr.is_loopback:
+        return True
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        return addr.ipv4_mapped.is_loopback
+    return False
+
+
+def _warn_api_transport_security(api_cfg: HaApiConfig) -> None:
+    if api_cfg.origin.startswith("http://"):
+        if not _is_loopback_origin(api_cfg.origin):
+            safe_origin = _sanitize_inline(api_cfg.origin)
+            print(
+                f"WARNING: Connecting to Home Assistant API over unencrypted http:// ({safe_origin}); "
+                "HA_TOKEN will be sent in cleartext. Prefer https:// or an SSH tunnel."
+            )
+    elif not api_cfg.verify_tls:
+        print("WARNING: HA_VERIFY_TLS=false disables TLS certificate verification.")
+
+
+def classify_action(
+    payload: SourcePayload,
+    remote: RemoteState,
+    diff: FileDiff,
+    *,
+    blueprints_diff: FileDiff | None = None,
+) -> DeployAction:
     """Return a clear deployment action label.
 
     Returns one of ``INSTALL``, ``UP-TO-DATE``, ``UPDATE``, ``DOWNGRADE``,
-    ``SYNC``, or ``UPDATE (same version)``.
+    ``SYNC``, ``SYNC BLUEPRINTS``, or ``UPDATE (same version)``.
     """
     if not remote.installed:
         return "INSTALL"
     if not diff.has_changes:
+        if blueprints_diff is not None and blueprints_diff.has_changes:
+            return "SYNC BLUEPRINTS"
         return "UP-TO-DATE"
     if remote.version is None:
         return "UPDATE"
@@ -201,6 +265,24 @@ def _print_diff_sample(prefix: str, paths: Sequence[str], limit: int = _DIFF_SAM
         print(f"  {prefix} {_sanitize_inline(path)}")
     if len(paths) > limit:
         print(f"  {prefix} ... and {len(paths) - limit} more")
+
+
+def _print_blueprints_summary(plan: DeployPlan) -> None:
+    if (
+        plan.blueprints_diff is None
+        or plan.blueprints_remote is None
+        or not plan.spec.blueprints_relpath
+    ):
+        return
+    bp_diff = plan.blueprints_diff
+    bp_status = "installed" if plan.blueprints_remote.installed else "not installed"
+    print(
+        f"Blueprints  : {plan.spec.blueprints_relpath} ({bp_status}) — "
+        f"+{len(bp_diff.added)} added, ~{len(bp_diff.modified)} modified, -{len(bp_diff.removed)} removed"
+    )
+    _print_diff_sample("+", bp_diff.added)
+    _print_diff_sample("~", bp_diff.modified)
+    _print_diff_sample("-", bp_diff.removed)
 
 
 def _print_plan_summary(plan: DeployPlan) -> None:
@@ -246,6 +328,7 @@ def _print_plan_summary(plan: DeployPlan) -> None:
     _print_diff_sample("+", diff.added)
     _print_diff_sample("~", diff.modified)
     _print_diff_sample("-", diff.removed)
+    _print_blueprints_summary(plan)
 
 
 def _stdin_is_tty() -> bool:
@@ -294,10 +377,10 @@ def _fetch_post_restart_domain_logs(
     return None, ""
 
 
-def _format_cli_output(stdout_text: str, stderr_text: str, *, secrets: Sequence[str]) -> str:
+def _format_cli_output(stdout_text: str, stderr_text: str, *, secret_values: Sequence[str]) -> str:
     return (
-        _sanitize_multiline(stderr_text, secrets=secrets).strip()
-        or _sanitize_multiline(stdout_text, secrets=secrets).strip()
+        _sanitize_multiline(stderr_text, secret_values=secret_values).strip()
+        or _sanitize_multiline(stdout_text, secret_values=secret_values).strip()
     )
 
 
@@ -308,12 +391,12 @@ def _restart_via_api(
     *,
     was_installed: bool,
     timeout_seconds: float,
-    secrets: Sequence[str] = (),
+    secret_values: Sequence[str] = (),
 ) -> int:
     print("==> Checking Home Assistant configuration via API...", flush=True)
     valid, errors = api.check_config()
     if not valid:
-        detail = _sanitize_multiline(errors, secrets=secrets).strip() if errors else ""
+        detail = _sanitize_multiline(errors, secret_values=secret_values).strip() if errors else ""
         if detail:
             print(
                 f"ERROR: Home Assistant config check failed; aborting restart:\n{detail}",
@@ -366,7 +449,7 @@ def _restart_via_api(
                 f"showing last {_MAX_DISPLAYED_LOG_LINES})"
             )
         for line in log_lines[-_MAX_DISPLAYED_LOG_LINES:]:
-            print(f"  {_sanitize_inline(line, secrets=secrets)}")
+            print(f"  {_sanitize_inline(line, secret_values=secret_values)}")
     else:
         print(
             f"==> Error log check clean: no warnings/errors for {spec.domain} (via {log_source})."
@@ -378,7 +461,7 @@ def _restart_via_ha_cli(
     transport: Transport,
     *,
     timeout_seconds: float,
-    secrets: Sequence[str] = (),
+    secret_values: Sequence[str] = (),
 ) -> int:
     print("==> HA REST API not active; attempting HAOS CLI check & restart...", flush=True)
     cli_timeout = max(SSH_TIMEOUT_SECONDS, timeout_seconds)
@@ -391,7 +474,7 @@ def _restart_via_ha_cli(
         return 0
     rc, stdout_text, stderr_text = check_res
     if rc != 0:
-        detail = _format_cli_output(stdout_text, stderr_text, secrets=secrets)
+        detail = _format_cli_output(stdout_text, stderr_text, secret_values=secret_values)
         if detail:
             print(
                 f"ERROR: 'ha core check' failed; aborting restart:\n{detail}",
@@ -412,7 +495,7 @@ def _restart_via_ha_cli(
         return 1
     restart_rc, restart_stdout, restart_stderr = restart_res
     if restart_rc != 0:
-        detail = _format_cli_output(restart_stdout, restart_stderr, secrets=secrets)
+        detail = _format_cli_output(restart_stdout, restart_stderr, secret_values=secret_values)
         if detail:
             print(f"ERROR: 'ha core restart' failed: {detail}", file=sys.stderr)
         else:
@@ -445,9 +528,9 @@ def perform_restart_and_verify(
             transport,
             was_installed=was_installed,
             timeout_seconds=validated_timeout,
-            secrets=secrets,
+            secret_values=secrets,
         )
-    return _restart_via_ha_cli(transport, timeout_seconds=validated_timeout, secrets=secrets)
+    return _restart_via_ha_cli(transport, timeout_seconds=validated_timeout, secret_values=secrets)
 
 
 def _build_parser(spec: DeploySpec) -> argparse.ArgumentParser:
@@ -504,6 +587,11 @@ def _build_parser(spec: DeploySpec) -> argparse.ArgumentParser:
         help="Skip verifying that the committed frontend bundle matches frontend/src/.",
     )
     parser.add_argument(
+        "--blueprints",
+        action="store_true",
+        help="Also sync automation blueprints (when configured by this repository).",
+    )
+    parser.add_argument(
         "--release",
         nargs="?",
         const="latest",
@@ -547,7 +635,7 @@ def _build_parser(spec: DeploySpec) -> argparse.ArgumentParser:
     return parser
 
 
-def _validate_args(args: argparse.Namespace) -> None:
+def _validate_args(spec: DeploySpec, args: argparse.Namespace) -> None:
     if args.yes and not args.apply:
         raise DeployConfigError("--yes requires --apply.")
     if args.restart and not args.apply:
@@ -560,6 +648,12 @@ def _validate_args(args: argparse.Namespace) -> None:
         raise DeployConfigError("--release-source requires --release.")
     if args.release is not None and args.rollback is not None:
         raise DeployConfigError("--release and --rollback cannot be used together.")
+    if args.blueprints and spec.blueprints_relpath is None:
+        raise DeployConfigError(
+            f"{spec.display_name} does not configure blueprints; omit --blueprints."
+        )
+    if args.blueprints and args.rollback is not None:
+        raise DeployConfigError("--blueprints cannot be combined with --rollback.")
     if args.build and (args.release is not None or args.rollback is not None):
         raise DeployConfigError("--build only applies when deploying from the local working tree.")
     if args.build and args.skip_build_check:
@@ -576,16 +670,28 @@ def _prepare_source_payload(
     args: argparse.Namespace,
     temp_dir: Path,
     *,
-    env_values: dict[str, str] | None = None,
+    env_values: Mapping[str, str] | None = None,
 ) -> SourcePayload:
+    include_bp = bool(args.blueprints)
     if args.rollback is not None:
         return prepare_rollback_payload(spec, _resolve_rollback_path(args.rollback), temp_dir)
     if args.release is not None:
         if (args.release_source or "github") == "git":
-            return prepare_git_release_payload(spec, args.release, temp_dir)
-        return prepare_github_release_payload(spec, args.release, temp_dir, env_values=env_values)
+            return prepare_git_release_payload(
+                spec, args.release, temp_dir, include_blueprints=include_bp
+            )
+        return prepare_github_release_payload(
+            spec,
+            args.release,
+            temp_dir,
+            env_values=env_values,
+            include_blueprints=include_bp,
+        )
     return prepare_local_payload(
-        spec, run_build=bool(args.build), skip_build_check=bool(args.skip_build_check)
+        spec,
+        run_build=bool(args.build),
+        skip_build_check=bool(args.skip_build_check),
+        include_blueprints=include_bp,
     )
 
 
@@ -597,27 +703,41 @@ def _create_transport(cfg: DeployConfig) -> Transport:
 
 
 def _sanitize_backup_version(version: str | None) -> str:
-    cleaned = _UNSAFE_BACKUP_VERSION_RE.sub("_", (version or "").strip()).strip("._-")
+    stripped = _sanitize_inline(version or "")
+    cleaned = _UNSAFE_BACKUP_VERSION_RE.sub("_", stripped)
+    cleaned = _MULTI_DOT_RE.sub("_", cleaned)
+    cleaned = _MULTI_UNDERSCORE_RE.sub("_", cleaned)
+    cleaned = cleaned.strip("._-")
     if not cleaned:
         return "unknown"
-    return cleaned[:_MAX_BACKUP_VERSION_LEN]
+    return cleaned[:_MAX_BACKUP_VERSION_LEN].rstrip("._-") or "unknown"
 
 
-def _build_backup_path(spec: DeploySpec, remote_version: str | None) -> Path:
+def _build_backup_path(
+    spec: DeploySpec,
+    remote_version: str | None,
+    *,
+    stem_prefix: str | None = None,
+) -> Path:
+    if spec.backup_dir.is_symlink():
+        raise DeployRuntimeError(f"Refusing symlink backup directory: {spec.backup_dir}")
     stamp = datetime.now(tz=UTC).strftime("%Y%m%dT%H%M%SZ")
-    safe_ver = _sanitize_backup_version(remote_version)
-    base = f"{spec.domain}-v{safe_ver}-{stamp}"
-    candidate = spec.backup_dir / f"{base}.tar.gz"
-    suffix = 1
+    prefix = (
+        stem_prefix
+        if stem_prefix is not None
+        else f"{spec.domain}-v{_sanitize_backup_version(remote_version)}"
+    )
     try:
-        while candidate.exists() or candidate.is_symlink():
-            candidate = spec.backup_dir / f"{base}-{suffix}.tar.gz"
-            suffix += 1
+        for _ in range(_MAX_BACKUP_PATH_ATTEMPTS):
+            # Random suffix prevents same-second overwrite collisions across rapid or parallel runs.
+            candidate = spec.backup_dir / f"{prefix}-{stamp}-{secrets.token_hex(4)}.tar.gz"
+            if not candidate.exists() and not candidate.is_symlink():
+                return candidate
     except OSError as err:
         raise DeployRuntimeError(
             f"Unable to access backup directory {spec.backup_dir}: {err}"
         ) from err
-    return candidate
+    raise DeployRuntimeError(f"Could not allocate a unique backup filename in {spec.backup_dir}.")
 
 
 def _build_archive_bytes(payload: SourcePayload) -> tuple[bytes, str]:
@@ -650,6 +770,67 @@ def _backup_if_needed(
         print("WARNING: Remote directory disappeared before backup could be created.")
         return None
     return backup_path
+
+
+def _deploy_blueprints_if_needed(
+    spec: DeploySpec,
+    transport: Transport,
+    payload: SourcePayload,
+    bp_remote: RemoteState | None,
+    bp_diff: FileDiff | None,
+    *,
+    force: bool,
+    no_backup: bool,
+) -> None:
+    if (
+        not spec.blueprints_relpath
+        or payload.blueprints_dir is None
+        or not payload.blueprint_files
+        or bp_diff is None
+    ):
+        return
+    if not bp_diff.has_changes and not force:
+        return
+    bp_backup: Path | None = None
+    if bp_remote is not None and bp_remote.installed and not no_backup:
+        bp_backup = _build_backup_path(spec, None, stem_prefix=f"{spec.domain}-blueprints")
+        print(
+            f"==> Backing up current remote blueprints to "
+            f"{_format_display_path(bp_backup, spec.repo_root)}...",
+            flush=True,
+        )
+        if not transport.backup_subdir(spec.blueprints_relpath, bp_backup):
+            print(
+                "WARNING: Remote blueprints directory disappeared or contained no regular files; "
+                "no blueprint backup archive was saved."
+            )
+            bp_backup = None
+    try:
+        bp_archive = build_clean_tar_gz(payload.blueprints_dir, payload.blueprint_files)
+    except OSError as err:
+        raise DeployRuntimeError(f"Failed to package blueprints archive: {err}") from err
+    check_file = sorted(payload.blueprint_files)[0]
+    print(
+        f"==> Deploying {len(payload.blueprint_files)} blueprint(s) to {spec.blueprints_relpath}...",
+        flush=True,
+    )
+    try:
+        transport.deploy_subdir_archive(
+            spec.blueprints_relpath,
+            bp_archive,
+            len(payload.blueprint_files),
+            check_file,
+            payload.blueprint_files[check_file],
+        )
+    except DeployRuntimeError:
+        if bp_backup is not None:
+            print(
+                f"NOTE: Pre-deploy blueprints backup is saved at "
+                f"{_format_display_path(bp_backup, spec.repo_root)}.",
+                file=sys.stderr,
+            )
+        raise
+    print(f"==> Successfully synced blueprints ({spec.blueprints_relpath}).")
 
 
 def _print_backup_recovery_hint(backup_path: Path | None, repo_root: Path) -> None:
@@ -687,21 +868,27 @@ def _execute_deploy(
     payload: SourcePayload,
     cfg: DeployConfig,
     *,
-    secrets: Sequence[str] = (),
+    secret_values: Sequence[str] = (),
 ) -> int:
     transport = _create_transport(cfg)
-    api = HaApiClient(cfg.ha_api) if cfg.ha_api is not None else None
-    if cfg.ha_api is not None and not cfg.ha_api.verify_tls:
-        print("WARNING: HA_VERIFY_TLS=false disables TLS certificate verification.")
-
+    api: HaApiClient | None = None
     ha_info: HaInstanceInfo | None = None
-    if api is not None:
+    if cfg.ha_api is not None:
+        _warn_api_transport_security(cfg.ha_api)
+        api = HaApiClient(cfg.ha_api)
         api.check_api_root()
         ha_info = api.get_instance_info()
 
     remote = transport.inspect_remote(spec.domain)
     diff = compute_diff(payload.files, remote.files)
-    action = classify_action(payload, remote, diff)
+
+    bp_remote: RemoteState | None = None
+    bp_diff: FileDiff | None = None
+    if args.blueprints and spec.blueprints_relpath and payload.blueprint_files:
+        bp_remote = transport.inspect_subdir(spec.blueprints_relpath)
+        bp_diff = compute_diff(payload.blueprint_files, bp_remote.files)
+
+    action = classify_action(payload, remote, diff, blueprints_diff=bp_diff)
     _print_plan_summary(
         DeployPlan(
             spec=spec,
@@ -712,6 +899,8 @@ def _execute_deploy(
             action=action,
             ha_info=ha_info,
             min_ha_version=read_min_ha_version(spec.repo_root),
+            blueprints_remote=bp_remote,
+            blueprints_diff=bp_diff,
         )
     )
 
@@ -727,7 +916,11 @@ def _execute_deploy(
         )
         return 0
 
-    effective_action: EffectiveDeployAction = "REDEPLOY" if action == "UP-TO-DATE" else action
+    effective_action: EffectiveDeployAction = (
+        "REDEPLOY"
+        if action == "UP-TO-DATE" or (args.force and action == "SYNC BLUEPRINTS")
+        else action
+    )
     if not confirm_apply(
         effective_action,
         spec.domain,
@@ -738,20 +931,32 @@ def _execute_deploy(
         print("Aborted.")
         return 1
 
-    archive_bytes, manifest_sha = _build_archive_bytes(payload)
-    backup_path = _backup_if_needed(spec, transport, remote, no_backup=bool(args.no_backup))
-
-    print(
-        f"==> Deploying {len(payload.files)} files "
-        f"({_format_archive_size(len(archive_bytes))} compressed)...",
-        flush=True,
-    )
+    backup_path: Path | None = None
     try:
-        transport.deploy_archive(spec.domain, archive_bytes, len(payload.files), manifest_sha)
-        print(
-            f"==> Successfully deployed {spec.domain} "
-            f"v{_sanitize_inline(payload.version)} ({effective_action})."
+        if diff.has_changes or args.force:
+            archive_bytes, manifest_sha = _build_archive_bytes(payload)
+            backup_path = _backup_if_needed(spec, transport, remote, no_backup=bool(args.no_backup))
+            print(
+                f"==> Deploying {len(payload.files)} files "
+                f"({_format_archive_size(len(archive_bytes))} compressed)...",
+                flush=True,
+            )
+            transport.deploy_archive(spec.domain, archive_bytes, len(payload.files), manifest_sha)
+            print(
+                f"==> Successfully deployed {spec.domain} "
+                f"v{_sanitize_inline(payload.version)} ({effective_action})."
+            )
+
+        _deploy_blueprints_if_needed(
+            spec,
+            transport,
+            payload,
+            bp_remote,
+            bp_diff,
+            force=bool(args.force),
+            no_backup=bool(args.no_backup),
         )
+
         if not args.restart:
             print(
                 "NOTE: Restart Home Assistant Core for changes to take effect "
@@ -764,7 +969,7 @@ def _execute_deploy(
             transport,
             was_installed=remote.installed,
             timeout_seconds=float(args.timeout),
-            secrets=secrets,
+            secrets=secret_values,
         )
     except DeployRuntimeError:
         _print_backup_recovery_hint(backup_path, spec.repo_root)
@@ -776,12 +981,19 @@ def _execute_deploy(
 
 def main(spec: DeploySpec, argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint for deploying ``spec`` to a Home Assistant instance."""
-    args = _build_parser(spec).parse_args(argv)
     env_values: dict[str, str] | None = None
     cfg: DeployConfig | None = None
     try:
-        _validate_args(args)
-        if not args.offline or args.env_file is not None:
+        if isinstance(argv, str):
+            raise DeployConfigError(
+                "CLI argv must be a sequence of argument strings, not a single string."
+            )
+        args = _build_parser(spec).parse_args(argv)
+        _validate_args(spec, args)
+        needs_github_env = (
+            args.release is not None and (args.release_source or "github") == "github"
+        )
+        if not args.offline or args.env_file is not None or needs_github_env:
             env_path = (
                 Path(args.env_file) if args.env_file is not None else (spec.repo_root / ".env")
             )
@@ -793,27 +1005,37 @@ def main(spec: DeploySpec, argv: Sequence[str] | None = None) -> int:
                 config_dir_override=args.config_dir,
                 disable_api=bool(args.no_api),
             )
-        secrets = _collect_secrets(env_values, cfg)
+        secret_values = _collect_secrets(env_values, cfg)
         with _staging_temp_dir() as temp_dir:
             payload = _prepare_source_payload(spec, args, temp_dir, env_values=env_values)
             if cfg is None:
                 archive_bytes, _manifest_sha = _build_archive_bytes(payload)
+                bp_note = ""
+                if payload.blueprints_dir is not None:
+                    try:
+                        build_clean_tar_gz(payload.blueprints_dir, payload.blueprint_files)
+                    except OSError as err:
+                        raise DeployRuntimeError(
+                            f"Failed to package blueprints archive: {err}"
+                        ) from err
+                    bp_note = f" + {len(payload.blueprint_files)} blueprint(s)"
                 print(
                     f"Offline dry run OK: {spec.display_name} ({spec.domain}) "
                     f"v{_sanitize_inline(payload.version)} "
-                    f"from {_sanitize_inline(payload.source_label)} — {len(payload.files)} files "
+                    f"from {_sanitize_inline(payload.source_label)} — "
+                    f"{len(payload.files)} files{bp_note} "
                     f"({_format_archive_size(len(archive_bytes))} compressed)."
                 )
                 return 0
-            return _execute_deploy(spec, args, payload, cfg, secrets=secrets)
+            return _execute_deploy(spec, args, payload, cfg, secret_values=secret_values)
     except KeyboardInterrupt:
         print("\nAborted.", file=sys.stderr)
         return 130
     except DeployConfigError as err:
-        msg = _sanitize_multiline(str(err), secrets=_collect_secrets(env_values, cfg))
+        msg = _sanitize_multiline(str(err), secret_values=_collect_secrets(env_values, cfg))
         print(f"CONFIG ERROR: {msg}", file=sys.stderr)
         return 2
     except DeployRuntimeError as err:
-        msg = _sanitize_multiline(str(err), secrets=_collect_secrets(env_values, cfg))
+        msg = _sanitize_multiline(str(err), secret_values=_collect_secrets(env_values, cfg))
         print(f"ERROR: {msg}", file=sys.stderr)
         return 1

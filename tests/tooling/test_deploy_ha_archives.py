@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
 import os
@@ -626,3 +627,125 @@ class TestVersioningAndArchives:
         assert (extract_dir / "manifest.json").read_text(
             encoding="utf-8"
         ) == '{"version":"6.0.2"}\n'
+
+    def test_compression_ratio_guard_duplicates_control_chars_and_symlink_destinations(
+        self, tmp_path: Path
+    ) -> None:
+        assert archives.MAX_COMPRESSION_RATIO == 100.0
+        assert "MAX_COMPRESSION_RATIO" in archives.__all__
+
+        # Invalid extraction limits (including max_compression_ratio) raise DeployConfigError.
+        sample_zip = tmp_path / "sample.zip"
+        with zipfile.ZipFile(sample_zip, "w") as zf:
+            zf.writestr("a.txt", "ok")
+        for bad_ratio in (0.0, -5.0, float("nan"), float("inf"), True):
+            with pytest.raises(models.DeployConfigError, match="max_compression_ratio"):
+                archives.safe_extract_zip(
+                    sample_zip, tmp_path / "out_bad_ratio", max_compression_ratio=bad_ratio
+                )
+            with pytest.raises(models.DeployConfigError, match="max_compression_ratio"):
+                archives.safe_extract_tar(
+                    io.BytesIO(b""), tmp_path / "out_bad_ratio_tar", max_compression_ratio=bad_ratio
+                )
+            with pytest.raises(models.DeployConfigError, match="max_compression_ratio"):
+                archives.sanitize_and_validate_tar_gz_backup(b"x", max_compression_ratio=bad_ratio)
+
+        # ZIP-bomb (> 100:1 expansion over > 1 MiB) fails and removes partial output.
+        ratio_zip = tmp_path / "ratio_bomb.zip"
+        with zipfile.ZipFile(ratio_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("zeros.bin", b"\x00" * (2 * 1024 * 1024))
+        out_ratio_zip = tmp_path / "out_ratio_zip"
+        with pytest.raises(models.DeployRuntimeError, match="compression ratio"):
+            archives.safe_extract_zip(ratio_zip, out_ratio_zip)
+        assert not (out_ratio_zip / "zeros.bin").exists()
+
+        # Small repetitive file (< 1 MiB) is not false-positived by ratio guard.
+        small_rep_zip = tmp_path / "small_rep.zip"
+        with zipfile.ZipFile(small_rep_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("small.bin", b"\x00" * 200_000)
+        out_small = tmp_path / "out_small"
+        archives.safe_extract_zip(small_rep_zip, out_small)
+        assert (out_small / "small.bin").stat().st_size == 200_000
+
+        # TAR.GZ compression-ratio bomb is rejected in both safe_extract_tar and backup sanitizer.
+        ratio_tar = build_tar_bytes([TarEntry("zeros.bin", b"\x00" * (2 * 1024 * 1024))])
+        out_ratio_tar = tmp_path / "out_ratio_tar"
+        with pytest.raises(models.DeployRuntimeError, match="compression ratio"):
+            archives.safe_extract_tar(io.BytesIO(ratio_tar), out_ratio_tar)
+        assert not (out_ratio_tar / "zeros.bin").exists()
+        with pytest.raises(models.DeployRuntimeError, match="compression ratio"):
+            archives.sanitize_and_validate_tar_gz_backup(ratio_tar)
+
+        # Trailing gzip bomb after a valid tar member is rejected by safe_extract_tar too.
+        good_gz = build_tar_bytes([TarEntry("manifest.json", b"{}\n")])
+        trailing_bomb = good_gz + gzip.compress(b"\x00" * (2 * 1024 * 1024))
+        with pytest.raises(models.DeployRuntimeError, match="uncompressed stream"):
+            archives.safe_extract_tar(io.BytesIO(trailing_bomb), tmp_path / "out_trailing")
+
+        # Duplicate entries, control chars, inconsistent dir modes, and symlink destinations.
+        dup_zip = tmp_path / "dup.zip"
+        with (
+            pytest.warns(UserWarning, match="Duplicate name"),
+            zipfile.ZipFile(dup_zip, "w") as zf,
+        ):
+            zf.writestr("manifest.json", '{"v": 1}')
+            zf.writestr("manifest.json", '{"v": 2}')
+        with pytest.raises(models.DeployRuntimeError, match="duplicate file entry"):
+            archives.safe_extract_zip(dup_zip, tmp_path / "out_dup_zip")
+
+        dup_tar = build_tar_bytes(
+            [TarEntry("manifest.json", b"1"), TarEntry("./manifest.json", b"2")]
+        )
+        with pytest.raises(models.DeployRuntimeError, match="duplicate file entry"):
+            archives.safe_extract_tar(io.BytesIO(dup_tar), tmp_path / "out_dup_tar")
+        with pytest.raises(models.DeployRuntimeError, match="duplicate file entry"):
+            archives.sanitize_and_validate_tar_gz_backup(dup_tar)
+
+        ctrl_zip = tmp_path / "ctrl.zip"
+        with zipfile.ZipFile(ctrl_zip, "w") as zf:
+            zf.writestr("bad\x1b[31m.txt", "boom")
+        with pytest.raises(models.DeployRuntimeError, match="invalid control characters"):
+            archives.safe_extract_zip(ctrl_zip, tmp_path / "out_ctrl")
+
+        inconsistent_zip = tmp_path / "inconsistent.zip"
+        with zipfile.ZipFile(inconsistent_zip, "w") as zf:
+            info = zipfile.ZipInfo("spoofed")
+            info.external_attr = (stat.S_IFDIR | 0o755) << 16
+            zf.writestr(info, "data")
+        with pytest.raises(models.DeployRuntimeError, match="inconsistent directory mode"):
+            archives.safe_extract_zip(inconsistent_zip, tmp_path / "out_inconsistent")
+
+        real_dest = tmp_path / "real_dest"
+        real_dest.mkdir()
+        sym_dest = tmp_path / "sym_dest"
+        sym_dest.symlink_to(real_dest)
+        with pytest.raises(models.DeployRuntimeError, match="symlink destination"):
+            archives.safe_extract_zip(sample_zip, sym_dest)
+        with pytest.raises(models.DeployRuntimeError, match="symlink destination"):
+            archives.safe_extract_tar(io.BytesIO(good_gz), sym_dest)
+
+        real_bk = tmp_path / "real_bk.tar.gz"
+        real_bk.write_bytes(b"old")
+        sym_bk = tmp_path / "sym_bk.tar.gz"
+        sym_bk.symlink_to(real_bk)
+        with pytest.raises(models.DeployRuntimeError, match="symlink backup destination"):
+            archives.write_atomic_archive(sym_bk, b"new")
+
+        # __MACOSX and uppercase .PYC/.PYO are excluded; symlink hacs.json is ignored.
+        noisy = make_integration_tree(
+            tmp_path / "noisy",
+            extra_files={
+                "__MACOSX/junk.py": "x",
+                "UPPER.PYC": "x",
+                "UPPER.PYO": "x",
+            },
+        )
+        noisy_hashes = archives.collect_directory_hashes(noisy)
+        assert not any("__MACOSX" in k or k.endswith((".PYC", ".PYO")) for k in noisy_hashes)
+
+        hacs_repo = tmp_path / "hacs_sym_repo"
+        hacs_repo.mkdir()
+        outside_hacs = tmp_path / "outside_hacs.json"
+        outside_hacs.write_text('{"homeassistant": "2026.12.3"}', encoding="utf-8")
+        (hacs_repo / "hacs.json").symlink_to(outside_hacs)
+        assert archives.read_min_ha_version(hacs_repo) is None

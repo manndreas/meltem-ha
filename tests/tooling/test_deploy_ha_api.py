@@ -566,3 +566,61 @@ class TestHaApiRestartAndLogs:
                 monotonic_fn=short_clock.monotonic,
             )
         assert short_clock.sleeps == [0.5]
+
+    def test_ha_api_scrubs_osc_csi_bearer_headers_and_rejects_bad_methods_or_paths(self) -> None:
+        api = ha_api.HaApiClient(
+            models.HaApiConfig(origin="https://ha.local:8123", token="tok_own_123")
+        )
+        api._opener = MagicMock()
+
+        # Scrubs arbitrary Bearer/Authorization credentials and OSC/CSI escapes from HTTP errors.
+        api._opener.open.side_effect = http_error(
+            "https://ha.local:8123/api/",
+            401,
+            "Unauthorized",
+            b"\x1b]0;title\x07Authorization: Bearer other_proxy_secret_xyz \x1b[31mfailed\x1b[0m",
+        )
+        with pytest.raises(models.DeployRuntimeError) as exc_info:
+            api.check_api_root()
+        msg = str(exc_info.value)
+        assert "other_proxy_secret_xyz" not in msg
+        assert "Authorization: Bearer ***" in msg
+        assert "\x1b" not in msg
+        assert "\x07" not in msg
+
+        # check_config and get_domain_error_lines redact token & strip ANSI escapes.
+        api._opener.open.side_effect = None
+        api._opener.open.return_value = FakeHttpResponse(
+            200,
+            json.dumps(
+                {
+                    "result": "invalid",
+                    "errors": "\x1b[31mToken tok_own_123 rejected (Bearer third_party_tok)\x1b[0m",
+                }
+            ),
+        )
+        valid, errors = api.check_config()
+        assert valid is False
+        assert errors is not None
+        assert "tok_own_123" not in errors
+        assert "third_party_tok" not in errors
+        assert "\x1b" not in errors
+
+        api._opener.open.return_value = FakeHttpResponse(
+            200,
+            "2026-12-25 03:13:06.925+01:00 ERROR (MainThread) [custom_components.meltem_ventilation] "
+            "Header Bearer third_party_tok and tok_own_123 leaked\n",
+        )
+        lines = api.get_domain_error_lines("meltem_ventilation")
+        assert lines is not None and len(lines) == 1
+        assert "tok_own_123" not in lines[0]
+        assert "third_party_tok" not in lines[0]
+
+        # Reject invalid HTTP methods and traversal/query API paths before network I/O.
+        api._opener.open.reset_mock()
+        with pytest.raises(models.DeployConfigError, match="Invalid HTTP method"):
+            api._request("get", "/api/")
+        for bad_path in ("/api/../secret", "/api/config?x=1", "/api/config#frag", r"/api\bad"):
+            with pytest.raises(models.DeployConfigError, match="Invalid Home Assistant API path"):
+                api._request("GET", bad_path)
+        api._opener.open.assert_not_called()

@@ -15,6 +15,9 @@ type SourceKind = Literal["local", "release", "rollback"]
 
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[2]
 
+# ASCII C0, DEL, and C1 control ranges (prevents terminal escape / header / NUL injection).
+_CONTROL_CHAR_RE: Final = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_PASSWORD_FORBIDDEN_RE: Final = re.compile(r"[\x00\r\n]")
 _VALID_DOMAIN_RE: Final = re.compile(r"^[a-z0-9_]+$")
 _VALID_GITHUB_REPO_RE: Final = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _VALID_ASSET_PREFIX_RE: Final = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
@@ -64,7 +67,7 @@ __all__ = [
 
 
 def _has_control_or_whitespace(value: str) -> bool:
-    return any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+    return any(ch.isspace() or ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in value)
 
 
 def _is_valid_github_repo(slug: str) -> bool:
@@ -74,12 +77,54 @@ def _is_valid_github_repo(slug: str) -> bool:
 
 
 def _is_valid_source_relpath(relpath: str) -> bool:
-    if not relpath or not relpath.strip() or "\\" in relpath or "\x00" in relpath:
-        return False
-    if relpath.startswith("/") or _WINDOWS_DRIVE_PREFIX_RE.match(relpath):
+    if (
+        not relpath
+        or not relpath.strip()
+        or "\\" in relpath
+        or _CONTROL_CHAR_RE.search(relpath)
+        or relpath.startswith("/")
+        or _WINDOWS_DRIVE_PREFIX_RE.match(relpath)
+    ):
         return False
     parts = PurePosixPath(relpath).parts
     return bool(parts) and ".." not in parts
+
+
+def _is_valid_blueprints_relpath(relpath: str) -> bool:
+    """Require ``blueprints/<domain>/<namespace>`` so atomic swaps cannot wipe shared HA dirs."""
+    if (
+        not relpath
+        or "\\" in relpath
+        or _CONTROL_CHAR_RE.search(relpath)
+        or _WINDOWS_DRIVE_PREFIX_RE.match(relpath)
+    ):
+        return False
+    parts = relpath.split("/")
+    if len(parts) < 3 or parts[0] != "blueprints":
+        return False
+    return all(
+        bool(part)
+        and part == part.strip()
+        and not part.startswith((".", "-", ":"))
+        and not part.endswith(".")
+        and ".." not in part
+        for part in parts
+    )
+
+
+def _validate_local_dir_path(path: Path, *, label: str) -> None:
+    raw = str(path)
+    if _CONTROL_CHAR_RE.search(raw):
+        raise DeployConfigError(f"Invalid {label}: contains control characters: {raw!r}")
+    if path.is_symlink():
+        raise DeployConfigError(f"Invalid {label}: symbolic link is not allowed: {path}")
+
+
+def _validate_cmd_tuple(cmd: tuple[str, ...], *, field_name: str) -> None:
+    if not cmd:
+        return
+    if not cmd[0].strip() or any(not arg or _CONTROL_CHAR_RE.search(arg) for arg in cmd):
+        raise DeployConfigError(f"Invalid {field_name} in DeploySpec: {cmd!r}")
 
 
 def _is_valid_http_origin(origin: str) -> bool:
@@ -142,6 +187,7 @@ class DeploySpec:
     github_repo: str
     release_asset_prefix: str
     source_relpath: str
+    blueprints_relpath: str | None = None
     bundle_check_cmd: tuple[str, ...] = ()
     frontend_build_cmd: tuple[str, ...] = ()
     repo_root: Path = REPO_ROOT
@@ -149,7 +195,7 @@ class DeploySpec:
     def __post_init__(self) -> None:
         if not _VALID_DOMAIN_RE.fullmatch(self.domain):
             raise DeployConfigError(f"Invalid integration domain in DeploySpec: {self.domain!r}")
-        if not self.display_name.strip():
+        if not self.display_name.strip() or _CONTROL_CHAR_RE.search(self.display_name):
             raise DeployConfigError(f"Invalid display_name in DeploySpec: {self.display_name!r}")
         if not _is_valid_github_repo(self.github_repo):
             raise DeployConfigError(f"Invalid github_repo in DeploySpec: {self.github_repo!r}")
@@ -161,14 +207,15 @@ class DeploySpec:
             raise DeployConfigError(
                 f"Invalid source_relpath in DeploySpec: {self.source_relpath!r}"
             )
-        if self.bundle_check_cmd and not self.bundle_check_cmd[0].strip():
+        if self.blueprints_relpath is not None and not _is_valid_blueprints_relpath(
+            self.blueprints_relpath
+        ):
             raise DeployConfigError(
-                f"Invalid bundle_check_cmd in DeploySpec: {self.bundle_check_cmd!r}"
+                f"Invalid blueprints_relpath in DeploySpec: {self.blueprints_relpath!r}"
             )
-        if self.frontend_build_cmd and not self.frontend_build_cmd[0].strip():
-            raise DeployConfigError(
-                f"Invalid frontend_build_cmd in DeploySpec: {self.frontend_build_cmd!r}"
-            )
+        _validate_cmd_tuple(self.bundle_check_cmd, field_name="bundle_check_cmd")
+        _validate_cmd_tuple(self.frontend_build_cmd, field_name="frontend_build_cmd")
+        _validate_local_dir_path(self.repo_root, label="repo_root in DeploySpec")
 
     @property
     def backup_dir(self) -> Path:
@@ -201,7 +248,9 @@ class HaApiConfig:
                 "Invalid token in HaApiConfig: must be non-empty without whitespace or control "
                 "characters."
             )
-        if self.ca_bundle is not None and (not self.ca_bundle.strip() or "\x00" in self.ca_bundle):
+        if self.ca_bundle is not None and (
+            not self.ca_bundle.strip() or _CONTROL_CHAR_RE.search(self.ca_bundle)
+        ):
             raise DeployConfigError(f"Invalid ca_bundle in HaApiConfig: {self.ca_bundle!r}")
 
     def __repr__(self) -> str:
@@ -236,13 +285,21 @@ class SshConfig:
             )
         if not _VALID_SSH_USER_RE.fullmatch(self.user):
             raise DeployConfigError(f"Invalid user in SshConfig: {self.user!r}")
-        if not self.config_dir.startswith("/") or "\x00" in self.config_dir:
+        if not self.config_dir.startswith("/") or _CONTROL_CHAR_RE.search(self.config_dir):
             raise DeployConfigError(
                 f"Invalid config_dir in SshConfig: {self.config_dir!r} "
                 "(must be an absolute POSIX path)"
             )
-        if self.key_path is not None and (not self.key_path.strip() or "\x00" in self.key_path):
+        if self.key_path is not None and (
+            not self.key_path.strip() or _CONTROL_CHAR_RE.search(self.key_path)
+        ):
             raise DeployConfigError(f"Invalid key_path in SshConfig: {self.key_path!r}")
+        if self.password is not None and (
+            not self.password or _PASSWORD_FORBIDDEN_RE.search(self.password)
+        ):
+            raise DeployConfigError(
+                "Invalid password in SshConfig: must be non-empty without NUL bytes or newline characters."
+            )
         if self.strict_host_key_checking not in _VALID_STRICT_HOST_KEY_CHECKING:
             raise DeployConfigError(
                 "Invalid strict_host_key_checking in SshConfig: must be 'yes' or 'accept-new'."
@@ -270,7 +327,7 @@ class DeployConfig:
     def __post_init__(self) -> None:
         if self.transport not in _VALID_TRANSPORTS:
             raise DeployConfigError(f"Invalid transport in DeployConfig: {self.transport!r}")
-        if not self.config_dir.strip() or "\x00" in self.config_dir:
+        if not self.config_dir.strip() or _CONTROL_CHAR_RE.search(self.config_dir):
             raise DeployConfigError(f"Invalid config_dir in DeployConfig: {self.config_dir!r}")
         if self.transport == "ssh":
             if self.ssh is None:
@@ -294,21 +351,31 @@ class SourcePayload:
     domain: str
     root_dir: Path
     files: dict[str, str]
+    blueprints_dir: Path | None = None
+    blueprint_files: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.source_kind not in _VALID_SOURCE_KINDS:
             raise ValueError(f"Invalid source_kind in SourcePayload: {self.source_kind!r}")
-        if not self.source_label.strip():
+        if not self.source_label.strip() or _CONTROL_CHAR_RE.search(self.source_label):
             raise ValueError(f"Invalid source_label in SourcePayload: {self.source_label!r}")
-        if not self.version.strip():
+        if not self.version.strip() or _CONTROL_CHAR_RE.search(self.version):
             raise ValueError(f"Invalid version in SourcePayload: {self.version!r}")
         if not _VALID_DOMAIN_RE.fullmatch(self.domain):
             raise ValueError(f"Invalid domain in SourcePayload: {self.domain!r}")
+        _validate_local_dir_path(self.root_dir, label="root_dir in SourcePayload")
+        if self.blueprints_dir is not None:
+            _validate_local_dir_path(self.blueprints_dir, label="blueprints_dir in SourcePayload")
+        if (self.blueprints_dir is None) != (not self.blueprint_files):
+            raise DeployConfigError(
+                "Invalid SourcePayload: blueprints_dir and blueprint_files must be either both set "
+                "or both empty."
+            )
 
 
 @dataclass(frozen=True, slots=True)
 class RemoteState:
-    """Read-only snapshot of the target HA integration directory."""
+    """Read-only snapshot of a target HA directory."""
 
     installed: bool
     version: str | None
@@ -357,6 +424,8 @@ class DeployPlan:
     action: str
     ha_info: HaInstanceInfo | None
     min_ha_version: str | None
+    blueprints_remote: RemoteState | None = None
+    blueprints_diff: FileDiff | None = None
 
     def __post_init__(self) -> None:
         if self.payload.domain != self.spec.domain:
@@ -364,10 +433,15 @@ class DeployPlan:
                 f"DeployPlan payload domain ({self.payload.domain!r}) does not match "
                 f"spec domain ({self.spec.domain!r})."
             )
+        if (self.blueprints_remote is None) != (self.blueprints_diff is None):
+            raise DeployConfigError(
+                "Invalid DeployPlan: blueprints_remote and blueprints_diff must be either both set "
+                "or both None."
+            )
 
 
 class Transport(Protocol):
-    """Abstract transport for inspecting, backing up, and atomically swapping HA files."""
+    """Abstract transport for inspecting, backing up, and atomically swapping HA directories."""
 
     def describe_target(self) -> str:
         """Return a human-readable, credential-free target description."""
@@ -375,8 +449,14 @@ class Transport(Protocol):
     def inspect_remote(self, domain: str) -> RemoteState:
         """Inspect whether ``custom_components/<domain>`` exists and hash its files."""
 
+    def inspect_subdir(self, rel_subdir: str) -> RemoteState:
+        """Inspect a relative directory under HA config root (e.g. ``blueprints/automation/...``)."""
+
     def backup_remote(self, domain: str, destination_archive: Path) -> bool:
         """Save a gzipped tar archive of existing ``custom_components/<domain>`` locally."""
+
+    def backup_subdir(self, rel_subdir: str, destination_archive: Path) -> bool:
+        """Save a gzipped tar archive of an existing relative HA config directory locally."""
 
     def deploy_archive(
         self,
@@ -385,7 +465,17 @@ class Transport(Protocol):
         expected_file_count: int,
         manifest_sha256: str,
     ) -> None:
-        """Upload/extract into a same-filesystem staging dir, verify, and atomically swap."""
+        """Upload/extract ``custom_components/<domain>`` into staging, verify, and atomically swap."""
+
+    def deploy_subdir_archive(
+        self,
+        rel_subdir: str,
+        archive_bytes: bytes,
+        expected_file_count: int,
+        check_file: str,
+        check_sha256: str,
+    ) -> None:
+        """Upload/extract an arbitrary relative HA config subdir into staging, verify, and swap."""
 
     def run_ha_cli(
         self, subcommand: Sequence[str], *, timeout: float = SSH_TIMEOUT_SECONDS
