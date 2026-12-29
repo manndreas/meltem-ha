@@ -115,7 +115,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Dashboard guide & local deploy helper:** Added
   [docs/DASHBOARD.md](./docs/DASHBOARD.md), updated [README.md](./README.md)
   with light/dark diagrams and screenshots, and added `tools/deploy_ha.py`
-  (`make deploy`) for local Home Assistant installs and rollbacks.
+  (`make deploy`) for local Home Assistant installs, optional `--blueprints`
+  syncing, and rollbacks.
 
 ### Changed
 
@@ -181,6 +182,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   event-loop manifest reads and duplicate WebSocket subscription or sidebar
   listener leaks, made diagnostics serialization cycle-safe during shutdown,
   and hardened automation entity-registry filtering.
+- **Dashboard tooltips above neighboring cards:** Rendered card tooltips in the
+  browser Top Layer via the Popover API so open tooltips never clip behind
+  neighboring cards or overflow-clipped sections, with automatic scroll
+  dismissal and RTL-aware clamping.
+- **Scoped IPv6 diagnostics redaction:** Fixed a Python 3.14.4
+  `AddressValueError` when redacting link-local IPv6 gateway hosts with zone
+  IDs (such as `fe80::1%eth0`) in diagnostics downloads.
 
 ## [6.0.2] - 2026-12-18
 
