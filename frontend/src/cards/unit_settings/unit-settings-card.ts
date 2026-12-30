@@ -1148,6 +1148,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     if (
       !hass ||
       !data?.found ||
+      !data.available ||
       !data.unit_key ||
       !data.can_manage ||
       this._saving ||
@@ -1252,7 +1253,14 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   private async _refreshSettings(): Promise<void> {
     const hass = this._widget.hass;
     const data = this._widget.data;
-    if (!hass || !data?.found || !data.unit_key || !data.can_manage || this._refreshing) {
+    if (
+      !hass ||
+      !data?.found ||
+      !data.available ||
+      !data.unit_key ||
+      !data.can_manage ||
+      this._refreshing
+    ) {
       return;
     }
     const gen = ++this._refreshGen;
@@ -1288,7 +1296,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const hass = this._widget.hass;
     const data = this._widget.data;
     const entityId = cleanConfigString(ownGet(data?.entities, "operation_mode"));
-    if (!hass || !entityId || this._startingProgram) return;
+    if (!hass || !data?.available || !entityId || this._startingProgram) return;
     this._startingProgram = program;
     this._actionError = null;
     try {
@@ -1310,6 +1318,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
 
   private _toggleCopyPanel(data: UnitSettingsPayload): void {
     const nextOpen = !this._copyOpen;
+    if (nextOpen && !data.available) return;
     this._copyOpen = nextOpen;
     if (nextOpen && this._copyGroupIds.size === 0) {
       this._copyGroupIds = new Set(availableCopyGroupOptions(data).map((opt) => opt.id));
@@ -1344,7 +1353,16 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   private async _runSequentialCopy(): Promise<void> {
     const hass = this._widget.hass;
     const data = this._widget.data;
-    if (!hass || !data?.found || !data.unit_key || !data.can_manage || this._copying) return;
+    if (
+      !hass ||
+      !data?.found ||
+      !data.available ||
+      !data.unit_key ||
+      !data.can_manage ||
+      this._copying
+    ) {
+      return;
+    }
 
     const targets = data.copy_targets
       .filter((t) => t.available && this._copyTargets.has(t.key))
@@ -2580,7 +2598,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
                       type="button"
                       class="mv-btn-primary"
                       data-copy-apply
-                      ?disabled=${!canApply}
+                      ?disabled=${!data.available || !canApply}
                       @click=${() => void this._runSequentialCopy()}
                     >
                       <ha-icon icon="mdi:content-copy" aria-hidden="true"></ha-icon>
@@ -2600,7 +2618,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   }
 
   private _headerBadgeTone(data: UnitSettingsPayload): IconBadgeTone {
-    if (!data.available) return "error";
+    if (!data.available) return data.gateway_connected === false ? "off" : "warn";
     const hasCurves = data.supports_humidity_control || data.supports_co2_control;
     if (hasCurves && !data.control_settings_available) return "warn";
     const anyCurveActive =
@@ -2616,8 +2634,24 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     if (this._config.show_header === false) return nothing;
     const showUnitBadge = this._config.show_unit_badge !== false;
     const showProfileBadge = this._config.show_profile_badge === true;
+    const gatewayOffline = data.gateway_connected === false;
+    const offlineChip = !data.available
+      ? gatewayOffline
+        ? html`
+            <span class="mv-chip is-compact is-muted" title=${this._t("gateway_offline")}>
+              <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
+              <span>${this._common("gateway_offline")}</span>
+            </span>
+          `
+        : html`
+            <span class="mv-chip is-compact is-warn" title=${this._t("unit_offline")}>
+              <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
+              <span>${this._common("unavailable")}</span>
+            </span>
+          `
+      : nothing;
     const hasHeaderMeta = Boolean(
-      (showUnitBadge && data.name) || (showProfileBadge && data.profile_label),
+      !data.available || (showUnitBadge && data.name) || (showProfileBadge && data.profile_label),
     );
     return renderCardHeader({
       icon: "mdi:tune-variant",
@@ -2627,6 +2661,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       trailing: hasHeaderMeta
         ? html`
             <span class="us-header-meta">
+              ${offlineChip}
               ${
                 showUnitBadge && data.name
                   ? html`<span class="mv-chip is-compact us-unit-name"
@@ -2712,7 +2747,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
                     class="mv-chip us-toolbar-btn ${this._copyOpen ? "is-active" : ""}"
                     data-action="copy"
                     aria-expanded=${this._copyOpen ? "true" : "false"}
-                    ?disabled=${this._copying}
+                    ?disabled=${!data.available || this._copying}
                     @click=${() => this._toggleCopyPanel(data)}
                   >
                     <ha-icon icon="mdi:content-copy" aria-hidden="true"></ha-icon>
@@ -2897,12 +2932,17 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
             : null
         : null;
 
+    const showHeader = this._config.show_header !== false;
     const statusAlertContent = !resolvedData.available
-      ? renderAlertRow({
-          severity: "error",
-          icon: "mdi:lan-disconnect",
-          title: this._t("unit_offline"),
-        })
+      ? showHeader
+        ? nothing
+        : renderAlertRow({
+            severity: "error",
+            icon: "mdi:lan-disconnect",
+            title: this._t(
+              resolvedData.gateway_connected === false ? "gateway_offline" : "unit_offline",
+            ),
+          })
       : !resolvedData.can_manage
         ? renderAlertRow({
             severity: "info",

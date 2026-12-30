@@ -1039,4 +1039,43 @@ describe("MeltemScheduleCard rendering, permissions & interactions", () => {
     });
     await el.updateComplete;
   });
+
+  it("renders compact header status chip when offline and falls back to inline alert when headerless", async () => {
+    const { hass, push } = makeSubHass(
+      makeUnitSchedulePayload({ available: false, gateway_connected: false }),
+    );
+    const el = mountScheduleCard({ unit: "slave_2", show_header: true, language: "en" }, hass);
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    });
+    const root = el.shadowRoot!;
+    expect(root.querySelector(".sc-header-trailing .mv-chip.is-muted")?.textContent).toContain(
+      "Gateway offline",
+    );
+    expect(root.querySelector(".mv-alert-row")).toBeNull();
+
+    // Headerless fallback renders gateway-offline alert.
+    el.setConfig({ unit: "slave_2", show_header: false, language: "en" });
+    await el.updateComplete;
+    expect(root.querySelector(".mv-alert-row")?.textContent).toContain(
+      "Meltem gateway is disconnected",
+    );
+
+    // Single-unit offline with header renders warn badge + Unavailable chip and no body alert.
+    el.setConfig({ unit: "slave_2", show_header: true, language: "en" });
+    push(makeUnitSchedulePayload({ available: false, gateway_connected: true }));
+    await el.updateComplete;
+    expect(root.querySelector(".mv-icon-badge.is-warn")).not.toBeNull();
+    expect(root.querySelector(".sc-header-trailing .mv-chip.is-warn")?.textContent).toContain(
+      "Unavailable",
+    );
+    expect(root.querySelector(".mv-alert-row")).toBeNull();
+
+    // Headerless single-unit offline renders unit_offline alert.
+    el.setConfig({ unit: "slave_2", show_header: false, language: "en" });
+    await el.updateComplete;
+    expect(root.querySelector(".mv-alert-row")?.textContent).toContain(
+      "Unit is currently unreachable",
+    );
+  });
 });

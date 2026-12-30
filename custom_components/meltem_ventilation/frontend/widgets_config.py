@@ -34,6 +34,7 @@ from ..models import (
     EMPTY_ROOM_STATE,
     RoomConfig,
     ScheduleSwitchPoint,
+    gateway_connected,
     room_has_entity,
 )
 from ..schedule import schedule_modes_for_profile, schedule_point_signature
@@ -347,6 +348,7 @@ def _empty_unit_settings(lang: str, now_iso: str, entry_id: str | None) -> UnitS
         "profile_label": "",
         "max_airflow": 100,
         "available": False,
+        "gateway_connected": None,
         "can_manage": False,
         "operation_mode": None,
         "active_operation_mode": None,
@@ -493,6 +495,7 @@ def build_unit_settings_response(
         "profile_label": profile_label(room.profile),
         "max_airflow": profile_max_airflow(room.profile),
         "available": available,
+        "gateway_connected": gateway_connected(coordinator.client.transport_diagnostics()),
         "can_manage": is_admin,
         "operation_mode": active_mode,
         "active_operation_mode": active_mode,
@@ -544,6 +547,7 @@ def _empty_unit_schedule(
         "profile": "",
         "profile_label": "",
         "available": False,
+        "gateway_connected": None,
         "can_manage": False,
         "today_day_of_week": today,
         "time_program_active": None,
@@ -642,6 +646,7 @@ def build_unit_schedule_response(
         "profile": room.profile,
         "profile_label": profile_label(room.profile),
         "available": available,
+        "gateway_connected": gateway_connected(coordinator.client.transport_diagnostics()),
         "can_manage": is_admin,
         "today_day_of_week": today,
         "time_program_active": _resolved_time_program_active(
@@ -702,6 +707,7 @@ def build_device_config_hub_response(
             "language": lang,
             "server_now_utc": now_iso,
             "entry_id": None,
+            "gateway_connected": None,
             "can_manage": False,
             "units": [],
         }
@@ -801,6 +807,7 @@ def build_device_config_hub_response(
         "language": lang,
         "server_now_utc": now_iso,
         "entry_id": coordinator.entry_id,
+        "gateway_connected": gateway_connected(coordinator.client.transport_diagnostics()),
         "can_manage": is_admin,
         "units": [row for row, _ in rows_with_sigs],
     }

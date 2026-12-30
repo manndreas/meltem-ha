@@ -209,23 +209,30 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
               : nothing
           }
           ${
-            offlineCount > 0
+            data.gateway_connected === false
               ? renderEntityChip(this, {
                   icon: "mdi:lan-disconnect",
-                  label: this._t("rooms_offline", { count: formatInteger(offlineCount, lang) }),
+                  label: common.gateway_offline,
                   tone: "error",
                   compact: true,
                 })
-              : renderEntityChip(this, {
-                  label:
-                    unitCount === 1
-                      ? common.rooms_count_one
-                      : this._common("rooms_count", {
-                          count: formatInteger(unitCount, lang),
-                        }),
-                  compact: true,
-                  muted: true,
-                })
+              : offlineCount > 0
+                ? renderEntityChip(this, {
+                    icon: "mdi:lan-disconnect",
+                    label: this._t("rooms_offline", { count: formatInteger(offlineCount, lang) }),
+                    tone: "error",
+                    compact: true,
+                  })
+                : renderEntityChip(this, {
+                    label:
+                      unitCount === 1
+                        ? common.rooms_count_one
+                        : this._common("rooms_count", {
+                            count: formatInteger(unitCount, lang),
+                          }),
+                    compact: true,
+                    muted: true,
+                  })
           }
         </div>
       `,
@@ -423,11 +430,12 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
     lang: string,
     labels: ClimateMatrixLabels,
     common: CommonLabels,
+    gatewayOffline: boolean,
   ): TemplateResult {
     const isOnline = unit.available === true;
     const entities = unit.entities ?? {};
     const unitName = unit.name.trim() || unit.key;
-    const mode = matrixModeBadge(unit, labels, common);
+    const mode = matrixModeBadge(unit, labels, common, gatewayOffline);
 
     const supplyFlow = isOnline ? _finiteNumber(unit.supply_air_flow) : null;
     const extractFlow = isOnline ? _finiteNumber(unit.extract_air_flow) : null;
@@ -631,8 +639,13 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
     const cols = detectMatrixColumns(visibleUnits);
     const colCount = countMatrixColumns(cols);
     const summary = summarizeMatrix(visibleUnits);
+    const gatewayOffline = resolvedData.gateway_connected === false;
     const badgeTone: IconBadgeTone =
-      summary.tone === "red" ? "error" : summary.tone === "amber" ? "warn" : "primary";
+      gatewayOffline || summary.tone === "red"
+        ? "error"
+        : summary.tone === "amber"
+          ? "warn"
+          : "primary";
     const gridTemplate = buildMatrixGridTemplate(cols);
 
     return html`
@@ -683,7 +696,9 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
             </div>
           </div>
           <div class="cm-body" role="rowgroup">
-            ${visibleUnits.map((unit) => this._renderRow(unit, cols, lang, labels, common))}
+            ${visibleUnits.map((unit) =>
+              this._renderRow(unit, cols, lang, labels, common, gatewayOffline),
+            )}
           </div>
         </div>
       </ha-card>

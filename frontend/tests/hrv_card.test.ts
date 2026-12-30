@@ -1396,4 +1396,72 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(Number(reducedPath?.getAttribute("data-mv-rate"))).toBeGreaterThan(0);
     expect(reducedPath?.getAnimations()[0]?.playState).toBe("running");
   });
+
+  it("differentiates gateway-disconnected vs single-unit offline in header chip, badge tone, tooltip, and headerless fallback", async () => {
+    const gwOfflineData = makeHrvRoomPayload({
+      available: false,
+      gateway_connected: false,
+      heat_recovery_efficiency: null,
+      heat_recovery_status: null,
+      supply_measured: null,
+      extract_measured: null,
+    });
+    expect(computeHrvCardTone(gwOfflineData)).toBe("grey");
+    expect(computeHrvBadgeTone(gwOfflineData)).toBe("off");
+    expect(
+      hrvFlowModeBadge("unavailable", HRV_CARD_I18N.en, COMMON_UI_I18N.en, null, "m³/h", true),
+    ).toEqual({
+      label: COMMON_UI_I18N.en.gateway_offline,
+      tone: "neutral",
+      icon: "mdi:lan-disconnect",
+    });
+    expect(hrvExplanationText(null, HRV_CARD_I18N.en, COMMON_UI_I18N.en, false, true)).toBe(
+      HRV_CARD_I18N.en.status_gateway_offline,
+    );
+
+    const { hass, push } = makeSubHass(gwOfflineData);
+    const card = mountCard<MeltemHeatRecoveryCard>(
+      "mv-test-hrv-card",
+      { unit: "slave_2", show_header: true },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    });
+    const gwHeaderChip = card.shadowRoot?.querySelector(".mv-hrv-header-actions .mv-chip");
+    expect(gwHeaderChip?.textContent?.trim()).toBe("Gateway offline");
+    expect(gwHeaderChip?.classList.contains("is-error")).toBe(false);
+    expect(card.shadowRoot?.querySelector(".mv-alert-row")).toBeNull();
+
+    // Headerless fallback shows gateway-offline alert.
+    card.setConfig({ unit: "slave_2", show_header: false });
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-alert-row")?.textContent).toContain(
+      "Gateway offline",
+    );
+    expect(card.shadowRoot?.querySelector(".mv-alert-row")?.textContent).toContain(
+      "Meltem gateway is currently disconnected",
+    );
+
+    // Single-unit offline with connected gateway keeps error badge and Unavailable copy.
+    card.setConfig({ unit: "slave_2", show_header: true });
+    push(
+      makeHrvRoomPayload({
+        available: false,
+        gateway_connected: true,
+        heat_recovery_efficiency: null,
+        heat_recovery_status: null,
+        supply_measured: null,
+        extract_measured: null,
+      }),
+    );
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-icon-badge.is-error")).not.toBeNull();
+    expect(
+      card.shadowRoot?.querySelector(".mv-hrv-header-actions .mv-chip.is-error")?.textContent,
+    ).toContain("Unavailable");
+    card.setConfig({ unit: "slave_2", show_header: false });
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-alert-row")?.textContent).toContain("Unavailable");
+  });
 });

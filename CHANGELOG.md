@@ -214,6 +214,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Clearer gateway-offline & error states across all dashboard cards:**
+  When the Meltem gateway disconnects, the **Overview** and **System** tabs now
+  surface the gateway outage once instead of cascading duplicate offline and
+  stale-data alerts for every room. System Health translates connection and
+  unit timeouts into clear English and German messages (with an expandable
+  admin-only **Technical details** view for redacted error strings and a
+  collapsed summary when every read group of a unit is stale), and every
+  dashboard card shows a single calm **Gateway offline** indicator rather than
+  repeating per-room unavailable banners while still highlighting individual
+  offline units whenever the gateway itself is connected.
 - **Streamlined default entity set (~60 % fewer default entities per unit):**
   Newly configured gateways and units now enable only everyday ventilation
   controls, live measurements, and core alerts by default (`15–23` entities per

@@ -867,8 +867,65 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
 
     const el = mountSettingsCard({ unit: "slave_2", language: "en" }, hass);
     await vi.waitFor(() => {
-      expect(el.shadowRoot?.querySelector(".mv-icon-badge.is-error")).not.toBeNull();
+      expect(el.shadowRoot?.querySelector(".mv-icon-badge.is-warn")).not.toBeNull();
     });
+    // Single-unit offline shows compact warn header chip and suppresses body alert row when header is visible.
+    expect(el.shadowRoot?.querySelector(".us-header-meta .mv-chip.is-warn")?.textContent).toContain(
+      "Unavailable",
+    );
+    expect(el.shadowRoot?.querySelector(".mv-alert-row")).toBeNull();
+    expect(
+      el.shadowRoot?.querySelector<HTMLButtonElement>('button[data-action="copy"]')?.disabled,
+    ).toBe(true);
+    expect(
+      el.shadowRoot?.querySelector<HTMLButtonElement>('button[data-action="refresh"]')?.disabled,
+    ).toBe(true);
+
+    // Gateway offline switches to calm off icon badge + muted Gateway offline header chip.
+    push(sampleSettings({ available: false, gateway_connected: false }));
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    expect(
+      el.shadowRoot?.querySelector(".us-header-meta .mv-chip.is-muted")?.textContent,
+    ).toContain("Gateway offline");
+    expect(el.shadowRoot?.querySelector(".mv-alert-row")).toBeNull();
+
+    // Headerless fallback renders inline alert row for both gateway-offline and single-unit offline.
+    el.setConfig({ unit: "slave_2", language: "en", show_header: false });
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mv-alert-row")?.textContent).toContain(
+      "Meltem gateway is disconnected",
+    );
+    push(sampleSettings({ available: false, gateway_connected: true }));
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mv-alert-row")?.textContent).toContain(
+      "Unit is currently unreachable",
+    );
+
+    // Restore header + original partial external-input payload for link click check.
+    el.setConfig({ unit: "slave_2", language: "en", show_header: true });
+    push(
+      sampleSettings({
+        available: false,
+        external_input_enabled: true,
+        external_input_settings: [
+          makeSettingField({
+            key: "external_input_level",
+            entity_id: "number.living_ext_level",
+            enabled: true,
+            value: 50,
+            min_value: 10,
+          }),
+          makeSettingField({
+            key: "external_input_on_delay",
+            enabled: false,
+            value: null,
+            unit: "min",
+          }),
+        ],
+      }),
+    );
+    await el.updateComplete;
 
     // Clicking partial external input device link triggers SPA navigation.
     getSectionBtn(el, "external_input").click();

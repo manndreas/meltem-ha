@@ -39,6 +39,7 @@ export interface FormattedSyncCell {
   readonly text: string;
   readonly isComplete: boolean;
   readonly isOffline: boolean;
+  readonly isMuted?: boolean;
 }
 
 export interface AlignTargetInfo {
@@ -235,11 +236,26 @@ export function formatStandbyCell(
 export function formatSyncStatusCell(
   unit: Pick<DeviceConfigHubUnitPayload, "synced_tag_count" | "total_tag_count" | "available">,
   lang: string | null | undefined,
+  gatewayOffline = false,
 ): FormattedSyncCell {
   const synced = Math.max(0, _finiteInt(unit.synced_tag_count) ?? 0);
   const total = Math.max(0, _finiteInt(unit.total_tag_count) ?? 0);
   const isComplete = total > 0 && synced >= total;
   if (!unit.available) {
+    if (gatewayOffline) {
+      return {
+        text:
+          total > 0
+            ? tCard(DEVICE_CONFIG_HUB_CARD_I18N, lang, "sync_counts", {
+                synced: formatInteger(synced, lang),
+                total: formatInteger(total, lang),
+              })
+            : "—",
+        isComplete: false,
+        isOffline: false,
+        isMuted: true,
+      };
+    }
     return {
       text: tCard(COMMON_UI_I18N, lang, "unavailable"),
       isComplete: false,

@@ -46,11 +46,13 @@ from custom_components.meltem_ventilation.frontend import (
     build_climate_matrix_response,
     build_cross_ventilation_response,
     build_dashboard_config,
+    build_device_config_hub_response,
     build_filter_maintenance_response,
     build_house_overview_response,
     build_room_overview_response,
     build_section_config,
     build_system_health_response,
+    build_unit_schedule_response,
     build_unit_settings_response,
     build_view_config,
 )
@@ -4012,3 +4014,92 @@ class TestDeviceConfigAndScheduleWidgets:
         online_house = build_house_overview_response(hass, language="en")
         assert online_house["gateway_connected"] is True
         assert [a["code"] for a in online_house["alerts"]] == ["unit_offline"] * 6
+
+    async def test_gateway_connected_propagated_to_all_seven_remaining_builders(
+        self, hass: HomeAssistant
+    ) -> None:
+        # Empty / unloaded payloads return gateway_connected=None.
+        assert build_room_overview_response(hass, unit="slave_2")["gateway_connected"] is None
+        assert (
+            build_climate_history_meta_response(hass, scope="room", unit="slave_2")[
+                "gateway_connected"
+            ]
+            is None
+        )
+        assert build_climate_history_meta_response(hass, scope="house")["gateway_connected"] is None
+        assert build_climate_matrix_response(hass)["gateway_connected"] is None
+        assert build_unit_settings_response(hass, unit="slave_2")["gateway_connected"] is None
+        assert build_unit_schedule_response(hass, unit="slave_2")["gateway_connected"] is None
+        assert build_device_config_hub_response(hass)["gateway_connected"] is None
+        assert build_filter_maintenance_response(hass)["gateway_connected"] is None
+
+        ts = dt_util.utcnow()
+        rooms = [
+            RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2),
+            RoomConfig(key="slave_3", name="Bath", profile="ii_f", slave=3),
+        ]
+        failed = ReadHealth(last_attempt=ts, consecutive_failures=3, last_error="timeout")
+        states = {
+            "slave_2": RoomState().with_read_health("flow", failed),
+            "slave_3": with_fresh_read_groups(
+                RoomState(supply_air_flow=30, extract_air_flow=30), "flow"
+            ),
+        }
+        transport_diag: dict[str, float | int | None] = {"seconds_since_any_answer": 180.0}
+        _entry, coord = attach_loaded_entry(
+            hass,
+            rooms=rooms,
+            states=states,
+            transport_diag=transport_diag,
+        )
+        coord.room_runtime("slave_2").read_failures = 4
+
+        # Gateway disconnected -> False across all 7 builders, and room overview suppresses unit_offline.
+        room_offline = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert room_offline["gateway_connected"] is False
+        assert room_offline["available"] is False
+        assert "unit_offline" not in {a["code"] for a in room_offline["alerts"]}
+        assert (
+            build_climate_history_meta_response(hass, scope="room", unit="slave_2")[
+                "gateway_connected"
+            ]
+            is False
+        )
+        assert (
+            build_climate_history_meta_response(hass, scope="house")["gateway_connected"] is False
+        )
+        assert build_climate_matrix_response(hass)["gateway_connected"] is False
+        assert build_unit_settings_response(hass, unit="slave_2")["gateway_connected"] is False
+        assert build_unit_schedule_response(hass, unit="slave_2")["gateway_connected"] is False
+        assert build_device_config_hub_response(hass)["gateway_connected"] is False
+        assert build_filter_maintenance_response(hass)["gateway_connected"] is False
+
+        # Gateway connected -> True across all 7 builders, and single offline room keeps unit_offline.
+        transport_diag["seconds_since_any_answer"] = 2.0
+        room_single_offline = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert room_single_offline["gateway_connected"] is True
+        assert room_single_offline["available"] is False
+        assert "unit_offline" in {a["code"] for a in room_single_offline["alerts"]}
+        assert (
+            build_climate_history_meta_response(hass, scope="room", unit="slave_2")[
+                "gateway_connected"
+            ]
+            is True
+        )
+        assert build_climate_history_meta_response(hass, scope="house")["gateway_connected"] is True
+        assert build_climate_matrix_response(hass)["gateway_connected"] is True
+        assert build_unit_settings_response(hass, unit="slave_2")["gateway_connected"] is True
+        assert build_unit_schedule_response(hass, unit="slave_2")["gateway_connected"] is True
+        assert build_device_config_hub_response(hass)["gateway_connected"] is True
+        assert build_filter_maintenance_response(hass)["gateway_connected"] is True
+
+        # Missing room lookup on a loaded entry returns empty payload with gateway_connected=None.
+        assert build_room_overview_response(hass, unit="slave_99")["gateway_connected"] is None
+        assert (
+            build_climate_history_meta_response(hass, scope="room", unit="slave_99")[
+                "gateway_connected"
+            ]
+            is None
+        )
+        assert build_unit_settings_response(hass, unit="slave_99")["gateway_connected"] is None
+        assert build_unit_schedule_response(hass, unit="slave_99")["gateway_connected"] is None

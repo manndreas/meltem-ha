@@ -922,8 +922,26 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
       );
     }
 
+    const gatewayOffline = payload.gateway_connected === false;
+    const offlineChip = !payload.available
+      ? gatewayOffline
+        ? html`
+            <span class="mv-chip is-compact is-muted" title=${labels.gateway_offline}>
+              <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
+              <span>${common.gateway_offline}</span>
+            </span>
+          `
+        : html`
+            <span class="mv-chip is-compact is-warn" title=${labels.unit_offline}>
+              <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
+              <span>${common.unavailable}</span>
+            </span>
+          `
+      : nothing;
+
     const trailing = html`
       <div class="sc-header-trailing">
+        ${offlineChip}
         ${
           writeBadge
             ? renderEntityChip(this, {
@@ -954,7 +972,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
 
     return renderCardHeader({
       icon: "mdi:calendar-clock",
-      badgeTone: active ? "ok" : "off",
+      badgeTone: !payload.available ? (gatewayOffline ? "off" : "warn") : active ? "ok" : "off",
       title: labels.title,
       titleSuffix: suffixChips.length > 0 ? html`${suffixChips}` : nothing,
       trailing,
@@ -1790,10 +1808,11 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
           })}
 
           ${
-            !data.available
+            !data.available && this._config.show_header === false
               ? renderAlertRow({
                   severity: "warning",
-                  title: labels.unit_offline,
+                  title:
+                    data.gateway_connected === false ? labels.gateway_offline : labels.unit_offline,
                 })
               : nothing
           }

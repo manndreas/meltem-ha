@@ -235,6 +235,7 @@ describe("prototype-pollution lookup hygiene", () => {
       name: "Living",
       profile_label: "M-WRG-II",
       available: true,
+      gateway_connected: true,
       operation_mode: "manual",
       humidity_starting_point: null,
       co2_starting_point: null,

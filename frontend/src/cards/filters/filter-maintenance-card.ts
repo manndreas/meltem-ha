@@ -404,7 +404,10 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     }
   }
 
-  private _resolveHeaderBadge(summary: FilterSummaryCounts): HeaderBadgeSpec {
+  private _resolveHeaderBadge(
+    summary: FilterSummaryCounts,
+    gatewayOffline: boolean,
+  ): HeaderBadgeSpec {
     if (summary.due > 0) {
       return {
         tone: "error",
@@ -428,6 +431,13 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     }
     const missing = summary.unavailable + summary.unknown;
     if (missing === summary.total) {
+      if (gatewayOffline && summary.total > 0 && summary.unavailable === summary.total) {
+        return {
+          tone: "neutral",
+          icon: "mdi:lan-disconnect",
+          text: this._common("gateway_offline"),
+        };
+      }
       return summary.unavailable === summary.total
         ? { tone: "neutral", icon: "mdi:alert-circle-outline", text: this._common("unavailable") }
         : { tone: "info", icon: "mdi:clock-outline", text: this._common("waiting") };
@@ -446,9 +456,12 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     };
   }
 
-  private _renderHeader(summary: FilterSummaryCounts): TemplateResult | typeof nothing {
+  private _renderHeader(
+    summary: FilterSummaryCounts,
+    gatewayOffline: boolean,
+  ): TemplateResult | typeof nothing {
     if (this._config.show_header === false) return nothing;
-    const badge = this._resolveHeaderBadge(summary);
+    const badge = this._resolveHeaderBadge(summary, gatewayOffline);
     return renderCardHeader({
       icon: "mdi:air-filter",
       badgeTone: filterBadgeTone(summary),
@@ -467,12 +480,20 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     urgency: FilterUrgencyKind,
     nowMs: number,
     lang: string,
+    gatewayOffline: boolean,
   ): RowStatusSpec {
     if (urgency === "due") {
       const text = this._t("filter_due");
       return { primary: text, secondary: null, accessibleText: text };
     }
     if (urgency === "unavailable") {
+      if (gatewayOffline) {
+        return {
+          primary: "—",
+          secondary: null,
+          accessibleText: this._common("gateway_offline"),
+        };
+      }
       const text = this._common("unavailable");
       return { primary: text, secondary: null, accessibleText: text };
     }
@@ -530,7 +551,14 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
       ? "fm-status-readout is-muted fm-filter-status"
       : "fm-status-readout fm-filter-status";
     const readoutContent = isMuted
-      ? html`<span class="fm-status-secondary">${status.primary}</span>`
+      ? status.primary === "—" && status.accessibleText !== "—"
+        ? html`
+            <span class="fm-status-secondary">
+              <span aria-hidden="true">${status.primary}</span>
+              ${!targetEntity ? html`<span class="mv-sr-only">${status.accessibleText}</span>` : nothing}
+            </span>
+          `
+        : html`<span class="fm-status-secondary">${status.primary}</span>`
       : status.secondary
         ? html`<span class="fm-status-primary">${status.primary}</span><span class="fm-status-sep"> · </span><span class="fm-status-secondary">${status.secondary}</span>`
         : html`<span class="fm-status-primary">${status.primary}</span>`;
@@ -681,7 +709,13 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     const lang = this._lang();
     const urgency = filterUrgency(item);
     const pct = filterBarPercent(item);
-    const status = this._buildRowStatus(item, urgency, nowMs, lang);
+    const status = this._buildRowStatus(
+      item,
+      urgency,
+      nowMs,
+      lang,
+      data.gateway_connected === false,
+    );
     const daysEntityId = _cleanEntityId(item.days_entity_id);
     const filterEntityId = _cleanEntityId(item.filter_entity_id);
     const opEntityId = _cleanEntityId(item.operating_hours_entity_id);
@@ -1140,7 +1174,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
 
     return html`
       <ha-card>
-        ${this._renderHeader(summary)}
+        ${this._renderHeader(summary, resolvedData.gateway_connected === false)}
         ${renderPostLoadErrorBanner(
           error,
           this._common("retry"),

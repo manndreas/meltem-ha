@@ -72,6 +72,7 @@ export const SCHEDULE_CARD_I18N = {
     "mode_humidity_control": "Humidity control",
     "mode_co2_control": "CO₂ control",
     "mode_automatic": "Auto",
+    "gateway_offline": "Meltem gateway is disconnected — schedule changes require a connection.",
     "unit_offline": "Unit is currently unreachable — schedule edits are unavailable until connection returns.",
     "readonly_admin_hint": "Administrator privileges are required to edit switchpoints. You can still turn the weekly schedule on or off."
   },
@@ -142,6 +143,7 @@ export const SCHEDULE_CARD_I18N = {
     "mode_humidity_control": "Feuchteregelung",
     "mode_co2_control": "CO₂-Regelung",
     "mode_automatic": "Auto",
+    "gateway_offline": "Meltem-Gateway ist getrennt – Änderungen am Zeitprogramm erfordern eine Verbindung.",
     "unit_offline": "Gerät ist derzeit nicht erreichbar – Änderungen am Zeitprogramm sind erst nach Wiederverbindung möglich.",
     "readonly_admin_hint": "Zum Bearbeiten von Schaltpunkten sind Administratorrechte erforderlich. Das Wochenzeitprogramm kann weiterhin ein- und ausgeschaltet werden."
   }

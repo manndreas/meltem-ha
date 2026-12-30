@@ -25,6 +25,7 @@ export const HRV_CARD_I18N = {
     "status_fans_stopped": "Efficiency is unavailable while the supply or extract fan is stopped.",
     "status_missing": "Waiting for fresh temperature and airflow readings.",
     "status_unavailable": "Unit is currently unavailable.",
+    "status_gateway_offline": "The Meltem gateway is currently disconnected.",
     "show_in_chart": "Show {unit} in climate history",
     "aria_temp_gain_open": "{label}: {value} — open details for {entity}",
     "aria_schematic": "Heat exchanger schematic: outdoor {outdoor} to supply {supply}, extract {extract} to exhaust {exhaust}, heat recovery {hrv}."
@@ -49,6 +50,7 @@ export const HRV_CARD_I18N = {
     "status_fans_stopped": "Der Wirkungsgrad ist nicht verfügbar, solange der Zu- oder Abluftlüfter steht.",
     "status_missing": "Warten auf aktuelle Temperatur- und Luftstromwerte.",
     "status_unavailable": "Gerät ist derzeit nicht verfügbar.",
+    "status_gateway_offline": "Das Meltem-Gateway ist derzeit getrennt.",
     "show_in_chart": "{unit} im Klimaverlauf anzeigen",
     "aria_temp_gain_open": "{label}: {value} – Details zu {entity} öffnen",
     "aria_schematic": "Wärmetauscher-Schema: Außenluft {outdoor} zu Zuluft {supply}, Abluft {extract} zu Fortluft {exhaust}, Wärmerückgewinnung {hrv}."

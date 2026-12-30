@@ -218,8 +218,10 @@ export function matrixModeBadge(
   unit: ClimateMatrixUnitPayload,
   labels: ClimateMatrixLabels,
   common: CommonLabels,
+  gatewayOffline = false,
 ): MatrixModeBadge | null {
   if (!unit.available) {
+    if (gatewayOffline) return null;
     return { label: common.unavailable, tone: "error", icon: "mdi:lan-disconnect" };
   }
   if (unit.frost_protection_active === true) {

@@ -534,16 +534,46 @@ export function renderChartHeader(opts: ChartHeaderOptions): TemplateResult | ty
       ? html`<span class="mv-chip">${profileLabel}</span>`
       : null;
 
-  const badgeTone: IconBadgeTone = !meta.found ? "off" : meta.available ? "primary" : "warn";
+  const gatewayOffline = meta.gateway_connected === false;
+  const offlineChip =
+    meta.found && !meta.available
+      ? gatewayOffline
+        ? html`
+            <span class="mv-chip is-compact is-muted" title=${text.t("alert_gateway_offline")}>
+              <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
+              <span>${text.common("gateway_offline")}</span>
+            </span>
+          `
+        : html`
+            <span
+              class="mv-chip is-compact is-warn"
+              title=${text.t(
+                meta.scope === "house" ? "alert_house_unavailable" : "alert_unit_unavailable",
+              )}
+            >
+              <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
+              <span>${text.t("live_paused")}</span>
+            </span>
+          `
+      : null;
+
+  const badgeTone: IconBadgeTone = !meta.found
+    ? "off"
+    : meta.available
+      ? "primary"
+      : gatewayOffline
+        ? "off"
+        : "warn";
 
   return renderCardHeader({
     icon: "mdi:chart-areaspline",
     badgeTone,
     title,
     heading: true,
-    trailing: trailingContent
-      ? html`<div class="mc-header-right">${trailingContent}</div>`
-      : nothing,
+    trailing:
+      trailingContent || offlineChip
+        ? html`<div class="mc-header-right">${offlineChip ?? nothing}${trailingContent ?? nothing}</div>`
+        : nothing,
   });
 }
 

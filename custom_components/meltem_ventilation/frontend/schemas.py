@@ -273,6 +273,7 @@ class RoomOverviewPayload(TypedDict):
     max_airflow: int
     navigation_path: str
     available: bool
+    gateway_connected: bool | None
     supply_level: int | None
     extract_level: int | None
     supply_measured: int | None
@@ -404,6 +405,7 @@ class ClimateHistoryMetaPayload(TypedDict):
     name: str
     profile_label: str
     available: bool
+    gateway_connected: bool | None
     operation_mode: str | None
     humidity_starting_point: int | None
     co2_starting_point: int | None
@@ -447,6 +449,7 @@ class ClimateMatrixPayload(TypedDict):
     language: str
     server_now_utc: str
     entry_id: str | None
+    gateway_connected: bool | None
     outdoor_air_temperature: float | None
     outdoor_temperature_entity_id: str | None
     units: list[ClimateMatrixUnitPayload]
@@ -504,6 +507,7 @@ class UnitSettingsPayload(TypedDict):
     profile_label: str
     max_airflow: int
     available: bool
+    gateway_connected: bool | None
     can_manage: bool
     operation_mode: str | None
     active_operation_mode: str | None
@@ -570,6 +574,7 @@ class UnitSchedulePayload(TypedDict):
     profile: str
     profile_label: str
     available: bool
+    gateway_connected: bool | None
     can_manage: bool
     today_day_of_week: int
     time_program_active: bool | None
@@ -619,6 +624,7 @@ class DeviceConfigHubPayload(TypedDict):
     language: str
     server_now_utc: str
     entry_id: str | None
+    gateway_connected: bool | None
     can_manage: bool
     units: list[DeviceConfigHubUnitPayload]
 
@@ -690,6 +696,7 @@ class FilterMaintenancePayload(TypedDict):
     language: str
     server_now_utc: str
     entry_id: str | None
+    gateway_connected: bool | None
     can_manage: bool
     check_threshold_days: int | None
     filters: list[FilterMaintenanceItemPayload]

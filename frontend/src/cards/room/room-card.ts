@@ -1457,9 +1457,20 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
                               <span aria-hidden="true">${headline.primary}</span>
                               <span class="mv-sr-only">${common.unknown}</span>
                             `
-                          : headline.mode === "pending_balanced"
-                            ? html`<bdi dir="ltr">${headline.primary}</bdi>`
-                            : headline.primary
+                          : headline.mode === "unavailable"
+                            ? html`
+                                <span aria-hidden="true">${headline.primary}</span>
+                                <span class="mv-sr-only">
+                                  ${
+                                    data.gateway_connected === false
+                                      ? common.gateway_offline
+                                      : common.unavailable
+                                  }
+                                </span>
+                              `
+                            : headline.mode === "pending_balanced"
+                              ? html`<bdi dir="ltr">${headline.primary}</bdi>`
+                              : headline.primary
                       }
                     </span>
                     ${
@@ -2213,7 +2224,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         dispatchMoreInfo(this, moreInfoEntity);
       }
     };
-    const showModeChip = inlineWriteBadge === null && data.available;
+    const showModeChip = inlineWriteBadge === null;
 
     const subRow = html`
       <span class="mv-tile-sub">
@@ -2236,9 +2247,20 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
                           <span aria-hidden="true">${headline.primary}</span>
                           <span class="mv-sr-only">${common.unknown}</span>
                         `
-                      : headline.mode === "pending_balanced"
-                        ? html`<bdi dir="ltr">${headline.primary}</bdi>`
-                        : html`<span>${headline.primary}</span>`
+                      : headline.mode === "unavailable"
+                        ? html`
+                            <span aria-hidden="true">${headline.primary}</span>
+                            <span class="mv-sr-only">
+                              ${
+                                data.gateway_connected === false
+                                  ? common.gateway_offline
+                                  : common.unavailable
+                              }
+                            </span>
+                          `
+                        : headline.mode === "pending_balanced"
+                          ? html`<bdi dir="ltr">${headline.primary}</bdi>`
+                          : html`<span>${headline.primary}</span>`
                   }
                   ${
                     headline.secondary
@@ -2521,7 +2543,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       navPath && !_isAlreadyOnNavigationPath(currentPathname, navPath, resolvedNavPath),
     );
     const moreInfoEntity = _firstMoreInfoEntity(data);
-    const fanVisual = computeRoomFanVisual(effectiveData, this._committedTarget !== null);
+    const fanVisual = computeRoomFanVisual(effectiveData, this._committedTarget !== null, layout);
 
     return {
       data,
@@ -2530,10 +2552,10 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       lang,
       layout,
       compact,
-      tone: computeRoomCardTone(data),
-      badgeTone: computeRoomBadgeTone(effectiveData),
+      tone: computeRoomCardTone(data, layout),
+      badgeTone: computeRoomBadgeTone(effectiveData, layout),
       fanVisual,
-      modeBadge: computeModeBadge(effectiveData, common),
+      modeBadge: computeModeBadge(effectiveData, common, layout),
       modeMenuOptions,
       splitMode,
       target,
@@ -2611,9 +2633,30 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       view.kpiMode !== "none" &&
       resolvedData.available &&
       (resolvedData.mold_risk === "elevated" || resolvedData.mold_risk === "high");
-    const displayedAlerts = hasMoldRiskChip
-      ? resolvedData.alerts.filter((alert) => alert.code !== "unit_mold_risk")
-      : resolvedData.alerts;
+    let displayedAlerts: readonly AlertItemPayload[] = resolvedData.alerts.filter((alert) => {
+      if (hasMoldRiskChip && alert.code === "unit_mold_risk") return false;
+      if (view.showHeader && alert.code === "unit_offline") return false;
+      return true;
+    });
+    if (
+      !view.showHeader &&
+      !resolvedData.available &&
+      resolvedData.gateway_connected === false &&
+      !displayedAlerts.some((alert) => alert.code === "gateway_offline")
+    ) {
+      displayedAlerts = [
+        {
+          code: "gateway_offline",
+          severity: "error",
+          title: common.gateway_offline,
+          detail: "",
+          unit_key: resolvedData.unit_key,
+          entity_id: null,
+          navigation_path: null,
+        },
+        ...displayedAlerts,
+      ];
+    }
 
     return html`
       <ha-card class="mv-room-card tone-${view.tone} ${view.compact ? "is-compact" : ""}">

@@ -36,6 +36,40 @@ never like a foreign embedded dashboard.
   units, frost protection, write issues, and due filters must stand out
   immediately at the top of the card.
 
+### Root-Cause First & Single Signal per Card (Offline & Gateway Outage)
+
+When the `M-WRG-GW` gateway loses connectivity (`gateway_connected === false`),
+all downstream units become unavailable simultaneously. Cards follow a strict
+**Root-Cause First & Single Signal per Card** hierarchy so a gateway outage
+never turns a multi-room dashboard into a wall of duplicate red banners:
+
+- **One root-cause alert per view:** The primary overview card
+  (`meltem-house-control-card` on Overview, `meltem-system-health-card` on
+  System) highlights the gateway disconnect prominently in red and suppresses
+  cascading per-unit `unit_offline` and `unit_data_health` alerts while
+  retaining real hardware faults.
+- **Header status chip vs. `show_header: false` fallback:** Secondary and
+  detail cards (`meltem-room-card`, `meltem-heat-recovery-card`,
+  `meltem-climate-chart-card`, `meltem-unit-settings-card`,
+  `meltem-schedule-card`, `meltem-cross-ventilation-card`,
+  `meltem-climate-matrix-card`, `meltem-filter-maintenance-card`,
+  `meltem-device-config-hub-card`) communicate offline state through **one**
+  compact header status chip (`Gateway offline` / `Unavailable` / `Live
+  paused`) and suppress duplicate body alert rows and per-row `Unavailable`
+  pills while the header is shown. When `show_header: false`, each card falls
+  back to a single inline alert row so standalone headerless placements never
+  lose outage feedback.
+- **Calm muted secondary cards during gateway disconnect vs. red single-unit
+  offline:** When `gateway_connected === false`, secondary overview/detail
+  cards (compact/tile room cards below the red House Card, HRV, Climate Chart,
+  Unit Settings, Schedule, Filter Maintenance) use calm muted/neutral header
+  chips and `off` icon badges (with `—` + `.mv-sr-only` status in readouts),
+  whereas primary standalone views (`full` Room card, Cross-Ventilation Studio,
+  Climate Matrix, Device Config Hub) display one prominent error header chip.
+  When `gateway_connected !== false` and an individual unit is offline, cards
+  continue to flag that specific unit in error/warn tone so single-unit RF or
+  power loss stands out immediately.
+
 ---
 
 ## 2. Design Tokens, Shared Primitives & Surface Architecture

@@ -1170,4 +1170,54 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
     expect(alertText).toContain("Living Room");
     expect(queryRequired<HTMLButtonElement>(card, ".mv-cv-start-btn").disabled).toBe(true);
   });
+
+  it("suppresses per-unit offline chips, row error styling, and redundant banner during gateway outage", async () => {
+    const { card, push } = await mountSubCrossVentCard(
+      makePayload({
+        gateway_connected: false,
+        units: [
+          makeUnit({ key: "slave_2", name: "Living Room", profile: "ii_fc", available: false }),
+          makeUnit({ key: "slave_3", name: "Bedroom", profile: "s_f", available: false }),
+        ],
+      }),
+      { show_header: true, language: "en" },
+    );
+    await vi.waitFor(() => {
+      expect(
+        card.shadowRoot?.querySelector(".mv-cv-header-right .mv-chip.is-error"),
+      ).not.toBeNull();
+    });
+    const root = card.shadowRoot!;
+    expect(root.querySelector(".mv-cv-header-right .mv-chip.is-error")?.textContent).toContain(
+      "Gateway offline",
+    );
+    // Body gateway-offline alert banner and per-unit error chips / .is-error rows are suppressed.
+    expect(root.querySelector(".mv-cv-gateway-offline")).toBeNull();
+    expect(root.querySelectorAll(".mv-cv-unit-row.is-error")).toHaveLength(0);
+    expect(root.querySelectorAll(".mv-cv-unit-row .mv-chip.is-error")).toHaveLength(0);
+    // Controls remain disabled.
+    expect(queryRequired<HTMLButtonElement>(card, ".mv-cv-start-btn").disabled).toBe(true);
+
+    // Headerless fallback shows the inline gateway-offline alert row.
+    card.setConfig({ show_header: false, language: "en" });
+    await card.updateComplete;
+    expect(root.querySelector(".mv-cv-gateway-offline")).not.toBeNull();
+
+    // When gateway is connected, an individual offline unit keeps its red Unavailable chip + .is-error row.
+    card.setConfig({ show_header: true, language: "en" });
+    push(
+      makePayload({
+        gateway_connected: true,
+        units: [
+          makeUnit({ key: "slave_2", name: "Living Room", profile: "ii_fc", available: true }),
+          makeUnit({ key: "slave_3", name: "Bedroom", profile: "s_f", available: false }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(root.querySelectorAll(".mv-cv-unit-row.is-error")).toHaveLength(1);
+    expect(root.querySelector(".mv-cv-unit-row.is-error .mv-chip.is-error")?.textContent).toContain(
+      "Unavailable",
+    );
+  });
 });

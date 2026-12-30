@@ -632,10 +632,27 @@ describe("climate-chart-chrome helpers", () => {
         onSelectTarget: onSelect,
       }),
     );
-    expect(optInProfileHeader.querySelector(".mc-header-right .mv-chip")?.textContent?.trim()).toBe(
-      "M-WRG-II (-FC)",
-    );
+    const optInChips = Array.from(
+      optInProfileHeader.querySelectorAll(".mc-header-right .mv-chip"),
+    ).map((chip) => chip.textContent?.trim());
+    expect(optInChips).toEqual(["Live paused", "M-WRG-II (-FC)"]);
     expect(optInProfileHeader.querySelector(".mv-icon-badge.is-warn")).not.toBeNull();
+
+    // Gateway-disconnected state renders muted Gateway offline chip and calm off icon badge.
+    const gwOfflineHeader = mountTemplate(
+      renderChartHeader({
+        meta: sampleMeta({ available: false, gateway_connected: false }),
+        config: {},
+        selectedTarget: null,
+        isWideHeader: false,
+        text: en,
+        onSelectTarget: onSelect,
+      }),
+    );
+    const gwChip = gwOfflineHeader.querySelector(".mc-header-right .mv-chip.is-muted");
+    expect(gwChip?.textContent?.trim()).toBe("Gateway offline");
+    expect(gwChip?.getAttribute("title")).toContain("Meltem gateway is disconnected");
+    expect(gwOfflineHeader.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
 
     const notFoundHeader = mountTemplate(
       renderChartHeader({

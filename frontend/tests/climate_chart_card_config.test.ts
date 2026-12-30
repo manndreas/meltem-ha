@@ -269,14 +269,34 @@ describe("MeltemClimateChartCard config, units & lifecycle", () => {
     });
     const recoverySel = mustQuery<HTMLSelectElement>(el.shadowRoot, ".mc-unit-select");
 
-    // Recover to offline whole-house -> shows house-specific unavailable alert.
+    // Recover to offline whole-house -> shows compact Live paused header chip (no body alert row).
     mode = "house_offline";
     recoverySel.value = "__house__";
     recoverySel.dispatchEvent(new Event("change", { bubbles: true }));
     await vi.waitFor(() => {
+      const chip = el.shadowRoot?.querySelector(".mc-header-right .mv-chip.is-warn");
+      expect(chip?.textContent).toContain("Live paused");
+      expect(chip?.getAttribute("title")).toContain("All units are currently unavailable");
+    });
+    expect(el.shadowRoot?.querySelector(".mv-alert-row")).toBeNull();
+
+    // Headerless fallback still renders inline unavailable alert row (and gateway-offline variant).
+    el.setConfig({
+      scope: "house",
+      show_header: false,
+      show_unit_selector: true,
+      language: "en",
+    });
+    await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mv-alert-row-title")?.textContent).toContain(
         "All units are currently unavailable",
       );
+    });
+    el.setConfig({
+      scope: "house",
+      show_header: true,
+      show_unit_selector: true,
+      language: "en",
     });
 
     // Plain M-WRG-S 7d exhaust temperature derives min-max band color from exhaust series (not orange).

@@ -387,6 +387,7 @@ def _empty_room_overview(lang: str, now_iso: str, entry_id: str | None) -> RoomO
         "max_airflow": 100,
         "navigation_path": "",
         "available": False,
+        "gateway_connected": None,
         "supply_level": None,
         "extract_level": None,
         "supply_measured": None,
@@ -671,6 +672,7 @@ def build_room_overview_response(
         )
 
     state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
+    gw_connected = gateway_connected(coordinator.client.transport_diagnostics())
     entity_index = resolve_entry_entity_index(hass, coordinator.entry_id, (room.key,))
     entities = entity_index.units[room.key]
     available = coordinator.last_update_success and coordinator.room_available(room.key)
@@ -729,6 +731,7 @@ def build_room_overview_response(
         "max_airflow": profile_max_airflow(room.profile),
         "navigation_path": room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave),
         "available": available,
+        "gateway_connected": gw_connected,
         "supply_level": supply_level,
         "extract_level": extract_level,
         "supply_measured": state.supply_air_flow if snap.flow_ok else None,
@@ -814,7 +817,14 @@ def build_room_overview_response(
         "days_until_filter_change": state.days_until_filter_change if filter_ok else None,
         "filter_change_due": state.filter_change_due if filter_ok else None,
         "entities": _select_entities(entities, _ROOM_OVERVIEW_ENTITY_KEYS),
-        "alerts": unit_alerts(hass, coordinator, room, lang, entities=entities),
+        "alerts": unit_alerts(
+            hass,
+            coordinator,
+            room,
+            lang,
+            entities=entities,
+            gateway_offline=gw_connected is False,
+        ),
     }
 
 

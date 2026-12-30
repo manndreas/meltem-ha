@@ -424,6 +424,7 @@
     "status_fans_stopped": "Der Wirkungsgrad ist nicht verfügbar, solange der Zu- oder Abluftlüfter steht.",
     "status_missing": "Warten auf aktuelle Temperatur- und Luftstromwerte.",
     "status_unavailable": "Gerät ist derzeit nicht verfügbar.",
+    "status_gateway_offline": "Das Meltem-Gateway ist derzeit getrennt.",
     "show_in_chart": "{unit} im Klimaverlauf anzeigen",
     "aria_temp_gain_open": "{label}: {value} – Details zu {entity} öffnen",
     "aria_schematic": "Wärmetauscher-Schema: Außenluft {outdoor} zu Zuluft {supply}, Abluft {extract} zu Fortluft {exhaust}, Wärmerückgewinnung {hrv}."
@@ -499,6 +500,8 @@
     "no_data": "Für diesen Zeitraum liegen noch keine Verlaufsdaten vor.",
     "no_metrics": "Keine aktivierten Verlaufssensoren für diese Auswahl gefunden.",
     "recorder_unavailable": "Der Home-Assistant-Recorder ist nicht verfügbar – Verlaufsdiagramme benötigen die Recorder-Integration.",
+    "live_paused": "Live pausiert",
+    "alert_gateway_offline": "Meltem-Gateway ist getrennt – aktuelle Messwerte pausieren.",
     "alert_unit_unavailable": "Das Gerät ist derzeit nicht verfügbar – aktuelle Messwerte pausieren.",
     "alert_house_unavailable": "Alle Geräte sind derzeit nicht verfügbar – aktuelle Messwerte pausieren.",
     "aria_plot": "{target} – Verlauf für {metric} über {range}. Werte mit den Pfeiltasten links und rechts ablesen.",
@@ -508,6 +511,7 @@
   "unit_settings_card": {
     "title": "Sensorregelung & Steuereingang",
     "unsupported_curves": "Automatische Feuchte- und CO₂-Regelkurven stehen bei -F-, -FC- und O/VOC-AUL-Geräten zur Verfügung.",
+    "gateway_offline": "Meltem-Gateway ist getrennt – Änderungen können erst nach Wiederverbindung gespeichert werden.",
     "unit_offline": "Gerät ist derzeit nicht erreichbar – Einstellungen können erst nach Wiederverbindung gespeichert werden.",
     "control_unavailable": "Regelungseinstellungen warten derzeit auf eine aktuelle Rückmeldung vom Gerät.",
     "manual_mode_hint": "Das Gerät läuft derzeit manuell – auf Sensorregelung wechseln, damit diese Kurven greifen.",
@@ -702,6 +706,7 @@
     "mode_humidity_control": "Feuchteregelung",
     "mode_co2_control": "CO₂-Regelung",
     "mode_automatic": "Auto",
+    "gateway_offline": "Meltem-Gateway ist getrennt – Änderungen am Zeitprogramm erfordern eine Verbindung.",
     "unit_offline": "Gerät ist derzeit nicht erreichbar – Änderungen am Zeitprogramm sind erst nach Wiederverbindung möglich.",
     "readonly_admin_hint": "Zum Bearbeiten von Schaltpunkten sind Administratorrechte erforderlich. Das Wochenzeitprogramm kann weiterhin ein- und ausgeschaltet werden."
   },
@@ -744,7 +749,8 @@
     "discard_unsaved_prompt": "Ungespeicherte Änderungen für {unit} verwerfen und zu {target} wechseln?",
     "discard_unsaved_confirm": "Verwerfen & wechseln",
     "selected_unit_hint": "Unten angezeigt: Einstellungen und Zeitprogramm für {unit}",
-    "row_select_aria": "{unit} auswählen, um Einstellungen und Zeitprogramm anzuzeigen"
+    "row_select_aria": "{unit} auswählen, um Einstellungen und Zeitprogramm anzuzeigen",
+    "gateway_offline_hint": "Meltem-Gateway ist getrennt – Synchronisieren und Angleichen erfordern eine Verbindung."
   },
   "filter_maintenance_card": {
     "title": "Filterwartung",

@@ -262,8 +262,11 @@ describe("MeltemClimateChartCard rendering & data loading", () => {
     await vi.waitFor(() => {
       expect(el.shadowRoot?.textContent).toContain("Recorder");
     });
-    // Unit unavailable alert banner is visible.
-    expect(el.shadowRoot?.querySelector(".mv-alert-row")).not.toBeNull();
+    // With header visible, offline renders a single compact header chip (no body alert row).
+    expect(el.shadowRoot?.querySelector(".mv-alert-row")).toBeNull();
+    expect(
+      el.shadowRoot?.querySelector(".mc-header-right .mv-chip.is-warn")?.textContent,
+    ).toContain("Live pausiert");
 
     // Generic error + retry button recovers to empty plot.
     mode = "ws_error";
@@ -613,5 +616,36 @@ describe("MeltemClimateChartCard rendering & data loading", () => {
     await raceEl.updateComplete;
     expect(raceEl.shadowRoot?.querySelector(".mc-tt-meta")?.textContent).toContain("28");
     expect(raceEl.shadowRoot?.querySelector(".mc-tt-meta")?.textContent).toContain("54");
+  });
+
+  it("renders muted Gateway offline header chip during gateway outage and falls back to inline alert when headerless", async () => {
+    const el = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { unit: "slave_2", show_header: true, language: "en" },
+      makeMockHass({
+        callWS: async (msg) => {
+          if (msg.type === "meltem_ventilation/climate_history_meta") {
+            return sampleMeta({ available: false, gateway_connected: false });
+          }
+          return {};
+        },
+      }),
+    );
+
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mc-header-right .mv-chip.is-muted")).not.toBeNull();
+    });
+    expect(
+      el.shadowRoot?.querySelector(".mc-header-right .mv-chip.is-muted")?.textContent,
+    ).toContain("Gateway offline");
+    expect(el.shadowRoot?.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    expect(el.shadowRoot?.querySelector(".mv-alert-row")).toBeNull();
+
+    // Headerless fallback shows gateway-offline alert.
+    el.setConfig({ unit: "slave_2", show_header: false, language: "en" });
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mv-alert-row-title")?.textContent).toContain(
+      "Meltem gateway is disconnected",
+    );
   });
 });

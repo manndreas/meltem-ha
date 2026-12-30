@@ -860,11 +860,19 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
 
     const showHeader = this._config.show_header !== false;
     const showUnitBadge = this._config.show_unit_badge !== false;
+    const gatewayOffline = data.gateway_connected === false;
     const badgeTone = computeHrvBadgeTone(data);
     const flowMode = computeHrvFlowMode(data);
     const { supply, extract } = schematicAirflows(data);
     const balancedFlow = flowMode === "balanced" ? supply : null;
-    const flowBadge = hrvFlowModeBadge(flowMode, labels, common, balancedFlow, common.m3h_unit);
+    const flowBadge = hrvFlowModeBadge(
+      flowMode,
+      labels,
+      common,
+      balancedFlow,
+      common.m3h_unit,
+      gatewayOffline,
+    );
     const showNodeFlow = flowMode !== "balanced";
     const supplyRate = flowPlaybackRate(supply, data.max_airflow);
     const extractRate = flowPlaybackRate(extract, data.max_airflow);
@@ -885,7 +893,13 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
     const isGoodHrv = eff !== null && Math.round(eff) >= 70;
     const hrvTip =
       eff === null
-        ? hrvExplanationText(data.heat_recovery_status, labels, common, data.available)
+        ? hrvExplanationText(
+            data.heat_recovery_status,
+            labels,
+            common,
+            data.available,
+            gatewayOffline,
+          )
         : "";
     const tempUnit = this._resolveTempUnit(entities);
     const ariaSchematic = buildSchematicAriaLabel(data, labels, lang, tempUnit);
@@ -922,8 +936,10 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
                 ? renderAlertRow({
                     severity: "error",
                     icon: "mdi:lan-disconnect",
-                    title: common.unavailable,
-                    detail: labels.status_unavailable,
+                    title: gatewayOffline ? common.gateway_offline : common.unavailable,
+                    detail: gatewayOffline
+                      ? labels.status_gateway_offline
+                      : labels.status_unavailable,
                   })
                 : nothing
             }

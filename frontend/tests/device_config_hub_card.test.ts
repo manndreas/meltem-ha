@@ -925,4 +925,62 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     expect(alignRoot.querySelector(".dc-status-live")?.textContent).toContain("Aligned 1 room");
     alignCard.remove();
   });
+
+  it("shows single Gateway offline header chip, disables sync/align actions, and keeps muted sync counts during gateway outage", async () => {
+    const { hass, push } = makeSubHass(
+      makeDeviceConfigHubPayload({
+        gateway_connected: false,
+        units: [
+          makeDeviceConfigHubUnit({
+            key: "slave_2",
+            name: "Living room",
+            available: false,
+            synced_tag_count: 20,
+            total_tag_count: 29,
+          }),
+          makeDeviceConfigHubUnit({
+            key: "slave_3",
+            name: "Bedroom",
+            available: false,
+            synced_tag_count: 0,
+            total_tag_count: 0,
+          }),
+        ],
+      }),
+    );
+    const el = mountHubCard({ show_header: true, language: "en" }, hass);
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mv-icon-badge.is-error")).not.toBeNull();
+    });
+    const root = el.shadowRoot!;
+    expect(root.querySelector(".mv-card-header .mv-chip.is-error")?.textContent).toContain(
+      "Gateway offline",
+    );
+    const syncBtn = root.querySelector<HTMLButtonElement>(".dc-sync-btn")!;
+    const alignBtn = root.querySelector<HTMLButtonElement>(".dc-align-toggle")!;
+    expect(syncBtn.disabled).toBe(true);
+    expect(alignBtn.disabled).toBe(true);
+    expect(syncBtn.getAttribute("title")).toContain("Meltem gateway is disconnected");
+    expect(alignBtn.getAttribute("title")).toContain("Meltem gateway is disconnected");
+    // No repeated red Unavailable chips per row; muted cached count or em-dash instead.
+    expect(root.querySelectorAll("tbody .mv-chip.is-error")).toHaveLength(0);
+    const syncCells = Array.from(root.querySelectorAll('td[data-label="Sync status"]'));
+    expect(syncCells[0]?.querySelector(".dc-cell-value.is-muted")?.textContent).toBe("20/29");
+    expect(syncCells[1]?.querySelector(".dc-cell-value.is-muted")?.textContent).toBe("—");
+
+    // When gateway is connected, an individual offline unit keeps its red Unavailable sync badge.
+    push(
+      makeDeviceConfigHubPayload({
+        gateway_connected: true,
+        units: [
+          makeDeviceConfigHubUnit({ key: "slave_2", name: "Living room", available: true }),
+          makeDeviceConfigHubUnit({ key: "slave_3", name: "Bedroom", available: false }),
+        ],
+      }),
+    );
+    await el.updateComplete;
+    expect(root.querySelector<HTMLButtonElement>(".dc-sync-btn")?.disabled).toBe(false);
+    expect(root.querySelectorAll("tbody .mv-chip.is-error")).toHaveLength(1);
+    expect(root.querySelector("tbody .mv-chip.is-error")?.textContent).toBe("Unavailable");
+  });
 });
