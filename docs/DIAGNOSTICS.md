@@ -63,7 +63,7 @@ other groups become stale after three times their normal interval. Read-only
 sensors and control-threshold numbers become unavailable when their own read
 group is stale or has failed three times in a row. Temperatures and the
 air-quality sensors have separate read groups, so a unit that refuses its
-humidity registers still shows its temperatures. Likewise, if an individual
+humidity readings still shows its temperatures. Likewise, if an individual
 temperature channel reports no reading (`NaN`) while at least one other
 temperature sensor on the unit reports a valid value, only that missing sensor
 shows `unknown` and the remaining temperature readings stay available. Fans,
@@ -79,39 +79,39 @@ Each Meltem unit provides these per-unit diagnostic entities:
 
 | Entity | Key / domain | Meaning | Enabled by default |
 | --- | --- | --- | --- |
-| Filter change due | `filter_change_due` (`binary_sensor`) | Unit reports its annual filter replacement interval (`41017`) is due | Yes |
-| Days until filter change | `days_until_filter_change` (`sensor`) | Remaining runtime days reported by the unit (`41027`) | Yes |
-| Filter check recommended | `filter_check_recommended` (`binary_sensor`) | Intermediate DIN 1946-6 / custom filter inspection reminder derived locally from `41027` with zero extra Modbus traffic | No |
-| Last filter change | `last_filter_change` (`sensor`, timestamp) | Timestamp of the most recent automatically detected filter reset (`41027`), persisted locally per unit | No |
+| Filter change due | `filter_change_due` (`binary_sensor`) | Unit reports its annual filter replacement interval is due | Yes |
+| Days until filter change | `days_until_filter_change` (`sensor`) | Remaining runtime days reported by the unit | Yes |
+| Filter check recommended | `filter_check_recommended` (`binary_sensor`) | Intermediate DIN 1946-6 / custom filter inspection reminder derived locally from **Days until filter change** with zero extra Modbus traffic | No |
+| Last filter change | `last_filter_change` (`sensor`, timestamp) | Timestamp of the most recent automatically detected filter reset, persisted locally per unit | No |
 | Data health | `data_health` (`binary_sensor`) | Reports stale read groups or recent failed, mismatched, or unconfirmed commands | Yes |
 | Reachable | `connectivity` (`binary_sensor`) | Unit availability based on recent successful unit responses | Yes |
 | Last successful update | `last_successful_update` (`sensor`, timestamp) | Latest successful supported read group answered by the unit itself | No |
 | Operating hours | `operating_hours` (`sensor`) | Total unit operating hours (`h`) | No |
 | Fan operating hours | `fan_motor_hours` (`sensor`) | Separate fan-motor operating hours counter (`h`) | No |
 | RF communication status | `rf_comm_status` (`binary_sensor`) | Unit RF communication status flag | No |
-| RF last-seen age | `rf_last_seen_age_seconds` (`sensor`) | Gateway-reported seconds since last RF reception (`401xx`) | No |
-| RF signal strength | `rf_signal_strength` (`sensor`) | Gateway-reported signed 16-bit RSSI (`401xx`, provisional `dBm`) | No |
-| Device fault | `device_fault` (`binary_sensor`) | Gateway-reported unit fault register (`40103`) | No |
-| Value error | `value_error_status` (`binary_sensor`) | Gateway-reported invalid-value flag (`40104`) | No |
+| RF last-seen age | `rf_last_seen_age_seconds` (`sensor`) | Gateway-reported seconds since last RF reception | No |
+| RF signal strength | `rf_signal_strength` (`sensor`) | Gateway-reported RSSI (provisional `dBm`) | No |
+| Device fault | `device_fault` (`binary_sensor`) | Gateway-reported unit fault flag | No |
+| Value error | `value_error_status` (`binary_sensor`) | Gateway-reported invalid-value flag | No |
 | Modbus slave ID | `modbus_slave_id` (`sensor`) | Configured Modbus address of the unit | No |
-| App setup code | `app_setup_code` (`sensor`) | One-shot read of the unit's R-code (`40000..40001`) | No |
+| App setup code | `app_setup_code` (`sensor`) | One-shot read of the unit's R-code | No |
 | Mold risk | `mold_risk` (`sensor`, `-F`/`-FC`/`O/VOC-AUL`) | Local orientation estimate (`low` / `elevated` / `high`) from extract air and optional surface temperature | No |
 
 **Filter change due**, **Days until filter change**, and **Data health** are
 enabled diagnostic entities by default. **Filter check recommended**
 (`filter_check_recommended`, `binary_sensor`, disabled by default) derives
-locally from `41027` with zero extra Modbus traffic and exposes `acknowledged`,
-`threshold_days`, and `heating_season_hint` as unrecorded attributes. **Last
-filter change** (`last_filter_change`, timestamp `sensor`, disabled by default)
-is persisted locally per unit across restarts (updated automatically when
-`41027` jumps upward by at least `30` days to at least `200` days, bounded to
-`<= 400` days, after a physical filter reset) and exposes
-`previous_remaining_days`, `new_remaining_days`, and `history_count` as
-unrecorded attributes. **Operating hours**, **RF communication
-status**, **Modbus slave ID**, and **Modbus endpoint** (on the gateway) remain
-disabled by default. **App setup code** is also
-disabled by default; enabling it reads the two identity registers `40000..40001`
-once for that entity load and exposes the R-code printed below the unit's
+locally from **Days until filter change** with zero extra Modbus traffic and
+exposes `acknowledged`, `threshold_days`, and `heating_season_hint` as
+unrecorded attributes. **Last filter change** (`last_filter_change`, timestamp
+`sensor`, disabled by default) is persisted locally per unit across restarts
+(updated automatically when **Days until filter change** jumps upward by at
+least `30` days to at least `200` days, bounded to `<= 400` days, after a
+physical filter reset) and exposes `previous_remaining_days`,
+`new_remaining_days`, and `history_count` as unrecorded attributes.
+**Operating hours**, **RF communication status**, **Modbus slave ID**, and
+**Modbus endpoint** (on the gateway) remain disabled by default. **App setup
+code** is also disabled by default; enabling it reads the unit's identity once
+for that entity load and exposes the R-code printed below the unit's
 DataMatrix. This is an app-setup identifier, not the manufacturer's serial
 number. It is not polled with room data. Firmware and hardware details are shown
 on the device card instead of as separate version sensors.
@@ -120,37 +120,35 @@ on the device card instead of as separate version sensors.
 also disabled by default. Device operating hours and fan operating hours are
 separate counters, both in hours. RF last-seen age reports the gateway's age
 value in seconds since the last RF reception, sampled about once a minute; it is
-not extrapolated locally. RF signal strength (RSSI) is decoded as a signed
-16-bit value. Its displayed unit **dBm is provisional**: the upstream register
-map specifies the signed encoding but does not establish the physical unit for
-this register. See the [hardware observations](dev/MELTEM.md) for the measured
-values.
+not extrapolated locally. RF signal strength (RSSI) displays a provisional
+**dBm** unit: upstream documentation specifies the signed encoding but does not
+establish the exact physical unit. See the [hardware observations](dev/MELTEM.md)
+for the measured values and raw Modbus register map.
 
-The gateway's combined `40100..40101` RF link block is polled once per minute
-per unit alongside status flags so powered-off or out-of-range units are
-detected even while the gateway keeps answering from cache: **Data health**
-warns after **10 minutes** without a radio frame (`40100 > 600 s`), and the
-unit's measurements and controls become **unavailable** once the gateway sets
-`40101 = 1` after **30 minutes** (matching the official Meltem app). Both
-**RF communication status** and **RF last-seen age** entities remain disabled
-by default to avoid unnecessary recorder writes.
+The gateway's RF link status is polled once per minute per unit alongside
+status flags so powered-off or out-of-range units are detected even while the
+gateway keeps answering from cache: **Data health** warns after **10 minutes**
+without a radio frame, and the unit's measurements and controls become
+**unavailable** once the gateway reports RF communication loss after **30
+minutes** (matching the official Meltem app). Both **RF communication status**
+and **RF last-seen age** entities remain disabled by default to avoid
+unnecessary recorder writes.
 
 The remaining five disabled-by-default room diagnostic and operating-hour
 entities (**RF signal strength**, **Device fault**, **Value error**,
-**Operating hours**, and **Fan operating hours**) use separate register reads
-and read-health groups; an unsupported diagnostic does not invalidate the
-existing measurements or controls. **They are polled strictly on demand while
-enabled in Home Assistant:** leaving them disabled skips their register reads
-completely (saving 18 requests/min and 12 requests/hr on a 6-unit installation
-while still reading `error_status`, `frost_protection_active`, `40100..40101`
-RF link health, and firmware version `40004` normally). Enabling one triggers a
-targeted refresh; disabling it stops those reads and clears its cached value
-and read health. Because `401xx` RF diagnostics (**RF communication status**,
-**RF last-seen age**, **RF signal strength**, **Device fault**, and **Value
-error**) are served directly by the gateway, they stay available during a unit
-RF outage as long as the gateway keeps returning fresh reads for them;
-**Modbus slave ID** and **App setup code** likewise stay available as static or
-one-shot diagnostics.
+**Operating hours**, and **Fan operating hours**) use separate reads and
+read-health groups; an unsupported diagnostic does not invalidate the existing
+measurements or controls. **They are polled strictly on demand while enabled in
+Home Assistant:** leaving them disabled skips their reads completely (saving 18
+requests/min and 12 requests/hr on a 6-unit installation while still reading
+device error, frost protection, RF link health, and firmware version normally).
+Enabling one triggers a targeted refresh; disabling it stops those reads and
+clears its cached value and read health. Because gateway-side RF diagnostics
+(**RF communication status**, **RF last-seen age**, **RF signal strength**,
+**Device fault**, and **Value error**) are served directly by the gateway, they
+stay available during a unit RF outage as long as the gateway keeps returning
+fresh reads for them; **Modbus slave ID** and **App setup code** likewise stay
+available as static or one-shot diagnostics.
 
 **External control input level**, **External control input switch-on delay**,
 and **External control input run-on time** are configurable `number` entities
@@ -160,53 +158,48 @@ similar accessory; an active input takes priority over Modbus commands. These
 entities read and write the configured parameters, **not** whether the input is
 currently active, and they do not switch the input itself.
 
-The entities are disabled by default; enabling one reads only its own documented
-register (`42007`, `42008`, or `42009`), approximately once per hour, and
-writing a value normalizes it to the manufacturer step (`10 %` for the level,
-`1 min` for delays) and reads back the stored register. Disabling
-it stops those reads. The level is shown in percent and the delays in minutes;
-values outside the manufacturer register ranges are rejected. A failed or
-unsupported read does not make the room or other entities unavailable. A
-failed read is retried after one minute, then after two, four, and so on, up to
-the hourly interval; units answered these registers with a temporary refusal
-while their radio link was starting. A cached value expires after three hours
-without a successful read. Do not
-connect an HA GPIO or relay directly to the unit's mains-voltage input; wiring
-and compatible accessories must follow the unit manual and be handled by a
-qualified installer.
+The entities are disabled by default; enabling one polls only that setting
+approximately once per hour, and writing a value normalizes it to the
+manufacturer step (`10 %` for the level, `1 min` for delays) and reads back the
+stored value. Disabling it stops those reads. The level is shown in percent and
+the delays in minutes; values outside the supported ranges are rejected. A
+failed or unsupported read does not make the room or other entities
+unavailable. A failed read is retried after one minute, then after two, four,
+and so on, up to the hourly interval; units occasionally refused these reads
+temporarily while their radio link was starting. A cached value expires after
+three hours without a successful read. Do not connect an HA GPIO or relay
+directly to the unit's mains-voltage input; wiring and compatible accessories
+must follow the unit manual and be handled by a qualified installer.
 
 The `-FC` profiles provide extract-air CO2 and the `O/VOC-AUL` profile also
 supply-air VOC. Both use ppm and the Home Assistant CO2 or VOC device class,
 and are enabled by default on the profiles that carry the sensor. The
-`O/VOC-AUL` profile additionally offers **Supply air CO2** (`41012`) and
-**Extract air VOC** (`41008`). Only the Meltem app's register map describes
-these two registers, and no unit has yet reported a value there, so both
-sensors are disabled by default and never raise a repair issue. They come from
-the same request as the other air-quality values and add no Modbus reads.
-`32767` is reported as unknown; other values outside the same plausible range
-used for the corresponding existing sensor are rejected.
+`O/VOC-AUL` profile additionally offers **Supply air CO2** and **Extract air
+VOC**. Only the Meltem app documentation lists these two sensors, and no unit
+has yet reported a value for them, so both sensors are disabled by default and
+never raise a repair issue. They come from the same request as the other
+air-quality values and add no Modbus reads. Unset or out-of-range values are
+reported as unknown.
 
-**Device fault** (`40103`) and **Value error** (`40104`) are disabled by
-default. They use the upstream Airios interpretation: fault status is off for
-`0`, on for nonzero values except `0xFFFF`, and unknown for `0xFFFF`. Value
-error is off for `0`, on for `1`, and unknown for other values. A later unknown
-value clears the previous binary state instead of retaining a healthy value.
-Device fault is distinct from the existing **Device error** (`41016`);
-it is not specifically labelled as a fan failure. The Meltem app calls
-`40103` "Device Fault" and asks to restart the unit and to contact Meltem if
-either register reports `1`. Value error indicates one or more invalid values,
-not which sensor failed. These meanings have not been independently confirmed
-by inducing faults on Meltem hardware.
+**Device fault** and **Value error** are disabled by default. An unknown
+reading clears the previous binary state instead of retaining a healthy value.
+**Device fault** is distinct from the existing **Device error** sensor; it is
+not specifically labelled as a fan failure. The Meltem app calls it "Device
+Fault" and advises restarting the unit and contacting Meltem if either fault
+flag is active. **Value error** indicates one or more invalid values, not which
+sensor failed. These meanings have not been independently confirmed by inducing
+faults on Meltem hardware (see [hardware observations](dev/MELTEM.md) for raw
+register details).
 
 Each unit also provides **Reachable**, enabled by default, and an optional
 **Last successful update** timestamp. These diagnostics remain visible during
 an outage and refresh locally every 10 seconds without extra Modbus requests.
-**Reachable** is unknown before the
-first read attempt, then follows the unit availability rules above. **Last
-successful update** is the latest successful supported read group answered by
-that unit itself (excluding bridge-local `401xx` RF diagnostics), not the time
-another unit was polled. It stays at the last successful
-time during an outage; it does not promise that every group is current.
+**Reachable** is unknown before the first read attempt, then follows the unit
+availability rules above. **Last successful update** is the latest successful
+supported read group answered by that unit itself (excluding gateway-local RF
+diagnostics), not the time another unit was polled. It stays at the last
+successful time during an outage; it does not promise that every group is
+current.
 
 **Data health** stays available even when a unit or individual read group is
 unavailable. It turns on when a read group is stale (three consecutive failed
@@ -238,37 +231,37 @@ transport error messages) and R-codes, including R-codes in legacy unit
 previews and error messages; the diagnostics download also redacts
 `surface_temperature_entities` in `entry.options` so external room sensor
 entity IDs are never exported. Raw user pairing input strings, gateway MAC
-addresses, and cloud credential registers (`41030..41098`, permanently blocked
-from all Modbus reads and writes) are never exported in logs, WebSocket
-snapshots, or diagnostics downloads. This does not change the saved
-configuration, device registry, or optional app setup code entity. Review any
-download before sharing it because other contextual data, such as unit names,
-may still be present.
+addresses, and gateway cloud credentials (permanently blocked from all Modbus
+reads and writes) are never exported in logs, WebSocket snapshots, or
+diagnostics downloads. This does not change the saved configuration, device
+registry, or optional app setup code entity. Review any download before sharing
+it because other contextual data, such as unit names, may still be present.
 
 The download lists every unit under `entry.units` with its stored address,
 profile, and identity. Under `coordinator`, `next_poll_delay_seconds` is the
 time the scheduler waits after its current tick, `poll_scheduled` shows that
 the next tick is planned, and `write_confirmations` lists recent command
-outcomes per unit. It also includes zero-latency (`0 ms`) cached hardware and
-commissioning diagnostics:
+outcomes per unit. It also includes cached hardware and commissioning
+diagnostics from memory so diagnostics downloads complete immediately without
+extra Modbus traffic:
 
 - `coordinator.gateway_identity`: cached read-only gateway identity
   (`model_id`, `product_id`, `sw_version`, `hw_version`, `sw_build_date`, and
   `oem_number`), omitting raw MAC addresses.
-- `coordinator.gateway_clock`: cached `41015..41022` gateway clock registers
+- `coordinator.gateway_clock`: cached gateway clock and timezone fields
   (`utc_timestamp`, `local_timestamp`, `uptime_seconds`, `dst_type`,
   `tz_offset_minutes`) together with a live timezone/drift `evaluation`
   (`state`: `synced` / `no_ntp` / `tz_mismatch` / `clock_drift`,
   `drift_seconds`, `expected_dst_type`, `expected_tz_offset_minutes`,
   `observed_offset_minutes`, `dst_rule_supported`).
-- `coordinator.unit_diagnostics`: per-unit cached `software_build_date`
-  (`40009..40010`) and read-only `available_internal_sensors` (`Tag 33`,
-  formatted as `{raw, bitmask, set_bits}` and populated lazily during paced
-  Tier-2 trickle so diagnostics export adds `0 ms` of Modbus latency).
+- `coordinator.unit_diagnostics`: per-unit cached `software_build_date` and
+  read-only `available_internal_sensors` (formatted as
+  `{raw, bitmask, set_bits}` and populated lazily in the background during idle
+  bus intervals so diagnostics downloads add no extra Modbus traffic).
 
-Each room state also includes the last raw mode-status registers
-`41100..41102` (and `41103..41106` when present), before mode decoding, without
-adding extra register reads during polling. Their `fresh` flag distinguishes a
+Each room state also includes the last raw mode-status values before mode
+decoding, without adding extra reads during polling (see
+[hardware observations](dev/MELTEM.md) for the underlying register map). Their `fresh` flag distinguishes a
 current successful mode read from retained older values; the accompanying
 flow-control read health records its last successful time. Generating the
 download itself also performs one live gateway unit-list scan for
@@ -302,12 +295,12 @@ redacted diagnostic metadata:
   and — when available — a compact summary of the latest per-unit self-test
 
 Hosts, ports, serial device paths, app setup codes (R-codes), custom room or
-unit names, gateway MAC addresses, and gateway credentials or cloud registers
-are strictly omitted and scrubbed from error snippets, and the encoded URL is
-capped at 4096 characters. Review the prefilled report before submitting and
-attach the full Diagnostics download (**Settings** → **Devices & services** →
-**Meltem Modbus** → **Download diagnostics**) whenever detailed register or
-timing context is helpful.
+unit names, gateway MAC addresses, and gateway credentials are strictly omitted
+and scrubbed from error snippets, and the encoded URL is capped at 4096
+characters. Review the prefilled report before submitting and attach the full
+Diagnostics download (**Settings** → **Devices & services** → **Meltem Modbus**
+→ **Download diagnostics**) whenever detailed diagnostic or timing context is
+helpful.
 
 ### Per-unit self-test
 
@@ -417,8 +410,8 @@ when the latest coordinator update failed.
 
 **Modbus connection** detects recent gateway responses, not whether every unit behind
 it is reachable. On an empty gateway with `0` configured units, a lightweight
-`20 s` liveness heartbeat (`43901`, paused during active pairing) keeps
-**Modbus connection** steadily `on` while no room polls are scheduled. A valid
+`20 s` liveness heartbeat (paused during active pairing) keeps **Modbus
+connection** steadily `on` while no room polls are scheduled. A valid
 Modbus error response also proves that the link answered. Behind a separate
 Modbus TCP/MBAP bridge, the bridge itself usually sends the error responses
 `0x0A` or `0x0B` when it cannot reach the gateway, so **Modbus connection** can
@@ -482,8 +475,8 @@ window resets on integration reload and is bounded to 10,000 attempts.
 
 ### Connected device count
 
-**Connected device count** reads gateway register `43901` on address `1` about
-every 60 seconds while enabled. It counts devices registered with the gateway,
+**Connected device count** reads the gateway's paired-device count about every
+60 seconds while enabled. It counts devices registered with the gateway,
 including ones not configured in Home Assistant. It is not an instantaneous
 count of reachable RF devices and does not indicate individual room health.
 Zero is a valid count.
@@ -496,37 +489,35 @@ failure does not make room entities unavailable.
 
 ### Gateway RF statistics
 
-Enabling any of the four RF statistics entities adds one shared read of
-`42100..42105` on gateway address `1` about every 60 seconds. Disabling the
-last enabled entity stops these reads. The read shares the gateway lock and
-request-rate cap and cannot make room entities unavailable. A read failure
-preserves the previous observation until it expires after more than 180
-seconds without a successful RF statistics read.
+Enabling any of the four RF statistics entities adds one shared gateway
+RF-statistics read about every 60 seconds. Disabling the last enabled entity
+stops these reads. The read shares the gateway lock and request-rate cap and
+cannot make room entities unavailable. A read failure preserves the previous
+observation until it expires after more than 180 seconds without a successful
+RF statistics read.
 
-The sent-message counts are unsigned 16-bit hourly buckets, not lifetime
-counters or counts of Home Assistant Modbus requests. Both use `measurement`,
-not `total_increasing`; the previous-hour bucket can fall as well as rise.
-The exact bucket-rollover timing has not been isolated on Meltem hardware.
+The sent-message counts are hourly buckets, not lifetime counters or counts of
+Home Assistant Modbus requests. Both use `measurement`, not `total_increasing`;
+the previous-hour bucket can fall as well as rise. The exact bucket-rollover
+timing has not been isolated on Meltem hardware.
 
-RF load uses low-word-first Float32 values displayed directly as percentages,
-following pyairios without multiplying by 100. Two decimal places keep small
-loads visible. Non-finite or out-of-range percentages become unavailable
-without invalidating the counters or the other load value. The physical
-percentage calibration has not been independently verified for this Meltem
-gateway. Additional temperature/mode register reads correlated with more RF
+RF load values are displayed directly as percentages with two decimal places so
+small loads stay visible. Non-finite or out-of-range percentages become
+unavailable without invalidating the counters or the other load value. The
+physical percentage calibration has not been independently verified for this
+Meltem gateway. Additional temperature and mode reads correlated with more RF
 traffic in the live tests, whereas repeated airflow-only reads did not reliably
 do so. These values do not prove that every room measurement is fresh; see the
 [hardware observations](dev/MELTEM.md).
 
 ### Gateway uptime
 
-Enabling **Uptime** adds one read of registers `41019..41020` on gateway address
-`1` about every 60 seconds. The 32-bit register value is in seconds, with the
-low word at `41019`, and the entity displays it in days with one decimal place.
-The read shares the gateway lock and read-rate limit; scheduling,
-retries, or backoff may delay it. Disabling the entity stops these reads, and an
-uptime failure does not make room data unavailable. After more than 180 seconds
-without a successful uptime read the sensor becomes unavailable.
+Enabling **Uptime** adds one gateway uptime read about every 60 seconds and
+displays the gateway's uptime in days with one decimal place. The read shares
+the gateway lock and read-rate limit; scheduling, retries, or backoff may delay
+it. Disabling the entity stops these reads, and an uptime failure does not make
+room data unavailable. After more than 180 seconds without a successful uptime
+read the sensor becomes unavailable.
 
 The sensor reports the gateway's uptime value without local extrapolation. It
 is deliberately disabled by default and uses a measurement state class, not
@@ -534,19 +525,19 @@ is deliberately disabled by default and uses a measurement state class, not
 
 ### Gateway UTC clock
 
-Enabling **UTC clock** adds one read of registers `41015..41016` on gateway
-address `1` about every 60 seconds. The value is a low-word-first 32-bit UTC
-Unix timestamp, exposed as a normal Home Assistant timestamp. Home Assistant
-displays it in the user's time zone; no separate gateway local-time sensor is
-created. It reports the sampled gateway time, not the computer's current time,
-and does not advance locally between reads.
+Enabling **UTC clock** adds one gateway clock read about every 60 seconds,
+exposed as a normal Home Assistant timestamp (see
+[hardware observations](dev/MELTEM.md) for the raw register map). Home
+Assistant displays it in the user's time zone; no separate gateway local-time
+sensor is created. It reports the sampled gateway time, not the computer's
+current time, and does not advance locally between reads.
 
 The clock is disabled by default, shares the gateway lock and read-rate limit,
 and is independent of uptime and room polling. Disabling the entity stops its
 reads. A failed read preserves the last observation until it becomes unavailable
 after more than 180 seconds without a successful clock read. It cannot make
-room entities unavailable. The unset timestamp `0` (`1970-01-01 UTC`) and the
-upstream unknown value `0xFFFFFFFF` are rejected.
+room entities unavailable. Unset or unknown gateway timestamps are rejected and
+reported as `unknown`.
 
 ### Cumulative communication counters
 
@@ -591,7 +582,7 @@ valid link response; it does not mean the physical gateway rebooted.
 | Symptom | Likely cause | Action |
 | --- | --- | --- |
 | Gateway reports `0` units during setup or rescan | Brand-new/empty gateway, or units not yet paired | Complete the Day-1 empty-gateway setup and pair units locally via **System → Gateway management & unit pairing → + Pair first unit** or **Add unit → Pair new ventilation unit**; if the gateway itself does not answer, verify power, a data-capable USB cable, or TCP bridge settings (`5020` for RTU over TCP, `502` for MBAP). |
-| Gateway clock shows `No NTP`, `Timezone mismatch`, or `Clock drift` | Gateway lacks Ethernet/LAN NTP access (`UTC_TIME` `41015..41016` is read-only over USB Modbus) or its timezone/DST registers (`41021`/`41022`) do not match Home Assistant | Click **Sync timezone** under **System → Gateway management & unit pairing** (or call `meltem_ventilation.sync_gateway_time_settings`) for timezone/DST mismatches; for `No NTP` or `Clock drift` on air-gapped LANs, provide a local NTP server (e.g. via router DHCP Option 42). |
+| Gateway clock shows `No NTP`, `Timezone mismatch`, or `Clock drift` | Gateway lacks Ethernet/LAN NTP access (the gateway UTC clock is read-only over USB Modbus) or its timezone/DST settings do not match Home Assistant | Click **Sync timezone** under **System → Gateway management & unit pairing** (or call `meltem_ventilation.sync_gateway_time_settings`) for timezone/DST mismatches; for `No NTP` or `Clock drift` on air-gapped LANs, provide a local NTP server (e.g. via router DHCP Option 42). |
 | Entities populate gradually over 60–90 s after startup | Normal staggered polling under the shared request-rate cap (`4 req/s` default) protecting the 868.3 MHz radio bus | Wait for initial groups (airflow → status → temperatures → filter/settings) to complete; avoid raising `max_requests_per_second` if retries or timeouts appear. |
 | A single unit is unavailable / **Reachable** is `off` | Unit powered off, RF link dropout, or `>= 3` failed read jobs / `> 120 s` without a unit reply | Check unit power and radio range, inspect **Data health** attributes and **Last read error per unit** in System Information; see [A single unit is unavailable](#a-single-unit-is-unavailable). |
 | **Modbus connection** stays `on` while all units are unavailable | Separate Modbus TCP (MBAP) bridge answers with gateway exceptions `0x0A` / `0x0B` while the gateway or RF bus is unreachable | Check the bridge-to-gateway serial link and set the bridge timeout to ~1 s; see [Modbus TCP through a separate bridge](#modbus-tcp-through-a-separate-bridge). |

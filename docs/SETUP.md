@@ -92,24 +92,23 @@ Both paths support:
   populate full airflow and sensor telemetry within `60–75 s` after binding.
 
 > [!NOTE]
-> **Air-gapped LANs and local NTP for weekly schedules:** On `M-WRG-GW`
-> (`BRDG-02EM23`), the gateway's UTC clock (`41015..41016`) is read-only over
-> USB Modbus and is populated via Ethernet NTP, whereas timezone offset and EU
-> daylight-saving settings (`41021`/`41022`) are synced locally from Home
-> Assistant via **System → Gateway management & unit pairing → Sync timezone**
-> or `meltem_ventilation.sync_gateway_time_settings`. If your gateway runs on a
-> completely air-gapped LAN without internet access and you use on-device
-> weekly schedules, provide a local NTP server on that LAN (for example via
-> router DHCP Option 42) so the gateway clock stays synced.
+> **Air-gapped LANs and local NTP for weekly schedules:** On `M-WRG-GW`,
+> the gateway's UTC clock is read-only over USB Modbus and is populated via
+> Ethernet NTP, whereas timezone offset and EU daylight-saving rules are synced
+> locally from Home Assistant via **System → Gateway management & unit pairing →
+> Sync timezone** or `meltem_ventilation.sync_gateway_time_settings`. If your
+> gateway runs on a completely air-gapped LAN without internet access and you
+> use on-device weekly schedules, provide a local NTP server on that LAN (for
+> example via router DHCP Option 42) so the gateway clock stays synced.
 
 ### Unbinding a unit
 
 To remove a unit from both the gateway's radio binding table and Home
 Assistant, open **Meltem → System**, expand the unit under **System Health**,
 and choose **Unbind from gateway…** (admin-only, confirmation dialog). Unbinding
-frees the gateway slot (`43399`), removes the Home Assistant unit subentry,
-prunes its local filter-maintenance and building-physics options, and clears
-cached Home Assistant device names if that gateway slot is reused later.
+frees the gateway slot, removes the Home Assistant unit subentry, prunes its
+local filter-maintenance and building-physics options, and clears cached Home
+Assistant device names if that gateway slot is reused later.
 *(Deleting a unit subentry directly under Settings removes it only from Home
 Assistant without unbinding it from the gateway.)*
 
