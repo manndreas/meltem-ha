@@ -10,10 +10,12 @@ import { commands, page } from "vitest/browser";
 import { MeltemClimateChartCard } from "../../src/cards/climate_chart/climate-chart-card.ts";
 import { MeltemClimateMatrixCard } from "../../src/cards/climate_matrix/climate-matrix-card.ts";
 import { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cross-vent-card.ts";
+import { MeltemDeviceConfigHubCard } from "../../src/cards/device_config_hub/device-config-hub-card.ts";
 import { MeltemFilterMaintenanceCard } from "../../src/cards/filters/filter-maintenance-card.ts";
 import { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
 import { MeltemHeatRecoveryCard } from "../../src/cards/hrv/hrv-card.ts";
 import { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
+import { MeltemScheduleCard } from "../../src/cards/schedule/schedule-card.ts";
 import { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
 import { MeltemUnitSettingsCard } from "../../src/cards/unit_settings/unit-settings-card.ts";
 import type {
@@ -69,6 +71,8 @@ const BROWSER_CARD_REGISTRY = {
   "mv-browser-climate-chart-card": MeltemClimateChartCard,
   "mv-browser-climate-matrix-card": MeltemClimateMatrixCard,
   "mv-browser-unit-settings-card": MeltemUnitSettingsCard,
+  "mv-browser-schedule-card": MeltemScheduleCard,
+  "mv-browser-device-config-hub-card": MeltemDeviceConfigHubCard,
   "mv-browser-filter-maintenance-card": MeltemFilterMaintenanceCard,
   "mv-browser-system-health-card": MeltemSystemHealthCard,
 } as const;

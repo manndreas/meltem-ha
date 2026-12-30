@@ -685,6 +685,74 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     min-width: 0;
   }
 
+  .sh-device-config-link {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 12px;
+    border-radius: var(--mv-radius-l);
+    background: var(--mv-surface-tonal);
+    color: var(--primary-text-color, #212121);
+    text-decoration: none;
+    font-size: var(--mv-font-s);
+    font-weight: 600;
+    line-height: var(--mv-lh-tight);
+    transition: background-color var(--mv-dur-fast) var(--mv-ease-standard);
+  }
+
+  .sh-device-config-link:hover {
+    background: var(--mv-surface-tonal-hover);
+  }
+
+  .sh-device-config-link:focus-visible {
+    outline: var(--mv-focus-ring);
+    outline-offset: 2px;
+  }
+
+  .sh-device-config-main {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .sh-device-config-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: var(--mv-radius-pill);
+    background: var(--mv-active-fill);
+    color: var(--mv-primary-accent);
+    --mdc-icon-size: 18px;
+    line-height: 1;
+    flex-shrink: 0;
+  }
+
+  .sh-device-config-label {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .sh-device-config-chevron {
+    color: var(--mv-subtle-muted);
+    flex-shrink: 0;
+  }
+
+  .sh-device-config-link:hover .sh-device-config-chevron {
+    opacity: 1;
+    color: var(--mv-primary-accent);
+  }
+
+  :host(:dir(rtl)) .sh-device-config-chevron {
+    transform: scaleX(-1);
+  }
+
   .sh-links-footer {
     display: flex;
     flex-wrap: wrap;
@@ -737,7 +805,9 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     .sh-group-row,
     .sh-write-row,
     .sh-disclosure,
-    .sh-selftest-unit {
+    .sh-selftest-unit,
+    .sh-device-config-link,
+    .sh-device-config-badge {
       border: 1px solid CanvasText;
     }
 
@@ -750,7 +820,8 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
 
   @media (prefers-reduced-motion: reduce) {
     .sh-chevron,
-    .sh-unit-summary {
+    .sh-unit-summary,
+    .sh-device-config-link {
       transition: none;
     }
 

@@ -121,6 +121,10 @@ const _COMMON_LABELS: FieldTextMap = Object.freeze({
     en: "Enable room view links",
     de: "Links zu Raumansichten aktivieren",
   },
+  sync_selected_unit: {
+    en: "Sync selected unit with hub card",
+    de: "Ausgewähltes Gerät mit Übersichtskarte synchronisieren",
+  },
 });
 
 const _COMMON_HELPERS: FieldTextMap = Object.freeze({
@@ -135,6 +139,10 @@ const _COMMON_HELPERS: FieldTextMap = Object.freeze({
   room_navigation_enabled: {
     en: "Links open room subviews on the Meltem dashboard. Disable on standalone dashboards to open entity details instead.",
     de: "Verknüpft mit Raumansichten im Meltem-Dashboard. Auf eigenen Dashboards deaktivieren, um stattdessen Entitätsdetails zu öffnen.",
+  },
+  sync_selected_unit: {
+    en: "Follow unit selections broadcast by a Device Config Hub card on the same view.",
+    de: "Übernimmt Geräteauswahlen einer Konfigurations-Übersichtskarte auf derselben Ansicht.",
   },
 });
 
@@ -650,22 +658,54 @@ export const CARD_METAS = Object.freeze([
         en: "Expand control curves by default",
         de: "Regelkurven standardmäßig aufklappen",
       },
-      sync_selected_unit: {
-        en: "Sync selected unit with hub card",
-        de: "Ausgewähltes Gerät mit Übersichtskarte synchronisieren",
-      },
     },
     helpers: {
       default_expand_curves: {
         en: "Keep humidity and CO₂ control curves expanded on load instead of starting collapsed.",
         de: "Feuchte- und CO₂-Regelkurven beim Laden aufgeklappt statt eingeklappt anzeigen.",
       },
-      sync_selected_unit: {
-        en: "Follow unit selections broadcast by a Device Config Hub card on the same view.",
-        de: "Übernimmt Geräteauswahlen einer Konfigurations-Übersichtskarte auf derselben Ansicht.",
-      },
     },
     cardSize: (config) => (config?.default_expand_curves === true ? 6 : 5),
+  }),
+  _defineCardMeta({
+    tagName: "meltem-schedule-card",
+    name: {
+      en: "Meltem Weekly Schedule",
+      de: "Meltem Wochenzeitprogramm",
+    },
+    description: {
+      en: "Unified 24-hour weekly timeline to view, add, edit, delete, and copy on-device ventilation switchpoints.",
+      de: "Einheitliche 24-Stunden-Wochenzeitleiste zum Anzeigen, Bearbeiten, Löschen und Kopieren geräteinterner Schaltpunkte.",
+    },
+    stubDefaults: {
+      show_header: true,
+      show_unit_badge: true,
+    },
+    schema: () => [
+      _unitField(),
+      _entityField(),
+      _boolField("show_header"),
+      _boolField("show_unit_badge"),
+      _boolField("show_profile_badge"),
+      _boolField("sync_selected_unit"),
+    ],
+    cardSize: 5,
+  }),
+  _defineCardMeta({
+    tagName: "meltem-device-config-hub-card",
+    name: {
+      en: "Meltem Device Config Hub",
+      de: "Meltem Geräte-Konfigurationsübersicht",
+    },
+    description: {
+      en: "Whole-house comparison matrix for persistent device settings and weekly schedules with cross-room difference highlighting, sync-all, and reference-unit alignment.",
+      de: "Hausweite Vergleichstabelle für Geräteeinstellungen und Wochenzeitprogramme mit Abweichungsmarkierung, Komplett-Synchronisierung und Referenz-Angleichung.",
+    },
+    stubDefaults: {
+      show_header: true,
+    },
+    schema: () => [_boolField("show_header"), _boolField("room_navigation_enabled")],
+    cardSize: 5,
   }),
   _defineCardMeta({
     tagName: "meltem-filter-maintenance-card",
@@ -701,12 +741,17 @@ export const CARD_METAS = Object.freeze([
       _boolField("show_header"),
       _boolField("default_expand_diagnostics"),
       _boolField("room_navigation_enabled"),
+      _textField("device_config_path"),
       _boolField("show_support_links"),
     ],
     labels: {
       default_expand_diagnostics: {
         en: "Expand cumulative diagnostics by default",
         de: "Kumulative Diagnosezähler standardmäßig aufklappen",
+      },
+      device_config_path: {
+        en: "Device settings view path (optional)",
+        de: "Pfad zu Geräteeinstellungen (optional)",
       },
       show_support_links: {
         en: "Show project support links",
@@ -717,6 +762,10 @@ export const CARD_METAS = Object.freeze([
       default_expand_diagnostics: {
         en: "Expand the cumulative diagnostics section on load (requires enabled gateway counter entities).",
         de: "Kumulative Diagnosezähler beim Laden aufklappen (erfordert aktivierte Gateway-Zähler-Entitäten).",
+      },
+      device_config_path: {
+        en: "Optional view path (e.g. device-config) for the Device settings & schedules shortcut.",
+        de: "Optionaler Ansichtspfad (z.\u00a0B. device-config) für den Direktlink zu Geräteeinstellungen & Zeitprogrammen.",
       },
       show_support_links: {
         en: "Display optional links to support Meltem Modbus development in the card footer.",

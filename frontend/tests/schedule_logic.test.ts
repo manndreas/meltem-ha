@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { cardMeta } from "../src/cards/meta.ts";
 import {
   buildDayAccessibleSummary,
   buildDayTimelineSegments,
@@ -17,7 +18,6 @@ import {
   normalizeWeekday,
   parseScheduleTime,
   pointsForDay,
-  SCHEDULE_CARD_META,
   scheduleModeLabelKey,
   scheduleModeTone,
   snapScheduleAirflow,
@@ -420,25 +420,24 @@ describe("schedule-logic pure helpers", () => {
       language: "en",
     });
 
-    expect(SCHEDULE_CARD_META.stubConfig()).toMatchObject({
+    const scheduleMeta = cardMeta("meltem-schedule-card");
+    expect(scheduleMeta.stubConfig()).toMatchObject({
       type: "custom:meltem-schedule-card",
       show_header: true,
     });
-    expect(SCHEDULE_CARD_META.configForm().schema.length).toBeGreaterThan(0);
-    expect(SCHEDULE_CARD_META.cardName?.("de")).toContain("Wochenzeitprogramm");
-    expect(SCHEDULE_CARD_META.cardName?.("en")).toContain("Weekly Schedule");
-    expect(SCHEDULE_CARD_META.cardName?.()).toBeTruthy();
-    expect(SCHEDULE_CARD_META.card.name).toBeTruthy();
-    expect(SCHEDULE_CARD_META.card.description).toBeTruthy();
-    expect(SCHEDULE_CARD_META.configForm().computeLabel?.({ name: "unit" })).toBeTruthy();
+    expect(scheduleMeta.configForm().schema.length).toBeGreaterThan(0);
+    expect(scheduleMeta.cardName?.("de")).toContain("Wochenzeitprogramm");
+    expect(scheduleMeta.cardName?.("en")).toContain("Weekly Schedule");
+    expect(scheduleMeta.cardName?.()).toBeTruthy();
+    expect(scheduleMeta.card.name).toBeTruthy();
+    expect(scheduleMeta.card.description).toBeTruthy();
+    expect(scheduleMeta.configForm().computeLabel?.({ name: "unit" })).toBeTruthy();
     const prevLang = document.documentElement.lang;
     document.documentElement.lang = "de";
     try {
-      expect(SCHEDULE_CARD_META.card.name).toContain("Wochenzeitprogramm");
-      expect(SCHEDULE_CARD_META.card.description).toContain("24-Stunden");
-      expect(SCHEDULE_CARD_META.configForm().computeLabel?.({ name: "unit" })).toContain(
-        "Lüftungsgerät",
-      );
+      expect(scheduleMeta.card.name).toContain("Wochenzeitprogramm");
+      expect(scheduleMeta.card.description).toContain("24-Stunden");
+      expect(scheduleMeta.configForm().computeLabel?.({ name: "unit" })).toContain("Lüftungsgerät");
     } finally {
       document.documentElement.lang = prevLang;
     }
@@ -446,6 +445,7 @@ describe("schedule-logic pure helpers", () => {
 
   it("handles prototype-pollution keys safely across all schedule-logic lookups", () => {
     const presets = { low: 10, medium: 30, high: 60 };
+    const scheduleMeta = cardMeta("meltem-schedule-card");
     for (const key of PROTO_KEYS) {
       expect(scheduleModeLabelKey(key)).toBeNull();
       expect(scheduleModeTone(key)).toBe("off");
@@ -457,7 +457,7 @@ describe("schedule-logic pure helpers", () => {
         incompatible_modes: [key as ScheduleModeKind],
       });
       expect(copyTargetIncompatibleLabels(target, "en")).toEqual([key]);
-      expect(SCHEDULE_CARD_META.configForm().computeLabel?.({ name: key })).toBe(key);
+      expect(scheduleMeta.configForm().computeLabel?.({ name: key })).toBe(key);
     }
   });
 });

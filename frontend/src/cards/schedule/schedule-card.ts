@@ -65,6 +65,7 @@ import {
   renderLiveRegion,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
+import { cardMeta } from "../meta.ts";
 import {
   buildEntityWatchKey,
   callHaService,
@@ -92,7 +93,6 @@ import {
   pointsForDay,
   SCHEDULE_AIRFLOW_MAX,
   SCHEDULE_AIRFLOW_STEP,
-  SCHEDULE_CARD_META,
   SCHEDULE_MANUAL_AIRFLOW_MIN,
   type ScheduleCardConfig,
   type ScheduleDraft,
@@ -135,7 +135,7 @@ const _LEGEND_TONES: ReadonlyArray<
 ];
 
 export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, UnitSchedulePayload> {
-  protected static override _meta = SCHEDULE_CARD_META;
+  protected static override _meta = cardMeta("meltem-schedule-card");
 
   static override styles = [
     MV_TOKENS,
@@ -386,19 +386,26 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
   }
 
   private readonly _onSelectUnitEvent = (ev: Event): void => {
-    const detail = (ev as CustomEvent<DeviceConfigSelectUnitDetail>).detail;
+    if (this._config.sync_selected_unit !== true || !(ev instanceof CustomEvent)) return;
+    const detail = ev.detail as Partial<DeviceConfigSelectUnitDetail> | null | undefined;
     const nextUnit = typeof detail?.unitKey === "string" ? detail.unitKey.trim() : "";
     if (!nextUnit) return;
+    if (detail) {
+      detail.handled = true;
+    }
 
     const currentUnit = this._syncedUnitKey ?? this._widget.data?.unit_key ?? this._config.unit;
-    const nextEntryId = detail.entryId ?? null;
+    const nextEntryId = detail?.entryId ?? null;
     const currentEntryId = this._syncedEntryId ?? this._widget.data?.entry_id ?? null;
-    if (nextUnit === currentUnit && nextEntryId === currentEntryId) {
+    if (nextUnit === currentUnit && (nextEntryId === null || nextEntryId === currentEntryId)) {
       return;
     }
 
-    if (this._draft !== null && detail.force !== true) {
+    if (this._draft !== null && detail?.force !== true) {
       ev.preventDefault();
+      return;
+    }
+    if (detail?.checkOnly === true) {
       return;
     }
 
@@ -872,7 +879,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     const writeBadge = computeWriteStatusBadge(payload.time_program_write_status, null, common);
 
     const suffixChips: TemplateResult[] = [];
-    if (this._config.show_unit_badge === true && payload.name) {
+    if (this._config.show_unit_badge !== false && payload.name) {
       suffixChips.push(
         renderEntityChip(this, {
           label: payload.name,

@@ -24,4 +24,6 @@ export interface DeviceConfigSelectUnitDetail {
   readonly unitKey: string;
   readonly entryId: string | null;
   readonly force?: boolean;
+  readonly checkOnly?: boolean;
+  handled?: boolean;
 }

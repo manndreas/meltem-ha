@@ -12,7 +12,22 @@ import {
   rolesMatchSuggestion,
   swapRoles,
 } from "../src/cards/cross_vent/cross-vent-logic.ts";
+import {
+  formatSyncAllSummary,
+  hasScheduleProfileCompatibilityWarning,
+  isDifferingColumn,
+  profileScheduleRank,
+  resolveAlignTargets,
+  resolveSelectedUnitKey,
+} from "../src/cards/device_config_hub/device-config-hub-logic.ts";
 import { sortHouseAlerts } from "../src/cards/house/house-logic.ts";
+import {
+  copyTargetIncompatibleLabels,
+  formatScheduleModeShort,
+  formatScheduleModeSummary,
+  scheduleModeLabelKey,
+  scheduleModeTone,
+} from "../src/cards/schedule/schedule-logic.ts";
 import {
   buildEntityWatchKey,
   computeWriteStatusBadge,
@@ -49,6 +64,7 @@ import type {
   AlertSeverity,
   ClimateHistoryMetaPayload,
   CrossVentilationUnitPayload,
+  ScheduleModeKind,
   SelfTestStepKey,
   SelfTestUnitVerdict,
   SystemHealthSelfTestPayload,
@@ -56,7 +72,11 @@ import type {
 } from "../src/generated/ws_types.ts";
 import { ownGet, ownSet, resolveTemperatureUnit } from "../src/shared/format.ts";
 import { sanitizeMarkdownErrorText } from "../src/strategy.ts";
-import { makeUnitSettingsPayload } from "./helpers/fixtures.ts";
+import {
+  makeDeviceConfigHubUnit,
+  makeScheduleCopyTarget,
+  makeUnitSettingsPayload,
+} from "./helpers/fixtures.ts";
 import { makeMockHass } from "./helpers/hass.ts";
 
 const PROTO_KEYS = ["constructor", "toString", "__proto__", "valueOf", "hasOwnProperty"] as const;
@@ -258,5 +278,45 @@ describe("prototype-pollution lookup hygiene", () => {
     expect(Object.getPrototypeOf(protoBatch)).toBe(Object.prototype);
     expect(ownGet(protoBatch, "__proto__")).toBe(12);
     expect(ownGet(protoBatch, "constructor")).toBe(false);
+  });
+
+  it("handles prototype keys safely across schedule-logic and device-config-hub-logic", () => {
+    const presets = { low: 10, medium: 30, high: 60 };
+    const hubUnits = [
+      makeDeviceConfigHubUnit({
+        key: "slave_2",
+        name: "Living room",
+        differing_columns: ["presets"],
+      }),
+      makeDeviceConfigHubUnit({
+        key: "slave_3",
+        name: "Bedroom",
+        profile: "ii_f",
+        profile_label: "M-WRG-II (-F)",
+      }),
+    ];
+
+    for (const key of PROTO_KEYS) {
+      expect(scheduleModeLabelKey(key)).toBeNull();
+      expect(scheduleModeTone(key)).toBe("off");
+      expect(formatScheduleModeSummary(key, null, null, presets, "en")).toBe(key);
+      expect(formatScheduleModeShort(key, null, null, presets, "en")).toBe("");
+      const copyTarget = makeScheduleCopyTarget({
+        key: "slave_3",
+        name: "Bedroom",
+        incompatible_modes: [key as ScheduleModeKind],
+      });
+      expect(copyTargetIncompatibleLabels(copyTarget, "en")).toEqual([key]);
+
+      expect(isDifferingColumn(hubUnits[0], key)).toBe(false);
+      expect(profileScheduleRank(key)).toBe(0);
+      expect(hasScheduleProfileCompatibilityWarning(key, "ii_plain")).toBe(false);
+      expect(hasScheduleProfileCompatibilityWarning("ii_fc", key)).toBe(true);
+      expect(resolveSelectedUnitKey(hubUnits, key)).toBe("slave_2");
+      expect(resolveAlignTargets(hubUnits, key)).toEqual([]);
+    }
+
+    expect(formatSyncAllSummary({}, 2, "en")).toContain("0");
+    expect(formatSyncAllSummary(null, 2, "en")).toContain("2");
   });
 });

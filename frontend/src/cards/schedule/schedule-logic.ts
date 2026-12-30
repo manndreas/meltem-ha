@@ -15,11 +15,10 @@ import type {
   ScheduleSwitchPointPayload,
   UnitSchedulePayload,
 } from "../../generated/ws_types.ts";
-import { detectLang, formatAirflow, isGermanLang, ownGet } from "../../shared/format.ts";
+import { formatAirflow, ownGet } from "../../shared/format.ts";
 import { WS_COMMANDS } from "../../shared/ws_commands.ts";
 import type { HassWebSocketMessage } from "../../types.ts";
 import type { WidgetCardBaseConfig } from "../base_card.ts";
-import type { WidgetCardMeta } from "../meta.ts";
 import { resolveCardLabels, tCard } from "../shared.ts";
 
 export type WeekdayIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6;
@@ -133,85 +132,6 @@ const _MODE_TONES: Readonly<Record<ScheduleModeKind, ScheduleSegmentTone>> = {
 };
 
 const _TIME_RE = /^(\d{1,2}):(\d{2})$/;
-const _DOCS_URL = "https://github.com/manndreas/meltem-ha/blob/main/docs/DASHBOARD.md";
-
-function _isEditorGerman(): boolean {
-  return isGermanLang(detectLang(undefined, undefined, undefined, { includeBrowser: true }));
-}
-
-/** Static metadata for `meltem-schedule-card` (stub config, config form, sizing). */
-export const SCHEDULE_CARD_META: WidgetCardMeta<"meltem-schedule-card"> = Object.freeze({
-  tagName: "meltem-schedule-card",
-  card: {
-    type: "meltem-schedule-card",
-    get name(): string {
-      return _isEditorGerman() ? "Meltem Wochenzeitprogramm" : "Meltem Weekly Schedule";
-    },
-    get description(): string {
-      return _isEditorGerman()
-        ? "Einheitliche 24-Stunden-Wochenzeitleiste zum Anzeigen, Bearbeiten, Löschen und Kopieren geräteinterner Schaltpunkte."
-        : "Unified 24-hour weekly timeline to view, add, edit, delete, and copy on-device ventilation switchpoints.";
-    },
-    preview: true,
-    documentationURL: _DOCS_URL,
-  },
-  cardName: (lang?: string): string => {
-    const trimmed = lang?.trim();
-    const de = trimmed ? isGermanLang(trimmed) : _isEditorGerman();
-    return de ? "Meltem Wochenzeitprogramm" : "Meltem Weekly Schedule";
-  },
-  stubConfig: () => ({
-    type: "custom:meltem-schedule-card",
-    show_header: true,
-    show_unit_badge: true,
-  }),
-  configForm: () => {
-    const labels: Readonly<Record<string, Readonly<{ en: string; de: string }>>> = {
-      unit: { en: "Ventilation unit (optional)", de: "Lüftungsgerät (optional)" },
-      entity: { en: "Unit entity (optional)", de: "Geräte-Entität (optional)" },
-      show_header: { en: "Show card header", de: "Kartenkopf anzeigen" },
-      show_unit_badge: { en: "Show unit name", de: "Gerätenamen anzeigen" },
-      show_profile_badge: { en: "Show unit profile", de: "Geräteprofil anzeigen" },
-      sync_selected_unit: {
-        en: "Follow Device Config Hub selection",
-        de: "Auswahl der Geräte-Übersicht folgen",
-      },
-    };
-    return {
-      schema: [
-        {
-          name: "unit",
-          selector: {
-            device: {
-              filter: { integration: "meltem_ventilation" },
-              entity: { integration: "meltem_ventilation", domain: "fan" },
-            },
-          },
-        },
-        {
-          name: "entity",
-          selector: {
-            entity: { integration: "meltem_ventilation" },
-          },
-        },
-        { name: "show_header", selector: { boolean: {} } },
-        { name: "show_unit_badge", selector: { boolean: {} } },
-        { name: "show_profile_badge", selector: { boolean: {} } },
-        { name: "sync_selected_unit", selector: { boolean: {} } },
-      ],
-      computeLabel: (schema: Readonly<{ name: string }>) => {
-        const entry = ownGet(labels, schema.name);
-        if (!entry) return schema.name;
-        return _isEditorGerman() ? entry.de : entry.en;
-      },
-    };
-  },
-  cardSize: 5,
-  gridOptions: Object.freeze({
-    columns: "full",
-    rows: "auto",
-  }),
-});
 
 /** Normalize any weekday index into `0..6` (Monday = 0), falling back to `0`. */
 export function normalizeWeekday(raw: number | null | undefined): WeekdayIndex {

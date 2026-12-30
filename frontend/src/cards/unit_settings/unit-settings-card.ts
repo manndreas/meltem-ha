@@ -375,6 +375,9 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const detail = ev.detail as Partial<DeviceConfigSelectUnitDetail> | null | undefined;
     const nextUnitKey = cleanConfigString(detail?.unitKey);
     if (!nextUnitKey) return;
+    if (detail) {
+      detail.handled = true;
+    }
     const nextEntryId = cleanConfigString(detail?.entryId) ?? null;
     const currentUnitKey =
       this._syncedUnitKey ?? this._widget.data?.unit_key ?? this._config.unit ?? null;
@@ -389,6 +392,9 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const hasDirty = this._hasUnsavedDrafts();
     if (hasDirty && detail?.force !== true) {
       ev.preventDefault();
+      return;
+    }
+    if (detail?.checkOnly === true) {
       return;
     }
 

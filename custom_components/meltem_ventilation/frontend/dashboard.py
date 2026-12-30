@@ -559,7 +559,17 @@ def _maintenance_view(
             _grid_section(
                 _nav_card(_CARD_FILTER_MAINTENANCE, include_room_navigation=allow_room_nav)
             ),
-            _grid_section(_nav_card(_CARD_SYSTEM_HEALTH, include_room_navigation=allow_room_nav)),
+            _grid_section(
+                _custom_card(
+                    _CARD_SYSTEM_HEALTH,
+                    room_navigation_enabled=True if allow_room_nav else None,
+                    device_config_path=(
+                        DEVICE_CONFIG_VIEW_PATH
+                        if include_subview_links and coordinator.rooms
+                        else None
+                    ),
+                )
+            ),
         ]
         if (
             logbook_card := _maintenance_logbook_card_config(
