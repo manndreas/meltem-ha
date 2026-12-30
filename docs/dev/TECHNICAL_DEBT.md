@@ -47,15 +47,15 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
    (tracked as
    [IDEAS.md #37](IDEAS.md#37-local-app-programs-and-weekly-schedule-parity-41120--41126--490xx)),
    resolving the `TD-07` and `TD-17` research blockers for `M-WRG-II`.
-2. **Cross-repo alignment execution (Waves 1–4 completed; optional Wave 5 unblocked):**
+2. **Cross-repo alignment execution (all 5 waves completed on `meltem-ha`):**
+   All 18 `meltem-ha` work packages across Waves 1–5 (`#129`–`#154`, retiring
+   `TD-30`–`TD-47`) have shipped to `main`, including the zero-`Any` canonical
+   `tools/` reference (`#152`), the `coordinator/` package split and
+   `tools/check_cross_repo_drift.py` (`#153`), and `StrEnum` / sorted `__all__`
+   / `i18n.py` / frontend prototype-lookup hardening (`#154`).
    [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md)
-   captures the verified `meltem-ha` ↔ `kraut-control` alignment analysis
-   (retiring `TD-18`) and splits follow-up work into 18 disjoint work packages
-   across 5 waves: **Waves 1–4 (`#129`–`#147`) are completed** (Wave 1
-   `#129`–`#134`, Wave 2 `#136`–`#137`, Wave 3 `#139`–`#142`, Wave 4
-   `#144`–`#147`); optional **Wave 5 (`TD-42`–`TD-44`, deeper architecture &
-   cross-repo drift check)** is now unblocked after fixing `TD-16` / `HW-13` /
-   `TD-11`.
+   remains in place only for Section 5's `kraut-control` handoff brief until
+   the sibling repo completes Waves K1–K3.
 3. **HA Core compatibility & lower-priority hygiene (`S`–`M`):** `TD-12` (Home
    Assistant `2027.1` frontend/API compatibility review once `2027.1` ships;
    proactively monitored by `.github/workflows/ha-compat.yml`) and `TD-05`
@@ -75,9 +75,6 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | [`TD-10`](#td-10--decode-product_id) | Protocol / Discovery | Verify `116819` / decode unknown `40002 PRODUCT_ID` values | `S` | Low | ex `TODO-2`; needs `M-WRG-S` hardware data |
 | [`TD-12`](#td-12--home-assistant-20271-compatibility-review-frontend-state-model--skeleton-overlay) | HA Core / Frontend | Home Assistant `2027.1` review (`set hass()` state model, `ha-skeleton-overlay`, API deprecations) | `S`–`M` | Low–Medium | kraut-control `TD-40` counterpart |
 | [`TD-17`](#td-17--side-by-side-functional-review-against-the-official-meltem-app) | Review / Protocol | Side-by-side functional review against the official Meltem app (every app function ↔ registers ↔ HA state ↔ cards) | `S` | Low | `M-WRG-II` matrix completed 2026-12-29; gaps promoted to `IDEAS.md #36`/`#37`; only sensor-mode (`AUTO`/`CO2`/`RH`) units remain |
-| [`TD-42`](#td-42--eliminate-any-in-tools-and-tighten-coordinatorclient-typing) | Python Quality | Eliminate all 72 AST `Any` in `tools/**/*.py`, remove `button.py:65` ignore, add `disabled_entities` to `CoordinatorClient.read_room` + test doubles (0 runtime `# type: ignore`) | `M` | Low | Alignment Wave 5a (`WP-4A`) |
-| [`TD-43`](#td-43--adopt-strenum-sorted-__all__-richer-i18npy-helpers-and-optional-logbookpy) | Backend / Quality | `StrEnum` for closed domain enums (lockstep `schemas.py`), sorted `__all__`, richer `i18n.py`, optional native `logbook.py`, frontend `Object.create(null)` hygiene | `M` | Low–Medium | Alignment Wave 5b (`WP-4B`) |
-| [`TD-44`](#td-44--decompose-coordinatorpy-package-style-and-add-cross-repo-drift-check) | Architecture / Tooling | Package-split 1,871-LOC `coordinator.py` (`coordinator/` facade preserving `conftest.py` patches) & add `tools/check_cross_repo_drift.py` | `L` | Medium | Alignment Wave 5b (`WP-4C`) |
 
 ### UX Defects (`UX`)
 
@@ -375,34 +372,6 @@ Next step:
 3. Record the results under `docs/dev/measurements/<date>/` and in `MELTEM.md`,
    turn findings into `TD`/`UX`/`HW` entries, and record parity gaps in
    `IDEAS.md`.
-
-### TD-42 — Eliminate `Any` in `tools/` and tighten `CoordinatorClient` typing
-
-- **Priority:** medium · **Effort:** `M` · **Risk:** Low · **Status:** open — Alignment Wave 5a (`WP-4A`, optional, gated on `TD-16` fix, branch `refactor/tools-zero-any-and-protocols`)
-- **Evidence:** `tools/**/*.py` (72 AST `Any`), `custom_components/meltem_ventilation/{models.py:520,coordinator.py:1550-1575,button.py:65}`, `tests/components/meltem_ventilation/common.py:323`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-37`)
-
-Finding & next step:
-
-- Replace all 72 AST `Any` references across `tools/**/*.py` (incl. `tools/_ha_deploy/` & `tools/_screenshots/`) with `dict[str, object]` and Playwright Protocols, remove `button.py:65` `# type: ignore[misc]`, and add `disabled_entities: frozenset[str] = frozenset()` to `CoordinatorClient.read_room` + `FakeCoordinatorClient` & custom 3-arg `read_room` test doubles (0 runtime `# type: ignore`).
-
-### TD-43 — Adopt `StrEnum`, sorted `__all__`, richer `i18n.py` helpers, and optional `logbook.py`
-
-- **Priority:** medium · **Effort:** `M` · **Risk:** Low–Medium · **Status:** open — Alignment Wave 5b (`WP-4B`, optional, gated on `TD-16` fix, branch `refactor/strenum-i18n-and-logbook`)
-- **Evidence:** `custom_components/meltem_ventilation/{const.py,models.py,i18n.py}`, `frontend/src/`, `tests/components/meltem_ventilation/snapshots/test_snapshots.ambr`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-38`, `A-39`)
-
-Finding & next step:
-
-- Migrate closed domain string sets (`OperationMode`, `PresetMode`, `WriteStatus`, `DiagnosticSensorKey`) to `StrEnum` (keeping `Literal[...]` aliases in `frontend/schemas.py` lockstep-tested against enums; updating `test_snapshots.ambr` if reprs change), declare sorted `__all__` on public facades, adopt kraut-control's `i18n.py` numeric/unit helpers, optionally add native `logbook.py` (+ `strings.json`/translations/`test_logbook.py`), and add `Object.create(null)` lookup hygiene in frontend maps.
-
-### TD-44 — Decompose `coordinator.py` package-style and add cross-repo drift check
-
-- **Priority:** medium · **Effort:** `L` · **Risk:** Medium · **Status:** open — Alignment Wave 5b (`WP-4C`, optional, gated on `TD-16` fix, branch `refactor/coordinator-package-split-and-drift-check`)
-- **Evidence:** `custom_components/meltem_ventilation/coordinator.py` (1,871 LOC / 114 methods), `tests/components/meltem_ventilation/conftest.py`, `tools/`, [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md) (`A-39`, Sections 1.1–1.2)
-
-Finding & next step:
-
-- Decompose `MeltemDataUpdateCoordinator` into a focused `coordinator/` package behind a thin `__init__.py` facade while preserving all Modbus lock/rate/register invariants and resolving `time`/`async_sleep`/`async_call_later`/`async_track_time_interval`/`async_notify_frontend_update` via the `coordinator` package facade (preserving `conftest.py` patch targets).
-- Add `tools/check_cross_repo_drift.py` enforcing parity on canonical pure-stdlib `tools/` modules, byte-identical headless TS controllers, and prefix-normalized M3 `tokens.ts` core.
 
 ---
 
