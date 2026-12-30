@@ -1834,5 +1834,66 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
     expect(bathGroupSummary.classList.contains("is-warn")).toBe(true);
     expect(queryAll(bathPanel, ".sh-group-row")).toHaveLength(0);
     nonAdminCard.remove();
+
+    // Singular 1-group unit uses natural singular grammar in both gateway-offline and connected states.
+    const singleGroupOfflineCard = mountHealthCard(
+      { show_header: true, language: "de" },
+      makeMockHass({
+        language: "de",
+        callWS: async () =>
+          makePayload({
+            language: "de",
+            gateway: makeSystemHealthGateway({ connected: false }),
+            units: [
+              makeUnit({
+                key: "slave_2",
+                name: "Wohnzimmer",
+                available: false,
+                connectivity: false,
+                read_groups: [
+                  makeReadGroup({ group: "flow", stale: true, consecutive_failures: 2 }),
+                ],
+              }),
+            ],
+          }),
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(query(singleGroupOfflineCard, "#sh-unit-panel-slave_2")).not.toBeNull();
+    });
+    expect(
+      mustQuery(singleGroupOfflineCard, ".sh-groups-head-right .mv-chip").textContent?.trim(),
+    ).toBe("1 Lesegruppe veraltet (Gateway getrennt)");
+    singleGroupOfflineCard.remove();
+
+    const singleGroupConnectedCard = mountHealthCard(
+      { show_header: true, language: "en" },
+      makeMockHass({
+        language: "en",
+        callWS: async () =>
+          makePayload({
+            language: "en",
+            gateway: makeSystemHealthGateway({ connected: true }),
+            units: [
+              makeUnit({
+                key: "slave_3",
+                name: "Bathroom",
+                available: false,
+                connectivity: false,
+                read_groups: [
+                  makeReadGroup({ group: "flow", stale: true, consecutive_failures: 2 }),
+                ],
+              }),
+            ],
+          }),
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(query(singleGroupConnectedCard, "#sh-unit-panel-slave_3")).not.toBeNull();
+    });
+    expect(
+      mustQuery(singleGroupConnectedCard, ".sh-groups-head-right .mv-chip").textContent?.trim(),
+    ).toBe("1 read group stale");
+    singleGroupConnectedCard.remove();
   });
 });

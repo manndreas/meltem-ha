@@ -1740,7 +1740,14 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     if (allIssues) {
       toggleExpanded = isExpanded;
       visibleGroups = isExpanded ? issueGroups : [];
-      summaryText = this._t(gwOffline ? "read_groups_all_stale_gateway" : "read_groups_all_stale", {
+      const summaryKey: SystemHealthCardI18nKey = gwOffline
+        ? total === 1
+          ? "read_groups_all_stale_gateway_one"
+          : "read_groups_all_stale_gateway"
+        : total === 1
+          ? "read_groups_all_stale_one"
+          : "read_groups_all_stale";
+      summaryText = this._t(summaryKey, {
         total: formatInteger(total, lang),
       });
       summaryTone = gwOffline ? "muted" : "warn";
