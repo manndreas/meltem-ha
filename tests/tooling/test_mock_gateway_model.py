@@ -2044,3 +2044,51 @@ def test_capture_map_excludes_write_only_and_cold_tag_registers_from_refused() -
     assert isinstance(registers, dict)
     for write_only_reg in WRITE_ONLY_REGISTERS:
         assert str(write_only_reg) not in registers
+
+
+def test_set_schedule_seeds_sorted_switchpoints_and_validates() -> None:
+    from custom_components.meltem_ventilation.models import ScheduleSwitchPoint
+
+    model, _ = _model({2: "ii_fc", 3: "s_plain"})
+    model.set_schedule(
+        2,
+        (
+            ScheduleSwitchPoint(slot=0, day_of_week=5, hour=22, minute=30, mode="low"),
+            ScheduleSwitchPoint(slot=0, day_of_week=0, hour=7, minute=0, mode="automatic"),
+            ScheduleSwitchPoint(
+                slot=0,
+                day_of_week=2,
+                hour=18,
+                minute=0,
+                mode="unbalanced",
+                supply_airflow=30,
+                extract_airflow=60,
+            ),
+        ),
+    )
+
+    points = model.schedule_points(2)
+    assert [(pt.slot, pt.day_of_week, pt.hour, pt.minute, pt.mode) for pt in points] == [
+        (0, 0, 7, 0, "automatic"),
+        (1, 2, 18, 0, "unbalanced"),
+        (2, 5, 22, 30, "low"),
+    ]
+    assert (points[1].supply_airflow, points[1].extract_airflow) == (30, 60)
+
+    # Empty sequence clears existing schedule cleanly.
+    model.set_schedule(2, ())
+    assert model.schedule_points(2) == []
+
+    # Profile-incompatible mode and duplicate timestamps raise ValueError.
+    with pytest.raises(ValueError, match="not supported on profile"):
+        model.set_schedule(
+            3, (ScheduleSwitchPoint(slot=0, day_of_week=0, hour=8, minute=0, mode="automatic"),)
+        )
+    with pytest.raises(ValueError, match="Duplicate schedule switchpoint"):
+        model.set_schedule(
+            3,
+            (
+                ScheduleSwitchPoint(slot=0, day_of_week=0, hour=8, minute=0, mode="low"),
+                ScheduleSwitchPoint(slot=0, day_of_week=0, hour=8, minute=0, mode="high"),
+            ),
+        )

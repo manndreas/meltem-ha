@@ -150,6 +150,7 @@ export function setupBrowserSuite(): void {
     window.sessionStorage.clear();
     window.scrollTo(0, 0);
     await commands.setReducedMotion("no-preference");
+    await commands.setForcedColors("none");
   });
 }
 

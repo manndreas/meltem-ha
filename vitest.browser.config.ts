@@ -3,12 +3,17 @@ import { defineConfig } from "vitest/config";
 import type { BrowserCommand } from "vitest/node";
 
 type ReducedMotionMode = "reduce" | "no-preference" | null;
+type ForcedColorsMode = "active" | "none" | null;
 
 const VISUAL_REGRESSION_TEST = "frontend/tests/browser/visual_regression.browser.test.ts";
 const updatingSnapshots = process.argv.includes("--update") || process.argv.includes("-u");
 
 function isReducedMotionMode(value: unknown): value is ReducedMotionMode {
   return value === "reduce" || value === "no-preference" || value === null;
+}
+
+function isForcedColorsMode(value: unknown): value is ForcedColorsMode {
+  return value === "active" || value === "none" || value === null;
 }
 
 const setReducedMotion: BrowserCommand<[mode: ReducedMotionMode], void> = async (ctx, mode) => {
@@ -21,6 +26,15 @@ const setReducedMotion: BrowserCommand<[mode: ReducedMotionMode], void> = async 
     );
   }
   await ctx.page.emulateMedia({ reducedMotion: rawMode });
+};
+
+const setForcedColors: BrowserCommand<[mode: ForcedColorsMode], void> = async (ctx, mode) => {
+  const rawMode: unknown = mode;
+  if (!isForcedColorsMode(rawMode)) {
+    const received = typeof rawMode === "string" ? JSON.stringify(rawMode) : String(rawMode);
+    throw new TypeError(`setForcedColors expected "active", "none", or null; got ${received}`);
+  }
+  await ctx.page.emulateMedia({ forcedColors: rawMode });
 };
 
 export default defineConfig({
@@ -42,6 +56,7 @@ export default defineConfig({
       }),
       commands: {
         setReducedMotion,
+        setForcedColors,
       },
       instances: [{ browser: "chromium" }],
     },

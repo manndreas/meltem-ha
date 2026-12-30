@@ -3,7 +3,7 @@
  *
  * Complements `a11y_contrast.browser.test.ts` (color contrast and tooltip
  * halo clearance) and `components.browser.test.ts` (shared component unit
- * geometry) by auditing all 9 Meltem cards (including secondary layouts,
+ * geometry) by auditing all 11 Meltem cards (including secondary layouts,
  * menus, disclosures, drawers, and error/validation states) plus
  * `<mv-airflow-slider>` and `<mv-tooltip>` across:
  *   1. Accessible names, `<h2>` heading landmarks, Label in Name (2.5.3),
@@ -21,10 +21,12 @@ import { commands, page, userEvent } from "vitest/browser";
 
 import type { MeltemClimateChartCard } from "../../src/cards/climate_chart/climate-chart-card.ts";
 import type { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cross-vent-card.ts";
+import type { MeltemDeviceConfigHubCard } from "../../src/cards/device_config_hub/device-config-hub-card.ts";
 import type { MeltemFilterMaintenanceCard } from "../../src/cards/filters/filter-maintenance-card.ts";
 import type { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
 import { houseCrossVentFavoritesStorageKey } from "../../src/cards/house/house-logic.ts";
 import type { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
+import type { MeltemScheduleCard } from "../../src/cards/schedule/schedule-card.ts";
 import type { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
 import type { MeltemUnitSettingsCard } from "../../src/cards/unit_settings/unit-settings-card.ts";
 import { MeltemAirflowSlider } from "../../src/components/airflow_slider.ts";
@@ -55,6 +57,7 @@ import {
   type MountedCard,
   makeBrowserChartMeta,
   makeBrowserCrossVentPayload,
+  makeBrowserDeviceConfigHubPayload,
   makeBrowserFilterPayload,
   makeBrowserHass,
   makeBrowserHealthPayload,
@@ -62,6 +65,7 @@ import {
   makeBrowserMatrixPayload,
   makeBrowserMultiRoomMeta,
   makeBrowserRoomPayload,
+  makeBrowserUnitSchedulePayload,
   makeBrowserUnitSettingsPayload,
   mountCard,
   parseRgba,
@@ -569,7 +573,7 @@ function describeAnimation(label: string, anim: Animation): string {
 }
 
 // ---------------------------------------------------------------------------
-// All 9 Card Fixture Builders (rich interactive & secondary states)
+// All 11 Card Fixture Builders (rich interactive & secondary states)
 // ---------------------------------------------------------------------------
 
 function makeSampleChartHistory(): Record<string, Array<{ s: string; lu: number }>> {
@@ -839,7 +843,7 @@ function makeExpandedFilterMaintenancePayload() {
   });
 }
 
-function buildAllNineCardSpecs(): readonly CardAuditSpec[] {
+function buildAllElevenCardSpecs(): readonly CardAuditSpec[] {
   const chartMeta = makeBrowserChartMeta({
     humidity_starting_point: 55,
     co2_starting_point: 900,
@@ -1112,6 +1116,26 @@ function buildAllNineCardSpecs(): readonly CardAuditSpec[] {
           await card.updateComplete;
         }
       },
+    },
+    {
+      id: "schedule",
+      tag: "mv-browser-schedule-card",
+      config: {
+        unit: "slave_2",
+        show_header: true,
+      },
+      makeHass: () => makeBrowserHass(makeBrowserUnitSchedulePayload()),
+      waitForSelector: '[role="tablist"]',
+    },
+    {
+      id: "device_config_hub",
+      tag: "mv-browser-device-config-hub-card",
+      config: {
+        show_header: true,
+        room_navigation_enabled: true,
+      },
+      makeHass: () => makeBrowserHass(makeBrowserDeviceConfigHubPayload()),
+      waitForSelector: "table.dc-table",
     },
   ];
 }
@@ -1596,6 +1620,42 @@ function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
       },
       waitForSelector: ".mv-mold-risk-wrap",
     },
+    {
+      id: "schedule_form_open",
+      tag: "mv-browser-schedule-card",
+      config: {
+        unit: "slave_2",
+        show_header: true,
+      },
+      makeHass: () => makeBrowserHass(makeBrowserUnitSchedulePayload()),
+      waitForSelector: ".sc-add-btn",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "schedule_form_open");
+        queryRequired<HTMLButtonElement>(root, ".sc-add-btn", "schedule_form_open").click();
+        await card.updateComplete;
+        expect(root.querySelector("form.sc-form-panel")).not.toBeNull();
+      },
+    },
+    {
+      id: "device_config_hub_align_open",
+      tag: "mv-browser-device-config-hub-card",
+      config: {
+        show_header: true,
+        room_navigation_enabled: true,
+      },
+      makeHass: () => makeBrowserHass(makeBrowserDeviceConfigHubPayload()),
+      waitForSelector: ".dc-align-toggle",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "device_config_hub_align_open");
+        queryRequired<HTMLButtonElement>(
+          root,
+          ".dc-align-toggle",
+          "device_config_hub_align_open",
+        ).click();
+        await card.updateComplete;
+        expect(root.querySelector(".dc-align-panel")).not.toBeNull();
+      },
+    },
   ];
 }
 
@@ -1604,8 +1664,8 @@ function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
 // ---------------------------------------------------------------------------
 
 describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Semantics (4.1.2 / 1.3.1 / 2.5.3)", () => {
-  it("enforces h2 landmarks, non-empty accessible names, Label in Name, and valid ARIA across all 9 cards and secondary states", async () => {
-    const primarySpecs = buildAllNineCardSpecs();
+  it("enforces h2 landmarks, non-empty accessible names, Label in Name, and valid ARIA across all 11 cards and secondary states", async () => {
+    const primarySpecs = buildAllElevenCardSpecs();
     const primaryIds = new Set(primarySpecs.map((s) => s.id));
     const specs = [...primarySpecs, ...buildSecondaryVariantSpecs()];
     const violations: string[] = [];
@@ -1642,7 +1702,7 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
             }
           }
 
-          // 1b. Strict semantic <h2> heading landmark check for all 9 primary cards.
+          // 1b. Strict semantic <h2> heading landmark check for all 11 primary cards.
           if (primaryIds.has(spec.id)) {
             const heading = root.querySelector("h2");
             if (!heading || !isElementVisible(heading) || !computeAccessibleName(heading)) {
@@ -2412,7 +2472,7 @@ describe("WCAG 2.2 AA — Keyboard Operability & Focus Visibility (2.1.1 / 2.4.7
     { label: "desktop Light (1280px)", width: 1280, hostWidth: 960, dark: false },
     { label: "mobile Dark (360px)", width: 360, hostWidth: 344, dark: true },
   ] as const) {
-    it(`tabs cleanly through all 9 cards and expanded self-test states at ${scenario.label} with >= 2px high-contrast :focus-visible outline, unobscured focus, and zero keyboard trap`, async () => {
+    it(`tabs cleanly through all 11 cards and expanded self-test states at ${scenario.label} with >= 2px high-contrast :focus-visible outline, unobscured focus, and zero keyboard trap`, async () => {
       const extraInteractiveSpecs = buildSecondaryVariantSpecs().filter(
         (s) =>
           s.id === "system_health_selftest_running" ||
@@ -2421,7 +2481,7 @@ describe("WCAG 2.2 AA — Keyboard Operability & Focus Visibility (2.1.1 / 2.4.7
           s.id === "room_mold_risk_and_ach" ||
           s.id === "filter_maintenance_expanded",
       );
-      const specs = [...buildAllNineCardSpecs(), ...extraInteractiveSpecs];
+      const specs = [...buildAllElevenCardSpecs(), ...extraInteractiveSpecs];
       const focusViolations: string[] = [];
 
       for (const spec of specs) {
@@ -2954,8 +3014,8 @@ describe("WCAG 2.2 AA — Keyboard Operability & Focus Visibility (2.1.1 / 2.4.7
 
 describe("WCAG 2.2 AA — Raw DOM Touch Target Size >= 24×24 CSS px (SC 2.5.8)", () => {
   for (const width of [360, 1280] as const) {
-    it(`enforces raw DOM >= 24×24px interactive targets (including mv-tooltip and us-num-input) across all 9 cards and secondary states at ${width}px`, async () => {
-      const specs = [...buildAllNineCardSpecs(), ...buildSecondaryVariantSpecs()];
+    it(`enforces raw DOM >= 24×24px interactive targets (including mv-tooltip and us-num-input) across all 11 cards and secondary states at ${width}px`, async () => {
+      const specs = [...buildAllElevenCardSpecs(), ...buildSecondaryVariantSpecs()];
       const violations: string[] = [];
       let measuredTooltipButtons = 0;
       let measuredUnitSettingsInputs = 0;
@@ -3303,7 +3363,42 @@ describe("WCAG 2.2 AA — Reduced Motion (2.3.3)", () => {
         },
       );
 
-      // 4g. Standalone pending <mv-airflow-slider>.
+      // 4g. Schedule & Device Config Hub cards under reduced motion.
+      await withMountedCard<MeltemScheduleCard>(
+        {
+          tag: "mv-browser-schedule-card",
+          width: 640,
+          height: 1200,
+          config: { unit: "slave_2", show_header: true },
+          hass: makeBrowserHass(makeBrowserUnitSchedulePayload()),
+          waitForSelector: ".sc-add-btn",
+        },
+        async ({ card }) => {
+          const root = requireShadowRoot(card, "schedule reduced motion");
+          queryRequired<HTMLButtonElement>(root, ".sc-add-btn", "schedule").click();
+          await nextFrame(card);
+          assertNoRunningAnimationsInRoot("schedule(form-open)", root);
+        },
+      );
+
+      await withMountedCard<MeltemDeviceConfigHubCard>(
+        {
+          tag: "mv-browser-device-config-hub-card",
+          width: 720,
+          height: 1200,
+          config: { show_header: true },
+          hass: makeBrowserHass(makeBrowserDeviceConfigHubPayload()),
+          waitForSelector: ".dc-align-toggle",
+        },
+        async ({ card }) => {
+          const root = requireShadowRoot(card, "device_config_hub reduced motion");
+          queryRequired<HTMLButtonElement>(root, ".dc-align-toggle", "device_config_hub").click();
+          await nextFrame(card);
+          assertNoRunningAnimationsInRoot("device_config_hub(align-open)", root);
+        },
+      );
+
+      // 4h. Standalone pending <mv-airflow-slider>.
       const slider = document.createElement("mv-airflow-slider") as MeltemAirflowSlider;
       slider.value = 50;
       slider.measured = 70;
@@ -3332,8 +3427,8 @@ describe("WCAG 2.2 AA — Reduced Motion (2.3.3)", () => {
 
 describe("WCAG 2.2 AA — RTL & 320px / 360px Reflow (1.4.10)", () => {
   for (const width of [320, 360] as const) {
-    it(`renders all 9 cards, secondary states, and shared components under dir=rtl at ${width}px with zero horizontal overflow`, async () => {
-      const specs = [...buildAllNineCardSpecs(), ...buildSecondaryVariantSpecs()];
+    it(`renders all 11 cards, secondary states, and shared components under dir=rtl at ${width}px with zero horizontal overflow`, async () => {
+      const specs = [...buildAllElevenCardSpecs(), ...buildSecondaryVariantSpecs()];
       const hostWidth = width - 16;
       document.documentElement.dir = "rtl";
 
