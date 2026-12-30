@@ -1171,6 +1171,9 @@ def _run_gh(args: Sequence[str], *, runner: RunCmdFn = subprocess.run) -> str:
 def list_open_issues(repo: str, *, runner: RunCmdFn = subprocess.run) -> list[OpenIssue]:
     """Return open bot-authored issues for ``repo`` using ``gh issue list``."""
     clean_repo = _validate_repo(repo)
+    # GitHub's GraphQL createdBy filter matches ``github-actions[bot]`` (passing
+    # ``app/github-actions`` returns an empty list even though JSON author.login
+    # reports ``app/github-actions``).
     raw = _run_gh(
         [
             "issue",
@@ -1180,7 +1183,7 @@ def list_open_issues(repo: str, *, runner: RunCmdFn = subprocess.run) -> list[Op
             "--state",
             "open",
             "--author",
-            "app/github-actions",
+            "github-actions[bot]",
             "--limit",
             "100",
             "--json",
@@ -1223,12 +1226,15 @@ def _first_non_empty_line(text: str) -> str:
     return next((line.strip() for line in text.splitlines() if line.strip()), "")
 
 
+def find_open_issues_by_marker(issues: Sequence[OpenIssue], marker: str) -> list[OpenIssue]:
+    """Return all open issues whose first non-empty body line equals ``marker``."""
+    return [issue for issue in issues if _first_non_empty_line(issue.body) == marker]
+
+
 def find_open_issue_by_marker(issues: Sequence[OpenIssue], marker: str) -> OpenIssue | None:
     """Return the first open issue whose first non-empty body line equals ``marker``."""
-    for issue in issues:
-        if _first_non_empty_line(issue.body) == marker:
-            return issue
-    return None
+    matches = find_open_issues_by_marker(issues, marker)
+    return matches[0] if matches else None
 
 
 def _parse_created_issue_number(stdout: str) -> int | None:
@@ -1317,37 +1323,38 @@ def close_tracking_issue_if_open(
         print(f"[dry-run] Would close open tracking issue for {marker} in {clean_repo} if present.")
         return IssueAction(action="noop", issue_number=None, marker=marker)
 
-    existing = find_open_issue_by_marker(list_open_issues(clean_repo, runner=runner), marker)
-    if existing is None:
+    matches = find_open_issues_by_marker(list_open_issues(clean_repo, runner=runner), marker)
+    if not matches:
         print(f"No open tracking issue found for {marker}.")
         return IssueAction(action="noop", issue_number=None, marker=marker)
 
-    _run_gh(
-        [
-            "issue",
-            "comment",
-            str(existing.number),
-            "--repo",
-            clean_repo,
-            "--body",
-            comment,
-        ],
-        runner=runner,
-    )
-    _run_gh(
-        [
-            "issue",
-            "close",
-            str(existing.number),
-            "--repo",
-            clean_repo,
-            "--reason",
-            "completed",
-        ],
-        runner=runner,
-    )
-    print(f"Closed recovered tracking issue #{existing.number} ({marker}).")
-    return IssueAction(action="closed", issue_number=existing.number, marker=marker)
+    for existing in matches:
+        _run_gh(
+            [
+                "issue",
+                "comment",
+                str(existing.number),
+                "--repo",
+                clean_repo,
+                "--body",
+                comment,
+            ],
+            runner=runner,
+        )
+        _run_gh(
+            [
+                "issue",
+                "close",
+                str(existing.number),
+                "--repo",
+                clean_repo,
+                "--reason",
+                "completed",
+            ],
+            runner=runner,
+        )
+        print(f"Closed recovered tracking issue #{existing.number} ({marker}).")
+    return IssueAction(action="closed", issue_number=matches[0].number, marker=marker)
 
 
 def build_ha_compat_summary(

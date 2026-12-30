@@ -1439,6 +1439,7 @@ class TestReconfigureFlow:
             title="Meltem",
             data={CONF_CONNECTION_TYPE: "invalid_transport"},
             version=2,
+            minor_version=2,
             source="user",
         )
         corrupt_entry.add_to_hass(hass)

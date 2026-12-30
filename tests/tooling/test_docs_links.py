@@ -24,12 +24,20 @@ SKIP_DIR_NAMES: Final[frozenset[str]] = frozenset(
         ".pytest_cache",
         ".ruff_cache",
         ".venv",
+        ".venv-compat",
         ".venv-screenshots",
         "__pycache__",
         "node_modules",
         "tmp",
     }
 )
+
+
+def _should_skip_dir(name: str) -> bool:
+    """Return whether a directory name is a cache, build, or virtual environment folder."""
+    return name in SKIP_DIR_NAMES or name.startswith(".venv")
+
+
 ADR_SOURCE_ROOTS: Final[tuple[str, ...]] = (
     "custom_components",
     "frontend/src",
@@ -71,7 +79,7 @@ def iter_markdown_files(repo_root: Path = REPO_ROOT) -> list[Path]:
         dirnames[:] = sorted(
             name
             for name in dirnames
-            if name not in SKIP_DIR_NAMES and not (current / name).is_symlink()
+            if not _should_skip_dir(name) and not (current / name).is_symlink()
         )
         for filename in sorted(filenames):
             candidate = current / filename
@@ -354,7 +362,7 @@ def _iter_adr_source_files(repo_root: Path) -> Iterator[Path]:
             dirnames[:] = sorted(
                 name
                 for name in dirnames
-                if name not in SKIP_DIR_NAMES
+                if not _should_skip_dir(name)
                 and not (current / name).is_symlink()
                 and not any((current / name).is_relative_to(ex) for ex in excluded_dirs)
             )
@@ -444,6 +452,11 @@ def test_link_validator_detects_broken_targets_anchors_and_escapes(tmp_path: Pat
     (tmp_path / "outside.md").write_text("# Outside\n", encoding="utf-8")
     repo = tmp_path / "repo"
     (repo / "docs" / "images").mkdir(parents=True)
+    (repo / ".venv-compat" / "pkg").mkdir(parents=True)
+    (repo / ".venv-compat" / "pkg" / "README.md").write_text(
+        "[Ignored broken link](./does-not-exist.md)\n",
+        encoding="utf-8",
+    )
     (repo / "docs" / "images" / "ok.webp").write_bytes(b"RIFF")
     (repo / "docs" / "target.md").write_text("# Target\n\n## Good Section\n", encoding="utf-8")
     (repo / "docs" / "index.md").write_text(
