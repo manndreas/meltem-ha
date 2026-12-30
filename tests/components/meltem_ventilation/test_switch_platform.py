@@ -167,6 +167,10 @@ async def test_setup_entry_creates_only_supported_switch_entities() -> None:
                 (MeltemTimeProgramSwitch, f"{DOMAIN}_{TEST_ENTRY_ID}_both_time_program"),
                 (
                     MeltemDeviceSettingSwitch,
+                    f"{DOMAIN}_{TEST_ENTRY_ID}_both_keypad_enabled",
+                ),
+                (
+                    MeltemDeviceSettingSwitch,
                     f"{DOMAIN}_{TEST_ENTRY_ID}_both_standby_close_flaps",
                 ),
                 (

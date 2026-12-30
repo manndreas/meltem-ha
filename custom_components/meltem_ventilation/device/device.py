@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from math import isfinite
 from typing import Literal
 
@@ -10,14 +11,25 @@ from modbus_connection.model import Device, ManualComponent, raw_register
 
 from ..coercion import is_strict_int
 from ..const import (
+    ALLOWED_GATEWAY_DST_TYPES,
     ALLOWED_USER_TAG_IDS,
+    BINDING_COMMAND_ABORT,
+    BINDING_COMMAND_BROADCAST_BASE,
+    BINDING_COMMAND_P2P_BASE,
     EXTERNAL_INPUT_REGISTERS,
+    GATEWAY_SOFT_RESET_CODE,
+    MAX_GATEWAY_TZ_OFFSET_MINUTES,
+    MAX_UNIT_SLAVE,
+    MIN_GATEWAY_TZ_OFFSET_MINUTES,
+    MIN_UNIT_SLAVE,
+    READ_ONLY_DIAGNOSTIC_TAG_IDS,
     REGISTER_APP_SETUP_CODE,
     REGISTER_CO2_EXTRACT_AIR,
     REGISTER_CURRENT_LEVEL,
     REGISTER_DAYS_UNTIL_FILTER_CHANGE,
     REGISTER_DEVICE_FAULT,
     REGISTER_FAN_MOTOR_HOURS,
+    REGISTER_GATEWAY_BINDING_STATUS,
     REGISTER_GATEWAY_NODE_ADDRESS_1,
     REGISTER_GATEWAY_NUMBER_OF_NODES,
     REGISTER_GATEWAY_UPTIME,
@@ -30,18 +42,25 @@ from ..const import (
     REGISTER_SOFTWARE_VERSION,
     REGISTER_TAG_READ_SELECTOR,
     REGISTER_TAG_WRITE_STATUS,
+    REGISTER_UNIT_RECEIVED_PRODUCT_ID,
+    REGISTER_UNIT_SOFTWARE_BUILD_DATE,
     REGISTER_VALUE_ERROR_STATUS,
     REGISTER_VOC_SUPPLY_AIR,
 )
-from ..models import GatewayRfStatistics
+from ..models import GatewayClockStatus, GatewayIdentityInfo, GatewayRfStatistics
 from .components import (
     Airflow,
     AirQuality,
     Command,
     ControlSettings,
     ExtractAirQuality,
+    GatewayBinding,
+    GatewayClockStatusBlock,
+    GatewayIdentity,
     GatewayMac,
     GatewayRfStatisticsBlock,
+    GatewaySoftReset,
+    GatewayTimeSettings,
     ModeBlock,
     ModeStatus,
     Register,
@@ -65,6 +84,8 @@ __all__ = [
 ]
 
 _MAX_NODE_ADDRESS_READ = 125
+_MIN_BUILD_YEAR = 1970
+_MAX_BUILD_YEAR = 2199
 
 
 def _valid_rf_load(value: float | None) -> float | None:
@@ -73,6 +94,51 @@ def _valid_rf_load(value: float | None) -> float | None:
     if value is None or not isfinite(value) or not 0 <= value <= 100:
         return None
     return value + 0.0
+
+
+def _decode_build_date(raw: int | None) -> str | None:
+    """Decode a ``U32`` LE Meltem firmware build date (``w0=year, w1&0xFF=month, w1>>8=day``)."""
+
+    if raw is None or raw in {0, 0xFFFFFFFF}:
+        return None
+    year = raw & 0xFFFF
+    month = (raw >> 16) & 0xFF
+    day = (raw >> 24) & 0xFF
+    if not _MIN_BUILD_YEAR <= year <= _MAX_BUILD_YEAR:
+        return None
+    try:
+        return date(year, month, day).isoformat()
+    except ValueError:
+        return None
+
+
+def _decode_product_name(words: tuple[int | None, ...]) -> str | None:
+    """Decode big-endian ASCII words, truncating at the first NUL byte."""
+
+    raw_bytes = bytearray()
+    for word in words:
+        if word is None:
+            continue
+        raw_bytes.append((word >> 8) & 0xFF)
+        raw_bytes.append(word & 0xFF)
+    truncated = bytes(raw_bytes).split(b"\x00", 1)[0]
+    cleaned = "".join(chr(byte) for byte in truncated if 0x20 <= byte <= 0x7E).strip()
+    return cleaned or None
+
+
+def _validate_uint32(value: int, *, label: str) -> int:
+    if not is_strict_int(value) or not 0 <= value <= 0xFFFFFFFF:
+        raise ValueError(f"{label} must be an unsigned 32-bit integer, got {value!r}")
+    return value
+
+
+def _validate_unit_slave(slave: int) -> int:
+    if not is_strict_int(slave) or not MIN_UNIT_SLAVE <= slave <= MAX_UNIT_SLAVE:
+        raise ValueError(
+            f"Unit Modbus address must be between {MIN_UNIT_SLAVE} and {MAX_UNIT_SLAVE}, "
+            f"got {slave!r}"
+        )
+    return slave
 
 
 async def _async_read_app_setup_code(register: Uint32Register) -> str | None:
@@ -117,6 +183,12 @@ class MeltemRoomDevice(Device):
         self.operating_hours = Uint32Register(unit, base_offset=REGISTER_OPERATING_HOURS)
         self.fan_motor_hours = Uint32Register(unit, base_offset=REGISTER_FAN_MOTOR_HOURS)
         self.software_version = Register(unit, base_offset=REGISTER_SOFTWARE_VERSION)
+        self.software_build_date = Uint32Register(
+            unit, base_offset=REGISTER_UNIT_SOFTWARE_BUILD_DATE
+        )
+        self.received_product_id = Uint32Register(
+            unit, base_offset=REGISTER_UNIT_RECEIVED_PRODUCT_ID
+        )
         self.app_setup_code = Uint32Register(unit, base_offset=REGISTER_APP_SETUP_CODE)
         self.control_settings = ControlSettings(unit)
         if not has_co2:
@@ -162,6 +234,13 @@ class MeltemRoomDevice(Device):
             raise ValueError(f"Tag ID {tag_id!r} is not in the user setting allowlist")
         await self._tag_read_selector.write("value", tag_id)
 
+    async def async_select_diagnostic_tag_read(self, tag_id: int) -> None:
+        """Select one read-only diagnostic tag in ``40911`` for reading."""
+
+        if not is_strict_int(tag_id) or tag_id not in READ_ONLY_DIAGNOSTIC_TAG_IDS:
+            raise ValueError(f"Tag ID {tag_id!r} is not in the read-only diagnostic tag allowlist")
+        await self._tag_read_selector.write("value", tag_id)
+
     async def async_read_tag_value(self) -> int | None:
         """Read the 32-bit unsigned value of the selected tag from ``40901..40902``."""
 
@@ -194,6 +273,30 @@ class MeltemRoomDevice(Device):
 
         return await _async_read_app_setup_code(self.app_setup_code)
 
+    async def async_read_software_build_date(self) -> str | None:
+        """Read and decode the unit's firmware build date from ``40009..40010``."""
+
+        await self.software_build_date.async_update()
+        return _decode_build_date(self.software_build_date.value)
+
+    async def async_read_received_product_id(self) -> int | None:
+        """Read the unit's RF-received product ID from ``40021..40022``."""
+
+        await self.received_product_id.async_update()
+        value = self.received_product_id.value
+        if value is None or value in {0, 0xFFFFFFFF}:
+            return None
+        return int(value)
+
+    async def async_read_software_version(self) -> int | None:
+        """Read the unit's firmware version from ``40004``."""
+
+        await self.software_version.async_update()
+        value = self.software_version.value
+        if value is None or value in {0, 0xFFFF}:
+            return None
+        return int(value)
+
 
 class MeltemProbe(Device):
     """The minimal register set read while setting a unit up."""
@@ -219,10 +322,143 @@ class MeltemGateway(Device):
     def __init__(self, unit: ModbusUnit) -> None:
         super().__init__(unit)
         self.node_count = Register(unit, base_offset=REGISTER_GATEWAY_NUMBER_OF_NODES)
+        self.identity = GatewayIdentity(unit)
         self.mac = GatewayMac(unit)
         self.uptime = Uint32Register(unit, base_offset=REGISTER_GATEWAY_UPTIME)
         self.utc_clock = Uint32Register(unit, base_offset=REGISTER_GATEWAY_UTC_CLOCK)
+        self.clock_status = GatewayClockStatusBlock(unit)
+        self.time_settings = GatewayTimeSettings(unit)
         self.rf_statistics = GatewayRfStatisticsBlock(unit)
+        self.binding = GatewayBinding(unit)
+        self.binding_status = Register(unit, base_offset=REGISTER_GATEWAY_BINDING_STATUS)
+        self._soft_reset = GatewaySoftReset(unit)
+
+    async def async_read_identity(self) -> GatewayIdentityInfo:
+        """Read the gateway's product ID, firmware version, OEM number, build date, and name."""
+
+        await self.identity.async_update()
+        product_id = self.identity.product_id
+        sw_version = self.identity.software_version
+        oem_number = self.identity.oem_number
+        name_words = (
+            self.identity.name_0,
+            self.identity.name_1,
+            self.identity.name_2,
+            self.identity.name_3,
+            self.identity.name_4,
+            self.identity.name_5,
+            self.identity.name_6,
+            self.identity.name_7,
+            self.identity.name_8,
+            self.identity.name_9,
+        )
+        return GatewayIdentityInfo(
+            product_id=(
+                None if product_id is None or product_id in {0, 0xFFFFFFFF} else int(product_id)
+            ),
+            software_version=(
+                None if sw_version is None or sw_version == 0xFFFF else int(sw_version)
+            ),
+            oem_number=None if oem_number is None or oem_number == 0xFFFF else int(oem_number),
+            software_build_date=_decode_build_date(self.identity.software_build_date),
+            product_name=_decode_product_name(name_words),
+        )
+
+    async def async_read_clock_status(self) -> GatewayClockStatus:
+        """Read UTC/local clock, uptime, DST mode, and signed timezone offset in one block."""
+
+        await self.clock_status.async_update()
+        dst_type = self.clock_status.dst_type
+        tz_offset = self.clock_status.tz_offset_minutes
+        if dst_type is None or tz_offset is None:
+            raise ModbusProtocolError("The gateway clock status registers returned no value")
+        utc_raw = self.clock_status.utc_clock
+        utc_timestamp = None if utc_raw is None or utc_raw in {0, 0xFFFFFFFF} else int(utc_raw)
+        local_raw = self.clock_status.local_clock
+        local_timestamp = (
+            None
+            if utc_timestamp is None or local_raw is None or local_raw in {0, 0xFFFFFFFF}
+            else int(local_raw)
+        )
+        uptime_raw = self.clock_status.uptime
+        uptime_seconds = None if uptime_raw is None or uptime_raw == 0xFFFFFFFF else int(uptime_raw)
+        return GatewayClockStatus(
+            utc_timestamp=utc_timestamp,
+            local_timestamp=local_timestamp,
+            uptime_seconds=uptime_seconds,
+            dst_type=int(dst_type),
+            tz_offset_minutes=int(tz_offset),
+        )
+
+    async def async_write_time_settings(self, dst_type: int, tz_offset_minutes: int) -> None:
+        """Write the gateway's DST mode (``41021``) and signed timezone offset (``41022``)."""
+
+        if not is_strict_int(dst_type) or dst_type not in ALLOWED_GATEWAY_DST_TYPES:
+            raise ValueError(f"Unsupported gateway DST type: {dst_type!r}")
+        if not is_strict_int(tz_offset_minutes) or not (
+            MIN_GATEWAY_TZ_OFFSET_MINUTES <= tz_offset_minutes <= MAX_GATEWAY_TZ_OFFSET_MINUTES
+        ):
+            raise ValueError(
+                f"Gateway timezone offset must be between {MIN_GATEWAY_TZ_OFFSET_MINUTES} and "
+                f"{MAX_GATEWAY_TZ_OFFSET_MINUTES} minutes, got {tz_offset_minutes!r}"
+            )
+        await self.time_settings.write("dst_type", dst_type)
+        await self.time_settings.write("tz_offset_minutes", tz_offset_minutes)
+
+    async def async_soft_reboot(self) -> None:
+        """Trigger a non-destructive gateway soft-reboot via ``41107 = 12345``."""
+
+        await self._soft_reset.write("reset_code", GATEWAY_SOFT_RESET_CODE)
+
+    async def async_abort_binding(self) -> None:
+        """Send ``ABORT`` (``0x00C8``) to the gateway binding command register ``43004``."""
+
+        await self.binding.write("binding_command", BINDING_COMMAND_ABORT)
+
+    async def async_write_binding_product_id(self, product_id: int) -> None:
+        """Stage a 32-bit little-endian product ID in ``43000..43001`` via ``FC 0x06``."""
+
+        validated = _validate_uint32(product_id, label="Binding product ID")
+        await self.binding.write("product_id_low", validated & 0xFFFF)
+        await self.binding.write("product_id_high", (validated >> 16) & 0xFFFF)
+
+    async def async_write_binding_serial(self, serial: int) -> None:
+        """Stage a 32-bit little-endian serial number in ``43002..43003`` via ``FC 0x06``."""
+
+        validated = _validate_uint32(serial, label="Binding serial")
+        await self.binding.write("serial_low", validated & 0xFFFF)
+        await self.binding.write("serial_high", (validated >> 16) & 0xFFFF)
+
+    async def async_create_node(self, slave: int) -> None:
+        """Allocate an unbound virtual node at ``slave`` (``2..16``) via ``43005``."""
+
+        await self.binding.write("create_node", _validate_unit_slave(slave))
+
+    async def async_start_binding(self, slave: int, *, mode: Literal["p2p", "broadcast"]) -> None:
+        """Start P2P or broadcast RF binding on ``slave`` via ``43004``."""
+
+        validated = _validate_unit_slave(slave)
+        if mode == "p2p":
+            base = BINDING_COMMAND_P2P_BASE
+        elif mode == "broadcast":
+            base = BINDING_COMMAND_BROADCAST_BASE
+        else:
+            raise ValueError(f"Unsupported binding mode: {mode!r}")
+        await self.binding.write("binding_command", (validated << 8) | base)
+
+    async def async_remove_node(self, slave: int) -> None:
+        """Remove a virtual RF node at ``slave`` (``2..16``) via ``43399``."""
+
+        await self.binding.write("remove_node", _validate_unit_slave(slave))
+
+    async def async_read_binding_status(self) -> int:
+        """Read the gateway's current RF binding state from ``43900``."""
+
+        await self.binding_status.async_update()
+        value = self.binding_status.value
+        if value is None:
+            raise ModbusProtocolError("The gateway binding status register returned no value")
+        return int(value)
 
     async def async_read_rf_statistics(self) -> GatewayRfStatistics:
         """Read RF statistics without rescaling the reported percentages."""

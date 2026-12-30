@@ -703,6 +703,9 @@
       "time_program": {
         "name": "Weekly schedule"
       },
+      "keypad_enabled": {
+        "name": "Unit keypad"
+      },
       "standby_close_flaps": {
         "name": "Close flaps in standby"
       },
@@ -782,6 +785,12 @@
       },
       "standby_sample_airflow": {
         "name": "Standby air-sampling airflow"
+      },
+      "mode_led_on_time": {
+        "name": "Mode LED on-time"
+      },
+      "status_led_on_time": {
+        "name": "Status LED on-time"
       },
       "interval_operating_airflow": {
         "name": "Interval program operating airflow"

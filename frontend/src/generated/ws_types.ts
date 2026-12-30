@@ -34,7 +34,7 @@ export type SelfTestUnitVerdict = "pass" | "warn" | "fail" | "skipped" | "aborte
 
 export type SelfTestRunStatus = "idle" | "running" | "completed" | "cancelled" | "failed";
 
-export type SettingUnitKind = "%" | "ppm" | "min" | "m\u00b3/h" | "\u00b0C";
+export type SettingUnitKind = "%" | "ppm" | "min" | "s" | "m\u00b3/h" | "\u00b0C";
 
 export type UnitSeriesKind = "m_wrg_ii" | "m_wrg_s";
 

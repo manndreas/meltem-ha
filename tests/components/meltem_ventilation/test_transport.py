@@ -1031,3 +1031,43 @@ class TestPolicyUnit:
         assert unit.unit_id == 4
         assert mock_unit.message_spacing == 0.1
         assert unit.connected is False
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            ModbusConnectionError("gone"),
+            GatewayTargetError(),
+            ModbusTimeoutError("silent"),
+        ],
+    )
+    async def test_no_retry_suppresses_retries_and_sleeps_on_write(
+        self,
+        policy: TransportPolicy,
+        unit: AsyncMock,
+        sleeps: list[float],
+        error: Exception,
+    ) -> None:
+        unit.write_register = AsyncMock(side_effect=error)
+        policy_unit = PolicyUnit(unit, 2, policy)
+
+        with pytest.raises(type(error)):
+            await policy_unit.write_register(41120, 3, no_retry=True)
+
+        assert unit.write_register.await_count == 1
+        assert sleeps == []
+
+    async def test_write_registers_paces_when_touching_paced_registers(
+        self, policy: TransportPolicy, sleeps: list[float]
+    ) -> None:
+        policy.update_request_rate(2.0)  # 0.5 s spacing
+        link = MockModbusConnection()
+        gw_unit = PolicyUnit(link.for_unit(1), 1, policy)
+
+        await gw_unit.write_registers(43000, [0xC874, 0x0001])
+        await gw_unit.write_registers(43002, [0x1234, 0x0000])
+
+        assert sleeps == [0.5]
+        assert link.for_unit(1).holding[43000] == 0xC874
+        assert link.for_unit(1).holding[43001] == 0x0001
+        assert link.for_unit(1).holding[43002] == 0x1234
+        assert link.for_unit(1).holding[43003] == 0x0000

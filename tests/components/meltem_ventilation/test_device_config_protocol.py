@@ -1417,3 +1417,92 @@ class TestTimeProgramAndStickySchedulerWrites:
         assert (
             _readback_value(RoomState(time_program_active=False), WRITE_KEY_TIME_PROGRAM) is False
         )
+
+
+class TestExtraComfortAndDiagnosticTags:
+    async def test_keypad_enabled_tag_19_writes_raw_2_and_accepts_s_series_readback_1(
+        self,
+        client: MeltemModbusClient,
+        unit: MockModbusUnit,
+        writes: list[WriteEvent],
+    ) -> None:
+        unit.holding[REGISTER_TAG_WRITE_STATUS] = TAG_WRITE_STATUS_SUCCESS
+        # Simulate M-WRG-S normalizing written raw 2 -> 1 in NVM readback.
+        unit.holding[REGISTER_TAG_VALUE_LOW] = [1, 0]
+
+        result = await client.write_device_setting(_S_PLAIN, 19, True)
+        assert result is True
+        assert (REGISTER_TAG_WRITE_ID, 19) in _holding_writes(writes)
+        assert (REGISTER_TAG_WRITE_VALUE_LOW, 2) in _holding_writes(writes)
+        assert client.staged_tag_id(_S_PLAIN.slave) is None
+
+        # Also verify the MeltemSettingBusyError ground-truth readback path accepts 2 -> 1.
+        unit.fail_read(REGISTER_TAG_WRITE_STATUS, AcknowledgeError())
+        result_busy = await client.write_device_setting(_S_PLAIN, 19, True)
+        assert result_busy is True
+        assert client.staged_tag_id(_S_PLAIN.slave) is None
+
+        # Mismatched semantic switch readback (wrote True -> read 0/False) still fails!
+        unit.fail_read(REGISTER_TAG_WRITE_STATUS, None)
+        unit.holding[REGISTER_TAG_VALUE_LOW] = [0, 0]
+        with pytest.raises(MeltemModbusError, match="readback mismatch"):
+            await client.write_device_setting(_S_PLAIN, 19, True)
+
+    async def test_read_diagnostic_tag_33_retries_and_errors(
+        self,
+        client: MeltemModbusClient,
+        unit: MockModbusUnit,
+    ) -> None:
+        # 1) Retry once after AcknowledgeError (0x05) and succeed.
+        unit.holding[REGISTER_TAG_VALUE_LOW] = [0x0008, 0x0000]
+        calls = 0
+        original_read = unit.read_holding_registers
+
+        async def _flaky_read(address: int, count: int) -> list[int]:
+            nonlocal calls
+            if address == REGISTER_TAG_VALUE_LOW and calls == 0:
+                calls += 1
+                raise AcknowledgeError()
+            return await original_read(address, count)
+
+        unit.read_holding_registers = _flaky_read  # type: ignore[method-assign]
+        assert await client.async_read_diagnostic_tag(_II_PLAIN, 33) == 8
+
+        # 2) Persistent AcknowledgeError raises MeltemSettingBusyError.
+        unit.read_holding_registers = original_read  # type: ignore[method-assign]
+        unit.fail_read(REGISTER_TAG_VALUE_LOW, AcknowledgeError())
+        with pytest.raises(MeltemSettingBusyError):
+            await client.async_read_diagnostic_tag(_II_PLAIN, 33)
+
+        # 3) Non-Acknowledge ModbusError on read raises translated error immediately.
+        unit.fail_read(REGISTER_TAG_VALUE_LOW, IllegalDataAddressError())
+        with pytest.raises(MeltemUnsupportedSettingError):
+            await client.async_read_diagnostic_tag(_II_PLAIN, 33)
+
+        # 4) Selector write failure raises translated error.
+        unit.fail_read(REGISTER_TAG_VALUE_LOW, None)
+        unit.fail_write(REGISTER_TAG_READ_SELECTOR, IllegalDataAddressError())
+        with pytest.raises(MeltemUnsupportedSettingError):
+            await client.async_read_diagnostic_tag(_II_PLAIN, 33)
+
+        # 5) Out-of-range raw value (> 0xFFFF) retries once then raises MeltemModbusError.
+        unit.fail_write(REGISTER_TAG_READ_SELECTOR, None)
+        unit.holding[REGISTER_TAG_VALUE_LOW] = [0x0001, 0x0001]
+        with pytest.raises(MeltemModbusError, match="invalid value"):
+            await client.async_read_diagnostic_tag(_II_PLAIN, 33)
+
+        # 6) Retry sleep error when policy is closed translates cleanly.
+        unit.holding[REGISTER_TAG_VALUE_LOW] = [0x0001, 0x0001]
+        original_sleep = client._policy.async_sleep
+        sleep_calls = 0
+
+        async def _closing_sleep(seconds: float) -> None:
+            nonlocal sleep_calls
+            sleep_calls += 1
+            if sleep_calls == 2:
+                raise ClientClosedError("closed")
+            await original_sleep(seconds)
+
+        client._policy.async_sleep = _closing_sleep  # type: ignore[method-assign]
+        with pytest.raises(MeltemModbusError):
+            await client.async_read_diagnostic_tag(_II_PLAIN, 33)

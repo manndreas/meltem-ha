@@ -134,6 +134,9 @@ DEFAULT_MODBUS_TCP_PORT: Final = 502
 DEFAULT_GATEWAY_DEVICE_ID: Final = 1
 DEFAULT_SCAN_SLAVE_START: Final = 2
 DEFAULT_SCAN_SLAVE_END: Final = 16
+MIN_UNIT_SLAVE: Final = DEFAULT_SCAN_SLAVE_START
+MAX_UNIT_SLAVE: Final = DEFAULT_SCAN_SLAVE_END
+MAX_GATEWAY_UNITS: Final = MAX_UNIT_SLAVE - MIN_UNIT_SLAVE + 1
 DEFAULT_MAX_REQUESTS_PER_SECOND: Final = 4.0
 DEFAULT_SHOW_SIDEBAR_DASHBOARD: Final = True
 MIN_MAX_REQUESTS_PER_SECOND: Final = 0.5
@@ -203,7 +206,9 @@ class ProductMetadata:
     model_id: str
 
 
+PRODUCT_ID_GATEWAY_BRDG: Final = 0x0001C848
 PRODUCT_ID_M_WRG: Final = 116819
+PRODUCT_ID_M_WRG_S: Final = PRODUCT_ID_M_WRG
 PRODUCT_ID_M_WRG_II: Final = 116852
 PRODUCT_METADATA: Final[Mapping[int, ProductMetadata]] = MappingProxyType(
     {
@@ -403,6 +408,8 @@ LEVEL_WRITE_FALLBACK_UNKNOWN_MODE: Final = LevelWriteFallback.UNKNOWN_MODE
 REGISTER_APP_SETUP_CODE: Final = 40000
 REGISTER_PRODUCT_ID: Final = 40002
 REGISTER_SOFTWARE_VERSION: Final = 40004
+REGISTER_UNIT_SOFTWARE_BUILD_DATE: Final = 40009
+REGISTER_UNIT_RECEIVED_PRODUCT_ID: Final = 40021
 REGISTER_RF_LAST_SEEN_AGE: Final = 40100
 REGISTER_RF_COMM_STATUS: Final = 40101
 REGISTER_DEVICE_FAULT: Final = 40103
@@ -494,6 +501,7 @@ ALLOWED_USER_TAG_IDS: Final[frozenset[int]] = frozenset(
         13,
         14,
         15,
+        19,
         42,
         43,
         44,
@@ -511,12 +519,19 @@ ALLOWED_USER_TAG_IDS: Final[frozenset[int]] = frozenset(
         76,
         81,
         82,
+        122,
+        132,
         151,
         152,
         153,
         154,
     }
 )
+
+# Read-only diagnostic tags that may be selected in 40911 and read via 40901..40902
+# but are permanently excluded from ALLOWED_USER_TAG_IDS so they can never be written.
+TAG_ID_AVAILABLE_SENSORS: Final = 33
+READ_ONLY_DIAGNOSTIC_TAG_IDS: Final[frozenset[int]] = frozenset({TAG_ID_AVAILABLE_SENSORS})
 
 # Weekly schedule CRUD registers (49000..49002 and 49011..49017; 49003..49010 are unmapped).
 REGISTER_SCHEDULE_COMMAND: Final = 49000
@@ -544,7 +559,7 @@ SCHEDULE_SETTLE_SECONDS: Final = 0.35
 SCHEDULE_POLL_RETRY_SECONDS: Final = 0.35
 SCHEDULE_POLL_MAX_RETRIES: Final = 3
 
-# Tag and schedule registers whose FC 0x06 writes respect max_requests_per_second pacing.
+# Tag, schedule, and gateway management registers whose writes respect pacing.
 PACED_WRITE_REGISTERS: Final[frozenset[int]] = frozenset(
     {
         REGISTER_TAG_READ_SELECTOR,
@@ -560,6 +575,15 @@ PACED_WRITE_REGISTERS: Final[frozenset[int]] = frozenset(
         REGISTER_SCHEDULE_MODE,
         REGISTER_SCHEDULE_VALUE_1,
         REGISTER_SCHEDULE_VALUE_2,
+        41021,
+        41022,
+        43000,
+        43001,
+        43002,
+        43003,
+        43004,
+        43005,
+        43399,
     }
 )
 
@@ -621,15 +645,43 @@ EXTERNAL_INPUT_LIMITS: Final[Mapping[str, tuple[int, int, int]]] = MappingProxyT
 )
 
 # Gateway bridge registers served on unit ID 1.
+REGISTER_GATEWAY_PRODUCT_ID: Final = 40002
+REGISTER_GATEWAY_SOFTWARE_VERSION: Final = 40004
+REGISTER_GATEWAY_OEM_NUMBER: Final = 40005
+REGISTER_GATEWAY_SOFTWARE_BUILD_DATE: Final = 40009
+REGISTER_GATEWAY_PRODUCT_NAME: Final = 40011
 REGISTER_GATEWAY_MAC_START: Final = 41012
 REGISTER_GATEWAY_UTC_CLOCK: Final = 41015
+REGISTER_GATEWAY_LOCAL_CLOCK: Final = 41017
 REGISTER_GATEWAY_UPTIME: Final = 41019
+REGISTER_GATEWAY_DST_TYPE: Final = 41021
+REGISTER_GATEWAY_TZ_OFFSET: Final = 41022
+REGISTER_GATEWAY_SOFT_RESET: Final = 41107
 REGISTER_GATEWAY_RF_MESSAGES_CURRENT_HOUR: Final = 42100
 REGISTER_GATEWAY_RF_MESSAGES_PREVIOUS_HOUR: Final = 42101
 REGISTER_GATEWAY_RF_LOAD_CURRENT_HOUR: Final = 42102
 REGISTER_GATEWAY_RF_LOAD_PREVIOUS_HOUR: Final = 42104
+REGISTER_GATEWAY_BINDING_PRODUCT_ID: Final = 43000
+REGISTER_GATEWAY_BINDING_SERIAL: Final = 43002
+REGISTER_GATEWAY_BINDING_COMMAND: Final = 43004
+REGISTER_GATEWAY_CREATE_NODE: Final = 43005
+REGISTER_GATEWAY_REMOVE_NODE: Final = 43399
+REGISTER_GATEWAY_BINDING_STATUS: Final = 43900
 REGISTER_GATEWAY_NUMBER_OF_NODES: Final = 43901
 REGISTER_GATEWAY_NODE_ADDRESS_1: Final = 43902
+
+GATEWAY_SOFT_RESET_CODE: Final = 12345
+GATEWAY_DST_TYPE_NONE: Final = 0
+GATEWAY_DST_TYPE_EU: Final = 4
+ALLOWED_GATEWAY_DST_TYPES: Final[frozenset[int]] = frozenset(
+    {GATEWAY_DST_TYPE_NONE, GATEWAY_DST_TYPE_EU}
+)
+MIN_GATEWAY_TZ_OFFSET_MINUTES: Final = -720
+MAX_GATEWAY_TZ_OFFSET_MINUTES: Final = 840
+
+BINDING_COMMAND_ABORT: Final = 0x00C8
+BINDING_COMMAND_BROADCAST_BASE: Final = 0x0003
+BINDING_COMMAND_P2P_BASE: Final = 0x0004
 
 # ---------------------------------------------------------------------------
 #  Entity groups and platforms
@@ -836,6 +888,8 @@ ENTITY_DOMAIN_BY_KEY: Final[Mapping[str, EntityDomain]] = MappingProxyType(
                 "standby_pause_time",
                 "standby_sample_time",
                 "standby_sample_airflow",
+                "mode_led_on_time",
+                "status_led_on_time",
                 "interval_operating_airflow",
                 "interval_pause_airflow",
                 "interval_operating_time",
@@ -858,6 +912,7 @@ ENTITY_DOMAIN_BY_KEY: Final[Mapping[str, EntityDomain]] = MappingProxyType(
                 "intensive",
                 "link_airflow",
                 "time_program",
+                "keypad_enabled",
                 "standby_close_flaps",
                 "filter_buzzer_enabled",
                 "two_sensor_voc_enabled",
@@ -900,6 +955,8 @@ ENTITY_PROFILES: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
         # Profile-gated persistent device settings matching DEVICE_SETTING_SPECS.
         "keypad_key4_extract_airflow": II_PROFILES,
         "keypad_key4_supply_airflow": II_PROFILES,
+        "mode_led_on_time": II_PROFILES,
+        "status_led_on_time": II_PROFILES,
         "temperature_program_airflow": HUMIDITY_PROFILES,
         "temperature_program_min_supply_temp": HUMIDITY_PROFILES,
         "temperature_program_max_supply_temp": HUMIDITY_PROFILES,
@@ -919,6 +976,7 @@ BASE_SUPPORTED_ENTITY_KEYS: Final[frozenset[str]] = frozenset(
 
 __all__ = [
     "AIRFLOW_STALE_AFTER_SECONDS",
+    "ALLOWED_GATEWAY_DST_TYPES",
     "ALLOWED_USER_TAG_IDS",
     "ALL_PROFILES",
     "ALWAYS_POLLED_SUPPORTED_READ_GROUPS",
@@ -926,6 +984,9 @@ __all__ = [
     "APP_PROGRAM_TO_MODE_REGISTERS",
     "APP_UNBALANCED_PRESET_BASE",
     "BASE_SUPPORTED_ENTITY_KEYS",
+    "BINDING_COMMAND_ABORT",
+    "BINDING_COMMAND_BROADCAST_BASE",
+    "BINDING_COMMAND_P2P_BASE",
     "BRIDGE_RF_REGISTERS",
     "CO2_PROFILES",
     "CONF_CONNECTION_TYPE",
@@ -977,10 +1038,13 @@ __all__ = [
     "FLOW_REFRESH_SECONDS",
     "GATEWAY_DIAGNOSTIC_REFRESH_SECONDS",
     "GATEWAY_DIAGNOSTIC_STALE_SECONDS",
+    "GATEWAY_DST_TYPE_EU",
+    "GATEWAY_DST_TYPE_NONE",
     "GATEWAY_ENTITY_DOMAIN_BY_KEY",
     "GATEWAY_NAME",
     "GATEWAY_REQUIRED_ROOM_ENTITY",
     "GATEWAY_SILENT_AFTER_SECONDS",
+    "GATEWAY_SOFT_RESET_CODE",
     "HUMIDITY_PROFILES",
     "II_PROFILES",
     "INTEGRATION_NAME",
@@ -989,8 +1053,13 @@ __all__ = [
     "LEVEL_SOURCE_TARGET",
     "LEVEL_WRITE_FALLBACK_BALANCED",
     "LEVEL_WRITE_FALLBACK_UNKNOWN_MODE",
+    "MAX_GATEWAY_TZ_OFFSET_MINUTES",
+    "MAX_GATEWAY_UNITS",
     "MAX_MAX_REQUESTS_PER_SECOND",
+    "MAX_UNIT_SLAVE",
+    "MIN_GATEWAY_TZ_OFFSET_MINUTES",
     "MIN_MAX_REQUESTS_PER_SECOND",
+    "MIN_UNIT_SLAVE",
     "MODEL_PROFILES",
     "MODEL_PROFILE_LABELS",
     "MODE_AUTOMATIC_VALUE",
@@ -1032,14 +1101,17 @@ __all__ = [
     "PRESET_MODE_OPTIONS",
     "PRESET_MODE_SUPPLY_ONLY",
     "PRESET_MODE_TO_RAW_CODE",
+    "PRODUCT_ID_GATEWAY_BRDG",
     "PRODUCT_ID_M_WRG",
     "PRODUCT_ID_M_WRG_II",
+    "PRODUCT_ID_M_WRG_S",
     "PRODUCT_METADATA",
     "PROFILE_METADATA",
     "RAW_CODE_TO_PRESET_MODE",
     "RAW_VALUE_TO_SENSOR_MODE",
     "READ_FAILURE_THRESHOLD",
     "READ_GROUP_ENTITY_KEYS",
+    "READ_ONLY_DIAGNOSTIC_TAG_IDS",
     "REGISTER_APPLY",
     "REGISTER_APP_SETUP_CODE",
     "REGISTER_CO2_EXTRACT_AIR",
@@ -1062,13 +1134,28 @@ __all__ = [
     "REGISTER_FAN_MOTOR_HOURS",
     "REGISTER_FILTER_CHANGE_DUE",
     "REGISTER_FROST_PROTECTION_ACTIVE",
+    "REGISTER_GATEWAY_BINDING_COMMAND",
+    "REGISTER_GATEWAY_BINDING_PRODUCT_ID",
+    "REGISTER_GATEWAY_BINDING_SERIAL",
+    "REGISTER_GATEWAY_BINDING_STATUS",
+    "REGISTER_GATEWAY_CREATE_NODE",
+    "REGISTER_GATEWAY_DST_TYPE",
+    "REGISTER_GATEWAY_LOCAL_CLOCK",
     "REGISTER_GATEWAY_MAC_START",
     "REGISTER_GATEWAY_NODE_ADDRESS_1",
     "REGISTER_GATEWAY_NUMBER_OF_NODES",
+    "REGISTER_GATEWAY_OEM_NUMBER",
+    "REGISTER_GATEWAY_PRODUCT_ID",
+    "REGISTER_GATEWAY_PRODUCT_NAME",
+    "REGISTER_GATEWAY_REMOVE_NODE",
     "REGISTER_GATEWAY_RF_LOAD_CURRENT_HOUR",
     "REGISTER_GATEWAY_RF_LOAD_PREVIOUS_HOUR",
     "REGISTER_GATEWAY_RF_MESSAGES_CURRENT_HOUR",
     "REGISTER_GATEWAY_RF_MESSAGES_PREVIOUS_HOUR",
+    "REGISTER_GATEWAY_SOFTWARE_BUILD_DATE",
+    "REGISTER_GATEWAY_SOFTWARE_VERSION",
+    "REGISTER_GATEWAY_SOFT_RESET",
+    "REGISTER_GATEWAY_TZ_OFFSET",
     "REGISTER_GATEWAY_UPTIME",
     "REGISTER_GATEWAY_UTC_CLOCK",
     "REGISTER_HUMIDITY_EXTRACT_AIR",
@@ -1113,6 +1200,8 @@ __all__ = [
     "REGISTER_TAG_WRITE_SUBINDEX",
     "REGISTER_TAG_WRITE_VALUE_HIGH",
     "REGISTER_TAG_WRITE_VALUE_LOW",
+    "REGISTER_UNIT_RECEIVED_PRODUCT_ID",
+    "REGISTER_UNIT_SOFTWARE_BUILD_DATE",
     "REGISTER_VALUE_ERROR_STATUS",
     "REGISTER_VOC_EXTRACT_AIR",
     "REGISTER_VOC_SUPPLY_AIR",
@@ -1141,6 +1230,7 @@ __all__ = [
     "STATUS_REFRESH_SECONDS",
     "SUBENTRY_TYPE_UNIT",
     "S_PROFILES",
+    "TAG_ID_AVAILABLE_SENSORS",
     "TAG_READ_RETRY_SETTLE_SECONDS",
     "TAG_READ_SETTLE_SECONDS",
     "TAG_WRITE_SETTLE_SECONDS",

@@ -703,6 +703,9 @@
       "time_program": {
         "name": "Wochenzeitprogramm"
       },
+      "keypad_enabled": {
+        "name": "Gerätetastatur"
+      },
       "standby_close_flaps": {
         "name": "Klappen im Standby schließen"
       },
@@ -782,6 +785,12 @@
       },
       "standby_sample_airflow": {
         "name": "Standby – Messvolumenstrom"
+      },
+      "mode_led_on_time": {
+        "name": "Modus-LED – Leuchtdauer"
+      },
+      "status_led_on_time": {
+        "name": "Status-LED – Leuchtdauer"
       },
       "interval_operating_airflow": {
         "name": "Intervallprogramm – Betriebsvolumenstrom"

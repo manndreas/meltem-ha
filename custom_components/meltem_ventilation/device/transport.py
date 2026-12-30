@@ -23,10 +23,20 @@ from modbus_connection import (
     ModbusUnit,
 )
 
-from ..coercion import is_finite_number
+from ..coercion import is_finite_number, is_strict_int
 from ..const import (
     BRIDGE_RF_REGISTERS,
+    DEFAULT_GATEWAY_DEVICE_ID,
+    GATEWAY_SOFT_RESET_CODE,
     PACED_WRITE_REGISTERS,
+    REGISTER_GATEWAY_BINDING_COMMAND,
+    REGISTER_GATEWAY_BINDING_PRODUCT_ID,
+    REGISTER_GATEWAY_BINDING_SERIAL,
+    REGISTER_GATEWAY_CREATE_NODE,
+    REGISTER_GATEWAY_DST_TYPE,
+    REGISTER_GATEWAY_REMOVE_NODE,
+    REGISTER_GATEWAY_SOFT_RESET,
+    REGISTER_GATEWAY_TZ_OFFSET,
     TRANSPORT_READ_RECOVERY_SECONDS,
 )
 
@@ -49,6 +59,26 @@ _GATEWAY_TARGET_ERRORS = (GatewayTargetError, GatewayPathUnavailableError)
 NO_ANSWER_ERRORS = (ModbusTimeoutError, ModbusProtocolError)
 COMMUNICATION_WINDOW_SECONDS = 300.0
 RequestOutcome = Literal["success", "no_answer", "modbus_exception", "other"]
+
+# Cloud / credential register block on slave 1 that must never be read.
+_GATEWAY_FORBIDDEN_READ_START = 41030
+_GATEWAY_FORBIDDEN_READ_END = 41098
+
+# Strict compile-time allowlist of writable holding registers on slave 1.
+_ALLOWED_GATEWAY_WRITE_REGISTERS: frozenset[int] = frozenset(
+    {
+        REGISTER_GATEWAY_DST_TYPE,
+        REGISTER_GATEWAY_TZ_OFFSET,
+        REGISTER_GATEWAY_SOFT_RESET,
+        REGISTER_GATEWAY_BINDING_PRODUCT_ID,
+        REGISTER_GATEWAY_BINDING_PRODUCT_ID + 1,
+        REGISTER_GATEWAY_BINDING_SERIAL,
+        REGISTER_GATEWAY_BINDING_SERIAL + 1,
+        REGISTER_GATEWAY_BINDING_COMMAND,
+        REGISTER_GATEWAY_CREATE_NODE,
+        REGISTER_GATEWAY_REMOVE_NODE,
+    }
+)
 
 
 class ReadQuarantinedError(ModbusProtocolError):
@@ -262,6 +292,7 @@ class TransportPolicy:
         is_read: bool,
         check_quarantine: bool = False,
         pace: bool = False,
+        no_retry: bool = False,
     ) -> T:
         """Run one request under the shared policy and quarantine unanswered reads."""
 
@@ -286,7 +317,7 @@ class TransportPolicy:
             except ClientClosedError:
                 raise
             except ModbusConnectionError:
-                if enforce_quarantine:
+                if enforce_quarantine or no_retry:
                     raise
                 await self._sleep_until_closed(self._connection_retry_delay)
                 result = await self._attempt(
@@ -298,6 +329,8 @@ class TransportPolicy:
                     quarantine_on_failure=enforce_quarantine,
                 )
             except _GATEWAY_TARGET_ERRORS:
+                if no_retry:
+                    raise
                 result = await self._attempt(
                     unit,
                     unit_id,
@@ -307,7 +340,7 @@ class TransportPolicy:
                     quarantine_on_failure=enforce_quarantine,
                 )
             except NO_ANSWER_ERRORS:
-                if enforce_quarantine:
+                if enforce_quarantine or no_retry:
                     raise
                 result = await self._attempt(
                     unit,
@@ -441,7 +474,44 @@ class PolicyUnit:
     def connected(self) -> bool:
         return self._unit.connected
 
+    def _guard_slave_1_read(self, address: int, count: int) -> None:
+        if self._unit_id != DEFAULT_GATEWAY_DEVICE_ID or count <= 0:
+            return
+        end = address + count - 1
+        if address <= _GATEWAY_FORBIDDEN_READ_END and end >= _GATEWAY_FORBIDDEN_READ_START:
+            raise ValueError(
+                f"Reading forbidden gateway register range {address}..{end} is blocked"
+            )
+
+    def _guard_slave_1_write_single(self, address: int, value: int) -> None:
+        if self._unit_id != DEFAULT_GATEWAY_DEVICE_ID:
+            return
+        if not is_strict_int(address) or address not in _ALLOWED_GATEWAY_WRITE_REGISTERS:
+            raise ValueError(f"Writing gateway register {address!r} is not allowed")
+        if address == REGISTER_GATEWAY_SOFT_RESET and (
+            not is_strict_int(value) or value != GATEWAY_SOFT_RESET_CODE
+        ):
+            raise ValueError(
+                "Only the gateway soft-reboot code is permitted on the gateway reset register"
+            )
+
+    def _guard_slave_1_write_multi(self, address: int, values: list[int]) -> None:
+        if self._unit_id != DEFAULT_GATEWAY_DEVICE_ID:
+            return
+        if not values:
+            raise ValueError("Empty multi-register write on gateway is not allowed")
+        end = address + len(values) - 1
+        if address <= REGISTER_GATEWAY_SOFT_RESET <= end:
+            raise ValueError(
+                "Multi-register writes touching the gateway reset register are forbidden"
+            )
+        for offset in range(len(values)):
+            reg = address + offset
+            if reg not in _ALLOWED_GATEWAY_WRITE_REGISTERS:
+                raise ValueError(f"Writing gateway register {reg!r} is not allowed")
+
     async def read_holding_registers(self, address: int, count: int) -> list[int]:
+        self._guard_slave_1_read(address, count)
         return await self._run(self._unit.read_holding_registers, address, count, is_read=True)
 
     async def write_register(
@@ -451,9 +521,14 @@ class PolicyUnit:
         *,
         check_quarantine: bool = False,
         pace: bool = False,
+        no_retry: bool = False,
     ) -> None:
+        self._guard_slave_1_write_single(address, value)
         selector = check_quarantine or self._policy.in_selector_writes
         paced = pace or selector or address in PACED_WRITE_REGISTERS
+        effective_no_retry = no_retry or (
+            self._unit_id == DEFAULT_GATEWAY_DEVICE_ID and address == REGISTER_GATEWAY_SOFT_RESET
+        )
         await self._run(
             self._unit.write_register,
             address,
@@ -461,10 +536,29 @@ class PolicyUnit:
             is_read=False,
             check_quarantine=selector,
             pace=paced,
+            no_retry=effective_no_retry,
         )
 
-    async def write_registers(self, address: int, values: list[int]) -> None:
-        await self._run(self._unit.write_registers, address, values, is_read=False)
+    async def write_registers(
+        self,
+        address: int,
+        values: list[int],
+        *,
+        pace: bool = False,
+        no_retry: bool = False,
+    ) -> None:
+        self._guard_slave_1_write_multi(address, values)
+        paced = pace or any(
+            reg in PACED_WRITE_REGISTERS for reg in range(address, address + len(values))
+        )
+        await self._run(
+            self._unit.write_registers,
+            address,
+            values,
+            is_read=False,
+            pace=paced,
+            no_retry=no_retry,
+        )
 
     async def _run[T](
         self,
@@ -473,6 +567,7 @@ class PolicyUnit:
         is_read: bool,
         check_quarantine: bool = False,
         pace: bool = False,
+        no_retry: bool = False,
     ) -> T:
         return await self._policy.run(
             self._unit,
@@ -482,4 +577,5 @@ class PolicyUnit:
             is_read=is_read,
             check_quarantine=check_quarantine,
             pace=pace,
+            no_retry=no_retry,
         )

@@ -447,7 +447,7 @@ class TestDeviceSettingNumber:
         voc_room = RoomConfig(key="unit_1", name="Unit 1", profile="ii_fc_voc", slave=2)
         s_room = RoomConfig(key="unit_2", name="Unit 2", profile="s_f", slave=3)
 
-        assert len(DEVICE_SETTING_NUMBER_DESCRIPTIONS) == 27
+        assert len(DEVICE_SETTING_NUMBER_DESCRIPTIONS) == 29
         for spec in device_settings_for_profile("ii_fc_voc"):
             if spec.domain != "number":
                 continue
@@ -474,6 +474,9 @@ class TestDeviceSettingNumber:
             elif spec.unit == "min":
                 assert entity.device_class is NumberDeviceClass.DURATION
                 assert entity.native_unit_of_measurement == UnitOfTime.MINUTES
+            elif spec.unit == "s":
+                assert entity.device_class is NumberDeviceClass.DURATION
+                assert entity.native_unit_of_measurement == UnitOfTime.SECONDS
             elif spec.unit == "ppm":
                 assert entity.device_class is NumberDeviceClass.VOLATILE_ORGANIC_COMPOUNDS_PARTS
                 assert entity.native_unit_of_measurement == UnitOfRatio.PARTS_PER_MILLION

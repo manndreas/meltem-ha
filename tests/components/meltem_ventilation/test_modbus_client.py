@@ -58,6 +58,8 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_MODE_STATUS,
     REGISTER_OPERATING_HOURS,
     REGISTER_OUTDOOR_AIR_TEMPERATURE,
+    REGISTER_RF_COMM_STATUS,
+    REGISTER_RF_LAST_SEEN_AGE,
     REGISTER_SUPPLY_AIR_TEMPERATURE,
     TRANSPORT_READ_RECOVERY_SECONDS,
 )
@@ -1601,7 +1603,7 @@ class TestReadHealth:
         clock = _install_monotonic_clock(monkeypatch)
         _seed(unit, mode=[MODE_MANUAL, 60, 0, 0, 0])
         first = await _read_flow(client)
-        unit.fail_read(REGISTER_MODE_STATUS, AcknowledgeError())
+        unit.fail_read(REGISTER_MODE_STATUS, IllegalDataAddressError())
         refused = await _read_flow(client, first)
         mode_health = refused.read_health_for("flow_control")
         intensive_health = refused.read_health_for("intensive")
@@ -1632,6 +1634,47 @@ class TestReadHealth:
         assert not client.read_quarantined(_PLAIN.slave)
         for group in ("flow", "flow_control", "intensive"):
             assert recovered.read_health_for(group).consecutive_failures == 0
+
+    async def test_mode_status_acknowledge_error_uses_short_10s_backoff(
+        self,
+        client: MeltemModbusClient,
+        unit: MockModbusUnit,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        clock = _install_monotonic_clock(monkeypatch)
+        _seed(unit, mode=[MODE_MANUAL, 60, 0, 0, 0])
+        first = await _read_flow(client)
+        unit.fail_read(REGISTER_MODE_STATUS, AcknowledgeError())
+        await _read_flow(client, first)
+        mode_reads = _reads(unit).count((REGISTER_MODE_STATUS, 7))
+
+        # Still backed off at 9 s (short 10 s backoff, not 30 s).
+        clock.advance(9.0)
+        await _read_flow(client, first)
+        assert _reads(unit).count((REGISTER_MODE_STATUS, 7)) == mode_reads
+
+        # Recovers as soon as the 10 s short backoff expires.
+        clock.advance(1.5)
+        unit.fail_read(REGISTER_MODE_STATUS, None)
+        recovered = await _read_flow(client, first)
+        assert _reads(unit).count((REGISTER_MODE_STATUS, 7)) == mode_reads + 1
+        assert recovered.read_health_for("flow_control").consecutive_failures == 0
+
+    async def test_rf_last_seen_age_0xffff_maps_to_none(
+        self,
+        client: MeltemModbusClient,
+        unit: MockModbusUnit,
+    ) -> None:
+        _seed(unit)
+        unit.holding[REGISTER_RF_LAST_SEEN_AGE] = 0xFFFF
+        unit.holding[REGISTER_RF_COMM_STATUS] = 0
+
+        state = await client.read_room_state(
+            _PLAIN, refresh_plan=RefreshPlan.only(refresh_status=True)
+        )
+
+        assert state.rf_last_seen_age_seconds is None
+        assert state.rf_comm_status is False
 
     async def test_exception_and_timeout_in_one_group_still_prove_a_response(
         self, client: MeltemModbusClient, unit: MockModbusUnit
