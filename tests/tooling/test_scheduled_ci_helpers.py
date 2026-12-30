@@ -482,6 +482,38 @@ class TestReportHACompat:
             for call in runner.calls
         )
 
+        # Duplicate open issues matching the same marker are all closed on recovery.
+        dup_runner = _FakeGHRunner(
+            open_issues=[
+                {
+                    "number": 24,
+                    "title": "HA beta failure (dup)",
+                    "body": f"{marker}\ndetails 2",
+                    "author": {"login": "app/github-actions"},
+                },
+                {
+                    "number": 23,
+                    "title": "HA beta failure",
+                    "body": f"{marker}\ndetails 1",
+                    "author": {"login": "app/github-actions"},
+                },
+            ]
+        )
+        dup_action = scheduled_ci_helpers.report_ha_compat(
+            channel="beta",
+            version="2027.1.0b1",
+            pinned_version="2026.12.3",
+            marker_key="beta-2027.1.0b1",
+            run_url="https://github.com/manndreas/meltem-ha/actions/runs/1002",
+            job_results={"pytest": "success", "hassfest": "success", "frontend_browser": "success"},
+            repo="manndreas/meltem-ha",
+            runner=dup_runner,
+        )
+        assert dup_action.action == "closed"
+        assert dup_action.issue_number == 24
+        assert any(call[:4] == ["gh", "issue", "close", "24"] for call in dup_runner.calls)
+        assert any(call[:4] == ["gh", "issue", "close", "23"] for call in dup_runner.calls)
+
         empty_runner = _FakeGHRunner(open_issues=[])
         noop = scheduled_ci_helpers.report_ha_compat(
             channel="beta",
@@ -966,7 +998,7 @@ class TestSecurityHardening:
 
         list_call = runner.calls[0]
         assert "--author" in list_call
-        assert list_call[list_call.index("--author") + 1] == "app/github-actions"
+        assert list_call[list_call.index("--author") + 1] == "github-actions[bot]"
         assert "--json" in list_call
         assert list_call[list_call.index("--json") + 1] == "number,title,body,author"
 

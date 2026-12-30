@@ -164,22 +164,23 @@ jobs:
           PYTEST_HA_SPEC: ${{ needs.resolve.outputs.beta_pytest_ha_spec }}
         run: |
           set -o pipefail
-          uv venv --python "${PYTHON_VERSION}" .venv-compat
-          uv pip install --python .venv-compat/bin/python --prerelease=allow \
+          COMPAT_VENV="${RUNNER_TEMP}/.venv-compat"
+          uv venv --python "${PYTHON_VERSION}" "${COMPAT_VENV}"
+          uv pip install --python "${COMPAT_VENV}/bin/python" --prerelease=allow \
             "${HA_SPEC}" \
             "${PYTEST_HA_SPEC}" 2>&1 | tee "${RUNNER_TEMP}/pytest-compat.log"
-          EXTRA_DEPS_OUT="$(python3 -m tools.scheduled_ci_helpers compat-extra-deps --ha-venv .venv-compat)"
+          EXTRA_DEPS_OUT="$(python3 -m tools.scheduled_ci_helpers compat-extra-deps --ha-venv "${COMPAT_VENV}")"
           EXTRA_DEPS=()
           if [ -n "${EXTRA_DEPS_OUT}" ]; then
             mapfile -t EXTRA_DEPS <<< "${EXTRA_DEPS_OUT}"
-            uv pip install --python .venv-compat/bin/python --prerelease=allow \
+            uv pip install --python "${COMPAT_VENV}/bin/python" --prerelease=allow \
               "${EXTRA_DEPS[@]}" 2>&1 | tee -a "${RUNNER_TEMP}/pytest-compat.log"
           fi
 
       - name: Run pytest against Home Assistant beta
         run: |
           set -o pipefail
-          .venv-compat/bin/pytest -n auto --dist worksteal -q --no-header --tb=short \
+          "${RUNNER_TEMP}/.venv-compat/bin/pytest" -n auto --dist worksteal -q --no-header --tb=short \
             2>&1 | tee "${RUNNER_TEMP}/pytest-compat.log"
 
       - name: Encode failure log excerpt
@@ -218,22 +219,23 @@ jobs:
           PYTEST_HA_SPEC: ${{ needs.resolve.outputs.dev_pytest_ha_spec }}
         run: |
           set -o pipefail
-          uv venv --python "${PYTHON_VERSION}" .venv-compat
-          uv pip install --python .venv-compat/bin/python --prerelease=allow \
+          COMPAT_VENV="${RUNNER_TEMP}/.venv-compat"
+          uv venv --python "${PYTHON_VERSION}" "${COMPAT_VENV}"
+          uv pip install --python "${COMPAT_VENV}/bin/python" --prerelease=allow \
             "${HA_SPEC}" \
             "${PYTEST_HA_SPEC}" 2>&1 | tee "${RUNNER_TEMP}/pytest-compat.log"
-          EXTRA_DEPS_OUT="$(python3 -m tools.scheduled_ci_helpers compat-extra-deps --ha-venv .venv-compat)"
+          EXTRA_DEPS_OUT="$(python3 -m tools.scheduled_ci_helpers compat-extra-deps --ha-venv "${COMPAT_VENV}")"
           EXTRA_DEPS=()
           if [ -n "${EXTRA_DEPS_OUT}" ]; then
             mapfile -t EXTRA_DEPS <<< "${EXTRA_DEPS_OUT}"
-            uv pip install --python .venv-compat/bin/python --prerelease=allow \
+            uv pip install --python "${COMPAT_VENV}/bin/python" --prerelease=allow \
               "${EXTRA_DEPS[@]}" 2>&1 | tee -a "${RUNNER_TEMP}/pytest-compat.log"
           fi
 
       - name: Run pytest against Home Assistant dev
         run: |
           set -o pipefail
-          .venv-compat/bin/pytest -n auto --dist worksteal -q --no-header --tb=short \
+          "${RUNNER_TEMP}/.venv-compat/bin/pytest" -n auto --dist worksteal -q --no-header --tb=short \
             2>&1 | tee "${RUNNER_TEMP}/pytest-compat.log"
 
       - name: Encode failure log excerpt

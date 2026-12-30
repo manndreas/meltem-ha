@@ -35,11 +35,19 @@ SKIP_DIR_NAMES: Final[frozenset[str]] = frozenset(
         "node_modules",
         ".git",
         ".venv",
+        ".venv-compat",
         ".pytest_cache",
         ".mypy_cache",
         ".ruff_cache",
     }
 )
+
+
+def _should_skip_dir(name: str) -> bool:
+    """Return whether ``name`` is a cache or virtual environment directory to prune."""
+    return name in SKIP_DIR_NAMES or name.startswith(".venv")
+
+
 SOURCE_EXTENSIONS: Final[frozenset[str]] = frozenset(
     {".py", ".pyi", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"}
 )
@@ -170,7 +178,7 @@ def _iter_source_files(
             dirnames[:] = sorted(
                 name
                 for name in dirnames
-                if name not in SKIP_DIR_NAMES
+                if not _should_skip_dir(name)
                 and not (dirpath / name).is_symlink()
                 and (dirpath / name) not in excluded_dirs
             )
@@ -465,7 +473,7 @@ def _iter_python_files(root: Path) -> Iterator[Path]:
         dirnames[:] = sorted(
             name
             for name in dirnames
-            if name not in SKIP_DIR_NAMES and not (dirpath / name).is_symlink()
+            if not _should_skip_dir(name) and not (dirpath / name).is_symlink()
         )
         for filename in sorted(filenames):
             path = dirpath / filename
