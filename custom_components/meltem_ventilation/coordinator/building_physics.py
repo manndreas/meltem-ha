@@ -1,0 +1,269 @@
+"""DIN 1946-6 ventilation concept, room physics, and cold-surface sensor listeners."""
+
+from __future__ import annotations
+
+import math
+from typing import TYPE_CHECKING, Final
+
+from homeassistant.components.sensor import SensorDeviceClass
+from homeassistant.const import UnitOfTemperature
+from homeassistant.core import CALLBACK_TYPE, Event, callback
+from homeassistant.helpers.event import EventStateChangedData
+from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_conversion import TemperatureConverter
+
+from ..coercion import is_strict_int
+from ..const import HUMIDITY_PROFILES
+from ..frontend.subscriptions import FRONTEND_TOPIC_ROOM
+from ..ventilation_concept import (
+    VentilationConceptConfig,
+    VentilationConceptEvaluation,
+    evaluate_ventilation_concept,
+    resolve_ventilation_targets,
+)
+
+if TYPE_CHECKING:
+    from . import MeltemDataUpdateCoordinator
+
+__all__ = [
+    "async_add_building_physics_listener",
+    "notify_building_physics_listeners",
+    "observe_under_ventilation",
+    "refresh_building_physics_options",
+    "room_surface_temperature",
+    "room_volume_m3",
+    "total_configured_room_volume_m3",
+    "under_ventilation_diagnostics",
+    "ventilation_concept_config",
+    "ventilation_concept_evaluation",
+    "whole_home_airflow_totals",
+]
+
+_MIN_SURFACE_TEMPERATURE_C: Final = -50.0
+_MAX_SURFACE_TEMPERATURE_C: Final = 100.0
+
+
+def ventilation_concept_config(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> VentilationConceptConfig:
+    """Return the parsed DIN 1946-6 and room-physics configuration."""
+    return VentilationConceptConfig.from_options(coordinator._entry.options)
+
+
+def room_volume_m3(coordinator: MeltemDataUpdateCoordinator, room_key: str) -> float | None:
+    """Return the configured room volume in m³ for ``room_key``, if set."""
+    return coordinator.ventilation_concept_config().room_volume(room_key)
+
+
+def total_configured_room_volume_m3(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> float | None:
+    """Return total configured room volume in m³ when every room has a positive volume."""
+    if not coordinator.rooms:
+        return None
+    total = 0.0
+    for room in coordinator.rooms:
+        volume = coordinator.room_volume_m3(room.key)
+        if volume is None or volume <= 0.0:
+            return None
+        total += volume
+    return round(total, 1) + 0.0
+
+
+def room_surface_temperature(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+) -> float | None:
+    """Return the bound external surface temperature in °C for ``room_key``, if valid."""
+    entity_id = coordinator.ventilation_concept_config().surface_temperature_entity(room_key)
+    if entity_id is None:
+        return None
+    state = coordinator.hass.states.get(entity_id)
+    if state is None:
+        return None
+    try:
+        value = float(state.state)
+    except TypeError, ValueError:
+        return None
+    if not math.isfinite(value):
+        return None
+    raw_unit = state.attributes.get("unit_of_measurement")
+    if isinstance(raw_unit, str):
+        if raw_unit not in TemperatureConverter.VALID_UNITS:
+            return None
+        unit = raw_unit
+    elif raw_unit is None and state.attributes.get("device_class") == SensorDeviceClass.TEMPERATURE:
+        unit = coordinator.hass.config.units.temperature_unit
+        if unit not in TemperatureConverter.VALID_UNITS:
+            return None
+    else:
+        return None
+    temp_c = (
+        value
+        if unit == UnitOfTemperature.CELSIUS
+        else TemperatureConverter.convert(value, unit, UnitOfTemperature.CELSIUS)
+    )
+    if not math.isfinite(temp_c) or not (
+        _MIN_SURFACE_TEMPERATURE_C <= temp_c <= _MAX_SURFACE_TEMPERATURE_C
+    ):
+        return None
+    return temp_c + 0.0
+
+
+def whole_home_airflow_totals(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> tuple[int | None, int | None, bool]:
+    """Compute total supply and extract airflow across all configured rooms."""
+    if not coordinator.rooms or not coordinator.last_update_success:
+        return None, None, False
+    total_supply = 0
+    total_extract = 0
+    data = coordinator.safe_data
+    for room in coordinator.rooms:
+        if not coordinator.room_available(room.key) or not coordinator.read_group_available(
+            room.key, "flow"
+        ):
+            return None, None, False
+        state = data.get(room.key)
+        if state is None:
+            return None, None, False
+        supply = state.supply_air_flow
+        extract = state.extract_air_flow
+        if not is_strict_int(supply) or not is_strict_int(extract) or supply < 0 or extract < 0:
+            return None, None, False
+        total_supply += supply
+        total_extract += extract
+    return total_supply, total_extract, True
+
+
+def observe_under_ventilation(coordinator: MeltemDataUpdateCoordinator) -> None:
+    """Update sustained under-ventilation timers from the latest room totals."""
+    from . import time
+
+    config = coordinator.ventilation_concept_config()
+    targets = resolve_ventilation_targets(config)
+    total_supply, total_extract, totals_complete = coordinator._whole_home_airflow_totals()
+    current_airflow = (
+        max(total_supply, total_extract)
+        if totals_complete and total_supply is not None and total_extract is not None
+        else None
+    )
+    coordinator._under_ventilation.observe(
+        now=dt_util.utcnow(),
+        now_monotonic=time.monotonic(),
+        moisture_protection_m3h=(targets.moisture_protection_m3h if targets is not None else None),
+        current_airflow_m3h=current_airflow,
+        totals_complete=totals_complete,
+    )
+
+
+def ventilation_concept_evaluation(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> VentilationConceptEvaluation | None:
+    """Evaluate current whole-home airflow against configured DIN 1946-6 targets."""
+    from . import time
+
+    config = coordinator.ventilation_concept_config()
+    total_supply, total_extract, totals_complete = coordinator._whole_home_airflow_totals()
+    now_mono = time.monotonic()
+    return evaluate_ventilation_concept(
+        config,
+        total_supply_air_flow=total_supply,
+        total_extract_air_flow=total_extract,
+        totals_complete=totals_complete,
+        below_moisture_protection_hours=(
+            coordinator._under_ventilation.below_moisture_protection_hours(now_mono)
+        ),
+        all_off_hours=coordinator._under_ventilation.all_off_hours(now_mono),
+        total_room_volume_m3=coordinator.total_configured_room_volume_m3(),
+    )
+
+
+@callback
+def async_add_building_physics_listener(
+    coordinator: MeltemDataUpdateCoordinator,
+    update_callback: CALLBACK_TYPE,
+) -> CALLBACK_TYPE:
+    """Register a callback notified when building-physics options or bound sensors change."""
+    key = object()
+    coordinator._building_physics_listeners[key] = update_callback
+
+    @callback
+    def remove_listener() -> None:
+        coordinator._building_physics_listeners.pop(key, None)
+
+    return remove_listener
+
+
+@callback
+def notify_building_physics_listeners(coordinator: MeltemDataUpdateCoordinator) -> None:
+    """Invoke all registered building-physics listeners."""
+    for update_callback in tuple(coordinator._building_physics_listeners.values()):
+        update_callback()
+
+
+@callback
+def refresh_building_physics_options(coordinator: MeltemDataUpdateCoordinator) -> None:
+    """Apply updated building-physics options and rebind surface temperature listeners."""
+    from . import async_track_state_change_event
+
+    coordinator._observe_under_ventilation()
+    if coordinator._unsub_surface_sensors is not None:
+        coordinator._unsub_surface_sensors()
+        coordinator._unsub_surface_sensors = None
+
+    surface_map = coordinator.ventilation_concept_config().surface_temperature_entities
+    rooms_by_entity: dict[str, list[str]] = {}
+    for room_key, entity_id in surface_map.items():
+        room = coordinator._rooms_by_key.get(room_key)
+        if room is None or room.profile not in HUMIDITY_PROFILES:
+            continue
+        rooms_by_entity.setdefault(entity_id, []).append(room_key)
+
+    if rooms_by_entity and not coordinator._unloading and not coordinator._polling_stopped:
+        frozen_rooms_by_entity = {
+            entity_id: tuple(sorted(room_keys)) for entity_id, room_keys in rooms_by_entity.items()
+        }
+
+        @callback
+        def _handle_surface_sensor_event(event: Event[EventStateChangedData]) -> None:
+            from . import async_notify_frontend_update
+
+            if coordinator._unloading or coordinator._polling_stopped:
+                return
+            old_state = event.data.get("old_state")
+            new_state = event.data.get("new_state")
+            if (
+                old_state is not None
+                and new_state is not None
+                and old_state.state == new_state.state
+                and old_state.attributes.get("unit_of_measurement")
+                == new_state.attributes.get("unit_of_measurement")
+                and old_state.attributes.get("device_class")
+                == new_state.attributes.get("device_class")
+            ):
+                return
+            entity_id = event.data["entity_id"]
+            coordinator._notify_building_physics_listeners()
+            for affected_room_key in frozen_rooms_by_entity.get(entity_id, ()):
+                async_notify_frontend_update(
+                    coordinator.hass,
+                    entry_id=coordinator._entry_id,
+                    room_key=affected_room_key,
+                    topic=FRONTEND_TOPIC_ROOM,
+                )
+
+        coordinator._unsub_surface_sensors = async_track_state_change_event(
+            coordinator.hass,
+            tuple(frozen_rooms_by_entity),
+            _handle_surface_sensor_event,
+        )
+
+    coordinator._notify_building_physics_listeners()
+
+
+def under_ventilation_diagnostics(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> dict[str, object]:
+    """Return JSON-serializable sustained under-ventilation diagnostic timestamps."""
+    return coordinator._under_ventilation.diagnostics()

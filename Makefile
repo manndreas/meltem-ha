@@ -26,7 +26,7 @@ endif
 
 .PHONY: help sync check check-ai check-changed check-full pre-push install-hooks \
 	ship deploy-check deploy deploy-official \
-	lint hygiene format mypy test coverage-tools \
+	lint hygiene format mypy test coverage-tools drift-check \
 	frontend-build js-check test-browser update-visual-baselines \
 	brand-assets brand-assets-check ws-types ws-types-check i18n-sync i18n-check \
 	docs-lint screenshots screenshots-debug
@@ -50,6 +50,7 @@ help:
 	@echo "  make mypy                 Run strict mypy type checking across code, tests, and tools"
 	@echo "  make test                 Run pytest in parallel with >= 98% branch coverage gate (PYTEST_WORKERS, TEST_ARGS optional)"
 	@echo "  make coverage-tools       Run tooling test suite with separate branch coverage report for tools/ (COVERAGE_TOOLS_ARGS optional)"
+	@echo "  make drift-check          Validate tracked cross-repo alignment files locally (DRIFT_CHECK_ARGS optional)"
 	@echo "  make frontend-build       Compile frontend/src/ (TypeScript + Lit) into code-split ESM chunks"
 	@echo "  make js-check             Verify ws_types, Biome, tsc, bundle check, JS syntax, and Vitest coverage"
 	@echo "  make test-browser         Run real-Chromium Vitest Browser Mode Lit component tests"
@@ -182,6 +183,9 @@ coverage-tools:
 	$(PYTEST) -n $(PYTEST_WORKERS) --dist worksteal tests/tooling/ \
 		--cov=tools --cov-branch --cov-report=term-missing:skip-covered \
 		--cov-fail-under=$(TOOLS_COV_FAIL_UNDER) $(COVERAGE_TOOLS_ARGS)
+
+drift-check:
+	$(PYTHON) -m tools.check_cross_repo_drift --self-check $(DRIFT_CHECK_ARGS)
 
 frontend-build:
 	node frontend/build.mjs
