@@ -879,7 +879,7 @@ class MeltemGatewayAggregateSensor(MeltemGatewayEntity, SensorEntity):
         return gateway_aggregate(self.coordinator, self.entity_description.aggregate_key)
 
     def _has_relevant_room_update(self) -> bool:
-        if not self.coordinator.last_update_success:
+        if not self.coordinator.last_update_success or not self.coordinator.rooms:
             return True
         required_entity = GATEWAY_REQUIRED_ROOM_ENTITY.get(self.entity_description.key)
         return any(

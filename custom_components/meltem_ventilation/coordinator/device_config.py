@@ -16,6 +16,7 @@ from ..coercion import parse_iso_utc
 from ..const import (
     DOMAIN,
     SCHEDULE_MAX_SLOTS,
+    TAG_ID_AVAILABLE_SENSORS,
 )
 from ..device_config_store import DeviceConfigStore
 from ..device_settings import (
@@ -71,6 +72,8 @@ FLOW_OVERDUE_FLOOR_SECONDS: Final = 2.0
 DEFAULT_EXIT_PROGRAM_AIRFLOW: Final = 30
 
 _SCHEDULE_BACKOFF_KEY: Final = "__schedule__"
+_DIAG_TAG33_KEY: Final = "__diag_available_sensors__"
+_DIAG_BUILD_DATE_KEY: Final = "__diag_software_build_date__"
 _TRANSIENT_RETRY_DELAY_SECONDS: Final = 30.0
 _ROOM_STAGGER_SECONDS: Final = 5.0
 _FAIRNESS_MIN_CONSECUTIVE_JOBS: Final = 4
@@ -127,6 +130,11 @@ class DeviceConfigManager:
         self._busy_failures: dict[tuple[int, str], int] = {}
         self._busy_until: dict[tuple[int, str], float] = {}
         self._partial_schedule: dict[str, list[ScheduleSwitchPoint]] = {}
+        self._diagnostic_available_sensors: dict[str, int] = {}
+        self._diagnostic_available_sensors_done: set[str] = set()
+        self._diagnostic_available_sensors_due: dict[str, float] = {}
+        self._unit_software_build_dates: dict[tuple[int, int | None], str | None] = {}
+        self._unit_software_build_date_due: dict[tuple[int, int | None], float] = {}
         self._priority_queue: list[_SyncTarget] = []
         self._priority_set: set[_SyncTarget] = set()
         self._next_due: dict[_SyncTarget, float] = {}
@@ -192,6 +200,24 @@ class DeviceConfigManager:
         """Return the UTC ISO-8601 sync timestamp of the room's cached weekly schedule."""
 
         return self._store.room_schedule_synced_at(room_key)
+
+    def diagnostic_available_sensors(self, room_key: str) -> int | None:
+        """Return the cached read-only Tag 33 sensor bitmask for ``room_key``, if read."""
+
+        return self._diagnostic_available_sensors.get(room_key)
+
+    def unit_software_build_date(self, room_key: str) -> str | None:
+        """Return the cached unit firmware build date for ``room_key``, if read."""
+
+        room = self._coordinator.room_config(room_key)
+        if room is None:
+            return None
+        state = self._coordinator.safe_data.get(room_key)
+        sw_version = state.software_version if state is not None else None
+        key = (room.slave, sw_version)
+        if key in self._unit_software_build_dates:
+            return self._unit_software_build_dates[key]
+        return self._unit_software_build_dates.get((room.slave, None))
 
     def diagnostics(self, room_key: str | None = None) -> dict[str, object]:
         """Return a JSON-safe, redacted diagnostics snapshot for one or all rooms."""
@@ -372,6 +398,7 @@ class DeviceConfigManager:
             and coord._scheduler.backoff_seconds is None
             and coord._scheduler.read_spacing_remaining(now) == 0.0
             and not coord.self_test.is_running
+            and not coord.pairing.is_running
         )
 
     def _trickle_anchor(self, now: float) -> float:
@@ -449,6 +476,7 @@ class DeviceConfigManager:
             or not coord.last_update_success
             or coord._scheduler.startup_jobs
             or coord.self_test.is_running
+            or coord.pairing.is_running
         ):
             if coord._scheduler.startup_jobs:
                 self.note_startup_active()
@@ -486,7 +514,40 @@ class DeviceConfigManager:
             gap_at = tier1_ready if is_tier1 else tier2_ready
             ready_at = max(due_at, busy_at, gap_at)
             earliest = ready_at if earliest is None else min(earliest, ready_at)
+
+        for target, due_at in self._diagnostic_targets_due(now):
+            room = self._coordinator._rooms_by_key[target.room_key]
+            busy_at = self._target_busy_until(room, target.key)
+            ready_at = max(due_at, busy_at, tier2_ready)
+            earliest = ready_at if earliest is None else min(earliest, ready_at)
         return earliest
+
+    def _diagnostic_targets_due(self, now: float) -> list[tuple[_SyncTarget, float]]:
+        """Return lazy read-only diagnostic targets (build date & Tag 33) for available rooms."""
+
+        targets: list[tuple[_SyncTarget, float]] = []
+        for room in self._coordinator.rooms:
+            if not self._room_eligible_for_trickle(room.key):
+                continue
+            state = self._coordinator.safe_data.get(room.key)
+            sw_version = state.software_version if state is not None else None
+            build_key = (room.slave, sw_version)
+            if build_key not in self._unit_software_build_dates:
+                due_at = self._unit_software_build_date_due.get(build_key, 0.0)
+                targets.append((_SyncTarget(room.key, _DIAG_BUILD_DATE_KEY), due_at))
+            if room.key not in self._diagnostic_available_sensors_done:
+                due_at = self._diagnostic_available_sensors_due.get(room.key, 0.0)
+                targets.append((_SyncTarget(room.key, _DIAG_TAG33_KEY), due_at))
+        return targets
+
+    def _select_due_diagnostic_target(self, now: float) -> _SyncTarget | None:
+        for target, due_at in self._diagnostic_targets_due(now):
+            if due_at > now:
+                continue
+            room = self._coordinator._rooms_by_key[target.room_key]
+            if self._target_busy_until(room, target.key) <= now:
+                return target
+        return None
 
     def _select_next_target(self, now: float, *, ignore_gap: bool) -> _SyncTarget | None:
         anchor = self._trickle_anchor(now)
@@ -518,7 +579,9 @@ class DeviceConfigManager:
 
         if best_tier1 is not None:
             return best_tier1[1]
-        return best_tier2[1] if best_tier2 is not None else None
+        if best_tier2 is not None:
+            return best_tier2[1]
+        return self._select_due_diagnostic_target(now) if tier2_ok else None
 
     async def async_run_background_step(self, now: float) -> str | None:
         """Execute at most 1 tag read or 1 schedule slot read while caller holds gateway lock."""
@@ -533,8 +596,78 @@ class DeviceConfigManager:
         room = self._coordinator._rooms_by_key[target.room_key]
         if target.key is None:
             return await self._async_trickle_schedule_slot(room, now)
+        if target.key == _DIAG_BUILD_DATE_KEY:
+            return await self._async_trickle_software_build_date(room, now)
+        if target.key == _DIAG_TAG33_KEY:
+            return await self._async_trickle_diagnostic_tag33(room, now)
         spec = DEVICE_SETTINGS_BY_KEY[target.key]
         return await self._async_trickle_tag(room, spec, now)
+
+    async def _async_trickle_software_build_date(self, room: RoomConfig, now: float) -> str | None:
+        from . import time
+
+        state = self._coordinator.safe_data.get(room.key)
+        sw_version = state.software_version if state is not None else None
+        cache_key = (room.slave, sw_version)
+        self._coordinator._scheduler.mark_read_started(now)
+        try:
+            build_date = await self._coordinator.client.async_read_unit_software_build_date(
+                room.slave
+            )
+        except MeltemUnsupportedSettingError:
+            self._unit_software_build_dates[cache_key] = None
+            self._unit_software_build_date_due.pop(cache_key, None)
+            self._last_trickle_at = time.monotonic()
+            return None
+        except MeltemSettingBusyError:
+            self._record_busy(room.slave, _DIAG_BUILD_DATE_KEY)
+            self._last_trickle_at = time.monotonic()
+            return None
+        except MeltemReadQuarantinedError, MeltemConnectionError, MeltemModbusError:
+            self._unit_software_build_date_due[cache_key] = (
+                time.monotonic() + _TRANSIENT_RETRY_DELAY_SECONDS
+            )
+            self._last_trickle_at = time.monotonic()
+            return None
+
+        finished = time.monotonic()
+        self._clear_busy(room.slave, _DIAG_BUILD_DATE_KEY)
+        self._unit_software_build_dates[cache_key] = build_date
+        self._unit_software_build_date_due.pop(cache_key, None)
+        self._last_trickle_at = finished
+        return None
+
+    async def _async_trickle_diagnostic_tag33(self, room: RoomConfig, now: float) -> str | None:
+        from . import time
+
+        self._coordinator._scheduler.mark_read_started(now)
+        try:
+            raw_value = await self._coordinator.client.async_read_diagnostic_tag(
+                room, TAG_ID_AVAILABLE_SENSORS
+            )
+        except MeltemUnsupportedSettingError:
+            self._diagnostic_available_sensors_done.add(room.key)
+            self._diagnostic_available_sensors_due.pop(room.key, None)
+            self._last_trickle_at = time.monotonic()
+            return None
+        except MeltemSettingBusyError:
+            self._record_busy(room.slave, _DIAG_TAG33_KEY)
+            self._last_trickle_at = time.monotonic()
+            return None
+        except MeltemReadQuarantinedError, MeltemConnectionError, MeltemModbusError:
+            self._diagnostic_available_sensors_due[room.key] = (
+                time.monotonic() + _TRANSIENT_RETRY_DELAY_SECONDS
+            )
+            self._last_trickle_at = time.monotonic()
+            return None
+
+        finished = time.monotonic()
+        self._clear_busy(room.slave, _DIAG_TAG33_KEY)
+        self._diagnostic_available_sensors[room.key] = raw_value
+        self._diagnostic_available_sensors_done.add(room.key)
+        self._diagnostic_available_sensors_due.pop(room.key, None)
+        self._last_trickle_at = finished
+        return None
 
     async def _async_trickle_tag(
         self, room: RoomConfig, spec: DeviceSettingSpec, now: float

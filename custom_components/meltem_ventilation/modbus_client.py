@@ -262,6 +262,16 @@ class _ReadBackoff:
         self.failures.pop(key, None)
         self.until.pop(key, None)
 
+    def clear_slave(self, slave: int) -> None:
+        for key in [k for k in self.failures if k[0] == slave]:
+            self.failures.pop(key, None)
+        for key in [k for k in self.until if k[0] == slave]:
+            self.until.pop(key, None)
+
+    def clear_all(self) -> None:
+        self.failures.clear()
+        self.until.clear()
+
 
 class MeltemModbusClient:
     """Async access to every Meltem unit behind one gateway.
@@ -312,6 +322,22 @@ class MeltemModbusClient:
         """Return the tag ID left staged by an interrupted 40949..40952 write, if any."""
 
         return self._staged_tag_ids.get(slave)
+
+    def clear_slave_state(self, slave: int) -> None:
+        """Clear cached staged registers and read backoffs for one unbound unit."""
+
+        self._staged_mode_registers.pop(slave, None)
+        self._staged_tag_ids.pop(slave, None)
+        self._component_backoff.clear_slave(slave)
+        self._mode_backoff.clear_slave(slave)
+
+    def clear_after_gateway_reboot(self) -> None:
+        """Clear staged registers and read backoffs across all units after a gateway reboot."""
+
+        self._staged_mode_registers.clear()
+        self._staged_tag_ids.clear()
+        self._component_backoff.clear_all()
+        self._mode_backoff.clear_all()
 
     def seconds_since_successful_read(self, slave: int) -> float | None:
         """Return the age of the last answered register read for one unit.

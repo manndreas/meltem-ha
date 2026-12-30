@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, cast
 from unittest.mock import AsyncMock, MagicMock, NonCallableMock, create_autospec
 
 import pytest
@@ -14,7 +14,14 @@ from homeassistant.util import dt as dt_util
 from modbus_connection.mock import MockModbusUnit
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.meltem_ventilation.const import CONF_PORT, CONF_ROOMS, CONF_SLAVE, DOMAIN
+from custom_components.meltem_ventilation.const import (
+    CONF_PORT,
+    CONF_ROOMS,
+    CONF_SLAVE,
+    DOMAIN,
+    PRODUCT_ID_GATEWAY_BRDG,
+    PRODUCT_ID_M_WRG_II,
+)
 from custom_components.meltem_ventilation.coordinator import (
     MeltemDataUpdateCoordinator,
     _JobRunResult,
@@ -30,6 +37,8 @@ from custom_components.meltem_ventilation.models import (
     EMPTY_ROOM_STATE,
     CoordinatorClient,
     DeviceSettingValue,
+    GatewayClockStatus,
+    GatewayIdentityInfo,
     GatewayRfStatistics,
     ReadHealth,
     ReadJobOutcome,
@@ -60,6 +69,20 @@ _DEFAULT_GATEWAY_UPTIME: Final = 123
 _DEFAULT_GATEWAY_UTC_CLOCK: Final = 1792580112
 _DEFAULT_GATEWAY_NODE_COUNT: Final = 6
 _DEFAULT_GATEWAY_RF_STATISTICS: Final = GatewayRfStatistics(75, 147, 0.260866672, 0.035489265)
+_DEFAULT_GATEWAY_IDENTITY: Final = GatewayIdentityInfo(
+    product_id=PRODUCT_ID_GATEWAY_BRDG,
+    software_version=65332,
+    oem_number=107,
+    software_build_date="2023-10-18",
+    product_name="BRDG-02EM23",
+)
+_DEFAULT_GATEWAY_CLOCK_STATUS: Final = GatewayClockStatus(
+    utc_timestamp=_DEFAULT_GATEWAY_UTC_CLOCK,
+    local_timestamp=_DEFAULT_GATEWAY_UTC_CLOCK + 3600,
+    uptime_seconds=_DEFAULT_GATEWAY_UPTIME,
+    dst_type=4,
+    tz_offset_minutes=60,
+)
 _DEFAULT_EXTERNAL_INPUT_SETTING: Final = 60
 
 
@@ -85,8 +108,12 @@ _DEFAULT_CLIENT_PATCHES: Final[Mapping[str, object]] = MappingProxyType(
         "async_read_gateway_utc_clock": _DEFAULT_GATEWAY_UTC_CLOCK,
         "async_read_gateway_node_count": _DEFAULT_GATEWAY_NODE_COUNT,
         "async_read_gateway_rf_statistics": _DEFAULT_GATEWAY_RF_STATISTICS,
+        "async_read_gateway_identity": _DEFAULT_GATEWAY_IDENTITY,
+        "async_read_gateway_clock_status": _DEFAULT_GATEWAY_CLOCK_STATUS,
         "async_read_room_app_setup_code": "R000001",
         "async_read_external_input_setting": _DEFAULT_EXTERNAL_INPUT_SETTING,
+        "async_read_unit_software_build_date": "2022-12-07",
+        "async_read_diagnostic_tag": 8,
         "read_room": RoomRead(EMPTY_ROOM_STATE, ReadJobOutcome()),
     }
 )
@@ -258,6 +285,27 @@ class FakeCoordinatorClient:
         self.external_input_values: dict[tuple[str, str], int] = {}
         self.write_external_input_calls: list[tuple[str, str, int]] = []
         self.transport_diagnostics_data: dict[str, float | int | None] = {}
+        self.gateway_identity: GatewayIdentityInfo = _DEFAULT_GATEWAY_IDENTITY
+        self.gateway_clock_status: GatewayClockStatus = _DEFAULT_GATEWAY_CLOCK_STATUS
+        self.gateway_time_settings_writes: list[tuple[int, int]] = []
+        self.soft_reboot_calls = 0
+        self.soft_reboot_error: MeltemModbusError | None = None
+        self.abort_binding_calls = 0
+        self.binding_product_id_writes: list[int] = []
+        self.binding_serial_writes: list[int] = []
+        self.create_node_calls: list[int] = []
+        self.start_binding_calls: list[tuple[int, Literal["p2p", "broadcast"]]] = []
+        self.remove_node_calls: list[int] = []
+        self.binding_status_code = 2
+        self.unit_received_product_ids: dict[int, int | None] = {}
+        self.unit_software_versions: dict[int, int | None] = {}
+        self.unit_software_build_dates: dict[int, str | None] = {}
+        self.unit_app_setup_codes: dict[int, str | None] = {}
+        self.diagnostic_tag_reads: list[tuple[str, int]] = []
+        self.diagnostic_tag_values: dict[tuple[str, int], int] = {}
+        self.unit_build_date_reads: list[int] = []
+        self.cleared_slaves: list[int] = []
+        self.clear_after_reboot_calls = 0
 
     def _require_writes(
         self, message: str = "Writes are not expected in coordinator polling tests"
@@ -312,6 +360,83 @@ class FakeCoordinatorClient:
         if self.rf_statistics_error is not None:
             raise self.rf_statistics_error
         return _DEFAULT_GATEWAY_RF_STATISTICS
+
+    async def async_read_gateway_identity(self) -> GatewayIdentityInfo:
+        return self.gateway_identity
+
+    async def async_read_gateway_clock_status(self) -> GatewayClockStatus:
+        return self.gateway_clock_status
+
+    async def async_write_gateway_time_settings(
+        self, dst_type: int, tz_offset_minutes: int
+    ) -> None:
+        self._require_writes()
+        self.gateway_time_settings_writes.append((dst_type, tz_offset_minutes))
+        self.gateway_clock_status = replace(
+            self.gateway_clock_status,
+            dst_type=dst_type,
+            tz_offset_minutes=tz_offset_minutes,
+        )
+
+    async def async_soft_reboot_gateway(self) -> None:
+        self._require_writes()
+        self.soft_reboot_calls += 1
+        if self.soft_reboot_error is not None:
+            raise self.soft_reboot_error
+
+    async def async_abort_gateway_binding(self) -> None:
+        self._require_writes()
+        self.abort_binding_calls += 1
+
+    async def async_write_binding_product_id(self, product_id: int) -> None:
+        self._require_writes()
+        self.binding_product_id_writes.append(product_id)
+
+    async def async_write_binding_serial(self, serial: int) -> None:
+        self._require_writes()
+        self.binding_serial_writes.append(serial)
+
+    async def async_create_gateway_node(self, slave: int) -> None:
+        self._require_writes()
+        self.create_node_calls.append(slave)
+
+    async def async_start_gateway_binding(
+        self, slave: int, *, mode: Literal["p2p", "broadcast"]
+    ) -> None:
+        self._require_writes()
+        self.start_binding_calls.append((slave, mode))
+
+    async def async_remove_gateway_node(self, slave: int) -> None:
+        self._require_writes()
+        self.remove_node_calls.append(slave)
+
+    async def async_read_gateway_binding_status(self) -> int:
+        return self.binding_status_code
+
+    async def async_read_unit_received_product_id(self, slave: int) -> int | None:
+        return self.unit_received_product_ids.get(slave, PRODUCT_ID_M_WRG_II)
+
+    async def async_read_unit_software_version(self, slave: int) -> int | None:
+        return self.unit_software_versions.get(slave, 2584)
+
+    async def async_read_unit_software_build_date(self, slave: int) -> str | None:
+        self.unit_build_date_reads.append(slave)
+        return self.unit_software_build_dates.get(slave, "2022-12-07")
+
+    async def async_read_unit_app_setup_code(self, slave: int) -> str | None:
+        return self.unit_app_setup_codes.get(slave, f"R{slave:06X}")
+
+    async def async_read_diagnostic_tag(self, room: RoomConfig, tag_id: int) -> int:
+        self.diagnostic_tag_reads.append((room.key, tag_id))
+        return self.diagnostic_tag_values.get((room.key, tag_id), 8)
+
+    def clear_slave_state(self, slave: int) -> None:
+        self.cleared_slaves.append(slave)
+        self.staged_tag_ids.pop(slave, None)
+
+    def clear_after_gateway_reboot(self) -> None:
+        self.clear_after_reboot_calls += 1
+        self.staged_tag_ids.clear()
 
     async def async_read_room_app_setup_code(self, room: RoomConfig) -> str | None:
         raise AssertionError("Optional app setup code reads are disabled in these tests")

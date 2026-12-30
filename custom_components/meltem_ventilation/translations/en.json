@@ -60,11 +60,18 @@
         "intensive": "Intensive ventilation",
         "keypad": "Keypad presets",
         "cross_air": "Cross-ventilation defaults",
-        "standby": "Standby & acoustics",
+        "standby": "Standby, acoustics & LEDs",
         "interval": "Interval program",
         "temperature": "Temperature program",
         "night": "Night ventilation",
         "two_sensor": "Outdoor VOC protection"
+      }
+    },
+    "pairing_series": {
+      "options": {
+        "auto": "Automatic (M-WRG-II, then M-WRG-S)",
+        "m_wrg_ii": "M-WRG-II",
+        "m_wrg_s": "M-WRG-S"
       }
     },
     "schedule_weekday": {
@@ -139,6 +146,10 @@
         "data_description": {
           "port": "Confirm or change the USB serial device path that Home Assistant discovered for the gateway."
         }
+      },
+      "empty_gateway": {
+        "title": "No ventilation units paired yet",
+        "description": "The Meltem M-WRG-GW gateway is connected, but no ventilation units are paired on it yet. Continue to add the gateway now — you can pair your first ventilation unit directly in Home Assistant afterwards."
       },
       "profiles": {
         "title": "Detected Meltem M-WRG units",
@@ -423,6 +434,10 @@
       "cannot_connect": "Failed to connect to the Meltem gateway.",
       "invalid_planner_order": "Planner airflow targets must be in non-decreasing order (FL ≤ RL ≤ NL ≤ IL).",
       "no_devices_found": "No supported Meltem M-WRG units were found on the gateway. Make sure the units are already added and configured on the M-WRG-GW gateway via the Meltem app before rescanning."
+    },
+    "abort": {
+      "no_units_on_gateway": "No paired Meltem M-WRG units were found on the gateway.",
+      "no_units_configured": "No ventilation units are configured yet. Pair or add a unit first."
     }
   },
   "triggers": {
@@ -691,6 +706,9 @@
     "button": {
       "gateway_reset_diagnostics": {
         "name": "Reset diagnostic counters"
+      },
+      "gateway_soft_reboot": {
+        "name": "Soft-reboot gateway"
       }
     },
     "switch": {
@@ -1100,6 +1118,26 @@
           "description": "One or more Meltem units to receive the copied weekly schedule."
         }
       }
+    },
+    "reboot_gateway": {
+      "name": "Soft-reboot gateway",
+      "description": "Performs a non-destructive soft-reboot of the Meltem M-WRG-GW gateway while preserving all paired units and settings (requires administrator permissions).",
+      "fields": {
+        "entry_id": {
+          "name": "Gateway",
+          "description": "Optional Meltem gateway config entry to reboot. Omit when only one gateway is configured."
+        }
+      }
+    },
+    "sync_gateway_time_settings": {
+      "name": "Sync gateway time settings",
+      "description": "Writes Home Assistant's timezone offset and EU daylight saving rule to the Meltem M-WRG-GW gateway and returns the updated clock status (requires administrator permissions).",
+      "fields": {
+        "entry_id": {
+          "name": "Gateway",
+          "description": "Optional Meltem gateway config entry to update. Omit when only one gateway is configured."
+        }
+      }
     }
   },
   "exceptions": {
@@ -1159,6 +1197,42 @@
     },
     "incomplete_expected_timestamp": {
       "message": "Provide expected_day, expected_hour, and expected_minute together when verifying a schedule slot."
+    },
+    "gateway_not_loaded": {
+      "message": "No loaded Meltem gateway was found."
+    },
+    "pairing_already_running": {
+      "message": "A unit pairing session is already active on this gateway. Wait for it to finish or cancel it first."
+    },
+    "invalid_gateway_timezone": {
+      "message": "The Home Assistant timezone {timezone} cannot be mapped to a supported gateway timezone offset."
+    },
+    "gateway_reboot_timeout": {
+      "message": "The Meltem gateway did not respond in time after the soft-reboot. Check the gateway connection."
+    },
+    "pairing_code_empty": {
+      "message": "Enter a valid unit DataMatrix code or 6-digit R-code for direct pairing."
+    },
+    "pairing_code_gateway_code_scanned": {
+      "message": "A gateway QR code was entered instead of a ventilation unit code. Scan or enter the code from the ventilation unit."
+    },
+    "pairing_code_invalid_format": {
+      "message": "The pairing code does not contain a valid 6-digit hexadecimal R-code."
+    },
+    "pairing_code_invalid_zero_serial": {
+      "message": "The pairing code serial number must not be zero."
+    },
+    "pairing_not_awaiting_completion": {
+      "message": "No paired ventilation unit is currently waiting to be saved."
+    },
+    "invalid_unit_profile": {
+      "message": "Select a valid Meltem unit model profile."
+    },
+    "unit_slot_already_configured": {
+      "message": "Modbus address {slave} is already configured in Home Assistant."
+    },
+    "invalid_slave_address": {
+      "message": "Modbus address {slave} must be between 2 and 16."
     }
   },
   "issues": {
@@ -1398,6 +1472,48 @@
       "step": {
         "user": {
           "title": "Add a Meltem M-WRG unit",
+          "description": "Choose whether to pair a new ventilation unit with the gateway over radio, or add a unit that is already paired on the gateway.",
+          "menu_options": {
+            "pair_new_unit": "Pair new ventilation unit",
+            "add_existing_unit": "Add already paired unit"
+          }
+        },
+        "pair_new_unit": {
+          "title": "Pair a new Meltem M-WRG unit",
+          "description": "Put the ventilation unit into radio pairing mode, then enter its DataMatrix/R-code for direct pairing or leave the code empty for broadcast pairing.",
+          "data": {
+            "pairing_code": "Unit DataMatrix or R-code (optional)",
+            "series": "Unit series",
+            "target_slave": "Modbus address"
+          },
+          "data_description": {
+            "pairing_code": "Paste or scan the unit label code (for example R123456) for direct pairing, or leave blank to use broadcast pairing.",
+            "series": "Select Automatic to try M-WRG-II first and then M-WRG-S, or choose the series directly.",
+            "target_slave": "Choose Automatic to assign the next free gateway slot, or select a specific free Modbus address."
+          }
+        },
+        "pair_progress": {
+          "title": "Pairing ventilation unit",
+          "description": "The Meltem gateway is pairing the ventilation unit over radio. Keep the unit in pairing mode until completion."
+        },
+        "pair_finish": {
+          "title": "Confirm paired Meltem M-WRG unit",
+          "description": "The ventilation unit was paired at Modbus address {slave}. Confirm its name and exact model profile from the type plate.",
+          "data": {
+            "name": "Unit name",
+            "profile": "Profile"
+          },
+          "data_description": {
+            "name": "Initial name of the paired unit in Home Assistant.",
+            "profile": "The model profile on the type plate determines which entities are created for the unit."
+          }
+        },
+        "pair_failed": {
+          "title": "Pairing did not complete",
+          "description": "The ventilation unit could not be paired. Review the message below and submit to try again, or close this dialog to cancel."
+        },
+        "add_existing_unit": {
+          "title": "Add a Meltem M-WRG unit",
           "description": "Unconfigured Meltem M-WRG units on gateway: {device_count}. Choose the unit and its exact model profile (the code in parentheses matches the DataMatrix label or Meltem app).\n\nUnits (Modbus address):\n\n{unit_details}",
           "data": {
             "slave": "Modbus address",
@@ -1467,13 +1583,32 @@
           }
         }
       },
+      "progress": {
+        "binding_unit": "Waiting for the ventilation unit to respond and complete radio pairing. Keep the unit in pairing mode."
+      },
+      "error": {
+        "empty": "Enter a valid unit DataMatrix code or 6-digit R-code.",
+        "gateway_code_scanned": "A gateway QR code was entered instead of a ventilation unit code.",
+        "invalid_format": "The pairing code does not contain a valid 6-digit hexadecimal R-code.",
+        "invalid_zero_serial": "The pairing code serial number must not be zero.",
+        "invalid_target_slave": "Select a free Modbus address or Automatic.",
+        "power_cycle_retry_s": "An M-WRG-S unit responded during the M-WRG-II pass and left pairing mode. Power-cycle the unit to re-enter pairing mode, then submit to retry with M-WRG-S preselected.",
+        "no_answer": "No ventilation unit answered in time. Make sure the unit is in radio pairing mode and within range, then try again.",
+        "invalid_serial": "The gateway rejected the serial number. Verify the unit DataMatrix or R-code and try again.",
+        "cannot_connect": "Communication with the Meltem gateway was interrupted during pairing.",
+        "pairing_failed": "Pairing failed. Check the gateway and ventilation unit, then try again."
+      },
       "abort": {
         "entry_not_loaded": "The Meltem integration is not loaded. Units can only be added while the gateway is connected.",
         "cannot_connect": "Failed to connect to the Meltem gateway.",
-        "no_new_units": "The gateway reports no unconfigured units. Add the unit in the Meltem app first.",
+        "no_new_units": "The gateway reports no unconfigured units. Pair a new unit or check the gateway first.",
         "already_configured": "This unit is already configured.",
         "unknown_unit": "This unit is no longer configured.",
-        "reconfigure_successful": "The unit profile was updated."
+        "reconfigure_successful": "The unit profile was updated.",
+        "no_free_slots": "All 15 unit slots on the gateway are already occupied.",
+        "pairing_already_running": "A unit pairing session is already active on this gateway.",
+        "self_test_already_running": "A unit self-test is currently running on this gateway. Wait for it to finish or cancel it first.",
+        "pairing_cancelled": "Unit pairing was cancelled."
       }
     }
   }

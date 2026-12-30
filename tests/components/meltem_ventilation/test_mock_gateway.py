@@ -2174,6 +2174,11 @@ async def test_add_unit_flow_reloads_from_the_live_cli_mock(
             (entry.entry_id, SUBENTRY_TYPE_UNIT),
             context={"source": config_entries.SOURCE_USER},
         )
+        assert add_unit.get("type") is FlowResultType.MENU
+        assert add_unit.get("step_id") == "user"
+        add_unit = await hass.config_entries.subentries.async_configure(
+            add_unit["flow_id"], {"next_step_id": "add_existing_unit"}
+        )
         assert add_unit.get("step_id") == "profile"
         unit_placeholders = add_unit.get("description_placeholders")
         assert unit_placeholders is not None
@@ -2197,11 +2202,10 @@ async def test_add_unit_flow_reloads_from_the_live_cli_mock(
     assert b"READ unit=3" in gateway_output
 
 
-async def test_no_units_setup_error_can_retry_against_a_live_cli_mock(
+async def test_no_units_setup_creates_empty_gateway_against_live_cli_mock(
     hass: HomeAssistant, socket_enabled: None
 ) -> None:
     empty_gateway: asyncio.subprocess.Process | None = None
-    working_gateway: asyncio.subprocess.Process | None = None
     try:
         empty_gateway, empty_port = await _start_cli_gateway("--no-units")
         flow = await hass.config_entries.flow.async_init(
@@ -2215,33 +2219,16 @@ async def test_no_units_setup_error_can_retry_against_a_live_cli_mock(
                 CONF_NETWORK_PORT: empty_port,
             },
         )
-        assert flow.get("step_id") == "user"
-        assert flow.get("errors") == {"base": "no_devices_found"}
-
-        await _stop_cli_gateway(empty_gateway)
-        empty_gateway = None
-        working_gateway, working_port = await _start_cli_gateway()
-        flow = await hass.config_entries.flow.async_configure(
-            flow["flow_id"],
-            {
-                CONF_CONNECTION_TYPE: CONNECTION_RTU_OVER_TCP,
-                CONF_HOST: "127.0.0.1",
-                CONF_NETWORK_PORT: working_port,
-            },
-        )
-        assert flow.get("step_id") == "profiles"
-        flow = await hass.config_entries.flow.async_configure(
-            flow["flow_id"], {"slave_2": "ii_fc_voc", "slave_3": "ii_f"}
-        )
+        assert flow.get("step_id") == "empty_gateway"
+        flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
         entry = _created_entry(flow)
         await hass.async_block_till_done()
         assert entry.state is ConfigEntryState.LOADED
+        assert len(entry.subentries) == 0
     finally:
         await _unload_meltem_entries(hass)
         if empty_gateway is not None:
             await _stop_cli_gateway(empty_gateway)
-        if working_gateway is not None:
-            await _stop_cli_gateway(working_gateway)
 
 
 def test_mock_gateway_cli_help() -> None:

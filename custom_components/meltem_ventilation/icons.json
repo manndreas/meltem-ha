@@ -46,6 +46,9 @@
     "button": {
       "gateway_reset_diagnostics": {
         "default": "mdi:restart"
+      },
+      "gateway_soft_reboot": {
+        "default": "mdi:restart-alert"
       }
     },
     "fan": {
@@ -366,6 +369,9 @@
     "get_schedule": {
       "service": "mdi:calendar-clock"
     },
+    "reboot_gateway": {
+      "service": "mdi:restart-alert"
+    },
     "run_self_test": {
       "service": "mdi:check-decagram-outline"
     },
@@ -380,6 +386,9 @@
     },
     "sync_device_settings": {
       "service": "mdi:sync"
+    },
+    "sync_gateway_time_settings": {
+      "service": "mdi:clock-sync-outline"
     }
   },
   "triggers": {

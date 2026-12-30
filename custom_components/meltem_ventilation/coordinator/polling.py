@@ -11,7 +11,12 @@ from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from .. import read_health
-from ..const import DOMAIN, OPTIONAL_DIAGNOSTIC_READ_GROUPS, REGISTER_CURRENT_LEVEL
+from ..const import (
+    DOMAIN,
+    EMPTY_GATEWAY_LIVENESS_SECONDS,
+    OPTIONAL_DIAGNOSTIC_READ_GROUPS,
+    REGISTER_CURRENT_LEVEL,
+)
 from ..gateway_reads import EMPTY_OPTIONAL_READ_RESULT
 from ..modbus_helpers import MeltemConnectionError, MeltemModbusError
 from ..models import EMPTY_ROOM_STATE, RefreshPlan, RoomConfig, RoomReadError, RoomState
@@ -58,6 +63,42 @@ def fail_startup_update(
     ) from cause
 
 
+async def _async_poll_empty_gateway_liveness(
+    coordinator: MeltemDataUpdateCoordinator,
+    now: float,
+    *,
+    is_binding: bool,
+) -> bool:
+    """Keep ``gateway_connectivity`` alive on a 0-unit gateway with a 20 s ``43901`` read."""
+    from . import time
+
+    if coordinator.rooms or is_binding:
+        return False
+    liveness_due = (
+        coordinator._scheduler.backoff_seconds is not None
+        or coordinator._last_empty_liveness_at is None
+        or (now - coordinator._last_empty_liveness_at) >= EMPTY_GATEWAY_LIVENESS_SECONDS
+    )
+    if not liveness_due:
+        return False
+    try:
+        node_count = await coordinator.client.async_read_gateway_node_count()
+    except MeltemModbusError as err:
+        coordinator._last_job_error = err
+        coordinator._last_empty_liveness_at = now
+        coordinator._on_transport_failure()
+        return False
+
+    coordinator._last_job_error = None
+    coordinator._last_empty_liveness_at = time.monotonic()
+    coordinator._scheduler.mark_read_started(now)
+    coordinator._on_transport_success()
+    connected_read = coordinator.optional_gateway_reads.get("connected_devices")
+    if connected_read is not None and connected_read.enabled:
+        connected_read.store_value(node_count)
+    return True
+
+
 async def async_update_data(coordinator: MeltemDataUpdateCoordinator) -> dict[str, RoomState]:
     """Run one serialized scheduler tick under the shared gateway lock."""
     from . import time
@@ -66,10 +107,15 @@ async def async_update_data(coordinator: MeltemDataUpdateCoordinator) -> dict[st
         coordinator._updated_rooms = None
         coordinator._pending_gateway_diagnostics_push = False
         now = time.monotonic()
-        job, startup = coordinator._scheduler.select_job(now, has_data=bool(coordinator.safe_data))
+        is_binding = coordinator.pairing.is_binding
+        allowed_keys = frozenset({"flow"}) if is_binding else None
+        job, startup = coordinator._scheduler.select_job(
+            now, has_data=bool(coordinator.safe_data), allowed_keys=allowed_keys
+        )
         if (
             job is not None
             and not startup
+            and not is_binding
             and coordinator._device_config.should_preempt_for_fairness(
                 now, tick_seconds=coordinator._scheduler.tick_seconds
             )
@@ -88,6 +134,9 @@ async def async_update_data(coordinator: MeltemDataUpdateCoordinator) -> dict[st
             return coordinator.safe_data
 
         if job is None:
+            liveness_gateway_updated = await _async_poll_empty_gateway_liveness(
+                coordinator, now, is_binding=is_binding
+            )
             optional = (
                 EMPTY_OPTIONAL_READ_RESULT
                 if coordinator._scheduler.backoff_seconds is not None
@@ -102,7 +151,9 @@ async def async_update_data(coordinator: MeltemDataUpdateCoordinator) -> dict[st
             coordinator._schedule_next_tick()
             if coordinator._startup_states:
                 coordinator._fail_startup_update(coordinator._last_job_error, preserve_delay=True)
-            coordinator._pending_gateway_diagnostics_push = optional.gateway_updated
+            coordinator._pending_gateway_diagnostics_push = (
+                optional.gateway_updated or liveness_gateway_updated
+            )
             updated_rooms = (
                 optional.room_keys | {device_config_room}
                 if device_config_room is not None
@@ -177,12 +228,26 @@ async def async_update_data(coordinator: MeltemDataUpdateCoordinator) -> dict[st
 
 def schedule_next_tick(coordinator: MeltemDataUpdateCoordinator) -> None:
     """Sleep until the next job is due instead of waking up on every tick."""
-    delay = coordinator._scheduler.next_tick_delay(
-        lambda seconds, tick: coordinator._device_config.next_due_seconds(
+    from . import time
+
+    is_binding = coordinator.pairing.is_binding
+    allowed_keys = frozenset({"flow"}) if is_binding else None
+
+    def _next_due(seconds: float, tick: float) -> float:
+        due = coordinator._device_config.next_due_seconds(
             coordinator._optional_reads.next_due_seconds(seconds, tick_seconds=tick),
             tick_seconds=tick,
         )
-    )
+        if not coordinator.rooms and not is_binding:
+            last_liveness = coordinator._last_empty_liveness_at
+            if last_liveness is None:
+                remaining = 0.0
+            else:
+                remaining = EMPTY_GATEWAY_LIVENESS_SECONDS - (time.monotonic() - last_liveness)
+            due = min(due, max(tick, remaining))
+        return due
+
+    delay = coordinator._scheduler.next_tick_delay(_next_due, allowed_keys=allowed_keys)
     if delay is not None:
         coordinator._async_set_next_poll_delay(delay)
 

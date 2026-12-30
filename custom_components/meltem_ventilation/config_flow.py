@@ -43,6 +43,7 @@ from .flow_helpers import (
     build_rooms_from_profiles,
     connection_error,
     connection_schema,
+    filter_real_units,
     finish_reconfigure_update,
     profile_mismatches,
     profiles_form,
@@ -137,6 +138,8 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors[field] = error_key
             else:
                 if (error := await self._async_claim_and_scan(connection)) is None:
+                    if not self._discovered_slaves:
+                        return await self.async_step_empty_gateway()
                     return await self.async_step_profiles()
                 errors["base"] = error
 
@@ -205,6 +208,8 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             # The port may have been edited after USB discovery set the unique ID.
             if (error := await self._async_claim_and_scan(connection)) is not None:
                 return self._show_confirm_usb_form(errors={"base": error})
+            if not self._discovered_slaves:
+                return await self.async_step_empty_gateway()
             return await self.async_step_profiles()
 
         return self._show_confirm_usb_form()
@@ -332,16 +337,36 @@ class MeltemVentilationConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             endpoint,
             slaves,
         )
-        if not slaves:
-            _LOGGER.warning("No supported Meltem M-WRG units found on gateway at %s", endpoint)
-            return "no_devices_found"
+        real_slaves, real_probes = filter_real_units(slaves, probe_results)
+        if not real_slaves:
+            _LOGGER.info(
+                "No paired Meltem M-WRG units found on gateway at %s; offering empty-gateway setup",
+                endpoint,
+            )
 
         self._connection = connection
-        self._discovered_slaves = slaves
-        self._probe_results_by_slave = probe_results
+        self._discovered_slaves = real_slaves
+        self._probe_results_by_slave = real_probes
         self._selected_profiles = {}
         self._profile_mismatches = ""
         return None
+
+    async def async_step_empty_gateway(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Confirm creating a gateway entry without paired units yet."""
+
+        if user_input is not None:
+            await self._async_abort_if_connection_configured(self._connection)
+            return self.async_create_entry(
+                title=GATEWAY_NAME,
+                data=self._connection.as_data(),
+                subentries=(),
+            )
+        return self.async_show_form(
+            step_id="empty_gateway",
+            data_schema=vol.Schema({}),
+        )
 
     async def async_step_profiles(
         self, user_input: dict[str, Any] | None = None

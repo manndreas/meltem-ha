@@ -34,6 +34,7 @@ from custom_components.meltem_ventilation.identifiers import (
     room_identifier,
 )
 from custom_components.meltem_ventilation.models import (
+    GatewayClockStatus,
     GatewayRfStatistics,
     RoomState,
 )
@@ -144,6 +145,13 @@ async def setup_entry_fixture(
         resolve_port=True,
         async_read_gateway_uptime=1_296_000,
         async_read_gateway_utc_clock=1_793_620_800,
+        async_read_gateway_clock_status=GatewayClockStatus(
+            utc_timestamp=1_793_620_800,
+            local_timestamp=1_793_620_800,
+            uptime_seconds=1_296_000,
+            dst_type=0,
+            tz_offset_minutes=0,
+        ),
         async_read_gateway_node_count=1,
         async_read_gateway_rf_statistics=GatewayRfStatistics(75, 147, 0.26, 0.04),
         discover_gateway_units=[2],

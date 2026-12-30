@@ -55,6 +55,7 @@ __all__ = [
     "ATTR_AIRFLOW",
     "ATTR_BALANCE_AIRFLOW",
     "ATTR_DAYS",
+    "ATTR_ENTRY_ID",
     "ATTR_EXPECTED_DAY",
     "ATTR_EXPECTED_HOUR",
     "ATTR_EXPECTED_MINUTE",
@@ -82,11 +83,13 @@ __all__ = [
     "SERVICE_DELETE_SCHEDULE_POINT",
     "SERVICE_EXPORT_DASHBOARD_CONFIG",
     "SERVICE_GET_SCHEDULE",
+    "SERVICE_REBOOT_GATEWAY",
     "SERVICE_RUN_SELF_TEST",
     "SERVICE_SET_AIRFLOW",
     "SERVICE_SET_CROSS_VENTILATION",
     "SERVICE_SET_SCHEDULE_POINT",
     "SERVICE_SYNC_DEVICE_SETTINGS",
+    "SERVICE_SYNC_GATEWAY_TIME_SETTINGS",
     "async_register_services",
 ]
 
@@ -102,6 +105,10 @@ SERVICE_SET_SCHEDULE_POINT: Final = "set_schedule_point"
 SERVICE_DELETE_SCHEDULE_POINT: Final = "delete_schedule_point"
 SERVICE_CLEAR_SCHEDULE: Final = "clear_schedule"
 SERVICE_COPY_SCHEDULE: Final = "copy_schedule"
+SERVICE_REBOOT_GATEWAY: Final = "reboot_gateway"
+SERVICE_SYNC_GATEWAY_TIME_SETTINGS: Final = "sync_gateway_time_settings"
+
+ATTR_ENTRY_ID: Final = "entry_id"
 
 ATTR_SUPPLY_AIRFLOW: Final = "supply_airflow"
 ATTR_EXTRACT_AIRFLOW: Final = "extract_airflow"
@@ -300,6 +307,12 @@ _COPY_SCHEDULE_FIELDS: VolDictType = {
     ),
 }
 _COPY_SCHEDULE_SCHEMA: Final = vol.Schema(_COPY_SCHEDULE_FIELDS)
+
+_GATEWAY_ENTRY_FIELDS: VolDictType = {
+    vol.Optional(ATTR_ENTRY_ID): _bounded_service_string,
+}
+_REBOOT_GATEWAY_SCHEMA: Final = vol.Schema(_GATEWAY_ENTRY_FIELDS)
+_SYNC_GATEWAY_TIME_SETTINGS_SCHEMA: Final = vol.Schema(_GATEWAY_ENTRY_FIELDS)
 
 
 @dataclass(slots=True, frozen=True)
@@ -1110,6 +1123,47 @@ async def _async_handle_copy_schedule(hass: HomeAssistant, call: ServiceCall) ->
     }
 
 
+def _resolve_gateway_coordinator(
+    hass: HomeAssistant, call: ServiceCall
+) -> MeltemDataUpdateCoordinator:
+    """Resolve the target loaded gateway coordinator, including 0-unit gateways."""
+
+    entry_id = opt_str(call.data.get(ATTR_ENTRY_ID))
+    coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id)
+    if coordinator is None:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="gateway_not_loaded",
+        )
+    return coordinator
+
+
+async def _async_handle_reboot_gateway(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Perform an admin-only non-destructive soft-reboot of the Meltem gateway."""
+
+    await _async_require_admin_user(hass, call.context)
+    coordinator = _resolve_gateway_coordinator(hass, call)
+    await coordinator.async_soft_reboot_gateway()
+
+
+async def _async_handle_sync_gateway_time_settings(
+    hass: HomeAssistant, call: ServiceCall
+) -> ServiceResponse:
+    """Synchronize the Meltem gateway's DST mode and timezone offset with Home Assistant."""
+
+    await _async_require_admin_user(hass, call.context)
+    coordinator = _resolve_gateway_coordinator(hass, call)
+    status = await coordinator.async_sync_gateway_time_settings()
+    return {
+        "entry_id": coordinator.entry_id,
+        "dst_type": status.dst_type,
+        "tz_offset_minutes": status.tz_offset_minutes,
+        "utc_timestamp": status.utc_timestamp,
+        "local_timestamp": status.local_timestamp,
+        "uptime_seconds": status.uptime_seconds,
+    }
+
+
 type _ServiceHandler = Callable[[HomeAssistant, ServiceCall], Coroutine[Any, Any, ServiceResponse]]
 
 
@@ -1185,6 +1239,17 @@ _SERVICE_REGISTRATIONS: Final[tuple[_ServiceRegistration, ...]] = (
         SERVICE_COPY_SCHEDULE,
         _async_handle_copy_schedule,
         _COPY_SCHEDULE_SCHEMA,
+        SupportsResponse.OPTIONAL,
+    ),
+    _ServiceRegistration(
+        SERVICE_REBOOT_GATEWAY,
+        _async_handle_reboot_gateway,
+        _REBOOT_GATEWAY_SCHEMA,
+    ),
+    _ServiceRegistration(
+        SERVICE_SYNC_GATEWAY_TIME_SETTINGS,
+        _async_handle_sync_gateway_time_settings,
+        _SYNC_GATEWAY_TIME_SETTINGS_SCHEMA,
         SupportsResponse.OPTIONAL,
     ),
 )

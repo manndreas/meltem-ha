@@ -342,8 +342,18 @@ def _overview_view(
     include_subview_links: bool = False,
 ) -> dict[str, Any]:
     max_columns = 2
-    if coordinator is None or not coordinator.rooms:
+    if coordinator is None:
         sections = [_empty_section(lang)]
+    elif not coordinator.rooms:
+        sections = [
+            _grid_section(
+                _custom_card(
+                    _CARD_HOUSE_CONTROL,
+                    compact_alerts=True,
+                ),
+                column_span=max_columns,
+            )
+        ]
     elif len(coordinator.rooms) == 1:
         sections = _room_detail_sections(coordinator.rooms[0])
     else:

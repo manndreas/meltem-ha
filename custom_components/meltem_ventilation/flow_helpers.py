@@ -51,12 +51,14 @@ from .const import (
     DEFAULT_SCAN_SLAVE_END,
     DEFAULT_SCAN_SLAVE_START,
     DOMAIN,
+    II_PROFILES,
     MAX_MAX_REQUESTS_PER_SECOND,
     MIN_MAX_REQUESTS_PER_SECOND,
     MODEL_PROFILE_LABELS,
     PRODUCT_ID_M_WRG,
     PRODUCT_ID_M_WRG_II,
     PRODUCT_METADATA,
+    S_PROFILES,
     product_metadata,
     profile_label,
 )
@@ -68,6 +70,7 @@ from .gateway_connection import (
     SerialGatewayConnection,
     gateway_connection_from_data,
 )
+from .gateway_pairing import DetectedUnitSeries
 from .identifiers import room_identifier
 from .modbus_helpers import (
     MeltemConnectionError,
@@ -89,6 +92,7 @@ __all__ = [
     "DIN_INSULATION_LEVEL_SELECTOR",
     "FILTER_CHECK_MODE_SELECTOR",
     "MAX_REQUEST_RATE_SELECTOR",
+    "PAIRING_SERIES_SELECTOR",
     "PROFILE_MISMATCH_SCHEMA",
     "PROFILE_MISMATCH_SELECTOR",
     "PROFILE_SELECTOR",
@@ -106,12 +110,14 @@ __all__ = [
     "default_room_name",
     "detected_profile_default",
     "device_names_by_slave",
+    "filter_real_units",
     "finish_reconfigure_update",
     "match_existing_rooms",
     "new_unit",
     "profile_defaults",
     "profile_field_key",
     "profile_mismatches",
+    "profile_selector_for_series",
     "profiles_form",
     "schedule_reload_if_unmanaged",
     "selected_profiles_by_slave",
@@ -231,6 +237,53 @@ FILTER_CHECK_MODE_SELECTOR: Final = selector.SelectSelector(
         mode=selector.SelectSelectorMode.DROPDOWN,
     )
 )
+
+PAIRING_SERIES_SELECTOR: Final = selector.SelectSelector(
+    selector.SelectSelectorConfig(
+        options=["auto", "m_wrg_ii", "m_wrg_s"],
+        translation_key="pairing_series",
+        mode=selector.SelectSelectorMode.DROPDOWN,
+    )
+)
+
+
+def profile_selector_for_series(series: DetectedUnitSeries | None) -> selector.SelectSelector:
+    """Return a profile dropdown filtered to ``series`` when the unit family is known."""
+
+    if series == "m_wrg_ii":
+        allowed = II_PROFILES
+    elif series == "m_wrg_s":
+        allowed = S_PROFILES
+    else:
+        return PROFILE_SELECTOR
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            mode=selector.SelectSelectorMode.DROPDOWN,
+            options=[
+                selector.SelectOptionDict(value=key, label=label)
+                for key, label in MODEL_PROFILE_LABELS.items()
+                if key in allowed
+            ],
+        )
+    )
+
+
+def filter_real_units(
+    slaves: Sequence[int],
+    probes_by_slave: Mapping[int, UnitProbeResult],
+) -> tuple[list[int], dict[int, UnitProbeResult]]:
+    """Filter out unbound virtual ghost nodes (``40000..40001 == 0``) from discovered units."""
+
+    real_slaves = [
+        slave
+        for slave in slaves
+        if not ((probe := probes_by_slave.get(slave)) is not None and probe.is_ghost_node)
+    ]
+    real_probes = {
+        slave: probes_by_slave[slave] for slave in real_slaves if slave in probes_by_slave
+    }
+    return real_slaves, real_probes
+
 
 type _Probe = Callable[[int], Awaitable[UnitProbeResult]]
 

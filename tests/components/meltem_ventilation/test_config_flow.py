@@ -622,17 +622,19 @@ class TestConfigFlowUser:
         assert _flow_entry(result).unique_id == _STABLE_PORT
         assert _flow_data(result) == {CONF_PORT: _STABLE_PORT}
 
-    async def test_user_step_no_devices_found_shows_error(self, hass: HomeAssistant) -> None:
+    async def test_user_step_no_devices_found_routes_to_empty_gateway(
+        self, hass: HomeAssistant
+    ) -> None:
         with _patch_scan([]), _patch_resolve():
             result = await _async_submit_port(hass)
 
         assert result.get("type") == FlowResultType.FORM
-        assert result.get("step_id") == "user"
-        assert result.get("errors") == {"base": "no_devices_found"}
-        result = await _async_retry_flow(hass, result["flow_id"])
+        assert result.get("step_id") == "empty_gateway"
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
         assert result.get("type") == FlowResultType.CREATE_ENTRY
         assert _flow_entry(result).unique_id == _STABLE_PORT
         assert _flow_data(result) == {CONF_PORT: _STABLE_PORT}
+        assert _units(_flow_entry(result)) == []
 
     async def test_user_step_success_proceeds_to_profiles(self, hass: HomeAssistant) -> None:
         with _patch_scan([2]), _patch_detect(), _patch_resolve():
@@ -676,6 +678,7 @@ class TestConfigFlowUser:
                 41012: 32767,
             }
         )
+        co2_unit.fail_read(40000, IllegalDataAddressError())
         co2_unit.fail_read(41013, IllegalDataAddressError())
         gateway_link.for_unit(3).fail_requests(ModbusTimeoutError("silent"))
 
@@ -705,7 +708,7 @@ class TestConfigFlowUser:
         gateway_link.for_unit(DEFAULT_GATEWAY_DEVICE_ID).holding.update({43901: 1, 43902: [2]})
         unit = gateway_link.for_unit(2)
         unit.holding.update({40002: [PRODUCT_ID_M_WRG & 0xFFFF, PRODUCT_ID_M_WRG >> 16]})
-        for register in (41006, 41007, 41008, 41011, 41012, 41013):
+        for register in (40000, 41006, 41007, 41008, 41011, 41012, 41013):
             unit.fail_read(register, IllegalDataAddressError())
 
         with _patch_resolve():
@@ -728,6 +731,8 @@ class TestConfigFlowUser:
         self, hass: HomeAssistant, gateway_link: MockModbusConnection
     ) -> None:
         gateway_link.for_unit(DEFAULT_GATEWAY_DEVICE_ID).holding.update({43901: 2, 43902: [2, 3]})
+        gateway_link.for_unit(2).holding.update({40000: [1, 0]})
+        gateway_link.for_unit(3).holding.update({40000: [2, 0]})
         holds: list[str] = []
 
         @asynccontextmanager
@@ -956,23 +961,19 @@ class TestConfigFlowProfiles:
         assert _flow_entry(result).unique_id == _STABLE_PORT
         assert _flow_data(result) == {CONF_PORT: _STABLE_PORT}
 
-    async def test_usb_flow_recovers_after_no_units_are_found(self, hass: HomeAssistant) -> None:
+    async def test_usb_flow_routes_to_empty_gateway_when_no_units_are_found(
+        self, hass: HomeAssistant
+    ) -> None:
         with _patch_scan([]), _patch_resolve():
             result = await _async_submit_usb_port(hass)
 
         assert result.get("type") == FlowResultType.FORM
-        assert result.get("step_id") == "confirm_usb"
-        assert result.get("errors") == {"base": "no_devices_found"}
-        assert _flow_schema(result)({}) == {CONF_PORT: _STABLE_PORT}
-        assert _flow_placeholders(result) == {
-            "port": _STABLE_PORT,
-            "manufacturer": "Honeywell",
-            "description": "Modbus",
-        }
-        result = await _async_retry_flow(hass, result["flow_id"])
+        assert result.get("step_id") == "empty_gateway"
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
         assert result.get("type") == FlowResultType.CREATE_ENTRY
         assert _flow_entry(result).unique_id == _STABLE_PORT
         assert _flow_data(result) == {CONF_PORT: _STABLE_PORT}
+        assert _units(_flow_entry(result)) == []
 
 
 class TestConfigFlowEndToEnd:

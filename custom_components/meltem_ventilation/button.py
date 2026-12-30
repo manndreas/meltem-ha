@@ -17,8 +17,10 @@ from .models import MeltemIntegrationConfigEntry
 
 __all__ = [
     "GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION",
+    "GATEWAY_SOFT_REBOOT_DESCRIPTION",
     "PARALLEL_UPDATES",
     "MeltemGatewayResetDiagnosticsButton",
+    "MeltemGatewaySoftRebootButton",
     "async_setup_entry",
 ]
 
@@ -28,7 +30,13 @@ GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION = ButtonEntityDescription(
     entity_registry_enabled_default=False,
 )
 
-# Pressing a local diagnostic reset button performs no Modbus I/O.
+GATEWAY_SOFT_REBOOT_DESCRIPTION = ButtonEntityDescription(
+    key="gateway_soft_reboot",
+    entity_category=EntityCategory.CONFIG,
+    entity_registry_enabled_default=False,
+)
+
+# The coordinator serializes all gateway access itself.
 PARALLEL_UPDATES = 0
 
 
@@ -46,13 +54,16 @@ async def async_setup_entry(
     """Set up Meltem button entities."""
 
     coordinator = entry.runtime_data.coordinator
-    async_add_entities([MeltemGatewayResetDiagnosticsButton(coordinator, entry.entry_id)])
+    async_add_entities(
+        [
+            MeltemGatewayResetDiagnosticsButton(coordinator, entry.entry_id),
+            MeltemGatewaySoftRebootButton(coordinator, entry.entry_id),
+        ]
+    )
 
 
-class MeltemGatewayResetDiagnosticsButton(MeltemGatewayBaseEntity, ButtonEntity):
-    """Reset the persisted cumulative communication counters of the gateway."""
-
-    entity_description = GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION
+class _MeltemAdminGatewayButton(MeltemGatewayBaseEntity, ButtonEntity):
+    """Shared admin-only gateway button with pre-auth timestamp pinning."""
 
     def __init__(self, coordinator: MeltemDataUpdateCoordinator, entry_id: str) -> None:
         super().__init__(entry_id, self.entity_description.key)
@@ -60,6 +71,10 @@ class MeltemGatewayResetDiagnosticsButton(MeltemGatewayBaseEntity, ButtonEntity)
         self._last_authorized_state: str | None = None
         self._rejected_state: str | None = None
         self._authorized_context: Context | None = None
+
+    @property
+    def available(self) -> bool:
+        return True
 
     def _raw_button_state(self) -> str | None:
         """Read ButtonEntity's timestamp without caching into instance ``__dict__``."""
@@ -114,6 +129,10 @@ class MeltemGatewayResetDiagnosticsButton(MeltemGatewayBaseEntity, ButtonEntity)
         if user is None or getattr(user, "is_admin", False) is not True:
             raise Unauthorized(context=context, entity_id=self.entity_id)
 
+    async def _async_press_admin_action(self) -> None:  # pragma: no cover
+        """Execute the authorized gateway action."""
+        raise NotImplementedError
+
     async def async_press(self) -> None:
         try:
             await self._async_require_admin_if_user()
@@ -137,4 +156,22 @@ class MeltemGatewayResetDiagnosticsButton(MeltemGatewayBaseEntity, ButtonEntity)
                 super()._async_write_ha_state()
             finally:
                 self._authorized_context = None
+        await self._async_press_admin_action()
+
+
+class MeltemGatewayResetDiagnosticsButton(_MeltemAdminGatewayButton):
+    """Reset the persisted cumulative communication counters of the gateway."""
+
+    entity_description = GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION
+
+    async def _async_press_admin_action(self) -> None:
         await self.coordinator.async_reset_cumulative_diagnostics()
+
+
+class MeltemGatewaySoftRebootButton(_MeltemAdminGatewayButton):
+    """Trigger a non-destructive soft-reboot of the Meltem M-WRG-GW gateway."""
+
+    entity_description = GATEWAY_SOFT_REBOOT_DESCRIPTION
+
+    async def _async_press_admin_action(self) -> None:
+        await self.coordinator.async_soft_reboot_gateway()

@@ -32,7 +32,10 @@ from custom_components.meltem_ventilation.binary_sensor import (
     MeltemDataHealthBinarySensor,
     MeltemFilterCheckRecommendedBinarySensor,
 )
-from custom_components.meltem_ventilation.button import GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION
+from custom_components.meltem_ventilation.button import (
+    GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION,
+    GATEWAY_SOFT_REBOOT_DESCRIPTION,
+)
 from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
 from custom_components.meltem_ventilation.entity import gateway_has_entity, room_has_entity
@@ -122,6 +125,7 @@ _GATEWAY_DESCRIPTIONS: dict[str, EntityDescription] = {
         *CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS,
         GATEWAY_CONNECTIVITY_DESCRIPTION,
         GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION,
+        GATEWAY_SOFT_REBOOT_DESCRIPTION,
     )
 }
 _ALL_SENSOR_DESCRIPTIONS: dict[str, SensorEntityDescription] = {
@@ -155,8 +159,8 @@ _EXPECTED_PROFILE_COUNTS: dict[str, tuple[int, int]] = {
     "ii_fc": (60, 24),
     "ii_fc_voc": (65, 26),
 }
-_EXPECTED_GATEWAY_COUNTS_PLAIN: tuple[int, int] = (5, 17)
-_EXPECTED_GATEWAY_COUNTS_WITH_HUMIDITY: tuple[int, int] = (5, 21)
+_EXPECTED_GATEWAY_COUNTS_PLAIN: tuple[int, int] = (5, 18)
+_EXPECTED_GATEWAY_COUNTS_WITH_HUMIDITY: tuple[int, int] = (5, 22)
 
 # 6-unit reference installation: 2x ii_plain, 2x ii_f, 2x ii_fc + gateway.
 _REFERENCE_SIX_UNIT_PROFILES: tuple[tuple[str, str, str, int], ...] = (
@@ -168,7 +172,7 @@ _REFERENCE_SIX_UNIT_PROFILES: tuple[tuple[str, str, str, int], ...] = (
     ("unit_6", "Bedroom", "ii_fc", 7),
 )
 _REFERENCE_SIX_UNIT_ENABLED_TOTAL = 323
-_REFERENCE_SIX_UNIT_DISABLED_TOTAL = 149
+_REFERENCE_SIX_UNIT_DISABLED_TOTAL = 150
 _ACTIVE_24H_STATE_WRITE_BUDGET = 6_500
 
 # High-churn or optional entities that must stay disabled by default.
@@ -221,6 +225,7 @@ _MUST_BE_DISABLED_BY_DEFAULT: frozenset[str] = frozenset(
         "gateway_failed_read_groups_total",
         "gateway_write_issues_total",
         "gateway_reset_diagnostics",
+        "gateway_soft_reboot",
     }
 )
 

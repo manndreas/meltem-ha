@@ -411,6 +411,12 @@ class SelfTestRunner:
                 translation_domain=DOMAIN,
                 translation_key="self_test_already_running",
             )
+        pairing = getattr(self._coordinator, "pairing", None)
+        if pairing is not None and getattr(pairing, "is_running", False) is True:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="pairing_already_running",
+            )
         self._running = True
         self._cancel_event = asyncio.Event()
         self._snapshot = SelfTestSnapshot(

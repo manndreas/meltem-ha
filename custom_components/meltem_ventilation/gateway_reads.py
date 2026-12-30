@@ -245,12 +245,16 @@ class OnDemandReads:
         new_unit_issue: NewUnitIssue,
         on_toggle: Callable[[], None],
         on_external_input_value: Callable[[str, str, int], object] | None = None,
+        pause_during_pairing: Callable[[], bool] | None = None,
+        reserved_slave_getter: Callable[[], int | None] | None = None,
     ) -> None:
         self._hass = hass
         self._client = client_getter
         self._rooms_by_key = rooms_by_key
         self._on_toggle = on_toggle
         self._on_external_input_value = on_external_input_value
+        self._pause_during_pairing = pause_during_pairing
+        self._reserved_slave_getter = reserved_slave_getter
 
         async def _read_utc_clock() -> datetime:
             seconds = await self._client().async_read_gateway_utc_clock()
@@ -268,6 +272,15 @@ class OnDemandReads:
                 stale_seconds=GATEWAY_DIAGNOSTIC_STALE_SECONDS,
             )
 
+        def _on_unit_list(units: list[int]) -> None:
+            configured: set[int] = {room.slave for room in rooms_getter()}
+            if (
+                self._reserved_slave_getter is not None
+                and (reserved := self._reserved_slave_getter()) is not None
+            ):
+                configured.add(reserved)
+            new_unit_issue.update(units, configured)
+
         unit_list = OptionalGatewayRead[list[int]](
             hass,
             "unit list",
@@ -277,9 +290,7 @@ class OnDemandReads:
             refresh_seconds=NEW_UNIT_CHECK_SECONDS,
             stale_seconds=2 * NEW_UNIT_CHECK_SECONDS,
             first_read_delay=NEW_UNIT_CHECK_FIRST_DELAY_SECONDS,
-            on_value=lambda units: new_unit_issue.update(
-                units, (room.slave for room in rooms_getter())
-            ),
+            on_value=_on_unit_list,
         )
         unit_list.set_enabled("new_unit_issue", True)
         self.gateway_reads: Mapping[str, OptionalGatewayRead[Any]] = MappingProxyType(
@@ -348,19 +359,34 @@ class OnDemandReads:
     def _all_reads(self) -> Iterator[OptionalGatewayRead[Any]]:
         return itertools.chain(self.gateway_reads.values(), self.room_reads.values())
 
+    def _is_paused_for_pairing(self) -> bool:
+        return self._pause_during_pairing is not None and self._pause_during_pairing()
+
     def next_due_seconds(self, seconds: float, *, tick_seconds: float) -> float:
         now = time.monotonic()
-        for read in self._all_reads():
+        paused = self._is_paused_for_pairing()
+        for key, read in self.gateway_reads.items():
+            if paused and key == "unit_list":
+                continue
             if (due_in := read.seconds_until_due(now=now)) is not None:
                 seconds = min(seconds, max(tick_seconds, due_in))
+        if not paused:
+            for read in self.room_reads.values():
+                if (due_in := read.seconds_until_due(now=now)) is not None:
+                    seconds = min(seconds, max(tick_seconds, due_in))
         return seconds
 
     async def async_read_due(self, on_read: Callable[[], None]) -> OptionalReadResult:
+        paused = self._is_paused_for_pairing()
         gateway_updated = False
-        for read in self.gateway_reads.values():
+        for key, read in self.gateway_reads.items():
+            if paused and key == "unit_list":
+                continue
             if await read.async_read_if_due():
                 on_read()
                 gateway_updated = True
+        if paused:
+            return OptionalReadResult(gateway_updated, frozenset())
         now = time.monotonic()
         due_reads = [
             (due, room_key, read)
