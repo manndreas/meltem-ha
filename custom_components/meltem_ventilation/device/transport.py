@@ -6,7 +6,8 @@ import asyncio
 import logging
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -22,7 +23,11 @@ from modbus_connection import (
 )
 
 from ..coercion import is_finite_number
-from ..const import BRIDGE_RF_REGISTERS, TRANSPORT_READ_RECOVERY_SECONDS
+from ..const import (
+    BRIDGE_RF_REGISTERS,
+    PACED_WRITE_REGISTERS,
+    TRANSPORT_READ_RECOVERY_SECONDS,
+)
 
 __all__ = [
     "COMMUNICATION_WINDOW_SECONDS",
@@ -85,6 +90,7 @@ class TransportPolicy:
         self._last_read_finished: float | None = None
         self._closed_event = asyncio.Event()
         self._request_samples: deque[tuple[float, float | None]] = deque(maxlen=10000)
+        self._selector_write_depth = 0
 
     def update_request_rate(self, max_requests_per_second: float) -> None:
         """Limit read attempts across every unit sharing this policy."""
@@ -125,6 +131,29 @@ class TransportPolicy:
             await asyncio.gather(sleep_task, closed_task, return_exceptions=True)
         if sleep_task in done:
             sleep_task.result()
+
+    async def async_sleep(self, seconds: float) -> None:
+        """Sleep for ``seconds`` unless ``shutdown()`` wakes the waiter early."""
+
+        self._ensure_open()
+        await self._sleep_until_closed(seconds)
+        self._ensure_open()
+
+    @contextmanager
+    def selector_writes(self) -> Iterator[None]:
+        """Mark FC 0x06 writes inside this block as quarantined, paced read selectors."""
+
+        self._selector_write_depth += 1
+        try:
+            yield
+        finally:
+            self._selector_write_depth -= 1
+
+    @property
+    def in_selector_writes(self) -> bool:
+        """Return whether FC 0x06 writes currently run under read-selector protection."""
+
+        return self._selector_write_depth > 0
 
     @property
     def answered_requests(self) -> int:
@@ -228,31 +257,63 @@ class TransportPolicy:
         operation: Callable[..., Awaitable[T]],
         *args: Any,
         is_read: bool,
+        check_quarantine: bool = False,
+        pace: bool = False,
     ) -> T:
         """Run one request under the shared policy and quarantine unanswered reads."""
 
+        enforce_quarantine = is_read or check_quarantine
+        enforce_pace = is_read or pace
         self._ensure_open()
         async with self._operation_lock:
             self._ensure_open()
-            if is_read and self.read_delayed(unit_id):
+            if enforce_quarantine and self.read_delayed(unit_id):
                 raise ReadQuarantinedError(
                     f"Unit {unit_id} is quarantined after an unanswered register read"
                 )
             try:
-                result = await self._attempt(unit, unit_id, operation, *args, is_read=is_read)
+                result = await self._attempt(
+                    unit,
+                    unit_id,
+                    operation,
+                    *args,
+                    pace=enforce_pace,
+                    quarantine_on_failure=enforce_quarantine,
+                )
             except ClientClosedError:
                 raise
             except ModbusConnectionError:
-                if is_read:
+                if enforce_quarantine:
                     raise
                 await self._sleep_until_closed(self._connection_retry_delay)
-                result = await self._attempt(unit, unit_id, operation, *args, is_read=is_read)
+                result = await self._attempt(
+                    unit,
+                    unit_id,
+                    operation,
+                    *args,
+                    pace=enforce_pace,
+                    quarantine_on_failure=enforce_quarantine,
+                )
             except _GATEWAY_TARGET_ERRORS:
-                result = await self._attempt(unit, unit_id, operation, *args, is_read=is_read)
+                result = await self._attempt(
+                    unit,
+                    unit_id,
+                    operation,
+                    *args,
+                    pace=enforce_pace,
+                    quarantine_on_failure=enforce_quarantine,
+                )
             except NO_ANSWER_ERRORS:
-                if is_read:
+                if enforce_quarantine:
                     raise
-                result = await self._attempt(unit, unit_id, operation, *args, is_read=is_read)
+                result = await self._attempt(
+                    unit,
+                    unit_id,
+                    operation,
+                    *args,
+                    pace=enforce_pace,
+                    quarantine_on_failure=enforce_quarantine,
+                )
 
             # Bridge-local 401xx RF registers are answered by the gateway, not the unit.
             if is_read and (not args or args[0] not in BRIDGE_RF_REGISTERS):
@@ -264,10 +325,16 @@ class TransportPolicy:
         self._unanswered_reads[unit_id] = now + TRANSPORT_READ_RECOVERY_SECONDS
 
     async def _record_attempt_failure(
-        self, unit: ModbusUnit, unit_id: int, started_at: float, err: Exception, *, is_read: bool
+        self,
+        unit: ModbusUnit,
+        unit_id: int,
+        started_at: float,
+        err: Exception,
+        *,
+        quarantine_on_failure: bool,
     ) -> None:
         finished_at = time.monotonic()
-        if is_read and isinstance(err, (*NO_ANSWER_ERRORS, ModbusConnectionError)):
+        if quarantine_on_failure and isinstance(err, (*NO_ANSWER_ERRORS, ModbusConnectionError)):
             self._quarantine_read(unit_id, finished_at)
         self._record_request(started_at, finished_at, success=False)
         self._notify_request(self._request_outcome(err))
@@ -282,24 +349,31 @@ class TransportPolicy:
         unit_id: int,
         operation: Callable[..., Awaitable[T]],
         *args: Any,
-        is_read: bool,
+        pace: bool,
+        quarantine_on_failure: bool,
     ) -> T:
         """Run one serialized request and update link health."""
 
-        if is_read:
+        if pace:
             await self._wait_for_read_slot()
         self._ensure_open()
         started_at = time.monotonic()
         try:
             result = await operation(*args)
         except asyncio.CancelledError:
-            if is_read:
+            if quarantine_on_failure:
                 self._quarantine_read(unit_id, time.monotonic())
             raise
         except ClientClosedError:
             raise
         except Exception as err:
-            await self._record_attempt_failure(unit, unit_id, started_at, err, is_read=is_read)
+            await self._record_attempt_failure(
+                unit,
+                unit_id,
+                started_at,
+                err,
+                quarantine_on_failure=quarantine_on_failure,
+            )
             raise
         else:
             finished_at = time.monotonic()
@@ -308,7 +382,7 @@ class TransportPolicy:
             self._link_answered(finished_at)
             return result
         finally:
-            if is_read:
+            if pace:
                 # Completion-based spacing also covers a slow connect
                 # or time spent waiting inside the underlying link.
                 self._last_read_finished = time.monotonic()
@@ -367,11 +441,42 @@ class PolicyUnit:
     async def read_holding_registers(self, address: int, count: int) -> list[int]:
         return await self._run(self._unit.read_holding_registers, address, count, is_read=True)
 
-    async def write_register(self, address: int, value: int) -> None:
-        await self._run(self._unit.write_register, address, value, is_read=False)
+    async def write_register(
+        self,
+        address: int,
+        value: int,
+        *,
+        check_quarantine: bool = False,
+        pace: bool = False,
+    ) -> None:
+        selector = check_quarantine or self._policy.in_selector_writes
+        paced = pace or selector or address in PACED_WRITE_REGISTERS
+        await self._run(
+            self._unit.write_register,
+            address,
+            value,
+            is_read=False,
+            check_quarantine=selector,
+            pace=paced,
+        )
 
     async def write_registers(self, address: int, values: list[int]) -> None:
         await self._run(self._unit.write_registers, address, values, is_read=False)
 
-    async def _run[T](self, operation: Callable[..., Awaitable[T]], *args: Any, is_read: bool) -> T:
-        return await self._policy.run(self._unit, self._unit_id, operation, *args, is_read=is_read)
+    async def _run[T](
+        self,
+        operation: Callable[..., Awaitable[T]],
+        *args: Any,
+        is_read: bool,
+        check_quarantine: bool = False,
+        pace: bool = False,
+    ) -> T:
+        return await self._policy.run(
+            self._unit,
+            self._unit_id,
+            operation,
+            *args,
+            is_read=is_read,
+            check_quarantine=check_quarantine,
+            pace=pace,
+        )

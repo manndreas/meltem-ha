@@ -49,6 +49,16 @@ from .const import (
 from .device import MeltemGateway, MeltemRoomDevice
 from .device.transport import NO_ANSWER_ERRORS, ReadQuarantinedError, RequestOutcome
 from .environment import absolute_humidity
+from .modbus_device_config import (
+    async_add_schedule_point,
+    async_clear_schedule,
+    async_delete_schedule_point,
+    async_edit_schedule_point,
+    async_read_device_setting,
+    async_read_schedule,
+    async_read_schedule_slot,
+    async_write_device_setting,
+)
 from .modbus_helpers import (
     PLAUSIBLE_RANGES,
     MeltemConnectionError,
@@ -71,9 +81,11 @@ from .mode_codec import (
     operating_mode_writes,
     preset_mode_writes,
     scale_raw_level_to_airflow,
+    time_program_writes,
 )
 from .models import (
     EMPTY_ROOM_STATE,
+    DeviceSettingValue,
     GatewayRfStatistics,
     ReadHealth,
     ReadJobOutcome,
@@ -81,6 +93,7 @@ from .models import (
     RoomConfig,
     RoomRead,
     RoomState,
+    ScheduleSwitchPoint,
     UnitProbeResult,
 )
 
@@ -278,6 +291,13 @@ class MeltemModbusClient:
         self._mode_backoff = _ReadBackoff()
         # Mode registers an interrupted command wrote without its commit (HW-8).
         self._staged_mode_registers: dict[int, frozenset[str]] = {}
+        # Tag ID whose 40949..40952 write sequence was interrupted mid-flight.
+        self._staged_tag_ids: dict[int, int] = {}
+
+    def staged_tag_id(self, slave: int) -> int | None:
+        """Return the tag ID left staged by an interrupted 40949..40952 write, if any."""
+
+        return self._staged_tag_ids.get(slave)
 
     def seconds_since_successful_read(self, slave: int) -> float | None:
         """Return the age of the last answered register read for one unit.
@@ -686,7 +706,12 @@ class MeltemModbusClient:
         return stepped
 
     async def write_level(
-        self, room: RoomConfig, level: int, *, clear_intensive: bool = False
+        self,
+        room: RoomConfig,
+        level: int,
+        *,
+        clear_intensive: bool = False,
+        clear_stale_scheduler: bool = False,
     ) -> None:
         """Write off/manual mode and target level for one room."""
 
@@ -694,7 +719,14 @@ class MeltemModbusClient:
         await self._write_mode_registers(
             room,
             "writing level",
-            *operating_mode_writes(room, mode, level, level, clear_intensive=clear_intensive),
+            *operating_mode_writes(
+                room,
+                mode,
+                level,
+                level,
+                clear_intensive=clear_intensive,
+                clear_stale_scheduler=clear_stale_scheduler,
+            ),
         )
 
     async def write_unbalanced_levels(
@@ -704,6 +736,7 @@ class MeltemModbusClient:
         extract_level: int,
         *,
         clear_intensive: bool = False,
+        clear_stale_scheduler: bool = False,
     ) -> None:
         """Write unbalanced mode with separate supply and extract levels."""
 
@@ -716,6 +749,7 @@ class MeltemModbusClient:
                 supply_level,
                 extract_level,
                 clear_intensive=clear_intensive,
+                clear_stale_scheduler=clear_stale_scheduler,
             ),
         )
 
@@ -727,6 +761,7 @@ class MeltemModbusClient:
         extract_level: int,
         *,
         clear_intensive: bool = False,
+        clear_stale_scheduler: bool = False,
     ) -> None:
         """Write one operating mode using the documented control registers."""
 
@@ -739,6 +774,7 @@ class MeltemModbusClient:
                 balanced_level,
                 extract_level,
                 clear_intensive=clear_intensive,
+                clear_stale_scheduler=clear_stale_scheduler,
             ),
         )
 
@@ -746,17 +782,23 @@ class MeltemModbusClient:
         self,
         room: RoomConfig,
         preset_mode: str,
+        *,
+        clear_stale_scheduler: bool = False,
     ) -> None:
         """Write one confirmed app-style preset mode."""
 
         await self._write_mode_registers(
             room,
             "writing preset mode",
-            *preset_mode_writes(room, preset_mode),
+            *preset_mode_writes(room, preset_mode, clear_stale_scheduler=clear_stale_scheduler),
         )
 
     async def clear_intensive(
-        self, room: RoomConfig, *, base_state: RoomState | None = None
+        self,
+        room: RoomConfig,
+        *,
+        base_state: RoomState | None = None,
+        clear_stale_scheduler: bool = False,
     ) -> None:
         """Cancel a running intensive override and restore the known base mode.
 
@@ -769,7 +811,125 @@ class MeltemModbusClient:
         await self._write_mode_registers(
             room,
             "clearing intensive mode",
-            *clear_intensive_writes(room, base_state),
+            *clear_intensive_writes(room, base_state, clear_stale_scheduler=clear_stale_scheduler),
+        )
+
+    async def write_time_program(
+        self,
+        room: RoomConfig,
+        enabled: bool,
+        *,
+        clear_stale_intensive: bool = False,
+    ) -> None:
+        """Enable or disable the weekly time program via ``41126`` + ``41132 = 0``."""
+
+        await self._write_mode_registers(
+            room,
+            "writing time program",
+            *time_program_writes(enabled, clear_stale_intensive=clear_stale_intensive),
+        )
+
+    # ------------------------------------------------------------------
+    #  Persistent device settings & weekly schedule CRUD
+    # ------------------------------------------------------------------
+
+    async def read_device_setting(self, room: RoomConfig, tag_id: int) -> DeviceSettingValue:
+        """Read one allowlisted persistent device setting tag for ``room``."""
+
+        self._ensure_open()
+        return await async_read_device_setting(
+            self._room_device(room), self._policy, self._unit(room.slave), room, tag_id
+        )
+
+    async def write_device_setting(
+        self,
+        room: RoomConfig,
+        tag_id: int,
+        value: DeviceSettingValue,
+    ) -> DeviceSettingValue:
+        """Write one allowlisted persistent device setting tag and verify readback."""
+
+        self._ensure_open()
+        return await async_write_device_setting(
+            self._room_device(room),
+            self._policy,
+            self._unit(room.slave),
+            room,
+            tag_id,
+            value,
+            staged_tag_ids=self._staged_tag_ids,
+        )
+
+    async def read_schedule_slot(self, room: RoomConfig, slot: int) -> ScheduleSwitchPoint | None:
+        """Read one weekly schedule slot ``0..41``, returning ``None`` if empty."""
+
+        self._ensure_open()
+        return await async_read_schedule_slot(
+            self._room_device(room), self._policy, self._unit(room.slave), room, slot
+        )
+
+    async def read_schedule(self, room: RoomConfig) -> list[ScheduleSwitchPoint]:
+        """Read all compacted weekly schedule switchpoints, stopping at the first empty slot."""
+
+        self._ensure_open()
+        return await async_read_schedule(
+            self._room_device(room), self._policy, self._unit(room.slave), room
+        )
+
+    async def add_schedule_point(self, room: RoomConfig, point: ScheduleSwitchPoint) -> None:
+        """Add one weekly schedule switchpoint to ``room``."""
+
+        self._ensure_open()
+        await async_add_schedule_point(
+            self._room_device(room), self._policy, self._unit(room.slave), room, point
+        )
+
+    async def edit_schedule_point(
+        self,
+        room: RoomConfig,
+        slot: int,
+        point: ScheduleSwitchPoint,
+        *,
+        expected_timestamp: tuple[int, int, int] | None = None,
+    ) -> None:
+        """Edit one weekly schedule switchpoint in place or via DELETE + ADD."""
+
+        self._ensure_open()
+        await async_edit_schedule_point(
+            self._room_device(room),
+            self._policy,
+            self._unit(room.slave),
+            room,
+            slot,
+            point,
+            expected_timestamp=expected_timestamp,
+        )
+
+    async def delete_schedule_point(
+        self,
+        room: RoomConfig,
+        slot: int,
+        *,
+        expected_timestamp: tuple[int, int, int] | None = None,
+    ) -> None:
+        """Verify and delete one weekly schedule switchpoint."""
+
+        self._ensure_open()
+        await async_delete_schedule_point(
+            self._room_device(room),
+            self._policy,
+            self._unit(room.slave),
+            room,
+            slot,
+            expected_timestamp=expected_timestamp,
+        )
+
+    async def clear_schedule(self, room: RoomConfig) -> None:
+        """Clear all weekly schedule switchpoints on ``room``."""
+
+        self._ensure_open()
+        await async_clear_schedule(
+            self._room_device(room), self._policy, self._unit(room.slave), room
         )
 
     async def write_control_setting(

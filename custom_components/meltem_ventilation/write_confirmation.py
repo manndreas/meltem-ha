@@ -23,6 +23,7 @@ from .const import (
     PRESET_MODE_INTENSIVE,
     WRITE_CONFIRMATION_TIMEOUT_SECONDS,
     WRITE_HEALTH_RETENTION_SECONDS,
+    WRITE_KEY_TIME_PROGRAM,
 )
 from .levels import levels_reached, target_levels
 from .modbus_helpers import normalize_control_setting
@@ -53,7 +54,10 @@ EXTERNAL_INPUT_WRITE_PREFIX: Final = "external_input:"
 BASE_MODE_WRITES: Final[frozenset[str]] = frozenset(
     {"airflow_levels", "operation_mode", "preset_mode"}
 )
-_FLOW_CONTROL_WRITES: Final[frozenset[str]] = BASE_MODE_WRITES | {"intensive"}
+_FLOW_CONTROL_WRITES: Final[frozenset[str]] = BASE_MODE_WRITES | {
+    "intensive",
+    WRITE_KEY_TIME_PROGRAM,
+}
 # Outcomes a later readback can no longer change.
 _FINAL_STATUSES: Final[frozenset[WriteStatus]] = frozenset(
     {WriteStatus.FAILED, WriteStatus.CONFIRMED, WriteStatus.SUPERSEDED}
@@ -552,6 +556,8 @@ def _readback_value(state: RoomState, write_key: str) -> WriteValue | None:
         return PRESET_MODE_INACTIVE if state.operation_mode is not None else None
     if write_key == "intensive":
         return state.intensive_active
+    if write_key == WRITE_KEY_TIME_PROGRAM:
+        return state.time_program_active
     if write_key.startswith(CONTROL_SETTING_WRITE_PREFIX):
         value: int | None = getattr(state, write_key.removeprefix(CONTROL_SETTING_WRITE_PREFIX))
         return value

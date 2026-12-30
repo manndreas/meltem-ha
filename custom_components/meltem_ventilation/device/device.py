@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from math import isfinite
+from typing import Literal
 
 from modbus_connection import ModbusProtocolError, ModbusUnit
 from modbus_connection.model import Device, ManualComponent, raw_register
 
+from ..coercion import is_strict_int
 from ..const import (
+    ALLOWED_USER_TAG_IDS,
     EXTERNAL_INPUT_REGISTERS,
     REGISTER_APP_SETUP_CODE,
     REGISTER_CO2_EXTRACT_AIR,
@@ -25,6 +28,8 @@ from ..const import (
     REGISTER_PRODUCT_ID,
     REGISTER_RF_SIGNAL_STRENGTH,
     REGISTER_SOFTWARE_VERSION,
+    REGISTER_TAG_READ_SELECTOR,
+    REGISTER_TAG_WRITE_STATUS,
     REGISTER_VALUE_ERROR_STATUS,
     REGISTER_VOC_SUPPLY_AIR,
 )
@@ -41,9 +46,13 @@ from .components import (
     ModeStatus,
     Register,
     RfStatus,
+    ScheduleControl,
+    ScheduleSlot,
     SignedRegister,
     Status,
     SupplyTemperature,
+    TagValueBlock,
+    TagWriteBlock,
     Temperatures,
     Uint32Register,
     WritableRegister,
@@ -129,6 +138,13 @@ class MeltemRoomDevice(Device):
         self.current_level_readback = Register(unit, base_offset=REGISTER_CURRENT_LEVEL)
         self.mode_status = ModeStatus(unit)
         self.command = Command(unit)
+        self.schedule_control = ScheduleControl(unit)
+        self.schedule_slot = ScheduleSlot(unit)
+        # Raw tag components stay private so callers cannot bypass the user-tag allowlist.
+        self._tag_read_selector = WritableRegister(unit, base_offset=REGISTER_TAG_READ_SELECTOR)
+        self._tag_value = TagValueBlock(unit)
+        self._tag_write = TagWriteBlock(unit)
+        self._tag_write_status = Register(unit, base_offset=REGISTER_TAG_WRITE_STATUS)
         self._external_inputs: dict[str, WritableRegister] = {
             key: WritableRegister(unit, base_offset=address)
             for key, address in EXTERNAL_INPUT_REGISTERS.items()
@@ -138,6 +154,40 @@ class MeltemRoomDevice(Device):
         """Return the single-register component for one external-input setting."""
 
         return self._external_inputs[key]
+
+    async def async_select_tag_read(self, tag_id: int) -> None:
+        """Select one allowlisted user setting tag in ``40911`` for reading."""
+
+        if not is_strict_int(tag_id) or tag_id not in ALLOWED_USER_TAG_IDS:
+            raise ValueError(f"Tag ID {tag_id!r} is not in the user setting allowlist")
+        await self._tag_read_selector.write("value", tag_id)
+
+    async def async_read_tag_value(self) -> int | None:
+        """Read the 32-bit unsigned value of the selected tag from ``40901..40902``."""
+
+        await self._tag_value.async_update()
+        return int(self._tag_value.value) if self._tag_value.value is not None else None
+
+    async def async_write_tag_field(
+        self,
+        field_name: Literal["tag_id", "subindex", "value_low", "value_high"],
+        value: int,
+    ) -> None:
+        """Write one register of the ``40949..40952`` tag-write staging block."""
+
+        if field_name == "tag_id" and (
+            not is_strict_int(value) or value not in ALLOWED_USER_TAG_IDS
+        ):
+            raise ValueError(f"Tag ID {value!r} is not in the user setting allowlist")
+        await self._tag_write.write(field_name, value)
+
+    async def async_read_tag_write_status(self) -> int | None:
+        """Read the tag-write commit status register ``40954``."""
+
+        await self._tag_write_status.async_update()
+        return (
+            int(self._tag_write_status.value) if self._tag_write_status.value is not None else None
+        )
 
     async def async_read_app_setup_code(self) -> str | None:
         """Read the six-digit DataMatrix code from the two identity registers."""

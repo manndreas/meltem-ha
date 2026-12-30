@@ -38,6 +38,7 @@ __all__ = [
     "EMPTY_READ_HEALTH",
     "EMPTY_ROOM_STATE",
     "CoordinatorClient",
+    "DeviceSettingValue",
     "GatewayRfStatistics",
     "MeltemIntegrationConfigEntry",
     "MeltemRuntimeData",
@@ -49,6 +50,7 @@ __all__ = [
     "RoomReadError",
     "RoomRuntime",
     "RoomState",
+    "ScheduleSwitchPoint",
     "UnitProbeResult",
     "WriteConfirmation",
     "WriteStatus",
@@ -59,11 +61,26 @@ __all__ = [
     "sensor_control_options",
 ]
 
-# A mode or preset name, a level, a flag, or a supply/extract level pair.
-type WriteValue = str | int | bool | tuple[int, int]
+# A mode or preset name, a level, a decimal setting, a flag, or a supply/extract level pair.
+type WriteValue = str | int | float | bool | tuple[int, int]
+# Normalized value of one persistent device setting tag.
+type DeviceSettingValue = int | float | bool
 
 _EMPTY_MAPPING: Final[Mapping[str, Never]] = MappingProxyType({})
 _MISSING: Final = object()
+
+
+@dataclass(slots=True, frozen=True)
+class ScheduleSwitchPoint:
+    """One weekly time-program switchpoint stored on a Meltem unit."""
+
+    slot: int
+    day_of_week: int
+    hour: int
+    minute: int
+    mode: str
+    supply_airflow: int | None = None
+    extract_airflow: int | None = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -546,7 +563,12 @@ class CoordinatorClient(Protocol):
     async def read_balanced_target_readback(self, room: RoomConfig) -> int | None: ...
 
     async def write_level(
-        self, room: RoomConfig, level: int, *, clear_intensive: bool = False
+        self,
+        room: RoomConfig,
+        level: int,
+        *,
+        clear_intensive: bool = False,
+        clear_stale_scheduler: bool = False,
     ) -> None: ...
 
     async def write_unbalanced_levels(
@@ -556,6 +578,7 @@ class CoordinatorClient(Protocol):
         extract_level: int,
         *,
         clear_intensive: bool = False,
+        clear_stale_scheduler: bool = False,
     ) -> None: ...
 
     async def write_operating_mode(
@@ -566,17 +589,71 @@ class CoordinatorClient(Protocol):
         extract_level: int,
         *,
         clear_intensive: bool = False,
+        clear_stale_scheduler: bool = False,
     ) -> None: ...
 
-    async def write_preset_mode(self, room: RoomConfig, preset_mode: str) -> None: ...
+    async def write_preset_mode(
+        self,
+        room: RoomConfig,
+        preset_mode: str,
+        *,
+        clear_stale_scheduler: bool = False,
+    ) -> None: ...
 
     async def clear_intensive(
-        self, room: RoomConfig, *, base_state: RoomState | None = None
+        self,
+        room: RoomConfig,
+        *,
+        base_state: RoomState | None = None,
+        clear_stale_scheduler: bool = False,
+    ) -> None: ...
+
+    async def write_time_program(
+        self,
+        room: RoomConfig,
+        enabled: bool,
+        *,
+        clear_stale_intensive: bool = False,
     ) -> None: ...
 
     async def write_control_setting(
         self, room: RoomConfig, setting_key: str, value: int
     ) -> int: ...
+
+    def staged_tag_id(self, slave: int) -> int | None: ...
+
+    async def read_device_setting(self, room: RoomConfig, tag_id: int) -> DeviceSettingValue: ...
+
+    async def write_device_setting(
+        self, room: RoomConfig, tag_id: int, value: DeviceSettingValue
+    ) -> DeviceSettingValue: ...
+
+    async def read_schedule_slot(
+        self, room: RoomConfig, slot: int
+    ) -> ScheduleSwitchPoint | None: ...
+
+    async def read_schedule(self, room: RoomConfig) -> list[ScheduleSwitchPoint]: ...
+
+    async def add_schedule_point(self, room: RoomConfig, point: ScheduleSwitchPoint) -> None: ...
+
+    async def edit_schedule_point(
+        self,
+        room: RoomConfig,
+        slot: int,
+        point: ScheduleSwitchPoint,
+        *,
+        expected_timestamp: tuple[int, int, int] | None = None,
+    ) -> None: ...
+
+    async def delete_schedule_point(
+        self,
+        room: RoomConfig,
+        slot: int,
+        *,
+        expected_timestamp: tuple[int, int, int] | None = None,
+    ) -> None: ...
+
+    async def clear_schedule(self, room: RoomConfig) -> None: ...
 
     def update_request_rate(self, max_requests_per_second: float) -> None: ...
 

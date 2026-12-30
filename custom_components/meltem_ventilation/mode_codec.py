@@ -12,14 +12,21 @@ from types import MappingProxyType
 from typing import Final, Literal
 
 from .const import (
+    APP_PROGRAM_OPERATION_MODES,
     APP_PROGRAM_TO_MODE_REGISTERS,
     APP_UNBALANCED_PRESET_BASE,
+    CO2_PROFILES,
+    HUMIDITY_PROFILES,
     MODE_MANUAL,
     MODE_OFF,
     MODE_SENSOR_CONTROL,
     MODE_STATUS_SENSOR_MODE_TO_RAW_VALUE,
     MODE_TEMPERATURE_PROGRAM_VALUE,
     MODE_UNBALANCED,
+    OPERATION_MODE_AUTOMATIC,
+    OPERATION_MODE_CO2_CONTROL,
+    OPERATION_MODE_HUMIDITY_CONTROL,
+    OPERATION_MODE_INACTIVE,
     OPERATION_MODE_INTERVAL,
     OPERATION_MODE_MANUAL,
     OPERATION_MODE_NIGHT_VENTILATION,
@@ -36,6 +43,9 @@ from .const import (
     RAW_CODE_TO_PRESET_MODE,
     RAW_VALUE_TO_SENSOR_MODE,
     SCHEDULER_ACTIVE_STATES,
+    SCHEDULER_COMMAND_CLEAR,
+    SCHEDULER_COMMAND_DISABLE,
+    SCHEDULER_COMMAND_ENABLE,
     SENSOR_MODE_TO_RAW_VALUE,
     profile_max_airflow,
 )
@@ -44,6 +54,7 @@ from .models import RoomConfig, RoomState, sensor_control_options
 
 __all__ = [
     "CLEAR_INTENSIVE",
+    "CLEAR_SCHEDULER",
     "RAW_AIRFLOW_MAX",
     "ModeRead",
     "ModeRegister",
@@ -51,9 +62,11 @@ __all__ = [
     "apply_mode_read",
     "clear_intensive_writes",
     "operating_mode_writes",
+    "operation_mode_options",
     "preset_mode_writes",
     "scale_airflow_to_raw",
     "scale_raw_level_to_airflow",
+    "time_program_writes",
 ]
 
 type ModeRegister = Literal[
@@ -62,14 +75,18 @@ type ModeRegister = Literal[
     "extract_target_level",
     "preset_mode",
     "preset_value",
+    "scheduler_command",
 ]
 type ModeWrite = tuple[ModeRegister, int]
 
 # Upper bound of the raw 0..200 airflow scaling used by set and status registers.
 RAW_AIRFLOW_MAX: Final = 200
+_APP_UNBALANCED_PRESET_MAX: Final = APP_UNBALANCED_PRESET_BASE + 10
 
 # Zero in both intensive shadow registers ends a running override.
 CLEAR_INTENSIVE: Final[tuple[ModeWrite, ...]] = (("preset_mode", 0), ("preset_value", 0))
+# Zero in 41126 clears the sticky scheduler latch before a normal mode commit.
+CLEAR_SCHEDULER: Final[tuple[ModeWrite, ...]] = (("scheduler_command", SCHEDULER_COMMAND_CLEAR),)
 
 _DIRECT_OPERATION_MODES: Final[Mapping[int, str]] = MappingProxyType(
     {
@@ -106,6 +123,32 @@ def scale_raw_level_to_airflow(room: RoomConfig, raw_level: int) -> int:
     return round(raw_level * profile_max_airflow(room.profile) / RAW_AIRFLOW_MAX)
 
 
+def operation_mode_options(room: RoomConfig) -> list[str]:
+    """Return the selectable operation-mode options for ``room`` across all profiles."""
+
+    options: list[str] = [OPERATION_MODE_INACTIVE]
+    if room.profile in HUMIDITY_PROFILES:
+        options.append(OPERATION_MODE_HUMIDITY_CONTROL)
+    if room.profile in CO2_PROFILES:
+        options.extend((OPERATION_MODE_CO2_CONTROL, OPERATION_MODE_AUTOMATIC))
+    for mode in APP_PROGRAM_OPERATION_MODES:
+        if mode != OPERATION_MODE_TEMPERATURE_PROGRAM or room.profile in HUMIDITY_PROFILES:
+            options.append(mode)
+    return options
+
+
+def time_program_writes(
+    enabled: bool,
+    *,
+    clear_stale_intensive: bool = False,
+) -> tuple[ModeWrite, ...]:
+    """Build the mode-block register writes to enable or disable the weekly schedule."""
+
+    command = SCHEDULER_COMMAND_ENABLE if enabled else SCHEDULER_COMMAND_DISABLE
+    clear = CLEAR_INTENSIVE if clear_stale_intensive else ()
+    return (*clear, ("scheduler_command", command))
+
+
 def operating_mode_writes(
     room: RoomConfig,
     operation_mode: str,
@@ -113,23 +156,26 @@ def operating_mode_writes(
     extract_level: int,
     *,
     clear_intensive: bool = False,
+    clear_stale_scheduler: bool = False,
 ) -> tuple[ModeWrite, ...]:
     """Build the mode-block register writes for ``operation_mode``.
 
     The unit keeps ``41123/41124`` after an intensive override has run out on
-    its own, and the next APPLY starts that override again. ``clear_intensive``
-    zeroes them in the same commit; callers set it only while the unit reports
-    no running override, so a running one is still kept.
+    its own, and ``41126`` is similarly sticky after a schedule enable/disable.
+    ``clear_intensive`` and ``clear_stale_scheduler`` zero those shadow
+    registers in the same commit so the next APPLY does not re-latch them.
     """
 
+    clear_sched = CLEAR_SCHEDULER if clear_stale_scheduler else ()
     if operation_mode == OPERATION_MODE_OFF:
-        return (*CLEAR_INTENSIVE, ("mode", MODE_OFF), ("current_level", 0))
+        return (*CLEAR_INTENSIVE, ("mode", MODE_OFF), ("current_level", 0), *clear_sched)
     clear = CLEAR_INTENSIVE if clear_intensive else ()
     if operation_mode == OPERATION_MODE_MANUAL:
         return (
             *clear,
             ("mode", MODE_MANUAL),
             ("current_level", scale_airflow_to_raw(room, balanced_level)),
+            *clear_sched,
         )
     if operation_mode == OPERATION_MODE_UNBALANCED:
         return (
@@ -137,28 +183,54 @@ def operating_mode_writes(
             ("mode", MODE_UNBALANCED),
             ("current_level", scale_airflow_to_raw(room, balanced_level)),
             ("extract_target_level", scale_airflow_to_raw(room, extract_level)),
+            *clear_sched,
+        )
+    if (program_pair := APP_PROGRAM_TO_MODE_REGISTERS.get(operation_mode)) is not None:
+        if operation_mode not in operation_mode_options(room):
+            raise MeltemModbusError(
+                f"Unsupported operating mode {operation_mode!r} for room {room.key}"
+            )
+        return (
+            *clear,
+            ("mode", program_pair[0]),
+            ("current_level", program_pair[1]),
+            *clear_sched,
         )
     sensor_control_value = SENSOR_MODE_TO_RAW_VALUE.get(operation_mode)
     if sensor_control_value is None or operation_mode not in sensor_control_options(room):
         raise MeltemModbusError(
             f"Unsupported operating mode {operation_mode!r} for room {room.key}"
         )
-    return (*clear, ("mode", MODE_SENSOR_CONTROL), ("current_level", sensor_control_value))
+    return (
+        *clear,
+        ("mode", MODE_SENSOR_CONTROL),
+        ("current_level", sensor_control_value),
+        *clear_sched,
+    )
 
 
-def preset_mode_writes(room: RoomConfig, preset_mode: str) -> tuple[ModeWrite, ...]:
+def preset_mode_writes(
+    room: RoomConfig,
+    preset_mode: str,
+    *,
+    clear_stale_scheduler: bool = False,
+) -> tuple[ModeWrite, ...]:
     """Build the mode-block register writes for ``preset_mode``."""
 
     raw_code = PRESET_MODE_TO_RAW_CODE.get(preset_mode)
     if raw_code is None:
         raise MeltemModbusError(f"Unsupported preset mode {preset_mode!r} for room {room.key}")
+    clear_sched = CLEAR_SCHEDULER if clear_stale_scheduler else ()
     if preset_mode == PRESET_MODE_INTENSIVE:
-        return (("preset_mode", MODE_MANUAL), ("preset_value", raw_code))
-    return (*CLEAR_INTENSIVE, ("mode", MODE_MANUAL), ("current_level", raw_code))
+        return (("preset_mode", MODE_MANUAL), ("preset_value", raw_code), *clear_sched)
+    return (*CLEAR_INTENSIVE, ("mode", MODE_MANUAL), ("current_level", raw_code), *clear_sched)
 
 
 def clear_intensive_writes(
-    room: RoomConfig, base_state: RoomState | None = None
+    room: RoomConfig,
+    base_state: RoomState | None = None,
+    *,
+    clear_stale_scheduler: bool = False,
 ) -> tuple[ModeWrite, ...]:
     """Build the register writes to cancel an intensive override reliably.
 
@@ -169,6 +241,14 @@ def clear_intensive_writes(
     staged base registers left by an earlier interrupted command.
     """
 
+    clear_sched = CLEAR_SCHEDULER if clear_stale_scheduler else ()
+    base_writes = _clear_intensive_base_writes(room, base_state)
+    return (*base_writes, *clear_sched)
+
+
+def _clear_intensive_base_writes(
+    room: RoomConfig, base_state: RoomState | None
+) -> tuple[ModeWrite, ...]:
     if base_state is None:
         return CLEAR_INTENSIVE
     if (
@@ -305,14 +385,18 @@ def _decode_targets(
 
 
 def _decode_target_level(room: RoomConfig, raw_level: int) -> int | None:
-    """Decode a raw 0..200 target or app ``200 + airflow / 10`` preset value."""
+    """Decode a raw 0..200 target or app ``201..210`` (``200 + airflow / 10``) value."""
 
     if raw_level < 0:
         return None
     if raw_level <= RAW_AIRFLOW_MAX:
         return scale_raw_level_to_airflow(room, raw_level)
-    airflow = (raw_level - APP_UNBALANCED_PRESET_BASE) * 10
-    return airflow if airflow <= profile_max_airflow(room.profile) else None
+    if raw_level <= _APP_UNBALANCED_PRESET_MAX:
+        return min(
+            (raw_level - APP_UNBALANCED_PRESET_BASE) * 10,
+            profile_max_airflow(room.profile),
+        )
+    return None
 
 
 def _decode_operation_mode(mode_value: int, current_value: int) -> str | None:
