@@ -228,6 +228,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Partial missing temperature readings (`M-WRG-S (-F)`):** Fixed a single
+  missing/`NaN` temperature register (for example `outdoor_air_temperature` on
+  an `M-WRG-S` with humidity sensor) causing the entire `temperature` read
+  group to fail, making all temperature sensors and derived dew-point,
+  mold-risk, and absolute-humidity sensors unavailable and flagging **Data
+  health** (`#113`). An individual missing temperature reading now reports
+  `unknown` while keeping the unit's remaining valid temperatures available;
+  all-`NaN` temperature reads and `±Inf` values still fail the group.
 - **Detecting powered-off or RF-silent units (`40100..40101`):** Polled the
   gateway's combined RF link block (`40100..40101`) once per minute per unit so
   a powered-off or out-of-range unit no longer appears healthy with frozen

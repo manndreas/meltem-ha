@@ -225,8 +225,10 @@ All six tested `M-WRG-II` units returned the same product registers:
 
 These registers are the most promising basis for telling the series apart.
 The [app catalog](APP_CATALOG.md#product-entries) independently lists the same
-ID and name for M-WRG-II and suggests another entry for M-WRG-S; the latter
-has not been verified on local hardware.
+ID and name for M-WRG-II and `116819` (`0x0001C853`) / `VMD-22RES22` for
+M-WRG; a user field report on 2026-12-28 (issue `#113`, `M-WRG-S` with
+humidity sensor, `sw 3873` behind an `M-WRG-GW`) confirmed `116819` /
+`VMD-22RES22` on real hardware.
 
 Other diagnostic registers that returned stable values:
 
@@ -916,6 +918,15 @@ air (`Abluft`), `41004` as exhaust air (`Fortluft`), and it pairs `41000` with
 extract humidity `41006` for absolute humidity. That is static app metadata,
 not a measurement; see
 [APK_ANALYSIS.md](APK_ANALYSIS.md#overview-display).
+
+A second `M-WRG-S` field report on 2026-12-28 (issue `#113`, humidity-equipped
+unit, product `116819` / `VMD-22RES22`, `sw 3873` behind an `M-WRG-GW`) also
+matched this mapping: `41000` (`extract_air_temperature`) read `20.98 °C`
+(matching the Meltem app), `41004` (`exhaust_temperature`) read `12.8 °C`, and
+`41002` (`outdoor_air_temperature`) decoded to `NaN` (`None`) while humidity
+was reported normally. This confirms that a humidity-equipped unit can report
+`NaN` on individual unfitted or unavailable temperature channels alongside
+valid readings on the remaining channels.
 
 ## Operating mode and set registers
 
