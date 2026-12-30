@@ -290,9 +290,16 @@ export function isRoomStopped(data: RoomOverviewPayload): boolean {
   return known && supply === 0 && extract === 0;
 }
 
+/** Return true when both the unit and its gateway transport link are reachable. */
+export function isRoomEffectivelyAvailable(
+  data: Pick<RoomOverviewPayload, "available"> & { readonly gateway_connected?: boolean | null },
+): boolean {
+  return data.available && data.gateway_connected !== false;
+}
+
 function _hasRoomErrorState(data: RoomOverviewPayload): boolean {
   return (
-    !data.available ||
+    !isRoomEffectivelyAvailable(data) ||
     data.write_status === "failed" ||
     data.alerts.some((a) => a.severity === "error")
   );
@@ -300,7 +307,7 @@ function _hasRoomErrorState(data: RoomOverviewPayload): boolean {
 
 function _isQuietGatewayOffline(data: RoomOverviewPayload, layout: RoomCardLayout): boolean {
   return (
-    !data.available &&
+    !isRoomEffectivelyAvailable(data) &&
     data.gateway_connected === false &&
     layout !== "full" &&
     data.write_status !== "failed" &&
@@ -310,11 +317,15 @@ function _isQuietGatewayOffline(data: RoomOverviewPayload, layout: RoomCardLayou
 
 /** Return true when active frost protection blocks an unbalanced airflow write (`supply !== extract`). */
 export function isFrostSplitBlocked(
-  data: Pick<RoomOverviewPayload, "available" | "frost_protection_active">,
+  data: Pick<RoomOverviewPayload, "available" | "frost_protection_active"> & {
+    readonly gateway_connected?: boolean | null;
+  },
   supply: number,
   extract: number,
 ): boolean {
-  return data.available && data.frost_protection_active === true && supply !== extract;
+  return (
+    isRoomEffectivelyAvailable(data) && data.frost_protection_active === true && supply !== extract
+  );
 }
 
 /** Compute the outer `<ha-card>` semantic status tone. */
@@ -475,7 +486,7 @@ export function computeModeBadge(
   common: CommonLabels,
   layout: RoomCardLayout = "full",
 ): ModeBadgeInfo {
-  if (!data.available) {
+  if (!isRoomEffectivelyAvailable(data)) {
     if (data.gateway_connected === false) {
       return {
         label: common.gateway_offline,
@@ -550,7 +561,7 @@ export function computeSideMeasuredDivergence(
   hasInlineWriteBadge: boolean,
 ): number | null {
   if (
-    !data.available ||
+    !isRoomEffectivelyAvailable(data) ||
     isPreviewing ||
     hasInlineWriteBadge ||
     headlineMode === "pending_balanced" ||
@@ -576,7 +587,7 @@ export function computeActualMismatchText(
   isPreviewing: boolean,
 ): string | null {
   if (
-    !data.available ||
+    !isRoomEffectivelyAvailable(data) ||
     isPreviewing ||
     headlineMode === "pending_balanced" ||
     data.level_source === "measured"
@@ -650,7 +661,7 @@ export function computeAirflowHeadline(
   splitMode: boolean,
   common: CommonLabels,
 ): RoomHeadline {
-  if (!data.available) {
+  if (!isRoomEffectivelyAvailable(data)) {
     return {
       mode: "unavailable",
       primary: "—",
@@ -1003,7 +1014,10 @@ export function computeMoldRiskChip(
   lang: string,
   tempUnit: string | null | undefined = "°C",
 ): MoldRiskChipInfo | null {
-  if (!data.available || (data.mold_risk !== "elevated" && data.mold_risk !== "high")) {
+  if (
+    !isRoomEffectivelyAvailable(data) ||
+    (data.mold_risk !== "elevated" && data.mold_risk !== "high")
+  ) {
     return null;
   }
   const stopped = data.mold_risk_extract_air_moving === false;
@@ -1050,7 +1064,7 @@ export function computeAirChangeRateChip(
   room: RoomLabels,
   lang: string,
 ): AirChangeRateChipInfo | null {
-  if (!data.available || isRoomStopped(data)) return null;
+  if (!isRoomEffectivelyAvailable(data) || isRoomStopped(data)) return null;
   const rate = _finiteNonNegative(data.air_change_rate);
   if (rate === null || rate <= 0) return null;
   const rateText = formatDecimal(rate, 2, lang);
@@ -1192,7 +1206,7 @@ export function buildTileKpis(
 
   const humidity = _finiteNumber(data.humidity_extract_air);
   if (includeClimate && data.supports_humidity && humidity !== null) {
-    const humTone = data.available
+    const humTone = isRoomEffectivelyAvailable(data)
       ? humidityMoldTone(data.mold_risk, data.mold_risk_extract_air_moving)
       : "neutral";
     const humSrStatus =

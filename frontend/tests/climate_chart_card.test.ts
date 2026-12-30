@@ -647,5 +647,30 @@ describe("MeltemClimateChartCard rendering & data loading", () => {
     expect(el.shadowRoot?.querySelector(".mv-alert-row-title")?.textContent).toContain(
       "Meltem gateway is disconnected",
     );
+
+    // Split-brain payload (gateway_connected=false while meta still reports available=true) also shows Gateway offline.
+    const splitEl = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { unit: "slave_2", show_header: true, language: "en" },
+      makeMockHass({
+        callWS: async (msg) => {
+          if (msg.type === "meltem_ventilation/climate_history_meta") {
+            return sampleMeta({ available: true, gateway_connected: false });
+          }
+          return {};
+        },
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(
+        splitEl.shadowRoot?.querySelector(".mc-header-right .mv-chip.is-muted"),
+      ).not.toBeNull();
+    });
+    expect(splitEl.shadowRoot?.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    splitEl.setConfig({ unit: "slave_2", show_header: false, language: "en" });
+    await splitEl.updateComplete;
+    expect(splitEl.shadowRoot?.querySelector(".mv-alert-row-title")?.textContent).toContain(
+      "Meltem gateway is disconnected",
+    );
   });
 });

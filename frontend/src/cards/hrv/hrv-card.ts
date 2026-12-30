@@ -603,7 +603,8 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
     const tempGainLabel = isCooling ? common.temp_cooling : common.temp_gain;
     const tempGainText = tempGain !== null ? formatSignedTemp(tempGain, lang, tempUnit) : "—";
     const dehumDelta = computeDehumidifyDelta(data);
-    const dehumStatus = data.available ? data.dehumidification_possible : null;
+    const dehumStatus =
+      data.available && data.gateway_connected !== false ? data.dehumidification_possible : null;
     const dehumTooltip =
       dehumStatus !== null && dehumDelta !== null
         ? formatDehumTooltip(
@@ -861,6 +862,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
     const showHeader = this._config.show_header !== false;
     const showUnitBadge = this._config.show_unit_badge !== false;
     const gatewayOffline = data.gateway_connected === false;
+    const effectiveAvailable = data.available && !gatewayOffline;
     const badgeTone = computeHrvBadgeTone(data);
     const flowMode = computeHrvFlowMode(data);
     const { supply, extract } = schematicAirflows(data);
@@ -882,14 +884,14 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
     const gradSupplyId = `mv-hrv-sup-${this._svgUid}`;
     const gradExtractId = `mv-hrv-ext-${this._svgUid}`;
     const eff =
-      data.available &&
+      effectiveAvailable &&
       typeof data.heat_recovery_efficiency === "number" &&
       Number.isFinite(data.heat_recovery_efficiency)
         ? data.heat_recovery_efficiency
         : null;
     const hrvVal = eff !== null ? formatPercent(eff, 0, lang) : "—";
     const coreSub =
-      eff === null ? hrvCoreSubLabel(data.heat_recovery_status, labels, data.available) : "";
+      eff === null ? hrvCoreSubLabel(data.heat_recovery_status, labels, effectiveAvailable) : "";
     const isGoodHrv = eff !== null && Math.round(eff) >= 70;
     const hrvTip =
       eff === null
@@ -897,15 +899,15 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
             data.heat_recovery_status,
             labels,
             common,
-            data.available,
+            effectiveAvailable,
             gatewayOffline,
           )
         : "";
     const tempUnit = this._resolveTempUnit(entities);
     const ariaSchematic = buildSchematicAriaLabel(data, labels, lang, tempUnit);
 
-    const showOfflineAlert = !data.available && !showHeader;
-    const showFrostAlert = data.available && data.frost_protection_active === true;
+    const showOfflineAlert = !effectiveAvailable && !showHeader;
+    const showFrostAlert = effectiveAvailable && data.frost_protection_active === true;
     const hasAlerts = showOfflineAlert || showFrostAlert;
 
     return html`

@@ -23,7 +23,8 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
   }
 
   .dc-action-error.is-empty,
-  .dc-status-live.is-empty {
+  .dc-status-live.is-empty,
+  .dc-offline-alert.is-empty {
     margin-block-end: -12px;
   }
 

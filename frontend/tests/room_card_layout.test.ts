@@ -224,10 +224,14 @@ describe("<meltem-room-card> tile layout & accessibility", () => {
     expect(shadowOf(card).querySelector(".mv-tile-alert")).toBeNull();
     const tileOfflineFlow = queryRequired(card, ".mv-tile-flow.is-muted");
     expect(tileOfflineFlow.querySelector('[aria-hidden="true"]')?.textContent).toBe("—");
-    expect(tileOfflineFlow.querySelector(".mv-sr-only")?.textContent?.trim()).toBe("Unavailable");
+    // Mode chip adjacent to flow already announces Unavailable, so flow omits duplicate sr-only text and hides m³/h.
+    expect(tileOfflineFlow.querySelector(".mv-sr-only")).toBeNull();
     expect(tileOfflineFlow.querySelector(".mv-tile-unit")?.textContent).toBe("m³/h");
+    expect(tileOfflineFlow.querySelector(".mv-tile-unit")?.getAttribute("aria-hidden")).toBe(
+      "true",
+    );
 
-    // Gateway offline in tile layout uses calm grey/off tone and neutral Gateway offline chip.
+    // Gateway offline in tile layout uses calm grey/off tone and neutral Gateway offline chip without duplicate SR text.
     push(makeRoomPayload({ available: false, gateway_connected: false, alerts: [] }));
     await card.updateComplete;
     expect(shadowOf(card).querySelector("ha-card.tone-grey")).not.toBeNull();
@@ -238,6 +242,19 @@ describe("<meltem-room-card> tile layout & accessibility", () => {
     const gwTileChip = queryRequired(card, ".mv-tile-mode-chip");
     expect(gwTileChip.classList.contains("is-error")).toBe(false);
     expect(gwTileChip.textContent).toContain("Gateway offline");
+    expect(shadowOf(card).querySelector(".mv-tile-flow .mv-sr-only")).toBeNull();
+    expect(queryRequired(card, ".mv-tile-unit").getAttribute("aria-hidden")).toBe("true");
+
+    // When an inline write badge hides the mode chip while offline, tile flow keeps sr-only Gateway offline text.
+    push(
+      makeRoomPayload({
+        available: false,
+        gateway_connected: false,
+        write_status: "pending",
+        alerts: [],
+      }),
+    );
+    await card.updateComplete;
     expect(queryRequired(card, ".mv-tile-flow .mv-sr-only").textContent?.trim()).toBe(
       "Gateway offline",
     );

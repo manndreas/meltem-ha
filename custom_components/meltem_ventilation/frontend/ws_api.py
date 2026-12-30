@@ -82,7 +82,6 @@ from .const import (
 from .dashboard import build_dashboard_config, build_section_config, build_view_config
 from .subscriptions import (
     ALL_SUBSCRIPTION_TOPICS,
-    FRONTEND_TOPIC_ROOM,
     FrontendUpdateTopic,
     subscribe_widget_payload,
 )
@@ -182,7 +181,6 @@ _MAX_SELECTOR_LENGTH: Final = 64
 _MAX_SETTINGS_BATCH: Final = 64
 _MAX_TARGET_UNITS: Final = 64
 _CONTROL_CHAR_RE: Final = re.compile(r"[\x00-\x1f\x7f]")
-_ROOM_ONLY_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset({FRONTEND_TOPIC_ROOM})
 
 
 def _bounded_str(max_length: int) -> Callable[[Any], str]:
@@ -540,13 +538,13 @@ WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
         include_scope=True,
         # Must stay unscoped even in scope="room" so available_units tracks all rooms.
         scope_to_room=False,
-        topics=_ROOM_ONLY_TOPICS,
+        topics=ALL_SUBSCRIPTION_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_CLIMATE_MATRIX,
         subscribe_type=WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
         builder=build_climate_matrix_response,
-        topics=_ROOM_ONLY_TOPICS,
+        topics=ALL_SUBSCRIPTION_TOPICS,
     ),
     WidgetCommandSpec(
         ws_type=WS_TYPE_UNIT_SETTINGS,

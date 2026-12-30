@@ -257,6 +257,14 @@ function _hasTimestamp(iso: string | null | undefined): boolean {
   return typeof iso === "string" && Number.isFinite(Date.parse(iso));
 }
 
+function _countStaleReadGroups(groups: readonly SystemHealthReadGroupPayload[]): number {
+  let count = 0;
+  for (const grp of groups) {
+    if (classifyReadGroup(grp).state === "stale") count += 1;
+  }
+  return count;
+}
+
 function _pruneKeySet(
   current: ReadonlySet<string>,
   validKeys: ReadonlySet<string>,
@@ -707,15 +715,18 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     if (!data?.found || !data.gateway) return false;
     if (_hasTimestamp(data.gateway.last_answer_iso)) return true;
     if (this._expandedUnits.size === 0) return false;
+    const gwOffline = data.gateway.connected === false;
     for (const unit of data.units) {
       if (!this._expandedUnits.has(unit.key)) continue;
       if (_hasTimestamp(unit.last_successful_update)) return true;
       if (unit.read_groups.length === 0) continue;
       const { issueGroups } = partitionReadGroups(unit.read_groups);
-      const allIssues = issueGroups.length === unit.read_groups.length;
-      if (allIssues && !this._expandedReadGroups.has(unit.key)) continue;
+      const staleCount = _countStaleReadGroups(issueGroups);
+      const allStale = staleCount === unit.read_groups.length;
+      const collapseAll = gwOffline || unitHealthStatus(unit) === "offline" || allStale;
+      if (collapseAll && !this._expandedReadGroups.has(unit.key)) continue;
       const showAll =
-        allIssues ||
+        collapseAll ||
         unit.read_groups.length <= _COLLAPSED_READ_GROUP_LIMIT ||
         this._expandedReadGroups.has(unit.key);
       if (
@@ -1199,50 +1210,47 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       : undefined;
 
     return html`
-      <div
-        class="mv-live-region sh-callout-live ${primaryMessage ? "" : `is-empty is-${pos}`}"
-        role="status"
-        aria-live="polite"
-      >
-        ${
-          primaryMessage
-            ? technicalDetail
-              ? html`
-                  <div class="sh-callout-stack">
-                    ${renderAlertRow({
-                      severity: "warning",
-                      icon: "mdi:alert-outline",
-                      title: primaryMessage,
-                      extraClass: "sh-callout",
-                    })}
-                    <button
-                      type="button"
-                      class="mv-chip sh-tech-toggle"
-                      aria-expanded=${expanded ? "true" : "false"}
-                      aria-controls=${expanded ? detailId : nothing}
-                      aria-label=${toggleAriaLabel ?? nothing}
-                      @click=${() => this._toggleErrorDetail(id)}
-                    >
-                      <span>${toggleLabel}</span>
-                      <ha-icon
-                        class="mv-disclosure-chevron ${expanded ? "is-open" : ""}"
-                        icon="mdi:chevron-down"
-                        aria-hidden="true"
-                      ></ha-icon>
-                    </button>
-                    ${
-                      expanded
-                        ? html`<div id=${detailId} class="sh-tech-detail">${technicalDetail}</div>`
-                        : nothing
-                    }
-                  </div>
-                `
-              : renderAlertRow({
+      <div class="sh-callout-stack ${primaryMessage ? "" : `is-empty is-${pos}`}">
+        <div
+          class="mv-live-region sh-callout-live ${primaryMessage ? "" : "is-empty"}"
+          role="status"
+          aria-live="polite"
+        >
+          ${
+            primaryMessage
+              ? renderAlertRow({
                   severity: "warning",
                   icon: "mdi:alert-outline",
                   title: primaryMessage,
                   extraClass: "sh-callout",
                 })
+              : nothing
+          }
+        </div>
+        ${
+          primaryMessage && technicalDetail
+            ? html`
+                <button
+                  type="button"
+                  class="mv-chip sh-tech-toggle"
+                  aria-expanded=${expanded ? "true" : "false"}
+                  aria-controls=${expanded ? detailId : nothing}
+                  aria-label=${toggleAriaLabel ?? nothing}
+                  @click=${() => this._toggleErrorDetail(id)}
+                >
+                  <span>${toggleLabel}</span>
+                  <ha-icon
+                    class="mv-disclosure-chevron ${expanded ? "is-open" : ""}"
+                    icon="mdi:chevron-down"
+                    aria-hidden="true"
+                  ></ha-icon>
+                </button>
+                ${
+                  expanded
+                    ? html`<div id=${detailId} class="sh-tech-detail">${technicalDetail}</div>`
+                    : nothing
+                }
+              `
             : nothing
         }
       </div>
@@ -1725,9 +1733,12 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     if (unit.read_groups.length === 0) return nothing;
     const { issueGroups, waitingGroups, healthyGroups } = partitionReadGroups(unit.read_groups);
     const total = unit.read_groups.length;
-    const allIssues = total > 0 && issueGroups.length === total;
-    const isExpanded = this._expandedReadGroups.has(unit.key);
     const gwOffline = gw?.connected === false;
+    const unitOffline = unitHealthStatus(unit) === "offline";
+    const staleCount = _countStaleReadGroups(issueGroups);
+    const allStale = total > 0 && staleCount === total;
+    const collapseAll = gwOffline || unitOffline || allStale;
+    const isExpanded = this._expandedReadGroups.has(unit.key);
     const gridId = `sh-unit-groups-${_safeDomId(unit.key)}`;
 
     let visibleGroups: readonly SystemHealthReadGroupPayload[];
@@ -1737,19 +1748,47 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     let toggleExpanded: boolean;
     let toggleLabel: string;
 
-    if (allIssues) {
+    if (collapseAll) {
       toggleExpanded = isExpanded;
-      visibleGroups = isExpanded ? issueGroups : [];
-      const summaryKey: SystemHealthCardI18nKey = gwOffline
-        ? total === 1
-          ? "read_groups_all_stale_gateway_one"
-          : "read_groups_all_stale_gateway"
-        : total === 1
-          ? "read_groups_all_stale_one"
-          : "read_groups_all_stale";
-      summaryText = this._t(summaryKey, {
-        total: formatInteger(total, lang),
-      });
+      visibleGroups = isExpanded ? [...issueGroups, ...waitingGroups, ...healthyGroups] : [];
+      if (allStale) {
+        const summaryKey: SystemHealthCardI18nKey = gwOffline
+          ? total === 1
+            ? "read_groups_all_stale_gateway_one"
+            : "read_groups_all_stale_gateway"
+          : total === 1
+            ? "read_groups_all_stale_one"
+            : "read_groups_all_stale";
+        summaryText = this._t(summaryKey, {
+          total: formatInteger(total, lang),
+        });
+      } else if (gwOffline) {
+        summaryText =
+          staleCount > 0
+            ? this._t(
+                staleCount === 1
+                  ? "read_groups_gateway_offline_stale_one"
+                  : "read_groups_gateway_offline_stale",
+                { stale: formatInteger(staleCount, lang) },
+              )
+            : this._t("read_groups_gateway_offline_fresh", {
+                fresh: formatInteger(healthyGroups.length, lang),
+                total: formatInteger(total, lang),
+              });
+      } else {
+        summaryText =
+          staleCount > 0
+            ? this._t(
+                staleCount === 1
+                  ? "read_groups_unit_offline_stale_one"
+                  : "read_groups_unit_offline_stale",
+                { stale: formatInteger(staleCount, lang) },
+              )
+            : this._t("read_groups_unit_offline_fresh", {
+                fresh: formatInteger(healthyGroups.length, lang),
+                total: formatInteger(total, lang),
+              });
+      }
       summaryTone = gwOffline ? "muted" : "warn";
       showToggle = true;
       toggleLabel = isExpanded

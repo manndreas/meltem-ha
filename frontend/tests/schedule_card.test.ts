@@ -1077,5 +1077,23 @@ describe("MeltemScheduleCard rendering, permissions & interactions", () => {
     expect(root.querySelector(".mv-alert-row")?.textContent).toContain(
       "Unit is currently unreachable",
     );
+
+    // Split-brain payload (gateway_connected=false while available=true) shows Gateway offline and disables all write controls.
+    el.setConfig({ unit: "slave_2", show_header: true, language: "en" });
+    push(makeUnitSchedulePayload({ available: true, gateway_connected: false }));
+    await el.updateComplete;
+    expect(root.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    expect(root.querySelector(".sc-header-trailing .mv-chip.is-muted")?.textContent).toContain(
+      "Gateway offline",
+    );
+    expect(root.querySelector<HTMLButtonElement>(".sc-switch")?.disabled).toBe(true);
+    expect(root.querySelector<HTMLButtonElement>(".sc-add-btn")?.disabled).toBe(true);
+    expect(root.querySelector<HTMLButtonElement>(".sc-copy-btn")?.disabled).toBe(true);
+    expect(root.querySelector<HTMLButtonElement>(".sc-clear-btn")?.disabled).toBe(true);
+    el.setConfig({ unit: "slave_2", show_header: false, language: "en" });
+    await el.updateComplete;
+    expect(root.querySelector(".mv-alert-row")?.textContent).toContain(
+      "Meltem gateway is disconnected",
+    );
   });
 });

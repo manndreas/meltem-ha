@@ -35,6 +35,7 @@ import {
   WS_COMMANDS,
 } from "../../shared/ws_commands.ts";
 import {
+  MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
   MV_CARD_CHROME_STYLES,
   MV_CHIP_STYLES,
@@ -52,6 +53,7 @@ import {
 import {
   chipToneClass,
   type IconBadgeTone,
+  renderAlertRow,
   renderCardChromeState,
   renderCardHeader,
   renderDismissibleErrorBox,
@@ -107,6 +109,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
   static override styles = [
     MV_TOKENS,
     MV_CARD_CHROME_STYLES,
+    MV_ALERT_STYLES,
     MV_BUTTON_STYLES,
     MV_CHIP_STYLES,
     MV_CONFIRM_BAR_STYLES,
@@ -257,7 +260,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       this._pendingSwitch = null;
     }
 
-    if (!payload.can_manage) {
+    if (!payload.can_manage || (!this._alignRunning && payload.gateway_connected === false)) {
       this._alignOpen = false;
     }
 
@@ -775,7 +778,11 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       (t) => t.available && this._alignTargets.has(t.key),
     ).length;
     const hasScope = this._alignIncludeSettings || this._alignIncludeSchedule;
-    const canStart = !this._alignRunning && hasScope && selectedAvailableCount > 0;
+    const canStart =
+      !this._alignRunning &&
+      data.gateway_connected !== false &&
+      hasScope &&
+      selectedAvailableCount > 0;
     const panelId = `${this._uid}-align-panel`;
     const refSelectId = `${this._uid}-align-ref`;
 
@@ -1137,6 +1144,8 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     }
 
     const selectedUnit = findHubUnit(data.units, this._selectedUnitKey);
+    const showHeaderlessAlert =
+      this._config.show_header === false && data.gateway_connected === false;
 
     return html`
       <ha-card>
@@ -1169,6 +1178,22 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
             politeness: "polite",
             extraClass: "dc-status-live",
           })}
+          <div
+            class="mv-alert-stack dc-offline-alert ${showHeaderlessAlert ? "" : "is-empty"}"
+            role="status"
+            aria-live="polite"
+          >
+            ${
+              showHeaderlessAlert
+                ? renderAlertRow({
+                    severity: "error",
+                    icon: "mdi:lan-disconnect",
+                    title: this._common("gateway_offline"),
+                    detail: this._t("gateway_offline_hint"),
+                  })
+                : nothing
+            }
+          </div>
           ${this._renderAdminToolbar(data)}
           ${this._renderDiscardConfirmBar()}
           ${this._renderAlignPanel(data)}

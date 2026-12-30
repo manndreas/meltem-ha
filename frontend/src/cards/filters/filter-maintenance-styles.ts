@@ -15,9 +15,14 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     margin-block-start: 4px;
   }
 
-  .fm-post-error:not(.is-empty) {
+  .fm-post-error:not(.is-empty),
+  .fm-offline-alert:not(.is-empty) {
     margin-block-start: 0;
     margin-block-end: 10px;
+  }
+
+  .fm-offline-alert.is-empty {
+    margin-block-end: 0;
   }
 
   .fm-filter-list {

@@ -1707,6 +1707,8 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
     expect(query(adminCard, ".sh-tech-detail")).toBeNull();
 
     const techToggle = mustQuery<HTMLButtonElement>(adminCard, ".sh-col-gateway .sh-tech-toggle");
+    // Technical details toggle and panel live outside the atomic role="status" live region.
+    expect(techToggle.closest('[role="status"]')).toBeNull();
     expect(techToggle.textContent).toContain("Technische Details");
     expect(techToggle.getAttribute("aria-expanded")).toBe("false");
     expect(techToggle.hasAttribute("aria-controls")).toBe(false);
@@ -1716,9 +1718,9 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
     expect(techToggle.getAttribute("aria-expanded")).toBe("true");
     expect(techToggle.getAttribute("aria-controls")).toBe("sh-tech-detail-gateway");
     expect(techToggle.textContent).toContain("Technische Details ausblenden");
-    expect(mustQuery(adminCard, "#sh-tech-detail-gateway").textContent).toContain(
-      "Could not open /dev/ttyUSB0",
-    );
+    const techDetail = mustQuery(adminCard, "#sh-tech-detail-gateway");
+    expect(techDetail.closest('[role="status"]')).toBeNull();
+    expect(techDetail.textContent).toContain("Could not open /dev/ttyUSB0");
     techToggle.click();
     await adminCard.updateComplete;
     expect(query(adminCard, "#sh-tech-detail-gateway")).toBeNull();
@@ -1895,5 +1897,272 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
       mustQuery(singleGroupConnectedCard, ".sh-groups-head-right .mv-chip").textContent?.trim(),
     ).toBe("1 read group stale");
     singleGroupConnectedCard.remove();
+
+    // All-retrying read groups (stale: false, transient failures) render individually with Retrying badges
+    // instead of collapsing under a misleading "All N read groups stale" summary.
+    const retryingCard = mountHealthCard(
+      { show_header: true, language: "en" },
+      makeMockHass({
+        language: "en",
+        callWS: async () =>
+          makePayload({
+            language: "en",
+            gateway: makeSystemHealthGateway({ connected: true }),
+            units: [
+              makeUnit({
+                key: "slave_4",
+                name: "Study",
+                available: true,
+                connectivity: true,
+                data_health_stale: false,
+                read_groups: [
+                  makeReadGroup({
+                    group: "flow",
+                    stale: false,
+                    consecutive_failures: 1,
+                    last_successful_read: "2026-12-22T19:59:50Z",
+                  }),
+                  makeReadGroup({
+                    group: "status",
+                    stale: false,
+                    consecutive_failures: 2,
+                    last_successful_read: "2026-12-22T19:59:45Z",
+                  }),
+                ],
+              }),
+            ],
+          }),
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(query(retryingCard, ".sh-unit-summary")).not.toBeNull();
+    });
+    mustQuery<HTMLButtonElement>(retryingCard, ".sh-unit-summary").click();
+    await retryingCard.updateComplete;
+    const studyPanel = mustQuery(retryingCard, "#sh-unit-panel-slave_4");
+    const studySummary = mustQuery(
+      studyPanel,
+      ".sh-groups-head-right .mv-chip",
+    ).textContent?.trim();
+    expect(studySummary).not.toContain("stale");
+    const retryingRows = queryAll(studyPanel, ".sh-group-row");
+    expect(retryingRows).toHaveLength(2);
+    for (const row of retryingRows) {
+      expect(row.textContent).toContain("Retrying");
+    }
+    retryingCard.remove();
+
+    // Offline units collapse ALL read groups even with mixed stale + waiting + fresh groups,
+    // and suppress per-group raw timeout strings when expanded.
+    const mixedOfflineCard = mountHealthCard(
+      { show_header: true, language: "en" },
+      makeMockHass({
+        language: "en",
+        callWS: async () =>
+          makePayload({
+            language: "en",
+            gateway: makeSystemHealthGateway({ connected: true }),
+            units: [
+              makeUnit({
+                key: "slave_5",
+                name: "Guest",
+                available: false,
+                connectivity: false,
+                data_health_stale: true,
+                last_room_error: "No answer from slave 5 (41000)",
+                last_room_error_kind: "unit_timeout",
+                read_groups: [
+                  makeReadGroup({
+                    group: "flow",
+                    stale: true,
+                    consecutive_failures: 3,
+                    last_error: "No answer from slave 5 (41004)",
+                  }),
+                  makeReadGroup({
+                    group: "status",
+                    stale: true,
+                    consecutive_failures: 3,
+                    last_error: "No answer from slave 5 (41010)",
+                  }),
+                  makeReadGroup({
+                    group: "filter",
+                    stale: false,
+                    consecutive_failures: 0,
+                    last_error: null,
+                  }),
+                  makeReadGroup({
+                    group: "fan_hours",
+                    stale: null,
+                    consecutive_failures: 0,
+                    last_successful_read: null,
+                    last_attempt: null,
+                    last_error: null,
+                  }),
+                ],
+              }),
+              makeUnit({
+                key: "slave_6",
+                name: "Hall",
+                slave: 6,
+                available: false,
+                connectivity: false,
+                data_health_stale: false,
+                read_groups: [
+                  makeReadGroup({ group: "flow", stale: true, consecutive_failures: 3 }),
+                  makeReadGroup({ group: "filter", stale: false, consecutive_failures: 0 }),
+                ],
+              }),
+              makeUnit({
+                key: "slave_7",
+                name: "Attic",
+                slave: 7,
+                available: false,
+                connectivity: false,
+                data_health_stale: false,
+                read_groups: [
+                  makeReadGroup({ group: "flow", stale: false, consecutive_failures: 0 }),
+                  makeReadGroup({ group: "filter", stale: false, consecutive_failures: 0 }),
+                ],
+              }),
+              makeUnit({
+                key: "slave_8",
+                name: "Kitchen",
+                slave: 8,
+                available: true,
+                connectivity: true,
+                data_health_stale: true,
+                last_room_error: "No answer from slave 8",
+                last_room_error_kind: "unit_timeout",
+                read_groups: [
+                  makeReadGroup({
+                    group: "flow",
+                    stale: true,
+                    consecutive_failures: 3,
+                    last_error: "Register 41020 CRC mismatch",
+                  }),
+                  makeReadGroup({ group: "status", stale: false, consecutive_failures: 0 }),
+                ],
+              }),
+            ],
+          }),
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(query(mixedOfflineCard, "#sh-unit-panel-slave_5")).not.toBeNull();
+    });
+
+    // slave_5: 2 stale + 1 fresh + 1 waiting -> collapsed under "Unit offline · 2 stale".
+    const guestPanel = mustQuery(mixedOfflineCard, "#sh-unit-panel-slave_5");
+    expect(queryAll(guestPanel, ".sh-group-row")).toHaveLength(0);
+    expect(mustQuery(guestPanel, ".sh-groups-head-right .mv-chip").textContent?.trim()).toBe(
+      "Unit offline · 2 stale",
+    );
+    mustQuery<HTMLButtonElement>(guestPanel, ".sh-groups-toggle").click();
+    await mixedOfflineCard.updateComplete;
+    expect(queryAll(guestPanel, ".sh-group-row")).toHaveLength(4);
+    expect(guestPanel.textContent).not.toContain("41004");
+    expect(guestPanel.textContent).not.toContain("41010");
+
+    // slave_6: 1 stale + 1 fresh -> collapsed under "Unit offline · 1 stale".
+    const hallPanel = mustQuery(mixedOfflineCard, "#sh-unit-panel-slave_6");
+    expect(queryAll(hallPanel, ".sh-group-row")).toHaveLength(0);
+    expect(mustQuery(hallPanel, ".sh-groups-head-right .mv-chip").textContent?.trim()).toBe(
+      "Unit offline · 1 stale",
+    );
+
+    // slave_7: freshly offline (0 stale, 2 fresh) -> collapsed under "Unit offline · 2/2 fresh".
+    const atticPanel = mustQuery(mixedOfflineCard, "#sh-unit-panel-slave_7");
+    expect(queryAll(atticPanel, ".sh-group-row")).toHaveLength(0);
+    expect(mustQuery(atticPanel, ".sh-groups-head-right .mv-chip").textContent?.trim()).toBe(
+      "Unit offline · 2/2 fresh",
+    );
+
+    // slave_8: online unit with 1 isolated failing read group keeps problem group expanded with unique error!
+    const kitchenPanel = mustQuery(mixedOfflineCard, "#sh-unit-panel-slave_8");
+    expect(queryAll(kitchenPanel, ".sh-group-row")).toHaveLength(2);
+    expect(kitchenPanel.textContent).toContain("Register 41020 CRC mismatch");
+    mixedOfflineCard.remove();
+
+    // Gateway offline with mixed groups (stale + fresh, single stale + fresh, freshly disconnected 0 stale):
+    const gwMixedCard = mountHealthCard(
+      { show_header: true, language: "de" },
+      makeMockHass({
+        language: "de",
+        callWS: async () =>
+          makePayload({
+            language: "de",
+            gateway: makeSystemHealthGateway({ connected: false }),
+            units: [
+              makeUnit({
+                key: "slave_2",
+                name: "Wohnzimmer",
+                available: false,
+                connectivity: false,
+                read_groups: [
+                  makeReadGroup({ group: "flow", stale: true, consecutive_failures: 3 }),
+                  makeReadGroup({ group: "status", stale: true, consecutive_failures: 3 }),
+                  makeReadGroup({ group: "filter", stale: false, consecutive_failures: 0 }),
+                ],
+              }),
+              makeUnit({
+                key: "slave_3",
+                name: "Bad",
+                slave: 3,
+                available: false,
+                connectivity: false,
+                read_groups: [
+                  makeReadGroup({ group: "flow", stale: true, consecutive_failures: 3 }),
+                  makeReadGroup({ group: "filter", stale: false, consecutive_failures: 0 }),
+                ],
+              }),
+              makeUnit({
+                key: "slave_4",
+                name: "Büro",
+                slave: 4,
+                available: true,
+                connectivity: true,
+                read_groups: [
+                  makeReadGroup({ group: "flow", stale: false, consecutive_failures: 0 }),
+                  makeReadGroup({ group: "filter", stale: false, consecutive_failures: 0 }),
+                ],
+              }),
+            ],
+          }),
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(query(gwMixedCard, "#sh-unit-panel-slave_2")).not.toBeNull();
+    });
+    // Expand slave_4 manually (still available=true in split-brain payload).
+    const gwSummaries = queryAll<HTMLButtonElement>(gwMixedCard, ".sh-unit-summary");
+    for (const btn of gwSummaries) {
+      if (btn.getAttribute("aria-expanded") !== "true") btn.click();
+    }
+    await gwMixedCard.updateComplete;
+
+    expect(
+      mustQuery(
+        gwMixedCard,
+        "#sh-unit-panel-slave_2 .sh-groups-head-right .mv-chip",
+      ).textContent?.trim(),
+    ).toBe("Gateway getrennt · 2 veraltet");
+    expect(queryAll(gwMixedCard, "#sh-unit-panel-slave_2 .sh-group-row")).toHaveLength(0);
+
+    expect(
+      mustQuery(
+        gwMixedCard,
+        "#sh-unit-panel-slave_3 .sh-groups-head-right .mv-chip",
+      ).textContent?.trim(),
+    ).toBe("Gateway getrennt · 1 veraltet");
+    expect(queryAll(gwMixedCard, "#sh-unit-panel-slave_3 .sh-group-row")).toHaveLength(0);
+
+    expect(
+      mustQuery(
+        gwMixedCard,
+        "#sh-unit-panel-slave_4 .sh-groups-head-right .mv-chip",
+      ).textContent?.trim(),
+    ).toBe("Gateway getrennt · 2/2 aktuell");
+    expect(queryAll(gwMixedCard, "#sh-unit-panel-slave_4 .sh-group-row")).toHaveLength(0);
+    gwMixedCard.remove();
   });
 });

@@ -1202,26 +1202,30 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       "mdi:lan-disconnect",
     );
     const compactModeTrigger = queryRequired(card, ".mv-mode-trigger");
+    expect(compactModeTrigger.tagName).toBe("SPAN");
+    expect(shadowOf(card).querySelector(".mv-mode-chevron")).toBeNull();
     expect(compactModeTrigger.classList.contains("is-error")).toBe(false);
     expect(compactModeTrigger.textContent).toContain("Gateway offline");
     expect(queryRequired(card, ".mv-hero-value [aria-hidden='true']").textContent).toBe("—");
     expect(queryRequired(card, ".mv-hero-value .mv-sr-only").textContent?.trim()).toBe(
       "Gateway offline",
     );
-    expect(queryRequired(card, ".mv-hero-unit").textContent).toBe("m³/h");
+    const heroUnit = queryRequired(card, ".mv-hero-unit");
+    expect(heroUnit.textContent).toBe("m³/h");
+    expect(heroUnit.getAttribute("aria-hidden")).toBe("true");
     expect(shadowOf(card).querySelectorAll(".mv-alert-row")).toHaveLength(0);
 
-    // Full layout during gateway outage keeps prominent red tone + error header chip.
+    // Full layout during gateway outage keeps prominent red tone + full-contrast static error chip.
     card.setConfig({ unit: "slave_2", layout: "full", show_header: true });
     await card.updateComplete;
     expect(shadowOf(card).querySelector("ha-card.tone-red")).not.toBeNull();
     expect(shadowOf(card).querySelector(".mv-room-icon-badge.is-error")).not.toBeNull();
-    expect(queryRequired(card, ".mv-mode-trigger.is-error").textContent).toContain(
-      "Gateway offline",
-    );
+    const fullOfflineChip = queryRequired(card, ".mv-mode-trigger.is-error");
+    expect(fullOfflineChip.tagName).toBe("SPAN");
+    expect(fullOfflineChip.textContent).toContain("Gateway offline");
     expect(shadowOf(card).querySelectorAll(".mv-alert-row")).toHaveLength(0);
 
-    // Single-unit offline with header hides duplicate unit_offline alert row (shown in header chip).
+    // Single-unit offline with header hides duplicate unit_offline alert row (shown in static header chip).
     push(
       makeRoomPayload({
         available: false,
@@ -1236,7 +1240,10 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       }),
     );
     await card.updateComplete;
-    expect(queryRequired(card, ".mv-mode-trigger.is-error").textContent).toContain("Unavailable");
+    const singleOfflineChip = queryRequired(card, ".mv-mode-trigger.is-error");
+    expect(singleOfflineChip.tagName).toBe("SPAN");
+    expect(singleOfflineChip.textContent).toContain("Unavailable");
+    expect(shadowOf(card).querySelector(".mv-mode-chevron")).toBeNull();
     expect(shadowOf(card).querySelectorAll(".mv-alert-row")).toHaveLength(0);
 
     // Headerless single-unit offline keeps unit_offline alert row.
@@ -1249,6 +1256,52 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     push(makeRoomPayload({ available: false, gateway_connected: false, alerts: [] }));
     await card.updateComplete;
     expect(shadowOf(card).querySelectorAll(".mv-alert-row")).toHaveLength(1);
+    expect(queryRequired(card, ".mv-alert-row").textContent).toContain("Gateway offline");
+
+    // Split-brain payload (gateway_connected=false while room still reports available=true):
+    // closes open mode menu, renders static status chip, disables all controls, hides unit from SR, and shows headerless fallback.
+    card.setConfig({ unit: "slave_2", layout: "full", show_header: true });
+    push(
+      makeRoomPayload({
+        available: true,
+        gateway_connected: true,
+        supply_level: 50,
+        extract_level: 50,
+        supply_measured: 50,
+        extract_measured: 50,
+        operation_mode_options: ["inactive", "humidity_control", "co2_control"],
+      }),
+    );
+    await card.updateComplete;
+    const liveTrigger = queryRequired<HTMLButtonElement>(card, "button.mv-mode-trigger");
+    liveTrigger.click();
+    await card.updateComplete;
+    expect(shadowOf(card).querySelector(".mv-mode-menu")).not.toBeNull();
+
+    push(
+      makeRoomPayload({
+        available: true,
+        gateway_connected: false,
+        supply_level: 50,
+        extract_level: 50,
+        supply_measured: 50,
+        extract_measured: 50,
+        operation_mode_options: ["inactive", "humidity_control", "co2_control"],
+      }),
+    );
+    await card.updateComplete;
+    expect(shadowOf(card).querySelector(".mv-mode-menu")).toBeNull();
+    expect(shadowOf(card).querySelector("button.mv-mode-trigger")).toBeNull();
+    expect(queryRequired(card, "span.mv-mode-trigger.is-error").textContent).toContain(
+      "Gateway offline",
+    );
+    expect(queryRequired<HTMLButtonElement>(card, ".mv-power-btn").disabled).toBe(true);
+    for (const slider of querySliders(card)) {
+      expect(slider.disabled).toBe(true);
+    }
+    expect(queryRequired(card, ".mv-hero-unit").getAttribute("aria-hidden")).toBe("true");
+    card.setConfig({ unit: "slave_2", layout: "full", show_header: false });
+    await card.updateComplete;
     expect(queryRequired(card, ".mv-alert-row").textContent).toContain("Gateway offline");
   });
 });

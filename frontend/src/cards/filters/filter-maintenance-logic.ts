@@ -120,10 +120,14 @@ export function summarizeFilters(
 }
 
 /** Map aggregate filter urgency counts to the circular header icon badge tone. */
-export function filterBadgeTone(summary: FilterSummaryCounts): IconBadgeTone {
+export function filterBadgeTone(
+  summary: FilterSummaryCounts,
+  gatewayOffline = false,
+): IconBadgeTone {
   if (summary.due > 0) return "error";
   if (summary.soon > 0) return "warn";
   if (summary.check > 0) return "info";
+  if (gatewayOffline && summary.total > 0) return "off";
   if (summary.total > 0 && summary.unavailable === summary.total) return "off";
   if (summary.unavailable > 0 || summary.unknown > 0) return "info";
   if (summary.ok > 0) return "primary";

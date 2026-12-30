@@ -792,7 +792,21 @@ def _build_system_health_unit(
     state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
     status_ok = available and coordinator.read_group_available(room.key, "status")
     last_update_dt = coordinator.last_successful_room_update(room.key)
-    room_err_msg = room_err.message if room_err is not None else None
+    data_health_stale = coordinator.data_health_stale(room.key)
+    # Suppress historical room errors in System Health once the unit has fully recovered;
+    # RoomRuntime.last_read_error remains intact for HA Diagnostics downloads.
+    room_err_msg: str | None = None
+    if room_err is not None and (
+        not available
+        or data_health_stale is True
+        or any(
+            health.consecutive_failures > 0 or health.last_error is not None
+            for _, health in state.group_read_health
+        )
+        or last_update_dt is None
+        or room_err.at >= last_update_dt
+    ):
+        room_err_msg = room_err.message
     return {
         "key": room.key,
         "name": coordinator.unit_display_name(room),
@@ -802,7 +816,7 @@ def _build_system_health_unit(
         "navigation_path": room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave),
         "available": available,
         "connectivity": coordinator.room_connectivity(room.key),
-        "data_health_stale": coordinator.data_health_stale(room.key),
+        "data_health_stale": data_health_stale,
         "last_successful_update": (
             last_update_dt.isoformat() if last_update_dt is not None else None
         ),

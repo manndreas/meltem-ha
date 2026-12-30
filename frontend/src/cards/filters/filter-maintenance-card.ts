@@ -28,6 +28,7 @@ import type {
 } from "../../generated/ws_types.ts";
 import { formatInteger, formatPercent, ownGet, ownSet } from "../../shared/format.ts";
 import {
+  MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
   MV_CARD_CHROME_STYLES,
   MV_CHIP_STYLES,
@@ -38,6 +39,7 @@ import { showToast } from "../../toast.ts";
 import type { HassWebSocketMessage } from "../../types.ts";
 import { cleanConfigString, cleanOptionalBoolean, MeltemWidgetCard } from "../base_card.ts";
 import {
+  renderAlertRow,
   renderCardChromeState,
   renderCardHeader,
   renderDismissibleErrorBox,
@@ -171,6 +173,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
   static override styles = [
     MV_TOKENS,
     MV_CARD_CHROME_STYLES,
+    MV_ALERT_STYLES,
     MV_CHIP_STYLES,
     MV_BUTTON_STYLES,
     MV_SEGMENTED_STYLES,
@@ -429,15 +432,15 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
         text: this._t("filters_check_count", { count: summary.check }),
       };
     }
+    if (gatewayOffline && summary.total > 0) {
+      return {
+        tone: "neutral",
+        icon: "mdi:lan-disconnect",
+        text: this._common("gateway_offline"),
+      };
+    }
     const missing = summary.unavailable + summary.unknown;
     if (missing === summary.total) {
-      if (gatewayOffline && summary.total > 0 && summary.unavailable === summary.total) {
-        return {
-          tone: "neutral",
-          icon: "mdi:lan-disconnect",
-          text: this._common("gateway_offline"),
-        };
-      }
       return summary.unavailable === summary.total
         ? { tone: "neutral", icon: "mdi:alert-circle-outline", text: this._common("unavailable") }
         : { tone: "info", icon: "mdi:clock-outline", text: this._common("waiting") };
@@ -464,7 +467,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     const badge = this._resolveHeaderBadge(summary, gatewayOffline);
     return renderCardHeader({
       icon: "mdi:air-filter",
-      badgeTone: filterBadgeTone(summary),
+      badgeTone: filterBadgeTone(summary, gatewayOffline),
       title: this._t("title"),
       heading: true,
       trailing: renderEntityChip(this, {
@@ -486,7 +489,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
       const text = this._t("filter_due");
       return { primary: text, secondary: null, accessibleText: text };
     }
-    if (urgency === "unavailable") {
+    if (urgency === "unavailable" || urgency === "unknown") {
       if (gatewayOffline) {
         return {
           primary: "—",
@@ -494,11 +497,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
           accessibleText: this._common("gateway_offline"),
         };
       }
-      const text = this._common("unavailable");
-      return { primary: text, secondary: null, accessibleText: text };
-    }
-    if (urgency === "unknown") {
-      const text = this._common("unknown");
+      const text = this._common(urgency === "unavailable" ? "unavailable" : "unknown");
       return { primary: text, secondary: null, accessibleText: text };
     }
     const baseStatus = this._t("filter_days_left", {
@@ -1171,16 +1170,40 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     const summary = summarizeFilters(resolvedData.filters, this._optimisticAckUnits);
     const showProfile = hasMixedFilterProfiles(resolvedData.filters);
     const nowMs = this._widget.serverNowMs(Date.now());
+    const gatewayOffline = resolvedData.gateway_connected === false;
+    const headerlessAlertTitle =
+      this._config.show_header === false && summary.total > 0
+        ? gatewayOffline
+          ? this._common("gateway_offline")
+          : summary.unavailable === summary.total
+            ? this._common("unavailable")
+            : null
+        : null;
 
     return html`
       <ha-card>
-        ${this._renderHeader(summary, resolvedData.gateway_connected === false)}
+        ${this._renderHeader(summary, gatewayOffline)}
         ${renderPostLoadErrorBanner(
           error,
           this._common("retry"),
           this._widget.retry,
           "fm-post-error",
         )}
+        <div
+          class="mv-alert-stack fm-offline-alert ${headerlessAlertTitle ? "" : "is-empty"}"
+          role="status"
+          aria-live="polite"
+        >
+          ${
+            headerlessAlertTitle
+              ? renderAlertRow({
+                  severity: "warning",
+                  icon: "mdi:lan-disconnect",
+                  title: headerlessAlertTitle,
+                })
+              : nothing
+          }
+        </div>
         <div class="mv-sr-only" role="status" aria-live="polite" aria-atomic="true">
           ${this._statusAnnouncement}
         </div>

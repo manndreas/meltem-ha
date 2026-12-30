@@ -582,7 +582,7 @@ class TestSubscriptions:
             ),
         ],
     )
-    async def test_room_topic_subscriptions_ignore_diagnostics_signals(
+    async def test_climate_subscriptions_receive_diagnostics_gateway_updates(
         self,
         hass: HomeAssistant,
         sub_cmd: str,
@@ -602,30 +602,98 @@ class TestSubscriptions:
             "air_quality",
             "filter",
         )
+        transport_diag: dict[str, float | int | None] = {"seconds_since_any_answer": 2.0}
         entry, coord = attach_loaded_entry(
             hass,
             rooms=[living],
             states={"slave_2": state},
-            transport_diag={"seconds_since_any_answer": 2.0},
+            transport_diag=transport_diag,
         )
         conn, unsub = ws_subscribe(hass, sub_cmd, **params)
         assert len(conn.events) == 1
+        assert conn.events[0][1]["gateway_connected"] is True
 
-        coord.data["slave_2"] = replace(state, **state_update)
+        # Gateway disconnect broadcast via FRONTEND_TOPIC_DIAGNOSTICS pushes immediately.
+        transport_diag["seconds_since_any_answer"] = 180.0
         async_notify_frontend_update(
-            hass, entry_id=entry.entry_id, room_key="slave_2", topic=FRONTEND_TOPIC_DIAGNOSTICS
+            hass, entry_id=entry.entry_id, room_key=None, topic=FRONTEND_TOPIC_DIAGNOSTICS
         )
         await _flush_coalesced()
-        assert len(conn.events) == 1
+        assert len(conn.events) == 2
+        assert conn.events[1][1]["gateway_connected"] is False
 
+        # Room state updates continue to push on FRONTEND_TOPIC_ROOM.
+        coord.data["slave_2"] = replace(state, **state_update)
         async_notify_frontend_update(
             hass, entry_id=entry.entry_id, room_key="slave_2", topic=FRONTEND_TOPIC_ROOM
         )
         await _flush_coalesced()
-        assert len(conn.events) == 2
+        assert len(conn.events) == 3
         unsub()
         unsub()
         _assert_no_subscription_leaks(hass, stop_listeners_before)
+
+    async def test_coordinator_broadcasts_unscoped_diagnostics_on_gateway_connected_transition(
+        self, hass: HomeAssistant
+    ) -> None:
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        bath = RoomConfig(key="slave_3", name="Bath", profile="ii_f", slave=3)
+        living_state = with_fresh_read_groups(
+            RoomState(supply_air_flow=40, extract_air_flow=40), "flow"
+        )
+        bath_state = with_fresh_read_groups(
+            RoomState(supply_air_flow=30, extract_air_flow=30), "flow"
+        )
+        transport_diag: dict[str, float | int | None] = {"seconds_since_any_answer": 2.0}
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living, bath],
+            states={"slave_2": living_state, "slave_3": bath_state},
+            transport_diag=transport_diag,
+        )
+        signals: list[tuple[str | None, str | None, str]] = []
+
+        @callback
+        def _record(entry_id: str | None, room_key: str | None = None, topic: str = "all") -> None:
+            signals.append((entry_id, room_key, topic))
+
+        unsub_sig = async_dispatcher_connect(hass, SIGNAL_FRONTEND_UPDATE, _record)
+        bath_conn, unsub_bath = ws_subscribe(
+            hass, WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW, msg_id=10, unit="slave_3"
+        )
+        try:
+            # First update initializes None -> True (emits unscoped diagnostics).
+            coord._notify_room_listeners("slave_2")
+            assert (entry.entry_id, None, FRONTEND_TOPIC_DIAGNOSTICS) in signals
+
+            # Steady connected state does not emit redundant diagnostics broadcasts.
+            signals.clear()
+            coord._notify_room_listeners("slave_2")
+            assert all(topic != FRONTEND_TOPIC_DIAGNOSTICS for _, _, topic in signals)
+
+            # Transition True -> False broadcasts unscoped diagnostics so slave_3 receives it too.
+            signals.clear()
+            transport_diag["seconds_since_any_answer"] = 180.0
+            coord._notify_room_listeners("slave_2")
+            assert (entry.entry_id, None, FRONTEND_TOPIC_DIAGNOSTICS) in signals
+            await _flush_coalesced()
+            assert bath_conn.events[-1][1]["gateway_connected"] is False
+
+            # Steady disconnected state does not repeat diagnostics broadcast.
+            signals.clear()
+            coord._notify_room_listeners("slave_2")
+            assert all(topic != FRONTEND_TOPIC_DIAGNOSTICS for _, _, topic in signals)
+
+            # Transition False -> True broadcasts unscoped diagnostics immediately.
+            signals.clear()
+            transport_diag["seconds_since_any_answer"] = 1.0
+            coord._notify_room_listeners("slave_2")
+            assert (entry.entry_id, None, FRONTEND_TOPIC_DIAGNOSTICS) in signals
+            await _flush_coalesced()
+            assert bath_conn.events[-1][1]["gateway_connected"] is True
+        finally:
+            unsub_bath()
+            unsub_sig()
 
     async def test_room_scoping_on_registered_widget_subscriptions(
         self, hass: HomeAssistant
