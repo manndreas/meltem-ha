@@ -15,6 +15,7 @@ import { css, html, LitElement, nothing, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 
 import { defineElementOnce } from "../registry.ts";
+import { isGermanLang } from "../shared/format.ts";
 import { unrefTimer } from "../shared/timer.ts";
 import { MV_TOKENS } from "../styles/tokens.ts";
 
@@ -369,6 +370,45 @@ export class MeltemAirflowSlider extends LitElement {
         transform: translateX(100%);
       }
 
+      @media (pointer: coarse) {
+        .mv-track-shell {
+          height: max(40px, var(--mv-slider-height, 40px));
+        }
+      }
+
+      @media (forced-colors: active) {
+        .mv-track-shell {
+          border: 1px solid ButtonBorder;
+          background: Canvas;
+        }
+
+        .mv-fill {
+          background-color: Highlight;
+        }
+
+        .mv-handle {
+          background: HighlightText;
+          box-shadow: none;
+        }
+
+        .mv-handle.is-at-min {
+          background: CanvasText;
+        }
+
+        .mv-drag-bubble {
+          border-color: ButtonBorder;
+          background: Canvas;
+          color: CanvasText;
+          box-shadow: none;
+        }
+
+        .mv-measured-marker {
+          background: CanvasText;
+          border-color: Canvas;
+          box-shadow: none;
+        }
+      }
+
       @media (prefers-reduced-motion: reduce) {
         .mv-fill,
         .mv-track-shell.is-pending .mv-fill,
@@ -401,6 +441,7 @@ export class MeltemAirflowSlider extends LitElement {
     label: { type: String },
     description: { type: String },
     unitLabel: { type: String },
+    language: { type: String },
     showTicks: { type: Boolean },
     _draft: { state: true },
   };
@@ -422,6 +463,7 @@ export class MeltemAirflowSlider extends LitElement {
   declare label: string;
   declare description: string;
   declare unitLabel: string;
+  declare language: string;
   declare showTicks: boolean;
   declare private _draft: number | null;
   private _keyboardStepping = false;
@@ -450,6 +492,7 @@ export class MeltemAirflowSlider extends LitElement {
     this.label = "Airflow";
     this.description = "";
     this.unitLabel = "m³/h";
+    this.language = "";
     this.showTicks = false;
     this._draft = null;
   }
@@ -708,12 +751,22 @@ export class MeltemAirflowSlider extends LitElement {
     return unique;
   }
 
+  private _formatBubbleValue(val: number, unit: string): string {
+    if (!unit) return String(val);
+    if (unit === "%") {
+      const lang =
+        this.language.trim() || this.lang.trim() || this.ownerDocument?.documentElement?.lang || "";
+      return isGermanLang(lang) ? `${val}\u00a0%` : `${val}%`;
+    }
+    return `${val}\u00a0${unit}`;
+  }
+
   protected override render(): TemplateResult {
     const active = this._clamp(this._draft ?? this.value);
     const fillPct = this._percentOf(active);
     const fillFrac = fillPct / 100;
-    const isAtMin = fillFrac <= 0;
-    const fillEdgeClass = isAtMin ? "is-at-min" : fillFrac >= 1 ? "is-at-max" : "";
+    const isZero = active <= 0;
+    const fillEdgeClass = isZero ? "is-at-min" : fillFrac >= 1 ? "is-at-max" : "";
     const clampedMeasured =
       typeof this.measured === "number" && Number.isFinite(this.measured)
         ? this._clamp(this.measured)
@@ -758,7 +811,7 @@ export class MeltemAirflowSlider extends LitElement {
                     style="inset-inline-start:${fillPct.toFixed(2)}%;--mv-bubble-pct:${fillPct.toFixed(2)}%"
                     aria-hidden="true"
                   >
-                    <span>${unit ? `${active}\u00a0${unit}` : active}</span>
+                    <span>${this._formatBubbleValue(active, unit)}</span>
                     ${
                       bubbleHint
                         ? html`<span class="mv-drag-bubble-hint">${bubbleHint}</span>`
@@ -776,7 +829,7 @@ export class MeltemAirflowSlider extends LitElement {
               style="--mv-fill-frac:${fillFrac.toFixed(6)}"
             ></div>
             <span
-              class="mv-handle ${isAtMin ? "is-at-min" : ""}"
+              class="mv-handle ${isZero ? "is-at-min" : ""}"
               style="--mv-fill-frac:${fillFrac.toFixed(6)}"
               aria-hidden="true"
             ></span>

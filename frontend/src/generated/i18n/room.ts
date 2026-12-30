@@ -57,7 +57,14 @@ export const ROOM_CARD_I18N = {
     "mold_risk_disclaimer": "Orientation only — actual risk depends on the coldest wall surface.",
     "air_change_rate_heading": "ACH",
     "air_change_rate_label": "{rate} h⁻¹",
-    "air_change_rate_tooltip": "Air change rate ({rate} h⁻¹ for {volume} m³ room volume)."
+    "air_change_rate_tooltip": "Air change rate ({rate} h⁻¹ for {volume} m³ room volume).",
+    "schedule_chip_on": "Schedule on",
+    "schedule_chip_off": "Schedule off",
+    "schedule_toggle_aria": "Toggle weekly schedule",
+    "toast_schedule_on": "Weekly schedule enabled",
+    "toast_schedule_off": "Weekly schedule disabled",
+    "toast_program_sent": "Operating mode sent",
+    "preset_intensive_meta": "{airflow} · {duration}m"
   },
   "de": {
     "power_on_restore": "Lüftung einschalten ({value} m³/h)",
@@ -111,7 +118,14 @@ export const ROOM_CARD_I18N = {
     "mold_risk_disclaimer": "Nur zur Orientierung – das reale Risiko hängt von der kältesten Wandoberfläche ab.",
     "air_change_rate_heading": "Luftwechsel",
     "air_change_rate_label": "{rate} h⁻¹",
-    "air_change_rate_tooltip": "Luftwechselrate ({rate} h⁻¹ bei {volume} m³ Raumvolumen)."
+    "air_change_rate_tooltip": "Luftwechselrate ({rate} h⁻¹ bei {volume} m³ Raumvolumen).",
+    "schedule_chip_on": "Zeitprogramm ein",
+    "schedule_chip_off": "Zeitprogramm aus",
+    "schedule_toggle_aria": "Wochenzeitprogramm umschalten",
+    "toast_schedule_on": "Wochenzeitprogramm aktiviert",
+    "toast_schedule_off": "Wochenzeitprogramm deaktiviert",
+    "toast_program_sent": "Betriebsart gesendet",
+    "preset_intensive_meta": "{airflow} · {duration} Min."
   }
 } as const;
 export type RoomCardI18nKey = keyof typeof ROOM_CARD_I18N.en;

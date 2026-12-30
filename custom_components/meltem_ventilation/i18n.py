@@ -46,6 +46,8 @@ _JS_ONLY_CARD_SECTIONS: Final[frozenset[str]] = frozenset(
         "climate_chart_card",
         "climate_matrix_card",
         "unit_settings_card",
+        "schedule_card",
+        "device_config_hub_card",
         "filter_maintenance_card",
         "system_health_card",
     }

@@ -4,43 +4,62 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import probatio as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
-from ..coercion import opt_str
+from ..coercion import is_finite_number, is_strict_int, opt_str
+from ..const import DOMAIN, SCHEDULE_MAX_SLOTS
+from ..device_settings import DeviceSettingGroup, device_settings_for_profile
+from ..diagnostics import redact_error
 from ..i18n import normalize_language, t
+from ..models import DeviceSettingValue, RoomConfig, ScheduleSwitchPoint
+from ..schedule import SCHEDULE_MODE_PROFILES
 from ..self_test import SelfTestRunner
+from ._widget_common import entry_secret
 from .const import (
     CLIMATE_VIEW_PATH,
     CROSS_VENTILATION_VIEW_PATH,
+    DEVICE_CONFIG_VIEW_PATH,
     MAINTENANCE_VIEW_PATH,
     OVERVIEW_VIEW_PATH,
     WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
     WS_TYPE_CANCEL_SELF_TEST,
+    WS_TYPE_CLEAR_SCHEDULE,
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CLIMATE_MATRIX,
+    WS_TYPE_COPY_DEVICE_SETTINGS,
+    WS_TYPE_COPY_SCHEDULE,
     WS_TYPE_CROSS_VENTILATION,
     WS_TYPE_DASHBOARD_CONFIG,
+    WS_TYPE_DELETE_SCHEDULE_POINT,
+    WS_TYPE_DEVICE_CONFIG_HUB,
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
+    WS_TYPE_REFRESH_SCHEDULE,
     WS_TYPE_ROOM_OVERVIEW,
+    WS_TYPE_SAVE_SCHEDULE_POINT,
+    WS_TYPE_SET_UNIT_SETTINGS,
     WS_TYPE_START_SELF_TEST,
     WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
     WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
     WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
+    WS_TYPE_SUBSCRIBE_DEVICE_CONFIG_HUB,
     WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
     WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
     WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
     WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
+    WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE,
     WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
+    WS_TYPE_SYNC_DEVICE_SETTINGS,
     WS_TYPE_SYSTEM_HEALTH,
+    WS_TYPE_UNIT_SCHEDULE,
     WS_TYPE_UNIT_SETTINGS,
 )
 from .dashboard import build_dashboard_config, build_section_config, build_view_config
@@ -54,14 +73,19 @@ from .widgets import (
     build_climate_history_meta_response,
     build_climate_matrix_response,
     build_cross_ventilation_response,
+    build_device_config_hub_response,
     build_filter_maintenance_response,
     build_house_overview_response,
     build_room_overview_response,
     build_system_health_response,
+    build_unit_schedule_response,
     build_unit_settings_response,
     resolve_loaded_coordinator,
     resolve_room,
 )
+
+if TYPE_CHECKING:
+    from ..coordinator import MeltemDataUpdateCoordinator
 
 __all__ = [
     "WIDGET_COMMAND_SPECS",
@@ -75,6 +99,9 @@ _TRANSLATED_WS_EXCEPTION_KEYS: Final[Mapping[str, str]] = MappingProxyType(
         "self_test_already_running": "already_running",
         "no_valid_units": "no_valid_units",
         "invalid_unit_device": "invalid_unit",
+        "source_equals_target_unit": "source_equals_target_unit",
+        "schedule_edit_single_day": "schedule_edit_single_day",
+        "incomplete_expected_timestamp": "incomplete_expected_timestamp",
     }
 )
 _CLIMATE_CHART_SCOPES: Final[tuple[str, ...]] = ("room", "house")
@@ -84,6 +111,7 @@ _DASHBOARD_VIEWS: Final[frozenset[str]] = frozenset(
         CROSS_VENTILATION_VIEW_PATH,
         CLIMATE_VIEW_PATH,
         MAINTENANCE_VIEW_PATH,
+        DEVICE_CONFIG_VIEW_PATH,
         "room",
     }
 )
@@ -94,15 +122,32 @@ _DASHBOARD_SECTIONS: Final[frozenset[str]] = frozenset(
         "hrv",
         "climate_chart",
         "unit_settings",
+        "schedule",
+        "device_config_hub",
         "system_health",
         "cross_ventilation",
         "climate_matrix",
         "filters",
     }
 )
+_DEVICE_SETTING_GROUPS: Final[frozenset[DeviceSettingGroup]] = frozenset(
+    {
+        "intensive",
+        "keypad",
+        "cross_air",
+        "standby",
+        "interval",
+        "temperature",
+        "night",
+        "two_sensor",
+    }
+)
+_SCHEDULE_MODES: Final[tuple[str, ...]] = tuple(SCHEDULE_MODE_PROFILES)
 _MAX_LANGUAGE_LENGTH: Final = 32
 _MAX_IDENTIFIER_LENGTH: Final = 256
 _MAX_SELECTOR_LENGTH: Final = 64
+_MAX_SETTINGS_BATCH: Final = 64
+_MAX_TARGET_UNITS: Final = 64
 _CONTROL_CHAR_RE: Final = re.compile(r"[\x00-\x1f\x7f]")
 _ROOM_ONLY_TOPICS: Final[frozenset[FrontendUpdateTopic]] = frozenset({FRONTEND_TOPIC_ROOM})
 
@@ -133,10 +178,86 @@ def _optional_enum_str(allowed: frozenset[str], label: str) -> Callable[[Any], s
     return _validate
 
 
+def _strict_bool(value: Any) -> bool:
+    if not isinstance(value, bool):
+        raise vol.Invalid("Expected a boolean value")
+    return value
+
+
+def _strict_int_range(min_val: int, max_val: int) -> Callable[[Any], int]:
+    def _validate(value: Any) -> int:
+        if not is_strict_int(value):
+            raise vol.Invalid("Expected an integer value")
+        if not min_val <= value <= max_val:
+            raise vol.Invalid(f"Value must be between {min_val} and {max_val}")
+        return value
+
+    return _validate
+
+
+def _bounded_str_list(min_len: int, max_len: int, max_item_len: int) -> Callable[[Any], list[str]]:
+    item_validator = _bounded_str(max_item_len)
+
+    def _validate(value: Any) -> list[str]:
+        if not isinstance(value, list):
+            raise vol.Invalid("Expected a list of strings")
+        if not min_len <= len(value) <= max_len:
+            raise vol.Invalid(f"List length must be between {min_len} and {max_len}")
+        return [item_validator(item) for item in value]
+
+    return _validate
+
+
+def _weekday_list(value: Any) -> list[int]:
+    day_validator = _strict_int_range(0, 6)
+    if not isinstance(value, list) or not 1 <= len(value) <= 7:
+        raise vol.Invalid("Expected a list of 1 to 7 weekday indices")
+    return [day_validator(item) for item in value]
+
+
+def _group_list(value: Any) -> list[str]:
+    item_validator = _bounded_str(_MAX_SELECTOR_LENGTH)
+    if not isinstance(value, list) or not 1 <= len(value) <= len(_DEVICE_SETTING_GROUPS):
+        raise vol.Invalid("Expected a non-empty list of setting groups")
+    out: list[str] = []
+    for item in value:
+        text = item_validator(item)
+        if text not in _DEVICE_SETTING_GROUPS:
+            raise vol.Invalid(f"Unsupported setting group: {text!r}")
+        out.append(text)
+    return out
+
+
+def _settings_map(value: Any) -> dict[str, DeviceSettingValue]:
+    key_validator = _bounded_str(_MAX_SELECTOR_LENGTH)
+    if not isinstance(value, dict) or not 1 <= len(value) <= _MAX_SETTINGS_BATCH:
+        raise vol.Invalid(f"Expected a mapping with 1 to {_MAX_SETTINGS_BATCH} settings")
+    validated: dict[str, DeviceSettingValue] = {}
+    for raw_key, raw_val in value.items():
+        key = key_validator(raw_key).strip()
+        if not key:
+            raise vol.Invalid("Setting key must not be empty")
+        if isinstance(raw_val, bool):
+            validated[key] = raw_val
+        elif is_strict_int(raw_val):
+            validated[key] = raw_val
+        elif isinstance(raw_val, float) and is_finite_number(raw_val):
+            validated[key] = raw_val
+        else:
+            raise vol.Invalid(f"Invalid value for setting {key!r}")
+    return validated
+
+
 _LANGUAGE_SCHEMA: Final = _bounded_str(_MAX_LANGUAGE_LENGTH)
 _IDENTIFIER_SCHEMA: Final = _bounded_str(_MAX_IDENTIFIER_LENGTH)
 _VIEW_SCHEMA: Final = _optional_enum_str(_DASHBOARD_VIEWS, "view")
 _SECTION_SCHEMA: Final = _optional_enum_str(_DASHBOARD_SECTIONS, "section")
+_TARGET_UNITS_SCHEMA: Final = _bounded_str_list(1, _MAX_TARGET_UNITS, _MAX_IDENTIFIER_LENGTH)
+_DAY_SCHEMA: Final = _strict_int_range(0, 6)
+_HOUR_SCHEMA: Final = _strict_int_range(0, 23)
+_MINUTE_SCHEMA: Final = _strict_int_range(0, 59)
+_AIRFLOW_SCHEMA: Final = _strict_int_range(0, 100)
+_SLOT_SCHEMA: Final = _strict_int_range(0, SCHEDULE_MAX_SLOTS - 1)
 
 _DASHBOARD_CONFIG_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
     {
@@ -175,6 +296,97 @@ _ACKNOWLEDGE_FILTER_CHECK_SCHEMA: Final[vol.Schema] = (
             vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
         }
     )
+)
+
+_SET_UNIT_SETTINGS_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+    {
+        vol.Required("type"): WS_TYPE_SET_UNIT_SETTINGS,
+        vol.Required("unit"): _IDENTIFIER_SCHEMA,
+        vol.Required("settings"): _settings_map,
+        vol.Optional("language"): _LANGUAGE_SCHEMA,
+        vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
+    }
+)
+
+_SYNC_DEVICE_SETTINGS_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+    {
+        vol.Required("type"): WS_TYPE_SYNC_DEVICE_SETTINGS,
+        vol.Optional("unit"): _IDENTIFIER_SCHEMA,
+        vol.Optional("include_schedule", default=True): _strict_bool,
+        vol.Optional("language"): _LANGUAGE_SCHEMA,
+        vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
+    }
+)
+
+_COPY_DEVICE_SETTINGS_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+    {
+        vol.Required("type"): WS_TYPE_COPY_DEVICE_SETTINGS,
+        vol.Required("source_unit"): _IDENTIFIER_SCHEMA,
+        vol.Required("target_units"): _TARGET_UNITS_SCHEMA,
+        vol.Optional("groups"): _group_list,
+        vol.Optional("language"): _LANGUAGE_SCHEMA,
+        vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
+    }
+)
+
+_REFRESH_SCHEDULE_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+    {
+        vol.Required("type"): WS_TYPE_REFRESH_SCHEDULE,
+        vol.Required("unit"): _IDENTIFIER_SCHEMA,
+        vol.Optional("language"): _LANGUAGE_SCHEMA,
+        vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
+    }
+)
+
+_SAVE_SCHEDULE_POINT_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+    {
+        vol.Required("type"): WS_TYPE_SAVE_SCHEDULE_POINT,
+        vol.Required("unit"): _IDENTIFIER_SCHEMA,
+        vol.Required("days"): _weekday_list,
+        vol.Required("hour"): _HOUR_SCHEMA,
+        vol.Required("minute"): _MINUTE_SCHEMA,
+        vol.Required("mode"): vol.In(_SCHEDULE_MODES),
+        vol.Optional("supply_airflow"): _AIRFLOW_SCHEMA,
+        vol.Optional("extract_airflow"): _AIRFLOW_SCHEMA,
+        vol.Optional("slot"): _SLOT_SCHEMA,
+        vol.Optional("expected_day"): _DAY_SCHEMA,
+        vol.Optional("expected_hour"): _HOUR_SCHEMA,
+        vol.Optional("expected_minute"): _MINUTE_SCHEMA,
+        vol.Optional("language"): _LANGUAGE_SCHEMA,
+        vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
+    }
+)
+
+_DELETE_SCHEDULE_POINT_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+    {
+        vol.Required("type"): WS_TYPE_DELETE_SCHEDULE_POINT,
+        vol.Required("unit"): _IDENTIFIER_SCHEMA,
+        vol.Required("slot"): _SLOT_SCHEMA,
+        vol.Optional("expected_day"): _DAY_SCHEMA,
+        vol.Optional("expected_hour"): _HOUR_SCHEMA,
+        vol.Optional("expected_minute"): _MINUTE_SCHEMA,
+        vol.Optional("language"): _LANGUAGE_SCHEMA,
+        vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
+    }
+)
+
+_CLEAR_SCHEDULE_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+    {
+        vol.Required("type"): WS_TYPE_CLEAR_SCHEDULE,
+        vol.Required("unit"): _IDENTIFIER_SCHEMA,
+        vol.Optional("language"): _LANGUAGE_SCHEMA,
+        vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
+    }
+)
+
+_COPY_SCHEDULE_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+    {
+        vol.Required("type"): WS_TYPE_COPY_SCHEDULE,
+        vol.Required("source_unit"): _IDENTIFIER_SCHEMA,
+        vol.Required("target_units"): _TARGET_UNITS_SCHEMA,
+        vol.Optional("language"): _LANGUAGE_SCHEMA,
+        vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
+    }
 )
 
 
@@ -246,6 +458,24 @@ WIDGET_COMMAND_SPECS: Final[tuple[WidgetCommandSpec, ...]] = (
         topics=ALL_SUBSCRIPTION_TOPICS,
     ),
     WidgetCommandSpec(
+        ws_type=WS_TYPE_UNIT_SCHEDULE,
+        subscribe_type=WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE,
+        builder=build_unit_schedule_response,
+        include_unit=True,
+        include_entity_id=True,
+        pass_is_admin=True,
+        scope_to_room=True,
+        topics=ALL_SUBSCRIPTION_TOPICS,
+    ),
+    WidgetCommandSpec(
+        ws_type=WS_TYPE_DEVICE_CONFIG_HUB,
+        subscribe_type=WS_TYPE_SUBSCRIBE_DEVICE_CONFIG_HUB,
+        builder=build_device_config_hub_response,
+        pass_is_admin=True,
+        scope_to_room=False,
+        topics=ALL_SUBSCRIPTION_TOPICS,
+    ),
+    WidgetCommandSpec(
         ws_type=WS_TYPE_FILTER_MAINTENANCE,
         subscribe_type=WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
         builder=build_filter_maintenance_response,
@@ -295,6 +525,7 @@ def _send_ws_action_error(
     *,
     command: str,
     err: Exception | None = None,
+    entry_id: str | None = None,
 ) -> None:
     """Send a localized WebSocket error without leaking unexpected internal details."""
 
@@ -314,6 +545,8 @@ def _send_ws_action_error(
             return
         raw_message = opt_str(str(err))
         if raw_message is not None and raw_message != t("en", f"ws_errors.{code}"):
+            if entry_id is not None:
+                raw_message = redact_error(raw_message, entry_secret(hass, entry_id))
             connection.send_error(msg_id, code, raw_message)
             return
         connection.send_error(msg_id, code, t(lang, f"ws_errors.{code}"))
@@ -397,6 +630,158 @@ def _make_subscribe_handler(
         )
 
     return _handler
+
+
+def _serialize_schedule_point(point: ScheduleSwitchPoint) -> dict[str, object]:
+    return {
+        "slot": point.slot,
+        "day_of_week": point.day_of_week,
+        "hour": point.hour,
+        "minute": point.minute,
+        "mode": point.mode,
+        "supply_airflow": point.supply_airflow,
+        "extract_airflow": point.extract_airflow,
+    }
+
+
+def _parse_expected_timestamp(msg: Mapping[str, Any]) -> tuple[int, int, int] | None:
+    day = msg.get("expected_day")
+    hour = msg.get("expected_hour")
+    minute = msg.get("expected_minute")
+    if day is None and hour is None and minute is None:
+        return None
+    if day is None or hour is None or minute is None:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="incomplete_expected_timestamp",
+        )
+    return (int(day), int(hour), int(minute))
+
+
+def _resolve_admin_target(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: Mapping[str, Any],
+    *,
+    command: str,
+    unit_field: str | None = "unit",
+    require_room: bool = True,
+) -> tuple[MeltemDataUpdateCoordinator, RoomConfig | None] | None:
+    """Validate admin auth and resolve the target coordinator and optional room."""
+
+    if not _connection_is_admin(connection):
+        _send_ws_action_error(
+            hass,
+            connection,
+            msg,
+            websocket_api.ERR_UNAUTHORIZED,
+            command=command,
+        )
+        return None
+
+    entry_id = opt_str(msg.get("entry_id"))
+    raw_unit = opt_str(msg.get(unit_field)) if unit_field is not None else None
+    coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id, unit=raw_unit)
+    if coordinator is None:
+        _send_ws_action_error(hass, connection, msg, "not_loaded", command=command)
+        return None
+
+    if not require_room and raw_unit is None:
+        return coordinator, None
+
+    room = resolve_room(hass, coordinator, unit=raw_unit) if raw_unit is not None else None
+    if room is None:
+        _send_ws_action_error(hass, connection, msg, "invalid_unit", command=command)
+        return None
+    return coordinator, room
+
+
+def _resolve_copy_targets(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: Mapping[str, Any],
+    coordinator: MeltemDataUpdateCoordinator,
+    source_room: RoomConfig,
+    *,
+    command: str,
+) -> list[RoomConfig] | None:
+    """Resolve and deduplicate copy target rooms on ``coordinator``."""
+
+    targets: list[RoomConfig] = []
+    seen: set[str] = set()
+    for raw_target in msg["target_units"]:
+        target = resolve_room(hass, coordinator, unit=opt_str(raw_target))
+        if target is None:
+            _send_ws_action_error(hass, connection, msg, "invalid_unit", command=command)
+            return None
+        if target.key == source_room.key:
+            _send_ws_action_error(
+                hass,
+                connection,
+                msg,
+                "invalid_input",
+                command=command,
+                err=ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="source_equals_target_unit",
+                    translation_placeholders={"unit": source_room.name},
+                ),
+            )
+            return None
+        if target.key not in seen:
+            seen.add(target.key)
+            targets.append(target)
+    return targets
+
+
+async def _run_ws_mutation(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: Mapping[str, Any],
+    *,
+    command: str,
+    action: Callable[[], Awaitable[Mapping[str, Any]]],
+    entry_id: str | None = None,
+) -> None:
+    """Run an admin WS mutation and map validation/HA/unexpected errors uniformly."""
+
+    try:
+        result = await action()
+    except ServiceValidationError as err:
+        _send_ws_action_error(
+            hass,
+            connection,
+            msg,
+            "invalid_input",
+            command=command,
+            err=err,
+            entry_id=entry_id,
+        )
+        return
+    except HomeAssistantError as err:
+        _send_ws_action_error(
+            hass,
+            connection,
+            msg,
+            "action_failed",
+            command=command,
+            err=err,
+            entry_id=entry_id,
+        )
+        return
+    except Exception as err:  # noqa: BLE001 - mapped to redacted localized WS error
+        _send_ws_action_error(
+            hass,
+            connection,
+            msg,
+            websocket_api.ERR_UNKNOWN_ERROR,
+            command=command,
+            err=err,
+            entry_id=entry_id,
+        )
+        return
+
+    connection.send_result(msg["id"], result)
 
 
 @callback
@@ -631,34 +1016,429 @@ async def _ws_handle_acknowledge_filter_check(
     )
 
 
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _ws_handle_set_unit_settings(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Write a canonical native-unit batch of device, curve, and external-input settings."""
+
+    resolved = _resolve_admin_target(
+        hass, connection, msg, command=WS_TYPE_SET_UNIT_SETTINGS, require_room=True
+    )
+    if resolved is None:
+        return
+    coordinator, room = resolved
+    assert room is not None
+    settings: dict[str, DeviceSettingValue] = msg["settings"]
+
+    async def _action() -> dict[str, object]:
+        applied = await coordinator.async_set_unit_settings(room.key, settings)
+        return {"unit_key": room.key, "applied": applied}
+
+    await _run_ws_mutation(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_SET_UNIT_SETTINGS,
+        action=_action,
+        entry_id=coordinator.entry_id,
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _ws_handle_sync_device_settings(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Queue and run a paced device-settings and optional schedule sync."""
+
+    resolved = _resolve_admin_target(
+        hass, connection, msg, command=WS_TYPE_SYNC_DEVICE_SETTINGS, require_room=False
+    )
+    if resolved is None:
+        return
+    coordinator, room = resolved
+    include_schedule: bool = msg["include_schedule"]
+
+    async def _action() -> dict[str, object]:
+        raw = await coordinator.async_sync_device_settings(
+            unit=room.key if room is not None else None,
+            include_schedule=include_schedule,
+        )
+        secret = entry_secret(hass, coordinator.entry_id)
+        raw_errors = raw.get("errors")
+        redacted = (
+            {str(k): redact_error(str(v), secret) for k, v in raw_errors.items()}
+            if isinstance(raw_errors, Mapping)
+            else {}
+        )
+        raw_rooms = raw.get("synced_rooms")
+        raw_tags = raw.get("synced_tags")
+        raw_schedules = raw.get("synced_schedules")
+        return {
+            "synced_rooms": (
+                [str(item) for item in raw_rooms] if isinstance(raw_rooms, list) else []
+            ),
+            "synced_tags": raw_tags if is_strict_int(raw_tags) else 0,
+            "synced_schedules": raw_schedules if is_strict_int(raw_schedules) else 0,
+            "errors": redacted,
+        }
+
+    await _run_ws_mutation(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_SYNC_DEVICE_SETTINGS,
+        action=_action,
+        entry_id=coordinator.entry_id,
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _ws_handle_copy_device_settings(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Copy persistent device settings from one unit to one or more target units."""
+
+    resolved = _resolve_admin_target(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_COPY_DEVICE_SETTINGS,
+        unit_field="source_unit",
+        require_room=True,
+    )
+    if resolved is None:
+        return
+    coordinator, source_room = resolved
+    assert source_room is not None
+    targets = _resolve_copy_targets(
+        hass, connection, msg, coordinator, source_room, command=WS_TYPE_COPY_DEVICE_SETTINGS
+    )
+    if targets is None:
+        return
+
+    groups: list[str] | None = msg.get("groups")
+    setting_keys: list[str] | None = None
+    if groups is not None:
+        group_set = frozenset(groups)
+        setting_keys = [
+            spec.key
+            for spec in device_settings_for_profile(source_room.profile)
+            if spec.group in group_set
+        ]
+
+    async def _action() -> dict[str, object]:
+        results = await coordinator.async_copy_device_settings(
+            source_room.key,
+            [target.key for target in targets],
+            setting_keys=setting_keys,
+        )
+        return {
+            "source_unit": source_room.key,
+            "results": [
+                {
+                    "unit": res.room_key,
+                    "copied": list(res.copied),
+                    "skipped": list(res.skipped),
+                    "clamped": list(res.clamped),
+                    "unsupported": list(res.unsupported),
+                    "aborted": res.aborted,
+                }
+                for res in results
+            ],
+        }
+
+    await _run_ws_mutation(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_COPY_DEVICE_SETTINGS,
+        action=_action,
+        entry_id=coordinator.entry_id,
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _ws_handle_refresh_schedule(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Refresh one unit's weekly schedule from the device."""
+
+    resolved = _resolve_admin_target(
+        hass, connection, msg, command=WS_TYPE_REFRESH_SCHEDULE, require_room=True
+    )
+    if resolved is None:
+        return
+    coordinator, room = resolved
+    assert room is not None
+
+    async def _action() -> dict[str, object]:
+        points = await coordinator.async_refresh_schedule(room.key)
+        return {
+            "unit_key": room.key,
+            "synced_at": coordinator.room_schedule_synced_at(room.key),
+            "points": [_serialize_schedule_point(point) for point in points],
+        }
+
+    await _run_ws_mutation(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_REFRESH_SCHEDULE,
+        action=_action,
+        entry_id=coordinator.entry_id,
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _ws_handle_save_schedule_point(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Add or edit weekly schedule switchpoints on one unit."""
+
+    resolved = _resolve_admin_target(
+        hass, connection, msg, command=WS_TYPE_SAVE_SCHEDULE_POINT, require_room=True
+    )
+    if resolved is None:
+        return
+    coordinator, room = resolved
+    assert room is not None
+
+    async def _action() -> dict[str, object]:
+        days: list[int] = msg["days"]
+        slot: int | None = msg.get("slot")
+        if slot is not None and len(days) != 1:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="schedule_edit_single_day",
+            )
+        expected_ts = _parse_expected_timestamp(msg)
+        hour: int = msg["hour"]
+        minute: int = msg["minute"]
+        mode: str = msg["mode"]
+        supply_airflow: int | None = msg.get("supply_airflow")
+        extract_airflow: int | None = msg.get("extract_airflow")
+
+        if slot is not None:
+            point = ScheduleSwitchPoint(
+                slot=slot,
+                day_of_week=days[0],
+                hour=hour,
+                minute=minute,
+                mode=mode,
+                supply_airflow=supply_airflow,
+                extract_airflow=extract_airflow,
+            )
+            points = await coordinator.async_edit_schedule_point(
+                room.key, slot, point, expected_timestamp=expected_ts
+            )
+        else:
+            new_points = [
+                ScheduleSwitchPoint(
+                    slot=0,
+                    day_of_week=day,
+                    hour=hour,
+                    minute=minute,
+                    mode=mode,
+                    supply_airflow=supply_airflow,
+                    extract_airflow=extract_airflow,
+                )
+                for day in days
+            ]
+            points = await coordinator.async_add_schedule_points(room.key, new_points)
+        return {
+            "unit_key": room.key,
+            "synced_at": coordinator.room_schedule_synced_at(room.key),
+            "points": [_serialize_schedule_point(point) for point in points],
+        }
+
+    await _run_ws_mutation(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_SAVE_SCHEDULE_POINT,
+        action=_action,
+        entry_id=coordinator.entry_id,
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _ws_handle_delete_schedule_point(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Delete one weekly schedule switchpoint from a unit."""
+
+    resolved = _resolve_admin_target(
+        hass, connection, msg, command=WS_TYPE_DELETE_SCHEDULE_POINT, require_room=True
+    )
+    if resolved is None:
+        return
+    coordinator, room = resolved
+    assert room is not None
+
+    async def _action() -> dict[str, object]:
+        expected_ts = _parse_expected_timestamp(msg)
+        slot: int = msg["slot"]
+        points = await coordinator.async_delete_schedule_point(
+            room.key, slot, expected_timestamp=expected_ts
+        )
+        return {
+            "unit_key": room.key,
+            "synced_at": coordinator.room_schedule_synced_at(room.key),
+            "points": [_serialize_schedule_point(point) for point in points],
+        }
+
+    await _run_ws_mutation(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_DELETE_SCHEDULE_POINT,
+        action=_action,
+        entry_id=coordinator.entry_id,
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _ws_handle_clear_schedule(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Clear all weekly schedule switchpoints on one unit."""
+
+    resolved = _resolve_admin_target(
+        hass, connection, msg, command=WS_TYPE_CLEAR_SCHEDULE, require_room=True
+    )
+    if resolved is None:
+        return
+    coordinator, room = resolved
+    assert room is not None
+
+    async def _action() -> dict[str, object]:
+        points = await coordinator.async_clear_schedule(room.key)
+        return {
+            "unit_key": room.key,
+            "synced_at": coordinator.room_schedule_synced_at(room.key),
+            "points": [_serialize_schedule_point(point) for point in points],
+        }
+
+    await _run_ws_mutation(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_CLEAR_SCHEDULE,
+        action=_action,
+        entry_id=coordinator.entry_id,
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _ws_handle_copy_schedule(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Copy one unit's weekly schedule to one or more target units."""
+
+    resolved = _resolve_admin_target(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_COPY_SCHEDULE,
+        unit_field="source_unit",
+        require_room=True,
+    )
+    if resolved is None:
+        return
+    coordinator, source_room = resolved
+    assert source_room is not None
+    targets = _resolve_copy_targets(
+        hass, connection, msg, coordinator, source_room, command=WS_TYPE_COPY_SCHEDULE
+    )
+    if targets is None:
+        return
+
+    async def _action() -> dict[str, object]:
+        results = await coordinator.async_copy_schedule(
+            source_room.key, [target.key for target in targets]
+        )
+        return {
+            "source_unit": source_room.key,
+            "results": [
+                {
+                    "unit": res.room_key,
+                    "copied_count": res.copied_count,
+                    "skipped": res.skipped,
+                    "warnings": list(res.warnings),
+                    "rearmed": res.rearmed,
+                    "aborted": res.aborted,
+                }
+                for res in results
+            ],
+        }
+
+    await _run_ws_mutation(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_COPY_SCHEDULE,
+        action=_action,
+        entry_id=coordinator.entry_id,
+    )
+
+
+_STATIC_WS_COMMANDS: Final[
+    tuple[tuple[str, websocket_api.WebSocketCommandHandler, vol.Schema], ...]
+] = (
+    (WS_TYPE_DASHBOARD_CONFIG, _ws_handle_dashboard_config, _DASHBOARD_CONFIG_SCHEMA),
+    (WS_TYPE_START_SELF_TEST, _ws_handle_start_self_test, _START_SELF_TEST_SCHEMA),
+    (WS_TYPE_CANCEL_SELF_TEST, _ws_handle_cancel_self_test, _CANCEL_SELF_TEST_SCHEMA),
+    (
+        WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+        _ws_handle_acknowledge_filter_check,
+        _ACKNOWLEDGE_FILTER_CHECK_SCHEMA,
+    ),
+    (WS_TYPE_SET_UNIT_SETTINGS, _ws_handle_set_unit_settings, _SET_UNIT_SETTINGS_SCHEMA),
+    (WS_TYPE_SYNC_DEVICE_SETTINGS, _ws_handle_sync_device_settings, _SYNC_DEVICE_SETTINGS_SCHEMA),
+    (WS_TYPE_COPY_DEVICE_SETTINGS, _ws_handle_copy_device_settings, _COPY_DEVICE_SETTINGS_SCHEMA),
+    (WS_TYPE_REFRESH_SCHEDULE, _ws_handle_refresh_schedule, _REFRESH_SCHEDULE_SCHEMA),
+    (WS_TYPE_SAVE_SCHEDULE_POINT, _ws_handle_save_schedule_point, _SAVE_SCHEDULE_POINT_SCHEMA),
+    (
+        WS_TYPE_DELETE_SCHEDULE_POINT,
+        _ws_handle_delete_schedule_point,
+        _DELETE_SCHEDULE_POINT_SCHEMA,
+    ),
+    (WS_TYPE_CLEAR_SCHEDULE, _ws_handle_clear_schedule, _CLEAR_SCHEDULE_SCHEMA),
+    (WS_TYPE_COPY_SCHEDULE, _ws_handle_copy_schedule, _COPY_SCHEDULE_SCHEMA),
+)
+
+
 @callback
 def register_ws_commands(hass: HomeAssistant) -> None:
     """Register all one-shot and push-subscription Meltem WebSocket commands."""
 
-    websocket_api.async_register_command(
-        hass,
-        WS_TYPE_DASHBOARD_CONFIG,
-        _ws_handle_dashboard_config,
-        _DASHBOARD_CONFIG_SCHEMA,
-    )
-    websocket_api.async_register_command(
-        hass,
-        WS_TYPE_START_SELF_TEST,
-        _ws_handle_start_self_test,
-        _START_SELF_TEST_SCHEMA,
-    )
-    websocket_api.async_register_command(
-        hass,
-        WS_TYPE_CANCEL_SELF_TEST,
-        _ws_handle_cancel_self_test,
-        _CANCEL_SELF_TEST_SCHEMA,
-    )
-    websocket_api.async_register_command(
-        hass,
-        WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
-        _ws_handle_acknowledge_filter_check,
-        _ACKNOWLEDGE_FILTER_CHECK_SCHEMA,
-    )
+    for ws_type, handler, schema in _STATIC_WS_COMMANDS:
+        websocket_api.async_register_command(hass, ws_type, handler, schema)
 
     for spec in WIDGET_COMMAND_SPECS:
         websocket_api.async_register_command(

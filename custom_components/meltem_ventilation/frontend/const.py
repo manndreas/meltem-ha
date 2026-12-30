@@ -7,10 +7,13 @@ from typing import Final
 from ..const import DOMAIN
 
 __all__ = [
+    "CARD_TYPE_DEVICE_CONFIG_HUB",
+    "CARD_TYPE_SCHEDULE",
     "CLIMATE_VIEW_PATH",
     "CROSS_VENTILATION_VIEW_PATH",
     "DASHBOARD_ICON",
     "DASHBOARD_URL_PATH",
+    "DEVICE_CONFIG_VIEW_PATH",
     "FRONTEND_CHUNKS_STATIC_URL",
     "FRONTEND_STATIC_URL",
     "MAINTENANCE_VIEW_PATH",
@@ -18,23 +21,35 @@ __all__ = [
     "SIGNAL_FRONTEND_UPDATE",
     "WS_TYPE_ACKNOWLEDGE_FILTER_CHECK",
     "WS_TYPE_CANCEL_SELF_TEST",
+    "WS_TYPE_CLEAR_SCHEDULE",
     "WS_TYPE_CLIMATE_HISTORY_META",
     "WS_TYPE_CLIMATE_MATRIX",
+    "WS_TYPE_COPY_DEVICE_SETTINGS",
+    "WS_TYPE_COPY_SCHEDULE",
     "WS_TYPE_CROSS_VENTILATION",
     "WS_TYPE_DASHBOARD_CONFIG",
+    "WS_TYPE_DELETE_SCHEDULE_POINT",
+    "WS_TYPE_DEVICE_CONFIG_HUB",
     "WS_TYPE_FILTER_MAINTENANCE",
     "WS_TYPE_HOUSE_OVERVIEW",
+    "WS_TYPE_REFRESH_SCHEDULE",
     "WS_TYPE_ROOM_OVERVIEW",
+    "WS_TYPE_SAVE_SCHEDULE_POINT",
+    "WS_TYPE_SET_UNIT_SETTINGS",
     "WS_TYPE_START_SELF_TEST",
     "WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META",
     "WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX",
     "WS_TYPE_SUBSCRIBE_CROSS_VENTILATION",
+    "WS_TYPE_SUBSCRIBE_DEVICE_CONFIG_HUB",
     "WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE",
     "WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW",
     "WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW",
     "WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH",
+    "WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE",
     "WS_TYPE_SUBSCRIBE_UNIT_SETTINGS",
+    "WS_TYPE_SYNC_DEVICE_SETTINGS",
     "WS_TYPE_SYSTEM_HEALTH",
+    "WS_TYPE_UNIT_SCHEDULE",
     "WS_TYPE_UNIT_SETTINGS",
 ]
 
@@ -52,6 +67,10 @@ WS_TYPE_CLIMATE_MATRIX: Final = f"{DOMAIN}/climate_matrix"
 WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX: Final = f"{DOMAIN}/subscribe_climate_matrix"
 WS_TYPE_UNIT_SETTINGS: Final = f"{DOMAIN}/unit_settings"
 WS_TYPE_SUBSCRIBE_UNIT_SETTINGS: Final = f"{DOMAIN}/subscribe_unit_settings"
+WS_TYPE_UNIT_SCHEDULE: Final = f"{DOMAIN}/unit_schedule"
+WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE: Final = f"{DOMAIN}/subscribe_unit_schedule"
+WS_TYPE_DEVICE_CONFIG_HUB: Final = f"{DOMAIN}/device_config_hub"
+WS_TYPE_SUBSCRIBE_DEVICE_CONFIG_HUB: Final = f"{DOMAIN}/subscribe_device_config_hub"
 WS_TYPE_FILTER_MAINTENANCE: Final = f"{DOMAIN}/filter_maintenance"
 WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE: Final = f"{DOMAIN}/subscribe_filter_maintenance"
 WS_TYPE_SYSTEM_HEALTH: Final = f"{DOMAIN}/system_health"
@@ -59,6 +78,14 @@ WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH: Final = f"{DOMAIN}/subscribe_system_health"
 WS_TYPE_START_SELF_TEST: Final = f"{DOMAIN}/start_self_test"
 WS_TYPE_CANCEL_SELF_TEST: Final = f"{DOMAIN}/cancel_self_test"
 WS_TYPE_ACKNOWLEDGE_FILTER_CHECK: Final = f"{DOMAIN}/acknowledge_filter_check"
+WS_TYPE_SET_UNIT_SETTINGS: Final = f"{DOMAIN}/set_unit_settings"
+WS_TYPE_SYNC_DEVICE_SETTINGS: Final = f"{DOMAIN}/sync_device_settings"
+WS_TYPE_COPY_DEVICE_SETTINGS: Final = f"{DOMAIN}/copy_device_settings"
+WS_TYPE_REFRESH_SCHEDULE: Final = f"{DOMAIN}/refresh_schedule"
+WS_TYPE_SAVE_SCHEDULE_POINT: Final = f"{DOMAIN}/save_schedule_point"
+WS_TYPE_DELETE_SCHEDULE_POINT: Final = f"{DOMAIN}/delete_schedule_point"
+WS_TYPE_CLEAR_SCHEDULE: Final = f"{DOMAIN}/clear_schedule"
+WS_TYPE_COPY_SCHEDULE: Final = f"{DOMAIN}/copy_schedule"
 
 SIGNAL_FRONTEND_UPDATE: Final = f"{DOMAIN}_frontend_update"
 FRONTEND_STATIC_URL: Final = f"/{DOMAIN}_static/meltem-ventilation-strategy.js"
@@ -71,3 +98,7 @@ OVERVIEW_VIEW_PATH: Final = "overview"
 CROSS_VENTILATION_VIEW_PATH: Final = "cross-ventilation"
 CLIMATE_VIEW_PATH: Final = "climate"
 MAINTENANCE_VIEW_PATH: Final = "maintenance"
+DEVICE_CONFIG_VIEW_PATH: Final = "device-config"
+
+CARD_TYPE_SCHEDULE: Final = "custom:meltem-schedule-card"
+CARD_TYPE_DEVICE_CONFIG_HUB: Final = "custom:meltem-device-config-hub-card"

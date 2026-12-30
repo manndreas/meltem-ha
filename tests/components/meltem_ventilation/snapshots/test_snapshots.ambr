@@ -74,6 +74,21 @@
             ]),
             'type': 'grid',
           }),
+          dict({
+            'cards': list([
+              dict({
+                'grid_options': dict({
+                  'columns': 'full',
+                  'rows': 'auto',
+                }),
+                'show_header': True,
+                'show_unit_badge': False,
+                'type': 'custom:meltem-schedule-card',
+                'unit': 'slave_2',
+              }),
+            ]),
+            'type': 'grid',
+          }),
         ]),
         'show_icon_and_title': True,
         'title': 'Overview',
@@ -136,6 +151,61 @@
         ]),
         'show_icon_and_title': True,
         'title': 'System',
+        'type': 'sections',
+      }),
+      dict({
+        'back_path': 'maintenance',
+        'icon': 'mdi:tune-variant',
+        'max_columns': 2,
+        'path': 'device-config',
+        'sections': list([
+          dict({
+            'cards': list([
+              dict({
+                'grid_options': dict({
+                  'columns': 'full',
+                  'rows': 'auto',
+                }),
+                'show_header': True,
+                'type': 'custom:meltem-device-config-hub-card',
+              }),
+            ]),
+            'column_span': 2,
+            'type': 'grid',
+          }),
+          dict({
+            'cards': list([
+              dict({
+                'grid_options': dict({
+                  'columns': 'full',
+                  'rows': 'auto',
+                }),
+                'show_header': True,
+                'sync_selected_unit': True,
+                'type': 'custom:meltem-unit-settings-card',
+                'unit': 'slave_2',
+              }),
+            ]),
+            'type': 'grid',
+          }),
+          dict({
+            'cards': list([
+              dict({
+                'grid_options': dict({
+                  'columns': 'full',
+                  'rows': 'auto',
+                }),
+                'show_header': True,
+                'sync_selected_unit': True,
+                'type': 'custom:meltem-schedule-card',
+                'unit': 'slave_2',
+              }),
+            ]),
+            'type': 'grid',
+          }),
+        ]),
+        'subview': True,
+        'title': 'Device settings & schedules',
         'type': 'sections',
       }),
     ]),

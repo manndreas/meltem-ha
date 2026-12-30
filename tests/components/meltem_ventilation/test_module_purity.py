@@ -86,6 +86,7 @@ HA_COUPLED_MODULES: Final[frozenset[str]] = frozenset(
         "frontend/subscriptions.py",
         "frontend/widgets.py",
         "frontend/widgets_climate.py",
+        "frontend/widgets_config.py",
         "frontend/widgets_maintenance.py",
         "frontend/widgets_overview.py",
         "frontend/ws_api.py",

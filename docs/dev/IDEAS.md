@@ -53,8 +53,8 @@ and exploratory concepts.
 | **P3** | **#32** | Energy / Reports | Heating cost savings in € (recovered heat × heating price, heat pump COP, minus fan power from `#12`) plus a monthly/annual ventilation report | `S`–`M` | `Low` | builds on `heat_recovery_energy`; net savings need `#12` |
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
 | **P3** | **#5** | Dashboard / UX | Dedicated "Settings" dashboard view for dashboard and device settings | `M` | `Low`–`Medium` | ex `TODO-12`; [ADR-6](ADRS.md#adr-6-three-tab-and-two-subview-dashboard-architecture-and-deferred-settings-view): deferred until 2–3 dashboard-editable features ship |
-| **P3** | **#38** | Protocol / Setup | Local unit pairing & unbinding via gateway Modbus registers (`430xx`/`43399`/`43900` on Airios `BRDG-02EM23` slave `1`) for 100% cloud-free commissioning | `M`–`L` | `High` | Phase-1 `pyairios` OEM map documented (1:1 match with APK error codes); next: read-only slave `1` probe; never touch `41030..41098` or `41107` |
-| **P3** | **#39** | Protocol / Diagnostics | Airios `BRDG-02EM23` telemetry & offline clock sync: gateway RF duty-cycle load (`42100..42105`), node RSSI/stats (`40109`, `40120..40131`), fault history (`40300..40307`), `addr+10000` value-age/flags, UTC/DST clock sync (`41015..41022`), and accessory-intercept binding (`M-WRG-FT`/`FSF`/`FSC`) | `M` | `Low`–`Medium` | sourced from `scabrero/pyairios` (2026-12-30); verify read-only availability on `M-WRG-GW` first; clock sync directly strengthens cloud-free `#37` schedules |
+| **P3** | **#38** | Protocol / Setup | Local unit pairing & unbinding via gateway Modbus registers (`430xx`/`43399`/`43900` on Airios `BRDG-02EM23` slave `1`) for 100% cloud-free commissioning | `M`–`L` | `High` | Phases 1 & 2 verified live 2026-12-30 (`43000..43003`, `43006`, `43900..43933` open; Meltem OEM `0x006B`; `43004`/`43005`/`43399` W-only `0x02`); next: passive app bind/unbind trace |
+| **P3** | **#39** | Protocol / Diagnostics | Airios `BRDG-02EM23` telemetry & offline clock sync: gateway RF duty-cycle load (`42100..42105`), node RSSI (`40109`), UTC/DST clock (`41015..41022`), build dates (`40009`), `51xxx` status words, fault/RF stats (`40120..40131`, `40300..40307`), and accessory-intercept binding | `M` | `Low`–`Medium` | live-verified read-only 2026-12-30 on `M-WRG-GW` (`RF_LOAD 0.78%`, RSSI `-43..-70 dBm`, UTC/DST clock, OEM `0x006B`); clock sync directly strengthens cloud-free `#37` schedules |
 | **P4** | **#40** | Gateway / Control | Gateway soft reboot & reset evaluation (`41107`: `12345` soft reset vs. `56789` factory reset) | `S` | `Medium`–`High` | sourced from `pyairios` (`BRDG-02EM23`); evaluate admin-only Soft-Reset button/service while deciding whether Factory Reset stays blocked |
 | **P4** | **#41** | Gateway / Diagnostics | Read-only gateway cloud-binding & credential inspection (`41030..41098` on slave `1`) | `S` | `Medium`–`High` | evaluate opt-in admin-only read-only status or backup before a reset, with strict zero-leak guardrails (never in logs, entities, or diagnostics) |
 | **P4** | **#1** | Diagnostics | Raw register diagnostics (`async_read_raw()`) | `S`–`M` | `Medium` | ex `TODO-5`; must exclude gateway `41030..41098` |
@@ -957,11 +957,14 @@ and exploratory concepts.
     should only be proven on a spare/reset gateway.
 - **Remaining investigation & implementation phases:**
   1. ~~**Phase 1 — OEM research:**~~ done (2026-12-30, documented above).
-  2. **Phase 2 — Read-only slave `1` probe (zero write risk):** single-register
-     `FC 0x03` probe of `43000..43006`, `43900`, `41101`, `42100..42105` on
-     slave `1` (plus `40005`, `40109`, `40110` on one unit), strictly excluding
-     `41030..41098` and `41107`, to confirm whether Meltem exposes the Airios
-     binding and RF-load blocks over USB.
+  2. ~~**Phase 2 — Read-only slave `1` probe (zero write risk):**~~ **verified
+     live 2026-12-30** ([airios-bridge-readonly-probe.txt](measurements/2026-12-30/airios-bridge-readonly-probe.txt)):
+     gateway identifies as `BRDG-02EM23` (`0x0001C848`, sw `65332`, build
+     `2023-10-18`, **Meltem OEM code `0x006B` / `107`** on both gateway
+     `40005`/`41101` and unit `40005`); `43000..43003`, `43006` (`1`), `43900`
+     (`0`), `43901` (`6`), and all 32 node address slots `43902..43933` are
+     open and readable, while `43004`, `43005`, and `43399` return `0x02` on
+     `FC 0x03` exactly as expected for write-only registers.
   3. **Phase 3 — Passive observation (optional, low risk):** monitor `43900`,
      `43901`, `43902..43917`, and `43000..43003` read-only over USB while
      performing one unbind + bind via the official Meltem app.
@@ -978,7 +981,7 @@ and exploratory concepts.
 
 ### 39. Airios `BRDG-02EM23` telemetry, RF diagnostics, and offline clock sync
 
-- **Priority:** `P3` · **Effort:** `M` · **Risk:** `Low`–`Medium` (read-only probes + optional bridge clock write) · **Status:** open (sourced from `scabrero/pyairios` OEM review 2026-12-30; pending read-only live probe on `M-WRG-GW`)
+- **Priority:** `P3` · **Effort:** `M` · **Risk:** `Low`–`Medium` (read-only probes + optional bridge clock write) · **Status:** open (live read-only probe verified on `M-WRG-GW` 2026-12-30; trace: [airios-bridge-readonly-probe.txt](measurements/2026-12-30/airios-bridge-readonly-probe.txt))
 - **Features present in `pyairios` (`BRDG-02EM23` / `AiriosNode`) not yet in `meltem-ha`:**
   1. **Gateway 868.3 MHz RF duty-cycle & TX telemetry (slave `1`):**
      - `42100` / `42101` (`U16`, R): `MESSAGES_SEND_CURRENT_HOUR` / `LAST_HOUR`
@@ -1011,9 +1014,23 @@ and exploratory concepts.
      documents `BindingMode.INCOMING_ON_EXISTING_NODE` (`0x0014`) to intercept
      wireless remotes/sensors as virtual Modbus nodes (exposing button presses
      and battery status `40102` in HA).
-- **Next step:** Run a single read-only `FC 0x03` probe on slave `1` and one
-  unit to verify which of these registers exist on Meltem's `BRDG-02EM23`
-  firmware before prioritizing individual slices.
+- **Live read-only verification on `M-WRG-GW` (2026-12-30):**
+  - **Confirmed live & readable:** gateway `42100..42105` (`38` messages,
+    `0.7826%` RF duty cycle), gateway identity (`BRDG-02EM23`, sw `65332`,
+    build `2023-10-18`, OEM `0x006B`, `MODBUS_EVENTS = 3`), gateway clock
+    `41015..41022` (exact UTC & CET local time, `DST = 4`, `offset = +60 min`),
+    all 6 units' `40109` (`RF_LAST_RSSI` `-43..-70 dBm`), `40110`
+    (`BOUND_STATUS = 0`), `40005` (`OEM = 0x006B`), and `40009..40010`
+    (`SOFTWARE_BUILD_DATE = 2021-07-15` on `fw 2326`).
+  - **Present but needs follow-up decoding:** `51000..52000` (`addr + 10000`)
+    exist and returned `0x0001` (whereas `50101` returned `0x02`) — verify
+    after an active sensor/mode refresh to confirm exact bit/byte layout;
+    `40121..40131` (`RF_STATS`) and `40300..40307` (`FAULT_HISTORY`) returned
+    `0x05` (`AcknowledgeError`, not `0x02`), confirming they exist in firmware
+    but are cold/unpopulated until indexed (`40120 = 255`).
+- **Next step:** Prioritize the highest-value zero-write diagnostics first
+  (`42100..42105` RF duty cycle, `40109` per-unit RSSI, gateway clock/DST
+  readout & offline time sync for `#37`).
 
 ### 40. Gateway reboot & reset evaluation (`41107`)
 

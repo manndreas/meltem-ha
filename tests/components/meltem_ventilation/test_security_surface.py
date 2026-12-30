@@ -74,20 +74,32 @@ from custom_components.meltem_ventilation.frontend.const import (
     SIGNAL_FRONTEND_UPDATE,
     WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
     WS_TYPE_CANCEL_SELF_TEST,
+    WS_TYPE_CLEAR_SCHEDULE,
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CLIMATE_MATRIX,
+    WS_TYPE_COPY_DEVICE_SETTINGS,
+    WS_TYPE_COPY_SCHEDULE,
     WS_TYPE_CROSS_VENTILATION,
     WS_TYPE_DASHBOARD_CONFIG,
+    WS_TYPE_DELETE_SCHEDULE_POINT,
+    WS_TYPE_DEVICE_CONFIG_HUB,
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
+    WS_TYPE_REFRESH_SCHEDULE,
     WS_TYPE_ROOM_OVERVIEW,
+    WS_TYPE_SAVE_SCHEDULE_POINT,
+    WS_TYPE_SET_UNIT_SETTINGS,
     WS_TYPE_START_SELF_TEST,
+    WS_TYPE_SUBSCRIBE_DEVICE_CONFIG_HUB,
     WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
     WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
     WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
     WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
+    WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE,
     WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
+    WS_TYPE_SYNC_DEVICE_SETTINGS,
     WS_TYPE_SYSTEM_HEALTH,
+    WS_TYPE_UNIT_SCHEDULE,
     WS_TYPE_UNIT_SETTINGS,
 )
 from custom_components.meltem_ventilation.frontend.panel import async_register_static_assets
@@ -351,7 +363,15 @@ class TestWebSocketSecuritySurface:
         register_ws_commands(hass)
         dash_schema = hass.data[WS_DOMAIN][WS_TYPE_DASHBOARD_CONFIG][1]
 
-        for valid_view in ("overview", "cross-ventilation", "climate", "maintenance", "room", " "):
+        for valid_view in (
+            "overview",
+            "cross-ventilation",
+            "climate",
+            "maintenance",
+            "device-config",
+            "room",
+            " ",
+        ):
             assert dash_schema({"id": 1, "type": WS_TYPE_DASHBOARD_CONFIG, "view": valid_view})
         for bad_view in ("admin", "../overview", "room\n", "room\x00", "x" * 65, 42):
             with pytest.raises(vol.Invalid):
@@ -363,6 +383,8 @@ class TestWebSocketSecuritySurface:
             "hrv",
             "climate_chart",
             "unit_settings",
+            "schedule",
+            "device_config_hub",
             "system_health",
             "cross_ventilation",
             "climate_matrix",
@@ -376,13 +398,13 @@ class TestWebSocketSecuritySurface:
             with pytest.raises(vol.Invalid):
                 dash_schema({"id": 1, "type": WS_TYPE_DASHBOARD_CONFIG, "section": bad_section})
 
-    async def test_all_20_ws_commands_enforce_bounded_clean_string_schemas(
+    async def test_all_ws_commands_enforce_bounded_clean_string_schemas(
         self, hass: HomeAssistant
     ) -> None:
         register_ws_commands(hass)
         ws_handlers = hass.data[WS_DOMAIN]
         meltem_cmds = {cmd for cmd in ws_handlers if cmd.startswith(f"{DOMAIN}/")}
-        assert len(meltem_cmds) == 20
+        assert len(meltem_cmds) == 32
 
         # Every command rejects oversized strings and ASCII control characters in all string fields.
         for cmd in meltem_cmds:
@@ -657,6 +679,26 @@ class TestWebSocketSecuritySurface:
         assert all(g["last_error"] is None for g in unit_health["read_groups"])
         assert all(w["last_error"] is None for w in unit_health["recent_writes"])
 
+        # Verify unit_schedule and device_config_hub also fail closed when admin is revoked.
+        sched_conn = FakeWsConnection(is_admin=True)
+        _, unsub_sched = ws_subscribe(
+            hass, WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE, conn=sched_conn, msg_id=12, unit="slave_2"
+        )
+        hub_conn = FakeWsConnection(is_admin=True)
+        _, unsub_hub = ws_subscribe(
+            hass, WS_TYPE_SUBSCRIBE_DEVICE_CONFIG_HUB, conn=hub_conn, msg_id=13
+        )
+        assert sched_conn.events[-1][1]["can_manage"] is True
+        assert hub_conn.events[-1][1]["can_manage"] is True
+        sched_conn.user.is_admin = False
+        hub_conn.user.is_admin = False
+        async_notify_frontend_update(hass, entry_id=entry.entry_id, room_key="slave_2")
+        await _flush_coalesced()
+        assert sched_conn.events[-1][1]["can_manage"] is False
+        assert hub_conn.events[-1][1]["can_manage"] is False
+
+        unsub_sched()
+        unsub_hub()
         unsub_room()
         unsub_health()
         assert SIGNAL_FRONTEND_UPDATE not in hass.data.get(DATA_DISPATCHER, {})
@@ -690,11 +732,18 @@ class TestWebSocketSecuritySurface:
             (WS_TYPE_ROOM_OVERVIEW, {"unit": "slave_2"}),
             (WS_TYPE_CROSS_VENTILATION, {}),
             (WS_TYPE_UNIT_SETTINGS, {"unit": "slave_2"}),
+            (WS_TYPE_UNIT_SCHEDULE, {"unit": "slave_2"}),
+            (WS_TYPE_DEVICE_CONFIG_HUB, {}),
             (WS_TYPE_SYSTEM_HEALTH, {}),
         )
         for cmd, params in calls:
             payload = ws_call(hass, cmd, conn=non_admin, **params)
-            if cmd == WS_TYPE_FILTER_MAINTENANCE:
+            if cmd in {
+                WS_TYPE_FILTER_MAINTENANCE,
+                WS_TYPE_UNIT_SETTINGS,
+                WS_TYPE_UNIT_SCHEDULE,
+                WS_TYPE_DEVICE_CONFIG_HUB,
+            }:
                 assert payload["can_manage"] is False
             if cmd == WS_TYPE_SYSTEM_HEALTH:
                 assert payload["issue_report_url"] is None
@@ -704,6 +753,52 @@ class TestWebSocketSecuritySurface:
             assert "R00BEEF" not in serialized, cmd
             assert "/config/" not in serialized, cmd
             assert "Fatal" not in serialized, cmd
+
+    async def test_device_config_and_schedule_ws_mutations_require_admin_and_fail_closed(
+        self, hass: HomeAssistant
+    ) -> None:
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        bath = RoomConfig(key="slave_3", name="Bath", profile="s_plain", slave=3)
+        attach_loaded_entry(
+            hass,
+            rooms=[living, bath],
+            states={"slave_2": RoomState(), "slave_3": RoomState()},
+        )
+        register_ws_commands(hass)
+        ws_handlers = hass.data[WS_DOMAIN]
+        mutation_cases: tuple[tuple[str, dict[str, Any]], ...] = (
+            (
+                WS_TYPE_SET_UNIT_SETTINGS,
+                {"unit": "slave_2", "settings": {"keypad_low_airflow": 20}},
+            ),
+            (WS_TYPE_SYNC_DEVICE_SETTINGS, {"include_schedule": False}),
+            (
+                WS_TYPE_COPY_DEVICE_SETTINGS,
+                {"source_unit": "slave_2", "target_units": ["slave_3"]},
+            ),
+            (WS_TYPE_REFRESH_SCHEDULE, {"unit": "slave_2"}),
+            (
+                WS_TYPE_SAVE_SCHEDULE_POINT,
+                {"unit": "slave_2", "days": [0], "hour": 7, "minute": 0, "mode": "low"},
+            ),
+            (WS_TYPE_DELETE_SCHEDULE_POINT, {"unit": "slave_2", "slot": 0}),
+            (WS_TYPE_CLEAR_SCHEDULE, {"unit": "slave_2"}),
+            (WS_TYPE_COPY_SCHEDULE, {"source_unit": "slave_2", "target_units": ["slave_3"]}),
+        )
+
+        for cmd_type, payload in mutation_cases:
+            handler, schema = ws_handlers[cmd_type]
+            for blocked_user in (SimpleNamespace(is_admin=False), None):
+                conn = FakeWsConnection(user=blocked_user)
+                with pytest.raises(Unauthorized):
+                    handler(hass, conn, schema({"id": 1, "type": cmd_type, **payload}))
+                assert conn.results == []
+
+            spoofed_conn = FakeWsConnection(user=SimpleNamespace(is_admin="yes"))
+            handler(hass, spoofed_conn, schema({"id": 2, "type": cmd_type, **payload}))
+            await hass.async_block_till_done()
+            assert spoofed_conn.results == []
+            assert spoofed_conn.errors == [(2, "unauthorized", "Unauthorized")]
 
     async def test_self_test_ws_commands_require_admin_and_fail_closed(
         self, hass: HomeAssistant

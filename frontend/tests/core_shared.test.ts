@@ -45,6 +45,7 @@ import {
   resolveTemperatureUnit,
 } from "../src/shared/format.ts";
 import { type TimerHandle, unrefTimer } from "../src/shared/timer.ts";
+import { DEVICE_CONFIG_SELECT_UNIT_EVENT, WS_COMMANDS } from "../src/shared/ws_commands.ts";
 import { dismissFallbackToast, showToast } from "../src/toast.ts";
 import type { HomeAssistant } from "../src/types.ts";
 import type { HomeAssistantShellEl } from "./helpers/core.ts";
@@ -298,6 +299,11 @@ describe("format & shared utilities", () => {
     expect(resolveNavigationPath("", "room-slave-2")).toBe("/room-slave-2");
     expect(resolveNavigationPath("/a/b", "/abs/path")).toBe("/abs/path");
     expect(resolveNavigationPath("/a/b", "  ")).toBe("/a/b");
+
+    expect(DEVICE_CONFIG_SELECT_UNIT_EVENT).toBe("meltem-device-config-select-unit");
+    expect(Object.values(WS_COMMANDS).every((cmd) => cmd.startsWith("meltem_ventilation/"))).toBe(
+      true,
+    );
     expect(resolveNavigationPath("/a/b", "///abs/path")).toBe("/a/b");
 
     const nav = captureEvents<{ replace: boolean }>(window, "location-changed");

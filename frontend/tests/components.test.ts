@@ -126,6 +126,7 @@ type SliderMountProps = Partial<
     | "label"
     | "description"
     | "unitLabel"
+    | "language"
     | "showTicks"
   >
 >;
@@ -968,6 +969,40 @@ describe("<mv-airflow-slider>", () => {
     expect(slider.shadowRoot?.querySelector(".mv-handle.is-at-min")).not.toBeNull();
     expect(slider.shadowRoot?.querySelector(".mv-fill.is-at-max")).toBeNull();
 
+    // Non-zero lower bound (lo > 0) keeps the 16px colored fill floor at active === lo
+    // instead of applying zero-width muted .is-at-min styling.
+    slider.min = 10;
+    slider.max = 100;
+    slider.value = 10;
+    await settle(slider);
+    expect(slider.shadowRoot?.querySelector(".mv-fill.is-at-min")).toBeNull();
+    expect(slider.shadowRoot?.querySelector(".mv-handle.is-at-min")).toBeNull();
+
+    // Drag bubble formats English percentages tightly ("60%"), German percentages with NBSP ("60\u00a0%"),
+    // and non-percent units with NBSP ("60\u00a0m³/h").
+    slider.min = 0;
+    slider.max = 100;
+    slider.unitLabel = "%";
+    slider.language = "en";
+    await settle(slider);
+    input.value = "60";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await settle(slider);
+    expect(slider.shadowRoot?.querySelector(".mv-drag-bubble span")?.textContent).toBe("60%");
+
+    slider.language = "de";
+    await settle(slider);
+    expect(slider.shadowRoot?.querySelector(".mv-drag-bubble span")?.textContent).toBe("60\u00a0%");
+
+    slider.unitLabel = "m³/h";
+    await settle(slider);
+    expect(slider.shadowRoot?.querySelector(".mv-drag-bubble span")?.textContent).toBe(
+      "60\u00a0m³/h",
+    );
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle(slider);
+
+    slider.max = 97;
     slider.value = 97;
     await settle(slider);
     expect(slider.shadowRoot?.querySelector(".mv-handle.is-at-min")).toBeNull();
