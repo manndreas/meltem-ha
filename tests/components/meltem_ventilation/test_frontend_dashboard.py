@@ -61,9 +61,9 @@ _ALLOWED_CARD_KEYS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
         },
         "custom:meltem-climate-matrix-card": _COMMON_CARD_KEYS | {"room_navigation_enabled"},
         "custom:meltem-unit-settings-card": _COMMON_CARD_KEYS
-        | {"unit", "show_profile_badge", "show_unit_badge", "sync_selected_unit"},
+        | {"unit", "entry_id", "show_profile_badge", "show_unit_badge", "sync_selected_unit"},
         "custom:meltem-schedule-card": _COMMON_CARD_KEYS
-        | {"unit", "show_profile_badge", "show_unit_badge", "sync_selected_unit"},
+        | {"unit", "entry_id", "show_profile_badge", "show_unit_badge", "sync_selected_unit"},
         "custom:meltem-device-config-hub-card": _COMMON_CARD_KEYS
         | {"entry_id", "room_navigation_enabled"},
         "custom:meltem-filter-maintenance-card": _COMMON_CARD_KEYS | {"room_navigation_enabled"},
@@ -1422,8 +1422,10 @@ class TestDashboardLayouts:
             DEVICE_CONFIG_VIEW_PATH,
         ]
         assert gw2_dash["views"][0]["sections"][0]["cards"][0]["unit"] == "gw2_office"
-        # Multi-entry setups pin entry_id on the Device Config Hub card so it stays scoped.
+        # Multi-entry setups pin entry_id on Hub, Unit Settings, and Schedule cards so all 3 stay scoped.
         assert gw2_dash["views"][2]["sections"][0]["cards"][0]["entry_id"] == entry2.entry_id
+        assert gw2_dash["views"][2]["sections"][1]["cards"][0]["entry_id"] == entry2.entry_id
+        assert gw2_dash["views"][2]["sections"][2]["cards"][0]["entry_id"] == entry2.entry_id
 
         # Unknown entry_id falls back cleanly to empty responses without leaking entry 1.
         missing_dash = build_dashboard_config(hass, entry_id="missing-entry", language="en")

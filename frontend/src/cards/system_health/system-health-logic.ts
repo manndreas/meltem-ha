@@ -7,6 +7,7 @@ import {
   SYSTEM_HEALTH_CARD_I18N,
   type SystemHealthCardI18nKey,
 } from "../../generated/i18n/system_health.ts";
+import { UNIT_SETTINGS_CARD_I18N } from "../../generated/i18n/unit_settings.ts";
 import type {
   ConnectionKind,
   SelfTestStepKey,
@@ -18,11 +19,12 @@ import type {
   SystemHealthUnitPayload,
   WriteStatusKind,
 } from "../../generated/ws_types.ts";
-import { formatDateTime, formatInteger } from "../../shared/format.ts";
+import { formatDateTime, formatInteger, ownGet } from "../../shared/format.ts";
 import type { IconBadgeTone } from "../chrome.ts";
 import {
   computeWriteStatusBadge,
   isTerminalWriteIssue,
+  normalizeCardLocale,
   resolveCardLabels,
   tCard,
 } from "../shared.ts";
@@ -490,8 +492,10 @@ export function formatWriteKeyLabel(writeKey: string, lang: string | null | unde
   if (writeKey.startsWith(_DEVICE_SETTING_PREFIX)) {
     const rawKey = writeKey.slice(_DEVICE_SETTING_PREFIX.length).trim();
     if (!rawKey) return writeKey;
+    const catalog = UNIT_SETTINGS_CARD_I18N[normalizeCardLocale(lang)];
+    const friendly = ownGet(catalog, `field_${rawKey}`) ?? rawKey;
     return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "write_device_setting", {
-      key: rawKey,
+      key: friendly,
     });
   }
   return writeKey;

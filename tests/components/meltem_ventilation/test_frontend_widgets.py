@@ -3469,6 +3469,8 @@ class TestDeviceConfigAndScheduleWidgets:
         assert sched["time_program_active"] is True
         hub = build_device_config_hub_response(hass, language="en", is_admin=True)
         assert hub["units"][0]["time_program_active"] is True
+        assert hub["units"][0]["entity_id"] == "fan.living"
+        assert hub["units"][1]["entity_id"] == "fan.bath"
 
         # RoomOverviewPayload exposes preset values without tags_synced_at (Blake2b hygiene).
         room_payload = build_room_overview_response(hass, unit="slave_2", language="en")

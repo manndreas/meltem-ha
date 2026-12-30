@@ -974,6 +974,7 @@ export function makeDeviceConfigHubUnit(
     profile_label: "M-WRG-II (-FC)",
     available: true,
     room_path: roomNavPath(overrides.key),
+    entity_id: `fan.${overrides.key}_supply_air`,
     low_airflow: 10,
     medium_airflow: 30,
     high_airflow: 60,

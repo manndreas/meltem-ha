@@ -573,8 +573,9 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     callService.mockClear();
     const schedBtn = queryButton(card, ".mv-schedule-chip");
     expect(schedBtn.getAttribute("aria-pressed")).toBe("false");
-    expect(schedBtn.getAttribute("aria-label")).toContain("Schedule off");
-    expect(schedBtn.getAttribute("aria-label")).toContain("Toggle weekly schedule");
+    expect(schedBtn.getAttribute("aria-label")).toBe("Weekly schedule");
+    expect(schedBtn.querySelector(".mv-schedule-label")?.textContent).toBe("Schedule off");
+    expect(schedBtn.querySelector(".mv-schedule-label")?.getAttribute("aria-hidden")).toBe("true");
     expect(schedBtn.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:calendar-clock");
     expect(schedBtn.classList.contains("is-muted")).toBe(true);
 
@@ -631,7 +632,8 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     const activeSched = queryButton(card, ".mv-schedule-chip");
     expect(activeSched.getAttribute("aria-pressed")).toBe("true");
     expect(activeSched.classList.contains("is-active")).toBe(true);
-    expect(activeSched.getAttribute("aria-label")).toContain("Schedule on");
+    expect(activeSched.getAttribute("aria-label")).toBe("Weekly schedule");
+    expect(activeSched.querySelector(".mv-schedule-label")?.textContent).toBe("Schedule on");
 
     activeSched.click();
     await settle(card);

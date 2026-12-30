@@ -209,6 +209,7 @@ def _climate_chart_card_config(
 def _unit_settings_card_config(
     room: RoomConfig,
     *,
+    entry_id: str | None = None,
     show_profile_badge: bool = True,
     show_unit_badge: bool = True,
     sync_selected_unit: bool = False,
@@ -216,6 +217,7 @@ def _unit_settings_card_config(
     return _custom_card(
         _CARD_UNIT_SETTINGS,
         unit=room.key,
+        entry_id=entry_id,
         show_profile_badge=False if not show_profile_badge else None,
         show_unit_badge=False if not show_unit_badge else None,
         sync_selected_unit=True if sync_selected_unit else None,
@@ -225,12 +227,14 @@ def _unit_settings_card_config(
 def _schedule_card_config(
     room: RoomConfig,
     *,
+    entry_id: str | None = None,
     show_unit_badge: bool = True,
     sync_selected_unit: bool = False,
 ) -> dict[str, Any]:
     return _custom_card(
         _CARD_SCHEDULE,
         unit=room.key,
+        entry_id=entry_id,
         show_unit_badge=False if not show_unit_badge else None,
         sync_selected_unit=True if sync_selected_unit else None,
     )
@@ -614,12 +618,14 @@ def _device_config_view(
             _grid_section(
                 _unit_settings_card_config(
                     first_room,
+                    entry_id=hub_entry_id,
                     sync_selected_unit=True,
                 )
             ),
             _grid_section(
                 _schedule_card_config(
                     first_room,
+                    entry_id=hub_entry_id,
                     sync_selected_unit=True,
                 )
             ),

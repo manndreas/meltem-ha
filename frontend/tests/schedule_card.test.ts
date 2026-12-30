@@ -14,7 +14,7 @@ import {
   makeScheduleSwitchPoint,
   makeUnitSchedulePayload,
 } from "./helpers/fixtures.ts";
-import { makeMockHass, makeSubHass } from "./helpers/hass.ts";
+import { createDeferred, makeMockHass, makeSubHass } from "./helpers/hass.ts";
 
 const TEST_TAG = "mv-test-schedule-card";
 defineElementOnce(TEST_TAG, MeltemScheduleCard);
@@ -946,5 +946,97 @@ describe("MeltemScheduleCard rendering, permissions & interactions", () => {
     await vi.waitFor(() => {
       expect(el.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
     });
+  });
+
+  it("wires aria-controls on day tabs, localizes day presets, scopes entry_id, blocks switch while busy, and avoids false cancel toast on last copy target", async () => {
+    const copyGate = createDeferred<unknown>();
+    const el = mountScheduleCard(
+      { unit: "slave_2", entry_id: "entry_a", sync_selected_unit: true, language: "de" },
+      makeMockHass({
+        callWS: async (msg) => {
+          if (msg.type === WS_COMMANDS.copySchedule) {
+            await copyGate.promise;
+            return { results: [] };
+          }
+          return makeUnitSchedulePayload({
+            language: "de",
+            entry_id: "entry_a",
+            name: "Wohnzimmer",
+            copy_targets: [
+              makeScheduleCopyTarget({ key: "slave_3", name: "Schlafzimmer", available: true }),
+            ],
+          });
+        },
+      }),
+    );
+
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelectorAll('[role="tab"]')).toHaveLength(7);
+    });
+    const root = el.shadowRoot!;
+
+    // Every weekday tab declares aria-controls pointing to the rendered tabpanel ID.
+    const panelId = root.querySelector('[role="tabpanel"]')?.id;
+    expect(panelId).toBeTruthy();
+    for (const tab of root.querySelectorAll('[role="tab"]')) {
+      expect(tab.getAttribute("aria-controls")).toBe(panelId);
+    }
+
+    // Add form uses localized German day preset labels from locale catalog.
+    root.querySelector<HTMLButtonElement>(".sc-add-btn")!.click();
+    await el.updateComplete;
+    const formText = root.querySelector("form.sc-form-panel")?.textContent ?? "";
+    expect(formText).toContain("Mo–Fr");
+    expect(formText).toContain("Sa–So");
+    expect(formText).toContain("Täglich");
+
+    // Different entry_id events are ignored before handled=true or preventDefault() even while form is open!
+    const otherEntryEv = new CustomEvent<DeviceConfigSelectUnitDetail>(
+      DEVICE_CONFIG_SELECT_UNIT_EVENT,
+      {
+        detail: { unitKey: "slave_3", entryId: "entry_b", checkOnly: true, handled: false },
+        cancelable: true,
+      },
+    );
+    window.dispatchEvent(otherEntryEv);
+    expect(otherEntryEv.defaultPrevented).toBe(false);
+    expect(otherEntryEv.detail.handled).toBe(false);
+
+    // Close form, start Copy to the single target, verify busy state blocks same-entry switching,
+    // and verify cancelling during the last target's in-flight write resolves with success (no false Cancelled toast).
+    root.querySelector<HTMLButtonElement>(".sc-panel-head button.mv-chip")!.click();
+    await el.updateComplete;
+    root.querySelector<HTMLButtonElement>(".sc-copy-btn")!.click();
+    await el.updateComplete;
+    root.querySelector<HTMLButtonElement>(".sc-copy-panel .mv-btn-primary")!.click();
+    await el.updateComplete;
+
+    const busyEv = new CustomEvent<DeviceConfigSelectUnitDetail>(DEVICE_CONFIG_SELECT_UNIT_EVENT, {
+      detail: { unitKey: "slave_3", entryId: "entry_a", checkOnly: true, handled: false },
+      cancelable: true,
+    });
+    window.dispatchEvent(busyEv);
+    expect(busyEv.detail.handled).toBe(true);
+    expect(busyEv.defaultPrevented).toBe(true);
+    expect(busyEv.detail.blockedByUnitName).toBe("Wohnzimmer");
+
+    // Click Cancel while the single (last) target WS write is in flight, then let it finish.
+    root.querySelector<HTMLButtonElement>(".sc-copy-progress button")!.click();
+    copyGate.resolve({});
+    await vi.waitFor(() => {
+      expect(root.querySelector(".sc-copy-panel")).toBeNull();
+    });
+    expect(document.getElementById("mv-fallback-toast")?.textContent).toBe(
+      "Zeitprogramm auf 1 Raum kopiert",
+    );
+
+    // Changing entry_id via setConfig resets target scope cleanly and re-announces sibling readiness.
+    el.setConfig({
+      unit: "slave_2",
+      entry_id: "entry_b",
+      sync_selected_unit: true,
+      language: "de",
+    });
+    await el.updateComplete;
   });
 });

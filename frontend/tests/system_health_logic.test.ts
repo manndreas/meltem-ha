@@ -493,10 +493,17 @@ describe("system-health-logic pure helpers", () => {
     expect(formatWriteKeyLabel("time_program", "en")).toBe("Weekly schedule");
     expect(formatWriteKeyLabel("time_program", "de")).toBe("Wochenzeitprogramm");
     expect(formatWriteKeyLabel("device_setting:intensive_airflow", "en")).toBe(
-      "Device setting (intensive_airflow)",
+      "Device setting (Intensive airflow)",
     );
     expect(formatWriteKeyLabel("device_setting:standby_pause_time", "de")).toBe(
-      "Geräteeinstellung (standby_pause_time)",
+      "Geräteeinstellung (Pausenzeit)",
+    );
+    expect(formatWriteKeyLabel("device_setting:unknown_setting", "en")).toBe(
+      "Device setting (unknown_setting)",
+    );
+    expect(formatWriteKeyLabel("device_setting:toString", "en")).toBe("Device setting (toString)");
+    expect(formatWriteKeyLabel("device_setting:__proto__", "de")).toBe(
+      "Geräteeinstellung (__proto__)",
     );
     expect(formatWriteKeyLabel("control_setting:humidity_starting_point", "en")).toBe(
       "Setting (Humidity starting point)",

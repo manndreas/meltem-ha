@@ -706,9 +706,14 @@ def build_device_config_hub_response(
         }
 
     rooms = coordinator.rooms
+    entity_index = resolve_entry_entity_index(
+        hass, coordinator.entry_id, (room.key for room in rooms)
+    )
     rows_with_sigs: list[tuple[DeviceConfigHubUnitPayload, Mapping[str, Hashable | None]]] = []
 
     for room in rooms:
+        room_entities = entity_index.units.get(room.key, {})
+        entity_id = room_entities.get("supply_level") or room_entities.get("extract_level")
         available = coordinator.last_update_success and coordinator.room_available(room.key)
         low = _cached_int_setting(coordinator, room.key, "keypad_low_airflow")
         med = _cached_int_setting(coordinator, room.key, "keypad_medium_airflow")
@@ -739,6 +744,7 @@ def build_device_config_hub_response(
             "profile_label": profile_label(room.profile),
             "available": available,
             "room_path": room_view_path(room.key, rooms=rooms, slave=room.slave),
+            "entity_id": entity_id,
             "low_airflow": low,
             "medium_airflow": med,
             "high_airflow": high,

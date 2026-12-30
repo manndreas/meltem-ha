@@ -58,6 +58,7 @@ export type ScheduleSegmentTone =
 export interface ScheduleCardConfig extends WidgetCardBaseConfig {
   readonly unit?: string;
   readonly entity?: string;
+  readonly entry_id?: string;
   readonly show_header?: boolean;
   readonly show_unit_badge?: boolean;
   readonly show_profile_badge?: boolean;

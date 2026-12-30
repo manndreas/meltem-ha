@@ -970,5 +970,204 @@ describe("MeltemUnitSettingsCard editing, WS batch save, refresh, copy & sibling
     );
     window.dispatchEvent(blockedEv);
     expect(blockedEv.defaultPrevented).toBe(true);
+    expect(blockedEv.detail.blockedByUnitName).toBe("Living room");
+  });
+
+  it("clears dirty/invalid child VOC drafts when toggling two_sensor_voc_enabled off and saves only the toggle", async () => {
+    const vocPayload = makeRichSettings();
+    vocPayload.device_switches.two_sensor_voc_enabled = makeSwitchSettingField({
+      key: "two_sensor_voc_enabled",
+      entity_id: "switch.living_voc_enabled",
+      value: true,
+    });
+    vocPayload.device_settings.two_sensor_voc_min_supply_airflow = makeSettingField({
+      key: "two_sensor_voc_min_supply_airflow",
+      entity_id: "number.living_voc_min",
+      value: 20,
+      min_value: 0,
+      max_value: 100,
+      step: 1,
+      unit: "m³/h",
+    });
+    vocPayload.device_settings.two_sensor_voc_delay = makeSettingField({
+      key: "two_sensor_voc_delay",
+      entity_id: "number.living_voc_delay",
+      value: 10,
+      min_value: 0,
+      max_value: 120,
+      step: 1,
+      unit: "min",
+    });
+
+    const savedBatches: Array<Record<string, unknown>> = [];
+    const callWS = mockCallWS(async (msg) => {
+      if (msg.type === WS_COMMANDS.setUnitSettings) {
+        savedBatches.push(msg.settings as Record<string, unknown>);
+        return { unit_key: "slave_2", applied: msg.settings };
+      }
+      return vocPayload;
+    });
+
+    const el = mountSettingsCard(
+      { unit: "slave_2", language: "en", default_expand_curves: true },
+      makeMockHass({ callWS }),
+    );
+    await vi.waitFor(() => {
+      expect(
+        el.shadowRoot?.querySelector('[data-field-key="two_sensor_voc_threshold"]'),
+      ).not.toBeNull();
+    });
+
+    // Enter an out-of-range / invalid raw value on VOC threshold and a dirty value on VOC delay.
+    const vocThreshInput = requireEl<HTMLInputElement>(
+      el,
+      '[data-field-key="two_sensor_voc_threshold"] input.us-num-input',
+    );
+    const vocDelayInput = requireEl<HTMLInputElement>(
+      el,
+      '[data-field-key="two_sensor_voc_delay"] input.us-num-input',
+    );
+    await typeInput(el, vocThreshInput, "99999");
+    await commitInput(el, vocDelayInput, "30");
+    expect(getSaveBtn(el).disabled).toBe(true);
+
+    // Toggling two_sensor_voc_enabled off clears all child VOC drafts/invalid states and immediately enables Save.
+    requireEl<HTMLButtonElement>(
+      el,
+      '[data-field-key="two_sensor_voc_enabled"] button[role="switch"]',
+    ).click();
+    await el.updateComplete;
+    expect(getSaveBtn(el).disabled).toBe(false);
+
+    getSaveBtn(el).click();
+    await vi.waitFor(() => {
+      expect(savedBatches).toHaveLength(1);
+    });
+    expect(savedBatches[0]).toEqual({ two_sensor_voc_enabled: false });
+  });
+
+  it("treats lone '.' or ',' on decimal steppers as incomplete edits without premature error alerts and blocks switching while saving or copying", async () => {
+    const saveGate = createDeferred<unknown>();
+    const copyGate = createDeferred<unknown>();
+    const callWS = mockCallWS(async (msg) => {
+      if (msg.type === WS_COMMANDS.setUnitSettings) {
+        await saveGate.promise;
+        return { unit_key: "slave_2", applied: msg.settings };
+      }
+      if (msg.type === WS_COMMANDS.copyDeviceSettings) {
+        await copyGate.promise;
+        return { source_unit: "slave_2", results: [] };
+      }
+      return makeRichSettings();
+    });
+
+    const el = mountSettingsCard(
+      { unit: "slave_2", entry_id: "entry_a", language: "en", sync_selected_unit: true },
+      makeMockHass({ callWS }),
+    );
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector('[data-section="programs"]')).not.toBeNull();
+    });
+
+    // Expand Programs and make one dirty change so the Save bar is visible.
+    getSectionBtn(el, "programs").click();
+    await el.updateComplete;
+    const minTempInput = requireEl<HTMLInputElement>(
+      el,
+      '[data-field-key="temperature_program_min_supply_temp"] input.us-num-input',
+    );
+    const maxTempInput = requireEl<HTMLInputElement>(
+      el,
+      '[data-field-key="temperature_program_max_supply_temp"] input.us-num-input',
+    );
+    await commitInput(el, maxTempInput, "29.5");
+    expect(getSaveBtn(el).disabled).toBe(false);
+
+    // Typing a lone "." or "," keeps Save disabled without setting aria-invalid or flashing validation alert.
+    await typeInput(el, minTempInput, ".");
+    expect(minTempInput.getAttribute("aria-invalid")).toBeNull();
+    expect(getValidationAlert(el).classList.contains("is-empty")).toBe(true);
+    expect(getSaveBtn(el).disabled).toBe(true);
+
+    await typeInput(el, minTempInput, ",");
+    expect(minTempInput.getAttribute("aria-invalid")).toBeNull();
+    expect(getSaveBtn(el).disabled).toBe(true);
+
+    // Completing the decimal re-enables Save.
+    await typeInput(el, minTempInput, ",5");
+    expect(minTempInput.getAttribute("aria-invalid")).toBeNull();
+    expect(getSaveBtn(el).disabled).toBe(false);
+
+    // Non-numeric text immediately flags invalid.
+    await typeInput(el, minTempInput, ".x");
+    expect(minTempInput.getAttribute("aria-invalid")).toBe("true");
+    expect(getSaveBtn(el).disabled).toBe(true);
+
+    // Blur restores formatted value and clears invalid state.
+    minTempInput.dispatchEvent(new Event("blur", { bubbles: true }));
+    await el.updateComplete;
+    expect(minTempInput.getAttribute("aria-invalid")).toBeNull();
+    expect(getSaveBtn(el).disabled).toBe(false);
+
+    // Different entry_id events are ignored before setting handled=true or preventing default.
+    const otherEntryEv = new CustomEvent<DeviceConfigSelectUnitDetail>(
+      DEVICE_CONFIG_SELECT_UNIT_EVENT,
+      {
+        detail: { unitKey: "slave_3", entryId: "entry_b", handled: false },
+        cancelable: true,
+      },
+    );
+    window.dispatchEvent(otherEntryEv);
+    expect(otherEntryEv.defaultPrevented).toBe(false);
+    expect(otherEntryEv.detail.handled).toBe(false);
+
+    // Active save blocks same-entry sibling switching.
+    getSaveBtn(el).click();
+    await el.updateComplete;
+    const duringSaveEv = new CustomEvent<DeviceConfigSelectUnitDetail>(
+      DEVICE_CONFIG_SELECT_UNIT_EVENT,
+      {
+        detail: { unitKey: "slave_3", entryId: "entry_a", checkOnly: true, handled: false },
+        cancelable: true,
+      },
+    );
+    window.dispatchEvent(duringSaveEv);
+    expect(duringSaveEv.detail.handled).toBe(true);
+    expect(duringSaveEv.defaultPrevented).toBe(true);
+    expect(duringSaveEv.detail.blockedByUnitName).toBe("Living room");
+    saveGate.resolve({});
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+    });
+
+    // Active copy also blocks same-entry sibling switching.
+    requireEl<HTMLButtonElement>(el, '[data-action="copy"]').click();
+    await el.updateComplete;
+    requireEl<HTMLButtonElement>(el, '[data-copy-target="slave_3"]').click();
+    await el.updateComplete;
+    requireEl<HTMLButtonElement>(el, "[data-copy-apply]").click();
+    await el.updateComplete;
+    const duringCopyEv = new CustomEvent<DeviceConfigSelectUnitDetail>(
+      DEVICE_CONFIG_SELECT_UNIT_EVENT,
+      {
+        detail: { unitKey: "slave_3", entryId: "entry_a", checkOnly: true, handled: false },
+        cancelable: true,
+      },
+    );
+    window.dispatchEvent(duringCopyEv);
+    expect(duringCopyEv.defaultPrevented).toBe(true);
+    copyGate.resolve({});
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".us-copy-panel")).toBeNull();
+    });
+
+    // Changing entry_id via setConfig resets target scope cleanly and re-announces sibling readiness.
+    el.setConfig({
+      unit: "slave_2",
+      entry_id: "entry_b",
+      language: "en",
+      sync_selected_unit: true,
+    });
+    await el.updateComplete;
   });
 });

@@ -1312,7 +1312,8 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     } = view;
     if (!timeProgramEntity) return nothing;
     const label = isTimeProgramActive ? room.schedule_chip_on : room.schedule_chip_off;
-    const ariaLabel = `${label} — ${room.schedule_toggle_aria}`;
+    const ariaLabel = room.schedule_toggle_aria;
+    const title = `${label} — ${room.schedule_toggle_aria}`;
     const pendingCls = isTimeProgramPending
       ? ` mv-pending-pulse${this._animVis.paused ? " is-paused" : ""}`
       : "";
@@ -1323,7 +1324,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         class="mv-chip mv-schedule-chip ${stateCls}${pendingCls}"
         aria-pressed=${isTimeProgramActive ? "true" : "false"}
         aria-label=${ariaLabel}
-        title=${ariaLabel}
+        title=${title}
         ?disabled=${controlsDisabled}
         @click=${() => void this._onToggleTimeProgram(data)}
       >
@@ -1332,7 +1333,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
           aria-hidden="true"
         ></ha-icon>
         <span class="mv-schedule-dot" aria-hidden="true"></span>
-        <span class="mv-schedule-label">${label}</span>
+        <span class="mv-schedule-label" aria-hidden="true">${label}</span>
       </button>
     `;
   }

@@ -42,6 +42,7 @@ import {
 import { unrefTimer } from "../../shared/timer.ts";
 import {
   DEVICE_CONFIG_SELECT_UNIT_EVENT,
+  DEVICE_CONFIG_SIBLING_READY_EVENT,
   type DeviceConfigSelectUnitDetail,
   WS_COMMANDS,
 } from "../../shared/ws_commands.ts";
@@ -125,6 +126,7 @@ import {
   TEMPERATURE_PROGRAM_KEYS,
   type UnitSettingsCardConfig,
   type UnitSettingsSectionId,
+  VOC_NUMBER_KEYS,
   validateSettingDrafts,
   visibleSectionIds,
 } from "./unit-settings-logic.ts";
@@ -375,13 +377,19 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const detail = ev.detail as Partial<DeviceConfigSelectUnitDetail> | null | undefined;
     const nextUnitKey = cleanConfigString(detail?.unitKey);
     if (!nextUnitKey) return;
+    const nextEntryId = cleanConfigString(detail?.entryId) ?? null;
+    const ownEntryId =
+      this._config.entry_id ?? this._syncedEntryId ?? this._widget.data?.entry_id ?? null;
+    if (nextEntryId !== null && ownEntryId !== null && nextEntryId !== ownEntryId) {
+      return;
+    }
     if (detail) {
       detail.handled = true;
     }
-    const nextEntryId = cleanConfigString(detail?.entryId) ?? null;
     const currentUnitKey =
       this._syncedUnitKey ?? this._widget.data?.unit_key ?? this._config.unit ?? null;
-    const currentEntryId = this._syncedEntryId ?? this._widget.data?.entry_id ?? null;
+    const currentEntryId =
+      this._syncedEntryId ?? this._config.entry_id ?? this._widget.data?.entry_id ?? null;
     if (
       nextUnitKey === currentUnitKey &&
       (nextEntryId === null || nextEntryId === currentEntryId)
@@ -389,8 +397,14 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       return;
     }
 
-    const hasDirty = this._hasUnsavedDrafts();
-    if (hasDirty && detail?.force !== true) {
+    const isBlocked = this._hasUnsavedDrafts() || this._copying || this._saving;
+    if (isBlocked && detail?.force !== true) {
+      if (detail) {
+        detail.blockedByUnitName ??=
+          cleanConfigString(this._widget.data?.name) ??
+          cleanConfigString(currentUnitKey) ??
+          undefined;
+      }
       ev.preventDefault();
       return;
     }
@@ -404,8 +418,16 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     this._widget.resetForConfig(true);
   };
 
+  private _hasIncompleteRawEdit(): boolean {
+    for (const raw of Object.values(this._editingRaw)) {
+      const trimmed = raw.trim();
+      if (trimmed === "." || trimmed === ",") return true;
+    }
+    return false;
+  }
+
   private _hasUnsavedDrafts(): boolean {
-    if (this._invalidRawKeys.size > 0) return true;
+    if (this._invalidRawKeys.size > 0 || this._hasIncompleteRawEdit()) return true;
     const data = this._widget.data;
     return data?.found
       ? computeDirtyKeys(data, this._drafts, this._appliedValues()).length > 0
@@ -418,9 +440,11 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     if (shouldAttach && !this._selectListenerAttached) {
       win.addEventListener(DEVICE_CONFIG_SELECT_UNIT_EVENT, this._onSelectUnitEvent);
       this._selectListenerAttached = true;
+      win.dispatchEvent(new CustomEvent(DEVICE_CONFIG_SIBLING_READY_EVENT));
     } else if (!shouldAttach && this._selectListenerAttached) {
       win.removeEventListener(DEVICE_CONFIG_SELECT_UNIT_EVENT, this._onSelectUnitEvent);
       this._selectListenerAttached = false;
+      win.dispatchEvent(new CustomEvent(DEVICE_CONFIG_SIBLING_READY_EVENT));
     }
   }
 
@@ -599,6 +623,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       type: cleanConfigString(raw.type),
       unit: normalizeTargetRef(raw.unit),
       entity: normalizeTargetRef(raw.entity),
+      entry_id: cleanConfigString(raw.entry_id),
       show_header: cleanOptionalBoolean(raw.show_header),
       show_unit_badge: cleanOptionalBoolean(raw.show_unit_badge),
       show_profile_badge: cleanOptionalBoolean(raw.show_profile_badge),
@@ -613,7 +638,11 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     nextConfig: UnitSettingsCardConfig,
     hadConfig: boolean,
   ): ConfigResetAction {
-    if (prevConfig.unit !== nextConfig.unit || prevConfig.entity !== nextConfig.entity) {
+    if (
+      prevConfig.unit !== nextConfig.unit ||
+      prevConfig.entity !== nextConfig.entity ||
+      prevConfig.entry_id !== nextConfig.entry_id
+    ) {
       return "clear";
     }
     return super._configResetAction(prevConfig, nextConfig, hadConfig);
@@ -624,7 +653,9 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     nextConfig: UnitSettingsCardConfig,
   ): void {
     const targetChanged =
-      prevConfig.unit !== nextConfig.unit || prevConfig.entity !== nextConfig.entity;
+      prevConfig.unit !== nextConfig.unit ||
+      prevConfig.entity !== nextConfig.entity ||
+      prevConfig.entry_id !== nextConfig.entry_id;
     const nextDefault = Boolean(nextConfig.default_expand_curves);
     if (targetChanged) {
       this._syncedUnitKey = null;
@@ -635,14 +666,24 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       this._expandedSections = this._defaultExpandedSections(nextDefault);
       this._lastDefaultExpandCurves = nextDefault;
     }
+    const wasAttached = this._selectListenerAttached;
     this._syncSelectUnitListener();
+    if (
+      wasAttached &&
+      this._selectListenerAttached &&
+      prevConfig.entry_id !== nextConfig.entry_id
+    ) {
+      const win = this.ownerDocument?.defaultView ?? window;
+      win.dispatchEvent(new CustomEvent(DEVICE_CONFIG_SIBLING_READY_EVENT));
+    }
   }
 
   protected override _wsParams(): Record<string, unknown> {
     const params = super._wsParams();
+    const entryId = this._syncedEntryId ?? this._config.entry_id;
+    if (entryId) params.entry_id = entryId;
     if (this._config.sync_selected_unit === true && this._syncedUnitKey) {
       params.unit = this._syncedUnitKey;
-      if (this._syncedEntryId) params.entry_id = this._syncedEntryId;
       return params;
     }
     if (this._config.unit) params.unit = this._config.unit;
@@ -807,7 +848,23 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
 
   private _onSwitchToggle(field: SwitchSettingFieldPayload): void {
     const current = effectiveSwitchValue(field, this._drafts, this._appliedValues());
-    this._setDraftValue(field.key, field.value, !(current ?? false));
+    const nextValue = !(current ?? false);
+    this._setDraftValue(field.key, field.value, nextValue);
+    if (field.key === "two_sensor_voc_enabled" && !nextValue) {
+      const nextDrafts = { ...this._drafts };
+      let draftsChanged = false;
+      for (const vocKey of VOC_NUMBER_KEYS) {
+        this._clearEditingKey(vocKey);
+        this._sliderPreDrag.delete(vocKey);
+        if (Object.hasOwn(nextDrafts, vocKey)) {
+          delete nextDrafts[vocKey];
+          draftsChanged = true;
+        }
+      }
+      if (draftsChanged) {
+        this._drafts = nextDrafts;
+      }
+    }
   }
 
   private _formatInputValue(field: SettingFieldPayload, value: number | null): string {
@@ -839,6 +896,11 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       return;
     }
     if (trimmed === "") {
+      this._setInvalidRawKey(field.key, false);
+      this._restorePreEditDraft(field.key);
+      return;
+    }
+    if (isDecimalSettingField(field) && (trimmed === "." || trimmed === ",")) {
       this._setInvalidRawKey(field.key, false);
       this._restorePreEditDraft(field.key);
       return;
@@ -1056,7 +1118,14 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   private async _saveChanges(): Promise<void> {
     const hass = this._widget.hass;
     const data = this._widget.data;
-    if (!hass || !data?.found || !data.unit_key || this._saving || this._invalidRawKeys.size > 0) {
+    if (
+      !hass ||
+      !data?.found ||
+      !data.unit_key ||
+      this._saving ||
+      this._invalidRawKeys.size > 0 ||
+      this._hasIncompleteRawEdit()
+    ) {
       return;
     }
 
@@ -2718,6 +2787,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       resolvedData.can_manage &&
       dirtyKeys.length > 0 &&
       issues.length === 0 &&
+      !this._hasIncompleteRawEdit() &&
       dirtyKeys.every((key) => {
         const nf = findField(resolvedData, key);
         if (nf) return isSettingFieldWritable(resolvedData, nf, this._drafts, applied);

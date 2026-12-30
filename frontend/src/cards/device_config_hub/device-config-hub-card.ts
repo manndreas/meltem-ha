@@ -30,6 +30,7 @@ import type {
 import { formatInteger } from "../../shared/format.ts";
 import {
   DEVICE_CONFIG_SELECT_UNIT_EVENT,
+  DEVICE_CONFIG_SIBLING_READY_EVENT,
   type DeviceConfigSelectUnitDetail,
   WS_COMMANDS,
 } from "../../shared/ws_commands.ts";
@@ -61,6 +62,7 @@ import {
 import { cardMeta } from "../meta.ts";
 import {
   canNavigateRoom,
+  dispatchMoreInfo,
   focusShadowElement,
   navigateToLovelacePath,
   resolveCardLang,
@@ -114,6 +116,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
 
   static override properties = {
     _selectedUnitKey: { state: true },
+    _hasSiblingListener: { state: true },
     _pendingSwitch: { state: true },
     _syncingAll: { state: true },
     _alignOpen: { state: true },
@@ -132,8 +135,10 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
   private readonly _escape: EscapeController;
   private _opGen = 0;
   private _alignCancelled = false;
+  private _siblingReadyWindow: Window | null = null;
 
   declare private _selectedUnitKey: string | null;
+  declare private _hasSiblingListener: boolean;
   declare private _pendingSwitch: PendingUnitSwitch | null;
   declare private _syncingAll: boolean;
   declare private _alignOpen: boolean;
@@ -154,6 +159,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       initialConfig: {},
     });
     this._selectedUnitKey = null;
+    this._hasSiblingListener = false;
     this._pendingSwitch = null;
     this._syncingAll = false;
     this._alignOpen = false;
@@ -169,7 +175,30 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     this._escape = new EscapeController(this);
   }
 
+  private readonly _onSiblingReady = (): void => {
+    this._probeSiblingListener();
+  };
+
+  public override connectedCallback(): void {
+    super.connectedCallback();
+    const win = this.ownerDocument?.defaultView ?? window;
+    if (this._siblingReadyWindow !== win) {
+      this._siblingReadyWindow?.removeEventListener(
+        DEVICE_CONFIG_SIBLING_READY_EVENT,
+        this._onSiblingReady,
+      );
+      win.addEventListener(DEVICE_CONFIG_SIBLING_READY_EVENT, this._onSiblingReady);
+      this._siblingReadyWindow = win;
+    }
+    this._probeSiblingListener();
+  }
+
   public override disconnectedCallback(): void {
+    this._siblingReadyWindow?.removeEventListener(
+      DEVICE_CONFIG_SIBLING_READY_EVENT,
+      this._onSiblingReady,
+    );
+    this._siblingReadyWindow = null;
     this._opGen += 1;
     this._alignCancelled = true;
     this._syncingAll = false;
@@ -212,6 +241,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
   protected override _onPayload(payload: DeviceConfigHubPayload): void {
     if (!payload.found || payload.units.length === 0) {
       this._selectedUnitKey = null;
+      this._hasSiblingListener = false;
       this._pendingSwitch = null;
       this._alignOpen = false;
       this._alignRefKey = null;
@@ -249,6 +279,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       }
     }
 
+    this._probeSiblingListener(payload);
     this._syncEscape();
   }
 
@@ -298,7 +329,28 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     };
   }
 
+  private _probeSiblingListener(data: DeviceConfigHubPayload | null = this._widget.data): boolean {
+    if (!this.isConnected || !data?.found || data.units.length === 0) {
+      this._hasSiblingListener = false;
+      return false;
+    }
+    const selectedKey =
+      resolveSelectedUnitKey(data.units, this._selectedUnitKey) ?? data.units[0].key;
+    const probeDetail: DeviceConfigSelectUnitDetail = {
+      unitKey: selectedKey,
+      entryId: data.entry_id,
+      force: false,
+      checkOnly: true,
+      handled: false,
+    };
+    const probe = this._dispatchSelectUnit(probeDetail);
+    const hasSibling = probe.handled || probe.prevented;
+    this._hasSiblingListener = hasSibling;
+    return hasSibling;
+  }
+
   private _selectUnit(unit: DeviceConfigHubUnitPayload, data: DeviceConfigHubPayload): void {
+    if (this._isBusy()) return;
     const entryId = data.entry_id;
 
     // Phase 1: probe synced sibling cards without mutating any sibling yet so a
@@ -311,12 +363,14 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       handled: false,
     };
     const probe = this._dispatchSelectUnit(probeDetail);
+    this._hasSiblingListener = probe.handled || probe.prevented;
 
     if (probe.prevented) {
       const currentUnit = findHubUnit(data.units, this._selectedUnitKey) ?? unit;
+      const fromName = cleanConfigString(probeDetail.blockedByUnitName) ?? currentUnit.name;
       this._pendingSwitch = {
         fromKey: currentUnit.key,
-        fromName: currentUnit.name,
+        fromName,
         toKey: unit.key,
         toName: unit.name,
         entryId,
@@ -342,8 +396,8 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       return;
     }
 
-    // Standalone hub card (no sibling consumer listening): keep selection local
-    // and navigate to the room subview when room navigation is permitted.
+    // Standalone hub card (no sibling consumer listening): keep selection local,
+    // navigate to the room subview when permitted, or fall back to more-info.
     this._selectedUnitKey = unit.key;
     this._syncEscape();
     if (
@@ -351,6 +405,8 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       canNavigateRoom(unit.room_path, this._config.room_navigation_enabled)
     ) {
       navigateToLovelacePath(unit.room_path, { host: this });
+    } else if (unit.entity_id) {
+      dispatchMoreInfo(this, unit.entity_id);
     }
   }
 
@@ -506,7 +562,8 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
           await hass.callWS(
             buildAlignSettingsPayload(refUnit.key, target.key, data.entry_id, lang),
           );
-          if (this._alignCancelled || isStale()) break;
+          if (isStale()) return;
+          if (includeSchedule && this._alignCancelled) break;
         }
         if (includeSchedule) {
           await hass.callWS(
@@ -520,7 +577,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
 
       if (isStale()) return;
 
-      if (this._alignCancelled) {
+      if (this._alignCancelled && completed < targetInfos.length) {
         const msg = this._t("toast_align_cancelled", {
           done: formatInteger(completed, lang),
           total: formatInteger(targetInfos.length, lang),
@@ -646,11 +703,12 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
   private _renderDiscardConfirmBar(): TemplateResult | typeof nothing {
     const pending = this._pendingSwitch;
     if (!pending) return nothing;
+    const promptId = `${this._uid}-discard-prompt`;
     return html`
       <div
         class="mv-confirm-bar is-warn dc-discard-bar"
-        role="alertdialog"
-        aria-label=${this._t("discard_unsaved_confirm")}
+        role="region"
+        aria-labelledby=${promptId}
         @keydown=${(ev: KeyboardEvent) => {
           if (ev.key === "Escape" && !ev.defaultPrevented) {
             ev.preventDefault();
@@ -658,7 +716,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
           }
         }}
       >
-        <p class="dc-confirm-text">
+        <p id=${promptId} class="dc-confirm-text">
           ${this._t("discard_unsaved_prompt", {
             unit: pending.fromName,
             target: pending.toName,
@@ -917,11 +975,14 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     const diffSchedule = isDifferingColumn(unit, "schedule");
     const diffStandby = isDifferingColumn(unit, "standby");
 
+    const busy = this._isBusy();
     const rowClasses = ["dc-row"];
     if (selected) rowClasses.push("is-selected");
     if (!unit.available) rowClasses.push("is-offline");
+    if (busy) rowClasses.push("is-busy");
 
     const onRowClick = (ev: MouseEvent): void => {
+      if (this._isBusy()) return;
       const target = ev.target as HTMLElement | null;
       if (target?.closest("button.dc-row-btn")) return;
       this._selectUnit(unit, data);
@@ -941,6 +1002,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
               data-unit-key=${unit.key}
               aria-pressed=${selected ? "true" : "false"}
               aria-label=${this._t("row_select_aria", { unit: unit.name })}
+              ?disabled=${busy}
               @click=${() => this._selectUnit(unit, data)}
             >
               <span class="dc-room-name">${unit.name}</span>
@@ -1090,7 +1152,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
               : renderEmptyState(this._common("no_units"), "mdi:tune-variant")
           }
           ${
-            selectedUnit
+            selectedUnit && this._hasSiblingListener
               ? html`
                   <p class="dc-selected-hint">
                     <ha-icon icon="mdi:information-outline" aria-hidden="true"></ha-icon>

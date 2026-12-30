@@ -213,6 +213,12 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
 
     const confirmBar = hub.shadowRoot?.querySelector(".dc-discard-bar");
     expect(confirmBar).not.toBeNull();
+    expect(confirmBar?.getAttribute("role")).toBe("region");
+    const labelledBy = confirmBar?.getAttribute("aria-labelledby");
+    expect(labelledBy).toBeTruthy();
+    expect(hub.shadowRoot?.getElementById(labelledBy!)?.classList.contains("dc-confirm-text")).toBe(
+      true,
+    );
     expect(confirmBar?.textContent).toContain("Discard unsaved changes on Bedroom");
     expect(confirmBar?.textContent).toContain("Living room");
     // Both siblings stayed on Bedroom!
@@ -256,7 +262,7 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     expect(rowBtns[0].getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("falls back to room navigation when standalone and respects room_navigation_enabled", async () => {
+  it("falls back to room navigation or more-info when standalone and hides footer sibling hint", async () => {
     const nav = captureEvents(window, "location-changed");
     const events = captureEvents<DeviceConfigSelectUnitDetail>(
       window,
@@ -270,7 +276,10 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     await vi.waitFor(() => {
       expect(card.shadowRoot?.querySelectorAll("button.dc-row-btn")).toHaveLength(2);
     });
+    // Standalone hub (no sibling listener attached) hides the "Showing settings and schedule below" hint.
+    expect(card.shadowRoot?.querySelector(".dc-selected-hint")).toBeNull();
 
+    events.clear();
     card.shadowRoot!.querySelectorAll<HTMLButtonElement>("button.dc-row-btn")[1].click();
     await card.updateComplete;
 
@@ -279,13 +288,15 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     expect(window.location.pathname).toBe("/room-slave-3");
     expect(nav.events).toHaveLength(1);
 
-    // With room_navigation_enabled: false, standalone row click stays local without navigating.
+    // With room_navigation_enabled: false, standalone row click falls back to hass-more-info for unit.entity_id.
     nav.clear();
+    const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
     card.setConfig({ show_header: true, room_navigation_enabled: false });
     await card.updateComplete;
     card.shadowRoot!.querySelectorAll<HTMLButtonElement>("button.dc-row-btn")[0].click();
     await card.updateComplete;
     expect(nav.events).toHaveLength(0);
+    expect(moreInfo.events).toEqual([{ entityId: "fan.slave_2_supply_air" }]);
     expect(
       card
         .shadowRoot!.querySelectorAll<HTMLButtonElement>("button.dc-row-btn")[0]
@@ -716,5 +727,202 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     card.remove();
     slowAlign.reject(new Error("late align failure"));
     await Promise.resolve();
+  });
+
+  it("isolates multi-entry sibling handshakes, uses blockedByUnitName, disables rows while busy, and avoids false cancel toasts on last target", async () => {
+    // 1. Multi-entry isolation: Entry A has dirty synced siblings; Entry B Hub click must NOT be hijacked or blocked.
+    const hubA = makeDeviceConfigHubPayload({
+      entry_id: "entry_a",
+      units: [
+        makeDeviceConfigHubUnit({ key: "slave_2", name: "Entry A Living" }),
+        makeDeviceConfigHubUnit({ key: "slave_3", name: "Entry A Bath" }),
+      ],
+    });
+    const hubB = makeDeviceConfigHubPayload({
+      entry_id: "entry_b",
+      units: [
+        makeDeviceConfigHubUnit({ key: "slave_2", name: "Entry B Living" }),
+        makeDeviceConfigHubUnit({ key: "slave_3", name: "Entry B Bath" }),
+      ],
+    });
+
+    const multiHass = makeMockHass({
+      callWS: async (msg) => {
+        if (msg.type === WS_COMMANDS.deviceConfigHub) {
+          return msg.entry_id === "entry_b" ? hubB : hubA;
+        }
+        if (msg.type === "meltem_ventilation/unit_settings") {
+          const isB = msg.entry_id === "entry_b";
+          const unit = typeof msg.unit === "string" ? msg.unit : "slave_2";
+          return makeUnitSettingsPayload({
+            entry_id: isB ? "entry_b" : "entry_a",
+            unit_key: unit,
+            name: `${isB ? "Entry B" : "Entry A"} ${unit === "slave_3" ? "Bath" : "Living"}`,
+          });
+        }
+        if (msg.type === WS_COMMANDS.unitSchedule) {
+          const isB = msg.entry_id === "entry_b";
+          const unit = typeof msg.unit === "string" ? msg.unit : "slave_2";
+          return makeUnitSchedulePayload({
+            entry_id: isB ? "entry_b" : "entry_a",
+            unit_key: unit,
+            name: `${isB ? "Entry B" : "Entry A"} ${unit === "slave_3" ? "Bath" : "Living"}`,
+          });
+        }
+        return {};
+      },
+    });
+
+    const settingsA = document.createElement(SETTINGS_TAG) as MeltemUnitSettingsCard;
+    settingsA.setConfig({ unit: "slave_2", entry_id: "entry_a", sync_selected_unit: true });
+    settingsA.hass = multiHass;
+    document.body.appendChild(settingsA);
+
+    const scheduleA = document.createElement(SCHEDULE_TAG) as MeltemScheduleCard;
+    scheduleA.setConfig({ unit: "slave_2", entry_id: "entry_a", sync_selected_unit: true });
+    scheduleA.hass = multiHass;
+    document.body.appendChild(scheduleA);
+
+    const settingsB = document.createElement(SETTINGS_TAG) as MeltemUnitSettingsCard;
+    settingsB.setConfig({ unit: "slave_2", entry_id: "entry_b", sync_selected_unit: true });
+    settingsB.hass = multiHass;
+    document.body.appendChild(settingsB);
+
+    const hubCardB = mountHubCard({ show_header: true, entry_id: "entry_b" }, multiHass);
+
+    await vi.waitFor(() => {
+      expect(hubCardB.shadowRoot?.querySelectorAll("button.dc-row-btn")).toHaveLength(2);
+      expect(settingsA.shadowRoot?.querySelector(".mv-card-header")).not.toBeNull();
+      expect(scheduleA.shadowRoot?.querySelector(".sc-add-btn")).not.toBeNull();
+      expect(settingsB.shadowRoot?.querySelector(".mv-card-header")).not.toBeNull();
+    });
+
+    // Footer hint is shown when matching sibling listener is attached.
+    expect(hubCardB.shadowRoot?.querySelector(".dc-selected-hint")).not.toBeNull();
+
+    // Make Entry A Schedule dirty, then click Entry B Bath in Hub B.
+    scheduleA.shadowRoot!.querySelector<HTMLButtonElement>(".sc-add-btn")!.click();
+    await scheduleA.updateComplete;
+    hubCardB.shadowRoot!.querySelectorAll<HTMLButtonElement>("button.dc-row-btn")[1].click();
+    await vi.waitFor(() => {
+      expect(settingsB.shadowRoot?.textContent).toContain("Entry B Bath");
+    });
+    // Entry B Hub was NOT blocked by Entry A's dirty schedule, and Entry A stayed untouched!
+    expect(hubCardB.shadowRoot?.querySelector(".dc-discard-bar")).toBeNull();
+    expect(settingsA.shadowRoot?.textContent).toContain("Entry A Living");
+    expect(scheduleA.shadowRoot?.querySelector("form.sc-form-panel")).not.toBeNull();
+
+    // 2. Self-to-self discard prompt fix: sibling on slave_3 is dirty while Hub selects slave_2 ->
+    // clicking slave_2 shows "Discard unsaved changes on Entry B Bath and switch to Entry B Living?".
+    settingsB.shadowRoot!.querySelector<HTMLButtonElement>('[data-section="keypad"]')!.click();
+    await settingsB.updateComplete;
+    const stepBtn = settingsB.shadowRoot!.querySelector<HTMLButtonElement>(".us-step-btn")!;
+    stepBtn.click();
+    await settingsB.updateComplete;
+    // Simulate Hub's local selection already pointing to slave_2 (e.g. after reconnect) while settingsB is dirty on slave_3.
+    (hubCardB as unknown as { _selectedUnitKey: string })._selectedUnitKey = "slave_2";
+    await hubCardB.updateComplete;
+    hubCardB.shadowRoot!.querySelectorAll<HTMLButtonElement>("button.dc-row-btn")[0].click();
+    await hubCardB.updateComplete;
+    const discardText = hubCardB.shadowRoot?.querySelector(".dc-confirm-text")?.textContent ?? "";
+    expect(discardText).toContain("Entry B Bath");
+    expect(discardText).toContain("Entry B Living");
+
+    settingsA.remove();
+    scheduleA.remove();
+    settingsB.remove();
+    hubCardB.remove();
+
+    // 3. Cancel race on Align: Settings-only last target & Settings+Schedule last target must not show false Cancelled toast,
+    // and row selection buttons stay disabled while Align or Sync all runs.
+    let settingsGate = createDeferred<unknown>();
+    let scheduleGate = createDeferred<unknown>();
+    const syncGate = createDeferred<unknown>();
+    let gateSettings = false;
+    let gateSchedule = false;
+
+    const alignPayload = makeDeviceConfigHubPayload({
+      units: [
+        makeDeviceConfigHubUnit({ key: "slave_2", name: "Living room" }),
+        makeDeviceConfigHubUnit({ key: "slave_3", name: "Bedroom" }),
+      ],
+    });
+    const alignHass = makeMockHass({
+      callWS: async (msg) => {
+        if (msg.type === WS_COMMANDS.deviceConfigHub) return alignPayload;
+        if (msg.type === WS_COMMANDS.syncDeviceSettings) {
+          await syncGate.promise;
+          return { synced_tags: 20, synced_rooms: ["slave_2", "slave_3"] };
+        }
+        if (msg.type === WS_COMMANDS.copyDeviceSettings) {
+          if (gateSettings) await settingsGate.promise;
+          return { source_unit: "slave_2", results: [] };
+        }
+        if (msg.type === WS_COMMANDS.copySchedule) {
+          if (gateSchedule) await scheduleGate.promise;
+          return { source_unit: "slave_2", results: [] };
+        }
+        return {};
+      },
+    });
+    const alignCard = mountHubCard({ show_header: true }, alignHass);
+    await vi.waitFor(() => {
+      expect(alignCard.shadowRoot?.querySelectorAll("button.dc-row-btn")).toHaveLength(2);
+    });
+    const alignRoot = alignCard.shadowRoot!;
+
+    // Row buttons disabled and row cell clicks ignored during Sync all.
+    alignRoot.querySelector<HTMLButtonElement>(".dc-sync-btn")!.click();
+    await alignCard.updateComplete;
+    expect(alignRoot.querySelector<HTMLButtonElement>("button.dc-row-btn")?.disabled).toBe(true);
+    alignRoot.querySelector<HTMLElement>('tr.dc-row[data-unit-key="slave_3"] td.dc-cell')!.click();
+    await alignCard.updateComplete;
+    expect(
+      alignRoot
+        .querySelectorAll<HTMLButtonElement>("button.dc-row-btn")[0]
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    syncGate.resolve({});
+    await vi.waitFor(() => {
+      expect(alignRoot.querySelector<HTMLButtonElement>("button.dc-row-btn")?.disabled).toBe(false);
+    });
+
+    // Settings-only cancel during last target's in-flight write completes cleanly as success!
+    gateSettings = true;
+    settingsGate = createDeferred<unknown>();
+    alignRoot.querySelector<HTMLButtonElement>(".dc-align-toggle")!.click();
+    await alignCard.updateComplete;
+    // Turn off Weekly schedule -> Settings-only.
+    alignRoot.querySelectorAll<HTMLButtonElement>(".dc-scope-chip")[1].click();
+    await alignCard.updateComplete;
+    alignRoot.querySelector<HTMLButtonElement>(".dc-align-start")!.click();
+    await vi.waitFor(() => {
+      expect(alignRoot.querySelector(".dc-align-cancel")).not.toBeNull();
+    });
+    expect(alignRoot.querySelector<HTMLButtonElement>("button.dc-row-btn")?.disabled).toBe(true);
+    alignRoot.querySelector<HTMLButtonElement>(".dc-align-cancel")!.click();
+    settingsGate.resolve({});
+    await vi.waitFor(() => {
+      expect(alignRoot.querySelector(".dc-align-panel")).toBeNull();
+    });
+    expect(alignRoot.querySelector(".dc-status-live")?.textContent).toContain("Aligned 1 room");
+
+    // Settings+Schedule cancel during last target's in-flight schedule write also completes cleanly!
+    gateSettings = false;
+    gateSchedule = true;
+    scheduleGate = createDeferred<unknown>();
+    alignRoot.querySelector<HTMLButtonElement>(".dc-align-toggle")!.click();
+    await alignCard.updateComplete;
+    alignRoot.querySelector<HTMLButtonElement>(".dc-align-start")!.click();
+    await vi.waitFor(() => {
+      expect(alignRoot.querySelector(".dc-align-cancel")).not.toBeNull();
+    });
+    alignRoot.querySelector<HTMLButtonElement>(".dc-align-cancel")!.click();
+    scheduleGate.resolve({});
+    await vi.waitFor(() => {
+      expect(alignRoot.querySelector(".dc-align-panel")).toBeNull();
+    });
+    expect(alignRoot.querySelector(".dc-status-live")?.textContent).toContain("Aligned 1 room");
+    alignCard.remove();
   });
 });
