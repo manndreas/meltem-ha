@@ -25,6 +25,7 @@ graduate any lasting architectural rationale here before retiring the plan.
 | [ADR-10](#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync) | Persistent Tag Allowlist & 2-Tier Sync | Compile-time 30-tag allowlist, separate `DeviceConfigStore`, zero Recorder attrs, Tier-1/Tier-2 paced trickle |
 | [ADR-11](#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save) | Schedule CRUD, `41126` Latch & Native Save | `490xx` split CRUD + `DELETE+ADD`, `41126` sticky-latch clearing, `41106` states `0/1/2/3`, imperial-safe WS save |
 | [ADR-12](#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs) | Offline Commissioning, Slave-1 Guardrails & Native Dialogs | Slave-1 choke point (`56789`/`41030..41098` blocked), locked soft-reboot, EU-DST winter offset, HA-free pairing, `<mv-pairing-dialog>`, 33 tags + RO `Tag 33` |
+| [ADR-13](#adr-13-streamlined-default-entity-set-with-coordinator-backed-dashboard-and-opt-in-automation-entities) | Streamlined Default Entities & Opt-In Config | 43 secondary config/derived/diagnostic entities default disabled (`15–23`/unit + `4` gateway); dashboard reads coordinator directly; opt-in entities work immediately |
 
 ---
 
@@ -471,3 +472,45 @@ graduate any lasting architectural rationale here before retiring the plan.
   shifts; on completely air-gapped LANs without internet, a local NTP server
   (e.g. router DHCP Option 42) remains required to populate read-only
   `UTC_TIME` for on-device weekly schedules.
+
+---
+
+## Entity Ergonomics & Recorder Hygiene (ADR-13)
+
+### ADR-13: Streamlined Default Entity Set with Coordinator-Backed Dashboard and Opt-In Automation Entities
+
+- **Context:** After persistent device settings ([ADR-10](#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync))
+  and extra comfort tags ([ADR-12](#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs))
+  landed, a single `M-WRG-II (-FC)` unit created `60` enabled-by-default
+  entities (`323` on a 6-unit reference setup), cluttering Home Assistant's
+  device pages, entity pickers, and Recorder even though the built-in dashboard
+  already manages persistent settings, humidity/CO₂ curves, airflow balance,
+  dehumidification, and system health directly through coordinator-backed
+  WebSocket payloads (PR #186). Meanwhile, Home Assistant users who run without
+  the built-in dashboard or automate specific settings still need every
+  parameter available as a native entity.
+- **Decision:** Set `entity_registry_enabled_default = False` for 43 secondary
+  entities (42 per room + 1 gateway):
+  - All 33 persistent device-setting entities (`29` `MeltemDeviceSettingNumber`
+    and `4` `MeltemDeviceSettingSwitch`) and all `6` `CONTROL_SETTING_DESCRIPTIONS`
+    (`humidity_*` and `co2_*` curve numbers).
+  - Derived helpers `airflow_balance` (`sensor.py`) and
+    `dehumidification_possible` (`binary_sensor.py`).
+  - Diagnostics `data_health` (`binary_sensor.py`) and
+    `gateway_connected_devices` (`sensor.py`).
+  Keep `DeviceConfigManager` background trickle sync and hourly
+  `control_settings` polling active unconditionally so the built-in dashboard
+  operates identically and enabling any disabled config entity exposes live
+  values and writes immediately without extra setup. Keep
+  `gateway_connected_devices` gated behind its on-demand `connected_devices`
+  gateway read so disabling it by default eliminates 1 gateway poll/min until
+  opted in. Keep all primary controls, core measurements, and key alerts
+  enabled by default (`15` on `s_plain`/`ii_plain`, `21` on `s_f`/`ii_f`,
+  `22` on `s_fc`/`ii_fc`, `23` on `ii_fc_voc`, and `4` on the gateway:
+  `gateway_connectivity`, `gateway_supply_air_flow`,
+  `gateway_extract_air_flow`, `gateway_airflow_delta`).
+- **Consequences:** Reduces default enabled entities by ~60–65 % (`323 → 120`
+  on the 6-unit reference setup) and drops one idle gateway poll per minute
+  while preserving 100 % dashboard parity, 100 % dashboard-free opt-in
+  usability, and zero breaking changes for existing installations (Home
+  Assistant never retroactively disables already-enabled registry entries).

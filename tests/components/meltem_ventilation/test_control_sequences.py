@@ -164,7 +164,9 @@ class _ControlHarness:
     def assert_healthy(self, room_key: str) -> None:
         assert not self.coordinator.write_confirmations.unhealthy(room_key)
         assert self.coordinator.data_health_stale(room_key) is False
-        assert self.state(Platform.BINARY_SENSOR, room_key, "data_health").state == STATE_OFF
+        entity_id = self.entity_id(Platform.BINARY_SENSOR, room_key, "data_health")
+        if (state := self.hass.states.get(entity_id)) is not None:
+            assert state.state == STATE_OFF
 
     async def refresh_airflow(self, *room_keys: str) -> None:
         targets = room_keys or tuple(room.key for room in self.coordinator.rooms)
@@ -764,7 +766,7 @@ async def test_mode_change_supersedes_unconfirmed_write_during_settle_delay(
         await harness.refresh_airflow("slave_2")
         assert harness.confirmation("slave_2", "airflow_levels").status == "mismatch"
         assert harness.coordinator.write_confirmations.unhealthy("slave_2") is True
-        assert harness.state(Platform.BINARY_SENSOR, "slave_2", "data_health").state == STATE_ON
+        assert harness.coordinator.data_health_stale("slave_2") is True
 
         # Issuing a quick mode before settle supersedes the earlier airflow write.
         harness.clear_writes()
@@ -1077,10 +1079,19 @@ async def test_rf_comm_loss_and_early_stale_warning_end_to_end(
     """RF 40100 > 10 min flags Data health early; 40101 = 1 marks the room offline and recovers."""
 
     async with _loaded_mock_system(hass, {2: "ii_plain"}) as harness:
+        # Enable opt-in Data health so this E2E test verifies both entity state and alerts.
+        registry = er.async_get(hass)
+        data_health_eid = harness.entity_id(Platform.BINARY_SENSOR, "slave_2", "data_health")
+        registry.async_update_entity(data_health_eid, disabled_by=None)
+        assert await hass.config_entries.async_reload(harness.entry.entry_id)
+        await hass.async_block_till_done()
         # Step 1: Healthy default install (rf_comm_status & rf_last_seen_age_seconds disabled).
         await harness.refresh_status("slave_2")
-        assert harness.coordinator.safe_data["slave_2"].rf_last_seen_age_seconds == 0
-        assert harness.coordinator.safe_data["slave_2"].rf_comm_status is False
+        assert (
+            harness.entry.runtime_data.coordinator.safe_data["slave_2"].rf_last_seen_age_seconds
+            == 0
+        )
+        assert harness.entry.runtime_data.coordinator.safe_data["slave_2"].rf_comm_status is False
         assert harness.state(Platform.BINARY_SENSOR, "slave_2", "connectivity").state == STATE_ON
         assert harness.state(Platform.BINARY_SENSOR, "slave_2", "data_health").state == STATE_OFF
         assert harness.state(Platform.SENSOR, "slave_2", "supply_air_flow").state == "40"
@@ -1091,9 +1102,10 @@ async def test_rf_comm_loss_and_early_stale_warning_end_to_end(
         assert harness.state(Platform.BINARY_SENSOR, "slave_2", "connectivity").state == STATE_ON
         assert harness.state(Platform.BINARY_SENSOR, "slave_2", "data_health").state == STATE_ON
         assert harness.state(Platform.SENSOR, "slave_2", "supply_air_flow").state == "40"
-        room = harness.coordinator.room_config("slave_2")
+        active_coordinator = harness.entry.runtime_data.coordinator
+        room = active_coordinator.room_config("slave_2")
         assert room is not None
-        assert [a["code"] for a in unit_alerts(hass, harness.coordinator, room, "en")] == [
+        assert [a["code"] for a in unit_alerts(hass, active_coordinator, room, "en")] == [
             "unit_data_health"
         ]
 
@@ -1105,13 +1117,12 @@ async def test_rf_comm_loss_and_early_stale_warning_end_to_end(
             harness.state(Platform.SENSOR, "slave_2", "supply_air_flow").state == STATE_UNAVAILABLE
         )
         assert harness.state(Platform.FAN, "slave_2", "supply_level").state == STATE_UNAVAILABLE
-        assert [a["code"] for a in unit_alerts(hass, harness.coordinator, room, "en")] == [
+        assert [a["code"] for a in unit_alerts(hass, active_coordinator, room, "en")] == [
             "unit_offline"
         ]
 
         # Enable rf_comm_status and rf_last_seen_age_seconds and reload: both stay available
         # during the active RF outage instead of disappearing as unavailable.
-        registry = er.async_get(hass)
         rf_comm_eid = harness.entity_id(Platform.BINARY_SENSOR, "slave_2", "rf_comm_status")
         rf_age_eid = harness.entity_id(Platform.SENSOR, "slave_2", "rf_last_seen_age_seconds")
         registry.async_update_entity(rf_comm_eid, disabled_by=None)

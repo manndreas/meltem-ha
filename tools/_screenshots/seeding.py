@@ -460,24 +460,10 @@ def _required_initial_entity_counts(preset: FixturePreset) -> tuple[tuple[str, i
 
 def _required_post_config_entity_counts(
     preset: FixturePreset,
-    *,
-    include_device_settings: bool = True,
 ) -> tuple[tuple[str, int], ...]:
-    """Return entity suffixes that must populate after device/optional-entity setup."""
+    """Return enabled entity suffixes that must populate after device/optional-entity setup."""
     unit_count = len(preset.units)
     counts: list[tuple[str, int]] = [("days_until_filter_change", unit_count)]
-    if include_device_settings:
-        counts.extend(
-            (
-                ("intensive_ventilation_airflow", unit_count),
-                ("low_preset_airflow", unit_count),
-                ("close_flaps_in_standby", unit_count),
-            )
-        )
-    if preset.climate_units:
-        counts.append(("humidity_starting_point", 1))
-    if any(unit.has_co2 for unit in preset.units):
-        counts.append(("co2_starting_point", 1))
     ext_units = sum(1 for unit in preset.units if "external_input_level" in unit.optional_entities)
     if ext_units > 0:
         counts.append(("external_control_input_level", ext_units))
@@ -827,7 +813,7 @@ async def _configure_demo_devices_and_dashboard(
         await _wait_for_populated_entities(
             client,
             _required_initial_entity_counts(active_preset)
-            + _required_post_config_entity_counts(active_preset, include_device_settings=False),
+            + _required_post_config_entity_counts(active_preset),
             timeout_s=60.0,
         )
         entities_res = await client.ws_command({"type": "config/entity_registry/list"})

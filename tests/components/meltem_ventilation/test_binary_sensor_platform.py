@@ -131,7 +131,7 @@ class TestBinarySensorEntityCreation:
                 True,
                 (),
             ),
-            "dehumidification_possible": (None, None, True, True, ("temperature",)),
+            "dehumidification_possible": (None, None, False, True, ("temperature",)),
             "rf_comm_status": (
                 BinarySensorDeviceClass.PROBLEM,
                 EntityCategory.DIAGNOSTIC,
@@ -215,7 +215,7 @@ class TestBinarySensorEntityCreation:
         assert entity.extra_state_attributes == expected_attrs
         assert entity.entity_category is EntityCategory.DIAGNOSTIC
         assert entity.device_class is BinarySensorDeviceClass.PROBLEM
-        assert entity.entity_registry_enabled_default is True
+        assert entity.entity_registry_enabled_default is False
         coordinator.data_health_stale.assert_called_once_with("unit_1")
         coordinator.data_health_attributes.assert_called_once_with("unit_1")
 

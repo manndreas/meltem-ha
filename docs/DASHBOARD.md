@@ -572,6 +572,7 @@ cards:
         name: CO2
       - entity: sensor.meltem_living_room_heat_recovery_efficiency
         name: Heat recovery efficiency
+      # Disabled by default — enable on the unit's device page first (or omit).
       - entity: binary_sensor.meltem_living_room_dehumidification_possible
         name: Dehumidification possible
 ```
@@ -602,6 +603,7 @@ cards:
     entities:
       - entity: binary_sensor.meltem_gateway_m_wrg_gw_modbus_connection
         name: Gateway connection
+      # Disabled by default — enable on the gateway device page first (or omit).
       - entity: sensor.meltem_gateway_m_wrg_gw_connected_device_count
         name: Connected units
   - type: horizontal-stack

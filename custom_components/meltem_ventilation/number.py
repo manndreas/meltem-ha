@@ -89,7 +89,7 @@ def _setting_description(
 def _control_setting(key: str, unit: str = PERCENTAGE) -> NumberEntityDescription:
     """Describe one control setting within the manufacturer's limits."""
 
-    return _setting_description(key, CONTROL_SETTING_LIMITS, unit=unit)
+    return _setting_description(key, CONTROL_SETTING_LIMITS, unit=unit, enabled_default=False)
 
 
 def _external_input_setting(
@@ -178,7 +178,7 @@ def _device_setting_description(
         native_step=step,
         native_unit_of_measurement=unit,
         entity_category=EntityCategory.CONFIG,
-        entity_registry_enabled_default=True,
+        entity_registry_enabled_default=False,
     )
 
 

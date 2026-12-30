@@ -38,6 +38,7 @@ from custom_components.meltem_ventilation.button import (
 )
 from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
+from custom_components.meltem_ventilation.device_settings import DEVICE_SETTING_SPECS
 from custom_components.meltem_ventilation.entity import gateway_has_entity, room_has_entity
 from custom_components.meltem_ventilation.environment import (
     absolute_humidity,
@@ -79,6 +80,7 @@ from custom_components.meltem_ventilation.sensor import (
     MeltemMoldRiskSensor,
     MeltemSensorEntity,
 )
+from custom_components.meltem_ventilation.switch import MeltemDeviceSettingSwitch
 from custom_components.meltem_ventilation.thermal_energy import (
     GATEWAY_THERMAL_ENERGY_DESCRIPTIONS,
     THERMAL_ENERGY_DESCRIPTIONS,
@@ -148,19 +150,25 @@ _ALL_SENSOR_DESCRIPTIONS: dict[str, SensorEntityDescription] = {
     )
 }
 
+_DEVICE_SETTING_SWITCH_SPECS = {
+    spec.key: spec for spec in DEVICE_SETTING_SPECS if spec.domain == "switch"
+}
+_DEVICE_SETTING_SWITCH_KEYS: frozenset[str] = frozenset(_DEVICE_SETTING_SWITCH_SPECS)
+_DEVICE_SWITCH_ROOM = RoomConfig(key="unit_1", name="Unit 1", profile="ii_fc_voc", slave=2)
+
 # Exact default-enabled and default-disabled entity counts per profile.
 # Updating these budgets requires an intentional review of recorder impact.
 _EXPECTED_PROFILE_COUNTS: dict[str, tuple[int, int]] = {
-    "s_plain": (38, 16),
-    "s_f": (51, 24),
-    "s_fc": (55, 24),
-    "ii_plain": (43, 16),
-    "ii_f": (56, 24),
-    "ii_fc": (60, 24),
-    "ii_fc_voc": (65, 26),
+    "s_plain": (15, 39),
+    "s_f": (21, 54),
+    "s_fc": (22, 57),
+    "ii_plain": (15, 44),
+    "ii_f": (21, 59),
+    "ii_fc": (22, 62),
+    "ii_fc_voc": (23, 68),
 }
-_EXPECTED_GATEWAY_COUNTS_PLAIN: tuple[int, int] = (5, 18)
-_EXPECTED_GATEWAY_COUNTS_WITH_HUMIDITY: tuple[int, int] = (5, 22)
+_EXPECTED_GATEWAY_COUNTS_PLAIN: tuple[int, int] = (4, 19)
+_EXPECTED_GATEWAY_COUNTS_WITH_HUMIDITY: tuple[int, int] = (4, 23)
 
 # 6-unit reference installation: 2x ii_plain, 2x ii_f, 2x ii_fc + gateway.
 _REFERENCE_SIX_UNIT_PROFILES: tuple[tuple[str, str, str, int], ...] = (
@@ -171,13 +179,16 @@ _REFERENCE_SIX_UNIT_PROFILES: tuple[tuple[str, str, str, int], ...] = (
     ("unit_5", "Living Room", "ii_fc", 6),
     ("unit_6", "Bedroom", "ii_fc", 7),
 )
-_REFERENCE_SIX_UNIT_ENABLED_TOTAL = 323
-_REFERENCE_SIX_UNIT_DISABLED_TOTAL = 150
+_REFERENCE_SIX_UNIT_ENABLED_TOTAL = 120
+_REFERENCE_SIX_UNIT_DISABLED_TOTAL = 353
 _ACTIVE_24H_STATE_WRITE_BUDGET = 6_500
 
-# High-churn or optional entities that must stay disabled by default.
+# High-churn, secondary config, derived, or optional entities that stay disabled by default.
 _MUST_BE_DISABLED_BY_DEFAULT: frozenset[str] = frozenset(
     {
+        "airflow_balance",
+        "dehumidification_possible",
+        "data_health",
         "absolute_humidity_extract_air",
         "absolute_humidity_supply_air",
         "dew_point_extract_air",
@@ -201,10 +212,14 @@ _MUST_BE_DISABLED_BY_DEFAULT: frozenset[str] = frozenset(
         "rf_comm_status",
         "device_fault",
         "value_error_status",
+        *(desc.key for desc in CONTROL_SETTING_DESCRIPTIONS),
+        *(desc.key for desc in DEVICE_SETTING_NUMBER_DESCRIPTIONS),
+        *_DEVICE_SETTING_SWITCH_KEYS,
         "external_input_level",
         "external_input_on_delay",
         "external_input_run_on",
         "modbus_device_path",
+        "gateway_connected_devices",
         "gateway_uptime",
         "gateway_utc_clock",
         "gateway_rf_messages_current_hour",
@@ -231,6 +246,10 @@ _MUST_BE_DISABLED_BY_DEFAULT: frozenset[str] = frozenset(
 
 
 def _enabled_default(key: str, *, gateway: bool = False) -> bool:
+    if not gateway and (spec := _DEVICE_SETTING_SWITCH_SPECS.get(key)) is not None:
+        return MeltemDeviceSettingSwitch(
+            mock_coordinator(), _DEVICE_SWITCH_ROOM, spec
+        ).entity_registry_enabled_default
     desc = (_GATEWAY_DESCRIPTIONS if gateway else _ROOM_DESCRIPTIONS).get(key)
     return True if desc is None else desc.entity_registry_enabled_default
 
@@ -332,9 +351,15 @@ class TestDefaultEnabledEntityBudgets:
 
     def test_high_churn_diagnostics_and_derived_power_energy_stay_disabled_by_default(self) -> None:
         all_descriptions = {**_ROOM_DESCRIPTIONS, **_GATEWAY_DESCRIPTIONS}
-        assert _MUST_BE_DISABLED_BY_DEFAULT <= set(all_descriptions)
+        assert _MUST_BE_DISABLED_BY_DEFAULT <= set(all_descriptions) | _DEVICE_SETTING_SWITCH_KEYS
         for key in sorted(_MUST_BE_DISABLED_BY_DEFAULT):
-            assert all_descriptions[key].entity_registry_enabled_default is False, (
+            if (spec := _DEVICE_SETTING_SWITCH_SPECS.get(key)) is not None:
+                enabled = MeltemDeviceSettingSwitch(
+                    mock_coordinator(), _DEVICE_SWITCH_ROOM, spec
+                ).entity_registry_enabled_default
+            else:
+                enabled = all_descriptions[key].entity_registry_enabled_default
+            assert enabled is False, (
                 f"{key} must remain disabled by default to protect the recorder database"
             )
 
@@ -776,7 +801,7 @@ class TestSixUnit24HourFootprint:
         entity_registry: er.EntityRegistry,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """Steady physical inputs across all 153 default-enabled entities emit zero state changes."""
+        """Steady physical inputs across all 120 default-enabled entities emit zero state changes."""
         patch_meltem_client(
             monkeypatch,
             resolve_port=True,

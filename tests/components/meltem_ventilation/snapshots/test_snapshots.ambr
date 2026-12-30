@@ -135,7 +135,6 @@
                   'binary_sensor.meltem_modbus_unit_1_reachable',
                   'binary_sensor.meltem_modbus_unit_1_device_error',
                   'binary_sensor.meltem_modbus_unit_1_filter_change_due',
-                  'binary_sensor.meltem_modbus_unit_1_data_health',
                 ]),
                 'grid_options': dict({
                   'columns': 'full',
