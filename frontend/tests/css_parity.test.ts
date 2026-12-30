@@ -33,7 +33,7 @@ const SRC_ROOT = path.join(REPO_ROOT, "frontend/src");
 const CARDS_DIR = path.join(SRC_ROOT, "cards");
 const COMPONENTS_DIR = path.join(SRC_ROOT, "components");
 
-const CHECKED_PREFIXES = "mv|cm|fm|sh|mc|us";
+const CHECKED_PREFIXES = "mv|cm|fm|sc|sh|mc|us";
 /** Prefixes that must always map to a loaded CSS selector (or explicit JS/test hook). */
 const CHECKED_CLASS_PREFIX_RE = new RegExp(`^(?:${CHECKED_PREFIXES})-`);
 const CHECKED_CSS_VAR_DEF_RE = new RegExp(`(--(?:${CHECKED_PREFIXES})-[a-zA-Z0-9_-]+)\\s*:`, "g");
@@ -1343,7 +1343,7 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
   const cardTargets = discoverCardTargets();
   const componentFiles = listTsFiles(COMPONENTS_DIR);
 
-  it("discovers all 9 Meltem card directories", () => {
+  it("discovers all Meltem card directories", () => {
     expect(cardTargets.map((t) => t.name)).toEqual([
       "climate_chart",
       "climate_matrix",
@@ -1352,6 +1352,7 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
       "house",
       "hrv",
       "room",
+      "schedule",
       "system_health",
       "unit_settings",
     ]);
