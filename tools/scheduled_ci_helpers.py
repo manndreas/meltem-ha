@@ -72,6 +72,7 @@ EXCLUDED_COMPAT_DEV_PACKAGES: Final[frozenset[str]] = frozenset(
 _REPO_RE: Final = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 _SHA_RE: Final = re.compile(r"^[0-9a-f]{40}$")
 _MARKER_KEY_RE: Final = re.compile(r"^[A-Za-z0-9._+-]+$")
+_DOMAIN_RE: Final = re.compile(r"^[a-z0-9_]+$")
 _HA_PIN_RE: Final = re.compile(r"^homeassistant==([0-9A-Za-z._+-]+)$")
 _REQ_NAME_RE: Final = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 _ANSI_ESCAPE_RE: Final = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
@@ -288,16 +289,129 @@ def read_pinned_ha_version(pyproject_path: Path = DEFAULT_PYPROJECT_PATH) -> str
     return match.group(1)
 
 
+def _load_manifest_json(manifest_path: Path) -> dict[str, object]:
+    try:
+        raw_text = manifest_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ScheduledCIError(f"Failed to read {manifest_path}: {exc}") from exc
+    try:
+        data = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise ScheduledCIError(f"Failed to parse {manifest_path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ScheduledCIError(f"Expected JSON object in {manifest_path}.")
+    return {str(key): value for key, value in data.items()}
+
+
+def _manifest_str_list(data: Mapping[str, object], key: str, manifest_path: Path) -> list[str]:
+    raw = data.get(key)
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        raise ScheduledCIError(f"Malformed {key!r} list in {manifest_path}.")
+    return [item.strip() for item in raw if item.strip()]
+
+
+def _find_ha_components_dir(ha_venv: Path) -> Path:
+    candidates = [
+        *sorted(ha_venv.glob("lib/python*/site-packages/homeassistant/components")),
+        ha_venv / "Lib" / "site-packages" / "homeassistant" / "components",
+    ]
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    raise ScheduledCIError(
+        f"Could not locate homeassistant/components inside virtualenv {ha_venv}."
+    )
+
+
+def _collect_custom_manifest_deps(
+    custom_components_dir: Path,
+) -> tuple[list[str], list[str]]:
+    if not custom_components_dir.is_dir():
+        return [], []
+    domains: list[str] = []
+    requirements: list[str] = []
+    for manifest_path in sorted(custom_components_dir.glob("*/manifest.json")):
+        data = _load_manifest_json(manifest_path)
+        for dep in _manifest_str_list(data, "dependencies", manifest_path):
+            if not _DOMAIN_RE.fullmatch(dep):
+                raise ScheduledCIError(f"Invalid dependency domain {dep!r} in {manifest_path}.")
+            domains.append(dep)
+        requirements.extend(_manifest_str_list(data, "requirements", manifest_path))
+    return domains, requirements
+
+
+def _collect_ha_component_requirements(
+    ha_components_dir: Path,
+    root_domains: Sequence[str],
+) -> list[str]:
+    queue = list(root_domains)
+    visited: set[str] = set()
+    requirements: list[str] = []
+    while queue:
+        domain = queue.pop(0)
+        if domain in visited:
+            continue
+        visited.add(domain)
+        manifest_path = ha_components_dir / domain / "manifest.json"
+        if not manifest_path.is_file():
+            continue
+        data = _load_manifest_json(manifest_path)
+        requirements.extend(_manifest_str_list(data, "requirements", manifest_path))
+        for dep in _manifest_str_list(data, "dependencies", manifest_path):
+            if _DOMAIN_RE.fullmatch(dep) and dep not in visited:
+                queue.append(dep)
+    return requirements
+
+
 def extract_compat_extra_deps(
     pyproject_path: Path = DEFAULT_PYPROJECT_PATH,
+    *,
+    ha_venv: Path | None = None,
+    custom_components_dir: Path | None = None,
 ) -> tuple[str, ...]:
-    """Return non-HA dev requirements needed to run tests against HA beta/dev."""
+    """Return non-HA dev requirements needed to run tests against HA beta/dev.
+
+    When ``ha_venv`` is supplied, requirements declared by Home Assistant's
+    installed built-in components (matching ``custom_components/*/manifest.json``
+    ``dependencies``) are read directly from ``ha_venv`` and override any
+    matching package pins in ``pyproject.toml`` so older pins (such as
+    ``pymodbus`` or ``modbus-connection``) do not break HA beta/dev.
+    """
     dev_deps = _load_dev_dependencies(pyproject_path)
+    ha_component_reqs: list[str] = []
+    integration_reqs: list[str] = []
+    overridden_pkgs: set[str] = set()
+
+    if ha_venv is not None:
+        components_root = (
+            pyproject_path.parent / "custom_components"
+            if custom_components_dir is None
+            else custom_components_dir
+        )
+        root_domains, integration_reqs = _collect_custom_manifest_deps(components_root)
+        if root_domains:
+            ha_components_dir = _find_ha_components_dir(ha_venv)
+            ha_component_reqs = _collect_ha_component_requirements(ha_components_dir, root_domains)
+            overridden_pkgs = {_normalize_pkg_name(req) for req in ha_component_reqs}
+
     result: list[str] = []
+    seen: set[str] = set()
+
+    def _append_unique(items: Sequence[str]) -> None:
+        for req in items:
+            if req not in seen:
+                seen.add(req)
+                result.append(req)
+
+    _append_unique(ha_component_reqs)
+    _append_unique(integration_reqs)
     for req in dev_deps:
-        if _normalize_pkg_name(req) in EXCLUDED_COMPAT_DEV_PACKAGES:
+        pkg = _normalize_pkg_name(req)
+        if pkg in EXCLUDED_COMPAT_DEV_PACKAGES or pkg in overridden_pkgs:
             continue
-        result.append(req)
+        _append_unique((req,))
     return tuple(result)
 
 
@@ -1527,6 +1641,7 @@ def _add_ha_subparsers(subparsers: argparse._SubParsersAction[argparse.ArgumentP
         help="Print non-HA dev requirements from pyproject.toml one per line.",
     )
     deps_p.add_argument("--pyproject", type=Path, default=DEFAULT_PYPROJECT_PATH)
+    deps_p.add_argument("--ha-venv", type=Path, default=None)
 
     excerpt_p = subparsers.add_parser(
         "encode-excerpt",
@@ -1668,7 +1783,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         return 0
 
     if command == "compat-extra-deps":
-        for dep in extract_compat_extra_deps(args.pyproject):
+        for dep in extract_compat_extra_deps(args.pyproject, ha_venv=args.ha_venv):
             print(dep)
         return 0
 

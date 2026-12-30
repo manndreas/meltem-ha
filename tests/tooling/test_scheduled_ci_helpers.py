@@ -249,6 +249,121 @@ class TestCompatExtraDepsAndExcerpts:
         for dep in deps:
             assert not any(dep.lower().startswith(name) for name in excluded)
 
+    def test_extract_compat_extra_deps_uses_ha_venv_component_manifests(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        pyproject = _make_pyproject(tmp_path, ha_version="2026.12.3")
+        custom_manifest = tmp_path / "custom_components" / "meltem_ventilation" / "manifest.json"
+        custom_manifest.parent.mkdir(parents=True)
+        custom_manifest.write_text(
+            json.dumps(
+                {
+                    "domain": "meltem_ventilation",
+                    "dependencies": ["modbus"],
+                    "requirements": ["modbus-connection>=4.12.7"],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        ha_venv = tmp_path / ".venv-compat"
+        ha_components = (
+            ha_venv / "lib" / "python3.14" / "site-packages" / "homeassistant" / "components"
+        )
+        (ha_components / "modbus").mkdir(parents=True)
+        (ha_components / "modbus" / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "domain": "modbus",
+                    "dependencies": ["helper_dep"],
+                    "requirements": [
+                        "pymodbus==3.17.0",
+                        "modbus-connection[tmodbus]==4.12.9",
+                        "tmodbus==1.1.0",
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        (ha_components / "helper_dep").mkdir(parents=True)
+        (ha_components / "helper_dep" / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "domain": "helper_dep",
+                    "dependencies": ["modbus"],
+                    "requirements": ["extra-helper==2.0.0"],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        deps = scheduled_ci_helpers.extract_compat_extra_deps(pyproject, ha_venv=ha_venv)
+        assert deps == (
+            "pymodbus==3.17.0",
+            "modbus-connection[tmodbus]==4.12.9",
+            "tmodbus==1.1.0",
+            "extra-helper==2.0.0",
+            "modbus-connection>=4.12.7",
+            "pytest-cov==7.1.0",
+        )
+
+        assert (
+            scheduled_ci_helpers.main(
+                [
+                    "compat-extra-deps",
+                    "--pyproject",
+                    str(pyproject),
+                    "--ha-venv",
+                    str(ha_venv),
+                ]
+            )
+            == 0
+        )
+        assert capsys.readouterr().out.splitlines() == list(deps)
+
+    def test_extract_compat_extra_deps_handles_missing_components_and_validation_errors(
+        self, tmp_path: Path
+    ) -> None:
+        pyproject = _make_pyproject(tmp_path)
+        empty_venv = tmp_path / "empty-venv"
+        empty_venv.mkdir()
+
+        # Without custom_components/, ha_venv is not queried and dev deps fall back cleanly.
+        assert scheduled_ci_helpers.extract_compat_extra_deps(
+            pyproject, ha_venv=empty_venv
+        ) == scheduled_ci_helpers.extract_compat_extra_deps(pyproject)
+
+        custom_manifest = tmp_path / "custom_components" / "demo" / "manifest.json"
+        custom_manifest.parent.mkdir(parents=True)
+        custom_manifest.write_text(
+            json.dumps({"domain": "demo", "dependencies": ["modbus"]}),
+            encoding="utf-8",
+        )
+        with pytest.raises(
+            scheduled_ci_helpers.ScheduledCIError, match="Could not locate homeassistant/components"
+        ):
+            scheduled_ci_helpers.extract_compat_extra_deps(pyproject, ha_venv=empty_venv)
+
+        custom_manifest.write_text(
+            json.dumps({"domain": "demo", "dependencies": ["../escape"]}),
+            encoding="utf-8",
+        )
+        with pytest.raises(
+            scheduled_ci_helpers.ScheduledCIError, match="Invalid dependency domain"
+        ):
+            scheduled_ci_helpers.extract_compat_extra_deps(pyproject, ha_venv=empty_venv)
+
+        custom_manifest.write_text(
+            json.dumps({"domain": "demo", "requirements": "not-a-list"}),
+            encoding="utf-8",
+        )
+        with pytest.raises(scheduled_ci_helpers.ScheduledCIError, match="Malformed 'requirements'"):
+            scheduled_ci_helpers.extract_compat_extra_deps(pyproject, ha_venv=empty_venv)
+
+        custom_manifest.write_text("[]", encoding="utf-8")
+        with pytest.raises(scheduled_ci_helpers.ScheduledCIError, match="Expected JSON object"):
+            scheduled_ci_helpers.extract_compat_extra_deps(pyproject, ha_venv=empty_venv)
+
     def test_encode_and_decode_excerpt_strips_ansi_and_bounds_size(self, tmp_path: Path) -> None:
         log_file = tmp_path / "pytest.log"
         lines = [f"\x1b[31mFAILED line {idx:03d}: {'x' * 90}\x1b[0m" for idx in range(120)]
