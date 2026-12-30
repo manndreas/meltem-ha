@@ -568,6 +568,7 @@ class DeviceConfigHubUnitPayload(TypedDict):
     profile_label: str
     available: bool
     room_path: str
+    entity_id: str | None
     low_airflow: int | None
     medium_airflow: int | None
     high_airflow: int | None

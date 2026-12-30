@@ -31,9 +31,10 @@ import type {
   ScheduleSwitchPointPayload,
   UnitSchedulePayload,
 } from "../../generated/ws_types.ts";
-import { formatAirflow, isGermanLang } from "../../shared/format.ts";
+import { formatAirflow } from "../../shared/format.ts";
 import {
   DEVICE_CONFIG_SELECT_UNIT_EVENT,
+  DEVICE_CONFIG_SIBLING_READY_EVENT,
   type DeviceConfigSelectUnitDetail,
   WS_COMMANDS,
 } from "../../shared/ws_commands.ts";
@@ -238,6 +239,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
       type: cleanConfigString(raw.type),
       unit: normalizeTargetRef(raw.unit),
       entity: normalizeTargetRef(raw.entity),
+      entry_id: cleanConfigString(raw.entry_id),
       show_header: cleanOptionalBoolean(raw.show_header),
       show_unit_badge: cleanOptionalBoolean(raw.show_unit_badge),
       show_profile_badge: cleanOptionalBoolean(raw.show_profile_badge),
@@ -253,6 +255,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     return (
       prevConfig.unit !== nextConfig.unit ||
       prevConfig.entity !== nextConfig.entity ||
+      prevConfig.entry_id !== nextConfig.entry_id ||
       (!nextConfig.sync_selected_unit && this._syncedUnitKey !== null)
     );
   }
@@ -279,18 +282,27 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
       this._syncedEntryId = null;
       this._resetUnitTransientState();
     }
+    const prevWin = this._selectUnitWindow;
     this._syncUnitSelectionListener();
+    if (
+      prevWin &&
+      this._selectUnitWindow === prevWin &&
+      prevConfig.entry_id !== nextConfig.entry_id
+    ) {
+      prevWin.dispatchEvent(new CustomEvent(DEVICE_CONFIG_SIBLING_READY_EVENT));
+    }
   }
 
   protected override _wsParams(): Record<string, unknown> {
     const params: Record<string, unknown> = {
       language: resolveCardLang(this._widget.hass, this._config.language),
     };
+    const entryId = this._syncedEntryId ?? this._config.entry_id;
+    if (entryId) {
+      params.entry_id = entryId;
+    }
     if (this._config.sync_selected_unit === true && this._syncedUnitKey) {
       params.unit = this._syncedUnitKey;
-      if (this._syncedEntryId) {
-        params.entry_id = this._syncedEntryId;
-      }
       return params;
     }
     if (this._config.unit) {
@@ -388,20 +400,31 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
   private readonly _onSelectUnitEvent = (ev: Event): void => {
     if (this._config.sync_selected_unit !== true || !(ev instanceof CustomEvent)) return;
     const detail = ev.detail as Partial<DeviceConfigSelectUnitDetail> | null | undefined;
-    const nextUnit = typeof detail?.unitKey === "string" ? detail.unitKey.trim() : "";
+    const nextUnit = cleanConfigString(detail?.unitKey);
     if (!nextUnit) return;
+    const nextEntryId = cleanConfigString(detail?.entryId) ?? null;
+    const ownEntryId =
+      this._config.entry_id ?? this._syncedEntryId ?? this._widget.data?.entry_id ?? null;
+    if (nextEntryId !== null && ownEntryId !== null && nextEntryId !== ownEntryId) {
+      return;
+    }
     if (detail) {
       detail.handled = true;
     }
 
     const currentUnit = this._syncedUnitKey ?? this._widget.data?.unit_key ?? this._config.unit;
-    const nextEntryId = detail?.entryId ?? null;
-    const currentEntryId = this._syncedEntryId ?? this._widget.data?.entry_id ?? null;
+    const currentEntryId =
+      this._syncedEntryId ?? this._config.entry_id ?? this._widget.data?.entry_id ?? null;
     if (nextUnit === currentUnit && (nextEntryId === null || nextEntryId === currentEntryId)) {
       return;
     }
 
-    if (this._draft !== null && detail?.force !== true) {
+    const isBlocked = this._draft !== null || this._isBusy();
+    if (isBlocked && detail?.force !== true) {
+      if (detail) {
+        detail.blockedByUnitName ??=
+          cleanConfigString(this._widget.data?.name) ?? cleanConfigString(currentUnit) ?? undefined;
+      }
       ev.preventDefault();
       return;
     }
@@ -429,6 +452,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     this._detachUnitSelectionListener();
     win.addEventListener(DEVICE_CONFIG_SELECT_UNIT_EVENT, this._onSelectUnitEvent);
     this._selectUnitWindow = win;
+    win.dispatchEvent(new CustomEvent(DEVICE_CONFIG_SIBLING_READY_EVENT));
   }
 
   private _detachUnitSelectionListener(): void {
@@ -436,6 +460,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     if (win) {
       this._selectUnitWindow = null;
       win.removeEventListener(DEVICE_CONFIG_SELECT_UNIT_EVENT, this._onSelectUnitEvent);
+      win.dispatchEvent(new CustomEvent(DEVICE_CONFIG_SIBLING_READY_EVENT));
     }
   }
 
@@ -816,11 +841,10 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
               ctx.payload.entry_id,
             ),
           );
+          if (gen !== this._opGen || !this.isConnected) return;
           completed += 1;
           updatedNames.push(target.name);
-          if (gen === this._opGen) {
-            this._copyDone = completed;
-          }
+          this._copyDone = completed;
         } catch (err: unknown) {
           if (gen === this._opGen && this.isConnected) {
             const reason = extractHaErrorMessage(err, undefined, lang);
@@ -839,7 +863,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
 
       if (gen !== this._opGen || !this.isConnected) return;
 
-      if (this._copyCancelled) {
+      if (this._copyCancelled && completed < orderedTargets.length) {
         showToast(
           tCard(SCHEDULE_CARD_I18N, lang, "toast_copy_cancelled", {
             done: completed,
@@ -1164,7 +1188,6 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     const common = resolveCardLabels(COMMON_UI_I18N, lang);
     const isEdit = draft.editSlot !== null;
     const validationIssue = validateScheduleDraft(draft, payload, lang);
-    const de = isGermanLang(lang);
 
     return html`
       <form
@@ -1200,7 +1223,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
                         ?disabled=${this._saving}
                         @click=${() => this._setDraftDays(_WEEKDAYS_PRESET)}
                       >
-                        <span>${de ? "Mo–Fr" : "Mon–Fri"}</span>
+                        <span>${labels.days_preset_weekdays}</span>
                       </button>
                       <button
                         type="button"
@@ -1208,7 +1231,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
                         ?disabled=${this._saving}
                         @click=${() => this._setDraftDays(_WEEKEND_PRESET)}
                       >
-                        <span>${de ? "Sa–So" : "Sat–Sun"}</span>
+                        <span>${labels.days_preset_weekend}</span>
                       </button>
                       <button
                         type="button"
@@ -1216,7 +1239,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
                         ?disabled=${this._saving}
                         @click=${() => this._setDraftDays(WEEKDAY_INDICES)}
                       >
-                        <span>${de ? "Täglich" : "Every day"}</span>
+                        <span>${labels.days_preset_every_day}</span>
                       </button>
                     </div>
                   `
@@ -1431,6 +1454,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
                 class="sc-day-row"
                 data-day=${dayIdx}
                 aria-selected=${isSelected ? "true" : "false"}
+                aria-controls="${this._uid}-day-panel"
                 tabindex=${isSelected ? "0" : "-1"}
                 @click=${() => this._selectDay(dayIdx)}
                 @keydown=${(ev: KeyboardEvent) => this._onDayTabKeydown(ev, dayIdx)}

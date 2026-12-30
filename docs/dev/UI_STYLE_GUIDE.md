@@ -790,7 +790,7 @@ Verify every new or redesigned card against this checklist before merging:
    `mdi:chevron-right`, symmetric `house-flow-svg`, `dir="ltr"` on numeric
    plots/charts).
 4. **Header anatomy, top-first urgency & status discipline:** `36px` tinted
-   icon badge + required `<h2>` heading on all 9 cards + kept hairline header
+   icon badge + required `<h2>` heading on all 11 cards + kept hairline header
    divider (`V8 = b`) + inline title chevron (`D2`); outer `3px` card edge
    stripe replaced by badge + semantic header chip (`V5 = a`); Tier-1
    `.mv-alert-row` banners retain `3px` `border-inline-start`; no metric or

@@ -155,6 +155,8 @@ describe("prototype-pollution lookup hygiene", () => {
       expect(formatWriteKeyLabel(key, "en")).toBe(key);
       expect(formatWriteKeyLabel(`control_setting:${key}`, "en")).toContain(key);
       expect(formatWriteKeyLabel(`external_input:${key}`, "en")).toContain(key);
+      expect(formatWriteKeyLabel(`device_setting:${key}`, "en")).toContain(key);
+      expect(formatWriteKeyLabel(`device_setting:${key}`, "de")).toContain(key);
       expect(selfTestReasonLabelKey(key)).toBeNull();
       expect(selfTestVerdictTone(key as SelfTestUnitVerdict)).toBe("muted");
       expect(selfTestVerdictLabelKey(key as SelfTestUnitVerdict)).toBe("selftest_verdict_skipped");

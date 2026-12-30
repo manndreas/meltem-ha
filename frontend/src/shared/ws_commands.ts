@@ -19,6 +19,7 @@ export const WS_COMMANDS = {
 } as const;
 
 export const DEVICE_CONFIG_SELECT_UNIT_EVENT = "meltem-device-config-select-unit";
+export const DEVICE_CONFIG_SIBLING_READY_EVENT = "meltem-device-config-sibling-ready";
 
 export interface DeviceConfigSelectUnitDetail {
   readonly unitKey: string;
@@ -26,4 +27,5 @@ export interface DeviceConfigSelectUnitDetail {
   readonly force?: boolean;
   readonly checkOnly?: boolean;
   handled?: boolean;
+  blockedByUnitName?: string;
 }

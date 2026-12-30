@@ -364,7 +364,7 @@ subview (all profiles) and on **System → Device Settings & Schedules**:
   from the previous day, supports keyboard `tablist` / `tabpanel` navigation,
   and exposes `.mv-sr-only` window summaries.
 - **Direct switchpoint CRUD (admin-only) & household toggle:** Household users
-  can toggle the unit's weekly schedule (`switch.<unit>_time_program`);
+  can toggle the unit's weekly schedule (`switch.<unit>_weekly_schedule`);
   administrators can add, edit (multi-day add or single-slot edit with
   `<mv-airflow-slider>` inputs and concurrency timestamp verification), delete,
   clear all (2-step inline confirmation), refresh, or copy the schedule to

@@ -255,6 +255,10 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
     transition: background-color var(--mv-dur-fast) var(--mv-ease-standard);
   }
 
+  tr.dc-row.is-busy {
+    cursor: default;
+  }
+
   tr.dc-row:hover {
     background: var(--mv-surface-tonal);
   }
@@ -322,8 +326,13 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
     transition: color var(--mv-dur-fast) var(--mv-ease-standard);
   }
 
-  .dc-row-btn:hover {
+  .dc-row-btn:hover:not(:disabled) {
     color: var(--mv-primary-ink);
+  }
+
+  .dc-row-btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.65;
   }
 
   .dc-row-btn:focus-visible {

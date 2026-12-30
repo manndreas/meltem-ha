@@ -8,7 +8,7 @@ remain safe:
 
 - **Dashboard cards & device entities (immediate):** Adjust directional or
   linked airflow, quick modes, operating modes & local app programs, intensive
-  ventilation, weekly time program (`switch.<unit>_time_program`), and
+  ventilation, weekly schedule (`switch.<unit>_weekly_schedule`), and
   cross-ventilation directly on the built-in **Meltem** dashboard or each
   unit's Home Assistant device page.
 - **Unit configuration entities (`EntityCategory.CONFIG`, admin-only for
@@ -32,7 +32,7 @@ remain safe:
 | --- | --- | --- | --- |
 | **Room airflow & fan linking** (`Supply air`, `Extract air`, `Link supply and extract air`, custom balanced/split targets) | **Room** card (`meltem-room-card`), **House** card (`meltem-house-control-card` **Custom** / **All off**), unit device page, or `meltem_ventilation.set_airflow` | Unit / All units | Immediate (single Modbus commit per unit; link switch is local HA state) |
 | **Quick modes, operating modes, app programs & intensive override** (`Low` / `Medium` / `High`, `Interval` / `Temperature program` / `Night ventilation`, `Humidity` / `CO₂` / `Auto`, `Intensive ventilation`) | **Room** card (header mode dropdown & pills), **House** card (**Preset ▾** & **Intensive**), or unit device page | Unit / All units | Immediate Modbus write |
-| **Weekly time program (on-device schedule)** (`switch.<unit>_time_program` toggle + up to 42 weekly switchpoints / 6 per day) | **Room** card header schedule chip, **Weekly schedule** card (`meltem-schedule-card`), **System → Device Settings & Schedules**, unit device page, or `get_schedule` / `set_schedule_point` / `delete_schedule_point` / `clear_schedule` / `copy_schedule` | Unit / Multiple units | Toggle is immediate household control; schedule edits are admin-only and persisted in unit NVM |
+| **Weekly schedule (on-device schedule)** (`switch.<unit>_weekly_schedule` toggle + up to 42 weekly switchpoints / 6 per day) | **Room** card header schedule chip, **Weekly schedule** card (`meltem-schedule-card`), **System → Device Settings & Schedules**, unit device page, or `get_schedule` / `set_schedule_point` / `delete_schedule_point` / `clear_schedule` / `copy_schedule` | Unit / Multiple units | Toggle is immediate household control; schedule edits are admin-only and persisted in unit NVM |
 | **Multi-room cross-ventilation & favorites** (Supply / Unchanged / Extract roles, auto-balance, local browser favorites) | **Cross-ventilation** subview (`meltem-cross-ventilation-card`), **House** card **Cross-ventilation ▾** menu, or `meltem_ventilation.set_cross_ventilation` | Multiple units | Immediate sequential Modbus writes (favorites stored per browser) |
 | **Persistent device settings** (20–30 profile-gated parameters: keypad presets, intensive flow/duration, app programs, hardware cross-air defaults, standby, filter buzzer, 2-sensor VOC) | **Unit settings** card (`meltem-unit-settings-card`), **System → Device Settings & Schedules**, unit device page (`EntityCategory.CONFIG`, admin-only for interactive users), or `sync_device_settings` / `copy_device_settings` | Unit / Multiple units | Immediate NVM write with readback; cached locally and background-synced without bus flooding |
 | **Humidity & CO₂ sensor-control curves** (`starting point`, `minimum level`, `maximum level`) | **Unit settings** card (`meltem-unit-settings-card`, batched Save/Discard) or unit device page (`EntityCategory.CONFIG`, admin-only for interactive users) | Unit (`-F` / `-FC` / `O/VOC-AUL`) | Immediate Modbus write with readback |
@@ -96,7 +96,7 @@ in this selector and is shown through the two fan values.
 
 ## Operating mode, sensor control & local app programs
 
-The **Operating mode** selector (`select.<unit>_operation_mode`) is available
+The **Sensor control** selector (`select.<unit>_sensor_control`) is available
 on **all** unit profiles and combines local Meltem app programs with
 profile-gated sensor-driven modes:
 
@@ -136,10 +136,10 @@ versa). Each write normalizes to the manufacturer step and reads back the
 stored value from the gateway. Interactive writes require Home Assistant
 administrator rights (automations and system contexts remain allowed).
 
-## Weekly time program (`switch.<unit>_time_program`)
+## Weekly schedule (`switch.<unit>_weekly_schedule`)
 
-Each unit exposes a primary household **Time program** switch
-(`switch.<unit>_time_program`, usable by non-admin household users alongside
+Each unit exposes a primary household **Weekly schedule** switch
+(`switch.<unit>_weekly_schedule`, usable by non-admin household users alongside
 `switch.<unit>_intensive_ventilation`) that arms or disarms the unit's stored
 on-device weekly schedule (up to 42 switchpoints total, max 6 per weekday).
 
@@ -368,7 +368,7 @@ for interactive users):
 
 Deletes one switchpoint slot from a unit's weekly schedule
 (`SupportsResponse.OPTIONAL`, admin-only for interactive users), verifying the
-slot first and automatically disarming `switch.<unit>_time_program` if the
+slot first and automatically disarming `switch.<unit>_weekly_schedule` if the
 final switchpoint is removed while armed:
 
 - `unit` (required): Meltem unit device ID, unit key, or unit name.
@@ -379,7 +379,7 @@ final switchpoint is removed while armed:
 ### `meltem_ventilation.clear_schedule`
 
 Clears all switchpoints on a unit atomically (`SupportsResponse.OPTIONAL`,
-admin-only for interactive users) and disarms `switch.<unit>_time_program` if
+admin-only for interactive users) and disarms `switch.<unit>_weekly_schedule` if
 currently active:
 
 - `unit` (required): Meltem unit device ID, unit key, or unit name.

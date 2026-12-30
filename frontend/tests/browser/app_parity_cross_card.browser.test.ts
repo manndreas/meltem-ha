@@ -834,6 +834,128 @@ describe("Device-config subview sibling coordination (Hub + Unit Settings + Sche
       view.cleanup();
     }
   });
+
+  it("scopes sibling handshakes by entry_id so Entry B Hub clicks are not blocked or hijacked by Entry A dirty cards", async () => {
+    const viewA = await mountDeviceConfigSubview({ width: 1280 });
+    // Re-scope Entry A cards to entry_a.
+    viewA.hub.setConfig({
+      show_header: true,
+      entry_id: "entry_a",
+      room_navigation_enabled: true,
+      language: "en",
+    });
+    viewA.settings.setConfig({
+      unit: "slave_2",
+      entry_id: "entry_a",
+      show_header: true,
+      sync_selected_unit: true,
+      language: "en",
+    });
+    viewA.schedule.setConfig({
+      unit: "slave_2",
+      entry_id: "entry_a",
+      show_header: true,
+      sync_selected_unit: true,
+      language: "en",
+    });
+
+    const hubPayloadB = makeBrowserDeviceConfigHubPayload({
+      entry_id: "entry_b",
+      language: "en",
+      units: [
+        makeDeviceConfigHubUnit({ key: "slave_2", name: "Guest Room" }),
+        makeDeviceConfigHubUnit({ key: "slave_3", name: "Study" }),
+      ],
+    });
+    const hassB = makeBrowserHass(async (msg) => {
+      if (msg.type === WS_COMMANDS.deviceConfigHub) return hubPayloadB;
+      if (msg.type === "meltem_ventilation/unit_settings") {
+        const isStudy = msg.unit === "slave_3";
+        return makeProfileSettingsPayload("ii_fc", {
+          entry_id: "entry_b",
+          unit_key: isStudy ? "slave_3" : "slave_2",
+          name: isStudy ? "Study" : "Guest Room",
+        });
+      }
+      if (msg.type === WS_COMMANDS.unitSchedule) {
+        const isStudy = msg.unit === "slave_3";
+        return makeProfileSchedulePayload("ii_fc", {
+          entry_id: "entry_b",
+          unit_key: isStudy ? "slave_3" : "slave_2",
+          unit: isStudy ? "slave_3" : "slave_2",
+          name: isStudy ? "Study" : "Guest Room",
+        });
+      }
+      return {};
+    }, "en");
+
+    const hubB = document.createElement(
+      "mv-browser-device-config-hub-card",
+    ) as MeltemDeviceConfigHubCard;
+    hubB.setConfig({ show_header: true, entry_id: "entry_b", language: "en" });
+    hubB.hass = hassB;
+    viewA.wrap.appendChild(hubB);
+
+    const settingsB = document.createElement(
+      "mv-browser-unit-settings-card",
+    ) as MeltemUnitSettingsCard;
+    settingsB.setConfig({
+      unit: "slave_2",
+      entry_id: "entry_b",
+      show_header: true,
+      sync_selected_unit: true,
+      language: "en",
+    });
+    settingsB.hass = hassB;
+    viewA.wrap.appendChild(settingsB);
+
+    const scheduleB = document.createElement("mv-browser-schedule-card") as MeltemScheduleCard;
+    scheduleB.setConfig({
+      unit: "slave_2",
+      entry_id: "entry_b",
+      show_header: true,
+      sync_selected_unit: true,
+      language: "en",
+    });
+    scheduleB.hass = hassB;
+    viewA.wrap.appendChild(scheduleB);
+
+    try {
+      await vi.waitFor(() => {
+        expect(viewA.schedule.shadowRoot?.querySelector(".sc-add-btn")).not.toBeNull();
+        expect(hubB.shadowRoot?.querySelectorAll("button.dc-row-btn")).toHaveLength(2);
+        expect(settingsB.shadowRoot?.querySelector(".us-unit-name")?.textContent).toContain(
+          "Guest Room",
+        );
+        expect(scheduleB.shadowRoot?.querySelector(".mv-card-header")?.textContent).toContain(
+          "Guest Room",
+        );
+      });
+
+      // Dirty Entry A's Schedule card.
+      viewA.schedule.shadowRoot!.querySelector<HTMLButtonElement>(".sc-add-btn")!.click();
+      await viewA.schedule.updateComplete;
+      expect(viewA.schedule.shadowRoot?.querySelector("form.sc-form-panel")).not.toBeNull();
+
+      // Click Study row on Entry B Hub -> Entry B siblings switch cleanly; Entry A stays untouched and does not block Entry B!
+      hubB.shadowRoot!.querySelectorAll<HTMLButtonElement>("button.dc-row-btn")[1].click();
+      await vi.waitFor(() => {
+        expect(settingsB.shadowRoot?.querySelector(".us-unit-name")?.textContent).toContain(
+          "Study",
+        );
+        expect(scheduleB.shadowRoot?.querySelector(".mv-card-header")?.textContent).toContain(
+          "Study",
+        );
+      });
+      expect(hubB.shadowRoot?.querySelector(".dc-discard-bar")).toBeNull();
+      expect(viewA.settings.shadowRoot?.querySelector(".us-unit-name")?.textContent).toContain(
+        "Living Room",
+      );
+      expect(viewA.schedule.shadowRoot?.querySelector("form.sc-form-panel")).not.toBeNull();
+    } finally {
+      viewA.cleanup();
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------

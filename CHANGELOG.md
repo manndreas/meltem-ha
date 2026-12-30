@@ -79,10 +79,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     (Tier-1 keypad/intensive first, Tier-2 1-step trickle with 6 h restart
     preservation).
   - **Local app programs & writable weekly schedule toggle:** Promoted
-    `select.<unit>_operation_mode` to **all** unit profiles with writable
+    `select.<unit>_sensor_control` to **all** unit profiles with writable
     **Interval**, **Night ventilation**, and (on humidity profiles)
     **Temperature program** modes, and added a primary household
-    `switch.<unit>_time_program` entity (`41126` with sticky-latch clearing and
+    `switch.<unit>_weekly_schedule` entity (`41126` with sticky-latch clearing and
     `41106` state tracking) to arm/disarm on-device weekly schedules directly.
   - **Full on-device weekly schedule CRUD & 7 new service actions:** Added
     `meltem_ventilation.sync_device_settings`,
@@ -154,7 +154,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read-only mode status block to `41100..41106` (zero extra bus requests) to
   display and control Meltem app programs (**Interval**, **Temperature
   program**, **Night ventilation**) and **External override** badges in the
-  room card and expose a writable per-unit **Time program** (`switch.<unit>_time_program`)
+  room card and expose a writable per-unit **Weekly schedule** (`switch.<unit>_weekly_schedule`)
   control entity.
 - **One-step repair flow for new units:** Newly paired units on the gateway now
   appear under **Settings** → **System** → **Repairs** so you can add them in

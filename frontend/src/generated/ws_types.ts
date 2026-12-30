@@ -438,6 +438,7 @@ export interface DeviceConfigHubUnitPayload {
   profile_label: string;
   available: boolean;
   room_path: string;
+  entity_id: string | null;
   low_airflow: number | null;
   medium_airflow: number | null;
   high_airflow: number | null;
