@@ -39,6 +39,8 @@ import {
   makeFilterReferenceGuide,
   makeFilterReferenceItem,
   makeSettingField,
+  makeSystemHealthGateway,
+  makeSystemHealthReadGroup,
   makeSystemHealthSelfTest,
   makeSystemHealthSelfTestStep,
   makeSystemHealthSelfTestUnit,
@@ -1525,6 +1527,78 @@ function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
         }
         expect(root.querySelector("table.sh-selftest-table")).not.toBeNull();
         expect(root.querySelector("a.sh-report-issue-link")).not.toBeNull();
+      },
+    },
+    {
+      id: "system_health_gateway_offline",
+      tag: "mv-browser-system-health-card",
+      config: {
+        show_header: true,
+        room_navigation_enabled: true,
+        show_support_links: true,
+      },
+      makeHass: () => {
+        const base = makeBrowserHealthPayload();
+        const staleGroups = ["flow", "flow_control", "status", "temperature"].map((group) =>
+          makeSystemHealthReadGroup({
+            group,
+            stale: true,
+            consecutive_failures: 3,
+            last_successful_read: "2026-12-22T19:40:00Z",
+            last_error: "Could not open /dev/ttyUSB0",
+          }),
+        );
+        return makeBrowserHass({
+          ...base,
+          gateway: makeSystemHealthGateway({
+            ...base.gateway,
+            connected: false,
+            connection_type: "serial",
+            configured_unit_count: 2,
+            available_unit_count: 0,
+            request_success_rate: 0,
+            last_job_error: "Could not open /dev/ttyUSB0: No such file or directory",
+            last_job_error_kind: "serial_open",
+          }),
+          units: [
+            makeSystemHealthUnit({
+              key: "slave_2",
+              name: "Wohnzimmer",
+              available: false,
+              connectivity: false,
+              data_health_stale: true,
+              last_room_error: "Could not open /dev/ttyUSB0: No such file or directory",
+              last_room_error_kind: "serial_open",
+              read_groups: staleGroups,
+              entities: {
+                connectivity: "binary_sensor.living_conn",
+                data_health: "binary_sensor.living_health",
+                last_successful_update: "sensor.living_last_ok",
+              },
+            }),
+          ],
+        });
+      },
+      waitForSelector: ".sh-tech-toggle",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "system_health_gateway_offline");
+        expect(root.querySelector(".sh-tech-detail")).toBeNull();
+        expect(root.querySelectorAll(".sh-group-row")).toHaveLength(0);
+        const techToggle = queryRequired<HTMLButtonElement>(
+          root,
+          ".sh-tech-toggle",
+          "system_health_gateway_offline",
+        );
+        techToggle.click();
+        const groupToggle = queryRequired<HTMLButtonElement>(
+          root,
+          ".sh-groups-toggle",
+          "system_health_gateway_offline",
+        );
+        groupToggle.click();
+        await card.updateComplete;
+        expect(root.querySelector(".sh-tech-detail")).not.toBeNull();
+        expect(root.querySelectorAll(".sh-group-row")).toHaveLength(4);
       },
     },
     {

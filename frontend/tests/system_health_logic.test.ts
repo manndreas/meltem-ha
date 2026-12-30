@@ -9,6 +9,7 @@ import {
   formatSignedDeviation,
   formatWriteKeyLabel,
   gatewayClockChipSpec,
+  isGatewayTransportErrorKind,
   isPairingActive,
   isPairingResumable,
   normalizeSafeGitHubIssueUrl,
@@ -32,9 +33,12 @@ import {
   selfTestSummaryBadgeKey,
   selfTestVerdictLabelKey,
   selfTestVerdictTone,
+  shouldShowReadGroupError,
+  shouldSuppressUnitErrorCallout,
   sortUnitsByUrgency,
   successRateTone,
   systemHealthBadgeTone,
+  transportErrorLabelKey,
   transportLabelKey,
   unitHasFault,
   unitHasWriteIssue,
@@ -1183,5 +1187,134 @@ describe("system-health-logic pure helpers", () => {
         "en",
       ),
     ).toBeNull();
+  });
+
+  it("classifies transport error kinds, suppresses cascade noise, and elevates non-admin overall health", () => {
+    expect(isGatewayTransportErrorKind("serial_open")).toBe(true);
+    expect(isGatewayTransportErrorKind("tcp_connect")).toBe(true);
+    expect(isGatewayTransportErrorKind("gateway_timeout")).toBe(true);
+    expect(isGatewayTransportErrorKind("unit_timeout")).toBe(false);
+    expect(isGatewayTransportErrorKind("read_quarantined")).toBe(false);
+    expect(isGatewayTransportErrorKind("modbus_error")).toBe(false);
+    expect(isGatewayTransportErrorKind(null)).toBe(false);
+    expect(isGatewayTransportErrorKind(undefined)).toBe(false);
+
+    expect(transportErrorLabelKey("serial_open", "gateway")).toBe("err_serial_open");
+    expect(transportErrorLabelKey("tcp_connect", "gateway")).toBe("err_tcp_connect");
+    expect(transportErrorLabelKey("gateway_timeout", "gateway")).toBe("err_gateway_timeout");
+    expect(transportErrorLabelKey("unit_timeout", "gateway")).toBe("err_unit_timeout");
+    expect(transportErrorLabelKey("unit_timeout", "unit")).toBe("err_unit_timeout_single");
+    expect(transportErrorLabelKey("read_quarantined", "unit")).toBe("err_read_quarantined");
+    expect(transportErrorLabelKey("modbus_error", "unit")).toBe("err_modbus_error");
+    expect(transportErrorLabelKey(null, "gateway")).toBeNull();
+
+    // Non-admin with last_job_error_kind (but redacted last_job_error: null) still sees "attention".
+    expect(
+      overallSystemHealth(
+        makePayload({
+          gateway: makeSystemHealthGateway({
+            connected: true,
+            last_job_error: null,
+            last_job_error_kind: "unit_timeout",
+          }),
+          units: [makeUnit()],
+        }),
+      ),
+    ).toBe("attention");
+
+    const offlineGw = makeSystemHealthGateway({
+      connected: false,
+      last_job_error: "Lost the Meltem gateway on /dev/ttyUSB0",
+      last_job_error_kind: "serial_open",
+    });
+    const onlineGw = makeSystemHealthGateway({
+      connected: true,
+      last_job_error: "Timeout reading slave 3",
+      last_job_error_kind: "unit_timeout",
+    });
+
+    // Unit callout suppression during gateway outage.
+    expect(
+      shouldSuppressUnitErrorCallout(
+        makeUnit({ last_room_error_kind: "serial_open", last_room_error: "Other" }),
+        offlineGw,
+      ),
+    ).toBe(true);
+    expect(
+      shouldSuppressUnitErrorCallout(
+        makeUnit({ last_room_error_kind: "gateway_timeout", last_room_error: null }),
+        offlineGw,
+      ),
+    ).toBe(true);
+    expect(
+      shouldSuppressUnitErrorCallout(
+        makeUnit({
+          last_room_error_kind: "modbus_error",
+          last_room_error: "  Lost the Meltem gateway on /dev/ttyUSB0  ",
+        }),
+        offlineGw,
+      ),
+    ).toBe(true);
+    expect(
+      shouldSuppressUnitErrorCallout(
+        makeUnit({
+          last_room_error_kind: null,
+          last_room_error: "Lost the Meltem gateway during poll",
+        }),
+        offlineGw,
+      ),
+    ).toBe(true);
+    expect(
+      shouldSuppressUnitErrorCallout(
+        makeUnit({ last_room_error_kind: "modbus_error", last_room_error: "CRC mismatch" }),
+        offlineGw,
+      ),
+    ).toBe(false);
+    expect(
+      shouldSuppressUnitErrorCallout(
+        makeUnit({ last_room_error_kind: null, last_room_error: "   " }),
+        offlineGw,
+      ),
+    ).toBe(false);
+    expect(
+      shouldSuppressUnitErrorCallout(
+        makeUnit({ last_room_error_kind: "serial_open", last_room_error: "x" }),
+        onlineGw,
+      ),
+    ).toBe(false);
+
+    // Read-group error deduplication.
+    const unitWithErr = makeUnit({ last_room_error: "No answer from unit 3" });
+    expect(
+      shouldShowReadGroupError(makeReadGroup({ last_error: "   " }), unitWithErr, onlineGw),
+    ).toBe(false);
+    expect(
+      shouldShowReadGroupError(
+        makeReadGroup({ last_error: "Unique group error" }),
+        unitWithErr,
+        offlineGw,
+      ),
+    ).toBe(false);
+    expect(
+      shouldShowReadGroupError(
+        makeReadGroup({ last_error: "No answer from unit 3" }),
+        unitWithErr,
+        onlineGw,
+      ),
+    ).toBe(false);
+    expect(
+      shouldShowReadGroupError(
+        makeReadGroup({ last_error: "Timeout reading slave 3" }),
+        unitWithErr,
+        onlineGw,
+      ),
+    ).toBe(false);
+    expect(
+      shouldShowReadGroupError(
+        makeReadGroup({ last_error: "Illegal data address" }),
+        unitWithErr,
+        onlineGw,
+      ),
+    ).toBe(true);
   });
 });

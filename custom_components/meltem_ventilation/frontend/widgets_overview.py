@@ -575,7 +575,16 @@ def build_house_overview_response(
                 "navigation_path": room_view_path(room.key, rooms=rooms, slave=room.slave),
             }
         )
-        alerts.extend(unit_alerts(hass, coordinator, room, lang, entities=room_entities))
+        alerts.extend(
+            unit_alerts(
+                hass,
+                coordinator,
+                room,
+                lang,
+                entities=room_entities,
+                gateway_offline=gw_connected is False,
+            )
+        )
 
     ventilation_concept = _ventilation_concept_payload(coordinator, gw_entities)
     if ventilation_concept is not None and ventilation_concept["under_ventilation_hint"]:

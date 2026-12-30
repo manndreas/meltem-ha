@@ -67,6 +67,7 @@ __all__ = [
     "SystemHealthSelfTestUnitPayload",
     "SystemHealthUnitPayload",
     "SystemHealthWriteItemPayload",
+    "TransportErrorKind",
     "UnitSchedulePayload",
     "UnitSeriesKind",
     "UnitSettingsPayload",
@@ -126,6 +127,14 @@ type SelfTestStepVerdict = Literal["pass", "warn", "fail", "aborted"]
 type SelfTestUnitVerdict = Literal["pass", "warn", "fail", "skipped", "aborted"]
 type SelfTestRunStatus = Literal["idle", "running", "completed", "cancelled", "failed"]
 type SettingUnitKind = Literal["%", "ppm", "min", "s", "m³/h", "°C"]
+type TransportErrorKind = Literal[
+    "serial_open",
+    "tcp_connect",
+    "gateway_timeout",
+    "unit_timeout",
+    "read_quarantined",
+    "modbus_error",
+]
 type UnitSeriesKind = Literal["m_wrg_ii", "m_wrg_s"]
 type VentilationConceptSource = Literal["din_formula", "planner", "mixed"]
 type VentilationLevelReached = Literal[
@@ -720,6 +729,7 @@ class SystemHealthUnitPayload(TypedDict):
     data_health_stale: bool | None
     last_successful_update: str | None
     last_room_error: str | None
+    last_room_error_kind: TransportErrorKind | None
     rf_signal_strength: int | None
     rf_last_seen_age_seconds: int | None
     rf_comm_status: bool | None
@@ -745,6 +755,7 @@ class SystemHealthGatewayPayload(TypedDict):
     consecutive_timeouts: int
     backoff_seconds: float | None
     last_job_error: str | None
+    last_job_error_kind: TransportErrorKind | None
     uptime_days: float | None
     rf_load_current_hour: float | None
     rf_messages_current_hour: int | None

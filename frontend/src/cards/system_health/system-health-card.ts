@@ -25,6 +25,7 @@ import type {
   SystemHealthSelfTestStepPayload,
   SystemHealthSelfTestUnitPayload,
   SystemHealthUnitPayload,
+  TransportErrorKind,
 } from "../../generated/ws_types.ts";
 import {
   formatDashSep,
@@ -102,9 +103,12 @@ import {
   selfTestSummaryBadgeKey,
   selfTestVerdictLabelKey,
   selfTestVerdictTone,
+  shouldShowReadGroupError,
+  shouldSuppressUnitErrorCallout,
   sortUnitsByUrgency,
   successRateTone,
   systemHealthBadgeTone,
+  transportErrorLabelKey,
   transportLabelKey,
   type UnitHealthKind,
   unitHasFault,
@@ -317,6 +321,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   static override properties = {
     _expandedUnits: { state: true },
     _expandedReadGroups: { state: true },
+    _expandedErrorDetails: { state: true },
     _cumulativeExpanded: { state: true },
     _resetting: { state: true },
     _resetError: { state: true },
@@ -336,6 +341,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
 
   declare private _expandedUnits: ReadonlySet<string>;
   declare private _expandedReadGroups: ReadonlySet<string>;
+  declare private _expandedErrorDetails: ReadonlySet<string>;
   declare private _cumulativeExpanded: boolean;
   declare private _resetting: boolean;
   declare private _resetError: string | null;
@@ -385,6 +391,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     });
     this._expandedUnits = new Set();
     this._expandedReadGroups = new Set();
+    this._expandedErrorDetails = new Set();
     this._cumulativeExpanded = false;
     this._resetting = false;
     this._resetError = null;
@@ -604,6 +611,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       this._toggledUnits.clear();
       if (this._expandedUnits.size > 0) this._expandedUnits = new Set();
       if (this._expandedReadGroups.size > 0) this._expandedReadGroups = new Set();
+      if (this._expandedErrorDetails.size > 0) this._expandedErrorDetails = new Set();
     }
     if (payload.found && payload.gateway) {
       const validKeys = new Set(payload.units.map((u) => u.key));
@@ -654,6 +662,10 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       }
       const prunedGroups = _pruneKeySet(this._expandedReadGroups, validKeys);
       if (prunedGroups !== this._expandedReadGroups) this._expandedReadGroups = prunedGroups;
+      const validErrorDetailIds = new Set<string>(["gateway"]);
+      for (const key of validKeys) validErrorDetailIds.add(`unit:${key}`);
+      const prunedErrors = _pruneKeySet(this._expandedErrorDetails, validErrorDetailIds);
+      if (prunedErrors !== this._expandedErrorDetails) this._expandedErrorDetails = prunedErrors;
       const prunedUnits = _pruneKeySet(this._expandedUnits, validKeys);
       let nextExpanded: Set<string> | null =
         prunedUnits !== this._expandedUnits ? new Set(prunedUnits) : null;
@@ -699,7 +711,11 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       if (!this._expandedUnits.has(unit.key)) continue;
       if (_hasTimestamp(unit.last_successful_update)) return true;
       if (unit.read_groups.length === 0) continue;
+      const { issueGroups } = partitionReadGroups(unit.read_groups);
+      const allIssues = issueGroups.length === unit.read_groups.length;
+      if (allIssues && !this._expandedReadGroups.has(unit.key)) continue;
       const showAll =
+        allIssues ||
         unit.read_groups.length <= _COLLAPSED_READ_GROUP_LIMIT ||
         this._expandedReadGroups.has(unit.key);
       if (
@@ -771,6 +787,16 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       this._nowMs = Date.now();
     }
     this._expandedReadGroups = next;
+  }
+
+  private _toggleErrorDetail(id: string): void {
+    const next = new Set(this._expandedErrorDetails);
+    if (next.has(id)) {
+      next.delete(id);
+    } else {
+      next.add(id);
+    }
+    this._expandedErrorDetails = next;
   }
 
   private _openResetConfirm(): void {
@@ -1135,7 +1161,10 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     `;
   }
 
-  private _renderHeader(overall: OverallHealthKind): TemplateResult | typeof nothing {
+  private _renderHeader(
+    overall: OverallHealthKind,
+    gw: SystemHealthGatewayPayload,
+  ): TemplateResult | typeof nothing {
     if (this._config.show_header === false) return nothing;
     const spec = _OVERALL_PILL_SPEC[overall];
     return renderCardHeader({
@@ -1147,29 +1176,105 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
         icon: spec.icon,
         label: this._resolveLabel(spec),
         tone: spec.tone,
+        entityId: overall === "offline" ? gw.entities.gateway_connectivity : undefined,
       }),
     });
   }
 
-  private _renderCallout(message: string | null, pos: "start" | "end"): TemplateResult {
+  private _renderErrorCallout(opts: {
+    readonly id: string;
+    readonly primaryMessage: string | null;
+    readonly technicalDetail: string | null;
+    readonly pos: "start" | "end";
+    readonly scopeLabel?: string;
+  }): TemplateResult {
+    const { id, primaryMessage, technicalDetail, pos, scopeLabel } = opts;
+    const expanded = Boolean(technicalDetail) && this._expandedErrorDetails.has(id);
+    const detailId = `sh-tech-detail-${_safeDomId(id)}`;
+    const toggleLabel = expanded
+      ? this._t("technical_details_hide")
+      : this._t("technical_details_show");
+    const toggleAriaLabel = scopeLabel
+      ? this._scopedUnitLabel(toggleLabel, scopeLabel, this._lang())
+      : undefined;
+
     return html`
       <div
-        class="mv-live-region sh-callout-live ${message ? "" : `is-empty is-${pos}`}"
+        class="mv-live-region sh-callout-live ${primaryMessage ? "" : `is-empty is-${pos}`}"
         role="status"
         aria-live="polite"
       >
         ${
-          message
-            ? renderAlertRow({
-                severity: "warning",
-                icon: "mdi:alert-outline",
-                title: message,
-                extraClass: "sh-callout",
-              })
+          primaryMessage
+            ? technicalDetail
+              ? html`
+                  <div class="sh-callout-stack">
+                    ${renderAlertRow({
+                      severity: "warning",
+                      icon: "mdi:alert-outline",
+                      title: primaryMessage,
+                      extraClass: "sh-callout",
+                    })}
+                    <button
+                      type="button"
+                      class="mv-chip sh-tech-toggle"
+                      aria-expanded=${expanded ? "true" : "false"}
+                      aria-controls=${expanded ? detailId : nothing}
+                      aria-label=${toggleAriaLabel ?? nothing}
+                      @click=${() => this._toggleErrorDetail(id)}
+                    >
+                      <span>${toggleLabel}</span>
+                      <ha-icon
+                        class="mv-disclosure-chevron ${expanded ? "is-open" : ""}"
+                        icon="mdi:chevron-down"
+                        aria-hidden="true"
+                      ></ha-icon>
+                    </button>
+                    ${
+                      expanded
+                        ? html`<div id=${detailId} class="sh-tech-detail">${technicalDetail}</div>`
+                        : nothing
+                    }
+                  </div>
+                `
+              : renderAlertRow({
+                  severity: "warning",
+                  icon: "mdi:alert-outline",
+                  title: primaryMessage,
+                  extraClass: "sh-callout",
+                })
             : nothing
         }
       </div>
     `;
+  }
+
+  private _renderResolvedErrorCallout(opts: {
+    readonly id: string;
+    readonly kind: TransportErrorKind | null | undefined;
+    readonly rawError: string | null | undefined;
+    readonly scope: "gateway" | "unit";
+    readonly fallbackKey: "last_job_error" | "last_room_error";
+    readonly pos: "start" | "end";
+    readonly scopeLabel?: string;
+  }): TemplateResult {
+    const raw = _cleanText(opts.rawError);
+    const labelKey = transportErrorLabelKey(opts.kind, opts.scope);
+    let primaryMessage: string | null = null;
+    let technicalDetail: string | null = null;
+    if (labelKey) {
+      primaryMessage = this._t(labelKey);
+      technicalDetail = raw && raw !== primaryMessage ? raw : null;
+    } else if (raw) {
+      primaryMessage = this._t(opts.fallbackKey, { error: raw });
+    }
+    return this._renderErrorCallout({
+      id: opts.id,
+      primaryMessage,
+      technicalDetail,
+      pos: opts.pos,
+      scopeLabel: opts.scopeLabel,
+    });
   }
 
   private _renderGatewayOptionalChips(
@@ -1227,27 +1332,21 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     overallHealthy: boolean,
   ): TemplateResult {
     const lang = this._lang();
+    const gwOffline = gw.connected === false;
+    const omitDisconnectedChip = this._config.show_header !== false && gwOffline;
     const conn = _connPresentation(gw.connected);
     const connTone: ChipTone | "subtle" =
-      gw.connected === true
-        ? overallHealthy
-          ? "subtle"
-          : "ok"
-        : gw.connected === false
-          ? "error"
-          : "info";
-    const rateTone = successRateTone(gw.request_success_rate);
+      gw.connected === true ? (overallHealthy ? "subtle" : "ok") : gwOffline ? "error" : "info";
+    const rateTone: BadgeTone = gwOffline ? "muted" : successRateTone(gw.request_success_rate);
     const hasUnitCounts =
       _isNonNegativeFinite(gw.configured_unit_count) &&
       _isNonNegativeFinite(gw.available_unit_count);
     const unitsTone: BadgeTone =
-      !hasUnitCounts || gw.configured_unit_count === 0
+      gwOffline || !hasUnitCounts || gw.configured_unit_count === 0
         ? "muted"
-        : gw.available_unit_count === 0 && gw.connected === false
-          ? "error"
-          : gw.available_unit_count < gw.configured_unit_count
-            ? "warn"
-            : "ok";
+        : gw.available_unit_count < gw.configured_unit_count
+          ? "warn"
+          : "ok";
     const unitsValue = hasUnitCounts
       ? `${formatInteger(gw.available_unit_count, lang)}/${formatInteger(gw.configured_unit_count, lang)}`
       : "—";
@@ -1271,7 +1370,6 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     const lastAnswerEntity =
       _cleanEntityId(gw.entities.gateway_last_answer) ??
       (hasUptime ? _cleanEntityId(gw.entities.gateway_uptime) : null);
-    const jobError = _cleanText(gw.last_job_error);
     const hwSubtitle = formatGatewayHardwareSubtitle(gw, lang);
     const clockSpec = gatewayClockChipSpec(gw.clock_status);
 
@@ -1295,12 +1393,16 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
                   })
                 : nothing
             }
-            ${renderEntityChip(this, {
-              icon: conn.icon,
-              label: this._t(conn.textKey),
-              entityId: gw.entities.gateway_connectivity,
-              tone: connTone,
-            })}
+            ${
+              omitDisconnectedChip
+                ? nothing
+                : renderEntityChip(this, {
+                    icon: conn.icon,
+                    label: this._t(conn.textKey),
+                    entityId: gw.entities.gateway_connectivity,
+                    tone: connTone,
+                  })
+            }
           </div>
         </div>
 
@@ -1330,16 +1432,21 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
             this._t("kpi_last_answer"),
             lastAnswerText,
             uptimeSub,
-            gw.connected === false ? "error" : "muted",
+            "muted",
             lastAnswerEntity ?? undefined,
           )}
         </div>
 
         ${this._renderGatewayOptionalChips(gw, lang)}
-        ${this._renderCallout(
-          jobError ? this._t("last_job_error", { error: jobError }) : null,
-          "end",
-        )}
+        ${this._renderResolvedErrorCallout({
+          id: "gateway",
+          kind: gw.last_job_error_kind,
+          rawError: gw.last_job_error,
+          scope: "gateway",
+          fallbackKey: "last_job_error",
+          pos: "end",
+          scopeLabel: this._t("gateway_heading"),
+        })}
       </section>
     `;
   }
@@ -1404,11 +1511,19 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     const healthSpec = _UNIT_HEALTH_SPEC[health];
     const writeIssueTone = unitWriteIssueTone(unit);
     const hasWriteIssue = writeIssueTone !== null;
-    const dotTone =
-      health === "ok" && hasWriteIssue ? (writeIssueTone === "error" ? "fault" : "stale") : health;
+    const hasFaultFlag = unitHasFault(unit);
+    const calmGatewayCascade =
+      data.gateway?.connected === false && health === "offline" && !hasFaultFlag && !hasWriteIssue;
+    const dotTone = calmGatewayCascade
+      ? "muted"
+      : health === "ok" && hasWriteIssue
+        ? writeIssueTone === "error"
+          ? "fault"
+          : "stale"
+        : health;
+    const statusChipTone: BadgeTone = calmGatewayCascade ? "muted" : healthSpec.tone;
     const expanded = this._expandedUnits.has(unit.key);
     const panelId = `sh-unit-panel-${_safeDomId(unit.key)}`;
-    const hasFaultFlag = unitHasFault(unit);
     const profileLabel = _cleanText(unit.profile_label);
     const slaveLabel = _isNonNegativeFinite(unit.slave)
       ? this._t("unit_address", { slave: formatInteger(unit.slave, lang) })
@@ -1469,7 +1584,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
                         ? html`<span class="mv-chip is-compact is-warn">${this._t("status_stale")}</span>`
                         : nothing
                     }
-                    <span class="mv-chip is-compact${chipToneClass(_badgeChipTone(healthSpec.tone))}">
+                    <span class="mv-chip is-compact${chipToneClass(_badgeChipTone(statusChipTone))}">
                       ${this._resolveLabel(healthSpec)}
                     </span>
                   `
@@ -1489,6 +1604,8 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
 
   private _renderUnitTelemetryChips(
     unit: SystemHealthUnitPayload,
+    health: UnitHealthKind,
+    gatewayOffline: boolean,
     lang: string,
     nowMs: number,
   ): TemplateResult | typeof nothing {
@@ -1508,7 +1625,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       }
     }
     const connEntity = _cleanEntityId(unit.entities.connectivity);
-    if (connEntity) {
+    if (connEntity && !(gatewayOffline && health === "offline")) {
       const conn = _connPresentation(unit.connectivity);
       const label = this._t(conn.textKey);
       chips.push(
@@ -1522,7 +1639,10 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       );
     }
     const dataHealthEntity = _cleanEntityId(unit.entities.data_health);
-    if (unit.data_health_stale !== null || dataHealthEntity) {
+    if (
+      !(health === "offline" && unit.data_health_stale === true) &&
+      (unit.data_health_stale !== null || dataHealthEntity)
+    ) {
       const dhKey: SystemHealthCardI18nKey =
         unit.data_health_stale === true
           ? "unit_chip_data_stale"
@@ -1558,13 +1678,15 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
 
   private _renderReadGroupRow(
     grp: SystemHealthReadGroupPayload,
+    unit: SystemHealthUnitPayload,
+    gw: SystemHealthGatewayPayload | null | undefined,
     lang: string,
     nowMs: number,
   ): TemplateResult {
     const cls = classifyReadGroup(grp);
     const stateText = this._resolveLabel(_READ_GROUP_STATE_SPEC[cls.state]);
     const hasFailures = _isPositiveFinite(grp.consecutive_failures);
-    const groupError = _cleanText(grp.last_error);
+    const groupError = shouldShowReadGroupError(grp, unit, gw) ? _cleanText(grp.last_error) : null;
     const metaParts: string[] = [];
     if (hasFailures) {
       metaParts.push(
@@ -1596,38 +1718,64 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
 
   private _renderReadGroupsBlock(
     unit: SystemHealthUnitPayload,
+    gw: SystemHealthGatewayPayload | null | undefined,
     lang: string,
     nowMs: number,
   ): TemplateResult | typeof nothing {
     if (unit.read_groups.length === 0) return nothing;
     const { issueGroups, waitingGroups, healthyGroups } = partitionReadGroups(unit.read_groups);
     const total = unit.read_groups.length;
-    const showAll = total <= _COLLAPSED_READ_GROUP_LIMIT || this._expandedReadGroups.has(unit.key);
-    const visibleGroups = showAll
-      ? [...issueGroups, ...waitingGroups, ...healthyGroups]
-      : [...issueGroups, ...waitingGroups];
-    const summaryText =
-      issueGroups.length > 0
-        ? this._t(
-            issueGroups.length === 1
-              ? "read_groups_summary_issues_one"
-              : "read_groups_summary_issues",
-            {
-              issues: formatInteger(issueGroups.length, lang),
+    const allIssues = total > 0 && issueGroups.length === total;
+    const isExpanded = this._expandedReadGroups.has(unit.key);
+    const gwOffline = gw?.connected === false;
+    const gridId = `sh-unit-groups-${_safeDomId(unit.key)}`;
+
+    let visibleGroups: readonly SystemHealthReadGroupPayload[];
+    let summaryText: string;
+    let summaryTone: BadgeTone;
+    let showToggle: boolean;
+    let toggleExpanded: boolean;
+    let toggleLabel: string;
+
+    if (allIssues) {
+      toggleExpanded = isExpanded;
+      visibleGroups = isExpanded ? issueGroups : [];
+      summaryText = this._t(gwOffline ? "read_groups_all_stale_gateway" : "read_groups_all_stale", {
+        total: formatInteger(total, lang),
+      });
+      summaryTone = gwOffline ? "muted" : "warn";
+      showToggle = true;
+      toggleLabel = isExpanded
+        ? this._t("read_groups_hide_details")
+        : this._t("read_groups_show_details", { count: formatInteger(total, lang) });
+    } else {
+      toggleExpanded = total <= _COLLAPSED_READ_GROUP_LIMIT || isExpanded;
+      visibleGroups = toggleExpanded
+        ? [...issueGroups, ...waitingGroups, ...healthyGroups]
+        : [...issueGroups, ...waitingGroups];
+      summaryText =
+        issueGroups.length > 0
+          ? this._t(
+              issueGroups.length === 1
+                ? "read_groups_summary_issues_one"
+                : "read_groups_summary_issues",
+              {
+                issues: formatInteger(issueGroups.length, lang),
+                fresh: formatInteger(healthyGroups.length, lang),
+                total: formatInteger(total, lang),
+              },
+            )
+          : this._t("read_groups_summary_ok", {
               fresh: formatInteger(healthyGroups.length, lang),
               total: formatInteger(total, lang),
-            },
-          )
-        : this._t("read_groups_summary_ok", {
-            fresh: formatInteger(healthyGroups.length, lang),
-            total: formatInteger(total, lang),
-          });
-    const summaryTone: BadgeTone =
-      issueGroups.length > 0 ? "warn" : healthyGroups.length === total ? "ok" : "muted";
-    const gridId = `sh-unit-groups-${_safeDomId(unit.key)}`;
-    const toggleLabel = showAll
-      ? this._t("read_groups_hide_healthy")
-      : this._t("read_groups_show_all", { count: formatInteger(total, lang) });
+            });
+      summaryTone =
+        issueGroups.length > 0 ? "warn" : healthyGroups.length === total ? "ok" : "muted";
+      showToggle = total > _COLLAPSED_READ_GROUP_LIMIT && healthyGroups.length > 0;
+      toggleLabel = toggleExpanded
+        ? this._t("read_groups_hide_healthy")
+        : this._t("read_groups_show_all", { count: formatInteger(total, lang) });
+    }
 
     return html`
       <div class="sh-groups-block">
@@ -1638,19 +1786,19 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
               ${summaryText}
             </span>
             ${
-              total > _COLLAPSED_READ_GROUP_LIMIT && healthyGroups.length > 0
+              showToggle
                 ? html`
                     <button
                       type="button"
                       class="mv-chip sh-groups-toggle"
-                      aria-expanded=${showAll ? "true" : "false"}
+                      aria-expanded=${toggleExpanded ? "true" : "false"}
                       aria-controls=${visibleGroups.length > 0 ? gridId : nothing}
                       aria-label=${this._scopedUnitLabel(toggleLabel, unit.name, lang) ?? nothing}
                       @click=${() => this._toggleReadGroups(unit.key)}
                     >
                       <span>${toggleLabel}</span>
                       <ha-icon
-                        class="mv-disclosure-chevron ${showAll ? "is-open" : ""}"
+                        class="mv-disclosure-chevron ${toggleExpanded ? "is-open" : ""}"
                         icon="mdi:chevron-down"
                         aria-hidden="true"
                       ></ha-icon>
@@ -1664,7 +1812,9 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
           visibleGroups.length > 0
             ? html`
                 <div id=${gridId} class="sh-group-grid" role="list">
-                  ${visibleGroups.map((grp) => this._renderReadGroupRow(grp, lang, nowMs))}
+                  ${visibleGroups.map((grp) =>
+                    this._renderReadGroupRow(grp, unit, gw, lang, nowMs),
+                  )}
                 </div>
               `
             : nothing
@@ -1681,9 +1831,11 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   ): TemplateResult {
     const lang = this._lang();
     const nowMs = this._serverNow();
+    const health = unitHealthStatus(unit);
+    const gatewayOffline = data.gateway?.connected === false;
     const canNav = canNavigateRoom(unit.navigation_path, this._config.room_navigation_enabled);
     const deviceUrl = _safeInternalUrl(unit.device_url);
-    const roomError = _cleanText(unit.last_room_error);
+    const suppressCallout = shouldSuppressUnitErrorCallout(unit, data.gateway);
     const fallbackEntity =
       _cleanEntityId(unit.entities.connectivity) ??
       _cleanEntityId(unit.entities.data_health) ??
@@ -1692,7 +1844,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     const unbindDisabled =
       holdingOver ||
       this._gatewayActionBusy ||
-      data.gateway?.connected === false ||
+      gatewayOffline ||
       data.self_test?.status === "running" ||
       isPairingActive(data.pairing);
     const hasActions = canNav || Boolean(fallbackEntity) || Boolean(deviceUrl) || canUnbind;
@@ -1703,13 +1855,27 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
 
     return html`
       <div id=${panelId} class="sh-unit-details">
-        ${this._renderCallout(
-          roomError ? this._t("last_room_error", { error: roomError }) : null,
-          "start",
-        )}
+        ${
+          suppressCallout
+            ? this._renderErrorCallout({
+                id: `unit:${unit.key}`,
+                primaryMessage: null,
+                technicalDetail: null,
+                pos: "start",
+              })
+            : this._renderResolvedErrorCallout({
+                id: `unit:${unit.key}`,
+                kind: unit.last_room_error_kind,
+                rawError: unit.last_room_error,
+                scope: "unit",
+                fallbackKey: "last_room_error",
+                pos: "start",
+                scopeLabel: unit.name,
+              })
+        }
 
-        ${this._renderUnitTelemetryChips(unit, lang, nowMs)}
-        ${this._renderReadGroupsBlock(unit, lang, nowMs)}
+        ${this._renderUnitTelemetryChips(unit, health, gatewayOffline, lang, nowMs)}
+        ${this._renderReadGroupsBlock(unit, data.gateway, lang, nowMs)}
 
         ${
           unit.recent_writes.length > 0
@@ -2761,7 +2927,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
 
     return html`
       <ha-card>
-        ${this._renderHeader(overall)}
+        ${this._renderHeader(overall, gateway)}
         ${
           holdingOver
             ? html`

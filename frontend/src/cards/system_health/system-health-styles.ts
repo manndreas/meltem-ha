@@ -189,6 +189,43 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     line-height: var(--mv-lh-normal);
   }
 
+  .sh-callout-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .sh-callout-stack > .mv-alert-row {
+    width: 100%;
+  }
+
+  .sh-tech-toggle {
+    gap: 4px;
+    --mdc-icon-size: 15px;
+  }
+
+  .sh-tech-detail {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: var(--mv-radius-s);
+    border: 1px solid var(--mv-divider);
+    background: var(--mv-surface-tonal);
+    color: var(--primary-text-color, #212121);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: var(--mv-font-xs);
+    line-height: var(--mv-lh-normal);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .sh-unit-details .sh-tech-detail {
+    background: var(--mv-surface-card);
+  }
+
   .sh-unit-list {
     display: flex;
     flex-direction: column;
@@ -349,7 +386,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   }
 
   /* Lift neutral chips inside tonal unit rows & drawers while keeping zero extra specificity for hover & semantic tones. */
-  :where(.sh-unit-right, .sh-unit-details > .sh-chip-row, .sh-groups-head-right)
+  :where(.sh-unit-right, .sh-unit-details > .sh-chip-row, .sh-groups-head-right, .sh-unit-details .sh-callout-stack)
     > .mv-chip:where(:not(.is-ok):not(.is-warn):not(.is-error):not(.is-info)) {
     background: var(--mv-surface-card);
   }
@@ -935,7 +972,8 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     .sh-selftest-unit,
     .sh-empty-onboarding,
     .sh-device-config-link,
-    .sh-device-config-badge {
+    .sh-device-config-badge,
+    .sh-tech-detail {
       border: 1px solid CanvasText;
     }
 

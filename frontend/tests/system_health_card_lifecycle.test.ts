@@ -147,7 +147,8 @@ describe("MeltemSystemHealthCard updates, lifecycle & accessibility", () => {
     await vi.waitFor(() => {
       expect(query(card, ".mv-icon-badge.is-error")).not.toBeNull();
     });
-    expect(mustQuery(card, ".sh-kpi-grid .mv-kpi-tile").classList.contains("is-error")).toBe(true);
+    // Gateway outage keeps KPI tiles calm/muted instead of red cascade.
+    expect(mustQuery(card, ".sh-kpi-grid .mv-kpi-tile").classList.contains("is-error")).toBe(false);
     // Newly offline unit auto-expands when the user had not manually toggled it.
     expect(mustQuery(card, ".sh-unit-summary").getAttribute("aria-expanded")).toBe("true");
 
@@ -779,9 +780,13 @@ describe("MeltemSystemHealthCard updates, lifecycle & accessibility", () => {
     expect(livingLinks).toHaveLength(1);
     expect(livingLinks[0].getAttribute("aria-label")).toBe("Raum öffnen – Wohnzimmer");
 
-    // Panel 2 (Flur): no telemetry chips when data_health_stale and entities are absent, no detail actions, DIN 5008 grouped failure count ("1.234 Fehler").
+    // Panel 2 (Flur): no telemetry chips when data_health_stale and entities are absent, no detail actions,
+    // all-issue read groups start collapsed and reveal DIN 5008 grouped failure count ("1.234 Fehler") on expand.
     expect(query(details[2], ".sh-chip-row")).toBeNull();
     expect(query(details[2], ".sh-detail-actions")).toBeNull();
+    expect(query(details[2], ".sh-group-meta")).toBeNull();
+    mustQuery<HTMLButtonElement>(details[2], ".sh-groups-toggle").click();
+    await card.updateComplete;
     expect(mustQuery(details[2], ".sh-group-meta").textContent?.trim()).toBe("1.234 Fehler");
 
     // Cumulative disclosure hides invalid period_started_at, non-finite counters, and blank reset entity.

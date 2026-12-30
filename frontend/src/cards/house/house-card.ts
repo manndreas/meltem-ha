@@ -355,7 +355,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
           action !== "intensive_partial" || computeHouseIntensiveState(payload).state === "partial",
       );
     }
-    if (payload.alerts.length <= _COLLAPSED_ALERT_LIMIT) {
+    if (this._visibleAlerts(payload).length <= _COLLAPSED_ALERT_LIMIT) {
       this._alertsExpanded = false;
     }
     if (payload.found) {
@@ -1080,6 +1080,13 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
         </span>
       `,
     });
+  }
+
+  private _visibleAlerts(data: HouseOverviewPayload): readonly AlertItemPayload[] {
+    if (this._config.show_header !== false && data.gateway_connected === false) {
+      return data.alerts.filter((alert) => alert.code !== "gateway_offline");
+    }
+    return data.alerts;
   }
 
   private _renderAlerts(
@@ -2709,7 +2716,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
 
         <div class="mv-stack">
           ${renderPostLoadErrorBanner(this._widget.error, common.retry, this._widget.retry)}
-          ${this._renderAlerts(resolvedData, resolvedData.alerts, house, common, lang)}
+          ${this._renderAlerts(resolvedData, this._visibleAlerts(resolvedData), house, common, lang)}
           ${this._renderCrossVentBanner(resolvedData, house, common, controlsDisabled, baseDisabled)}
 
           <div class="mv-house-body" @keydown=${this._onActionsKeyDown}>

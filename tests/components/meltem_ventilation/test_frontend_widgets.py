@@ -87,7 +87,10 @@ from custom_components.meltem_ventilation.identifiers import (
     room_identifier,
 )
 from custom_components.meltem_ventilation.modbus_helpers import (
+    MeltemConnectionError,
     MeltemModbusError,
+    MeltemReadQuarantinedError,
+    classify_transport_error,
     supported_entity_keys_for_profile,
 )
 from custom_components.meltem_ventilation.models import (
@@ -687,11 +690,20 @@ class TestHouseAndCrossVentilationWidgets:
         assert len(house["unknown_units"]) == 2
         assert house["outdoor_air_temperature"] == 7.4
         assert house["outdoor_temperature_entity_id"] == living_outdoor
-        assert {"gateway_offline", "unit_offline", "unit_error", "unit_frost", "unit_filter"} <= {
-            a["code"] for a in house["alerts"]
-        }
+        # Gateway-offline alert suppresses redundant per-unit offline/stale alerts while keeping hardware faults.
+        alert_codes = {a["code"] for a in house["alerts"]}
+        assert {"gateway_offline", "unit_error", "unit_frost", "unit_filter"} <= alert_codes
+        assert "unit_offline" not in alert_codes
+        assert "unit_data_health" not in alert_codes
         assert build_room_overview_response(hass, unit="slave_2")["write_status"] == "pending"
         assert build_room_overview_response(hass, unit="slave_3")["write_status"] is None
+
+        # When gateway is connected, an individual offline unit still raises unit_offline.
+        transport_diag["seconds_since_any_answer"] = 5.0
+        connected_house = build_house_overview_response(hass, language="en")
+        assert connected_house["gateway_connected"] is True
+        assert "unit_offline" in {a["code"] for a in connected_house["alerts"]}
+        assert "gateway_offline" not in {a["code"] for a in connected_house["alerts"]}
 
         # Single connected room with no outdoor temp sensor yields complete totals and None outdoor temp.
         single_room = RoomConfig(key="slave_5", name="Office", profile="ii_plain", slave=5)
@@ -3841,3 +3853,162 @@ class TestDeviceConfigAndScheduleWidgets:
         assert bad_tz_payload["gateway"] is not None
         assert bad_tz_payload["gateway"]["clock_status"] == "unknown"
         assert bad_tz_payload["gateway"]["dst_rule_supported"] is False
+
+    async def test_transport_error_classification_and_non_admin_visibility(
+        self, hass: HomeAssistant
+    ) -> None:
+        assert classify_transport_error(None, connection_type="serial") is None
+        assert classify_transport_error("   ", connection_type="serial") is None
+        assert (
+            classify_transport_error(MeltemReadQuarantinedError(""), connection_type="serial")
+            == "read_quarantined"
+        )
+        assert (
+            classify_transport_error(
+                "Skipped read because reads are paused", connection_type="rtu_over_tcp"
+            )
+            == "read_quarantined"
+        )
+        assert (
+            classify_transport_error("Read quarantine active", connection_type="modbus_tcp")
+            == "read_quarantined"
+        )
+        assert (
+            classify_transport_error(
+                MeltemConnectionError("Could not open /dev/ttyUSB0"),
+                connection_type="rtu_over_tcp",
+            )
+            == "serial_open"
+        )
+        assert (
+            classify_transport_error(
+                MeltemConnectionError("Timed out connecting to gateway"),
+                connection_type="rtu_over_tcp",
+            )
+            == "gateway_timeout"
+        )
+        assert (
+            classify_transport_error(
+                MeltemConnectionError("Lost the Meltem gateway"),
+                connection_type="serial",
+            )
+            == "serial_open"
+        )
+        assert (
+            classify_transport_error(
+                MeltemConnectionError("Connection refused"),
+                connection_type="rtu_over_tcp",
+            )
+            == "tcp_connect"
+        )
+        assert (
+            classify_transport_error(
+                "Network is unreachable",
+                connection_type="modbus_tcp",
+            )
+            == "tcp_connect"
+        )
+        assert (
+            classify_transport_error(
+                "No answer from slave 3",
+                connection_type="serial",
+                is_unit_scope=True,
+                gateway_disconnected=False,
+            )
+            == "unit_timeout"
+        )
+        assert (
+            classify_transport_error(
+                "No answer from slave 3",
+                connection_type="serial",
+                is_unit_scope=True,
+                gateway_disconnected=True,
+            )
+            == "gateway_timeout"
+        )
+        assert (
+            classify_transport_error(
+                "Timed out waiting for gateway",
+                connection_type="serial",
+                is_unit_scope=False,
+                gateway_disconnected=False,
+            )
+            == "gateway_timeout"
+        )
+        assert (
+            classify_transport_error(
+                MeltemModbusError("Illegal function 0x01"),
+                connection_type="serial",
+            )
+            == "modbus_error"
+        )
+
+        # System health exposes error kinds to both admin and non-admin, while raw strings stay admin-only.
+        ts = dt_util.utcnow()
+        rooms = [
+            RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2),
+            RoomConfig(key="slave_3", name="Bath", profile="ii_f", slave=3),
+        ]
+        transport_diag: dict[str, float | int | None] = {"seconds_since_any_answer": 2.0}
+        _entry, coord = attach_loaded_entry(
+            hass,
+            rooms=rooms,
+            states={"slave_2": RoomState(), "slave_3": RoomState()},
+            transport_diag=transport_diag,
+        )
+        coord._last_job_error = MeltemModbusError("Timeout reading slave 3")
+        coord.room_runtime("slave_3").last_read_error = RoomReadError("No answer from slave 3", ts)
+
+        admin_health = build_system_health_response(hass, language="en", is_admin=True)
+        assert admin_health["gateway"] is not None
+        assert admin_health["gateway"]["last_job_error"] == "Timeout reading slave 3"
+        assert admin_health["gateway"]["last_job_error_kind"] == "unit_timeout"
+        bath_admin = next(u for u in admin_health["units"] if u["key"] == "slave_3")
+        assert bath_admin["last_room_error"] == "No answer from slave 3"
+        assert bath_admin["last_room_error_kind"] == "unit_timeout"
+
+        user_health = build_system_health_response(hass, language="en", is_admin=False)
+        assert user_health["gateway"] is not None
+        assert user_health["gateway"]["last_job_error"] is None
+        assert user_health["gateway"]["last_job_error_kind"] == "unit_timeout"
+        bath_user = next(u for u in user_health["units"] if u["key"] == "slave_3")
+        assert bath_user["last_room_error"] is None
+        assert bath_user["last_room_error_kind"] == "unit_timeout"
+
+        # When gateway disconnects, unit timeout reclassifies as gateway_timeout.
+        transport_diag["seconds_since_any_answer"] = 120.0
+        offline_health = build_system_health_response(hass, language="en", is_admin=False)
+        assert offline_health["gateway"] is not None
+        assert offline_health["gateway"]["last_job_error_kind"] == "gateway_timeout"
+        bath_offline = next(u for u in offline_health["units"] if u["key"] == "slave_3")
+        assert bath_offline["last_room_error_kind"] == "gateway_timeout"
+
+    async def test_house_overview_suppresses_unit_offline_storm_on_gateway_outage(
+        self, hass: HomeAssistant
+    ) -> None:
+        ts = dt_util.utcnow()
+        rooms = [
+            RoomConfig(key=f"slave_{s}", name=f"Room {s}", profile="ii_fc", slave=s)
+            for s in range(2, 8)
+        ]
+        failed = ReadHealth(last_attempt=ts, consecutive_failures=3, last_error="timeout")
+        states = {room.key: RoomState().with_read_health("flow", failed) for room in rooms}
+        transport_diag: dict[str, float | int | None] = {"seconds_since_any_answer": 180.0}
+        _entry, coord = attach_loaded_entry(
+            hass,
+            rooms=rooms,
+            states=states,
+            transport_diag=transport_diag,
+        )
+        for room in rooms:
+            coord.room_runtime(room.key).read_failures = 4
+
+        offline_house = build_house_overview_response(hass, language="en")
+        assert offline_house["gateway_connected"] is False
+        assert [a["code"] for a in offline_house["alerts"]] == ["gateway_offline"]
+
+        # Once gateway answers again, each still-offline unit surfaces its own unit_offline alert.
+        transport_diag["seconds_since_any_answer"] = 2.0
+        online_house = build_house_overview_response(hass, language="en")
+        assert online_house["gateway_connected"] is True
+        assert [a["code"] for a in online_house["alerts"]] == ["unit_offline"] * 6

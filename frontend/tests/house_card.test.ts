@@ -456,13 +456,15 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
       ],
     });
     const card = mountHouse({ show_header: true }, makeSubHass(payload).hass);
+    // With show_header: true and gateway_connected: false, gateway_offline is deduplicated from alerts
+    // because the header already displays the clickable Gateway offline pill.
     await vi.waitFor(() => {
       expect(queryAll(card, ".mv-house-alert-action")).toHaveLength(2);
     });
-
-    // Expand alerts so all 3 are visible.
-    requireButton(card, ".mv-house-alerts-toggle").click();
-    await card.updateComplete;
+    expect(queryEl(card, ".mv-house-alerts-toggle")).toBeNull();
+    expect(queryAll(card, ".mv-alert-row").map((row) => row.textContent)).not.toEqual(
+      expect.arrayContaining([expect.stringContaining("Gateway offline")]),
+    );
 
     const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
     const nav = captureEvents<{ replace: boolean }>(window, "location-changed");
@@ -473,26 +475,41 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     expect(staticFilterChip.textContent).toContain("Filter: 22 d");
     // - Status chip falls back to gateway_connectivity more-info.
     requireButton(card, ".mv-house-header-end button.mv-chip.is-error").click();
-    // - gateway_offline alert falls back to gateway_connectivity more-info.
+    // - Relative unit_filter alert falls back to entity more-info.
     const btns = queryAll<HTMLButtonElement>(card, ".mv-house-alert-action");
     btns[0].click();
-    // - Relative unit_filter alert falls back to entity more-info.
-    btns[1].click();
     // - Absolute custom path navigates directly.
-    btns[2].click();
+    btns[1].click();
     expect(moreInfo.events.map((e) => e.entityId)).toEqual([
-      "binary_sensor.meltem_gw_conn",
       "binary_sensor.meltem_gw_conn",
       "binary_sensor.bath_filter",
     ]);
     expect(nav.events).toHaveLength(1);
     expect(window.location.pathname).toBe("/lovelace/ventilation");
 
-    // Enabling room_navigation_enabled routes Filter chip, X/Y online chip, AND gateway_offline alert to Maintenance.
-    card.setConfig({ show_header: true, room_navigation_enabled: true });
+    // With show_header: false, gateway_offline IS shown inside the alert list and falls back to more-info.
+    card.setConfig({ show_header: false, room_navigation_enabled: false });
+    await card.updateComplete;
+    requireButton(card, ".mv-house-alerts-toggle").click();
+    await card.updateComplete;
+    moreInfo.clear();
+    nav.clear();
+    const headerlessBtns = queryAll<HTMLButtonElement>(card, ".mv-house-alert-action");
+    expect(headerlessBtns).toHaveLength(3);
+    headerlessBtns[0].click();
+    expect(moreInfo.events.map((e) => e.entityId)).toEqual(["binary_sensor.meltem_gw_conn"]);
+
+    // Enabling room_navigation_enabled routes gateway_offline alert (headerless) AND header pills to Maintenance.
+    card.setConfig({ show_header: false, room_navigation_enabled: true });
     await card.updateComplete;
     nav.clear();
     moreInfo.clear();
+    window.history.replaceState(null, "", "/meltem-ventilation/overview");
+    queryAll<HTMLButtonElement>(card, ".mv-house-alert-action")[0].click();
+    expect(window.location.pathname).toBe("/meltem-ventilation/maintenance");
+
+    card.setConfig({ show_header: true, room_navigation_enabled: true });
+    await card.updateComplete;
 
     window.history.replaceState(null, "", "/meltem-ventilation/overview");
     requireButton(card, ".mv-house-header-end button.mv-chip.is-warn").click();
@@ -500,10 +517,6 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
 
     window.history.replaceState(null, "", "/meltem-ventilation/overview");
     requireButton(card, ".mv-house-header-end button.mv-chip.is-error").click();
-    expect(window.location.pathname).toBe("/meltem-ventilation/maintenance");
-
-    window.history.replaceState(null, "", "/meltem-ventilation/overview");
-    queryAll<HTMLButtonElement>(card, ".mv-house-alert-action")[0].click();
     expect(window.location.pathname).toBe("/meltem-ventilation/maintenance");
     expect(nav.events).toHaveLength(3);
     expect(moreInfo.events).toHaveLength(0);

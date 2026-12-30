@@ -42,6 +42,7 @@ from ..gateway_pairing import (
 )
 from ..i18n import normalize_language
 from ..issue_report import anonymized_unit_labels, build_issue_report_url
+from ..modbus_helpers import classify_transport_error
 from ..models import (
     EMPTY_READ_HEALTH,
     EMPTY_ROOM_STATE,
@@ -644,14 +645,14 @@ def _build_system_health_gateway(
     coordinator: MeltemDataUpdateCoordinator,
     gw_entities: Mapping[str, str],
     *,
+    transport: Mapping[str, float | int | None],
+    gw_connected: bool | None,
     connection_type: ConnectionKind,
     available_count: int,
     now_utc: datetime,
     secret: SecretTarget,
     is_admin: bool,
 ) -> SystemHealthGatewayPayload:
-    transport = coordinator.client.transport_diagnostics()
-
     # Strictly opt-in gateway observations: inspect cached values only if entity is enabled.
     reported_devices = (
         opt_int_or_none(coordinator.optional_gateway_value("connected_devices"))
@@ -726,7 +727,7 @@ def _build_system_health_gateway(
 
     last_job_err = coordinator.last_job_error
     return {
-        "connected": gateway_connected(transport),
+        "connected": gw_connected,
         "connection_type": connection_type,
         "configured_unit_count": len(coordinator.rooms),
         "available_unit_count": available_count,
@@ -740,6 +741,12 @@ def _build_system_health_gateway(
             redact_error(opt_str(str(last_job_err)) or type(last_job_err).__name__, secret)
             if is_admin and last_job_err is not None
             else None
+        ),
+        "last_job_error_kind": classify_transport_error(
+            last_job_err,
+            connection_type=connection_type,
+            is_unit_scope=gw_connected is True and bool(coordinator.rooms),
+            gateway_disconnected=gw_connected is False,
         ),
         "uptime_days": uptime_days,
         "rf_load_current_hour": rf_load_current,
@@ -772,6 +779,8 @@ def _build_system_health_unit(
     *,
     available: bool,
     room_err: RoomReadError | None,
+    connection_type: ConnectionKind,
+    gateway_disconnected: bool,
     now: datetime,
     now_monotonic: float,
     lang: str,
@@ -781,6 +790,7 @@ def _build_system_health_unit(
     state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
     status_ok = available and coordinator.read_group_available(room.key, "status")
     last_update_dt = coordinator.last_successful_room_update(room.key)
+    room_err_msg = room_err.message if room_err is not None else None
     return {
         "key": room.key,
         "name": coordinator.unit_display_name(room),
@@ -795,9 +805,15 @@ def _build_system_health_unit(
             last_update_dt.isoformat() if last_update_dt is not None else None
         ),
         "last_room_error": _redacted_error_or_none(
-            room_err.message if room_err is not None else None,
+            room_err_msg,
             secret,
             include_errors=is_admin,
+        ),
+        "last_room_error_kind": classify_transport_error(
+            room_err_msg,
+            connection_type=connection_type,
+            is_unit_scope=True,
+            gateway_disconnected=gateway_disconnected,
         ),
         "rf_signal_strength": optional_room_value(
             coordinator,
@@ -977,6 +993,9 @@ def build_system_health_response(
     entry_data = entry.data if entry is not None else None
     secret = connection_secrets(entry_data) if entry_data is not None else ()
     connection_type = _connection_kind(entry_data)
+    transport = coordinator.client.transport_diagnostics()
+    gw_connected = gateway_connected(transport)
+    gw_disconnected = gw_connected is False
     now_monotonic = time.monotonic()
     entity_index = resolve_entry_entity_index(
         hass, coordinator.entry_id, (room.key for room in coordinator.rooms)
@@ -998,6 +1017,8 @@ def build_system_health_response(
                 entity_index.unit_device_ids[room.key],
                 available=available,
                 room_err=last_room_errors.get(room.key),
+                connection_type=connection_type,
+                gateway_disconnected=gw_disconnected,
                 now=now,
                 now_monotonic=now_monotonic,
                 lang=lang,
@@ -1010,6 +1031,8 @@ def build_system_health_response(
         hass,
         coordinator,
         gw_entities,
+        transport=transport,
+        gw_connected=gw_connected,
         connection_type=connection_type,
         available_count=available_count,
         now_utc=now,
