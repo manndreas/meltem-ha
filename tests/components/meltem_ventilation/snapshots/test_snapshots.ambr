@@ -274,6 +274,29 @@
           'last_observed_days': 120,
         }),
       }),
+      'gateway_clock': dict({
+        'dst_type': 0,
+        'evaluation': dict({
+          'drift_seconds': 0,
+          'dst_rule_supported': False,
+          'expected_dst_type': 0,
+          'expected_tz_offset_minutes': -480,
+          'observed_offset_minutes': 0,
+          'state': 'tz_mismatch',
+        }),
+        'local_timestamp': 1793620800,
+        'tz_offset_minutes': 0,
+        'uptime_seconds': 1296000,
+        'utc_timestamp': 1793620800,
+      }),
+      'gateway_identity': dict({
+        'hw_version': '116808',
+        'model_id': 'BRDG-02EM23',
+        'oem_number': 107,
+        'product_id': 116808,
+        'sw_build_date': '2023-10-18',
+        'sw_version': '65332',
+      }),
       'gateway_probe_error': None,
       'gateway_units': list([
         2,
@@ -599,6 +622,12 @@
       }),
       'unavailable_rooms': list([
       ]),
+      'unit_diagnostics': dict({
+        'slave_2': dict({
+          'available_internal_sensors': None,
+          'software_build_date': None,
+        }),
+      }),
       'write_confirmations': dict({
         'slave_2': dict({
         }),
@@ -1338,6 +1367,56 @@
     }),
     'context': <ANY>,
     'entity_id': 'button.meltem_gateway_m_wrg_gw_reset_diagnostic_counters',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
+# name: test_entities[button][button.meltem_gateway_m_wrg_gw_soft_reboot_gateway-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('meltem_ventilation', '01JMELTEMSNAPSHOTENTRY0000')]>,
+    'disabled_by': None,
+    'domain': 'button',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'button.meltem_gateway_m_wrg_gw_soft_reboot_gateway',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Soft-reboot gateway',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Soft-reboot gateway',
+    'platform': 'meltem_ventilation',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'gateway_soft_reboot',
+    'unique_id': 'meltem_ventilation_01JMELTEMSNAPSHOTENTRY0000_gateway_soft_reboot',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_entities[button][button.meltem_gateway_m_wrg_gw_soft_reboot_gateway-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Gateway M-WRG-GW Soft-reboot gateway',
+    }),
+    'context': <ANY>,
+    'entity_id': 'button.meltem_gateway_m_wrg_gw_soft_reboot_gateway',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

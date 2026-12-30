@@ -533,9 +533,14 @@ async def test_gateway_entities_are_created_once_on_the_gateway(
     for entity in entities:
         key = entity.unique_id.removeprefix(prefix)
         assert entity.domain == GATEWAY_ENTITY_PLATFORM_BY_KEY[key].value
-        assert entity.entity_category is (
-            None if key in primary_gateway_keys else EntityCategory.DIAGNOSTIC
+        expected_category = (
+            None
+            if key in primary_gateway_keys
+            else (
+                EntityCategory.CONFIG if key == "gateway_soft_reboot" else EntityCategory.DIAGNOSTIC
+            )
         )
+        assert entity.entity_category is expected_category
         assert entity.disabled_by is (
             None
             if key

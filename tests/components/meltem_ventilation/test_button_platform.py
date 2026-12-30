@@ -20,8 +20,10 @@ from pytest_homeassistant.common import mock_restore_cache
 
 from custom_components.meltem_ventilation.button import (
     GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION,
+    GATEWAY_SOFT_REBOOT_DESCRIPTION,
     PARALLEL_UPDATES,
     MeltemGatewayResetDiagnosticsButton,
+    MeltemGatewaySoftRebootButton,
     async_setup_entry,
 )
 from custom_components.meltem_ventilation.const import DOMAIN, GATEWAY_NAME
@@ -60,9 +62,17 @@ async def test_setup_adds_disabled_diagnostic_reset_button_on_gateway_device() -
     assert len(added) == 1
     entities, subentry_id = added[0]
     assert subentry_id is None
-    assert len(entities) == 1
-    button = entities[0]
+    assert len(entities) == 2
+    button, reboot_button = entities
     assert isinstance(button, MeltemGatewayResetDiagnosticsButton)
+    assert isinstance(reboot_button, MeltemGatewaySoftRebootButton)
+    assert reboot_button.coordinator is coordinator
+    assert reboot_button.entity_description is GATEWAY_SOFT_REBOOT_DESCRIPTION
+    assert reboot_button.entity_category is EntityCategory.CONFIG
+    assert reboot_button.entity_registry_enabled_default is False
+    assert reboot_button.unique_id == f"{DOMAIN}_{TEST_ENTRY_ID}_gateway_soft_reboot"
+    assert reboot_button.translation_key == "gateway_soft_reboot"
+    assert reboot_button.available is True
     assert button.coordinator is coordinator
     assert button.entity_description is GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION
     assert button.entity_category is EntityCategory.DIAGNOSTIC
@@ -276,5 +286,38 @@ async def test_unauthorized_press_hides_pre_auth_timestamp_until_authorized_pres
             button.async_set_context(Context())
             assert button.state == "2026-11-02T12:10:00+00:00"
             assert super_write.call_count == 5
+    finally:
+        await button.async_internal_will_remove_from_hass()
+
+
+async def test_soft_reboot_button_press_and_auth_guard(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    admin_user = await hass.auth.async_create_user("Admin", group_ids=[GROUP_ID_ADMIN])
+    regular_user = await hass.auth.async_create_user("Viewer", group_ids=[GROUP_ID_USER])
+
+    coordinator = mock_coordinator()
+    coordinator.last_update_success = False
+    button = MeltemGatewaySoftRebootButton(coordinator, TEST_ENTRY_ID)
+    assert button.available is True
+    button.hass = hass
+    button.entity_id = "button.meltem_gateway_m_wrg_gw_soft_reboot_gateway"
+    button.platform = cast(EntityPlatform, SimpleNamespace(platform_name=DOMAIN, config_entry=None))
+
+    await button.async_internal_added_to_hass()
+    try:
+        with patch.object(Entity, "_async_write_ha_state"):
+            freezer.move_to("2026-11-02T12:00:00+00:00")
+            button.async_set_context(Context(user_id=regular_user.id))
+            with pytest.raises(Unauthorized):
+                await button._async_press_action()
+            assert button.state is None
+            coordinator.async_soft_reboot_gateway.assert_not_awaited()
+
+            button.async_set_context(Context(user_id=admin_user.id))
+            await button._async_press_action()
+            assert button.state == "2026-11-02T12:00:00+00:00"
+            coordinator.async_soft_reboot_gateway.assert_awaited_once_with()
     finally:
         await button.async_internal_will_remove_from_hass()

@@ -313,13 +313,25 @@ class PollScheduler:
         self.consecutive_transport_failures = 0
         self.backoff_seconds: float | None = None
 
-    def select_job(self, now: float, *, has_data: bool) -> tuple[PollJob | None, bool]:
+    def select_job(
+        self,
+        now: float,
+        *,
+        has_data: bool,
+        allowed_keys: frozenset[str] | None = None,
+    ) -> tuple[PollJob | None, bool]:
         """Warm up all groups while allowing already-read groups to refresh."""
 
         if self.startup_jobs is None and not has_data:
             self.startup_jobs = list(self.jobs)
         if self.read_spacing_remaining(now) > 0:
             return None, False
+        if allowed_keys is not None:
+            if self.startup_jobs:
+                for index, candidate in enumerate(self.startup_jobs):
+                    if candidate.key in allowed_keys:
+                        return self.startup_jobs.pop(index), True
+            return select_due_job((job for job in self.jobs if job.key in allowed_keys), now), False
         if self.startup_jobs:
             if self._startup_turn:
                 self._startup_turn = False
@@ -487,17 +499,38 @@ class PollScheduler:
             ]
         return len(self.jobs) != before
 
+    def remove_room_jobs(self, room_key: str) -> bool:
+        """Remove all scheduled poll jobs for one room (e.g. after unbinding on the gateway)."""
+
+        before = len(self.jobs)
+        self.jobs = [job for job in self.jobs if job.room_key != room_key]
+        if self.startup_jobs is not None:
+            self.startup_jobs = [job for job in self.startup_jobs if job.room_key != room_key]
+        return len(self.jobs) != before
+
     def next_tick_delay(
         self,
         optional_due_fn: Callable[[float, float], float] | None = None,
+        *,
+        allowed_keys: frozenset[str] | None = None,
     ) -> float | None:
         """Return the delay until the next wake-up, or ``None`` during backoff."""
 
         if self.backoff_seconds is not None:
             return None
+        active_jobs = (
+            [job for job in self.jobs if job.key in allowed_keys]
+            if allowed_keys is not None
+            else self.jobs
+        )
+        startup_pending = (
+            any(job.key in allowed_keys for job in self.startup_jobs)
+            if (self.startup_jobs and allowed_keys is not None)
+            else bool(self.startup_jobs)
+        )
         seconds = next_tick_seconds(
-            self.jobs,
-            startup_pending=bool(self.startup_jobs),
+            active_jobs,
+            startup_pending=startup_pending,
             tick_seconds=self.tick_seconds,
             now=self._now(),
         )

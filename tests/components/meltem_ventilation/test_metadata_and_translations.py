@@ -34,7 +34,10 @@ from custom_components.meltem_ventilation.binary_sensor import (
     GATEWAY_CONNECTIVITY_DESCRIPTION,
     ROOM_CONNECTIVITY_DESCRIPTION,
 )
-from custom_components.meltem_ventilation.button import GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION
+from custom_components.meltem_ventilation.button import (
+    GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION,
+    GATEWAY_SOFT_REBOOT_DESCRIPTION,
+)
 from custom_components.meltem_ventilation.const import (
     APP_PROGRAM_OPERATION_MODES,
     DEFAULT_SCAN_SLAVE_END,
@@ -296,7 +299,7 @@ def _profile_step_maps(translations: Mapping[str, Any]) -> tuple[Mapping[str, An
     return (
         translations["config"]["step"]["profiles"],
         translations["options"]["step"]["profiles"],
-        translations["config_subentries"]["unit"]["step"]["user"],
+        translations["config_subentries"]["unit"]["step"]["add_existing_unit"],
         translations["issues"]["new_units_found"]["fix_flow"]["step"]["profiles"],
     )
 
@@ -581,7 +584,10 @@ class TestTranslations:
         assert set(strings) == set(PLATFORM_DOMAINS)
         assert set(strings["sensor"]) == _keys(_ALL_SENSOR_DESCRIPTIONS)
         assert set(strings["binary_sensor"]) == _keys(_ALL_BINARY_SENSOR_DESCRIPTIONS)
-        assert set(strings["button"]) == {GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION.key}
+        assert set(strings["button"]) == {
+            GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION.key,
+            GATEWAY_SOFT_REBOOT_DESCRIPTION.key,
+        }
         assert set(strings["number"]) == _keys(_ALL_NUMBER_DESCRIPTIONS)
         assert set(strings["fan"]) == {"supply_level", "extract_level"}
         assert set(strings["select"]) == {"operation_mode", "preset_mode"}

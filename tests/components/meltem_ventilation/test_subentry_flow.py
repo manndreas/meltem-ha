@@ -84,9 +84,18 @@ def _attach_discovery(
     )
 
 
-async def _async_start_add_unit(hass: HomeAssistant, entry: MockConfigEntry) -> SubentryFlowResult:
+async def _async_start_add_menu(hass: HomeAssistant, entry: MockConfigEntry) -> SubentryFlowResult:
     return await hass.config_entries.subentries.async_init(
         (entry.entry_id, SUBENTRY_TYPE_UNIT), context={"source": config_entries.SOURCE_USER}
+    )
+
+
+async def _async_start_add_unit(hass: HomeAssistant, entry: MockConfigEntry) -> SubentryFlowResult:
+    menu = await _async_start_add_menu(hass, entry)
+    if menu.get("type") != FlowResultType.MENU:
+        return menu
+    return await hass.config_entries.subentries.async_configure(
+        menu["flow_id"], {"next_step_id": "add_existing_unit"}
     )
 
 
@@ -264,7 +273,7 @@ class TestUnitSubentryFlow:
 
         result = await _async_configure(hass, result["flow_id"], {"action": "correct"})
         assert result.get("type") == FlowResultType.FORM
-        assert result.get("step_id") == "user"
+        assert result.get("step_id") == "add_existing_unit"
         assert _flow_schema(result)({}) == {
             "slave": "3",
             "slave_3": "s_f",
@@ -305,7 +314,7 @@ class TestUnitSubentryFlow:
         result = await _async_start_add_unit(hass, entry)
 
         assert result.get("type") == FlowResultType.FORM
-        assert result.get("step_id") == "user"
+        assert result.get("step_id") == "add_existing_unit"
         assert _flow_placeholders(result) == {
             "device_count": "2",
             "unit_details": "- **3**\n- **4**",
@@ -379,7 +388,7 @@ class TestUnitSubentryFlow:
         _attach_discovery(hass, entry, [2, 3, 4], MeltemConnectionError("no answer"))
         result = await _async_start_add_unit(hass, entry)
         assert result.get("type") == FlowResultType.FORM
-        assert result.get("step_id") == "user"
+        assert result.get("step_id") == "add_existing_unit"
         assert _flow_placeholders(result)["slave_4_sensors"] == "?"
 
         result = await _async_configure(hass, result["flow_id"], {"slave": "4"})
@@ -563,7 +572,7 @@ class TestUnitSubentryFlow:
         result = await _async_start_add_unit(hass, entry)
 
         assert result.get("type") == FlowResultType.FORM
-        assert result.get("step_id") == "user"
+        assert result.get("step_id") == "add_existing_unit"
         assert _flow_placeholders(result) == {
             "device_count": "2",
             "unit_details": "- **3**: M-WRG-II\n- **4**: M-WRG-II",

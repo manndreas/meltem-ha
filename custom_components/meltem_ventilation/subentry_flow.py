@@ -1,7 +1,8 @@
-"""Subentry flow that adds one unit to a gateway or changes its profile."""
+"""Subentry flow that pairs a new unit, adds an existing unit, or changes its profile."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -13,27 +14,42 @@ from homeassistant.config_entries import (
     ConfigSubentryFlow,
     SubentryFlowResult,
 )
+from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import selector
 
+from .coercion import opt_str
 from .const import (
     CONF_PROFILE,
     CONF_SLAVE,
+    MAX_UNIT_SLAVE,
+    MIN_UNIT_SLAVE,
 )
 from .flow_helpers import (
+    PAIRING_SERIES_SELECTOR,
     PROFILE_SELECTOR,
     async_confirm_profile_mismatch_step,
     async_probe_units,
+    default_room_name,
     detected_profile_default,
     device_names_by_slave,
+    filter_real_units,
     finish_reconfigure_update,
     new_unit,
     profile_field_key,
     profile_mismatches,
+    profile_selector_for_series,
     stored_unit_probe,
     unit_detail,
     unit_detail_placeholders,
     unit_details,
     unit_detected_sensors,
+)
+from .gateway_pairing import (
+    PairingCodeError,
+    PairingMode,
+    PairingSeriesChoice,
+    parse_pairing_code,
 )
 from .modbus_helpers import MeltemModbusError
 from .models import UnitProbeResult
@@ -47,7 +63,16 @@ __all__ = [
     "MeltemUnitSubentryFlow",
 ]
 
-type _ProfileSource = Literal["user", "profile", "reconfigure"]
+type _ProfileSource = Literal["add_existing_unit", "profile", "reconfigure"]
+
+_CONF_PAIRING_CODE = "pairing_code"
+_CONF_SERIES = "series"
+_CONF_TARGET_SLAVE = "target_slave"
+_CONF_NAME = "name"
+
+_NO_FREE_SLOT_ERROR_CODES = frozenset(
+    {"gateway_full", "node_list_full", "binding_error_103", "no_free_slot"}
+)
 
 
 def _single_profile_schema(default: str) -> vol.Schema:
@@ -56,8 +81,21 @@ def _single_profile_schema(default: str) -> vol.Schema:
     return vol.Schema({vol.Required(CONF_PROFILE, default=default): PROFILE_SELECTOR})
 
 
+def _update_new_unit_issue(
+    coordinator: MeltemDataUpdateCoordinator,
+    reported: list[int],
+    configured: Mapping[int, dict[str, Any]],
+) -> tuple[int, ...]:
+    update_fn = getattr(coordinator, "update_new_unit_issue", None)
+    if callable(update_fn):
+        result = update_fn(reported, configured)
+        if isinstance(result, tuple):
+            return result
+    return coordinator.new_unit_issue.update(reported, configured)
+
+
 class MeltemUnitSubentryFlow(ConfigSubentryFlow):
-    """Add a unit the gateway reports, or change the profile of one unit."""
+    """Pair a new RF unit, adopt an existing gateway unit, or change one unit's profile."""
 
     def __init__(self) -> None:
         self._slaves: list[int] = []
@@ -65,7 +103,10 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
         self._probe_results_by_slave: dict[int, UnitProbeResult] = {}
         self._selected_profile = ""
         self._profile_mismatches = ""
-        self._profile_source: _ProfileSource = "user"
+        self._profile_source: _ProfileSource = "add_existing_unit"
+        self._free_slaves: list[int] = []
+        self._default_series: PairingSeriesChoice = "auto"
+        self._pair_wait_task: asyncio.Task[Any] | None = None
 
     def _entry(self) -> ConfigEntry[Any] | None:
         """Return the parent config entry, or ``None`` if it was removed mid-flow."""
@@ -97,15 +138,299 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
             return self._selected_profile
         return detected_profile_default(self._probe_results_by_slave.get(slave))
 
+    @callback
+    def async_remove(self) -> None:
+        """Cancel an owned active RF pairing session if the user closes the dialog."""
+
+        if (loaded := self._loaded_entry()) is None:
+            return
+        _, coordinator = loaded
+        pairing = getattr(coordinator, "pairing", None)
+        if (
+            pairing is not None
+            and getattr(pairing, "owner_flow_id", None) == self.flow_id
+            and getattr(pairing, "is_running", False) is True
+        ):
+            pairing.request_cancel()
+
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        """Choose an unconfigured unit and its profile."""
+        """Choose between pairing a new ventilation unit or adding an existing gateway unit."""
+
+        if self._loaded_entry() is None:
+            return self.async_abort(reason="entry_not_loaded")
+        return self.async_show_menu(
+            step_id="user",
+            menu_options=["pair_new_unit", "add_existing_unit"],
+        )
+
+    # ------------------------------------------------------------------
+    #  Pair new unit (offline RF binding)
+    # ------------------------------------------------------------------
+
+    def _parse_pair_input(
+        self, user_input: Mapping[str, Any]
+    ) -> tuple[PairingMode, PairingSeriesChoice, str | None, int | None, str, dict[str, str]]:
+        errors: dict[str, str] = {}
+        raw_code = opt_str(user_input.get(_CONF_PAIRING_CODE))
+        raw_series = str(user_input.get(_CONF_SERIES, self._default_series))
+        selected_series: PairingSeriesChoice
+        if raw_series == "m_wrg_ii":
+            selected_series = "m_wrg_ii"
+        elif raw_series == "m_wrg_s":
+            selected_series = "m_wrg_s"
+        else:
+            selected_series = "auto"
+        selected_target = opt_str(user_input.get(_CONF_TARGET_SLAVE)) or "auto"
+
+        mode: PairingMode = "broadcast"
+        if raw_code is not None:
+            try:
+                parse_pairing_code(raw_code)
+            except PairingCodeError as err:
+                errors[_CONF_PAIRING_CODE] = err.code
+            else:
+                mode = "p2p"
+
+        target_slave: int | None = None
+        if not errors and selected_target != "auto":
+            try:
+                parsed_slave = int(selected_target)
+            except ValueError:
+                errors[_CONF_TARGET_SLAVE] = "invalid_target_slave"
+            else:
+                if parsed_slave not in self._free_slaves:
+                    errors[_CONF_TARGET_SLAVE] = "invalid_target_slave"
+                else:
+                    target_slave = parsed_slave
+        return mode, selected_series, raw_code, target_slave, selected_target, errors
+
+    async def _async_refresh_free_slaves(
+        self, coordinator: MeltemDataUpdateCoordinator
+    ) -> str | None:
+        try:
+            gateway_slaves = await coordinator.async_discover_gateway_units()
+        except MeltemModbusError:
+            return "cannot_connect"
+        if (loaded := self._loaded_entry()) is None:
+            return "entry_not_loaded"
+        entry, _ = loaded
+        occupied = set(gateway_slaves) | set(unit_rooms(entry))
+        self._free_slaves = [
+            slave for slave in range(MIN_UNIT_SLAVE, MAX_UNIT_SLAVE + 1) if slave not in occupied
+        ]
+        return None if self._free_slaves else "no_free_slots"
+
+    async def async_step_pair_new_unit(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Configure and launch an offline RF pairing session on the gateway."""
+
+        if (loaded := self._loaded_entry()) is None:
+            return self.async_abort(reason="entry_not_loaded")
+        _, coordinator = loaded
+
+        if coordinator.self_test.is_running:
+            return self.async_abort(reason="self_test_already_running")
+        if (
+            coordinator.pairing.is_running
+            or coordinator.pairing.snapshot.status == "awaiting_completion"
+        ):
+            return self.async_abort(reason="pairing_already_running")
+
+        if (not self._free_slaves or user_input is None) and (
+            abort_reason := await self._async_refresh_free_slaves(coordinator)
+        ) is not None:
+            return self.async_abort(reason=abort_reason)
+
+        errors: dict[str, str] = {}
+        selected_series: PairingSeriesChoice = self._default_series
+        selected_target = "auto"
+
+        if user_input is not None:
+            mode, selected_series, raw_code, target_slave, selected_target, errors = (
+                self._parse_pair_input(user_input)
+            )
+            if not errors:
+                try:
+                    await coordinator.async_start_unit_pairing(
+                        mode=mode,
+                        series=selected_series,
+                        pairing_code=raw_code,
+                        target_slave=target_slave,
+                        owner_flow_id=self.flow_id,
+                    )
+                except ServiceValidationError:
+                    errors[_CONF_PAIRING_CODE] = "invalid_format"
+                except HomeAssistantError:
+                    if coordinator.self_test.is_running:
+                        return self.async_abort(reason="self_test_already_running")
+                    return self.async_abort(reason="pairing_already_running")
+                else:
+                    self._default_series = "auto"
+                    return await self.async_step_pair_progress()
+
+        target_options = [
+            selector.SelectOptionDict(value="auto", label="Auto"),
+            *(selector.SelectOptionDict(value=str(s), label=str(s)) for s in self._free_slaves),
+        ]
+        return self.async_show_form(
+            step_id="pair_new_unit",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(_CONF_PAIRING_CODE): selector.TextSelector(),
+                    vol.Required(_CONF_SERIES, default=selected_series): PAIRING_SERIES_SELECTOR,
+                    vol.Optional(
+                        _CONF_TARGET_SLAVE, default=selected_target
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=target_options,
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                }
+            ),
+            errors=errors,
+        )
+
+    async def async_step_pair_progress(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Display binding progress and strictly hand off via ``async_show_progress_done``."""
+
+        in_progress_step = (
+            self.cur_step is not None
+            and self.cur_step.get("type") is data_entry_flow.FlowResultType.SHOW_PROGRESS
+        )
+        if self._pair_wait_task is None:
+            if (loaded := self._loaded_entry()) is None:
+                if in_progress_step:
+                    return self.async_show_progress_done(next_step_id="pair_failed")
+                return await self.async_step_pair_failed()
+            _, coordinator = loaded
+            self._pair_wait_task = self.hass.async_create_task(
+                coordinator.pairing.async_wait_finished(),
+                "meltem_subentry_pair_wait",
+            )
+
+        if not self._pair_wait_task.done():
+            return self.async_show_progress(
+                step_id="pair_progress",
+                progress_action="binding_unit",
+                progress_task=self._pair_wait_task,
+            )
+
+        self._pair_wait_task = None
+        next_step = "pair_failed"
+        if (loaded := self._loaded_entry()) is not None:
+            _, coordinator = loaded
+            if coordinator.pairing.snapshot.status == "awaiting_completion":
+                next_step = "pair_finish"
+
+        if in_progress_step:
+            return self.async_show_progress_done(next_step_id=next_step)
+        if next_step == "pair_finish":
+            return await self.async_step_pair_finish()
+        return await self.async_step_pair_failed()
+
+    async def async_step_pair_finish(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Confirm unit name and model profile after a successful RF bind."""
+
+        if (loaded := self._loaded_entry()) is None:
+            return self.async_abort(reason="entry_not_loaded")
+        entry, coordinator = loaded
+        if (
+            coordinator.pairing.snapshot.status != "awaiting_completion"
+            or (info := coordinator.pairing.pending_completion) is None
+        ):
+            return await self.async_step_pair_failed()
+
+        if user_input is not None:
+            profile = str(user_input[CONF_PROFILE])
+            name = opt_str(user_input.get(_CONF_NAME))
+            existing_rooms = unit_rooms(entry)
+            if info.slave in existing_rooms:
+                return self.async_abort(reason="already_configured")
+            room = coordinator.prepare_unit_pairing_completion(name=name, profile=profile)
+            return self.async_create_entry(
+                title=str(room["name"]),
+                data=unit_data(room),
+                unique_id=str(info.slave),
+            )
+
+        default_profile = "s_plain" if info.detected_series == "m_wrg_s" else "ii_plain"
+        used_names = {
+            name
+            for existing in unit_rooms(entry).values()
+            if (name := opt_str(existing.get("name"))) is not None
+        }
+        suggested_name = default_room_name(default_profile, info.app_setup_code, used_names)
+        return self.async_show_form(
+            step_id="pair_finish",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(_CONF_NAME, default=suggested_name): selector.TextSelector(),
+                    vol.Required(
+                        CONF_PROFILE, default=default_profile
+                    ): profile_selector_for_series(info.detected_series),
+                }
+            ),
+            description_placeholders={"slave": str(info.slave)},
+        )
+
+    async def async_step_pair_failed(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Map pairing failure states cleanly to translated abort or retry steps."""
+
+        if user_input is not None:
+            return await self.async_step_pair_new_unit()
+
+        if (loaded := self._loaded_entry()) is None:
+            return self.async_abort(reason="entry_not_loaded")
+        _, coordinator = loaded
+        snapshot = coordinator.pairing.snapshot
+        error_code = snapshot.error_code
+
+        if snapshot.status == "cancelled" or error_code == "cancelled":
+            return self.async_abort(reason="pairing_cancelled")
+        if error_code in _NO_FREE_SLOT_ERROR_CODES:
+            return self.async_abort(reason="no_free_slots")
+
+        if error_code == "power_cycle_retry_s":
+            self._default_series = "m_wrg_s"
+            error_key = "power_cycle_retry_s"
+        elif error_code in {"no_answer", "timeout"}:
+            error_key = "no_answer"
+        elif error_code in {"invalid_serial", "binding_error_102"}:
+            error_key = "invalid_serial"
+        elif error_code in {"connection_lost", "modbus_error"}:
+            error_key = "cannot_connect"
+        else:
+            error_key = "pairing_failed"
+
+        return self.async_show_form(
+            step_id="pair_failed",
+            data_schema=vol.Schema({}),
+            errors={"base": error_key},
+        )
+
+    # ------------------------------------------------------------------
+    #  Adopt an existing unit already paired on the gateway
+    # ------------------------------------------------------------------
+
+    async def async_step_add_existing_unit(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Choose an unconfigured unit already paired on the gateway and its profile."""
 
         if user_input is not None:
             slave = int(user_input[CONF_SLAVE])
             return await self._async_select_profile(
                 slave,
                 str(user_input[profile_field_key(slave)]),
-                "user",
+                "add_existing_unit",
                 self._probe_results_by_slave,
             )
 
@@ -119,31 +444,37 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
         if (loaded := self._loaded_entry()) is None:
             return self.async_abort(reason="entry_not_loaded")
         entry, coordinator = loaded
-        self._slaves = list(coordinator.new_unit_issue.update(slaves, unit_rooms(entry)))
-        if not self._slaves:
+        unconfigured = list(_update_new_unit_issue(coordinator, slaves, unit_rooms(entry)))
+        if not unconfigured:
             return self.async_abort(reason="no_new_units")
-        self._probe_results_by_slave = await async_probe_units(
-            self._slaves, coordinator.async_probe_slave_details
-        )
+        probed = await async_probe_units(unconfigured, coordinator.async_probe_slave_details)
+        real_unconfigured, real_probes = filter_real_units(unconfigured, probed)
+        self._probe_results_by_slave = real_probes
         if (current_entry := self._entry()) is None:
             return self.async_abort(reason="entry_not_loaded")
-        issue = (loaded_coordinator(current_entry) or coordinator).new_unit_issue
-        self._slaves = list(issue.update(slaves, unit_rooms(current_entry)))
+        active_coordinator = loaded_coordinator(current_entry) or coordinator
+        existing_rooms = unit_rooms(current_entry)
+        non_ghost_reported = [
+            slave for slave in slaves if slave in existing_rooms or slave in real_unconfigured
+        ]
+        self._slaves = list(
+            _update_new_unit_issue(active_coordinator, non_ghost_reported, existing_rooms)
+        )
         if not self._slaves:
             return self.async_abort(reason="no_new_units")
         if len(self._slaves) == 1:
             self._slave = self._slaves[0]
             return await self.async_step_profile()
-        return self._show_user_form()
+        return self._show_add_existing_unit_form()
 
-    def _show_user_form(self) -> SubentryFlowResult:
+    def _show_add_existing_unit_form(self) -> SubentryFlowResult:
         slave_field = (
             vol.Required(CONF_SLAVE, default=str(self._slave))
             if self._slave
             else vol.Required(CONF_SLAVE)
         )
         return self.async_show_form(
-            step_id="user",
+            step_id="add_existing_unit",
             data_schema=vol.Schema(
                 {
                     slave_field: selector.SelectSelector(
@@ -234,8 +565,8 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
         """Allow the user to correct or explicitly confirm a mismatched profile."""
 
         async def _correct() -> SubentryFlowResult:
-            if self._profile_source == "user":
-                return self._show_user_form()
+            if self._profile_source == "add_existing_unit":
+                return self._show_add_existing_unit_form()
             if self._profile_source == "profile":
                 return await self.async_step_profile()
             return await self.async_step_reconfigure()

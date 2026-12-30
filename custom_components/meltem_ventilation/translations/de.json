@@ -60,11 +60,18 @@
         "intensive": "Intensivlüftung",
         "keypad": "Tastenstufen",
         "cross_air": "Querlüftungs-Standardwerte",
-        "standby": "Standby & Akustik",
+        "standby": "Standby, Akustik & LEDs",
         "interval": "Intervallprogramm",
         "temperature": "Temperaturprogramm",
         "night": "Nachtlüftung",
         "two_sensor": "Außenluft-VOC-Schutz"
+      }
+    },
+    "pairing_series": {
+      "options": {
+        "auto": "Automatisch (M-WRG-II, dann M-WRG-S)",
+        "m_wrg_ii": "M-WRG-II",
+        "m_wrg_s": "M-WRG-S"
       }
     },
     "schedule_weekday": {
@@ -139,6 +146,10 @@
         "data_description": {
           "port": "Den von Home Assistant erkannten USB-Gerätepfad des Gateways bestätigen oder bei Bedarf anpassen."
         }
+      },
+      "empty_gateway": {
+        "title": "Noch keine Lüftungsgeräte gekoppelt",
+        "description": "Das Meltem-M-WRG-GW-Gateway ist verbunden, aber es sind noch keine Lüftungsgeräte daran gekoppelt. Weiter klicken, um das Gateway jetzt hinzuzufügen – das erste Lüftungsgerät lässt sich anschließend direkt in Home Assistant koppeln."
       },
       "profiles": {
         "title": "Erkannte Meltem-M-WRG-Geräte",
@@ -423,6 +434,10 @@
       "cannot_connect": "Verbindung zum Meltem-Gateway fehlgeschlagen.",
       "invalid_planner_order": "Die Planer-Zielvolumenströme müssen aufsteigend sortiert sein (FL ≤ RL ≤ NL ≤ IL).",
       "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Bitte sicherstellen, dass die Geräte bereits über die Meltem-App am M-WRG-GW-Gateway eingerichtet sind, bevor erneut gescannt wird."
+    },
+    "abort": {
+      "no_units_on_gateway": "Auf dem Gateway wurden keine gekoppelten Meltem-M-WRG-Geräte gefunden.",
+      "no_units_configured": "Es sind noch keine Lüftungsgeräte eingerichtet. Zuerst ein Gerät koppeln oder hinzufügen."
     }
   },
   "triggers": {
@@ -691,6 +706,9 @@
     "button": {
       "gateway_reset_diagnostics": {
         "name": "Diagnosezähler zurücksetzen"
+      },
+      "gateway_soft_reboot": {
+        "name": "Gateway neu starten"
       }
     },
     "switch": {
@@ -1100,6 +1118,26 @@
           "description": "Ein oder mehrere Meltem-Geräte, auf die das Wochenzeitprogramm übertragen werden soll."
         }
       }
+    },
+    "reboot_gateway": {
+      "name": "Gateway neu starten",
+      "description": "Führt einen zerstörungsfreien Neustart des Meltem-M-WRG-GW-Gateways durch, bei dem alle gekoppelten Geräte und Einstellungen erhalten bleiben (erfordert Administratorrechte).",
+      "fields": {
+        "entry_id": {
+          "name": "Gateway",
+          "description": "Optionaler Meltem-Gateway-Eintrag für den Neustart. Leer lassen, wenn nur ein Gateway eingerichtet ist."
+        }
+      }
+    },
+    "sync_gateway_time_settings": {
+      "name": "Gateway-Zeiteinstellungen synchronisieren",
+      "description": "Schreibt die Zeitzonenverschiebung und die EU-Sommerzeitregel von Home Assistant auf das Meltem-M-WRG-GW-Gateway und gibt den aktualisierten Zeitstatus zurück (erfordert Administratorrechte).",
+      "fields": {
+        "entry_id": {
+          "name": "Gateway",
+          "description": "Optionaler Meltem-Gateway-Eintrag. Leer lassen, wenn nur ein Gateway eingerichtet ist."
+        }
+      }
     }
   },
   "exceptions": {
@@ -1159,6 +1197,42 @@
     },
     "incomplete_expected_timestamp": {
       "message": "Für die Prüfung eines Schaltpunkts müssen erwarteter Wochentag, Stunde und Minute gemeinsam angegeben werden."
+    },
+    "gateway_not_loaded": {
+      "message": "Es wurde kein geladenes Meltem-Gateway gefunden."
+    },
+    "pairing_already_running": {
+      "message": "Auf diesem Gateway läuft bereits ein Kopplungsvorgang. Bitte warten, bis er abgeschlossen ist, oder ihn zuerst abbrechen."
+    },
+    "invalid_gateway_timezone": {
+      "message": "Die Home-Assistant-Zeitzone {timezone} lässt sich keiner unterstützten Gateway-Zeitzonenverschiebung zuordnen."
+    },
+    "gateway_reboot_timeout": {
+      "message": "Das Meltem-Gateway hat nach dem Neustart nicht rechtzeitig geantwortet. Bitte die Gateway-Verbindung prüfen."
+    },
+    "pairing_code_empty": {
+      "message": "Bitte einen gültigen Geräte-DataMatrix-Code oder 6-stelligen R-Code für die Direktkopplung eingeben."
+    },
+    "pairing_code_gateway_code_scanned": {
+      "message": "Es wurde ein Gateway-QR-Code statt eines Lüftungsgeräte-Codes eingegeben. Bitte den Code vom Lüftungsgerät verwenden."
+    },
+    "pairing_code_invalid_format": {
+      "message": "Der Kopplungscode enthält keinen gültigen 6-stelligen hexadezimalen R-Code."
+    },
+    "pairing_code_invalid_zero_serial": {
+      "message": "Die Seriennummer im Kopplungscode darf nicht null sein."
+    },
+    "pairing_not_awaiting_completion": {
+      "message": "Derzeit wartet kein gekoppeltes Lüftungsgerät auf die Übernahme."
+    },
+    "invalid_unit_profile": {
+      "message": "Bitte ein gültiges Meltem-Modellprofil auswählen."
+    },
+    "unit_slot_already_configured": {
+      "message": "Die Modbus-Adresse Nr.\u00a0{slave} ist in Home Assistant bereits eingerichtet."
+    },
+    "invalid_slave_address": {
+      "message": "Die Modbus-Adresse Nr.\u00a0{slave} muss zwischen 2 und 16 liegen."
     }
   },
   "issues": {
@@ -1398,6 +1472,48 @@
       "step": {
         "user": {
           "title": "Meltem-M-WRG-Gerät hinzufügen",
+          "description": "Wählen, ob ein neues Lüftungsgerät per Funk mit dem Gateway gekoppelt oder ein bereits gekoppeltes Gerät in Home Assistant übernommen werden soll.",
+          "menu_options": {
+            "pair_new_unit": "Neues Lüftungsgerät koppeln",
+            "add_existing_unit": "Bereits gekoppeltes Gerät hinzufügen"
+          }
+        },
+        "pair_new_unit": {
+          "title": "Neues Meltem-M-WRG-Gerät koppeln",
+          "description": "Das Lüftungsgerät in den Funkkopplungsmodus versetzen und danach den DataMatrix-/R-Code für die Direktkopplung eingeben oder das Feld für die Broadcast-Kopplung leer lassen.",
+          "data": {
+            "pairing_code": "Geräte-DataMatrix- oder R-Code (optional)",
+            "series": "Geräteserie",
+            "target_slave": "Modbus-Adresse"
+          },
+          "data_description": {
+            "pairing_code": "Code vom Geräteaufkleber (z.\u00a0B. R123456) für Direktkopplung eingeben oder leer lassen für Broadcast-Kopplung.",
+            "series": "Automatisch wählt zuerst M-WRG-II und danach M-WRG-S, oder die Serie direkt festlegen.",
+            "target_slave": "Automatisch belegt den nächsten freien Gateway-Platz, oder eine freie Modbus-Adresse gezielt auswählen."
+          }
+        },
+        "pair_progress": {
+          "title": "Lüftungsgerät wird gekoppelt",
+          "description": "Das Meltem-Gateway koppelt das Lüftungsgerät per Funk. Das Gerät bis zum Abschluss im Kopplungsmodus belassen."
+        },
+        "pair_finish": {
+          "title": "Gekoppeltes Meltem-M-WRG-Gerät bestätigen",
+          "description": "Das Lüftungsgerät wurde an Modbus-Adresse Nr.\u00a0{slave} gekoppelt. Namen und genaues Modellprofil laut Typenschild bestätigen.",
+          "data": {
+            "name": "Gerätename",
+            "profile": "Profil"
+          },
+          "data_description": {
+            "name": "Anfangsname des gekoppelten Geräts in Home Assistant.",
+            "profile": "Das Modellprofil auf dem Typenschild bestimmt, welche Entitäten das Gerät erhält."
+          }
+        },
+        "pair_failed": {
+          "title": "Kopplung nicht abgeschlossen",
+          "description": "Das Lüftungsgerät konnte nicht gekoppelt werden. Den Hinweis unten prüfen und zum erneuten Versuch absenden oder den Dialog schließen."
+        },
+        "add_existing_unit": {
+          "title": "Meltem-M-WRG-Gerät hinzufügen",
           "description": "Nicht eingerichtete Meltem-M-WRG-Geräte am Gateway: {device_count}. Gerät und genaues Modellprofil auswählen (der Code in Klammern entspricht dem DataMatrix-Aufkleber oder der Meltem-App).\n\nGeräte (Modbus-Adresse):\n\n{unit_details}",
           "data": {
             "slave": "Modbus-Adresse",
@@ -1467,13 +1583,32 @@
           }
         }
       },
+      "progress": {
+        "binding_unit": "Warte auf Antwort des Lüftungsgeräts, um die Funkkopplung abzuschließen. Das Gerät im Kopplungsmodus belassen."
+      },
+      "error": {
+        "empty": "Bitte einen gültigen Geräte-DataMatrix-Code oder 6-stelligen R-Code eingeben.",
+        "gateway_code_scanned": "Es wurde ein Gateway-QR-Code statt eines Lüftungsgeräte-Codes eingegeben.",
+        "invalid_format": "Der Kopplungscode enthält keinen gültigen 6-stelligen hexadezimalen R-Code.",
+        "invalid_zero_serial": "Die Seriennummer im Kopplungscode darf nicht null sein.",
+        "invalid_target_slave": "Bitte eine freie Modbus-Adresse oder Automatisch auswählen.",
+        "power_cycle_retry_s": "Ein M-WRG-S-Gerät hat im M-WRG-II-Durchlauf geantwortet und den Kopplungsmodus verlassen. Gerät kurz stromlos schalten, um den Kopplungsmodus neu zu starten, und anschließend für den M-WRG-S-Versuch absenden.",
+        "no_answer": "Kein Lüftungsgerät hat rechtzeitig geantwortet. Sicherstellen, dass sich das Gerät im Funkkopplungsmodus und in Reichweite befindet, und erneut versuchen.",
+        "invalid_serial": "Das Gateway hat die Seriennummer abgelehnt. DataMatrix- oder R-Code des Geräts prüfen und erneut versuchen.",
+        "cannot_connect": "Die Kommunikation mit dem Meltem-Gateway wurde während der Kopplung unterbrochen.",
+        "pairing_failed": "Die Kopplung ist fehlgeschlagen. Gateway und Lüftungsgerät prüfen und erneut versuchen."
+      },
       "abort": {
         "entry_not_loaded": "Die Meltem-Integration ist nicht geladen. Geräte lassen sich nur hinzufügen, solange das Gateway verbunden ist.",
         "cannot_connect": "Verbindung zum Meltem-Gateway fehlgeschlagen.",
-        "no_new_units": "Das Gateway meldet keine weiteren Geräte zum Einrichten. Neue Geräte zuerst in der Meltem-App hinzufügen.",
+        "no_new_units": "Das Gateway meldet keine weiteren Geräte zum Einrichten. Zuerst ein neues Gerät koppeln oder das Gateway prüfen.",
         "already_configured": "Dieses Gerät ist bereits eingerichtet.",
         "unknown_unit": "Dieses Gerät ist nicht mehr eingerichtet.",
-        "reconfigure_successful": "Das Profil des Geräts wurde aktualisiert."
+        "reconfigure_successful": "Das Profil des Geräts wurde aktualisiert.",
+        "no_free_slots": "Alle 15 Geräteplätze auf dem Gateway sind bereits belegt.",
+        "pairing_already_running": "Auf diesem Gateway läuft bereits ein Kopplungsvorgang.",
+        "self_test_already_running": "Auf diesem Gateway läuft derzeit ein Geräte-Selbsttest. Bitte warten, bis er abgeschlossen ist, oder ihn zuerst abbrechen.",
+        "pairing_cancelled": "Die Gerätekopplung wurde abgebrochen."
       }
     }
   }

@@ -413,35 +413,22 @@ class TestOptionsFlow:
         coordinator.async_probe_slave_details.assert_awaited_once_with(2)
         assert _units(entry)[0].data["profile"] == "ii_f"
 
-    @pytest.mark.parametrize(
-        ("discover_outcome", "expected"),
-        [
-            pytest.param(
-                MeltemConnectionError("gateway offline"),
-                "cannot_connect",
-                id="cannot-connect",
-            ),
-            pytest.param([], "no_devices_found", id="no-devices-found"),
-        ],
-    )
     async def test_rescan_errors_can_recover(
         self,
         hass: HomeAssistant,
         entry: MockConfigEntry,
-        discover_outcome: list[int] | Exception,
-        expected: str,
     ) -> None:
         coordinator = _attach_discovery(
             hass,
             entry,
-            discover_outcome,
+            MeltemConnectionError("gateway offline"),
             UnitProbeResult("plain", "ID 2 | basic", product_id=2),
         )
         result = await _async_start_rescan(hass, entry)
 
         assert result.get("type") == FlowResultType.FORM
         assert result.get("step_id") == "rescan_units"
-        assert result.get("errors") == {"base": expected}
+        assert result.get("errors") == {"base": "cannot_connect"}
 
         coordinator.async_discover_gateway_units.side_effect = None
         coordinator.async_discover_gateway_units.return_value = [2]
@@ -1289,8 +1276,7 @@ class TestOptionsFlow:
         assert coordinator.new_unit_issue.new_units == ()
         if not discovered:
             assert result.get("type") == FlowResultType.FORM
-            assert result.get("step_id") == "rescan_units"
-            assert result.get("errors") == {"base": "no_devices_found"}
+            assert result.get("step_id") == "confirm_remove"
         else:
             assert result.get("type") == FlowResultType.FORM
             assert result.get("step_id") == "profiles"

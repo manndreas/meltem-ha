@@ -13,14 +13,18 @@ from typing import TYPE_CHECKING, Any, Final, overload
 
 from homeassistant.components.diagnostics import REDACTED, async_redact_data
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 from . import read_health
-from .coercion import opt_finite_round, opt_str
+from .coercion import is_strict_int, opt_finite_round, opt_str
 from .const import CONF_CONNECTION_TYPE, CONF_HOST, CONF_PORT, CONNECTION_SERIAL
 from .cumulative_diagnostics import CumulativeDiagnostics
 from .filter_maintenance import FilterMaintenanceStore
 from .gateway_connection import SerialGatewayConnection, gateway_connection_from_data
+from .gateway_pairing import evaluate_gateway_clock
 from .models import (
+    GatewayClockStatus,
+    GatewayIdentityInfo,
     MeltemIntegrationConfigEntry,
     MeltemRuntimeData,
     RoomConfig,
@@ -508,8 +512,95 @@ def _building_physics_diagnostics(
     }
 
 
+def _gateway_identity_diagnostics(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> dict[str, Any] | None:
+    """Return cached gateway identity registers without raw MAC addresses."""
+
+    identity = getattr(coordinator, "gateway_identity", None)
+    if not isinstance(identity, GatewayIdentityInfo):
+        return None
+    return {
+        "model_id": identity.product_name,
+        "product_id": identity.product_id,
+        "sw_version": (
+            str(identity.software_version) if identity.software_version is not None else None
+        ),
+        "hw_version": str(identity.product_id) if identity.product_id is not None else None,
+        "sw_build_date": identity.software_build_date,
+        "oem_number": identity.oem_number,
+    }
+
+
+def _gateway_clock_diagnostics(
+    hass: HomeAssistant,
+    coordinator: MeltemDataUpdateCoordinator,
+) -> dict[str, Any] | None:
+    """Return cached gateway clock registers and timezone/drift evaluation."""
+
+    clock = getattr(coordinator, "gateway_clock_status", None)
+    if not isinstance(clock, GatewayClockStatus):
+        return None
+    tz_name = str(hass.config.time_zone or "UTC")
+    evaluation_dict: dict[str, Any] | None = None
+    try:
+        evaluation = evaluate_gateway_clock(clock, tz_name=tz_name, now_utc=dt_util.utcnow())
+    except ValueError:
+        evaluation = None
+    if evaluation is not None:
+        evaluation_dict = {
+            "state": evaluation.state,
+            "drift_seconds": evaluation.drift_seconds,
+            "expected_dst_type": evaluation.expected.dst_type,
+            "expected_tz_offset_minutes": evaluation.expected.tz_offset_minutes,
+            "observed_offset_minutes": evaluation.observed_offset_minutes,
+            "dst_rule_supported": evaluation.dst_rule_supported,
+        }
+    return {
+        "utc_timestamp": clock.utc_timestamp,
+        "local_timestamp": clock.local_timestamp,
+        "uptime_seconds": clock.uptime_seconds,
+        "dst_type": clock.dst_type,
+        "tz_offset_minutes": clock.tz_offset_minutes,
+        "evaluation": evaluation_dict,
+    }
+
+
+def _format_available_sensors(raw_value: int | None) -> dict[str, Any] | None:
+    if not is_strict_int(raw_value):
+        return None
+    return {
+        "raw": raw_value,
+        "bitmask": f"0x{raw_value:X}",
+        "set_bits": [bit for bit in range(raw_value.bit_length()) if raw_value & (1 << bit)],
+    }
+
+
+def _unit_hardware_diagnostics(
+    coordinator: MeltemDataUpdateCoordinator,
+    rooms: list[RoomConfig],
+) -> dict[str, dict[str, Any]]:
+    """Return 0 ms cached per-unit build date and read-only Tag 33 sensor capability."""
+
+    build_date_fn = getattr(coordinator, "unit_software_build_date", None)
+    sensors_fn = getattr(coordinator, "diagnostic_available_sensors", None)
+    result: dict[str, dict[str, Any]] = {}
+    for room in rooms:
+        raw_build = build_date_fn(room.key) if callable(build_date_fn) else None
+        raw_sensors = sensors_fn(room.key) if callable(sensors_fn) else None
+        result[room.key] = {
+            "software_build_date": opt_str(raw_build),
+            "available_internal_sensors": _format_available_sensors(
+                raw_sensors if is_strict_int(raw_sensors) else None
+            ),
+        }
+    return result
+
+
 def _snapshot_coordinator(
-    coordinator: MeltemDataUpdateCoordinator, secrets: SecretTarget
+    hass: HomeAssistant,
+    coordinator: MeltemDataUpdateCoordinator,
+    secrets: SecretTarget,
 ) -> dict[str, Any]:
     """Capture coordinator state before any live diagnostics probe runs."""
 
@@ -552,6 +643,8 @@ def _snapshot_coordinator(
         "building_physics": building_physics,
         "device_config": device_config_snapshot,
         "filter_maintenance": filter_maintenance_snapshot,
+        "gateway_clock": _gateway_clock_diagnostics(hass, coordinator),
+        "gateway_identity": _gateway_identity_diagnostics(coordinator),
         "last_update_success": coordinator.last_update_success,
         "next_poll_delay_seconds": opt_finite_round(coordinator.next_poll_delay, 3),
         "poll_scheduled": coordinator.poll_scheduled,
@@ -576,6 +669,7 @@ def _snapshot_coordinator(
         "unavailable_rooms": [
             room.key for room in rooms if not coordinator.room_available(room.key)
         ],
+        "unit_diagnostics": _unit_hardware_diagnostics(coordinator, rooms),
         "rooms": [_serialize_room(room, secrets) for room in rooms],
         "room_states": {
             room_key: _serialize_room_state(room_state, secrets)
@@ -606,7 +700,7 @@ async def async_get_config_entry_diagnostics(
         return _sanitize_mapping({"entry": serialized_entry, "coordinator": None}, secrets)
 
     coordinator = runtime_data.coordinator
-    coordinator_snapshot = _snapshot_coordinator(coordinator, secrets)
+    coordinator_snapshot = _snapshot_coordinator(hass, coordinator, secrets)
 
     if not _coordinator_stopping(coordinator):
         try:

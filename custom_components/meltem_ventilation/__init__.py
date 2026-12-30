@@ -32,14 +32,15 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_platform
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.typing import ConfigType
+from homeassistant.helpers.typing import ConfigType, Undefined
 
 from .const import (
     CONF_MAX_REQUESTS_PER_SECOND,
     DEFAULT_MAX_REQUESTS_PER_SECOND,
     DOMAIN,
+    profile_label,
 )
-from .coordinator import MeltemDataUpdateCoordinator
+from .coordinator import PENDING_DEVICE_NAME_RESET_KEY, MeltemDataUpdateCoordinator
 from .cumulative_diagnostics import CumulativeDiagnostics
 from .device_config_store import DeviceConfigStore
 from .entity import gateway_device_info, gateway_entity_platforms, room_entity_platforms
@@ -66,7 +67,12 @@ from .issue_report import async_cache_installation_type, get_cached_installation
 from .migration import async_migrate_entry
 from .modbus_client import MeltemModbusClient
 from .modbus_helpers import MeltemModbusError
-from .models import MeltemIntegrationConfigEntry, MeltemRuntimeData, RoomConfig
+from .models import (
+    GatewayIdentityInfo,
+    MeltemIntegrationConfigEntry,
+    MeltemRuntimeData,
+    RoomConfig,
+)
 from .platforms import PLATFORMS
 from .services import async_register_services
 from .units import room_config, unit_subentries
@@ -166,12 +172,30 @@ def _async_register_gateway_device(
     hass: HomeAssistant,
     entry: MeltemIntegrationConfigEntry,
     gateway_mac: str | None = None,
+    *,
+    identity: GatewayIdentityInfo | None = None,
 ) -> None:
-    """Register the gateway, including any optional network identity."""
+    """Register the gateway, including any optional network and firmware identity."""
 
     registry = dr.async_get(hass)
     gateway = gateway_device_info(entry.entry_id, gateway_mac)
     registry.async_get_or_create_from_info(config_entry_id=entry.entry_id, device_info=gateway)
+    if not isinstance(identity, GatewayIdentityInfo):
+        return
+    model_id = identity.product_name if identity.product_name else Undefined
+    sw_version = (
+        str(identity.software_version) if identity.software_version is not None else Undefined
+    )
+    hw_version = str(identity.product_id) if identity.product_id is not None else Undefined
+    if model_id is Undefined and sw_version is Undefined and hw_version is Undefined:
+        return
+    registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers=gateway_identifiers(entry.entry_id),
+        model_id=model_id,
+        sw_version=sw_version,
+        hw_version=hw_version,
+    )
 
 
 def _async_sync_devices(
@@ -210,6 +234,24 @@ def _async_sync_devices(
         if stale:
             registry.async_update_device(device.id, new_identifiers=device.identifiers - stale)
 
+    pending_resets = hass.data.get(PENDING_DEVICE_NAME_RESET_KEY)
+    if isinstance(pending_resets, set):
+        for room in rooms:
+            token = (entry.entry_id, room.key)
+            if token not in pending_resets:
+                continue
+            pending_resets.discard(token)
+            restored = registry.async_get_or_create(
+                config_entry_id=entry.entry_id,
+                config_subentry_id=room.subentry_id,
+                identifiers=room_identifiers(room),
+                manufacturer="Meltem",
+                model=profile_label(room.profile),
+                name=room.name,
+            )
+            if restored.name_by_user is not None:
+                registry.async_update_device(restored.id, name_by_user=None)
+
 
 def _coordinator_stopping(coordinator: MeltemDataUpdateCoordinator) -> bool:
     """Return whether ``coordinator`` is unloading or has stopped polling."""
@@ -225,23 +267,43 @@ async def _async_initial_refresh_and_gateway_mac(
     entry: MeltemIntegrationConfigEntry,
     coordinator: MeltemDataUpdateCoordinator,
 ) -> None:
-    """Run the first poll tick, which starts polling, then add the gateway MAC."""
+    """Run the first poll tick, which starts polling, then enrich gateway metadata."""
 
     await coordinator.async_poll()
     if _coordinator_stopping(coordinator) or hass.is_stopping:
         return
+    gateway_mac: str | None = None
     try:
-        gateway_mac = await coordinator.async_read_gateway_mac()
+        raw_mac = await coordinator.async_read_gateway_mac()
     except MeltemModbusError as err:
         _LOGGER.debug("Unable to read optional gateway MAC address: %s", err)
     else:
-        if (
-            gateway_mac
-            and not _coordinator_stopping(coordinator)
-            and not hass.is_stopping
-            and hass.config_entries.async_get_entry(entry.entry_id) is not None
-        ):
-            _async_register_gateway_device(hass, entry, gateway_mac)
+        if isinstance(raw_mac, str) and raw_mac:
+            gateway_mac = raw_mac
+
+    identity: GatewayIdentityInfo | None = None
+    if not _coordinator_stopping(coordinator) and not hass.is_stopping:
+        try:
+            raw_identity = await coordinator.async_read_gateway_identity()
+        except MeltemModbusError as err:
+            _LOGGER.debug("Unable to read optional gateway identity: %s", err)
+        else:
+            if isinstance(raw_identity, GatewayIdentityInfo):
+                identity = raw_identity
+
+    if not _coordinator_stopping(coordinator) and not hass.is_stopping:
+        try:
+            await coordinator.async_read_gateway_clock_status()
+        except MeltemModbusError as err:
+            _LOGGER.debug("Unable to read optional gateway clock status: %s", err)
+
+    if (
+        (gateway_mac or identity is not None)
+        and not _coordinator_stopping(coordinator)
+        and not hass.is_stopping
+        and hass.config_entries.async_get_entry(entry.entry_id) is not None
+    ):
+        _async_register_gateway_device(hass, entry, gateway_mac, identity=identity)
 
 
 async def _async_validate_gateway(client: MeltemModbusClient, port: str) -> None:
@@ -374,6 +436,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
     setup_completed = False
     try:
         filter_maintenance = await FilterMaintenanceStore.async_create(hass, entry.entry_id)
+        filter_maintenance.prune_unknown_rooms(room.key for room in rooms)
         device_config_store = await DeviceConfigStore.async_create(hass, entry.entry_id)
         device_config_store.prune_for_rooms(rooms)
         # All rooms share one client, and the client asks Home Assistant's modbus
@@ -487,7 +550,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: MeltemIntegrationConfig
             # the modbus integration closes the link once the entry releases it.
             runtime_data.coordinator.client.shutdown()
         await async_sync_sidebar_dashboard(hass, unloading_entry_id=entry.entry_id)
-        async_notify_frontend_update(hass, topic="config")
+        if not runtime_data.reload_scheduled:
+            async_notify_frontend_update(hass, topic="config")
 
     return unload_ok
 

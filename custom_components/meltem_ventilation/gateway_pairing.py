@@ -522,6 +522,7 @@ class GatewayPairingRunner:
         self._pending_completion: PairingCompletionInfo | None = None
         self._task: asyncio.Task[None] | None = None
         self._cancel_requested = False
+        self._owner_flow_id: str | None = None
 
     @property
     def snapshot(self) -> PairingSnapshot:
@@ -536,10 +537,28 @@ class GatewayPairingRunner:
         return self._pending_completion
 
     @property
+    def owner_flow_id(self) -> str | None:
+        """Return the config subentry flow ID that started the current session, if any."""
+
+        return self._owner_flow_id
+
+    @property
     def is_active(self) -> bool:
         """Return whether a pairing task is currently running or verifying."""
 
         return self._snapshot.status in {"running", "verifying"}
+
+    @property
+    def is_running(self) -> bool:
+        """Return whether an RF pairing session is actively running or verifying."""
+
+        return self.is_active
+
+    @property
+    def is_binding(self) -> bool:
+        """Return whether the gateway is actively in RF binding or post-bind verification."""
+
+        return self.is_active
 
     @property
     def reserved_slave(self) -> int | None:
@@ -548,6 +567,12 @@ class GatewayPairingRunner:
         if self._snapshot.status in {"running", "verifying", "awaiting_completion"}:
             return self._snapshot.slave
         return None
+
+    @property
+    def active_or_pending_slave(self) -> int | None:
+        """Return the slave address owned by an active or awaiting-completion session."""
+
+        return self.reserved_slave
 
     def _emit(self, snapshot: PairingSnapshot) -> None:
         self._snapshot = snapshot
@@ -569,6 +594,7 @@ class GatewayPairingRunner:
         series: PairingSeriesChoice = "auto",
         serial_int: int | None = None,
         target_slave: int | None = None,
+        owner_flow_id: str | None = None,
     ) -> PairingSnapshot:
         """Validate inputs and launch a background pairing session."""
 
@@ -595,6 +621,7 @@ class GatewayPairingRunner:
         passes = _passes_for_series(series)
         self._pending_completion = None
         self._cancel_requested = False
+        self._owner_flow_id = owner_flow_id
         started_at = _utc_now_iso()
         self._emit(
             PairingSnapshot(
@@ -627,11 +654,25 @@ class GatewayPairingRunner:
                 await self._task
         return self._snapshot
 
+    async def async_wait_finished(self) -> PairingSnapshot:
+        """Await completion of the active pairing task and return the resulting snapshot."""
+
+        return await self.wait_for_completion()
+
+    def request_cancel(self) -> None:
+        """Synchronously request cancellation of an active pairing session."""
+
+        if self._snapshot.status in {"running", "verifying"} and self._task is not None:
+            self._cancel_requested = True
+            self._owner_flow_id = None
+            self._task.cancel()
+
     async def cancel(self) -> PairingSnapshot:
         """Cancel an active session or undo an uncommitted ``awaiting_completion`` node."""
 
         if self._snapshot.status in {"running", "verifying"} and self._task is not None:
             self._cancel_requested = True
+            self._owner_flow_id = None
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
@@ -640,6 +681,7 @@ class GatewayPairingRunner:
         if self._snapshot.status == "awaiting_completion" and self._pending_completion is not None:
             slave = self._pending_completion.slave
             self._pending_completion = None
+            self._owner_flow_id = None
             await self._run_shielded_cleanup(slave=slave, remove_node=True)
             self._emit(
                 replace(
@@ -659,6 +701,7 @@ class GatewayPairingRunner:
         if self._snapshot.status != "awaiting_completion":
             raise PairingStateError("not_awaiting_completion")
         self._pending_completion = None
+        self._owner_flow_id = None
         self._emit(PairingSnapshot())
         return self._snapshot
 

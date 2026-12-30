@@ -53,6 +53,7 @@ from .flow_helpers import (
     async_probe_units,
     build_rooms_from_profiles,
     device_names_by_slave,
+    filter_real_units,
     match_existing_rooms,
     profile_mismatches,
     profiles_form,
@@ -368,6 +369,8 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
             for slave, room in sorted(self._existing_rooms.items())
             if DEFAULT_SCAN_SLAVE_START <= slave <= DEFAULT_SCAN_SLAVE_END
         ]
+        if not rooms_sorted:
+            return self.async_abort(reason="no_units_configured")
         if user_input is not None:
             options = self._options_payload()
             room_volumes: dict[str, float] = {}
@@ -541,7 +544,11 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
         errors: dict[str, str] = {}
         if user_input is not None:
             if (error := await self._async_rescan()) is None:
+                if not self._discovered_slaves:
+                    return await self.async_step_confirm_remove()
                 return await self.async_step_profiles()
+            if error == "no_units_on_gateway":
+                return self.async_abort(reason="no_units_on_gateway")
             errors["base"] = error
 
         return self.async_show_form(
@@ -551,7 +558,7 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
         )
 
     async def _async_rescan(self) -> str | None:
-        """Rescan and keep the units; return the form error on failure."""
+        """Rescan and keep the units; return the form error or abort key on failure."""
 
         # Reuse the live client so a rescan does not race a second gateway connection.
         if (coordinator := self._coordinator) is None:
@@ -562,19 +569,31 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
         except MeltemModbusError:
             return "cannot_connect"
 
-        coordinator.new_unit_issue.update(slaves, self._existing_rooms)
-        _LOGGER.info("Rescanned Meltem gateway on %s and found slaves: %s", endpoint, slaves)
-        if not slaves:
-            _LOGGER.warning(
-                "No supported Meltem M-WRG units found on gateway at %s during rescan",
+        probes = (
+            await async_probe_units(slaves, coordinator.async_probe_slave_details) if slaves else {}
+        )
+        real_slaves, real_probes = filter_real_units(slaves, probes)
+        update_issue = getattr(coordinator, "update_new_unit_issue", None)
+        if callable(update_issue):
+            update_issue(real_slaves, self._existing_rooms)
+        else:
+            coordinator.new_unit_issue.update(real_slaves, self._existing_rooms)
+        _LOGGER.info("Rescanned Meltem gateway on %s and found slaves: %s", endpoint, real_slaves)
+        if not real_slaves:
+            if self._existing_rooms:
+                self._discovered_slaves = []
+                self._probe_results_by_slave = {}
+                self._selected_profiles = {}
+                self._profile_mismatches = ""
+                return None
+            _LOGGER.info(
+                "No paired Meltem M-WRG units found on gateway at %s during rescan",
                 endpoint,
             )
-            return "no_devices_found"
+            return "no_units_on_gateway"
 
-        self._probe_results_by_slave = await async_probe_units(
-            slaves, coordinator.async_probe_slave_details
-        )
-        self._discovered_slaves = slaves
+        self._probe_results_by_slave = real_probes
+        self._discovered_slaves = real_slaves
         self._selected_profiles = {}
         self._profile_mismatches = ""
         return None

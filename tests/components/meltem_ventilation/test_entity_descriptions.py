@@ -28,7 +28,10 @@ from custom_components.meltem_ventilation.binary_sensor import (
     ROOM_CONNECTIVITY_DESCRIPTION,
     MeltemBinarySensorDescription,
 )
-from custom_components.meltem_ventilation.button import GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION
+from custom_components.meltem_ventilation.button import (
+    GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION,
+    GATEWAY_SOFT_REBOOT_DESCRIPTION,
+)
 from custom_components.meltem_ventilation.device_settings import DEVICE_SETTING_SPECS
 from custom_components.meltem_ventilation.entity import (
     gateway_entity_platforms,
@@ -100,6 +103,7 @@ _ROOM_NUMBER_DESCRIPTIONS: tuple[NumberEntityDescription, ...] = (
 )
 _GATEWAY_BUTTON_DESCRIPTIONS: tuple[ButtonEntityDescription, ...] = (
     GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION,
+    GATEWAY_SOFT_REBOOT_DESCRIPTION,
 )
 
 _ALL_DESCRIPTIONS: tuple[EntityDescription, ...] = (

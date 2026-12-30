@@ -305,7 +305,7 @@ class TestDashboardLayouts:
             _assert_valid_section(sec)
             assert sec["cards"][0]["type"] == "markdown"
 
-        # Loaded coordinator with 0 configured units keeps system_health section visible.
+        # Loaded coordinator with 0 configured units mounts house-control + system health.
         empty_entry, _empty_coord = _attach_rooms(hass, [])
         empty_dash = build_dashboard_config(hass, language="en")
         _assert_valid_dashboard(empty_dash)
@@ -313,7 +313,10 @@ class TestDashboardLayouts:
             OVERVIEW_VIEW_PATH,
             MAINTENANCE_VIEW_PATH,
         ]
-        assert empty_dash["views"][0]["sections"][0]["cards"][0]["type"] == "markdown"
+        assert empty_dash["views"][0]["sections"][0]["column_span"] == 2
+        assert empty_dash["views"][0]["sections"][0]["cards"] == [
+            _expected_card("meltem-house-control-card", compact_alerts=True)
+        ]
         empty_maint = empty_dash["views"][1]
         assert len(empty_maint["sections"]) == 3
         assert empty_maint["sections"][0]["cards"] == [

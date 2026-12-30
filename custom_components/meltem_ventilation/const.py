@@ -161,6 +161,7 @@ TRANSPORT_LINK_QUIET_SECONDS: Final = 10.0
 TRANSPORT_RETRY_DELAY_SECONDS: Final = 5.0
 TRANSPORT_READ_RECOVERY_SECONDS: Final = 5.0
 GATEWAY_SILENT_AFTER_SECONDS: Final = 30.0
+EMPTY_GATEWAY_LIVENESS_SECONDS: Final = 20.0
 GATEWAY_DIAGNOSTIC_REFRESH_SECONDS: Final = 60.0
 GATEWAY_DIAGNOSTIC_STALE_SECONDS: Final = 180.0
 EXTERNAL_INPUT_REFRESH_SECONDS: Final = 3600.0
@@ -802,6 +803,7 @@ GATEWAY_ENTITY_DOMAIN_BY_KEY: Final[Mapping[str, EntityDomain]] = MappingProxyTy
         ),
         "gateway_connectivity": "binary_sensor",
         "gateway_reset_diagnostics": "button",
+        "gateway_soft_reboot": "button",
     }
 )
 
@@ -1023,6 +1025,7 @@ __all__ = [
     "DIRECTION_SUPPLY",
     "DIRECT_OPERATION_MODES",
     "DOMAIN",
+    "EMPTY_GATEWAY_LIVENESS_SECONDS",
     "ENTITY_DOMAIN_BY_KEY",
     "ENTITY_PROFILES",
     "EXTERNAL_INPUT_LIMITS",

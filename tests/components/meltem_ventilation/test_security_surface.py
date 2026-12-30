@@ -1167,10 +1167,15 @@ class TestAuthorizationAndServiceHardening:
         reset_ent_id = ent_reg.async_get_entity_id(
             "button", DOMAIN, gateway_entity_unique_id(entry.entry_id, "gateway_reset_diagnostics")
         )
+        reboot_ent_id = ent_reg.async_get_entity_id(
+            "button", DOMAIN, gateway_entity_unique_id(entry.entry_id, "gateway_soft_reboot")
+        )
         assert ext_ent_id is not None
         assert reset_ent_id is not None
+        assert reboot_ent_id is not None
         ent_reg.async_update_entity(ext_ent_id, disabled_by=None)
         ent_reg.async_update_entity(reset_ent_id, disabled_by=None)
+        ent_reg.async_update_entity(reboot_ent_id, disabled_by=None)
         await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
 
@@ -1202,16 +1207,28 @@ class TestAuthorizationAndServiceHardening:
         # Non-admin and unknown authenticated users are rejected with Unauthorized
         # and must not mutate button state or emit state_changed events.
         reset_state_before = hass.states.get(reset_ent_id)
+        reboot_state_before = hass.states.get(reboot_ent_id)
         assert reset_state_before is not None
+        assert reboot_state_before is not None
         reset_events: list[Event[Any]] = []
 
         def _record_reset_event(event: Event[Any]) -> None:
-            if event.data.get("entity_id") == reset_ent_id:
+            if event.data.get("entity_id") in {reset_ent_id, reboot_ent_id}:
                 reset_events.append(event)
 
         unsub_reset_events = hass.bus.async_listen(EVENT_STATE_CHANGED, _record_reset_event)
+        soft_reboot_mock = AsyncMock()
+        monkeypatch.setattr(coordinator, "async_soft_reboot_gateway", soft_reboot_mock)
         try:
             for blocked_ctx in (regular_ctx, unknown_ctx):
+                with pytest.raises(Unauthorized):
+                    await hass.services.async_call(
+                        "button",
+                        "press",
+                        {ATTR_ENTITY_ID: reboot_ent_id},
+                        blocking=True,
+                        context=blocked_ctx,
+                    )
                 with pytest.raises(Unauthorized):
                     await hass.services.async_call(
                         "number",
@@ -1248,9 +1265,13 @@ class TestAuthorizationAndServiceHardening:
 
             await hass.async_block_till_done()
             reset_state_after_blocked = hass.states.get(reset_ent_id)
+            reboot_state_after_blocked = hass.states.get(reboot_ent_id)
             assert reset_state_after_blocked is not None
+            assert reboot_state_after_blocked is not None
             assert reset_state_after_blocked.state == reset_state_before.state
+            assert reboot_state_after_blocked.state == reboot_state_before.state
             assert reset_events == []
+            soft_reboot_mock.assert_not_awaited()
 
             mocks["write_control"].assert_not_awaited()
             mocks["write_external"].assert_not_awaited()

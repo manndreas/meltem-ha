@@ -14,6 +14,7 @@ from homeassistant.util import dt as dt_util
 from custom_components.meltem_ventilation.const import (
     DEFAULT_SCAN_SLAVE_END,
     DEFAULT_SCAN_SLAVE_START,
+    EMPTY_GATEWAY_LIVENESS_SECONDS,
 )
 from custom_components.meltem_ventilation.coordinator import (
     ROOM_SILENT_AFTER_SECONDS,
@@ -29,7 +30,6 @@ from custom_components.meltem_ventilation.models import (
 )
 from custom_components.meltem_ventilation.polling import (
     AIRFLOW_REFRESH_PLAN,
-    IDLE_TICK_SECONDS,
     SILENT_ROOM_POLL_SECONDS,
     TRANSPORT_BACKOFF_AFTER_FAILURES,
     TRANSPORT_BACKOFF_MAX_SECONDS,
@@ -318,10 +318,11 @@ class TestCoordinatorResilience:
         self,
         hass: HomeAssistant,
     ) -> None:
-        coordinator, _ = build_coordinator(hass, rooms_list=[])
+        coordinator, client = build_coordinator(hass, rooms_list=[], allow_optional_reads=True)
 
         assert await run_tick(coordinator) == {}
-        assert coordinator.next_poll_delay == IDLE_TICK_SECONDS
+        assert client.node_count_calls == 1
+        assert coordinator.next_poll_delay == pytest.approx(EMPTY_GATEWAY_LIVENESS_SECONDS, abs=0.1)
 
     def test_room_becomes_unavailable_after_repeated_read_failures(
         self,
