@@ -163,7 +163,7 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
       total_passes: 2,
       slave: 4,
       started_at: "2026-12-30T12:00:00Z",
-      expires_at_utc: "2026-12-30T12:01:30Z",
+      expires_at_utc: "2026-12-30T12:00:45Z",
     });
     const cancelledSnap = makeGatewayPairingPayload({ status: "cancelled", slave: 4 });
     let failNext = false;
@@ -209,19 +209,20 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
     await dlg.updateComplete;
     expect(query(dlg, ".mv-error-box")).toBeNull();
 
-    // Start succeeds -> Step 3 shows Pass 1 auto label, determinate progress, and countdown.
+    // Start succeeds -> Step 3 shows Pass 1 auto label, determinate 45 s pass progress, and countdown.
     failNext = false;
     mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-primary").click();
     await vi.waitFor(() => {
-      expect(mustQuery(dlg, ".mv-pd-countdown").textContent).toContain("80\u00a0s remaining");
+      expect(mustQuery(dlg, ".mv-pd-countdown").textContent).toContain("35\u00a0s remaining");
     });
     expect(mustQuery(dlg, ".mv-pd-body .mv-pd-hint").textContent).toContain("Pass 1 of 2");
+    expect(mustQuery<HTMLProgressElement>(dlg, "progress").max).toBe(45);
     expect(mustQuery<HTMLProgressElement>(dlg, "progress").value).toBe(10);
 
     // Advance 5 seconds -> live countdown updates.
     vi.advanceTimersByTime(5_000);
     await dlg.updateComplete;
-    expect(mustQuery(dlg, ".mv-pd-countdown").textContent).toContain("75\u00a0s remaining");
+    expect(mustQuery(dlg, ".mv-pd-countdown").textContent).toContain("30\u00a0s remaining");
 
     // Pass 2 auto label and verifying indeterminate progress.
     dlg.pairing = makeGatewayPairingPayload({
@@ -293,12 +294,12 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
       return makeGatewayPairingPayload({ status: "awaiting_completion", slave: 6 });
     });
 
-    // Rehydrate directly onto Step 3 failed with power_cycle_retry_s.
+    // Rehydrate directly onto Step 3 running in broadcast mode, then fail with power_cycle_retry_s.
     const dlg = mountDialog({
       hass: makeMockHass({ callWS }),
       pairing: makeGatewayPairingPayload({
         status: "running",
-        mode: "p2p",
+        mode: "broadcast",
         series_choice: "auto",
         current_pass: 1,
         total_passes: 2,
@@ -310,9 +311,11 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
     const undoneEvents = captureEvents(dlg, "mv-pairing-undone");
     await dlg.updateComplete;
 
-    // Transition to failed with power_cycle_retry_s.
+    // Transition to failed with power_cycle_retry_s (broadcast mode retries directly onto Step 2).
     dlg.pairing = makeGatewayPairingPayload({
       status: "failed",
+      mode: "broadcast",
+      series_choice: "auto",
       error_code: "power_cycle_retry_s",
       slave: 6,
     });
@@ -324,11 +327,13 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
     await dlg.updateComplete;
     expect(mustQuery(dlg, ".mv-alert-row").textContent).toContain("Power-cycle M-WRG-S");
 
-    // Standard retry for non-power_cycle_retry_s error.
-    dlg.pairing = makeGatewayPairingPayload({ status: "running", slave: 6 });
+    // Standard retry for non-power_cycle_retry_s error in broadcast mode goes to Step 2.
+    dlg.pairing = makeGatewayPairingPayload({ status: "running", mode: "broadcast", slave: 6 });
     await dlg.updateComplete;
     dlg.pairing = makeGatewayPairingPayload({
       status: "failed",
+      mode: "broadcast",
+      series_choice: "m_wrg_ii",
       error_code: "no_answer",
       slave: 6,
     });
@@ -504,7 +509,7 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
     await dlg.updateComplete;
     expect(nativeDialog.open).toBe(false);
 
-    // Step 3 failed -> click Step 3 Close button.
+    // Step 3 failed -> click Step 3 Start over button resets to Step 1; header close button closes.
     dlg.open = false;
     await dlg.updateComplete;
     dlg.pairing = makeGatewayPairingPayload({ status: "running", slave: 4 });
@@ -516,7 +521,10 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
       slave: 4,
     });
     await dlg.updateComplete;
-    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-secondary").click();
+    mustQuery<HTMLButtonElement>(dlg, '[data-action="start-over"]').click();
+    await dlg.updateComplete;
+    expect(query(dlg, "#mv-pd-code")).not.toBeNull();
+    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-close-btn").click();
     await dlg.updateComplete;
     expect(nativeDialog.open).toBe(false);
 
@@ -709,5 +717,187 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
       ]);
     });
     d5.remove();
+  });
+
+  it("preserves minimized/multi-tab pairing failures on reopen, hydrates mode/series, handles P2P retry without cached code, manages step focus, and shares Escape notice while submitting", async () => {
+    const startDeferred = createDeferred<GatewayPairingPayload>();
+    const callWS = mockCallWS((msg) => {
+      if (msg.type === "meltem_ventilation/start_unit_pairing") return startDeferred.promise;
+      return Promise.resolve(makeGatewayPairingPayload());
+    });
+
+    // 1. Fresh/second-tab reopen with unacknowledged P2P power_cycle_retry_s failure -> lands on Step 3.
+    const failedP2p = makeGatewayPairingPayload({
+      status: "failed",
+      mode: "p2p",
+      series_choice: "auto",
+      error_code: "power_cycle_retry_s",
+      slave: 5,
+      started_at: "2026-12-30T12:00:00Z",
+      finished_at: "2026-12-30T12:00:30Z",
+    });
+    const dlg = mountDialog({
+      hass: makeMockHass({ callWS }),
+      pairing: failedP2p,
+      open: true,
+    });
+    const ackEvents = captureEvents<{ failureKey: string }>(dlg, "mv-pairing-failure-acknowledged");
+    await dlg.updateComplete;
+
+    // Lands directly on Step 3 showing localized error, Start over, and Retry as M-WRG-S with focus on Retry.
+    expect(mustQuery(dlg, ".mv-alert-row").textContent).toContain("M-WRG-S");
+    const retryBtn = mustQuery<HTMLButtonElement>(dlg, '[data-action="retry"]');
+    expect(retryBtn.textContent).toContain("Retry as M-WRG-S");
+    expect(dlg.shadowRoot?.activeElement).toBe(retryBtn);
+
+    // P2P Retry without cached code routes cleanly to Step 1 keeping M-WRG-S & retry guidance visible.
+    retryBtn.click();
+    await dlg.updateComplete;
+    const codeInput = mustQuery<HTMLInputElement>(dlg, "#mv-pd-code");
+    expect(dlg.shadowRoot?.activeElement).toBe(codeInput);
+    expect(mustQuery(dlg, ".mv-alert-row").textContent).toContain("Power-cycle M-WRG-S");
+
+    // Re-enter valid code -> Step 2 retains M-WRG-S retry guidance and focuses primary Start button.
+    codeInput.value = "VMD-22RES22?R0A1B2C";
+    codeInput.dispatchEvent(new Event("input"));
+    mustQuery<HTMLFormElement>(dlg, "form").dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    await dlg.updateComplete;
+    expect(mustQuery(dlg, ".mv-alert-row").textContent).toContain("Power-cycle M-WRG-S");
+    const startBtn = mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-primary");
+    expect(dlg.shadowRoot?.activeElement).toBe(startBtn);
+
+    // Press Escape while submitting on Step 2 -> shared #mv-pd-active-notice is rendered outside Step 3!
+    startBtn.click();
+    await dlg.updateComplete;
+    const nativeDialog = mustQuery<HTMLDialogElement>(dlg, "dialog.mv-pd-dialog");
+    const submitCancelEv = new Event("cancel", { cancelable: true });
+    nativeDialog.dispatchEvent(submitCancelEv);
+    await dlg.updateComplete;
+    expect(submitCancelEv.defaultPrevented).toBe(true);
+    expect(mustQuery(dlg, "#mv-pd-active-notice").textContent).toContain("Minimize");
+
+    // Resolve start -> moves to Step 3 with focus on Minimize button.
+    startDeferred.resolve(
+      makeGatewayPairingPayload({
+        status: "running",
+        mode: "p2p",
+        series_choice: "m_wrg_s",
+        current_pass: 1,
+        total_passes: 1,
+        slave: 5,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(query(dlg, '[data-action="minimize"]')).not.toBeNull();
+    });
+    await dlg.updateComplete;
+    expect(dlg.shadowRoot?.activeElement).toBe(mustQuery(dlg, '[data-action="minimize"]'));
+
+    // Minimize while running -> fail in background -> reopen lands on Step 3 showing localized binding_error_102.
+    mustQuery<HTMLButtonElement>(dlg, '[data-action="minimize"]').click();
+    await dlg.updateComplete;
+    dlg.open = false;
+    await dlg.updateComplete;
+    const bgFailure = makeGatewayPairingPayload({
+      status: "failed",
+      mode: "broadcast",
+      series_choice: "m_wrg_s",
+      error_code: "binding_error_102",
+      slave: 5,
+      started_at: "2026-12-30T12:01:00Z",
+      finished_at: "2026-12-30T12:01:20Z",
+    });
+    dlg.pairing = bgFailure;
+    dlg.open = true;
+    await dlg.updateComplete;
+    expect(mustQuery(dlg, ".mv-alert-row").textContent).toContain("All 15 unit slots");
+
+    // Start over acknowledges failure, emits event, and resets to Step 1; closing + reopening starts fresh on Step 1.
+    mustQuery<HTMLButtonElement>(dlg, '[data-action="start-over"]').click();
+    await dlg.updateComplete;
+    expect(ackEvents.events).toHaveLength(1);
+    expect(query(dlg, "#mv-pd-code")).not.toBeNull();
+
+    dlg.open = false;
+    await dlg.updateComplete;
+    dlg.open = true;
+    await dlg.updateComplete;
+    expect(query(dlg, "#mv-pd-code")).not.toBeNull();
+
+    // Non-power_cycle_retry_s P2P failure without cached code -> Retry routes to Step 1 (not stuck on Step 2).
+    const dlgP2p = mountDialog({
+      hass: makeMockHass({ callWS }),
+      pairing: makeGatewayPairingPayload({
+        status: "failed",
+        mode: "p2p",
+        series_choice: "m_wrg_ii",
+        error_code: "binding_error_105",
+        slave: 5,
+        started_at: "2026-12-30T12:02:00Z",
+        finished_at: "2026-12-30T12:02:10Z",
+      }),
+      open: true,
+    });
+    await dlgP2p.updateComplete;
+    expect(mustQuery(dlgP2p, ".mv-alert-row").textContent).toContain("serial number");
+    mustQuery<HTMLButtonElement>(dlgP2p, '[data-action="retry"]').click();
+    await dlgP2p.updateComplete;
+    expect(query(dlgP2p, "#mv-pd-code")).not.toBeNull();
+    expect(query(dlgP2p, ".mv-alert-row")).toBeNull();
+
+    // Step 1 focus in Broadcast mode focuses active mode button.
+    queryAll<HTMLButtonElement>(dlgP2p, ".mv-pd-mode-group .mv-seg-btn")[1].click();
+    await dlgP2p.updateComplete;
+    mustQuery<HTMLFormElement>(dlgP2p, "form").dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    await dlgP2p.updateComplete;
+    mustQuery<HTMLButtonElement>(dlgP2p, ".mv-pd-actions .mv-btn-secondary").click();
+    await dlgP2p.updateComplete;
+    expect(dlgP2p.shadowRoot?.activeElement?.classList.contains("is-active")).toBe(true);
+
+    // Start over on cancelled (non-failed) state resets without emitting failure-acknowledged,
+    // and Retry with null mode/series falls back to current dialog mode cleanly.
+    dlgP2p.pairing = makeGatewayPairingPayload({
+      status: "running",
+      mode: null,
+      series_choice: null,
+      slave: 5,
+    });
+    await dlgP2p.updateComplete;
+    dlgP2p.pairing = makeGatewayPairingPayload({
+      status: "cancelled",
+      mode: null,
+      series_choice: null,
+      slave: 5,
+    });
+    await dlgP2p.updateComplete;
+    expect(dlgP2p.shadowRoot?.activeElement).toBe(mustQuery(dlgP2p, '[data-action="retry"]'));
+    mustQuery<HTMLButtonElement>(dlgP2p, '[data-action="retry"]').click();
+    await dlgP2p.updateComplete;
+    expect(query(dlgP2p, ".mv-pd-instructions")).not.toBeNull();
+
+    dlgP2p.pairing = makeGatewayPairingPayload({
+      status: "running",
+      mode: null,
+      series_choice: null,
+      slave: 5,
+    });
+    await dlgP2p.updateComplete;
+    dlgP2p.pairing = makeGatewayPairingPayload({
+      status: "cancelled",
+      mode: null,
+      series_choice: null,
+      slave: 5,
+    });
+    await dlgP2p.updateComplete;
+    mustQuery<HTMLButtonElement>(dlgP2p, '[data-action="start-over"]').click();
+    await dlgP2p.updateComplete;
+    expect(query(dlgP2p, "#mv-pd-code")).not.toBeNull();
+
+    dlgP2p.remove();
+    dlg.remove();
   });
 });

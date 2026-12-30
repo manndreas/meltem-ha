@@ -104,7 +104,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **100% cloud-free Meltem App parity (persistent device settings, local app
   programs & on-device weekly schedules):**
   - **Persistent device settings:** Exposes 21–33 enabled-by-default,
-    profile-gated `EntityCategory.CONFIG` `number` and `switch` entities per
+    profile-gated configuration `number` and `switch` entities per
     unit (keypad `Low`/`Medium`/`High`/Key 4, physical keypad lock, intensive
     airflow & duration, hardware cross-ventilation defaults, standby
     pause/sample/flaps, filter buzzer, `M-WRG-II` mode/status LED on-times,

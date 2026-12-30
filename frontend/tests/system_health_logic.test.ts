@@ -16,6 +16,7 @@ import {
   pairingCodeErrorLabelKey,
   pairingCountdown,
   pairingErrorMessage,
+  pairingFailureKey,
   pairingProfileOptions,
   pairingStatusLabelKey,
   pairingStatusTone,
@@ -989,9 +990,42 @@ describe("system-health-logic pure helpers", () => {
     expect(pairingErrorMessage("power_cycle_retry_s", "en")).toContain("M-WRG-S");
     expect(pairingErrorMessage("no_answer", "de")).toContain("5\u00a0Min.");
     expect(pairingErrorMessage("  timeout  ", "en")).toContain("timed out");
-    expect(pairingErrorMessage("custom_code", "en")).toContain("custom_code");
-    expect(pairingErrorMessage("", "en")).toContain("unknown");
-    expect(pairingErrorMessage(null, "en")).toContain("unknown");
+    expect(pairingErrorMessage("binding_error_102", "en")).toContain("15 unit slots");
+    expect(pairingErrorMessage("node_list_full", "de")).toContain("15 Geräteplätze");
+    expect(pairingErrorMessage("binding_error_103", "en")).toContain("already in use");
+    expect(pairingErrorMessage("binding_error_103", "de")).toContain("bereits belegt");
+    expect(pairingErrorMessage("binding_error_105", "en")).toContain("serial number");
+    expect(pairingErrorMessage("binding_error_201", "de")).toContain("Geräteseriennummer");
+    expect(pairingErrorMessage("invalid_serial", "en")).toContain("serial number");
+    for (const rawCode of [
+      "pairing_failed",
+      "binding_error_199",
+      "custom_code",
+      "",
+      null,
+      undefined,
+    ]) {
+      const enMsg = pairingErrorMessage(rawCode, "en");
+      const deMsg = pairingErrorMessage(rawCode, "de");
+      expect(enMsg).toContain("Pairing could not be completed");
+      expect(deMsg).toContain("Kopplung konnte nicht abgeschlossen werden");
+      expect(enMsg).not.toMatch(/[a-z]+_[a-z0-9_]+/);
+      expect(deMsg).not.toMatch(/[a-z]+_[a-z0-9_]+/);
+    }
+
+    expect(pairingFailureKey(null)).toBeNull();
+    expect(pairingFailureKey(makeGatewayPairingPayload({ status: "running" }))).toBeNull();
+    expect(
+      pairingFailureKey(
+        makeGatewayPairingPayload({
+          status: "failed",
+          started_at: "2026-12-22T19:59:00Z",
+          finished_at: "2026-12-22T19:59:45Z",
+          error_code: "no_answer",
+          slave: 4,
+        }),
+      ),
+    ).toBe("2026-12-22T19:59:00Z|2026-12-22T19:59:45Z|no_answer|4");
 
     expect(isPairingActive(null)).toBe(false);
     expect(isPairingActive(makeGatewayPairingPayload({ status: "idle" }))).toBe(false);
@@ -1008,7 +1042,7 @@ describe("system-health-logic pure helpers", () => {
     );
     expect(isPairingResumable(makeGatewayPairingPayload({ status: "failed" }))).toBe(false);
 
-    // Countdown calculations (running, missing timestamps, fallback total, non-running)
+    // Countdown calculations use the active 45 s pass window (matching backend pass_started_at + 45 s)
     expect(
       pairingCountdown(
         makeGatewayPairingPayload({ status: "idle", expires_at_utc: "2026-12-22T20:01:00Z" }),
@@ -1042,13 +1076,25 @@ describe("system-health-logic pure helpers", () => {
       pairingCountdown(
         makeGatewayPairingPayload({
           status: "running",
+          started_at: "2026-12-22T19:59:00Z",
+          expires_at_utc: "2026-12-22T20:00:30Z",
+          current_pass: 2,
+          total_passes: 2,
+        }),
+        NOW_MS,
+      ),
+    ).toEqual({ remainingSeconds: 30, progressValue: 15, progressMax: 45 });
+    expect(
+      pairingCountdown(
+        makeGatewayPairingPayload({
+          status: "running",
           started_at: null,
           expires_at_utc: "2026-12-22T20:00:30Z",
           total_passes: 2,
         }),
         NOW_MS,
       ),
-    ).toEqual({ remainingSeconds: 30, progressValue: 60, progressMax: 90 });
+    ).toEqual({ remainingSeconds: 30, progressValue: 15, progressMax: 45 });
     expect(
       pairingCountdown(
         makeGatewayPairingPayload({
@@ -1060,6 +1106,17 @@ describe("system-health-logic pure helpers", () => {
         NOW_MS,
       ),
     ).toEqual({ remainingSeconds: 0, progressValue: 45, progressMax: 45 });
+    expect(
+      pairingCountdown(
+        makeGatewayPairingPayload({
+          status: "running",
+          started_at: null,
+          expires_at_utc: "2026-12-22T20:01:00Z",
+          total_passes: 1,
+        }),
+        NOW_MS,
+      ),
+    ).toEqual({ remainingSeconds: 60, progressValue: 0, progressMax: 60 });
 
     // Profile options filtered by series
     expect(pairingProfileOptions("m_wrg_ii").map((p) => p.value)).toEqual([

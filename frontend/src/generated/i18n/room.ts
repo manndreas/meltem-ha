@@ -81,7 +81,7 @@ export const ROOM_CARD_I18N = {
     "measured_actual": "Gemessen {value}",
     "measured_short": "Gem. {value}",
     "measured_differs_note": "Gemessener Luftstrom weicht vom Sollwert ab",
-    "measured_divergence_hint": "Sollwert vom Gerät übernommen; der gemessene Luftstrom weicht aktuell ab (z. B. Nachlauf, Frostschutz oder Mindeststufe).",
+    "measured_divergence_hint": "Sollwert vom Gerät übernommen; der gemessene Luftstrom weicht aktuell ab (z. B. Nachlauf, Frostschutz oder Mindeststufe).",
     "balance_apply": "Ausgleichen ({value})",
     "balance_apply_aria": "Zu- und Abluft auf {value} m³/h ausgleichen",
     "kpi_outdoor_temp": "Außen",
