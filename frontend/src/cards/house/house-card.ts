@@ -2633,18 +2633,66 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     const data = this._widget.data;
     const chrome = renderCardChromeState({
       loading: !data,
-      hasData: Boolean(data),
+      hasData: Boolean(data?.found),
       error: this._widget.error,
       errorFirst: true,
       lang,
       skeletonHeights: [20, 54, 34],
       onRetry: this._widget.retry,
-      emptyMessage:
-        data && (!data.found || !(data.configured_unit_count > 0)) ? common.no_units : null,
+      emptyMessage: data && !data.found ? common.no_units : null,
       emptyIcon: "mdi:air-filter",
     });
     if (chrome) return chrome;
     const resolvedData = data as HouseOverviewPayload;
+
+    if (resolvedData.configured_unit_count === 0) {
+      const canNavMaintenance = canNavigateRoom(
+        _MAINTENANCE_VIEW_PATH,
+        this._config.room_navigation_enabled === true,
+      );
+      return html`
+        <ha-card>
+          ${
+            this._config.show_header === false
+              ? nothing
+              : renderCardHeader({
+                  icon:
+                    resolvedData.gateway_connected === false
+                      ? "mdi:lan-disconnect"
+                      : "mdi:home-thermometer-outline",
+                  badgeTone: resolvedData.gateway_connected === false ? "error" : "info",
+                  title: house.title,
+                  heading: true,
+                })
+          }
+          <div class="mv-stack">
+            ${renderPostLoadErrorBanner(this._widget.error, common.retry, this._widget.retry)}
+            <div class="mv-house-empty-gateway" role="status">
+              <div class="mv-house-empty-head">
+                <ha-icon icon="mdi:radio-tower" aria-hidden="true"></ha-icon>
+                <h3 class="mv-house-empty-title">${house.empty_gateway_title}</h3>
+              </div>
+              <p class="mv-house-empty-body">${house.empty_gateway_body}</p>
+              ${
+                canNavMaintenance
+                  ? html`
+                      <button
+                        type="button"
+                        class="mv-btn-primary"
+                        @click=${() =>
+                          navigateToLovelacePath(_MAINTENANCE_VIEW_PATH, { host: this })}
+                      >
+                        <ha-icon icon="mdi:wrench-cog" aria-hidden="true"></ha-icon>
+                        <span>${house.empty_gateway_open_system}</span>
+                      </button>
+                    `
+                  : nothing
+              }
+            </div>
+          </div>
+        </ha-card>
+      `;
+    }
 
     const tone = computeHouseCardTone(resolvedData);
     const airflowTarget = resolveHouseAirflowTarget(resolvedData);

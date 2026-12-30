@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { userEvent } from "vitest/browser";
+import { describe, expect, it, vi } from "vitest";
+import { commands, userEvent } from "vitest/browser";
 
 import type { MeltemFilterMaintenanceCard } from "../../src/cards/filters/filter-maintenance-card.ts";
 import type { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
@@ -10,6 +10,7 @@ import {
   WS_COMMANDS,
 } from "../../src/shared/ws_commands.ts";
 import {
+  makeGatewayPairingPayload,
   makeSettingField,
   makeSwitchSettingField,
   makeSystemHealthCumulative,
@@ -1522,6 +1523,8 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             repairs_url: null,
             issue_report_url: null,
             self_test: null,
+            can_manage_gateway: false,
+            pairing: null,
             gateway: { ...sampleHealth.gateway!, device_url: null },
             cumulative: makeSystemHealthCumulative({ any_enabled: false }),
           }),
@@ -1551,6 +1554,8 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             repairs_url: null,
             issue_report_url: null,
             self_test: null,
+            can_manage_gateway: false,
+            pairing: null,
             gateway: { ...sampleHealth.gateway!, device_url: null },
           }),
         ),
@@ -1967,5 +1972,227 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         },
       );
     }
+  });
+
+  it("meltem-system-health-card & <mv-pairing-dialog> pass Light/Dark WCAG 2.2 AA contrast, focus, 320px German reflow, RTL, and forced-colors", async () => {
+    // 1. Light & Dark WCAG 2.2 AA contrast, native <dialog> focus & Escape, and 320px German reflow.
+    for (const dark of [false, true] as const) {
+      const themeLabel = dark ? "dark" : "light";
+      const runningSnap = makeGatewayPairingPayload({
+        status: "running",
+        mode: "p2p",
+        series_choice: "auto",
+        current_pass: 1,
+        total_passes: 2,
+        slave: 5,
+        started_at: "2026-12-30T12:00:00Z",
+        expires_at_utc: "2026-12-30T12:01:30Z",
+      });
+      const awaitingSnap = makeGatewayPairingPayload({
+        status: "awaiting_completion",
+        mode: "p2p",
+        series_choice: "m_wrg_ii",
+        slave: 5,
+        detected_series: "m_wrg_ii",
+        sw_version: 2584,
+        sw_build_date: "2023-10-18",
+      });
+      const baseGw = makeBrowserHealthPayload().gateway!;
+      const { hass, push } = makeSubHass(
+        makeBrowserHealthPayload({
+          language: "de",
+          can_manage_gateway: true,
+          gateway: {
+            ...baseGw,
+            model_id: "BRDG-02EM23",
+            sw_version: "65332",
+            sw_build_date: "2023-10-18",
+            clock_status: "tz_mismatch",
+          },
+          pairing: makeGatewayPairingPayload({ status: "idle" }),
+        }),
+        {
+          language: "de",
+          callWS: async (msg) => {
+            if (msg.type === "meltem_ventilation/start_unit_pairing") return runningSnap;
+            if (msg.type === "meltem_ventilation/cancel_unit_pairing") {
+              return makeGatewayPairingPayload({ status: "cancelled", slave: 5 });
+            }
+            return { ok: true };
+          },
+        },
+      );
+
+      await withMountedCard<MeltemSystemHealthCard>(
+        {
+          tag: "mv-browser-system-health-card",
+          width: 320,
+          height: 960,
+          dark,
+          config: { show_header: true },
+          hass,
+          waitForSelector: ".sh-gw-mgmt-toggle",
+        },
+        async ({ card, haCard, root, cardBg }) => {
+          // Hardware subtitle & gateway management disclosure collapsed by default.
+          expect(requireEl(root, ".sh-gw-hw-sub", themeLabel).textContent).toContain("BRDG-02EM23");
+          const mgmtToggle = requireEl<HTMLButtonElement>(root, ".sh-gw-mgmt-toggle", themeLabel);
+          expect(mgmtToggle.getAttribute("aria-expanded")).toBe("false");
+          assertNoOverflow(haCard, `sh-mgmt-collapsed-${themeLabel}@320`);
+
+          // Expand management disclosure and verify contrast of destructive Reboot button (mv-btn-secondary is-danger).
+          mgmtToggle.click();
+          await card.updateComplete;
+          const rebootBtn = requireEl<HTMLButtonElement>(
+            root,
+            '[data-action="reboot"]',
+            themeLabel,
+          );
+          const rebootStyle = getComputedStyle(rebootBtn);
+          const rebootBg = resolveColorOver(rebootStyle.backgroundColor, cardBg);
+          const rebootFg = resolveColorOver(rebootStyle.color, rebootBg);
+          expect(
+            contrastRatio(rebootFg, rebootBg),
+            `reboot button contrast (${themeLabel})`,
+          ).toBeGreaterThanOrEqual(4.5);
+
+          // Native Reboot confirmation <dialog> opens via showModal() with autofocus on Cancel and Escape closes it.
+          rebootBtn.click();
+          await card.updateComplete;
+          const confirmDlg = requireEl<HTMLDialogElement>(
+            root,
+            "dialog.sh-confirm-dialog",
+            themeLabel,
+          );
+          expect(confirmDlg.open).toBe(true);
+          expect(confirmDlg.matches(":modal")).toBe(true);
+          expect(root.activeElement).toBe(requireEl(root, ".sh-dialog-cancel", themeLabel));
+          await userEvent.keyboard("{Escape}");
+          await vi.waitFor(() => {
+            expect(confirmDlg.open).toBe(false);
+          });
+
+          // Open lazy <mv-pairing-dialog> and verify 320px German 4-step reflow + contrast across Steps 1-4.
+          requireEl<HTMLButtonElement>(root, ".sh-gw-mgmt-pair", themeLabel).click();
+          await vi.waitFor(() => {
+            expect(root.querySelector("mv-pairing-dialog")).not.toBeNull();
+          });
+          const pairingHost = requireEl<HTMLElement & { updateComplete: Promise<boolean> }>(
+            root,
+            "mv-pairing-dialog",
+            themeLabel,
+          );
+          await pairingHost.updateComplete;
+          const pRoot = requireShadow(pairingHost, `pairing-dialog-${themeLabel}`);
+          const pDlg = requireEl<HTMLDialogElement>(pRoot, "dialog.mv-pd-dialog", themeLabel);
+          expect(pDlg.open).toBe(true);
+          expect(pDlg.matches(":modal")).toBe(true);
+          assertNoOverflow(pDlg, `pairing-step1-${themeLabel}@320`);
+
+          // Surface & heading contrast >= 4.5:1 in both Light and Dark themes.
+          const surface = requireEl(pRoot, ".mv-pd-surface", themeLabel);
+          const surfaceBg = resolveColorOver(getComputedStyle(surface).backgroundColor, cardBg);
+          const titleFg = resolveColorOver(
+            getComputedStyle(requireEl(pRoot, ".mv-pd-title", themeLabel)).color,
+            surfaceBg,
+          );
+          expect(
+            contrastRatio(titleFg, surfaceBg),
+            `pairing title contrast (${themeLabel})`,
+          ).toBeGreaterThanOrEqual(4.5);
+
+          // Code input has dir="ltr" and minimum touch target >= 24px.
+          const codeInput = requireEl<HTMLInputElement>(pRoot, "#mv-pd-code", themeLabel);
+          expect(codeInput.getAttribute("dir")).toBe("ltr");
+          expect(codeInput.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+          codeInput.value = "VMD-22RPS44?R0A1B2C";
+          codeInput.dispatchEvent(new Event("input"));
+          await pairingHost.updateComplete;
+
+          // Step 2 (German power-cycle instructions) @ 320px: zero overflow.
+          requireEl<HTMLFormElement>(pRoot, "form", themeLabel).dispatchEvent(
+            new Event("submit", { cancelable: true }),
+          );
+          await pairingHost.updateComplete;
+          assertNoOverflow(pDlg, `pairing-step2-${themeLabel}@320`);
+
+          // Step 3 (Live binding with <progress>) @ 320px: Escape blocked while active, zero overflow.
+          requireEl<HTMLButtonElement>(pRoot, ".mv-pd-actions .mv-btn-primary", themeLabel).click();
+          await vi.waitFor(() => {
+            expect(pRoot.querySelector("progress")).not.toBeNull();
+          });
+          assertNoOverflow(pDlg, `pairing-step3-${themeLabel}@320`);
+
+          // Step 4 (awaiting_completion) @ 320px: Undo button contrast >= 4.5:1, zero overflow.
+          push(
+            makeBrowserHealthPayload({
+              language: "de",
+              can_manage_gateway: true,
+              pairing: awaitingSnap,
+            }),
+          );
+          await card.updateComplete;
+          await pairingHost.updateComplete;
+          await vi.waitFor(() => {
+            expect(pRoot.querySelector("#mv-pd-name")).not.toBeNull();
+          });
+          assertNoOverflow(pDlg, `pairing-step4-${themeLabel}@320`);
+          const undoBtn = requireEl<HTMLButtonElement>(
+            pRoot,
+            ".mv-pd-actions .mv-btn-secondary.is-danger",
+            themeLabel,
+          );
+          const undoStyle = getComputedStyle(undoBtn);
+          const undoBg = resolveColorOver(undoStyle.backgroundColor, surfaceBg);
+          const undoFg = resolveColorOver(undoStyle.color, undoBg);
+          expect(
+            contrastRatio(undoFg, undoBg),
+            `pairing undo button contrast (${themeLabel})`,
+          ).toBeGreaterThanOrEqual(4.5);
+        },
+      );
+    }
+
+    // 2. RTL BiDi + forced-colors: active on <mv-pairing-dialog> and empty-gateway onboarding.
+    await commands.setForcedColors("active");
+    await withMountedCard<MeltemSystemHealthCard>(
+      {
+        tag: "mv-browser-system-health-card",
+        width: 360,
+        height: 960,
+        rtl: true,
+        config: { show_header: true },
+        hass: makeBrowserHass(
+          makeBrowserHealthPayload({
+            language: "de",
+            can_manage_gateway: true,
+            units: [],
+            pairing: makeGatewayPairingPayload({ status: "idle" }),
+          }),
+        ),
+        waitForSelector: '[data-action="pair-first"]',
+      },
+      async ({ haCard, root }) => {
+        assertNoOverflow(haCard, "sh-empty-rtl-forced-colors@360");
+        requireEl<HTMLButtonElement>(root, '[data-action="pair-first"]', "rtl-fc").click();
+        await vi.waitFor(() => {
+          expect(root.querySelector("mv-pairing-dialog")).not.toBeNull();
+        });
+        const pairingHost = requireEl<HTMLElement & { updateComplete: Promise<boolean> }>(
+          root,
+          "mv-pairing-dialog",
+          "rtl-fc",
+        );
+        await pairingHost.updateComplete;
+        const pRoot = requireShadow(pairingHost, "pairing-dialog-rtl-fc");
+        const pDlg = requireEl<HTMLDialogElement>(pRoot, "dialog.mv-pd-dialog", "rtl-fc");
+        expect(pDlg.open).toBe(true);
+        // Code input MUST keep explicit dir="ltr" inside an RTL host.
+        expect(
+          requireEl<HTMLInputElement>(pRoot, "#mv-pd-code", "rtl-fc").getAttribute("dir"),
+        ).toBe("ltr");
+        assertNoOverflow(pDlg, "pairing-rtl-forced-colors@360");
+      },
+    );
   });
 });

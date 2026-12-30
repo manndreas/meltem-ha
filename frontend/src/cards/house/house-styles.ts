@@ -1281,6 +1281,46 @@ export const HOUSE_CARD_STYLES = css`
     }
   }
 
+  .mv-house-empty-gateway {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 16px;
+    border-radius: var(--mv-radius-l);
+    background: var(--mv-surface-tonal);
+    min-width: 0;
+  }
+
+  .mv-house-empty-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .mv-house-empty-head ha-icon {
+    color: var(--mv-primary-accent);
+    --mdc-icon-size: 20px;
+    flex-shrink: 0;
+  }
+
+  .mv-house-empty-title {
+    margin: 0;
+    font-size: var(--mv-font-m);
+    font-weight: 600;
+    line-height: var(--mv-lh-tight);
+    color: var(--primary-text-color, #212121);
+  }
+
+  .mv-house-empty-body {
+    margin: 0;
+    font-size: var(--mv-font-s);
+    line-height: var(--mv-lh-normal);
+    color: var(--mv-subtle-muted);
+    overflow-wrap: anywhere;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .mv-flow-cell,
     .mv-balance-fill,

@@ -96,7 +96,10 @@ export const HOUSE_CARD_I18N = {
     "din_waiting_totals": "Waiting for complete airflow readings from all units.",
     "din_room_ach_heading": "Room air change rates",
     "din_house_ach_summary": "Total: {rate} h⁻¹ ({volume} m³)",
-    "din_house_ach_tooltip": "{flow} m³/h across {volume} m³ configured room volume."
+    "din_house_ach_tooltip": "{flow} m³/h across {volume} m³ configured room volume.",
+    "empty_gateway_title": "Gateway ready — no units paired yet",
+    "empty_gateway_body": "Pair your first ventilation unit locally in the System tab under Gateway management & unit pairing, or add an already paired unit in Settings.",
+    "empty_gateway_open_system": "Open System tab"
   },
   "de": {
     "title": "Gesamtlüftung",
@@ -189,7 +192,10 @@ export const HOUSE_CARD_I18N = {
     "din_waiting_totals": "Warte auf vollständige Luftstromwerte aller Geräte.",
     "din_room_ach_heading": "Luftwechselraten pro Raum",
     "din_house_ach_summary": "Gesamt: {rate} h⁻¹ ({volume} m³)",
-    "din_house_ach_tooltip": "{flow} m³/h bezogen auf {volume} m³ konfigurierte Raumvolumina."
+    "din_house_ach_tooltip": "{flow} m³/h bezogen auf {volume} m³ konfigurierte Raumvolumina.",
+    "empty_gateway_title": "Gateway bereit – noch keine Geräte gekoppelt",
+    "empty_gateway_body": "Erstes Lüftungsgerät lokal im Tab Wartung unter Gateway-Verwaltung & Geräte koppeln einrichten oder ein bereits gekoppeltes Gerät in den Einstellungen hinzufügen.",
+    "empty_gateway_open_system": "Tab Wartung öffnen"
   }
 } as const;
 export type HouseCardI18nKey = keyof typeof HOUSE_CARD_I18N.en;

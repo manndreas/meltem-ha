@@ -92,9 +92,11 @@ from custom_components.meltem_ventilation.frontend import ws_api as ws_api_mod
 from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
     WS_TYPE_CANCEL_SELF_TEST,
+    WS_TYPE_CANCEL_UNIT_PAIRING,
     WS_TYPE_CLEAR_SCHEDULE,
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CLIMATE_MATRIX,
+    WS_TYPE_COMPLETE_UNIT_PAIRING,
     WS_TYPE_COPY_DEVICE_SETTINGS,
     WS_TYPE_COPY_SCHEDULE,
     WS_TYPE_CROSS_VENTILATION,
@@ -103,11 +105,13 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_DEVICE_CONFIG_HUB,
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
+    WS_TYPE_REBOOT_GATEWAY,
     WS_TYPE_REFRESH_SCHEDULE,
     WS_TYPE_ROOM_OVERVIEW,
     WS_TYPE_SAVE_SCHEDULE_POINT,
     WS_TYPE_SET_UNIT_SETTINGS,
     WS_TYPE_START_SELF_TEST,
+    WS_TYPE_START_UNIT_PAIRING,
     WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
     WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
     WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
@@ -119,7 +123,9 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE,
     WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
     WS_TYPE_SYNC_DEVICE_SETTINGS,
+    WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS,
     WS_TYPE_SYSTEM_HEALTH,
+    WS_TYPE_UNBIND_UNIT,
     WS_TYPE_UNIT_SCHEDULE,
     WS_TYPE_UNIT_SETTINGS,
 )
@@ -138,6 +144,12 @@ from custom_components.meltem_ventilation.frontend.schemas import (
 from custom_components.meltem_ventilation.frontend.widgets import resolve_entry_entity_index
 from custom_components.meltem_ventilation.frontend.ws_api import WIDGET_COMMAND_SPECS
 from custom_components.meltem_ventilation.gateway_connection import ConnectionType
+from custom_components.meltem_ventilation.gateway_pairing import (
+    GatewayClockState,
+    PairingMode,
+    PairingSeriesChoice,
+    PairingStatus,
+)
 from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
 from custom_components.meltem_ventilation.models import (
     GatewayRfStatistics,
@@ -1458,6 +1470,9 @@ def test_schema_literal_aliases_match_canonical_backend_types() -> None:
         ws_schemas.FilterEndDiscColorKind: (_literal_values(FilterEndDiscColor),),
         ws_schemas.FilterNoteKeyKind: (_literal_values(FilterNoteKey),),
         ws_schemas.FilterPositionKind: (_literal_values(FilterPosition),),
+        ws_schemas.GatewayClockStateKind: (
+            _literal_values(GatewayClockState) | frozenset({"unknown"}),
+        ),
         ws_schemas.HeatRecoveryStatusKind: (_literal_values(HeatRecoveryEfficiencyStatus),),
         ws_schemas.LevelSourceKind: (
             _enum_values(LevelSource),
@@ -1466,6 +1481,15 @@ def test_schema_literal_aliases_match_canonical_backend_types() -> None:
         ),
         ws_schemas.MoldRiskBasis: (_literal_values(MoldRiskBasis),),
         ws_schemas.MoldRiskLevel: (_literal_values(MoldRiskLevel),),
+        ws_schemas.PairingModeKind: (
+            _literal_values(PairingMode),
+            frozenset(ws_api_mod._PAIRING_MODES),
+        ),
+        ws_schemas.PairingSeriesKind: (
+            _literal_values(PairingSeriesChoice),
+            frozenset(ws_api_mod._PAIRING_SERIES_CHOICES),
+        ),
+        ws_schemas.PairingStatusKind: (_literal_values(PairingStatus),),
         ws_schemas.ScheduleModeKind: (frozenset(SCHEDULE_MODE_PROFILES),),
         ws_schemas.SelfTestStepKey: (_literal_values(SelfTestStepKey),),
         ws_schemas.SelfTestStepVerdict: (_literal_values(SelfTestStepVerdict),),
@@ -2049,6 +2073,12 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
         (WS_TYPE_DELETE_SCHEDULE_POINT, {"unit": "slave_2", "slot": 0}),
         (WS_TYPE_CLEAR_SCHEDULE, {"unit": "slave_2"}),
         (WS_TYPE_COPY_SCHEDULE, {"source_unit": "slave_2", "target_units": ["slave_3"]}),
+        (WS_TYPE_START_UNIT_PAIRING, {"mode": "broadcast"}),
+        (WS_TYPE_CANCEL_UNIT_PAIRING, {}),
+        (WS_TYPE_COMPLETE_UNIT_PAIRING, {"name": "Office", "profile": "ii_plain"}),
+        (WS_TYPE_UNBIND_UNIT, {"slave": 2, "remove_from_ha": False}),
+        (WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS, {}),
+        (WS_TYPE_REBOOT_GATEWAY, {}),
     )
     for mutation_idx, (cmd_type, payload_fields) in enumerate(unloaded_mutations, start=92):
         handler, schema = hass.data["websocket_api"][cmd_type]
@@ -2320,6 +2350,111 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
         path="live.ws.acknowledge_filter_check",
     )
 
+    # Exercise every GatewayClockStateKind and GatewayPairingPayload Literal arm for full schema coverage.
+    from custom_components.meltem_ventilation.gateway_pairing import PairingSnapshot
+    from custom_components.meltem_ventilation.models import (
+        GatewayClockStatus,
+        GatewayIdentityInfo,
+    )
+
+    coord._gateway_identity = GatewayIdentityInfo(
+        product_id=116808,
+        software_version=65332,
+        oem_number=107,
+        software_build_date="2023-10-18",
+        product_name="BRDG-02EM23",
+    )
+    now_iso = dt_util.utcnow().isoformat()
+    now_ts = int(dt_util.utcnow().timestamp())
+    hass.config.time_zone = "UTC"
+    clock_variants = (
+        None,
+        GatewayClockStatus(
+            utc_timestamp=None,
+            local_timestamp=None,
+            uptime_seconds=100,
+            dst_type=0,
+            tz_offset_minutes=0,
+        ),
+        GatewayClockStatus(
+            utc_timestamp=now_ts,
+            local_timestamp=now_ts,
+            uptime_seconds=100,
+            dst_type=0,
+            tz_offset_minutes=0,
+        ),
+        GatewayClockStatus(
+            utc_timestamp=now_ts,
+            local_timestamp=now_ts + 3600,
+            uptime_seconds=100,
+            dst_type=4,
+            tz_offset_minutes=60,
+        ),
+        GatewayClockStatus(
+            utc_timestamp=now_ts - 600,
+            local_timestamp=now_ts - 600,
+            uptime_seconds=100,
+            dst_type=0,
+            tz_offset_minutes=0,
+        ),
+    )
+    pairing_variants = (
+        PairingSnapshot(status="idle"),
+        PairingSnapshot(
+            status="running",
+            mode="p2p",
+            series_choice="auto",
+            current_pass=1,
+            total_passes=2,
+            slave=10,
+            started_at=dt_util.utcnow().isoformat(),
+        ),
+        PairingSnapshot(
+            status="verifying",
+            mode="broadcast",
+            series_choice="m_wrg_ii",
+            current_pass=1,
+            total_passes=1,
+            slave=10,
+            detected_series="m_wrg_ii",
+        ),
+        PairingSnapshot(
+            status="awaiting_completion",
+            mode="p2p",
+            series_choice="m_wrg_s",
+            current_pass=1,
+            total_passes=1,
+            slave=10,
+            detected_series="m_wrg_s",
+            product_id=116819,
+            sw_version=2584,
+            sw_build_date="2022-12-07",
+            started_at=now_iso,
+            finished_at=now_iso,
+        ),
+        PairingSnapshot(status="cancelled"),
+        PairingSnapshot(status="failed", error_code="no_answer"),
+    )
+    for variant_idx, clock_status in enumerate(clock_variants):
+        coord._gateway_clock_status = clock_status
+        assert_matches_typeddict(
+            build_system_health_response(hass, language="en", is_admin=True),
+            SystemHealthPayload,
+            path=f"live.system_health.clock_{variant_idx}",
+            coverage=coverage,
+            forbid_secrets=_SERIAL_SECRETS,
+        )
+    for variant_idx, snap in enumerate(pairing_variants):
+        coord.pairing._snapshot = snap
+        assert_matches_typeddict(
+            build_system_health_response(hass, language="en", is_admin=True),
+            SystemHealthPayload,
+            path=f"live.system_health.pairing_{variant_idx}",
+            coverage=coverage,
+            forbid_secrets=_SERIAL_SECRETS,
+        )
+    coord.pairing._snapshot = PairingSnapshot()
+
     # 5. Meta-assertions: 100% of registered Meltem WS commands and 100% of schemas.py contracts.
     registered_meltem_commands = {
         cmd for cmd in hass.data["websocket_api"] if cmd.startswith(f"{DOMAIN}/")
@@ -2328,6 +2463,12 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
         WS_TYPE_DASHBOARD_CONFIG,
         WS_TYPE_START_SELF_TEST,
         WS_TYPE_CANCEL_SELF_TEST,
+        WS_TYPE_START_UNIT_PAIRING,
+        WS_TYPE_CANCEL_UNIT_PAIRING,
+        WS_TYPE_COMPLETE_UNIT_PAIRING,
+        WS_TYPE_UNBIND_UNIT,
+        WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS,
+        WS_TYPE_REBOOT_GATEWAY,
         WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
         WS_TYPE_SET_UNIT_SETTINGS,
         WS_TYPE_SYNC_DEVICE_SETTINGS,

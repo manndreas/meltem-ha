@@ -3614,3 +3614,104 @@ class TestDeviceConfigAndScheduleWidgets:
         assert living_row["differing_columns"] == []
         assert bedroom_row["differs_from_majority"] is False
         assert bedroom_row["differing_columns"] == []
+
+    async def test_system_health_gateway_identity_clock_slots_and_pairing_gating(
+        self, hass: HomeAssistant
+    ) -> None:
+        from datetime import timedelta
+
+        from custom_components.meltem_ventilation.frontend.widgets_maintenance import (
+            serialize_pairing_snapshot,
+        )
+        from custom_components.meltem_ventilation.gateway_pairing import PairingSnapshot
+        from custom_components.meltem_ventilation.models import (
+            GatewayClockStatus,
+            GatewayIdentityInfo,
+        )
+
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        _entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living],
+            states={"slave_2": RoomState(supply_air_flow=30, extract_air_flow=30)},
+            transport_diag={"seconds_since_any_answer": 1.0},
+        )
+        hass.config.time_zone = "Europe/Berlin"
+        now = dt_util.utcnow()
+        now_ts = int(now.timestamp())
+
+        coord._gateway_identity = GatewayIdentityInfo(
+            product_id=116808,
+            software_version=65332,
+            oem_number=107,
+            software_build_date="2023-10-18",
+            product_name="BRDG-02EM23",
+        )
+        coord._gateway_clock_status = GatewayClockStatus(
+            utc_timestamp=now_ts,
+            local_timestamp=now_ts + 3600,
+            uptime_seconds=500,
+            dst_type=4,
+            tz_offset_minutes=60,
+        )
+
+        # Admin sees identity, clock evaluation, free slots, can_manage_gateway=True, and pairing.
+        admin_payload = build_system_health_response(hass, language="en", is_admin=True)
+        gw = admin_payload["gateway"]
+        assert gw is not None
+        assert gw["model_id"] == "BRDG-02EM23"
+        assert gw["sw_version"] == "65332"
+        assert gw["sw_build_date"] == "2023-10-18"
+        assert gw["dst_type"] == 4
+        assert gw["tz_offset_minutes"] == 60
+        assert gw["dst_rule_supported"] is True
+        assert gw["free_slot_count"] == 14
+        assert gw["free_slaves"] == list(range(3, 17))
+        assert gw["max_units"] == 15
+        assert admin_payload["can_manage_gateway"] is True
+        assert admin_payload["pairing"] is not None
+        assert admin_payload["pairing"]["status"] == "idle"
+        assert admin_payload["self_test"] is not None
+        assert admin_payload["self_test"]["can_run"] is True
+
+        # Active pairing disables self_test.can_run and emits expires_at_utc.
+        coord.pairing._snapshot = PairingSnapshot(
+            status="running",
+            mode="p2p",
+            series_choice="auto",
+            current_pass=1,
+            total_passes=2,
+            slave=3,
+            started_at=now.isoformat(),
+        )
+        active_payload = build_system_health_response(hass, language="en", is_admin=True)
+        assert active_payload["self_test"] is not None
+        assert active_payload["self_test"]["can_run"] is False
+        assert active_payload["pairing"] is not None
+        assert active_payload["pairing"]["expires_at_utc"] == (
+            (now + timedelta(seconds=90)).isoformat()
+        )
+
+        # Non-admin sees can_manage_gateway=False and pairing=None even during active pairing.
+        user_payload = build_system_health_response(hass, language="en", is_admin=False)
+        assert user_payload["can_manage_gateway"] is False
+        assert user_payload["pairing"] is None
+
+        # Unparseable/naive started_at and invalid HA timezone degrade cleanly.
+        assert (
+            serialize_pairing_snapshot(
+                PairingSnapshot(status="running", started_at="not-a-timestamp")
+            )["expires_at_utc"]
+            is None
+        )
+        assert (
+            serialize_pairing_snapshot(
+                PairingSnapshot(status="running", total_passes=1, started_at="2026-12-30T12:00:00")
+            )["expires_at_utc"]
+            == "2026-12-30T12:00:45+00:00"
+        )
+        hass.config.time_zone = "Invalid/Timezone_Name"
+        bad_tz_payload = build_system_health_response(hass, language="en", is_admin=True)
+        assert bad_tz_payload["gateway"] is not None
+        assert bad_tz_payload["gateway"]["clock_status"] == "unknown"
+        assert bad_tz_payload["gateway"]["dst_rule_supported"] is False

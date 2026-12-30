@@ -34,9 +34,11 @@ from custom_components.meltem_ventilation.frontend.const import (
     SIGNAL_FRONTEND_UPDATE,
     WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
     WS_TYPE_CANCEL_SELF_TEST,
+    WS_TYPE_CANCEL_UNIT_PAIRING,
     WS_TYPE_CLEAR_SCHEDULE,
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CLIMATE_MATRIX,
+    WS_TYPE_COMPLETE_UNIT_PAIRING,
     WS_TYPE_COPY_DEVICE_SETTINGS,
     WS_TYPE_COPY_SCHEDULE,
     WS_TYPE_CROSS_VENTILATION,
@@ -45,11 +47,13 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_DEVICE_CONFIG_HUB,
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
+    WS_TYPE_REBOOT_GATEWAY,
     WS_TYPE_REFRESH_SCHEDULE,
     WS_TYPE_ROOM_OVERVIEW,
     WS_TYPE_SAVE_SCHEDULE_POINT,
     WS_TYPE_SET_UNIT_SETTINGS,
     WS_TYPE_START_SELF_TEST,
+    WS_TYPE_START_UNIT_PAIRING,
     WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
     WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
     WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
@@ -61,7 +65,9 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE,
     WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
     WS_TYPE_SYNC_DEVICE_SETTINGS,
+    WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS,
     WS_TYPE_SYSTEM_HEALTH,
+    WS_TYPE_UNBIND_UNIT,
     WS_TYPE_UNIT_SCHEDULE,
     WS_TYPE_UNIT_SETTINGS,
 )
@@ -707,6 +713,12 @@ class TestWsCommandsAndSchemas:
             WS_TYPE_DASHBOARD_CONFIG,
             WS_TYPE_START_SELF_TEST,
             WS_TYPE_CANCEL_SELF_TEST,
+            WS_TYPE_START_UNIT_PAIRING,
+            WS_TYPE_CANCEL_UNIT_PAIRING,
+            WS_TYPE_COMPLETE_UNIT_PAIRING,
+            WS_TYPE_UNBIND_UNIT,
+            WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS,
+            WS_TYPE_REBOOT_GATEWAY,
             WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
             WS_TYPE_SET_UNIT_SETTINGS,
             WS_TYPE_SYNC_DEVICE_SETTINGS,
@@ -752,6 +764,12 @@ class TestWsCommandsAndSchemas:
             WS_TYPE_DASHBOARD_CONFIG,
             WS_TYPE_START_SELF_TEST,
             WS_TYPE_CANCEL_SELF_TEST,
+            WS_TYPE_START_UNIT_PAIRING,
+            WS_TYPE_CANCEL_UNIT_PAIRING,
+            WS_TYPE_COMPLETE_UNIT_PAIRING,
+            WS_TYPE_UNBIND_UNIT,
+            WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS,
+            WS_TYPE_REBOOT_GATEWAY,
             WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
             WS_TYPE_SET_UNIT_SETTINGS,
             WS_TYPE_SYNC_DEVICE_SETTINGS,
@@ -2190,4 +2208,174 @@ class TestWsAdminGatingAndZeroModbus:
             target_units=["slave_2"],
         )
         assert admin_conn.errors[-1][1] == "invalid_input"
+        await hass.config_entries.async_unload(entry.entry_id)
+
+    async def test_gateway_pairing_and_management_ws_commands(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from datetime import UTC, datetime
+        from unittest.mock import AsyncMock
+
+        from custom_components.meltem_ventilation.gateway_pairing import (
+            PairingCompletionInfo,
+            PairingSnapshot,
+        )
+        from custom_components.meltem_ventilation.models import GatewayClockStatus
+        from custom_components.meltem_ventilation.units import unit_subentry
+
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living],
+            states={"slave_2": RoomState(supply_air_flow=30, extract_air_flow=30)},
+        )
+        register_ws_commands(hass)
+        ws_handlers = hass.data[WS_DOMAIN]
+        admin_conn = FakeWsConnection(is_admin=True)
+
+        async def _call(msg_id: int, cmd_type: str, **fields: Any) -> None:
+            handler, schema = ws_handlers[cmd_type]
+            handler(hass, admin_conn, schema({"id": msg_id, "type": cmd_type, **fields}))
+            await hass.async_block_till_done()
+
+        # Schema bounds checks for pairing_code and unit name.
+        start_schema = ws_handlers[WS_TYPE_START_UNIT_PAIRING][1]
+        with pytest.raises(vol.Invalid):
+            start_schema(
+                {"id": 1, "type": WS_TYPE_START_UNIT_PAIRING, "mode": "p2p", "pairing_code": 123}
+            )
+        with pytest.raises(vol.Invalid):
+            start_schema(
+                {
+                    "id": 1,
+                    "type": WS_TYPE_START_UNIT_PAIRING,
+                    "mode": "p2p",
+                    "pairing_code": "X" * 300,
+                }
+            )
+        complete_schema = ws_handlers[WS_TYPE_COMPLETE_UNIT_PAIRING][1]
+        with pytest.raises(vol.Invalid):
+            complete_schema(
+                {
+                    "id": 1,
+                    "type": WS_TYPE_COMPLETE_UNIT_PAIRING,
+                    "name": "   ",
+                    "profile": "ii_plain",
+                }
+            )
+
+        started_iso = datetime(2026, 12, 30, 12, 0, 0, tzinfo=UTC).isoformat()
+        start_mock = AsyncMock(
+            return_value=PairingSnapshot(
+                status="running",
+                mode="p2p",
+                series_choice="auto",
+                current_pass=1,
+                total_passes=2,
+                slave=3,
+                started_at=started_iso,
+            )
+        )
+        monkeypatch.setattr(coord, "async_start_unit_pairing", start_mock)
+        await _call(
+            1,
+            WS_TYPE_START_UNIT_PAIRING,
+            mode="p2p",
+            pairing_code="VMD-22RPS44?R0A1B2C",
+            series="auto",
+            target_slave=3,
+            entry_id=entry.entry_id,
+        )
+        assert admin_conn.errors == []
+        res_start = admin_conn.results[-1][1]
+        assert res_start["status"] == "running"
+        assert res_start["slave"] == 3
+        assert res_start["expires_at_utc"] == "2026-12-30T12:01:30+00:00"
+
+        cancel_mock = AsyncMock(return_value=PairingSnapshot(status="cancelled", slave=3))
+        monkeypatch.setattr(coord, "async_cancel_unit_pairing", cancel_mock)
+        await _call(2, WS_TYPE_CANCEL_UNIT_PAIRING, entry_id=entry.entry_id)
+        assert admin_conn.results[-1][1]["status"] == "cancelled"
+        assert admin_conn.results[-1][1]["expires_at_utc"] is None
+
+        # Series mismatch on complete_unit_pairing is rejected cleanly before calling coordinator.
+        coord.pairing._pending_completion = PairingCompletionInfo(
+            slave=3,
+            detected_series="m_wrg_ii",
+            product_id=116852,
+            sw_version=2584,
+            sw_build_date="2022-12-07",
+            app_setup_code="R0A1B2C",
+        )
+        await _call(
+            3,
+            WS_TYPE_COMPLETE_UNIT_PAIRING,
+            name="Office",
+            profile="s_plain",
+            entry_id=entry.entry_id,
+        )
+        assert admin_conn.errors[-1] == (
+            3,
+            "invalid_input",
+            "Select a valid Meltem unit model profile",
+        )
+
+        fake_sub = unit_subentry(
+            {"key": "slave_3", "name": "Office", "slave": 3, "profile": "ii_fc"}
+        )
+        complete_mock = AsyncMock(return_value=fake_sub)
+        monkeypatch.setattr(coord, "async_complete_unit_pairing", complete_mock)
+        await _call(
+            4,
+            WS_TYPE_COMPLETE_UNIT_PAIRING,
+            name="  Office  ",
+            profile="ii_fc",
+            entry_id=entry.entry_id,
+        )
+        assert admin_conn.results[-1] == (
+            4,
+            {"unit_key": "slave_3", "slave": 3, "name": "Office", "reloading": True},
+        )
+        complete_mock.assert_awaited_once_with(name="Office", profile="ii_fc")
+
+        # Unbind existing subentry (remove_from_ha=True -> removed_from_ha & reloading True)
+        # and unbind without removing from HA (remove_from_ha=False -> False).
+        unbind_mock = AsyncMock()
+        monkeypatch.setattr(coord, "async_unbind_unit", unbind_mock)
+        await _call(5, WS_TYPE_UNBIND_UNIT, slave=2, remove_from_ha=True, entry_id=entry.entry_id)
+        assert admin_conn.results[-1] == (
+            5,
+            {"slave": 2, "removed_from_ha": True, "reloading": True},
+        )
+        await _call(6, WS_TYPE_UNBIND_UNIT, slave=2, remove_from_ha=False, entry_id=entry.entry_id)
+        assert admin_conn.results[-1] == (
+            6,
+            {"slave": 2, "removed_from_ha": False, "reloading": False},
+        )
+
+        # Sync gateway time settings returns evaluated clock summary.
+        hass.config.time_zone = "Europe/Berlin"
+        now_ts = int(dt_util.utcnow().timestamp())
+        sync_tz_mock = AsyncMock(
+            return_value=GatewayClockStatus(
+                utc_timestamp=now_ts,
+                local_timestamp=now_ts + 3600,
+                uptime_seconds=400,
+                dst_type=4,
+                tz_offset_minutes=60,
+            )
+        )
+        monkeypatch.setattr(coord, "async_sync_gateway_time_settings", sync_tz_mock)
+        await _call(7, WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS, entry_id=entry.entry_id)
+        tz_res = admin_conn.results[-1][1]
+        assert tz_res["dst_type"] == 4
+        assert tz_res["tz_offset_minutes"] == 60
+        assert tz_res["dst_rule_supported"] is True
+
+        # Soft-reboot gateway returns { rebooted: True }.
+        reboot_mock = AsyncMock()
+        monkeypatch.setattr(coord, "async_soft_reboot_gateway", reboot_mock)
+        await _call(8, WS_TYPE_REBOOT_GATEWAY, entry_id=entry.entry_id)
+        assert admin_conn.results[-1] == (8, {"rebooted": True})
+        reboot_mock.assert_awaited_once()
         await hass.config_entries.async_unload(entry.entry_id)

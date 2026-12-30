@@ -10,13 +10,18 @@ import {
 import { UNIT_SETTINGS_CARD_I18N } from "../../generated/i18n/unit_settings.ts";
 import type {
   ConnectionKind,
+  GatewayClockStateKind,
+  GatewayPairingPayload,
+  PairingStatusKind,
   SelfTestStepKey,
   SelfTestStepVerdict,
   SelfTestUnitVerdict,
+  SystemHealthGatewayPayload,
   SystemHealthPayload,
   SystemHealthReadGroupPayload,
   SystemHealthSelfTestPayload,
   SystemHealthUnitPayload,
+  UnitSeriesKind,
   WriteStatusKind,
 } from "../../generated/ws_types.ts";
 import { formatDateTime, formatInteger, ownGet } from "../../shared/format.ts";
@@ -691,4 +696,281 @@ export function selfTestHasIssues(
       unit.verdict === "aborted" ||
       !unit.restored,
   );
+}
+
+// ---------------------------------------------------------------------------
+// Offline gateway pairing, QR/R-code parsing, and gateway clock helpers
+// ---------------------------------------------------------------------------
+
+export type PairingCodeErrorCode =
+  "empty" | "gateway_code_scanned" | "invalid_format" | "invalid_zero_serial";
+
+export type ParsedPairingCodeResult =
+  | {
+      readonly ok: true;
+      readonly serialInt: number;
+      readonly serialHex: string;
+      readonly appSetupCode: string;
+      readonly detectedSeries: UnitSeriesKind | null;
+    }
+  | {
+      readonly ok: false;
+      readonly errorCode: PairingCodeErrorCode;
+    };
+
+export interface PairingCountdownState {
+  readonly remainingSeconds: number | null;
+  readonly progressValue: number | null;
+  readonly progressMax: number;
+}
+
+export interface PairingProfileOption {
+  readonly value: string;
+  readonly label: string;
+}
+
+export interface GatewayClockChipSpec {
+  readonly labelKey: SystemHealthCardI18nKey;
+  readonly tone: BadgeTone;
+  readonly icon: string;
+}
+
+const _PAIRING_R_TOKEN_RE = /^R([0-9A-F]{6})$/;
+const _PAIRING_BARE_SERIAL_RE = /^R?([0-9A-F]{6})$/;
+const _PAIRING_DEFAULT_PASS_SECONDS = 45;
+
+function _stripAsciiControlChars(raw: string): string {
+  let out = "";
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code > 0x1f && code !== 0x7f) {
+      out += raw[i];
+    }
+  }
+  return out;
+}
+
+const _PAIRING_CODE_ERROR_LABEL_KEYS: Readonly<
+  Record<PairingCodeErrorCode, SystemHealthCardI18nKey>
+> = {
+  empty: "pairing_code_err_empty",
+  gateway_code_scanned: "pairing_code_err_gateway_code_scanned",
+  invalid_format: "pairing_code_err_invalid_format",
+  invalid_zero_serial: "pairing_code_err_invalid_zero_serial",
+};
+
+const _PAIRING_STATUS_LABEL_KEYS: Readonly<Record<PairingStatusKind, SystemHealthCardI18nKey>> = {
+  idle: "pairing_status_idle",
+  running: "pairing_status_running",
+  verifying: "pairing_status_verifying",
+  awaiting_completion: "pairing_status_awaiting_completion",
+  cancelled: "pairing_status_cancelled",
+  failed: "pairing_status_failed",
+};
+
+const _PAIRING_STATUS_TONES: Readonly<Record<PairingStatusKind, BadgeTone>> = {
+  idle: "muted",
+  running: "info",
+  verifying: "info",
+  awaiting_completion: "ok",
+  cancelled: "warn",
+  failed: "error",
+};
+
+const _PAIRING_ERROR_LABEL_KEYS: Readonly<Record<string, SystemHealthCardI18nKey>> = {
+  power_cycle_retry_s: "pairing_err_power_cycle_retry_s",
+  no_answer: "pairing_err_no_answer",
+  timeout: "pairing_err_timeout",
+  gateway_full: "pairing_err_gateway_full",
+  slot_occupied: "pairing_err_slot_occupied",
+  no_free_slot: "pairing_err_no_free_slot",
+  verification_timeout: "pairing_err_verification_timeout",
+  unexpected_gateway_product_id: "pairing_err_unexpected_gateway_product_id",
+  connection_lost: "pairing_err_connection_lost",
+  modbus_error: "pairing_err_modbus_error",
+};
+
+const _GATEWAY_CLOCK_CHIP_SPECS: Readonly<
+  Record<Exclude<GatewayClockStateKind, "unknown">, GatewayClockChipSpec>
+> = {
+  synced: { labelKey: "clock_synced", tone: "ok", icon: "mdi:clock-check-outline" },
+  no_ntp: { labelKey: "clock_no_ntp", tone: "warn", icon: "mdi:clock-alert-outline" },
+  tz_mismatch: { labelKey: "clock_tz_mismatch", tone: "warn", icon: "mdi:clock-edit-outline" },
+  clock_drift: { labelKey: "clock_drift", tone: "warn", icon: "mdi:clock-alert-outline" },
+};
+
+const _II_PROFILE_OPTIONS: readonly PairingProfileOption[] = [
+  { value: "ii_plain", label: "M-WRG-II" },
+  { value: "ii_f", label: "M-WRG-II (-F)" },
+  { value: "ii_fc", label: "M-WRG-II (-FC)" },
+  { value: "ii_fc_voc", label: "M-WRG-II (O/VOC-AUL)" },
+];
+
+const _S_PROFILE_OPTIONS: readonly PairingProfileOption[] = [
+  { value: "s_plain", label: "M-WRG-S" },
+  { value: "s_f", label: "M-WRG-S (-F)" },
+  { value: "s_fc", label: "M-WRG-S (-FC)" },
+];
+
+/**
+ * Parse a Meltem ventilation unit DataMatrix string or 6-digit hex R-code.
+ * Maintains strict 1:1 parity with Python `parse_pairing_code`, never echoing raw input.
+ */
+export function parsePairingCode(raw: string): ParsedPairingCodeResult {
+  const cleaned = _stripAsciiControlChars(raw).trim().toUpperCase();
+  if (!cleaned) {
+    return { ok: false, errorCode: "empty" };
+  }
+  if (cleaned.includes("BRDG-") || cleaned.includes("?P")) {
+    return { ok: false, errorCode: "gateway_code_scanned" };
+  }
+
+  let detectedSeries: UnitSeriesKind | null = null;
+  if (cleaned.includes("VMD-22RPS44")) {
+    detectedSeries = "m_wrg_ii";
+  } else if (cleaned.includes("VMD-22RES22")) {
+    detectedSeries = "m_wrg_s";
+  }
+
+  let serialHex: string | null = null;
+  if (cleaned.includes("?")) {
+    for (const token of cleaned.split("?")) {
+      const match = _PAIRING_R_TOKEN_RE.exec(token.trim());
+      if (match) {
+        serialHex = match[1];
+        break;
+      }
+    }
+  } else {
+    const match = _PAIRING_BARE_SERIAL_RE.exec(cleaned);
+    if (match) {
+      serialHex = match[1];
+    }
+  }
+
+  if (serialHex === null) {
+    return { ok: false, errorCode: "invalid_format" };
+  }
+
+  const serialInt = Number.parseInt(serialHex, 16);
+  if (serialInt === 0) {
+    return { ok: false, errorCode: "invalid_zero_serial" };
+  }
+
+  return {
+    ok: true,
+    serialInt,
+    serialHex,
+    appSetupCode: `R${serialHex}`,
+    detectedSeries,
+  };
+}
+
+/** Map a structured pairing code error to its localized System Health i18n key. */
+export function pairingCodeErrorLabelKey(code: PairingCodeErrorCode): SystemHealthCardI18nKey {
+  return _PAIRING_CODE_ERROR_LABEL_KEYS[code];
+}
+
+/** Map a backend pairing failure error code to localized user-facing text. */
+export function pairingErrorMessage(
+  errorCode: string | null | undefined,
+  lang: string | null | undefined,
+): string {
+  const code = typeof errorCode === "string" ? errorCode.trim() : "";
+  const mappedKey = code ? _ownLookup(_PAIRING_ERROR_LABEL_KEYS, code) : undefined;
+  if (mappedKey) {
+    return tCard(SYSTEM_HEALTH_CARD_I18N, lang, mappedKey);
+  }
+  return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "pairing_err_generic", {
+    code: code || "unknown",
+  });
+}
+
+/** Map a pairing lifecycle status to its localized System Health i18n key. */
+export function pairingStatusLabelKey(status: PairingStatusKind): SystemHealthCardI18nKey {
+  return _ownLookup(_PAIRING_STATUS_LABEL_KEYS, status) ?? "pairing_status_idle";
+}
+
+/** Map a pairing lifecycle status to its semantic badge tone. */
+export function pairingStatusTone(status: PairingStatusKind): BadgeTone {
+  return _ownLookup(_PAIRING_STATUS_TONES, status) ?? "muted";
+}
+
+/** Return true while the gateway is actively executing RF binding or post-bind verification. */
+export function isPairingActive(
+  pairing: Readonly<GatewayPairingPayload> | null | undefined,
+): boolean {
+  return pairing?.status === "running" || pairing?.status === "verifying";
+}
+
+/** Return true when a pairing session can be resumed in the wizard dialog. */
+export function isPairingResumable(
+  pairing: Readonly<GatewayPairingPayload> | null | undefined,
+): boolean {
+  return isPairingActive(pairing) || pairing?.status === "awaiting_completion";
+}
+
+/** Compute live remaining seconds and `<progress>` value/max against `serverNowMs`. */
+export function pairingCountdown(
+  pairing: Readonly<GatewayPairingPayload>,
+  serverNowMs: number,
+): PairingCountdownState {
+  if (pairing.status !== "running" || !_isValidTimestampMs(serverNowMs)) {
+    return { remainingSeconds: null, progressValue: null, progressMax: 100 };
+  }
+  const expiresMs = _parseIsoTimestamp(pairing.expires_at_utc);
+  if (expiresMs === null) {
+    return { remainingSeconds: null, progressValue: null, progressMax: 100 };
+  }
+  const startedMs = _parseIsoTimestamp(pairing.started_at);
+  const fallbackTotal =
+    Math.max(1, _isPositiveFinite(pairing.total_passes) ? Math.trunc(pairing.total_passes) : 1) *
+    _PAIRING_DEFAULT_PASS_SECONDS;
+  const totalSeconds =
+    startedMs !== null && expiresMs > startedMs
+      ? Math.max(1, Math.round((expiresMs - startedMs) / 1000))
+      : fallbackTotal;
+  const remainingSeconds = Math.max(0, Math.ceil((expiresMs - serverNowMs) / 1000));
+  const progressValue = Math.max(0, Math.min(totalSeconds, totalSeconds - remainingSeconds));
+  return { remainingSeconds, progressValue, progressMax: totalSeconds };
+}
+
+/** Return selectable model profile options filtered to `detectedSeries` when known. */
+export function pairingProfileOptions(
+  detectedSeries: UnitSeriesKind | null | undefined,
+): readonly PairingProfileOption[] {
+  if (detectedSeries === "m_wrg_ii") return _II_PROFILE_OPTIONS;
+  if (detectedSeries === "m_wrg_s") return _S_PROFILE_OPTIONS;
+  return [..._II_PROFILE_OPTIONS, ..._S_PROFILE_OPTIONS];
+}
+
+/** Map a gateway clock state to its chip icon/tone/label key, or `null` when unknown. */
+export function gatewayClockChipSpec(
+  status: GatewayClockStateKind | null | undefined,
+): GatewayClockChipSpec | null {
+  if (!status || status === "unknown") return null;
+  return _ownLookup(_GATEWAY_CLOCK_CHIP_SPECS, status) ?? null;
+}
+
+/** Format a compact hardware/firmware subtitle (`BRDG-02EM23 · FW 65332 (2023-10-18)`) when available. */
+export function formatGatewayHardwareSubtitle(
+  gw: Readonly<SystemHealthGatewayPayload>,
+  lang: string | null | undefined,
+): string | null {
+  const model = _hasNonEmptyText(gw.model_id) ? gw.model_id.trim() : null;
+  const version = _hasNonEmptyText(gw.sw_version) ? gw.sw_version.trim() : null;
+  const buildDate = _hasNonEmptyText(gw.sw_build_date) ? gw.sw_build_date.trim() : null;
+  const parts: string[] = [];
+  if (model) parts.push(model);
+  if (version) {
+    parts.push(
+      buildDate
+        ? tCard(SYSTEM_HEALTH_CARD_I18N, lang, "gateway_hw_fw_dated", {
+            version,
+            date: buildDate,
+          })
+        : tCard(SYSTEM_HEALTH_CARD_I18N, lang, "gateway_hw_fw", { version }),
+    );
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
 }

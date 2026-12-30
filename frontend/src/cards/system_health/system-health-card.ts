@@ -15,6 +15,7 @@ import {
   type SystemHealthCardI18nKey,
 } from "../../generated/i18n/system_health.ts";
 import type {
+  GatewayPairingPayload,
   SystemHealthCumulativeCountersPayload,
   SystemHealthGatewayPayload,
   SystemHealthPayload,
@@ -74,13 +75,19 @@ import {
   type BadgeTone,
   classifyReadGroup,
   formatAgeSeconds,
+  formatGatewayHardwareSubtitle,
   formatRelativeAge,
   formatShortDate,
   formatSignedDeviation,
   formatWriteKeyLabel,
+  gatewayClockChipSpec,
+  isPairingActive,
+  isPairingResumable,
   normalizeSafeGitHubIssueUrl,
   type OverallHealthKind,
   overallSystemHealth,
+  pairingStatusLabelKey,
+  pairingStatusTone,
   partitionReadGroups,
   type ReadGroupStateKind,
   readGroupLabel,
@@ -124,11 +131,18 @@ const _WS_TYPE = "meltem_ventilation/system_health";
 const _WS_SUB_TYPE = "meltem_ventilation/subscribe_system_health";
 const _WS_START_SELF_TEST = "meltem_ventilation/start_self_test";
 const _WS_CANCEL_SELF_TEST = "meltem_ventilation/cancel_self_test";
+const _WS_UNBIND_UNIT = "meltem_ventilation/unbind_unit";
+const _WS_SYNC_GATEWAY_TIME = "meltem_ventilation/sync_gateway_time_settings";
+const _WS_REBOOT_GATEWAY = "meltem_ventilation/reboot_gateway";
 const _SELFTEST_TARGET_ALL = "__all__";
 const _CLOCK_TICK_MS = 10_000;
+const _RELOAD_HOLDOVER_MS = 10_000;
 const _COLLAPSED_READ_GROUP_LIMIT = 4;
 const _SUPPORT_SPONSORS_URL = "https://github.com/sponsors/manndreas";
 const _SUPPORT_KOFI_URL = "https://ko-fi.com/manndreas";
+
+type GatewayConfirmModalState =
+  { readonly kind: "reboot" } | { readonly kind: "unbind"; readonly unit: SystemHealthUnitPayload };
 
 const _OVERALL_PILL_SPEC: Readonly<
   Record<OverallHealthKind, LabelSpec & { readonly tone: ChipTone; readonly icon: string }>
@@ -308,6 +322,13 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     _selfTestTarget: { state: true },
     _selfTestSubmitting: { state: true },
     _selfTestError: { state: true },
+    _gatewayMgmtExpanded: { state: true },
+    _gatewayActionBusy: { state: true },
+    _gatewayActionKind: { state: true },
+    _gatewayActionError: { state: true },
+    _gatewayConfirmModal: { state: true },
+    _pairingDialogLoaded: { state: true },
+    _pairingDialogOpen: { state: true },
     _nowMs: { state: true },
   };
 
@@ -320,6 +341,13 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   declare private _selfTestTarget: string;
   declare private _selfTestSubmitting: boolean;
   declare private _selfTestError: string | null;
+  declare private _gatewayMgmtExpanded: boolean;
+  declare private _gatewayActionBusy: boolean;
+  declare private _gatewayActionKind: "sync_tz" | "reboot" | "unbind" | null;
+  declare private _gatewayActionError: string | null;
+  declare private _gatewayConfirmModal: GatewayConfirmModalState | null;
+  declare private _pairingDialogLoaded: boolean;
+  declare private _pairingDialogOpen: boolean;
   declare private _nowMs: number;
 
   private readonly _clock: IntervalController;
@@ -330,8 +358,15 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   private _lastEntryId: string | null = null;
   private _resetGen = 0;
   private _selfTestGen = 0;
+  private _gatewayActionGen = 0;
   private _selfTestWasRunning = false;
   private _selfTestUserCollapsedWhileRunning = false;
+  private _pairingWasResumable = false;
+  private _pairingUserCollapsedWhileRunning = false;
+  private _pairingDialogLoadPromise: Promise<unknown> | null = null;
+  private _lastValidPayload: SystemHealthPayload | null = null;
+  private _reloadHoldoverUntilMs = 0;
+  private _reloadHoldoverTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly _refreshClock = (): void => {
     if (this._hasVisibleRelativeTimestamps()) {
@@ -354,6 +389,13 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     this._selfTestTarget = _SELFTEST_TARGET_ALL;
     this._selfTestSubmitting = false;
     this._selfTestError = null;
+    this._gatewayMgmtExpanded = false;
+    this._gatewayActionBusy = false;
+    this._gatewayActionKind = null;
+    this._gatewayActionError = null;
+    this._gatewayConfirmModal = null;
+    this._pairingDialogLoaded = false;
+    this._pairingDialogOpen = false;
     this._nowMs = Date.now();
     this._clock = new IntervalController(this);
     this._resetConfirm = new ConfirmActionController(this, {
@@ -377,7 +419,24 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     super.disconnectedCallback();
     this._resetTransientResetState();
     this._resetTransientSelfTestState(false);
+    this._resetTransientGatewayState(false);
+    this._clearReloadHoldover();
     this._clock.stop();
+  }
+
+  protected override updated(changed: Map<PropertyKey, unknown>): void {
+    super.updated(changed);
+    if (changed.has("_gatewayConfirmModal")) {
+      const dialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.sh-confirm-dialog");
+      if (dialog) {
+        if (this._gatewayConfirmModal && !dialog.open && dialog.isConnected) {
+          dialog.showModal();
+          this.shadowRoot?.querySelector<HTMLButtonElement>(".sh-dialog-cancel")?.focus();
+        } else if (!this._gatewayConfirmModal && dialog.open) {
+          dialog.close();
+        }
+      }
+    }
   }
 
   protected override _normalizeConfig(raw: Record<string, unknown>): SystemHealthCardConfig {
@@ -417,6 +476,75 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     if (!nextHass) {
       this._resetTransientResetState();
       this._resetTransientSelfTestState(false);
+      this._resetTransientGatewayState(false);
+    }
+  }
+
+  private _clearReloadHoldover(): void {
+    this._reloadHoldoverUntilMs = 0;
+    if (this._reloadHoldoverTimer !== null) {
+      clearTimeout(this._reloadHoldoverTimer);
+      this._reloadHoldoverTimer = null;
+    }
+  }
+
+  private _armReloadHoldover(): void {
+    this._clearReloadHoldover();
+    this._reloadHoldoverUntilMs = Date.now() + _RELOAD_HOLDOVER_MS;
+    this._reloadHoldoverTimer = setTimeout(() => {
+      this._reloadHoldoverTimer = null;
+      this._reloadHoldoverUntilMs = 0;
+      this.requestUpdate();
+    }, _RELOAD_HOLDOVER_MS);
+  }
+
+  private _isInReloadHoldover(): boolean {
+    return this._reloadHoldoverUntilMs > 0 && Date.now() < this._reloadHoldoverUntilMs;
+  }
+
+  private _resetTransientGatewayState(resetScope: boolean): void {
+    this._gatewayActionGen += 1;
+    this._gatewayActionBusy = false;
+    this._gatewayActionKind = null;
+    this._gatewayActionError = null;
+    this._gatewayConfirmModal = null;
+    const dialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.sh-confirm-dialog");
+    if (dialog?.open) {
+      dialog.close();
+    }
+    if (resetScope) {
+      this._gatewayMgmtExpanded = false;
+      this._pairingDialogOpen = false;
+      this._pairingWasResumable = false;
+      this._pairingUserCollapsedWhileRunning = false;
+    }
+  }
+
+  private async _ensurePairingDialogLoaded(): Promise<void> {
+    if (this._pairingDialogLoaded) return;
+    if (!this._pairingDialogLoadPromise) {
+      this._pairingDialogLoadPromise = import("../../components/pairing_dialog.ts").catch((err) => {
+        this._pairingDialogLoadPromise = null;
+        throw err;
+      });
+    }
+    await this._pairingDialogLoadPromise;
+    if (this.isConnected) {
+      this._pairingDialogLoaded = true;
+    }
+  }
+
+  private async _openPairingDialog(): Promise<void> {
+    try {
+      await this._ensurePairingDialogLoaded();
+      if (this.isConnected) {
+        this._pairingDialogOpen = true;
+      }
+    } catch (err) {
+      if (!this.isConnected) return;
+      const errMessage = extractHaErrorMessage(err, undefined, this._lang());
+      this._gatewayActionError = errMessage;
+      showToast(errMessage, { kind: "error", host: this, lang: this._lang() });
     }
   }
 
@@ -457,15 +585,42 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       this._lastEntryId = nextEntryId;
     }
 
-    if (entryChanged || !payload.found || !payload.gateway) {
+    const inHoldover = this._isInReloadHoldover();
+    if (payload.found && payload.gateway) {
+      this._lastValidPayload = payload;
+      this._clearReloadHoldover();
+    } else if (!inHoldover) {
+      this._lastValidPayload = null;
+    }
+
+    if (entryChanged || (!payload.found && !inHoldover) || (!payload.gateway && !inHoldover)) {
       this._resetTransientResetState();
       this._resetTransientSelfTestState(true);
+      this._resetTransientGatewayState(true);
       this._toggledUnits.clear();
       if (this._expandedUnits.size > 0) this._expandedUnits = new Set();
       if (this._expandedReadGroups.size > 0) this._expandedReadGroups = new Set();
     }
     if (payload.found && payload.gateway) {
       const validKeys = new Set(payload.units.map((u) => u.key));
+      if (!payload.can_manage_gateway) {
+        this._resetTransientGatewayState(true);
+      } else {
+        const resumable = isPairingResumable(payload.pairing);
+        if (resumable) {
+          if (!this._pairingWasResumable) {
+            this._pairingUserCollapsedWhileRunning = false;
+          }
+          if (!this._pairingUserCollapsedWhileRunning) {
+            this._gatewayMgmtExpanded = true;
+          }
+          this._pairingWasResumable = true;
+          void this._ensurePairingDialogLoaded();
+        } else {
+          this._pairingWasResumable = false;
+          this._pairingUserCollapsedWhileRunning = false;
+        }
+      }
       if (this._selfTestTarget !== _SELFTEST_TARGET_ALL && !validKeys.has(this._selfTestTarget)) {
         this._selfTestTarget = _SELFTEST_TARGET_ALL;
       }
@@ -640,6 +795,169 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
         ".sh-reset-trigger",
         ".sh-cumulative-toggle",
       ]);
+    }
+  }
+
+  private _toggleGatewayMgmt(): void {
+    const next = !this._gatewayMgmtExpanded;
+    this._gatewayMgmtExpanded = next;
+    if (isPairingResumable(this._widget.data?.pairing)) {
+      this._pairingUserCollapsedWhileRunning = !next;
+    }
+    if (!next) {
+      this._gatewayActionError = null;
+    }
+  }
+
+  private _dismissGatewayActionError(): void {
+    const restoreFocus = this.shadowRoot?.activeElement?.closest(".sh-gw-mgmt-error") !== null;
+    this._gatewayActionError = null;
+    if (restoreFocus) {
+      focusShadowElement(this, [".sh-gw-mgmt-pair", ".sh-gw-mgmt-toggle"]);
+    }
+  }
+
+  private _openGatewayConfirmModal(modal: GatewayConfirmModalState): void {
+    if (this._gatewayActionBusy) return;
+    this._gatewayActionError = null;
+    this._gatewayConfirmModal = modal;
+  }
+
+  private _closeGatewayConfirmModal(): void {
+    if (this._gatewayActionBusy) return;
+    const dialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.sh-confirm-dialog");
+    if (dialog?.open) {
+      dialog.close();
+    } else {
+      this._gatewayConfirmModal = null;
+    }
+  }
+
+  private _onConfirmDialogCancel(ev: Event): void {
+    if (this._gatewayActionBusy) {
+      ev.preventDefault();
+    }
+  }
+
+  private _onConfirmDialogClose(): void {
+    const dialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.sh-confirm-dialog");
+    if (dialog) {
+      dialog.returnValue = "";
+    }
+    this._gatewayConfirmModal = null;
+  }
+
+  private async _syncGatewayTime(entryId: string | null): Promise<void> {
+    const hass = this._widget.hass;
+    if (!hass || this._gatewayActionBusy) return;
+    const gen = ++this._gatewayActionGen;
+    this._gatewayActionBusy = true;
+    this._gatewayActionKind = "sync_tz";
+    this._gatewayActionError = null;
+    const lang = this._lang();
+    const cleanEntryId = _cleanText(entryId);
+    const msg: { type: string; entry_id?: string; language: string } = {
+      type: _WS_SYNC_GATEWAY_TIME,
+      language: lang,
+    };
+    if (cleanEntryId) msg.entry_id = cleanEntryId;
+
+    try {
+      const res = await hass.callWS<{ dst_rule_supported?: boolean | null }>(msg);
+      if (gen !== this._gatewayActionGen || !this.isConnected) return;
+      const toastMsg =
+        res?.dst_rule_supported === false
+          ? `${this._t("gateway_mgmt_sync_tz_toast")} · ${this._t("gateway_mgmt_sync_tz_non_eu_note")}`
+          : this._t("gateway_mgmt_sync_tz_toast");
+      showToast(toastMsg, { kind: "success", host: this, lang });
+      if (!this._widget.isSubscribed) {
+        this._widget.invalidateWatchKey();
+        void this._widget.refresh();
+      }
+    } catch (err) {
+      if (gen !== this._gatewayActionGen || !this.isConnected) return;
+      const errMessage = extractHaErrorMessage(err, undefined, this._lang());
+      this._gatewayActionError = errMessage;
+      showToast(errMessage, { kind: "error", host: this, lang: this._lang() });
+    } finally {
+      if (gen === this._gatewayActionGen) {
+        this._gatewayActionBusy = false;
+        this._gatewayActionKind = null;
+      }
+    }
+  }
+
+  private async _confirmGatewayModal(entryId: string | null): Promise<void> {
+    const modal = this._gatewayConfirmModal;
+    const hass = this._widget.hass;
+    if (!modal || !hass || this._gatewayActionBusy) return;
+    const gen = ++this._gatewayActionGen;
+    this._gatewayActionBusy = true;
+    this._gatewayActionKind = modal.kind;
+    this._gatewayActionError = null;
+    const lang = this._lang();
+    const cleanEntryId = _cleanText(entryId);
+
+    try {
+      if (modal.kind === "reboot") {
+        const msg: { type: string; entry_id?: string; language: string } = {
+          type: _WS_REBOOT_GATEWAY,
+          language: lang,
+        };
+        if (cleanEntryId) msg.entry_id = cleanEntryId;
+        this._armReloadHoldover();
+        await hass.callWS(msg);
+        if (gen !== this._gatewayActionGen || !this.isConnected) return;
+        this._gatewayActionBusy = false;
+        this._gatewayActionKind = null;
+        this._closeGatewayConfirmModal();
+        showToast(this._t("gateway_mgmt_reboot_toast"), { kind: "success", host: this, lang });
+      } else {
+        const msg: {
+          type: string;
+          slave: number;
+          remove_from_ha: boolean;
+          entry_id?: string;
+          language: string;
+        } = {
+          type: _WS_UNBIND_UNIT,
+          slave: modal.unit.slave,
+          remove_from_ha: true,
+          language: lang,
+        };
+        if (cleanEntryId) msg.entry_id = cleanEntryId;
+        const res = await hass.callWS<{ reloading?: boolean }>(msg);
+        if (gen !== this._gatewayActionGen || !this.isConnected) return;
+        if (res?.reloading) {
+          this._armReloadHoldover();
+        }
+        this._gatewayActionBusy = false;
+        this._gatewayActionKind = null;
+        this._closeGatewayConfirmModal();
+        showToast(this._t("unit_unbind_toast", { unit: modal.unit.name }), {
+          kind: "success",
+          host: this,
+          lang,
+        });
+      }
+      if (!this._widget.isSubscribed) {
+        this._widget.invalidateWatchKey();
+        void this._widget.refresh();
+      }
+    } catch (err) {
+      if (gen !== this._gatewayActionGen || !this.isConnected) return;
+      this._clearReloadHoldover();
+      const errMessage = extractHaErrorMessage(err, undefined, this._lang());
+      this._gatewayActionError = errMessage;
+      this._gatewayActionBusy = false;
+      this._gatewayActionKind = null;
+      this._closeGatewayConfirmModal();
+      showToast(errMessage, { kind: "error", host: this, lang: this._lang() });
+    } finally {
+      if (gen === this._gatewayActionGen) {
+        this._gatewayActionBusy = false;
+        this._gatewayActionKind = null;
+      }
     }
   }
 
@@ -937,15 +1255,29 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       _cleanEntityId(gw.entities.gateway_last_answer) ??
       (hasUptime ? _cleanEntityId(gw.entities.gateway_uptime) : null);
     const jobError = _cleanText(gw.last_job_error);
+    const hwSubtitle = formatGatewayHardwareSubtitle(gw, lang);
+    const clockSpec = gatewayClockChipSpec(gw.clock_status);
 
     return html`
       <section class="sh-section" aria-labelledby="sh-gateway-heading">
         <div class="sh-section-head">
-          <h3 id="sh-gateway-heading" class="sh-section-title">${this._t("gateway_heading")}</h3>
+          <div class="sh-section-title-group">
+            <h3 id="sh-gateway-heading" class="sh-section-title">${this._t("gateway_heading")}</h3>
+            ${hwSubtitle ? html`<span class="sh-gw-hw-sub">${hwSubtitle}</span>` : nothing}
+          </div>
           <div class="sh-gateway-head-badges">
             <span class="mv-chip is-muted">
               ${this._t(transportLabelKey(gw.connection_type))}
             </span>
+            ${
+              clockSpec
+                ? renderEntityChip(this, {
+                    icon: clockSpec.icon,
+                    label: this._t(clockSpec.labelKey),
+                    tone: clockSpec.tone === "ok" && overallHealthy ? "subtle" : clockSpec.tone,
+                  })
+                : nothing
+            }
             ${renderEntityChip(this, {
               icon: conn.icon,
               label: this._t(conn.textKey),
@@ -1027,7 +1359,10 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     return html`<div class="mv-kpi-tile${tileToneClass}">${content}</div>`;
   }
 
-  private _renderUnitsSection(units: readonly SystemHealthUnitPayload[]): TemplateResult {
+  private _renderUnitsSection(
+    data: SystemHealthPayload,
+    units: readonly SystemHealthUnitPayload[],
+  ): TemplateResult {
     const sortedUnits = sortUnitsByUrgency(units);
     return html`
       <section class="sh-section" aria-labelledby="sh-units-heading">
@@ -1035,13 +1370,13 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
           <h3 id="sh-units-heading" class="sh-section-title">${this._t("units_heading")}</h3>
         </div>
         <div class="sh-unit-list" role="list">
-          ${sortedUnits.map((unit) => this._renderUnitRow(unit))}
+          ${sortedUnits.map((unit) => this._renderUnitRow(data, unit))}
         </div>
       </section>
     `;
   }
 
-  private _renderUnitRow(unit: SystemHealthUnitPayload): TemplateResult {
+  private _renderUnitRow(data: SystemHealthPayload, unit: SystemHealthUnitPayload): TemplateResult {
     const lang = this._lang();
     const health = unitHealthStatus(unit);
     const healthSpec = _UNIT_HEALTH_SPEC[health];
@@ -1125,7 +1460,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
           </span>
         </button>
 
-        ${expanded ? this._renderUnitDetails(unit, panelId) : nothing}
+        ${expanded ? this._renderUnitDetails(data, unit, panelId) : nothing}
       </div>
     `;
   }
@@ -1316,7 +1651,11 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     `;
   }
 
-  private _renderUnitDetails(unit: SystemHealthUnitPayload, panelId: string): TemplateResult {
+  private _renderUnitDetails(
+    data: SystemHealthPayload,
+    unit: SystemHealthUnitPayload,
+    panelId: string,
+  ): TemplateResult {
     const lang = this._lang();
     const nowMs = this._serverNow();
     const canNav = canNavigateRoom(unit.navigation_path, this._config.room_navigation_enabled);
@@ -1326,10 +1665,17 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       _cleanEntityId(unit.entities.connectivity) ??
       _cleanEntityId(unit.entities.data_health) ??
       _cleanEntityId(unit.entities.error_status);
-    const hasActions = canNav || Boolean(fallbackEntity) || Boolean(deviceUrl);
+    const canUnbind = data.can_manage_gateway === true;
+    const unbindDisabled =
+      this._gatewayActionBusy ||
+      data.gateway?.connected === false ||
+      data.self_test?.status === "running" ||
+      isPairingActive(data.pairing);
+    const hasActions = canNav || Boolean(fallbackEntity) || Boolean(deviceUrl) || canUnbind;
     const openRoomLabel = this._t("open_room");
     const openDetailsLabel = this._common("open_details");
     const openDeviceLabel = this._t("open_device");
+    const unbindLabel = this._t("unit_unbind_btn");
 
     return html`
       <div id=${panelId} class="sh-unit-details">
@@ -1406,6 +1752,23 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
                       ? this._renderNavLink(deviceUrl, "mdi:cog-outline", openDeviceLabel, {
                           ariaLabel: this._scopedUnitLabel(openDeviceLabel, unit.name, lang),
                         })
+                      : nothing
+                  }
+                  ${
+                    canUnbind
+                      ? html`
+                          <button
+                            type="button"
+                            class="mv-btn-secondary is-danger"
+                            data-action="unbind"
+                            ?disabled=${unbindDisabled}
+                            aria-label=${this._scopedUnitLabel(unbindLabel, unit.name, lang) ?? nothing}
+                            @click=${() => this._openGatewayConfirmModal({ kind: "unbind", unit })}
+                          >
+                            <ha-icon icon="mdi:link-variant-off" aria-hidden="true"></ha-icon>
+                            <span>${unbindLabel}</span>
+                          </button>
+                        `
                       : nothing
                   }
                 </div>
@@ -1617,11 +1980,276 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     return this._t("selftest_status_running");
   }
 
+  private _renderGatewayManagementSection(
+    data: SystemHealthPayload,
+    gw: SystemHealthGatewayPayload,
+  ): TemplateResult | typeof nothing {
+    if (!data.can_manage_gateway) return nothing;
+    const lang = this._lang();
+    const pairing: GatewayPairingPayload | null = data.pairing;
+    const resumable = isPairingResumable(pairing);
+    const pairingActive = isPairingActive(pairing);
+    const selfTestRunning = data.self_test?.status === "running";
+    const gatewayOffline = gw.connected === false;
+    const freeSlots = _isNonNegativeFinite(gw.free_slot_count) ? gw.free_slot_count : 0;
+    const maxUnits = _isPositiveFinite(gw.max_units) ? gw.max_units : 15;
+    const pairingBadgeTone = resumable && pairing ? pairingStatusTone(pairing.status) : undefined;
+    const pairingBadgeText =
+      resumable && pairing ? this._t(pairingStatusLabelKey(pairing.status)) : null;
+    const pairDisabled =
+      this._gatewayActionBusy ||
+      selfTestRunning ||
+      gatewayOffline ||
+      (!resumable && freeSlots === 0);
+    const otherActionsDisabled =
+      this._gatewayActionBusy || selfTestRunning || gatewayOffline || pairingActive;
+
+    return html`
+      <div class="mv-disclosure sh-disclosure">
+        <button
+          type="button"
+          class="mv-disclosure-btn sh-gw-mgmt-toggle"
+          aria-expanded=${this._gatewayMgmtExpanded ? "true" : "false"}
+          aria-controls=${this._gatewayMgmtExpanded ? "sh-gw-mgmt-panel" : nothing}
+          @click=${() => this._toggleGatewayMgmt()}
+        >
+          <span class="mv-disclosure-left">
+            <ha-icon icon="mdi:router-wireless-settings" aria-hidden="true"></ha-icon>
+            <span>${this._t("gateway_mgmt_title")}</span>
+          </span>
+          <span class="mv-disclosure-right">
+            ${
+              pairingBadgeText
+                ? html`
+                    <span class="mv-chip is-compact${chipToneClass(_badgeChipTone(pairingBadgeTone))}">
+                      ${pairingBadgeText}
+                    </span>
+                  `
+                : html`
+                    <span class="mv-chip is-compact is-muted">
+                      ${this._t("gateway_mgmt_slots", {
+                        free: formatInteger(freeSlots, lang),
+                        max: formatInteger(maxUnits, lang),
+                      })}
+                    </span>
+                  `
+            }
+            <ha-icon
+              class="sh-chevron ${this._gatewayMgmtExpanded ? "open" : ""}"
+              icon="mdi:chevron-down"
+              aria-hidden="true"
+            ></ha-icon>
+          </span>
+        </button>
+
+        ${
+          this._gatewayMgmtExpanded
+            ? html`
+                <div id="sh-gw-mgmt-panel" class="mv-disclosure-body">
+                  <p class="sh-hint">${this._t("gateway_mgmt_hint")}</p>
+                  ${
+                    selfTestRunning
+                      ? html`<p class="sh-hint">${this._t("gateway_mgmt_selftest_blocked")}</p>`
+                      : nothing
+                  }
+                  <div class="sh-gw-mgmt-actions">
+                    <button
+                      type="button"
+                      class="mv-btn-primary sh-gw-mgmt-pair"
+                      ?disabled=${pairDisabled}
+                      @click=${() => void this._openPairingDialog()}
+                    >
+                      <ha-icon
+                        icon=${resumable ? "mdi:radio-tower" : "mdi:plus-circle-outline"}
+                        aria-hidden="true"
+                      ></ha-icon>
+                      <span>
+                        ${
+                          resumable && pairingBadgeText
+                            ? this._t("gateway_mgmt_resume_pairing", {
+                                status: pairingBadgeText,
+                              })
+                            : this._t("gateway_mgmt_pair_btn")
+                        }
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      class="mv-btn-secondary"
+                      data-action="sync-tz"
+                      ?disabled=${otherActionsDisabled}
+                      aria-busy=${this._gatewayActionKind === "sync_tz" ? "true" : nothing}
+                      @click=${() => void this._syncGatewayTime(data.entry_id)}
+                    >
+                      <ha-icon icon="mdi:clock-sync-outline" aria-hidden="true"></ha-icon>
+                      <span>
+                        ${this._t(
+                          this._gatewayActionKind === "sync_tz"
+                            ? "gateway_mgmt_syncing_tz"
+                            : "gateway_mgmt_sync_tz_btn",
+                        )}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      class="mv-btn-secondary is-danger"
+                      data-action="reboot"
+                      ?disabled=${otherActionsDisabled}
+                      aria-busy=${this._gatewayActionKind === "reboot" ? "true" : nothing}
+                      @click=${() => this._openGatewayConfirmModal({ kind: "reboot" })}
+                    >
+                      <ha-icon icon="mdi:restart" aria-hidden="true"></ha-icon>
+                      <span>
+                        ${this._t(
+                          this._gatewayActionKind === "reboot"
+                            ? "gateway_mgmt_rebooting"
+                            : "gateway_mgmt_reboot_btn",
+                        )}
+                      </span>
+                    </button>
+                  </div>
+                  ${renderLiveRegion({
+                    content: this._gatewayActionError
+                      ? renderDismissibleErrorBox(
+                          this._gatewayActionError,
+                          this._common("close"),
+                          () => this._dismissGatewayActionError(),
+                          null,
+                        )
+                      : nothing,
+                    role: "alert",
+                    politeness: "assertive",
+                    extraClass: "sh-gw-mgmt-error",
+                  })}
+                </div>
+              `
+            : nothing
+        }
+      </div>
+    `;
+  }
+
+  private _renderEmptyUnitsBlock(
+    data: SystemHealthPayload,
+    gw: SystemHealthGatewayPayload,
+  ): TemplateResult | typeof nothing {
+    if (!data.can_manage_gateway) {
+      return renderEmptyState(this._common("no_units"), "mdi:air-filter");
+    }
+    const resumable = isPairingResumable(data.pairing);
+    const statusText =
+      resumable && data.pairing ? this._t(pairingStatusLabelKey(data.pairing.status)) : null;
+    const disabled =
+      this._gatewayActionBusy || gw.connected === false || data.self_test?.status === "running";
+
+    return html`
+      <div class="sh-empty-onboarding">
+        <div class="sh-empty-onboarding-head">
+          <ha-icon icon="mdi:radio-tower" aria-hidden="true"></ha-icon>
+          <h3 class="sh-empty-onboarding-title">${this._t("empty_units_onboarding_title")}</h3>
+        </div>
+        <p class="sh-hint">${this._t("empty_units_onboarding_body")}</p>
+        <button
+          type="button"
+          class="mv-btn-primary"
+          data-action="pair-first"
+          ?disabled=${disabled}
+          @click=${() => void this._openPairingDialog()}
+        >
+          <ha-icon icon=${resumable ? "mdi:radio-tower" : "mdi:plus-circle-outline"} aria-hidden="true"></ha-icon>
+          <span>
+            ${
+              resumable && statusText
+                ? this._t("gateway_mgmt_resume_pairing", { status: statusText })
+                : this._t("gateway_mgmt_pair_first_btn")
+            }
+          </span>
+        </button>
+      </div>
+    `;
+  }
+
+  private _renderConfirmModal(entryId: string | null): TemplateResult {
+    const modal = this._gatewayConfirmModal;
+    const lang = this._lang();
+    const title =
+      modal?.kind === "reboot"
+        ? this._t("gateway_mgmt_reboot_title")
+        : modal?.kind === "unbind"
+          ? this._t("unit_unbind_title", { unit: modal.unit.name })
+          : "";
+    const body =
+      modal?.kind === "reboot"
+        ? this._t("gateway_mgmt_reboot_body")
+        : modal?.kind === "unbind"
+          ? this._t("unit_unbind_body", {
+              unit: modal.unit.name,
+              address: this._t("unit_address", { slave: formatInteger(modal.unit.slave, lang) }),
+            })
+          : "";
+    const confirmLabel =
+      modal?.kind === "reboot"
+        ? this._t(
+            this._gatewayActionKind === "reboot"
+              ? "gateway_mgmt_rebooting"
+              : "gateway_mgmt_reboot_confirm",
+          )
+        : modal?.kind === "unbind"
+          ? this._t(
+              this._gatewayActionKind === "unbind" ? "unit_unbind_busy" : "unit_unbind_confirm",
+            )
+          : "";
+
+    return html`
+      <dialog
+        class="sh-confirm-dialog"
+        aria-labelledby=${modal ? "sh-confirm-dialog-title" : nothing}
+        aria-describedby=${modal ? "sh-confirm-dialog-body" : nothing}
+        @cancel=${(ev: Event) => this._onConfirmDialogCancel(ev)}
+        @close=${() => this._onConfirmDialogClose()}
+      >
+        ${
+          modal
+            ? html`
+                <div class="sh-dialog-surface">
+                  <h1 id="sh-confirm-dialog-title" class="sh-dialog-title">${title}</h1>
+                  <p id="sh-confirm-dialog-body" class="sh-dialog-body">${body}</p>
+                  <div class="sh-dialog-actions">
+                    <button
+                      type="button"
+                      class="mv-btn-secondary sh-dialog-cancel"
+                      ?autofocus=${true}
+                      ?disabled=${this._gatewayActionBusy}
+                      @click=${() => this._closeGatewayConfirmModal()}
+                    >
+                      ${this._common("cancel")}
+                    </button>
+                    <button
+                      type="button"
+                      class="mv-btn-secondary is-danger"
+                      data-action="confirm-modal"
+                      ?disabled=${this._gatewayActionBusy}
+                      aria-busy=${this._gatewayActionBusy ? "true" : nothing}
+                      @click=${() => void this._confirmGatewayModal(entryId)}
+                    >
+                      ${confirmLabel}
+                    </button>
+                  </div>
+                </div>
+              `
+            : nothing
+        }
+      </dialog>
+    `;
+  }
+
   private _renderSelfTestSection(data: SystemHealthPayload): TemplateResult | typeof nothing {
     const st = data.self_test;
     if (!st) return nothing;
+    if (data.units.length === 0 && st.units.length === 0) return nothing;
     const lang = this._lang();
     const isRunning = st.status === "running";
+    const pairingActive = isPairingActive(data.pairing);
     const gatewayOffline = data.gateway?.connected === false;
     const summaryKey = selfTestSummaryBadgeKey(st);
     const summaryTone = selfTestOverallTone(st);
@@ -1738,7 +2366,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
                               <button
                                 type="button"
                                 class="mv-btn-secondary sh-selftest-start"
-                                ?disabled=${!st.can_run || this._selfTestSubmitting || gatewayOffline}
+                                ?disabled=${!st.can_run || this._selfTestSubmitting || gatewayOffline || pairingActive}
                                 aria-busy=${this._selfTestSubmitting ? "true" : nothing}
                                 @click=${() => void this._startSelfTest(data.entry_id)}
                               >
@@ -2055,8 +2683,13 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   protected override render(): TemplateResult {
     const lang = this._lang();
     const { data, loading, error } = this._widget;
-    const gateway = data?.found ? data.gateway : null;
-    if (!data || !gateway) {
+    const holdingOver =
+      (!data?.found || !data.gateway) &&
+      this._isInReloadHoldover() &&
+      this._lastValidPayload !== null;
+    const activeData = holdingOver ? this._lastValidPayload : data;
+    const gateway = activeData?.found ? activeData.gateway : null;
+    if (!activeData || !gateway) {
       return renderCardChromeState({
         loading,
         hasData: false,
@@ -2069,12 +2702,25 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       });
     }
 
-    const overall = overallSystemHealth(data);
+    const overall = overallSystemHealth(activeData);
     const overallHealthy = overall === "healthy";
 
     return html`
       <ha-card>
         ${this._renderHeader(overall)}
+        ${
+          holdingOver
+            ? html`
+                <div class="sh-reload-banner" role="status" aria-live="polite">
+                  ${renderAlertRow({
+                    severity: "info",
+                    icon: "mdi:refresh",
+                    title: this._t("reloading_banner"),
+                  })}
+                </div>
+              `
+            : nothing
+        }
         ${renderPostLoadErrorBanner(
           error,
           this._common("retry"),
@@ -2084,18 +2730,59 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
         <div class="sh-wrap">
           <div class="sh-col-gateway">
             ${this._renderGatewaySection(gateway, overallHealthy)}
+            ${this._renderGatewayManagementSection(activeData, gateway)}
           </div>
           <div class="sh-col-units">
             ${
-              data.units.length > 0
-                ? this._renderUnitsSection(data.units)
-                : renderEmptyState(this._common("no_units"), "mdi:air-filter")
+              activeData.units.length > 0
+                ? this._renderUnitsSection(activeData, activeData.units)
+                : this._renderEmptyUnitsBlock(activeData, gateway)
             }
-            ${this._renderSelfTestSection(data)}
-            ${this._renderCumulativeSection(data)}
+            ${this._renderSelfTestSection(activeData)}
+            ${this._renderCumulativeSection(activeData)}
           </div>
-          ${this._renderFooter(data)}
+          ${this._renderFooter(activeData)}
         </div>
+        ${activeData.can_manage_gateway ? this._renderConfirmModal(activeData.entry_id) : nothing}
+        ${
+          activeData.can_manage_gateway && this._pairingDialogLoaded
+            ? html`
+                <mv-pairing-dialog
+                  .hass=${this._widget.hass}
+                  .entryId=${activeData.entry_id}
+                  .lang=${lang}
+                  .pairing=${activeData.pairing}
+                  .freeSlaves=${gateway.free_slaves}
+                  .serverClockOffsetMs=${this._widget.clockOffsetMs}
+                  .open=${this._pairingDialogOpen}
+                  @mv-pairing-close=${() => {
+                    this._pairingDialogOpen = false;
+                  }}
+                  @mv-pairing-completed=${() => {
+                    this._pairingDialogOpen = false;
+                    this._armReloadHoldover();
+                    if (!this._widget.isSubscribed) {
+                      this._widget.invalidateWatchKey();
+                      void this._widget.refresh();
+                    }
+                  }}
+                  @mv-pairing-undone=${() => {
+                    this._pairingDialogOpen = false;
+                    if (!this._widget.isSubscribed) {
+                      this._widget.invalidateWatchKey();
+                      void this._widget.refresh();
+                    }
+                  }}
+                  @mv-pairing-refresh=${() => {
+                    if (!this._widget.isSubscribed) {
+                      this._widget.invalidateWatchKey();
+                      void this._widget.refresh();
+                    }
+                  }}
+                ></mv-pairing-dialog>
+              `
+            : nothing
+        }
       </ha-card>
     `;
   }

@@ -1,0 +1,713 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import "../src/components/pairing_dialog.ts";
+import type {
+  MeltemPairingDialog,
+  PairingCompletedEventDetail,
+} from "../src/components/pairing_dialog.ts";
+import type { GatewayPairingPayload } from "../src/generated/ws_types.ts";
+import { makeGatewayPairingPayload } from "./helpers/fixtures.ts";
+import { captureEvents, createDeferred, makeMockHass, mockCallWS } from "./helpers/hass.ts";
+
+function mountDialog(props: Partial<MeltemPairingDialog> = {}): MeltemPairingDialog {
+  const el = document.createElement("mv-pairing-dialog") as MeltemPairingDialog;
+  el.lang = "en";
+  el.entryId = "e1";
+  el.freeSlaves = [4, 5, 6];
+  el.pairing = makeGatewayPairingPayload();
+  el.hass = makeMockHass({ callWS: mockCallWS(async () => makeGatewayPairingPayload()) });
+  Object.assign(el, props);
+  document.body.appendChild(el);
+  return el;
+}
+
+function mustQuery<T extends Element = HTMLElement>(host: MeltemPairingDialog, sel: string): T {
+  const el = host.shadowRoot?.querySelector<T>(sel);
+  if (!el) throw new Error(`Expected selector "${sel}" in <mv-pairing-dialog>`);
+  return el;
+}
+
+function query<T extends Element = HTMLElement>(host: MeltemPairingDialog, sel: string): T | null {
+  return host.shadowRoot?.querySelector<T>(sel) ?? null;
+}
+
+function queryAll<T extends Element = HTMLElement>(host: MeltemPairingDialog, sel: string): T[] {
+  return Array.from(host.shadowRoot?.querySelectorAll<T>(sel) ?? []);
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  document.body.innerHTML = "";
+});
+
+describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
+  it("walks through Step 1 validation, advanced options, Step 2 power-cycle, and starts P2P pairing", async () => {
+    const startSnap = makeGatewayPairingPayload({
+      status: "running",
+      mode: "p2p",
+      series_choice: "m_wrg_ii",
+      current_pass: 1,
+      total_passes: 1,
+      slave: 5,
+      started_at: "2026-12-30T12:00:00Z",
+      expires_at_utc: "2026-12-30T12:00:45Z",
+    });
+    const callWS = mockCallWS(async () => startSnap);
+    const dlg = mountDialog({
+      hass: makeMockHass({ callWS }),
+      open: true,
+    });
+    const refreshEvents = captureEvents(dlg, "mv-pairing-refresh");
+    await dlg.updateComplete;
+
+    const nativeDialog = mustQuery<HTMLDialogElement>(dlg, "dialog.mv-pd-dialog");
+    expect(nativeDialog.open).toBe(true);
+    expect(nativeDialog.hasAttribute("role")).toBe(false);
+    expect(nativeDialog.hasAttribute("aria-modal")).toBe(false);
+
+    // Code input has explicit dir="ltr" and validates empty submit + live feedback.
+    const codeInput = mustQuery<HTMLInputElement>(dlg, "#mv-pd-code");
+    expect(codeInput.getAttribute("dir")).toBe("ltr");
+    mustQuery<HTMLFormElement>(dlg, "form").dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    await dlg.updateComplete;
+    expect(codeInput.getAttribute("aria-invalid")).toBe("true");
+    expect(mustQuery(dlg, "#mv-pd-code-feedback").textContent).toContain("DataMatrix");
+
+    // Gateway QR code shows dedicated error; valid M-WRG-II DataMatrix shows series chip.
+    codeInput.value = "BRDG-02EM23?P123456";
+    codeInput.dispatchEvent(new Event("input"));
+    codeInput.dispatchEvent(new Event("blur"));
+    await dlg.updateComplete;
+    expect(mustQuery(dlg, "#mv-pd-code-feedback").textContent).toContain("gateway QR code");
+
+    codeInput.value = "VMD-22RPS44?R0A1B2C";
+    codeInput.dispatchEvent(new Event("input"));
+    await dlg.updateComplete;
+    expect(codeInput.getAttribute("aria-invalid")).toBe("false");
+    expect(mustQuery(dlg, "#mv-pd-code-feedback").textContent).toContain("M-WRG-II");
+    expect(mustQuery(dlg, "#mv-pd-code-feedback").textContent).toContain("R0A1B2C");
+
+    // M-WRG-S code & bare R-code feedback branches.
+    codeInput.value = "VMD-22RES22?R00FF11";
+    codeInput.dispatchEvent(new Event("input"));
+    await dlg.updateComplete;
+    expect(mustQuery(dlg, "#mv-pd-code-feedback").textContent).toContain("M-WRG-S");
+
+    codeInput.value = "R000001";
+    codeInput.dispatchEvent(new Event("input"));
+    await dlg.updateComplete;
+    expect(mustQuery(dlg, "#mv-pd-code-feedback").textContent).toContain("R000001");
+
+    // Advanced disclosure is collapsed by default; expand and pick series + target slave.
+    const advBtn = mustQuery<HTMLButtonElement>(dlg, ".mv-pd-advanced-btn");
+    expect(advBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(query(dlg, "#mv-pd-advanced-panel")).toBeNull();
+    advBtn.click();
+    await dlg.updateComplete;
+    expect(advBtn.getAttribute("aria-expanded")).toBe("true");
+
+    const seriesSelect = mustQuery<HTMLSelectElement>(dlg, "#mv-pd-series");
+    seriesSelect.value = "m_wrg_ii";
+    seriesSelect.dispatchEvent(new Event("change"));
+    const slaveSelect = mustQuery<HTMLSelectElement>(dlg, "#mv-pd-slave");
+    slaveSelect.value = "5";
+    slaveSelect.dispatchEvent(new Event("change"));
+    await dlg.updateComplete;
+
+    // Submit Step 1 -> Step 2 (power cycle instructions).
+    mustQuery<HTMLFormElement>(dlg, "form").dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    await dlg.updateComplete;
+    expect(mustQuery(dlg, ".mv-pd-instructions").textContent).toContain("5\u00a0s");
+    expect(mustQuery(dlg, ".mv-pd-instructions").textContent).toContain("5\u00a0min");
+
+    // Back returns to Step 1 preserving inputs; Continue returns to Step 2.
+    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-secondary").click();
+    await dlg.updateComplete;
+    expect(mustQuery<HTMLInputElement>(dlg, "#mv-pd-code").value).toBe("R000001");
+    mustQuery<HTMLFormElement>(dlg, "form").dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    await dlg.updateComplete;
+
+    // Start pairing -> calls WS and advances to Step 3.
+    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-primary").click();
+    await vi.waitFor(() => {
+      expect(callWS).toHaveBeenCalledWith({
+        type: "meltem_ventilation/start_unit_pairing",
+        mode: "p2p",
+        pairing_code: "R000001",
+        series: "m_wrg_ii",
+        target_slave: 5,
+        entry_id: "e1",
+        language: "en",
+      });
+    });
+    await dlg.updateComplete;
+    expect(refreshEvents.events).toHaveLength(1);
+    expect(query(dlg, "progress")).not.toBeNull();
+  });
+
+  it("supports broadcast mode, live countdown ticking, active Escape blocking, minimize, cancel, and error handling", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-30T12:00:10Z"));
+
+    const runningSnap = makeGatewayPairingPayload({
+      status: "running",
+      mode: "broadcast",
+      series_choice: "auto",
+      current_pass: 1,
+      total_passes: 2,
+      slave: 4,
+      started_at: "2026-12-30T12:00:00Z",
+      expires_at_utc: "2026-12-30T12:01:30Z",
+    });
+    const cancelledSnap = makeGatewayPairingPayload({ status: "cancelled", slave: 4 });
+    let failNext = false;
+    const callWS = mockCallWS(async (msg) => {
+      if (failNext) throw new Error("Gateway busy");
+      if (msg.type === "meltem_ventilation/start_unit_pairing") return runningSnap;
+      if (msg.type === "meltem_ventilation/cancel_unit_pairing") return cancelledSnap;
+      return runningSnap;
+    });
+
+    const dlg = mountDialog({
+      hass: makeMockHass({ callWS }),
+      entryId: null,
+      open: true,
+    });
+    const closeEvents = captureEvents(dlg, "mv-pairing-close");
+    await dlg.updateComplete;
+
+    // Switch to Broadcast mode (hides code input) and proceed directly to Step 2.
+    const modeBtns = queryAll<HTMLButtonElement>(dlg, ".mv-pd-mode-group .mv-seg-btn");
+    modeBtns[1].click();
+    await dlg.updateComplete;
+    expect(query(dlg, "#mv-pd-code")).toBeNull();
+    // Toggle back to P2P and back to Broadcast to cover both mode button handlers.
+    modeBtns[0].click();
+    await dlg.updateComplete;
+    expect(query(dlg, "#mv-pd-code")).not.toBeNull();
+    modeBtns[1].click();
+    await dlg.updateComplete;
+
+    mustQuery<HTMLFormElement>(dlg, "form").dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    await dlg.updateComplete;
+
+    // Simulate start_unit_pairing error -> dismissible error alert appears.
+    failNext = true;
+    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-primary").click();
+    await vi.waitFor(() => {
+      expect(mustQuery(dlg, ".mv-error-box").textContent).toContain("Gateway busy");
+    });
+    mustQuery<HTMLButtonElement>(dlg, ".mv-error-box .mv-retry-btn").click();
+    await dlg.updateComplete;
+    expect(query(dlg, ".mv-error-box")).toBeNull();
+
+    // Start succeeds -> Step 3 shows Pass 1 auto label, determinate progress, and countdown.
+    failNext = false;
+    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-primary").click();
+    await vi.waitFor(() => {
+      expect(mustQuery(dlg, ".mv-pd-countdown").textContent).toContain("80\u00a0s remaining");
+    });
+    expect(mustQuery(dlg, ".mv-pd-body .mv-pd-hint").textContent).toContain("Pass 1 of 2");
+    expect(mustQuery<HTMLProgressElement>(dlg, "progress").value).toBe(10);
+
+    // Advance 5 seconds -> live countdown updates.
+    vi.advanceTimersByTime(5_000);
+    await dlg.updateComplete;
+    expect(mustQuery(dlg, ".mv-pd-countdown").textContent).toContain("75\u00a0s remaining");
+
+    // Pass 2 auto label and verifying indeterminate progress.
+    dlg.pairing = makeGatewayPairingPayload({
+      ...runningSnap,
+      current_pass: 2,
+    });
+    await dlg.updateComplete;
+    expect(mustQuery(dlg, ".mv-pd-body .mv-pd-hint").textContent).toContain("Pass 2 of 2");
+
+    dlg.pairing = makeGatewayPairingPayload({
+      ...runningSnap,
+      status: "verifying",
+      expires_at_utc: null,
+    });
+    await dlg.updateComplete;
+    expect(mustQuery(dlg, ".mv-pd-body .mv-pd-hint").textContent).toContain(
+      "Radio link established",
+    );
+    expect(mustQuery<HTMLProgressElement>(dlg, "progress").hasAttribute("value")).toBe(false);
+
+    // Escape (@cancel) is prevented while active and reveals guidance notice.
+    const nativeDialog = mustQuery<HTMLDialogElement>(dlg, "dialog.mv-pd-dialog");
+    const cancelEv = new Event("cancel", { cancelable: true });
+    nativeDialog.dispatchEvent(cancelEv);
+    await dlg.updateComplete;
+    expect(cancelEv.defaultPrevented).toBe(true);
+    expect(mustQuery(dlg, "#mv-pd-active-notice").textContent).toContain("Minimize");
+
+    // Cancel pairing error path, then success path.
+    failNext = true;
+    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-secondary.is-danger").click();
+    await vi.waitFor(() => {
+      expect(mustQuery(dlg, ".mv-error-box").textContent).toContain("Gateway busy");
+    });
+
+    failNext = false;
+    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-secondary.is-danger").click();
+    await vi.waitFor(() => {
+      expect(mustQuery(dlg, ".mv-pd-status-row").textContent).toContain("Cancelled");
+    });
+
+    // Minimize while active vs Close when inactive.
+    dlg.pairing = makeGatewayPairingPayload({
+      ...runningSnap,
+      series_choice: "m_wrg_s",
+      total_passes: 1,
+    });
+    await dlg.updateComplete;
+    expect(mustQuery(dlg, ".mv-pd-body .mv-pd-hint").textContent).toContain("M-WRG-S");
+    // Top-right minimize button closes dialog while active.
+    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-close-btn").click();
+    await dlg.updateComplete;
+    expect(nativeDialog.open).toBe(false);
+    expect(closeEvents.events.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("handles failure retry, power_cycle_retry_s pre-lock, Step 4 save & undo, and clean teardown", async () => {
+    let failComplete = false;
+    let failUndo = false;
+    const callWS = mockCallWS(async (msg) => {
+      if (msg.type === "meltem_ventilation/complete_unit_pairing") {
+        if (failComplete) throw new Error("Profile rejected");
+        return { unit_key: "slave_6", slave: 6, name: "Office", reloading: true };
+      }
+      if (msg.type === "meltem_ventilation/unbind_unit") {
+        if (failUndo) throw new Error("Unbind error");
+        return { slave: 6, removed_from_ha: false, reloading: false };
+      }
+      return makeGatewayPairingPayload({ status: "awaiting_completion", slave: 6 });
+    });
+
+    // Rehydrate directly onto Step 3 failed with power_cycle_retry_s.
+    const dlg = mountDialog({
+      hass: makeMockHass({ callWS }),
+      pairing: makeGatewayPairingPayload({
+        status: "running",
+        mode: "p2p",
+        series_choice: "auto",
+        current_pass: 1,
+        total_passes: 2,
+        slave: 6,
+      }),
+      open: true,
+    });
+    const completedEvents = captureEvents<PairingCompletedEventDetail>(dlg, "mv-pairing-completed");
+    const undoneEvents = captureEvents(dlg, "mv-pairing-undone");
+    await dlg.updateComplete;
+
+    // Transition to failed with power_cycle_retry_s.
+    dlg.pairing = makeGatewayPairingPayload({
+      status: "failed",
+      error_code: "power_cycle_retry_s",
+      slave: 6,
+    });
+    await dlg.updateComplete;
+    expect(mustQuery(dlg, ".mv-alert-row").textContent).toContain("M-WRG-S");
+    const retrySBtn = mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-primary");
+    expect(retrySBtn.textContent).toContain("Retry as M-WRG-S");
+    retrySBtn.click();
+    await dlg.updateComplete;
+    expect(mustQuery(dlg, ".mv-alert-row").textContent).toContain("Power-cycle M-WRG-S");
+
+    // Standard retry for non-power_cycle_retry_s error.
+    dlg.pairing = makeGatewayPairingPayload({ status: "running", slave: 6 });
+    await dlg.updateComplete;
+    dlg.pairing = makeGatewayPairingPayload({
+      status: "failed",
+      error_code: "no_answer",
+      slave: 6,
+    });
+    await dlg.updateComplete;
+    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-primary").click();
+    await dlg.updateComplete;
+    expect(query(dlg, ".mv-pd-instructions")).not.toBeNull();
+
+    // Multi-tab rehydration onto Step 4 (awaiting_completion) with detected M-WRG-S + FW + build date.
+    dlg.pairing = makeGatewayPairingPayload({
+      status: "awaiting_completion",
+      slave: 6,
+      detected_series: "m_wrg_s",
+      sw_version: 2584,
+      sw_build_date: "2022-12-07",
+    });
+    await dlg.updateComplete;
+    expect(mustQuery(dlg, ".mv-pd-subheading").textContent).toContain("#6");
+    const profileSelect = mustQuery<HTMLSelectElement>(dlg, "#mv-pd-profile");
+    const optionValues = Array.from(profileSelect.options).map((o) => o.value);
+    expect(optionValues).toEqual(["s_plain", "s_f", "s_fc"]);
+    expect(profileSelect.value).toBe("s_plain");
+
+    // Submit with empty name triggers inline validation error.
+    const nameInput = mustQuery<HTMLInputElement>(dlg, "#mv-pd-name");
+    nameInput.dispatchEvent(new Event("blur"));
+    mustQuery<HTMLFormElement>(dlg, "form").dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    await dlg.updateComplete;
+    expect(nameInput.getAttribute("aria-invalid")).toBe("true");
+    expect(mustQuery(dlg, "#mv-pd-name-err").textContent).toContain("Enter a name");
+
+    // Fill name & pick profile; test error then success.
+    nameInput.value = "  Office  ";
+    nameInput.dispatchEvent(new Event("input"));
+    profileSelect.value = "s_fc";
+    profileSelect.dispatchEvent(new Event("change"));
+    await dlg.updateComplete;
+
+    failComplete = true;
+    mustQuery<HTMLFormElement>(dlg, "form").dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    await vi.waitFor(() => {
+      expect(mustQuery(dlg, ".mv-error-box").textContent).toContain("Profile rejected");
+    });
+
+    failComplete = false;
+    mustQuery<HTMLFormElement>(dlg, "form").dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    await vi.waitFor(() => {
+      expect(completedEvents.events).toEqual([
+        { unitKey: "slave_6", slave: 6, name: "Office", reloading: true },
+      ]);
+    });
+
+    // Re-open on Step 4 (M-WRG-II without build date) and test Undo pairing error + success.
+    dlg.open = false;
+    await dlg.updateComplete;
+    dlg.pairing = makeGatewayPairingPayload({
+      status: "awaiting_completion",
+      slave: 6,
+      detected_series: "m_wrg_ii",
+      sw_version: 2326,
+      sw_build_date: null,
+    });
+    dlg.open = true;
+    await dlg.updateComplete;
+    expect(mustQuery(dlg, ".mv-pd-chip-row").textContent).toContain("2326");
+
+    failUndo = true;
+    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-secondary.is-danger").click();
+    await vi.waitFor(() => {
+      expect(mustQuery(dlg, ".mv-error-box").textContent).toContain("Unbind error");
+    });
+
+    failUndo = false;
+    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-secondary.is-danger").click();
+    await vi.waitFor(() => {
+      expect(undoneEvents.events).toHaveLength(1);
+    });
+    expect(callWS).toHaveBeenCalledWith({
+      type: "meltem_ventilation/unbind_unit",
+      slave: 6,
+      remove_from_ha: false,
+      entry_id: "e1",
+      language: "en",
+    });
+
+    // Close button on Step 1 via requestClose fallback & disconnect cleanup.
+    dlg.pairing = null;
+    dlg.open = true;
+    await dlg.updateComplete;
+    const nativeDialog = mustQuery<HTMLDialogElement>(dlg, "dialog.mv-pd-dialog");
+    expect(nativeDialog.open).toBe(true);
+    const reqCloseSpy = vi.fn(() => nativeDialog.close());
+    Object.defineProperty(nativeDialog, "requestClose", {
+      value: reqCloseSpy,
+      configurable: true,
+    });
+    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-close-btn").click();
+    await dlg.updateComplete;
+    expect(reqCloseSpy).toHaveBeenCalledTimes(1);
+
+    // Open again and remove from DOM to verify disconnectedCallback closes cleanly.
+    dlg.open = false;
+    await dlg.updateComplete;
+    dlg.open = true;
+    await dlg.updateComplete;
+    expect(nativeDialog.open).toBe(true);
+    dlg.remove();
+    expect(nativeDialog.open).toBe(false);
+  });
+
+  it("covers Step 1 Cancel, Step 3 Minimize/Close/M-WRG-II pass, non-active Escape, and disconnect/missing-hass guards", async () => {
+    const startDeferred = createDeferred<GatewayPairingPayload>();
+    const cancelDeferred = createDeferred<GatewayPairingPayload>();
+    const completeDeferred = createDeferred<{
+      unit_key: string;
+      slave: number;
+      name: string;
+      reloading: boolean;
+    }>();
+    const undoDeferred = createDeferred<unknown>();
+
+    const callWS = mockCallWS((msg) => {
+      if (msg.type === "meltem_ventilation/start_unit_pairing") return startDeferred.promise;
+      if (msg.type === "meltem_ventilation/cancel_unit_pairing") return cancelDeferred.promise;
+      if (msg.type === "meltem_ventilation/complete_unit_pairing") return completeDeferred.promise;
+      if (msg.type === "meltem_ventilation/unbind_unit") return undoDeferred.promise;
+      return Promise.resolve(makeGatewayPairingPayload());
+    });
+
+    // Step 1 Cancel button closes dialog via _requestCloseDialog.
+    const dlg = mountDialog({
+      hass: makeMockHass({ callWS }),
+      pairing: null,
+      open: true,
+      serverClockOffsetMs: Number.NaN,
+    });
+    const closeEvents = captureEvents(dlg, "mv-pairing-close");
+    await dlg.updateComplete;
+    const nativeDialog = mustQuery<HTMLDialogElement>(dlg, "dialog.mv-pd-dialog");
+
+    // Non-active Escape (@cancel) is NOT prevented.
+    const idleCancel = new Event("cancel", { cancelable: true });
+    nativeDialog.dispatchEvent(idleCancel);
+    expect(idleCancel.defaultPrevented).toBe(false);
+
+    // Step 1 Cancel button closes dialog.
+    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-secondary").click();
+    await dlg.updateComplete;
+    expect(nativeDialog.open).toBe(false);
+    expect(closeEvents.events).toHaveLength(1);
+
+    // Re-open on Step 3 single-pass M-WRG-II -> click Step 3 Minimize button.
+    dlg.open = false;
+    await dlg.updateComplete;
+    dlg.pairing = makeGatewayPairingPayload({
+      status: "running",
+      mode: "p2p",
+      series_choice: "m_wrg_ii",
+      current_pass: 1,
+      total_passes: 1,
+      slave: 4,
+    });
+    dlg.open = true;
+    await dlg.updateComplete;
+    expect(mustQuery(dlg, ".mv-pd-body .mv-pd-hint").textContent).toContain("M-WRG-II");
+    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-secondary:not(.is-danger)").click();
+    await dlg.updateComplete;
+    expect(nativeDialog.open).toBe(false);
+
+    // Step 3 failed -> click Step 3 Close button.
+    dlg.open = false;
+    await dlg.updateComplete;
+    dlg.pairing = makeGatewayPairingPayload({ status: "running", slave: 4 });
+    dlg.open = true;
+    await dlg.updateComplete;
+    dlg.pairing = makeGatewayPairingPayload({
+      status: "failed",
+      error_code: "timeout",
+      slave: 4,
+    });
+    await dlg.updateComplete;
+    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-secondary").click();
+    await dlg.updateComplete;
+    expect(nativeDialog.open).toBe(false);
+
+    // Direct open with awaiting_completion + null slave/series + null hass guards.
+    dlg.open = false;
+    await dlg.updateComplete;
+    dlg.hass = null;
+    dlg.pairing = makeGatewayPairingPayload({
+      status: "awaiting_completion",
+      slave: 4,
+      detected_series: null,
+      sw_version: null,
+      sw_build_date: null,
+    });
+    dlg.open = true;
+    await dlg.updateComplete;
+    const nameInput = mustQuery<HTMLInputElement>(dlg, "#mv-pd-name");
+    nameInput.value = "Guest";
+    nameInput.dispatchEvent(new Event("input"));
+    mustQuery<HTMLFormElement>(dlg, "form").dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-secondary.is-danger").click();
+    await dlg.updateComplete;
+    expect(callWS).not.toHaveBeenCalled();
+
+    // Disconnect mid-flight on start, cancel, complete, and undo rejects/resolves cleanly.
+    const dlgStart = mountDialog({
+      hass: makeMockHass({ callWS }),
+      pairing: makeGatewayPairingPayload(),
+      open: true,
+    });
+    await dlgStart.updateComplete;
+    queryAll<HTMLButtonElement>(dlgStart, ".mv-pd-mode-group .mv-seg-btn")[1].click();
+    await dlgStart.updateComplete;
+    mustQuery<HTMLFormElement>(dlgStart, "form").dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    await dlgStart.updateComplete;
+    mustQuery<HTMLButtonElement>(dlgStart, ".mv-pd-actions .mv-btn-primary").click();
+    dlgStart.remove();
+    startDeferred.resolve(makeGatewayPairingPayload({ status: "awaiting_completion", slave: 4 }));
+    await Promise.resolve();
+
+    const dlgCancel = mountDialog({
+      hass: makeMockHass({ callWS }),
+      pairing: makeGatewayPairingPayload({ status: "running", slave: 4 }),
+      open: true,
+    });
+    await dlgCancel.updateComplete;
+    mustQuery<HTMLButtonElement>(dlgCancel, ".mv-pd-actions .mv-btn-secondary.is-danger").click();
+    dlgCancel.remove();
+    cancelDeferred.reject(new Error("late cancel"));
+    await Promise.resolve();
+
+    const dlgComplete = mountDialog({
+      hass: makeMockHass({ callWS }),
+      pairing: makeGatewayPairingPayload({ status: "awaiting_completion", slave: 4 }),
+      open: true,
+    });
+    await dlgComplete.updateComplete;
+    const cName = mustQuery<HTMLInputElement>(dlgComplete, "#mv-pd-name");
+    cName.value = "Den";
+    cName.dispatchEvent(new Event("input"));
+    mustQuery<HTMLFormElement>(dlgComplete, "form").dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    dlgComplete.remove();
+    completeDeferred.reject(new Error("late complete"));
+    await Promise.resolve();
+
+    const dlgUndo = mountDialog({
+      hass: makeMockHass({ callWS }),
+      pairing: makeGatewayPairingPayload({ status: "awaiting_completion", slave: 4 }),
+      open: true,
+    });
+    await dlgUndo.updateComplete;
+    mustQuery<HTMLButtonElement>(dlgUndo, ".mv-pd-actions .mv-btn-secondary.is-danger").click();
+    dlgUndo.remove();
+    undoDeferred.reject(new Error("late undo"));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Missing hass on Step 2 start & Step 3 cancel, plus disconnect on start-reject / cancel-resolve / complete-resolve / undo-resolve & entryId=null.
+    const dlgNull = mountDialog({
+      hass: null,
+      pairing: makeGatewayPairingPayload(),
+      open: true,
+    });
+    await dlgNull.updateComplete;
+    queryAll<HTMLButtonElement>(dlgNull, ".mv-pd-mode-group .mv-seg-btn")[1].click();
+    await dlgNull.updateComplete;
+    mustQuery<HTMLFormElement>(dlgNull, "form").dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    await dlgNull.updateComplete;
+    mustQuery<HTMLButtonElement>(dlgNull, ".mv-pd-actions .mv-btn-primary").click();
+    dlgNull.pairing = makeGatewayPairingPayload({ status: "running", slave: 4 });
+    await dlgNull.updateComplete;
+    mustQuery<HTMLButtonElement>(dlgNull, ".mv-pd-actions .mv-btn-secondary.is-danger").click();
+    await dlgNull.updateComplete;
+    dlgNull.remove();
+
+    const startErrDef = createDeferred<GatewayPairingPayload>();
+    const cancelOkDef = createDeferred<GatewayPairingPayload>();
+    const completeOkDef = createDeferred<{
+      unit_key: string;
+      slave: number;
+      name: string;
+      reloading: boolean;
+    }>();
+    const undoOkDef = createDeferred<unknown>();
+    const callWS2 = mockCallWS((msg) => {
+      if (msg.type === "meltem_ventilation/start_unit_pairing") return startErrDef.promise;
+      if (msg.type === "meltem_ventilation/cancel_unit_pairing") return cancelOkDef.promise;
+      if (msg.type === "meltem_ventilation/complete_unit_pairing") return completeOkDef.promise;
+      if (msg.type === "meltem_ventilation/unbind_unit") return undoOkDef.promise;
+      return Promise.resolve(makeGatewayPairingPayload());
+    });
+
+    const d1 = mountDialog({ hass: makeMockHass({ callWS: callWS2 }), entryId: null, open: true });
+    await d1.updateComplete;
+    queryAll<HTMLButtonElement>(d1, ".mv-pd-mode-group .mv-seg-btn")[1].click();
+    await d1.updateComplete;
+    mustQuery<HTMLFormElement>(d1, "form").dispatchEvent(new Event("submit", { cancelable: true }));
+    await d1.updateComplete;
+    mustQuery<HTMLButtonElement>(d1, ".mv-pd-actions .mv-btn-primary").click();
+    d1.remove();
+    startErrDef.reject(new Error("late start err"));
+
+    const d2 = mountDialog({
+      hass: makeMockHass({ callWS: callWS2 }),
+      entryId: null,
+      pairing: makeGatewayPairingPayload({ status: "running", slave: 4 }),
+      open: true,
+    });
+    await d2.updateComplete;
+    mustQuery<HTMLButtonElement>(d2, ".mv-pd-actions .mv-btn-secondary.is-danger").click();
+    d2.remove();
+    cancelOkDef.resolve(makeGatewayPairingPayload({ status: "cancelled", slave: 4 }));
+
+    const d3 = mountDialog({
+      hass: makeMockHass({ callWS: callWS2 }),
+      entryId: null,
+      pairing: makeGatewayPairingPayload({ status: "awaiting_completion", slave: 4 }),
+      open: true,
+    });
+    await d3.updateComplete;
+    const d3Name = mustQuery<HTMLInputElement>(d3, "#mv-pd-name");
+    d3Name.value = "Attic";
+    d3Name.dispatchEvent(new Event("input"));
+    mustQuery<HTMLFormElement>(d3, "form").dispatchEvent(new Event("submit", { cancelable: true }));
+    d3.remove();
+    completeOkDef.resolve({ unit_key: "slave_4", slave: 4, name: "", reloading: true });
+
+    const d4 = mountDialog({
+      hass: makeMockHass({ callWS: callWS2 }),
+      entryId: null,
+      pairing: makeGatewayPairingPayload({ status: "awaiting_completion", slave: 4 }),
+      open: true,
+    });
+    await d4.updateComplete;
+    mustQuery<HTMLButtonElement>(d4, ".mv-pd-actions .mv-btn-secondary.is-danger").click();
+    d4.remove();
+    undoOkDef.resolve({ slave: 4, removed_from_ha: false, reloading: false });
+
+    // Connected complete with empty server name falls back to cleaned input name, with entryId=null.
+    const d5 = mountDialog({
+      hass: makeMockHass({
+        callWS: mockCallWS(async () => ({
+          unit_key: "slave_4",
+          slave: 4,
+          name: "",
+          reloading: false,
+        })),
+      }),
+      entryId: null,
+      pairing: makeGatewayPairingPayload({ status: "awaiting_completion", slave: 4 }),
+      open: true,
+    });
+    const d5Completed = captureEvents<PairingCompletedEventDetail>(d5, "mv-pairing-completed");
+    await d5.updateComplete;
+    const d5Name = mustQuery<HTMLInputElement>(d5, "#mv-pd-name");
+    d5Name.value = "Kitchen";
+    d5Name.dispatchEvent(new Event("input"));
+    mustQuery<HTMLFormElement>(d5, "form").dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => {
+      expect(d5Completed.events).toEqual([
+        { unitKey: "slave_4", slave: 4, name: "Kitchen", reloading: false },
+      ]);
+    });
+    d5.remove();
+  });
+});

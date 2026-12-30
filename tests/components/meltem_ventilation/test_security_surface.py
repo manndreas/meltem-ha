@@ -75,9 +75,11 @@ from custom_components.meltem_ventilation.frontend.const import (
     SIGNAL_FRONTEND_UPDATE,
     WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
     WS_TYPE_CANCEL_SELF_TEST,
+    WS_TYPE_CANCEL_UNIT_PAIRING,
     WS_TYPE_CLEAR_SCHEDULE,
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CLIMATE_MATRIX,
+    WS_TYPE_COMPLETE_UNIT_PAIRING,
     WS_TYPE_COPY_DEVICE_SETTINGS,
     WS_TYPE_COPY_SCHEDULE,
     WS_TYPE_CROSS_VENTILATION,
@@ -86,11 +88,13 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_DEVICE_CONFIG_HUB,
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
+    WS_TYPE_REBOOT_GATEWAY,
     WS_TYPE_REFRESH_SCHEDULE,
     WS_TYPE_ROOM_OVERVIEW,
     WS_TYPE_SAVE_SCHEDULE_POINT,
     WS_TYPE_SET_UNIT_SETTINGS,
     WS_TYPE_START_SELF_TEST,
+    WS_TYPE_START_UNIT_PAIRING,
     WS_TYPE_SUBSCRIBE_DEVICE_CONFIG_HUB,
     WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
     WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
@@ -99,7 +103,9 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE,
     WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
     WS_TYPE_SYNC_DEVICE_SETTINGS,
+    WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS,
     WS_TYPE_SYSTEM_HEALTH,
+    WS_TYPE_UNBIND_UNIT,
     WS_TYPE_UNIT_SCHEDULE,
     WS_TYPE_UNIT_SETTINGS,
 )
@@ -405,7 +411,7 @@ class TestWebSocketSecuritySurface:
         register_ws_commands(hass)
         ws_handlers = hass.data[WS_DOMAIN]
         meltem_cmds = {cmd for cmd in ws_handlers if cmd.startswith(f"{DOMAIN}/")}
-        assert len(meltem_cmds) == 32
+        assert len(meltem_cmds) == 38
 
         # Every command rejects oversized strings and ASCII control characters in all string fields.
         for cmd in meltem_cmds:
@@ -653,7 +659,9 @@ class TestWebSocketSecuritySurface:
         )
         assert room_conn.events[-1][1]["write_status_detail"] is not None
         assert health_conn.events[-1][1]["issue_report_url"] is not None
+        assert health_conn.events[-1][1]["can_manage_gateway"] is True
         assert health_conn.events[-1][1]["self_test"] is not None
+        assert health_conn.events[-1][1]["pairing"] is not None
         assert health_conn.events[-1][1]["units"][0]["last_room_error"] is not None
         assert any(
             g["last_error"] is not None
@@ -670,7 +678,9 @@ class TestWebSocketSecuritySurface:
         assert revoked_health["integration_url"] is None
         assert revoked_health["repairs_url"] is None
         assert revoked_health["issue_report_url"] is None
+        assert revoked_health["can_manage_gateway"] is False
         assert revoked_health["self_test"] is None
+        assert revoked_health["pairing"] is None
         assert revoked_health["gateway"]["device_url"] is None
         assert revoked_health["gateway"]["last_job_error"] is None
         assert revoked_health["cumulative"]["reset_button_entity_id"] is None
@@ -748,7 +758,10 @@ class TestWebSocketSecuritySurface:
                 assert payload["can_manage"] is False
             if cmd == WS_TYPE_SYSTEM_HEALTH:
                 assert payload["issue_report_url"] is None
+                assert payload["can_manage_gateway"] is False
                 assert payload["self_test"] is None
+                assert payload["pairing"] is None
+                assert "gateway_mac" not in payload["gateway"]
             serialized = json.dumps(payload, cls=ExtendedJSONEncoder)
             assert "usb-secret-bridge" not in serialized, cmd
             assert "R00BEEF" not in serialized, cmd
@@ -785,6 +798,12 @@ class TestWebSocketSecuritySurface:
             (WS_TYPE_DELETE_SCHEDULE_POINT, {"unit": "slave_2", "slot": 0}),
             (WS_TYPE_CLEAR_SCHEDULE, {"unit": "slave_2"}),
             (WS_TYPE_COPY_SCHEDULE, {"source_unit": "slave_2", "target_units": ["slave_3"]}),
+            (WS_TYPE_START_UNIT_PAIRING, {"mode": "broadcast"}),
+            (WS_TYPE_CANCEL_UNIT_PAIRING, {}),
+            (WS_TYPE_COMPLETE_UNIT_PAIRING, {"name": "Office", "profile": "ii_plain"}),
+            (WS_TYPE_UNBIND_UNIT, {"slave": 2, "remove_from_ha": False}),
+            (WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS, {}),
+            (WS_TYPE_REBOOT_GATEWAY, {}),
         )
 
         for cmd_type, payload in mutation_cases:
@@ -899,6 +918,64 @@ class TestWebSocketSecuritySurface:
         assert admin_conn.results[-1] == (7, {"cancelled": True})
         assert runner._cancel_event.is_set() is True
         await runner.async_shutdown()
+
+    async def test_gateway_pairing_ws_never_echoes_secret_codes_or_leaks_mac(
+        self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        attach_loaded_entry(
+            hass,
+            rooms=[living],
+            states={"slave_2": RoomState(supply_air_flow=30, extract_air_flow=30)},
+        )
+        register_ws_commands(hass)
+        start_handler, start_schema = hass.data[WS_DOMAIN][WS_TYPE_START_UNIT_PAIRING]
+        admin_conn = FakeWsConnection(is_admin=True)
+        secret_code = "SECRET_RCODE_XYZ999"
+        gateway_qr = "BRDG-02EM23?PSECRET123"
+        with caplog.at_level(logging.DEBUG):
+            start_handler(
+                hass,
+                admin_conn,
+                start_schema(
+                    {
+                        "id": 1,
+                        "type": WS_TYPE_START_UNIT_PAIRING,
+                        "mode": "p2p",
+                        "pairing_code": secret_code,
+                    }
+                ),
+            )
+            start_handler(
+                hass,
+                admin_conn,
+                start_schema(
+                    {
+                        "id": 2,
+                        "type": WS_TYPE_START_UNIT_PAIRING,
+                        "mode": "p2p",
+                        "pairing_code": gateway_qr,
+                    }
+                ),
+            )
+            await hass.async_block_till_done()
+
+        assert len(admin_conn.errors) == 2
+        for _msg_id, code, message in admin_conn.errors:
+            assert code == "invalid_input"
+            assert secret_code not in message
+            assert gateway_qr not in message
+        assert secret_code not in caplog.text
+        assert gateway_qr not in caplog.text
+
+        # Admin SystemHealthPayload also never exposes forbidden secret keys or raw gateway MAC.
+        health_admin = ws_call(hass, WS_TYPE_SYSTEM_HEALTH, is_admin=True)
+        pairing = health_admin["pairing"]
+        assert pairing is not None
+        for forbidden in ("app_setup_code", "r_code", "qr_code", "binding_serial"):
+            assert forbidden not in pairing
+        assert "gateway_mac" not in health_admin["gateway"]
+        assert "mac" not in health_admin["gateway"]
 
     async def test_filter_maintenance_ws_commands_require_admin_and_fail_closed(
         self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
