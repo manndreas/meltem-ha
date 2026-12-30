@@ -47,10 +47,27 @@ from ..const import (
     REGISTER_PRESET_VALUE,
     REGISTER_RF_COMM_STATUS,
     REGISTER_RF_LAST_SEEN_AGE,
+    REGISTER_SCHEDULE_COMMAND,
+    REGISTER_SCHEDULE_HOUR,
+    REGISTER_SCHEDULE_MINUTE,
+    REGISTER_SCHEDULE_MODE,
+    REGISTER_SCHEDULE_RESULT,
+    REGISTER_SCHEDULE_SLOT,
+    REGISTER_SCHEDULE_STATUS,
+    REGISTER_SCHEDULE_VALUE_1,
+    REGISTER_SCHEDULE_VALUE_2,
+    REGISTER_SCHEDULE_WEEKDAY,
+    REGISTER_SCHEDULER_COMMAND,
     REGISTER_SCHEDULER_STATE,
     REGISTER_SUPPLY_AIR_FLOW,
     REGISTER_SUPPLY_AIR_TEMPERATURE,
     REGISTER_SUPPLY_MODE_STATUS,
+    REGISTER_TAG_VALUE_HIGH,
+    REGISTER_TAG_VALUE_LOW,
+    REGISTER_TAG_WRITE_ID,
+    REGISTER_TAG_WRITE_SUBINDEX,
+    REGISTER_TAG_WRITE_VALUE_HIGH,
+    REGISTER_TAG_WRITE_VALUE_LOW,
     REGISTER_VOC_EXTRACT_AIR,
     REGISTER_VOC_SUPPLY_AIR,
 )
@@ -67,9 +84,13 @@ __all__ = [
     "ModeStatus",
     "Register",
     "RfStatus",
+    "ScheduleControl",
+    "ScheduleSlot",
     "SignedRegister",
     "Status",
     "SupplyTemperature",
+    "TagValueBlock",
+    "TagWriteBlock",
     "Temperatures",
     "Uint32Register",
     "WritableRegister",
@@ -145,15 +166,20 @@ class Airflow(Component):
 
 
 class ModeBlock(Component):
-    """Write-side mode, airflow targets, and intensive shadow registers."""
+    """Write-side mode, airflow targets, intensive shadow, and scheduler command registers."""
 
-    register_ranges = ((REGISTER_MODE, REGISTER_PRESET_VALUE),)
+    # Register 41125 is unwritable (0x02), so 41126 sits in its own range.
+    register_ranges = (
+        (REGISTER_MODE, REGISTER_PRESET_VALUE),
+        (REGISTER_SCHEDULER_COMMAND, REGISTER_SCHEDULER_COMMAND),
+    )
 
     mode = raw_register(REGISTER_MODE, writable=True)
     current_level = raw_register(REGISTER_CURRENT_LEVEL, writable=True)
     extract_target_level = raw_register(REGISTER_EXTRACT_AIR_TARGET_LEVEL, writable=True)
     preset_mode = raw_register(REGISTER_PRESET_MODE, writable=True)
     preset_value = raw_register(REGISTER_PRESET_VALUE, writable=True)
+    scheduler_command = raw_register(REGISTER_SCHEDULER_COMMAND, writable=True)
 
 
 class ModeStatus(Component):
@@ -252,3 +278,52 @@ class ControlSettings(Component):
     co2_starting_point = raw_register(REGISTER_CO2_STARTING_POINT, writable=True)
     co2_min_level = raw_register(REGISTER_CO2_MIN_LEVEL, writable=True)
     co2_max_level = raw_register(REGISTER_CO2_MAX_LEVEL, writable=True)
+
+
+class TagValueBlock(Component):
+    """Read-only low-word-first unsigned 32-bit value of the selected tag (``40901..40902``)."""
+
+    register_ranges = ((REGISTER_TAG_VALUE_LOW, REGISTER_TAG_VALUE_HIGH),)
+
+    value = _uint32(REGISTER_TAG_VALUE_LOW)
+
+
+class TagWriteBlock(Component):
+    """Write-only staging registers for persistent device settings (``40949..40952``)."""
+
+    register_ranges = ((REGISTER_TAG_WRITE_ID, REGISTER_TAG_WRITE_VALUE_HIGH),)
+
+    tag_id = raw_register(REGISTER_TAG_WRITE_ID, writable=True)
+    subindex = raw_register(REGISTER_TAG_WRITE_SUBINDEX, writable=True)
+    value_low = raw_register(REGISTER_TAG_WRITE_VALUE_LOW, writable=True)
+    value_high = raw_register(REGISTER_TAG_WRITE_VALUE_HIGH, writable=True)
+
+
+class ScheduleControl(Component):
+    """Weekly schedule command, execution status, and result registers (``49000..49002``).
+
+    Kept strictly separate from ``ScheduleSlot`` because ``49003..49010`` are unmapped.
+    """
+
+    register_ranges = ((REGISTER_SCHEDULE_COMMAND, REGISTER_SCHEDULE_RESULT),)
+
+    command = raw_register(REGISTER_SCHEDULE_COMMAND, writable=True)
+    status = raw_register(REGISTER_SCHEDULE_STATUS)
+    result = raw_register(REGISTER_SCHEDULE_RESULT)
+
+
+class ScheduleSlot(Component):
+    """Weekly schedule switchpoint slot registers (``49011..49017``).
+
+    Kept strictly separate from ``ScheduleControl`` because ``49003..49010`` are unmapped.
+    """
+
+    register_ranges = ((REGISTER_SCHEDULE_SLOT, REGISTER_SCHEDULE_VALUE_2),)
+
+    slot = raw_register(REGISTER_SCHEDULE_SLOT, writable=True)
+    weekday = raw_register(REGISTER_SCHEDULE_WEEKDAY, writable=True)
+    hour = raw_register(REGISTER_SCHEDULE_HOUR, writable=True)
+    minute = raw_register(REGISTER_SCHEDULE_MINUTE, writable=True)
+    mode = raw_register(REGISTER_SCHEDULE_MODE, writable=True)
+    value_1 = raw_register(REGISTER_SCHEDULE_VALUE_1, writable=True)
+    value_2 = raw_register(REGISTER_SCHEDULE_VALUE_2, writable=True)

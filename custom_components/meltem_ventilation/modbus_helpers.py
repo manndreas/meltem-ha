@@ -25,6 +25,9 @@ from types import MappingProxyType
 from typing import Final, cast
 
 from modbus_connection import (
+    AcknowledgeError,
+    IllegalDataAddressError,
+    IllegalDataValueError,
     ModbusConnectionError,
     ModbusError,
     ModbusProtocolError,
@@ -60,6 +63,8 @@ __all__ = [
     "MeltemConnectionError",
     "MeltemModbusError",
     "MeltemReadQuarantinedError",
+    "MeltemSettingBusyError",
+    "MeltemUnsupportedSettingError",
     "async_sleep",
     "derive_balanced_airflow",
     "detect_slave_details",
@@ -75,6 +80,7 @@ __all__ = [
     "resolve_preferred_port_path",
     "supported_entity_keys_for_profile",
     "translate_modbus_error",
+    "translate_setting_modbus_error",
 ]
 
 _LOGGER = logging.getLogger(__name__)
@@ -102,6 +108,14 @@ class MeltemReadQuarantinedError(MeltemModbusError):
     """Raised when a read is skipped because an earlier read is still quarantined."""
 
 
+class MeltemUnsupportedSettingError(MeltemModbusError):
+    """Raised when a unit permanently rejects a setting register or tag (0x02/0x03)."""
+
+
+class MeltemSettingBusyError(MeltemModbusError):
+    """Raised when a unit reports a transient busy/acknowledge status (0x05)."""
+
+
 def is_connection_error(err: ModbusError, unit: ModbusUnit | None) -> bool:
     """Return whether ``err`` means the gateway link failed or could not open."""
 
@@ -124,6 +138,29 @@ def translate_modbus_error(
         return MeltemReadQuarantinedError(quarantined_message or str(err))
     if is_connection_error(err, unit):
         return MeltemConnectionError(connection_message or str(err))
+    return MeltemModbusError(modbus_message or str(err))
+
+
+def translate_setting_modbus_error(
+    err: ModbusError,
+    unit: ModbusUnit | None,
+    *,
+    quarantined_message: str | None = None,
+    connection_message: str | None = None,
+    unsupported_message: str | None = None,
+    busy_message: str | None = None,
+    modbus_message: str | None = None,
+) -> MeltemModbusError:
+    """Map one ``ModbusError`` from a tag or schedule operation to a typed error."""
+
+    if isinstance(err, ReadQuarantinedError):
+        return MeltemReadQuarantinedError(quarantined_message or str(err))
+    if is_connection_error(err, unit):
+        return MeltemConnectionError(connection_message or str(err))
+    if isinstance(err, (IllegalDataAddressError, IllegalDataValueError)):
+        return MeltemUnsupportedSettingError(unsupported_message or str(err))
+    if isinstance(err, AcknowledgeError):
+        return MeltemSettingBusyError(busy_message or str(err))
     return MeltemModbusError(modbus_message or str(err))
 
 

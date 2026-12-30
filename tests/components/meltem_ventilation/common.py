@@ -29,6 +29,7 @@ from custom_components.meltem_ventilation.modbus_helpers import (
 from custom_components.meltem_ventilation.models import (
     EMPTY_ROOM_STATE,
     CoordinatorClient,
+    DeviceSettingValue,
     GatewayRfStatistics,
     ReadHealth,
     ReadJobOutcome,
@@ -36,6 +37,7 @@ from custom_components.meltem_ventilation.models import (
     RoomConfig,
     RoomRead,
     RoomState,
+    ScheduleSwitchPoint,
     UnitProbeResult,
 )
 from custom_components.meltem_ventilation.overlay import OptimisticOverlay
@@ -359,8 +361,14 @@ class FakeCoordinatorClient:
         return False
 
     async def write_level(
-        self, room: RoomConfig, level: int, *, clear_intensive: bool = False
+        self,
+        room: RoomConfig,
+        level: int,
+        *,
+        clear_intensive: bool = False,
+        clear_stale_scheduler: bool = False,
     ) -> None:
+        del clear_stale_scheduler
         self._require_writes()
         self.write_level_calls.append((room.key, level))
         self.clear_intensive_flags.append(clear_intensive)
@@ -372,7 +380,9 @@ class FakeCoordinatorClient:
         extract_level: int,
         *,
         clear_intensive: bool = False,
+        clear_stale_scheduler: bool = False,
     ) -> None:
+        del clear_stale_scheduler
         self._require_writes()
         self.write_unbalanced_calls.append((room.key, supply_level, extract_level))
         self.clear_intensive_flags.append(clear_intensive)
@@ -385,26 +395,102 @@ class FakeCoordinatorClient:
         extract_level: int,
         *,
         clear_intensive: bool = False,
+        clear_stale_scheduler: bool = False,
     ) -> None:
+        del clear_stale_scheduler
         self._require_writes()
         self.write_operating_mode_calls.append((room.key, operation_mode))
         self.clear_intensive_flags.append(clear_intensive)
 
-    async def write_preset_mode(self, room: RoomConfig, preset_mode: str) -> None:
+    async def write_preset_mode(
+        self,
+        room: RoomConfig,
+        preset_mode: str,
+        *,
+        clear_stale_scheduler: bool = False,
+    ) -> None:
+        del clear_stale_scheduler
         self._require_writes()
         self.write_preset_mode_calls.append((room.key, preset_mode))
 
     async def clear_intensive(
-        self, room: RoomConfig, *, base_state: RoomState | None = None
+        self,
+        room: RoomConfig,
+        *,
+        base_state: RoomState | None = None,
+        clear_stale_scheduler: bool = False,
     ) -> None:
+        del clear_stale_scheduler
         self._require_writes()
         self.clear_intensive_calls.append(room.key)
         self.clear_intensive_base_states.append(base_state)
+
+    async def write_time_program(
+        self,
+        room: RoomConfig,
+        enabled: bool,
+        *,
+        clear_stale_intensive: bool = False,
+    ) -> None:
+        del room, enabled, clear_stale_intensive
+        self._require_writes()
 
     async def write_control_setting(self, room: RoomConfig, setting_key: str, value: int) -> int:
         self._require_writes()
         self.write_control_setting_calls.append((room.key, setting_key, value))
         return normalize_control_setting(setting_key, value)
+
+    def staged_tag_id(self, slave: int) -> int | None:
+        del slave
+        return None
+
+    async def read_device_setting(self, room: RoomConfig, tag_id: int) -> DeviceSettingValue:
+        del room, tag_id
+        raise AssertionError("Device setting reads are disabled in these tests")
+
+    async def write_device_setting(
+        self, room: RoomConfig, tag_id: int, value: DeviceSettingValue
+    ) -> DeviceSettingValue:
+        del room, tag_id
+        self._require_writes()
+        return value
+
+    async def read_schedule_slot(self, room: RoomConfig, slot: int) -> ScheduleSwitchPoint | None:
+        del room, slot
+        raise AssertionError("Schedule reads are disabled in these tests")
+
+    async def read_schedule(self, room: RoomConfig) -> list[ScheduleSwitchPoint]:
+        del room
+        raise AssertionError("Schedule reads are disabled in these tests")
+
+    async def add_schedule_point(self, room: RoomConfig, point: ScheduleSwitchPoint) -> None:
+        del room, point
+        self._require_writes()
+
+    async def edit_schedule_point(
+        self,
+        room: RoomConfig,
+        slot: int,
+        point: ScheduleSwitchPoint,
+        *,
+        expected_timestamp: tuple[int, int, int] | None = None,
+    ) -> None:
+        del room, slot, point, expected_timestamp
+        self._require_writes()
+
+    async def delete_schedule_point(
+        self,
+        room: RoomConfig,
+        slot: int,
+        *,
+        expected_timestamp: tuple[int, int, int] | None = None,
+    ) -> None:
+        del room, slot, expected_timestamp
+        self._require_writes()
+
+    async def clear_schedule(self, room: RoomConfig) -> None:
+        del room
+        self._require_writes()
 
     def update_request_rate(self, max_requests_per_second: float) -> None:
         self.max_requests_per_second = max_requests_per_second
