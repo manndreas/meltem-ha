@@ -12,12 +12,14 @@ links to it.
 
 Topics:
 
+- [Quick-reference register map](#quick-reference-register-map)
 - [Gateway and request pacing](#gateway-and-request-pacing)
 - [Identity and readable registers](#identity-and-readable-registers)
 - [Temperature register quirk](#temperature-register-quirk)
 - [Operating mode and set registers](#operating-mode-and-set-registers)
 - [Target readback and measured airflow](#target-readback-and-measured-airflow)
 - [Reverse-engineered app preset behavior](#reverse-engineered-app-preset-behavior)
+- [Live hardware acceptance on 2026-12-30](#live-hardware-acceptance-on-2026-12-30)
 - [Unit and link lifecycle](#unit-and-link-lifecycle)
 
 Manufacturer facts have moved to [reference/](reference/README.md):
@@ -30,6 +32,25 @@ Manufacturer facts have moved to [reference/](reference/README.md):
   [reference/functions.md](reference/functions.md)
 - persistent device parameters (LOW / MEDIUM / HIGH, intensive, ...):
   [reference/device-parameters.md](reference/device-parameters.md)
+
+## Quick-reference register map
+
+Compact summary of all holding registers (`FC 0x03` / `FC 0x06`) used across
+the `M-WRG-GW` gateway (Modbus address `1`) and paired `M-WRG-II` / `M-WRG-S`
+units (addresses `2..16`). All 32-bit integers and IEEE-754 floats are
+low-word-first (`word_order="little"`).
+
+| Scope / Family | Registers | Access | Format & Meaning |
+| --- | --- | --- | --- |
+| **Gateway identity & clock** (`slave 1`) | `41012..41014`, `41015..41016`, `41019..41020` | R | MAC (`3×u16`), UTC epoch (`u32`, `0`/`0xFFFFFFFF` unset), uptime seconds (`u32`). **Never read/write `41030..41098`** (cloud credential/URL). |
+| **Gateway RF & discovery** (`slave 1`) | `42100..42105`, `43901`, `43902..43917` | R | RF messages (`u16` current/prev hr), RF load % (`f32` current/prev hr), paired node count, ordered slave addresses. |
+| **Unit identity & RF health** | `40000..40004`, `40011`, `40021`, `40100..40104`, `40109` | R | App setup code (`u32`), product ID (`u32`, `116852` `M-WRG-II`), software version, product name, bridge RF age (`s`, `> 600` stale), RF comm-loss (`1` after `1800 s`), fault/value-error flags, RSSI (`i16`). |
+| **Tag protocol (`409xx`)** | `40911` (W), `40901..40902` (R), `40949..40952` (W), `40954` (R) | W / R | Persistent NVM settings (30 allowlisted user tags, [ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync)): write `40911 = tag` → wait `0.30 s` → read `40901..40902` (`u32`, cold `0x05`); write `[tag, 0, lo, hi]` to `40949..40952` → wait `0.50 s` → expect `40954 == 2` (cold `0x05`) + readback. |
+| **Sensors, airflow & counters** | `41000..41013`, `41016..41018`, `41020..41021`, `41027`, `41030..41033` | R | Temperatures (`41000`/`41004` swapped on gateway), RH/CO₂/VOC (split reads on `-F`/`-FC`), error/filter/frost flags, extract & supply airflow (`m³/h`), filter days, device & fan hours (`u32`). |
+| **Mode status & scheduler state** | `41100..41102`, `41103..41105`, `41106` | R | Active mode/supply/extract (`41100..41102`), temporary override (`41103..41105`), and scheduler state `41106`: **`0`** = off/empty, **`1`** = active, **`2`** = temporary manual override while armed, **`3`** = saved-in-NVM but disabled after `41126 = 3` (`time_program_active = state in {1, 2, 4}`). |
+| **Mode set & sticky latches** | `41120..41122`, `41123..41124`, `41126`, `41132` (W) | W / R* | Base mode/targets (`41120..41122`, incl. app programs `3/231` Interval, `2/224` Temp, `3/226` Night), intensive shadow latch (`41123..41124`), scheduler command sticky latch **`41126`** (`0` = clear, `1` = enable, `3` = disable), `41132 = 0` APPLY commit. **`41125` is unmapped (`0x02`)**; set registers return `0x05` until written in the current session. |
+| **Manufacturer config** | `42000..42005`, `42007..42009` | R/W | Humidity (`42000..42002`) & CO₂ (`42003..42005`) control curves; 230 V external input level/on-delay/run-on (`42007..42009`). |
+| **Weekly schedule CRUD (`490xx`)** | `49000` (R/W), `49001..49002` (R), `49011..49017` (R/W) | R/W / R | Split blocks (**`49003..49010` is an unmapped `0x02` hole**): `49000` command (`0` = `READ`, `1` = `EDIT`, `2` = `DELETE`, `3` = `DELETEALL`, `4` = `ADD`), `49001` status (`3` = finished), `49002` result (`0` = OK, `1` = empty), `49011..49017` `[slot(0..41), day(0=Mon..6=Sun), hour, min, mode, val1, val2]` ([ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save)). |
 
 ## Gateway and request pacing
 
@@ -1677,6 +1698,40 @@ Service, calibration, boot, RF-disable, and factory-reset tags remain strictly
 off-limits. Full details and raw trace:
 [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md) and
 [tags-409xx-w9-hw1-programs.txt](measurements/2026-12-29/tags-409xx-w9-hw1-programs.txt).
+
+## Live hardware acceptance on 2026-12-30
+
+End-to-end live hardware acceptance ran on `2026-12-30` against a USB
+`M-WRG-GW` (`/dev/cu.usbmodem*`) connected to all six `M-WRG-II` (`ii_plain`)
+units on Modbus slaves `2..7`:
+
+- **Tier-1 & Tier-2 sync + airflow-poll coexistence:**
+  - **Tier-1** (`Tags 11..15`, `30` tag reads + `36` interleaved full-house
+    airflow polls): completed in **`37.0 s`** with **`0` errors** and **`0`
+    airflow-poll regressions**.
+  - **Tier-2 + full schedule read** across all 6 units (`138/138` allowlisted
+    `ii_plain` tags = `23/23` per unit, `0` unsupported tags, `49` existing
+    real switchpoints decoded across 4 units, `72` total interleaved airflow
+    polls): completed in **`145.9 s`** with **`0` errors** and **`0`
+    airflow-poll regressions**.
+- **Live tag write, readback & restore (Slave 4):**
+  - Numeric (`Tag 13` `keypad_low_airflow`: `10 -> 20 -> 10`), duration
+    (`Tag 12` `intensive_duration`: `15 -> 30 -> 15`), and boolean (`Tag 10`
+    `standby_close_flaps`: `True -> False -> True`) all passed independent
+    readback verification and were cleanly restored to baseline.
+- **Live weekly schedule CRUD & `41126`/`41106` lifecycle (Slave 4, `183`
+  requests, `0` errors):**
+  - `ADD` × 2 out of chronological order confirmed firmware auto-sorting.
+  - `EDIT` with a timestamp change verified the `DELETE + ADD` path.
+  - `41126 = 1` armed the schedule (`41106 = 1`, `time_program_active = True`).
+  - Normal mode commit with `clear_stale_scheduler=True` (`41126 = 0`) defeated
+    the sticky latch (`41106 = 2` temporary manual override,
+    `time_program_active = True`).
+  - `41126 = 3` disarmed the schedule (`41106 = 3` — saved in NVM but disabled,
+    decoded as `time_program_active = False`).
+  - `DELETE` slot `0` confirmed dense slot auto-compaction.
+  - `DELETEALL` (`49000 = 3`) emptied the schedule and returned `41106` to `0`,
+    and the unit was cleanly restored to baseline.
 
 ## Unit and link lifecycle
 

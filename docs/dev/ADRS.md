@@ -18,10 +18,12 @@ graduate any lasting architectural rationale here before retiring the plan.
 | [ADR-3](#adr-3-thin-js-and-fat-python-frontend-with-typed-websocket-contracts-and-lazy-chunks) | Thin-JS / Fat-Python Frontend & Lazy Chunks | Zero-Modbus-I/O WS builders, generated TS contracts & i18n, code-split chunks, zero private `<ha-*>` |
 | [ADR-4](#adr-4-material-3-tonal-surfaces-borderless-primitives-and-forced-colors-accessibility) | Material 3 Tonal Surfaces & Forced Colors | Theme-derived tonal ramp, HA radii, `36 px` icon badges, WCAG 2.2 AA, centralized Forced Colors |
 | [ADR-5](#adr-5-interactive-controls-waapi-motion-and-architectural-house-flow) | Controls, WAAPI Motion & House Flow | Unified room header/mode menu, borderless slider + `Linked` chip, WAAPI motion, 5-pill house row |
-| [ADR-6](#adr-6-three-tab-and-two-subview-dashboard-architecture-and-deferred-settings-view) | Dashboard IA & Deferred Settings View | 3-tab + 2-subview macro-architecture; defer Settings tab until 2–3 dashboard-editable features ship |
+| [ADR-6](#adr-6-three-tab-dashboard-architecture-and-system-device-config-subview) | Dashboard IA & Device-Config Subview | 3 top-level tabs (`Overview`, `Climate`/`History`, `System`), all-profile Room detail, `System` → `device-config` sibling subview, 11 lazy cards |
 | [ADR-7](#adr-7-top-layer-popover-api-for-inter-card-tooltips) | Top-Layer Popover Tooltips | Render `<mv-tooltip>` via `popover="manual"` to prevent Sections-grid inter-card clipping |
 | [ADR-8](#adr-8-repo-local-pure-stdlib-tooling-core-with-deterministic-drift-check) | Repo-Local Pure-Stdlib Tooling Core | Converged `Spec`-driven stdlib `tools/` + drift check instead of external package/Copier/reusable release |
 | [ADR-9](#adr-9-scoped-frontend-custom-elements-and-three-tier-cross-repo-parity) | Scoped Frontend Elements & 3-Tier Parity | `<mv-*>`/`--mv-*` scoping, byte-identical headless controllers, prefix-normalized M3 `tokens.ts` |
+| [ADR-10](#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync) | Persistent Tag Allowlist & 2-Tier Sync | Compile-time 30-tag allowlist, separate `DeviceConfigStore`, zero Recorder attrs, Tier-1/Tier-2 paced trickle |
+| [ADR-11](#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save) | Schedule CRUD, `41126` Latch & Native Save | `490xx` split CRUD + `DELETE+ADD`, `41126` sticky-latch clearing, `41106` states `0/1/2/3`, imperial-safe WS save |
 
 ---
 
@@ -72,7 +74,7 @@ graduate any lasting architectural rationale here before retiring the plan.
 
 ### ADR-3: Thin-JS and Fat-Python Frontend with Typed WebSocket Contracts and Lazy Chunks
 
-- **Context:** The built-in sidebar dashboard and 9 custom cards must operate
+- **Context:** The built-in sidebar dashboard and 11 custom cards must operate
   100% locally with zero extra Modbus traffic, full bilingual (`en` / `de`)
   parity, standalone Lovelace composability, and minimal maintenance risk
   across Home Assistant frontend releases.
@@ -125,13 +127,16 @@ graduate any lasting architectural rationale here before retiring the plan.
   left sensor-mode exits hard to discover on touch/compact screens, jumped
   rotation phase whenever fan speeds changed, hardcoded dark hex colors in the
   house graphic, and allowed redundant or unsafe 868.3 MHz bulk writes.
-- **Decision:** Standardize the 9 cards around these durable interaction rules:
+- **Decision:** Standardize the 11 cards around these durable interaction rules:
   - **Unified room header & mode menu:** circular `36 px` fan icon badge
     honoring `--state-fan-active-color` via WCAG-mixed tokens, clickable title
     and inline chevron (with `dispatchMoreInfo()` fallback on standalone
-    dashboards), top-right Power button, and an interactive accessible Mode
-    dropdown chip (`MV_MENU_STYLES`, plain display chip on base units, removing
-    the redundant bottom sensor row).
+    dashboards), top-right Power button, a compact header weekly-schedule
+    toggle chip (`full`/`compact` layouts), and an interactive accessible Mode
+    dropdown chip (`MV_MENU_STYLES`) across all profiles (adding local app
+    programs `Interval`, `Night ventilation`, and — on humidity profiles —
+    `Temperature program` alongside sensor modes, plus two-line quick-mode
+    preset pills showing live synced `m³/h` targets).
   - **Borderless M3 slider & explicit coupling:** `<mv-airflow-slider>` uses an
     inside-track `4 px` vertical indicator (`min-width: 16 px` fill floor for
     small non-zero values, muted `>= 3:1` indicator at `0`), `showTicks = false`
@@ -163,30 +168,43 @@ graduate any lasting architectural rationale here before retiring the plan.
   write confirmation, consistent mobile/touch ergonomics, and fewer unnecessary
   or partially applied 868.3 MHz radio writes.
 
-### ADR-6: Three-Tab and Two-Subview Dashboard Architecture and Deferred Settings View
+### ADR-6: Three-Tab Dashboard Architecture and System Device-Config Subview
 
 - **Context:** Multi-unit installations need whole-house control, climate
-  comparison, and filter/Modbus diagnostics without overflowing `360 px` mobile
-  tab bars or duplicating Home Assistant's native integration configuration
-  flows.
-- **Decision:** Keep the 3-tab (`Overview`, `Climate` / `History`, `System`) +
-  2-subview (`Cross-ventilation` with `back_path: overview`, `Room` detail with
-  dynamic browser history back) macro-architecture: 2×2 room grids for 4 units,
-  `meltem-climate-matrix-card` from `>= 2` climate units (omitting the
-  redundant wall of full HRV cards at `>= 4` climate units), mobile room
-  ordering placing live telemetry ahead of `meltem-unit-settings-card`, and
-  Home Assistant's 24 h `logbook` below Filters and System Health. Defer a
-  dedicated **Settings** dashboard view
-  ([IDEAS.md #5](./IDEAS.md#5-dedicated-settings-dashboard-view-for-dashboard-and-device-settings)):
-  integration options (`options_flow.py`), gateway/unit setup, and rescans
-  remain in native Home Assistant flows, and per-room curves stay beside live
-  room telemetry. Re-evaluate only as a subview under **System** (never a 4th
-  top-level tab) once at least 2–3 concrete dashboard-editable features ship
-  (e.g., server-side presets/favorites/away editor, safety guards and external
-  sensor bindings, editable weekly schedules, or heating-cost inputs).
-- **Consequences:** Prevents mobile tab clipping at `360 px`, avoids an empty
-  settings tab on base-unit installations, and preserves one authoritative
-  configuration path for gateway-sensitive options.
+  comparison, filter/Modbus diagnostics, and local device-setting / weekly
+  schedule management without overflowing `360 px` mobile tab bars, nesting
+  Shadow-DOM `<ha-card>` elements, or duplicating Home Assistant's native
+  integration configuration flows.
+- **Decision:** Preserve the **3 top-level tabs** (`Overview`, `Climate` /
+  `History`, `System`) across **11 lazy-loaded custom cards** and expand the
+  subview hierarchy to three subviews:
+  1. **Cross-ventilation** (`cross-ventilation`, `back_path: overview`,
+     `>= 2` units).
+  2. **Room detail** (`room-<unit-slug>`, `>= 2` units, or directly on
+     `Overview` for single-unit setups): emits `meltem-room-card`,
+     `meltem-heat-recovery-card` (climate profiles), `meltem-climate-chart-card`,
+     `meltem-unit-settings-card`, and `meltem-schedule-card` across **all
+     profiles** (live telemetry ahead of settings and schedule on mobile).
+  3. **Device Settings & Schedules** (`device-config`, `subview: true`,
+     `back_path: maintenance`, emitted under `System` whenever `len(rooms) >= 1`
+     so single-unit installs never receive a dead navigation link): composed as
+     **3 event-coordinated sibling sections** (`max_columns: 2`) with **zero
+     nested `<ha-card>`s** — full-width `meltem-device-config-hub-card`
+     (`column_span: 2`) above side-by-side `meltem-unit-settings-card`
+     (`column_span: 1`, `sync_selected_unit: true`) and `meltem-schedule-card`
+     (`column_span: 1`, `sync_selected_unit: true`), coordinated atomically via
+     two-phase cancelable `DEVICE_CONFIG_SELECT_UNIT_EVENT`
+     (`checkOnly` probe → commit) with unsaved-draft cancellation protection.
+  Keep 2×2 room grids for 4 units, `meltem-climate-matrix-card` from `>= 2`
+  climate units (omitting the redundant HRV card wall at `>= 4` climate units),
+  and Home Assistant's 24 h `logbook` below Filters and System Health.
+  Integration options (`options_flow.py`), gateway/unit setup, and rescans
+  remain exclusively in native Home Assistant flows.
+- **Consequences:** Prevents mobile tab clipping at `360 px`, avoids double
+  Forced-Colors borders and crushed mobile widths from nested cards, ensures
+  every unit profile has full local settings and schedule editors both inline
+  and house-wide, and keeps gateway-sensitive options on one authoritative
+  native HA path.
 
 ### ADR-7: Top-Layer Popover API for Inter-Card Tooltips
 
@@ -264,3 +282,104 @@ graduate any lasting architectural rationale here before retiring the plan.
   when both integrations run in the same Home Assistant instance, keeps release
   cycles independent, preserves static CSS parity enforcement, and allows
   contrast/accessibility fixes to propagate cleanly between both repositories.
+
+---
+
+## Local Device Configuration & Weekly Schedules (ADR-10 – ADR-11)
+
+### ADR-10: Strict Persistent Device-Settings Tag Allowlist, Separate Config Store, and Two-Tier Paced Sync
+
+- **Context:** Meltem `M-WRG-GW` units persist 27 user-facing app parameters
+  plus 3 hardware-verified Summer-Night ventilation parameters (`58`, `60`,
+  `61`) behind a shared tag selector (`40911` → `40901..40902` read,
+  `40949..40952` → `40954` write). The same tag namespace contains dangerous
+  service, calibration, frost-tuning, RF-binding, boot, and factory-reset tags.
+  Meanwhile, exposing 20–30 enabled-by-default configuration entities per unit
+  across 6–16 units risks saturating the 868.3 MHz gateway bus, bloating the
+  Home Assistant Recorder database, or falsely marking powered-off units
+  available at boot if cached NVM values were placed in `RoomState`.
+- **Decision:**
+  - **Strict compile-time allowlist & profile gate:** Enforce
+    `is_strict_int(tag_id)` (rejecting `bool`), `tag_id in ALLOWED_USER_TAG_IDS`
+    (the 30 verified user tags only), and `room.profile in spec.profiles` on
+    every read and write in both `device_settings.py` and `modbus_client.py`,
+    keeping raw `40911`/`40949..40952` components private inside
+    `MeltemRoomDevice`. Use the nominal `0..100` airflow scale across all
+    profiles (`step = 1` on `II_PROFILES`, `step = 10` on `S_PROFILES`),
+    profile-gate temperature-program tags (`65/81/82`) to `HUMIDITY_PROFILES`
+    and Tag `58` to `II_PROFILES`, and normalize `0.5 °C` tags (`81`/`82`) via
+    deterministic half-up `°C × 2` integer math.
+  - **Separate persistent store & Recorder hygiene:** Persist cached tag
+    values, sync timestamps, and schedules exclusively in `DeviceConfigStore`
+    (`meltem_ventilation_device_config_<entry_id>`, owned by
+    `coordinator.device_config`), strictly outside `RoomState._ROOM_VALUE_FIELDS`
+    and `READ_GROUP_ENTITY_KEYS` (confirming tag writes via
+    `DEVICE_SETTING_WRITE_PREFIX`). Emit **zero `extra_state_attributes`** on
+    `MeltemDeviceSettingNumber` and `MeltemDeviceSettingSwitch` entities,
+    surfacing sync metadata solely via WebSocket payloads and diagnostics.
+  - **Two-tier paced background sync:** Chain `coordinator._device_config`
+    into `coordinator/polling.py:schedule_next_tick` under the shared gateway
+    lock and pre-selector quarantine checks: **Tier 1** (`Tags 11..15`,
+    keypad/intensive) runs after `startup_jobs` finish; **Tier 2** (remaining
+    tags + schedule slots) trickles at most 1 tag or 1 schedule slot per idle
+    tick (`DEVICE_CONFIG_TRICKLE_GAP_SECONDS = 2.0 s`) with a bounded 16-unit
+    anti-starvation floor, cross-tick `_partial_schedule` buffering,
+    `synced_at + 6 h` restart preservation, per-room `0x02`/`0x03`
+    unsupported-tag marking, and exponential `0x05` per-`(slave, tag)` backoff.
+- **Consequences:** All 20–30 persistent settings per unit are immediately
+  usable in automations and the dashboard with zero Recorder attribute bloat,
+  zero false boot availability on offline units, zero exposure of service tags,
+  and verified coexistence with 10 s airflow polling (live acceptance on
+  2026-12-30 across 6 `M-WRG-II` units: Tier-1 `30` tag reads + `36`
+  interleaved airflow polls in `37.0 s`; Tier-2 + schedule `138/138` tags +
+  `49` switchpoints + `72` interleaved airflow polls in `145.9 s`; `0` errors
+  and `0` airflow-poll regressions).
+
+### ADR-11: Local On-Device Weekly Schedule CRUD, `41126` Sticky-Latch Handling, and Canonical Native-Unit Settings Save
+
+- **Context:** Local weekly schedules use split holding-register blocks
+  (`49000..49002` and `49011..49017`, separated by an unmapped `49003..49010`
+  `0x02` hole) plus scheduler control register `41126` (separated from
+  `41120..41124` by unmapped `41125`) and status register `41106`. Live
+  hardware testing proved that `41126` is a sticky latch (identical in class
+  to `HW-1`'s `41123`/`41124`), that `ADD` auto-sorts and `DELETE` compacts
+  slots densely, and that writing raw `°C`/`m³/h` tag numbers through HA's
+  generic `number.set_value` service can silently corrupt NVM values on
+  imperial (`°F` / `CFM`) Home Assistant instances.
+- **Decision:**
+  - **Split-block schedule CRUD & slot safety:** Read/write `49000..49002` and
+    `49011..49017` as two distinct components. Before any `EDIT` or `DELETE`,
+    run a 1-slot `READ` verifying `(day_of_week, hour, minute)` matches
+    `expected_day/hour/minute`; use in-place `EDIT` (`49000 = 1`) only when the
+    timestamp is unchanged and **`DELETE + ADD`** whenever the timestamp moves
+    so firmware auto-sorting preserves chronological order. Automatically
+    disarm (`41126 = 3`) when `clear_schedule` (`DELETEALL`, `49000 = 3`) or
+    deleting the final switchpoint runs while armed. Guard multi-step schedule
+    mutations and bulk copies with a per-room `schedule_lock` outside
+    `_gateway_lock`, yielding `_gateway_lock` per step and skipping identical
+    targets.
+  - **`41126` sticky-latch clearing & `41106` decoding:** Keep `41125` out of
+    `ModeBlock` (`((41120, 41124), (41126, 41126))`), track
+    `runtime.scheduler_register_set`, and send `41126 = 0`
+    (`clear_stale_scheduler=True`) on normal non-schedule mode commits whenever
+    `scheduler_register_set` or `time_program_active` is true — allowing manual
+    overrides to transition `41106: 1 -> 2` cleanly instead of being clobbered.
+    Decode `41106` states (`0` = off/empty, `1` = active, `2` = temporary
+    manual override while armed, `3` = saved-in-NVM but disabled after
+    `41126 = 3`) as `time_program_active = state in {1, 2, 4}`, and register
+    `"time_program"` in `_FLOW_CONTROL_WRITES` (never `BASE_MODE_WRITES`) with
+    its own `time_program_overlay`.
+  - **Canonical native-unit settings save:** Route frontend unit-settings saves
+    through the admin-only `meltem_ventilation/set_unit_settings` WebSocket
+    command accepting canonical native values (`°C`, `m³/h`, `min`, `ppm`,
+    `bool`) with server-side dependency ordering (`two_sensor_voc_enabled`,
+    `min`/`max` curve and temperature pairs) and `device_class=None` on raw
+    `°C`/`m³/h` tag `NumberEntity` instances so HA imperial unit conversions
+    cannot corrupt device NVM.
+- **Consequences:** Weekly schedules stay index-safe across concurrent edits
+  and auto-compaction, manual commands reliably override an armed schedule
+  without getting clobbered, and imperial HA users can edit all device settings
+  without silent `°F`/`CFM` corruption (live acceptance on 2026-12-30 on
+  Slave 4: `183` schedule/latch requests with `0` errors across `ADD`,
+  timestamp-moving `EDIT`, `41126 = 1/0/3`, `DELETE`, `DELETEALL`, and restore,
+  plus live numeric/duration/boolean tag write/readback/restore).

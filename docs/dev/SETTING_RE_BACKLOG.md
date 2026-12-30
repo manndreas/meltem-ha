@@ -79,14 +79,16 @@ What is not yet justified:
 - assuming that app-visible settings map cleanly onto one flat range of simple
   holding registers
 
-Current project decision as of `2026-12-29`:
+Current project decision as of `2026-12-30`:
 
-- **BREAKTHROUGH — Local Modbus RTU access to BOTH the parameter tag protocol
-  and the weekly schedule protocol is confirmed on real hardware (`M-WRG-II`,
-  software `2326` and `2584`) using standard `FC 0x06` + `FC 0x03` only (no
-  `FC 0x10`, no cloud dependency)!**
+- **IMPLEMENTED & LIVE-VERIFIED — Full local Modbus RTU support for all 27
+  official user-facing app tags, the 3 hardware-verified Summer-Night
+  ventilation tags (`58`, `60`, `61`), local app programs (`interval`,
+  `temperature_program`, `night_ventilation`), and full weekly schedule CRUD
+  (`49000..49017` + `41126`/`41106`) has shipped and passed live hardware
+  acceptance across all 6 `M-WRG-II` units!**
 - With explicit user authorization for a scoped exception to the `40xxx` rule
-  on slave `3`, live tests established:
+  on slave `3`, live tests on `2026-12-29` established:
   - **Tag read (`40911` → `40901..40902`):** writing a tag number to `40911`
     via `FC 0x06` makes `40901..40902` (32-bit low-word-first) return the
     stored setting on **all 6 units** (including previously cold `0x05` units)
@@ -94,7 +96,8 @@ Current project decision as of `2026-12-29`:
     values). All **27/27 user-facing app tags** (intensive flow/duration `11..12`,
     keypad LOW/MED/HIGH & key 4 `13..15, 44..45`, cross-air `42..43, 46..47`,
     2-sensor VOC/CO2 `151..154`, standby `7..10`, filter buzzer `76`, interval
-    `66..69`, temperature program `65, 81, 82`) read cleanly with `41016 = 0`.
+    `66..69`, temperature program `65, 81, 82`) plus Summer-Night tags
+    (`58, 60, 61`) read cleanly with `41016 = 0`.
   - **Tag write (`40949..40952` → `40954`):** writing `[tag, 0, val_lo, val_hi]`
     via four individual `FC 0x06` writes persisted cleanly with `40954 = 2`,
     verified physically on slave `3` (`fw 2326`):
@@ -104,20 +107,32 @@ Current project decision as of `2026-12-29`:
     - Tag `13` (keypad LOW) `20 → 10 m³/h` physically lowered measured airflow
       from `[20, 20]` to `[10, 10]` within 2.5 s while staying in `[3, 228]`.
   - **Weekly schedule CRUD (`49000..49002`, `49011..49017`, `41126`):** all
-    four `49000` operations (`READ = 0`, `EDIT = 1`, `DELETE = 2`, `ADD = 4`)
-    plus schedule enable/disable (`41126 = 1/3` + `41132 = 0`) succeeded via
-    `FC 0x06` on slave `3` (`49001 = 3` finished, `49002 = 0` OK / `1` empty).
+    five `49000` operations (`READ = 0`, `EDIT = 1`, `DELETE = 2`,
+    `DELETEALL = 3`, `ADD = 4`) plus schedule enable/disable (`41126 = 1/3` +
+    `41132 = 0` and sticky-latch clearing `41126 = 0`) succeeded via `FC 0x06`
+    on slaves `3` and `4` (`49001 = 3` finished, `49002 = 0` OK / `1` empty).
+  - **2026-12-30 end-to-end acceptance across all 6 `M-WRG-II` units (slaves
+    `2..7`):** Tier-1 sync (`30` tag reads + `36` interleaved airflow polls)
+    finished in `37.0 s` (`0` errors); Tier-2 + full schedule sync (`138/138`
+    allowlisted `ii_plain` tags = `23/23` per unit, `0` unsupported, `49` real
+    switchpoints decoded across 4 units, `72` interleaved airflow polls)
+    finished in `145.9 s` (`0` errors); live numeric (`Tag 13`), duration
+    (`Tag 12`), and boolean (`Tag 10`) tag write/readback/restore and full
+    weekly schedule CRUD + `41126`/`41106` lifecycle (`183` requests, `0`
+    errors) all passed cleanly on Slave 4.
   - **Safety boundary:** service/calibration/NVM/factory-reset/RF-disable tags
-    remain **strictly forbidden** — any integration feature MUST enforce a
-    strict allowlist of verified user-facing tags only.
-- **Next step:** promoted out of exploratory RE into concrete product ideas
-  [IDEAS.md #36](IDEAS.md#36-full-local-device-settings-via-the-4091140949-tag-protocol)
+    remain **permanently forbidden** via the compile-time allowlist
+    `ALLOWED_USER_TAG_IDS` in `device_settings.py`
+    ([ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync)).
+- **Architecture & evidence:** see
+  [ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync),
+  [ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save),
+  [MELTEM.md](MELTEM.md#live-hardware-acceptance-on-2026-12-30), and raw
+  sanitized traces
+  [tags-409xx-w9-hw1-programs.txt](measurements/2026-12-29/tags-409xx-w9-hw1-programs.txt),
+  [schedule-490xx-crud-slave3.txt](measurements/2026-12-29/schedule-490xx-crud-slave3.txt),
   and
-  [IDEAS.md #37](IDEAS.md#37-local-app-programs-and-weekly-schedule-parity-41120--41126--490xx).
-  Raw sanitized traces:
-  [tags-409xx-w9-hw1-programs.txt](measurements/2026-12-29/tags-409xx-w9-hw1-programs.txt)
-  and
-  [schedule-490xx-crud-slave3.txt](measurements/2026-12-29/schedule-490xx-crud-slave3.txt).
+  [app-parity-phase0-slave4.txt](measurements/2026-12-30/app-parity-phase0-slave4.txt).
 
 ## Measurement log
 
@@ -663,13 +678,16 @@ Stop pursuing a family for now if:
 The point is to find a stable local write model, not to spend unlimited time
 on speculative search.
 
-Current status after the 2026-12-29 local tag & schedule breakthrough:
+Current status after the 2026-12-30 implementation and live hardware acceptance:
 
-- The local Modbus RTU write paths for both user-facing app settings
-  (`40911`/`40901..40902`/`40949..40952`/`40954`) and weekly schedules
-  (`49000..49002`/`49011..49017`/`41126`) are now proven on `M-WRG-II`
-  (`fw 2326` and `fw 2584`) using standard `FC 0x06` + `FC 0x03`.
+- All 27 official user-facing app tags plus the 3 Summer-Night tags
+  (`58`/`60`/`61`) and full weekly schedule CRUD
+  (`49000..49002`/`49011..49017`/`41126`/`41106`) are implemented and
+  live-verified on all 6 `M-WRG-II` units (`fw 2326` and `fw 2584`) using
+  standard `FC 0x06` + `FC 0x03`.
 - Remaining open RE scope is limited to `M-WRG-S` verification (hardware not on
-  hand) and keeping service/calibration tags strictly excluded. Productization
-  is tracked in [IDEAS.md #36](IDEAS.md#36-full-local-device-settings-via-the-4091140949-tag-protocol)
-  and [IDEAS.md #37](IDEAS.md#37-local-app-programs-and-weekly-schedule-parity-41120--41126--490xx).
+  hand) and keeping service/calibration tags strictly excluded. Architectural
+  decisions are documented in
+  [ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync)
+  and
+  [ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save).

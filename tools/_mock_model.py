@@ -334,6 +334,15 @@ class RegisterMapError(ValueError):
     """A register map file cannot be applied."""
 
 
+class ScheduleFileError(ValueError):
+    """A schedule seed file cannot be loaded or validated."""
+
+
+_SCHEDULE_POINT_KEYS: Final[frozenset[str]] = frozenset(
+    {"day_of_week", "hour", "minute", "mode", "supply_airflow", "extract_airflow"}
+)
+
+
 def _is_int(value: object) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
@@ -503,6 +512,99 @@ def load_register_map(path: str | Path) -> dict[str, object]:
         raise RegisterMapError(f"register map {path} must contain a JSON object")
     data: dict[str, object] = {str(key): value for key, value in raw.items()}
     return data
+
+
+def _parse_optional_schedule_airflow(
+    raw_value: object, *, field_name: str, unit_key: str, index: int
+) -> int | None:
+    if raw_value is None:
+        return None
+    if not _is_int(raw_value):
+        raise ScheduleFileError(
+            f"unit {unit_key} switchpoint {index}: {field_name!r} must be an integer or null"
+        )
+    return raw_value
+
+
+def _parse_schedule_point_dict(raw: object, *, unit_key: str, index: int) -> ScheduleSwitchPoint:
+    if not isinstance(raw, dict):
+        raise ScheduleFileError(f"unit {unit_key} switchpoint {index} must be a JSON object")
+    str_keys: dict[str, object] = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or key not in _SCHEDULE_POINT_KEYS:
+            raise ScheduleFileError(
+                f"unit {unit_key} switchpoint {index}: unsupported field {key!r}"
+            )
+        str_keys[key] = value
+    day_of_week = str_keys.get("day_of_week")
+    hour = str_keys.get("hour")
+    minute = str_keys.get("minute")
+    mode = str_keys.get("mode")
+    if not _is_int(day_of_week) or not 0 <= day_of_week <= 6:
+        raise ScheduleFileError(
+            f"unit {unit_key} switchpoint {index}: 'day_of_week' must be an integer between 0 and 6"
+        )
+    if not _is_int(hour) or not 0 <= hour <= 23:
+        raise ScheduleFileError(
+            f"unit {unit_key} switchpoint {index}: 'hour' must be an integer between 0 and 23"
+        )
+    if not _is_int(minute) or not 0 <= minute <= 59:
+        raise ScheduleFileError(
+            f"unit {unit_key} switchpoint {index}: 'minute' must be an integer between 0 and 59"
+        )
+    if not isinstance(mode, str) or not mode:
+        raise ScheduleFileError(
+            f"unit {unit_key} switchpoint {index}: 'mode' must be a non-empty string"
+        )
+    supply_airflow = _parse_optional_schedule_airflow(
+        str_keys.get("supply_airflow"),
+        field_name="supply_airflow",
+        unit_key=unit_key,
+        index=index,
+    )
+    extract_airflow = _parse_optional_schedule_airflow(
+        str_keys.get("extract_airflow"),
+        field_name="extract_airflow",
+        unit_key=unit_key,
+        index=index,
+    )
+    return ScheduleSwitchPoint(
+        slot=0,
+        day_of_week=day_of_week,
+        hour=hour,
+        minute=minute,
+        mode=mode,
+        supply_airflow=supply_airflow,
+        extract_airflow=extract_airflow,
+    )
+
+
+def load_schedule_file(path: str | Path) -> dict[int, tuple[ScheduleSwitchPoint, ...]]:
+    """Read a JSON weekly-schedule seed file mapping unit address strings to switchpoints."""
+
+    try:
+        raw: object = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as err:
+        raise ScheduleFileError(f"cannot read schedule file {path}: {err}") from err
+    if not isinstance(raw, dict):
+        raise ScheduleFileError(f"schedule file {path} must contain a JSON object")
+    schedules: dict[int, tuple[ScheduleSwitchPoint, ...]] = {}
+    for raw_key, raw_points in raw.items():
+        raw_address = _parse_ascii_uint(raw_key) if isinstance(raw_key, str) else None
+        if raw_address is None:
+            raise ScheduleFileError(f"invalid unit address key {raw_key!r}")
+        try:
+            address = validate_unit_address(raw_address)
+        except ValueError as err:
+            raise ScheduleFileError(f"unit {raw_key}: {err}") from err
+        if not isinstance(raw_points, list):
+            raise ScheduleFileError(f"unit {raw_key}: schedule must be a JSON array")
+        points = tuple(
+            _parse_schedule_point_dict(item, unit_key=raw_key, index=index)
+            for index, item in enumerate(raw_points)
+        )
+        schedules[address] = points
+    return schedules
 
 
 def _airflow(

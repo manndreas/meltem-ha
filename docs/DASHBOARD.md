@@ -18,18 +18,20 @@ The dashboard adapts automatically to your configured units and profiles:
 | --- | --- | --- | --- |
 | **Overview** *(DE: **Übersicht**)* | `overview` *(icon `mdi:home-outline`)* | Always | For `>= 2` units: whole-house balance, quick-preset, and **Auto** sensor-control cockpit (`meltem-house-control-card`, with a **Cross-ventilation ▾** pill/banner to saved favorites or the Studio) + responsive grid of directly operable `meltem-room-card` cards (2-column grid for 2 or 4 units so 4 rooms form a balanced 2×2 layout, 3-column grid for 3 or `>= 5` units; `compact` with calm `overview` KPIs, or `tile` layout automatically at `>= 7` units). For a single unit (`1` unit): renders the balanced 2-column room cockpit directly on Overview with no extra subview click. |
 | **Climate** *(or **History**; DE: **Klima** / **Verlauf**)* | `climate` | `>= 2` units | Full-width whole-house climate & temperature history chart (`meltem-climate-chart-card`, defaulting to `scope: house` whenever at least one climate unit is present), automatic compact room-comparison matrix (`meltem-climate-matrix-card`) from `>= 2` climate units, and 4-airstream HRV schematics (`meltem-heat-recovery-card`) in a 2- or 3-column grid for up to `3` climate units (omitted at `>= 4` climate units where the matrix already provides 1-tap drill-down to each room's HRV view). On plain-unit-only setups (`>= 2` units without humidity sensors), adapts to a **History** tab showing whole-house and per-unit airflow trends. |
-| **System** *(DE: **Wartung**)* | `maintenance` | Always | 2-column desktop layout pairing urgency-sorted filter countdown & opt-in operating hours (`meltem-filter-maintenance-card`) alongside gateway Modbus link telemetry, urgency-sorted auto-expanded per-unit read-group & write health, opt-in cumulative counters, and admin quick links (`meltem-system-health-card`), with the 24 h native HA system `logbook` full-width underneath so Filters and System Health always stay ahead of the logbook on mobile. |
+| **System** *(DE: **Wartung**)* | `maintenance` | Always | 2-column desktop layout pairing urgency-sorted filter countdown & opt-in operating hours (`meltem-filter-maintenance-card`) alongside gateway Modbus link telemetry, urgency-sorted auto-expanded per-unit read-group & write health, a direct link to **Device Settings & Schedules**, opt-in cumulative counters, and admin quick links (`meltem-system-health-card`), with the 24 h native HA system `logbook` full-width underneath so Filters and System Health always stay ahead of the logbook on mobile. |
+| **Device Settings & Schedules** *(subview)* | `device-config` *(`back_path: maintenance`)* | `>= 1` unit *(via System tab)* | 3 event-coordinated sibling sections (`max_columns: 2`, zero nested `<ha-card>`s): full-width comparison matrix (`meltem-device-config-hub-card`, `column_span: 2`) above side-by-side `meltem-unit-settings-card` and `meltem-schedule-card` (`sync_selected_unit: true`) synchronized via two-phase cancelable selection with unsaved-draft protection. |
 | **Cross-ventilation** *(subview)* | `cross-ventilation` *(`back_path: overview`)* | `>= 2` units *(via House card)* | Interactive Supply / Unchanged / Extract studio (`meltem-cross-ventilation-card`) with smart 1-click draft suggestions and saved browser favorites, paired beside a multi-room climate comparison chart (`meltem-climate-chart-card` with `default_house_temp_mode: "rooms"` on climate setups, or `scope: "house"` airflow on plain-unit setups). |
-| **Room detail** *(subview)* | `room-<unit-slug>` *(e.g. `room-slave-2`)* | Per configured unit *(when `>= 2` units)* | Balanced 2-column desktop grid (`[Room \| HRV]`, `[History \| Unit settings]`) ordered so live room telemetry (`meltem-room-card`, `meltem-heat-recovery-card`, `meltem-climate-chart-card`) always precedes sensor control curves (`meltem-unit-settings-card`) on mobile. Also works as a normal visible view when embedded standalone via `view: room`. |
+| **Room detail** *(subview)* | `room-<unit-slug>` *(e.g. `room-slave-2`)* | Per configured unit *(when `>= 2` units)* | Balanced 2-column desktop grid across **all profiles** (`meltem-room-card`, optional `meltem-heat-recovery-card`, `meltem-climate-chart-card`, `meltem-unit-settings-card`, and `meltem-schedule-card`) ordered so live room telemetry always precedes settings and schedules on mobile. Also works as a normal visible view when embedded standalone via `view: room`. |
 
 ## Four ways to use the Meltem frontend
 
 1. **Automatic sidebar dashboard:** Enabled by default at `/meltem-ventilation`.
 2. **Lovelace strategies:** Embed the full dashboard, a single view (`overview`,
-   `cross-ventilation`, `climate`, `maintenance`, or `room`), or a single
-   section (`house`, `room`, `cross_ventilation`, `hrv`, `climate_chart`,
-   `climate_matrix`, `unit_settings`, `filters`, or `system_health`) in any
-   existing dashboard:
+   `cross-ventilation`, `climate`, `maintenance`, `device-config`, or `room`),
+   or a single section (`house`, `room`, `cross_ventilation`, `hrv`,
+   `climate_chart`, `climate_matrix`, `unit_settings`, `schedule`,
+   `device_config_hub`, `filters`, or `system_health`) in any existing
+   dashboard:
 
    ```yaml
    # Example: embed the System tab as a view in another dashboard
@@ -38,7 +40,7 @@ The dashboard adapts automatically to your configured units and profiles:
      view: maintenance
    ```
 
-3. **Standalone custom cards:** Add any of the 9 built-in cards below via Home
+3. **Standalone custom cards:** Add any of the 11 built-in cards below via Home
    Assistant's visual Card Picker (`+ Add card`). Unit-scoped cards provide a
    native Home Assistant device picker filtered to your Meltem ventilation
    units (excluding the gateway).
@@ -53,13 +55,13 @@ The dashboard adapts automatically to your configured units and profiles:
    data:
      format: yaml # yaml | json
      language: en # optional: en | de (defaults to Home Assistant's language)
-     view: overview # optional: overview | cross-ventilation | climate | maintenance | room (omit for full dashboard)
+     view: overview # optional: overview | cross-ventilation | climate | maintenance | device-config | room (omit for full dashboard)
      # unit: slave_2 # optional with view: room (unit device picker in UI, or device ID / unit key / name)
    ```
 
 ## Built-in custom cards
 
-The integration registers 9 native-`m³/h` Lovelace cards in the Home Assistant
+The integration registers 11 native-`m³/h` Lovelace cards in the Home Assistant
 Card Picker (`+ Add card`). Unit-scoped cards accept either `unit` (device ID
 from the visual device picker, unit key, or device name) or `entity` (any
 entity belonging to that Meltem unit), and every card accepts an optional
@@ -74,18 +76,21 @@ for `M-WRG-II`) with a circular `36 px` tinted icon badge and smoothly ramped
 `--state-fan-active-color`, automatically paused when off-screen or in a
 background tab, and static under `prefers-reduced-motion`). The header combines
 the clickable room title + inline chevron (opening the room detail view or
-native `more-info`), a top-right Power button (with persistent power-on airflow
-memory), and — on sensor-capable units (`-F`, `-FC`, `O/VOC-AUL`) — an inline
-operating-mode dropdown chip (`Manual` / `Humidity` / `CO₂` / `Auto`) replacing
-the former bottom sensor row (rendered as a plain display chip on base units).
+native `more-info`), a compact weekly-schedule toggle chip (`full`/`compact`
+layouts, collapsing cleanly to an icon+dot toggle at narrow widths), a
+top-right Power button (with persistent power-on airflow memory), and an
+interactive operating-mode dropdown chip across **all** profiles (`Manual`,
+`Interval`, `Night ventilation`, plus `Humidity`, `CO₂`, `Auto`, and
+`Temperature program` on sensor-capable units).
 Below the rock-steady airflow headline sit borderless Material 3 supply and
 extract sliders (inside-track vertical indicator, floating drag-value preview,
 no right-side numbers or tick row by default, hatched auto-modulated styling,
 and measured-vs-target divergence readout across all layouts) paired with a
 labeled **Linked** / **Split** switch chip, frost-protection guard on split
 writes, one-tap balance equalization, atomic `meltem_ventilation.set_airflow`
-writes, quick modes (`Low`, `Medium`, `High`), intensive override, zero-shift
-inline write confirmation and retry feedback, alerts, and clickable
+writes, two-line quick-mode preset pills (`Low`, `Medium`, `High`, and
+`Intensive` showing live synced `m³/h` values and intensive duration),
+zero-shift inline write confirmation and retry feedback, alerts, and clickable
 climate/air-quality chips (including inline touch- and keyboard-visible
 extract-air dew point `DP` / `TP` alongside humidity, consistent humidity and
 concise **Mold risk** / **Schimmelrisiko** orientation highlighting across
@@ -309,22 +314,35 @@ room_navigation_enabled: false # set true automatically on the Meltem sidebar da
 
 ### `custom:meltem-unit-settings-card`
 
-Visualizes and safely edits a unit's humidity and CO₂ sensor-control curves
-(`40–80 %` / `500–1200 ppm` starting points and `10 %` min/max level steps)
-with a live measured value marker on each curve, live dirty-state updates and
-instant `min ≤ max` range validation while typing, and a batched **Save /
-Discard** bar that writes only modified settings sequentially in a safe order
-to avoid Modbus bus flooding (without immediate-write `more-info` bypass links
-on editable curve fields). Both curves start collapsed by default with
-at-a-glance trigger/level summaries, active-mode badges, and live values so
-room views stay calm day to day (set `default_expand_curves: true` to keep them
-expanded on dedicated settings dashboards). Includes a collapsible **230 V
-external input** section that stays strictly opt-in until you enable those
-entities on the Home Assistant device page — showing the concise header title
-**Sensor control** (DE: **Sensorregelung**) while the external input is
-disabled, and **Sensor control & input** once enabled. Automatically appears in
-room detail views for `-F`, `-FC`, `O/VOC-AUL`, and units with enabled
-external-input entities.
+Full local persistent device-settings editor rendered on **every** unit profile
+using **6 flat hairline-separated collapsible sections** directly on the card
+surface (zero box-in-box nesting; collapsed sections stay unmounted until
+opened, with live at-a-glance summary headers and a header **Expand / Collapse
+all** toggle):
+
+1. **Keypad & Intensive:** `Low` / `Medium` / `High` `<mv-airflow-slider>`
+   controls with fine `−`/`+` nudges, intensive airflow + duration stepper
+   (with quick-duration chips), and `M-WRG-II` Key 4 directional supply/extract
+   airflows.
+2. **App Programs:** **Interval**, **Temperature** (humidity profiles only,
+   with a `0–50 °C` visual temperature-window bar and `0.5 °C` steppers), and
+   **Summer-Night** parameters, each with a direct **Start** pill.
+3. **Cross-ventilation Defaults:** Hardware supply-only and extract-only
+   directional airflow targets.
+4. **Standby & Acoustics:** Standby pause/sample timers, sample airflow, and
+   flat **Close flaps in standby** / **Filter buzzer** switches.
+5. **Humidity / CO₂ Curves & 2-Sensor VOC** (`-F`, `-FC`, `O/VOC-AUL`): visual
+   control curves with live measured value markers plus `O/VOC-AUL` 2-sensor
+   VOC threshold, minimum supply airflow, and delay controls.
+6. **230 V External Input** (strictly opt-in once enabled on the unit device
+   page): level slider and switch-on / run-on delay steppers.
+
+Validates only dirty fields, saves via one ordered canonical native-unit admin
+WebSocket batch (`meltem_ventilation/set_unit_settings`, immune to HA imperial
+`°F`/`CFM` conversion), supports admin **Refresh** and sequential per-target
+room-to-room **Copy** with live progress and **Cancel**, and participates in
+`sync_selected_unit` sibling coordination on **System → Device Settings &
+Schedules** with unsaved-draft protection.
 
 ```yaml
 type: custom:meltem-unit-settings-card
@@ -333,6 +351,61 @@ show_header: true
 show_unit_badge: true # set false automatically in room detail subviews
 show_profile_badge: false # optional: true to display model/profile badge (default: false)
 default_expand_curves: false
+sync_selected_unit: false # set true automatically on System -> Device Settings & Schedules
+```
+
+### `custom:meltem-schedule-card`
+
+Unified **7-day 24 h weekly schedule editor** rendered on every room detail
+subview (all profiles) and on **System → Device Settings & Schedules**:
+
+- **24 h weekly timeline (`Mon–Sun`):** Pre-selects today (using Home
+  Assistant's server timezone), renders hatched overnight carry-over context
+  from the previous day, supports keyboard `tablist` / `tabpanel` navigation,
+  and exposes `.mv-sr-only` window summaries.
+- **Direct switchpoint CRUD (admin-only) & household toggle:** Household users
+  can toggle the unit's weekly schedule (`switch.<unit>_time_program`);
+  administrators can add, edit (multi-day add or single-slot edit with
+  `<mv-airflow-slider>` inputs and concurrency timestamp verification), delete,
+  clear all (2-step inline confirmation), refresh, or copy the schedule to
+  other profile-compatible rooms sequentially with progress and **Cancel**.
+- **Sibling coordination:** Supports `sync_selected_unit: true` with
+  unsaved-form cancellation protection when paired beside
+  `meltem-device-config-hub-card`.
+
+```yaml
+type: custom:meltem-schedule-card
+unit: slave_2
+show_header: true
+show_unit_badge: true # set false automatically in room detail subviews
+show_profile_badge: false
+sync_selected_unit: false # set true automatically on System -> Device Settings & Schedules
+```
+
+### `custom:meltem-device-config-hub-card`
+
+Whole-house comparison matrix for persistent device settings and weekly
+schedules (placed full-width atop **System → Device Settings & Schedules**, or
+standalone in the Card Picker):
+
+- **Cross-room comparison matrix:** Displays synced keypad presets, intensive
+  configuration, standby/buzzer flags, and weekly schedule status/point counts
+  for every unit, highlighting cross-room differences and transforming cleanly
+  into stacked unit cards below `580 px` container width.
+- **Atomic sibling coordination:** Clicking a unit row runs a two-phase
+  cancelable selection (`DEVICE_CONFIG_SELECT_UNIT_EVENT`) across sibling
+  `meltem-unit-settings-card` and `meltem-schedule-card` instances — prompting
+  with an inline *"Discard unsaved changes?"* bar if either editor has dirty
+  drafts, or falling back to room navigation / `more-info` when placed
+  standalone.
+- **House-wide admin actions:** One-tap **Sync all** plus sequential per-target
+  **Align to reference unit** (copying settings and/or schedules with live
+  progress and **Cancel**).
+
+```yaml
+type: custom:meltem-device-config-hub-card
+show_header: true
+room_navigation_enabled: false # set true automatically on the Meltem sidebar dashboard
 ```
 
 ### `custom:meltem-filter-maintenance-card`
@@ -415,6 +488,7 @@ type: custom:meltem-system-health-card
 show_header: true
 default_expand_diagnostics: false
 room_navigation_enabled: false # set true automatically on the Meltem sidebar dashboard
+device_config_path: device-config # optional link to Device Settings & Schedules subview
 show_support_links: true
 ```
 

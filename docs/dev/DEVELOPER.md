@@ -160,11 +160,14 @@ External-input configuration numbers (`42007..42009`, `number.py`) use
 independent single-register reads only while enabled and single-register FC06
 writes with post-write settle and readback confirmation, sharing the gateway
 lock and transport rate limit. At most one such room read is added per
-scheduler tick; disabled entities trigger none. Five integration service
+scheduler tick; disabled entities trigger none. Twelve integration service
 actions (`services.py`, `services.yaml`) are registered in `async_setup`:
 `set_airflow`, `set_cross_ventilation` (both writing explicit `m³/h` targets
 in one Mode-1/3/4 commit per unit via `coordinator.async_set_airflow`),
-`export_dashboard_config`, `run_self_test`, and `acknowledge_filter_check`.
+`export_dashboard_config`, `run_self_test`, `acknowledge_filter_check`,
+`sync_device_settings`, `copy_device_settings`, `get_schedule`,
+`set_schedule_point`, `delete_schedule_point`, `clear_schedule`, and
+`copy_schedule`.
 The CO2/VOC measurements use ppm and normal air-quality polling. Supply-air
 CO2 (`41012`) and extract-air VOC (`41008`) exist only on the VOC profile,
 where they are decoded from the `41006..41013` block it reads anyway; the
@@ -502,6 +505,11 @@ modules:
 | `levels.py` | supply/extract targets of a unit and their tolerances |
 | `overlay.py` | pending values shown until a readback confirms them |
 | `write_confirmation.py` | outcome of each write against its readback |
+| `device_settings.py` | compile-time 30-tag user allowlist (`ALLOWED_USER_TAG_IDS`), profile gating, scaling, and plausibility validation ([ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync)) |
+| `schedule.py` | weekly schedule `49011..49017` codec, profile/capacity/duplicate validators ([ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save)) |
+| `modbus_device_config.py` | wire-level tag read/write (`40911`/`40901..40902`/`40949..40952`/`40954`) and split-block schedule CRUD (`49000..49002`, `49011..49017`) |
+| `device_config_store.py` | persistent HA `Store` cache (`meltem_ventilation_device_config_<entry_id>`) kept strictly outside `RoomState` and `READ_GROUP_ENTITY_KEYS` |
+| `coordinator/device_config.py` | 2-tier low-priority background sync (chained into `coordinator/polling.py:schedule_next_tick` with 16-unit fairness floor and `6 h` restart preservation), per-room `schedule_lock`, and bus-safe bulk copy |
 
 Current design:
 
@@ -900,11 +908,23 @@ Decisions:
   unit or in the app stays visible.
 - Missing keypad LEDs for `Abluft` / `Zuluft` are not an integration defect;
   the Meltem app leaves them dark as well.
-- Settings the app stores on the unit (LOW / MED / HIGH airflows, intensive
-  airflow and duration, the supply-only / extract-only airflows of parameters
-  42..47) persist locally, but no register for them has been found. They are
-  not supported; the reverse engineering is parked, see
-  [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md).
+- Persistent device parameters stored on the unit (intensive airflow/duration
+  `11..12`, keypad `LOW`/`MED`/`HIGH` & Key 4 `13..15, 44..45`, hardware
+  cross-air defaults `42..43, 46..47`, standby & buzzer `7..10, 76`, interval
+  `66..69`, temperature program `65, 81, 82`, Summer-Night `58, 60, 61`, and
+  2-sensor VOC `151..154`) are read and written locally through the allowlisted
+  `40911`/`40901..40902`/`40949..40952`/`40954` tag protocol (`device_settings.py`,
+  `modbus_device_config.py`, `device_config_store.py`,
+  `coordinator/device_config.py`; see
+  [ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync)).
+  Service/calibration/RF-binding/factory-reset tags remain permanently
+  forbidden.
+- Local app programs (`interval` `3/231`, `temperature_program` `2/224`,
+  `night_ventilation` `3/226`) and on-device weekly schedules (`41126` sticky
+  latch + `41106` states `0/1/2/3` + split-block `49000..49002` /
+  `49011..49017` CRUD) are implemented in `mode_codec.py`, `schedule.py`,
+  `modbus_device_config.py`, and `coordinator/device_config.py` (see
+  [ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save)).
 - The values in Meltem's Modbus-KNX document describe KNX objects, not the
   holding registers of the USB gateway, and are not used.
 
@@ -1282,10 +1302,10 @@ requiring no external HACS frontend resources:
 
 - **Strict Modbus-bus protection:** Every WebSocket payload builder under
   `custom_components/meltem_ventilation/frontend/widgets.py`
-  (`widgets_overview.py`, `widgets_climate.py`, `widgets_maintenance.py`) and
-  every dashboard/export builder in
+  (`widgets_overview.py`, `widgets_climate.py`, `widgets_config.py`,
+  `widgets_maintenance.py`) and every dashboard/export builder in
   `custom_components/meltem_ventilation/frontend/dashboard.py` reads strictly
-  from in-memory coordinator state (`safe_data`, `rooms`,
+  from in-memory coordinator state (`safe_data`, `rooms`, `device_config`,
   `write_confirmations`, `transport_diagnostics()`, `cumulative_diagnostics`)
   and Home Assistant registries. Builders never issue Modbus requests and never
   enable disabled-by-default on-demand entities (`gateway_uptime`,
@@ -1294,45 +1314,58 @@ requiring no external HACS frontend resources:
   automatically only while the corresponding entity is enabled in Home
   Assistant.
 - **Permission boundaries & WebSocket surface:** `frontend/ws_api.py` registers
-  **20** `meltem_ventilation/*` WebSocket commands in total: **17** strictly
-  read-only commands (1 dashboard configuration command, 8 one-shot card
-  queries, and 8 push subscriptions) that perform zero Modbus I/O, plus **3**
-  admin-only control and maintenance commands
+  **32** `meltem_ventilation/*` WebSocket commands in total: **21** strictly
+  read-only commands (1 dashboard configuration command, 10 one-shot card
+  queries, and 10 push subscriptions) that perform zero Modbus I/O, plus **11**
+  admin-only control, configuration, and maintenance commands
   (`meltem_ventilation/start_self_test`, `meltem_ventilation/cancel_self_test`,
-  and `meltem_ventilation/acknowledge_filter_check`). All commands validate
-  bounded inputs, re-evaluate `connection.user.is_admin` on every build/push,
+  `meltem_ventilation/acknowledge_filter_check`,
+  `meltem_ventilation/set_unit_settings`,
+  `meltem_ventilation/sync_device_settings`,
+  `meltem_ventilation/copy_device_settings`,
+  `meltem_ventilation/refresh_schedule`,
+  `meltem_ventilation/save_schedule_point`,
+  `meltem_ventilation/delete_schedule_point`,
+  `meltem_ventilation/clear_schedule`, and
+  `meltem_ventilation/copy_schedule`). All commands validate bounded inputs
+  with `probatio`, re-evaluate `connection.user.is_admin` on every build/push,
   and suppress admin config URLs, raw error strings, and writable unit-setting
-  entity IDs for non-admins; backend writes to configuration numbers,
-  diagnostic counter resets, and dashboard config exports also enforce
-  `Unauthorized` for authenticated non-admin users (see
-  [SECURITY.md](../../SECURITY.md)).
+  entity IDs for non-admins; `set_unit_settings` writes canonical native values
+  (`°C`, `m³/h`, `min`, `ppm`, `bool`) to prevent HA imperial-unit conversion
+  corruption. Backend writes to configuration entities, diagnostic counter
+  resets, and dashboard config exports also enforce `Unauthorized` for
+  authenticated non-admin users (see [SECURITY.md](../../SECURITY.md)).
 - **Typed wire contracts & coalesced push updates:**
   `custom_components/meltem_ventilation/frontend/schemas.py` (`TypedDict`) is
   compiled into `frontend/src/generated/ws_types.ts` by
   `tools/generate_ws_types.py` (`make ws-types`).
   `custom_components/meltem_ventilation/frontend/subscriptions.py` coalesces
-  coordinator room, overlay, write-confirmation, and diagnostic signals over a
-  50 ms window, deduplicates semantic payloads with Blake2b (ignoring volatile
-  `server_now_utc`), and scopes pushes by update topic, config entry, and (for
-  single-room cards) unit key; static card labels live in per-card generated
-  TypeScript bundles rather than WebSocket payloads.
+  coordinator room, device-config, overlay, write-confirmation, and diagnostic
+  signals over a 50 ms window, deduplicates semantic payloads with Blake2b
+  (ignoring volatile `server_now_utc`), and scopes pushes by update topic,
+  config entry, and (for single-room cards) unit key; static card labels live
+  in per-card generated TypeScript bundles rather than WebSocket payloads.
 - **Code-splitting & Card Picker metadata:** `frontend/build.mjs` compiles
   TypeScript + Lit into a tiny uncached strategy/lazy-shell entry bundle
-  (`meltem-ventilation-strategy.js`, ~7.4 KB, loaded with
+  (`meltem-ventilation-strategy.js`, ~11.3 KB, loaded with
   `?v=<manifest.version>-<sha256>`)
   and content-hashed immutable chunks under
-  `custom_components/meltem_ventilation/frontend/bundle/chunks/` for all 9
+  `custom_components/meltem_ventilation/frontend/bundle/chunks/` for all **11**
   custom cards (`meltem-room-card`, `meltem-house-control-card`,
   `meltem-cross-ventilation-card`, `meltem-heat-recovery-card`,
   `meltem-climate-chart-card`, `meltem-climate-matrix-card`,
-  `meltem-unit-settings-card`, `meltem-filter-maintenance-card`,
-  `meltem-system-health-card`).
+  `meltem-unit-settings-card`, `meltem-schedule-card`,
+  `meltem-device-config-hub-card`, `meltem-filter-maintenance-card`,
+  `meltem-system-health-card`), with `frontend/src/cards/schedule/` and
+  `frontend/src/cards/device_config_hub/` implementing the unified 24 h
+  schedule editor and whole-house comparison hub.
 - **Live sidebar toggle & editable export:** `CONF_SHOW_SIDEBAR_DASHBOARD`
   (`options_flow.py`, default `True`) synchronizes the `/meltem-ventilation`
   panel live (`async_sync_sidebar_dashboard`) without triggering a config-entry
   reload or interrupting Modbus polling. `meltem_ventilation.export_dashboard_config`
   (`SupportsResponse.ONLY`) exports the generated dashboard or any single view
-  as editable YAML or JSON.
+  (`overview`, `cross-ventilation`, `climate`, `maintenance`, `device-config`,
+  or `room`) as editable YAML or JSON.
 - **Bilingual (`en` / `de`) parity & verification:** Integration translations
   (`strings.json`, `translations/{en,de}.json`) and card catalogs
   (`locale/{en,de}.json` → `frontend/src/generated/i18n/*.ts`) are kept in
@@ -1340,8 +1373,10 @@ requiring no external HACS frontend resources:
   (`make i18n-check`). Frontend checks (`make js-check` and `make test-browser`)
   run Biome, `tsc --noEmit`, esbuild, Vitest (per-file `>= 95 %` statements /
   `>= 88 %` branches, stricter `>= 96 %` / `>= 90 %` on shared and logic
-  modules), and real Chromium layout/overflow tests at `360px` and desktop
-  widths in Light and Dark themes. Visual and accessibility standards live in
+  modules), and real Chromium browser tests (including cross-card
+  `device-config` sibling coordination, dirty-draft cancellation, WCAG 2.2 AA
+  contrast, Forced Colors, RTL, and `320px`/`360px`/`1280px` reflow checks).
+  Visual and accessibility standards live in
   [UI_STYLE_GUIDE.md](UI_STYLE_GUIDE.md).
 
 ## USB discovery
