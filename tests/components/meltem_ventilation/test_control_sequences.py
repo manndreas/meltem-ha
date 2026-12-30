@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_DEVICE_ID, STATE_OFF, STATE_ON, Platform
+from homeassistant.const import ATTR_DEVICE_ID, STATE_OFF, STATE_ON, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
@@ -50,6 +50,10 @@ from custom_components.meltem_ventilation.const import (
 )
 from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.device import TransportPolicy
+from custom_components.meltem_ventilation.frontend._widget_common import unit_alerts
+from custom_components.meltem_ventilation.frontend.widgets_maintenance import (
+    build_system_health_response,
+)
 from custom_components.meltem_ventilation.gateway_connection import RtuTcpGatewayConnection
 from custom_components.meltem_ventilation.identifiers import (
     room_entity_unique_id,
@@ -69,7 +73,7 @@ from custom_components.meltem_ventilation.units import unit_subentry_data
 from tools._mock_model import IntensiveStatusEncoding
 from tools.mock_gateway import RtuTcpMockGateway
 
-from .common import refresh_room_after_write
+from .common import allow_next_read, refresh_room_after_write, skip_startup
 
 
 @pytest.fixture(autouse=True)
@@ -167,6 +171,15 @@ class _ControlHarness:
             room = self.coordinator.room_config(room_key)
             assert room is not None
             assert await refresh_room_after_write(self.coordinator, room)
+        await self.hass.async_block_till_done()
+
+    async def refresh_status(self, room_key: str) -> None:
+        coordinator = self.entry.runtime_data.coordinator
+        skip_startup(coordinator)
+        for job in coordinator.poll_jobs:
+            job.next_due = 0.0 if (job.room_key == room_key and job.key == "status") else 999_999.0
+        allow_next_read(coordinator)
+        await coordinator.async_refresh()
         await self.hass.async_block_till_done()
 
     async def set_intensive(self, room_key: str, *, active: bool) -> None:
@@ -1060,3 +1073,78 @@ async def test_app_programs_and_time_program_state_end_to_end(
             PRESET_MODE_CODE_NIGHT,
         ]
         assert MODE_TEMPERATURE_PROGRAM_VALUE == 224
+
+
+async def test_rf_comm_loss_and_early_stale_warning_end_to_end(
+    hass: HomeAssistant, socket_enabled: None
+) -> None:
+    """RF 40100 > 10 min flags Data health early; 40101 = 1 marks the room offline and recovers."""
+
+    async with _loaded_mock_system(hass, {2: "ii_plain"}) as harness:
+        # Step 1: Healthy default install (rf_comm_status & rf_last_seen_age_seconds disabled).
+        await harness.refresh_status("slave_2")
+        assert harness.coordinator.safe_data["slave_2"].rf_last_seen_age_seconds == 0
+        assert harness.coordinator.safe_data["slave_2"].rf_comm_status is False
+        assert harness.state(Platform.BINARY_SENSOR, "slave_2", "connectivity").state == STATE_ON
+        assert harness.state(Platform.BINARY_SENSOR, "slave_2", "data_health").state == STATE_OFF
+        assert harness.state(Platform.SENSOR, "slave_2", "supply_air_flow").state == "40"
+
+        # Step 2: 40100 crosses 10 min while 40101 is still 0 -> Data health warning, still online.
+        harness.gateway.model.set_rf_status(2, last_seen_age=630, comm_lost=False)
+        await harness.refresh_status("slave_2")
+        assert harness.state(Platform.BINARY_SENSOR, "slave_2", "connectivity").state == STATE_ON
+        assert harness.state(Platform.BINARY_SENSOR, "slave_2", "data_health").state == STATE_ON
+        assert harness.state(Platform.SENSOR, "slave_2", "supply_air_flow").state == "40"
+        room = harness.coordinator.room_config("slave_2")
+        assert room is not None
+        assert [a["code"] for a in unit_alerts(hass, harness.coordinator, room, "en")] == [
+            "unit_data_health"
+        ]
+
+        # Step 3: 40101 flips to 1 at 30 min -> room goes unavailable, unit_offline alert fires.
+        harness.gateway.model.set_rf_status(2, last_seen_age=1809, comm_lost=True)
+        await harness.refresh_status("slave_2")
+        assert harness.state(Platform.BINARY_SENSOR, "slave_2", "connectivity").state == STATE_OFF
+        assert (
+            harness.state(Platform.SENSOR, "slave_2", "supply_air_flow").state == STATE_UNAVAILABLE
+        )
+        assert harness.state(Platform.FAN, "slave_2", "supply_level").state == STATE_UNAVAILABLE
+        assert [a["code"] for a in unit_alerts(hass, harness.coordinator, room, "en")] == [
+            "unit_offline"
+        ]
+
+        # Enable rf_comm_status and rf_last_seen_age_seconds and reload: both stay available
+        # during the active RF outage instead of disappearing as unavailable.
+        registry = er.async_get(hass)
+        rf_comm_eid = harness.entity_id(Platform.BINARY_SENSOR, "slave_2", "rf_comm_status")
+        rf_age_eid = harness.entity_id(Platform.SENSOR, "slave_2", "rf_last_seen_age_seconds")
+        registry.async_update_entity(rf_comm_eid, disabled_by=None)
+        registry.async_update_entity(rf_age_eid, disabled_by=None)
+        assert await hass.config_entries.async_reload(harness.entry.entry_id)
+        await hass.async_block_till_done()
+        reloaded = harness.entry.runtime_data.coordinator
+        await harness.refresh_status("slave_2")
+        assert harness.state(Platform.BINARY_SENSOR, "slave_2", "connectivity").state == STATE_OFF
+        assert harness.state(Platform.BINARY_SENSOR, "slave_2", "rf_comm_status").state == STATE_ON
+        assert harness.state(Platform.SENSOR, "slave_2", "rf_last_seen_age_seconds").state == (
+            "1809"
+        )
+        health = build_system_health_response(hass)
+        assert health["units"][0]["available"] is False
+        assert health["units"][0]["rf_comm_status"] is True
+        assert health["units"][0]["rf_last_seen_age_seconds"] == 1809
+
+        # Step 4: Unit powers back on -> 40100 resets, 40101 clears -> full recovery.
+        harness.gateway.model.set_rf_status(2, last_seen_age=5, comm_lost=False)
+        await harness.refresh_status("slave_2")
+        reloaded_room = reloaded.room_config("slave_2")
+        assert reloaded_room is not None
+        assert await refresh_room_after_write(reloaded, reloaded_room)
+        await hass.async_block_till_done()
+        assert harness.state(Platform.BINARY_SENSOR, "slave_2", "connectivity").state == STATE_ON
+        assert harness.state(Platform.BINARY_SENSOR, "slave_2", "data_health").state == STATE_OFF
+        assert harness.state(Platform.BINARY_SENSOR, "slave_2", "rf_comm_status").state == STATE_OFF
+        assert harness.state(Platform.SENSOR, "slave_2", "rf_last_seen_age_seconds").state == "5"
+        assert harness.state(Platform.SENSOR, "slave_2", "supply_air_flow").state == "40"
+        assert harness.state(Platform.FAN, "slave_2", "supply_level").state == STATE_ON
+        assert unit_alerts(hass, reloaded, reloaded_room, "en") == []

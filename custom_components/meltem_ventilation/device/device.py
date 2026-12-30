@@ -23,8 +23,6 @@ from ..const import (
     REGISTER_HUMIDITY_SUPPLY_AIR,
     REGISTER_OPERATING_HOURS,
     REGISTER_PRODUCT_ID,
-    REGISTER_RF_COMM_STATUS,
-    REGISTER_RF_LAST_SEEN_AGE,
     REGISTER_RF_SIGNAL_STRENGTH,
     REGISTER_SOFTWARE_VERSION,
     REGISTER_VALUE_ERROR_STATUS,
@@ -42,6 +40,7 @@ from .components import (
     ModeBlock,
     ModeStatus,
     Register,
+    RfStatus,
     SignedRegister,
     Status,
     SupplyTemperature,
@@ -114,10 +113,9 @@ class MeltemRoomDevice(Device):
                     "humidity_max_level",
                 )
             )
-        self.rf_comm_status = Register(unit, base_offset=REGISTER_RF_COMM_STATUS)
+        self.rf_status = RfStatus(unit)
         self.device_fault = Register(unit, base_offset=REGISTER_DEVICE_FAULT)
         self.value_error_status = Register(unit, base_offset=REGISTER_VALUE_ERROR_STATUS)
-        self.rf_last_seen_age = Register(unit, base_offset=REGISTER_RF_LAST_SEEN_AGE)
         self.rf_signal_strength = SignedRegister(unit, base_offset=REGISTER_RF_SIGNAL_STRENGTH)
         self.mode = ModeBlock(unit)
         # Single-register read of the set-side balanced target, only used to

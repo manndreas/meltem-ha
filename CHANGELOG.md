@@ -140,12 +140,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   English/German labels, lowered the `set_cross_ventilation` default airflow
   from `50` to `30 m³/h`, and excluded the gateway device from filter
   automation pickers.
-- **Lower gateway traffic & database writes:** Stopped polling disabled-by-default
-  room diagnostic and operating-hours entities until enabled in Home Assistant
-  (saving ~30 requests/min and 12 requests/hr on a 6-unit installation),
-  eliminated redundant `data_health` recorder rows on routine healthy polls,
-  excluded volatile fan and gateway-transport attributes from the recorder, and
-  added a recorder footprint guide to [docs/DIAGNOSTICS.md](./docs/DIAGNOSTICS.md).
+- **Lower gateway traffic & database writes:** Stopped polling opt-in
+  disabled-by-default room diagnostic and operating-hours entities until
+  enabled in Home Assistant (saving ~18 requests/min and 12 requests/hr on a
+  6-unit installation while still reading the combined `40100..40101` RF link
+  health block once per minute), eliminated redundant `data_health` recorder
+  rows on routine healthy polls, excluded volatile fan and gateway-transport
+  attributes from the recorder, and added a recorder footprint guide to
+  [docs/DIAGNOSTICS.md](./docs/DIAGNOSTICS.md).
 - **Administrator permissions & security hardening:** Required Home Assistant
   administrator rights to change unit configuration settings, reset gateway
   diagnostic counters, run unit self-tests, or export dashboard configuration
@@ -174,6 +176,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Detecting powered-off or RF-silent units (`40100..40101`):** Polled the
+  gateway's combined RF link block (`40100..40101`) once per minute per unit so
+  a powered-off or out-of-range unit no longer appears healthy with frozen
+  cached readings: **Data health** warns after 10 minutes without radio contact
+  (`40100 > 600 s`), the unit's measurements and controls become unavailable
+  once the gateway reports RF communication loss after 30 minutes
+  (`40101 = 1`, matching the official Meltem app), flow polling slows down
+  until radio contact returns, and **RF communication status** stays available
+  during the outage so the cause remains visible.
 - **Stopping intensive ventilation reliably & external override handling:**
   Fixed stopping intensive ventilation failing with a mismatch ("expected off,
   unit reports on") after a gateway restart or when intensive was started from

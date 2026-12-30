@@ -2285,9 +2285,10 @@ expanded to `41100..41106` covering both `HW-13` and `TD-11` app programs /
 ## HW-14 — Detecting a silent unit through `40101`
 
 Priority: medium
-Status: in progress (H-14 measured on 2026-12-29/30: exact 1800 s threshold & instant power-on recovery proven; ready for Candidate B/C)
+Status: resolved (H-14 measured on 2026-12-29/30: exact 1800 s threshold & instant power-on recovery proven; Candidate B + C implemented via combined 40100..40101 read)
 Affected code: `coordinator` availability (`ROOM_SILENT_AFTER_SECONDS`),
-`read_health.py`, the `rf_comm_status` binary sensor
+`read_health.py`, `device/components.RfStatus`, `modbus_client.py`, the
+`rf_comm_status` binary sensor
 
 ### Observation (HW-14)
 
@@ -2369,9 +2370,23 @@ all six slaves every 30 s (slaves `3..7` served as a live control group):
   (`40/20 m³/h`) afterwards. Raw trace:
   [hw14-h14-poweroff-watch.txt](measurements/2026-12-29/hw14-h14-poweroff-watch.txt).
 
-**Decision:** Candidate **B** (or **C**, using `40100` for an earlier Data
-Health warning since healthy units stay ≤ 60 s) is fully backed by hardware
-data.
+**Decision (implemented):** **Candidate B + C** are implemented via a single
+2-register `RfStatus` block (`40100..40101`, polled once per 60 s in the
+`status` job with zero extra requests over `40101` alone):
+- `40101 = 1` (`rf_comm_status = True`, exact 30-minute firmware threshold)
+  marks the unit unavailable, logs once on transition and once on recovery,
+  stretches flow polling to `SILENT_ROOM_POLL_SECONDS`, and keeps
+  `rf_comm_status` itself available (`requires_room_available=False`) so the
+  cause stays visible.
+- `40100 > RF_LAST_SEEN_STALE_SECONDS` (`600 s` = 10 minutes — comfortably
+  above both active polling `<= 58 s` and completely unpolled idle keepalives
+  up to `408 s` observed during live verification) flags **Data health**
+  (`rf_last_seen` stale) 20 minutes earlier without adding recorder writes
+  during normal operation.
+- The `rf_last_seen` read group remains in `OPTIONAL_DIAGNOSTIC_READ_GROUPS`,
+  so an unsupported firmware refusing `40100..40101` backs off without
+  affecting `error_status` / `frost_protection_active` or falsely flagging
+  `data_health`.
 
 ---
 

@@ -72,6 +72,7 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[MeltemBinarySensorDescription, ...] = (
         device_class=BinarySensorDeviceClass.PROBLEM,
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
+        requires_room_available=False,
     ),
     MeltemBinarySensorDescription(
         key="device_fault",

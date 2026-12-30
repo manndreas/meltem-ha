@@ -72,10 +72,9 @@ _ROOM_AVAILABLE_KEYS = (
     "frost_protection_active",
     "filter_change_due",
     "dehumidification_possible",
-    "rf_comm_status",
     "time_program_active",
 )
-_BRIDGE_LOCAL_KEYS = ("device_fault", "value_error_status")
+_BRIDGE_LOCAL_KEYS = ("rf_comm_status", "device_fault", "value_error_status")
 
 
 def _entity(coordinator: MagicMock, key: str) -> MeltemBinarySensorEntity:
@@ -140,7 +139,7 @@ class TestBinarySensorEntityCreation:
                 BinarySensorDeviceClass.PROBLEM,
                 EntityCategory.DIAGNOSTIC,
                 False,
-                True,
+                False,
                 (),
             ),
             "device_fault": (
@@ -592,7 +591,7 @@ class TestBinarySensorIsOn:
             ("dehumidification_possible", "air_quality", False),
             ("dehumidification_possible", "temperature", False),
             ("dehumidification_possible", "flow", True),
-            ("rf_comm_status", "status", False),
+            ("rf_comm_status", "rf_last_seen", False),
             ("rf_comm_status", "device_fault", True),
             ("device_fault", "device_fault", False),
             ("device_fault", "status", True),

@@ -78,6 +78,8 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_PRESET_MODE,
     REGISTER_PRESET_VALUE,
     REGISTER_PRODUCT_ID,
+    REGISTER_RF_COMM_STATUS,
+    REGISTER_RF_LAST_SEEN_AGE,
     REGISTER_RF_SIGNAL_STRENGTH,
     REGISTER_SCHEDULER_STATE,
     REGISTER_SOFTWARE_VERSION,
@@ -760,6 +762,25 @@ class MockGatewayModel:
         if not _is_u16(state):
             raise ValueError("scheduler state must be between 0 and 65535")
         self._unit(address).registers[REGISTER_SCHEDULER_STATE] = state
+
+    def set_rf_status(
+        self,
+        address: int,
+        *,
+        last_seen_age: int | None = None,
+        comm_lost: bool | None = None,
+    ) -> None:
+        """Set the bridge-local RF last-seen age ``40100`` and loss flag ``40101``."""
+
+        device = self._unit(address)
+        if last_seen_age is not None:
+            if not _is_u16(last_seen_age):
+                raise ValueError("last_seen_age must be between 0 and 65535")
+            device.registers[REGISTER_RF_LAST_SEEN_AGE] = last_seen_age
+        if comm_lost is not None:
+            if not isinstance(comm_lost, bool):
+                raise ValueError("comm_lost must be a boolean")
+            device.registers[REGISTER_RF_COMM_STATUS] = int(comm_lost)
 
     def expire_intensive(self, address: int) -> None:
         """Emulate an intensive override timing out while 41123/41124 stay latched (HW-1).

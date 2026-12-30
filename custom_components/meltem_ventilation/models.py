@@ -434,7 +434,7 @@ class RefreshPlan:
         if self.refresh_airflow:
             groups.extend(("flow", "flow_control", "intensive"))
         if self.refresh_status:
-            groups.append("status")
+            groups.extend(("status", "rf_last_seen"))
         if self.refresh_temperatures:
             groups.append("temperature")
         if self.refresh_environment:
@@ -444,7 +444,7 @@ class RefreshPlan:
         if self.refresh_operating_hours:
             groups.extend(("hours", "fan_hours"))
         if self.refresh_rf_diagnostics:
-            groups.extend(("rf_last_seen", "rf_signal", "device_fault", "value_error"))
+            groups.extend(("rf_signal", "device_fault", "value_error"))
         if self.refresh_control_settings:
             groups.append("control_settings")
         return tuple(groups)

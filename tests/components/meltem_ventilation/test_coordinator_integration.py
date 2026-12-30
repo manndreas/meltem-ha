@@ -263,16 +263,15 @@ class TestReadOneJob:
     ) -> None:
         room = replace(ROOM_1, supported_entity_keys=frozenset({"rf_comm_status"}))
         async with real_client_coordinator(hass, room) as (coordinator, _, link, _):
-            coordinator.set_optional_room_entity_enabled(room.key, "rf_comm_status", True)
             unit = link.for_unit(room.slave)
-            unit.holding[REGISTER_RF_COMM_STATUS] = 0
+            unit.holding[REGISTER_RF_LAST_SEEN_AGE] = [12, 0]
             coordinator.data = {"unit_1": RoomState(target_level=20)}
             coordinator.room_runtime("unit_1").read_failures = 2
             skip_startup(coordinator)
 
             await _run_only_job_tick(coordinator, "status")
 
-            assert [event.address for event in unit.read_events] == [REGISTER_RF_COMM_STATUS]
+            assert [event.address for event in unit.read_events] == [REGISTER_RF_LAST_SEEN_AGE]
             assert coordinator.safe_data["unit_1"].rf_comm_status is False
             assert coordinator.room_runtime("unit_1").read_failures == 2
             assert coordinator.backoff_seconds is None
@@ -282,10 +281,9 @@ class TestReadOneJob:
         self, hass: HomeAssistant
     ) -> None:
         async with real_client_coordinator(hass, ROOM_1) as (coordinator, _, link, _):
-            coordinator.set_optional_room_entity_enabled("unit_1", "rf_comm_status", True)
             unit = link.for_unit(ROOM_1.slave)
             unit.fail_read(REGISTER_ERROR_STATUS, IllegalDataAddressError())
-            unit.holding[REGISTER_RF_COMM_STATUS] = 0
+            unit.holding[REGISTER_RF_LAST_SEEN_AGE] = [12, 0]
             coordinator.data = {"unit_1": RoomState(target_level=20)}
             skip_startup(coordinator)
 
@@ -305,7 +303,6 @@ class TestReadOneJob:
         _bind_modbus_clock(monkeypatch, clock)
         async with real_client_coordinator(hass, ROOM_1) as (coordinator, client, link, _):
             for key in (
-                "rf_last_seen_age_seconds",
                 "device_fault",
                 "value_error_status",
                 "rf_signal_strength",
@@ -314,7 +311,6 @@ class TestReadOneJob:
             unit = link.for_unit(ROOM_1.slave)
             unit.holding.update(
                 {
-                    REGISTER_RF_LAST_SEEN_AGE: [25],
                     REGISTER_DEVICE_FAULT: [0],
                     REGISTER_VALUE_ERROR_STATUS: [0],
                     REGISTER_RF_SIGNAL_STRENGTH: [65493],
@@ -331,7 +327,7 @@ class TestReadOneJob:
 
             await _run_only_job_tick(coordinator, "rf")
 
-            assert coordinator.safe_data["unit_1"].rf_last_seen_age_seconds == 25
+            assert coordinator.safe_data["unit_1"].device_fault is False
             assert coordinator.safe_data["unit_1"].rf_signal_strength == -43
             assert (
                 coordinator.room_runtime("unit_1").read_failures == ROOM_UNAVAILABLE_AFTER_FAILURES
@@ -413,7 +409,6 @@ class TestReadOneJob:
         refused_registers = (
             REGISTER_DEVICE_FAULT,
             REGISTER_VALUE_ERROR_STATUS,
-            REGISTER_RF_LAST_SEEN_AGE,
         )
         async with real_client_coordinator(hass, ROOM_1, ROOM_2) as (
             coordinator,
@@ -422,7 +417,6 @@ class TestReadOneJob:
             _,
         ):
             for key in (
-                "rf_last_seen_age_seconds",
                 "device_fault",
                 "value_error_status",
                 "rf_signal_strength",
@@ -447,7 +441,7 @@ class TestReadOneJob:
 
             await _poll_rf()
             first = coordinator.safe_data["unit_1"]
-            assert not first.read_health_for("rf_last_seen").last_error_timed_out
+            assert not first.read_health_for("device_fault").last_error_timed_out
             assert first.read_health_for("rf_signal").last_error_timed_out
             assert coordinator.room_runtime("unit_1").read_failures == 2
             # Bridge-local RF answers neither count as a unit answer nor end the streak.
@@ -459,7 +453,6 @@ class TestReadOneJob:
             first_reads = [event.address for event in unit.read_events]
             await _poll_rf()
             second = coordinator.safe_data["unit_1"]
-            assert second.read_health_for("rf_last_seen") == first.read_health_for("rf_last_seen")
             assert second.read_health_for("device_fault") == first.read_health_for("device_fault")
             assert second.read_health_for("value_error") == first.read_health_for("value_error")
             assert second.read_health_for("rf_signal").consecutive_failures == 1
@@ -482,7 +475,7 @@ class TestReadOneJob:
             clock.now += 60
             await _poll_rf()
             recovered = coordinator.safe_data["unit_1"]
-            for group in ("rf_last_seen", "rf_signal", "device_fault", "value_error"):
+            for group in ("rf_signal", "device_fault", "value_error"):
                 health = recovered.read_health_for(group)
                 assert health.consecutive_failures == 0, group
                 assert health.last_error is None, group

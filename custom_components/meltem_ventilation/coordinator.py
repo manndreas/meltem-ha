@@ -137,22 +137,12 @@ def _clear_optional_entity_field(state: RoomState, entity_key: str) -> RoomState
     """Clear one optional room entity's cached value on ``state`` if populated."""
 
     match entity_key:
-        case "rf_comm_status":
-            return (
-                replace(state, rf_comm_status=None) if state.rf_comm_status is not None else state
-            )
         case "device_fault":
             return replace(state, device_fault=None) if state.device_fault is not None else state
         case "value_error_status":
             return (
                 replace(state, value_error_status=None)
                 if state.value_error_status is not None
-                else state
-            )
-        case "rf_last_seen_age_seconds":
-            return (
-                replace(state, rf_last_seen_age_seconds=None)
-                if state.rf_last_seen_age_seconds is not None
                 else state
             )
         case "rf_signal_strength":
@@ -176,7 +166,7 @@ def _clear_optional_entity_field(state: RoomState, entity_key: str) -> RoomState
 # Bridge-local 401xx RF diagnostics answer from the gateway cache even while
 # the ventilation unit itself is powered off or out of RF range.
 _BRIDGE_LOCAL_READ_GROUPS: Final[frozenset[str]] = frozenset(
-    RefreshPlan.only(refresh_rf_diagnostics=True).read_groups()
+    ("rf_last_seen", *RefreshPlan.only(refresh_rf_diagnostics=True).read_groups())
 )
 
 
@@ -1247,12 +1237,15 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         state = self.safe_data.get(room_key)
         return state is not None and state.has_data
 
-    def _room_unavailable_reason(self, room_key: str) -> str | None:
+    def _room_unavailable_reason(
+        self, room_key: str, *, state: RoomState | None = None
+    ) -> str | None:
         """Return why a room is unavailable despite cached data, or ``None``.
 
         A single unanswered request only pauses reads of the unit; its cached
-        values stay valid, so availability waits for a run of failed jobs or a
-        long silence instead of flapping on one lost telegram.
+        values stay valid, so availability waits for a run of failed jobs, a
+        long silence, or the gateway's 30-minute RF communication-loss flag
+        (register ``40101 = 1``) instead of flapping on one lost telegram.
         """
 
         runtime = self._runtimes[room_key]
@@ -1261,6 +1254,9 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         silent_for = self.client.seconds_since_successful_read(runtime.room.slave)
         if silent_for is not None and silent_for > ROOM_SILENT_AFTER_SECONDS:
             return f"no successful read for more than {ROOM_SILENT_AFTER_SECONDS:.0f} seconds"
+        room_state = self.safe_data.get(room_key) if state is None else state
+        if room_state is not None and room_state.rf_comm_status is True:
+            return "RF communication lost (no radio frame received for 30 minutes)"
         return None
 
     def room_connectivity(self, room_key: str) -> bool | None:
@@ -1297,7 +1293,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         """
 
         runtime = self._runtimes[room_key]
-        reason = self._room_unavailable_reason(room_key)
+        reason = self._room_unavailable_reason(room_key, state=state)
         if reason is not None:
             if not runtime.unavailable_logged:
                 runtime.unavailable_logged = True
@@ -1416,7 +1412,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                     disabled_entities=self._disabled_optional_entities(room.key),
                 ),
                 was_silent=was_silent,
-                room_silent=self._room_silent(job.room_key),
+                room_silent=self._room_silent(job.room_key, state=updated_data.get(job.room_key)),
             )
 
             # _async_execute_job swallows transport errors to keep cached
@@ -1448,9 +1444,12 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             self._limit_next_update_to({job.room_key, *optional.room_keys})
             return updated_data
 
-    def _room_silent(self, room_key: str) -> bool:
-        """Return whether a unit has not answered any read for a long time."""
+    def _room_silent(self, room_key: str, *, state: RoomState | None = None) -> bool:
+        """Return whether a unit has not answered or lost RF contact for a long time."""
 
+        room_state = self.safe_data.get(room_key) if state is None else state
+        if room_state is not None and room_state.rf_comm_status is True:
+            return True
         room = self._rooms_by_key[room_key]
         silent_for = self.client.seconds_since_successful_read(room.slave)
         if silent_for is None:
@@ -1715,7 +1714,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             self._log_room_availability(room.key, refreshed_room, None)
             if (
                 was_silent
-                and not self._room_silent(room.key)
+                and not self._room_silent(room.key, state=refreshed_room)
                 and self._scheduler.restore_room_cadence(room.key)
             ):
                 self._schedule_next_tick()

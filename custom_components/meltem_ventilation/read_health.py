@@ -13,6 +13,7 @@ from .const import (
     OPTIONAL_DIAGNOSTIC_READ_GROUPS,
     READ_FAILURE_THRESHOLD,
     READ_GROUP_ENTITY_KEYS,
+    RF_LAST_SEEN_STALE_SECONDS,
 )
 from .modbus_helpers import MeltemModbusError
 from .models import (
@@ -109,16 +110,31 @@ def _health_stale(group_key: str, health: ReadHealth) -> bool | None:
     return read_too_old(group_key, health)
 
 
+def rf_last_seen_stale(state: RoomState) -> bool:
+    """Return whether the gateway's RF last-seen age exceeds the stale threshold."""
+
+    return (
+        state.rf_last_seen_age_seconds is not None
+        and state.rf_last_seen_age_seconds > RF_LAST_SEEN_STALE_SECONDS
+    )
+
+
+def _group_stale(state: RoomState, group_key: str, health: ReadHealth) -> bool | None:
+    if group_key == "rf_last_seen" and rf_last_seen_stale(state):
+        return True
+    return _health_stale(group_key, health)
+
+
 def group_stale(state: RoomState, group_key: str) -> bool | None:
     """Return whether a group's last successful read is stale, or ``None`` if unknown."""
 
-    return _health_stale(group_key, state.read_health_for(group_key))
+    return _group_stale(state, group_key, state.read_health_for(group_key))
 
 
 def any_group_stale(state: RoomState) -> bool:
     """Return whether any recorded read group of ``state`` is stale."""
 
-    return any(
+    return rf_last_seen_stale(state) or any(
         _health_stale(group_key, health) is True for group_key, health in state.group_read_health
     )
 
@@ -235,6 +251,8 @@ def _job_read_groups(room: RoomConfig, refresh_plan: RefreshPlan) -> tuple[str, 
     groups = refresh_plan.read_groups_for(room)
     if "flow" in groups:
         return tuple(group for group in groups if group not in _SECONDARY_AIRFLOW_GROUPS)
+    if "status" in groups:
+        return tuple(group for group in groups if group not in OPTIONAL_DIAGNOSTIC_READ_GROUPS)
     return groups
 
 
@@ -245,7 +263,7 @@ def data_health_stale(
 
     if state is None:
         return None
-    if writes_unhealthy:
+    if writes_unhealthy or rf_last_seen_stale(state):
         return True
     has_fresh_group = False
     for group_key, health in state.group_read_health:
@@ -280,7 +298,7 @@ def data_health_attributes(
             else None,
             "consecutive_failures": health.consecutive_failures,
             "last_error": last_error,
-            "stale": _health_stale(group_key, health),
+            "stale": _group_stale(state, group_key, health),
         }
     attributes["writes"] = dict(write_attributes)
     return attributes

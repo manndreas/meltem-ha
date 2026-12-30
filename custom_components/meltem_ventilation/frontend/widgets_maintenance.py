@@ -859,7 +859,7 @@ def _build_system_health_unit(
             room_entities,
             "rf_comm_status",
             state.rf_comm_status,
-            requires_room_available=True,
+            requires_room_available=False,
         ),
         "error_status": state.error_status if status_ok else None,
         "device_fault": optional_room_value(

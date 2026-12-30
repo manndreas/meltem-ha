@@ -105,16 +105,13 @@ _FLAG_FIELDS: Final[frozenset[str]] = frozenset(
 
 _BRIDGE_RF_COMPONENTS: Final[frozenset[str]] = frozenset(
     {
-        "rf_comm_status",
+        "rf_status",
         "device_fault",
         "value_error_status",
-        "rf_last_seen_age",
         "rf_signal_strength",
     }
 )
-_OPTIONAL_DIAGNOSTIC_COMPONENTS: Final[frozenset[str]] = (
-    _BRIDGE_RF_COMPONENTS - {"rf_comm_status"}
-) | {"fan_motor_hours"}
+_OPTIONAL_DIAGNOSTIC_COMPONENTS: Final[frozenset[str]] = _BRIDGE_RF_COMPONENTS | {"fan_motor_hours"}
 
 # Each field with the component the -F and -FC profiles read it from. Those
 # components cover only the registers of the fitted sensors (HW-10). The
@@ -997,7 +994,8 @@ def _due_fields(
             "control_settings",
             plan.refresh_control_settings and room.profile in ENTITY_PROFILES[key],
         )
-    add("rf_comm_status", "rf_comm_status", "status", plan.refresh_status, attribute="value")
+    add("rf_last_seen_age_seconds", "rf_status", "rf_last_seen", plan.refresh_status)
+    add("rf_comm_status", "rf_status", "rf_last_seen", plan.refresh_status)
     add(
         "device_fault",
         "device_fault",
@@ -1009,13 +1007,6 @@ def _due_fields(
         "value_error_status",
         "value_error_status",
         "value_error",
-        plan.refresh_rf_diagnostics,
-        attribute="value",
-    )
-    add(
-        "rf_last_seen_age_seconds",
-        "rf_last_seen_age",
-        "rf_last_seen",
         plan.refresh_rf_diagnostics,
         attribute="value",
     )
