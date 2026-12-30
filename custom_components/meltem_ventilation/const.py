@@ -648,7 +648,7 @@ READ_GROUP_ENTITY_KEYS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
                 "preset_mode",
                 "supply_level",
                 "extract_level",
-                "time_program_active",
+                "time_program",
             }
         ),
         "intensive": frozenset({"intensive"}),
@@ -812,16 +812,58 @@ ENTITY_DOMAIN_BY_KEY: Final[Mapping[str, EntityDomain]] = MappingProxyType(
                 "rf_comm_status",
                 "device_fault",
                 "value_error_status",
-                "time_program_active",
                 DATA_HEALTH_ENTITY_KEY,
                 "connectivity",
             ),
             "binary_sensor",
         ),
         **dict.fromkeys(("supply_level", "extract_level"), "fan"),
-        **dict.fromkeys((*CONTROL_SETTING_REGISTERS, *EXTERNAL_INPUT_REGISTERS), "number"),
+        **dict.fromkeys(
+            (
+                *CONTROL_SETTING_REGISTERS,
+                *EXTERNAL_INPUT_REGISTERS,
+                "intensive_airflow",
+                "intensive_duration",
+                "keypad_low_airflow",
+                "keypad_medium_airflow",
+                "keypad_high_airflow",
+                "keypad_key4_extract_airflow",
+                "keypad_key4_supply_airflow",
+                "cross_air_supply_mode_supply_airflow",
+                "cross_air_supply_mode_extract_airflow",
+                "cross_air_extract_mode_supply_airflow",
+                "cross_air_extract_mode_extract_airflow",
+                "standby_pause_time",
+                "standby_sample_time",
+                "standby_sample_airflow",
+                "interval_operating_airflow",
+                "interval_pause_airflow",
+                "interval_operating_time",
+                "interval_pause_time",
+                "temperature_program_airflow",
+                "temperature_program_min_supply_temp",
+                "temperature_program_max_supply_temp",
+                "night_ventilation_duration",
+                "night_ventilation_supply_airflow",
+                "night_ventilation_extract_airflow",
+                "two_sensor_voc_threshold",
+                "two_sensor_voc_min_supply_airflow",
+                "two_sensor_voc_delay",
+            ),
+            "number",
+        ),
         **dict.fromkeys(("operation_mode", "preset_mode"), "select"),
-        **dict.fromkeys(("intensive", "link_airflow"), "switch"),
+        **dict.fromkeys(
+            (
+                "intensive",
+                "link_airflow",
+                "time_program",
+                "standby_close_flaps",
+                "filter_buzzer_enabled",
+                "two_sensor_voc_enabled",
+            ),
+            "switch",
+        ),
     }
 )
 
@@ -830,7 +872,6 @@ ENTITY_DOMAIN_BY_KEY: Final[Mapping[str, EntityDomain]] = MappingProxyType(
 # ``modbus_helpers.supported_entity_keys_for_profile`` both derive from this.
 ENTITY_PROFILES: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
     {
-        "operation_mode": SENSOR_CONTROL_PROFILES,
         # Only the -F and -FC variants carry these sensors, see docs/dev/reference/models.md.
         "outdoor_air_temperature": HUMIDITY_PROFILES,
         "extract_air_temperature": HUMIDITY_PROFILES,
@@ -856,6 +897,17 @@ ENTITY_PROFILES: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
             key: HUMIDITY_PROFILES if key.startswith("humidity_") else CO2_PROFILES
             for key in CONTROL_SETTING_REGISTERS
         },
+        # Profile-gated persistent device settings matching DEVICE_SETTING_SPECS.
+        "keypad_key4_extract_airflow": II_PROFILES,
+        "keypad_key4_supply_airflow": II_PROFILES,
+        "temperature_program_airflow": HUMIDITY_PROFILES,
+        "temperature_program_min_supply_temp": HUMIDITY_PROFILES,
+        "temperature_program_max_supply_temp": HUMIDITY_PROFILES,
+        "night_ventilation_duration": II_PROFILES,
+        "two_sensor_voc_enabled": VOC_PROFILES,
+        "two_sensor_voc_threshold": VOC_PROFILES,
+        "two_sensor_voc_min_supply_airflow": VOC_PROFILES,
+        "two_sensor_voc_delay": VOC_PROFILES,
     }
 )
 

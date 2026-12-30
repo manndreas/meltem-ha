@@ -1000,14 +1000,24 @@ class TestPlausibilityChecks:
 
 
 class TestSupportedEntityKeysForProfile:
-    @pytest.mark.parametrize("profile", ["s_plain", "ii_plain"])
-    def test_plain_units_get_only_the_base_keys(self, profile: str) -> None:
-        keys = supported_entity_keys_for_profile(profile)
+    def test_s_plain_gets_only_the_base_keys(self) -> None:
+        keys = supported_entity_keys_for_profile("s_plain")
 
         assert keys == sorted(BASE_SUPPORTED_ENTITY_KEYS)
-        assert "operation_mode" not in keys
+        assert "operation_mode" in keys
+        assert "time_program" in keys
+        assert "keypad_key4_supply_airflow" not in keys
         assert "outdoor_air_temperature" not in keys
         assert "extract_air_temperature" not in keys
+
+    def test_ii_plain_adds_ii_only_device_setting_keys(self) -> None:
+        keys = set(supported_entity_keys_for_profile("ii_plain"))
+
+        assert keys == BASE_SUPPORTED_ENTITY_KEYS | {
+            "keypad_key4_extract_airflow",
+            "keypad_key4_supply_airflow",
+            "night_ventilation_duration",
+        }
 
     def test_richer_profiles_progressively_add_capability_keys(self) -> None:
         plain = set(supported_entity_keys_for_profile("ii_plain"))
@@ -1016,11 +1026,23 @@ class TestSupportedEntityKeysForProfile:
         voc = set(supported_entity_keys_for_profile("ii_fc_voc"))
 
         assert plain < humidity < co2 < voc
-        assert {"operation_mode", "humidity_extract_air", "humidity_starting_point"} <= (
-            humidity - plain
-        )
+        assert {
+            "humidity_extract_air",
+            "humidity_starting_point",
+            "temperature_program_airflow",
+            "temperature_program_min_supply_temp",
+            "temperature_program_max_supply_temp",
+        } <= (humidity - plain)
         assert {"co2_extract_air", "co2_starting_point"} <= (co2 - humidity)
-        assert {"co2_supply_air", "voc_extract_air", "voc_supply_air"} == (voc - co2)
+        assert {
+            "co2_supply_air",
+            "voc_extract_air",
+            "voc_supply_air",
+            "two_sensor_voc_enabled",
+            "two_sensor_voc_threshold",
+            "two_sensor_voc_min_supply_airflow",
+            "two_sensor_voc_delay",
+        } == (voc - co2)
 
         for profile in PROFILE_METADATA:
             keys = supported_entity_keys_for_profile(profile)

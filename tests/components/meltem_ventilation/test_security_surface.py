@@ -214,6 +214,7 @@ async def loaded_security_entry(
     write_unbalanced = AsyncMock()
     write_mode = AsyncMock()
     write_preset = AsyncMock()
+    write_time_program = AsyncMock()
     write_control = AsyncMock(return_value=30)
     write_external = AsyncMock(return_value=60)
     ok_read_room = RoomRead(
@@ -263,6 +264,7 @@ async def loaded_security_entry(
         write_unbalanced_levels=write_unbalanced,
         write_operating_mode=write_mode,
         write_preset_mode=write_preset,
+        write_time_program=write_time_program,
         write_control_setting=write_control,
         async_write_external_input_setting=write_external,
     )
@@ -331,6 +333,7 @@ async def loaded_security_entry(
         "write_unbalanced": write_unbalanced,
         "write_mode": write_mode,
         "write_preset": write_preset,
+        "write_time_program": write_time_program,
         "write_control": write_control,
         "write_external": write_external,
     }
@@ -1275,6 +1278,9 @@ class TestAuthorizationAndServiceHardening:
         preset_id = _ent("select", "unit_1", "preset_mode")
         intensive_id = _ent("switch", "unit_1", "intensive")
         link_id = _ent("switch", "unit_1", "link_airflow")
+        time_program_id = _ent("switch", "unit_1", "time_program")
+        config_num_id = _ent("number", "unit_1", "intensive_airflow")
+        config_switch_id = _ent("switch", "unit_1", "standby_close_flaps")
 
         dev_1 = dev_reg.async_get_device_by_identifier(room_identifier("unit_1"), entry.entry_id)
         dev_2 = dev_reg.async_get_device_by_identifier(room_identifier("unit_2"), entry.entry_id)
@@ -1321,6 +1327,30 @@ class TestAuthorizationAndServiceHardening:
             blocking=True,
             context=regular_ctx,
         )
+        await hass.services.async_call(
+            "switch",
+            "turn_off",
+            {ATTR_ENTITY_ID: time_program_id},
+            blocking=True,
+            context=regular_ctx,
+        )
+        mocks["write_time_program"].assert_awaited_once()
+        with pytest.raises(Unauthorized):
+            await hass.services.async_call(
+                "number",
+                "set_value",
+                {ATTR_ENTITY_ID: config_num_id, "value": 80},
+                blocking=True,
+                context=regular_ctx,
+            )
+        with pytest.raises(Unauthorized):
+            await hass.services.async_call(
+                "switch",
+                "turn_on",
+                {ATTR_ENTITY_ID: config_switch_id},
+                blocking=True,
+                context=regular_ctx,
+            )
 
         mocks["write_unbalanced"].reset_mock()
         await hass.services.async_call(

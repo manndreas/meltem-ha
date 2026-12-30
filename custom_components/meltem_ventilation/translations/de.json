@@ -53,6 +53,42 @@
         "half_year": "Halbjährlich (182 Tage verbleibend, DIN 1946-6)",
         "custom": "Benutzerdefinierter Schwellenwert"
       }
+    },
+    "device_setting_group": {
+      "options": {
+        "intensive": "Intensivlüftung",
+        "keypad": "Tastenstufen",
+        "cross_air": "Querlüftungs-Standardwerte",
+        "standby": "Standby & Akustik",
+        "interval": "Intervallprogramm",
+        "temperature": "Temperaturprogramm",
+        "night": "Nachtlüftung",
+        "two_sensor": "Außenluft-VOC-Schutz"
+      }
+    },
+    "schedule_weekday": {
+      "options": {
+        "0": "Montag",
+        "1": "Dienstag",
+        "2": "Mittwoch",
+        "3": "Donnerstag",
+        "4": "Freitag",
+        "5": "Samstag",
+        "6": "Sonntag"
+      }
+    },
+    "schedule_mode": {
+      "options": {
+        "off": "Aus",
+        "low": "Niedrig",
+        "medium": "Mittel",
+        "high": "Hoch",
+        "manual": "Manueller Volumenstrom",
+        "unbalanced": "Unbalancierter Volumenstrom",
+        "humidity_control": "Feuchtegesteuert",
+        "co2_control": "CO2-gesteuert",
+        "automatic": "Automatik"
+      }
     }
   },
   "config": {
@@ -641,9 +677,6 @@
       "value_error_status": {
         "name": "Messwertfehler"
       },
-      "time_program_active": {
-        "name": "Zeitprogramm aktiv"
-      },
       "data_health": {
         "name": "Datenstatus"
       },
@@ -665,6 +698,18 @@
       },
       "link_airflow": {
         "name": "Zu- und Abluft koppeln"
+      },
+      "time_program": {
+        "name": "Wochenzeitprogramm"
+      },
+      "standby_close_flaps": {
+        "name": "Klappen im Standby schließen"
+      },
+      "filter_buzzer_enabled": {
+        "name": "Filterwechsel-Signalton"
+      },
+      "two_sensor_voc_enabled": {
+        "name": "Außenluft-VOC-Schutz"
       }
     },
     "number": {
@@ -694,6 +739,87 @@
       },
       "external_input_run_on": {
         "name": "Externer Steuereingang – Nachlaufzeit"
+      },
+      "intensive_airflow": {
+        "name": "Intensivlüftung – Volumenstrom"
+      },
+      "intensive_duration": {
+        "name": "Intensivlüftung – Dauer"
+      },
+      "keypad_low_airflow": {
+        "name": "Stufe Niedrig – Volumenstrom"
+      },
+      "keypad_medium_airflow": {
+        "name": "Stufe Mittel – Volumenstrom"
+      },
+      "keypad_high_airflow": {
+        "name": "Stufe Hoch – Volumenstrom"
+      },
+      "keypad_key4_extract_airflow": {
+        "name": "Taste 4 – Abluftvolumenstrom"
+      },
+      "keypad_key4_supply_airflow": {
+        "name": "Taste 4 – Zuluftvolumenstrom"
+      },
+      "cross_air_supply_mode_supply_airflow": {
+        "name": "Zuluftprogramm – Zuluftvolumenstrom"
+      },
+      "cross_air_supply_mode_extract_airflow": {
+        "name": "Zuluftprogramm – Abluftvolumenstrom"
+      },
+      "cross_air_extract_mode_supply_airflow": {
+        "name": "Abluftprogramm – Zuluftvolumenstrom"
+      },
+      "cross_air_extract_mode_extract_airflow": {
+        "name": "Abluftprogramm – Abluftvolumenstrom"
+      },
+      "standby_pause_time": {
+        "name": "Standby – Pausenzeit"
+      },
+      "standby_sample_time": {
+        "name": "Standby – Messdauer"
+      },
+      "standby_sample_airflow": {
+        "name": "Standby – Messvolumenstrom"
+      },
+      "interval_operating_airflow": {
+        "name": "Intervallprogramm – Betriebsvolumenstrom"
+      },
+      "interval_pause_airflow": {
+        "name": "Intervallprogramm – Pausenvolumenstrom"
+      },
+      "interval_operating_time": {
+        "name": "Intervallprogramm – Betriebszeit"
+      },
+      "interval_pause_time": {
+        "name": "Intervallprogramm – Pausenzeit"
+      },
+      "temperature_program_airflow": {
+        "name": "Temperaturprogramm – Volumenstrom"
+      },
+      "temperature_program_min_supply_temp": {
+        "name": "Temperaturprogramm – Minimale Zulufttemperatur"
+      },
+      "temperature_program_max_supply_temp": {
+        "name": "Temperaturprogramm – Maximale Zulufttemperatur"
+      },
+      "night_ventilation_duration": {
+        "name": "Nachtlüftung – Dauer"
+      },
+      "night_ventilation_supply_airflow": {
+        "name": "Nachtlüftung – Zuluftvolumenstrom"
+      },
+      "night_ventilation_extract_airflow": {
+        "name": "Nachtlüftung – Abluftvolumenstrom"
+      },
+      "two_sensor_voc_threshold": {
+        "name": "Außenluft-VOC-Schutz – Schwellenwert"
+      },
+      "two_sensor_voc_min_supply_airflow": {
+        "name": "Außenluft-VOC-Schutz – Minimaler Zuluftvolumenstrom"
+      },
+      "two_sensor_voc_delay": {
+        "name": "Außenluft-VOC-Schutz – Verzögerungszeit"
       }
     },
     "fan": {
@@ -711,7 +837,10 @@
           "inactive": "Aus",
           "humidity_control": "Feuchtegesteuert",
           "co2_control": "CO2-gesteuert",
-          "automatic": "Automatik"
+          "automatic": "Automatik",
+          "interval": "Intervall",
+          "temperature_program": "Temperaturprogramm",
+          "night_ventilation": "Nachtlüftung"
         }
       },
       "preset_mode": {
@@ -815,6 +944,152 @@
           "description": "Meltem-Gerät, dessen Filterprüfungs-Erinnerung bestätigt werden soll (in YAML ist auch ein Gerätename oder Geräteschlüssel zulässig)."
         }
       }
+    },
+    "sync_device_settings": {
+      "name": "Geräteeinstellungen synchronisieren",
+      "description": "Liest gespeicherte Geräteeinstellungen (und optional das Wochenzeitprogramm) von einem oder allen Meltem-Geräten und aktualisiert den lokalen Zwischenspeicher.",
+      "fields": {
+        "unit": {
+          "name": "Gerät",
+          "description": "Optionales Meltem-Gerät für die Synchronisierung. Ohne Auswahl werden alle eingerichteten Geräte nacheinander synchronisiert (in YAML ist auch ein Gerätename oder Geräteschlüssel zulässig)."
+        },
+        "include_schedule": {
+          "name": "Wochenzeitprogramm einbeziehen",
+          "description": "Liest bei der Synchronisierung auch die Schaltpunkte des Wochenzeitprogramms aus."
+        }
+      }
+    },
+    "copy_device_settings": {
+      "name": "Geräteeinstellungen kopieren",
+      "description": "Kopiert gespeicherte Geräteeinstellungen von einem Meltem-Gerät auf ein oder mehrere Zielgeräte und überspringt unveränderte Werte.",
+      "fields": {
+        "source_unit": {
+          "name": "Quellgerät",
+          "description": "Meltem-Gerät, dessen Geräteeinstellungen kopiert werden sollen (in YAML ist auch ein Gerätename oder Geräteschlüssel zulässig)."
+        },
+        "target_units": {
+          "name": "Zielgeräte",
+          "description": "Ein oder mehrere Meltem-Geräte, auf die die Einstellungen übertragen werden sollen."
+        },
+        "groups": {
+          "name": "Einstellungsgruppen",
+          "description": "Optionale Auswahl einzelner Einstellungsgruppen. Ohne Angabe werden alle kompatiblen Geräteeinstellungen kopiert."
+        }
+      }
+    },
+    "get_schedule": {
+      "name": "Wochenzeitprogramm abrufen",
+      "description": "Gibt die gespeicherten Schaltpunkte und den Aktivierungsstatus des Wochenzeitprogramms für ein Meltem-Gerät zurück.",
+      "fields": {
+        "unit": {
+          "name": "Gerät",
+          "description": "Meltem-Gerät, dessen Wochenzeitprogramm abgerufen werden soll (in YAML ist auch ein Gerätename oder Geräteschlüssel zulässig)."
+        },
+        "refresh": {
+          "name": "Vom Gerät aktualisieren",
+          "description": "Liest das Wochenzeitprogramm vor der Rückgabe live vom Gerät aus (erfordert Administratorrechte)."
+        }
+      }
+    },
+    "set_schedule_point": {
+      "name": "Schaltpunkt festlegen",
+      "description": "Fügt einen oder mehrere Schaltpunkte zum Wochenzeitprogramm hinzu oder bearbeitet einen vorhandenen Schaltpunkt eines Meltem-Geräts.",
+      "fields": {
+        "unit": {
+          "name": "Gerät",
+          "description": "Zu aktualisierendes Meltem-Gerät (in YAML ist auch ein Gerätename oder Geräteschlüssel zulässig)."
+        },
+        "days": {
+          "name": "Wochentage",
+          "description": "Ein oder mehrere Wochentage (0 = Montag bis 6 = Sonntag). Beim Bearbeiten eines vorhandenen Speicherplatzes muss genau ein Wochentag angegeben werden."
+        },
+        "hour": {
+          "name": "Stunde",
+          "description": "Stunde des Schaltpunkts im 24-Stunden-Format (0–23)."
+        },
+        "minute": {
+          "name": "Minute",
+          "description": "Minute des Schaltpunkts (0–59)."
+        },
+        "mode": {
+          "name": "Modus",
+          "description": "Betriebsmodus oder Schnellmodus, der zu diesem Zeitpunkt aktiviert wird."
+        },
+        "supply_airflow": {
+          "name": "Zuluftvolumenstrom",
+          "description": "Ziel-Zuluftvolumenstrom in m³/h (10er-Schritte) für den manuellen oder unbalancierten Betrieb."
+        },
+        "extract_airflow": {
+          "name": "Abluftvolumenstrom",
+          "description": "Ziel-Abluftvolumenstrom in m³/h (10er-Schritte) für den unbalancierten Betrieb."
+        },
+        "slot": {
+          "name": "Speicherplatz",
+          "description": "Optionaler vorhandener Speicherplatz (0–41), der bearbeitet werden soll statt neue Schaltpunkte hinzuzufügen."
+        },
+        "expected_day": {
+          "name": "Erwarteter Wochentag",
+          "description": "Optionaler ursprünglicher Wochentag (0–6) zur Prüfung vor dem Bearbeiten, ob sich der Speicherplatz nicht verschoben hat."
+        },
+        "expected_hour": {
+          "name": "Erwartete Stunde",
+          "description": "Optionale ursprüngliche Stunde (0–23) zur Prüfung vor dem Bearbeiten, ob sich der Speicherplatz nicht verschoben hat."
+        },
+        "expected_minute": {
+          "name": "Erwartete Minute",
+          "description": "Optionale ursprüngliche Minute (0–59) zur Prüfung vor dem Bearbeiten, ob sich der Speicherplatz nicht verschoben hat."
+        }
+      }
+    },
+    "delete_schedule_point": {
+      "name": "Schaltpunkt löschen",
+      "description": "Löscht einen Schaltpunkt aus dem Wochenzeitprogramm eines Meltem-Geräts und deaktiviert das Wochenzeitprogramm automatisch, wenn der letzte Punkt entfernt wird.",
+      "fields": {
+        "unit": {
+          "name": "Gerät",
+          "description": "Zu aktualisierendes Meltem-Gerät (in YAML ist auch ein Gerätename oder Geräteschlüssel zulässig)."
+        },
+        "slot": {
+          "name": "Speicherplatz",
+          "description": "Speicherplatz (0–41) des zu löschenden Schaltpunkts."
+        },
+        "expected_day": {
+          "name": "Erwarteter Wochentag",
+          "description": "Optionaler Wochentag (0–6) zur Prüfung vor dem Löschen, ob sich der Speicherplatz nicht verschoben hat."
+        },
+        "expected_hour": {
+          "name": "Erwartete Stunde",
+          "description": "Optionale Stunde (0–23) zur Prüfung vor dem Löschen, ob sich der Speicherplatz nicht verschoben hat."
+        },
+        "expected_minute": {
+          "name": "Erwartete Minute",
+          "description": "Optionale Minute (0–59) zur Prüfung vor dem Löschen, ob sich der Speicherplatz nicht verschoben hat."
+        }
+      }
+    },
+    "clear_schedule": {
+      "name": "Wochenzeitprogramm leeren",
+      "description": "Deaktiviert ein aktives Wochenzeitprogramm und entfernt alle gespeicherten Schaltpunkte eines Meltem-Geräts.",
+      "fields": {
+        "unit": {
+          "name": "Gerät",
+          "description": "Meltem-Gerät, dessen Wochenzeitprogramm geleert werden soll (in YAML ist auch ein Gerätename oder Geräteschlüssel zulässig)."
+        }
+      }
+    },
+    "copy_schedule": {
+      "name": "Wochenzeitprogramm kopieren",
+      "description": "Kopiert das Wochenzeitprogramm von einem Meltem-Gerät auf ein oder mehrere Zielgeräte und überspringt Zielgeräte mit identischem Zeitprogramm.",
+      "fields": {
+        "source_unit": {
+          "name": "Quellgerät",
+          "description": "Meltem-Gerät, dessen Wochenzeitprogramm kopiert werden soll (in YAML ist auch ein Gerätename oder Geräteschlüssel zulässig)."
+        },
+        "target_units": {
+          "name": "Zielgeräte",
+          "description": "Ein oder mehrere Meltem-Geräte, auf die das Wochenzeitprogramm übertragen werden soll."
+        }
+      }
     }
   },
   "exceptions": {
@@ -862,6 +1137,18 @@
     },
     "external_override_active": {
       "message": "Auf {unit} ist eine externe Übersteuerung aktiv und kann nicht über Modbus beendet werden."
+    },
+    "empty_schedule_cannot_enable": {
+      "message": "Das Wochenzeitprogramm auf {unit} kann nicht aktiviert werden, da keine Schaltpunkte konfiguriert sind. Zuerst mindestens einen Schaltpunkt hinzufügen."
+    },
+    "source_equals_target_unit": {
+      "message": "{unit} kann nicht gleichzeitig Quell- und Zielgerät sein."
+    },
+    "schedule_edit_single_day": {
+      "message": "Zum Bearbeiten eines vorhandenen Schaltpunkts muss genau ein Wochentag angegeben werden."
+    },
+    "incomplete_expected_timestamp": {
+      "message": "Für die Prüfung eines Schaltpunkts müssen erwarteter Wochentag, Stunde und Minute gemeinsam angegeben werden."
     }
   },
   "issues": {

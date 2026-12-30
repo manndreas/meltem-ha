@@ -126,3 +126,260 @@ acknowledge_filter_check:
           entity:
             integration: meltem_ventilation
             domain: fan
+
+sync_device_settings:
+  fields:
+    unit:
+      required: false
+      selector:
+        device:
+          filter:
+            integration: meltem_ventilation
+          entity:
+            integration: meltem_ventilation
+            domain: fan
+    include_schedule:
+      required: false
+      default: true
+      selector:
+        boolean:
+
+copy_device_settings:
+  fields:
+    source_unit:
+      required: true
+      selector:
+        device:
+          filter:
+            integration: meltem_ventilation
+          entity:
+            integration: meltem_ventilation
+            domain: fan
+    target_units:
+      required: true
+      selector:
+        device:
+          filter:
+            integration: meltem_ventilation
+          entity:
+            integration: meltem_ventilation
+            domain: fan
+          multiple: true
+    groups:
+      required: false
+      selector:
+        select:
+          multiple: true
+          options:
+            - intensive
+            - keypad
+            - cross_air
+            - standby
+            - interval
+            - temperature
+            - night
+            - two_sensor
+          translation_key: device_setting_group
+
+get_schedule:
+  fields:
+    unit:
+      required: true
+      selector:
+        device:
+          filter:
+            integration: meltem_ventilation
+          entity:
+            integration: meltem_ventilation
+            domain: fan
+    refresh:
+      required: false
+      default: false
+      selector:
+        boolean:
+
+set_schedule_point:
+  fields:
+    unit:
+      required: true
+      selector:
+        device:
+          filter:
+            integration: meltem_ventilation
+          entity:
+            integration: meltem_ventilation
+            domain: fan
+    days:
+      required: true
+      selector:
+        select:
+          multiple: true
+          options:
+            - "0"
+            - "1"
+            - "2"
+            - "3"
+            - "4"
+            - "5"
+            - "6"
+          translation_key: schedule_weekday
+    hour:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 23
+          step: 1
+          mode: box
+    minute:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 59
+          step: 1
+          mode: box
+    mode:
+      required: true
+      selector:
+        select:
+          mode: dropdown
+          options:
+            - "off"
+            - low
+            - medium
+            - high
+            - manual
+            - unbalanced
+            - humidity_control
+            - co2_control
+            - automatic
+          translation_key: schedule_mode
+    supply_airflow:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 10
+          unit_of_measurement: "m³/h"
+          mode: box
+    extract_airflow:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 10
+          unit_of_measurement: "m³/h"
+          mode: box
+    slot:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 41
+          step: 1
+          mode: box
+    expected_day:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 6
+          step: 1
+          mode: box
+    expected_hour:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 23
+          step: 1
+          mode: box
+    expected_minute:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 59
+          step: 1
+          mode: box
+
+delete_schedule_point:
+  fields:
+    unit:
+      required: true
+      selector:
+        device:
+          filter:
+            integration: meltem_ventilation
+          entity:
+            integration: meltem_ventilation
+            domain: fan
+    slot:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 41
+          step: 1
+          mode: box
+    expected_day:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 6
+          step: 1
+          mode: box
+    expected_hour:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 23
+          step: 1
+          mode: box
+    expected_minute:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 59
+          step: 1
+          mode: box
+
+clear_schedule:
+  fields:
+    unit:
+      required: true
+      selector:
+        device:
+          filter:
+            integration: meltem_ventilation
+          entity:
+            integration: meltem_ventilation
+            domain: fan
+
+copy_schedule:
+  fields:
+    source_unit:
+      required: true
+      selector:
+        device:
+          filter:
+            integration: meltem_ventilation
+          entity:
+            integration: meltem_ventilation
+            domain: fan
+    target_units:
+      required: true
+      selector:
+        device:
+          filter:
+            integration: meltem_ventilation
+          entity:
+            integration: meltem_ventilation
+            domain: fan
+          multiple: true

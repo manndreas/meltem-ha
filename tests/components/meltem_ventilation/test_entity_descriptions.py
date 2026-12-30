@@ -29,6 +29,7 @@ from custom_components.meltem_ventilation.binary_sensor import (
     MeltemBinarySensorDescription,
 )
 from custom_components.meltem_ventilation.button import GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION
+from custom_components.meltem_ventilation.device_settings import DEVICE_SETTING_SPECS
 from custom_components.meltem_ventilation.entity import (
     gateway_entity_platforms,
     gateway_has_entity,
@@ -38,6 +39,7 @@ from custom_components.meltem_ventilation.entity import (
 from custom_components.meltem_ventilation.models import RoomConfig, RoomState
 from custom_components.meltem_ventilation.number import (
     CONTROL_SETTING_DESCRIPTIONS,
+    DEVICE_SETTING_NUMBER_DESCRIPTIONS,
     EXTERNAL_INPUT_NUMBER_DESCRIPTIONS,
 )
 from custom_components.meltem_ventilation.sensor import (
@@ -94,6 +96,7 @@ _GATEWAY_BINARY_SENSOR_DESCRIPTIONS: tuple[BinarySensorEntityDescription, ...] =
 _ROOM_NUMBER_DESCRIPTIONS: tuple[NumberEntityDescription, ...] = (
     *CONTROL_SETTING_DESCRIPTIONS,
     *EXTERNAL_INPUT_NUMBER_DESCRIPTIONS,
+    *DEVICE_SETTING_NUMBER_DESCRIPTIONS,
 )
 _GATEWAY_BUTTON_DESCRIPTIONS: tuple[ButtonEntityDescription, ...] = (
     GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION,
@@ -122,7 +125,14 @@ _DESCRIPTIONS: dict[str, EntityDescription] = {
 _NON_DESCRIPTION_ROOM_KEYS_BY_DOMAIN: dict[const.EntityDomain, frozenset[str]] = {
     "fan": frozenset({"supply_level", "extract_level"}),
     "select": frozenset({"operation_mode", "preset_mode"}),
-    "switch": frozenset({"intensive", "link_airflow"}),
+    "switch": frozenset(
+        {
+            "intensive",
+            "link_airflow",
+            "time_program",
+            *(spec.key for spec in DEVICE_SETTING_SPECS if spec.domain == "switch"),
+        }
+    ),
 }
 
 
@@ -243,20 +253,9 @@ class TestRoomSupportsEntity:
 
         assert missing == []
 
-    @pytest.mark.parametrize(
-        ("profile", "expected"),
-        [
-            ("s_plain", False),
-            ("s_f", True),
-            ("s_fc", True),
-            ("ii_plain", False),
-            ("ii_f", True),
-            ("ii_fc", True),
-            ("ii_fc_voc", True),
-        ],
-    )
-    def test_sensor_control_modes_need_a_sensor_profile(self, profile: str, expected: bool) -> None:
-        assert room_has_entity(_room(profile), "operation_mode") is expected
+    @pytest.mark.parametrize("profile", sorted(const.ALL_PROFILES))
+    def test_operation_mode_exists_on_every_profile(self, profile: str) -> None:
+        assert room_has_entity(_room(profile), "operation_mode") is True
 
     @pytest.mark.parametrize(
         ("supported", "expected"),

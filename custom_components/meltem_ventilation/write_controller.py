@@ -582,8 +582,9 @@ class WriteController:
             has_points = await self._probe_schedule_non_empty(room_key)
             if not has_points:
                 raise HomeAssistantError(
-                    f"Cannot enable the weekly schedule on {self._unit_display_name(room)} "
-                    "because no switchpoints are configured; add a switchpoint first."
+                    translation_domain=DOMAIN,
+                    translation_key="empty_schedule_cannot_enable",
+                    translation_placeholders={"unit": self._unit_display_name(room)},
                 )
 
         async with self._gateway_lock:

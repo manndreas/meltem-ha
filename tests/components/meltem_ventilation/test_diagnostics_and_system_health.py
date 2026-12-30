@@ -53,6 +53,7 @@ from custom_components.meltem_ventilation.models import (
     RoomConfig,
     RoomReadError,
     RoomState,
+    ScheduleSwitchPoint,
 )
 from custom_components.meltem_ventilation.system_health import (
     async_register,
@@ -362,6 +363,38 @@ class TestDiagnostics:
         assert _SECRET not in _dump(diagnostics)
         assert "R00AB12" not in _dump(diagnostics)
         assert "R00CD34" not in _dump(diagnostics)
+
+    async def test_device_config_snapshot_is_json_safe_sorted_and_redacted(
+        self, hass: HomeAssistant, link: MockModbusConnection
+    ) -> None:
+        async with _real_coordinator_entry(hass, link) as (entry, coordinator, _client):
+            store = coordinator.device_config.store
+            store.set_tag("unit_1", "intensive_airflow", 85, debounce=False)
+            store.set_schedule(
+                "unit_1",
+                [ScheduleSwitchPoint(slot=0, day_of_week=0, hour=7, minute=0, mode="medium")],
+                debounce=False,
+            )
+            coordinator.device_config.mark_tag_unsupported("unit_1", "standby_close_flaps")
+            coordinator.device_config.mark_tag_unsupported("unit_1", "filter_buzzer_enabled")
+            coordinator.device_config._last_errors["unit_1"] = (
+                f"Tag read failed on {_PORT} for R00AB12"
+            )
+
+            diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+
+        device_config = diagnostics["coordinator"]["device_config"]
+        assert isinstance(device_config, dict)
+        unit_diag = device_config["unit_1"]
+        assert unit_diag["tags"] == {"intensive_airflow": 85}
+        assert unit_diag["schedule_count"] == 1
+        assert unit_diag["schedule_synced_at"] is not None
+        assert unit_diag["unsupported_tags"] == ["filter_buzzer_enabled", "standby_close_flaps"]
+        assert unit_diag["last_error"] == f"Tag read failed on {REDACTED} for {REDACTED}"
+        dumped = _dump(diagnostics)
+        assert _SECRET not in dumped
+        assert "R00AB12" not in dumped
+        assert "monotonic" not in dumped
 
     @pytest.mark.parametrize("with_runtime", [False, True])
     async def test_setup_codes_are_redacted_everywhere_without_mutating_sources(

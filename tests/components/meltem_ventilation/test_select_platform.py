@@ -173,7 +173,10 @@ async def test_setup_entry_creates_only_supported_select_entities() -> None:
         ),
         (
             "sub_plain",
-            [(MeltemPresetModeSelect, f"{DOMAIN}_{TEST_ENTRY_ID}_plain_preset_mode")],
+            [
+                (MeltemOperationModeSelect, f"{DOMAIN}_{TEST_ENTRY_ID}_plain_operation_mode"),
+                (MeltemPresetModeSelect, f"{DOMAIN}_{TEST_ENTRY_ID}_plain_preset_mode"),
+            ],
         ),
         (
             "sub_op_only",
@@ -186,14 +189,67 @@ class TestMeltemOperationModeSelect:
     @pytest.mark.parametrize(
         ("profile", "options"),
         [
-            ("s_f", ["inactive", "humidity_control"]),
-            ("ii_f", ["inactive", "humidity_control"]),
-            ("s_fc", ["inactive", "humidity_control", "co2_control", "automatic"]),
-            ("ii_fc", ["inactive", "humidity_control", "co2_control", "automatic"]),
-            ("ii_fc_voc", ["inactive", "humidity_control", "co2_control", "automatic"]),
+            ("s_plain", ["inactive", "interval", "night_ventilation"]),
+            ("ii_plain", ["inactive", "interval", "night_ventilation"]),
+            (
+                "s_f",
+                [
+                    "inactive",
+                    "humidity_control",
+                    "interval",
+                    "temperature_program",
+                    "night_ventilation",
+                ],
+            ),
+            (
+                "ii_f",
+                [
+                    "inactive",
+                    "humidity_control",
+                    "interval",
+                    "temperature_program",
+                    "night_ventilation",
+                ],
+            ),
+            (
+                "s_fc",
+                [
+                    "inactive",
+                    "humidity_control",
+                    "co2_control",
+                    "automatic",
+                    "interval",
+                    "temperature_program",
+                    "night_ventilation",
+                ],
+            ),
+            (
+                "ii_fc",
+                [
+                    "inactive",
+                    "humidity_control",
+                    "co2_control",
+                    "automatic",
+                    "interval",
+                    "temperature_program",
+                    "night_ventilation",
+                ],
+            ),
+            (
+                "ii_fc_voc",
+                [
+                    "inactive",
+                    "humidity_control",
+                    "co2_control",
+                    "automatic",
+                    "interval",
+                    "temperature_program",
+                    "night_ventilation",
+                ],
+            ),
         ],
     )
-    def test_options_follow_the_sensors_of_the_profile(
+    def test_options_follow_the_profile_capabilities(
         self, profile: str, options: list[str]
     ) -> None:
         select, _ = _operation_mode_select(profile=profile)
@@ -218,6 +274,17 @@ class TestMeltemOperationModeSelect:
             ),
             pytest.param(RoomState(operation_mode="co2_control"), "co2_control", id="co2-control"),
             pytest.param(RoomState(operation_mode="automatic"), "automatic", id="automatic"),
+            pytest.param(RoomState(operation_mode="interval"), "interval", id="interval"),
+            pytest.param(
+                RoomState(operation_mode="temperature_program"),
+                "temperature_program",
+                id="temperature-program",
+            ),
+            pytest.param(
+                RoomState(operation_mode="night_ventilation"),
+                "night_ventilation",
+                id="night-ventilation",
+            ),
             pytest.param(
                 RoomState(operation_mode="co2_control", intensive_active=True),
                 "co2_control",
@@ -289,6 +356,8 @@ class TestMeltemOperationModeSelect:
     @pytest.mark.parametrize(
         ("profile", "invalid_option"),
         [
+            ("ii_plain", "humidity_control"),
+            ("ii_plain", "temperature_program"),
             ("ii_f", "co2_control"),
             ("ii_f", "automatic"),
             ("ii_fc", "off"),

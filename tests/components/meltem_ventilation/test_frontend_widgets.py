@@ -1864,7 +1864,7 @@ class TestClimateChartAndMatrixWidgets:
 
         # Unsupported stale ER entities never leak into plain room chart entities or live thermal power.
         assert "extract_air_temperature" not in ws_room["entities"]
-        assert "operation_mode" not in ws_room["entities"]
+        assert "operation_mode" in ws_room["entities"]
         assert "heat_recovery_power" not in ws_room["entities"]
         assert "heat_recovery_power" not in ws_room["live"]
 
@@ -1911,7 +1911,7 @@ class TestClimateChartAndMatrixWidgets:
         assert matrix["outdoor_temperature_entity_id"] == bedroom_outdoor
         m_bath = _by_key(matrix["units"], "slave_6")
         assert "extract_air_temperature" not in m_bath["entities"]
-        assert "operation_mode" not in m_bath["entities"]
+        assert "operation_mode" in m_bath["entities"]
         assert "heat_recovery_power" not in m_bath["entities"]
         assert m_bath["heat_recovery_power_w"] is None
 

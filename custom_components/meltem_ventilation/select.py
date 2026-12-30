@@ -20,7 +20,8 @@ from .const import (
 )
 from .coordinator import MeltemDataUpdateCoordinator
 from .entity import MeltemEntity, async_add_room_entities, room_has_entity
-from .models import MeltemIntegrationConfigEntry, RoomConfig, sensor_control_options
+from .mode_codec import operation_mode_options
+from .models import MeltemIntegrationConfigEntry, RoomConfig
 
 __all__ = [
     "PARALLEL_UPDATES",
@@ -90,7 +91,7 @@ class _MeltemSelectEntity(MeltemEntity, SelectEntity):
 
 
 class MeltemOperationModeSelect(_MeltemSelectEntity):
-    """Select entity for the sensor-driven control modes.
+    """Select entity for sensor-driven control modes and local app programs.
 
     Off, manual and unbalanced are reachable through the two fan entities and
     are therefore not offered here.
@@ -101,7 +102,7 @@ class MeltemOperationModeSelect(_MeltemSelectEntity):
             coordinator,
             room,
             "operation_mode",
-            [OPERATION_MODE_INACTIVE, *sensor_control_options(room)],
+            operation_mode_options(room),
         )
 
     @property

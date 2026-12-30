@@ -543,10 +543,14 @@ def _snapshot_coordinator(
         if isinstance(filter_maintenance_store, FilterMaintenanceStore)
         else None
     )
+    device_config_fn = getattr(coordinator, "device_config_diagnostics", None)
+    raw_device_config = device_config_fn() if callable(device_config_fn) else None
+    device_config_snapshot = raw_device_config if isinstance(raw_device_config, dict) else None
     building_physics = _building_physics_diagnostics(coordinator)
     last_job_error = coordinator.last_job_error
     return {
         "building_physics": building_physics,
+        "device_config": device_config_snapshot,
         "filter_maintenance": filter_maintenance_snapshot,
         "last_update_success": coordinator.last_update_success,
         "next_poll_delay_seconds": opt_finite_round(coordinator.next_poll_delay, 3),

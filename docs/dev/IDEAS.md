@@ -15,7 +15,7 @@ and exploratory concepts.
 
 ## How to Use This Backlog
 
-- **IDs are permanent and monotonic** (`#1..#38`; *next free ID: `#39`*) so
+- **IDs are permanent and monotonic** (`#1..#41`; *next free ID: `#42`*) so
   cross-references in [TECHNICAL_DEBT.md](./TECHNICAL_DEBT.md),
   [HARDWARE_BACKLOG.md](./HARDWARE_BACKLOG.md), design plans, and git history
   stay valid. *(Items migrated from the retired `docs/dev/TODO.md` note their
@@ -53,7 +53,10 @@ and exploratory concepts.
 | **P3** | **#32** | Energy / Reports | Heating cost savings in € (recovered heat × heating price, heat pump COP, minus fan power from `#12`) plus a monthly/annual ventilation report | `S`–`M` | `Low` | builds on `heat_recovery_energy`; net savings need `#12` |
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
 | **P3** | **#5** | Dashboard / UX | Dedicated "Settings" dashboard view for dashboard and device settings | `M` | `Low`–`Medium` | ex `TODO-12`; [ADR-6](ADRS.md#adr-6-three-tab-and-two-subview-dashboard-architecture-and-deferred-settings-view): deferred until 2–3 dashboard-editable features ship |
-| **P3** | **#38** | Protocol / Setup | Local unit pairing & unbinding via gateway Modbus registers (`430xx`/`43900` on Airios `BRDG-02EM23` slave `1`) for 100% cloud-free commissioning | `M`–`L` | `High` | exploratory; verify `430xx`/`43900` read-only on `M-WRG-GW` first; never touch `41030..41098`; requires design plan |
+| **P3** | **#38** | Protocol / Setup | Local unit pairing & unbinding via gateway Modbus registers (`430xx`/`43399`/`43900` on Airios `BRDG-02EM23` slave `1`) for 100% cloud-free commissioning | `M`–`L` | `High` | Phase-1 `pyairios` OEM map documented (1:1 match with APK error codes); next: read-only slave `1` probe; never touch `41030..41098` or `41107` |
+| **P3** | **#39** | Protocol / Diagnostics | Airios `BRDG-02EM23` telemetry & offline clock sync: gateway RF duty-cycle load (`42100..42105`), node RSSI/stats (`40109`, `40120..40131`), fault history (`40300..40307`), `addr+10000` value-age/flags, UTC/DST clock sync (`41015..41022`), and accessory-intercept binding (`M-WRG-FT`/`FSF`/`FSC`) | `M` | `Low`–`Medium` | sourced from `scabrero/pyairios` (2026-12-30); verify read-only availability on `M-WRG-GW` first; clock sync directly strengthens cloud-free `#37` schedules |
+| **P4** | **#40** | Gateway / Control | Gateway soft reboot & reset evaluation (`41107`: `12345` soft reset vs. `56789` factory reset) | `S` | `Medium`–`High` | sourced from `pyairios` (`BRDG-02EM23`); evaluate admin-only Soft-Reset button/service while deciding whether Factory Reset stays blocked |
+| **P4** | **#41** | Gateway / Diagnostics | Read-only gateway cloud-binding & credential inspection (`41030..41098` on slave `1`) | `S` | `Medium`–`High` | evaluate opt-in admin-only read-only status or backup before a reset, with strict zero-leak guardrails (never in logs, entities, or diagnostics) |
 | **P4** | **#1** | Diagnostics | Raw register diagnostics (`async_read_raw()`) | `S`–`M` | `Medium` | ex `TODO-5`; must exclude gateway `41030..41098` |
 | **P4** | **#2** | Discovery | Discover RTU-over-TCP bridges via mDNS (`_modbus._tcp`) | `S`–`M` | `Low`–`Medium` | ex `TODO-7`; verify HA mDNS reliability |
 | **P4** | **#9** | Cross-vent | Floor/zone awareness for cross-ventilation | `M` | `Low`–`Medium` | ex `TODO-22`; could reuse HA floor/area registries |
@@ -881,52 +884,177 @@ and exploratory concepts.
   covering slot compaction/indexing semantics on `DELETE`, concurrent app edits,
   weekday boundaries, bus budget, and mock-gateway schedule emulation.
 
-### 38. Local unit pairing and unbinding via gateway Modbus registers (`430xx` / `43900`)
+### 38. Local unit pairing and unbinding via gateway Modbus registers (`430xx` / `43399` / `43900`)
 
-- **Priority:** `P3` · **Effort:** `M`–`L` · **Risk:** `High` (gateway RF binding table & slave slot mutations) · **Status:** open (exploratory concept 2026-12-30; final remaining Meltem app capability after `#36` + `#37`)
-- **Background & plausibility:**
+- **Priority:** `P3` · **Effort:** `M`–`L` · **Risk:** `High` (gateway RF binding table & slave slot mutations) · **Status:** open (Phase-1 OEM research completed 2026-12-30; final remaining Meltem app capability after `#36` + `#37`)
+- **Phase-1 OEM Research Findings (`scabrero/pyairios` `BRDG-02EM23` vs. `APK_ANALYSIS.md`, 2026-12-30):**
   - The Meltem `M-WRG-GW` gateway is hardware-identical to the OEM Airios
-    `BRDG-02EM23` RF bridge ([MELTEM.md](MELTEM.md#network-settings-mac-address-and-uptime-width)),
+    `BRDG-02EM23` Ethernet RF bridge
+    ([MELTEM.md](MELTEM.md#network-settings-mac-address-and-uptime-width)),
     which already exposes unit discovery (`43901` count, `43902..43917` slave
     addresses) on Modbus address `1`.
-  - On sister OEM Airios bridges (`pyairios`, Alnor, Siber, Orcon, Vasco),
-    868.3 MHz unit binding and unbinding is controlled locally via Modbus
-    holding registers on the bridge (`43000..43005` for product ID, target
-    slave slot, and bind/unbind command; `43900` for binding status).
-  - The official Meltem app performs pairing through cloud REST endpoints
-    (`POST /bridge/bindProduct`, `GET /device/unbind`), passing the exact unit
-    product IDs (`0x0001C874` for `M-WRG-II`, `0x0001C853` for `M-WRG-S`),
-    optional hex serial (`Rxxxxxx`) for P2P binding (`skipP2P`), and a 5-minute
-    power-cycle binding window on the unit
-    ([APK_ANALYSIS.md](APK_ANALYSIS.md#unit-binding-and-unbinding)).
+  - **1:1 forensic proof linking Meltem Cloud to Airios `43900`:** Every single
+    binding error code in Meltem's Android app (`APK_ANALYSIS.md`: `1`, `3`,
+    `10`, `100`, `101`, `102`, `103`, `104`, `105`, `200`, `201`) matches
+    Airios `BRDG-02EM23`'s `ACTUAL_BINDING_STATUS` register `43900`
+    (`BindingStatus` enum in `pyairios/constants.py`) to the exact integer.
+  - **Airios `BRDG-02EM23` bridge register map (slave `1`, `U32` little-word-order):**
+    - `43000..43001` (`U32`, R/W, `BINDING_PRODUCT_ID`): `0x0001C874`
+      (`M-WRG-II` / `VMD-22RPS44`) or `0x0001C853` (`M-WRG-S` / `VMD-22RES22`).
+    - `43002..43003` (`U32`, R/W, `BINDING_PRODUCT_SERIAL`): optional target RF
+      serial (`int(serial_hex, 16)` from the unit QR `Rxxxxxx` segment) for
+      targeted P2P binding (`skipP2P=false`).
+    - `43004` (`U16`, W, `BINDING_COMMAND`):
+      - `0x00C8` (`200`): `ABORT` (aborts ongoing bind, resets `43900` → `0`)
+      - `((device_id & 0xFF) << 8) | 0x0003`: `OUTGOING_SINGLE_PRODUCT`
+        (broadcast bind to unit in 5-min power-cycle binding mode; `skipP2P=true`)
+      - `((device_id & 0xFF) << 8) | 0x0004`:
+        `OUTGOING_SINGLE_PRODUCT_PLUS_SERIAL` (P2P bind using `43002..43003`)
+      - `((device_id & 0xFF) << 8) | 0x0014`: `INCOMING_ON_EXISTING_NODE`
+        (accessory intercept binding, e.g. remote/sensor)
+    - `43005` (`U16`, W, `CREATE_NODE`, `2..247`): allocates virtual Modbus
+      slave node `device_id` prior to triggering `43004`.
+    - `43006` (`U16`, R/W, `FIRST_ADDRESS_TO_ASSIGN`): default starting address.
+    - `43399` (`U16`, W, `REMOVE_NODE`): unbinds and removes `device_id`.
+    - `43900` (`U16`, R, `ACTUAL_BINDING_STATUS`): `0` idle, `1` outgoing init,
+      `2` outgoing completed (success), `3` incoming active, `4` incoming
+      completed, `5` learning completed, `10` window closed, `100` no answer,
+      `101` incompatible device, `102` node list full, `103` invalid Modbus
+      address, `104` incoming timeout, `105` invalid serial, `200` unknown
+      command, `201` unknown product type.
+    - `43901` (`U16`, R, `NUMBER_OF_NODES`) & `43902..43933` (`ADDRESS_NODE_1..32`).
+    - `41101` (`U16`, R/W, `OEM_CODE`): must match unit `40005` (`OEM_NUMBER`);
+      already configured to Meltem's OEM code on `M-WRG-GW`.
+    - **Bonus read-only diagnostic registers on `BRDG-02EM23` (worth probing in
+      Phase 2):** bridge `42100`/`42101` (`MESSAGES_SEND_CURRENT_HOUR`/
+      `LAST_HOUR`), `42102..42105` (`FLOAT32` `RF_LOAD_CURRENT_HOUR`/
+      `LAST_HOUR` in `%` duty cycle!), and node `40005` (`OEM_NUMBER`), `40109`
+      (`I16` `RF_LAST_RSSI`), `40110` (`BOUND_STATUS`).
+  - **Exact `bind_controller` sequence (`pyairios/bridge.py`):**
+    1. Write `43004 = 0x00C8` (`ABORT`), read `43900` and verify `== 0`.
+    2. Write `43000..43001` = `product_id` (`U32` little-word-order).
+    3. Write `43005` = free `device_id` (`2..16`).
+    4. If serial provided: write `43002..43003` = `serial_int` (`U32`
+       little-word-order).
+    5. Write `43004` = `((device_id & 0xFF) << 8) | (0x0004 if serial else 0x0003)`.
+    6. Poll `43900` every 2–3 s until `2` (success) or error/timeout (~60 s);
+       on error/cancel send `43004 = 0x00C8` (`ABORT`) and remove any unused
+       node via `43399 = device_id`.
+    7. Verify node `40021` (`RECEIVED_PRODUCT_ID`) matches `product_id`
+       (mirroring Meltem APK's post-bind check; unbind via `43399` on mismatch).
+  - **Exact `unbind` sequence:** write `43399 = device_id` (`REMOVE_NODE`) and
+    verify `device_id` disappears from `43901`/`43902..`.
 - **Risks & guardrails:**
-  - Unknown whether Meltem's `BRDG-02EM23` cloud firmware leaves `430xx`
-    binding registers open over USB Modbus or blocks them with `0x02`.
-  - **Never touch `41030..41098`** on slave `1` (cloud credentials and bridge
-    URL binding).
-  - Writing wrong values to slave `1` could drop existing pairings or overwrite
-    slave slots; local bind/unbind changes will also desync the Meltem cloud
-    device list if the official app is used in parallel.
-  - True zero-cloud commissioning from a factory-reset gateway
-    ([gateway.md](reference/gateway.md#factory-reset)) can only be proven safely
-    on a spare/reset gateway without risking existing production pairings.
-- **Staged investigation & implementation plan:**
-  1. **OEM research (zero risk):** inspect `pyairios` and public Airios
-     `BRDG-02EM23`/`BRDG-02R13` Modbus register maps for exact `43000..430xx`
-     layouts, `43900` status/error codes, bind/abort/unbind commands, and OEM
-     code handling.
-  2. **Read-only slave `1` probe (zero write risk):** single-register `FC 0x03`
-     scan of `43000..43050` and `43890..43950` on slave `1` (strictly excluding
-     `41030..41098`) to check whether the binding block exists on Meltem
-     firmware or returns `0x02`.
-  3. **Passive observation (optional, low risk):** monitor `43900`, `43901`,
-     `43902..43917`, and `43000..43010` read-only over USB while performing one
-     normal unbind + bind via the official Meltem app.
-  4. **Controlled single-unit test:** with explicit user sign-off and confirmed
-     register map, unbind and locally re-bind one easily reachable unit (power
-     breaker accessible) and verify `43900`/`43901`/`43902..` recovery.
-  5. **Integration & UX (requires design plan under `docs/dev/plans/`):**
+  - Unknown whether Meltem's `BRDG-02EM23` cloud firmware leaves `43000..43006`,
+    `43399`, and `43900` open over USB Modbus, and whether `U32` writes to
+    `43000..43001`/`43002..43003` require `FC 0x10` or accept two `FC 0x06`
+    writes.
+  - **Never touch `41030..41098`** (cloud credentials/URL) or **`41107`**
+    (`RESET_DEVICE`: `12345` soft reset, `56789` factory reset) on slave `1`.
+  - Local bind/unbind changes will desync the Meltem cloud device list if the
+    official app is used in parallel; zero-cloud commissioning from a
+    factory-reset gateway ([gateway.md](reference/gateway.md#factory-reset))
+    should only be proven on a spare/reset gateway.
+- **Remaining investigation & implementation phases:**
+  1. ~~**Phase 1 — OEM research:**~~ done (2026-12-30, documented above).
+  2. **Phase 2 — Read-only slave `1` probe (zero write risk):** single-register
+     `FC 0x03` probe of `43000..43006`, `43900`, `41101`, `42100..42105` on
+     slave `1` (plus `40005`, `40109`, `40110` on one unit), strictly excluding
+     `41030..41098` and `41107`, to confirm whether Meltem exposes the Airios
+     binding and RF-load blocks over USB.
+  3. **Phase 3 — Passive observation (optional, low risk):** monitor `43900`,
+     `43901`, `43902..43917`, and `43000..43003` read-only over USB while
+     performing one unbind + bind via the official Meltem app.
+  4. **Phase 4 — Controlled single-unit test:** with explicit user sign-off and
+     confirmed register access, unbind (`43399`) and locally re-bind one easily
+     reachable unit (checking `FC 0x06` vs `FC 0x10` for `43000..43003`, P2P
+     serial mode `0x0004` vs `0x0003`, `43900` transitions, and `43901`/`43902..`
+     recovery).
+  5. **Phase 5 — Integration & UX (requires design plan under `docs/dev/plans/`):**
      admin-only pairing/unbinding wizard in the config/options flow or System
      UI (QR-code/serial input, guided 5 s power-cycle prompt, live `43900`
-     status countdown + Abort, automatic subentry discovery/cleanup, and clear
-     cloud-desync warning).
+     status countdown + Abort, `40021` post-bind verification, automatic
+     subentry discovery/cleanup, and clear cloud-desync warning).
+
+### 39. Airios `BRDG-02EM23` telemetry, RF diagnostics, and offline clock sync
+
+- **Priority:** `P3` · **Effort:** `M` · **Risk:** `Low`–`Medium` (read-only probes + optional bridge clock write) · **Status:** open (sourced from `scabrero/pyairios` OEM review 2026-12-30; pending read-only live probe on `M-WRG-GW`)
+- **Features present in `pyairios` (`BRDG-02EM23` / `AiriosNode`) not yet in `meltem-ha`:**
+  1. **Gateway 868.3 MHz RF duty-cycle & TX telemetry (slave `1`):**
+     - `42100` / `42101` (`U16`, R): `MESSAGES_SEND_CURRENT_HOUR` / `LAST_HOUR`
+     - `42102..42103` / `42104..42105` (`FLOAT32`, R): `RF_LOAD_CURRENT_HOUR`
+       / `LAST_HOUR` (actual radio duty cycle in `%` — directly observable in
+       System Health & diagnostics!).
+  2. **Per-unit RF signal quality, statistics & hardware metadata (slaves `2..16`):**
+     - `40109` (`I16`, R): `RF_LAST_RSSI` (dBm signal strength) and `40110`
+       (`U8`, R): `BOUND_STATUS` (`0=no_change`, `1=rebound`, `2=new_bound`).
+     - `40120..40131`: per-peer `RF_STATS` table (average/stddev/min/max RSSI,
+       missed `%`, received count, beacon age; cleared via `40120 = 255`).
+     - `40000..40001` (`U32` `RF_ADDRESS` / RAMSES-II serial), `40005`
+       (`OEM_NUMBER`), `40006` (`RF_CAPABILITIES`), `40007..40008`
+       (`MANUFACTURE_DATE`), `40009..40010` (`SOFTWARE_BUILD_DATE`).
+  3. **Per-register bridge cache status (`address + 10000`, e.g. `51020`):**
+     - `pyairios/client.py` reads a 16-bit metadata word at `reg + 10000`
+       encoding cached value age (seconds/hours), source (`RF` vs. `Modbus`),
+       and flags (`VALID`, `ERROR`, `READ_PENDING`, `WRITE_PENDING`,
+       `NEW_VALUE`). If supported on `M-WRG-GW`, this would expose exact RF
+       freshness and pending-write status without guesswork.
+  4. **Unit fault history (`40300..40307`):** indexed fault log (`INDEX`,
+     `LENGTH`, `TIMESTAMP`, `FAULTCODE`, `STATUS_INFO`, `COMM_STATUS`).
+  5. **Bridge UTC / local clock & timezone sync (slave `1`):**
+     - `41015..41016` (`U32`, R/W `UTC_TIME`), `41017..41018` (`U32`, R
+       `LOCAL_TIME`), `41021` (`DAYLIGHT_SAVING_TYPE`), `41022`
+       (`TIMEZONE_OFFSET`). Highly relevant for 100% cloud-free installations
+       running on-device weekly schedules (`#37`) if the gateway has no internet
+       NTP/cloud time source.
+  6. **Accessory intercept binding (`M-WRG-FT` / `FSF` / `FSC`):** `pyairios`
+     documents `BindingMode.INCOMING_ON_EXISTING_NODE` (`0x0014`) to intercept
+     wireless remotes/sensors as virtual Modbus nodes (exposing button presses
+     and battery status `40102` in HA).
+- **Next step:** Run a single read-only `FC 0x03` probe on slave `1` and one
+  unit to verify which of these registers exist on Meltem's `BRDG-02EM23`
+  firmware before prioritizing individual slices.
+
+### 40. Gateway reboot & reset evaluation (`41107`)
+
+- **Priority:** `P4` · **Effort:** `S` · **Risk:** `Medium`–`High` (connectivity drop on soft reset; total pairing & credential loss on factory reset) · **Status:** open (evaluation item added 2026-12-30)
+- **Background (`pyairios/bridge.py` & `pyairios/constants.py`):**
+  - Slave `1` register `41107` (`U16`, write-only `RESET_DEVICE`) accepts two
+    magic values on Airios `BRDG-02EM23`:
+    - `12345` (`ResetMode.SOFT_RESET`): soft reboot of the bridge (preserves
+      RF pairings and configuration).
+    - `56789` (`ResetMode.FACTORY_RESET`): full factory reset (wipes **all**
+      RF pairings and cloud credentials — identical to holding the rear reset
+      pin for 10 s, [gateway.md](reference/gateway.md#factory-reset)).
+- **Evaluation questions:**
+  - Confirm whether `41107` is accepted on Meltem's `M-WRG-GW` firmware.
+  - Decide whether to expose an admin-only **Soft Reset** button/service
+    (`button.gateway_reboot`, disabled by default or behind confirmation) as a
+    remote recovery tool when the gateway stalls.
+  - Decide whether **Factory Reset (`56789`)** should remain **permanently
+    forbidden** in code (safest default, preventing accidental loss of all
+    pairings and cloud credentials) or only ever be reachable via an explicit
+    admin CLI/service with double confirmation and backup warning (`#41`).
+
+### 41. Read-only gateway cloud-binding & credential inspection (`41030..41098`)
+
+- **Priority:** `P4` · **Effort:** `S` · **Risk:** `Medium`–`High` (credential exposure risk if mishandled) · **Status:** open (evaluation item added 2026-12-30)
+- **Background:**
+  - On slave `1`, the Meltem app writes the gateway cloud credential to
+    `41030..41033`, the cloud URL with bridge ID to `41034..41090`, and a GUID
+    block to `41091..41098`
+    ([APK_ANALYSIS.md](APK_ANALYSIS.md#gateway-modbus-tcp-frames),
+    [MELTEM.md](MELTEM.md#network-settings-mac-address-and-uptime-width)).
+  - `pyairios`'s README explicitly warns to back up cloud configuration before
+    ever performing a hard reset on a `BRDG-02EM23`, because wiping those
+    registers permanently breaks cloud connectivity until re-provisioned.
+- **Evaluation questions & strict security guardrails:**
+  - Check whether `41030..41098` are actually readable (`FC 0x03`) over USB on
+    `M-WRG-GW` (currently explicitly excluded from all scans and `#1`).
+  - Evaluate safe read-only use cases:
+    1. **Boolean / masked status only** (e.g. *Cloud configured: yes/no* and
+       sanitized host/scheme without secret words) — zero secret exposure.
+    2. **Explicit on-demand admin-only backup export** (never stored in HA
+       entity states, never logged, never included in `diagnostics.py` exports,
+       strictly gated behind `@require_admin` + explicit user opt-in).
+  - Never allow writing `41030..41098` from normal integration flows.

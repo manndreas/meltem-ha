@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -28,11 +28,13 @@ from homeassistant.helpers.target import (
     async_extract_referenced_entity_ids,
 )
 from homeassistant.helpers.typing import VolDictType
+from homeassistant.util.json import JsonValueType
 from homeassistant.util.yaml import dump as dump_yaml
 
 from .coercion import is_finite_number, is_strict_int, opt_str
-from .const import DOMAIN, profile_max_airflow
+from .const import DOMAIN, SCHEDULE_MAX_SLOTS, profile_max_airflow
 from .coordinator import MeltemDataUpdateCoordinator
+from .device_settings import DeviceSettingGroup, device_settings_for_profile
 from .diagnostics import connection_secrets, redact_error
 from .frontend.const import (
     CLIMATE_VIEW_PATH,
@@ -44,25 +46,46 @@ from .frontend.dashboard import build_dashboard_config, build_view_config
 from .frontend.widgets import resolve_loaded_coordinator, resolve_room, room_view_path
 from .i18n import available_locales, normalize_language
 from .identifiers import gateway_identifier, room_identifier
-from .models import EMPTY_ROOM_STATE, RoomConfig
+from .models import EMPTY_ROOM_STATE, RoomConfig, ScheduleSwitchPoint
+from .schedule import SCHEDULE_MODE_PROFILES
 from .units import device_display_name, loaded_coordinator
 
 __all__ = [
     "ATTR_AIRFLOW",
     "ATTR_BALANCE_AIRFLOW",
+    "ATTR_DAYS",
+    "ATTR_EXPECTED_DAY",
+    "ATTR_EXPECTED_HOUR",
+    "ATTR_EXPECTED_MINUTE",
     "ATTR_EXTRACT_AIRFLOW",
     "ATTR_EXTRACT_DEVICES",
     "ATTR_FORMAT",
+    "ATTR_GROUPS",
+    "ATTR_HOUR",
+    "ATTR_INCLUDE_SCHEDULE",
     "ATTR_LANGUAGE",
+    "ATTR_MINUTE",
+    "ATTR_MODE",
+    "ATTR_REFRESH",
+    "ATTR_SLOT",
+    "ATTR_SOURCE_UNIT",
     "ATTR_SUPPLY_AIRFLOW",
     "ATTR_SUPPLY_DEVICES",
+    "ATTR_TARGET_UNITS",
     "ATTR_UNIT",
     "ATTR_VIEW",
     "SERVICE_ACKNOWLEDGE_FILTER_CHECK",
+    "SERVICE_CLEAR_SCHEDULE",
+    "SERVICE_COPY_DEVICE_SETTINGS",
+    "SERVICE_COPY_SCHEDULE",
+    "SERVICE_DELETE_SCHEDULE_POINT",
     "SERVICE_EXPORT_DASHBOARD_CONFIG",
+    "SERVICE_GET_SCHEDULE",
     "SERVICE_RUN_SELF_TEST",
     "SERVICE_SET_AIRFLOW",
     "SERVICE_SET_CROSS_VENTILATION",
+    "SERVICE_SET_SCHEDULE_POINT",
+    "SERVICE_SYNC_DEVICE_SETTINGS",
     "async_register_services",
 ]
 
@@ -71,6 +94,13 @@ SERVICE_SET_CROSS_VENTILATION: Final = "set_cross_ventilation"
 SERVICE_EXPORT_DASHBOARD_CONFIG: Final = "export_dashboard_config"
 SERVICE_RUN_SELF_TEST: Final = "run_self_test"
 SERVICE_ACKNOWLEDGE_FILTER_CHECK: Final = "acknowledge_filter_check"
+SERVICE_SYNC_DEVICE_SETTINGS: Final = "sync_device_settings"
+SERVICE_COPY_DEVICE_SETTINGS: Final = "copy_device_settings"
+SERVICE_GET_SCHEDULE: Final = "get_schedule"
+SERVICE_SET_SCHEDULE_POINT: Final = "set_schedule_point"
+SERVICE_DELETE_SCHEDULE_POINT: Final = "delete_schedule_point"
+SERVICE_CLEAR_SCHEDULE: Final = "clear_schedule"
+SERVICE_COPY_SCHEDULE: Final = "copy_schedule"
 
 ATTR_SUPPLY_AIRFLOW: Final = "supply_airflow"
 ATTR_EXTRACT_AIRFLOW: Final = "extract_airflow"
@@ -82,6 +112,31 @@ ATTR_FORMAT: Final = "format"
 ATTR_LANGUAGE: Final = "language"
 ATTR_VIEW: Final = "view"
 ATTR_UNIT: Final = "unit"
+ATTR_INCLUDE_SCHEDULE: Final = "include_schedule"
+ATTR_SOURCE_UNIT: Final = "source_unit"
+ATTR_TARGET_UNITS: Final = "target_units"
+ATTR_GROUPS: Final = "groups"
+ATTR_REFRESH: Final = "refresh"
+ATTR_DAYS: Final = "days"
+ATTR_HOUR: Final = "hour"
+ATTR_MINUTE: Final = "minute"
+ATTR_MODE: Final = "mode"
+ATTR_SLOT: Final = "slot"
+ATTR_EXPECTED_DAY: Final = "expected_day"
+ATTR_EXPECTED_HOUR: Final = "expected_hour"
+ATTR_EXPECTED_MINUTE: Final = "expected_minute"
+
+_DEVICE_SETTING_GROUPS: Final[tuple[DeviceSettingGroup, ...]] = (
+    "intensive",
+    "keypad",
+    "cross_air",
+    "standby",
+    "interval",
+    "temperature",
+    "night",
+    "two_sensor",
+)
+_SCHEDULE_MODES: Final[tuple[str, ...]] = tuple(SCHEDULE_MODE_PROFILES)
 
 _EXPORT_FORMATS: Final = ("yaml", "json")
 _EXPORT_LANGUAGES: Final = available_locales()
@@ -161,10 +216,88 @@ _RUN_SELF_TEST_FIELDS: VolDictType = {
 }
 _RUN_SELF_TEST_SCHEMA: Final = vol.Schema(_RUN_SELF_TEST_FIELDS)
 
+
+def _coerce_weekday(value: Any) -> int:
+    day = _coerce_int(value)
+    if not 0 <= day <= 6:
+        raise vol.Invalid("Expected a weekday index between 0 and 6")
+    return day
+
+
 _ACKNOWLEDGE_FILTER_CHECK_FIELDS: VolDictType = {
     vol.Required(ATTR_UNIT): _bounded_service_string,
 }
 _ACKNOWLEDGE_FILTER_CHECK_SCHEMA: Final = vol.Schema(_ACKNOWLEDGE_FILTER_CHECK_FIELDS)
+
+_SYNC_DEVICE_SETTINGS_FIELDS: VolDictType = {
+    vol.Optional(ATTR_UNIT): _bounded_service_string,
+    vol.Optional(ATTR_INCLUDE_SCHEDULE, default=True): cv.boolean,
+}
+_SYNC_DEVICE_SETTINGS_SCHEMA: Final = vol.Schema(_SYNC_DEVICE_SETTINGS_FIELDS)
+
+_COPY_DEVICE_SETTINGS_FIELDS: VolDictType = {
+    vol.Required(ATTR_SOURCE_UNIT): _bounded_service_string,
+    vol.Required(ATTR_TARGET_UNITS): vol.All(
+        cv.ensure_list,
+        vol.Length(max=_MAX_CROSS_VENTILATION_DEVICES),
+        [_bounded_service_string],
+    ),
+    vol.Optional(ATTR_GROUPS): vol.All(
+        cv.ensure_list,
+        vol.Length(min=1, max=len(_DEVICE_SETTING_GROUPS)),
+        [vol.In(_DEVICE_SETTING_GROUPS)],
+    ),
+}
+_COPY_DEVICE_SETTINGS_SCHEMA: Final = vol.Schema(_COPY_DEVICE_SETTINGS_FIELDS)
+
+_GET_SCHEDULE_FIELDS: VolDictType = {
+    vol.Required(ATTR_UNIT): _bounded_service_string,
+    vol.Optional(ATTR_REFRESH, default=False): cv.boolean,
+}
+_GET_SCHEDULE_SCHEMA: Final = vol.Schema(_GET_SCHEDULE_FIELDS)
+
+_SET_SCHEDULE_POINT_FIELDS: VolDictType = {
+    vol.Required(ATTR_UNIT): _bounded_service_string,
+    vol.Required(ATTR_DAYS): vol.All(
+        cv.ensure_list,
+        vol.Length(min=1, max=7),
+        [_coerce_weekday],
+    ),
+    vol.Required(ATTR_HOUR): vol.All(_coerce_int, vol.Range(min=0, max=23)),
+    vol.Required(ATTR_MINUTE): vol.All(_coerce_int, vol.Range(min=0, max=59)),
+    vol.Required(ATTR_MODE): vol.In(_SCHEDULE_MODES),
+    vol.Optional(ATTR_SUPPLY_AIRFLOW): vol.All(_coerce_int, vol.Range(min=0, max=100)),
+    vol.Optional(ATTR_EXTRACT_AIRFLOW): vol.All(_coerce_int, vol.Range(min=0, max=100)),
+    vol.Optional(ATTR_SLOT): vol.All(_coerce_int, vol.Range(min=0, max=SCHEDULE_MAX_SLOTS - 1)),
+    vol.Optional(ATTR_EXPECTED_DAY): _coerce_weekday,
+    vol.Optional(ATTR_EXPECTED_HOUR): vol.All(_coerce_int, vol.Range(min=0, max=23)),
+    vol.Optional(ATTR_EXPECTED_MINUTE): vol.All(_coerce_int, vol.Range(min=0, max=59)),
+}
+_SET_SCHEDULE_POINT_SCHEMA: Final = vol.Schema(_SET_SCHEDULE_POINT_FIELDS)
+
+_DELETE_SCHEDULE_POINT_FIELDS: VolDictType = {
+    vol.Required(ATTR_UNIT): _bounded_service_string,
+    vol.Required(ATTR_SLOT): vol.All(_coerce_int, vol.Range(min=0, max=SCHEDULE_MAX_SLOTS - 1)),
+    vol.Optional(ATTR_EXPECTED_DAY): _coerce_weekday,
+    vol.Optional(ATTR_EXPECTED_HOUR): vol.All(_coerce_int, vol.Range(min=0, max=23)),
+    vol.Optional(ATTR_EXPECTED_MINUTE): vol.All(_coerce_int, vol.Range(min=0, max=59)),
+}
+_DELETE_SCHEDULE_POINT_SCHEMA: Final = vol.Schema(_DELETE_SCHEDULE_POINT_FIELDS)
+
+_CLEAR_SCHEDULE_FIELDS: VolDictType = {
+    vol.Required(ATTR_UNIT): _bounded_service_string,
+}
+_CLEAR_SCHEDULE_SCHEMA: Final = vol.Schema(_CLEAR_SCHEDULE_FIELDS)
+
+_COPY_SCHEDULE_FIELDS: VolDictType = {
+    vol.Required(ATTR_SOURCE_UNIT): _bounded_service_string,
+    vol.Required(ATTR_TARGET_UNITS): vol.All(
+        cv.ensure_list,
+        vol.Length(max=_MAX_CROSS_VENTILATION_DEVICES),
+        [_bounded_service_string],
+    ),
+}
+_COPY_SCHEDULE_SCHEMA: Final = vol.Schema(_COPY_SCHEDULE_FIELDS)
 
 
 @dataclass(slots=True, frozen=True)
@@ -632,6 +765,91 @@ def _resolve_single_unit(
     return coordinator, room
 
 
+def _resolve_unit_list(
+    hass: HomeAssistant,
+    raw_units: Sequence[str],
+    *,
+    source: _ResolvedUnit | None = None,
+) -> list[_ResolvedUnit]:
+    """Resolve a non-empty list of unit references across loaded coordinators."""
+
+    if not raw_units:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="no_valid_units",
+        )
+    seen: set[tuple[str, str]] = set()
+    units: list[_ResolvedUnit] = []
+    for raw_unit in raw_units:
+        coordinator, room = _resolve_single_unit(hass, raw_unit)
+        unit = _ResolvedUnit.from_room(coordinator, room)
+        if source is not None:
+            if unit.identity == source.identity:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="source_equals_target_unit",
+                    translation_placeholders={"unit": unit.display_name},
+                )
+            if unit.coordinator.entry_id != source.coordinator.entry_id:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="invalid_unit_device",
+                    translation_placeholders={"device": unit.display_name},
+                )
+        if unit.identity not in seen:
+            seen.add(unit.identity)
+            units.append(unit)
+    return units
+
+
+def _serialize_schedule_point(point: ScheduleSwitchPoint) -> dict[str, JsonValueType]:
+    return {
+        "slot": point.slot,
+        "day_of_week": point.day_of_week,
+        "hour": point.hour,
+        "minute": point.minute,
+        "mode": point.mode,
+        "supply_airflow": point.supply_airflow,
+        "extract_airflow": point.extract_airflow,
+    }
+
+
+def _parse_expected_timestamp(data: Mapping[str, Any]) -> tuple[int, int, int] | None:
+    day = data.get(ATTR_EXPECTED_DAY)
+    hour = data.get(ATTR_EXPECTED_HOUR)
+    minute = data.get(ATTR_EXPECTED_MINUTE)
+    if day is None and hour is None and minute is None:
+        return None
+    if day is None or hour is None or minute is None:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="incomplete_expected_timestamp",
+        )
+    return (int(day), int(hour), int(minute))
+
+
+def _redact_sync_errors(
+    hass: HomeAssistant, entry_id: str, raw_errors: object
+) -> dict[str, JsonValueType]:
+    if not isinstance(raw_errors, Mapping):
+        return {}
+    entry = hass.config_entries.async_get_entry(entry_id)
+    secrets = connection_secrets(entry.data) if entry is not None else ()
+    return {str(key): redact_error(str(msg), secrets) for key, msg in raw_errors.items()}
+
+
+def _extract_sync_counts(
+    raw: Mapping[str, object],
+) -> tuple[list[str], int, int]:
+    raw_rooms = raw.get("synced_rooms")
+    rooms = [str(item) for item in raw_rooms] if isinstance(raw_rooms, list) else []
+    raw_tags = raw.get("synced_tags")
+    tags = raw_tags if is_strict_int(raw_tags) else 0
+    raw_schedules = raw.get("synced_schedules")
+    schedules = raw_schedules if is_strict_int(raw_schedules) else 0
+    return rooms, tags, schedules
+
+
 async def _async_handle_acknowledge_filter_check(hass: HomeAssistant, call: ServiceCall) -> None:
     """Acknowledge the current intermediate filter inspection reminder for one unit."""
 
@@ -640,59 +858,342 @@ async def _async_handle_acknowledge_filter_check(hass: HomeAssistant, call: Serv
     await coordinator.async_acknowledge_filter_check(room.key)
 
 
+async def _async_handle_sync_device_settings(
+    hass: HomeAssistant, call: ServiceCall
+) -> ServiceResponse:
+    """Queue and run a paced device-settings (and optional schedule) sync."""
+
+    await _async_require_admin_user(hass, call.context)
+    unit = opt_str(call.data.get(ATTR_UNIT))
+    include_schedule: bool = call.data[ATTR_INCLUDE_SCHEDULE]
+
+    if unit is not None:
+        coordinator, room = _resolve_single_unit(hass, unit)
+        raw = await coordinator.async_sync_device_settings(
+            unit=room.key, include_schedule=include_schedule
+        )
+        rooms, tags, schedules = _extract_sync_counts(raw)
+        return {
+            "synced_rooms": list[JsonValueType](rooms),
+            "synced_tags": tags,
+            "synced_schedules": schedules,
+            "errors": _redact_sync_errors(hass, coordinator.entry_id, raw.get("errors")),
+        }
+
+    coordinators = list(_loaded_coordinators(hass).values())
+    if not coordinators:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="no_valid_units",
+        )
+    synced_rooms: list[str] = []
+    synced_tags = 0
+    synced_schedules = 0
+    errors: dict[str, JsonValueType] = {}
+    for coordinator in coordinators:
+        raw = await coordinator.async_sync_device_settings(
+            unit=None, include_schedule=include_schedule
+        )
+        rooms, tags, schedules = _extract_sync_counts(raw)
+        synced_rooms.extend(rooms)
+        synced_tags += tags
+        synced_schedules += schedules
+        errors.update(_redact_sync_errors(hass, coordinator.entry_id, raw.get("errors")))
+    return {
+        "synced_rooms": list[JsonValueType](sorted(dict.fromkeys(synced_rooms))),
+        "synced_tags": synced_tags,
+        "synced_schedules": synced_schedules,
+        "errors": errors,
+    }
+
+
+async def _async_handle_copy_device_settings(
+    hass: HomeAssistant, call: ServiceCall
+) -> ServiceResponse:
+    """Copy persistent device settings from one unit to one or more target units."""
+
+    await _async_require_admin_user(hass, call.context)
+    source_coord, source_room = _resolve_single_unit(hass, call.data[ATTR_SOURCE_UNIT])
+    source = _ResolvedUnit.from_room(source_coord, source_room)
+    targets = _resolve_unit_list(hass, call.data[ATTR_TARGET_UNITS], source=source)
+
+    groups: list[str] | None = call.data.get(ATTR_GROUPS)
+    setting_keys: list[str] | None = None
+    if groups is not None:
+        group_set = frozenset(groups)
+        setting_keys = [
+            spec.key
+            for spec in device_settings_for_profile(source_room.profile)
+            if spec.group in group_set
+        ]
+
+    results = await source_coord.async_copy_device_settings(
+        source_room.key,
+        [target.room.key for target in targets],
+        setting_keys=setting_keys,
+    )
+    return {
+        "source_unit": source_room.key,
+        "results": [
+            {
+                "unit": res.room_key,
+                "copied": list(res.copied),
+                "skipped": list(res.skipped),
+                "clamped": list(res.clamped),
+                "unsupported": list(res.unsupported),
+                "aborted": res.aborted,
+            }
+            for res in results
+        ],
+    }
+
+
+async def _async_handle_get_schedule(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
+    """Return a unit's cached (or freshly refreshed) weekly schedule."""
+
+    refresh: bool = call.data[ATTR_REFRESH]
+    if refresh:
+        await _async_require_admin_user(hass, call.context)
+    coordinator, room = _resolve_single_unit(hass, call.data[ATTR_UNIT])
+    points = (
+        await coordinator.async_refresh_schedule(room.key)
+        if refresh
+        else coordinator.room_schedule(room.key)
+    )
+    optimistic = coordinator.optimistic_time_program(room.key)
+    state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
+    active = (
+        optimistic
+        if optimistic is not None
+        else (
+            state.time_program_active
+            if coordinator.read_group_fresh(room.key, "flow_control")
+            else None
+        )
+    )
+    return {
+        "unit": room.key,
+        "active": active,
+        "synced_at": coordinator.room_schedule_synced_at(room.key),
+        "points": [_serialize_schedule_point(point) for point in points],
+    }
+
+
+async def _async_handle_set_schedule_point(
+    hass: HomeAssistant, call: ServiceCall
+) -> ServiceResponse:
+    """Add or edit weekly schedule switchpoints with atomic multi-day validation."""
+
+    await _async_require_admin_user(hass, call.context)
+    days: list[int] = call.data[ATTR_DAYS]
+    slot: int | None = call.data.get(ATTR_SLOT)
+    if slot is not None and len(days) != 1:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="schedule_edit_single_day",
+        )
+    expected_timestamp = _parse_expected_timestamp(call.data)
+    coordinator, room = _resolve_single_unit(hass, call.data[ATTR_UNIT])
+
+    hour: int = call.data[ATTR_HOUR]
+    minute: int = call.data[ATTR_MINUTE]
+    mode: str = call.data[ATTR_MODE]
+    supply_airflow: int | None = call.data.get(ATTR_SUPPLY_AIRFLOW)
+    extract_airflow: int | None = call.data.get(ATTR_EXTRACT_AIRFLOW)
+
+    if slot is not None:
+        point = ScheduleSwitchPoint(
+            slot=slot,
+            day_of_week=days[0],
+            hour=hour,
+            minute=minute,
+            mode=mode,
+            supply_airflow=supply_airflow,
+            extract_airflow=extract_airflow,
+        )
+        points = await coordinator.async_edit_schedule_point(
+            room.key, slot, point, expected_timestamp=expected_timestamp
+        )
+    else:
+        new_points = [
+            ScheduleSwitchPoint(
+                slot=0,
+                day_of_week=day,
+                hour=hour,
+                minute=minute,
+                mode=mode,
+                supply_airflow=supply_airflow,
+                extract_airflow=extract_airflow,
+            )
+            for day in days
+        ]
+        points = await coordinator.async_add_schedule_points(room.key, new_points)
+
+    return {
+        "unit": room.key,
+        "synced_at": coordinator.room_schedule_synced_at(room.key),
+        "points": [_serialize_schedule_point(point) for point in points],
+    }
+
+
+async def _async_handle_delete_schedule_point(
+    hass: HomeAssistant, call: ServiceCall
+) -> ServiceResponse:
+    """Delete one weekly schedule switchpoint by slot index."""
+
+    await _async_require_admin_user(hass, call.context)
+    expected_timestamp = _parse_expected_timestamp(call.data)
+    coordinator, room = _resolve_single_unit(hass, call.data[ATTR_UNIT])
+    slot: int = call.data[ATTR_SLOT]
+    points = await coordinator.async_delete_schedule_point(
+        room.key, slot, expected_timestamp=expected_timestamp
+    )
+    return {
+        "unit": room.key,
+        "synced_at": coordinator.room_schedule_synced_at(room.key),
+        "points": [_serialize_schedule_point(point) for point in points],
+    }
+
+
+async def _async_handle_clear_schedule(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
+    """Clear all weekly schedule switchpoints on one unit."""
+
+    await _async_require_admin_user(hass, call.context)
+    coordinator, room = _resolve_single_unit(hass, call.data[ATTR_UNIT])
+    points = await coordinator.async_clear_schedule(room.key)
+    return {
+        "unit": room.key,
+        "synced_at": coordinator.room_schedule_synced_at(room.key),
+        "points": [_serialize_schedule_point(point) for point in points],
+    }
+
+
+async def _async_handle_copy_schedule(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
+    """Copy a unit's weekly schedule to one or more target units."""
+
+    await _async_require_admin_user(hass, call.context)
+    source_coord, source_room = _resolve_single_unit(hass, call.data[ATTR_SOURCE_UNIT])
+    source = _ResolvedUnit.from_room(source_coord, source_room)
+    targets = _resolve_unit_list(hass, call.data[ATTR_TARGET_UNITS], source=source)
+
+    results = await source_coord.async_copy_schedule(
+        source_room.key, [target.room.key for target in targets]
+    )
+    return {
+        "source_unit": source_room.key,
+        "results": [
+            {
+                "unit": res.room_key,
+                "copied_count": res.copied_count,
+                "skipped": res.skipped,
+                "warnings": list(res.warnings),
+                "rearmed": res.rearmed,
+                "aborted": res.aborted,
+            }
+            for res in results
+        ],
+    }
+
+
+type _ServiceHandler = Callable[[HomeAssistant, ServiceCall], Coroutine[Any, Any, ServiceResponse]]
+
+
+@dataclass(frozen=True, slots=True)
+class _ServiceRegistration:
+    name: str
+    handler: _ServiceHandler
+    schema: vol.Schema
+    supports_response: SupportsResponse = SupportsResponse.NONE
+
+
+_SERVICE_REGISTRATIONS: Final[tuple[_ServiceRegistration, ...]] = (
+    _ServiceRegistration(SERVICE_SET_AIRFLOW, _async_handle_set_airflow, _SET_AIRFLOW_SCHEMA),
+    _ServiceRegistration(
+        SERVICE_SET_CROSS_VENTILATION,
+        _async_handle_set_cross_ventilation,
+        _SET_CROSS_VENTILATION_SCHEMA,
+    ),
+    _ServiceRegistration(
+        SERVICE_EXPORT_DASHBOARD_CONFIG,
+        _async_handle_export_dashboard_config,
+        _EXPORT_DASHBOARD_CONFIG_SCHEMA,
+        SupportsResponse.ONLY,
+    ),
+    _ServiceRegistration(
+        SERVICE_RUN_SELF_TEST,
+        _async_handle_run_self_test,
+        _RUN_SELF_TEST_SCHEMA,
+        SupportsResponse.OPTIONAL,
+    ),
+    _ServiceRegistration(
+        SERVICE_ACKNOWLEDGE_FILTER_CHECK,
+        _async_handle_acknowledge_filter_check,
+        _ACKNOWLEDGE_FILTER_CHECK_SCHEMA,
+    ),
+    _ServiceRegistration(
+        SERVICE_SYNC_DEVICE_SETTINGS,
+        _async_handle_sync_device_settings,
+        _SYNC_DEVICE_SETTINGS_SCHEMA,
+        SupportsResponse.OPTIONAL,
+    ),
+    _ServiceRegistration(
+        SERVICE_COPY_DEVICE_SETTINGS,
+        _async_handle_copy_device_settings,
+        _COPY_DEVICE_SETTINGS_SCHEMA,
+        SupportsResponse.OPTIONAL,
+    ),
+    _ServiceRegistration(
+        SERVICE_GET_SCHEDULE,
+        _async_handle_get_schedule,
+        _GET_SCHEDULE_SCHEMA,
+        SupportsResponse.ONLY,
+    ),
+    _ServiceRegistration(
+        SERVICE_SET_SCHEDULE_POINT,
+        _async_handle_set_schedule_point,
+        _SET_SCHEDULE_POINT_SCHEMA,
+        SupportsResponse.OPTIONAL,
+    ),
+    _ServiceRegistration(
+        SERVICE_DELETE_SCHEDULE_POINT,
+        _async_handle_delete_schedule_point,
+        _DELETE_SCHEDULE_POINT_SCHEMA,
+        SupportsResponse.OPTIONAL,
+    ),
+    _ServiceRegistration(
+        SERVICE_CLEAR_SCHEDULE,
+        _async_handle_clear_schedule,
+        _CLEAR_SCHEDULE_SCHEMA,
+        SupportsResponse.OPTIONAL,
+    ),
+    _ServiceRegistration(
+        SERVICE_COPY_SCHEDULE,
+        _async_handle_copy_schedule,
+        _COPY_SCHEDULE_SCHEMA,
+        SupportsResponse.OPTIONAL,
+    ),
+)
+
+
+def _bind_handler(
+    hass: HomeAssistant, handler: _ServiceHandler
+) -> Callable[[ServiceCall], Coroutine[Any, Any, ServiceResponse]]:
+    async def _wrapped(call: ServiceCall) -> ServiceResponse:
+        return await handler(hass, call)
+
+    return _wrapped
+
+
 @callback
 def async_register_services(hass: HomeAssistant) -> None:
     """Register integration-level service actions once."""
 
-    async def handle_set_airflow(call: ServiceCall) -> None:
-        await _async_handle_set_airflow(hass, call)
-
-    async def handle_set_cross_ventilation(call: ServiceCall) -> None:
-        await _async_handle_set_cross_ventilation(hass, call)
-
-    async def handle_export_dashboard_config(call: ServiceCall) -> ServiceResponse:
-        return await _async_handle_export_dashboard_config(hass, call)
-
-    async def handle_run_self_test(call: ServiceCall) -> ServiceResponse:
-        return await _async_handle_run_self_test(hass, call)
-
-    async def handle_acknowledge_filter_check(call: ServiceCall) -> None:
-        await _async_handle_acknowledge_filter_check(hass, call)
-
-    if not hass.services.has_service(DOMAIN, SERVICE_SET_AIRFLOW):
-        hass.services.async_register(
-            DOMAIN,
-            SERVICE_SET_AIRFLOW,
-            handle_set_airflow,
-            schema=_SET_AIRFLOW_SCHEMA,
-        )
-    if not hass.services.has_service(DOMAIN, SERVICE_SET_CROSS_VENTILATION):
-        hass.services.async_register(
-            DOMAIN,
-            SERVICE_SET_CROSS_VENTILATION,
-            handle_set_cross_ventilation,
-            schema=_SET_CROSS_VENTILATION_SCHEMA,
-        )
-    if not hass.services.has_service(DOMAIN, SERVICE_EXPORT_DASHBOARD_CONFIG):
-        hass.services.async_register(
-            DOMAIN,
-            SERVICE_EXPORT_DASHBOARD_CONFIG,
-            handle_export_dashboard_config,
-            schema=_EXPORT_DASHBOARD_CONFIG_SCHEMA,
-            supports_response=SupportsResponse.ONLY,
-        )
-    if not hass.services.has_service(DOMAIN, SERVICE_RUN_SELF_TEST):
-        hass.services.async_register(
-            DOMAIN,
-            SERVICE_RUN_SELF_TEST,
-            handle_run_self_test,
-            schema=_RUN_SELF_TEST_SCHEMA,
-            supports_response=SupportsResponse.OPTIONAL,
-        )
-    if not hass.services.has_service(DOMAIN, SERVICE_ACKNOWLEDGE_FILTER_CHECK):
-        hass.services.async_register(
-            DOMAIN,
-            SERVICE_ACKNOWLEDGE_FILTER_CHECK,
-            handle_acknowledge_filter_check,
-            schema=_ACKNOWLEDGE_FILTER_CHECK_SCHEMA,
-        )
+    for spec in _SERVICE_REGISTRATIONS:
+        if not hass.services.has_service(DOMAIN, spec.name):
+            hass.services.async_register(
+                DOMAIN,
+                spec.name,
+                _bind_handler(hass, spec.handler),
+                schema=spec.schema,
+                supports_response=spec.supports_response,
+            )
