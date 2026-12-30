@@ -495,6 +495,12 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     }
   }
 
+  private _isEffectiveAvailable(
+    data: Pick<UnitSettingsPayload, "available" | "gateway_connected">,
+  ): boolean {
+    return data.available && data.gateway_connected !== false;
+  }
+
   private _pruneAppliedFromPayload(payload: UnitSettingsPayload): void {
     const appliedEntries = Object.entries(this._appliedState);
     if (appliedEntries.length === 0) return;
@@ -506,7 +512,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       const swField = numField ? undefined : findSwitchField(payload, key);
       const field = numField ?? swField;
       if (
-        !payload.available ||
+        !this._isEffectiveAvailable(payload) ||
         !field?.enabled ||
         field.value === entry.value ||
         field.value !== entry.preValue ||
@@ -1148,7 +1154,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     if (
       !hass ||
       !data?.found ||
-      !data.available ||
+      !this._isEffectiveAvailable(data) ||
       !data.unit_key ||
       !data.can_manage ||
       this._saving ||
@@ -1202,7 +1208,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
         const settled =
           postData !== preDataRef &&
           (!postData?.found ||
-            !postData.available ||
+            !this._isEffectiveAvailable(postData) ||
             !liveField?.enabled ||
             isTerminalWriteIssue(liveField.write_status) ||
             liveField.value === write.value ||
@@ -1256,7 +1262,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     if (
       !hass ||
       !data?.found ||
-      !data.available ||
+      !this._isEffectiveAvailable(data) ||
       !data.unit_key ||
       !data.can_manage ||
       this._refreshing
@@ -1296,7 +1302,9 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const hass = this._widget.hass;
     const data = this._widget.data;
     const entityId = cleanConfigString(ownGet(data?.entities, "operation_mode"));
-    if (!hass || !data?.available || !entityId || this._startingProgram) return;
+    if (!hass || !data || !this._isEffectiveAvailable(data) || !entityId || this._startingProgram) {
+      return;
+    }
     this._startingProgram = program;
     this._actionError = null;
     try {
@@ -1318,7 +1326,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
 
   private _toggleCopyPanel(data: UnitSettingsPayload): void {
     const nextOpen = !this._copyOpen;
-    if (nextOpen && !data.available) return;
+    if (nextOpen && !this._isEffectiveAvailable(data)) return;
     this._copyOpen = nextOpen;
     if (nextOpen && this._copyGroupIds.size === 0) {
       this._copyGroupIds = new Set(availableCopyGroupOptions(data).map((opt) => opt.id));
@@ -1356,7 +1364,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     if (
       !hass ||
       !data?.found ||
-      !data.available ||
+      !this._isEffectiveAvailable(data) ||
       !data.unit_key ||
       !data.can_manage ||
       this._copying
@@ -1788,7 +1796,8 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     program: string,
     data: UnitSettingsPayload,
   ): TemplateResult | typeof nothing {
-    const isActive = data.available && data.active_operation_mode === program;
+    const effectiveAvailable = this._isEffectiveAvailable(data);
+    const isActive = effectiveAvailable && data.active_operation_mode === program;
     if (isActive) {
       return html`<span class="mv-chip is-compact is-ok">${this._t("program_active_badge")}</span>`;
     }
@@ -1801,7 +1810,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
         class="mv-chip us-prog-start-btn"
         data-start-program=${program}
         aria-busy=${busy ? "true" : nothing}
-        ?disabled=${!data.available || Boolean(this._startingProgram)}
+        ?disabled=${!effectiveAvailable || Boolean(this._startingProgram)}
         @click=${() => void this._startProgram(program)}
       >
         <ha-icon icon="mdi:play" aria-hidden="true"></ha-icon>
@@ -2163,7 +2172,8 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const maxVal = maxField ? effectiveSettingValue(maxField, this._drafts, applied) : null;
     const finiteLive = _finiteOrNull(liveValue);
     const geom = buildControlCurveGeometry(kind, startVal, minVal, maxVal, finiteLive);
-    const curveActive = data.available && isCurveModeActive(kind, data.operation_mode);
+    const curveActive =
+      this._isEffectiveAvailable(data) && isCurveModeActive(kind, data.operation_mode);
     const liveShortText =
       finiteLive !== null
         ? isCo2
@@ -2321,7 +2331,8 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const enabledFields = data.external_input_settings.filter((f) => f.enabled);
     const hasDisabledSome = enabledFields.length < data.external_input_settings.length;
     const allWaiting =
-      data.available && enabledFields.every((f) => effectiveSettingValue(f, {}, applied) === null);
+      this._isEffectiveAvailable(data) &&
+      enabledFields.every((f) => effectiveSettingValue(f, {}, applied) === null);
     const deviceUrl = canNavigateRoom(data.device_url, false) ? data.device_url.trim() : null;
     const enabledKeys = new Set(enabledFields.map((f) => f.key));
 
@@ -2598,7 +2609,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
                       type="button"
                       class="mv-btn-primary"
                       data-copy-apply
-                      ?disabled=${!data.available || !canApply}
+                      ?disabled=${!this._isEffectiveAvailable(data) || !canApply}
                       @click=${() => void this._runSequentialCopy()}
                     >
                       <ha-icon icon="mdi:content-copy" aria-hidden="true"></ha-icon>
@@ -2618,7 +2629,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   }
 
   private _headerBadgeTone(data: UnitSettingsPayload): IconBadgeTone {
-    if (!data.available) return data.gateway_connected === false ? "off" : "warn";
+    if (!this._isEffectiveAvailable(data)) return data.gateway_connected === false ? "off" : "warn";
     const hasCurves = data.supports_humidity_control || data.supports_co2_control;
     if (hasCurves && !data.control_settings_available) return "warn";
     const anyCurveActive =
@@ -2635,7 +2646,8 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const showUnitBadge = this._config.show_unit_badge !== false;
     const showProfileBadge = this._config.show_profile_badge === true;
     const gatewayOffline = data.gateway_connected === false;
-    const offlineChip = !data.available
+    const effectiveAvailable = this._isEffectiveAvailable(data);
+    const offlineChip = !effectiveAvailable
       ? gatewayOffline
         ? html`
             <span class="mv-chip is-compact is-muted" title=${this._t("gateway_offline")}>
@@ -2651,7 +2663,9 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
           `
       : nothing;
     const hasHeaderMeta = Boolean(
-      !data.available || (showUnitBadge && data.name) || (showProfileBadge && data.profile_label),
+      !effectiveAvailable ||
+        (showUnitBadge && data.name) ||
+        (showProfileBadge && data.profile_label),
     );
     return renderCardHeader({
       icon: "mdi:tune-variant",
@@ -2701,6 +2715,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
         : "";
     const showRefresh = data.can_manage;
     const showCopy = data.can_manage && data.copy_targets.length > 0;
+    const effectiveAvailable = this._isEffectiveAvailable(data);
     if (!syncText && sections.length === 0 && !showRefresh && !showCopy) return nothing;
 
     return html`
@@ -2730,7 +2745,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
                     class="mv-chip us-toolbar-btn"
                     data-action="refresh"
                     aria-busy=${this._refreshing ? "true" : nothing}
-                    ?disabled=${!data.available || this._refreshing || this._saving}
+                    ?disabled=${!effectiveAvailable || this._refreshing || this._saving}
                     @click=${() => void this._refreshSettings()}
                   >
                     <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
@@ -2747,7 +2762,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
                     class="mv-chip us-toolbar-btn ${this._copyOpen ? "is-active" : ""}"
                     data-action="copy"
                     aria-expanded=${this._copyOpen ? "true" : "false"}
-                    ?disabled=${!data.available || this._copying}
+                    ?disabled=${!effectiveAvailable || this._copying}
                     @click=${() => this._toggleCopyPanel(data)}
                   >
                     <ha-icon icon="mdi:content-copy" aria-hidden="true"></ha-icon>
@@ -2901,8 +2916,9 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       }
     }
 
+    const effectiveAvailable = this._isEffectiveAvailable(resolvedData);
     const canSave =
-      resolvedData.available &&
+      effectiveAvailable &&
       resolvedData.can_manage &&
       dirtyKeys.length > 0 &&
       issues.length === 0 &&
@@ -2921,8 +2937,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const opMode = cleanConfigString(resolvedData.operation_mode) ?? null;
     const isManualMode = opMode === "manual" || opMode === "unbalanced";
     const isOffMode = opMode === "off" || opMode === "inactive";
-    const curvesIdle =
-      hasCurves && resolvedData.available && resolvedData.control_settings_available;
+    const curvesIdle = hasCurves && effectiveAvailable && resolvedData.control_settings_available;
     const modeHintKey: UnitSettingsCardI18nKey | null =
       sensorsExpanded && curvesIdle
         ? isManualMode
@@ -2933,7 +2948,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
         : null;
 
     const showHeader = this._config.show_header !== false;
-    const statusAlertContent = !resolvedData.available
+    const statusAlertContent = !effectiveAvailable
       ? showHeader
         ? nothing
         : renderAlertRow({

@@ -657,7 +657,6 @@ class FakeCoordinatorClient:
         self.max_requests_per_second = max_requests_per_second
 
     def transport_diagnostics(self) -> dict[str, float | int | None]:
-        self._require_writes("Transport diagnostics are not expected in coordinator polling tests")
         return dict(self.transport_diagnostics_data)
 
     def shutdown(self) -> None:

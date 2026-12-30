@@ -1655,5 +1655,23 @@ describe("meltem-climate-matrix-card element", () => {
     );
     expect(root.querySelectorAll(".cm-mode-chip.is-error")).toHaveLength(1);
     expect(root.querySelector(".cm-mode-chip.is-error")?.textContent).toContain("Unavailable");
+    expect(root.querySelector(".cm-offline-alert")?.classList.contains("is-empty")).toBe(true);
+
+    // Headerless mode shows an inline gateway-offline alert inside a persistent status live region.
+    el.setConfig({ show_header: false, language: "en" });
+    push(
+      sampleMatrix({
+        gateway_connected: false,
+        units: [sampleUnit({ key: "slave_2", name: "Living room", available: false })],
+      }),
+    );
+    await settle(el);
+    const offlineAlertRegion = root.querySelector(".cm-offline-alert.mv-alert-stack");
+    expect(offlineAlertRegion?.getAttribute("role")).toBe("status");
+    expect(offlineAlertRegion?.getAttribute("aria-live")).toBe("polite");
+    expect(offlineAlertRegion?.classList.contains("is-empty")).toBe(false);
+    expect(offlineAlertRegion?.querySelector(".mv-alert-row.sev-error")?.textContent).toContain(
+      "Gateway offline",
+    );
   });
 });

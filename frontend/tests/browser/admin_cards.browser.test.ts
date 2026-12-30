@@ -1626,10 +1626,18 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           hass: makeBrowserHass(edgeHealth),
           waitForSelector: ".sh-unit-summary",
         },
-        async ({ haCard, root, cardBg }) => {
-          // Faulted/offline unit is auto-expanded on initial load without requiring a click
+        async ({ card, haCard, root, cardBg }) => {
+          // Faulted/offline unit is auto-expanded on initial load without requiring a click,
+          // while its read groups stay collapsed behind the details toggle until expanded.
           const summaryBtn = requireEl<HTMLButtonElement>(root, ".sh-unit-summary", ctxLabel);
           expect(summaryBtn.getAttribute("aria-expanded")).toBe("true");
+          const groupsToggle = requireEl<HTMLButtonElement>(root, ".sh-groups-toggle", ctxLabel);
+          expect(groupsToggle.getAttribute("aria-expanded")).toBe("false");
+          expect(root.querySelector(".sh-group-grid")).toBeNull();
+
+          groupsToggle.click();
+          await card.updateComplete;
+          expect(groupsToggle.getAttribute("aria-expanded")).toBe("true");
 
           assertNoOverflow(haCard, ctxLabel);
           for (const el of requireAll(

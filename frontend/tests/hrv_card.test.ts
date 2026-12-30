@@ -1463,5 +1463,30 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     card.setConfig({ unit: "slave_2", show_header: false });
     await card.updateComplete;
     expect(card.shadowRoot?.querySelector(".mv-alert-row")?.textContent).toContain("Unavailable");
+
+    // Split-brain payload (gateway_connected=false while room still reports available=true) treats unit as gateway-offline.
+    card.setConfig({ unit: "slave_2", show_header: true });
+    push(
+      makeHrvRoomPayload({
+        available: true,
+        gateway_connected: false,
+        heat_recovery_efficiency: 88,
+        supply_measured: 45,
+        extract_measured: 45,
+        frost_protection_active: true,
+      }),
+    );
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    expect(
+      card.shadowRoot?.querySelector(".mv-hrv-header-actions .mv-chip")?.textContent?.trim(),
+    ).toBe("Gateway offline");
+    expect(card.shadowRoot?.querySelector(".mv-hrv-core-val")?.textContent).toBe("—");
+    expect(card.shadowRoot?.querySelectorAll(".mv-hrv-stream-flow")).toHaveLength(0);
+    card.setConfig({ unit: "slave_2", show_header: false });
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-alert-row")?.textContent).toContain(
+      "Gateway offline",
+    );
   });
 });

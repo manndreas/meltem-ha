@@ -21,12 +21,18 @@ import {
   ownGet,
   resolveTemperatureUnit,
 } from "../../shared/format.ts";
-import { MV_CARD_CHROME_STYLES, MV_CHIP_STYLES, MV_TOKENS } from "../../styles/tokens.ts";
+import {
+  MV_ALERT_STYLES,
+  MV_CARD_CHROME_STYLES,
+  MV_CHIP_STYLES,
+  MV_TOKENS,
+} from "../../styles/tokens.ts";
 import type { HomeAssistant } from "../../types.ts";
 import { cleanConfigString, cleanOptionalBoolean, MeltemWidgetCard } from "../base_card.ts";
 import {
   chipToneClass,
   type IconBadgeTone,
+  renderAlertRow,
   renderCardChromeState,
   renderCardHeader,
   renderEntityChip,
@@ -118,6 +124,7 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
   static override styles = [
     MV_TOKENS,
     MV_CARD_CHROME_STYLES,
+    MV_ALERT_STYLES,
     MV_CHIP_STYLES,
     CLIMATE_MATRIX_CARD_STYLES,
   ];
@@ -648,10 +655,27 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
           : "primary";
     const gridTemplate = buildMatrixGridTemplate(cols);
 
+    const showHeaderlessAlert = this._config.show_header === false && gatewayOffline;
+
     return html`
       <ha-card>
         ${this._renderHeader(resolvedData, visibleUnits.length, summary.offline, badgeTone, lang, labels, common)}
         ${renderPostLoadErrorBanner(error, common.retry, this._widget.retry, "cm-post-error")}
+        <div
+          class="mv-alert-stack cm-offline-alert ${showHeaderlessAlert ? "" : "is-empty"}"
+          role="status"
+          aria-live="polite"
+        >
+          ${
+            showHeaderlessAlert
+              ? renderAlertRow({
+                  severity: "error",
+                  icon: "mdi:lan-disconnect",
+                  title: common.gateway_offline,
+                })
+              : nothing
+          }
+        </div>
         <div
           class="cm-table"
           role="table"

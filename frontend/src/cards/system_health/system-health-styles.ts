@@ -169,11 +169,17 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     overflow-wrap: anywhere;
   }
 
-  .sh-callout-live.is-empty.is-start {
+  .sh-callout-stack.is-empty {
+    height: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .sh-callout-stack.is-empty.is-start {
     margin-block-end: -10px;
   }
 
-  .sh-callout-live.is-empty.is-end {
+  .sh-callout-stack.is-empty.is-end {
     margin-block-start: -8px;
   }
 
@@ -197,7 +203,7 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     min-width: 0;
   }
 
-  .sh-callout-stack > .mv-alert-row {
+  .sh-callout-stack > .sh-callout-live {
     width: 100%;
   }
 

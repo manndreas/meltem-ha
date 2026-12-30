@@ -502,7 +502,13 @@ export function isSettingFieldWritable(
   drafts: Readonly<Record<string, SettingDraftValue>> = {},
   applied: Readonly<Record<string, SettingDraftValue>> = {},
 ): boolean {
-  if (!payload.found || !payload.available || !payload.can_manage || !_isEditableField(field)) {
+  if (
+    !payload.found ||
+    !payload.available ||
+    payload.gateway_connected === false ||
+    !payload.can_manage ||
+    !_isEditableField(field)
+  ) {
     return false;
   }
   if (payload.external_input_settings.some((f) => f.key === field.key)) {
@@ -532,7 +538,13 @@ export function isSwitchFieldWritable(
   field: Readonly<SwitchSettingFieldPayload>,
   applied: Readonly<Record<string, SettingDraftValue>> = {},
 ): boolean {
-  if (!payload.found || !payload.available || !payload.can_manage || !_isEditableSwitch(field)) {
+  if (
+    !payload.found ||
+    !payload.available ||
+    payload.gateway_connected === false ||
+    !payload.can_manage ||
+    !_isEditableSwitch(field)
+  ) {
     return false;
   }
   return field.synced || _baselineSwitchValue(field, applied) !== null;
@@ -699,7 +711,14 @@ export function buildOrderedSettingWrites(
   drafts: Readonly<Record<string, SettingDraftValue>>,
   applied: Readonly<Record<string, SettingDraftValue>> = {},
 ): readonly OrderedSettingWrite[] {
-  if (!payload.found || !payload.available || !payload.can_manage) return [];
+  if (
+    !payload.found ||
+    !payload.available ||
+    payload.gateway_connected === false ||
+    !payload.can_manage
+  ) {
+    return [];
+  }
   const dirtyNumeric = _collectDirtyNumericFields(payload, drafts, applied);
   const dirtySwitches = _collectDirtySwitchFields(payload, drafts, applied);
   if (dirtyNumeric.size === 0 && dirtySwitches.size === 0) return [];

@@ -67,8 +67,12 @@ function _roundTenth(diff: number): number | null {
  * `unit_live_flows`); otherwise relies strictly on fresh measured readings so
  * stale/missing `flow` telemetry renders honestly as unavailable/idle.
  */
+function _isHrvEffectivelyAvailable(data: Readonly<RoomOverviewPayload>): boolean {
+  return data.available && data.gateway_connected !== false;
+}
+
 export function schematicAirflows(data: Readonly<RoomOverviewPayload>): SchematicAirflows {
-  if (!data.available) {
+  if (!_isHrvEffectivelyAvailable(data)) {
     return { supply: null, extract: null };
   }
   if (data.level_source === "pending") {
@@ -163,7 +167,7 @@ export function computeSupplyRoomDelta(data: Readonly<RoomOverviewPayload>): num
 
 /** Moisture delta `supply − extract` in `g/m³` (negative = ventilating dries the room). */
 export function computeDehumidifyDelta(data: Readonly<RoomOverviewPayload>): number | null {
-  if (!data.available) return null;
+  if (!_isHrvEffectivelyAvailable(data)) return null;
   const supplyAbs = _finiteNonNegative(data.absolute_humidity_supply_air);
   const extractAbs = _finiteNonNegative(data.absolute_humidity_extract_air);
   if (supplyAbs === null || extractAbs === null) return null;
@@ -178,7 +182,7 @@ export function computeDehumidifyDelta(data: Readonly<RoomOverviewPayload>): num
  * `grey` for stopped/missing flow, and `red` for offline units.
  */
 export function computeHrvCardTone(data: Readonly<RoomOverviewPayload>): CardTone {
-  if (!data.available) return data.gateway_connected === false ? "grey" : "red";
+  if (!_isHrvEffectivelyAvailable(data)) return data.gateway_connected === false ? "grey" : "red";
   if (data.frost_protection_active === true) return "blue";
   const mode = computeHrvFlowMode(data);
   if (mode === "stopped" || mode === "unavailable") return "grey";

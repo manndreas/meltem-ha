@@ -86,11 +86,13 @@ export const CLIMATE_MATRIX_CARD_STYLES = css`
     max-width: 100%;
   }
 
-  .cm-post-error:not(.is-empty) {
+  .cm-post-error:not(.is-empty),
+  .cm-offline-alert:not(.is-empty) {
     margin-block-end: 10px;
   }
 
-  .cm-post-error.is-empty {
+  .cm-post-error.is-empty,
+  .cm-offline-alert.is-empty {
     margin-block-end: 0;
   }
 

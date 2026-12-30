@@ -1276,9 +1276,38 @@ describe("system-health-logic pure helpers", () => {
         offlineGw,
       ),
     ).toBe(false);
+    // Recovered healthy unit suppresses historical gateway-level transport error kinds when gateway is connected.
     expect(
       shouldSuppressUnitErrorCallout(
-        makeUnit({ last_room_error_kind: "serial_open", last_room_error: "x" }),
+        makeUnit({
+          available: true,
+          connectivity: true,
+          last_room_error_kind: "serial_open",
+          last_room_error: "x",
+        }),
+        onlineGw,
+      ),
+    ).toBe(true);
+    // Healthy unit still surfaces unit-scoped errors, and unhealthy units keep gateway errors when gateway is connected.
+    expect(
+      shouldSuppressUnitErrorCallout(
+        makeUnit({
+          available: true,
+          connectivity: true,
+          last_room_error_kind: "unit_timeout",
+          last_room_error: "x",
+        }),
+        onlineGw,
+      ),
+    ).toBe(false);
+    expect(
+      shouldSuppressUnitErrorCallout(
+        makeUnit({
+          available: false,
+          connectivity: false,
+          last_room_error_kind: "serial_open",
+          last_room_error: "x",
+        }),
         onlineGw,
       ),
     ).toBe(false);
@@ -1306,6 +1335,19 @@ describe("system-health-logic pure helpers", () => {
       shouldShowReadGroupError(
         makeReadGroup({ last_error: "Timeout reading slave 3" }),
         unitWithErr,
+        onlineGw,
+      ),
+    ).toBe(false);
+    // Offline unit suppresses per-group raw timeout errors even when gateway is connected and strings differ.
+    const offlineUnit = makeUnit({
+      available: false,
+      connectivity: false,
+      last_room_error: "No answer from slave 3 (41000)",
+    });
+    expect(
+      shouldShowReadGroupError(
+        makeReadGroup({ last_error: "No answer from slave 3 (41004)" }),
+        offlineUnit,
         onlineGw,
       ),
     ).toBe(false);

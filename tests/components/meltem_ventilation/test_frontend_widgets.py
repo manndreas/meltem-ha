@@ -20,6 +20,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util import dt as dt_util
+from modbus_connection import GatewayPathUnavailableError, GatewayTargetError
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.meltem_ventilation.const import (
@@ -3878,10 +3879,113 @@ class TestDeviceConfigAndScheduleWidgets:
         assert (
             classify_transport_error(
                 MeltemConnectionError("Could not open /dev/ttyUSB0"),
-                connection_type="rtu_over_tcp",
+                connection_type="serial",
             )
             == "serial_open"
         )
+        assert (
+            classify_transport_error(
+                MeltemConnectionError("Could not open /dev/ttyUSB0"),
+                connection_type="rtu_over_tcp",
+            )
+            == "tcp_connect"
+        )
+        assert (
+            classify_transport_error(
+                MeltemConnectionError(
+                    "Could not open serial port socket://192.168.1.50:502: connection refused"
+                ),
+                connection_type="rtu_over_tcp",
+            )
+            == "tcp_connect"
+        )
+        assert (
+            classify_transport_error(
+                MeltemConnectionError(
+                    "Could not open serial port socket://192.168.1.50:502: timed out"
+                ),
+                connection_type="rtu_over_tcp",
+            )
+            == "gateway_timeout"
+        )
+        assert (
+            classify_transport_error(
+                "Could not open serial port socket://192.168.1.50:502",
+                connection_type="serial",
+            )
+            == "tcp_connect"
+        )
+        assert (
+            classify_transport_error(
+                "Could not connect to 192.168.1.50:502",
+                connection_type="modbus_tcp",
+            )
+            == "tcp_connect"
+        )
+        assert (
+            classify_transport_error(
+                "Failed to connect to 192.168.1.50:502: timed out",
+                connection_type="modbus_tcp",
+            )
+            == "gateway_timeout"
+        )
+        assert (
+            classify_transport_error(
+                "Connection is not established",
+                connection_type="modbus_tcp",
+            )
+            == "tcp_connect"
+        )
+        assert (
+            classify_transport_error(
+                "Transport is not connected",
+                connection_type="rtu_over_tcp",
+            )
+            == "tcp_connect"
+        )
+        assert (
+            classify_transport_error(
+                GatewayTargetError(),
+                connection_type="rtu_over_tcp",
+                is_unit_scope=True,
+                gateway_disconnected=False,
+            )
+            == "unit_timeout"
+        )
+        assert (
+            classify_transport_error(
+                GatewayPathUnavailableError(),
+                connection_type="modbus_tcp",
+                is_unit_scope=True,
+                gateway_disconnected=True,
+            )
+            == "gateway_timeout"
+        )
+        for gateway_exc_msg in (
+            "Modbus exception 0x0A",
+            "Modbus exception 0x0B",
+            "Exception code 10",
+            "Exception code 11",
+            "ExceptionCode.GATEWAY_TARGET_DEVICE_FAILED_TO_RESPOND",
+        ):
+            assert (
+                classify_transport_error(
+                    gateway_exc_msg,
+                    connection_type="serial",
+                    is_unit_scope=True,
+                    gateway_disconnected=False,
+                )
+                == "unit_timeout"
+            )
+            assert (
+                classify_transport_error(
+                    gateway_exc_msg,
+                    connection_type="serial",
+                    is_unit_scope=False,
+                    gateway_disconnected=False,
+                )
+                == "gateway_timeout"
+            )
         assert (
             classify_transport_error(
                 MeltemConnectionError("Timed out connecting to gateway"),
@@ -3984,6 +4088,70 @@ class TestDeviceConfigAndScheduleWidgets:
         assert offline_health["gateway"]["last_job_error_kind"] == "gateway_timeout"
         bath_offline = next(u for u in offline_health["units"] if u["key"] == "slave_3")
         assert bath_offline["last_room_error_kind"] == "gateway_timeout"
+
+    async def test_system_health_suppresses_historical_room_error_on_recovered_unit(
+        self, hass: HomeAssistant
+    ) -> None:
+        now = dt_util.utcnow()
+        older = now - timedelta(minutes=5)
+        newer = now + timedelta(seconds=5)
+        rooms = [
+            RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2),
+            RoomConfig(key="slave_3", name="Bath", profile="ii_f", slave=3),
+        ]
+        living_fresh = with_fresh_read_groups(
+            RoomState(supply_air_flow=40, extract_air_flow=40),
+            "flow",
+            "status",
+        )
+        bath_failing = with_fresh_read_groups(
+            RoomState(supply_air_flow=30, extract_air_flow=30),
+            "flow",
+        ).with_read_health(
+            "status",
+            ReadHealth(
+                last_attempt=now,
+                last_successful_read=older,
+                consecutive_failures=1,
+                last_error="No answer from slave 3",
+            ),
+        )
+        _entry, coord = attach_loaded_entry(
+            hass,
+            rooms=rooms,
+            states={"slave_2": living_fresh, "slave_3": bath_failing},
+            transport_diag={"seconds_since_any_answer": 2.0},
+        )
+        # Historical error older than last successful update on a healthy unit.
+        coord.room_runtime("slave_2").last_read_error = RoomReadError(
+            "Could not open /dev/ttyUSB0", older
+        )
+        # Active error on a unit with a failing read group.
+        coord.room_runtime("slave_3").last_read_error = RoomReadError(
+            "No answer from slave 3", older
+        )
+
+        health = build_system_health_response(hass, language="en", is_admin=True)
+        living_unit = next(u for u in health["units"] if u["key"] == "slave_2")
+        bath_unit = next(u for u in health["units"] if u["key"] == "slave_3")
+        assert living_unit["available"] is True
+        assert living_unit["last_room_error"] is None
+        assert living_unit["last_room_error_kind"] is None
+        # Coordinator retains RoomRuntime.last_read_error untouched for HA Diagnostics downloads.
+        assert coord.room_runtime("slave_2").last_read_error is not None
+
+        assert bath_unit["available"] is True
+        assert bath_unit["last_room_error"] == "No answer from slave 3"
+        assert bath_unit["last_room_error_kind"] == "unit_timeout"
+
+        # A brand-new error at/after last_successful_update is still surfaced on a healthy unit.
+        coord.room_runtime("slave_2").last_read_error = RoomReadError(
+            "No answer from slave 2", newer
+        )
+        health_new = build_system_health_response(hass, language="en", is_admin=True)
+        living_new = next(u for u in health_new["units"] if u["key"] == "slave_2")
+        assert living_new["last_room_error"] == "No answer from slave 2"
+        assert living_new["last_room_error_kind"] == "unit_timeout"
 
     async def test_house_overview_suppresses_unit_offline_storm_on_gateway_outage(
         self, hass: HomeAssistant

@@ -570,6 +570,12 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     return msg;
   }
 
+  private _isEffectiveAvailable(
+    payload: Pick<UnitSchedulePayload, "available" | "gateway_connected">,
+  ): boolean {
+    return payload.available && payload.gateway_connected !== false;
+  }
+
   private _requireAdminContext(): {
     hass: NonNullable<MeltemScheduleCard["hass"]>;
     payload: UnitSchedulePayload;
@@ -582,7 +588,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
       !payload?.found ||
       !payload.unit_key ||
       !payload.can_manage ||
-      !payload.available ||
+      !this._isEffectiveAvailable(payload) ||
       this._isBusy()
     ) {
       return null;
@@ -630,7 +636,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
   private async _onToggleMaster(payload: UnitSchedulePayload): Promise<void> {
     const hass = this._widget.hass;
     const entityId = payload.time_program_entity_id;
-    if (!hass || !entityId || this._togglingMaster) return;
+    if (!hass || !entityId || !this._isEffectiveAvailable(payload) || this._togglingMaster) return;
     const targetActive = payload.time_program_active !== true;
     await this._runCardAction(
       (busy) => {
@@ -898,8 +904,10 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     const labels = resolveCardLabels(SCHEDULE_CARD_I18N, lang);
     const common = resolveCardLabels(COMMON_UI_I18N, lang);
     const active = payload.time_program_active === true;
+    const gatewayOffline = payload.gateway_connected === false;
+    const effectiveAvailable = this._isEffectiveAvailable(payload);
     const canToggle =
-      payload.available && Boolean(payload.time_program_entity_id) && !this._togglingMaster;
+      effectiveAvailable && Boolean(payload.time_program_entity_id) && !this._togglingMaster;
     const writeBadge = computeWriteStatusBadge(payload.time_program_write_status, null, common);
 
     const suffixChips: TemplateResult[] = [];
@@ -922,8 +930,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
       );
     }
 
-    const gatewayOffline = payload.gateway_connected === false;
-    const offlineChip = !payload.available
+    const offlineChip = !effectiveAvailable
       ? gatewayOffline
         ? html`
             <span class="mv-chip is-compact is-muted" title=${labels.gateway_offline}>
@@ -972,7 +979,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
 
     return renderCardHeader({
       icon: "mdi:calendar-clock",
-      badgeTone: !payload.available ? (gatewayOffline ? "off" : "warn") : active ? "ok" : "off",
+      badgeTone: !effectiveAvailable ? (gatewayOffline ? "off" : "warn") : active ? "ok" : "off",
       title: labels.title,
       titleSuffix: suffixChips.length > 0 ? html`${suffixChips}` : nothing,
       trailing,
@@ -992,10 +999,12 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     }
 
     const busy = this._isBusy();
-    const canAdd = payload.available && pointCount < payload.max_slots && !busy;
-    const canCopy = payload.available && pointCount > 0 && payload.copy_targets.length > 0 && !busy;
-    const canRefresh = payload.available && !busy;
-    const canClear = payload.available && pointCount > 0 && !busy;
+    const effectiveAvailable = this._isEffectiveAvailable(payload);
+    const canAdd = effectiveAvailable && pointCount < payload.max_slots && !busy;
+    const canCopy =
+      effectiveAvailable && pointCount > 0 && payload.copy_targets.length > 0 && !busy;
+    const canRefresh = effectiveAvailable && !busy;
+    const canClear = effectiveAvailable && pointCount > 0 && !busy;
 
     return html`
       <div class="sc-actions">
@@ -1080,7 +1089,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
             type="button"
             class="mv-btn-primary"
             aria-busy=${this._clearing ? "true" : nothing}
-            ?disabled=${this._clearing || !payload.available}
+            ?disabled=${this._clearing || !this._isEffectiveAvailable(payload)}
             @click=${() => void this._onConfirmClear()}
           >
             <span>${labels.clear_confirm_btn}</span>
@@ -1186,7 +1195,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
                   <button
                     type="button"
                     class="mv-btn-primary"
-                    ?disabled=${selectedTargets.length === 0 || !payload.available}
+                    ?disabled=${selectedTargets.length === 0 || !this._isEffectiveAvailable(payload)}
                     @click=${() => void this._onRunCopy()}
                   >
                     <ha-icon icon="mdi:content-copy" aria-hidden="true"></ha-icon>
@@ -1410,7 +1419,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
             type="submit"
             class="mv-btn-primary"
             aria-busy=${this._saving ? "true" : nothing}
-            ?disabled=${Boolean(validationIssue) || this._saving || !payload.available}
+            ?disabled=${Boolean(validationIssue) || this._saving || !this._isEffectiveAvailable(payload)}
           >
             <ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>
             <span>${this._saving ? labels.form_saving : labels.form_save_btn}</span>
@@ -1559,9 +1568,10 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     const carryOver =
       !this._showAll && !startsAtMidnight ? findCarryOverPoint(sortedPoints, activeDay) : null;
     const busy = this._isBusy();
+    const effectiveAvailable = this._isEffectiveAvailable(payload);
     const canAddForDay =
       payload.can_manage &&
-      payload.available &&
+      effectiveAvailable &&
       dayPts.length < payload.max_per_day &&
       sortedPoints.length < payload.max_slots &&
       !busy;
@@ -1716,7 +1726,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
                                           time: timePrefix,
                                         },
                                       )}
-                                      ?disabled=${!payload.available || busy}
+                                      ?disabled=${!effectiveAvailable || busy}
                                       @click=${() => this._openEditForm(point)}
                                     >
                                       <ha-icon icon="mdi:pencil-outline" aria-hidden="true"></ha-icon>
@@ -1731,7 +1741,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
                                         { time: timePrefix },
                                       )}
                                       aria-busy=${isDeleting ? "true" : nothing}
-                                      ?disabled=${!payload.available || busy}
+                                      ?disabled=${!effectiveAvailable || busy}
                                       @click=${() => void this._onDeletePoint(point)}
                                     >
                                       <ha-icon icon="mdi:trash-can-outline" aria-hidden="true"></ha-icon>
@@ -1808,7 +1818,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
           })}
 
           ${
-            !data.available && this._config.show_header === false
+            !this._isEffectiveAvailable(data) && this._config.show_header === false
               ? renderAlertRow({
                   severity: "warning",
                   title:

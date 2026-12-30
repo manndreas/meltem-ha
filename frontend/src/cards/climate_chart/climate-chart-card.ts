@@ -1176,7 +1176,8 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
       })}
     `;
 
-    const showOfflineAlert = !meta.available && this._config.show_header === false;
+    const effectiveAvailable = meta.available && meta.gateway_connected !== false;
+    const showOfflineAlert = !effectiveAvailable && this._config.show_header === false;
 
     return html`
       <ha-card>

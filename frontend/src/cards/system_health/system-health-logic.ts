@@ -298,6 +298,13 @@ export function shouldSuppressUnitErrorCallout(
   unit: Readonly<SystemHealthUnitPayload>,
   gw: Readonly<SystemHealthGatewayPayload> | null | undefined,
 ): boolean {
+  if (
+    gw?.connected === true &&
+    unitHealthStatus(unit) === "ok" &&
+    isGatewayTransportErrorKind(unit.last_room_error_kind)
+  ) {
+    return true;
+  }
   if (gw?.connected !== false) return false;
   if (isGatewayTransportErrorKind(unit.last_room_error_kind)) {
     return true;
@@ -325,6 +332,7 @@ export function shouldShowReadGroupError(
   const grpErr = _hasNonEmptyText(grp.last_error) ? grp.last_error.trim() : "";
   if (!grpErr) return false;
   if (gw?.connected === false) return false;
+  if (unitHealthStatus(unit) === "offline") return false;
   const roomErr = _hasNonEmptyText(unit.last_room_error) ? unit.last_room_error.trim() : "";
   if (roomErr && grpErr === roomErr) return false;
   const jobErr = _hasNonEmptyText(gw?.last_job_error) ? gw.last_job_error.trim() : "";

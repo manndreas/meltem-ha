@@ -982,5 +982,45 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     expect(root.querySelector<HTMLButtonElement>(".dc-sync-btn")?.disabled).toBe(false);
     expect(root.querySelectorAll("tbody .mv-chip.is-error")).toHaveLength(1);
     expect(root.querySelector("tbody .mv-chip.is-error")?.textContent).toBe("Unavailable");
+    expect(root.querySelector(".dc-offline-alert")?.classList.contains("is-empty")).toBe(true);
+
+    // Open Align panel while gateway is online, then simulate gateway disconnect while units still report available=true:
+    // panel closes automatically and headerless mode renders inline gateway-offline alert with hint.
+    push(
+      makeDeviceConfigHubPayload({
+        gateway_connected: true,
+        units: [
+          makeDeviceConfigHubUnit({ key: "slave_2", name: "Living room", available: true }),
+          makeDeviceConfigHubUnit({ key: "slave_3", name: "Bedroom", available: true }),
+        ],
+      }),
+    );
+    await el.updateComplete;
+    root.querySelector<HTMLButtonElement>(".dc-align-toggle")!.click();
+    await el.updateComplete;
+    expect(root.querySelector(".dc-align-panel")).not.toBeNull();
+
+    el.setConfig({ show_header: false, language: "en" });
+    push(
+      makeDeviceConfigHubPayload({
+        gateway_connected: false,
+        units: [
+          makeDeviceConfigHubUnit({ key: "slave_2", name: "Living room", available: true }),
+          makeDeviceConfigHubUnit({ key: "slave_3", name: "Bedroom", available: true }),
+        ],
+      }),
+    );
+    await el.updateComplete;
+    expect(root.querySelector(".dc-align-panel")).toBeNull();
+    const offlineAlert = root.querySelector(".dc-offline-alert.mv-alert-stack");
+    expect(offlineAlert?.getAttribute("role")).toBe("status");
+    expect(offlineAlert?.getAttribute("aria-live")).toBe("polite");
+    expect(offlineAlert?.classList.contains("is-empty")).toBe(false);
+    expect(offlineAlert?.querySelector(".mv-alert-row.sev-error")?.textContent).toContain(
+      "Gateway offline",
+    );
+    expect(offlineAlert?.querySelector(".mv-alert-row-detail")?.textContent).toContain(
+      "Meltem gateway is disconnected",
+    );
   });
 });

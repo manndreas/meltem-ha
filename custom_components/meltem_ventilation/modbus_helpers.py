@@ -26,6 +26,8 @@ from typing import Final, Literal, cast
 
 from modbus_connection import (
     AcknowledgeError,
+    GatewayPathUnavailableError,
+    GatewayTargetError,
     IllegalDataAddressError,
     IllegalDataValueError,
     ModbusConnectionError,
@@ -132,6 +134,10 @@ _GATEWAY_TRANSPORT_MARKERS: Final[tuple[str, ...]] = (
     "lost the meltem gateway",
     "was shut down",
     "could not open",
+    "could not connect",
+    "failed to connect",
+    "connection is not established",
+    "transport is not connected",
     "serial port",
     "connection refused",
     "no route to host",
@@ -148,6 +154,13 @@ _SERIAL_OPEN_MARKERS: Final[tuple[str, ...]] = (
     "serialexception",
 )
 _TIMEOUT_MARKERS: Final[tuple[str, ...]] = ("timed out", "timeout", "no answer")
+_GATEWAY_TARGET_MARKERS: Final[tuple[str, ...]] = (
+    "modbus exception 0x0a",
+    "modbus exception 0x0b",
+    "exception code 10",
+    "exception code 11",
+    "exceptioncode.gateway_",
+)
 
 
 def classify_transport_error(
@@ -172,17 +185,22 @@ def classify_transport_error(
         marker in lower for marker in _QUARANTINE_MARKERS
     ):
         return "read_quarantined"
+    is_serial_link = connection_type == "serial" and "socket://" not in lower
     if isinstance(err, MeltemConnectionError) or any(
         marker in lower for marker in _GATEWAY_TRANSPORT_MARKERS
     ):
-        if any(marker in lower for marker in _SERIAL_OPEN_MARKERS):
+        if is_serial_link and any(marker in lower for marker in _SERIAL_OPEN_MARKERS):
             return "serial_open"
         if any(marker in lower for marker in _TIMEOUT_MARKERS):
             return "gateway_timeout"
-        if connection_type == "serial":
+        if is_serial_link:
             return "serial_open"
         return "tcp_connect"
-    if any(marker in lower for marker in _TIMEOUT_MARKERS):
+    if (
+        isinstance(err, (GatewayTargetError, GatewayPathUnavailableError))
+        or any(marker in lower for marker in _TIMEOUT_MARKERS)
+        or any(marker in lower for marker in _GATEWAY_TARGET_MARKERS)
+    ):
         if is_unit_scope and not gateway_disconnected:
             return "unit_timeout"
         return "gateway_timeout"

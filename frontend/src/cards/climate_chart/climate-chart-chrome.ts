@@ -535,8 +535,9 @@ export function renderChartHeader(opts: ChartHeaderOptions): TemplateResult | ty
       : null;
 
   const gatewayOffline = meta.gateway_connected === false;
+  const effectiveAvailable = meta.available && !gatewayOffline;
   const offlineChip =
-    meta.found && !meta.available
+    meta.found && !effectiveAvailable
       ? gatewayOffline
         ? html`
             <span class="mv-chip is-compact is-muted" title=${text.t("alert_gateway_offline")}>
@@ -559,7 +560,7 @@ export function renderChartHeader(opts: ChartHeaderOptions): TemplateResult | ty
 
   const badgeTone: IconBadgeTone = !meta.found
     ? "off"
-    : meta.available
+    : effectiveAvailable
       ? "primary"
       : gatewayOffline
         ? "off"

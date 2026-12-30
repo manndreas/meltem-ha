@@ -103,6 +103,7 @@ from ..models import (
     ScheduleSwitchPoint,
     UnitProbeResult,
     WriteStatus,
+    gateway_connected,
 )
 from ..new_units import NewUnitIssue
 from ..polling import AIRFLOW_REFRESH_PLAN, PollJob, PollScheduler
@@ -315,6 +316,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         # Units whose entities the next listener update concerns; ``None`` means all.
         self._updated_rooms: frozenset[str] | None = None
         self._pending_gateway_diagnostics_push = False
+        self._last_gateway_connected: bool | None = None
         self._diagnostic_timers = _SharedTimerListeners(
             hass,
             LOCAL_DIAGNOSTIC_REFRESH_INTERVAL,
@@ -378,7 +380,10 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         self._observe_under_ventilation()
         self._observe_filter_maintenance()
         updated_rooms = self._updated_rooms
-        gateway_diag_updated = self._pending_gateway_diagnostics_push
+        current_gateway_connected = gateway_connected(self.client.transport_diagnostics())
+        gateway_connected_changed = current_gateway_connected != self._last_gateway_connected
+        self._last_gateway_connected = current_gateway_connected
+        gateway_diag_updated = self._pending_gateway_diagnostics_push or gateway_connected_changed
         self._pending_gateway_diagnostics_push = False
         try:
             super().async_update_listeners()

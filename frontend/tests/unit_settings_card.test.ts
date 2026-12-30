@@ -1198,4 +1198,44 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
     expect(elS.shadowRoot?.querySelector('[data-field-key="mode_led_on_time"]')).toBeNull();
     expect(elS.shadowRoot?.querySelector('[data-field-key="status_led_on_time"]')).toBeNull();
   });
+
+  it("treats split-brain gateway_connected=false with available=true as gateway offline and disables writes", async () => {
+    const splitPayload = sampleSettings({
+      available: true,
+      gateway_connected: false,
+      can_manage: true,
+      language: "en",
+    });
+    const el = mountSettingsCard(
+      { unit: "slave_2", show_header: true, language: "en" },
+      makeMockHass({ callWS: async () => splitPayload }),
+    );
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    });
+    expect(
+      el.shadowRoot?.querySelector(".us-header-meta .mv-chip.is-muted")?.textContent,
+    ).toContain("Gateway offline");
+    expect(requireEl<HTMLButtonElement>(el, '[data-action="refresh"]').disabled).toBe(true);
+    expect(requireEl<HTMLButtonElement>(el, '[data-action="copy"]').disabled).toBe(true);
+    expect(el.shadowRoot?.querySelector(".mv-alert-row")).toBeNull();
+
+    // Expanding a section keeps steppers/switches disabled while gateway is disconnected.
+    getSectionBtn(el, "sensors").click();
+    await el.updateComplete;
+    const stepBtns = Array.from(
+      el.shadowRoot?.querySelectorAll<HTMLButtonElement>(".us-step-btn") ?? [],
+    );
+    expect(stepBtns.length).toBeGreaterThan(0);
+    for (const btn of stepBtns) {
+      expect(btn.disabled).toBe(true);
+    }
+
+    // Headerless mode surfaces inline gateway-offline alert.
+    el.setConfig({ unit: "slave_2", show_header: false, language: "en" });
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mv-alert-row")?.textContent).toContain(
+      "Meltem gateway is disconnected",
+    );
+  });
 });

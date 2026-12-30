@@ -101,6 +101,7 @@ import {
   humidityMoldTone,
   intensivePresetMeta,
   isFrostSplitBlocked,
+  isRoomEffectivelyAvailable,
   isRoomStopped,
   isTransientWriteStatus,
   loadRememberedAirflow,
@@ -199,6 +200,7 @@ type RetryableWriteIntent =
 
 interface RoomRenderView {
   data: RoomOverviewPayload;
+  effectiveAvailable: boolean;
   room: RoomLabels;
   common: CommonLabels;
   lang: string;
@@ -444,7 +446,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
   }
 
   private _effectiveData(data: RoomOverviewPayload): RoomOverviewPayload {
-    if (this._committedTarget === null || !data.available) return data;
+    if (this._committedTarget === null || !isRoomEffectivelyAvailable(data)) return data;
     const { supply, extract } = this._committedTarget;
     const isOff = supply === 0 && extract === 0;
     return {
@@ -595,7 +597,8 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     if (this._lastNonZeroUnitKey !== null && nextUnitKey !== this._lastNonZeroUnitKey) {
       this._resetTransientState(true);
     }
-    if (!payload.available || resolveModeMenuOptions(payload).length === 0) {
+    const effectiveAvailable = isRoomEffectivelyAvailable(payload);
+    if (!effectiveAvailable || resolveModeMenuOptions(payload).length === 0) {
       this._closeModeMenu(false);
     }
     if (this._lastAirflowLinked !== null && payload.airflow_linked !== this._lastAirflowLinked) {
@@ -607,7 +610,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         this._previewExtract = null;
       }
     }
-    if (!payload.available) {
+    if (!effectiveAvailable) {
       this._previewSupply = null;
       this._previewExtract = null;
       this._clearCommittedTarget();
@@ -635,7 +638,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       this._lastNonZeroUnitKey = nextUnitKey;
       this._lastNonZero = loadRememberedAirflow(nextUnitKey, payload.max_airflow);
     }
-    if (payload.available) {
+    if (effectiveAvailable) {
       const { supply, extract } = effectiveTargetPair(payload);
       const highest = Math.max(supply ?? 0, extract ?? 0);
       if (highest > 0 && !payload.intensive_active) {
@@ -650,7 +653,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       if (_isFreshWriteAt(payload.write_status_at, this._awaitingConfirmSince)) {
         this._awaitingConfirm = false;
         this._awaitingConfirmSince = null;
-        if (payload.available) {
+        if (effectiveAvailable) {
           this._armConfirmedTimer();
         }
       }
@@ -736,7 +739,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     opts?: { readonly suppressSuccessToast?: boolean },
   ): Promise<void> {
     const hass = this._widget.hass;
-    if (!hass || this._busy || !data.available) {
+    if (!hass || this._busy || !isRoomEffectivelyAvailable(data)) {
       this._previewSupply = null;
       this._previewExtract = null;
       return;
@@ -824,7 +827,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
           this.isConnected &&
           this._widget.isSubscribed &&
           postData?.found &&
-          postData.available &&
+          isRoomEffectivelyAvailable(postData) &&
           !alreadyUpdated &&
           (clampedSupply !== prevTarget.supply || clampedExtract !== prevTarget.extract)
         ) {
@@ -843,7 +846,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
   }
 
   private async _onTogglePower(data: RoomOverviewPayload): Promise<void> {
-    if (!this._widget.hass || this._busy || !data.available) return;
+    if (!this._widget.hass || this._busy || !isRoomEffectivelyAvailable(data)) return;
     const effective = this._effectiveData(data);
     if (isRoomStopped(effective)) {
       const restore = clampAirflow(this._lastNonZero, data.max_airflow);
@@ -862,7 +865,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     splitNow: boolean,
   ): Promise<void> {
     const hass = this._widget.hass;
-    if (!hass || this._busy || !data.available || nextSplit === splitNow) return;
+    if (!hass || this._busy || !isRoomEffectivelyAvailable(data) || nextSplit === splitNow) return;
     if (data.frost_protection_active === true && nextSplit) {
       const roomLabels = resolveCardLabels(ROOM_CARD_I18N, this._lang());
       showToast(roomLabels.frost_split_blocked, { host: this, kind: "warning" });
@@ -904,7 +907,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
   ): Promise<void> {
     const hass = this._widget.hass;
     const presetEntity = _cleanEntityId(data.entities.preset_mode);
-    if (!hass || this._busy || !data.available || !presetEntity) return;
+    if (!hass || this._busy || !isRoomEffectivelyAvailable(data) || !presetEntity) return;
     if (!forceWrite) {
       const stopped = isRoomStopped(this._effectiveData(data));
       const automatedActive = isAutomatedOperationMode(data.operation_mode);
@@ -928,7 +931,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
   ): Promise<void> {
     const hass = this._widget.hass;
     const intensiveEntity = _cleanEntityId(data.entities.intensive);
-    if (!hass || this._busy || !data.available || !intensiveEntity) return;
+    if (!hass || this._busy || !isRoomEffectivelyAvailable(data) || !intensiveEntity) return;
     const turnOn = desiredTurnOn ?? !data.intensive_active;
     this._lastWriteIntent = { kind: "intensive", turnOn };
     const roomLabels = resolveCardLabels(ROOM_CARD_I18N, this._lang());
@@ -949,7 +952,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
   ): Promise<void> {
     const hass = this._widget.hass;
     const opEntity = _cleanEntityId(data.entities.operation_mode);
-    if (!hass || this._busy || !data.available || !opEntity) return;
+    if (!hass || this._busy || !isRoomEffectivelyAvailable(data) || !opEntity) return;
     if (!forceWrite) {
       if (targetOption === "inactive") {
         if (!isAutomatedOperationMode(data.operation_mode) && data.operation_mode !== null) {
@@ -982,7 +985,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     const hass = this._widget.hass;
     const timeProgramEntity =
       _cleanEntityId(data.time_program_entity_id) ?? _cleanEntityId(data.entities.time_program);
-    if (!hass || this._busy || !data.available || !timeProgramEntity) return;
+    if (!hass || this._busy || !isRoomEffectivelyAvailable(data) || !timeProgramEntity) return;
     const turnOn = desiredTurnOn ?? data.time_program_active !== true;
     this._lastWriteIntent = { kind: "time_program", turnOn };
     const roomLabels = resolveCardLabels(ROOM_CARD_I18N, this._lang());
@@ -997,7 +1000,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
   }
 
   private async _onRetryWrite(data: RoomOverviewPayload): Promise<void> {
-    if (!this._widget.hass || this._busy || !data.available) return;
+    if (!this._widget.hass || this._busy || !isRoomEffectivelyAvailable(data)) return;
     const intent = this._lastWriteIntent;
     if (intent) {
       if (intent.kind === "airflow") {
@@ -1127,8 +1130,8 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     return html`
       <mv-airflow-slider
         class=${opts.className}
-        .value=${live(data.available ? (this._previewSupply ?? coupledSliderValue(view.target)) : 0)}
-        .measured=${data.available ? averageMeasuredAirflow(data) : null}
+        .value=${live(view.effectiveAvailable ? (this._previewSupply ?? coupledSliderValue(view.target)) : 0)}
+        .measured=${view.effectiveAvailable ? averageMeasuredAirflow(data) : null}
         .measuredText=${measuredText}
         .max=${data.max_airflow}
         .tone=${view.sliderTone}
@@ -1217,6 +1220,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
   private _renderHeaderModeControl(view: RoomRenderView): TemplateResult {
     const {
       data,
+      effectiveAvailable,
       room,
       common,
       modeBadge,
@@ -1226,23 +1230,25 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       isIntensiveActive,
       controlsDisabled,
     } = view;
-    if (modeMenuOptions.length === 0) {
+    if (modeMenuOptions.length === 0 || !effectiveAvailable) {
       return renderEntityChip(this, {
         icon: modeBadge.icon,
         label: modeBadge.label,
         tone: modeBadge.tone,
+        extraClass: modeMenuOptions.length > 0 ? "mv-mode-trigger" : undefined,
       });
     }
 
     const opEntity = _cleanEntityId(data.entities.operation_mode);
     const triggerDisabled = controlsDisabled || !opEntity;
-    const isManualActive = data.available && !isAutomatedMode && !isStopped && !isIntensiveActive;
+    const isManualActive =
+      effectiveAvailable && !isAutomatedMode && !isStopped && !isIntensiveActive;
     const sensorOpts = modeMenuOptions.filter((opt) => isSensorControlledMode(opt));
     const programOpts = modeMenuOptions.filter((opt) => !isSensorControlledMode(opt));
     const toMenuOption = (opt: string): MenuItemOption => ({
       label: operationModeOptionLabel(opt, common),
       icon: operationModeOptionIcon(opt),
-      active: data.available && data.operation_mode === opt,
+      active: effectiveAvailable && data.operation_mode === opt,
       disabled: triggerDisabled,
       onSelect: () => {
         this._closeModeMenu(true);
@@ -1475,7 +1481,14 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
                     </span>
                     ${
                       headline.secondary
-                        ? html`<span class="mv-hero-unit">${headline.secondary}</span>`
+                        ? html`<span
+                            class="mv-hero-unit"
+                            aria-hidden=${
+                              headline.mode === "unavailable" || headline.mode === "unknown"
+                                ? "true"
+                                : nothing
+                            }
+                          >${headline.secondary}</span>`
                         : nothing
                     }
                   </span>
@@ -1635,8 +1648,8 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         </span>
         <mv-airflow-slider
           class="mv-split-slider"
-          .value=${live(data.available ? (opts.preview ?? opts.target ?? 0) : 0)}
-          .measured=${data.available ? opts.measured : null}
+          .value=${live(view.effectiveAvailable ? (opts.preview ?? opts.target ?? 0) : 0)}
+          .measured=${view.effectiveAvailable ? opts.measured : null}
           .measuredText=${measuredText}
           .max=${data.max_airflow}
           .tone=${opts.tone}
@@ -1822,13 +1835,13 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
           ${data.preset_options.map((opt, idx) => {
             const overrideActive = isIntensiveActive || data.external_override_active === true;
             const active =
-              data.available &&
+              view.effectiveAvailable &&
               data.preset_mode === opt &&
               !isStopped &&
               !isAutomatedMode &&
               !overrideActive;
             const queuedAfterOverride =
-              data.available && data.preset_mode === opt && overrideActive;
+              view.effectiveAvailable && data.preset_mode === opt && overrideActive;
             const subLabel = presetMetas[idx];
             return html`
               <button
@@ -2020,7 +2033,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       const dewPointSub = !compact
         ? formatDewPointShort(data.dew_point_extract_air, room, lang, dewPointUnit)
         : null;
-      const humidityTone = data.available
+      const humidityTone = view.effectiveAvailable
         ? humidityMoldTone(data.mold_risk, data.mold_risk_extract_air_moving)
         : "neutral";
       metrics.push(
@@ -2250,13 +2263,19 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
                       : headline.mode === "unavailable"
                         ? html`
                             <span aria-hidden="true">${headline.primary}</span>
-                            <span class="mv-sr-only">
-                              ${
-                                data.gateway_connected === false
-                                  ? common.gateway_offline
-                                  : common.unavailable
-                              }
-                            </span>
+                            ${
+                              !showModeChip
+                                ? html`
+                                    <span class="mv-sr-only">
+                                      ${
+                                        data.gateway_connected === false
+                                          ? common.gateway_offline
+                                          : common.unavailable
+                                      }
+                                    </span>
+                                  `
+                                : nothing
+                            }
                           `
                         : headline.mode === "pending_balanced"
                           ? html`<bdi dir="ltr">${headline.primary}</bdi>`
@@ -2264,7 +2283,14 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
                   }
                   ${
                     headline.secondary
-                      ? html`<span class="mv-tile-unit">${headline.secondary}</span>`
+                      ? html`<span
+                          class="mv-tile-unit"
+                          aria-hidden=${
+                            headline.mode === "unavailable" || headline.mode === "unknown"
+                              ? "true"
+                              : nothing
+                          }
+                        >${headline.secondary}</span>`
                       : nothing
                   }
                 </span>
@@ -2435,6 +2461,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     const layout = resolveRoomLayout(this._config);
     const isTile = layout === "tile";
     const compact = layout === "compact";
+    const effectiveAvailable = isRoomEffectivelyAvailable(data);
     const splitMode = isTile ? false : resolveSplitMode(data, this._splitOverride);
     const effectiveData = this._effectiveData(data);
     const target = effectiveTargetPair(effectiveData);
@@ -2452,15 +2479,15 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     );
     const inlineWriteBadge =
       writeBadge && isTransientWriteStatus(writeBadge.status) ? writeBadge : null;
-    const isAutomatedMode = data.available && isAutomatedOperationMode(data.operation_mode);
+    const isAutomatedMode = effectiveAvailable && isAutomatedOperationMode(data.operation_mode);
     const modeMenuOptions = resolveModeMenuOptions(data);
     const timeProgramEntity =
       _cleanEntityId(data.time_program_entity_id) ?? _cleanEntityId(data.entities.time_program);
-    const isTimeProgramActive = data.available && data.time_program_active === true;
-    const isTimeProgramPending = data.available && data.time_program_write_status === "pending";
-    const isFrostLocked = data.available && data.frost_protection_active === true;
+    const isTimeProgramActive = effectiveAvailable && data.time_program_active === true;
+    const isTimeProgramPending = effectiveAvailable && data.time_program_write_status === "pending";
+    const isFrostLocked = effectiveAvailable && data.frost_protection_active === true;
     const isStopped = isRoomStopped(effectiveData);
-    const isRunning = data.available && !isStopped && headline.mode !== "unknown";
+    const isRunning = effectiveAvailable && !isStopped && headline.mode !== "unknown";
     const restoreValue = clampAirflow(this._lastNonZero, data.max_airflow);
     const powerAriaLabel = isRunning
       ? room.power_off
@@ -2518,8 +2545,8 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     const canTogglePower =
       canControlAirflow &&
       (isStopped || target.known || isAutomatedMode || Boolean(data.intensive_active));
-    const controlsDisabled = !data.available || this._busy || !this._widget.hass;
-    const isIntensiveActive = data.available && Boolean(effectiveData.intensive_active);
+    const controlsDisabled = !effectiveAvailable || this._busy || !this._widget.hass;
+    const isIntensiveActive = effectiveAvailable && Boolean(effectiveData.intensive_active);
     const showBalanceApply =
       !inlineWriteBadge &&
       !splitMode &&
@@ -2547,6 +2574,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
 
     return {
       data,
+      effectiveAvailable,
       room,
       common,
       lang,
@@ -2584,7 +2612,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       timeProgramEntity,
       isTimeProgramActive,
       isTimeProgramPending,
-      isPending: (data.available && data.level_source === "pending") || this._busy,
+      isPending: (effectiveAvailable && data.level_source === "pending") || this._busy,
       sliderTone: isIntensiveActive ? "intensive" : "balanced",
       showHeader: this._config.show_header !== false,
       showProfileBadge:
@@ -2631,7 +2659,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
 
     const hasMoldRiskChip =
       view.kpiMode !== "none" &&
-      resolvedData.available &&
+      view.effectiveAvailable &&
       (resolvedData.mold_risk === "elevated" || resolvedData.mold_risk === "high");
     let displayedAlerts: readonly AlertItemPayload[] = resolvedData.alerts.filter((alert) => {
       if (hasMoldRiskChip && alert.code === "unit_mold_risk") return false;
@@ -2640,7 +2668,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     });
     if (
       !view.showHeader &&
-      !resolvedData.available &&
+      !view.effectiveAvailable &&
       resolvedData.gateway_connected === false &&
       !displayedAlerts.some((alert) => alert.code === "gateway_offline")
     ) {

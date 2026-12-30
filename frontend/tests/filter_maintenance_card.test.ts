@@ -1567,5 +1567,54 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     await card.updateComplete;
     expect(root.querySelector(".mv-card-header .mv-chip")?.textContent).toContain("Unavailable");
     expect(root.querySelector(".fm-filter-status")?.textContent).toContain("Unavailable");
+    expect(root.querySelector(".fm-offline-alert")?.classList.contains("is-empty")).toBe(true);
+
+    // Headerless single-unit all-unavailable shows inline Unavailable alert.
+    card.setConfig({ show_header: false });
+    await card.updateComplete;
+    const fmAlert = root.querySelector(".fm-offline-alert.mv-alert-stack");
+    expect(fmAlert?.getAttribute("role")).toBe("status");
+    expect(fmAlert?.getAttribute("aria-live")).toBe("polite");
+    expect(fmAlert?.classList.contains("is-empty")).toBe(false);
+    expect(fmAlert?.querySelector(".mv-alert-row")?.textContent).toContain("Unavailable");
+
+    // Split-brain payload (gateway_connected=false while units still report available=true with ok/unknown days):
+    // header immediately shows Gateway offline with calm off badge, unknown row renders "—", and headerless shows Gateway offline.
+    push(
+      makePayload({
+        gateway_connected: false,
+        filters: [
+          makeFilter({
+            unit_key: "slave_2",
+            name: "Living Room",
+            available: true,
+            filter_change_due: false,
+            days_until_filter_change: 180,
+          }),
+          makeFilter({
+            unit_key: "slave_3",
+            name: "Bath",
+            available: true,
+            filter_change_due: null,
+            days_until_filter_change: null,
+            days_entity_id: null,
+            filter_entity_id: null,
+          }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(fmAlert?.querySelector(".mv-alert-row")?.textContent).toContain("Gateway offline");
+    const splitStatuses = Array.from(root.querySelectorAll(".fm-filter-status"));
+    expect(splitStatuses[1]?.querySelector('[aria-hidden="true"]')?.textContent).toBe("—");
+    expect(splitStatuses[1]?.querySelector(".mv-sr-only")?.textContent).toBe("Gateway offline");
+
+    card.setConfig({ show_header: true });
+    await card.updateComplete;
+    expect(root.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    expect(root.querySelector(".mv-card-header .mv-chip")?.textContent).toContain(
+      "Gateway offline",
+    );
+    expect(root.querySelector(".fm-offline-alert")?.classList.contains("is-empty")).toBe(true);
   });
 });
