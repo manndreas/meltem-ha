@@ -134,7 +134,6 @@ class DeviceConfigManager:
         self._startup_finished_at: float | None = None
         self._starvation_since: float | None = None
         self._consecutive_regular_jobs = 0
-        self._active_tasks: set[asyncio.Task[object]] = set()
         self._init_due_times()
 
     @property
@@ -162,17 +161,6 @@ class DeviceConfigManager:
             self._next_due[sched_target] = _initial_due_monotonic(
                 sched_synced, now_mono=now_mono, now_utc=now_utc, stagger=stagger
             )
-
-    async def async_shutdown(self) -> None:
-        """Cancel any tracked device-config background tasks."""
-
-        tasks = tuple(self._active_tasks)
-        for task in tasks:
-            task.cancel()
-        if tasks:
-            with contextlib.suppress(BaseException):
-                await asyncio.gather(*tasks, return_exceptions=True)
-        self._active_tasks.clear()
 
     # --- Public read & diagnostics accessors ---
 
@@ -485,8 +473,6 @@ class DeviceConfigManager:
             room = self._coordinator._rooms_by_key[target.room_key]
             ready_at = max(tier1_ready, self._target_busy_until(room, target.key))
             earliest = ready_at if earliest is None else min(earliest, ready_at)
-        if earliest is not None:
-            return earliest
 
         tier2_ready = anchor + DEVICE_CONFIG_TRICKLE_GAP_SECONDS
         for target, due_at in self._next_due.items():
@@ -677,14 +663,10 @@ class DeviceConfigManager:
         targets: list[_SyncTarget] = []
         for room in rooms:
             for spec in device_settings_for_profile(room.profile):
-                target = _SyncTarget(room.key, spec.key)
                 if not self.device_setting_unsupported(room.key, spec.key):
-                    self._enqueue_target(target)
-                    targets.append(target)
+                    targets.append(_SyncTarget(room.key, spec.key))
             if include_schedule:
-                sched_target = _SyncTarget(room.key, None)
-                self._enqueue_target(sched_target)
-                targets.append(sched_target)
+                targets.append(_SyncTarget(room.key, None))
         return targets
 
     async def _async_sync_one_tag(
@@ -742,37 +724,37 @@ class DeviceConfigManager:
         updated_rooms: set[str] = set()
         first_step = True
 
-        for target in targets:
-            if self._should_abort():
-                break
-            if target not in self._priority_set:
-                # Another concurrent sync or background tick already processed this target.
-                continue
-            self._discard_priority(target)
-            if not first_step and multi_room:
-                await async_sleep(MANUAL_SYNC_MULTI_ROOM_GAP_SECONDS)
-            first_step = False
-            if self._should_abort():
-                break
+        try:
+            for target in targets:
+                if self._should_abort():
+                    break
+                self._discard_priority(target)
+                if not first_step and multi_room:
+                    await async_sleep(MANUAL_SYNC_MULTI_ROOM_GAP_SECONDS)
+                first_step = False
+                if self._should_abort():
+                    break
 
-            room = self._coordinator._rooms_by_key[target.room_key]
-            if target.key is None:
-                try:
-                    await self.async_refresh_schedule(room.key)
-                except (HomeAssistantError, MeltemModbusError) as err:
-                    errors[room.key] = str(err)
-                else:
-                    synced_schedules += 1
-                    updated_rooms.add(room.key)
-                continue
+                room = self._coordinator._rooms_by_key[target.room_key]
+                if target.key is None:
+                    try:
+                        await self.async_refresh_schedule(room.key)
+                    except (HomeAssistantError, MeltemModbusError) as err:
+                        errors[room.key] = str(err)
+                    else:
+                        synced_schedules += 1
+                        updated_rooms.add(room.key)
+                    continue
 
-            spec = DEVICE_SETTINGS_BY_KEY[target.key]
-            if await self._async_sync_one_tag(room, spec, target, errors, updated_rooms):
-                synced_tags += 1
+                spec = DEVICE_SETTINGS_BY_KEY[target.key]
+                if await self._async_sync_one_tag(room, spec, target, errors, updated_rooms):
+                    synced_tags += 1
 
-        await self._store.async_save_now()
-        for room_key in sorted(updated_rooms):
-            self._coordinator._notify_room_listeners(room_key)
+            await self._store.async_save_now()
+        finally:
+            self._store.schedule_save_if_dirty()
+            for room_key in sorted(updated_rooms):
+                self._coordinator._notify_room_listeners(room_key)
 
         return {
             "synced_rooms": sorted(updated_rooms),
@@ -812,13 +794,16 @@ class DeviceConfigManager:
                     async with self._coordinator._gateway_lock:
                         await self._coordinator.client.add_schedule_point(room, point)
                     wrote_any = True
+                refreshed = await self._async_read_schedule_for_locked_room(room)
+                await self._async_commit_schedule(room.key, refreshed)
+            except asyncio.CancelledError:
+                self._invalidate_schedule_sync(room.key)
+                raise
             except MeltemModbusError as err:
                 if wrote_any:
                     await self._async_best_effort_resync_schedule(room)
                 self._raise_write_failed(room, err)
 
-            refreshed = await self._async_read_schedule_for_locked_room(room)
-            await self._async_commit_schedule(room.key, refreshed)
             return refreshed
 
     async def async_edit_schedule_point(
@@ -841,17 +826,34 @@ class DeviceConfigManager:
             except MeltemModbusError as err:
                 raise ServiceValidationError(str(err)) from err
 
+            matched = next(existing for existing in current if existing.slot == slot)
+            effective_expected = (
+                (matched.day_of_week, matched.hour, matched.minute)
+                if expected_timestamp is None
+                else expected_timestamp
+            )
+
             try:
                 async with self._coordinator._gateway_lock:
                     await self._coordinator.client.edit_schedule_point(
-                        room, slot, normalized, expected_timestamp=expected_timestamp
+                        room, slot, normalized, expected_timestamp=effective_expected
                     )
+                refreshed = await self._async_read_schedule_for_locked_room(room)
+                await self._async_commit_schedule(room.key, refreshed)
+            except asyncio.CancelledError:
+                self._invalidate_schedule_sync(room.key)
+                raise
             except MeltemModbusError as err:
-                await self._async_best_effort_resync_schedule(room)
+                resynced = await self._async_best_effort_resync_schedule(room)
+                if (
+                    resynced
+                    and not self._store.room_schedule(room.key)
+                    and self._is_time_program_active(room.key)
+                ):
+                    with contextlib.suppress(HomeAssistantError, MeltemModbusError):
+                        await self._coordinator._writes.async_set_time_program(room.key, False)
                 self._raise_write_failed(room, err)
 
-            refreshed = await self._async_read_schedule_for_locked_room(room)
-            await self._async_commit_schedule(room.key, refreshed)
             return refreshed
 
     async def async_delete_schedule_point(
@@ -867,25 +869,43 @@ class DeviceConfigManager:
         async with self._schedule_locks[room.key]:
             self._partial_schedule.pop(room.key, None)
             current = await self._async_current_schedule_for_locked_room(room)
-            if not any(existing.slot == slot for existing in current):
+            matched = next((existing for existing in current if existing.slot == slot), None)
+            if matched is None:
                 raise ServiceValidationError(f"Schedule slot {slot} does not exist")
 
+            matched_timestamp = (matched.day_of_week, matched.hour, matched.minute)
+            if expected_timestamp is not None and expected_timestamp != matched_timestamp:
+                raise ServiceValidationError(
+                    f"Schedule slot {slot} timestamp mismatch for room {room.key}: "
+                    f"expected {expected_timestamp}, found {matched_timestamp}"
+                )
+
+            preemptively_disarmed = False
             if len(current) == 1 and self._is_time_program_active(room.key):
                 await self._coordinator._writes.async_set_time_program(room.key, False)
+                preemptively_disarmed = True
 
             try:
                 async with self._coordinator._gateway_lock:
                     await self._coordinator.client.delete_schedule_point(
-                        room, slot, expected_timestamp=expected_timestamp
+                        room, slot, expected_timestamp=matched_timestamp
                     )
+                refreshed = await self._async_read_schedule_for_locked_room(room)
+                if not refreshed and self._is_time_program_active(room.key):
+                    await self._coordinator._writes.async_set_time_program(room.key, False)
+                await self._async_commit_schedule(room.key, refreshed)
+            except asyncio.CancelledError:
+                self._invalidate_schedule_sync(room.key)
+                raise
             except MeltemModbusError as err:
-                await self._async_best_effort_resync_schedule(room)
+                resynced = await self._async_best_effort_resync_schedule(room)
+                if preemptively_disarmed and resynced and self._store.room_schedule(room.key):
+                    with contextlib.suppress(HomeAssistantError, MeltemModbusError):
+                        await self._coordinator._writes.async_set_time_program(
+                            room.key, True, verify_non_empty=False
+                        )
                 self._raise_write_failed(room, err)
 
-            refreshed = await self._async_read_schedule_for_locked_room(room)
-            if not refreshed and self._is_time_program_active(room.key):
-                await self._coordinator._writes.async_set_time_program(room.key, False)
-            await self._async_commit_schedule(room.key, refreshed)
             return refreshed
 
     async def async_clear_schedule(self, room_key: str) -> list[ScheduleSwitchPoint]:
@@ -900,11 +920,14 @@ class DeviceConfigManager:
             try:
                 async with self._coordinator._gateway_lock:
                     await self._coordinator.client.clear_schedule(room)
+                await self._async_commit_schedule(room.key, [])
+            except asyncio.CancelledError:
+                self._invalidate_schedule_sync(room.key)
+                raise
             except MeltemModbusError as err:
                 await self._async_best_effort_resync_schedule(room)
                 self._raise_write_failed(room, err)
 
-            await self._async_commit_schedule(room.key, [])
             return []
 
     async def _async_current_schedule_for_locked_room(
@@ -936,12 +959,24 @@ class DeviceConfigManager:
         self._last_errors.pop(room.key, None)
         return points
 
-    async def _async_best_effort_resync_schedule(self, room: RoomConfig) -> None:
+    async def _async_best_effort_resync_schedule(self, room: RoomConfig) -> bool:
         try:
             points = await self._async_read_schedule_for_locked_room(room)
         except HomeAssistantError, MeltemModbusError:
-            return
+            self._invalidate_schedule_sync(room.key)
+            return False
         await self._async_commit_schedule(room.key, points)
+        return True
+
+    def _invalidate_schedule_sync(self, room_key: str) -> None:
+        from . import time
+
+        self._partial_schedule.pop(room_key, None)
+        self._store.invalidate_schedule_sync(room_key)
+        target = _SyncTarget(room_key, None)
+        self._next_due[target] = time.monotonic()
+        if self._enqueue_target(target) and not self._should_abort():
+            self._coordinator._schedule_next_tick()
 
     async def _async_commit_schedule(
         self, room_key: str, points: Sequence[ScheduleSwitchPoint]
@@ -1014,8 +1049,10 @@ class DeviceConfigManager:
                 continue
             try:
                 values[key] = await self.async_read_device_setting_now(source_room.key, key)
-            except MeltemUnsupportedSettingError, MeltemModbusError:
+            except MeltemUnsupportedSettingError:
                 continue
+            except MeltemModbusError as err:
+                self._raise_write_failed(source_room, err)
             await async_sleep(BULK_COPY_STEP_YIELD_SECONDS)
         return values
 
@@ -1032,19 +1069,39 @@ class DeviceConfigManager:
         unsupported: list[str] = []
         aborted = False
 
+        normalized_supported: dict[str, DeviceSettingValue] = {}
         for key, source_val in source_values.items():
-            if self._should_abort():
-                aborted = True
-                break
             spec = DEVICE_SETTINGS_BY_KEY[key]
             if target_room.profile not in spec.profiles or self.device_setting_unsupported(
                 target_room.key, key
             ):
-                unsupported.append(key)
                 continue
             _raw, normalized = encode_device_setting_value(
                 spec, source_val, profile=target_room.profile
             )
+            normalized_supported[key] = normalized
+
+        ordered_supported = (
+            await self._coordinator._writes.async_order_unit_settings_keys(
+                target_room, normalized_supported
+            )
+            if normalized_supported and not self._should_abort()
+            else list(normalized_supported)
+        )
+        supported_iter = iter(ordered_supported)
+        ordered_keys = [
+            next(supported_iter) if key in normalized_supported else key for key in source_values
+        ]
+
+        for key in ordered_keys:
+            source_val = source_values[key]
+            if self._should_abort():
+                aborted = True
+                break
+            if key not in normalized_supported:
+                unsupported.append(key)
+                continue
+            normalized = normalized_supported[key]
             if normalized != source_val:
                 clamped.append(f"{key}: {source_val} -> {normalized}")
             current_val = self._store.tag_value(target_room.key, key)
@@ -1137,32 +1194,47 @@ class DeviceConfigManager:
                 )
 
             try:
-                async with self._coordinator._gateway_lock:
-                    await self._coordinator.client.clear_schedule(target_room)
-            except MeltemModbusError as err:
-                self._raise_write_failed(target_room, err)
-            await async_sleep(BULK_COPY_STEP_YIELD_SECONDS)
-
-            aborted = False
-            for point in compatible:
-                if self._should_abort():
-                    aborted = True
-                    break
                 try:
                     async with self._coordinator._gateway_lock:
-                        await self._coordinator.client.add_schedule_point(target_room, point)
+                        await self._coordinator.client.clear_schedule(target_room)
                 except MeltemModbusError as err:
-                    await self._async_best_effort_resync_schedule(target_room)
+                    self._invalidate_schedule_sync(target_room.key)
                     self._raise_write_failed(target_room, err)
                 await async_sleep(BULK_COPY_STEP_YIELD_SECONDS)
 
-            refreshed = await self._async_read_schedule_for_locked_room(target_room)
-            await self._async_commit_schedule(target_room.key, refreshed)
+                aborted = False
+                for point in compatible:
+                    if self._should_abort():
+                        aborted = True
+                        break
+                    try:
+                        async with self._coordinator._gateway_lock:
+                            await self._coordinator.client.add_schedule_point(target_room, point)
+                    except MeltemModbusError as err:
+                        await self._async_best_effort_resync_schedule(target_room)
+                        self._raise_write_failed(target_room, err)
+                    await async_sleep(BULK_COPY_STEP_YIELD_SECONDS)
 
-            rearmed = False
-            if was_active and not aborted and refreshed:
-                await self._coordinator._writes.async_set_time_program(target_room.key, True)
-                rearmed = True
+                if aborted or self._should_abort():
+                    self._invalidate_schedule_sync(target_room.key)
+                    return CopyScheduleUnitResult(
+                        room_key=target_room.key,
+                        warnings=tuple(warnings),
+                        aborted=True,
+                    )
+
+                refreshed = await self._async_read_schedule_for_locked_room(target_room)
+                await self._async_commit_schedule(target_room.key, refreshed)
+
+                rearmed = False
+                if was_active and refreshed:
+                    await self._coordinator._writes.async_set_time_program(
+                        target_room.key, True, verify_non_empty=False
+                    )
+                    rearmed = True
+            except asyncio.CancelledError:
+                self._invalidate_schedule_sync(target_room.key)
+                raise
 
             return CopyScheduleUnitResult(
                 room_key=target_room.key,
@@ -1170,7 +1242,7 @@ class DeviceConfigManager:
                 skipped=False,
                 warnings=tuple(warnings),
                 rearmed=rearmed,
-                aborted=aborted,
+                aborted=False,
             )
 
     # --- Internal helpers ---

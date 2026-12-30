@@ -320,6 +320,73 @@ class TestDeviceSettingAndBatchWrites:
         assert len(client.device_setting_write_calls) == writes_before + 1
         await coordinator.async_shutdown()
 
+    async def test_batch_unit_settings_resolves_uncached_temp_max_before_ordering(
+        self, hass: HomeAssistant, skip_settle_delays: None
+    ) -> None:
+        coordinator, client, _store = _build(hass, _VOC)
+        # Tag 82 is NOT cached in store, only on device at 20.0 C.
+        client.device_setting_values[("unit_voc", 82)] = 20.0
+        client.device_setting_values[("unit_voc", 81)] = 15.0
+
+        applied = await coordinator.async_set_unit_settings(
+            "unit_voc",
+            {
+                "temperature_program_min_supply_temp": 22.0,
+                "temperature_program_max_supply_temp": 28.0,
+            },
+        )
+        assert applied == {
+            "temperature_program_min_supply_temp": 22.0,
+            "temperature_program_max_supply_temp": 28.0,
+        }
+        # Tag 82 was resolved on demand -> max (82) MUST be written before min (81)!
+        assert ("unit_voc", 82) in client.device_setting_read_calls
+        assert [tag_id for _r, tag_id, _v in client.device_setting_write_calls] == [82, 81]
+        await coordinator.async_shutdown()
+
+    async def test_concurrent_device_setting_toctou_recheck_under_gateway_lock(
+        self, hass: HomeAssistant, skip_settle_delays: None
+    ) -> None:
+        coordinator, client, store = _build(hass, _VOC)
+        store.set_tag("unit_voc", "temperature_program_min_supply_temp", 10.0, debounce=False)
+        store.set_tag("unit_voc", "temperature_program_max_supply_temp", 30.0, debounce=False)
+
+        first_entered = asyncio.Event()
+        release_first = asyncio.Event()
+        orig_write = client.write_device_setting
+
+        async def _slow_first_write(
+            room: RoomConfig, tag_id: int, value: int | float | bool
+        ) -> int | float | bool:
+            if tag_id == 81:
+                first_entered.set()
+                await release_first.wait()
+            return await orig_write(room, tag_id, value)
+
+        with patch.object(client, "write_device_setting", side_effect=_slow_first_write):
+            task_min = asyncio.create_task(
+                coordinator.async_set_device_setting(
+                    "unit_voc", "temperature_program_min_supply_temp", 25.0
+                )
+            )
+            await first_entered.wait()
+            # Task 2 passes pre-lock check (10.0 <= 20.0), then blocks on _gateway_lock.
+            task_max = asyncio.create_task(
+                coordinator.async_set_device_setting(
+                    "unit_voc", "temperature_program_max_supply_temp", 20.0
+                )
+            )
+            await asyncio.sleep(0)
+            release_first.set()
+
+            assert await task_min == 25.0
+            with pytest.raises(ServiceValidationError):
+                await task_max
+
+        # Only Tag 81 (25.0) was written; Tag 82 (20.0) was rejected inside the lock!
+        assert client.device_setting_write_calls == [("unit_voc", 81, 25.0)]
+        await coordinator.async_shutdown()
+
 
 class TestStickySchedulerLatchAndTimeProgram:
     async def test_time_program_probes_empty_and_tracks_sticky_latch_across_all_writes(
@@ -412,6 +479,46 @@ class TestStickySchedulerLatchAndTimeProgram:
         await coordinator.async_deactivate_intensive("unit_1")
         assert client.clear_stale_scheduler_flags[-1] is True
         assert coordinator.room_runtime("unit_1").scheduler_register_set is False
+        await coordinator.async_shutdown()
+
+    async def test_interrupted_time_program_write_and_observed_state_latch_scheduler_flag(
+        self, hass: HomeAssistant, skip_settle_delays: None
+    ) -> None:
+        coordinator, client, _store = _build(hass, _PLAIN)
+        client.schedule_slots["unit_1"] = [
+            ScheduleSwitchPoint(slot=0, day_of_week=0, hour=8, minute=0, mode="medium")
+        ]
+        coordinator._device_config.store.set_schedule(
+            "unit_1", client.schedule_slots["unit_1"], debounce=False
+        )
+        assert coordinator.room_runtime("unit_1").scheduler_register_set is False
+
+        # Interrupted write_time_program(True) still latches scheduler_register_set = True.
+        with (
+            patch.object(client, "write_time_program", side_effect=asyncio.CancelledError),
+            pytest.raises(asyncio.CancelledError),
+        ):
+            await coordinator.async_set_time_program("unit_1", True)
+        assert coordinator.room_runtime("unit_1").scheduler_register_set is True
+
+        # Next normal write therefore sends clear_stale_scheduler=True and clears the latch!
+        await coordinator.async_set_airflow("unit_1", 40, 40)
+        assert client.clear_stale_scheduler_flags[-1] is True
+        assert coordinator.room_runtime("unit_1").scheduler_register_set is False
+
+        # Observing state.time_program_active=True in confirm_pending_writes also latches the flag.
+        observed_active = with_fresh_read_groups(
+            RoomState(
+                supply_air_flow=30,
+                extract_air_flow=30,
+                operation_mode=OPERATION_MODE_MANUAL,
+                time_program_active=True,
+            ),
+            "flow",
+            "flow_control",
+        )
+        coordinator._writes.confirm_pending_writes({"unit_1": observed_active})
+        assert coordinator.room_runtime("unit_1").scheduler_register_set is True
         await coordinator.async_shutdown()
 
 
@@ -556,3 +663,47 @@ class TestAppProgramsLevelsAndSelfTest:
         assert snap2.status == "completed"
         assert coordinator2.mode_writes == []
         assert (_PLAIN.key, 30, 30) in coordinator2.airflow_writes
+
+    async def test_self_test_restore_preserves_scheduler_override_41106_eq_2(self) -> None:
+        # 1) 41106 == 1 (active schedule without override) re-arms time_program on restore.
+        coordinator_active = FakeCoordinator([_PLAIN])
+        state_active = RoomState(
+            supply_air_flow=30,
+            extract_air_flow=30,
+            operation_mode=OPERATION_MODE_MANUAL,
+            preset_mode="medium",
+            time_program_active=True,
+            mode_status_raw=(3, 229, 0, 0, 0, 0, 1),
+        )
+        coordinator_active.safe_data[_PLAIN.key] = state_active
+        coordinator_active.refresh_queues[_PLAIN.key] = [
+            state_active,
+            _healthy_state(supply=20, extract=20),
+            _healthy_state(supply=50, extract=50),
+            _healthy_state(supply=80, extract=80),
+        ]
+        snap_active = await _make_runner(coordinator_active, FakeClock()).async_run()
+        assert snap_active.status == "completed"
+        assert coordinator_active.time_program_writes == [(_PLAIN.key, True)]
+
+        # 2) 41106 == 2 (manual/app-program override while schedule armed) restores override ONLY!
+        coordinator_override = FakeCoordinator([_PLAIN])
+        state_override = RoomState(
+            supply_air_flow=20,
+            extract_air_flow=20,
+            operation_mode=OPERATION_MODE_MANUAL,
+            preset_mode="low",
+            time_program_active=True,
+            mode_status_raw=(3, 228, 228, 0, 0, 0, 2),
+        )
+        coordinator_override.safe_data[_PLAIN.key] = state_override
+        coordinator_override.refresh_queues[_PLAIN.key] = [
+            state_override,
+            _healthy_state(supply=20, extract=20),
+            _healthy_state(supply=50, extract=50),
+            _healthy_state(supply=80, extract=80),
+        ]
+        snap_override = await _make_runner(coordinator_override, FakeClock()).async_run()
+        assert snap_override.status == "completed"
+        assert coordinator_override.preset_writes == [(_PLAIN.key, "low")]
+        assert coordinator_override.time_program_writes == []

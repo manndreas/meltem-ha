@@ -417,18 +417,44 @@ class TestBackgroundTwoTierTrickle:
         with patch.object(client, "read_quarantined", return_value=True):
             assert coordinator._device_config.can_run_background_step(clock.now + 10.0) is False
 
-        # Staged tag ID from interrupted write auto-enqueues into Tier-1 priority!
+        # Staged tag ID from interrupted write auto-enqueues into Tier-1 priority
+        # and is cleared by ONE read so subsequent ticks do not re-poll it!
         client.staged_tag_ids[2] = 66  # interval_operating_airflow (Tier 2 normally)
         clock.now += DEVICE_CONFIG_TIER1_GAP_SECONDS
         await run_tick(coordinator)
         assert client.device_setting_read_calls[-1] == ("unit_1", 66)
-        client.staged_tag_ids.clear()
+        assert client.staged_tag_id(2) is None
+
+        # Next tick moves on to another due tag instead of re-polling tag 66.
+        clock.now += DEVICE_CONFIG_TIER1_GAP_SECONDS
+        allow_next_read(coordinator)
+        await run_tick(coordinator)
+        assert client.device_setting_read_calls[-1] != ("unit_1", 66)
+        assert client.device_setting_read_calls.count(("unit_1", 66)) == 1
 
         # Priority sync deduplicates queued items.
         first_count = coordinator._device_config.enqueue_priority_sync("unit_1")
         second_count = coordinator._device_config.enqueue_priority_sync("unit_1")
         assert first_count > 0
         assert second_count == 0
+        await coordinator.async_shutdown()
+
+    async def test_earliest_due_monotonic_not_masked_by_busy_priority_item(
+        self, hass: HomeAssistant, clock: SimpleNamespace
+    ) -> None:
+        coordinator, _client, _store = _make_sync_coordinator(hass, _ROOM_1, _ROOM_2)
+        skip_startup(coordinator)
+        set_jobs_due(coordinator, clock.now + 99_999.0)
+
+        # Enqueue a priority item on unit_1 and put it under 30 s busy backoff.
+        coordinator._device_config.enqueue_priority_sync("unit_1", include_schedule=False)
+        for spec in device_settings_for_profile(_ROOM_1.profile):
+            coordinator._device_config._record_busy(_ROOM_1.slave, spec.key)
+
+        # unit_2 has unblocked Tier-1 items due at clock.now + DEVICE_CONFIG_TIER1_GAP_SECONDS.
+        earliest = coordinator._device_config._earliest_due_monotonic(clock.now)
+        assert earliest is not None
+        assert earliest == pytest.approx(clock.now + DEVICE_CONFIG_TIER1_GAP_SECONDS)
         await coordinator.async_shutdown()
 
 
@@ -478,6 +504,76 @@ class TestManualSyncAndProbes:
         assert "unit_1:intensive_duration" in err_map
         assert "unit_1:keypad_low_airflow" in err_map
         assert "unit_1" in err_map
+        await coordinator.async_shutdown()
+
+    async def test_manual_sync_ignores_background_tick_race_and_persists_on_cancel(
+        self, hass: HomeAssistant, clock: SimpleNamespace
+    ) -> None:
+        coordinator, client, store = _make_sync_coordinator(hass, _ROOM_1, _ROOM_2)
+        skip_startup(coordinator)
+        set_jobs_due(coordinator, clock.now + 99_999.0)
+        client.schedule_slots["unit_1"] = [_point(0, 0, 8, 0, "medium")]
+        client.schedule_slots["unit_2"] = [_point(0, 1, 9, 0, "high")]
+
+        # 1) Even if background trickle runs during multi-room sync yield, sync still refreshes
+        #    schedules without skipping them.
+        ticked = False
+
+        async def _trickle_during_sleep(_seconds: float) -> None:
+            nonlocal ticked
+            if not ticked:
+                ticked = True
+                clock.now += DEVICE_CONFIG_TRICKLE_GAP_SECONDS
+                await coordinator._device_config.async_run_background_step(clock.now)
+
+        with patch(
+            "custom_components.meltem_ventilation.coordinator.async_sleep",
+            new=_trickle_during_sleep,
+        ):
+            summary = await coordinator.async_sync_device_settings(unit=None, include_schedule=True)
+        assert summary["synced_schedules"] == 2
+        assert len(coordinator.room_schedule("unit_1")) == 1
+        assert len(coordinator.room_schedule("unit_2")) == 1
+
+        # 2) Cancelling mid-sync still schedules a debounced save and notifies already-updated rooms.
+        raw_store = store._store
+        assert isinstance(raw_store, MagicMock)
+        raw_store.async_delay_save.reset_mock()
+        notified: list[str] = []
+        orig_notify = coordinator._notify_room_listeners
+
+        def _track_notify(room_key: str) -> None:
+            notified.append(room_key)
+            orig_notify(room_key)
+
+        async def _cancel_on_gap_sleep(seconds: float) -> None:
+            if seconds == MANUAL_SYNC_MULTI_ROOM_GAP_SECONDS:
+                raise asyncio.CancelledError
+
+        with (
+            patch.object(coordinator, "_notify_room_listeners", side_effect=_track_notify),
+            patch(
+                "custom_components.meltem_ventilation.coordinator.async_sleep",
+                new=_cancel_on_gap_sleep,
+            ),
+            pytest.raises(asyncio.CancelledError),
+        ):
+            await coordinator.async_sync_device_settings(unit=None, include_schedule=False)
+
+        assert "unit_1" in notified
+        raw_store.async_delay_save.assert_called()
+        # Store helper edge branches: clean store is a no-op; invalidate on empty/closed is safe.
+        raw_store.async_delay_save.reset_mock()
+        store._dirty = False
+        store.schedule_save_if_dirty()
+        raw_store.async_delay_save.assert_not_called()
+        store.invalidate_schedule_sync("missing_room")
+        store._rooms.pop("unit_1", None)
+        store.set_schedule("unit_1", [], debounce=False)
+        store.invalidate_schedule_sync("unit_1")
+        assert "unit_1" not in store._rooms
+        store.close()
+        store.invalidate_schedule_sync("unit_2")
         await coordinator.async_shutdown()
 
     async def test_read_device_setting_now_and_probe_schedule_non_empty(
@@ -768,7 +864,7 @@ class TestScheduleCrudAndBulkCopy:
         assert aborted[0].rearmed is False
         await coordinator.async_shutdown()
 
-    async def test_diagnostics_and_task_cancellation_on_shutdown(
+    async def test_diagnostics_and_clean_shutdown(
         self, hass: HomeAssistant, clock: SimpleNamespace
     ) -> None:
         coordinator, _client, _store = _make_sync_coordinator(hass, _ROOM_1)
@@ -777,23 +873,259 @@ class TestScheduleCrudAndBulkCopy:
         single_diag = coordinator.device_config_diagnostics("unit_1")
         assert "unit_1" in all_diag
         assert single_diag["unsupported_tags"] == ["keypad_low_airflow"]
-
-        # Tracked background task is cancelled cleanly during coordinator.async_shutdown().
-        cancelled = asyncio.Event()
-
-        async def _hang() -> None:
-            try:
-                await asyncio.Future()
-            except asyncio.CancelledError:
-                cancelled.set()
-                raise
-
-        task = asyncio.create_task(_hang())
-        await asyncio.sleep(0)
-        coordinator._device_config._active_tasks.add(task)
+        assert not hasattr(coordinator._device_config, "_active_tasks")
         await coordinator.async_shutdown()
-        assert cancelled.is_set()
-        assert not coordinator._device_config._active_tasks
+
+    async def test_copy_device_settings_orders_temp_window_voc_and_raises_on_source_error(
+        self, hass: HomeAssistant, clock: SimpleNamespace
+    ) -> None:
+        room_voc_src = RoomConfig(key="voc_src", name="Src", profile="ii_fc_voc", slave=2)
+        room_voc_dst = RoomConfig(key="voc_dst", name="Dst", profile="ii_fc_voc", slave=3)
+        coordinator, client, store = _make_sync_coordinator(hass, room_voc_src, room_voc_dst)
+
+        # Source has warmer temperature window 22..28 C and VOC threshold + enabled=True.
+        store.set_tag("voc_src", "temperature_program_min_supply_temp", 22.0, debounce=False)
+        store.set_tag("voc_src", "temperature_program_max_supply_temp", 28.0, debounce=False)
+        store.set_tag("voc_src", "two_sensor_voc_threshold", 1200, debounce=False)
+        store.set_tag("voc_src", "two_sensor_voc_enabled", True, debounce=False)
+
+        # Target has uncached Tag 81=15.0 / Tag 82=20.0 on the device!
+        client.device_setting_values[("voc_dst", 81)] = 15.0
+        client.device_setting_values[("voc_dst", 82)] = 20.0
+
+        with patch("custom_components.meltem_ventilation.coordinator.async_sleep", new=AsyncMock()):
+            results = await coordinator.async_copy_device_settings(
+                "voc_src",
+                ["voc_dst"],
+                setting_keys=[
+                    "temperature_program_min_supply_temp",
+                    "temperature_program_max_supply_temp",
+                    "two_sensor_voc_threshold",
+                    "two_sensor_voc_enabled",
+                ],
+            )
+        assert results[0].aborted is False
+        assert set(results[0].copied) == {
+            "temperature_program_min_supply_temp",
+            "temperature_program_max_supply_temp",
+            "two_sensor_voc_threshold",
+            "two_sensor_voc_enabled",
+        }
+        written_tags = [tag_id for _r, tag_id, _v in client.device_setting_write_calls]
+        # Tag 82 (max) MUST precede Tag 81 (min), and Tag 151 (voc_enabled) MUST precede Tag 152!
+        assert written_tags.index(82) < written_tags.index(81)
+        assert written_tags.index(151) < written_tags.index(152)
+
+        # Offline / error source unit during _async_load_source_tag_values raises HomeAssistantError!
+        store._rooms.pop("voc_src", None)
+        with (
+            patch.object(
+                client, "read_device_setting", side_effect=MeltemModbusError("source offline")
+            ),
+            pytest.raises(HomeAssistantError),
+        ):
+            await coordinator.async_copy_device_settings(
+                "voc_src", ["voc_dst"], setting_keys=["intensive_airflow"]
+            )
+        await coordinator.async_shutdown()
+
+    async def test_schedule_mutation_safety_defaults_pre_disarm_rollback_and_cancel_resync(
+        self, hass: HomeAssistant, clock: SimpleNamespace
+    ) -> None:
+        coordinator, client, store = _make_sync_coordinator(hass, _ROOM_1, _ROOM_2)
+        skip_startup(coordinator)
+        set_jobs_due(coordinator, clock.now + 99_999.0)
+
+        with patch("custom_components.meltem_ventilation.coordinator.async_sleep", new=AsyncMock()):
+            # 1) Default expected_timestamp populated from cached slot when omitted.
+            pt0 = _point(0, 1, 7, 30, "medium")
+            client.schedule_slots["unit_1"] = [pt0]
+            store.set_schedule("unit_1", [pt0], debounce=False)
+            await coordinator.async_edit_schedule_point("unit_1", 0, _point(0, 1, 7, 30, "high"))
+            assert client.schedule_edit_calls[-1][3] == (1, 7, 30)
+
+            # 2) Pre-disarm validation rejects mismatched expected_timestamp BEFORE disarming!
+            coordinator.data["unit_1"] = with_fresh_read_groups(
+                RoomState(
+                    supply_air_flow=30,
+                    extract_air_flow=30,
+                    operation_mode="manual",
+                    time_program_active=True,
+                ),
+                "flow",
+                "flow_control",
+            )
+            client.write_time_program_calls.clear()
+            with pytest.raises(ServiceValidationError, match="timestamp mismatch"):
+                await coordinator.async_delete_schedule_point(
+                    "unit_1", 0, expected_timestamp=(5, 23, 0)
+                )
+            assert client.write_time_program_calls == []
+
+            # 3) Preemptive disarm rollback: if last-slot delete fails and resync finds non-empty
+            #    schedule, re-arm time_program without deadlocking on _schedule_locks!
+            client.next_read_state = RoomState(
+                supply_air_flow=30,
+                extract_air_flow=30,
+                operation_mode="manual",
+                time_program_active=False,
+            )
+            with (
+                patch.object(
+                    client, "delete_schedule_point", side_effect=MeltemModbusError("delete err")
+                ),
+                pytest.raises(HomeAssistantError),
+            ):
+                await coordinator.async_delete_schedule_point("unit_1", 0)
+            assert client.write_time_program_calls == [
+                ("unit_1", False, False),
+                ("unit_1", True, False),
+            ]
+
+            # 4) Default expected_timestamp on delete when omitted.
+            client.schedule_delete_calls.clear()
+            await coordinator.async_delete_schedule_point("unit_1", 0)
+            assert client.schedule_delete_calls[-1][2] == (1, 7, 30)
+
+            # 5) Edit failure resync yielding [] while time_program is active disarms time_program!
+            pt1 = _point(0, 2, 10, 0, "low")
+            store.set_schedule("unit_1", [pt1], debounce=False)
+            client.schedule_slots["unit_1"] = []  # simulate DELETE succeeded, ADD failed
+            coordinator.data["unit_1"] = with_fresh_read_groups(
+                RoomState(
+                    supply_air_flow=30,
+                    extract_air_flow=30,
+                    operation_mode="manual",
+                    time_program_active=True,
+                ),
+                "flow",
+                "flow_control",
+            )
+            client.write_time_program_calls.clear()
+            with (
+                patch.object(
+                    client, "edit_schedule_point", side_effect=MeltemModbusError("add failed")
+                ),
+                pytest.raises(HomeAssistantError),
+            ):
+                await coordinator.async_edit_schedule_point(
+                    "unit_1", 0, _point(0, 3, 11, 0, "high")
+                )
+            assert client.write_time_program_calls == [("unit_1", False, False)]
+            assert coordinator.room_schedule("unit_1") == []
+
+            # 6) CancelledError mid-mutation invalidates schedule_synced_at & enqueues resync across
+            #    add, edit, delete, clear, and copy_schedule (plus clear_schedule failure in copy).
+            client.schedule_slots["unit_1"] = [pt1]
+            store.set_schedule("unit_1", [pt1], debounce=False)
+            with (
+                patch.object(client, "add_schedule_point", side_effect=asyncio.CancelledError),
+                pytest.raises(asyncio.CancelledError),
+            ):
+                await coordinator.async_add_schedule_points("unit_1", [_point(0, 4, 8, 0, "high")])
+            assert coordinator.room_schedule_synced_at("unit_1") is None
+
+            store.set_schedule("unit_1", [pt1], debounce=False)
+            with (
+                patch.object(client, "edit_schedule_point", side_effect=asyncio.CancelledError),
+                pytest.raises(asyncio.CancelledError),
+            ):
+                await coordinator.async_edit_schedule_point(
+                    "unit_1", 0, _point(0, 2, 10, 0, "high")
+                )
+            assert coordinator.room_schedule_synced_at("unit_1") is None
+
+            store.set_schedule("unit_1", [pt1], debounce=False)
+            with (
+                patch.object(client, "delete_schedule_point", side_effect=asyncio.CancelledError),
+                pytest.raises(asyncio.CancelledError),
+            ):
+                await coordinator.async_delete_schedule_point("unit_1", 0)
+            assert coordinator.room_schedule_synced_at("unit_1") is None
+
+            store.set_schedule("unit_1", [pt1], debounce=False)
+            with (
+                patch.object(client, "clear_schedule", side_effect=asyncio.CancelledError),
+                pytest.raises(asyncio.CancelledError),
+            ):
+                await coordinator.async_clear_schedule("unit_1")
+            assert coordinator.room_schedule_synced_at("unit_1") is None
+
+            # Copy schedule: CancelledError and clear_schedule failure both invalidate target cache.
+            store.set_schedule("unit_2", [_point(0, 0, 8, 0, "medium")], debounce=False)
+            store.set_schedule("unit_1", [pt1], debounce=False)
+            with (
+                patch.object(client, "clear_schedule", side_effect=asyncio.CancelledError),
+                pytest.raises(asyncio.CancelledError),
+            ):
+                await coordinator.async_copy_schedule("unit_2", ["unit_1"])
+            assert coordinator.room_schedule_synced_at("unit_1") is None
+
+            store.set_schedule("unit_1", [pt1], debounce=False)
+            with (
+                patch.object(client, "clear_schedule", side_effect=MeltemModbusError("clear fail")),
+                pytest.raises(HomeAssistantError),
+            ):
+                await coordinator.async_copy_schedule("unit_2", ["unit_1"])
+            assert coordinator.room_schedule_synced_at("unit_1") is None
+
+            # Copy schedule post-loop aborted guard: unloading on final sleep skips post-read/rearm.
+            client.schedule_slots["unit_1"] = [pt1]
+            store.set_schedule("unit_1", [pt1], debounce=False)
+            coordinator.data["unit_1"] = with_fresh_read_groups(
+                RoomState(
+                    supply_air_flow=30,
+                    extract_air_flow=30,
+                    operation_mode="manual",
+                    time_program_active=True,
+                ),
+                "flow",
+                "flow_control",
+            )
+            sleep_idx = 0
+
+            async def _abort_on_final_add_sleep(_seconds: float) -> None:
+                nonlocal sleep_idx
+                sleep_idx += 1
+                # 1=after disarm, 2=after clear_schedule, 3=after sole add_schedule_point!
+                if sleep_idx == 3:
+                    coordinator._unloading = True
+
+            client.schedule_slot_read_calls.clear()
+            client.write_time_program_calls.clear()
+            with patch(
+                "custom_components.meltem_ventilation.coordinator.async_sleep",
+                new=_abort_on_final_add_sleep,
+            ):
+                res = await coordinator.async_copy_schedule("unit_2", ["unit_1"])
+            assert res[0].aborted is True
+            assert res[0].rearmed is False
+            assert client.schedule_slot_read_calls == []
+            assert client.write_time_program_calls == [("unit_1", False, False)]
+            coordinator._unloading = False
+
+            # Copy schedule re-arm calls async_set_time_program(..., verify_non_empty=False) so
+            # it never re-enters _schedule_locks even if schedule_synced_at were cleared!
+            client.schedule_slots["unit_1"] = [pt1]
+            store.set_schedule("unit_1", [pt1], debounce=False)
+            coordinator._writes.time_program_overlay.clear("unit_1", notify=False)
+            coordinator.data["unit_1"] = with_fresh_read_groups(
+                RoomState(
+                    supply_air_flow=30,
+                    extract_air_flow=30,
+                    operation_mode="manual",
+                    time_program_active=True,
+                ),
+                "flow",
+                "flow_control",
+            )
+            probe_spy = AsyncMock(return_value=True)
+            with patch.object(coordinator._writes, "_probe_schedule_non_empty", new=probe_spy):
+                res_rearm = await coordinator.async_copy_schedule("unit_2", ["unit_1"])
+            assert res_rearm[0].rearmed is True
+            probe_spy.assert_not_awaited()
+
+        await coordinator.async_shutdown()
 
     async def test_edge_branches_across_sync_crud_fairness_and_bulk_copy(
         self, hass: HomeAssistant, clock: SimpleNamespace

@@ -784,6 +784,89 @@ class TestTagProtocolClient:
         assert await client.write_device_setting(_II_PLAIN, 15, 60) == 60
         assert client.staged_tag_id(2) is None
 
+    async def test_staged_tag_id_lifecycle_across_read_confirm_and_fallback(
+        self,
+        client: MeltemModbusClient,
+        unit: MockModbusUnit,
+        writes: list[WriteEvent],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # 1) Readback mismatch after 40954 == 2 keeps staged_tag_id set.
+        monkeypatch.setattr(
+            unit,
+            "read_holding_registers",
+            AsyncMock(
+                side_effect=lambda addr, _c: (
+                    [TAG_WRITE_STATUS_SUCCESS] if addr == REGISTER_TAG_WRITE_STATUS else [10, 0]
+                )
+            ),
+        )
+        with pytest.raises(MeltemModbusError, match="readback mismatch"):
+            await client.write_device_setting(_II_PLAIN, 14, 50)
+        assert client.staged_tag_id(2) == 14
+
+        # 2) Reading a DIFFERENT tag leaves staged_tag_id(2) == 14 intact.
+        monkeypatch.setattr(unit, "read_holding_registers", AsyncMock(return_value=[20, 0]))
+        assert await client.read_device_setting(_II_PLAIN, 13) == 20
+        assert client.staged_tag_id(2) == 14
+
+        # 3) Reading the staged tag (14) clears staged_tag_id(2) on success.
+        assert await client.read_device_setting(_II_PLAIN, 14) == 20
+        assert client.staged_tag_id(2) is None
+
+        # 4) Reading the staged tag clears staged_tag_id(2) on MeltemUnsupportedSettingError too.
+        client._staged_tag_ids[2] = 66
+        monkeypatch.setattr(
+            unit, "read_holding_registers", AsyncMock(side_effect=IllegalDataAddressError())
+        )
+        with pytest.raises(MeltemUnsupportedSettingError):
+            await client.read_device_setting(_II_PLAIN, 66)
+        assert client.staged_tag_id(2) is None
+
+        # 5) Transient 40954 0x05 busy + matching fallback readback confirms and clears staged_tag_id.
+        async def _busy_status_matching_readback(addr: int, _c: int) -> list[int]:
+            if addr == REGISTER_TAG_WRITE_STATUS:
+                raise AcknowledgeError()
+            return [55, 0]
+
+        monkeypatch.setattr(unit, "read_holding_registers", _busy_status_matching_readback)
+        assert await client.write_device_setting(_II_PLAIN, 14, 55) == 55
+        assert client.staged_tag_id(2) is None
+
+        # 6) When 40954 times out and quarantines the unit, fallback readback is skipped.
+        writes.clear()
+        monkeypatch.setattr(
+            unit, "read_holding_registers", AsyncMock(side_effect=ModbusTimeoutError("timeout"))
+        )
+        with pytest.raises(MeltemModbusError):
+            await client.write_device_setting(_II_PLAIN, 14, 55)
+        assert (REGISTER_TAG_READ_SELECTOR, 14) not in _holding_writes(writes)
+        assert client.staged_tag_id(2) == 14
+
+    async def test_selector_writes_contextvar_isolates_concurrent_tasks(
+        self, client: MeltemModbusClient
+    ) -> None:
+        policy = client._policy
+        entered = asyncio.Event()
+        checked = asyncio.Event()
+        other_saw_selector = True
+
+        async def _holder() -> None:
+            with policy.selector_writes():
+                assert policy.in_selector_writes is True
+                entered.set()
+                await checked.wait()
+            assert policy.in_selector_writes is False
+
+        async def _observer() -> None:
+            nonlocal other_saw_selector
+            await entered.wait()
+            other_saw_selector = policy.in_selector_writes
+            checked.set()
+
+        await asyncio.gather(_holder(), _observer())
+        assert other_saw_selector is False
+
 
 class TestScheduleProtocolClient:
     async def test_read_schedule_slot_separates_49000_and_49011_ranges(
@@ -1181,6 +1264,78 @@ class TestScheduleProtocolClient:
         monkeypatch.setattr(unit, "write_register", _fail_second_slot_write)
         with pytest.raises(MeltemUnsupportedSettingError, match="rejected"):
             await client.delete_schedule_point(_II_PLAIN, 0)
+
+    async def test_edit_schedule_timestamp_move_rolls_back_on_add_failure(
+        self,
+        client: MeltemModbusClient,
+        unit: MockModbusUnit,
+        writes: list[WriteEvent],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        last_cmd = SCHEDULE_COMMAND_READ
+        add_attempts = 0
+        original_write = unit.write_register
+
+        async def _write_with_add_fail(addr: int, value: int) -> None:
+            nonlocal last_cmd, add_attempts
+            await original_write(addr, value)
+            if addr == REGISTER_SCHEDULE_COMMAND:
+                last_cmd = value
+                if value == SCHEDULE_COMMAND_ADD:
+                    add_attempts += 1
+                    if add_attempts == 1:
+                        raise IllegalDataValueError()
+
+        async def _read(addr: int, count: int) -> list[int]:
+            if addr == REGISTER_SCHEDULE_COMMAND and count == 3:
+                return [last_cmd, 3, 0]
+            if addr == REGISTER_SCHEDULE_SLOT and count == 7:
+                return [0, 0, 8, 0, 3, 228, 0]
+            raise AssertionError(f"Unexpected read {(addr, count)}")
+
+        monkeypatch.setattr(unit, "write_register", _write_with_add_fail)
+        monkeypatch.setattr(unit, "read_holding_registers", _read)
+
+        # First ADD fails -> rollback ADD re-inserts original point (Mon 08:00 LOW) before re-raising.
+        with pytest.raises(MeltemUnsupportedSettingError):
+            await client.edit_schedule_point(
+                _II_PLAIN,
+                0,
+                ScheduleSwitchPoint(0, 2, 18, 30, "high"),
+                expected_timestamp=(0, 8, 0),
+            )
+        assert add_attempts == 2
+        # Rollback wrote original weekday=0, hour=8, minute=0, value_1=228 before second ADD.
+        cmd_writes = [
+            val for addr, val in _holding_writes(writes) if addr == REGISTER_SCHEDULE_COMMAND
+        ]
+        assert cmd_writes == [
+            SCHEDULE_COMMAND_READ,
+            SCHEDULE_COMMAND_DELETE,
+            SCHEDULE_COMMAND_ADD,
+            SCHEDULE_COMMAND_ADD,
+        ]
+        # Original error still propagates even when rollback ADD also fails.
+        add_attempts = 0
+
+        async def _fail_both_adds(addr: int, value: int) -> None:
+            nonlocal last_cmd, add_attempts
+            await original_write(addr, value)
+            if addr == REGISTER_SCHEDULE_COMMAND:
+                last_cmd = value
+                if value == SCHEDULE_COMMAND_ADD:
+                    add_attempts += 1
+                    raise IllegalDataValueError()
+
+        monkeypatch.setattr(unit, "write_register", _fail_both_adds)
+        with pytest.raises(MeltemUnsupportedSettingError):
+            await client.edit_schedule_point(
+                _II_PLAIN,
+                0,
+                ScheduleSwitchPoint(0, 2, 18, 30, "high"),
+                expected_timestamp=(0, 8, 0),
+            )
+        assert add_attempts == 2
 
 
 class TestTimeProgramAndStickySchedulerWrites:

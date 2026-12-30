@@ -741,7 +741,10 @@ async def _async_handle_run_self_test(hass: HomeAssistant, call: ServiceCall) ->
 
 
 def _resolve_single_unit(
-    hass: HomeAssistant, raw_unit: str
+    hass: HomeAssistant,
+    raw_unit: str,
+    *,
+    preferred_entry_id: str | None = None,
 ) -> tuple[MeltemDataUpdateCoordinator, RoomConfig]:
     """Resolve one unit reference (device ID, room key, or name) across loaded entries."""
 
@@ -751,6 +754,13 @@ def _resolve_single_unit(
             translation_domain=DOMAIN,
             translation_key="no_valid_units",
         )
+    if preferred_entry_id is not None:
+        preferred_coord = resolve_loaded_coordinator(hass, entry_id=preferred_entry_id)
+        if (
+            preferred_coord is not None
+            and (preferred_room := resolve_room(hass, preferred_coord, unit=unit)) is not None
+        ):
+            return preferred_coord, preferred_room
     coordinator = resolve_loaded_coordinator(hass, unit=unit)
     if coordinator is None:
         raise ServiceValidationError(
@@ -780,10 +790,13 @@ def _resolve_unit_list(
             translation_domain=DOMAIN,
             translation_key="no_valid_units",
         )
+    preferred_entry_id = source.coordinator.entry_id if source is not None else None
     seen: set[tuple[str, str]] = set()
     units: list[_ResolvedUnit] = []
     for raw_unit in raw_units:
-        coordinator, room = _resolve_single_unit(hass, raw_unit)
+        coordinator, room = _resolve_single_unit(
+            hass, raw_unit, preferred_entry_id=preferred_entry_id
+        )
         unit = _ResolvedUnit.from_room(coordinator, room)
         if source is not None:
             if unit.identity == source.identity:

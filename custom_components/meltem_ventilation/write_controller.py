@@ -414,6 +414,8 @@ class WriteController:
                 continue
             if state.intensive_active:
                 runtime.intensive_registers_set = True
+            if state.time_program_active:
+                runtime.scheduler_register_set = True
             if runtime.uncertain_flow is not None and _levels_reported_since(
                 state, *runtime.uncertain_flow
             ):
@@ -574,11 +576,13 @@ class WriteController:
                 clears_scheduler=clear_scheduler,
             )
 
-    async def async_set_time_program(self, room_key: str, enabled: bool) -> None:
+    async def async_set_time_program(
+        self, room_key: str, enabled: bool, *, verify_non_empty: bool = True
+    ) -> None:
         """Enable or disable the unit's weekly time program via register ``41126``."""
 
         room = self._rooms_by_key[room_key]
-        if enabled and self._probe_schedule_non_empty is not None:
+        if enabled and verify_non_empty and self._probe_schedule_non_empty is not None:
             has_points = await self._probe_schedule_non_empty(room_key)
             if not has_points:
                 raise HomeAssistantError(
@@ -731,6 +735,8 @@ class WriteController:
         except MeltemModbusError as err:
             raise ServiceValidationError(str(err)) from err
 
+        sibling_key: str | None = None
+        sibling_value: float | None = None
         if setting_key in (TEMPERATURE_PROGRAM_MIN_KEY, TEMPERATURE_PROGRAM_MAX_KEY):
             sibling_key = (
                 TEMPERATURE_PROGRAM_MAX_KEY
@@ -748,6 +754,15 @@ class WriteController:
 
         write_key = f"{DEVICE_SETTING_WRITE_PREFIX}{setting_key}"
         async with self._gateway_lock:
+            if sibling_key is not None:
+                cached_sibling = self._cached_device_setting_float(room_key, sibling_key)
+                self.confirmations.check_device_setting_range(
+                    room,
+                    setting_key,
+                    float(normalized),
+                    sibling_value=(cached_sibling if cached_sibling is not None else sibling_value),
+                    unit_name=self._unit_display_name(room),
+                )
             try:
                 confirmed = await self._async_send_write_locked(
                     room,
@@ -795,7 +810,7 @@ class WriteController:
 
         normalized = self._validate_unit_settings_batch(room, settings)
         await self._async_validate_batch_ranges(room, normalized)
-        ordered_keys = self._order_unit_settings_keys(room, normalized)
+        ordered_keys = await self.async_order_unit_settings_keys(room, normalized)
 
         applied: dict[str, DeviceSettingValue] = {}
         for key in ordered_keys:
@@ -888,9 +903,11 @@ class WriteController:
                     f"must not exceed maximum temperature ({t_max:g} °C)"
                 )
 
-    def _order_unit_settings_keys(
+    async def async_order_unit_settings_keys(
         self, room: RoomConfig, normalized: Mapping[str, DeviceSettingValue]
     ) -> list[str]:
+        """Order setting keys so VOC-enable and min<=max range pairs write safely."""
+
         keys = list(normalized)
         if normalized.get(_VOC_ENABLED_KEY) is True:
             keys.remove(_VOC_ENABLED_KEY)
@@ -905,6 +922,8 @@ class WriteController:
             if min_key not in normalized or max_key not in normalized:
                 continue
             current_max = self._current_pair_max(room.key, state, max_key)
+            if current_max is None and max_key not in CONTROL_SETTING_REGISTERS:
+                current_max = await self._async_resolve_device_setting_float(room.key, max_key)
             max_first = current_max is not None and float(normalized[min_key]) > current_max
             first_key, second_key = (max_key, min_key) if max_first else (min_key, max_key)
             first_idx = keys.index(first_key)
@@ -912,6 +931,12 @@ class WriteController:
             if first_idx > second_idx:
                 keys[second_idx], keys[first_idx] = keys[first_idx], keys[second_idx]
         return keys
+
+    def _cached_device_setting_float(self, room_key: str, key: str) -> float | None:
+        if self._device_setting_value is None:
+            return None
+        cached = self._device_setting_value(room_key, key)
+        return float(cached) if is_finite_number(cached) else None
 
     def _current_control_value(self, room_key: str, state: RoomState, key: str) -> int | None:
         pending = self.confirmations.unconfirmed_control_setting(room_key, key)
@@ -1107,6 +1132,8 @@ class WriteController:
             *(("intensive",) if clears_intensive else ()),
             *(tuple(BASE_MODE_WRITES) if supersede_base_modes else ()),
         )
+        if sets_scheduler and (runtime := self._runtimes.get(room.key)) is not None:
+            runtime.scheduler_register_set = True
         try:
             write_result = await write_method(*write_args)
         except asyncio.CancelledError:
@@ -1132,9 +1159,7 @@ class WriteController:
         if (runtime := self._runtimes.get(room.key)) is not None:
             if clears_intensive:
                 runtime.intensive_registers_set = False
-            if sets_scheduler:
-                runtime.scheduler_register_set = True
-            elif clears_scheduler:
+            if not sets_scheduler and clears_scheduler:
                 runtime.scheduler_register_set = False
         confirmed_expected: WriteValue = (
             write_result

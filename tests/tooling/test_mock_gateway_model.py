@@ -1941,6 +1941,16 @@ def test_scheduler_command_sticky_latch_and_state_transitions() -> None:
     assert _status_and_airflow(model) == ([MODE_MANUAL, PRESET_MODE_CODE_MEDIUM, 0], [30, 30])
     assert _read_words(model, 2, REGISTER_SCHEDULER_STATE, 1) == [1]
 
+    # Standalone 41126 = 3 directly from active schedule (41106 == 1) restores saved prior mode (OFF).
+    _write_all(model, ((REGISTER_SCHEDULER_COMMAND, SCHEDULER_COMMAND_DISABLE),))
+    assert _status_and_airflow(model) == ([MODE_OFF, 0, 0], [0, 0])
+    assert _read_words(model, 2, REGISTER_SCHEDULER_STATE, 1) == [3]
+
+    # Re-enable schedule (41106 = 1), then override with 41126 = 0 + LOW (41106: 1 -> 2).
+    _write_all(model, ((REGISTER_SCHEDULER_COMMAND, SCHEDULER_COMMAND_ENABLE),))
+    assert _status_and_airflow(model) == ([MODE_MANUAL, PRESET_MODE_CODE_MEDIUM, 0], [30, 30])
+    assert _read_words(model, 2, REGISTER_SCHEDULER_STATE, 1) == [1]
+
     # Clearing 41126 = 0 alongside 41120..41121 applies LOW and transitions 41106: 1 -> 2.
     _write_all(
         model,
@@ -1956,9 +1966,12 @@ def test_scheduler_command_sticky_latch_and_state_transitions() -> None:
     )
     assert _read_words(model, 2, REGISTER_SCHEDULER_STATE, 1) == [2]
 
-    # Standalone 41126 = 3 disables schedule (41106 = 3) and restores saved prior mode (OFF).
+    # Standalone 41126 = 3 after a manual override (41106 == 2) keeps the manual override (LOW).
     _write_all(model, ((REGISTER_SCHEDULER_COMMAND, SCHEDULER_COMMAND_DISABLE),))
-    assert _status_and_airflow(model) == ([MODE_OFF, 0, 0], [0, 0])
+    assert _status_and_airflow(model) == (
+        [MODE_MANUAL, PRESET_MODE_CODE_LOW, PRESET_MODE_CODE_LOW],
+        [20, 20],
+    )
     assert _read_words(model, 2, REGISTER_SCHEDULER_STATE, 1) == [3]
 
     # Writing a new base mode while 41126 holds stale 3 applies the new base mode cleanly.
@@ -2011,14 +2024,67 @@ def test_scheduler_command_sticky_latch_and_state_transitions() -> None:
         _write_all(model, ((REGISTER_SCHEDULER_COMMAND, SCHEDULER_COMMAND_ENABLE),))
         assert _status_and_airflow(model) == (expected_status, expected_flow)
 
-    # Enabling with an empty schedule sets 41106 = 1 without altering current status;
-    # disabling twice exercises the no-saved-status branch cleanly.
+    # DELETEALL resets 41106 to 0; enabling with an empty schedule sets 41106 = 1 without
+    # altering current status; disabling twice exercises the no-saved-status branch cleanly.
     assert model.write(2, REGISTER_SCHEDULE_COMMAND, SCHEDULE_COMMAND_DELETE_ALL) is None
+    assert _read_words(model, 2, REGISTER_SCHEDULER_STATE, 1) == [0]
     _write_all(model, ((REGISTER_SCHEDULER_COMMAND, SCHEDULER_COMMAND_DISABLE),))
     _write_all(model, ((REGISTER_SCHEDULER_COMMAND, SCHEDULER_COMMAND_DISABLE),))
     assert _read_words(model, 2, REGISTER_SCHEDULER_STATE, 1) == [3]
     _write_all(model, ((REGISTER_SCHEDULER_COMMAND, SCHEDULER_COMMAND_ENABLE),))
     assert _read_words(model, 2, REGISTER_SCHEDULER_STATE, 1) == [1]
+
+    # Deleting the final remaining slot via DELETE also resets 41106 to 0.
+    _stage_schedule_slot(model, 2, 0, 0, 8, 0, MODE_MANUAL, PRESET_MODE_CODE_MEDIUM, 0)
+    assert model.write(2, REGISTER_SCHEDULE_COMMAND, SCHEDULE_COMMAND_ADD) is None
+    _write_all(model, ((REGISTER_SCHEDULER_COMMAND, SCHEDULER_COMMAND_ENABLE),))
+    assert _read_words(model, 2, REGISTER_SCHEDULER_STATE, 1) == [1]
+    assert model.write(2, REGISTER_SCHEDULE_SLOT, 0) is None
+    assert model.write(2, REGISTER_SCHEDULE_COMMAND, SCHEDULE_COMMAND_DELETE) is None
+    assert _read_words(model, 2, REGISTER_SCHEDULER_STATE, 1) == [0]
+
+    # 41126 in (1, 3) during intensive or external override updates 41106 while keeping override masked.
+    _stage_schedule_slot(model, 2, 0, 0, 8, 0, MODE_MANUAL, PRESET_MODE_CODE_MEDIUM, 0)
+    assert model.write(2, REGISTER_SCHEDULE_COMMAND, SCHEDULE_COMMAND_ADD) is None
+    _write_all(
+        model,
+        (
+            (REGISTER_PRESET_MODE, MODE_MANUAL),
+            (REGISTER_PRESET_VALUE, PRESET_MODE_CODE_INTENSIVE),
+        ),
+    )
+    assert _status_and_airflow(model) == (
+        [MODE_MANUAL, PRESET_MODE_CODE_INTENSIVE, PRESET_MODE_CODE_INTENSIVE],
+        [80, 80],
+    )
+    _write_all(model, ((REGISTER_SCHEDULER_COMMAND, SCHEDULER_COMMAND_ENABLE),))
+    assert _read_words(model, 2, REGISTER_SCHEDULER_STATE, 1) == [1]
+    assert _status_and_airflow(model) == (
+        [MODE_MANUAL, PRESET_MODE_CODE_INTENSIVE, PRESET_MODE_CODE_INTENSIVE],
+        [80, 80],
+    )
+    _write_all(model, ((REGISTER_SCHEDULER_COMMAND, SCHEDULER_COMMAND_DISABLE),))
+    assert _read_words(model, 2, REGISTER_SCHEDULER_STATE, 1) == [3]
+    assert _status_and_airflow(model) == (
+        [MODE_MANUAL, PRESET_MODE_CODE_INTENSIVE, PRESET_MODE_CODE_INTENSIVE],
+        [80, 80],
+    )
+    _write_all(model, ((REGISTER_PRESET_MODE, 0), (REGISTER_PRESET_VALUE, 0)))
+
+    model.set_external_override(2, True, override_mode=3, override_sub_mode=225, airflow=55)
+    _write_all(model, ((REGISTER_SCHEDULER_COMMAND, SCHEDULER_COMMAND_ENABLE),))
+    assert _read_words(model, 2, REGISTER_SCHEDULER_STATE, 1) == [1]
+    assert _status_and_airflow(model) == ([0, 0, 0], [55, 55])
+    _write_all(model, ((REGISTER_SCHEDULER_COMMAND, SCHEDULER_COMMAND_DISABLE),))
+    assert _read_words(model, 2, REGISTER_SCHEDULER_STATE, 1) == [3]
+    assert _status_and_airflow(model) == ([0, 0, 0], [55, 55])
+    model.set_external_override(2, False)
+
+    # Writing REGISTER_TAG_WRITE_ID (40949) resets tag_write_status_ready until 40952 commits.
+    assert _write_tag(model, 2, 13, 25) is None
+    assert model.read(2, REGISTER_TAG_WRITE_STATUS, 1) == [TAG_WRITE_STATUS_SUCCESS]
+    assert model.write(2, REGISTER_TAG_WRITE_ID, 14) is None
+    assert model.read(2, REGISTER_TAG_WRITE_STATUS, 1) == ACKNOWLEDGE
 
 
 def test_capture_map_excludes_write_only_and_cold_tag_registers_from_refused() -> None:

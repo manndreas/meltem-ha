@@ -838,7 +838,12 @@ class MeltemModbusClient:
 
         self._ensure_open()
         return await async_read_device_setting(
-            self._room_device(room), self._policy, self._unit(room.slave), room, tag_id
+            self._room_device(room),
+            self._policy,
+            self._unit(room.slave),
+            room,
+            tag_id,
+            staged_tag_ids=self._staged_tag_ids,
         )
 
     async def write_device_setting(

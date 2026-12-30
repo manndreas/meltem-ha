@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import time
 from collections import deque
@@ -90,7 +91,9 @@ class TransportPolicy:
         self._last_read_finished: float | None = None
         self._closed_event = asyncio.Event()
         self._request_samples: deque[tuple[float, float | None]] = deque(maxlen=10000)
-        self._selector_write_depth = 0
+        self._selector_write_depth: contextvars.ContextVar[int] = contextvars.ContextVar(
+            f"meltem_selector_write_depth_{id(self)}", default=0
+        )
 
     def update_request_rate(self, max_requests_per_second: float) -> None:
         """Limit read attempts across every unit sharing this policy."""
@@ -143,17 +146,17 @@ class TransportPolicy:
     def selector_writes(self) -> Iterator[None]:
         """Mark FC 0x06 writes inside this block as quarantined, paced read selectors."""
 
-        self._selector_write_depth += 1
+        token = self._selector_write_depth.set(self._selector_write_depth.get() + 1)
         try:
             yield
         finally:
-            self._selector_write_depth -= 1
+            self._selector_write_depth.reset(token)
 
     @property
     def in_selector_writes(self) -> bool:
         """Return whether FC 0x06 writes currently run under read-selector protection."""
 
-        return self._selector_write_depth > 0
+        return self._selector_write_depth.get() > 0
 
     @property
     def answered_requests(self) -> int:
