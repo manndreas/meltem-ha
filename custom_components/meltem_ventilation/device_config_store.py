@@ -160,6 +160,12 @@ class DeviceConfigStore:
         self._dirty = True
         await self.async_flush()
 
+    def schedule_save_if_dirty(self) -> None:
+        """Schedule a debounced save when unpersisted changes remain."""
+
+        if self._dirty:
+            self._schedule_save()
+
     def prune_for_rooms(self, rooms: Iterable[RoomConfig]) -> bool:
         """Remove unknown rooms and drop tags or schedule points incompatible with room profiles."""
 
@@ -302,6 +308,27 @@ class DeviceConfigStore:
         if debounce:
             self._schedule_save()
         return iso_ts
+
+    def invalidate_schedule_sync(self, room_key: str) -> None:
+        """Clear a room's schedule sync timestamp so stale slots resync immediately."""
+
+        if self._closed:
+            return
+        current = self._rooms.get(room_key)
+        if current is None or current.schedule_synced_at is None:
+            return
+        updated = _make_room_config(
+            current.tags,
+            current.tags_synced_at,
+            current.schedule,
+            None,
+        )
+        if _room_config_is_empty(updated):
+            del self._rooms[room_key]
+        else:
+            self._rooms[room_key] = updated
+        self._dirty = True
+        self._schedule_save()
 
     def diagnostics(
         self,

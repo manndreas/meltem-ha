@@ -257,7 +257,7 @@ class _MeltemNumberEntity(MeltemEntity, NumberEntity):
     def _coerce_native_int(self, value: float) -> int:
         """Validate that a number value is finite and within limits before rounding."""
 
-        return round(self._validate_native_value(value))
+        return math.floor(self._validate_native_value(value) + 0.5)
 
     def _coerce_native_half_step(self, value: float) -> float:
         """Validate and round a number value to the nearest 0.5 step (half-up)."""

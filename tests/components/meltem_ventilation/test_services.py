@@ -2342,3 +2342,68 @@ class TestDeviceSettingsAndScheduleServices:
                 }
             ],
         }
+
+    async def test_multi_gateway_copy_prefers_source_coordinator_for_matching_room_keys(
+        self,
+        hass: HomeAssistant,
+        monkeypatch: pytest.MonkeyPatch,
+        setup_units: _SetupUnits,
+    ) -> None:
+        rooms = [
+            {
+                "key": "slave_2",
+                "name": "Living",
+                "slave": 2,
+                "profile": "ii_plain",
+                "preview": "ID 1 | basic",
+            },
+            {
+                "key": "slave_3",
+                "name": "Bedroom",
+                "slave": 3,
+                "profile": "ii_plain",
+                "preview": "ID 1 | basic",
+            },
+        ]
+        gw_a = await setup_units(rooms=rooms, port="/dev/ttyUSB0", entry_id="entry-gw-a")
+        gw_b = await setup_units(rooms=rooms, port="/dev/ttyUSB1", entry_id="entry-gw-b")
+
+        gw_b_src_dev = _unit_device_id(hass, gw_b.entry_id, "slave_2")
+        gw_a_other_dev = _unit_device_id(hass, gw_a.entry_id, "slave_3")
+        copy_b_mock = AsyncMock(
+            return_value=[
+                CopyScheduleUnitResult(
+                    room_key="slave_3",
+                    copied_count=1,
+                    skipped=False,
+                    warnings=(),
+                    rearmed=False,
+                    aborted=False,
+                )
+            ]
+        )
+        monkeypatch.setattr(gw_b.coordinator, "async_copy_schedule", copy_b_mock)
+
+        # Target specified by shared room key "slave_3" resolves on gw_b (source's gateway)!
+        res = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_COPY_SCHEDULE,
+            {ATTR_SOURCE_UNIT: gw_b_src_dev, ATTR_TARGET_UNITS: ["slave_3"]},
+            blocking=True,
+            return_response=True,
+        )
+        copy_b_mock.assert_awaited_once_with("slave_2", ["slave_3"])
+        assert isinstance(res, dict)
+        assert res["source_unit"] == "slave_2"
+
+        # Explicit device ID from gw_a is still rejected as cross-gateway.
+        with pytest.raises(ServiceValidationError) as cross_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_COPY_SCHEDULE,
+                {ATTR_SOURCE_UNIT: gw_b_src_dev, ATTR_TARGET_UNITS: [gw_a_other_dev]},
+                blocking=True,
+            )
+        _assert_ha_error(
+            cross_err.value, "invalid_unit_device", {"device": "Meltem Modbus Bedroom"}
+        )

@@ -460,6 +460,8 @@ class FakeCoordinatorClient:
     async def read_device_setting(self, room: RoomConfig, tag_id: int) -> DeviceSettingValue:
         self.device_setting_read_calls.append((room.key, tag_id))
         if (room.key, tag_id) in self.device_setting_values:
+            if self.staged_tag_ids.get(room.slave) == tag_id:
+                self.staged_tag_ids.pop(room.slave, None)
             return self.device_setting_values[(room.key, tag_id)]
         raise AssertionError(f"Device setting read not configured for {(room.key, tag_id)}")
 

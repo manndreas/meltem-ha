@@ -151,6 +151,8 @@ class TestEncodingAndDecoding:
         ("profile", "value", "expected"),
         [
             ("s_plain", 0, (0, 0)),
+            ("s_plain", 14.6, (10, 10)),
+            ("s_plain", 15.0, (20, 20)),
             ("s_plain", 94, (90, 90)),
             ("s_plain", 95, (100, 100)),
             ("s_plain", 97, (100, 100)),
@@ -164,7 +166,7 @@ class TestEncodingAndDecoding:
     def test_airflow_tag_encoding_respects_profile_step_without_97_clamping(
         self,
         profile: str,
-        value: int,
+        value: int | float,
         expected: tuple[int, int],
     ) -> None:
         spec = DEVICE_SETTINGS_BY_TAG_ID[11]

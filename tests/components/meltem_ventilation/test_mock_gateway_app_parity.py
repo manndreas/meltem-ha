@@ -324,7 +324,17 @@ async def test_loopback_scheduler_sticky_latch_and_restore(
         assert state.mode_status_raw is not None
         assert state.mode_status_raw[6] == 1
 
-        # Clearing 41126 = 0 lets LOW apply and transitions 41106: 1 -> 2 (temporary override).
+        # Direct disable from active 41106 == 1 restores the saved OFF base mode.
+        await client.write_time_program(room, False)
+        state = await client.read_room_state(room)
+        assert state.time_program_active is False
+        assert state.operation_mode == OPERATION_MODE_OFF
+        assert state.supply_air_flow == 0
+        assert state.mode_status_raw is not None
+        assert state.mode_status_raw[6] == 3
+
+        # Re-enable, then clear 41126 = 0 so LOW applies and transitions 41106: 1 -> 2.
+        await client.write_time_program(room, True)
         await client.write_preset_mode(room, PresetMode.LOW, clear_stale_scheduler=True)
         state = await client.read_room_state(room)
         assert state.preset_mode == PresetMode.LOW
@@ -333,12 +343,12 @@ async def test_loopback_scheduler_sticky_latch_and_restore(
         assert state.mode_status_raw is not None
         assert state.mode_status_raw[6] == 2
 
-        # Disabling via 41126 = 3 transitions 41106 -> 3 and restores the saved OFF base mode.
+        # Disabling via 41126 = 3 after a 41106 == 2 manual override keeps LOW (41106 -> 3).
         await client.write_time_program(room, False)
         state = await client.read_room_state(room)
         assert state.time_program_active is False
-        assert state.operation_mode == OPERATION_MODE_OFF
-        assert state.supply_air_flow == 0
+        assert state.preset_mode == PresetMode.LOW
+        assert state.supply_air_flow == 20
         assert state.mode_status_raw is not None
         assert state.mode_status_raw[6] == 3
 

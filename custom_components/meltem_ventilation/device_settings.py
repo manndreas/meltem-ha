@@ -652,8 +652,7 @@ def encode_device_setting_value(
     max_val = int(spec.write_max)
     step = int(device_setting_step(spec, profile))
     clamped = max(float(min_val), min(float(max_val), float(value)))
-    rounded = math.floor(clamped + 0.5)
-    raw = min_val + ((rounded - min_val + step // 2) // step) * step
+    raw = min_val + math.floor((clamped - min_val) / step + 0.5) * step
     raw = max(min_val, min(max_val, raw))
     return raw, raw
 

@@ -614,7 +614,6 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             await self.self_test.async_shutdown()
         finally:
             self._polling_stopped = True
-        await self._device_config.async_shutdown()
         if self._cancel_entity_registry_listener is not None:
             self._cancel_entity_registry_listener()
             self._cancel_entity_registry_listener = None
@@ -849,9 +848,13 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         """Write one external-input setting and read back its stored value."""
         await self._writes.async_set_external_input_setting(room_key, setting_key, value)
 
-    async def async_set_time_program(self, room_key: str, enabled: bool) -> None:
+    async def async_set_time_program(
+        self, room_key: str, enabled: bool, *, verify_non_empty: bool = True
+    ) -> None:
         """Enable or disable the weekly time program for one room."""
-        await self._writes.async_set_time_program(room_key, enabled)
+        await self._writes.async_set_time_program(
+            room_key, enabled, verify_non_empty=verify_non_empty
+        )
 
     async def async_set_device_setting(
         self, room_key: str, setting_key: str, value: DeviceSettingValue

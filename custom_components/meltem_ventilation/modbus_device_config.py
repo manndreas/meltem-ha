@@ -8,6 +8,7 @@ quarantine checks, and rate pacing.
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import replace
 from typing import Final, Literal
 
@@ -45,6 +46,7 @@ from .modbus_helpers import (
     MeltemConnectionError,
     MeltemModbusError,
     MeltemSettingBusyError,
+    MeltemUnsupportedSettingError,
     translate_setting_modbus_error,
 )
 from .models import DeviceSettingValue, RoomConfig, ScheduleSwitchPoint
@@ -153,11 +155,20 @@ async def async_read_device_setting(
     unit: ModbusUnit,
     room: RoomConfig,
     tag_id: int,
+    *,
+    staged_tag_ids: dict[int, int] | None = None,
 ) -> DeviceSettingValue:
     """Read and decode one allowlisted device setting tag for ``room``."""
 
     spec = get_device_setting_by_tag_id(tag_id, profile=room.profile)
-    _raw, decoded = await _read_tag_raw_and_decode(device, policy, unit, room, spec)
+    try:
+        _raw, decoded = await _read_tag_raw_and_decode(device, policy, unit, room, spec)
+    except MeltemUnsupportedSettingError:
+        if staged_tag_ids is not None and staged_tag_ids.get(room.slave) == spec.tag_id:
+            staged_tag_ids.pop(room.slave, None)
+        raise
+    if staged_tag_ids is not None and staged_tag_ids.get(room.slave) == spec.tag_id:
+        staged_tag_ids.pop(room.slave, None)
     return decoded
 
 
@@ -180,25 +191,22 @@ async def _write_staged_tag_registers(
         ("value_high", (expected_raw >> 16) & 0xFFFF),
     )
     started = False
-    try:
-        for field_name, reg_value in fields:
-            try:
-                await device.async_write_tag_field(field_name, reg_value)
-            except ModbusExceptionError as err:
-                # If the very first register was rejected, nothing was staged on the unit.
-                if started:
-                    staged_tag_ids[room.slave] = spec.tag_id
-                raise _translate_setting_error(err, unit, description) from err
-            except ModbusError as err:
+    for field_name, reg_value in fields:
+        try:
+            await device.async_write_tag_field(field_name, reg_value)
+        except ModbusExceptionError as err:
+            # If the very first register was rejected, nothing was staged on the unit.
+            if started:
                 staged_tag_ids[room.slave] = spec.tag_id
-                raise _translate_setting_error(err, unit, description) from err
-            except BaseException:
-                staged_tag_ids[room.slave] = spec.tag_id
-                raise
-            started = True
-    finally:
-        pass
-    staged_tag_ids.pop(room.slave, None)
+            raise _translate_setting_error(err, unit, description) from err
+        except ModbusError as err:
+            staged_tag_ids[room.slave] = spec.tag_id
+            raise _translate_setting_error(err, unit, description) from err
+        except BaseException:
+            staged_tag_ids[room.slave] = spec.tag_id
+            raise
+        started = True
+    staged_tag_ids[room.slave] = spec.tag_id
 
 
 async def _poll_tag_write_status(
@@ -267,15 +275,23 @@ async def async_write_device_setting(
                 f"Device setting tag {spec.tag_id} ({spec.key}) readback mismatch for room "
                 f"{room.key}: expected raw {expected_raw}, got {readback_raw}"
             )
+        staged_tag_ids.pop(room.slave, None)
         return normalized
 
-    # Always attempt readback even when 40954 != 2 so ground-truth NVM is probed.
-    try:
-        await _read_tag_raw_and_decode(device, policy, unit, room, spec, expected_raw=expected_raw)
-    except MeltemConnectionError:
-        raise
-    except MeltemModbusError:
-        pass
+    # Probe ground-truth NVM when the unit is not already read-quarantined.
+    if not policy.read_delayed(room.slave):
+        try:
+            readback_raw, decoded = await _read_tag_raw_and_decode(
+                device, policy, unit, room, spec, expected_raw=expected_raw
+            )
+        except MeltemConnectionError:
+            raise
+        except MeltemModbusError:
+            pass
+        else:
+            if isinstance(status_error, MeltemSettingBusyError) and readback_raw == expected_raw:
+                staged_tag_ids.pop(room.slave, None)
+                return decoded
 
     if status_error is not None:
         raise status_error
@@ -539,7 +555,12 @@ async def async_edit_schedule_point(
 
     # Firmware auto-sorts chronologically on ADD; use DELETE + ADD when timestamp changes.
     await _delete_slot_raw(device, policy, unit, room, slot)
-    await async_add_schedule_point(device, policy, unit, room, normalized_point)
+    try:
+        await async_add_schedule_point(device, policy, unit, room, normalized_point)
+    except MeltemModbusError:
+        with contextlib.suppress(MeltemModbusError):
+            await async_add_schedule_point(device, policy, unit, room, current)
+        raise
 
 
 async def async_delete_schedule_point(

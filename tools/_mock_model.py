@@ -1088,6 +1088,7 @@ class MockGatewayModel:
         device.registers[register] = value
         if register == REGISTER_TAG_WRITE_ID:
             device.tag_write_tag_id = value
+            device.tag_write_status_ready = False
         if register in SET_REGISTERS:
             device.written.add(register)
         if register in _BASE_MODE_SET_REGISTERS:
@@ -1612,6 +1613,8 @@ class MockGatewayModel:
             return ILLEGAL_DATA_VALUE
         if command == SCHEDULE_COMMAND_DELETE_ALL:
             device.schedule.clear()
+            device.pre_schedule_status = None
+            device.registers[REGISTER_SCHEDULER_STATE] = 0
             _set_schedule_status(device, command, SCHEDULE_RESULT_OK)
             return None
         if command == SCHEDULE_COMMAND_ADD:
@@ -1689,6 +1692,9 @@ class MockGatewayModel:
             _set_schedule_status(device, SCHEDULE_COMMAND_DELETE, SCHEDULE_RESULT_EMPTY)
             return
         del device.schedule[slot]
+        if not device.schedule:
+            device.pre_schedule_status = None
+            device.registers[REGISTER_SCHEDULER_STATE] = 0
         _set_schedule_status(device, SCHEDULE_COMMAND_DELETE, SCHEDULE_RESULT_OK)
 
     def _active_schedule_entry(self, device: _Device) -> _ScheduleEntry | None:
@@ -1796,13 +1802,27 @@ class MockGatewayModel:
             device.pending = None
             device.registers.update(updates)
 
+    @staticmethod
+    def _apply_masked_scheduler_state(
+        device: _Device, updates: dict[int, int], *, scheduler_cmd: int
+    ) -> None:
+        if scheduler_cmd == SCHEDULER_COMMAND_ENABLE:
+            updates[REGISTER_SCHEDULER_STATE] = _SCHEDULER_STATE_ACTIVE
+        elif scheduler_cmd == SCHEDULER_COMMAND_DISABLE:
+            device.pre_schedule_status = None
+            updates[REGISTER_SCHEDULER_STATE] = _SCHEDULER_STATE_INACTIVE
+
     def _commit_updates(
         self, device: _Device, *, scheduler_cmd: int, base_staged: bool
     ) -> dict[int, int]:
         if device.external_override is not None:
-            return _external_override_updates(device.external_override)
+            updates = _external_override_updates(device.external_override)
+            self._apply_masked_scheduler_state(device, updates, scheduler_cmd=scheduler_cmd)
+            return updates
         if self._intensive_latched(device):
-            return self._mode_updates(device)
+            updates = self._mode_updates(device)
+            self._apply_masked_scheduler_state(device, updates, scheduler_cmd=scheduler_cmd)
+            return updates
         if (
             sched_updates := self._scheduler_commit_updates(
                 device, scheduler_cmd=scheduler_cmd, base_staged=base_staged
@@ -1814,8 +1834,11 @@ class MockGatewayModel:
         current_sched = pending_regs.get(
             REGISTER_SCHEDULER_STATE, device.registers.get(REGISTER_SCHEDULER_STATE, 0)
         )
-        if current_sched == _SCHEDULER_STATE_ACTIVE:
-            updates[REGISTER_SCHEDULER_STATE] = _SCHEDULER_STATE_OVERRIDE
+        if current_sched in (_SCHEDULER_STATE_ACTIVE, _SCHEDULER_STATE_OVERRIDE):
+            if base_staged:
+                device.pre_schedule_status = None
+            if current_sched == _SCHEDULER_STATE_ACTIVE:
+                updates[REGISTER_SCHEDULER_STATE] = _SCHEDULER_STATE_OVERRIDE
         return updates
 
     def _settle(self, device: _Device, *, force: bool = False) -> None:

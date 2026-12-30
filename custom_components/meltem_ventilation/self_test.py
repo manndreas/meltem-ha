@@ -577,12 +577,19 @@ class SelfTestRunner:
         extract_level = (
             effective_extract if effective_extract is not None else state.extract_air_flow
         )
+        scheduler_state = (
+            state.mode_status_raw[6]
+            if state.mode_status_raw is not None and len(state.mode_status_raw) >= 7
+            else None
+        )
         return _SavedUnitState(
             preset_mode=preset_mode,
             operation_mode=operation_mode,
             supply_level=supply_level,
             extract_level=extract_level,
-            time_program_active=bool(flow_control_fresh and state.time_program_active is True),
+            time_program_active=bool(
+                flow_control_fresh and state.time_program_active is True and scheduler_state != 2
+            ),
         )
 
     async def _async_preflight(self, room: RoomConfig) -> _SavedUnitState | SelfTestSkipReason:
