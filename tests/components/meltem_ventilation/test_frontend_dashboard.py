@@ -381,6 +381,7 @@ class TestDashboardLayouts:
         assert overview["sections"][0]["cards"] == [
             _expected_card("meltem-room-card", unit="slave_5", layout="full")
         ]
+        assert "column_span" not in overview["sections"][1]
         assert overview["sections"][1]["cards"] == [
             _expected_card(
                 "meltem-climate-chart-card",
@@ -486,6 +487,7 @@ class TestDashboardLayouts:
         assert ov_sections[1]["cards"] == [
             _expected_card("meltem-heat-recovery-card", unit="slave_2", show_unit_badge=False)
         ]
+        assert ov_sections[2]["column_span"] == 2
         assert ov_sections[2]["cards"] == [
             _expected_card(
                 "meltem-climate-chart-card",
@@ -793,6 +795,7 @@ class TestDashboardLayouts:
         assert climate_view["sections"][1]["cards"] == [
             _expected_card("meltem-heat-recovery-card", unit="slave_2", show_unit_badge=False)
         ]
+        assert climate_view["sections"][2]["column_span"] == 2
         assert climate_view["sections"][2]["cards"] == [
             _expected_card(
                 "meltem-climate-chart-card",
@@ -827,6 +830,7 @@ class TestDashboardLayouts:
         assert plain_view["sections"][0]["cards"] == [
             _expected_card("meltem-room-card", unit="slave_4", layout="full")
         ]
+        assert "column_span" not in plain_view["sections"][1]
         assert plain_view["sections"][1]["cards"] == [
             _expected_card(
                 "meltem-climate-chart-card",

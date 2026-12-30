@@ -297,8 +297,10 @@ def _room_detail_sections(
     room: RoomConfig,
 ) -> list[dict[str, Any]]:
     has_hrv = _is_climate_room(room)
-    # Keep each card in its own section so desktop renders a balanced 2-column grid
-    # while mobile stacks live controls and telemetry ahead of device settings and schedule.
+    # Keep live controls/HRV on row 1, a full-width history chart across row 2
+    # on climate units (forming a balanced 2 + 1(span 2) + 2 grid with settings
+    # and schedule side by side), and a symmetric 2x2 grid on plain units while
+    # mobile always stacks live controls and telemetry ahead of settings and schedule.
     sections: list[dict[str, Any]] = [
         _grid_section(
             _room_card_config(
@@ -319,7 +321,8 @@ def _room_detail_sections(
                 default_metric="airflow",
                 show_profile_badge=False,
                 compact_title=True,
-            )
+            ),
+            column_span=2 if has_hrv else None,
         )
     )
     sections.append(
