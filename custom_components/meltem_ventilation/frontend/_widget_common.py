@@ -1025,6 +1025,8 @@ def unit_alerts(
     room: RoomConfig,
     lang: str,
     entities: Mapping[str, str] | None = None,
+    *,
+    gateway_offline: bool = False,
 ) -> list[AlertItemPayload]:
     """Build prioritized alerts for one ventilation unit from in-memory state."""
 
@@ -1063,7 +1065,7 @@ def unit_alerts(
         )
 
     offline = coordinator.room_connectivity(room.key) is False
-    if offline:
+    if offline and not gateway_offline:
         _add("unit_offline", "error", "connectivity")
     if status_ok and state.error_status is True:
         _add("unit_error", "error", "error_status")
@@ -1091,7 +1093,7 @@ def unit_alerts(
         is True
     ):
         _add("unit_value_error", "warning", "value_error_status")
-    if not offline and any_group_stale(state):
+    if not offline and not gateway_offline and any_group_stale(state):
         _add("unit_data_health", "warning", "data_health")
     if status_ok and state.frost_protection_active is True:
         _add("unit_frost", "warning", "frost_protection_active")

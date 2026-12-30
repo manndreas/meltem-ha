@@ -22,7 +22,7 @@ from collections.abc import Awaitable, Callable, Iterator, Mapping
 from enum import Enum, auto
 from pathlib import Path
 from types import MappingProxyType
-from typing import Final, cast
+from typing import Final, Literal, cast
 
 from modbus_connection import (
     AcknowledgeError,
@@ -65,7 +65,9 @@ __all__ = [
     "MeltemReadQuarantinedError",
     "MeltemSettingBusyError",
     "MeltemUnsupportedSettingError",
+    "TransportErrorKind",
     "async_sleep",
+    "classify_transport_error",
     "derive_balanced_airflow",
     "detect_slave_details",
     "discover_gateway_nodes",
@@ -114,6 +116,77 @@ class MeltemUnsupportedSettingError(MeltemModbusError):
 
 class MeltemSettingBusyError(MeltemModbusError):
     """Raised when a unit reports a transient busy/acknowledge status (0x05)."""
+
+
+type TransportErrorKind = Literal[
+    "serial_open",
+    "tcp_connect",
+    "gateway_timeout",
+    "unit_timeout",
+    "read_quarantined",
+    "modbus_error",
+]
+
+_QUARANTINE_MARKERS: Final[tuple[str, ...]] = ("reads are paused", "quarantine")
+_GATEWAY_TRANSPORT_MARKERS: Final[tuple[str, ...]] = (
+    "lost the meltem gateway",
+    "was shut down",
+    "could not open",
+    "serial port",
+    "connection refused",
+    "no route to host",
+    "network is unreachable",
+    "broken pipe",
+    "connection reset",
+)
+_SERIAL_OPEN_MARKERS: Final[tuple[str, ...]] = (
+    "could not open",
+    "serial port",
+    "no such file",
+    "permission denied",
+    "resource busy",
+    "serialexception",
+)
+_TIMEOUT_MARKERS: Final[tuple[str, ...]] = ("timed out", "timeout", "no answer")
+
+
+def classify_transport_error(
+    err: Exception | str | None,
+    *,
+    connection_type: Literal["serial", "rtu_over_tcp", "modbus_tcp"],
+    is_unit_scope: bool = False,
+    gateway_disconnected: bool = False,
+) -> TransportErrorKind | None:
+    """Classify a raw transport or Modbus error into a stable user-facing error kind."""
+
+    if err is None:
+        return None
+    if isinstance(err, str):
+        raw_msg = err.strip()
+        if not raw_msg:
+            return None
+    else:
+        raw_msg = str(err).strip()
+    lower = raw_msg.casefold()
+    if isinstance(err, MeltemReadQuarantinedError) or any(
+        marker in lower for marker in _QUARANTINE_MARKERS
+    ):
+        return "read_quarantined"
+    if isinstance(err, MeltemConnectionError) or any(
+        marker in lower for marker in _GATEWAY_TRANSPORT_MARKERS
+    ):
+        if any(marker in lower for marker in _SERIAL_OPEN_MARKERS):
+            return "serial_open"
+        if any(marker in lower for marker in _TIMEOUT_MARKERS):
+            return "gateway_timeout"
+        if connection_type == "serial":
+            return "serial_open"
+        return "tcp_connect"
+    if any(marker in lower for marker in _TIMEOUT_MARKERS):
+        if is_unit_scope and not gateway_disconnected:
+            return "unit_timeout"
+        return "gateway_timeout"
+    return "modbus_error"
 
 
 def is_connection_error(err: ModbusError, unit: ModbusUnit | None) -> bool:

@@ -21,6 +21,7 @@ import type {
   SystemHealthReadGroupPayload,
   SystemHealthSelfTestPayload,
   SystemHealthUnitPayload,
+  TransportErrorKind,
   UnitSeriesKind,
   WriteStatusKind,
 } from "../../generated/ws_types.ts";
@@ -257,6 +258,80 @@ function _formatDurationBuckets(
   });
 }
 
+const _GATEWAY_TRANSPORT_ERROR_KINDS: ReadonlySet<TransportErrorKind> = new Set([
+  "serial_open",
+  "tcp_connect",
+  "gateway_timeout",
+]);
+
+const _TRANSPORT_ERROR_LABEL_MAP: Readonly<Record<TransportErrorKind, SystemHealthCardI18nKey>> = {
+  serial_open: "err_serial_open",
+  tcp_connect: "err_tcp_connect",
+  gateway_timeout: "err_gateway_timeout",
+  unit_timeout: "err_unit_timeout",
+  read_quarantined: "err_read_quarantined",
+  modbus_error: "err_modbus_error",
+};
+
+/** Return true when `kind` represents a gateway-level transport outage rather than a single unit issue. */
+export function isGatewayTransportErrorKind(kind: TransportErrorKind | null | undefined): boolean {
+  return kind != null && _GATEWAY_TRANSPORT_ERROR_KINDS.has(kind);
+}
+
+/** Map a structured transport error kind to its localized System Health i18n key. */
+export function transportErrorLabelKey(
+  kind: TransportErrorKind | null | undefined,
+  scope: "gateway" | "unit",
+): SystemHealthCardI18nKey | null {
+  if (kind == null) return null;
+  if (kind === "unit_timeout" && scope === "unit") {
+    return "err_unit_timeout_single";
+  }
+  return _ownLookup(_TRANSPORT_ERROR_LABEL_MAP, kind) ?? null;
+}
+
+/**
+ * Suppress redundant per-unit error callouts that merely echo an active
+ * gateway outage already explained once in the gateway section.
+ */
+export function shouldSuppressUnitErrorCallout(
+  unit: Readonly<SystemHealthUnitPayload>,
+  gw: Readonly<SystemHealthGatewayPayload> | null | undefined,
+): boolean {
+  if (gw?.connected !== false) return false;
+  if (isGatewayTransportErrorKind(unit.last_room_error_kind)) {
+    return true;
+  }
+  const roomErr = _hasNonEmptyText(unit.last_room_error) ? unit.last_room_error.trim() : "";
+  if (!roomErr) return false;
+  const jobErr = _hasNonEmptyText(gw.last_job_error) ? gw.last_job_error.trim() : "";
+  if (jobErr && roomErr === jobErr) {
+    return true;
+  }
+  return (
+    unit.last_room_error_kind == null && roomErr.toLowerCase().includes("lost the meltem gateway")
+  );
+}
+
+/**
+ * Suppress raw per-read-group error text when the gateway is disconnected or
+ * when the text merely duplicates the unit- or gateway-level error message.
+ */
+export function shouldShowReadGroupError(
+  grp: Readonly<SystemHealthReadGroupPayload>,
+  unit: Readonly<SystemHealthUnitPayload>,
+  gw: Readonly<SystemHealthGatewayPayload> | null | undefined,
+): boolean {
+  const grpErr = _hasNonEmptyText(grp.last_error) ? grp.last_error.trim() : "";
+  if (!grpErr) return false;
+  if (gw?.connected === false) return false;
+  const roomErr = _hasNonEmptyText(unit.last_room_error) ? unit.last_room_error.trim() : "";
+  if (roomErr && grpErr === roomErr) return false;
+  const jobErr = _hasNonEmptyText(gw?.last_job_error) ? gw.last_job_error.trim() : "";
+  if (jobErr && grpErr === jobErr) return false;
+  return true;
+}
+
 /** Return true when any active hardware, value, or RF fault flag is raised on the unit. */
 export function unitHasFault(unit: Readonly<SystemHealthUnitPayload>): boolean {
   return (
@@ -357,6 +432,7 @@ export function overallSystemHealth(data: Readonly<SystemHealthPayload>): Overal
     _isPositiveFinite(gw.backoff_seconds) ||
     _isPositiveFinite(gw.consecutive_timeouts) ||
     _hasNonEmptyText(gw.last_job_error) ||
+    gw.last_job_error_kind != null ||
     hasLowSuccess ||
     hasCountMismatch
   ) {

@@ -150,7 +150,12 @@ from custom_components.meltem_ventilation.gateway_pairing import (
     PairingSeriesChoice,
     PairingStatus,
 )
-from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
+from custom_components.meltem_ventilation.modbus_helpers import (
+    MeltemConnectionError,
+    MeltemModbusError,
+    MeltemReadQuarantinedError,
+    TransportErrorKind,
+)
 from custom_components.meltem_ventilation.models import (
     GatewayRfStatistics,
     ReadHealth,
@@ -1499,6 +1504,7 @@ def test_schema_literal_aliases_match_canonical_backend_types() -> None:
             frozenset(ws_widgets_maintenance._SETTING_UNIT_BY_KEY.values())
             | frozenset(spec.unit for spec in DEVICE_SETTING_SPECS if spec.unit),
         ),
+        ws_schemas.TransportErrorKind: (_literal_values(TransportErrorKind),),
         ws_schemas.UnitSeriesKind: (_literal_values(UnitSeries),),
         ws_schemas.VentilationConceptSource: (_literal_values(VentilationConceptSource),),
         ws_schemas.VentilationLevelReached: (_literal_values(VentilationLevelReached),),
@@ -1981,6 +1987,54 @@ async def test_ws_payloads_sanitize_non_finite_numbers(hass: HomeAssistant) -> N
     assert gw["rf_load_current_hour"] is None
 
 
+def _validate_transport_error_kinds(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    coord: MeltemDataUpdateCoordinator,
+    coverage: _ContractCoverage,
+) -> None:
+    """Exercise all 6 ``TransportErrorKind`` Literal arms across serial and TCP link modes."""
+    err_variants: tuple[tuple[str, dict[str, object], MeltemModbusError], ...] = (
+        (
+            "serial_open",
+            {CONF_PORT: _SERIAL_PORT},
+            MeltemConnectionError("Could not open serial port"),
+        ),
+        (
+            "tcp_connect",
+            {
+                CONF_CONNECTION_TYPE: CONNECTION_RTU_OVER_TCP,
+                CONF_HOST: "192.0.2.10",
+                CONF_NETWORK_PORT: 5020,
+            },
+            MeltemConnectionError("Connection refused"),
+        ),
+        ("gateway_timeout", {CONF_PORT: _SERIAL_PORT}, MeltemConnectionError("Gateway timed out")),
+        ("unit_timeout", {CONF_PORT: _SERIAL_PORT}, MeltemModbusError("No answer from unit")),
+        (
+            "read_quarantined",
+            {CONF_PORT: _SERIAL_PORT},
+            MeltemReadQuarantinedError("Reads are paused"),
+        ),
+        ("modbus_error", {CONF_PORT: _SERIAL_PORT}, MeltemModbusError("Unexpected CRC error")),
+    )
+    for err_label, entry_data, job_err in err_variants:
+        hass.config_entries.async_update_entry(entry, data=entry_data)
+        coord._last_job_error = job_err
+        sh_payload = build_system_health_response(hass, language="en", is_admin=True)
+        assert sh_payload["gateway"] is not None
+        assert sh_payload["gateway"]["last_job_error_kind"] == err_label
+        forbid = ("192.0.2.10", *_SETUP_CODES) if err_label == "tcp_connect" else _SERIAL_SECRETS
+        assert_matches_typeddict(
+            sh_payload,
+            SystemHealthPayload,
+            path=f"live.system_health.err_{err_label}",
+            coverage=coverage,
+            forbid_secrets=forbid,
+        )
+    hass.config_entries.async_update_entry(entry, data={CONF_PORT: _SERIAL_PORT})
+
+
 async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
@@ -2454,6 +2508,7 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
             forbid_secrets=_SERIAL_SECRETS,
         )
     coord.pairing._snapshot = PairingSnapshot()
+    _validate_transport_error_kinds(hass, entry, coord, coverage)
 
     # 5. Meta-assertions: 100% of registered Meltem WS commands and 100% of schemas.py contracts.
     registered_meltem_commands = {

@@ -44,6 +44,8 @@ export type SelfTestRunStatus = "idle" | "running" | "completed" | "cancelled" |
 
 export type SettingUnitKind = "%" | "ppm" | "min" | "s" | "m\u00b3/h" | "\u00b0C";
 
+export type TransportErrorKind = "serial_open" | "tcp_connect" | "gateway_timeout" | "unit_timeout" | "read_quarantined" | "modbus_error";
+
 export type UnitSeriesKind = "m_wrg_ii" | "m_wrg_s";
 
 export type VentilationConceptSource = "din_formula" | "planner" | "mixed";
@@ -564,6 +566,7 @@ export interface SystemHealthUnitPayload {
   data_health_stale: boolean | null;
   last_successful_update: string | null;
   last_room_error: string | null;
+  last_room_error_kind: TransportErrorKind | null;
   rf_signal_strength: number | null;
   rf_last_seen_age_seconds: number | null;
   rf_comm_status: boolean | null;
@@ -587,6 +590,7 @@ export interface SystemHealthGatewayPayload {
   consecutive_timeouts: number;
   backoff_seconds: number | null;
   last_job_error: string | null;
+  last_job_error_kind: TransportErrorKind | null;
   uptime_days: number | null;
   rf_load_current_hour: number | null;
   rf_messages_current_hour: number | null;

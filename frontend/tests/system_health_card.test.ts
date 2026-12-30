@@ -293,7 +293,8 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
     expect(toggleChevron.classList.contains("is-open")).toBe(false);
     healthyCard.remove();
 
-    // Offline gateway with configured units highlights both Units and Last-answer KPIs in error tone.
+    // Offline gateway keeps KPI tiles calm/muted, omits duplicate Disconnected badge when header is shown,
+    // and routes clicking the header Gateway offline pill to gateway_connectivity More-Info.
     const offlineUnitsCard = mountHealthCard(
       { show_header: true },
       makeMockHass({
@@ -305,21 +306,39 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
               configured_unit_count: 2,
               available_unit_count: 0,
               mean_response_time_ms: null,
-              request_success_rate: null,
+              request_success_rate: 12,
               last_answer_iso: null,
-              entities: {},
+              entities: {
+                gateway_connectivity: "binary_sensor.gw_conn",
+              },
             }),
           }),
       }),
     );
+    const offlineMoreInfo = captureEvents<{ entityId: string }>(offlineUnitsCard, "hass-more-info");
     await vi.waitFor(() => {
       expect(query(offlineUnitsCard, ".sh-kpi-grid")).not.toBeNull();
     });
     const offlineTiles = queryAll(offlineUnitsCard, ".sh-kpi-grid .mv-kpi-tile");
-    expect(offlineTiles[0].classList.contains("is-error")).toBe(true);
-    expect(query(offlineTiles[0], ".sh-kpi-dot.error")).not.toBeNull();
-    expect(offlineTiles[3].classList.contains("is-error")).toBe(true);
+    expect(offlineTiles.every((tile) => !tile.classList.contains("is-error"))).toBe(true);
+    expect(query(offlineUnitsCard, ".sh-kpi-dot")).toBeNull();
     expect(query(offlineUnitsCard, ".mv-icon-badge.is-error")).not.toBeNull();
+    const headerOfflineBtn = mustQuery<HTMLButtonElement>(
+      offlineUnitsCard,
+      ".mv-card-header button.mv-chip.is-error",
+    );
+    expect(headerOfflineBtn.textContent).toContain("Gateway offline");
+    headerOfflineBtn.click();
+    expect(offlineMoreInfo.events.map((e) => e.entityId)).toEqual(["binary_sensor.gw_conn"]);
+    expect(mustQuery(offlineUnitsCard, ".sh-gateway-head-badges").textContent).not.toContain(
+      "Disconnected",
+    );
+    // Headerless card keeps the gateway section Disconnected badge visible.
+    offlineUnitsCard.setConfig({ show_header: false });
+    await offlineUnitsCard.updateComplete;
+    expect(mustQuery(offlineUnitsCard, ".sh-gateway-head-badges").textContent).toContain(
+      "Disconnected",
+    );
     offlineUnitsCard.remove();
 
     // 0 units keeps gateway telemetry visible and renders calm empty state in units column.
@@ -1625,5 +1644,256 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
     // 4. Disabled entity with data_health_stale=null -> data-health chip omitted.
     const unknownPanel = mustQuery(card, "#sh-unit-panel-slave_5");
     expect(query(unknownPanel, ".sh-chip-row")).toBeNull();
+  });
+
+  it("renders calm gateway-outage cascade suppression, collapsed all-stale read groups, localized errors, and technical details disclosure", async () => {
+    const allStaleGroups = ["flow", "flow_control", "status", "temperature"].map((group) =>
+      makeReadGroup({
+        group,
+        stale: true,
+        consecutive_failures: 3,
+        last_successful_read: "2026-12-22T19:40:00Z",
+        last_error: "Lost the Meltem gateway on /dev/ttyUSB0",
+      }),
+    );
+
+    // 1. Admin view during gateway outage: localized gateway cause + collapsed technical details,
+    // muted unit cascade, suppressed unit callout & redundant chips, collapsed all-stale read groups.
+    const adminCard = mountHealthCard(
+      { show_header: true, language: "de" },
+      makeMockHass({
+        language: "de",
+        callWS: async () =>
+          makePayload({
+            language: "de",
+            gateway: makeSystemHealthGateway({
+              connected: false,
+              connection_type: "serial",
+              configured_unit_count: 2,
+              available_unit_count: 0,
+              request_success_rate: 0,
+              last_job_error: "Could not open /dev/ttyUSB0: No such file or directory",
+              last_job_error_kind: "serial_open",
+            }),
+            units: [
+              makeUnit({
+                key: "slave_2",
+                name: "Wohnzimmer",
+                available: false,
+                connectivity: false,
+                data_health_stale: true,
+                last_room_error: "Could not open /dev/ttyUSB0: No such file or directory",
+                last_room_error_kind: "serial_open",
+                read_groups: allStaleGroups,
+                entities: {
+                  connectivity: "binary_sensor.living_conn",
+                  data_health: "binary_sensor.living_health",
+                  last_successful_update: "sensor.living_last_ok",
+                },
+              }),
+            ],
+          }),
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(query(adminCard, ".sh-unit-summary")).not.toBeNull();
+    });
+
+    // Gateway callout shows German localized summary; raw technical detail is collapsed by default.
+    const gwCallout = mustQuery(adminCard, ".sh-col-gateway .mv-alert-row.sh-callout");
+    expect(gwCallout.textContent).toContain(
+      "Serielle Schnittstelle des Meltem-Gateways nicht erreichbar",
+    );
+    expect(query(adminCard, ".sh-tech-detail")).toBeNull();
+
+    const techToggle = mustQuery<HTMLButtonElement>(adminCard, ".sh-col-gateway .sh-tech-toggle");
+    expect(techToggle.textContent).toContain("Technische Details");
+    expect(techToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(techToggle.hasAttribute("aria-controls")).toBe(false);
+    techToggle.click();
+    await adminCard.updateComplete;
+
+    expect(techToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(techToggle.getAttribute("aria-controls")).toBe("sh-tech-detail-gateway");
+    expect(techToggle.textContent).toContain("Technische Details ausblenden");
+    expect(mustQuery(adminCard, "#sh-tech-detail-gateway").textContent).toContain(
+      "Could not open /dev/ttyUSB0",
+    );
+    techToggle.click();
+    await adminCard.updateComplete;
+    expect(query(adminCard, "#sh-tech-detail-gateway")).toBeNull();
+
+    // Unit row is calm/muted during gateway outage (no red dot / no red Offline chip).
+    const unitSummary = mustQuery(adminCard, ".sh-unit-summary");
+    expect(query(unitSummary, ".sh-dot.muted")).not.toBeNull();
+    const statusChip = mustQuery(unitSummary, ".sh-unit-right .mv-chip");
+    expect(statusChip.textContent?.trim()).toBe("Offline");
+    expect(statusChip.classList.contains("is-error")).toBe(false);
+
+    // Expanded unit suppresses duplicate gateway error callout, redundant Getrennt & Daten veraltet chips.
+    const unitPanel = mustQuery(adminCard, "#sh-unit-panel-slave_2");
+    expect(query(unitPanel, ".sh-callout")).toBeNull();
+    const telemetryTexts = queryAll(unitPanel, ".sh-chip-row .mv-chip").map((el) =>
+      el.textContent?.trim(),
+    );
+    expect(telemetryTexts).toEqual(["Aktualisiert vor 10\u00a0s"]);
+
+    // All-stale read groups collapse behind a calm summary chip + Details anzeigen (4) toggle.
+    expect(queryAll(unitPanel, ".sh-group-row")).toHaveLength(0);
+    const groupSummaryChip = mustQuery(unitPanel, ".sh-groups-head-right .mv-chip");
+    expect(groupSummaryChip.textContent?.trim()).toBe(
+      "Alle 4 Lesegruppen veraltet (Gateway getrennt)",
+    );
+    expect(groupSummaryChip.classList.contains("is-warn")).toBe(false);
+
+    const groupToggle = mustQuery<HTMLButtonElement>(unitPanel, ".sh-groups-toggle");
+    expect(groupToggle.textContent).toContain("Details anzeigen (4)");
+    expect(groupToggle.getAttribute("aria-expanded")).toBe("false");
+    groupToggle.click();
+    await adminCard.updateComplete;
+
+    expect(groupToggle.textContent).toContain("Details ausblenden");
+    expect(groupToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(queryAll(unitPanel, ".sh-group-row")).toHaveLength(4);
+    // Group rows keep failure count but omit raw duplicate gateway error string.
+    const groupMetaText = mustQuery(unitPanel, ".sh-group-meta").textContent?.trim();
+    expect(groupMetaText).toBe("3 Fehler");
+    adminCard.remove();
+
+    // 2. Non-admin view + single offline unit when gateway IS connected:
+    // localized cause without raw technical detail toggle, single unit stays error-toned,
+    // all-stale summary uses non-gateway copy with warn tone.
+    const nonAdminCard = mountHealthCard(
+      { show_header: true, language: "en" },
+      makeMockHass({
+        language: "en",
+        callWS: async () =>
+          makePayload({
+            language: "en",
+            can_manage_gateway: false,
+            integration_url: null,
+            repairs_url: null,
+            issue_report_url: null,
+            self_test: null,
+            pairing: null,
+            gateway: makeSystemHealthGateway({
+              connected: true,
+              available_unit_count: 1,
+              configured_unit_count: 2,
+              last_job_error: null,
+              last_job_error_kind: "unit_timeout",
+            }),
+            units: [
+              makeUnit({
+                key: "slave_3",
+                name: "Bathroom",
+                available: false,
+                connectivity: false,
+                data_health_stale: true,
+                last_room_error: null,
+                last_room_error_kind: "unit_timeout",
+                read_groups: [
+                  makeReadGroup({ group: "flow", stale: true, consecutive_failures: 3 }),
+                  makeReadGroup({ group: "status", stale: true, consecutive_failures: 3 }),
+                ],
+                entities: {
+                  connectivity: "binary_sensor.bath_conn",
+                  data_health: "binary_sensor.bath_health",
+                },
+              }),
+            ],
+          }),
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(query(nonAdminCard, ".sh-unit-summary")).not.toBeNull();
+    });
+
+    expect(
+      mustQuery(nonAdminCard, ".sh-col-gateway .mv-alert-row.sh-callout").textContent,
+    ).toContain("One or more ventilation units are not responding");
+    expect(query(nonAdminCard, ".sh-tech-toggle")).toBeNull();
+
+    const bathSummary = mustQuery(nonAdminCard, ".sh-unit-summary");
+    expect(query(bathSummary, ".sh-dot.offline")).not.toBeNull();
+    expect(query(bathSummary, ".sh-unit-right .mv-chip.is-error")).not.toBeNull();
+
+    const bathPanel = mustQuery(nonAdminCard, "#sh-unit-panel-slave_3");
+    expect(mustQuery(bathPanel, ".mv-alert-row.sh-callout").textContent).toContain(
+      "This unit is not responding",
+    );
+    // Single offline unit keeps Disconnected chip but suppresses redundant Data stale chip.
+    const bathChips = queryAll(bathPanel, ".sh-chip-row .mv-chip").map((el) =>
+      el.textContent?.trim(),
+    );
+    expect(bathChips).toContain("Disconnected");
+    expect(bathChips).not.toContain("Data stale");
+
+    const bathGroupSummary = mustQuery(bathPanel, ".sh-groups-head-right .mv-chip");
+    expect(bathGroupSummary.textContent?.trim()).toBe("All 2 read groups stale");
+    expect(bathGroupSummary.classList.contains("is-warn")).toBe(true);
+    expect(queryAll(bathPanel, ".sh-group-row")).toHaveLength(0);
+    nonAdminCard.remove();
+
+    // Singular 1-group unit uses natural singular grammar in both gateway-offline and connected states.
+    const singleGroupOfflineCard = mountHealthCard(
+      { show_header: true, language: "de" },
+      makeMockHass({
+        language: "de",
+        callWS: async () =>
+          makePayload({
+            language: "de",
+            gateway: makeSystemHealthGateway({ connected: false }),
+            units: [
+              makeUnit({
+                key: "slave_2",
+                name: "Wohnzimmer",
+                available: false,
+                connectivity: false,
+                read_groups: [
+                  makeReadGroup({ group: "flow", stale: true, consecutive_failures: 2 }),
+                ],
+              }),
+            ],
+          }),
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(query(singleGroupOfflineCard, "#sh-unit-panel-slave_2")).not.toBeNull();
+    });
+    expect(
+      mustQuery(singleGroupOfflineCard, ".sh-groups-head-right .mv-chip").textContent?.trim(),
+    ).toBe("1 Lesegruppe veraltet (Gateway getrennt)");
+    singleGroupOfflineCard.remove();
+
+    const singleGroupConnectedCard = mountHealthCard(
+      { show_header: true, language: "en" },
+      makeMockHass({
+        language: "en",
+        callWS: async () =>
+          makePayload({
+            language: "en",
+            gateway: makeSystemHealthGateway({ connected: true }),
+            units: [
+              makeUnit({
+                key: "slave_3",
+                name: "Bathroom",
+                available: false,
+                connectivity: false,
+                read_groups: [
+                  makeReadGroup({ group: "flow", stale: true, consecutive_failures: 2 }),
+                ],
+              }),
+            ],
+          }),
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(query(singleGroupConnectedCard, "#sh-unit-panel-slave_3")).not.toBeNull();
+    });
+    expect(
+      mustQuery(singleGroupConnectedCard, ".sh-groups-head-right .mv-chip").textContent?.trim(),
+    ).toBe("1 read group stale");
+    singleGroupConnectedCard.remove();
   });
 });
