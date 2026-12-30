@@ -331,11 +331,24 @@ def evaluate_gateway_clock(
     *,
     tz_name: str,
     now_utc: datetime,
+    sampled_at_utc: datetime | None = None,
 ) -> GatewayClockEvaluation:
-    """Classify the gateway's clock and timezone alignment relative to ``tz_name`` and ``now_utc``."""
+    """Classify the gateway's clock and timezone alignment relative to ``tz_name`` and ``now_utc``.
+
+    When ``status`` was cached earlier, pass ``sampled_at_utc`` so UTC clock drift
+    and the sampled ``local - utc`` delta are compared against the instant the
+    registers were read, while ``dst_type`` and ``tz_offset_minutes`` are still
+    checked against ``now_utc`` (catching seasonal DST switches in non-EU zones).
+    """
 
     ref_utc = now_utc.astimezone(UTC)
+    sample_utc = ref_utc if sampled_at_utc is None else sampled_at_utc.astimezone(UTC)
     expected = resolve_gateway_time_settings(tz_name, now=ref_utc)
+    expected_at_sample = (
+        expected
+        if sampled_at_utc is None
+        else resolve_gateway_time_settings(tz_name, now=sample_utc)
+    )
     if status.utc_timestamp is None:
         return GatewayClockEvaluation(
             state="no_ntp",
@@ -345,13 +358,15 @@ def evaluate_gateway_clock(
             dst_rule_supported=expected.dst_rule_supported,
         )
 
-    drift_seconds = status.utc_timestamp - round(ref_utc.timestamp())
+    drift_seconds = status.utc_timestamp - round(sample_utc.timestamp())
     observed_offset_minutes: int | None = None
     local_offset_mismatch = False
     if status.local_timestamp is not None:
         delta_seconds = status.local_timestamp - status.utc_timestamp
         observed_offset_minutes = round(delta_seconds / 60.0)
-        local_offset_mismatch = abs(delta_seconds - expected.effective_offset_minutes * 60) > 60
+        local_offset_mismatch = (
+            abs(delta_seconds - expected_at_sample.effective_offset_minutes * 60) > 60
+        )
 
     if abs(drift_seconds) > GATEWAY_CLOCK_DRIFT_THRESHOLD_SECONDS:
         state: GatewayClockState = "clock_drift"

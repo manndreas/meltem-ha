@@ -3638,7 +3638,6 @@ class TestDeviceConfigAndScheduleWidgets:
         )
         hass.config.time_zone = "Europe/Berlin"
         now = dt_util.utcnow()
-        now_ts = int(now.timestamp())
 
         coord._gateway_identity = GatewayIdentityInfo(
             product_id=116808,
@@ -3647,13 +3646,16 @@ class TestDeviceConfigAndScheduleWidgets:
             software_build_date="2023-10-18",
             product_name="BRDG-02EM23",
         )
+        sampled_earlier = now - timedelta(minutes=10)
+        sampled_ts = round(sampled_earlier.timestamp())
         coord._gateway_clock_status = GatewayClockStatus(
-            utc_timestamp=now_ts,
-            local_timestamp=now_ts + 3600,
+            utc_timestamp=sampled_ts,
+            local_timestamp=sampled_ts + 3600,
             uptime_seconds=500,
             dst_type=4,
             tz_offset_minutes=60,
         )
+        coord._gateway_clock_read_at_utc = sampled_earlier
 
         # Admin sees identity, clock evaluation, free slots, can_manage_gateway=True, and pairing.
         admin_payload = build_system_health_response(hass, language="en", is_admin=True)
@@ -3662,6 +3664,8 @@ class TestDeviceConfigAndScheduleWidgets:
         assert gw["model_id"] == "BRDG-02EM23"
         assert gw["sw_version"] == "65332"
         assert gw["sw_build_date"] == "2023-10-18"
+        assert gw["clock_status"] == "synced"
+        assert gw["clock_drift_seconds"] == 0
         assert gw["dst_type"] == 4
         assert gw["tz_offset_minutes"] == 60
         assert gw["dst_rule_supported"] is True

@@ -604,6 +604,7 @@ def build_gateway_clock_summary(
     clock_status: GatewayClockStatus | None,
     *,
     now_utc: datetime,
+    sampled_at_utc: datetime | None = None,
 ) -> tuple[GatewayClockStateKind, int | None, int | None, bool | None, int | None]:
     """Evaluate cached gateway clock registers against Home Assistant's timezone and UTC clock."""
 
@@ -612,7 +613,12 @@ def build_gateway_clock_summary(
 
     tz_name = opt_str(getattr(hass.config, "time_zone", None)) or "UTC"
     try:
-        evaluation = evaluate_gateway_clock(clock_status, tz_name=tz_name, now_utc=now_utc)
+        evaluation = evaluate_gateway_clock(
+            clock_status,
+            tz_name=tz_name,
+            now_utc=now_utc,
+            sampled_at_utc=sampled_at_utc,
+        )
     except ValueError:
         return (
             "unknown",
@@ -686,13 +692,20 @@ def _build_system_health_gateway(
 
     raw_clock = getattr(coordinator, "gateway_clock_status", None)
     cached_clock = raw_clock if isinstance(raw_clock, GatewayClockStatus) else None
+    raw_clock_sampled = getattr(coordinator, "gateway_clock_read_at_utc", None)
+    cached_clock_sampled = raw_clock_sampled if isinstance(raw_clock_sampled, datetime) else None
     (
         clock_state,
         dst_type,
         tz_offset_minutes,
         dst_rule_supported,
         clock_drift_seconds,
-    ) = build_gateway_clock_summary(hass, cached_clock, now_utc=now_utc)
+    ) = build_gateway_clock_summary(
+        hass,
+        cached_clock,
+        now_utc=now_utc,
+        sampled_at_utc=cached_clock_sampled,
+    )
 
     occupied_slaves = {room.slave for room in coordinator.rooms}
     free_slaves = [

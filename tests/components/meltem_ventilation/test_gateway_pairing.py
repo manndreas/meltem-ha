@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -594,6 +594,60 @@ class TestGatewayTimeSettingsAndClockEvaluation:
         )
         assert drifted.state == "clock_drift"
         assert drifted.drift_seconds == -180
+
+    def test_evaluate_gateway_clock_uses_sampled_at_utc_for_cached_drift(self) -> None:
+        winter = datetime(2026, 2, 15, 12, 0, tzinfo=UTC)
+        winter_ts = round(winter.timestamp())
+        summer = datetime(2026, 7, 15, 12, 0, tzinfo=UTC)
+
+        # Cached EU sample stays synced hours/months later (no false clock_drift or EU DST false mismatch).
+        eu_cached = evaluate_gateway_clock(
+            GatewayClockStatus(
+                utc_timestamp=winter_ts + 2,
+                local_timestamp=winter_ts + 2 + 3600,
+                uptime_seconds=600,
+                dst_type=4,
+                tz_offset_minutes=60,
+            ),
+            tz_name="Europe/Berlin",
+            now_utc=summer,
+            sampled_at_utc=winter,
+        )
+        assert eu_cached.state == "synced"
+        assert eu_cached.drift_seconds == 2
+        assert eu_cached.observed_offset_minutes == 60
+
+        # Non-EU DST zone sampled in winter flags tz_mismatch once summer DST starts.
+        us_cached = evaluate_gateway_clock(
+            GatewayClockStatus(
+                utc_timestamp=winter_ts,
+                local_timestamp=winter_ts - 5 * 3600,
+                uptime_seconds=600,
+                dst_type=0,
+                tz_offset_minutes=-300,
+            ),
+            tz_name="America/New_York",
+            now_utc=summer,
+            sampled_at_utc=winter,
+        )
+        assert us_cached.state == "tz_mismatch"
+        assert us_cached.drift_seconds == 0
+
+        # Real drift at sample time is still flagged.
+        real_drift = evaluate_gateway_clock(
+            GatewayClockStatus(
+                utc_timestamp=winter_ts - 180,
+                local_timestamp=winter_ts - 180 + 3600,
+                uptime_seconds=600,
+                dst_type=4,
+                tz_offset_minutes=60,
+            ),
+            tz_name="Europe/Berlin",
+            now_utc=winter + timedelta(minutes=10),
+            sampled_at_utc=winter,
+        )
+        assert real_drift.state == "clock_drift"
+        assert real_drift.drift_seconds == -180
 
 
 # ---------------------------------------------------------------------------

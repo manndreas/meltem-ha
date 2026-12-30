@@ -8,6 +8,7 @@ import math
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import fields, is_dataclass
+from datetime import datetime
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Final, overload
 
@@ -541,10 +542,17 @@ def _gateway_clock_diagnostics(
     clock = getattr(coordinator, "gateway_clock_status", None)
     if not isinstance(clock, GatewayClockStatus):
         return None
+    raw_sampled = getattr(coordinator, "gateway_clock_read_at_utc", None)
+    sampled_at_utc = raw_sampled if isinstance(raw_sampled, datetime) else None
     tz_name = str(hass.config.time_zone or "UTC")
     evaluation_dict: dict[str, Any] | None = None
     try:
-        evaluation = evaluate_gateway_clock(clock, tz_name=tz_name, now_utc=dt_util.utcnow())
+        evaluation = evaluate_gateway_clock(
+            clock,
+            tz_name=tz_name,
+            now_utc=dt_util.utcnow(),
+            sampled_at_utc=sampled_at_utc,
+        )
     except ValueError:
         evaluation = None
     if evaluation is not None:

@@ -200,6 +200,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         self._startup_states: dict[str, RoomState] = {}
         self._gateway_identity: GatewayIdentityInfo | None = None
         self._gateway_clock_status: GatewayClockStatus | None = None
+        self._gateway_clock_read_at_utc: datetime | None = None
         self._last_empty_liveness_at: float | None = None
         self._unbound_slaves: set[int] = set()
         self._under_ventilation = UnderVentilationTracker()
@@ -674,6 +675,15 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         """Return the cached gateway clock, DST mode, and timezone offset block, if read."""
         return self._gateway_clock_status
 
+    @property
+    def gateway_clock_read_at_utc(self) -> datetime | None:
+        """Return the UTC timestamp when ``gateway_clock_status`` was last sampled."""
+        return self._gateway_clock_read_at_utc
+
+    def _store_gateway_clock_status(self, status: GatewayClockStatus) -> None:
+        self._gateway_clock_status = status
+        self._gateway_clock_read_at_utc = dt_util.utcnow()
+
     def is_slave_unbound(self, slave: int) -> bool:
         """Return whether ``slave`` was unbound on the gateway while kept in HA."""
         return slave in self._unbound_slaves
@@ -689,7 +699,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         """Read and cache the gateway's clock/timezone block under the shared gateway lock."""
         async with self._gateway_lock:
             status = await self.client.async_read_gateway_clock_status()
-        self._gateway_clock_status = status
+        self._store_gateway_clock_status(status)
         return status
 
     def _ensure_no_exclusive_operation(self) -> None:
@@ -722,7 +732,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                 resolved.dst_type, resolved.tz_offset_minutes
             )
             status = await self.client.async_read_gateway_clock_status()
-            self._gateway_clock_status = status
+            self._store_gateway_clock_status(status)
             if status.uptime_seconds is not None:
                 uptime_read = self.optional_gateway_reads.get("uptime")
                 if uptime_read is not None and uptime_read.enabled:
@@ -774,7 +784,9 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             if ready:
                 self._on_transport_success()
                 with contextlib.suppress(MeltemModbusError):
-                    self._gateway_clock_status = await self.client.async_read_gateway_clock_status()
+                    self._store_gateway_clock_status(
+                        await self.client.async_read_gateway_clock_status()
+                    )
                 for read in self.optional_gateway_reads.values():
                     read.schedule_retry(0.0)
                 await self._async_read_optional_gateway_values_due()
