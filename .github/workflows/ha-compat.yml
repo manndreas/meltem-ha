@@ -165,15 +165,16 @@ jobs:
         run: |
           set -o pipefail
           uv venv --python "${PYTHON_VERSION}" .venv-compat
-          EXTRA_DEPS_OUT="$(python3 -m tools.scheduled_ci_helpers compat-extra-deps)"
+          uv pip install --python .venv-compat/bin/python --prerelease=allow \
+            "${HA_SPEC}" \
+            "${PYTEST_HA_SPEC}" 2>&1 | tee "${RUNNER_TEMP}/pytest-compat.log"
+          EXTRA_DEPS_OUT="$(python3 -m tools.scheduled_ci_helpers compat-extra-deps --ha-venv .venv-compat)"
           EXTRA_DEPS=()
           if [ -n "${EXTRA_DEPS_OUT}" ]; then
             mapfile -t EXTRA_DEPS <<< "${EXTRA_DEPS_OUT}"
+            uv pip install --python .venv-compat/bin/python --prerelease=allow \
+              "${EXTRA_DEPS[@]}" 2>&1 | tee -a "${RUNNER_TEMP}/pytest-compat.log"
           fi
-          uv pip install --python .venv-compat/bin/python --prerelease=allow \
-            "${HA_SPEC}" \
-            "${PYTEST_HA_SPEC}" \
-            "${EXTRA_DEPS[@]}" 2>&1 | tee "${RUNNER_TEMP}/pytest-compat.log"
 
       - name: Run pytest against Home Assistant beta
         run: |
@@ -218,15 +219,16 @@ jobs:
         run: |
           set -o pipefail
           uv venv --python "${PYTHON_VERSION}" .venv-compat
-          EXTRA_DEPS_OUT="$(python3 -m tools.scheduled_ci_helpers compat-extra-deps)"
+          uv pip install --python .venv-compat/bin/python --prerelease=allow \
+            "${HA_SPEC}" \
+            "${PYTEST_HA_SPEC}" 2>&1 | tee "${RUNNER_TEMP}/pytest-compat.log"
+          EXTRA_DEPS_OUT="$(python3 -m tools.scheduled_ci_helpers compat-extra-deps --ha-venv .venv-compat)"
           EXTRA_DEPS=()
           if [ -n "${EXTRA_DEPS_OUT}" ]; then
             mapfile -t EXTRA_DEPS <<< "${EXTRA_DEPS_OUT}"
+            uv pip install --python .venv-compat/bin/python --prerelease=allow \
+              "${EXTRA_DEPS[@]}" 2>&1 | tee -a "${RUNNER_TEMP}/pytest-compat.log"
           fi
-          uv pip install --python .venv-compat/bin/python --prerelease=allow \
-            "${HA_SPEC}" \
-            "${PYTEST_HA_SPEC}" \
-            "${EXTRA_DEPS[@]}" 2>&1 | tee "${RUNNER_TEMP}/pytest-compat.log"
 
       - name: Run pytest against Home Assistant dev
         run: |
