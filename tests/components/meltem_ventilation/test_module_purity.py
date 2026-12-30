@@ -44,6 +44,7 @@ HA_FREE_IO_AND_CLOCK_MODULES: Final[frozenset[str]] = frozenset(
     {
         "device/__init__.py",
         "device/transport.py",
+        "gateway_pairing.py",
         "modbus_client.py",
         "modbus_device_config.py",
         "modbus_helpers.py",
@@ -167,6 +168,7 @@ IO_AND_CLOCK_CAPABILITIES: Final[Mapping[str, frozenset[str]]] = MappingProxyTyp
     {
         "device/__init__.py": frozenset(),
         "device/transport.py": frozenset({"asyncio", "datetime.now", "time", "time.monotonic"}),
+        "gateway_pairing.py": frozenset({"asyncio", "datetime.now", "time", "time.monotonic"}),
         "modbus_client.py": frozenset({"datetime.now", "time", "time.monotonic"}),
         "modbus_device_config.py": frozenset(),
         "modbus_helpers.py": frozenset({"asyncio", "pathlib"}),

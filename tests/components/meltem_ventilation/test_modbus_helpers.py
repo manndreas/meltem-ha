@@ -607,7 +607,10 @@ class TestDetectSlaveDetails:
         result = await detect_slave_details(unit)
 
         assert result == UnitProbeResult(
-            "plain", "ID 116852 | App: M-WRG-II (VMD-22RPS44) | basic", 116852
+            "plain",
+            "ID 116852 | App: M-WRG-II (VMD-22RPS44) | basic",
+            116852,
+            is_ghost_node=True,
         )
 
     async def test_app_only_sensor_registers_do_not_decide_the_profile(
@@ -619,7 +622,9 @@ class TestDetectSlaveDetails:
         for register in _CAPABILITY_REGISTERS:
             unit.fail_read(register, IllegalDataAddressError())
 
-        assert await detect_slave_details(unit) == UnitProbeResult("plain", "basic")
+        assert await detect_slave_details(unit) == UnitProbeResult(
+            "plain", "basic", is_ghost_node=True
+        )
         read_addresses = {address for address, _count in _reads(unit)}
         assert REGISTER_CO2_SUPPLY_AIR not in read_addresses
         assert REGISTER_VOC_EXTRACT_AIR not in read_addresses
@@ -696,7 +701,9 @@ class TestDetectSlaveDetails:
         for register in _CAPABILITY_REGISTERS:
             unit.fail_read(register, IllegalDataAddressError())
 
-        assert await detect_slave_details(unit) == UnitProbeResult("plain", preview, product_id)
+        assert await detect_slave_details(unit) == UnitProbeResult(
+            "plain", preview, product_id, is_ghost_node=True
+        )
 
     async def test_implausible_values_do_not_count_as_capabilities(
         self, unit: MockModbusUnit
@@ -713,7 +720,7 @@ class TestDetectSlaveDetails:
 
         result = await detect_slave_details(unit)
 
-        assert result == UnitProbeResult("plain", "basic")
+        assert result == UnitProbeResult("plain", "basic", is_ghost_node=True)
 
     @pytest.mark.parametrize(
         ("register", "sentinel"),
@@ -732,7 +739,9 @@ class TestDetectSlaveDetails:
             if capability_register != register:
                 unit.fail_read(capability_register, IllegalDataAddressError())
 
-        assert await detect_slave_details(unit) == UnitProbeResult("plain", "basic")
+        assert await detect_slave_details(unit) == UnitProbeResult(
+            "plain", "basic", is_ghost_node=True
+        )
 
     async def test_a_silent_unit_is_probed_as_plain(
         self, unit: MockModbusUnit, sleep_mock: AsyncMock
@@ -1016,7 +1025,9 @@ class TestSupportedEntityKeysForProfile:
         assert keys == BASE_SUPPORTED_ENTITY_KEYS | {
             "keypad_key4_extract_airflow",
             "keypad_key4_supply_airflow",
+            "mode_led_on_time",
             "night_ventilation_duration",
+            "status_led_on_time",
         }
 
     def test_richer_profiles_progressively_add_capability_keys(self) -> None:

@@ -147,13 +147,13 @@ _ALL_SENSOR_DESCRIPTIONS: dict[str, SensorEntityDescription] = {
 # Exact default-enabled and default-disabled entity counts per profile.
 # Updating these budgets requires an intentional review of recorder impact.
 _EXPECTED_PROFILE_COUNTS: dict[str, tuple[int, int]] = {
-    "s_plain": (37, 16),
-    "s_f": (50, 24),
-    "s_fc": (54, 24),
-    "ii_plain": (40, 16),
-    "ii_f": (53, 24),
-    "ii_fc": (57, 24),
-    "ii_fc_voc": (62, 26),
+    "s_plain": (38, 16),
+    "s_f": (51, 24),
+    "s_fc": (55, 24),
+    "ii_plain": (43, 16),
+    "ii_f": (56, 24),
+    "ii_fc": (60, 24),
+    "ii_fc_voc": (65, 26),
 }
 _EXPECTED_GATEWAY_COUNTS_PLAIN: tuple[int, int] = (5, 17)
 _EXPECTED_GATEWAY_COUNTS_WITH_HUMIDITY: tuple[int, int] = (5, 21)
@@ -167,7 +167,7 @@ _REFERENCE_SIX_UNIT_PROFILES: tuple[tuple[str, str, str, int], ...] = (
     ("unit_5", "Living Room", "ii_fc", 6),
     ("unit_6", "Bedroom", "ii_fc", 7),
 )
-_REFERENCE_SIX_UNIT_ENABLED_TOTAL = 305
+_REFERENCE_SIX_UNIT_ENABLED_TOTAL = 323
 _REFERENCE_SIX_UNIT_DISABLED_TOTAL = 149
 _ACTIVE_24H_STATE_WRITE_BUDGET = 6_500
 

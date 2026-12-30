@@ -100,6 +100,7 @@ _SETTING_UNIT_WIRE: Final[Mapping[str, SettingUnitKind]] = MappingProxyType(
         "%": "%",
         "ppm": "ppm",
         "min": "min",
+        "s": "s",
         "m³/h": "m³/h",
         "°C": "°C",
     }

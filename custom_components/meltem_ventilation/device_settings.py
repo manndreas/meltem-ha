@@ -87,6 +87,7 @@ class DeviceSettingSpec:
     step_ii: float = 1.0
     step_s: float = 1.0
     scale: int = 1
+    raw_true: int = 1
     tier: Literal[1, 2] = 2
 
 
@@ -172,6 +173,20 @@ DEVICE_SETTING_SPECS: Final[tuple[DeviceSettingSpec, ...]] = (
         step_ii=1,
         step_s=10,
         tier=1,
+    ),
+    DeviceSettingSpec(
+        tag_id=19,
+        key="keypad_enabled",
+        group="keypad",
+        domain="switch",
+        profiles=ALL_PROFILES,
+        unit=None,
+        write_min=0,
+        write_max=2,
+        read_min_raw=0,
+        read_max_raw=3,
+        default=True,
+        raw_true=2,
     ),
     DeviceSettingSpec(
         tag_id=44,
@@ -327,6 +342,32 @@ DEVICE_SETTING_SPECS: Final[tuple[DeviceSettingSpec, ...]] = (
         read_min_raw=0,
         read_max_raw=1,
         default=True,
+    ),
+    DeviceSettingSpec(
+        tag_id=122,
+        key="mode_led_on_time",
+        group="standby",
+        domain="number",
+        profiles=II_PROFILES,
+        unit="s",
+        write_min=0,
+        write_max=180,
+        read_min_raw=0,
+        read_max_raw=180,
+        default=10,
+    ),
+    DeviceSettingSpec(
+        tag_id=132,
+        key="status_led_on_time",
+        group="standby",
+        domain="number",
+        profiles=II_PROFILES,
+        unit="s",
+        write_min=0,
+        write_max=180,
+        read_min_raw=0,
+        read_max_raw=180,
+        default=10,
     ),
     # Interval program
     DeviceSettingSpec(
@@ -632,7 +673,7 @@ def encode_device_setting_value(
             raise MeltemModbusError(
                 f"Device setting {spec.key!r} expects a boolean value, got {value!r}"
             )
-        return (1 if value else 0), value
+        return (spec.raw_true if value else 0), value
 
     if not is_finite_number(value):
         raise MeltemModbusError(

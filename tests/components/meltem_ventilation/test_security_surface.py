@@ -32,6 +32,7 @@ from homeassistant.helpers.json import ExtendedJSONEncoder
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from modbus_connection.mock import MockModbusConnection
+from modbus_connection.model import Component
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.meltem_ventilation.button import MeltemGatewayResetDiagnosticsButton
@@ -49,7 +50,7 @@ from custom_components.meltem_ventilation.const import (
     WriteStatus,
 )
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
-from custom_components.meltem_ventilation.device import MeltemGateway
+from custom_components.meltem_ventilation.device import MeltemGateway, PolicyUnit, TransportPolicy
 from custom_components.meltem_ventilation.diagnostics import (
     async_get_config_entry_diagnostics,
     connection_secrets,
@@ -1898,19 +1899,27 @@ class TestDiagnosticsRedactionAndRegisterExclusion:
         link = MockModbusConnection()
         link.for_unit(1).holding.update(
             {
+                40002: [0xC848, 0x0001, 65332, 0x006B],
+                40009: [2023, (18 << 8) | 10],
+                40011: [0x4252, 0x4447, 0x2D30, 0x3245, 0x4D32, 0x3300, 0, 0, 0, 0],
                 41012: [0x0011, 0x2233, 0x4455],
-                41015: [0x5678, 0x6700],
-                41019: [1000, 0],
+                41015: [0x5678, 0x6700, 0x6488, 0x6700, 1000, 0, 4, 60],
                 42100: [5, 4, 0, 0, 0, 0],
+                43900: 0,
                 43901: 2,
                 43902: [2, 3],
             }
         )
         gateway = MeltemGateway(link.for_unit(1))
 
-        # Verify every declared register range on gateway components avoids 41030..41098.
-        for attr in ("node_count", "mac", "uptime", "utc_clock", "rf_statistics"):
-            component = getattr(gateway, attr)
+        # Dynamically verify every declared Component attribute on MeltemGateway
+        # (public and private) avoids 41030..41098.
+        components = [
+            (attr, obj) for attr, obj in vars(gateway).items() if isinstance(obj, Component)
+        ]
+        assert len(components) >= 10
+        for attr, component in components:
+            assert component.register_ranges is not None, attr
             base_offset = getattr(component, "_base_offset", 0)
             for start, end in component.register_ranges:
                 addresses = set(range(start + base_offset, end + base_offset + 1))
@@ -1926,15 +1935,70 @@ class TestDiagnosticsRedactionAndRegisterExclusion:
             return await original_read_holding(address, count)
 
         with patch.object(unit, "read_holding_registers", side_effect=_recording_read_holding):
+            await gateway.async_read_identity()
             await gateway.async_read_mac()
             await gateway.async_read_uptime()
             await gateway.async_read_utc_clock()
+            await gateway.async_read_clock_status()
+            await gateway.async_read_binding_status()
             count = await gateway.async_read_node_count()
             await gateway.async_read_node_addresses(count)
             await gateway.async_read_rf_statistics()
 
         assert recorded_addresses
         assert recorded_addresses.isdisjoint(_CLOUD_CREDENTIAL_REGISTERS)
+
+    async def test_policy_unit_blocks_forbidden_slave_1_reads_and_writes(self) -> None:
+        link = MockModbusConnection()
+        raw_unit = link.for_unit(1)
+        policy = TransportPolicy(
+            disconnect_after_timeouts=3,
+            link_quiet_seconds=10.0,
+            connection_retry_delay=5.0,
+        )
+        unit = PolicyUnit(raw_unit, 1, policy)
+
+        # Any read overlapping 41030..41098 is blocked before touching the bus.
+        for addr, count in (
+            (41030, 1),
+            (41098, 1),
+            (41028, 3),
+            (41095, 10),
+            (41020, 90),
+        ):
+            with pytest.raises(ValueError, match="forbidden gateway register range"):
+                await unit.read_holding_registers(addr, count)
+        assert raw_unit.read_events == []
+
+        # Non-allowlisted single-register writes on slave 1 are blocked.
+        for addr, val in (
+            (41015, 1),
+            (41030, 0),
+            (41100, 1),
+            (43900, 0),
+            (43901, 1),
+        ):
+            with pytest.raises(ValueError, match="not allowed"):
+                await unit.write_register(addr, val)
+
+        # Factory reset (56789), booleans, and any non-12345 code on 41107 are blocked.
+        for bad_reset in (56789, 0, 1, 12344, 12346, True, False):
+            with pytest.raises(ValueError, match="soft-reboot code"):
+                await unit.write_register(41107, bad_reset)
+
+        # Multi-register writes (FC 0x10) touching 41107 or non-allowlisted registers are blocked.
+        with pytest.raises(ValueError, match="gateway reset register"):
+            await unit.write_registers(41107, [12345])
+        with pytest.raises(ValueError, match="gateway reset register"):
+            await unit.write_registers(41106, [0, 12345])
+        with pytest.raises(ValueError, match="not allowed"):
+            await unit.write_registers(41015, [1, 2])
+        with pytest.raises(ValueError, match="Empty multi-register write"):
+            await unit.write_registers(43000, [])
+
+        # Confirm zero Modbus frames were ever transmitted on the underlying link.
+        assert raw_unit.read_events == []
+        assert policy.answered_requests == 0
 
 
 class TestFrontendRenderingSecurityGuard:

@@ -129,6 +129,9 @@
       "keypad_medium_airflow": {
         "default": "mdi:fan-speed-2"
       },
+      "mode_led_on_time": {
+        "default": "mdi:led-on"
+      },
       "night_ventilation_duration": {
         "default": "mdi:weather-night"
       },
@@ -146,6 +149,9 @@
       },
       "standby_sample_time": {
         "default": "mdi:timer-outline"
+      },
+      "status_led_on_time": {
+        "default": "mdi:led-outline"
       },
       "temperature_program_airflow": {
         "default": "mdi:thermometer-auto"
@@ -305,6 +311,12 @@
       },
       "intensive": {
         "default": "mdi:fan-chevron-up"
+      },
+      "keypad_enabled": {
+        "default": "mdi:keyboard-off-outline",
+        "state": {
+          "on": "mdi:keyboard-outline"
+        }
       },
       "link_airflow": {
         "default": "mdi:link-variant-off",

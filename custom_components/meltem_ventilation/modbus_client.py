@@ -18,7 +18,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from modbus_connection import (
     AcknowledgeError,
@@ -55,6 +55,7 @@ from .modbus_device_config import (
     async_delete_schedule_point,
     async_edit_schedule_point,
     async_read_device_setting,
+    async_read_diagnostic_tag,
     async_read_schedule,
     async_read_schedule_slot,
     async_write_device_setting,
@@ -86,6 +87,8 @@ from .mode_codec import (
 from .models import (
     EMPTY_ROOM_STATE,
     DeviceSettingValue,
+    GatewayClockStatus,
+    GatewayIdentityInfo,
     GatewayRfStatistics,
     ReadHealth,
     ReadJobOutcome,
@@ -450,6 +453,134 @@ class MeltemModbusClient:
         return await self._read_gateway(
             "reading gateway UTC clock", lambda gateway: gateway.async_read_utc_clock()
         )
+
+    async def async_read_gateway_identity(self) -> GatewayIdentityInfo:
+        """Read the gateway's identity, firmware build date, and product name."""
+
+        return await self._read_gateway(
+            "reading gateway identity", lambda gateway: gateway.async_read_identity()
+        )
+
+    async def async_read_gateway_clock_status(self) -> GatewayClockStatus:
+        """Read the gateway's UTC/local clock, uptime, DST type, and TZ offset block."""
+
+        return await self._read_gateway(
+            "reading gateway clock status", lambda gateway: gateway.async_read_clock_status()
+        )
+
+    async def async_write_gateway_time_settings(
+        self, dst_type: int, tz_offset_minutes: int
+    ) -> None:
+        """Write the gateway's DST mode (``41021``) and signed TZ offset (``41022``)."""
+
+        async with self._gateway_operation(
+            "writing gateway time settings", slave=DEFAULT_GATEWAY_DEVICE_ID
+        ):
+            await self._gateway().async_write_time_settings(dst_type, tz_offset_minutes)
+
+    async def async_soft_reboot_gateway(self) -> None:
+        """Send a non-destructive soft-reboot command (``41107 = 12345``) to the gateway."""
+
+        async with self._gateway_operation(
+            "soft-rebooting the gateway", slave=DEFAULT_GATEWAY_DEVICE_ID
+        ):
+            await self._gateway().async_soft_reboot()
+
+    async def async_abort_gateway_binding(self) -> None:
+        """Abort any active RF binding operation on the gateway."""
+
+        async with self._gateway_operation(
+            "aborting gateway binding", slave=DEFAULT_GATEWAY_DEVICE_ID
+        ):
+            await self._gateway().async_abort_binding()
+
+    async def async_write_binding_product_id(self, product_id: int) -> None:
+        """Write the 32-bit target product ID into gateway binding registers ``43000..43001``."""
+
+        async with self._gateway_operation(
+            "writing gateway binding product ID", slave=DEFAULT_GATEWAY_DEVICE_ID
+        ):
+            await self._gateway().async_write_binding_product_id(product_id)
+
+    async def async_write_binding_serial(self, serial: int) -> None:
+        """Write the 32-bit target serial into gateway binding registers ``43002..43003``."""
+
+        async with self._gateway_operation(
+            "writing gateway binding serial", slave=DEFAULT_GATEWAY_DEVICE_ID
+        ):
+            await self._gateway().async_write_binding_serial(serial)
+
+    async def async_create_gateway_node(self, slave: int) -> None:
+        """Allocate an unbound virtual node at ``slave`` on the gateway."""
+
+        async with self._gateway_operation(
+            f"creating gateway node {slave}", slave=DEFAULT_GATEWAY_DEVICE_ID
+        ):
+            await self._gateway().async_create_node(slave)
+
+    async def async_start_gateway_binding(
+        self, slave: int, *, mode: Literal["p2p", "broadcast"]
+    ) -> None:
+        """Start P2P or broadcast RF binding on ``slave``."""
+
+        async with self._gateway_operation(
+            f"starting {mode} gateway binding for node {slave}",
+            slave=DEFAULT_GATEWAY_DEVICE_ID,
+        ):
+            await self._gateway().async_start_binding(slave, mode=mode)
+
+    async def async_remove_gateway_node(self, slave: int) -> None:
+        """Remove a virtual RF node at ``slave`` from the gateway."""
+
+        async with self._gateway_operation(
+            f"removing gateway node {slave}", slave=DEFAULT_GATEWAY_DEVICE_ID
+        ):
+            await self._gateway().async_remove_node(slave)
+
+    async def async_read_gateway_binding_status(self) -> int:
+        """Read the gateway's RF binding status register ``43900``."""
+
+        return await self._read_gateway(
+            "reading gateway binding status",
+            lambda gateway: gateway.async_read_binding_status(),
+        )
+
+    def _raw_unit_device(self, slave: int) -> MeltemRoomDevice:
+        return MeltemRoomDevice(
+            self._unit(slave),
+            exhaust_temperature_only=True,
+            has_co2=False,
+        )
+
+    async def async_read_unit_software_build_date(self, slave: int) -> str | None:
+        """Read one unit's firmware build date from ``40009..40010``."""
+
+        async with self._gateway_operation(
+            f"reading firmware build date for unit {slave}", slave=slave
+        ):
+            return await self._raw_unit_device(slave).async_read_software_build_date()
+
+    async def async_read_unit_received_product_id(self, slave: int) -> int | None:
+        """Read one unit's RF-received product ID from ``40021..40022``."""
+
+        async with self._gateway_operation(
+            f"reading received product ID for unit {slave}", slave=slave
+        ):
+            return await self._raw_unit_device(slave).async_read_received_product_id()
+
+    async def async_read_unit_software_version(self, slave: int) -> int | None:
+        """Read one unit's firmware version from ``40004``."""
+
+        async with self._gateway_operation(
+            f"reading firmware version for unit {slave}", slave=slave
+        ):
+            return await self._raw_unit_device(slave).async_read_software_version()
+
+    async def async_read_unit_app_setup_code(self, slave: int) -> str | None:
+        """Read one unit's six-digit DataMatrix code by Modbus address."""
+
+        async with self._gateway_operation(f"reading app setup code for unit {slave}", slave=slave):
+            return await self._raw_unit_device(slave).async_read_app_setup_code()
 
     async def async_validate_gateway(self) -> None:
         """Read the gateway's node count once to prove the link works.
@@ -857,6 +988,18 @@ class MeltemModbusClient:
             staged_tag_ids=self._staged_tag_ids,
         )
 
+    async def async_read_diagnostic_tag(self, room: RoomConfig, tag_id: int) -> int:
+        """Read one read-only diagnostic tag (for example Tag 33) for ``room``."""
+
+        self._ensure_open()
+        return await async_read_diagnostic_tag(
+            self._room_device(room),
+            self._policy,
+            self._unit(room.slave),
+            room,
+            tag_id,
+        )
+
     async def write_device_setting(
         self,
         room: RoomConfig,
@@ -1010,8 +1153,9 @@ class MeltemModbusClient:
                 self._staged_mode_registers[room.slave] = staged | frozenset(written)
             raise
         self._staged_mode_registers.pop(room.slave, None)
-        # Let the post-write readback try a refused status map again.
+        # Let the post-write readback try a refused or warming-up status map again.
         self._mode_backoff.clear((room.slave, "mode_status"))
+        self._component_backoff.clear((room.slave, "mode_status"))
 
     # ------------------------------------------------------------------
     #  Mode family (optional reads with backoff)
@@ -1028,13 +1172,15 @@ class MeltemModbusClient:
         """Read the read-only current-state map, backing off on exception responses.
 
         The set registers at 41120..41124 remain the write interface. A timeout
-        or protocol error skips the rest of the job.
+        or protocol error skips the rest of the job. Transient ``0x05``
+        acknowledgements use the short component backoff (10..60 s) so newly
+        bound units warm up smoothly without waiting 30..300 s.
         """
 
         if not room.supports_any(_MODE_ENTITY_KEYS - disabled_entities):
             return None
         key = (room.slave, "mode_status")
-        if self._mode_backoff.is_active(key):
+        if self._mode_backoff.is_active(key) or self._component_backoff.is_active(key):
             job.skip(_MODE_GROUPS)
             return None
         if job.silent_error is not None:
@@ -1053,6 +1199,8 @@ class MeltemModbusClient:
             job.attempted_groups.update(_MODE_GROUPS)
             if isinstance(err, NO_ANSWER_ERRORS):
                 job.silent_error = err
+            elif isinstance(err, AcknowledgeError):
+                self._component_backoff.mark_failure(key)
             elif isinstance(err, ModbusExceptionError):
                 self._mode_backoff.mark_failure(key)
             job.record_error(_MODE_GROUPS, err)
@@ -1072,6 +1220,7 @@ class MeltemModbusClient:
             return None
 
         self._mode_backoff.clear(key)
+        self._component_backoff.clear(key)
         job.unit_success_groups.update(_MODE_GROUPS)
         return ModeRead(
             mode=int(status.mode),
@@ -1216,6 +1365,8 @@ def _due_reads(due: dict[str, _FieldRead]) -> dict[str, tuple[str, ...]]:
 def _coerce_field_value(name: str, value: Any) -> Any:
     """Convert one validated register value to the type ``RoomState`` stores."""
 
+    if name == "rf_last_seen_age_seconds":
+        return None if value == 0xFFFF else value
     if name == "device_fault":
         return None if value == 0xFFFF else bool(value)
     if name == "value_error_status":

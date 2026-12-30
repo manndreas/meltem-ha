@@ -16,6 +16,7 @@ from modbus_connection import AcknowledgeError, ModbusError, ModbusExceptionErro
 
 from .coercion import is_strict_int
 from .const import (
+    READ_ONLY_DIAGNOSTIC_TAG_IDS,
     SCHEDULE_COMMAND_ADD,
     SCHEDULE_COMMAND_DELETE,
     SCHEDULE_COMMAND_DELETE_ALL,
@@ -62,6 +63,7 @@ __all__ = [
     "async_delete_schedule_point",
     "async_edit_schedule_point",
     "async_read_device_setting",
+    "async_read_diagnostic_tag",
     "async_read_schedule",
     "async_read_schedule_slot",
     "async_write_device_setting",
@@ -172,6 +174,51 @@ async def async_read_device_setting(
     return decoded
 
 
+async def async_read_diagnostic_tag(
+    device: MeltemRoomDevice,
+    policy: TransportPolicy,
+    unit: ModbusUnit,
+    room: RoomConfig,
+    tag_id: int,
+) -> int:
+    """Read one read-only diagnostic tag (``40911`` -> ``40901..40902``) as ``0..65535``."""
+
+    if not is_strict_int(tag_id) or tag_id not in READ_ONLY_DIAGNOSTIC_TAG_IDS:
+        raise MeltemModbusError(f"Forbidden or unknown diagnostic tag ID: {tag_id!r}")
+    description = f"reading diagnostic tag {tag_id} for room {room.key}"
+    try:
+        with policy.selector_writes():
+            await device.async_select_diagnostic_tag_read(tag_id)
+        await policy.async_sleep(TAG_READ_SETTLE_SECONDS)
+    except ModbusError as err:
+        raise _translate_setting_error(err, unit, description) from err
+
+    for attempt in range(2):
+        if attempt > 0:
+            try:
+                await policy.async_sleep(TAG_READ_RETRY_SETTLE_SECONDS)
+            except ModbusError as err:
+                raise _translate_setting_error(err, unit, description) from err
+        try:
+            raw = await device.async_read_tag_value()
+        except AcknowledgeError as err:
+            if attempt == 0:
+                continue
+            raise _translate_setting_error(err, unit, description) from err
+        except ModbusError as err:
+            raise _translate_setting_error(err, unit, description) from err
+
+        if raw is None or not 0 <= raw <= 0xFFFF:
+            if attempt == 0:
+                continue
+            raise MeltemModbusError(
+                f"Diagnostic tag {tag_id} returned invalid value {raw!r} for room {room.key}"
+            )
+        return int(raw)
+
+    raise AssertionError("Unreachable diagnostic tag read retry loop exit")  # pragma: no cover
+
+
 async def _write_staged_tag_registers(
     device: MeltemRoomDevice,
     unit: ModbusUnit,
@@ -267,10 +314,10 @@ async def async_write_device_setting(
     write_status, status_error = await _poll_tag_write_status(device, policy, unit, room, spec)
 
     if write_status == TAG_WRITE_STATUS_SUCCESS:
-        readback_raw, _decoded = await _read_tag_raw_and_decode(
+        readback_raw, decoded = await _read_tag_raw_and_decode(
             device, policy, unit, room, spec, expected_raw=expected_raw
         )
-        if readback_raw != expected_raw:
+        if readback_raw != expected_raw and not (spec.domain == "switch" and decoded is normalized):
             raise MeltemModbusError(
                 f"Device setting tag {spec.tag_id} ({spec.key}) readback mismatch for room "
                 f"{room.key}: expected raw {expected_raw}, got {readback_raw}"
@@ -289,7 +336,9 @@ async def async_write_device_setting(
         except MeltemModbusError:
             pass
         else:
-            if isinstance(status_error, MeltemSettingBusyError) and readback_raw == expected_raw:
+            if isinstance(status_error, MeltemSettingBusyError) and (
+                readback_raw == expected_raw or (spec.domain == "switch" and decoded is normalized)
+            ):
                 staged_tag_ids.pop(room.slave, None)
                 return decoded
 

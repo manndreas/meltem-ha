@@ -23,6 +23,7 @@ from .const import (
     OPERATION_MODE_AUTOMATIC,
     OPERATION_MODE_CO2_CONTROL,
     OPERATION_MODE_HUMIDITY_CONTROL,
+    PRODUCT_ID_GATEWAY_BRDG,
     READ_FAILURE_THRESHOLD,
     READ_GROUP_ENTITY_KEYS,
     LevelWriteFallback,
@@ -39,6 +40,8 @@ __all__ = [
     "EMPTY_ROOM_STATE",
     "CoordinatorClient",
     "DeviceSettingValue",
+    "GatewayClockStatus",
+    "GatewayIdentityInfo",
     "GatewayRfStatistics",
     "MeltemIntegrationConfigEntry",
     "MeltemRuntimeData",
@@ -84,6 +87,34 @@ class ScheduleSwitchPoint:
 
 
 @dataclass(slots=True, frozen=True)
+class GatewayIdentityInfo:
+    """Hardware and firmware identity registers reported by the gateway."""
+
+    product_id: int | None = None
+    software_version: int | None = None
+    oem_number: int | None = None
+    software_build_date: str | None = None
+    product_name: str | None = None
+
+    @property
+    def is_meltem_gateway(self) -> bool:
+        """Return whether the reported product ID matches the Meltem M-WRG-GW bridge."""
+
+        return self.product_id == PRODUCT_ID_GATEWAY_BRDG
+
+
+@dataclass(slots=True, frozen=True)
+class GatewayClockStatus:
+    """Live clock, uptime, DST mode, and timezone offset read from the gateway."""
+
+    utc_timestamp: int | None
+    local_timestamp: int | None
+    uptime_seconds: int | None
+    dst_type: int
+    tz_offset_minutes: int
+
+
+@dataclass(slots=True, frozen=True)
 class GatewayRfStatistics:
     """Gateway RF message buckets and load percentages."""
 
@@ -101,6 +132,7 @@ class UnitProbeResult:
     preview: str | None
     product_id: int | None = None
     app_setup_code: str | None = None
+    is_ghost_node: bool = False
 
 
 @dataclass(slots=True, frozen=True)

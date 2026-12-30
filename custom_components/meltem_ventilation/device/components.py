@@ -11,7 +11,14 @@ from functools import partial
 
 from modbus_connection.model import Component, float32, integer, raw_register, uint32
 
+from ..coercion import is_strict_int
 from ..const import (
+    ALLOWED_GATEWAY_DST_TYPES,
+    GATEWAY_SOFT_RESET_CODE,
+    MAX_GATEWAY_TZ_OFFSET_MINUTES,
+    MAX_UNIT_SLAVE,
+    MIN_GATEWAY_TZ_OFFSET_MINUTES,
+    MIN_UNIT_SLAVE,
     REGISTER_APPLY,
     REGISTER_CO2_EXTRACT_AIR,
     REGISTER_CO2_MAX_LEVEL,
@@ -27,11 +34,27 @@ from ..const import (
     REGISTER_EXTRACT_MODE_STATUS,
     REGISTER_FILTER_CHANGE_DUE,
     REGISTER_FROST_PROTECTION_ACTIVE,
+    REGISTER_GATEWAY_BINDING_COMMAND,
+    REGISTER_GATEWAY_BINDING_PRODUCT_ID,
+    REGISTER_GATEWAY_BINDING_SERIAL,
+    REGISTER_GATEWAY_CREATE_NODE,
+    REGISTER_GATEWAY_DST_TYPE,
+    REGISTER_GATEWAY_LOCAL_CLOCK,
     REGISTER_GATEWAY_MAC_START,
+    REGISTER_GATEWAY_OEM_NUMBER,
+    REGISTER_GATEWAY_PRODUCT_ID,
+    REGISTER_GATEWAY_PRODUCT_NAME,
+    REGISTER_GATEWAY_REMOVE_NODE,
     REGISTER_GATEWAY_RF_LOAD_CURRENT_HOUR,
     REGISTER_GATEWAY_RF_LOAD_PREVIOUS_HOUR,
     REGISTER_GATEWAY_RF_MESSAGES_CURRENT_HOUR,
     REGISTER_GATEWAY_RF_MESSAGES_PREVIOUS_HOUR,
+    REGISTER_GATEWAY_SOFT_RESET,
+    REGISTER_GATEWAY_SOFTWARE_BUILD_DATE,
+    REGISTER_GATEWAY_SOFTWARE_VERSION,
+    REGISTER_GATEWAY_TZ_OFFSET,
+    REGISTER_GATEWAY_UPTIME,
+    REGISTER_GATEWAY_UTC_CLOCK,
     REGISTER_HUMIDITY_EXTRACT_AIR,
     REGISTER_HUMIDITY_MAX_LEVEL,
     REGISTER_HUMIDITY_MIN_LEVEL,
@@ -78,8 +101,13 @@ __all__ = [
     "Command",
     "ControlSettings",
     "ExtractAirQuality",
+    "GatewayBinding",
+    "GatewayClockStatusBlock",
+    "GatewayIdentity",
     "GatewayMac",
     "GatewayRfStatisticsBlock",
+    "GatewaySoftReset",
+    "GatewayTimeSettings",
     "ModeBlock",
     "ModeStatus",
     "Register",
@@ -94,11 +122,44 @@ __all__ = [
     "Temperatures",
     "Uint32Register",
     "WritableRegister",
+    "WritableSignedRegister",
 ]
 
 # The gateway sends 32-bit values low word first.
 _float32 = partial(float32, word_order="little")
 _uint32 = partial(uint32, word_order="little")
+
+
+def _validate_dst_type(value: object) -> int:
+    if not is_strict_int(value) or value not in ALLOWED_GATEWAY_DST_TYPES:
+        raise ValueError(f"Unsupported gateway DST type: {value!r}")
+    return value
+
+
+def _validate_tz_offset(value: object) -> int:
+    if not is_strict_int(value) or not (
+        MIN_GATEWAY_TZ_OFFSET_MINUTES <= value <= MAX_GATEWAY_TZ_OFFSET_MINUTES
+    ):
+        raise ValueError(
+            f"Gateway timezone offset must be between {MIN_GATEWAY_TZ_OFFSET_MINUTES} and "
+            f"{MAX_GATEWAY_TZ_OFFSET_MINUTES} minutes, got {value!r}"
+        )
+    return value
+
+
+def _validate_soft_reset_code(value: object) -> int:
+    if not is_strict_int(value) or value != GATEWAY_SOFT_RESET_CODE:
+        raise ValueError("Only the gateway soft-reboot code is permitted")
+    return value
+
+
+def _validate_unit_slave(value: object) -> int:
+    if not is_strict_int(value) or not MIN_UNIT_SLAVE <= value <= MAX_UNIT_SLAVE:
+        raise ValueError(
+            f"Gateway unit address must be between {MIN_UNIT_SLAVE} and {MAX_UNIT_SLAVE}, "
+            f"got {value!r}"
+        )
+    return value
 
 
 class Register(Component):
@@ -131,6 +192,87 @@ class WritableRegister(Component):
     register_ranges = ((0, 0),)
 
     value = raw_register(0, writable=True)
+
+
+class WritableSignedRegister(Component):
+    """One signed 16-bit holding register supporting single-register reads and writes."""
+
+    register_ranges = ((0, 0),)
+
+    value = integer(0, signed=True, writable=True)
+
+
+class GatewayIdentity(Component):
+    """Gateway product ID, firmware version, OEM number, build date, and product name."""
+
+    register_ranges = (
+        (REGISTER_GATEWAY_PRODUCT_ID, REGISTER_GATEWAY_OEM_NUMBER),
+        (REGISTER_GATEWAY_SOFTWARE_BUILD_DATE, REGISTER_GATEWAY_SOFTWARE_BUILD_DATE + 1),
+        (REGISTER_GATEWAY_PRODUCT_NAME, REGISTER_GATEWAY_PRODUCT_NAME + 9),
+    )
+
+    product_id = _uint32(REGISTER_GATEWAY_PRODUCT_ID)
+    software_version = raw_register(REGISTER_GATEWAY_SOFTWARE_VERSION)
+    oem_number = raw_register(REGISTER_GATEWAY_OEM_NUMBER)
+    software_build_date = _uint32(REGISTER_GATEWAY_SOFTWARE_BUILD_DATE)
+    name_0 = raw_register(REGISTER_GATEWAY_PRODUCT_NAME)
+    name_1 = raw_register(REGISTER_GATEWAY_PRODUCT_NAME + 1)
+    name_2 = raw_register(REGISTER_GATEWAY_PRODUCT_NAME + 2)
+    name_3 = raw_register(REGISTER_GATEWAY_PRODUCT_NAME + 3)
+    name_4 = raw_register(REGISTER_GATEWAY_PRODUCT_NAME + 4)
+    name_5 = raw_register(REGISTER_GATEWAY_PRODUCT_NAME + 5)
+    name_6 = raw_register(REGISTER_GATEWAY_PRODUCT_NAME + 6)
+    name_7 = raw_register(REGISTER_GATEWAY_PRODUCT_NAME + 7)
+    name_8 = raw_register(REGISTER_GATEWAY_PRODUCT_NAME + 8)
+    name_9 = raw_register(REGISTER_GATEWAY_PRODUCT_NAME + 9)
+
+
+class GatewayClockStatusBlock(Component):
+    """Contiguous gateway UTC/local clock, uptime, DST mode, and signed TZ offset block."""
+
+    register_ranges = ((REGISTER_GATEWAY_UTC_CLOCK, REGISTER_GATEWAY_TZ_OFFSET),)
+
+    utc_clock = _uint32(REGISTER_GATEWAY_UTC_CLOCK)
+    local_clock = _uint32(REGISTER_GATEWAY_LOCAL_CLOCK)
+    uptime = _uint32(REGISTER_GATEWAY_UPTIME)
+    dst_type = raw_register(REGISTER_GATEWAY_DST_TYPE)
+    tz_offset_minutes = integer(REGISTER_GATEWAY_TZ_OFFSET, signed=True)
+
+
+class GatewayTimeSettings(Component):
+    """Writable gateway DST type (``41021``) and signed timezone offset (``41022``)."""
+
+    register_ranges = ((REGISTER_GATEWAY_DST_TYPE, REGISTER_GATEWAY_TZ_OFFSET),)
+
+    dst_type = raw_register(REGISTER_GATEWAY_DST_TYPE, writable=_validate_dst_type)
+    tz_offset_minutes = integer(
+        REGISTER_GATEWAY_TZ_OFFSET, signed=True, writable=_validate_tz_offset
+    )
+
+
+class GatewayBinding(Component):
+    """Write-only gateway RF node binding and node-management registers."""
+
+    register_ranges = (
+        (REGISTER_GATEWAY_BINDING_PRODUCT_ID, REGISTER_GATEWAY_CREATE_NODE),
+        (REGISTER_GATEWAY_REMOVE_NODE, REGISTER_GATEWAY_REMOVE_NODE),
+    )
+
+    product_id_low = raw_register(REGISTER_GATEWAY_BINDING_PRODUCT_ID, writable=True)
+    product_id_high = raw_register(REGISTER_GATEWAY_BINDING_PRODUCT_ID + 1, writable=True)
+    serial_low = raw_register(REGISTER_GATEWAY_BINDING_SERIAL, writable=True)
+    serial_high = raw_register(REGISTER_GATEWAY_BINDING_SERIAL + 1, writable=True)
+    binding_command = raw_register(REGISTER_GATEWAY_BINDING_COMMAND, writable=True)
+    create_node = raw_register(REGISTER_GATEWAY_CREATE_NODE, writable=_validate_unit_slave)
+    remove_node = raw_register(REGISTER_GATEWAY_REMOVE_NODE, writable=_validate_unit_slave)
+
+
+class GatewaySoftReset(Component):
+    """Write-only gateway soft-reboot trigger (``41107``); factory reset is hard-blocked."""
+
+    register_ranges = ((REGISTER_GATEWAY_SOFT_RESET, REGISTER_GATEWAY_SOFT_RESET),)
+
+    reset_code = raw_register(REGISTER_GATEWAY_SOFT_RESET, writable=_validate_soft_reset_code)
 
 
 class GatewayMac(Component):

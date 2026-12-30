@@ -433,7 +433,12 @@ async def _probe_read[T](
         await async_sleep(TRANSPORT_READ_RECOVERY_SECONDS)
 
 
-def _build_probe_result(values: Mapping[str, int], app_setup_code: str | None) -> UnitProbeResult:
+def _build_probe_result(
+    values: Mapping[str, int],
+    app_setup_code: str | None,
+    *,
+    is_ghost_node: bool = False,
+) -> UnitProbeResult:
     """Infer the sensor capability suffix and format the setup preview from probed values."""
 
     detected = {key for key in PLAUSIBLE_RANGES if is_plausible(key, values.get(key))}
@@ -453,6 +458,7 @@ def _build_probe_result(values: Mapping[str, int], app_setup_code: str | None) -
         preview=" | ".join(preview_parts),
         product_id=product_id,
         app_setup_code=app_setup_code,
+        is_ghost_node=is_ghost_node,
     )
 
 
@@ -492,12 +498,15 @@ async def detect_slave_details(unit: ModbusUnit) -> UnitProbeResult:
             values[name] = int(component.value)
 
     app_setup_code = None
+    is_ghost_node = False
     if not silent:
-        _, app_setup_code = await _probe_read(
+        app_outcome, app_setup_code = await _probe_read(
             unit, probe.async_read_app_setup_code, answered=answered
         )
+        if app_outcome is _ProbeOutcome.VALUE and probe.app_setup_code.value == 0:
+            is_ghost_node = True
 
-    return _build_probe_result(values, app_setup_code)
+    return _build_probe_result(values, app_setup_code, is_ghost_node=is_ghost_node)
 
 
 # ---------------------------------------------------------------------------

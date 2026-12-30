@@ -37,10 +37,10 @@ from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusErro
 
 
 class TestCatalogIntegrity:
-    def test_exact_thirty_tag_allowlist_and_uniqueness(self) -> None:
-        assert len(DEVICE_SETTING_SPECS) == 30
-        assert len(DEVICE_SETTINGS_BY_KEY) == 30
-        assert len(DEVICE_SETTINGS_BY_TAG_ID) == 30
+    def test_exact_thirty_three_tag_allowlist_and_uniqueness(self) -> None:
+        assert len(DEVICE_SETTING_SPECS) == 33
+        assert len(DEVICE_SETTINGS_BY_KEY) == 33
+        assert len(DEVICE_SETTINGS_BY_TAG_ID) == 33
         assert frozenset(DEVICE_SETTINGS_BY_TAG_ID) == ALLOWED_USER_TAG_IDS
         assert TIER1_DEVICE_SETTING_TAG_IDS == frozenset({11, 12, 13, 14, 15})
         assert TIER1_DEVICE_SETTING_KEYS == (
@@ -57,13 +57,13 @@ class TestCatalogIntegrity:
     @pytest.mark.parametrize(
         ("profile", "expected_total", "expected_numbers", "expected_switches"),
         [
-            ("s_plain", 20, 18, 2),
-            ("s_f", 23, 21, 2),
-            ("s_fc", 23, 21, 2),
-            ("ii_plain", 23, 21, 2),
-            ("ii_f", 26, 24, 2),
-            ("ii_fc", 26, 24, 2),
-            ("ii_fc_voc", 30, 27, 3),
+            ("s_plain", 21, 18, 3),
+            ("s_f", 24, 21, 3),
+            ("s_fc", 24, 21, 3),
+            ("ii_plain", 26, 23, 3),
+            ("ii_f", 29, 26, 3),
+            ("ii_fc", 29, 26, 3),
+            ("ii_fc_voc", 33, 29, 4),
         ],
     )
     def test_per_profile_setting_counts(
@@ -81,11 +81,11 @@ class TestCatalogIntegrity:
     def test_profile_gates_match_hardware_capabilities(self) -> None:
         for tag_id in (65, 81, 82):
             assert DEVICE_SETTINGS_BY_TAG_ID[tag_id].profiles == HUMIDITY_PROFILES
-        for tag_id in (44, 45, 58):
+        for tag_id in (44, 45, 58, 122, 132):
             assert DEVICE_SETTINGS_BY_TAG_ID[tag_id].profiles == II_PROFILES
         for tag_id in (151, 152, 153, 154):
             assert DEVICE_SETTINGS_BY_TAG_ID[tag_id].profiles == VOC_PROFILES
-        gated = {44, 45, 58, 65, 81, 82, 151, 152, 153, 154}
+        gated = {44, 45, 58, 65, 81, 82, 122, 132, 151, 152, 153, 154}
         for tag_id in ALLOWED_USER_TAG_IDS - gated:
             assert DEVICE_SETTINGS_BY_TAG_ID[tag_id].profiles == ALL_PROFILES
 
@@ -112,7 +112,8 @@ class TestCatalogIntegrity:
 class TestAllowlistAndProfileGating:
     def test_all_forbidden_and_out_of_range_tags_are_rejected(self) -> None:
         forbidden: set[int] = (set(range(256)) - ALLOWED_USER_TAG_IDS) | {60110, 0xFFFF, -1}
-        assert len(forbidden) == 229
+        assert len(forbidden) == 226
+        assert 33 in forbidden
         for tag_id in sorted(forbidden):
             with pytest.raises(MeltemModbusError, match="Forbidden or unknown"):
                 get_device_setting_by_tag_id(tag_id)
@@ -123,7 +124,7 @@ class TestAllowlistAndProfileGating:
             get_device_setting_by_tag_id(bad_tag)
 
     def test_profile_gated_tags_raise_on_incompatible_profiles(self) -> None:
-        for tag_id in (44, 45, 58, 65, 81, 82, 151, 152, 153, 154):
+        for tag_id in (44, 45, 58, 65, 81, 82, 122, 132, 151, 152, 153, 154):
             spec = DEVICE_SETTINGS_BY_TAG_ID[tag_id]
             for profile in MODEL_PROFILES:
                 if profile in spec.profiles:
@@ -262,6 +263,38 @@ class TestEncodingAndDecoding:
         for bad_value in (True, False, math.nan, math.inf, -math.inf):
             with pytest.raises(MeltemModbusError, match="finite numeric"):
                 encode_device_setting_value(num_spec, bad_value, profile="ii_plain")
+
+    def test_keypad_enabled_and_led_on_time_tags(self) -> None:
+        keypad = DEVICE_SETTINGS_BY_TAG_ID[19]
+        assert keypad.key == "keypad_enabled"
+        assert keypad.group == "keypad"
+        assert keypad.domain == "switch"
+        assert keypad.profiles == ALL_PROFILES
+        assert keypad.raw_true == 2
+        assert encode_device_setting_value(keypad, True, profile="ii_plain") == (2, True)
+        assert encode_device_setting_value(keypad, False, profile="ii_plain") == (0, False)
+        assert encode_device_setting_value(keypad, True, profile="s_plain") == (2, True)
+        assert decode_device_setting_raw(keypad, 0) is False
+        assert decode_device_setting_raw(keypad, 1) is True
+        assert decode_device_setting_raw(keypad, 2) is True
+        assert decode_device_setting_raw(keypad, 3) is True
+        with pytest.raises(MeltemModbusError, match="Implausible raw value"):
+            decode_device_setting_raw(keypad, 4)
+
+        for tag_id, key in ((122, "mode_led_on_time"), (132, "status_led_on_time")):
+            spec = DEVICE_SETTINGS_BY_TAG_ID[tag_id]
+            assert spec.key == key
+            assert spec.group == "standby"
+            assert spec.domain == "number"
+            assert spec.unit == "s"
+            assert spec.profiles == II_PROFILES
+            assert spec.default == 10
+            assert encode_device_setting_value(spec, 0, profile="ii_plain") == (0, 0)
+            assert encode_device_setting_value(spec, 15, profile="ii_plain") == (15, 15)
+            assert encode_device_setting_value(spec, 200, profile="ii_plain") == (180, 180)
+            assert decode_device_setting_raw(spec, 180) == 180
+            with pytest.raises(MeltemModbusError, match="Implausible raw value"):
+                decode_device_setting_raw(spec, 181)
 
     def test_temperature_program_bounds_validation(self) -> None:
         validate_temperature_program_bounds(None, None)

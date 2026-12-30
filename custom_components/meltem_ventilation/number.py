@@ -142,6 +142,7 @@ _DEVICE_SETTING_UNIT_CLASS: Final[
         "m³/h": (UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR, None),
         "°C": (UnitOfTemperature.CELSIUS, None),
         "min": (UnitOfTime.MINUTES, NumberDeviceClass.DURATION),
+        "s": (UnitOfTime.SECONDS, NumberDeviceClass.DURATION),
         "ppm": (
             UnitOfRatio.PARTS_PER_MILLION,
             NumberDeviceClass.VOLATILE_ORGANIC_COMPOUNDS_PARTS,
