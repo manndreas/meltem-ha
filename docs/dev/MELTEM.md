@@ -42,9 +42,9 @@ low-word-first (`word_order="little"`).
 
 | Scope / Family | Registers | Access | Format & Meaning |
 | --- | --- | --- | --- |
-| **Gateway identity & clock** (`slave 1`) | `41012..41014`, `41015..41016`, `41019..41020` | R | MAC (`3×u16`), UTC epoch (`u32`, `0`/`0xFFFFFFFF` unset), uptime seconds (`u32`). **Never read/write `41030..41098`** (cloud credential/URL). |
-| **Gateway RF & discovery** (`slave 1`) | `42100..42105`, `43901`, `43902..43917` | R | RF messages (`u16` current/prev hr), RF load % (`f32` current/prev hr), paired node count, ordered slave addresses. |
-| **Unit identity & RF health** | `40000..40004`, `40011`, `40021`, `40100..40104`, `40109` | R | App setup code (`u32`), product ID (`u32`, `116852` `M-WRG-II`), software version, product name, bridge RF age (`s`, `> 600` stale), RF comm-loss (`1` after `1800 s`), fault/value-error flags, RSSI (`i16`). |
+| **Gateway identity, clock & reset** (`slave 1`) | `40002..40005`, `40009..40020`, `41012..41022`, `41101`, `41107` (W) | R / R-W / W | Product ID (`0x0001C848` `BRDG-02EM23`), sw (`65332`), OEM (`0x006B`), build date (`u32`), product name (ASCII), MAC (`3×u16`), UTC/local epoch (`u32`, R-only `0x02` on write), uptime (`u32`), DST (`41021` R/W `0`/`4`), TZ offset (`41022` `i16` R/W min), soft reboot (`41107 = 12345` only; `56789` factory reset permanently forbidden). **Never read/write `41030..41098`** (cloud credential/URL). |
+| **Gateway RF, discovery & pairing** (`slave 1`) | `42100..42105`, `43000..43005`, `43399` (W), `43900..43917` | R / W | RF messages & load %, local binding registers (`43000..43003` product ID / serial, `43004` command `0x00C8`/`0x0003`/`0x0004`, `43005` `CREATE_NODE`, `43399` `REMOVE_NODE`, `43900` live status), paired node count, ordered slave addresses. |
+| **Unit identity & RF health** | `40000..40004`, `40009..40010`, `40011`, `40021`, `40100..40104`, `40109..40110` | R | App setup code (`u32`, `0` on unbound ghost slots), product ID (`u32`, `116852` `M-WRG-II`), software version, build date (`u32`), product name, received product ID (`40021`), bridge RF age (`s`, `> 600` stale), RF comm-loss (`1` after `1800 s`), fault/value-error flags, RSSI (`i16`), bound status (`40110`). |
 | **Tag protocol (`409xx`)** | `40911` (W), `40901..40902` (R), `40949..40952` (W), `40954` (R) | W / R | Persistent NVM settings (30 allowlisted user tags, [ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync)): write `40911 = tag` → wait `0.30 s` → read `40901..40902` (`u32`, cold `0x05`); write `[tag, 0, lo, hi]` to `40949..40952` → wait `0.50 s` → expect `40954 == 2` (cold `0x05`) + readback. |
 | **Sensors, airflow & counters** | `41000..41013`, `41016..41018`, `41020..41021`, `41027`, `41030..41033` | R | Temperatures (`41000`/`41004` swapped on gateway), RH/CO₂/VOC (split reads on `-F`/`-FC`), error/filter/frost flags, extract & supply airflow (`m³/h`), filter days, device & fan hours (`u32`). |
 | **Mode status & scheduler state** | `41100..41102`, `41103..41105`, `41106` | R | Active mode/supply/extract (`41100..41102`), temporary override (`41103..41105`), and scheduler state `41106`: **`0`** = off/empty, **`1`** = active, **`2`** = temporary manual override while armed, **`3`** = saved-in-NVM but disabled after `41126 = 3` (`time_program_active = state in {1, 2, 4}`). |
@@ -1743,6 +1743,51 @@ units on Modbus slaves `2..7`:
   - `DELETE` slot `0` confirmed dense slot auto-compaction.
   - `DELETEALL` (`49000 = 3`) emptied the schedule and returned `41106` to `0`,
     and the unit was cleanly restored to baseline.
+
+### Local pairing, gateway timezone, soft-reboot & extra tags on 2026-12-30
+
+Additional live hardware verification on `2026-12-30` against the same USB
+`M-WRG-GW` (`BRDG-02EM23`, `sw 65332`, build `2023-10-18`, OEM `0x006B`) and
+six `M-WRG-II` units established full local commissioning and gateway-control
+capabilities over USB Modbus RTU
+([sanitized trace](measurements/2026-12-30/offline-commissioning-live-tests.txt)):
+
+- **Local binding & unbinding (`43000..43005`, `43399`, `43900`):**
+  - `43000..43003` (`BINDING_PRODUCT_ID`, `BINDING_PRODUCT_SERIAL`) accept both
+    `FC 0x06` and `FC 0x10`; `43005` (`CREATE_NODE`) validates `43000..43001`
+    first (setting `43900 = 201` on `0`) and accepts both `0x0001C874`
+    (`M-WRG-II`) and `0x0001C853` (`M-WRG-S`), immediately creating an unbound
+    virtual node (`43900 = 5`, `40000..40001 = 0`).
+  - Live unbind (`43399 = 2`) removed slave `2` cleanly (`43901: 6 -> 5`,
+    slaves `3..7` unaffected). After a ~10 s power cycle of unit `2`, local
+    P2P re-bind (`43004 = (2 << 8) | 0x0004`) completed in **`1.0 s`**
+    (`43900 = 2`, `40110 = 2 NEW_BOUND`) while all other five units stayed
+    powered on. `40021` (`RECEIVED_PRODUCT_ID`) and `40004` (`sw 2326`)
+    populated by `4.1 s`, first RSSI beacon (`-34 dBm`) arrived at `43.0 s`,
+    and full airflow/mode/status telemetry warmed up by `~60–75 s`. NVM unit
+    settings (`Tag 12`, `Tag 13`) survived untouched, post-bind cleanup
+    (`43004 = 0x00C8`, `43000..43003 = 0`) reset `43900 -> 0` without affecting
+    slave `2`, and the official Meltem app continued working with unit `2`
+    without re-provisioning.
+- **Gateway clock & timezone (`41015..41022`):**
+  - `41015..41016` (`UTC_TIME`) is **read-only (`0x02`)** over USB on
+    `BRDG-02EM23` (populated by Ethernet NTP within `~14 s` after reboot; reads
+    `0` prior to NTP sync).
+  - `41021` (`DAYLIGHT_SAVING_TYPE`, verified `0` and `4`) and `41022`
+    (`TIMEZONE_OFFSET`, verified `0` and `60`) are writable via `FC 0x06`,
+    immediately update `41017..41018` (`LOCAL_TIME`), and persist in flash.
+- **Gateway soft-reboot (`41107 = 12345`):**
+  - `FC 0x06` `41107 = 12345` returned ACK in `0.02 s`, re-enumerated USB and
+    recovered in **`3.0 s`** (`uptime: 20926 s -> 1 s`), and preserved all six
+    bound nodes (including the freshly locally-bound slave `2`) plus `DST`/`TZ`
+    in flash. `56789` (`FACTORY_RESET`) was not exercised and stays forbidden.
+- **Extra comfort & diagnostic tags (slave `4`, `41016 = 0`):**
+  - `Tag 19` (`keypad_enabled`, `2 -> 0 -> 2`), `Tag 122` (`mode_led_on_time`,
+    `10 -> 15 -> 10`), and `Tag 132` (`status_led_on_time`, `10 -> 15 -> 10`)
+    all wrote, read back, and restored cleanly with `40954 = 2`.
+  - Read-only `Tag 33` (`available_internal_sensors`) returned `8` (`0b1000`)
+    on `ii_plain`; `40009..40010` (`SOFTWARE_BUILD_DATE`) decoded to
+    `2021-07-15` (`fw 2326`) and `2022-12-07` (`fw 2584`).
 
 ## Unit and link lifecycle
 
