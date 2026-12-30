@@ -611,3 +611,55 @@ async def test_new_units_repair_flow_aborts_if_entry_disappears_during_discovery
         assert new_units_issue(hass, entry) is None
     else:
         assert new_units_issue(hass, entry) is not None
+
+
+async def test_new_units_repair_flow_filters_ghost_nodes_and_active_pairing(
+    hass: HomeAssistant, entry: MockConfigEntry, repairs: RepairsFlowManager
+) -> None:
+    tracker = NewUnitIssue(hass, entry.entry_id)
+    tracker.update([2, 4], configured=[2])
+    coordinator = _attach_loaded_coordinator(
+        hass,
+        entry,
+        slaves=[2, 4],
+        probes={4: UnitProbeResult("plain", "ID 4", is_ghost_node=True)},
+        new_unit_issue=tracker,
+    )
+    issue_id = new_units_issue_id(entry.entry_id)
+
+    aborted = await repairs.async_init(DOMAIN, context={"issue_id": issue_id})
+    assert aborted.get("type") is FlowResultType.ABORT
+    assert aborted.get("reason") == "no_new_units"
+    assert new_units_issue(hass, entry) is None
+    assert _reported_units(tracker) == ()
+    assert len(entry.subentries) == 1
+
+    # Active pairing slave excluded by coordinator.update_new_unit_issue also aborts cleanly.
+    tracker.update([2, 3], configured=[2])
+    coordinator.update_new_unit_issue = lambda reported, configured: tracker.update(
+        reported, (*configured, 3)
+    )
+    coordinator.async_discover_gateway_units.return_value = [2, 3]
+    aborted2 = await repairs.async_init(DOMAIN, context={"issue_id": issue_id})
+    assert aborted2.get("type") is FlowResultType.ABORT
+    assert aborted2.get("reason") == "no_new_units"
+    assert new_units_issue(hass, entry) is None
+
+
+async def test_new_units_repair_flow_aborts_if_entry_disappears_during_probing(
+    hass: HomeAssistant, entry: MockConfigEntry, repairs: RepairsFlowManager
+) -> None:
+    tracker = NewUnitIssue(hass, entry.entry_id)
+    tracker.update([2, 3], configured=[2])
+    coordinator = _attach_loaded_coordinator(hass, entry, slaves=[2, 3], new_unit_issue=tracker)
+
+    async def _probe_and_unload(_slave: int) -> UnitProbeResult:
+        entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
+        return UnitProbeResult("plain", "ID 3")
+
+    coordinator.async_probe_slave_details.side_effect = _probe_and_unload
+    aborted = await repairs.async_init(
+        DOMAIN, context={"issue_id": new_units_issue_id(entry.entry_id)}
+    )
+    assert aborted.get("type") is FlowResultType.ABORT
+    assert aborted.get("reason") == "entry_not_loaded"

@@ -48,9 +48,13 @@ from ..const import (
     DEFAULT_SCAN_SLAVE_END,
     DEFAULT_SCAN_SLAVE_START,
     DOMAIN,
+    GATEWAY_CLOCK_REFRESH_SECONDS,
+    GATEWAY_CLOCK_RETRY_SECONDS,
+    II_PROFILES,
     MAX_UNIT_SLAVE,
     MIN_UNIT_SLAVE,
     MODEL_PROFILE_LABELS,
+    S_PROFILES,
     Direction,
     LevelSource,
     LevelWriteFallback,
@@ -201,6 +205,9 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         self._gateway_identity: GatewayIdentityInfo | None = None
         self._gateway_clock_status: GatewayClockStatus | None = None
         self._gateway_clock_read_at_utc: datetime | None = None
+        self._next_gateway_clock_refresh_at: float = (
+            self._monotonic_now() + GATEWAY_CLOCK_REFRESH_SECONDS
+        )
         self._last_empty_liveness_at: float | None = None
         self._unbound_slaves: set[int] = set()
         self._under_ventilation = UnderVentilationTracker()
@@ -257,6 +264,10 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             on_external_input_value=self._confirm_external_input_value,
             pause_during_pairing=lambda: self.pairing.is_binding,
             reserved_slave_getter=lambda: self.pairing.active_or_pending_slave,
+            is_room_unbound=lambda room_key: (
+                (room := self._rooms_by_key.get(room_key)) is not None
+                and self.is_slave_unbound(room.slave)
+            ),
         )
         self.optional_gateway_reads: Mapping[str, OptionalGatewayRead[Any]] = (
             self._optional_reads.gateway_reads
@@ -680,9 +691,14 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         """Return the UTC timestamp when ``gateway_clock_status`` was last sampled."""
         return self._gateway_clock_read_at_utc
 
+    def _schedule_gateway_clock_refresh(self, *, retry: bool) -> None:
+        delay = GATEWAY_CLOCK_RETRY_SECONDS if retry else GATEWAY_CLOCK_REFRESH_SECONDS
+        self._next_gateway_clock_refresh_at = self._monotonic_now() + delay
+
     def _store_gateway_clock_status(self, status: GatewayClockStatus) -> None:
         self._gateway_clock_status = status
         self._gateway_clock_read_at_utc = dt_util.utcnow()
+        self._schedule_gateway_clock_refresh(retry=status.utc_timestamp is None)
 
     def is_slave_unbound(self, slave: int) -> bool:
         """Return whether ``slave`` was unbound on the gateway while kept in HA."""
@@ -693,13 +709,21 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         async with self._gateway_lock:
             identity = await self.client.async_read_gateway_identity()
         self._gateway_identity = identity
+        self._notify_frontend_diagnostics()
         return identity
 
     async def async_read_gateway_clock_status(self) -> GatewayClockStatus:
         """Read and cache the gateway's clock/timezone block under the shared gateway lock."""
-        async with self._gateway_lock:
-            status = await self.client.async_read_gateway_clock_status()
+        try:
+            async with self._gateway_lock:
+                status = await self.client.async_read_gateway_clock_status()
+        except MeltemModbusError:
+            self._schedule_gateway_clock_refresh(retry=True)
+            self._schedule_next_tick()
+            raise
         self._store_gateway_clock_status(status)
+        self._schedule_next_tick()
+        self._notify_frontend_diagnostics()
         return status
 
     def _ensure_no_exclusive_operation(self) -> None:
@@ -783,10 +807,12 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             self.client.clear_after_gateway_reboot()
             if ready:
                 self._on_transport_success()
-                with contextlib.suppress(MeltemModbusError):
+                try:
                     self._store_gateway_clock_status(
                         await self.client.async_read_gateway_clock_status()
                     )
+                except MeltemModbusError:
+                    self._schedule_gateway_clock_refresh(retry=True)
                 for read in self.optional_gateway_reads.values():
                     read.schedule_retry(0.0)
                 await self._async_read_optional_gateway_values_due()
@@ -868,9 +894,6 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             if effective_series == "auto" and parsed.detected_series is not None:
                 effective_series = parsed.detected_series
 
-        if target_slave is not None:
-            self._unbound_slaves.discard(target_slave)
-
         try:
             return await self.pairing.start(
                 mode=mode,
@@ -889,7 +912,16 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
 
     async def async_cancel_unit_pairing(self) -> PairingSnapshot:
         """Cancel an active pairing session or undo an uncommitted paired node."""
-        return await self.pairing.cancel()
+        was_active_or_pending = (
+            self.pairing.is_running or self.pairing.snapshot.status == "awaiting_completion"
+        )
+        slave = self.pairing.active_or_pending_slave
+        snapshot = await self.pairing.cancel()
+        if was_active_or_pending:
+            target_slave = slave if slave is not None else snapshot.slave
+            if target_slave is not None:
+                self.client.clear_slave_state(target_slave)
+        return snapshot
 
     def _build_paired_unit_room(
         self, *, name: str | None, profile: str
@@ -908,6 +940,13 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                 translation_key="invalid_unit_profile",
             )
         info = self.pairing.pending_completion
+        if info.detected_series is not None:
+            allowed_profiles = II_PROFILES if info.detected_series == "m_wrg_ii" else S_PROFILES
+            if profile not in allowed_profiles:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="invalid_unit_profile",
+                )
         existing = unit_rooms(self._entry)
         if info.slave in existing:
             raise HomeAssistantError(
@@ -973,11 +1012,12 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         self.pairing.mark_completed()
         return subentry
 
-    def _remove_unbound_subentry(self, slave: int) -> None:
+    def _remove_unbound_subentry(self, slave: int) -> bool:
         matching_subentry = next(
             (sub for sub in unit_subentries(self._entry) if int(sub.data[CONF_SLAVE]) == slave),
             None,
         )
+        removed = False
         if matching_subentry is not None:
             room_key = str(matching_subentry.data[CONF_UNIT_KEY])
             dev_reg = dr.async_get(self.hass)
@@ -1000,9 +1040,11 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
                 self._entry, matching_subentry.subentry_id
             )
             schedule_reload_if_unmanaged(self.hass, self._entry)
+            removed = True
         remaining_slaves = {int(sub.data[CONF_SLAVE]) for sub in unit_subentries(self._entry)}
         self.new_unit_issue.restore((*remaining_slaves, slave))
         self._unbound_slaves.discard(slave)
+        return removed
 
     def _prune_room_options(self, room_key: str) -> None:
         options = dict(self._entry.options)
@@ -1032,6 +1074,8 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             if self.pairing.active_or_pending_slave == slave:
                 await self.pairing.cancel()
                 self.client.clear_slave_state(slave)
+                self.new_unit_issue.restore((*{r.slave for r in self.rooms}, slave))
+                self._notify_frontend_diagnostics()
                 return
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -1043,13 +1087,18 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             self.client.clear_slave_state(slave)
 
         if remove_from_ha:
-            self._remove_unbound_subentry(slave)
+            if not self._remove_unbound_subentry(slave):
+                self._notify_frontend_diagnostics()
             return
 
-        self._unbound_slaves.add(slave)
-        for room in self.rooms:
-            if room.slave == slave:
+        self.new_unit_issue.restore((*{r.slave for r in self.rooms}, slave))
+        matching_rooms = [room for room in self.rooms if room.slave == slave]
+        if matching_rooms:
+            self._unbound_slaves.add(slave)
+            for room in matching_rooms:
                 self._scheduler.remove_room_jobs(room.key)
+            self._limit_next_update_to(room.key for room in matching_rooms)
+            self.async_update_listeners()
         self._schedule_next_tick()
         self._notify_frontend_diagnostics()
 

@@ -103,7 +103,7 @@
     "step": {
       "user": {
         "title": "Meltem Modbus",
-        "description": "Das M-WRG-GW und seine Geräte zuerst in der Meltem-App einrichten. USB-seriell, reines RTU über TCP oder Modbus TCP (MBAP) auswählen. Netzwerkverbindungen sind weder verschlüsselt noch authentifiziert; ausschließlich ein vertrauenswürdiges lokales Netzwerk verwenden.",
+        "description": "Das Meltem-M-WRG-GW-Gateway über USB-seriell, reines RTU über TCP oder Modbus TCP (MBAP) verbinden. Bereits gekoppelte Geräte werden automatisch erkannt; alternativ lässt sich auch ein leeres Gateway hinzufügen und die Lüftungsgeräte können direkt in Home Assistant ohne die Meltem-App gekoppelt werden. Netzwerkverbindungen sind weder verschlüsselt noch authentifiziert; ausschließlich ein vertrauenswürdiges lokales Netzwerk verwenden.",
         "data": {
           "connection_type": "Verbindungstyp",
           "port": "Serieller Port",
@@ -139,7 +139,7 @@
       },
       "confirm_usb": {
         "title": "Meltem-Modbus-Gateway erkannt",
-        "description": "Home Assistant hat ein USB-Gerät an {port} gefunden ({manufacturer}, {description}). Erforderlich ist ein M-WRG-GW-Gateway, das bereits mit den Meltem-M-WRG-Geräten in der Meltem-App eingerichtet und per USB mit dem Home-Assistant-Host verbunden ist.",
+        "description": "Home Assistant hat ein USB-Gerät an {port} gefunden ({manufacturer}, {description}). Erforderlich ist ein per USB mit dem Home-Assistant-Host verbundenes M-WRG-GW-Gateway. Bereits gekoppelte Meltem-M-WRG-Geräte werden automatisch erkannt; alternativ lässt sich ein leeres Gateway hinzufügen und die Geräte können direkt in Home Assistant ohne die Meltem-App gekoppelt werden.",
         "data": {
           "port": "Serieller Port"
         },
@@ -204,7 +204,7 @@
       "cannot_connect": "Verbindung zum Meltem-Gateway fehlgeschlagen.",
       "invalid_host": "Bitte einen gültigen Hostnamen oder eine IP-Adresse eingeben.",
       "invalid_serial_port": "Bitte einen gültigen seriellen Gerätepfad eingeben.",
-      "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Bitte sicherstellen, dass die Geräte bereits über die Meltem-App am M-WRG-GW-Gateway eingerichtet sind, bevor sie in Home Assistant hinzugefügt werden.",
+      "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Das leere Gateway kann hinzugefügt und Lüftungsgeräte können direkt in Home Assistant gekoppelt werden, oder es kann geprüft werden, ob vorhandene Geräte bereits am Gateway gekoppelt sind.",
       "port_in_use": "Eine andere Integration verwendet diese Verbindung bereits mit anderen Einstellungen.",
       "unknown": "Unerwarteter Fehler. Details stehen im Home-Assistant-Protokoll."
     },
@@ -433,7 +433,7 @@
     "error": {
       "cannot_connect": "Verbindung zum Meltem-Gateway fehlgeschlagen.",
       "invalid_planner_order": "Die Planer-Zielvolumenströme müssen aufsteigend sortiert sein (FL ≤ RL ≤ NL ≤ IL).",
-      "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Bitte sicherstellen, dass die Geräte bereits über die Meltem-App am M-WRG-GW-Gateway eingerichtet sind, bevor erneut gescannt wird."
+      "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Zuerst ein Lüftungsgerät direkt in Home Assistant koppeln oder prüfen, ob vorhandene Geräte am Gateway gekoppelt sind, bevor erneut gescannt wird."
     },
     "abort": {
       "no_units_on_gateway": "Auf dem Gateway wurden keine gekoppelten Meltem-M-WRG-Geräte gefunden.",
@@ -1200,6 +1200,9 @@
     },
     "gateway_not_loaded": {
       "message": "Es wurde kein geladenes Meltem-Gateway gefunden."
+    },
+    "gateway_entry_id_required": {
+      "message": "Es sind mehrere Meltem-Gateways eingerichtet. Bitte entry_id angeben, um das Ziel-Gateway auszuwählen."
     },
     "pairing_already_running": {
       "message": "Auf diesem Gateway läuft bereits ein Kopplungsvorgang. Bitte warten, bis er abgeschlossen ist, oder ihn zuerst abbrechen."

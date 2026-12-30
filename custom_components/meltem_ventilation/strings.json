@@ -103,7 +103,7 @@
     "step": {
       "user": {
         "title": "Meltem Modbus",
-        "description": "Set up the M-WRG-GW and its units in the Meltem app first. Choose USB serial, raw RTU over TCP, or Modbus TCP (MBAP). Network connections have no encryption or authentication; use a trusted local network only.",
+        "description": "Connect your Meltem M-WRG-GW gateway via USB serial, raw RTU over TCP, or Modbus TCP (MBAP). Already-paired units are detected automatically, or you can add an empty gateway and pair ventilation units directly in Home Assistant without the Meltem app. Network connections have no encryption or authentication; use a trusted local network only.",
         "data": {
           "connection_type": "Connection type",
           "port": "Serial port",
@@ -139,7 +139,7 @@
       },
       "confirm_usb": {
         "title": "Discovered Meltem Modbus gateway",
-        "description": "Home Assistant found a USB device on {port} ({manufacturer}, {description}). An M-WRG-GW gateway is required. It must already be set up with your Meltem M-WRG units in the Meltem app and connected to the Home Assistant host via USB.",
+        "description": "Home Assistant found a USB device on {port} ({manufacturer}, {description}). An M-WRG-GW gateway connected to the Home Assistant host via USB is required. Already-paired Meltem M-WRG units are detected automatically, or you can add an empty gateway and pair units directly in Home Assistant without the Meltem app.",
         "data": {
           "port": "Serial port"
         },
@@ -204,7 +204,7 @@
       "cannot_connect": "Failed to connect to the Meltem gateway.",
       "invalid_host": "Enter a valid hostname or IP address.",
       "invalid_serial_port": "Enter a valid serial device path.",
-      "no_devices_found": "No supported Meltem M-WRG units were found on the gateway. Make sure the units are already added and configured on the M-WRG-GW gateway via the Meltem app before setting them up in Home Assistant.",
+      "no_devices_found": "No supported Meltem M-WRG units were found on the gateway. You can add the empty gateway and pair your ventilation units directly in Home Assistant, or check that existing units are paired on the gateway.",
       "port_in_use": "Another integration already uses this connection with different settings.",
       "unknown": "Unexpected error. Check the Home Assistant log for details."
     },
@@ -433,7 +433,7 @@
     "error": {
       "cannot_connect": "Failed to connect to the Meltem gateway.",
       "invalid_planner_order": "Planner airflow targets must be in non-decreasing order (FL ≤ RL ≤ NL ≤ IL).",
-      "no_devices_found": "No supported Meltem M-WRG units were found on the gateway. Make sure the units are already added and configured on the M-WRG-GW gateway via the Meltem app before rescanning."
+      "no_devices_found": "No supported Meltem M-WRG units were found on the gateway. Pair a ventilation unit directly in Home Assistant or check that your units are paired on the gateway before rescanning."
     },
     "abort": {
       "no_units_on_gateway": "No paired Meltem M-WRG units were found on the gateway.",
@@ -1200,6 +1200,9 @@
     },
     "gateway_not_loaded": {
       "message": "No loaded Meltem gateway was found."
+    },
+    "gateway_entry_id_required": {
+      "message": "Multiple Meltem gateways are configured. Specify entry_id to choose the target gateway."
     },
     "pairing_already_running": {
       "message": "A unit pairing session is already active on this gateway. Wait for it to finish or cancel it first."

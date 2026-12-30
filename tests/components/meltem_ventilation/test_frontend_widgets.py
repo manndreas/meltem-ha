@@ -3693,7 +3693,7 @@ class TestDeviceConfigAndScheduleWidgets:
         assert active_payload["self_test"]["can_run"] is False
         assert active_payload["pairing"] is not None
         assert active_payload["pairing"]["expires_at_utc"] == (
-            (now + timedelta(seconds=90)).isoformat()
+            (now + timedelta(seconds=45)).isoformat()
         )
 
         # Non-admin sees can_manage_gateway=False and pairing=None even during active pairing.

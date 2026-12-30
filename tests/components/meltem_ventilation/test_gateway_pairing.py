@@ -321,10 +321,13 @@ class TestGatewayAndUnitComponents:
         ]
 
         gateway = MeltemGateway(gw_unit)
-        with pytest.raises(ValueError, match="unsigned 32-bit"):
+        with pytest.raises(ValueError, match="unsigned 32-bit") as pid_err:
             await gateway.async_write_binding_product_id(-1)
-        with pytest.raises(ValueError, match="unsigned 32-bit"):
-            await gateway.async_write_binding_serial(True)
+        assert "-1" in str(pid_err.value)
+        for bad_serial in (True, -987654321, 0x100000000):
+            with pytest.raises(ValueError, match="unsigned 32-bit") as serial_err:
+                await gateway.async_write_binding_serial(bad_serial)
+            assert str(bad_serial) not in str(serial_err.value)
         for bad_slave in (1, 17, True):
             with pytest.raises(ValueError, match="between 2 and 16"):
                 await gateway.async_create_node(bad_slave)
@@ -1066,6 +1069,118 @@ class TestGatewayPairingRunner:
         client.app_setup_code = MeltemConnectionError("dropped")
         await runner.start(mode="broadcast", series="m_wrg_ii")
         assert (await runner.wait_for_completion()).error_code == "connection_lost"
+
+    async def test_rollback_completes_before_terminal_snapshot_and_pass_started_at_refreshes(
+        self, pairing_clock: SimpleNamespace
+    ) -> None:
+        del pairing_clock
+        client = _FakePairingClient()
+        client.binding_statuses = [BINDING_STATUS_NO_ANSWER, BINDING_STATUS_NO_ANSWER]
+        seen_calls_at_terminal: list[tuple[str, Any]] = []
+        pass_timestamps: list[tuple[int, str | None]] = []
+
+        def _on_update(snap: PairingSnapshot) -> None:
+            if snap.status == "running" and snap.slave is not None:
+                pass_timestamps.append((snap.current_pass, snap.pass_started_at))
+            if snap.status in {"failed", "cancelled"}:
+                seen_calls_at_terminal.extend(client.calls)
+
+        runner = GatewayPairingRunner(client, on_update=_on_update)
+        await runner.start(mode="broadcast", series="auto")
+        final = await runner.wait_for_completion()
+
+        assert final.status == "failed"
+        assert final.error_code == "no_answer"
+        assert len(pass_timestamps) == 2
+        assert pass_timestamps[0][0] == 1 and pass_timestamps[0][1] is not None
+        assert pass_timestamps[1][0] == 2 and pass_timestamps[1][1] is not None
+        # Cleanup already executed BEFORE the terminal "failed" snapshot was emitted.
+        assert ("remove_node", 2) in seen_calls_at_terminal
+        assert ("product_id", 0) in seen_calls_at_terminal
+        assert ("serial", 0) in seen_calls_at_terminal
+
+    async def test_concurrent_cancel_during_awaiting_completion_and_start_task_guard(
+        self, pairing_clock: SimpleNamespace
+    ) -> None:
+        del pairing_clock
+        client = _FakePairingClient()
+        client.binding_statuses = [BINDING_STATUS_COMPLETED]
+        client.received_product_ids = [PRODUCT_ID_M_WRG_II]
+        client.software_versions = [2584]
+
+        runner = GatewayPairingRunner(client)
+        await runner.start(mode="broadcast", series="m_wrg_ii")
+        assert (await runner.wait_for_completion()).status == "awaiting_completion"
+
+        cleanup_entered = asyncio.Event()
+        release_cleanup = asyncio.Event()
+
+        async def _slow_remove(step: str) -> None:
+            if step == "remove_node":
+                cleanup_entered.set()
+                await release_cleanup.wait()
+
+        client.on_cleanup_hook = _slow_remove
+        c1 = asyncio.create_task(runner.cancel())
+        await cleanup_entered.wait()
+        # mark_completed rejects while cancellation already cleared _pending_completion.
+        with pytest.raises(PairingStateError, match="not_awaiting_completion"):
+            runner.mark_completed()
+        c2 = asyncio.create_task(runner.cancel())
+        await asyncio.sleep(0)
+        release_cleanup.set()
+        s1, s2 = await asyncio.gather(c1, c2)
+        assert s1.status == "cancelled"
+        assert s2.status == "cancelled"
+        assert client.calls.count(("remove_node", 2)) == 1
+
+        # Running background task blocks start() even if snapshot were idle.
+        gate = asyncio.Event()
+
+        async def _wait_gate() -> None:
+            await gate.wait()
+
+        runner._task = asyncio.create_task(_wait_gate())
+        runner._snapshot = PairingSnapshot()
+        try:
+            with pytest.raises(PairingStateError, match="already_active"):
+                await runner.start(mode="broadcast", series="m_wrg_ii")
+        finally:
+            gate.set()
+            await runner._task
+
+    async def test_cancel_during_non_destructive_cleanup_still_removes_node(
+        self, pairing_clock: SimpleNamespace
+    ) -> None:
+        del pairing_clock
+        client = _FakePairingClient()
+        client.binding_statuses = [BINDING_STATUS_COMPLETED]
+        client.received_product_ids = [PRODUCT_ID_M_WRG_II]
+        client.software_versions = [2584]
+
+        in_post_verify_cleanup = asyncio.Event()
+        release_cleanup = asyncio.Event()
+        cancelled_once = False
+
+        async def _hook(step: str) -> None:
+            nonlocal cancelled_once
+            if step == "abort" and ("read_app_code", 2) in client.calls and not cancelled_once:
+                cancelled_once = True
+                in_post_verify_cleanup.set()
+                await release_cleanup.wait()
+
+        client.on_cleanup_hook = _hook
+        runner = GatewayPairingRunner(client)
+        await runner.start(mode="broadcast", series="m_wrg_ii")
+        await in_post_verify_cleanup.wait()
+        cancel_task = asyncio.create_task(runner.cancel())
+        await asyncio.sleep(0)
+        release_cleanup.set()
+        final = await cancel_task
+
+        assert final.status == "cancelled"
+        assert ("remove_node", 2) in client.calls
+        assert runner.pending_completion is None
 
 
 # ---------------------------------------------------------------------------

@@ -69,10 +69,10 @@ async def _async_poll_empty_gateway_liveness(
     *,
     is_binding: bool,
 ) -> bool:
-    """Keep ``gateway_connectivity`` alive on a 0-unit gateway with a 20 s ``43901`` read."""
+    """Keep ``gateway_connectivity`` alive with a 20 s ``43901`` read when no poll jobs exist."""
     from . import time
 
-    if coordinator.rooms or is_binding:
+    if coordinator._scheduler.jobs or is_binding:
         return False
     liveness_due = (
         coordinator._scheduler.backoff_seconds is not None
@@ -96,6 +96,41 @@ async def _async_poll_empty_gateway_liveness(
     connected_read = coordinator.optional_gateway_reads.get("connected_devices")
     if connected_read is not None and connected_read.enabled:
         connected_read.store_value(node_count)
+    return True
+
+
+async def _async_refresh_gateway_clock_if_due(
+    coordinator: MeltemDataUpdateCoordinator,
+    now: float,
+    *,
+    is_binding: bool,
+) -> bool:
+    """Refresh cached gateway clock/timezone status hourly, retrying after 60 s on no_ntp/error."""
+    from . import _LOGGER
+
+    if (
+        is_binding
+        or coordinator._scheduler.backoff_seconds is not None
+        or now < coordinator._next_gateway_clock_refresh_at
+    ):
+        return False
+    try:
+        status = await coordinator.client.async_read_gateway_clock_status()
+    except MeltemModbusError as err:
+        _LOGGER.debug("Background gateway clock status refresh failed: %s", err)
+        coordinator._schedule_gateway_clock_refresh(retry=True)
+        return False
+
+    coordinator._scheduler.mark_read_started()
+    coordinator._store_gateway_clock_status(status)
+    if status.uptime_seconds is not None:
+        uptime_read = coordinator.optional_gateway_reads.get("uptime")
+        if uptime_read is not None and uptime_read.enabled:
+            uptime_read.store_value(status.uptime_seconds)
+    if status.utc_timestamp is not None:
+        utc_read = coordinator.optional_gateway_reads.get("utc_clock")
+        if utc_read is not None and utc_read.enabled:
+            utc_read.store_value(dt_util.utc_from_timestamp(status.utc_timestamp))
     return True
 
 
@@ -142,6 +177,13 @@ async def async_update_data(coordinator: MeltemDataUpdateCoordinator) -> dict[st
                 if coordinator._scheduler.backoff_seconds is not None
                 else await coordinator._async_read_optional_gateway_values_due()
             )
+            clock_gateway_updated = (
+                False
+                if coordinator._startup_states
+                else await _async_refresh_gateway_clock_if_due(
+                    coordinator, now, is_binding=is_binding
+                )
+            )
             device_config_room: str | None = None
             if (
                 optional == EMPTY_OPTIONAL_READ_RESULT
@@ -152,7 +194,7 @@ async def async_update_data(coordinator: MeltemDataUpdateCoordinator) -> dict[st
             if coordinator._startup_states:
                 coordinator._fail_startup_update(coordinator._last_job_error, preserve_delay=True)
             coordinator._pending_gateway_diagnostics_push = (
-                optional.gateway_updated or liveness_gateway_updated
+                optional.gateway_updated or liveness_gateway_updated or clock_gateway_updated
             )
             updated_rooms = (
                 optional.room_keys | {device_config_room}
@@ -218,10 +260,17 @@ async def async_update_data(coordinator: MeltemDataUpdateCoordinator) -> dict[st
             coordinator._fail_startup_update(cause)
 
         coordinator._startup_states = {}
+        clock_gateway_updated = (
+            False
+            if job_result.link_failure
+            else await _async_refresh_gateway_clock_if_due(coordinator, now, is_binding=is_binding)
+        )
         # The coordinator notifies the listeners once the new data is set.
         coordinator._confirm_pending_writes(updated_data, notify=False)
         coordinator._schedule_next_tick()
-        coordinator._pending_gateway_diagnostics_push = optional.gateway_updated
+        coordinator._pending_gateway_diagnostics_push = (
+            optional.gateway_updated or clock_gateway_updated
+        )
         coordinator._limit_next_update_to({job.room_key, *optional.room_keys})
         return updated_data
 
@@ -238,13 +287,17 @@ def schedule_next_tick(coordinator: MeltemDataUpdateCoordinator) -> None:
             coordinator._optional_reads.next_due_seconds(seconds, tick_seconds=tick),
             tick_seconds=tick,
         )
-        if not coordinator.rooms and not is_binding:
-            last_liveness = coordinator._last_empty_liveness_at
-            if last_liveness is None:
-                remaining = 0.0
-            else:
-                remaining = EMPTY_GATEWAY_LIVENESS_SECONDS - (time.monotonic() - last_liveness)
-            due = min(due, max(tick, remaining))
+        if not is_binding:
+            now = time.monotonic()
+            clock_remaining = coordinator._next_gateway_clock_refresh_at - now
+            due = min(due, max(tick, clock_remaining))
+            if not coordinator._scheduler.jobs:
+                last_liveness = coordinator._last_empty_liveness_at
+                if last_liveness is None:
+                    remaining = 0.0
+                else:
+                    remaining = EMPTY_GATEWAY_LIVENESS_SECONDS - (now - last_liveness)
+                due = min(due, max(tick, remaining))
         return due
 
     delay = coordinator._scheduler.next_tick_delay(_next_due, allowed_keys=allowed_keys)

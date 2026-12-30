@@ -21,6 +21,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
+from modbus_connection import ModbusTimeoutError
 from modbus_connection.mock import MockModbusConnection
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -34,9 +35,16 @@ from custom_components.meltem_ventilation.const import (
     CONF_PORT,
     DOMAIN,
     EMPTY_GATEWAY_LIVENESS_SECONDS,
+    GATEWAY_CLOCK_REFRESH_SECONDS,
+    GATEWAY_CLOCK_RETRY_SECONDS,
     PRODUCT_ID_GATEWAY_BRDG,
     PRODUCT_ID_M_WRG_II,
     PRODUCT_ID_M_WRG_S,
+    REGISTER_GATEWAY_DST_TYPE,
+    REGISTER_GATEWAY_LOCAL_CLOCK,
+    REGISTER_GATEWAY_TZ_OFFSET,
+    REGISTER_GATEWAY_UPTIME,
+    REGISTER_GATEWAY_UTC_CLOCK,
     SUBENTRY_TYPE_UNIT,
     TAG_ID_AVAILABLE_SENSORS,
 )
@@ -1341,3 +1349,414 @@ class TestCoordinatorGatewayManagement:
             assert coordinator._device_config._select_due_diagnostic_target(100.0) is None
         finally:
             await coordinator.async_shutdown()
+
+    async def test_soft_reboot_readiness_probe_clears_slave_1_quarantine_with_real_policy(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Attempt 0 failing on real MeltemModbusClient+TransportPolicy must not quarantine attempts 1..4."""
+        clock = SimpleNamespace(now=1000.0)
+        monkeypatch.setattr(
+            "custom_components.meltem_ventilation.device.transport.time",
+            SimpleNamespace(monotonic=lambda: clock.now),
+        )
+        monkeypatch.setattr(coord_module, "GATEWAY_REBOOT_WAIT_SECONDS", 3.5)
+        monkeypatch.setattr(coord_module, "GATEWAY_REBOOT_PROBE_INTERVAL_SECONDS", 1.0)
+
+        async def _advance_sleep(seconds: float) -> None:
+            clock.now += seconds
+
+        monkeypatch.setattr(coord_module, "async_sleep", _advance_sleep)
+
+        link = MockModbusConnection()
+        gw_unit = link.for_unit(1)
+        gw_unit.holding[REGISTER_GATEWAY_UPTIME] = [5, 0]
+        gw_unit.holding[REGISTER_GATEWAY_UTC_CLOCK] = [1_760_000_000 & 0xFFFF, 1_760_000_000 >> 16]
+        gw_unit.holding[REGISTER_GATEWAY_LOCAL_CLOCK] = [
+            (1_760_000_000 + 3600) & 0xFFFF,
+            (1_760_000_000 + 3600) >> 16,
+        ]
+        gw_unit.holding[REGISTER_GATEWAY_DST_TYPE] = 4
+        gw_unit.holding[REGISTER_GATEWAY_TZ_OFFSET] = 60
+
+        uptime_attempts = 0
+        orig_read = gw_unit.read_holding_registers
+
+        async def _flaky_read(address: int, count: int) -> list[int]:
+            nonlocal uptime_attempts
+            if address == REGISTER_GATEWAY_UPTIME and count == 2:
+                uptime_attempts += 1
+                if uptime_attempts <= 2:
+                    raise ModbusTimeoutError("gateway still booting")
+            return await orig_read(address, count)
+
+        gw_unit.read_holding_registers = _flaky_read  # type: ignore[method-assign]
+
+        real_client = MeltemModbusClient(link.for_unit, port=TEST_PORT)
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="Meltem",
+            data={CONF_PORT: TEST_PORT},
+            version=2,
+            minor_version=2,
+            subentries_data=[],
+        )
+        entry.add_to_hass(hass)
+        coordinator = MeltemDataUpdateCoordinator(
+            hass,
+            config_entry=entry,
+            client=real_client,
+            rooms=[],
+            max_requests_per_second=4.0,
+        )
+        try:
+            await coordinator.async_soft_reboot_gateway()
+            # All 3 wire attempts ran even though only 1.0 s elapsed between them (< 5.0 s quarantine).
+            assert uptime_attempts == 3
+            assert not real_client.read_quarantined(1)
+            assert coordinator.gateway_clock_status is not None
+        finally:
+            await coordinator.async_shutdown()
+            real_client.shutdown()
+
+    async def test_subentry_async_remove_cancels_awaiting_completion_and_maps_error_codes(
+        self, hass: HomeAssistant
+    ) -> None:
+        room = RoomConfig(key="slave_2", name="Living", profile="ii_plain", slave=2)
+        entry, coordinator, client = _make_loaded_entry(hass, [room])
+        try:
+            # 1) Dismissing subentry dialog while awaiting_completion schedules cancellation & cleanup.
+            flow = MeltemUnitSubentryFlow()
+            flow.hass = hass
+            flow.flow_id = "subentry-flow-42"
+            flow.handler = (entry.entry_id, SUBENTRY_TYPE_UNIT)
+
+            coordinator.pairing._owner_flow_id = "subentry-flow-42"
+            coordinator.pairing._snapshot = PairingSnapshot(
+                status="awaiting_completion",
+                mode="broadcast",
+                series_choice="m_wrg_ii",
+                slave=4,
+            )
+            coordinator.pairing._pending_completion = PairingCompletionInfo(
+                slave=4,
+                detected_series="m_wrg_ii",
+                product_id=PRODUCT_ID_M_WRG_II,
+                sw_version=2584,
+                sw_build_date=None,
+                app_setup_code="R000004",
+            )
+            with patch.object(client, "clear_slave_state", wraps=client.clear_slave_state) as clr:
+                flow.async_remove()
+                await hass.async_block_till_done()
+            assert coordinator.pairing.snapshot.status == "cancelled"
+            assert coordinator.pairing.pending_completion is None
+            assert 4 in client.remove_node_calls
+            clr.assert_called_once_with(4)
+
+            # Non-owned flow does not cancel someone else's session.
+            coordinator.pairing._owner_flow_id = "other-flow"
+            coordinator.pairing._snapshot = PairingSnapshot(status="awaiting_completion", slave=5)
+            flow.async_remove()
+            await hass.async_block_till_done()
+            assert coordinator.pairing.snapshot == PairingSnapshot(
+                status="awaiting_completion", slave=5
+            )
+
+            # 2) Swapped error code mappings in async_step_pair_failed.
+            coordinator.pairing._snapshot = PairingSnapshot(
+                status="failed", error_code="binding_error_102"
+            )
+            res_102 = await flow.async_step_pair_failed()
+            assert res_102.get("type") == FlowResultType.ABORT
+            assert res_102.get("reason") == "no_free_slots"
+
+            for serial_code in ("invalid_serial", "binding_error_105", "binding_error_201"):
+                coordinator.pairing._snapshot = PairingSnapshot(
+                    status="failed", error_code=serial_code
+                )
+                res_serial = await flow.async_step_pair_failed()
+                assert res_serial.get("type") == FlowResultType.FORM
+                assert res_serial.get("errors") == {"base": "invalid_serial"}
+
+            coordinator.pairing._snapshot = PairingSnapshot(
+                status="failed", error_code="binding_error_103"
+            )
+            res_103 = await flow.async_step_pair_failed()
+            assert res_103.get("type") == FlowResultType.FORM
+            assert res_103.get("errors") == {"base": "pairing_failed"}
+        finally:
+            await coordinator.async_shutdown()
+
+    async def test_unbind_remove_from_ha_false_availability_trickle_reads_and_heartbeat(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        clock = SimpleNamespace(now=500.0)
+        monkeypatch.setattr(coord_module, "time", SimpleNamespace(monotonic=lambda: clock.now))
+        monkeypatch.setattr(
+            "custom_components.meltem_ventilation.gateway_reads.time",
+            SimpleNamespace(monotonic=lambda: clock.now),
+        )
+        room = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        entry, coordinator, client = _make_loaded_entry(hass, [room], with_stores=True)
+        try:
+            skip_startup(coordinator)
+            coordinator.async_set_updated_data(
+                {"slave_2": with_fresh_read_groups(RoomState(supply_air_flow=30), "flow")}
+            )
+            assert coordinator.room_available("slave_2") is True
+            assert coordinator._device_config._room_eligible_for_trickle("slave_2") is True
+
+            # Enable an external input on-demand read for slave_2.
+            coordinator.set_external_input_enabled("slave_2", "external_input_level", True)
+            ext_read = coordinator.optional_room_reads[("slave_2", "external_input_level")]
+            ext_read.schedule_retry(0.0)
+
+            # Create a new_unit_issue mentioning slave 5 (unconfigured) and unbind slave 5 first.
+            coordinator.new_unit_issue.update([2, 5], configured=[2])
+            assert list(coordinator.new_unit_issue.new_units) == [5]
+            with patch.object(coordinator, "_notify_frontend_diagnostics") as mock_diag:
+                await coordinator.async_unbind_unit(5, remove_from_ha=False)
+            assert not coordinator.is_slave_unbound(5)
+            assert list(coordinator.new_unit_issue.new_units) == []
+            mock_diag.assert_called()
+
+            # Unbinding unconfigured slave with remove_from_ha=True also pushes diagnostics.
+            with patch.object(coordinator, "_notify_frontend_diagnostics") as mock_diag2:
+                await coordinator.async_unbind_unit(6, remove_from_ha=True)
+            mock_diag2.assert_called_once()
+
+            # Now unbind configured slave_2 with remove_from_ha=False.
+            listener_calls = 0
+
+            def _on_update() -> None:
+                nonlocal listener_calls
+                listener_calls += 1
+
+            unsub = coordinator.async_add_listener(_on_update)
+            try:
+                await coordinator.async_unbind_unit(2, remove_from_ha=False)
+            finally:
+                unsub()
+
+            assert coordinator.is_slave_unbound(2)
+            assert coordinator._room_unavailable_reason("slave_2") == "unit unbound from gateway"
+            assert coordinator.room_available("slave_2") is False
+            assert coordinator._device_config._room_eligible_for_trickle("slave_2") is False
+            assert listener_calls >= 1
+            assert coordinator.poll_jobs == []
+
+            # Failed pairing attempt targeting slave 2 must NOT prematurely clear _unbound_slaves.
+            with patch.object(
+                coordinator.pairing,
+                "start",
+                AsyncMock(side_effect=PairingStateError("already_active")),
+            ):
+                with pytest.raises(HomeAssistantError):
+                    await coordinator.async_start_unit_pairing(mode="broadcast", target_slave=2)
+            assert coordinator.is_slave_unbound(2)
+
+            # OnDemandReads skips unbound room reads in both next_due_seconds and async_read_due.
+            with patch.object(client, "async_read_external_input_setting", AsyncMock()) as mock_ext:
+                assert (
+                    coordinator._optional_reads.next_due_seconds(999.0, tick_seconds=0.25) > 100.0
+                )
+                await coordinator._async_read_optional_gateway_values_due()
+                mock_ext.assert_not_awaited()
+
+            # Optional room entity enable/disable callbacks do not re-add poll jobs for unbound rooms.
+            coordinator.set_optional_room_entity_enabled("slave_2", "rf_signal_strength", True)
+            assert coordinator.poll_jobs == []
+            coordinator.set_optional_room_entity_enabled("slave_2", "rf_signal_strength", False)
+            assert coordinator.poll_jobs == []
+
+            # With all rooms unbound (no poll jobs left), 20 s liveness heartbeat keeps gateway alive.
+            node_count_before = client.node_count_calls
+            await run_tick(coordinator)
+            assert client.node_count_calls == node_count_before + 1
+            assert coordinator.next_poll_delay == pytest.approx(EMPTY_GATEWAY_LIVENESS_SECONDS)
+            clock.now += EMPTY_GATEWAY_LIVENESS_SECONDS
+            await run_tick(coordinator)
+            assert client.node_count_calls == node_count_before + 2
+        finally:
+            await coordinator.async_shutdown()
+
+    async def test_gateway_clock_periodic_refresh_no_ntp_retry_pairing_pause_and_push(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        clock = SimpleNamespace(now=1000.0)
+        monkeypatch.setattr(coord_module, "time", SimpleNamespace(monotonic=lambda: clock.now))
+        entry, coordinator, client = _make_loaded_entry(hass, [])
+        try:
+            # Verify optional_gateway_reads["utc_clock"] remains disabled by default.
+            assert not coordinator.optional_gateway_reads["utc_clock"].enabled
+
+            # Startup identity & clock reads push frontend diagnostics updates.
+            with patch.object(coordinator, "_notify_frontend_diagnostics") as mock_diag:
+                await coordinator.async_read_gateway_identity()
+                assert mock_diag.call_count == 1
+                # Initial boot-order "no_ntp" (utc_timestamp=None) schedules 60 s retry.
+                client.gateway_clock_status = GatewayClockStatus(
+                    utc_timestamp=None,
+                    local_timestamp=None,
+                    uptime_seconds=15,
+                    dst_type=4,
+                    tz_offset_minutes=60,
+                )
+                await coordinator.async_read_gateway_clock_status()
+                assert mock_diag.call_count == 2
+
+            assert coordinator._next_gateway_clock_refresh_at == pytest.approx(
+                1000.0 + GATEWAY_CLOCK_RETRY_SECONDS
+            )
+
+            # Advance 60 s -> retries clock read and succeeds with valid NTP timestamp -> hourly cadence.
+            synced_status = GatewayClockStatus(
+                utc_timestamp=1_760_000_000,
+                local_timestamp=1_760_003_600,
+                uptime_seconds=75,
+                dst_type=4,
+                tz_offset_minutes=60,
+            )
+            client.gateway_clock_status = synced_status
+            clock.now += GATEWAY_CLOCK_RETRY_SECONDS
+            with patch.object(coordinator, "_notify_frontend_diagnostics") as mock_diag2:
+                await coordinator.async_refresh()
+                mock_diag2.assert_called()
+            assert coordinator.gateway_clock_status == synced_status
+            assert coordinator._next_gateway_clock_refresh_at == pytest.approx(
+                clock.now + GATEWAY_CLOCK_REFRESH_SECONDS
+            )
+
+            # Steady state does not re-read before 3600 s.
+            clock.now += 1800.0
+            with patch.object(
+                client,
+                "async_read_gateway_clock_status",
+                AsyncMock(return_value=synced_status),
+            ) as mock_clock_read:
+                await run_tick(coordinator)
+                mock_clock_read.assert_not_awaited()
+
+                # Paused while pairing.is_binding is True, even when >= 3600 s elapsed.
+                clock.now += 1800.0
+                coordinator.pairing._snapshot = PairingSnapshot(status="running", slave=3)
+                await run_tick(coordinator)
+                mock_clock_read.assert_not_awaited()
+
+                # Resumes once pairing stops and refreshes cleanly, pushing diagnostics.
+                coordinator.pairing._snapshot = PairingSnapshot()
+                await run_tick(coordinator)
+                mock_clock_read.assert_awaited_once()
+
+            # Failed background clock refresh schedules a 60 s retry instead of crashing.
+            clock.now += GATEWAY_CLOCK_REFRESH_SECONDS
+            with patch.object(
+                client,
+                "async_read_gateway_clock_status",
+                AsyncMock(side_effect=MeltemConnectionError("transient")),
+            ):
+                await run_tick(coordinator)
+            assert coordinator._next_gateway_clock_refresh_at == pytest.approx(
+                clock.now + GATEWAY_CLOCK_RETRY_SECONDS
+            )
+
+            # Failed direct async_read_gateway_clock_status also schedules a 60 s retry.
+            clock.now += 10.0
+            with (
+                patch.object(
+                    client,
+                    "async_read_gateway_clock_status",
+                    AsyncMock(side_effect=MeltemConnectionError("boot")),
+                ),
+                pytest.raises(MeltemConnectionError),
+            ):
+                await coordinator.async_read_gateway_clock_status()
+            assert coordinator._next_gateway_clock_refresh_at == pytest.approx(
+                clock.now + GATEWAY_CLOCK_RETRY_SECONDS
+            )
+        finally:
+            await coordinator.async_shutdown()
+
+    async def test_strict_gateway_services_free_slaves_and_series_profile_invariant(
+        self, hass: HomeAssistant
+    ) -> None:
+        from custom_components.meltem_ventilation.frontend.widgets_maintenance import (
+            build_system_health_response,
+        )
+
+        assert await async_setup_component(hass, DOMAIN, {})
+        admin = await hass.auth.async_create_user("Admin2", group_ids=[GROUP_ID_ADMIN])
+        admin_ctx = Context(user_id=admin.id)
+
+        room = RoomConfig(key="slave_2", name="Living", profile="ii_plain", slave=2)
+        entry1, coord1, _client1 = _make_loaded_entry(hass, [room])
+        entry2, coord2, _client2 = _make_loaded_entry(hass, [])
+        try:
+            # 1) Blank/whitespace entry_id rejected on gateway mutation services.
+            with pytest.raises(ServiceValidationError):
+                await hass.services.async_call(
+                    DOMAIN,
+                    SERVICE_REBOOT_GATEWAY,
+                    {ATTR_ENTRY_ID: "   "},
+                    blocking=True,
+                    context=admin_ctx,
+                )
+
+            # 2) Omitting entry_id when multiple gateways are loaded raises gateway_entry_id_required.
+            with pytest.raises(ServiceValidationError) as exc_info:
+                await hass.services.async_call(
+                    DOMAIN,
+                    SERVICE_SYNC_GATEWAY_TIME_SETTINGS,
+                    {},
+                    blocking=True,
+                    context=admin_ctx,
+                )
+            assert exc_info.value.translation_key == "gateway_entry_id_required"
+
+            # Unloading the second gateway lets omitting entry_id target the unique remaining gateway.
+            entry2.mock_state(hass, ConfigEntryState.NOT_LOADED)
+            hass.config.time_zone = "UTC"
+            single_resp = await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SYNC_GATEWAY_TIME_SETTINGS,
+                {},
+                blocking=True,
+                return_response=True,
+                context=admin_ctx,
+            )
+            assert single_resp is not None
+            assert single_resp["entry_id"] == entry1.entry_id
+            entry2.mock_state(hass, ConfigEntryState.LOADED)
+
+            # 3) free_slaves excludes configured rooms, new_unit_issue.new_units, and active pairing slave.
+            coord1.new_unit_issue.update([2, 4, 5], configured=[2])
+            coord1.pairing._snapshot = PairingSnapshot(status="running", slave=6)
+            payload = build_system_health_response(hass, entry_id=entry1.entry_id, is_admin=True)
+            assert payload["gateway"] is not None
+            free_slaves = payload["gateway"]["free_slaves"]
+            assert 2 not in free_slaves
+            assert 4 not in free_slaves
+            assert 5 not in free_slaves
+            assert 6 not in free_slaves
+            assert 3 in free_slaves
+            assert payload["gateway"]["free_slot_count"] == len(free_slaves)
+
+            # 4) Series-vs-profile check enforced in coordinator._build_paired_unit_room (both subentry & WS).
+            coord1.pairing._snapshot = PairingSnapshot(
+                status="awaiting_completion", slave=7, detected_series="m_wrg_s"
+            )
+            coord1.pairing._pending_completion = PairingCompletionInfo(
+                slave=7,
+                detected_series="m_wrg_s",
+                product_id=PRODUCT_ID_M_WRG_S,
+                sw_version=1400,
+                sw_build_date=None,
+                app_setup_code="R000007",
+            )
+            with pytest.raises(ServiceValidationError) as prof_err:
+                coord1.prepare_unit_pairing_completion(name="Bath", profile="ii_plain")
+            assert prof_err.value.translation_key == "invalid_unit_profile"
+            assert entry2.entry_id != entry1.entry_id
+        finally:
+            await coord1.async_shutdown()
+            await coord2.async_shutdown()
