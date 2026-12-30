@@ -139,18 +139,24 @@ and review the diff line by line.
    and declare every imported `homeassistant.components.*` dependency in
    `manifest.json`.
 8. **Manufacturer terminology & documentation discipline:** Keep user-visible
-   terminology aligned with the Meltem manuals where practical. Never commit
-   original Meltem PDFs; summarize facts in your own words under
-   `docs/dev/reference/` with a source ID and record hardware observations in
-   `docs/dev/MELTEM.md`. Write up each live measurement in detail only once
-   (under its `HW-n` item in `docs/dev/HARDWARE_BACKLOG.md` or under the
-   matching topic in `docs/dev/MELTEM.md`; `docs/dev/LIVE_GATEWAY_TESTS.md`
-   holds procedures, not results). Track debt/defects in
-   `docs/dev/TECHNICAL_DEBT.md` (`TD-xx` / `UX-xx`) and feature ideas in
-   `docs/dev/IDEAS.md` (`#n`), referencing items only by permanent ID. Record
-   durable architectural decisions in [docs/dev/ADRS.md](./docs/dev/ADRS.md)
-   and retire completed multi-slice plans per
-   [docs/dev/plans/README.md](./docs/dev/plans/README.md).
+   terminology aligned with the Meltem manuals where practical. Keep
+   `README.md`, `docs/*.md`, and user-facing `CHANGELOG.md` entries written for
+   end users — describe what features do and how to use them, free of
+   UI-styling/redesign jargon (`flat hairline`, `borderless Material 3`, `pill`,
+   `chip`, `disclosure`, `360 px`), internal architecture jargon
+   (`Tier-1`/`Tier-2`, `2-tier trickle`, `0 ms`, `Shadow DOM`), and raw Modbus
+   register/tag numbers; keep all technical, visual-design, and protocol specs
+   under `docs/dev/`. Never commit original Meltem PDFs; summarize facts in
+   your own words under `docs/dev/reference/` with a source ID and record
+   hardware observations in `docs/dev/MELTEM.md`. Write up each live
+   measurement in detail only once (under its `HW-n` item in
+   `docs/dev/HARDWARE_BACKLOG.md` or under the matching topic in
+   `docs/dev/MELTEM.md`; `docs/dev/LIVE_GATEWAY_TESTS.md` holds procedures, not
+   results). Track debt/defects in `docs/dev/TECHNICAL_DEBT.md` (`TD-xx` /
+   `UX-xx`) and feature ideas in `docs/dev/IDEAS.md` (`#n`), referencing items
+   only by permanent ID. Record durable architectural decisions in
+   [docs/dev/ADRS.md](./docs/dev/ADRS.md) and retire completed multi-slice plans
+   per [docs/dev/plans/README.md](./docs/dev/plans/README.md).
 
 ## Change Checklist
 

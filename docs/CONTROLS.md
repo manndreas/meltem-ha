@@ -31,18 +31,19 @@ remain safe:
 | Topic / Setting | Where to change it | Scope | Takes effect |
 | --- | --- | --- | --- |
 | **Room airflow & fan linking** (`Supply air`, `Extract air`, `Link supply and extract air`, custom balanced/split targets) | **Room** card (`meltem-room-card`), **House** card (`meltem-house-control-card` **Custom** / **All off**), unit device page, or `meltem_ventilation.set_airflow` | Unit / All units | Immediate (single Modbus commit per unit; link switch is local HA state) |
-| **Quick modes, operating modes, app programs & intensive override** (`Low` / `Medium` / `High`, `Interval` / `Temperature program` / `Night ventilation`, `Humidity` / `CO₂` / `Auto`, `Intensive ventilation`) | **Room** card (header mode dropdown & pills), **House** card (**Preset ▾** & **Intensive**), or unit device page | Unit / All units | Immediate Modbus write |
-| **Weekly schedule (on-device schedule)** (`switch.<unit>_weekly_schedule` toggle + up to 42 weekly switchpoints / 6 per day) | **Room** card header schedule chip, **Weekly schedule** card (`meltem-schedule-card`), **System → Device Settings & Schedules**, unit device page, or `get_schedule` / `set_schedule_point` / `delete_schedule_point` / `clear_schedule` / `copy_schedule` | Unit / Multiple units | Toggle is immediate household control; schedule edits are admin-only and persisted in unit NVM |
+| **Quick modes, operating modes, app programs & intensive override** (`Low` / `Medium` / `High`, `Interval` / `Temperature program` / `Night ventilation`, `Humidity` / `CO₂` / `Auto`, `Intensive ventilation`) | **Room** card (header mode dropdown & preset buttons), **House** card (**Preset ▾** & **Intensive**), or unit device page | Unit / All units | Immediate Modbus write |
+| **Weekly schedule (on-device schedule)** (`switch.<unit>_weekly_schedule` toggle + up to 42 weekly switchpoints / 6 per day) | **Room** card header schedule toggle, **Weekly schedule** card (`meltem-schedule-card`), **System → Device Settings & Schedules**, unit device page, or `get_schedule` / `set_schedule_point` / `delete_schedule_point` / `clear_schedule` / `copy_schedule` | Unit / Multiple units | Toggle is immediate household control; schedule edits are admin-only and saved directly on the unit |
 | **Multi-room cross-ventilation & favorites** (Supply / Unchanged / Extract roles, auto-balance, local browser favorites) | **Cross-ventilation** subview (`meltem-cross-ventilation-card`), **House** card **Cross-ventilation ▾** menu, or `meltem_ventilation.set_cross_ventilation` | Multiple units | Immediate sequential Modbus writes (favorites stored per browser) |
-| **Persistent device settings** (20–30 profile-gated parameters: keypad presets, intensive flow/duration, app programs, hardware cross-air defaults, standby, filter buzzer, 2-sensor VOC) | **Unit settings** card (`meltem-unit-settings-card`), **System → Device Settings & Schedules**, unit device page (`EntityCategory.CONFIG`, admin-only for interactive users), or `sync_device_settings` / `copy_device_settings` | Unit / Multiple units | Immediate NVM write with readback; cached locally and background-synced without bus flooding |
+| **Persistent device settings** (21–33 profile-gated parameters: keypad presets & keypad lock, intensive flow/duration, app programs, hardware cross-air defaults, standby, filter buzzer, `M-WRG-II` LED on-times, 2-sensor VOC) | **Unit settings** card (`meltem-unit-settings-card`), **System → Device Settings & Schedules**, unit device page (`EntityCategory.CONFIG`, admin-only for interactive users), or `sync_device_settings` / `copy_device_settings` | Unit / Multiple units | Immediate write to the unit with readback; cached locally and synced gently in the background |
 | **Humidity & CO₂ sensor-control curves** (`starting point`, `minimum level`, `maximum level`) | **Unit settings** card (`meltem-unit-settings-card`, batched Save/Discard) or unit device page (`EntityCategory.CONFIG`, admin-only for interactive users) | Unit (`-F` / `-FC` / `O/VOC-AUL`) | Immediate Modbus write with readback |
 | **Wired 230 V external control input** (`level`, `switch-on delay`, `run-on time`) | Opt-in disabled-by-default `number` entities on unit device page (also surfaced in `meltem-unit-settings-card` once enabled; admin-only for interactive users) | Unit | Enabling starts hourly polling; writes apply immediately with readback |
 | **Gateway request rate & sidebar dashboard** (`max_requests_per_second`, `show_sidebar_dashboard`) | **Configure → Change request rate** / **Dashboard settings** | Gateway | Immediate in place (no Modbus reload) |
 | **Building physics & DIN 1946-6 ventilation concept** (living area, insulation level, planner `FL/RL/NL/IL` targets, room volumes, cold-surface sensors) | **Configure → Building physics & ventilation concept** | Gateway & per-unit | Immediate in place (no Modbus reload; dedicated sensors disabled by default) |
 | **Filter inspection reminders & acknowledgements** (`filter_check_mode`, `filter_check_days`, `filter_heating_season_hint`; **Mark checked**) | **Configure → Filter maintenance & reminders**; acknowledge via **Mark checked** in `meltem-filter-maintenance-card` or `meltem_ventilation.acknowledge_filter_check` (admin-only) | Gateway / Unit | Immediate in place (zero Modbus traffic) |
 | **Per-unit self-test & diagnostic counter reset** (`run_self_test`, `Reset diagnostic counters`) | **System** tab (`meltem-system-health-card`, admin-only), `meltem_ventilation.run_self_test`, or gateway device page (`Reset diagnostic counters` button, disabled by default, admin-only) | Unit / Gateway | Immediate (self-test runs sequentially and restores state afterwards) |
+| **Gateway commissioning, timezone sync & soft-reboot** (local RF unit pairing/unbinding, EU-DST/timezone sync, non-destructive soft-reboot) | **System** tab (`meltem-system-health-card` → **Gateway management & unit pairing**, admin-only), **Add unit → Pair new ventilation unit**, `button.<gateway>_soft_reboot` (disabled by default), or `sync_gateway_time_settings` / `reboot_gateway` | Gateway / Unit | Immediate (`~3 s` reconnect on soft-reboot; pairing/unbinding reloads integration cleanly) |
 | **Gateway connection, units & hardware profiles** (USB / RTU over TCP / MBAP, add/remove units, change profile) | **Reconfigure** (gateway link), **Add unit** / **Change profile** / **Delete** on unit subentries, **Configure → Rescan gateway units**, or **Settings → System → Repairs** | Gateway / Unit | Reloads integration |
-| **Meltem app-only settings** (unit-to-gateway RF pairing/unbinding, physical filter counter reset) | Official Meltem app or physical unit keypad | Gateway / Unit | Managed outside Modbus |
+| **Physical unit / app-only actions** (physical filter counter reset) | Official Meltem app or physical unit keypad | Unit | Managed outside Modbus |
 
 ## Directional fans
 
@@ -87,7 +88,7 @@ stopping the whole unit.
 The **Quick mode** selector provides the Meltem app shortcuts `Low`, `Medium`
 and `High`. Their configured airflow targets (`keypad_low_airflow`,
 `keypad_medium_airflow`, `keypad_high_airflow`) are synced locally from each
-unit and displayed directly on the Room card's preset pills. Selecting `Low`,
+unit and displayed directly on the Room card's quick-select preset buttons. Selecting `Low`,
 `Medium` or `High` also clears an active intensive override. `Individual` means
 no selectable `Low`, `Medium` or `High` quick mode is active; selecting
 `Individual` leaves an active quick mode while keeping the current airflow
@@ -156,22 +157,24 @@ on-device weekly schedule (up to 42 switchpoints total, max 6 per weekday).
 
 ## Persistent device settings (`EntityCategory.CONFIG`)
 
-Each unit exposes **20–30** enabled-by-default persistent configuration
-`number` and `switch` entities (`EntityCategory.CONFIG`, zero extra state
+Each unit exposes **21–33** enabled-by-default persistent configuration
+`number` and `switch` entities (`33` on `M-WRG-II (O/VOC-AUL)`, `29` on
+`M-WRG-II (-F)` / `(-FC)`, `26` on `M-WRG-II`, `24` on `M-WRG-S (-F)` /
+`(-FC)`, and `21` on `M-WRG-S`; `EntityCategory.CONFIG`, zero extra state
 attributes to keep the Recorder compact, admin-only for interactive users;
 automations and system contexts remain allowed). Values are cached locally in
-Home Assistant and synced gently in the background (keypad/intensive first,
-remaining settings trickled without delaying 10 s airflow polls). Airflow
-settings use the nominal `0..100 m³/h` range (`step = 1` on `M-WRG-II`,
+Home Assistant and synced gently in the background (loading keypad presets and
+intensive settings first, then syncing the remaining settings during idle bus
+intervals without delaying 10 s airflow polls). Airflow settings use the nominal `0..100 m³/h` range (`step = 1` on `M-WRG-II`,
 `step = 10` on `M-WRG-S`):
 
 | Group | Entities (`number` / `switch`) | Profiles | Range & Step |
 | --- | --- | --- | --- |
 | **Intensive** | `intensive_airflow`, `intensive_duration` | All | `0..100 m³/h`, `0..240 min` (`1`) |
-| **Keypad** | `keypad_low_airflow`, `keypad_medium_airflow`, `keypad_high_airflow` | All | `0..100 m³/h` |
+| **Keypad** | `keypad_low_airflow`, `keypad_medium_airflow`, `keypad_high_airflow`, `keypad_enabled` (`switch.<unit>_keypad_enabled` — enables/locks the physical unit keypad) | All | `0..100 m³/h`; `bool` |
 | **Keypad (Key 4)** | `keypad_key4_extract_airflow`, `keypad_key4_supply_airflow` | `M-WRG-II` | `0..100 m³/h` (`1`) |
 | **Cross-air defaults** | `cross_air_supply_mode_supply_airflow`, `cross_air_supply_mode_extract_airflow`, `cross_air_extract_mode_supply_airflow`, `cross_air_extract_mode_extract_airflow` | All | `0..100 m³/h` |
-| **Standby & acoustics** | `standby_pause_time` (`1..255 min`), `standby_sample_time` (`5..255 min`), `standby_sample_airflow` (`10..100 m³/h`), `standby_close_flaps` (`switch`), `filter_buzzer_enabled` (`switch`) | All | per-entity |
+| **Standby, acoustics & LEDs** | `standby_pause_time` (`1..255 min`), `standby_sample_time` (`5..255 min`), `standby_sample_airflow` (`10..100 m³/h`), `standby_close_flaps` (`switch`), `filter_buzzer_enabled` (`switch`) (All); `mode_led_on_time` (`number.<unit>_mode_led_on_time`, `0..180 s`), `status_led_on_time` (`number.<unit>_status_led_on_time`, `0..180 s`) (`M-WRG-II`) | All / `M-WRG-II` | per-entity |
 | **Interval program** | `interval_operating_airflow`, `interval_pause_airflow`, `interval_operating_time` (`1..1440 min`), `interval_pause_time` (`1..1440 min`) | All | per-entity |
 | **Temperature program** | `temperature_program_airflow` (`0..100 m³/h`), `temperature_program_min_supply_temp` (`0.0..50.0 °C`, `0.5`), `temperature_program_max_supply_temp` (`0.0..50.0 °C`, `0.5`, enforces `min ≤ max`) | `-F`, `-FC`, `O/VOC-AUL` | per-entity |
 | **Summer-Night program** | `night_ventilation_supply_airflow`, `night_ventilation_extract_airflow` (All); `night_ventilation_duration` (`0..1440 min`, `M-WRG-II` only) | All / `M-WRG-II` | per-entity |
@@ -199,11 +202,23 @@ wired 230 V external control input (`Externer Steuereingang`):
 - **External control input switch-on delay** (`0..240 min`, step `1 min`)
 - **External control input run-on time** (`0..240 min`, step `1 min`)
 
-Enabling any of these entities reads its register approximately once per hour
-(disabling it stops those reads); writing a new value updates the register and
+Enabling any of these entities polls its setting approximately once per hour
+(disabling it stops those reads); writing a new value saves it to the unit and
 reads back the stored setting (admin-only for interactive users; automations
 and system contexts remain allowed). Commands triggered by an active physical
 external input take precedence over Modbus airflow commands on the unit.
+
+## Gateway soft-reboot button (`button.<gateway>_soft_reboot`)
+
+The gateway device exposes a disabled-by-default configuration button
+(`button.<gateway>_soft_reboot`, `EntityCategory.CONFIG`, admin-only for
+interactive users; automations and system contexts remain allowed). Pressing it
+sends a non-destructive soft-reboot to `M-WRG-GW`, cleanly disconnects the
+USB/TCP link while the gateway restarts (`~3 s`), probes until ready, and clears
+transient read/mode backoffs. All RF unit pairings, weekly schedules, and
+persistent settings stay stored in gateway memory. Destructive factory reset is
+permanently blocked and cannot be triggered by any entity, service, or UI
+action.
 
 ## Service actions
 
@@ -396,6 +411,34 @@ writes:
 - `target_units` (required): one or more target Meltem units (cannot include
   `source_unit`).
 
+### `meltem_ventilation.sync_gateway_time_settings`
+
+Synchronizes Home Assistant's configured timezone offset and daylight-saving
+mode to the `M-WRG-GW` gateway (saved in gateway memory; admin-only for
+interactive users, `SupportsResponse.OPTIONAL`):
+
+- `entry_id` (optional): Meltem config entry ID (resolved automatically when
+  only one gateway entry is loaded).
+- For verified EU DST timezones (such as `Europe/Berlin`), writes `dst_type = 4`
+  and the **winter standard offset** (e.g. `+60 min` year-round) so the
+  gateway's built-in EU DST rule does not double-offset in summer. For
+  fixed-offset and non-EU DST timezones, writes `dst_type = 0` and the current
+  effective UTC offset (re-run after seasonal DST transitions in non-EU zones).
+- Note: the gateway's UTC clock is read-only over USB Modbus and populated by
+  Ethernet/LAN NTP (see [Setup](./SETUP.md#local-unit-pairing-and-unbinding-100-cloud-free)).
+
+### `meltem_ventilation.reboot_gateway`
+
+Triggers a non-destructive soft-reboot of the `M-WRG-GW` gateway (admin-only
+for interactive users; takes approx. `3 s`):
+
+- `entry_id` (optional): Meltem config entry ID (resolved automatically when
+  only one gateway entry is loaded).
+- Cleanly disconnects and reconnects the Modbus link across the reboot, clears
+  transient backoffs, refreshes gateway clock/uptime, and preserves all paired
+  units, schedules, and persistent settings. Destructive factory reset is
+  permanently blocked.
+
 ## Measured airflow, heat recovery, and command feedback
 
 **Airflow balance** is measured supply minus extract airflow, in m³/h. Positive
@@ -507,9 +550,9 @@ timer pauses during short communication outages).
 ### Filter maintenance and reminders
 
 All intermediate filter check reminders, pre-heating-season hints, and local
-maintenance history tracking derive from the unit's existing `41027`
-(**Days until filter change**) readings with **zero extra Modbus traffic**.
-When `41027` jumps upward by at least `30` days to at least `200` days (within
+maintenance history tracking derive from the unit's existing **Days until
+filter change** readings with **zero extra Modbus traffic**. When the remaining
+days jump upward by at least `30` days to at least `200` days (within
 `<= 400` days), the integration automatically records the detected filter
 replacement timestamp and remaining-days transition locally in Home Assistant,
 clears any prior inspection acknowledgement, and surfaces the latest detected

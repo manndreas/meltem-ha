@@ -40,51 +40,85 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `30d` charts for airflow, temperatures (whole-house summary and room
     comparison), humidity, CO₂, VOC, and heat recovery efficiency, plus a
     compact room comparison table.
-  - **Unit settings (`custom:meltem-unit-settings-card`):** Flat hairline
-    6-section editor available on all unit profiles covering persistent keypad
-    presets, intensive boost, local app programs (Interval, Temperature,
-    Summer-Night), hardware cross-ventilation defaults, standby & acoustics,
-    visual humidity/CO₂/2-sensor VOC control curves, and optional 230 V
-    external input settings, with canonical native-unit batched saving and
-    room-to-room copy.
+  - **Unit settings (`custom:meltem-unit-settings-card`):** 6-section
+    collapsible editor available on all unit profiles covering persistent keypad
+    presets and keypad lock, intensive boost, local app programs (Interval,
+    Temperature, Summer-Night), hardware cross-ventilation defaults, standby,
+    acoustics & `M-WRG-II` LED on-times, visual humidity/CO₂/2-sensor VOC
+    control curves, and optional 230 V external input settings, saving changes
+    together in native device units with room-to-room copy.
   - **Weekly schedule (`custom:meltem-schedule-card`):** Unified 7-day 24 h
-    weekly timeline with today pre-selected, overnight carry-over hatching,
-    full switchpoint Add/Edit/Delete/Clear CRUD, weekly schedule toggle, and
-    room-to-room schedule copy.
+    weekly timeline with today pre-selected, overnight carry-over context, full
+    switchpoint add, edit, delete, and clear controls, weekly schedule toggle,
+    and room-to-room schedule copy.
   - **Device config hub (`custom:meltem-device-config-hub-card`) & `System` →
     `Device Settings & Schedules` subview:** Whole-house comparison matrix for
     persistent device settings and weekly schedules highlighting cross-room
-    differences, `Sync all`, sequential reference-unit alignment, and atomic
-    sibling-section coordination with `meltem-unit-settings-card` and
-    `meltem-schedule-card`.
+    differences, `Sync all`, sequential reference-unit alignment, and
+    synchronized room selection across `meltem-unit-settings-card` and
+    `meltem-schedule-card` with unsaved-changes protection.
   - **Filter maintenance & system health (`custom:meltem-filter-maintenance-card`,
     `custom:meltem-system-health-card`):** Remaining filter life bars sorted by
-    urgency, gateway connection status, per-unit communication health, link to
-    **Device Settings & Schedules**, and admin shortcuts.
+    urgency (with clean empty-gateway onboarding), gateway hardware identity
+    and clock/NTP status badge, gateway connection metrics, per-unit
+    communication health, collapsible admin **Gateway management & unit
+    pairing** controls (4-step Pairing Wizard, timezone sync, confirmed unbind
+    & soft-reboot), link to **Device Settings & Schedules**, and admin
+    shortcuts.
   - **Dashboard export (`meltem_ventilation.export_dashboard_config`):** Export
     the generated dashboard or any individual view (`overview`,
     `cross-ventilation`, `climate`, `maintenance`, `device-config`, or `room`)
     as editable YAML or JSON.
+- **100% offline commissioning, gateway management & extra comfort settings:**
+  - **Day-1 empty gateway (`0` units) & local RF unit pairing / unbinding:**
+    Set up a brand-new or empty `M-WRG-GW` gateway directly (via USB
+    auto-discovery or manual setup) with a `20 s` liveness heartbeat, pair new
+    ventilation units 100% locally without the Meltem app or cloud via either
+    **System → Gateway management & unit pairing → + Pair unit** (4-step
+    Pairing Wizard) or **Settings → Devices & services → Meltem Modbus → Add
+    unit → Pair new ventilation unit** (supporting DataMatrix / R-code P2P and
+    Broadcast modes, automatic `M-WRG-II` → `M-WRG-S` detection, multi-tab
+    rehydration, and Step 4 Undo), and unbind units atomically (**Unbind from
+    gateway…**) with automatic Home Assistant subentry and metadata cleanup.
+  - **Gateway timezone/DST sync, NTP clock diagnostics & hardware identity:**
+    Sync Home Assistant's timezone and EU daylight-saving rules locally to the
+    gateway (**Sync timezone** in System Health or admin-only
+    `meltem_ventilation.sync_gateway_time_settings`, using winter-standard
+    offsets for EU DST zones to prevent summer double-offsets), display live
+    clock/NTP status (`Clock synced`, `No NTP`, `Timezone mismatch`,
+    `Clock drift`) and cached gateway hardware/firmware build dates, and
+    include cached `gateway_identity`, `gateway_clock`, per-unit
+    `software_build_date`, and read-only `available_internal_sensors` in
+    diagnostics downloads without extra Modbus traffic.
+  - **Admin-only gateway soft-reboot:** Perform a non-destructive ~3 s
+    soft-reboot of `M-WRG-GW` via System Health (**Reboot gateway…**),
+    disabled-by-default `button.<gateway>_soft_reboot`, or
+    `meltem_ventilation.reboot_gateway` — preserving all RF pairings,
+    schedules, and settings while permanently blocking destructive factory
+    resets and gateway cloud credentials.
+  - **Three extra comfort device settings (`21–33` per profile):** Added
+    `switch.<unit>_keypad_enabled` (physical unit keypad lock, all profiles)
+    and `M-WRG-II` LED on-time controls (`number.<unit>_mode_led_on_time` and
+    `number.<unit>_status_led_on_time`, `0..180 s`) across entities and
+    `meltem-unit-settings-card`.
 - **100% cloud-free Meltem App parity (persistent device settings, local app
   programs & on-device weekly schedules):**
-  - **Persistent device settings (`40911`/`40949` tag protocol):** Exposes
-    20–30 enabled-by-default, profile-gated `EntityCategory.CONFIG` `number`
-    and `switch` entities per unit (strictly allowlisted across the 27 official
-    app parameters plus 3 hardware-verified Summer-Night ventilation parameters
-    — keypad `Low`/`Medium`/`High`/Key 4, intensive airflow & duration,
-    hardware cross-ventilation defaults, standby pause/sample/flaps, filter
-    buzzer, Interval/Temperature/Summer-Night program parameters, and 2-sensor
-    VOC settings) backed by a separate local HA cache (`DeviceConfigStore`,
-    zero Recorder attribute bloat) and a 2-tier bus-safe background sync
-    (Tier-1 keypad/intensive first, Tier-2 1-step trickle with 6 h restart
-    preservation).
+  - **Persistent device settings:** Exposes 21–33 enabled-by-default,
+    profile-gated `EntityCategory.CONFIG` `number` and `switch` entities per
+    unit (keypad `Low`/`Medium`/`High`/Key 4, physical keypad lock, intensive
+    airflow & duration, hardware cross-ventilation defaults, standby
+    pause/sample/flaps, filter buzzer, `M-WRG-II` mode/status LED on-times,
+    Interval/Temperature/Summer-Night program parameters, and 2-sensor VOC
+    settings), loading keypad presets and intensive settings first, syncing the
+    remaining settings gently in the background during idle bus intervals, and
+    caching them across restarts with zero extra Recorder attribute bloat.
   - **Local app programs & writable weekly schedule toggle:** Promoted
     `select.<unit>_sensor_control` to **all** unit profiles with writable
     **Interval**, **Night ventilation**, and (on humidity profiles)
     **Temperature program** modes, and added a primary household
-    `switch.<unit>_weekly_schedule` entity (`41126` with sticky-latch clearing and
-    `41106` state tracking) to arm/disarm on-device weekly schedules directly.
-  - **Full on-device weekly schedule CRUD & 7 new service actions:** Added
+    `switch.<unit>_weekly_schedule` entity to arm and disarm on-device weekly
+    schedules directly.
+  - **Full on-device weekly schedule editing & 7 new service actions:** Added
     `meltem_ventilation.sync_device_settings`,
     `meltem_ventilation.copy_device_settings`,
     `meltem_ventilation.get_schedule`,
@@ -94,10 +128,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     with pre-mutation slot verification, auto-sort/compaction handling,
     auto-disarm on clearing an armed schedule, and bus-safe per-step lock
     yielding with diff/skip bulk copy.
-  - **Local mock gateway app-parity emulation:** Extended `tools/mock_gateway.py`
-    and `tools/_mock_model.py` with full tag-protocol, weekly-schedule CRUD,
-    and `41126` sticky-latch emulation plus `--schedule-file` and
-    `--refuse-tag` CLI flags.
+  - **Local mock gateway app-parity & commissioning emulation:** Extended
+    `tools/mock_gateway.py` to emulate empty gateways (`--units none`), local
+    unit pairing and unbinding, gateway identity/clock/DST/soft-reboot,
+    persistent device settings, and on-device weekly schedules (see
+    [docs/dev/MOCK_GATEWAY.md](./docs/dev/MOCK_GATEWAY.md) for CLI flags and
+    protocol details).
 - **DIN 1946-6 ventilation concept check & air change rate:** Configure living
   area, thermal insulation level, optional specialist planner targets (with
   monotonic `FL ≤ RL ≤ NL ≤ IL` validation across formula and planner values),
@@ -106,7 +142,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   collapsible DIN 1946-6 orientation summary on the whole-house card (reached
   level, 4-segment `FL | RL | NL | IL` stage progress bar, 4-stage targets,
   automatic whole-house air change rate in `h⁻¹` when all room volumes are
-  configured, per-room air change rate chips in `h⁻¹`, and a sustained
+  configured, per-room air change rate readouts in `h⁻¹`, and a sustained
   under-ventilation hint) alongside optional disabled-by-default **DIN 1946-6
   nominal ventilation coverage** and per-room **Air change rate** sensors.
 - **Room dew point & mold-risk indicator:** Derived locally from existing
@@ -131,7 +167,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   condition, and an optional disabled-by-default **Filter check recommended**
   diagnostic binary sensor.
 - **Automatic filter-change history & built-in Meltem maintenance guide:**
-  Automatically detects filter replacements when a unit's `41027` countdown
+  Automatically detects filter replacements when a unit's filter countdown
   resets and persists change timestamps and remaining-days transitions locally
   in Home Assistant (surfacing the latest detected change on the optional
   disabled-by-default **Last filter change** sensor and expandable per-unit
@@ -150,12 +186,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Link supply and extract air switch:** Added a per-unit switch (off by
   default) that keeps supply and extract airflow balanced in one command when
   adjusting either fan.
-- **App program decoding & weekly time-program control:** Expanded the
-  read-only mode status block to `41100..41106` (zero extra bus requests) to
-  display and control Meltem app programs (**Interval**, **Temperature
-  program**, **Night ventilation**) and **External override** badges in the
-  room card and expose a writable per-unit **Weekly schedule** (`switch.<unit>_weekly_schedule`)
-  control entity.
+- **App program decoding & weekly time-program control:** Display and control
+  Meltem app programs (**Interval**, **Temperature program**, **Night
+  ventilation**) and **External override** badges in the room card with no
+  extra Modbus requests, and expose a writable per-unit **Weekly schedule**
+  (`switch.<unit>_weekly_schedule`) control entity.
 - **One-step repair flow for new units:** Newly paired units on the gateway now
   appear under **Settings** → **System** → **Repairs** so you can add them in
   one step.
@@ -195,9 +230,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Lower gateway traffic & database writes:** Stopped polling opt-in
   disabled-by-default room diagnostic and operating-hours entities until
   enabled in Home Assistant (saving ~18 requests/min and 12 requests/hr on a
-  6-unit installation while still reading the combined `40100..40101` RF link
-  health block once per minute), eliminated redundant `data_health` recorder
-  rows on routine healthy polls, excluded volatile fan and gateway-transport
+  6-unit installation while still polling gateway RF link health once per
+  minute), eliminated redundant `data_health` recorder rows on routine healthy polls, excluded volatile fan and gateway-transport
   attributes from the recorder, and added a recorder footprint guide to
   [docs/DIAGNOSTICS.md](./docs/DIAGNOSTICS.md).
 - **Administrator permissions & security hardening:** Required Home Assistant
@@ -236,26 +270,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   health** (`#113`). An individual missing temperature reading now reports
   `unknown` while keeping the unit's remaining valid temperatures available;
   all-`NaN` temperature reads and `±Inf` values still fail the group.
-- **Detecting powered-off or RF-silent units (`40100..40101`):** Polled the
-  gateway's combined RF link block (`40100..40101`) once per minute per unit so
-  a powered-off or out-of-range unit no longer appears healthy with frozen
-  cached readings: **Data health** warns after 10 minutes without radio contact
-  (`40100 > 600 s`), the unit's measurements and controls become unavailable
-  once the gateway reports RF communication loss after 30 minutes
-  (`40101 = 1`, matching the official Meltem app), flow polling slows down
-  until radio contact returns, and **RF communication status** stays available
-  during the outage so the cause remains visible.
+- **Detecting powered-off or RF-silent units:** Polled gateway RF link health
+  once per minute per unit so a powered-off or out-of-range unit no longer
+  appears healthy with frozen cached readings: **Data health** warns after 10
+  minutes without radio contact, the unit's measurements and controls become
+  unavailable once the gateway reports RF communication loss after 30 minutes
+  (matching the official Meltem app), flow polling slows down until radio
+  contact returns, and **RF communication status** stays available during the
+  outage so the cause remains visible.
 - **Stopping intensive ventilation reliably & external override handling:**
   Fixed stopping intensive ventilation failing with a mismatch ("expected off,
   unit reports on") after a gateway restart or when intensive was started from
-  the Meltem app or wall keypad by rewriting the known pre-override base mode
-  (`41120..41122`) alongside `41123/41124 = 0` in the same commit (which also
-  prevents staged registers from an interrupted command from taking effect).
-  Distinguished non-intensive external overrides in `41103..41105` from
-  intensive ventilation so they no longer falsely appear as intensive, disabled
-  the intensive toggle with an explanation while an external override is
-  active, and annotated preserved quick-mode presets with *"Applies after
-  override"*.
+  the Meltem app or wall keypad by restoring the known pre-override base mode
+  together with the intensive stop command in the same write. Distinguished
+  non-intensive external overrides from intensive ventilation so they no longer
+  falsely appear as intensive, disabled the intensive toggle with an
+  explanation while an external override is active, and annotated preserved
+  quick-mode presets with *"Applies after override"*.
 - **Intensive ventilation restarting by itself:** After an intensive override
   ends on its own, the next manual, sensor-control, or unbalanced airflow
   command no longer starts it again.
@@ -276,10 +307,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   event-loop manifest reads and duplicate WebSocket subscription or sidebar
   listener leaks, made diagnostics serialization cycle-safe during shutdown,
   and hardened automation entity-registry filtering.
-- **Dashboard tooltips above neighboring cards:** Rendered card tooltips in the
-  browser Top Layer via the Popover API so open tooltips never clip behind
-  neighboring cards or overflow-clipped sections, with automatic scroll
-  dismissal and RTL-aware clamping.
+- **Dashboard tooltips above neighboring cards:** Rendered card tooltips above
+  neighboring cards and clipped sections so open tooltips never get cut off,
+  with automatic scroll dismissal and RTL support.
 - **Scoped IPv6 diagnostics redaction:** Fixed a Python 3.14.4
   `AddressValueError` when redacting link-local IPv6 gateway hosts with zone
   IDs (such as `fe80::1%eth0`) in diagnostics downloads.

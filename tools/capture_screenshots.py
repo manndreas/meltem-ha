@@ -1548,6 +1548,7 @@ async def _run_demo_session(
         active_preset.unit_profiles,
         register_maps=[build_fixture_register_map(active_preset.name, initial_setup=True)],
     )
+    gateway.model.clock_offset = int(DEMO_FIXED_NOW.timestamp() - time.time())
     apply_fixture_device_config(gateway, active_preset)
     print(
         f"Starting mock Meltem gateway (fixture={active_preset.name}) "

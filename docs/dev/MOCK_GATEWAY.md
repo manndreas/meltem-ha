@@ -89,10 +89,10 @@ no observation backs are marked as mock choices.
 | --- | --- |
 | A unit answers only its readable register islands (`40000..40022`, `40024..40033`, `40041`, `40050..40051`, `40071`, `40100..40104`, `40109..40110`, `40120`, `40200..40209`, `40901..40902`, `40954`, `41000..41034`, `41100..41113`, `42000..42009`, `49000..49002`, `49011..49017`). A block read touching any unmapped register (including `41125` or the `49003..49010` hole) fails as a whole with `0x02`. | [Product registers and readable islands](MELTEM.md#product-registers-and-readable-islands), [Quick-reference register map](MELTEM.md#quick-reference-register-map) |
 | Register access classes enforce read-only (`40901..40902`, `40954`, `49001..49002` reject FC06 with `0x02`), write-only (`40911`, `40949..40952`, `41132` reject FC03 with `0x02`), read/write (`49000`, `49011..49017`), and cold-`0x05` (`40901..40902` until a tag is selected, `40954` until a tag write commits, and set registers `41120..41124` + `41126` until written in this session). | [MELTEM.md](MELTEM.md#quick-reference-register-map); `reboot` re-locks cold registers while preserving NVM tag values |
-| Persistent device-setting tag protocol (`40911` select → `40901..40902` u32 read; `40949..40952` write → `40954 = 2`): initialized per profile (`11=80, 12=15, 13=20, 14=30, 15=60` defaults matching Slave 3), coupled live to active preset/app-program airflows, rejecting unknown/service/profile-incompatible/`refused_tags` with `0x02` and out-of-range values or non-zero subindex with `0x03`. | [ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync), [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md) |
+| Persistent device-setting tag protocol (`40911` select → `40901..40902` u32 read; `40949..40952` write → `40954 = 2`): initialized per profile (`33` user tags incl. `19`, `122`, `132` plus read-only diagnostic `Tag 33` `available_internal_sensors`; `11=80, 12=15, 13=20, 14=30, 15=60` defaults matching Slave 3), coupled live to active preset/app-program airflows, rejecting unknown/service/profile-incompatible/`refused_tags` with `0x02` and out-of-range values or non-zero subindex with `0x03`. | [ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync), [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs), [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md) |
 | Weekly schedule CRUD (`49000..49002` + `49011..49017`, `49003..49010` unmapped `0x02`): supports `READ = 0`, `EDIT = 1`, `DELETE = 2` (dense auto-compaction), `DELETEALL = 3`, and `ADD = 4` (chronological auto-sort, max 42 slots / 6 per weekday, profile & duplicate validation). | [ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save) |
 | Scheduler sticky latch (`41126` + `41132 = 0` ↔ `41106`): `41126 = 1` activates directly from any mode (including `OFF`) and latches `41106 = 1` (clobbering subsequent normal `41120..41121` commits unless `41126 = 0` is also written, which applies the override and sets `41106 = 2`); `41126 = 3` disarms (`41106 = 3`) and restores prior status. | [ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save), [MELTEM.md](MELTEM.md#live-hardware-acceptance-on-2026-12-30) |
-| The gateway (address `1`) answers only its MAC, clock, uptime, RF statistics, and unit list; other registers, such as `41998..42001`, return `0x02`. Writes to the gateway return `0x02`. | [Gateway registers and function codes](MELTEM.md#gateway-registers-and-function-codes) |
+| Gateway (address `1`, `BRDG-02EM23`) identity, clock/DST, soft-reboot & local binding emulation: serves read-only identity & build dates (`40002..40005`, `40009..40020` `"BRDG-02EM23"`, `41101 = 0x006B`, plus unit `40009..40010`), MAC (`41012..41014`), read-only `UTC_TIME` (`41015..41016`, `0x02` on write, `0` with `--mock-no-ntp`), `LOCAL_TIME` (`41017..41018`), uptime (`41019..41020`), writable `DAYLIGHT_SAVING_TYPE` (`41021` `{0, 4}`, default `4`) & signed `TIMEZONE_OFFSET` (`41022` `-720..840`, default `+60`), RF stats (`42100..42105`), non-destructive soft-reboot (`41107 = 12345` via `FC 0x06` only; `56789` factory reset permanently rejected and `41030..41098` permanently blocked), and local RF binding/unbinding (`43000..43005`, `43399`, `43900..43933`). Other gateway registers return `0x02`. | [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs), [Gateway registers and function codes](MELTEM.md#gateway-registers-and-function-codes) |
 | An address without a paired unit gets no reply, so its requests time out. | [Discovery and unit list](MELTEM.md#discovery-and-unit-list) |
 | The set registers `41120..41124` and `41126` answer reads with `0x05` until they are written in the current gateway session; written ones read back. `41125` and `41132` are never readable. | [Set-register readback](MELTEM.md#set-register-readback-at-4112041124) |
 | During an RF warm-up (`--warmup-seconds`, `reboot`, `warmup`), units answer `41000..41006`, `41009..41011`, and `41016..41021` with `0x05` while other blocks answer. | [Request pacing and block reads](MELTEM.md#request-pacing-and-block-reads), T-8 |
@@ -174,10 +174,25 @@ Fault actions:
 
 ## Failure scenarios
 
-- `--no-units`: the gateway responds but reports no units; setup should show
-  `no_devices_found`. Requests to unit addresses then time out, as they would
-  on a gateway without paired units. Type `pair 2 ii_fc_voc` and retry setup
-  to verify recovery.
+- `--units none` (or `--units ""`, or `--no-units`): starts a Day-1 empty
+  gateway reporting `0` paired units so you can test the empty-gateway setup
+  flow, `20 s` liveness heartbeat, and local RF pairing directly (or type
+  `pair 2 ii_fc_voc` on stdin).
+- `--mock-tz-offset MINUTES` (`-720..840`, default `60`): sets the initial
+  gateway signed timezone offset in `41022` (e.g. `0` to trigger a timezone
+  mismatch against `Europe/Berlin`).
+- `--mock-dst-type {0,4}` (default `4`): sets the initial gateway daylight
+  saving mode in `41021` (`0` = off, `4` = EU DST).
+- `--mock-no-ntp`: reports `UTC_TIME = 0` on `41015..41016` to emulate an
+  air-gapped gateway without NTP synchronization (`No NTP`).
+- `--mock-pair-outcome {success,no_answer,series_mismatch_s}` (default
+  `success`): controls the simulated result of local Modbus pairing sessions
+  (`no_answer` returns `43900 = 100`; `series_mismatch_s` returns an `M-WRG-S`
+  product ID during Pass 1 to exercise the 2-pass fallback & retry flow).
+- `--mock-pair-delay SECONDS` (default `0.5`): duration a local pairing session
+  stays in progress (`43900 = 1`) before completing or failing.
+- `--mock-pair-profile PROFILE` (default `ii_plain`): default sensor profile
+  assigned to newly paired units created through the Modbus binding registers.
 - `--silent-unit 3`: drop all requests to unit 3 while the gateway remains
   online. Requests to that unit will time out; the gateway and unit 2 remain
   reachable. Setup probes can take up to the configured network timeout.
@@ -231,8 +246,9 @@ Fault actions:
 - Stop the simulator with `Ctrl+C` to test an unavailable gateway. Restart it
   to check recovery.
 
-The simulator handles the integration's holding-register reads (`0x03`) and
-single-register writes (`0x06`). Other function codes close the client
+The simulator handles holding-register reads (`FC 0x03`), single-register
+writes (`FC 0x06`), and multi-register writes (`FC 0x10`, across both raw RTU
+and the optional MBAP bridge). Other function codes close the client
 connection.
 
 ## Register maps
