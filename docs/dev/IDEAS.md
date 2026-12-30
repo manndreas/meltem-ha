@@ -287,7 +287,7 @@ and exploratory concepts.
      users will not maintain.
   9. **Sleep / quiet scenes** (score `B`): cap airflow in bedrooms at night to
      limit noise; overlaps with app time programs
-     ([TD-11](TECHNICAL_DEBT.md#td-11--name-the-app-programs-and-the-time-program-state)).
+     (see [#37](#37-local-app-programs-and-weekly-schedule-parity-41120--41126--490xx)).
   10. **Demand-driven roles from CO2/humidity** (score `B-`): rooms with the
       highest CO2 get supply, wet rooms with a humidity spike get extract,
       automatically and temporarily; complex and overlaps `#3`.

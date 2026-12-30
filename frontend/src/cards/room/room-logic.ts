@@ -276,7 +276,14 @@ export function coupledSliderValue(target: EffectiveTargetPair): number {
  * Intensive overrides, sensor-controlled modes idling at 0 m³/h, and unknown (`null`) airflow are NOT stopped.
  */
 export function isRoomStopped(data: RoomOverviewPayload): boolean {
-  if (data.intensive_active || isSensorControlledMode(data.operation_mode)) {
+  if (
+    data.intensive_active ||
+    data.external_override_active ||
+    isSensorControlledMode(data.operation_mode) ||
+    data.operation_mode === "interval" ||
+    data.operation_mode === "temperature_program" ||
+    data.operation_mode === "night_ventilation"
+  ) {
     return false;
   }
   if (data.operation_mode?.trim() === "off") {
@@ -313,6 +320,7 @@ export function computeRoomCardTone(data: RoomOverviewPayload): CardTone {
   }
   if (
     data.intensive_active ||
+    data.external_override_active ||
     isTerminalWriteIssue(data.write_status) ||
     data.filter_change_due === true ||
     data.alerts.some((a) => a.severity === "warning")
@@ -337,6 +345,7 @@ export function computeRoomBadgeTone(data: RoomOverviewPayload): IconBadgeTone {
     return "intensive";
   }
   if (
+    data.external_override_active === true ||
     isTerminalWriteIssue(data.write_status) ||
     data.filter_change_due === true ||
     data.alerts.some((a) => a.severity === "warning")
@@ -445,6 +454,13 @@ export function computeModeBadge(data: RoomOverviewPayload, common: CommonLabels
   if (data.intensive_active) {
     return { label: common.intensive, tone: "intensive", icon: "mdi:fan-plus" };
   }
+  if (data.external_override_active) {
+    return {
+      label: common.external_override,
+      tone: "warn",
+      icon: "mdi:electric-switch-closed",
+    };
+  }
   switch (data.operation_mode?.trim()) {
     case "humidity_control":
       return { label: common.humidity, tone: "info", icon: "mdi:water-percent" };
@@ -452,6 +468,16 @@ export function computeModeBadge(data: RoomOverviewPayload, common: CommonLabels
       return { label: common.co2, tone: "info", icon: "mdi:molecule-co2" };
     case "automatic":
       return { label: common.mode_automatic, tone: "info", icon: "mdi:fan-auto" };
+    case "interval":
+      return { label: common.mode_interval, tone: "info", icon: "mdi:timer-sync-outline" };
+    case "temperature_program":
+      return {
+        label: common.mode_temperature_program,
+        tone: "info",
+        icon: "mdi:thermometer-auto",
+      };
+    case "night_ventilation":
+      return { label: common.mode_night_ventilation, tone: "info", icon: "mdi:weather-night" };
     case "unbalanced":
       return { label: common.mode_unbalanced, tone: "info", icon: "mdi:swap-horizontal" };
     case "off":

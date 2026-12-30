@@ -31,13 +31,15 @@ from custom_components.meltem_ventilation.const import (
     MODE_MANUAL,
     MODE_OFF,
     MODE_SENSOR_CONTROL,
+    MODE_TEMPERATURE_PROGRAM_VALUE,
     MODE_UNBALANCED,
     PRESET_MODE_CODE_HIGH,
     PRESET_MODE_CODE_INTENSIVE,
+    PRESET_MODE_CODE_INTERVAL,
     PRESET_MODE_CODE_LOW,
     PRESET_MODE_CODE_MEDIUM,
+    PRESET_MODE_CODE_NIGHT,
     PRESET_MODE_INACTIVE,
-    PRESET_MODE_INTENSIVE,
     REGISTER_APPLY,
     REGISTER_CURRENT_LEVEL,
     REGISTER_EXTRACT_AIR_TARGET_LEVEL,
@@ -334,12 +336,14 @@ async def test_intensive_on_off_then_low_preset(
         assert harness.state(Platform.SENSOR, "slave_2", "supply_air_flow").state == "80"
         assert harness.state(Platform.SENSOR, "slave_2", "extract_air_flow").state == "80"
 
-        # Turn intensive ventilation off; unit returns to its 40 m3/h base mode.
+        # Turn intensive ventilation off; unit rewrites its known 40 m3/h base mode.
         harness.clear_writes()
         await harness.set_intensive("slave_2", active=False)
         assert harness.writes(2) == [
             (REGISTER_PRESET_MODE, 0),
             (REGISTER_PRESET_VALUE, 0),
+            (REGISTER_MODE, MODE_MANUAL),
+            (REGISTER_CURRENT_LEVEL, 80),
             (REGISTER_APPLY, 0),
         ]
         assert harness.gateway.model.peek(2, REGISTER_MODE_STATUS, 6) == [
@@ -857,10 +861,10 @@ async def test_staged_registers_after_interrupted_unbalanced_write(
         )
 
 
-async def test_external_override_reports_mismatch_then_confirms_after_release(
+async def test_external_override_blocks_intensive_off_and_defers_base_confirmation(
     hass: HomeAssistant, socket_enabled: None
 ) -> None:
-    """External non-Modbus override masks 41100..41102 until released, then Low confirms (HW-13)."""
+    """Non-intensive external override keeps intensive off, rejects cancel, and defers Low (HW-13)."""
 
     async with _loaded_mock_system(
         hass, {2: "ii_fc_voc"}, intensive_status_encoding="0/0"
@@ -870,26 +874,19 @@ async def test_external_override_reports_mismatch_then_confirms_after_release(
         )
         await harness.refresh_airflow("slave_2")
         assert harness.gateway.model.peek(2, REGISTER_MODE_STATUS, 6) == [0, 0, 0, 12, 60, 0]
-        assert harness.state(Platform.SWITCH, "slave_2", "intensive").state == STATE_ON
+        assert harness.coordinator.safe_data["slave_2"].external_override_active is True
+        assert harness.state(Platform.SWITCH, "slave_2", "intensive").state == STATE_OFF
         assert harness.state(Platform.SENSOR, "slave_2", "supply_air_flow").state == "80"
         assert harness.state(Platform.SENSOR, "slave_2", "extract_air_flow").state == "80"
 
-        # Turning intensive off writes 41123/41124=0, but the external source keeps 0/0/0 active.
+        # Turning intensive off during an external override raises without sending writes.
         harness.clear_writes()
-        await harness.set_intensive("slave_2", active=False)
-        assert harness.writes(2) == [
-            (REGISTER_PRESET_MODE, 0),
-            (REGISTER_PRESET_VALUE, 0),
-            (REGISTER_APPLY, 0),
-        ]
-        intensive_conf = harness.confirmation("slave_2", "intensive")
-        assert intensive_conf.status == "mismatch"
-        assert intensive_conf.expected_value is False
-        assert intensive_conf.actual_value is True
-        assert harness.coordinator.write_confirmations.unhealthy("slave_2") is True
-        assert harness.state(Platform.BINARY_SENSOR, "slave_2", "data_health").state == STATE_ON
+        with pytest.raises(HomeAssistantError):
+            await harness.set_intensive("slave_2", active=False)
+        assert harness.writes(2) == []
+        harness.assert_healthy("slave_2")
 
-        # Selecting Low writes the base registers underneath and supersedes the intensive mismatch.
+        # Selecting Low writes the base registers underneath and stays unverifiable until release.
         harness.clear_writes()
         await harness.select_preset("slave_2", "low")
         assert harness.writes(2) == [
@@ -903,14 +900,13 @@ async def test_external_override_reports_mismatch_then_confirms_after_release(
             MODE_MANUAL,
             PRESET_MODE_CODE_LOW,
         ]
-        assert harness.confirmation("slave_2", "intensive").status == "superseded"
         preset_conf = harness.confirmation("slave_2", "preset_mode")
-        assert preset_conf.status == "mismatch"
+        assert preset_conf.status == "unverifiable"
         assert preset_conf.expected_value == "low"
-        assert preset_conf.actual_value == PRESET_MODE_INTENSIVE
-        assert harness.state(Platform.BINARY_SENSOR, "slave_2", "data_health").state == STATE_ON
+        assert preset_conf.actual_value is None
+        harness.assert_healthy("slave_2")
 
-        # Once the external override ends, the next poll observes Low and clears data health.
+        # Once the external override ends, the next poll observes Low and confirms cleanly.
         harness.gateway.model.set_external_override(2, False)
         await harness.refresh_airflow("slave_2")
         assert harness.gateway.model.peek(2, REGISTER_MODE_STATUS, 6) == [
@@ -925,8 +921,142 @@ async def test_external_override_reports_mismatch_then_confirms_after_release(
         assert preset_conf.status == "confirmed"
         assert preset_conf.expected_value == "low"
         assert preset_conf.actual_value == "low"
-        assert harness.confirmation("slave_2", "intensive").status == "superseded"
         harness.assert_healthy("slave_2")
+        assert harness.coordinator.safe_data["slave_2"].external_override_active is False
         assert harness.state(Platform.SWITCH, "slave_2", "intensive").state == STATE_OFF
         assert harness.state(Platform.SELECT, "slave_2", "preset_mode").state == "low"
         _assert_fans_and_measured_flow(harness, "slave_2", supply_pct=20, extract_pct=20)
+
+
+async def test_app_started_intensive_exits_cleanly_by_rewriting_base_preset(
+    hass: HomeAssistant, socket_enabled: None
+) -> None:
+    """Stopping an app-started intensive override rewrites the preserved base mode."""
+
+    async with _loaded_mock_system(
+        hass, {2: "ii_plain"}, intensive_status_encoding="0/0"
+    ) as harness:
+        harness.gateway.model.app_change(2, "medium")
+        await harness.refresh_airflow("slave_2")
+        assert harness.state(Platform.SELECT, "slave_2", "preset_mode").state == "medium"
+
+        # App BOOST zeroes 41120..41121 and sets 41123..41124 = [3, 227].
+        harness.gateway.model.app_change(2, "intensive")
+        await harness.refresh_airflow("slave_2")
+        assert harness.state(Platform.SWITCH, "slave_2", "intensive").state == STATE_ON
+        assert harness.state(Platform.SELECT, "slave_2", "preset_mode").state == "medium"
+
+        harness.clear_writes()
+        await harness.set_intensive("slave_2", active=False)
+        assert harness.writes(2) == [
+            (REGISTER_PRESET_MODE, 0),
+            (REGISTER_PRESET_VALUE, 0),
+            (REGISTER_MODE, MODE_MANUAL),
+            (REGISTER_CURRENT_LEVEL, PRESET_MODE_CODE_MEDIUM),
+            (REGISTER_APPLY, 0),
+        ]
+        assert harness.confirmation("slave_2", "intensive").status == "confirmed"
+        harness.assert_healthy("slave_2")
+        assert harness.state(Platform.SWITCH, "slave_2", "intensive").state == STATE_OFF
+        assert harness.state(Platform.SELECT, "slave_2", "preset_mode").state == "medium"
+        _assert_fans_and_measured_flow(harness, "slave_2", supply_pct=30, extract_pct=30)
+
+
+async def test_stopping_intensive_overwrites_staged_registers_from_interrupted_write(
+    hass: HomeAssistant, socket_enabled: None
+) -> None:
+    """Cancelling intensive rewrites the known base mode instead of applying staged registers."""
+
+    async with _loaded_mock_system(
+        hass, {2: "ii_fc_voc"}, intensive_status_encoding="0/0"
+    ) as harness:
+        await harness.select_preset("slave_2", "low")
+        harness.assert_healthy("slave_2")
+
+        # Interrupt an unbalanced write so 41120=4, 41121=60 remain staged on the gateway.
+        harness.gateway.model.refuse(
+            2, (REGISTER_EXTRACT_AIR_TARGET_LEVEL, REGISTER_EXTRACT_AIR_TARGET_LEVEL)
+        )
+        with pytest.raises(HomeAssistantError):
+            await harness.set_airflow("slave_2", 30, 70)
+        harness.gateway.model.refuse(
+            2, (REGISTER_EXTRACT_AIR_TARGET_LEVEL, REGISTER_EXTRACT_AIR_TARGET_LEVEL), refused=False
+        )
+
+        # Start intensive, then stop it; Low is rewritten over the staged unbalanced registers.
+        await harness.set_intensive("slave_2", active=True)
+        assert harness.state(Platform.SWITCH, "slave_2", "intensive").state == STATE_ON
+
+        harness.clear_writes()
+        await harness.set_intensive("slave_2", active=False)
+        assert harness.writes(2) == [
+            (REGISTER_PRESET_MODE, 0),
+            (REGISTER_PRESET_VALUE, 0),
+            (REGISTER_MODE, MODE_MANUAL),
+            (REGISTER_CURRENT_LEVEL, PRESET_MODE_CODE_LOW),
+            (REGISTER_APPLY, 0),
+        ]
+        assert harness.confirmation("slave_2", "airflow_levels").status == "failed"
+        assert harness.confirmation("slave_2", "intensive").status == "confirmed"
+        assert harness.gateway.model.peek(2, REGISTER_MODE, 2) == [
+            MODE_MANUAL,
+            PRESET_MODE_CODE_LOW,
+        ]
+        assert harness.state(Platform.SWITCH, "slave_2", "intensive").state == STATE_OFF
+        assert harness.state(Platform.SELECT, "slave_2", "preset_mode").state == "low"
+        _assert_fans_and_measured_flow(harness, "slave_2", supply_pct=20, extract_pct=20)
+
+
+async def test_app_programs_and_time_program_state_end_to_end(
+    hass: HomeAssistant, socket_enabled: None
+) -> None:
+    """App programs and 41106 scheduler state decode end-to-end and survive intensive exit."""
+
+    async with _loaded_mock_system(
+        hass, {2: "ii_plain"}, intensive_status_encoding="0/0"
+    ) as harness:
+        assert harness.state(Platform.BINARY_SENSOR, "slave_2", "time_program_active").state == (
+            STATE_OFF
+        )
+
+        harness.gateway.model.set_scheduler_state(2, 1)
+        harness.gateway.model.app_change(2, "interval")
+        await harness.refresh_airflow("slave_2")
+        assert harness.coordinator.safe_data["slave_2"].operation_mode == "interval"
+        assert harness.state(Platform.BINARY_SENSOR, "slave_2", "time_program_active").state == (
+            STATE_ON
+        )
+
+        # Intensive on then off while in Interval program restores 3/231 cleanly.
+        await harness.set_intensive("slave_2", active=True)
+        assert harness.state(Platform.SWITCH, "slave_2", "intensive").state == STATE_ON
+        harness.clear_writes()
+        await harness.set_intensive("slave_2", active=False)
+        assert harness.writes(2) == [
+            (REGISTER_PRESET_MODE, 0),
+            (REGISTER_PRESET_VALUE, 0),
+            (REGISTER_MODE, MODE_MANUAL),
+            (REGISTER_CURRENT_LEVEL, PRESET_MODE_CODE_INTERVAL),
+            (REGISTER_APPLY, 0),
+        ]
+        assert harness.confirmation("slave_2", "intensive").status == "confirmed"
+        assert harness.coordinator.safe_data["slave_2"].operation_mode == "interval"
+        harness.assert_healthy("slave_2")
+
+        # Verify Temperature and Night Ventilation decode and inactive scheduler state (3).
+        harness.gateway.model.set_scheduler_state(2, 3)
+        harness.gateway.model.app_change(2, "temperature_program")
+        await harness.refresh_airflow("slave_2")
+        assert harness.coordinator.safe_data["slave_2"].operation_mode == "temperature_program"
+        assert harness.state(Platform.BINARY_SENSOR, "slave_2", "time_program_active").state == (
+            STATE_OFF
+        )
+
+        harness.gateway.model.app_change(2, "night_ventilation")
+        await harness.refresh_airflow("slave_2")
+        assert harness.coordinator.safe_data["slave_2"].operation_mode == "night_ventilation"
+        assert harness.gateway.model.peek(2, REGISTER_MODE_STATUS, 2) == [
+            MODE_MANUAL,
+            PRESET_MODE_CODE_NIGHT,
+        ]
+        assert MODE_TEMPERATURE_PROGRAM_VALUE == 224

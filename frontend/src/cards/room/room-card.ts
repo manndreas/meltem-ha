@@ -1733,17 +1733,21 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
           aria-label=${common.quick_mode}
         >
           ${data.preset_options.map((opt) => {
+            const overrideActive = isIntensiveActive || data.external_override_active === true;
             const active =
               data.available &&
               data.preset_mode === opt &&
               !isStopped &&
               !isSensorControlled &&
-              !isIntensiveActive;
+              !overrideActive;
+            const queuedAfterOverride =
+              data.available && data.preset_mode === opt && overrideActive;
             return html`
               <button
                 type="button"
                 class="mv-btn-secondary mv-preset-btn ${active ? "is-active" : ""}"
                 aria-pressed=${active ? "true" : "false"}
+                title=${queuedAfterOverride ? room.preset_after_override : nothing}
                 ?disabled=${controlsDisabled || !presetEntity}
                 @click=${() => void this._onSelectPreset(data, opt)}
               >
@@ -1761,8 +1765,16 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
                       intensiveActive ? "is-active" : ""
                     }"
                     aria-pressed=${intensiveActive ? "true" : "false"}
-                    title=${room.intensive_tooltip}
-                    ?disabled=${controlsDisabled || !intensiveEntity}
+                    title=${
+                      data.external_override_active === true && !intensiveActive
+                        ? room.external_override_tooltip
+                        : room.intensive_tooltip
+                    }
+                    ?disabled=${
+                      controlsDisabled ||
+                      !intensiveEntity ||
+                      (data.external_override_active === true && !intensiveActive)
+                    }
                     @click=${() => void this._onToggleIntensive(data)}
                   >
                     <ha-icon icon="mdi:fan-plus" aria-hidden="true"></ha-icon>

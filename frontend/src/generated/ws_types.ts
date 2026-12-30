@@ -98,6 +98,7 @@ export interface HouseUnitSummaryPayload {
   preset_mode_entity_id: string | null;
   intensive_active: boolean | null;
   intensive_entity_id: string | null;
+  external_override_active: boolean | null;
   filter_change_due: boolean | null;
   days_until_filter_change: number | null;
   write_status: WriteStatusKind | null;
@@ -156,6 +157,8 @@ export interface RoomOverviewPayload {
   operation_mode: string | null;
   preset_mode: string | null;
   intensive_active: boolean | null;
+  external_override_active: boolean | null;
+  time_program_active: boolean | null;
   frost_protection_active: boolean | null;
   write_status: WriteStatusKind | null;
   write_status_detail: string | null;

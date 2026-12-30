@@ -22,11 +22,14 @@ from custom_components.meltem_ventilation.const import (
     MODE_MANUAL,
     MODE_OFF,
     MODE_SENSOR_CONTROL,
+    MODE_TEMPERATURE_PROGRAM_VALUE,
     MODE_UNBALANCED,
     PRESET_MODE_CODE_HIGH,
     PRESET_MODE_CODE_INTENSIVE,
+    PRESET_MODE_CODE_INTERVAL,
     PRESET_MODE_CODE_LOW,
     PRESET_MODE_CODE_MEDIUM,
+    PRESET_MODE_CODE_NIGHT,
     PRODUCT_ID_M_WRG,
     PRODUCT_ID_M_WRG_II,
     PROFILE_METADATA,
@@ -69,10 +72,14 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_MODE_STATUS,
     REGISTER_OPERATING_HOURS,
     REGISTER_OUTDOOR_AIR_TEMPERATURE,
+    REGISTER_OVERRIDE_EXTRACT_MODE_STATUS,
+    REGISTER_OVERRIDE_MODE_STATUS,
+    REGISTER_OVERRIDE_SUPPLY_MODE_STATUS,
     REGISTER_PRESET_MODE,
     REGISTER_PRESET_VALUE,
     REGISTER_PRODUCT_ID,
     REGISTER_RF_SIGNAL_STRENGTH,
+    REGISTER_SCHEDULER_STATE,
     REGISTER_SOFTWARE_VERSION,
     REGISTER_SUPPLY_AIR_FLOW,
     REGISTER_SUPPLY_AIR_TEMPERATURE,
@@ -97,12 +104,6 @@ ACKNOWLEDGE: Final = 0x05
 
 INITIAL_UPTIME_SECONDS: Final = 12345
 REGISTER_MAP_FORMAT: Final = 1
-
-# Temporary override status registers observed alongside 41100..41102 = 0/0/0
-# (MELTEM.md, "App-started BOOST override status on 2026-11-03"; HW-13).
-REGISTER_OVERRIDE_MODE_STATUS: Final = 41103
-REGISTER_OVERRIDE_SUPPLY_MODE_STATUS: Final = 41104
-REGISTER_OVERRIDE_EXTRACT_MODE_STATUS: Final = 41105
 
 type IntensiveStatusEncoding = Literal["3/227", "0/0"]
 _INTENSIVE_STATUS_ENCODINGS: Final[frozenset[str]] = frozenset({"3/227", "0/0"})
@@ -163,7 +164,9 @@ QUICK_MODE_CODES: Final[Mapping[str, int]] = MappingProxyType(
         "high": PRESET_MODE_CODE_HIGH,
     }
 )
-_APP_NAMED_MODES: Final[frozenset[str]] = frozenset({"off", "intensive", *QUICK_MODE_CODES})
+_APP_NAMED_MODES: Final[frozenset[str]] = frozenset(
+    {"off", "intensive", "interval", "temperature_program", "night_ventilation", *QUICK_MODE_CODES}
+)
 # The sensor-control status subcodes are the write values with bit 32 set,
 # as in the community decode the integration implements (MELTEM.md, "Status
 # values without hardware evidence").
@@ -695,9 +698,26 @@ class MockGatewayModel:
                 updates = _status(MODE_OFF, 0, 0, 0, 0)
             elif supply == "intensive":
                 # An override started in the app showed 0/0/0 with 41103..41105 =
-                # 3/227/0 (MELTEM.md, "App-started BOOST override status on 2026-11-03").
+                # 3/227/0 and set-side 41120..41121 = 0/0, 41123..41124 = 3/227
+                # (MELTEM.md, 2026-11-03 and 2026-12-29 live captures).
                 is_intensive = True
                 airflow = _airflow(PRESET_MODE_CODE_INTENSIVE, max_airflow)
+                device.registers.update(
+                    {
+                        REGISTER_MODE: 0,
+                        REGISTER_CURRENT_LEVEL: 0,
+                        REGISTER_PRESET_MODE: MODE_MANUAL,
+                        REGISTER_PRESET_VALUE: PRESET_MODE_CODE_INTENSIVE,
+                    }
+                )
+                device.written.update(
+                    (
+                        REGISTER_MODE,
+                        REGISTER_CURRENT_LEVEL,
+                        REGISTER_PRESET_MODE,
+                        REGISTER_PRESET_VALUE,
+                    )
+                )
                 updates = _status(
                     0,
                     0,
@@ -706,6 +726,12 @@ class MockGatewayModel:
                     airflow,
                     override=(MODE_MANUAL, PRESET_MODE_CODE_INTENSIVE, 0),
                 )
+            elif supply == "interval":
+                updates = _status(MODE_MANUAL, PRESET_MODE_CODE_INTERVAL, 0, 30, 30)
+            elif supply == "temperature_program":
+                updates = _status(MODE_SENSOR_CONTROL, MODE_TEMPERATURE_PROGRAM_VALUE, 0, 0, 0)
+            elif supply == "night_ventilation":
+                updates = _status(MODE_MANUAL, PRESET_MODE_CODE_NIGHT, 0, 10, 10)
             else:
                 code = QUICK_MODE_CODES[supply]
                 airflow = _airflow(code, max_airflow)
@@ -727,6 +753,13 @@ class MockGatewayModel:
         else:
             device.pre_override_airflow = None
         device.registers.update(updates)
+
+    def set_scheduler_state(self, address: int, state: int) -> None:
+        """Set the weekly time-program scheduler state register ``41106``."""
+
+        if not _is_u16(state):
+            raise ValueError("scheduler state must be between 0 and 65535")
+        self._unit(address).registers[REGISTER_SCHEDULER_STATE] = state
 
     def expire_intensive(self, address: int) -> None:
         """Emulate an intensive override timing out while 41123/41124 stay latched (HW-1).
@@ -934,6 +967,27 @@ class MockGatewayModel:
         registers.update(word_swapped_u32(REGISTER_GATEWAY_UTC_CLOCK, utc & 0xFFFFFFFF))
 
     def _commit(self, device: _Device) -> None:
+        # On real hardware (2026-12-29 live captures), zeroing 41123/41124 + APPLY
+        # fails to exit an active intensive override whenever 41120 is unwritten
+        # (cold gateway session) or holds 0 (after an app-started BOOST).
+        currently_intensive = (
+            device.registers.get(REGISTER_OVERRIDE_MODE_STATUS) == MODE_MANUAL
+            and device.registers.get(REGISTER_OVERRIDE_SUPPLY_MODE_STATUS)
+            == PRESET_MODE_CODE_INTENSIVE
+        ) or (
+            device.registers.get(REGISTER_MODE_STATUS) == MODE_MANUAL
+            and device.registers.get(REGISTER_SUPPLY_MODE_STATUS) == PRESET_MODE_CODE_INTENSIVE
+        )
+        base_mode_valid = (
+            REGISTER_MODE in device.written and device.registers.get(REGISTER_MODE, 0) != 0
+        )
+        if (
+            currently_intensive
+            and device.external_override is None
+            and not self._intensive_latched(device)
+            and not base_mode_valid
+        ):
+            return
         updates = self._mode_updates(device)
         if device.external_override is None:
             if self._intensive_latched(device):
@@ -1013,6 +1067,8 @@ class MockGatewayModel:
         extract = registers.get(REGISTER_EXTRACT_AIR_TARGET_LEVEL, level)
         max_airflow = profile_max_airflow(device.profile)
         if mode == MODE_SENSOR_CONTROL:
+            if level == MODE_TEMPERATURE_PROGRAM_VALUE:
+                return _status(mode, level, 0, 0, 0)
             status = level | SENSOR_STATUS_BIT
             return _status(mode, status, status, None, None)
         if mode == MODE_OFF:
@@ -1026,6 +1082,10 @@ class MockGatewayModel:
                 _airflow(extract, max_airflow, quick_modes=False),
                 _airflow(level, max_airflow, quick_modes=False),
             )
+        if level == PRESET_MODE_CODE_INTERVAL:
+            return _status(mode, level, 0, 30, 30)
+        if level == PRESET_MODE_CODE_NIGHT:
+            return _status(mode, level, 0, 10, 10)
         airflow = _airflow(level, max_airflow)
         return _status(mode, level, level, airflow, airflow)
 

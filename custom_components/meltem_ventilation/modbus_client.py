@@ -63,11 +63,11 @@ from .modbus_helpers import (
     translate_modbus_error,
 )
 from .mode_codec import (
-    CLEAR_INTENSIVE,
     RAW_AIRFLOW_MAX,
     ModeRead,
     ModeWrite,
     apply_mode_read,
+    clear_intensive_writes,
     operating_mode_writes,
     preset_mode_writes,
     scale_raw_level_to_airflow,
@@ -752,14 +752,22 @@ class MeltemModbusClient:
             *preset_mode_writes(room, preset_mode),
         )
 
-    async def clear_intensive(self, room: RoomConfig) -> None:
-        """Cancel a running intensive override.
+    async def clear_intensive(
+        self, room: RoomConfig, *, base_state: RoomState | None = None
+    ) -> None:
+        """Cancel a running intensive override and restore the known base mode.
 
-        Only the dedicated shadow registers are touched, so the base quick mode
-        and the airflow targets stay untouched.
+        When ``base_state`` carries a known pre-override mode, writing it back
+        to ``41120..41122`` alongside ``41123/41124 = 0`` ensures the unit exits
+        intensive even when ``41120..41121`` were unwritten or zeroed by an app
+        command, and overwrites any stale staged base registers.
         """
 
-        await self._write_mode_registers(room, "clearing intensive mode", *CLEAR_INTENSIVE)
+        await self._write_mode_registers(
+            room,
+            "clearing intensive mode",
+            *clear_intensive_writes(room, base_state),
+        )
 
     async def write_control_setting(
         self,
@@ -876,6 +884,10 @@ class MeltemModbusClient:
             status.mode is None
             or status.current_level is None
             or status.extract_target_level is None
+            or status.override_mode is None
+            or status.override_current_level is None
+            or status.override_extract_target_level is None
+            or status.scheduler_state is None
         ):
             job.record_error(_MODE_GROUPS, "Invalid mode status readback")
             return None
@@ -886,6 +898,10 @@ class MeltemModbusClient:
             mode=int(status.mode),
             current_level=int(status.current_level),
             extract_target_level=int(status.extract_target_level),
+            override_mode=int(status.override_mode),
+            override_current_level=int(status.override_current_level),
+            override_extract_target_level=int(status.override_extract_target_level),
+            scheduler_state=int(status.scheduler_state),
         )
 
 

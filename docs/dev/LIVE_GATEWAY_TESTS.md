@@ -1369,7 +1369,7 @@ repeats if needed.
 
 - **Checks:** HW-13: what `41103..41105` report while an override is active,
   and whether other overrides also read `0/0` in `41100/41101`.
-  [TD-11](TECHNICAL_DEBT.md#td-11--name-the-app-programs-and-the-time-program-state):
+  App programs & scheduler state (former `TD-11`, resolved):
   the status codes of the app's interval and temperature programs and the
   time-program state in `41106`.
 - **Type:** H, read-only; the person operates the app, the keypad or an
@@ -1418,7 +1418,8 @@ repeats if needed.
 ### H-15 — Side-by-side app parity review and intensive-override diagnosis
 
 - **Checks:**
-  - [TD-16](TECHNICAL_DEBT.md#td-16--intensive-ventilation-cannot-be-switched-off-quick-modes-have-no-effect):
+  - Former `TD-16` (resolved, see
+    [HW-13](HARDWARE_BACKLOG.md#t-13-benchmark-keypad-h-6-and-td-16-root-cause-proof-on-2026-12-29)):
     intensive ventilation cannot be switched off and `Low` has no effect
     (regression check against `v6.0.2`).
   - [TD-17](TECHNICAL_DEBT.md#td-17--side-by-side-functional-review-against-the-official-meltem-app):
@@ -1428,7 +1429,7 @@ repeats if needed.
   - [HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105):
     override source decoding in `41103..41105` (app, HA, keypad, external
     input).
-  - [TD-11](TECHNICAL_DEBT.md#td-11--name-the-app-programs-and-the-time-program-state):
+  - Former `TD-11` (resolved):
     app program codes (`3/226`, `3/231`, `2/224`) and time-program state in
     `41106`.
   - [HW-14](HARDWARE_BACKLOG.md#hw-14--detecting-a-silent-unit-through-40101):

@@ -1,7 +1,7 @@
 """Encode Meltem mode commands and decode the read-only mode status map.
 
 Pure functions: the register writes for a mode or preset command, the airflow
-scaling of the set registers, and the decoding of ``41100..41102``.
+scaling of the set registers, and the decoding of ``41100..41106``.
 """
 
 from __future__ import annotations
@@ -12,22 +12,30 @@ from types import MappingProxyType
 from typing import Final, Literal
 
 from .const import (
+    APP_PROGRAM_TO_MODE_REGISTERS,
     APP_UNBALANCED_PRESET_BASE,
     MODE_MANUAL,
     MODE_OFF,
     MODE_SENSOR_CONTROL,
     MODE_STATUS_SENSOR_MODE_TO_RAW_VALUE,
+    MODE_TEMPERATURE_PROGRAM_VALUE,
     MODE_UNBALANCED,
+    OPERATION_MODE_INTERVAL,
     OPERATION_MODE_MANUAL,
+    OPERATION_MODE_NIGHT_VENTILATION,
     OPERATION_MODE_OFF,
+    OPERATION_MODE_TEMPERATURE_PROGRAM,
     OPERATION_MODE_UNBALANCED,
     PRESET_MODE_CODE_INTENSIVE,
+    PRESET_MODE_CODE_INTERVAL,
+    PRESET_MODE_CODE_NIGHT,
     PRESET_MODE_EXTRACT_ONLY,
     PRESET_MODE_INTENSIVE,
     PRESET_MODE_SUPPLY_ONLY,
     PRESET_MODE_TO_RAW_CODE,
     RAW_CODE_TO_PRESET_MODE,
     RAW_VALUE_TO_SENSOR_MODE,
+    SCHEDULER_ACTIVE_STATES,
     SENSOR_MODE_TO_RAW_VALUE,
     profile_max_airflow,
 )
@@ -60,11 +68,15 @@ _DIRECT_OPERATION_MODES: Final[Mapping[int, str]] = MappingProxyType(
 
 @dataclass(slots=True, frozen=True)
 class ModeRead:
-    """Raw values from the read-only current-mode status map."""
+    """Raw values from the read-only current-mode status map (``41100..41106``)."""
 
     mode: int
     current_level: int
     extract_target_level: int
+    override_mode: int = 0
+    override_current_level: int = 0
+    override_extract_target_level: int = 0
+    scheduler_state: int = 0
 
 
 def scale_airflow_to_raw(room: RoomConfig, level: int) -> int:
@@ -131,13 +143,72 @@ def preset_mode_writes(room: RoomConfig, preset_mode: str) -> tuple[ModeWrite, .
     return (*CLEAR_INTENSIVE, ("mode", MODE_MANUAL), ("current_level", raw_code))
 
 
+def clear_intensive_writes(
+    room: RoomConfig, base_state: RoomState | None = None
+) -> tuple[ModeWrite, ...]:
+    """Build the register writes to cancel an intensive override reliably.
+
+    Zeroing ``41123/41124`` alone fails to exit intensive on the gateway when
+    ``41120..41121`` were never written in this session (``0x05``) or were
+    zeroed by an app-started override (``[0, 0]``). Rewriting the known base
+    mode in the same commit ends the override reliably and also overwrites any
+    staged base registers left by an earlier interrupted command.
+    """
+
+    if base_state is None:
+        return CLEAR_INTENSIVE
+    if (
+        base_state.preset_mode is not None
+        and base_state.preset_mode != PRESET_MODE_INTENSIVE
+        and (raw_code := PRESET_MODE_TO_RAW_CODE.get(base_state.preset_mode)) is not None
+    ):
+        return (*CLEAR_INTENSIVE, ("mode", MODE_MANUAL), ("current_level", raw_code))
+    mode = base_state.operation_mode
+    if mode == OPERATION_MODE_OFF:
+        return (*CLEAR_INTENSIVE, ("mode", MODE_OFF), ("current_level", 0))
+    if (
+        mode is not None
+        and (sensor_value := SENSOR_MODE_TO_RAW_VALUE.get(mode)) is not None
+        and mode in sensor_control_options(room)
+    ):
+        return (*CLEAR_INTENSIVE, ("mode", MODE_SENSOR_CONTROL), ("current_level", sensor_value))
+    if mode is not None and (program_pair := APP_PROGRAM_TO_MODE_REGISTERS.get(mode)) is not None:
+        return (*CLEAR_INTENSIVE, ("mode", program_pair[0]), ("current_level", program_pair[1]))
+    if (
+        mode == OPERATION_MODE_UNBALANCED
+        and base_state.target_level is not None
+        and base_state.extract_target_level is not None
+    ):
+        return (
+            *CLEAR_INTENSIVE,
+            ("mode", MODE_UNBALANCED),
+            ("current_level", scale_airflow_to_raw(room, base_state.target_level)),
+            ("extract_target_level", scale_airflow_to_raw(room, base_state.extract_target_level)),
+        )
+    if mode == OPERATION_MODE_MANUAL:
+        level = (
+            base_state.balanced_target_readback
+            if base_state.balanced_target_readback is not None
+            else base_state.target_level
+        )
+        if level is not None:
+            if level <= 0:
+                return (*CLEAR_INTENSIVE, ("mode", MODE_OFF), ("current_level", 0))
+            return (
+                *CLEAR_INTENSIVE,
+                ("mode", MODE_MANUAL),
+                ("current_level", scale_airflow_to_raw(room, level)),
+            )
+    return CLEAR_INTENSIVE
+
+
 def apply_mode_read(room: RoomConfig, state: RoomState, block: ModeRead | None) -> RoomState:
     """Apply a decoded mode-status read (or its absence) to ``state``."""
 
     if block is None:
-        if state.intensive_active:
-            # While intensive is active, measured airflow reflects the override
-            # rather than the preserved base target.
+        if state.intensive_active or state.external_override_active:
+            # While an override is active, measured airflow reflects the
+            # override rather than the preserved base target.
             return state
         if state.operation_mode == OPERATION_MODE_UNBALANCED:
             return replace(state, balanced_target_readback=None)
@@ -148,10 +219,34 @@ def apply_mode_read(room: RoomConfig, state: RoomState, block: ModeRead | None) 
             extract_target_level=None,
         )
 
-    raw_status = (block.mode, block.current_level, block.extract_target_level)
+    raw_status = (
+        block.mode,
+        block.current_level,
+        block.extract_target_level,
+        block.override_mode,
+        block.override_current_level,
+        block.override_extract_target_level,
+        block.scheduler_state,
+    )
+    time_program_active = block.scheduler_state in SCHEDULER_ACTIVE_STATES
     if _mode_status_reports_intensive(block):
         # The intensive status hides the base mode, so the last known one stays.
-        return replace(state, intensive_active=True, mode_status_raw=raw_status)
+        return replace(
+            state,
+            intensive_active=True,
+            external_override_active=False,
+            time_program_active=time_program_active,
+            mode_status_raw=raw_status,
+        )
+    if _mode_status_reports_external_override(block):
+        # A non-intensive temporary override masks 41100..41102; keep the base state.
+        return replace(
+            state,
+            intensive_active=False,
+            external_override_active=True,
+            time_program_active=time_program_active,
+            mode_status_raw=raw_status,
+        )
 
     operation_mode = _decode_operation_mode(block.mode, block.current_level)
     target_level, extract_target_level = _decode_targets(room, state, block, operation_mode)
@@ -163,6 +258,8 @@ def apply_mode_read(room: RoomConfig, state: RoomState, block: ModeRead | None) 
         extract_target_level=extract_target_level,
         preset_mode=_decode_preset_mode(block),
         intensive_active=False,
+        external_override_active=False,
+        time_program_active=time_program_active,
         mode_status_raw=raw_status,
     )
 
@@ -206,8 +303,15 @@ def _decode_target_level(room: RoomConfig, raw_level: int) -> int | None:
 
 def _decode_operation_mode(mode_value: int, current_value: int) -> str | None:
     if mode_value == MODE_SENSOR_CONTROL:
+        if current_value == MODE_TEMPERATURE_PROGRAM_VALUE:
+            return OPERATION_MODE_TEMPERATURE_PROGRAM
         normalized = MODE_STATUS_SENSOR_MODE_TO_RAW_VALUE.get(current_value, current_value)
         return RAW_VALUE_TO_SENSOR_MODE.get(normalized)
+    if mode_value == MODE_MANUAL:
+        if current_value == PRESET_MODE_CODE_INTERVAL:
+            return OPERATION_MODE_INTERVAL
+        if current_value == PRESET_MODE_CODE_NIGHT:
+            return OPERATION_MODE_NIGHT_VENTILATION
     return _DIRECT_OPERATION_MODES.get(mode_value)
 
 
@@ -225,13 +329,26 @@ def _decode_preset_mode(block: ModeRead) -> str | None:
 
 
 def _mode_status_reports_intensive(block: ModeRead) -> bool:
-    """Return whether the read-only mode map reports an intensive state.
+    """Return whether the read-only mode map reports an intensive override.
 
-    ``0/0`` was observed for an override started from the app or over Modbus;
-    ``3/227`` is the community decode for intensive written to the base
-    registers.
+    Hardware units report ``41100..41102 = 0/0/0`` together with
+    ``41103..41104 = 3/227`` for Modbus-, app-, and keypad-started intensive;
+    ``3/227`` in the base slots is the community decode.
     """
 
-    return (block.mode == MODE_MANUAL and block.current_level == PRESET_MODE_CODE_INTENSIVE) or (
-        block.mode == 0 and block.current_level == 0
+    if block.mode == MODE_MANUAL and block.current_level == PRESET_MODE_CODE_INTENSIVE:
+        return True
+    return (
+        block.mode == 0
+        and block.current_level == 0
+        and block.override_mode == MODE_MANUAL
+        and block.override_current_level == PRESET_MODE_CODE_INTENSIVE
+    )
+
+
+def _mode_status_reports_external_override(block: ModeRead) -> bool:
+    """Return whether ``41100..41101 = 0/0`` reports a non-intensive override."""
+
+    return (
+        block.mode == 0 and block.current_level == 0 and not _mode_status_reports_intensive(block)
     )

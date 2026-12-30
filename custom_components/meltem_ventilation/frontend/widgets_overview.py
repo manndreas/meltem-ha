@@ -378,6 +378,8 @@ def _empty_room_overview(lang: str, now_iso: str, entry_id: str | None) -> RoomO
         "operation_mode": None,
         "preset_mode": None,
         "intensive_active": None,
+        "external_override_active": None,
+        "time_program_active": None,
         "frost_protection_active": None,
         "write_status": None,
         "write_status_detail": None,
@@ -535,6 +537,11 @@ def build_house_overview_response(
                 "preset_mode_entity_id": room_entities.get("preset_mode"),
                 "intensive_active": ctrl.intensive_active,
                 "intensive_entity_id": room_entities.get("intensive"),
+                "external_override_active": (
+                    state.external_override_active
+                    if ctrl.available and coordinator.read_group_fresh(room.key, "flow_control")
+                    else None
+                ),
                 "filter_change_due": state.filter_change_due if filter_ok else None,
                 "days_until_filter_change": state.days_until_filter_change if filter_ok else None,
                 "write_status": ctrl.write_status,
@@ -638,6 +645,7 @@ def build_room_overview_response(
     status_ok = available and coordinator.read_group_available(room.key, "status")
     filter_ok = available and coordinator.read_group_available(room.key, "filter")
     level_source: LevelSourceKind | None = coordinator.level_source(room.key) if available else None
+    flow_ctrl_fresh = available and coordinator.read_group_fresh(room.key, "flow_control")
     operation_mode, preset_mode, intensive_active = resolved_live_mode(
         coordinator,
         room.key,
@@ -680,6 +688,8 @@ def build_room_overview_response(
         "operation_mode": operation_mode,
         "preset_mode": preset_mode,
         "intensive_active": intensive_active,
+        "external_override_active": state.external_override_active if flow_ctrl_fresh else None,
+        "time_program_active": state.time_program_active if flow_ctrl_fresh else None,
         "frost_protection_active": state.frost_protection_active if status_ok else None,
         "write_status": write_status,
         "write_status_detail": write_status_detail,

@@ -16,11 +16,14 @@ from custom_components.meltem_ventilation.const import (
     MODE_MANUAL,
     MODE_OFF,
     MODE_SENSOR_CONTROL,
+    MODE_TEMPERATURE_PROGRAM_VALUE,
     MODE_UNBALANCED,
     PRESET_MODE_CODE_HIGH,
     PRESET_MODE_CODE_INTENSIVE,
+    PRESET_MODE_CODE_INTERVAL,
     PRESET_MODE_CODE_LOW,
     PRESET_MODE_CODE_MEDIUM,
+    PRESET_MODE_CODE_NIGHT,
     PRODUCT_ID_M_WRG,
     PRODUCT_ID_M_WRG_II,
     PROFILE_METADATA,
@@ -56,10 +59,12 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_MODE_STATUS,
     REGISTER_OPERATING_HOURS,
     REGISTER_OUTDOOR_AIR_TEMPERATURE,
+    REGISTER_OVERRIDE_MODE_STATUS,
     REGISTER_PRESET_MODE,
     REGISTER_PRESET_VALUE,
     REGISTER_PRODUCT_ID,
     REGISTER_RF_SIGNAL_STRENGTH,
+    REGISTER_SCHEDULER_STATE,
     REGISTER_SOFTWARE_VERSION,
     REGISTER_SUPPLY_AIR_TEMPERATURE,
     REGISTER_VOC_EXTRACT_AIR,
@@ -75,7 +80,6 @@ from tools._mock_model import (
     MAX_REGISTER_COUNT,
     NO_HUMIDITY_VALUE,
     NO_SENSOR_VALUE,
-    REGISTER_OVERRIDE_MODE_STATUS,
     IntensiveStatusEncoding,
     MockGatewayModel,
     RegisterMapError,
@@ -633,8 +637,22 @@ def test_a_reboot_completes_a_pending_commit_and_app_change_cancels_it() -> None
             [60, 60],
             id="high",
         ),
-        pytest.param(("intensive",), [0, 0, 0], [80, 80], id="intensive"),
         pytest.param(("off",), [MODE_OFF, 0, 0], [0, 0], id="off"),
+        pytest.param(
+            ("interval",), [MODE_MANUAL, PRESET_MODE_CODE_INTERVAL, 0], [30, 30], id="interval"
+        ),
+        pytest.param(
+            ("temperature_program",),
+            [MODE_SENSOR_CONTROL, MODE_TEMPERATURE_PROGRAM_VALUE, 0],
+            [0, 0],
+            id="temperature-program",
+        ),
+        pytest.param(
+            ("night_ventilation",),
+            [MODE_MANUAL, PRESET_MODE_CODE_NIGHT, 0],
+            [10, 10],
+            id="night-ventilation",
+        ),
         pytest.param(("0",), [MODE_MANUAL, 0, 0], [0, 0], id="zero"),
         pytest.param(("60",), [MODE_MANUAL, 120, 120], [60, 60], id="balanced"),
         pytest.param(("50", "50"), [MODE_MANUAL, 100, 100], [50, 50], id="balanced-explicit"),
@@ -651,6 +669,67 @@ def test_app_changes_bypass_the_set_registers(
 
     assert _status_and_airflow(model) == (status, airflow)
     assert model.read(2, REGISTER_CURRENT_LEVEL, 1) == ACKNOWLEDGE
+
+
+def test_app_intensive_zeros_base_set_registers_and_requires_base_rewrite_to_exit() -> None:
+    model, _ = _model({2: "ii_plain"})
+
+    model.app_change(2, "intensive")
+
+    assert _status_and_airflow(model) == ([0, 0, 0], [80, 80])
+    assert _read_words(model, 2, REGISTER_OVERRIDE_MODE_STATUS, 3) == [
+        MODE_MANUAL,
+        PRESET_MODE_CODE_INTENSIVE,
+        0,
+    ]
+    assert _read_words(model, 2, REGISTER_MODE, 2) == [0, 0]
+    assert _read_words(model, 2, REGISTER_PRESET_MODE, 2) == [
+        MODE_MANUAL,
+        PRESET_MODE_CODE_INTENSIVE,
+    ]
+
+    # Bare clear without rewriting 41120..41121 fails to exit intensive on hardware.
+    _write_all(model, ((REGISTER_PRESET_MODE, 0), (REGISTER_PRESET_VALUE, 0)))
+    assert _status_and_airflow(model) == ([0, 0, 0], [80, 80])
+
+    # Rewriting the base mode alongside 41123/41124=0 exits intensive immediately.
+    _write_all(
+        model,
+        (
+            (REGISTER_PRESET_MODE, 0),
+            (REGISTER_PRESET_VALUE, 0),
+            (REGISTER_MODE, MODE_MANUAL),
+            (REGISTER_CURRENT_LEVEL, PRESET_MODE_CODE_LOW),
+        ),
+    )
+    assert _status_and_airflow(model) == (
+        [MODE_MANUAL, PRESET_MODE_CODE_LOW, PRESET_MODE_CODE_LOW],
+        [20, 20],
+    )
+    assert _read_words(model, 2, REGISTER_OVERRIDE_MODE_STATUS, 3) == [0, 0, 0]
+
+
+def test_app_program_commits_and_scheduler_state_register() -> None:
+    model, _ = _model({2: "ii_plain"})
+
+    for mode, sub_mode, flow in (
+        (MODE_MANUAL, PRESET_MODE_CODE_INTERVAL, [30, 30]),
+        (MODE_SENSOR_CONTROL, MODE_TEMPERATURE_PROGRAM_VALUE, [0, 0]),
+        (MODE_MANUAL, PRESET_MODE_CODE_NIGHT, [10, 10]),
+    ):
+        _write_all(model, ((REGISTER_MODE, mode), (REGISTER_CURRENT_LEVEL, sub_mode)))
+        assert _status_and_airflow(model) == ([mode, sub_mode, 0], flow)
+
+    model.set_scheduler_state(2, 1)
+    assert _read_words(model, 2, REGISTER_SCHEDULER_STATE, 1) == [1]
+    model.set_scheduler_state(2, 3)
+    assert _read_words(model, 2, REGISTER_SCHEDULER_STATE, 1) == [3]
+
+    for invalid in (-1, 0x10000, True):
+        with pytest.raises(ValueError):
+            model.set_scheduler_state(2, invalid)
+    with pytest.raises(ValueError):
+        model.set_scheduler_state(GATEWAY_ADDRESS, 1)
 
 
 @pytest.mark.parametrize(
@@ -1186,7 +1265,25 @@ def test_intensive_status_encoding_and_override_registers() -> None:
         0,
     ]
 
+    # On a cold unit (41120 unwritten), bare 41123/41124=0 leaves intensive active.
     _write_all(model, ((REGISTER_PRESET_MODE, 0), (REGISTER_PRESET_VALUE, 0)))
+    assert _status_and_airflow(model) == ([0, 0, 0], [80, 80])
+    assert _read_words(model, 2, REGISTER_OVERRIDE_MODE_STATUS, 3) == [
+        MODE_MANUAL,
+        PRESET_MODE_CODE_INTENSIVE,
+        0,
+    ]
+
+    # Rewriting the base mode in the same commit exits intensive cleanly.
+    _write_all(
+        model,
+        (
+            (REGISTER_PRESET_MODE, 0),
+            (REGISTER_PRESET_VALUE, 0),
+            (REGISTER_MODE, MODE_MANUAL),
+            (REGISTER_CURRENT_LEVEL, 80),
+        ),
+    )
     assert _status_and_airflow(model) == ([MODE_MANUAL, 80, 80], [40, 40])
     assert _read_words(model, 2, REGISTER_OVERRIDE_MODE_STATUS, 3) == [0, 0, 0]
 

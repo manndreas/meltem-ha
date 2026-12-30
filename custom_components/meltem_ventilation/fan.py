@@ -113,7 +113,9 @@ class MeltemDirectionalFanEntity(MeltemEntity, RestoreEntity, FanEntity):
     def _remember_current_speed(self) -> None:
         state = self.room_state
         if (
-            state.intensive_active or self.coordinator.optimistic_intensive(self.room.key)
+            state.intensive_active
+            or state.external_override_active
+            or self.coordinator.optimistic_intensive(self.room.key)
         ) and self.coordinator.level_source(self.room.key) != LEVEL_SOURCE_PENDING:
             return
         if (percentage := self.percentage) is not None and percentage > 0:

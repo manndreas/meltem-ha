@@ -174,6 +174,7 @@ class HouseUnitSummaryPayload(TypedDict):
     preset_mode_entity_id: str | None
     intensive_active: bool | None
     intensive_entity_id: str | None
+    external_override_active: bool | None
     filter_change_due: bool | None
     days_until_filter_change: int | None
     write_status: WriteStatusKind | None
@@ -236,6 +237,8 @@ class RoomOverviewPayload(TypedDict):
     operation_mode: str | None
     preset_mode: str | None
     intensive_active: bool | None
+    external_override_active: bool | None
+    time_program_active: bool | None
     frost_protection_active: bool | None
     write_status: WriteStatusKind | None
     write_status_detail: str | None

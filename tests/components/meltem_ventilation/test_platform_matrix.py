@@ -122,6 +122,7 @@ _BASE_BINARY_SENSORS: Final[frozenset[str]] = frozenset(
         "rf_comm_status",
         "device_fault",
         "value_error_status",
+        "time_program_active",
         "data_health",
         "connectivity",
     }

@@ -444,12 +444,22 @@ def _serialize_room(room: RoomConfig, secrets: SecretTarget) -> dict[str, Any]:
 def _serialize_room_state(state: RoomState, secrets: SecretTarget) -> dict[str, Any]:
     data = _dataclass_to_dict(state)
     if (raw := state.mode_status_raw) is not None:
-        data["mode_status_raw"] = {
+        raw_map: dict[str, int | bool] = {
             "41100": raw[0],
             "41101": raw[1],
             "41102": raw[2],
-            "fresh": read_health.group_fresh(state, "flow_control"),
         }
+        if len(raw) >= 7:
+            raw_map.update(
+                {
+                    "41103": raw[3],
+                    "41104": raw[4],
+                    "41105": raw[5],
+                    "41106": raw[6],
+                }
+            )
+        raw_map["fresh"] = read_health.group_fresh(state, "flow_control")
+        data["mode_status_raw"] = raw_map
     for _group_key, health in data["group_read_health"]:
         health["last_error"] = redact_error(health["last_error"], secrets)
         # A monotonic clock reading means nothing outside this process.

@@ -294,7 +294,9 @@ class RoomState:
     operation_mode: str | None = None
     preset_mode: str | None = None
     intensive_active: bool | None = None
-    mode_status_raw: tuple[int, int, int] | None = None
+    external_override_active: bool | None = None
+    time_program_active: bool | None = None
+    mode_status_raw: tuple[int, ...] | None = None
     target_level: int | None = None
     balanced_target_readback: int | None = None
     extract_target_level: int | None = None
@@ -541,7 +543,9 @@ class CoordinatorClient(Protocol):
 
     async def write_preset_mode(self, room: RoomConfig, preset_mode: str) -> None: ...
 
-    async def clear_intensive(self, room: RoomConfig) -> None: ...
+    async def clear_intensive(
+        self, room: RoomConfig, *, base_state: RoomState | None = None
+    ) -> None: ...
 
     async def write_control_setting(
         self, room: RoomConfig, setting_key: str, value: int
