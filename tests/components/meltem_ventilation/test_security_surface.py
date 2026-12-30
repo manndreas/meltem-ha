@@ -571,11 +571,18 @@ class TestWebSocketSecuritySurface:
 
         # Non-admin sees read-only values, but no writable entity_ids, device_url, or raw errors.
         non_admin_res = ws_call(hass, WS_TYPE_UNIT_SETTINGS, is_admin=False, unit="slave_2")
+        assert non_admin_res["can_manage"] is False
         assert non_admin_res["device_url"] is None
         assert non_admin_res["external_input_enabled"] is True
         for group in ("humidity_settings", "co2_settings", "external_input_settings"):
             for field in non_admin_res[group]:
                 assert field["entity_id"] is None
+        for field in non_admin_res["device_settings"].values():
+            assert field["entity_id"] is None
+            assert field["enabled"] is True
+        for field in non_admin_res["device_switches"].values():
+            assert field["entity_id"] is None
+            assert field["enabled"] is True
         non_admin_hum = next(
             f for f in non_admin_res["humidity_settings"] if f["key"] == "humidity_starting_point"
         )
@@ -590,12 +597,28 @@ class TestWebSocketSecuritySurface:
         assert non_admin_ext["enabled"] is True
         assert non_admin_ext["value"] == 60
 
+        # Non-admin mutation via set_unit_settings remains unauthorized even though fields are enabled.
+        non_admin_conn = FakeWsConnection(is_admin=False)
+        handler, _schema = hass.data[WS_DOMAIN][WS_TYPE_SET_UNIT_SETTINGS]
+        with pytest.raises(Unauthorized):
+            handler(
+                hass,
+                non_admin_conn,
+                {
+                    "id": 99,
+                    "type": WS_TYPE_SET_UNIT_SETTINGS,
+                    "unit": "slave_2",
+                    "settings": {"keypad_low_airflow": 20},
+                },
+            )
+
         # Live admin revocation on subscribe_unit_settings immediately strips entity_ids & URL.
         conn = FakeWsConnection(is_admin=True)
         _, unsub = ws_subscribe(
             hass, WS_TYPE_SUBSCRIBE_UNIT_SETTINGS, conn=conn, msg_id=1, unit="slave_2"
         )
         initial = conn.events[-1][1]
+        assert initial["can_manage"] is True
         assert initial["device_url"] is not None
         assert any(f["entity_id"] is not None for f in initial["humidity_settings"])
 
@@ -605,9 +628,12 @@ class TestWebSocketSecuritySurface:
 
         assert len(conn.events) == 2
         revoked = conn.events[-1][1]
+        assert revoked["can_manage"] is False
         assert revoked["device_url"] is None
         for group in ("humidity_settings", "co2_settings", "external_input_settings"):
             assert all(f["entity_id"] is None for f in revoked[group])
+        assert all(f["entity_id"] is None for f in revoked["device_settings"].values())
+        assert all(f["entity_id"] is None for f in revoked["device_switches"].values())
         unsub()
         assert SIGNAL_FRONTEND_UPDATE not in hass.data.get(DATA_DISPATCHER, {})
 

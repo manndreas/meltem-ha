@@ -629,11 +629,36 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
     expect(el.shadowRoot?.querySelector('[data-start-program="night_ventilation"]')).not.toBeNull();
     el.remove();
 
-    // 2) Non-admin read-only payload shows info banner, hides Refresh/Copy/footnote, and disables all controls.
-    const nonAdminPayload = makeFullProfilePayload({
+    // 2) Non-admin read-only payload (with enabled: true and entity_id: null) shows info banner, hides Refresh/Copy/footnote, and disables all controls.
+    const nonAdminBase = makeFullProfilePayload({
       can_manage: false,
       device_url: null,
     });
+    const nonAdminPayload: UnitSettingsPayload = {
+      ...nonAdminBase,
+      humidity_settings: nonAdminBase.humidity_settings.map((f) => ({
+        ...f,
+        enabled: true,
+        entity_id: null,
+      })),
+      co2_settings: nonAdminBase.co2_settings.map((f) => ({
+        ...f,
+        enabled: true,
+        entity_id: null,
+      })),
+      device_settings: Object.fromEntries(
+        Object.entries(nonAdminBase.device_settings).map(([k, f]) => [
+          k,
+          { ...f, enabled: true, entity_id: null },
+        ]),
+      ),
+      device_switches: Object.fromEntries(
+        Object.entries(nonAdminBase.device_switches).map(([k, f]) => [
+          k,
+          { ...f, enabled: true, entity_id: null },
+        ]),
+      ),
+    };
     const nonAdminEl = mountSettingsCard(
       { unit: "slave_2", language: "en" },
       makeMockHass({ callWS: async () => nonAdminPayload }),
@@ -662,6 +687,7 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
     )) {
       expect((slider as HTMLElement & { disabled: boolean }).disabled).toBe(true);
     }
+    expect(nonAdminEl.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
   });
 
   it("handles German locale, partial external input waiting state, header badge flags, write tooltips, and unique SVG gradient IDs", async () => {

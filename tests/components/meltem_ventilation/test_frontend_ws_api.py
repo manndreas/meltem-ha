@@ -2448,3 +2448,173 @@ class TestWsAdminGatingAndZeroModbus:
         finally:
             await hass.config_entries.async_unload(entry2.entry_id)
         await hass.config_entries.async_unload(entry.entry_id)
+
+    async def test_set_unit_settings_and_subscription_push_work_with_disabled_entities(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from homeassistant.helpers import entity_registry as er
+
+        from custom_components.meltem_ventilation.identifiers import room_entity_unique_id
+        from custom_components.meltem_ventilation.models import ReadJobOutcome, RoomRead
+
+        monkeypatch.setattr(subscriptions, "_COALESCE_DELAY_SECONDS", 0.0)
+        monkeypatch.setattr(
+            "custom_components.meltem_ventilation.coordinator.async_sleep",
+            lambda _seconds: asyncio.sleep(0),
+        )
+        register_ws_commands(hass)
+
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        initial_state = with_fresh_read_groups(
+            RoomState(
+                supply_air_flow=35,
+                extract_air_flow=35,
+                operation_mode="automatic",
+                humidity_starting_point=60,
+                humidity_min_level=20,
+                humidity_max_level=80,
+                co2_starting_point=800,
+                co2_min_level=20,
+                co2_max_level=90,
+            ),
+            "flow",
+            "flow_control",
+            "control_settings",
+        )
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living],
+            states={"slave_2": initial_state},
+            transport_diag={"seconds_since_any_answer": 1.0},
+        )
+        ts = dt_util.utcnow()
+        coord.device_config.store.set_tag(
+            "slave_2", "keypad_low_airflow", 15, synced_at=ts, debounce=False
+        )
+        coord.device_config.store.set_tag(
+            "slave_2", "standby_close_flaps", True, synced_at=ts, debounce=False
+        )
+
+        # Explicitly disable device, control, and external-input entities in the registry.
+        ent_reg = er.async_get(hass)
+        for domain, key in (
+            ("number", "keypad_low_airflow"),
+            ("switch", "standby_close_flaps"),
+            ("number", "humidity_starting_point"),
+            ("number", "external_input_level"),
+        ):
+            ent_reg.async_get_or_create(
+                domain,
+                DOMAIN,
+                room_entity_unique_id(entry.entry_id, "slave_2", key),
+                config_entry=entry,
+                disabled_by=er.RegistryEntryDisabler.USER,
+            )
+
+        written_tags: list[tuple[int, object]] = []
+        written_controls: list[tuple[str, int]] = []
+        current_hum_start = 60
+
+        async def _write_device_setting(_room: RoomConfig, tag_id: int, value: object) -> object:
+            written_tags.append((tag_id, value))
+            return value
+
+        async def _write_control_setting(_room: RoomConfig, setting_key: str, value: int) -> int:
+            nonlocal current_hum_start
+            written_controls.append((setting_key, value))
+            if setting_key == "humidity_starting_point":
+                current_hum_start = value
+            return value
+
+        async def _read_room(
+            _room: RoomConfig,
+            previous_state: RoomState | None = None,
+            _refresh_plan: object = None,
+            **_kwargs: object,
+        ) -> RoomRead:
+            base = previous_state or initial_state
+            now = dt_util.utcnow()
+            updated = replace(base, humidity_starting_point=current_hum_start).with_read_health(
+                "control_settings", ReadHealth(last_attempt=now, last_successful_read=now)
+            )
+            return RoomRead(
+                state=updated,
+                outcome=ReadJobOutcome(
+                    attempted_groups=frozenset({"control_settings"}),
+                    recorded_groups=frozenset({"control_settings"}),
+                    answered=True,
+                    value_groups=frozenset({"control_settings"}),
+                    unit_success_groups=frozenset({"control_settings"}),
+                ),
+            )
+
+        monkeypatch.setattr(coord.client, "write_device_setting", _write_device_setting)
+        monkeypatch.setattr(coord.client, "write_control_setting", _write_control_setting)
+        monkeypatch.setattr(coord.client, "read_room", _read_room)
+
+        # Subscribe to unit_settings as admin before writing.
+        sub_conn = FakeWsConnection(is_admin=True)
+        _, unsub = ws_subscribe(
+            hass, WS_TYPE_SUBSCRIBE_UNIT_SETTINGS, conn=sub_conn, msg_id=1, unit="slave_2"
+        )
+        initial = sub_conn.events[-1][1]
+        assert initial["can_manage"] is True
+        assert initial["device_settings"]["keypad_low_airflow"]["enabled"] is True
+        assert initial["device_settings"]["keypad_low_airflow"]["entity_id"] is None
+        assert initial["device_switches"]["standby_close_flaps"]["enabled"] is True
+        assert initial["device_switches"]["standby_close_flaps"]["entity_id"] is None
+        assert initial["humidity_settings"][0]["enabled"] is True
+        assert initial["humidity_settings"][0]["entity_id"] is None
+        assert initial["external_input_enabled"] is False
+
+        # Admin write via set_unit_settings succeeds and pushes updated values to subscriber.
+        admin_conn = FakeWsConnection(is_admin=True)
+        handler, schema = hass.data[WS_DOMAIN][WS_TYPE_SET_UNIT_SETTINGS]
+        msg = schema(
+            {
+                "id": 2,
+                "type": WS_TYPE_SET_UNIT_SETTINGS,
+                "unit": "slave_2",
+                "settings": {
+                    "keypad_low_airflow": 20,
+                    "standby_close_flaps": False,
+                    "humidity_starting_point": 65,
+                },
+            }
+        )
+        handler(hass, admin_conn, msg)
+        await hass.async_block_till_done()
+        await _flush_coalesced()
+
+        assert admin_conn.results[-1] == (
+            2,
+            {
+                "unit_key": "slave_2",
+                "applied": {
+                    "keypad_low_airflow": 20,
+                    "standby_close_flaps": False,
+                    "humidity_starting_point": 65,
+                },
+            },
+        )
+        assert len(written_tags) == 2
+        assert written_controls == [("humidity_starting_point", 65)]
+        assert len(sub_conn.events) >= 2
+        latest = sub_conn.events[-1][1]
+        assert latest["device_settings"]["keypad_low_airflow"]["value"] == 20
+        assert latest["device_settings"]["keypad_low_airflow"]["entity_id"] is None
+        assert latest["device_settings"]["keypad_low_airflow"]["write_status"] == "confirmed"
+        assert latest["device_switches"]["standby_close_flaps"]["value"] is False
+        assert latest["device_switches"]["standby_close_flaps"]["entity_id"] is None
+        assert latest["humidity_settings"][0]["value"] == 65
+        assert latest["humidity_settings"][0]["entity_id"] is None
+        assert latest["humidity_settings"][0]["write_status"] == "confirmed"
+        assert latest["external_input_enabled"] is False
+
+        # Non-admin write stays rejected as unauthorized.
+        user_conn = FakeWsConnection(is_admin=False)
+        with pytest.raises(Unauthorized):
+            handler(hass, user_conn, msg)
+
+        unsub()
+        await hass.config_entries.async_unload(entry.entry_id)

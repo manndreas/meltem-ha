@@ -1544,4 +1544,86 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
       vi.useRealTimers();
     }
   });
+
+  it("renders unit data-health chip as clickable with entity and calm non-clickable badge without entity", async () => {
+    const payload = makePayload({
+      units: [
+        makeUnit({
+          key: "slave_2",
+          name: "Entity Enabled",
+          data_health_stale: false,
+          last_successful_update: null,
+          entities: {
+            data_health: "binary_sensor.enabled_health",
+          },
+        }),
+        makeUnit({
+          key: "slave_3",
+          name: "Fresh No Entity",
+          slave: 3,
+          data_health_stale: false,
+          last_successful_update: null,
+          entities: {},
+        }),
+        makeUnit({
+          key: "slave_4",
+          name: "Stale No Entity",
+          slave: 4,
+          data_health_stale: true,
+          last_successful_update: null,
+          entities: {},
+        }),
+        makeUnit({
+          key: "slave_5",
+          name: "Unknown No Entity",
+          slave: 5,
+          data_health_stale: null,
+          last_successful_update: null,
+          entities: {},
+        }),
+      ],
+    });
+
+    const card = mountHealthCard({ show_header: true });
+    const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
+    card.hass = makeMockHass({ callWS: async () => payload });
+
+    await vi.waitFor(() => {
+      expect(queryAll(card, ".sh-unit-summary")).toHaveLength(4);
+    });
+
+    // Expand all collapsed units (Stale No Entity auto-expands at index 0).
+    for (const summary of queryAll<HTMLButtonElement>(card, ".sh-unit-summary")) {
+      if (summary.getAttribute("aria-expanded") !== "true") {
+        summary.click();
+      }
+    }
+    await card.updateComplete;
+
+    // 1. Enabled entity -> clickable button opening More-Info.
+    const enabledPanel = mustQuery(card, "#sh-unit-panel-slave_2");
+    const enabledBtn = mustQuery<HTMLButtonElement>(enabledPanel, ".sh-chip-row button.mv-chip");
+    expect(enabledBtn.textContent?.trim()).toBe("Data fresh");
+    enabledBtn.click();
+    expect(moreInfo.events.map((e) => e.entityId)).toEqual(["binary_sensor.enabled_health"]);
+    moreInfo.clear();
+
+    // 2. Disabled entity with data_health_stale=false -> calm non-clickable <span> chip.
+    const freshPanel = mustQuery(card, "#sh-unit-panel-slave_3");
+    const freshChip = mustQuery(freshPanel, ".sh-chip-row span.mv-chip");
+    expect(freshChip.textContent?.trim()).toBe("Data fresh");
+    expect(freshChip.classList.contains("is-warn")).toBe(false);
+    expect(query(freshPanel, ".sh-chip-row button")).toBeNull();
+
+    // 3. Disabled entity with data_health_stale=true -> warn non-clickable <span> chip.
+    const stalePanel = mustQuery(card, "#sh-unit-panel-slave_4");
+    const staleChip = mustQuery(stalePanel, ".sh-chip-row span.mv-chip");
+    expect(staleChip.textContent?.trim()).toBe("Data stale");
+    expect(staleChip.classList.contains("is-warn")).toBe(true);
+    expect(query(stalePanel, ".sh-chip-row button")).toBeNull();
+
+    // 4. Disabled entity with data_health_stale=null -> data-health chip omitted.
+    const unknownPanel = mustQuery(card, "#sh-unit-panel-slave_5");
+    expect(query(unknownPanel, ".sh-chip-row")).toBeNull();
+  });
 });

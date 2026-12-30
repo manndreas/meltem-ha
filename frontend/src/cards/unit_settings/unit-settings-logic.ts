@@ -93,9 +93,6 @@ export interface CurveSvgGeometry {
   readonly liveActive: boolean;
 }
 
-type EditableSettingField = Readonly<SettingFieldPayload> & { readonly entity_id: string };
-type EditableSwitchField = Readonly<SwitchSettingFieldPayload> & { readonly entity_id: string };
-
 interface CurveDomainSpec {
   readonly xDomainMin: number;
   readonly xDomainMax: number;
@@ -253,14 +250,12 @@ function _roundToStepPrecision(value: number, step: number): number {
   return _normalizeZero(Math.round(value * factor) / factor);
 }
 
-function _isEditableField(field: Readonly<SettingFieldPayload>): field is EditableSettingField {
-  return field.enabled && typeof field.entity_id === "string" && field.entity_id.trim().length > 0;
+function _isEditableField(field: Readonly<SettingFieldPayload>): boolean {
+  return field.enabled;
 }
 
-function _isEditableSwitch(
-  field: Readonly<SwitchSettingFieldPayload>,
-): field is EditableSwitchField {
-  return field.enabled && typeof field.entity_id === "string" && field.entity_id.trim().length > 0;
+function _isEditableSwitch(field: Readonly<SwitchSettingFieldPayload>): boolean {
+  return field.enabled;
 }
 
 function _baselineSettingValue(
@@ -599,8 +594,12 @@ function _collectDirtyNumericFields(
   payload: Readonly<UnitSettingsPayload>,
   drafts: Readonly<Record<string, SettingDraftValue>>,
   applied: Readonly<Record<string, SettingDraftValue>>,
-): Map<string, { readonly field: EditableSettingField; readonly value: number }> {
-  const dirty = new Map<string, { readonly field: EditableSettingField; readonly value: number }>();
+): Map<string, { readonly field: Readonly<SettingFieldPayload>; readonly value: number }> {
+  const dirty = new Map<
+    string,
+    { readonly field: Readonly<SettingFieldPayload>; readonly value: number }
+  >();
+  if (!payload.can_manage) return dirty;
   for (const field of allSettingFields(payload)) {
     if (!_isEditableField(field) || !Object.hasOwn(drafts, field.key)) continue;
     const draftVal = ownGet(drafts, field.key);
@@ -615,8 +614,12 @@ function _collectDirtySwitchFields(
   payload: Readonly<UnitSettingsPayload>,
   drafts: Readonly<Record<string, SettingDraftValue>>,
   applied: Readonly<Record<string, SettingDraftValue>>,
-): Map<string, { readonly field: EditableSwitchField; readonly value: boolean }> {
-  const dirty = new Map<string, { readonly field: EditableSwitchField; readonly value: boolean }>();
+): Map<string, { readonly field: Readonly<SwitchSettingFieldPayload>; readonly value: boolean }> {
+  const dirty = new Map<
+    string,
+    { readonly field: Readonly<SwitchSettingFieldPayload>; readonly value: boolean }
+  >();
+  if (!payload.can_manage) return dirty;
   for (const field of allSwitchFields(payload)) {
     if (!_isEditableSwitch(field) || !Object.hasOwn(drafts, field.key)) continue;
     const draftVal = ownGet(drafts, field.key);

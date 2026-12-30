@@ -224,8 +224,11 @@ describe("unit settings pure logic", () => {
       50,
     );
     expect(
+      effectiveSettingValue({ ...maxField, entity_id: null }, { humidity_max_level: 80 }),
+    ).toBe(80);
+    expect(
       effectiveSettingValue({ ...maxField, entity_id: "   " }, { humidity_max_level: 80 }),
-    ).toBe(50);
+    ).toBe(80);
 
     // Boolean switch effective values & writability.
     const flapSwitch = findSwitchField(payload, "standby_close_flaps")!;
@@ -533,7 +536,7 @@ describe("unit settings pure logic", () => {
     });
     expect(isSettingFieldWritable(missingPartnerPayload, maxField)).toBe(false);
 
-    // Non-admin redacted payload stays read-only and non-writable.
+    // Non-admin redacted payload stays read-only and non-writable even when fields are enabled.
     const nonAdminBase = sampleSettings({
       can_manage: false,
       device_url: null,
@@ -551,6 +554,18 @@ describe("unit settings pure logic", () => {
         enabled: true,
         entity_id: null,
       })),
+      device_settings: Object.fromEntries(
+        Object.entries(nonAdminBase.device_settings).map(([k, f]) => [
+          k,
+          { ...f, enabled: true, entity_id: null },
+        ]),
+      ),
+      device_switches: Object.fromEntries(
+        Object.entries(nonAdminBase.device_switches).map(([k, f]) => [
+          k,
+          { ...f, enabled: true, entity_id: null },
+        ]),
+      ),
       external_input_settings: [
         makeSettingField({
           key: "external_input_level",
@@ -565,16 +580,97 @@ describe("unit settings pure logic", () => {
       humidity_starting_point: 65,
       co2_min_level: 40,
       external_input_level: 50,
+      keypad_low_airflow: 15,
+      standby_close_flaps: false,
     };
     for (const field of [
       ...nonAdminPayload.humidity_settings,
       ...nonAdminPayload.co2_settings,
       ...nonAdminPayload.external_input_settings,
+      ...Object.values(nonAdminPayload.device_settings),
     ]) {
       expect(isSettingFieldWritable(nonAdminPayload, field, nonAdminDrafts)).toBe(false);
     }
+    for (const sw of Object.values(nonAdminPayload.device_switches)) {
+      expect(isSwitchFieldWritable(nonAdminPayload, sw)).toBe(false);
+    }
     expect(computeDirtyKeys(nonAdminPayload, nonAdminDrafts)).toEqual([]);
+    expect(validateSettingDrafts(nonAdminPayload, nonAdminDrafts)).toEqual([]);
     expect(buildOrderedSettingWrites(nonAdminPayload, nonAdminDrafts)).toEqual([]);
+
+    // Admin with disabled HA entities (entity_id: null, enabled: true) remains fully editable & savable.
+    const adminNoEntityBase = makeFullVocPayload();
+    const adminNoEntityPayload = {
+      ...adminNoEntityBase,
+      humidity_settings: adminNoEntityBase.humidity_settings.map((f) => ({
+        ...f,
+        enabled: true,
+        entity_id: null,
+      })),
+      co2_settings: adminNoEntityBase.co2_settings.map((f) => ({
+        ...f,
+        enabled: true,
+        entity_id: null,
+      })),
+      device_settings: Object.fromEntries(
+        Object.entries(adminNoEntityBase.device_settings).map(([k, f]) => [
+          k,
+          { ...f, enabled: k !== "intensive_airflow", entity_id: null },
+        ]),
+      ),
+      device_switches: Object.fromEntries(
+        Object.entries(adminNoEntityBase.device_switches).map(([k, f]) => [
+          k,
+          { ...f, enabled: true, entity_id: null },
+        ]),
+      ),
+    };
+    expect(
+      isSettingFieldWritable(adminNoEntityPayload, adminNoEntityPayload.humidity_settings[0]),
+    ).toBe(true);
+    expect(
+      isSettingFieldWritable(
+        adminNoEntityPayload,
+        adminNoEntityPayload.device_settings.keypad_low_airflow,
+      ),
+    ).toBe(true);
+    expect(
+      isSettingFieldWritable(
+        adminNoEntityPayload,
+        adminNoEntityPayload.device_settings.intensive_airflow,
+      ),
+    ).toBe(false);
+    expect(
+      isSwitchFieldWritable(
+        adminNoEntityPayload,
+        adminNoEntityPayload.device_switches.standby_close_flaps,
+      ),
+    ).toBe(true);
+    const adminNoEntityDrafts = {
+      humidity_starting_point: 66,
+      keypad_low_airflow: 15,
+      intensive_airflow: 90,
+      standby_close_flaps: false,
+    };
+    expect(computeDirtyKeys(adminNoEntityPayload, adminNoEntityDrafts)).toEqual([
+      "humidity_starting_point",
+      "keypad_low_airflow",
+      "standby_close_flaps",
+    ]);
+    const adminNoEntityWrites = buildOrderedSettingWrites(
+      adminNoEntityPayload,
+      adminNoEntityDrafts,
+    );
+    expect(adminNoEntityWrites).toEqual([
+      { key: "humidity_starting_point", entity_id: null, value: 66 },
+      { key: "keypad_low_airflow", entity_id: null, value: 15 },
+      { key: "standby_close_flaps", entity_id: null, value: false },
+    ]);
+    expect(buildSettingsBatchPayload(adminNoEntityWrites)).toEqual({
+      humidity_starting_point: 66,
+      keypad_low_airflow: 15,
+      standby_close_flaps: false,
+    });
   });
 
   it("orders VOC enable, temperature/humidity/CO2 pairs, and remaining writes safely into a WS batch payload", () => {

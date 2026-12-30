@@ -2137,6 +2137,128 @@ class TestUnitSettingsWidget:
         assert delay_offline["value"] is None
         assert delay_offline["write_status"] == "mismatch"
 
+    async def test_unit_settings_decouples_device_and_control_settings_from_disabled_entities(
+        self, hass: HomeAssistant
+    ) -> None:
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        state = with_fresh_read_groups(
+            RoomState(
+                supply_air_flow=35,
+                extract_air_flow=35,
+                operation_mode="automatic",
+                humidity_starting_point=60,
+                humidity_min_level=20,
+                humidity_max_level=80,
+                co2_starting_point=800,
+                co2_min_level=20,
+                co2_max_level=90,
+                humidity_extract_air=52,
+                co2_extract_air=710,
+            ),
+            "flow",
+            "flow_control",
+            "air_quality",
+            "control_settings",
+        )
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living],
+            states={"slave_2": state},
+            transport_diag={"seconds_since_any_answer": 1.0},
+        )
+        ts = dt_util.utcnow()
+        coord.device_config.store.set_tag(
+            "slave_2", "keypad_low_airflow", 15, synced_at=ts, debounce=False
+        )
+        coord.device_config.store.set_tag(
+            "slave_2", "standby_close_flaps", True, synced_at=ts, debounce=False
+        )
+        coord.device_config.mark_tag_unsupported("slave_2", "intensive_airflow")
+        coord._optional_reads.store_external_input_value("slave_2", "external_input_level", 70)
+
+        # Register device, control, and external-input entities as disabled in the entity registry.
+        ent_reg = er.async_get(hass)
+        for domain, key in (
+            ("number", "keypad_low_airflow"),
+            ("switch", "standby_close_flaps"),
+            ("number", "humidity_starting_point"),
+            ("number", "co2_starting_point"),
+            ("number", "external_input_level"),
+        ):
+            ent_reg.async_get_or_create(
+                domain,
+                DOMAIN,
+                room_entity_unique_id(entry.entry_id, "slave_2", key),
+                config_entry=entry,
+                disabled_by=er.RegistryEntryDisabler.USER,
+            )
+
+        # Admin: supported device & control settings stay enabled with entity_id=None;
+        # unsupported device settings and disabled external-input settings stay disabled.
+        admin_payload = build_unit_settings_response(
+            hass, unit="slave_2", language="en", is_admin=True
+        )
+        assert admin_payload["can_manage"] is True
+        low = admin_payload["device_settings"]["keypad_low_airflow"]
+        assert low["enabled"] is True
+        assert low["entity_id"] is None
+        assert low["value"] == 15
+        assert low["synced"] is True
+
+        flaps = admin_payload["device_switches"]["standby_close_flaps"]
+        assert flaps["enabled"] is True
+        assert flaps["entity_id"] is None
+        assert flaps["value"] is True
+        assert flaps["synced"] is True
+
+        unsupported = admin_payload["device_settings"]["intensive_airflow"]
+        assert unsupported["enabled"] is False
+        assert unsupported["entity_id"] is None
+        assert unsupported["value"] is None
+
+        for fields in (admin_payload["humidity_settings"], admin_payload["co2_settings"]):
+            assert len(fields) == 3
+            for field in fields:
+                assert field["enabled"] is True
+                assert field["entity_id"] is None
+
+        assert admin_payload["external_input_enabled"] is False
+        for ext_field in admin_payload["external_input_settings"]:
+            assert ext_field["enabled"] is False
+            assert ext_field["entity_id"] is None
+            assert ext_field["value"] is None
+
+        # Non-admin: can_manage=False, entity_id=None, device_url=None, external_input disabled.
+        non_admin_payload = build_unit_settings_response(
+            hass, unit="slave_2", language="en", is_admin=False
+        )
+        assert non_admin_payload["can_manage"] is False
+        assert non_admin_payload["device_url"] is None
+        assert non_admin_payload["external_input_enabled"] is False
+        assert non_admin_payload["device_settings"]["keypad_low_airflow"]["enabled"] is True
+        assert non_admin_payload["device_settings"]["keypad_low_airflow"]["entity_id"] is None
+        assert non_admin_payload["device_switches"]["standby_close_flaps"]["enabled"] is True
+        assert non_admin_payload["device_switches"]["standby_close_flaps"]["entity_id"] is None
+        for fields in (non_admin_payload["humidity_settings"], non_admin_payload["co2_settings"]):
+            for field in fields:
+                assert field["enabled"] is True
+                assert field["entity_id"] is None
+
+        # Re-enabling an entity restores its entity_id for admins only.
+        low_entry = ent_reg.async_get_entity_id(
+            "number", DOMAIN, room_entity_unique_id(entry.entry_id, "slave_2", "keypad_low_airflow")
+        )
+        assert low_entry is not None
+        ent_reg.async_update_entity(low_entry, disabled_by=None)
+        re_enabled_admin = build_unit_settings_response(
+            hass, unit="slave_2", language="en", is_admin=True
+        )
+        assert re_enabled_admin["device_settings"]["keypad_low_airflow"]["entity_id"] == low_entry
+        re_enabled_user = build_unit_settings_response(
+            hass, unit="slave_2", language="en", is_admin=False
+        )
+        assert re_enabled_user["device_settings"]["keypad_low_airflow"]["entity_id"] is None
+
 
 class TestFilterMaintenanceSystemHealthAndOptInGating:
     async def test_filter_sorting_system_health_redaction_connections_and_reset(
