@@ -141,7 +141,9 @@ from custom_components.meltem_ventilation.schedule import (
 GATEWAY_ADDRESS: Final = 1
 MIN_UNIT_ADDRESS: Final = 2
 MAX_UNIT_ADDRESS: Final = 16
+MAX_PAIRED_NODES: Final = MAX_UNIT_ADDRESS - MIN_UNIT_ADDRESS + 1
 MAX_REGISTER_COUNT: Final = 125
+MAX_WRITE_REGISTER_COUNT: Final = 123
 # What the sensor registers of units without that sensor reported on hardware
 # (MELTEM.md, "App-derived register survey on 2026-11-03").
 NO_HUMIDITY_VALUE: Final = 239
@@ -154,8 +156,77 @@ ACKNOWLEDGE: Final = 0x05
 INITIAL_UPTIME_SECONDS: Final = 12345
 REGISTER_MAP_FORMAT: Final = 1
 
+# Gateway (Slave 1) identity, clock/timezone, soft-reboot, and local binding registers.
+REGISTER_OEM_NUMBER: Final = 40005
+REGISTER_SOFTWARE_BUILD_DATE: Final = 40009
+REGISTER_PRODUCT_NAME_START: Final = 40011
+REGISTER_PRODUCT_NAME_WORD_COUNT: Final = 10
+REGISTER_RECEIVED_PRODUCT_ID: Final = 40021
+REGISTER_BOUND_STATUS: Final = 40110
+REGISTER_GATEWAY_LOCAL_CLOCK: Final = 41017
+REGISTER_GATEWAY_DST_TYPE: Final = 41021
+REGISTER_GATEWAY_TZ_OFFSET: Final = 41022
+GATEWAY_CLOUD_CREDENTIALS_START: Final = 41030
+GATEWAY_CLOUD_CREDENTIALS_END: Final = 41098
+REGISTER_GATEWAY_OEM_MIRROR: Final = 41101
+REGISTER_GATEWAY_RESET_COMMAND: Final = 41107
+REGISTER_BINDING_PRODUCT_ID: Final = 43000
+REGISTER_BINDING_PRODUCT_SERIAL: Final = 43002
+REGISTER_BINDING_COMMAND: Final = 43004
+REGISTER_CREATE_NODE: Final = 43005
+REGISTER_FIRST_ADDR_TO_ASSIGN: Final = 43006
+REGISTER_REMOVE_NODE: Final = 43399
+REGISTER_ACTUAL_BINDING_STATUS: Final = 43900
+
+GATEWAY_PRODUCT_ID: Final = 0x0001C848
+GATEWAY_SOFTWARE_VERSION: Final = 65332
+GATEWAY_OEM_NUMBER: Final = 0x006B
+GATEWAY_BUILD_DATE: Final[tuple[int, int, int]] = (2023, 10, 18)
+GATEWAY_PRODUCT_NAME: Final = "BRDG-02EM23"
+GATEWAY_DEFAULT_DST_TYPE: Final = 4
+GATEWAY_DEFAULT_TZ_OFFSET: Final = 60
+GATEWAY_MIN_TZ_OFFSET: Final = -720
+GATEWAY_MAX_TZ_OFFSET: Final = 840
+GATEWAY_ALLOWED_DST_TYPES: Final[frozenset[int]] = frozenset({0, 4})
+GATEWAY_SOFT_REBOOT_MAGIC: Final = 12345
+
+BINDING_COMMAND_ABORT: Final = 0x00C8
+BINDING_MODE_BROADCAST: Final = 0x0003
+BINDING_MODE_P2P_SERIAL: Final = 0x0004
+BINDING_STATUS_NOT_AVAILABLE: Final = 0
+BINDING_STATUS_IN_PROGRESS: Final = 1
+BINDING_STATUS_COMPLETED: Final = 2
+BINDING_STATUS_NODE_CREATED: Final = 5
+BINDING_STATUS_NO_ANSWER: Final = 100
+BINDING_STATUS_NODE_LIST_FULL: Final = 102
+BINDING_STATUS_INVALID_MODBUS_ADDRESS: Final = 103
+BINDING_STATUS_INVALID_SERIAL: Final = 105
+BINDING_STATUS_UNKNOWN_PRODUCT_TYPE: Final = 201
+BINDING_ALLOWED_PRODUCT_IDS: Final[frozenset[int]] = frozenset(
+    {PRODUCT_ID_M_WRG, PRODUCT_ID_M_WRG_II}
+)
+UNIT_BOUND_STATUS_NEW_BOUND: Final = 2
+
+TAG_ID_AVAILABLE_INTERNAL_SENSORS: Final = 33
+_SENSOR_MASK_BASE: Final = 0x0008
+_SENSOR_MASK_HUMIDITY: Final = 0x0010
+_SENSOR_MASK_CO2: Final = 0x0020
+_SENSOR_MASK_VOC: Final = 0x0040
+
+UNIT_BUILD_DATES_BY_FW: Final[Mapping[int, tuple[int, int, int]]] = MappingProxyType(
+    {
+        2326: (2021, 7, 15),
+        2584: (2022, 12, 7),
+    }
+)
+UNIT_DEFAULT_BUILD_DATE: Final[tuple[int, int, int]] = (2021, 7, 15)
+
 type IntensiveStatusEncoding = Literal["3/227", "0/0"]
 _INTENSIVE_STATUS_ENCODINGS: Final[frozenset[str]] = frozenset({"3/227", "0/0"})
+type MockPairOutcome = Literal["success", "no_answer", "series_mismatch_s"]
+MOCK_PAIR_OUTCOMES: Final[frozenset[str]] = frozenset({"success", "no_answer", "series_mismatch_s"})
+DEFAULT_MOCK_PAIR_DELAY: Final = 0.5
+DEFAULT_MOCK_PAIR_PROFILE: Final = "ii_plain"
 
 # An inclusive ``(first, last)`` register range.
 type RegisterRange = tuple[int, int]
@@ -185,13 +256,47 @@ UNIT_READABLE_RANGES: Final[tuple[RegisterRange, ...]] = (
     (REGISTER_SCHEDULE_SLOT, REGISTER_SCHEDULE_VALUE_2),
 )
 # The gateway serves only its own registers; 41998..42001 returned 0x02
-# (MELTEM.md, "Gateway registers and function codes").
+# (MELTEM.md, "Gateway registers and function codes"). Cloud credentials at
+# 41030..41098 and write-only commands (41107, 43004, 43005, 43399) stay
+# excluded from readable ranges.
 GATEWAY_READABLE_RANGES: Final[tuple[RegisterRange, ...]] = (
-    (REGISTER_GATEWAY_MAC_START, REGISTER_GATEWAY_UTC_CLOCK + 1),
-    (REGISTER_GATEWAY_UPTIME, REGISTER_GATEWAY_UPTIME + 1),
+    (REGISTER_PRODUCT_ID, REGISTER_OEM_NUMBER),
+    (
+        REGISTER_SOFTWARE_BUILD_DATE,
+        REGISTER_PRODUCT_NAME_START + REGISTER_PRODUCT_NAME_WORD_COUNT - 1,
+    ),
+    (REGISTER_GATEWAY_MAC_START, REGISTER_GATEWAY_TZ_OFFSET),
+    (REGISTER_GATEWAY_OEM_MIRROR, REGISTER_GATEWAY_OEM_MIRROR),
     (REGISTER_GATEWAY_RF_MESSAGES_CURRENT_HOUR, REGISTER_GATEWAY_RF_LOAD_PREVIOUS_HOUR + 1),
-    (REGISTER_GATEWAY_NUMBER_OF_NODES, REGISTER_GATEWAY_NODE_ADDRESS_1 + 15),
+    (REGISTER_BINDING_PRODUCT_ID, REGISTER_BINDING_PRODUCT_SERIAL + 1),
+    (REGISTER_FIRST_ADDR_TO_ASSIGN, REGISTER_FIRST_ADDR_TO_ASSIGN),
+    (REGISTER_ACTUAL_BINDING_STATUS, REGISTER_GATEWAY_NODE_ADDRESS_1 + 15),
 )
+GATEWAY_WRITE_ONLY_REGISTERS: Final[frozenset[int]] = frozenset(
+    {
+        REGISTER_GATEWAY_RESET_COMMAND,
+        REGISTER_BINDING_COMMAND,
+        REGISTER_CREATE_NODE,
+        REGISTER_REMOVE_NODE,
+    }
+)
+GATEWAY_SINGLE_WRITABLE_REGISTERS: Final[frozenset[int]] = frozenset(
+    {
+        REGISTER_GATEWAY_DST_TYPE,
+        REGISTER_GATEWAY_TZ_OFFSET,
+        REGISTER_GATEWAY_RESET_COMMAND,
+        REGISTER_BINDING_PRODUCT_ID,
+        REGISTER_BINDING_PRODUCT_ID + 1,
+        REGISTER_BINDING_PRODUCT_SERIAL,
+        REGISTER_BINDING_PRODUCT_SERIAL + 1,
+        REGISTER_BINDING_COMMAND,
+        REGISTER_CREATE_NODE,
+        REGISTER_REMOVE_NODE,
+    }
+)
+GATEWAY_MULTI_WRITABLE_REGISTERS: Final[frozenset[int]] = GATEWAY_SINGLE_WRITABLE_REGISTERS - {
+    REGISTER_GATEWAY_RESET_COMMAND
+}
 # Set registers refuse reads with Acknowledge until they were written in this
 # gateway session (MELTEM.md, "Set-register readback at 41120..41124").
 # Register 41125 stays unmapped (0x02); 41126 is the sticky scheduler latch.
@@ -330,6 +435,14 @@ STATUS_FLAGS: Final[Mapping[str, int]] = MappingProxyType(
 )
 
 
+class ModbusException(Exception):
+    """Modbus exception code raised by atomic multi-register writes."""
+
+    def __init__(self, code: int) -> None:
+        self.code = code
+        super().__init__(f"Modbus exception 0x{code:02X}")
+
+
 class RegisterMapError(ValueError):
     """A register map file cannot be applied."""
 
@@ -363,6 +476,85 @@ def _validate_seconds(value: float, message: str) -> float:
 
 def word_swapped_u32(address: int, value: int) -> dict[int, int]:
     return {address: value & 0xFFFF, address + 1: (value >> 16) & 0xFFFF}
+
+
+def encode_build_date(address: int, year: int, month: int, day: int) -> dict[int, int]:
+    """Encode a build date as U32 LE: ``w0 = year``, ``w1 = (day << 8) | month``."""
+
+    return {address: year & 0xFFFF, address + 1: ((day & 0xFF) << 8) | (month & 0xFF)}
+
+
+def encode_ascii_registers(
+    address: int, text: str, word_count: int = REGISTER_PRODUCT_NAME_WORD_COUNT
+) -> dict[int, int]:
+    """Encode an ASCII string into big-endian u16 registers padded with NUL bytes."""
+
+    raw = text.encode("ascii").ljust(word_count * 2, b"\x00")[: word_count * 2]
+    return {
+        address + index: int.from_bytes(raw[index * 2 : index * 2 + 2], "big")
+        for index in range(word_count)
+    }
+
+
+def _decode_i16(raw: int) -> int:
+    return raw - 0x10000 if raw >= 0x8000 else raw
+
+
+def _encode_i16(value: int) -> int:
+    return value & 0xFFFF
+
+
+def _last_sunday_0100_utc(year: int, month: int) -> int:
+    """Return the UTC epoch timestamp of the last Sunday at 01:00 UTC in March or October."""
+
+    last_day = datetime(year, month, 31, 1, 0, tzinfo=UTC)
+    days_back = (last_day.weekday() + 1) % 7
+    return int(datetime(year, month, 31 - days_back, 1, 0, tzinfo=UTC).timestamp())
+
+
+def dst_delta_seconds(dst_type: int, utc_timestamp: int) -> int:
+    """Return the active DST offset in seconds for ``dst_type`` at ``utc_timestamp``."""
+
+    if dst_type != 4 or utc_timestamp <= 0:
+        return 0
+    year = datetime.fromtimestamp(utc_timestamp, tz=UTC).year
+    start = _last_sunday_0100_utc(year, 3)
+    end = _last_sunday_0100_utc(year, 10)
+    return 3600 if start <= utc_timestamp < end else 0
+
+
+def _is_gateway_cloud_register(register: int) -> bool:
+    return GATEWAY_CLOUD_CREDENTIALS_START <= register <= GATEWAY_CLOUD_CREDENTIALS_END
+
+
+def _validate_tz_offset(tz_offset: int) -> int:
+    if not _is_int(tz_offset) or not GATEWAY_MIN_TZ_OFFSET <= tz_offset <= GATEWAY_MAX_TZ_OFFSET:
+        raise ValueError(
+            f"timezone offset must be between {GATEWAY_MIN_TZ_OFFSET} and "
+            f"{GATEWAY_MAX_TZ_OFFSET} minutes"
+        )
+    return tz_offset
+
+
+def _validate_dst_type(dst_type: int) -> int:
+    if not _is_int(dst_type) or dst_type not in GATEWAY_ALLOWED_DST_TYPES:
+        raise ValueError("daylight saving type must be 0 (off) or 4 (EU DST)")
+    return dst_type
+
+
+def unit_default_diagnostic_tags(profile: str) -> dict[int, int]:
+    """Build initial read-only diagnostic tag values (e.g. Tag 33) for ``profile``."""
+
+    validate_profile(profile)
+    capabilities = PROFILE_METADATA[profile].capabilities
+    mask = _SENSOR_MASK_BASE
+    if "humidity" in capabilities:
+        mask |= _SENSOR_MASK_HUMIDITY
+    if "co2" in capabilities:
+        mask |= _SENSOR_MASK_CO2
+    if "voc" in capabilities:
+        mask |= _SENSOR_MASK_VOC
+    return {TAG_ID_AVAILABLE_INTERNAL_SENSORS: mask}
 
 
 def word_swapped_float(address: int, value: float) -> dict[int, int]:
@@ -417,7 +609,9 @@ def validate_unit_address(address: int) -> int:
     return address
 
 
-def unit_registers(profile: str, app_setup_code: int) -> dict[int, int]:
+def unit_registers(
+    profile: str, app_setup_code: int, *, software_version: int = 2326
+) -> dict[int, int]:
     """Build the readable registers with sensor values matching ``profile``."""
 
     validate_profile(profile)
@@ -425,10 +619,20 @@ def unit_registers(profile: str, app_setup_code: int) -> dict[int, int]:
         address: 0 for first, last in UNIT_READABLE_RANGES for address in range(first, last + 1)
     }
     capabilities = PROFILE_METADATA[profile].capabilities
-    product_id = PRODUCT_ID_M_WRG if profile.startswith("s_") else PRODUCT_ID_M_WRG_II
+    is_s_series = profile.startswith("s_")
+    product_id = PRODUCT_ID_M_WRG if is_s_series else PRODUCT_ID_M_WRG_II
+    product_name = "VMD-22RES22" if is_s_series else "VMD-22RPS44"
+    build_year, build_month, build_day = UNIT_BUILD_DATES_BY_FW.get(
+        software_version, UNIT_DEFAULT_BUILD_DATE
+    )
     registers.update(word_swapped_u32(REGISTER_PRODUCT_ID, product_id))
+    registers.update(word_swapped_u32(REGISTER_RECEIVED_PRODUCT_ID, product_id))
     registers.update(word_swapped_u32(REGISTER_APP_SETUP_CODE, app_setup_code))
-    registers[REGISTER_SOFTWARE_VERSION] = 2326
+    registers[REGISTER_SOFTWARE_VERSION] = software_version
+    registers.update(
+        encode_build_date(REGISTER_SOFTWARE_BUILD_DATE, build_year, build_month, build_day)
+    )
+    registers.update(encode_ascii_registers(REGISTER_PRODUCT_NAME_START, product_name))
     # Signed 16-bit two's complement for -43 dBm so E2E tests exercise negative RSSI decode.
     registers[REGISTER_RF_SIGNAL_STRENGTH] = 0x10000 - 43
     has_humidity = "humidity" in capabilities
@@ -483,17 +687,33 @@ def unit_registers(profile: str, app_setup_code: int) -> dict[int, int]:
     return registers
 
 
-def gateway_registers() -> dict[int, int]:
+def gateway_registers(
+    *,
+    dst_type: int = GATEWAY_DEFAULT_DST_TYPE,
+    tz_offset: int = GATEWAY_DEFAULT_TZ_OFFSET,
+) -> dict[int, int]:
+    _validate_dst_type(dst_type)
+    _validate_tz_offset(tz_offset)
     registers = {
         address: 0 for first, last in GATEWAY_READABLE_RANGES for address in range(first, last + 1)
     }
+    registers.update(word_swapped_u32(REGISTER_PRODUCT_ID, GATEWAY_PRODUCT_ID))
+    registers[REGISTER_SOFTWARE_VERSION] = GATEWAY_SOFTWARE_VERSION
+    registers[REGISTER_OEM_NUMBER] = GATEWAY_OEM_NUMBER
+    registers.update(encode_build_date(REGISTER_SOFTWARE_BUILD_DATE, *GATEWAY_BUILD_DATE))
+    registers.update(encode_ascii_registers(REGISTER_PRODUCT_NAME_START, GATEWAY_PRODUCT_NAME))
     registers.update(
         {
             REGISTER_GATEWAY_MAC_START: 0x0200,
             REGISTER_GATEWAY_MAC_START + 1: 0,
             REGISTER_GATEWAY_MAC_START + 2: 1,
+            REGISTER_GATEWAY_DST_TYPE: dst_type,
+            REGISTER_GATEWAY_TZ_OFFSET: _encode_i16(tz_offset),
+            REGISTER_GATEWAY_OEM_MIRROR: GATEWAY_OEM_NUMBER,
             REGISTER_GATEWAY_RF_MESSAGES_CURRENT_HOUR: 75,
             REGISTER_GATEWAY_RF_MESSAGES_PREVIOUS_HOUR: 147,
+            REGISTER_FIRST_ADDR_TO_ASSIGN: 1,
+            REGISTER_ACTUAL_BINDING_STATUS: BINDING_STATUS_NOT_AVAILABLE,
         }
     )
     registers.update(word_swapped_float(REGISTER_GATEWAY_RF_LOAD_CURRENT_HOUR, 18.5))
@@ -803,6 +1023,15 @@ def _external_override_updates(override: _ExternalOverride) -> dict[int, int]:
 
 
 @dataclass(slots=True)
+class _PendingBinding:
+    slave: int
+    mode: int
+    product_id: int
+    serial: int
+    started_at: float
+
+
+@dataclass(slots=True)
 class _Device:
     profile: str | None
     registers: dict[int, int]
@@ -811,6 +1040,7 @@ class _Device:
     refused: set[int] = field(default_factory=set)
     written: set[int] = field(default_factory=set)
     tags: dict[int, int] = field(default_factory=dict)
+    diagnostic_tags: dict[int, int] = field(default_factory=dict)
     refused_tags: set[int] = field(default_factory=set)
     tag_value_ready: bool = False
     tag_write_status_ready: bool = False
@@ -830,7 +1060,9 @@ class _Device:
         )
 
     def writable(self, register: int) -> bool:
-        if self.profile is None or register in READ_ONLY_REGISTERS:
+        if self.profile is None:
+            return register in GATEWAY_SINGLE_WRITABLE_REGISTERS
+        if register in READ_ONLY_REGISTERS:
             return False
         return self.readable(register) or register in WRITE_ONLY_REGISTERS
 
@@ -852,13 +1084,30 @@ class MockGatewayModel:
         warmup_seconds: float = 0.0,
         settle_seconds: float = 0.0,
         intensive_status_encoding: IntensiveStatusEncoding = "3/227",
+        tz_offset: int = GATEWAY_DEFAULT_TZ_OFFSET,
+        dst_type: int = GATEWAY_DEFAULT_DST_TYPE,
+        no_ntp: bool = False,
+        pair_outcome: MockPairOutcome = "success",
+        pair_delay: float = DEFAULT_MOCK_PAIR_DELAY,
+        pair_profile: str = DEFAULT_MOCK_PAIR_PROFILE,
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], float] = time.time,
     ) -> None:
         _validate_seconds(warmup_seconds, "warm-up and settle times must be non-negative")
         _validate_seconds(settle_seconds, "warm-up and settle times must be non-negative")
+        _validate_seconds(pair_delay, "pair delay must be non-negative")
+        _validate_tz_offset(tz_offset)
+        _validate_dst_type(dst_type)
+        if not isinstance(no_ntp, bool):
+            raise ValueError("no_ntp must be a boolean")
+        validate_profile(pair_profile)
         self._intensive_status_encoding: IntensiveStatusEncoding = "3/227"
         self.intensive_status_encoding = intensive_status_encoding
+        self._pair_outcome: MockPairOutcome = "success"
+        self.pair_outcome = pair_outcome
+        self.pair_delay = pair_delay
+        self._pair_profile = pair_profile
+        self.no_ntp = no_ntp
         self._clock = clock
         self._wall_clock = wall_clock
         self.warmup_seconds = warmup_seconds
@@ -866,8 +1115,14 @@ class MockGatewayModel:
         self.clock_offset = 0
         self.writes = 0
         self.write_history: list[tuple[int, int, int]] = []
+        self._binding_status = BINDING_STATUS_NOT_AVAILABLE
+        self._pending_binding: _PendingBinding | None = None
         self._devices: dict[int, _Device] = {
-            GATEWAY_ADDRESS: _Device(None, gateway_registers(), GATEWAY_READABLE_RANGES)
+            GATEWAY_ADDRESS: _Device(
+                None,
+                gateway_registers(dst_type=dst_type, tz_offset=tz_offset),
+                GATEWAY_READABLE_RANGES,
+            )
         }
         for address, profile in units.items():
             self._devices[validate_unit_address(address)] = self._new_unit(address, profile)
@@ -889,6 +1144,7 @@ class MockGatewayModel:
     def registers(self) -> dict[int, dict[int, int]]:
         """Return the raw registers by address; reading them applies no rules."""
 
+        self._refresh_binding_state()
         self._refresh_gateway_clock()
         for device in self._devices.values():
             self._settle(device)
@@ -896,6 +1152,7 @@ class MockGatewayModel:
 
     @property
     def units(self) -> dict[int, str]:
+        self._refresh_binding_state()
         return {
             address: device.profile
             for address, device in self._devices.items()
@@ -915,6 +1172,31 @@ class MockGatewayModel:
                 f"unknown intensive status encoding {value!r}; choose from '3/227' or '0/0'"
             )
         self._intensive_status_encoding = value
+
+    @property
+    def pair_outcome(self) -> MockPairOutcome:
+        """Return the configured outcome for local Modbus pairing sessions."""
+
+        return self._pair_outcome
+
+    @pair_outcome.setter
+    def pair_outcome(self, value: MockPairOutcome) -> None:
+        if value not in MOCK_PAIR_OUTCOMES:
+            raise ValueError(
+                f"unknown pair outcome {value!r}; "
+                f"choose from {', '.join(sorted(MOCK_PAIR_OUTCOMES))}"
+            )
+        self._pair_outcome = value
+
+    @property
+    def pair_profile(self) -> str:
+        """Return the configured default profile for newly paired units."""
+
+        return self._pair_profile
+
+    @pair_profile.setter
+    def pair_profile(self, value: str) -> None:
+        self._pair_profile = validate_profile(value)
 
     def writes_for(self, address: int) -> list[tuple[int, int]]:
         """Return accepted ``(register, value)`` writes recorded for ``address``."""
@@ -967,6 +1249,26 @@ class MockGatewayModel:
             raise ValueError(f"unit {address} has no tag {tag_id!r}")
         return device.tags[tag_id]
 
+    def diagnostic_tag_value(self, address: int, tag_id: int) -> int:
+        """Return the raw value stored for read-only diagnostic ``tag_id`` on unit ``address``."""
+
+        device = self._unit(address)
+        if not _is_int(tag_id) or tag_id not in device.diagnostic_tags:
+            raise ValueError(f"unit {address} has no diagnostic tag {tag_id!r}")
+        return device.diagnostic_tags[tag_id]
+
+    def set_diagnostic_tag(self, address: int, tag_id: int, raw_value: int) -> None:
+        """Configure the raw u32 value of a read-only diagnostic tag (e.g. Tag 33)."""
+
+        device = self._unit(address)
+        if not _is_int(tag_id) or tag_id not in device.diagnostic_tags:
+            raise ValueError(f"unit {address} has no diagnostic tag {tag_id!r}")
+        if not _is_int(raw_value) or not 0 <= raw_value <= 0xFFFFFFFF:
+            raise ValueError(
+                f"raw value for diagnostic tag {tag_id} must be between 0 and 0xFFFFFFFF"
+            )
+        device.diagnostic_tags[tag_id] = raw_value
+
     def schedule_points(self, address: int) -> list[ScheduleSwitchPoint]:
         """Return the unit's current compacted weekly schedule switchpoints."""
 
@@ -979,6 +1281,7 @@ class MockGatewayModel:
     def describe(self) -> str:
         """Return a short multi-line summary of the simulated state."""
 
+        self._refresh_binding_state()
         uptime = max(0, self._uptime_at_boot + int(self._clock() - self._boot))
         lines = [
             f"gateway: uptime {uptime} s, clock offset {self.clock_offset} s, "
@@ -1037,11 +1340,14 @@ class MockGatewayModel:
             or register + count > 0x10000
         ):
             return ILLEGAL_DATA_VALUE
+        self._refresh_binding_state()
         device = self._device(address)
         if device.profile is None:
             self._refresh_gateway_clock()
         self._settle(device)
         registers = range(register, register + count)
+        if device.profile is None and any(_is_gateway_cloud_register(item) for item in registers):
+            return ILLEGAL_DATA_ADDRESS
         if any(item in device.refused or not device.readable(item) for item in registers):
             return ILLEGAL_DATA_ADDRESS
         if device.profile is not None and (ack := self._unit_read_acknowledge(device, registers)):
@@ -1066,7 +1372,21 @@ class MockGatewayModel:
 
         if not _is_u16(register) or not _is_u16(value):
             return ILLEGAL_DATA_VALUE
+        self._refresh_binding_state()
         device = self._device(address)
+        if device.profile is None:
+            if (
+                _is_gateway_cloud_register(register)
+                or register in device.refused
+                or not device.writable(register)
+            ):
+                return ILLEGAL_DATA_ADDRESS
+            if error := self._validate_gateway_write(register, value):
+                return error
+            self._apply_gateway_write(device, register, value)
+            self.writes += 1
+            self.write_history.append((address, register, value))
+            return None
         if register in device.refused or not device.writable(register):
             return ILLEGAL_DATA_ADDRESS
         self._settle(device)
@@ -1076,6 +1396,150 @@ class MockGatewayModel:
         self.write_history.append((address, register, value))
         if register == REGISTER_APPLY and value == 0:
             self._commit(device)
+        return None
+
+    def write_many(self, address: int, start: int, values: Sequence[int]) -> None:
+        """Atomically validate and apply an FC 0x10 multi-register write.
+
+        Raises :class:`ModbusException` without mutating state if any register
+        in ``start..start + len(values) - 1`` is rejected.
+        """
+
+        if (
+            not _is_u16(start)
+            or not 1 <= len(values) <= MAX_WRITE_REGISTER_COUNT
+            or start + len(values) > 0x10000
+            or any(not _is_u16(value) for value in values)
+        ):
+            raise ModbusException(ILLEGAL_DATA_VALUE)
+        self._refresh_binding_state()
+        device = self._device(address)
+        pairs = tuple((start + offset, value) for offset, value in enumerate(values))
+        if device.profile is None:
+            for register, _value in pairs:
+                if (
+                    _is_gateway_cloud_register(register)
+                    or register in device.refused
+                    or register not in GATEWAY_MULTI_WRITABLE_REGISTERS
+                ):
+                    raise ModbusException(ILLEGAL_DATA_ADDRESS)
+            for register, value in pairs:
+                if error := self._validate_gateway_write(register, value):
+                    raise ModbusException(error)
+            for register, value in pairs:
+                self._apply_gateway_write(device, register, value)
+                self.writes += 1
+                self.write_history.append((address, register, value))
+            return
+
+        for register, _value in pairs:
+            if register in device.refused or not device.writable(register):
+                raise ModbusException(ILLEGAL_DATA_ADDRESS)
+        if error := self._validate_unit_write_batch(device, pairs):
+            raise ModbusException(error)
+        self._settle(device)
+        for register, value in pairs:
+            assert self._apply_unit_write(device, register, value) is None
+            self.writes += 1
+            self.write_history.append((address, register, value))
+            if register == REGISTER_APPLY and value == 0:
+                self._commit(device)
+
+    @staticmethod
+    def _validate_gateway_write(register: int, value: int) -> int | None:
+        if register == REGISTER_GATEWAY_DST_TYPE:
+            if value not in GATEWAY_ALLOWED_DST_TYPES:
+                return ILLEGAL_DATA_VALUE
+            return None
+        if register == REGISTER_GATEWAY_TZ_OFFSET:
+            signed = _decode_i16(value)
+            if not GATEWAY_MIN_TZ_OFFSET <= signed <= GATEWAY_MAX_TZ_OFFSET:
+                return ILLEGAL_DATA_VALUE
+            return None
+        if register == REGISTER_GATEWAY_RESET_COMMAND:
+            if value != GATEWAY_SOFT_REBOOT_MAGIC:
+                return ILLEGAL_DATA_VALUE
+            return None
+        if register == REGISTER_BINDING_COMMAND:
+            if value != BINDING_COMMAND_ABORT and (value & 0xFF) not in (
+                BINDING_MODE_BROADCAST,
+                BINDING_MODE_P2P_SERIAL,
+            ):
+                return ILLEGAL_DATA_VALUE
+            return None
+        return None
+
+    def _apply_gateway_write(self, device: _Device, register: int, value: int) -> None:
+        if register == REGISTER_GATEWAY_RESET_COMMAND:
+            self.reboot()
+            return
+        if register == REGISTER_CREATE_NODE:
+            self._handle_create_node(device, value)
+            return
+        if register == REGISTER_REMOVE_NODE:
+            self._handle_remove_node(value)
+            return
+        if register == REGISTER_BINDING_COMMAND:
+            self._handle_binding_command(device, value)
+            return
+        device.registers[register] = value
+
+    def _validate_unit_write_batch(
+        self, device: _Device, pairs: tuple[tuple[int, int], ...]
+    ) -> int | None:
+        assert device.profile is not None
+        staged_regs = dict(device.registers)
+        staged_tag_id = device.tag_write_tag_id
+        for register, value in pairs:
+            if register == REGISTER_TAG_READ_SELECTOR:
+                if value in device.refused_tags:
+                    return ILLEGAL_DATA_ADDRESS
+                if value in device.diagnostic_tags:
+                    continue
+                spec = DEVICE_SETTINGS_BY_TAG_ID.get(value)
+                if spec is None or device.profile not in spec.profiles or value not in device.tags:
+                    return ILLEGAL_DATA_ADDRESS
+                continue
+            if register == REGISTER_TAG_WRITE_ID:
+                staged_tag_id = value
+                staged_regs[register] = value
+                continue
+            if register == REGISTER_TAG_WRITE_VALUE_HIGH:
+                spec = (
+                    DEVICE_SETTINGS_BY_TAG_ID.get(staged_tag_id)
+                    if staged_tag_id is not None
+                    else None
+                )
+                if (
+                    staged_tag_id is None
+                    or spec is None
+                    or device.profile not in spec.profiles
+                    or staged_tag_id in device.refused_tags
+                ):
+                    return ILLEGAL_DATA_ADDRESS
+                subindex = staged_regs.get(REGISTER_TAG_WRITE_SUBINDEX, 0)
+                low = staged_regs.get(REGISTER_TAG_WRITE_VALUE_LOW, 0)
+                raw = low | (value << 16)
+                min_raw = round(spec.write_min * spec.scale)
+                max_raw = round(spec.write_max * spec.scale)
+                if subindex != 0 or not min_raw <= raw <= max_raw:
+                    return ILLEGAL_DATA_VALUE
+                staged_regs[register] = value
+                continue
+            if register == REGISTER_SCHEDULE_COMMAND:
+                if value not in _SCHEDULE_COMMANDS:
+                    return ILLEGAL_DATA_VALUE
+                if value in (
+                    SCHEDULE_COMMAND_READ,
+                    SCHEDULE_COMMAND_EDIT,
+                    SCHEDULE_COMMAND_DELETE,
+                ):
+                    slot = staged_regs.get(REGISTER_SCHEDULE_SLOT, 0)
+                    if not 0 <= slot < SCHEDULE_MAX_SLOTS:
+                        return ILLEGAL_DATA_VALUE
+                staged_regs[register] = value
+                continue
+            staged_regs[register] = value
         return None
 
     def _apply_unit_write(self, device: _Device, register: int, value: int) -> int | None:
@@ -1125,6 +1589,8 @@ class MockGatewayModel:
     def set_register(self, address: int, register: int, value: int) -> None:
         if not _is_u16(register) or not _is_u16(value):
             raise ValueError("registers and values must be between 0 and 65535")
+        if address == GATEWAY_ADDRESS and _is_gateway_cloud_register(register):
+            raise ValueError("gateway cloud credential registers 41030..41098 are blocked")
         device = self._device(address)
         self._settle(device)
         self._store_override(device, register, value)
@@ -1134,6 +1600,7 @@ class MockGatewayModel:
             raise ValueError(
                 "register and count must address at least one register within 0..65535"
             )
+        self._refresh_binding_state()
         device = self._device(address)
         if device.profile is None:
             self._refresh_gateway_clock()
@@ -1391,6 +1858,17 @@ class MockGatewayModel:
         self._boot = self._clock()
         self._uptime_at_boot = 0
         self._warmup_until = self._boot + self.warmup_seconds
+        self._pending_binding = None
+        self._binding_status = BINDING_STATUS_NOT_AVAILABLE
+        gateway_regs = self._devices[GATEWAY_ADDRESS].registers
+        for reg in (
+            REGISTER_BINDING_PRODUCT_ID,
+            REGISTER_BINDING_PRODUCT_ID + 1,
+            REGISTER_BINDING_PRODUCT_SERIAL,
+            REGISTER_BINDING_PRODUCT_SERIAL + 1,
+        ):
+            gateway_regs[reg] = 0
+        gateway_regs[REGISTER_ACTUAL_BINDING_STATUS] = BINDING_STATUS_NOT_AVAILABLE
         for device in self._devices.values():
             self._settle(device, force=True)
             device.written.clear()
@@ -1450,6 +1928,7 @@ class MockGatewayModel:
             result.update({str(register): None for register in sorted(device.refused)})
             return result
 
+        self._refresh_binding_state()
         self._refresh_gateway_clock()
         return {
             "format": REGISTER_MAP_FORMAT,
@@ -1466,14 +1945,159 @@ class MockGatewayModel:
 
     # -- Internals --------------------------------------------------------
 
-    def _new_unit(self, address: int, profile: str) -> _Device:
+    def _new_unit(
+        self,
+        address: int,
+        profile: str,
+        *,
+        app_setup_code: int | None = None,
+        software_version: int = 2326,
+    ) -> _Device:
         validated = validate_profile(profile)
+        setup_code = (0xA000 + address) if app_setup_code is None else app_setup_code
         return _Device(
             validated,
-            unit_registers(validated, 0xA000 + address),
+            unit_registers(validated, setup_code, software_version=software_version),
             UNIT_READABLE_RANGES,
             tags=unit_default_tags(validated),
+            diagnostic_tags=unit_default_diagnostic_tags(validated),
         )
+
+    def _new_unbound_unit(self, product_id: int) -> _Device:
+        """Create an unbound virtual ghost node created by ``CREATE_NODE`` (43005)."""
+
+        profile = "s_plain" if product_id == PRODUCT_ID_M_WRG else "ii_plain"
+        registers = unit_registers(profile, 0)
+        registers.update(word_swapped_u32(REGISTER_APP_SETUP_CODE, 0))
+        registers.update(word_swapped_u32(REGISTER_PRODUCT_ID, product_id))
+        registers.update(word_swapped_u32(REGISTER_RECEIVED_PRODUCT_ID, 0))
+        registers[REGISTER_SOFTWARE_VERSION] = 0
+        registers[REGISTER_BOUND_STATUS] = 0
+        return _Device(
+            profile,
+            registers,
+            UNIT_READABLE_RANGES,
+            tags=unit_default_tags(profile),
+            diagnostic_tags=unit_default_diagnostic_tags(profile),
+        )
+
+    @staticmethod
+    def _read_u32_le(registers: Mapping[int, int], address: int) -> int:
+        return (registers.get(address, 0) & 0xFFFF) | (
+            (registers.get(address + 1, 0) & 0xFFFF) << 16
+        )
+
+    def _handle_create_node(self, gateway: _Device, slave: int) -> None:
+        self._pending_binding = None
+        if not MIN_UNIT_ADDRESS <= slave <= MAX_UNIT_ADDRESS:
+            self._binding_status = BINDING_STATUS_INVALID_MODBUS_ADDRESS
+            gateway.registers[REGISTER_ACTUAL_BINDING_STATUS] = self._binding_status
+            return
+        if len(self.paired) >= MAX_PAIRED_NODES:
+            self._binding_status = BINDING_STATUS_NODE_LIST_FULL
+            gateway.registers[REGISTER_ACTUAL_BINDING_STATUS] = self._binding_status
+            return
+        if slave in self.paired:
+            self._binding_status = BINDING_STATUS_INVALID_MODBUS_ADDRESS
+            gateway.registers[REGISTER_ACTUAL_BINDING_STATUS] = self._binding_status
+            return
+        product_id = self._read_u32_le(gateway.registers, REGISTER_BINDING_PRODUCT_ID)
+        if product_id not in BINDING_ALLOWED_PRODUCT_IDS:
+            self._binding_status = BINDING_STATUS_UNKNOWN_PRODUCT_TYPE
+            gateway.registers[REGISTER_ACTUAL_BINDING_STATUS] = self._binding_status
+            return
+        self._devices[slave] = self._new_unbound_unit(product_id)
+        self.silent.discard(slave)
+        self.paired.append(slave)
+        self._sync_node_list()
+        self._binding_status = BINDING_STATUS_NODE_CREATED
+        gateway.registers[REGISTER_ACTUAL_BINDING_STATUS] = self._binding_status
+
+    def _handle_remove_node(self, slave: int) -> None:
+        if self._pending_binding is not None and self._pending_binding.slave == slave:
+            self._pending_binding = None
+            self._binding_status = BINDING_STATUS_NOT_AVAILABLE
+            self._devices[GATEWAY_ADDRESS].registers[REGISTER_ACTUAL_BINDING_STATUS] = (
+                self._binding_status
+            )
+        if slave in self.paired:
+            self.paired.remove(slave)
+            self._devices.pop(slave, None)
+            self.silent.discard(slave)
+            self._sync_node_list()
+
+    def _handle_binding_command(self, gateway: _Device, command: int) -> None:
+        if command == BINDING_COMMAND_ABORT:
+            self._pending_binding = None
+            self._binding_status = BINDING_STATUS_NOT_AVAILABLE
+            gateway.registers[REGISTER_ACTUAL_BINDING_STATUS] = self._binding_status
+            return
+        mode = command & 0xFF
+        slave = (command >> 8) & 0xFF
+        if slave not in self.paired:
+            self._pending_binding = None
+            self._binding_status = BINDING_STATUS_INVALID_MODBUS_ADDRESS
+            gateway.registers[REGISTER_ACTUAL_BINDING_STATUS] = self._binding_status
+            return
+        serial = self._read_u32_le(gateway.registers, REGISTER_BINDING_PRODUCT_SERIAL)
+        if mode == BINDING_MODE_P2P_SERIAL and (serial == 0 or serial > 0xFFFFFF):
+            self._pending_binding = None
+            self._binding_status = BINDING_STATUS_INVALID_SERIAL
+            gateway.registers[REGISTER_ACTUAL_BINDING_STATUS] = self._binding_status
+            return
+        product_id = self._read_u32_le(gateway.registers, REGISTER_BINDING_PRODUCT_ID)
+        if product_id not in BINDING_ALLOWED_PRODUCT_IDS:
+            existing = self._devices.get(slave)
+            if existing is not None:
+                product_id = self._read_u32_le(existing.registers, REGISTER_PRODUCT_ID)
+        self._binding_status = BINDING_STATUS_IN_PROGRESS
+        gateway.registers[REGISTER_ACTUAL_BINDING_STATUS] = self._binding_status
+        self._pending_binding = _PendingBinding(
+            slave=slave,
+            mode=mode,
+            product_id=product_id,
+            serial=serial,
+            started_at=self._clock(),
+        )
+
+    def _refresh_binding_state(self) -> None:
+        gateway_regs = self._devices[GATEWAY_ADDRESS].registers
+        pending = self._pending_binding
+        if pending is None:
+            gateway_regs[REGISTER_ACTUAL_BINDING_STATUS] = self._binding_status
+            return
+        if self._clock() - pending.started_at < self.pair_delay:
+            gateway_regs[REGISTER_ACTUAL_BINDING_STATUS] = self._binding_status
+            return
+        self._pending_binding = None
+        if self._pair_outcome == "no_answer":
+            self._binding_status = BINDING_STATUS_NO_ANSWER
+            gateway_regs[REGISTER_ACTUAL_BINDING_STATUS] = self._binding_status
+            return
+        rf_address = (
+            pending.serial if pending.mode == BINDING_MODE_P2P_SERIAL else (0xB000 + pending.slave)
+        )
+        if self._pair_outcome == "series_mismatch_s" and pending.product_id == PRODUCT_ID_M_WRG_II:
+            profile = self._pair_profile if self._pair_profile.startswith("s_") else "s_plain"
+            device = self._new_unit(pending.slave, profile, app_setup_code=rf_address)
+            device.registers.update(word_swapped_u32(REGISTER_PRODUCT_ID, pending.product_id))
+            device.registers.update(
+                word_swapped_u32(REGISTER_RECEIVED_PRODUCT_ID, PRODUCT_ID_M_WRG)
+            )
+            device.registers[REGISTER_BOUND_STATUS] = UNIT_BOUND_STATUS_NEW_BOUND
+            self._devices[pending.slave] = device
+            self._binding_status = BINDING_STATUS_COMPLETED
+            gateway_regs[REGISTER_ACTUAL_BINDING_STATUS] = self._binding_status
+            return
+        if pending.product_id == PRODUCT_ID_M_WRG:
+            profile = self._pair_profile if self._pair_profile.startswith("s_") else "s_plain"
+        else:
+            profile = self._pair_profile if self._pair_profile.startswith("ii_") else "ii_plain"
+        device = self._new_unit(pending.slave, profile, app_setup_code=rf_address)
+        device.registers[REGISTER_BOUND_STATUS] = UNIT_BOUND_STATUS_NEW_BOUND
+        self._devices[pending.slave] = device
+        self._binding_status = BINDING_STATUS_COMPLETED
+        gateway_regs[REGISTER_ACTUAL_BINDING_STATUS] = self._binding_status
 
     def _device(self, address: int) -> _Device:
         device = self._devices.get(address) if _is_int(address) else None
@@ -1530,18 +2154,29 @@ class MockGatewayModel:
         registers = self._devices[GATEWAY_ADDRESS].registers
         uptime = max(0, self._uptime_at_boot + int(self._clock() - self._boot))
         registers.update(word_swapped_u32(REGISTER_GATEWAY_UPTIME, uptime))
-        utc = int(self._wall_clock()) + self.clock_offset
-        registers.update(word_swapped_u32(REGISTER_GATEWAY_UTC_CLOCK, utc & 0xFFFFFFFF))
+        utc = 0 if self.no_ntp else (int(self._wall_clock()) + self.clock_offset) & 0xFFFFFFFF
+        registers.update(word_swapped_u32(REGISTER_GATEWAY_UTC_CLOCK, utc))
+        dst_type = registers.get(REGISTER_GATEWAY_DST_TYPE, GATEWAY_DEFAULT_DST_TYPE)
+        tz_offset = _decode_i16(
+            registers.get(REGISTER_GATEWAY_TZ_OFFSET, _encode_i16(GATEWAY_DEFAULT_TZ_OFFSET))
+        )
+        local = (utc + 60 * tz_offset + dst_delta_seconds(dst_type, utc)) & 0xFFFFFFFF
+        registers.update(word_swapped_u32(REGISTER_GATEWAY_LOCAL_CLOCK, local))
+        registers[REGISTER_ACTUAL_BINDING_STATUS] = self._binding_status
 
     def _handle_tag_read_select(self, device: _Device, tag_id: int) -> int | None:
         assert device.profile is not None
+        if tag_id in device.refused_tags:
+            return ILLEGAL_DATA_ADDRESS
+        if tag_id in device.diagnostic_tags:
+            raw = device.diagnostic_tags[tag_id]
+            device.registers[REGISTER_TAG_READ_SELECTOR] = tag_id
+            device.registers[REGISTER_TAG_VALUE_LOW] = raw & 0xFFFF
+            device.registers[REGISTER_TAG_VALUE_HIGH] = (raw >> 16) & 0xFFFF
+            device.tag_value_ready = True
+            return None
         spec = DEVICE_SETTINGS_BY_TAG_ID.get(tag_id)
-        if (
-            spec is None
-            or device.profile not in spec.profiles
-            or tag_id in device.refused_tags
-            or tag_id not in device.tags
-        ):
+        if spec is None or device.profile not in spec.profiles or tag_id not in device.tags:
             return ILLEGAL_DATA_ADDRESS
         raw = device.tags[tag_id]
         device.registers[REGISTER_TAG_READ_SELECTOR] = tag_id
@@ -1945,15 +2580,20 @@ class MockGatewayModel:
             parsed.append((register, value))
         device = self._device(address)
         for register, value in parsed:
+            if address == GATEWAY_ADDRESS and _is_gateway_cloud_register(register):
+                continue
             if value is None:
                 # Unreadable set, write-only, and cold-0x05 tag registers in a
                 # capture mean "not written/selected yet", not permanently refused.
                 if not (
-                    device.profile is not None
-                    and (
-                        register in SET_REGISTERS
-                        or register in WRITE_ONLY_REGISTERS
-                        or register in COLD_TAG_REGISTERS
+                    (device.profile is None and register in GATEWAY_WRITE_ONLY_REGISTERS)
+                    or (
+                        device.profile is not None
+                        and (
+                            register in SET_REGISTERS
+                            or register in WRITE_ONLY_REGISTERS
+                            or register in COLD_TAG_REGISTERS
+                        )
                     )
                 ):
                     device.refused.add(register)
