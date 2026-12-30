@@ -513,7 +513,12 @@ class CoordinatorClient(Protocol):
     async def probe_slave_details(self, slave: int) -> UnitProbeResult: ...
 
     async def read_room(
-        self, room: RoomConfig, previous_state: RoomState, refresh_plan: RefreshPlan
+        self,
+        room: RoomConfig,
+        previous_state: RoomState,
+        refresh_plan: RefreshPlan,
+        *,
+        disabled_entities: frozenset[str] = frozenset(),
     ) -> RoomRead: ...
 
     async def read_balanced_target_readback(self, room: RoomConfig) -> int | None: ...

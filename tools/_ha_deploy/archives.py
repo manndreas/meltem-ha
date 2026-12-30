@@ -18,7 +18,7 @@ import zlib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import IO, Any, Final
+from typing import IO, Final
 
 from tools._atomic_io import write_bytes_atomic
 
@@ -246,7 +246,7 @@ def collect_directory_hashes(root: Path, *, allow_symlinks: bool = False) -> dic
     return hashes
 
 
-def read_manifest(root: Path) -> dict[str, Any]:
+def read_manifest(root: Path) -> dict[str, object]:
     """Read and validate ``manifest.json`` inside an integration directory."""
     manifest_path = root / "manifest.json"
     if manifest_path.is_symlink():
@@ -254,13 +254,14 @@ def read_manifest(root: Path) -> dict[str, Any]:
     if not manifest_path.is_file():
         raise DeployConfigError(f"Missing manifest.json in {root}")
     try:
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        raw: object = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError) as err:
         raise DeployConfigError(f"Invalid JSON in {manifest_path}: {err}") from err
     except OSError as err:
         raise DeployConfigError(f"Failed to read {manifest_path}: {err}") from err
-    if not isinstance(data, dict):
+    if not isinstance(raw, dict):
         raise DeployConfigError(f"Expected JSON object in {manifest_path}")
+    data: dict[str, object] = {str(key): value for key, value in raw.items()}
     return data
 
 

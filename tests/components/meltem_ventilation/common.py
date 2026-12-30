@@ -326,7 +326,10 @@ class FakeCoordinatorClient:
         room: RoomConfig,
         previous_state: RoomState,
         refresh_plan: RefreshPlan,
+        *,
+        disabled_entities: frozenset[str] = frozenset(),
     ) -> RoomRead:
+        del disabled_entities
         self.read_calls.append((room.key, refresh_plan))
         if room.key == "broken":
             raise MeltemModbusError("boom")

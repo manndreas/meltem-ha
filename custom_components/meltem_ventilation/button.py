@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from collections.abc import Callable
+from typing import Protocol
 
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.const import EntityCategory
@@ -22,6 +23,12 @@ GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION = ButtonEntityDescription(
 
 # Pressing a local diagnostic reset button performs no Modbus I/O.
 PARALLEL_UPDATES = 0
+
+
+class _CachedStateDescriptor(Protocol):
+    """Minimal protocol for reading ``ButtonEntity.state`` without populating the cache."""
+
+    func: Callable[[ButtonEntity], str | None]
 
 
 async def async_setup_entry(
@@ -50,7 +57,8 @@ class MeltemGatewayResetDiagnosticsButton(MeltemGatewayBaseEntity, ButtonEntity)
     def _raw_button_state(self) -> str | None:
         """Read ButtonEntity's timestamp without caching into instance ``__dict__``."""
 
-        raw = cast(Any, ButtonEntity.state).func(self)
+        descriptor: _CachedStateDescriptor = ButtonEntity.__dict__["state"]
+        raw = descriptor.func(self)
         return raw if isinstance(raw, str) else None
 
     def _is_unauthorized_user_write(self) -> bool:
@@ -62,31 +70,30 @@ class MeltemGatewayResetDiagnosticsButton(MeltemGatewayBaseEntity, ButtonEntity)
             and self._context is not self._authorized_context
         )
 
-    @property  # type: ignore[misc]  # Gate ButtonEntity's pre-auth press timestamp until admin check passes
-    def state(self) -> str | None:
-        """Return the last authorized press timestamp."""
+    def _pin_authorized_state(self) -> None:
+        """Pin ``ButtonEntity.state``'s cached_property slot to the last authorized timestamp."""
 
-        if self._is_unauthorized_user_write():
-            return self._last_authorized_state
-        raw_state = self._raw_button_state()
-        if raw_state is not None and raw_state == self._rejected_state:
-            return self._last_authorized_state
-        return raw_state
+        self.__dict__["state"] = self._last_authorized_state
 
     async def async_internal_added_to_hass(self) -> None:
         await super().async_internal_added_to_hass()
         self._rejected_state = None
         self._last_authorized_state = self._raw_button_state()
+        self.__dict__.pop("state", None)
 
     @callback
     def _async_write_ha_state(self) -> None:
         """Defer state writes for interactive user contexts until admin auth succeeds."""
 
         if self._is_unauthorized_user_write():
+            self._pin_authorized_state()
             return
         raw_state = self._raw_button_state()
-        if raw_state is None or raw_state != self._rejected_state:
+        if raw_state is not None and raw_state == self._rejected_state:
+            self._pin_authorized_state()
+        else:
             self._last_authorized_state = raw_state
+            self.__dict__.pop("state", None)
         super()._async_write_ha_state()
 
     async def _async_require_admin_if_user(self) -> None:
@@ -105,11 +112,13 @@ class MeltemGatewayResetDiagnosticsButton(MeltemGatewayBaseEntity, ButtonEntity)
             await self._async_require_admin_if_user()
         except Unauthorized:
             self._rejected_state = self._raw_button_state()
+            self._pin_authorized_state()
             raise
         raw_state = self._raw_button_state()
         was_rejected = self._rejected_state is not None and self._rejected_state == raw_state
         self._rejected_state = None
         self._last_authorized_state = raw_state
+        self.__dict__.pop("state", None)
         context = self._context
         if (
             self.hass is not None

@@ -347,7 +347,7 @@ class TestFirstRefresh:
     ) -> None:
         coordinator, client = build_polling_coordinator(hass)
 
-        async def _slow_read(*args: object) -> RoomRead:
+        async def _slow_read(*_args: object, **_kwargs: object) -> RoomRead:
             clock.now += 15.0
             return make_read_result(client.next_read_state)
 
@@ -396,7 +396,14 @@ class TestFirstRefresh:
         assert retry < hours.interval_seconds
         assert hours.next_due == pytest.approx(clock.now + retry)
 
-        async def _answer(room: RoomConfig, previous: RoomState, plan: RefreshPlan) -> RoomRead:
+        async def _answer(
+            room: RoomConfig,
+            previous: RoomState,
+            plan: RefreshPlan,
+            *,
+            disabled_entities: frozenset[str] = frozenset(),
+        ) -> RoomRead:
+            del disabled_entities
             client.read_calls.append((room.key, plan))
             at = dt_util.utcnow()
             previous = with_health(previous, plan.read_groups(), read_ok(at))
@@ -728,11 +735,17 @@ class TestAsyncUpdateData:
         read_room = client.read_room
 
         async def record_room_read(
-            room: RoomConfig, previous_state: RoomState, refresh_plan: RefreshPlan
+            room: RoomConfig,
+            previous_state: RoomState,
+            refresh_plan: RefreshPlan,
+            *,
+            disabled_entities: frozenset[str] = frozenset(),
         ) -> RoomRead:
             assert coordinator._gateway_lock.locked()
             events.append("room")
-            return await read_room(room, previous_state, refresh_plan)
+            return await read_room(
+                room, previous_state, refresh_plan, disabled_entities=disabled_entities
+            )
 
         async def record_gateway_read(name: str) -> None:
             assert coordinator._gateway_lock.locked()
@@ -920,10 +933,16 @@ class TestSchedulerWakeups:
         orig_read = client.read_room
 
         async def _recover(
-            room: RoomConfig, previous_state: RoomState, refresh_plan: RefreshPlan
+            room: RoomConfig,
+            previous_state: RoomState,
+            refresh_plan: RefreshPlan,
+            *,
+            disabled_entities: frozenset[str] = frozenset(),
         ) -> RoomRead:
             client.silent_seconds_by_slave[room.slave] = 0.0
-            return await orig_read(room, previous_state, refresh_plan)
+            return await orig_read(
+                room, previous_state, refresh_plan, disabled_entities=disabled_entities
+            )
 
         try:
             with patch.object(client, "read_room", side_effect=_recover):
@@ -1160,10 +1179,16 @@ class TestPostWriteRefresh:
         orig_read = client.read_room
 
         async def _recover(
-            room: RoomConfig, previous_state: RoomState, refresh_plan: RefreshPlan
+            room: RoomConfig,
+            previous_state: RoomState,
+            refresh_plan: RefreshPlan,
+            *,
+            disabled_entities: frozenset[str] = frozenset(),
         ) -> RoomRead:
             client.silent_seconds_by_slave[room.slave] = 0.0
-            return await orig_read(room, previous_state, refresh_plan)
+            return await orig_read(
+                room, previous_state, refresh_plan, disabled_entities=disabled_entities
+            )
 
         try:
             with (

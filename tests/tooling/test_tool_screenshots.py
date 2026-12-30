@@ -306,6 +306,10 @@ class TestCaptureScreenshots:
         fake_gateway.start = AsyncMock(return_value=capture_screenshots.MOCK_GATEWAY_PORT)
         fake_gateway.close = AsyncMock()
 
+        @asynccontextmanager
+        async def _unused_pw() -> AsyncIterator[object]:
+            yield object()
+
         with (
             patch.object(capture_screenshots, "RtuTcpMockGateway", return_value=fake_gateway),
             patch.object(
@@ -322,7 +326,7 @@ class TestCaptureScreenshots:
                 lossless=True,
                 responsive_dir=None,
                 t_total_start=0.0,
-                async_playwright_fn=object(),
+                async_playwright_fn=_unused_pw,
             )
         fake_gateway.start.assert_awaited_once()
         fake_gateway.close.assert_awaited_once()
@@ -359,7 +363,7 @@ class TestCaptureScreenshots:
                 lossless=True,
                 responsive_dir=None,
                 t_total_start=0.0,
-                async_playwright_fn=object(),
+                async_playwright_fn=_unused_pw,
             )
         assert "boom-log-line" in capsys.readouterr().err
         fake_gateway_2.close.assert_awaited_once()

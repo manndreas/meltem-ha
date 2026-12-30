@@ -56,6 +56,7 @@ from custom_components.meltem_ventilation.models import (
     ReadHealth,
     RefreshPlan,
     RoomConfig,
+    RoomRead,
     RoomState,
 )
 from custom_components.meltem_ventilation.polling import (
@@ -781,7 +782,7 @@ class TestCoordinatorLifecycleAndRegistryGating:
 
         async with real_client_coordinator(hass, ROOM_1, max_requests_per_second=10.0) as (
             coordinator,
-            _,
+            client,
             link,
             entry,
         ):
@@ -861,15 +862,28 @@ class TestCoordinatorLifecycleAndRegistryGating:
                 coordinator._startup_states[ROOM_1.key].read_health_for("hours").last_error is None
             )
 
-            # _async_client_read_room degrades cleanly when inspect.signature raises ValueError.
-            with patch(
-                "custom_components.meltem_ventilation.coordinator.inspect.signature",
-                side_effect=ValueError("no signature"),
-            ):
+            # _async_client_read_room forwards disabled_entities directly to client.read_room.
+            forwarded: list[frozenset[str]] = []
+            orig_read = client.read_room
+
+            async def _capture_read(
+                room: RoomConfig,
+                previous_state: RoomState,
+                refresh_plan: RefreshPlan,
+                *,
+                disabled_entities: frozenset[str] = frozenset(),
+            ) -> RoomRead:
+                forwarded.append(disabled_entities)
+                return await orig_read(
+                    room, previous_state, refresh_plan, disabled_entities=disabled_entities
+                )
+
+            with patch.object(client, "read_room", side_effect=_capture_read):
                 result = await coordinator._async_client_read_room(
                     ROOM_1,
                     EMPTY_ROOM_STATE,
                     RefreshPlan.only(refresh_airflow=True),
                     frozenset({"operating_hours"}),
                 )
+            assert forwarded == [frozenset({"operating_hours"})]
             assert result.state.supply_air_flow == 30

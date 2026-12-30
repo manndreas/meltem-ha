@@ -22,9 +22,9 @@ import stat
 import string
 import sys
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Final, NamedTuple
+from typing import Final, NamedTuple, Never
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -135,7 +135,7 @@ def _validate_text_hygiene(raw: str, rel: str) -> list[str]:
     return errors
 
 
-def _reject_non_standard_json_constant(token: str) -> Any:
+def _reject_non_standard_json_constant(token: str) -> Never:
     """Reject RFC 8259-invalid JSON constants (NaN, Infinity, -Infinity)."""
 
     raise ValueError(f"non-standard JSON constant {token!r} is not allowed")
@@ -148,7 +148,7 @@ def _validate_ts_key(key: str, context: str) -> None:
         raise ValueError(f"{context}: forbidden JavaScript prototype key {key!r}")
 
 
-def _load_json_object(path: Path) -> tuple[dict[str, Any] | None, list[str]]:
+def _load_json_object(path: Path) -> tuple[dict[str, object] | None, list[str]]:
     """Load a JSON object strictly, rejecting BOM/CRLF, NaN/Infinity, duplicates, and proto keys."""
 
     rel = _display_path(path)
@@ -165,8 +165,8 @@ def _load_json_object(path: Path) -> tuple[dict[str, Any] | None, list[str]]:
 
     errors: list[str] = []
 
-    def _validate_object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        mapping: dict[str, Any] = {}
+    def _validate_object_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        mapping: dict[str, object] = {}
         reported_dup: set[str] = set()
         reported_proto: set[str] = set()
         for key, value in pairs:
@@ -180,7 +180,7 @@ def _load_json_object(path: Path) -> tuple[dict[str, Any] | None, list[str]]:
         return mapping
 
     try:
-        data = json.loads(
+        parsed: object = json.loads(
             raw,
             object_pairs_hook=_validate_object_pairs,
             parse_constant=_reject_non_standard_json_constant,
@@ -190,9 +190,10 @@ def _load_json_object(path: Path) -> tuple[dict[str, Any] | None, list[str]]:
     except ValueError as exc:
         return None, [f"{rel}: {exc}"]
 
-    if not isinstance(data, dict):
+    if not isinstance(parsed, dict):
         errors.append(f"{rel}: root must be a JSON object")
         return None, errors
+    data: dict[str, object] = {str(key): value for key, value in parsed.items()}
     return data, errors
 
 
@@ -215,7 +216,7 @@ def _extract_placeholders(text: str) -> tuple[Counter[str] | None, str | None]:
     return counts, None
 
 
-def _validate_base_placeholders(obj: Any, rel: str, prefix: str = "") -> list[str]:
+def _validate_base_placeholders(obj: object, rel: str, prefix: str = "") -> list[str]:
     """Validate format placeholder syntax across all strings in the base JSON tree."""
 
     errors: list[str] = []
@@ -236,8 +237,8 @@ def _validate_base_placeholders(obj: Any, rel: str, prefix: str = "") -> list[st
 def _check_value_parity(
     rel: str,
     key: str,
-    base_val: Any,
-    target_val: Any,
+    base_val: object,
+    target_val: object,
 ) -> list[str]:
     """Compare leaf value types, list lengths, nested dicts, and placeholder sets."""
 
@@ -249,7 +250,7 @@ def _check_value_parity(
         )
         return errors
 
-    if isinstance(base_val, str):
+    if isinstance(base_val, str) and isinstance(target_val, str):
         base_ph, _ = _extract_placeholders(base_val)
         target_ph, target_err = _extract_placeholders(target_val)
         if target_err is not None:
@@ -259,7 +260,7 @@ def _check_value_parity(
                 f"{rel} [{key}]: placeholder mismatch expected={dict(sorted(base_ph.items()))} "
                 f"got={dict(sorted(target_ph.items()))}"
             )
-    elif isinstance(base_val, list):
+    elif isinstance(base_val, list) and isinstance(target_val, list):
         if len(target_val) != len(base_val):
             errors.append(
                 f"{rel} [{key}]: list length mismatch expected={len(base_val)} "
@@ -268,7 +269,7 @@ def _check_value_parity(
             return errors
         for idx, (b_item, t_item) in enumerate(zip(base_val, target_val, strict=True)):
             errors.extend(_check_value_parity(rel, f"{key}[{idx}]", b_item, t_item))
-    elif isinstance(base_val, dict):
+    elif isinstance(base_val, dict) and isinstance(target_val, dict):
         errors.extend(_compare_mappings(rel, key, base_val, target_val))
     return errors
 
@@ -276,8 +277,8 @@ def _check_value_parity(
 def _walk_mapping_parity(
     rel: str,
     prefix: str,
-    base_obj: dict[str, Any],
-    target_obj: dict[str, Any],
+    base_obj: Mapping[str, object],
+    target_obj: Mapping[str, object],
     missing: list[str],
     extra: list[str],
     errors: list[str],
@@ -304,8 +305,8 @@ def _walk_mapping_parity(
 def _compare_mappings(
     rel: str,
     prefix: str,
-    base_obj: dict[str, Any],
-    target_obj: dict[str, Any],
+    base_obj: Mapping[str, object],
+    target_obj: Mapping[str, object],
 ) -> list[str]:
     """Compare two JSON dict trees for exact key, list, and placeholder parity."""
 
@@ -359,7 +360,7 @@ def _validate_hassfest_string(value: str, rel: str, path_label: str) -> list[str
     return errors
 
 
-def _validate_hassfest_node(obj: Any, rel: str, prefix: str = "") -> list[str]:
+def _validate_hassfest_node(obj: object, rel: str, prefix: str = "") -> list[str]:
     """Recursively validate Hassfest keys and leaf values across nested dicts and lists."""
 
     errors: list[str] = []
@@ -413,7 +414,7 @@ def sync_english_translation(*, check_only: bool = False) -> bool:
     return _sync_text_file(EN_TRANSLATION_PATH, expected, check_only=check_only)
 
 
-def _load_locale_catalogs() -> tuple[list[str], dict[str, dict[str, Any]]]:
+def _load_locale_catalogs() -> tuple[list[str], dict[str, dict[str, object]]]:
     """Load and validate all ``locale/*.json`` catalogs, ensuring ``en`` comes first."""
 
     paths = sorted(LOCALE_DIR.glob("*.json"))
@@ -426,7 +427,7 @@ def _load_locale_catalogs() -> tuple[list[str], dict[str, dict[str, Any]]]:
             raise ValueError(f"Duplicate locale code {code!r} in {_display_path(LOCALE_DIR)}")
         seen_codes.add(code)
 
-    catalogs: dict[str, dict[str, Any]] = {}
+    catalogs: dict[str, dict[str, object]] = {}
     for path in paths:
         code = path.stem.lower()
         data, load_errors = _load_json_object(path)

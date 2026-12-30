@@ -22,7 +22,7 @@ from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, ClassVar, Final
+from typing import ClassVar, Final
 
 from tools._mock_model import (
     MAX_REGISTER_COUNT,
@@ -269,7 +269,7 @@ class _AsyncTcpServerBase(abc.ABC):
         self._idle = asyncio.Event()
         self._idle.set()
         self._writers: set[asyncio.StreamWriter] = set()
-        self._tasks: set[asyncio.Task[Any]] = set()
+        self._tasks: set[asyncio.Task[object]] = set()
         self._server: asyncio.Server | None = None
 
     @abc.abstractmethod
@@ -336,7 +336,7 @@ class _AsyncTcpServerBase(abc.ABC):
         await self._server.serve_forever()
 
     @contextlib.asynccontextmanager
-    async def _client_session(self, writer: asyncio.StreamWriter) -> AsyncIterator[Any]:
+    async def _client_session(self, writer: asyncio.StreamWriter) -> AsyncIterator[object]:
         with self._track_task():
             if self.single_client and self._active_clients:
                 print(f"Rejecting a second {self._client_label} (--single-client).", flush=True)
@@ -381,7 +381,7 @@ class RtuTcpMockGateway(_AsyncTcpServerBase):
         drop_rate: float = 0,
         corrupt_rate: float = 0,
         seed: int | None = None,
-        register_maps: Iterable[Mapping[str, Any]] = (),
+        register_maps: Iterable[Mapping[str, object]] = (),
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], float] = time.time,
     ) -> None:
@@ -517,7 +517,7 @@ class RtuTcpMockGateway(_AsyncTcpServerBase):
         await writer.drain()
         return None
 
-    async def _read_rtu_request(self, reader: asyncio.StreamReader, peer: Any) -> bytes | None:
+    async def _read_rtu_request(self, reader: asyncio.StreamReader, peer: object) -> bytes | None:
         try:
             prefix = await reader.readexactly(2)
         except asyncio.IncompleteReadError as err:

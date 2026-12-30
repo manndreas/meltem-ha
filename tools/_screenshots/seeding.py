@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, TypedDict
+from typing import TYPE_CHECKING, Final, TypedDict
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
@@ -114,6 +114,25 @@ automation: !include automations.yaml
 """
 
 
+def _as_json_object(value: object, *, context: str) -> dict[str, object]:
+    """Narrow a decoded JSON value to a string-keyed dictionary."""
+    if not isinstance(value, dict):
+        raise RuntimeError(f"Expected JSON object for {context}, got {type(value).__name__}")
+    result: dict[str, object] = {str(key): item for key, item in value.items()}
+    return result
+
+
+def _as_object_list(value: object) -> list[dict[str, object]]:
+    """Narrow a decoded JSON sequence to a list of string-keyed dictionaries."""
+    if not isinstance(value, list):
+        return []
+    return [
+        {str(key): item for key, item in entry.items()}
+        for entry in value
+        if isinstance(entry, dict)
+    ]
+
+
 class _DemoMetadata(TypedDict):
     """Resolved Home Assistant registry identifiers for the demo Meltem devices."""
 
@@ -161,10 +180,10 @@ class _DemoClient:
         self,
         method: str,
         path: str,
-        payload: dict[str, Any] | None = None,
+        payload: Mapping[str, object] | None = None,
         *,
         token: str | None = None,
-    ) -> Any:
+    ) -> object:
         auth_token = token if token is not None else self.token
         headers: dict[str, str] = {"Content-Type": "application/json"}
         if auth_token:
@@ -180,15 +199,17 @@ class _DemoClient:
             if resp.status >= 400:
                 snippet = self._redact(body[:_MAX_ERROR_SNIPPET_CHARS])
                 raise RuntimeError(f"HTTP {resp.status} on {method} {path}: {snippet}")
-            return json.loads(body) if body else {}
+            raw: object = json.loads(body) if body else {}
+            return raw
 
-    async def post_form(self, path: str, form: dict[str, str]) -> Any:
+    async def post_form(self, path: str, form: Mapping[str, str]) -> dict[str, object]:
         async with self.session.post(f"{self.base_url}{path}", data=form) as resp:
             body = await resp.text()
             if resp.status >= 400:
                 snippet = self._redact(body[:_MAX_ERROR_SNIPPET_CHARS])
                 raise RuntimeError(f"HTTP {resp.status} on POST {path}: {snippet}")
-            return json.loads(body) if body else {}
+            raw: object = json.loads(body) if body else {}
+            return _as_json_object(raw, context=f"POST {path}")
 
     async def _ensure_ws(self) -> aiohttp.ClientWebSocketResponse:
         if self._ws is not None and not self._ws.closed:
@@ -200,11 +221,13 @@ class _DemoClient:
         ws_url = f"{ws_scheme}{self.base_url.split('://', 1)[1]}/api/websocket"
         ws = await self.session.ws_connect(ws_url)
         try:
-            hello = await ws.receive_json(timeout=30.0)
+            hello = _as_json_object(await ws.receive_json(timeout=30.0), context="WS hello")
             if hello.get("type") != "auth_required":
                 raise RuntimeError(f"Unexpected WS hello: {self._redact(str(hello))}")
             await ws.send_json({"type": "auth", "access_token": self.token})
-            auth_res = await ws.receive_json(timeout=30.0)
+            auth_res = _as_json_object(
+                await ws.receive_json(timeout=30.0), context="WS auth response"
+            )
             if auth_res.get("type") != "auth_ok":
                 raise RuntimeError(f"WS auth failed: {self._redact(str(auth_res))}")
         except BaseException:
@@ -214,7 +237,7 @@ class _DemoClient:
         self._ws_id = 0
         return ws
 
-    async def ws_command(self, payload: dict[str, Any]) -> dict[str, Any]:
+    async def ws_command(self, payload: Mapping[str, object]) -> dict[str, object]:
         """Send an authenticated WebSocket command over a reused connection."""
         async with self._ws_lock:
             ws = await self._ensure_ws()
@@ -223,7 +246,9 @@ class _DemoClient:
             try:
                 await ws.send_json({"id": msg_id, **payload})
                 while True:
-                    msg: dict[str, Any] = await ws.receive_json(timeout=30.0)
+                    msg = _as_json_object(
+                        await ws.receive_json(timeout=30.0), context="WS response"
+                    )
                     if msg.get("id") == msg_id:
                         break
             except BaseException:
@@ -279,18 +304,21 @@ async def _wait_for_ha(
     raise TimeoutError("Home Assistant did not become ready in time")
 
 
-async def _complete_onboarding(client: _DemoClient) -> dict[str, Any]:
-    user_resp = await client.http_json(
-        "POST",
-        "/api/onboarding/users",
-        {
-            "client_id": CLIENT_ID,
-            "name": "Meltem Demo",
-            "username": "demo",
-            "password": "demo-password-123",
-            "language": "en",
-        },
-        token="",
+async def _complete_onboarding(client: _DemoClient) -> dict[str, object]:
+    user_resp = _as_json_object(
+        await client.http_json(
+            "POST",
+            "/api/onboarding/users",
+            {
+                "client_id": CLIENT_ID,
+                "name": "Meltem Demo",
+                "username": "demo",
+                "password": "demo-password-123",
+                "language": "en",
+            },
+            token="",
+        ),
+        context="onboarding user",
     )
     auth_code = str(user_resp["auth_code"])
     client.register_secret(auth_code)
@@ -325,10 +353,13 @@ async def _create_meltem_entry_via_rest(
     preset: FixturePreset | None = None,
 ) -> None:
     """Create the demo Meltem Modbus config entry via REST when setup wizard shots are skipped."""
-    flow = await client.http_json(
-        "POST",
-        "/api/config/config_entries/flow",
-        {"handler": "meltem_ventilation"},
+    flow = _as_json_object(
+        await client.http_json(
+            "POST",
+            "/api/config/config_entries/flow",
+            {"handler": "meltem_ventilation"},
+        ),
+        context="config entry flow",
     )
     step2 = await client.http_json(
         "POST",
@@ -341,9 +372,10 @@ async def _create_meltem_entry_via_rest(
     )
     if not isinstance(step2, dict) or step2.get("type") != "form":
         raise RuntimeError(f"Expected Meltem profile form step, got: {step2!r}")
-    payload: dict[str, Any] = {
+    raw_schema = step2.get("data_schema")
+    payload: dict[str, object] = {
         str(spec["name"]): spec["default"]
-        for spec in (step2.get("data_schema") or [])
+        for spec in (raw_schema if isinstance(raw_schema, list) else ())
         if isinstance(spec, dict) and "name" in spec and "default" in spec
     }
     if preset is not None:
@@ -362,14 +394,16 @@ async def _wait_for_populated_entities(
     client: _DemoClient,
     required_counts: tuple[tuple[str, int], ...],
     timeout_s: float = 45.0,
-) -> list[dict[str, Any]]:
+) -> list[dict[str, object]]:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
-        states: list[dict[str, Any]] = await client.http_json("GET", "/api/states")
+        states = _as_object_list(await client.http_json("GET", "/api/states"))
         eids = [
-            s["entity_id"]
+            entity_id
             for s in states
-            if s["state"] not in (None, "", "unknown", "unavailable") and "meltem" in s["entity_id"]
+            if isinstance(entity_id := s.get("entity_id"), str)
+            and s.get("state") not in (None, "", "unknown", "unavailable")
+            and "meltem" in entity_id
         ]
         if all(
             sum(1 for eid in eids if eid.endswith(suffix)) >= min_count
@@ -415,7 +449,7 @@ def _required_post_config_entity_counts(preset: FixturePreset) -> tuple[tuple[st
 
 
 def _collect_enabled_entities_by_device(
-    registry_entries: list[dict[str, Any]],
+    registry_entries: Sequence[Mapping[str, object]],
 ) -> dict[str, dict[str, str]]:
     """Index enabled registry entities as ``{device_id: {translation_key: entity_id}}``."""
     by_device: dict[str, dict[str, str]] = {}
@@ -434,7 +468,7 @@ async def _enable_preset_optional_entities(
     *,
     gateway_id: str,
     unit_by_slave: Mapping[str, str],
-    registry_entries: list[dict[str, Any]],
+    registry_entries: Sequence[Mapping[str, object]],
 ) -> int:
     """Enable disabled-by-default entities requested by ``preset`` and return count enabled."""
     wanted_by_device: dict[str, set[str]] = {}
@@ -448,10 +482,10 @@ async def _enable_preset_optional_entities(
 
     to_enable: list[str] = []
     for ent in registry_entries:
-        dev_id = ent.get("device_id")
-        if not dev_id or not ent.get("disabled_by"):
+        ent_dev_id = ent.get("device_id")
+        if not ent_dev_id or not ent.get("disabled_by"):
             continue
-        wanted = wanted_by_device.get(str(dev_id))
+        wanted = wanted_by_device.get(str(ent_dev_id))
         if wanted and str(ent.get("translation_key") or "") in wanted:
             to_enable.append(str(ent["entity_id"]))
 
@@ -478,9 +512,16 @@ async def _wait_until_house_settled(
         res = await client.ws_command(
             {"type": "meltem_ventilation/house_overview", "language": "en"}
         )
-        result = res.get("result") or {}
-        pending = int(result.get("pending_unit_count") or 0)
-        online = int(result.get("online_unit_count") or 0)
+        raw_result = res.get("result")
+        result: Mapping[str, object] = raw_result if isinstance(raw_result, Mapping) else {}
+        raw_pending = result.get("pending_unit_count")
+        pending = (
+            raw_pending if isinstance(raw_pending, int) and not isinstance(raw_pending, bool) else 0
+        )
+        raw_online = result.get("online_unit_count")
+        online = (
+            raw_online if isinstance(raw_online, int) and not isinstance(raw_online, bool) else 0
+        )
         if pending == 0 and (expected_online_units is None or online >= expected_online_units):
             return
         await asyncio.sleep(0.15)
@@ -492,7 +533,7 @@ async def _assign_demo_areas_and_devices(
 ) -> tuple[str, dict[str, str]]:
     """Create demo areas and assign names/areas to the Meltem gateway and units."""
     areas_res = await client.ws_command({"type": "config/area_registry/list"})
-    areas: list[dict[str, Any]] = areas_res.get("result") or []
+    areas = _as_object_list(areas_res.get("result"))
 
     async def _ensure_area(name: str, icon: str) -> str:
         existing = next((a for a in areas if a.get("name") == name), None)
@@ -501,7 +542,7 @@ async def _assign_demo_areas_and_devices(
         created = await client.ws_command(
             {"type": "config/area_registry/create", "name": name, "icon": icon}
         )
-        area_obj: dict[str, Any] = created["result"]
+        area_obj = _as_json_object(created.get("result"), context="area creation")
         areas.append(area_obj)
         return str(area_obj["area_id"])
 
@@ -512,7 +553,7 @@ async def _assign_demo_areas_and_devices(
 
     devices_res = await client.ws_command({"type": "config/device_registry/list"})
     meltem_devices = [
-        d for d in (devices_res.get("result") or []) if d.get("manufacturer") == "Meltem"
+        d for d in _as_object_list(devices_res.get("result")) if d.get("manufacturer") == "Meltem"
     ]
 
     gateway_id: str | None = None
@@ -554,13 +595,13 @@ async def _assign_demo_areas_and_devices(
 
 
 def _resolve_primary_room_path(
-    house_payload: Mapping[str, Any],
+    house_payload: Mapping[str, object],
     *,
     primary_slave: str,
     primary_device_id: str,
 ) -> str:
     """Resolve the Lovelace room subview slug for the fixture's primary unit."""
-    house_units: list[dict[str, Any]] = house_payload.get("units") or []
+    house_units = _as_object_list(house_payload.get("units"))
     primary_unit_payload = next(
         (
             u
@@ -668,7 +709,7 @@ async def _configure_demo_devices_and_dashboard(
     gateway_id, unit_by_slave = await _assign_demo_areas_and_devices(client, active_preset)
 
     entities_res = await client.ws_command({"type": "config/entity_registry/list"})
-    registry_entries: list[dict[str, Any]] = list(entities_res.get("result") or [])
+    registry_entries = _as_object_list(entities_res.get("result"))
     enabled_count = await _enable_preset_optional_entities(
         client,
         active_preset,
@@ -680,7 +721,8 @@ async def _configure_demo_devices_and_dashboard(
     house_res = await client.ws_command(
         {"type": "meltem_ventilation/house_overview", "language": "en"}
     )
-    house_payload: dict[str, Any] = house_res.get("result") or {}
+    raw_house = house_res.get("result")
+    house_payload: Mapping[str, object] = raw_house if isinstance(raw_house, Mapping) else {}
     if enabled_count > 0:
         # Let Home Assistant's debounced entity-registry auto-reload (shortened in
         # ``_run_demo_hass``) fire once cleanly rather than racing a manual reload.
@@ -692,11 +734,12 @@ async def _configure_demo_devices_and_dashboard(
             timeout_s=60.0,
         )
         entities_res = await client.ws_command({"type": "config/entity_registry/list"})
-        registry_entries = list(entities_res.get("result") or [])
+        registry_entries = _as_object_list(entities_res.get("result"))
         house_res = await client.ws_command(
             {"type": "meltem_ventilation/house_overview", "language": "en"}
         )
-        house_payload = house_res.get("result") or {}
+        raw_house = house_res.get("result")
+        house_payload = raw_house if isinstance(raw_house, Mapping) else {}
 
     by_device = _collect_enabled_entities_by_device(registry_entries)
     primary_slave = str(active_preset.primary_unit_slave)
@@ -752,7 +795,7 @@ async def _apply_post_setup_fixture_states(
 
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
-        states: list[dict[str, Any]] = await client.http_json("GET", "/api/states")
+        states = _as_object_list(await client.http_json("GET", "/api/states"))
         by_id = {str(item["entity_id"]): str(item["state"]) for item in states}
         intensive_ok = all(by_id.get(eid) == "on" for eid in expected_intensive)
         offline_ok = all(by_id.get(eid) == "off" for eid in expected_offline)
