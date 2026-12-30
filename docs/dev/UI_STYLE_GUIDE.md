@@ -81,7 +81,8 @@ is shared by two or more cards, promote it into
 | `MV_BORDERED_LIST_STYLES` | `tokens.ts` | Rounded tonal/hairline list container and rows (`.mv-bordered-list` / `.mv-bordered-row`) |
 | `MV_DISCLOSURE_STYLES` | `tokens.ts` | Collapsible accordion/disclosure container on tonal surface, trigger button, rotating chevron (`.mv-disclosure-chevron` + `.is-open`), and animated reveal body (`.mv-disclosure-body` via `mv-panel-in`) |
 | `MV_ALERT_STYLES` | `tokens.ts` | Persistent alert-row stacks (`.mv-alert-stack`, `.mv-alert-stack.is-empty`) and polymorphic Tier-1 alert rows (`.mv-alert-row`, `button.mv-alert-row`, `.sev-error`/`.sev-warning`/`.sev-info`) retaining `3px` `border-inline-start` |
-| `MV_CONFIRM_BAR_STYLES` | `tokens.ts` | Shared inline confirmation bar (`.mv-confirm-bar` with `mv-panel-in` reveal + `.is-warn` / `.is-danger`, `.mv-confirm-actions`) |
+| `MV_CONFIRM_BAR_STYLES` | `tokens.ts` | Shared inline confirmation bar (`.mv-confirm-bar` with `mv-panel-in` reveal + `.is-warn` / `.is-danger`, `.mv-confirm-actions`) for single-question in-card confirmations |
+| `<mv-pairing-dialog>` | `components/pairing_dialog.ts` | Lazy-loaded code-split native Shadow-DOM `<dialog>` 4-step offline RF pairing wizard (`showModal()`, `dialog[open]`, `320px`-safe stepper, `dir="ltr"` code input) |
 | `MV_CHIP_STYLES` | `tokens.ts` | Shared borderless tonal status/metadata pills (`.mv-chip`, `.mv-chip.is-compact`, `.mv-chip.is-muted`, `.mv-chip-truncate`, interactive `button.mv-chip`, semantic `.is-ok`/`.is-warn`/`.is-error`/`.is-info`/`.is-intensive`/`.is-subtle`) |
 | `MV_KPI_TILE_STYLES` | `tokens.ts` | Shared responsive KPI grid & polymorphic tonal tile primitives (`.mv-kpi-grid`, `.mv-kpi-tile` + `button.mv-kpi-tile` + `.is-warn`/`.is-error`, `.mv-kpi-val`) |
 | `MV_CROSS_BANNER_STYLES` | `tokens.ts` | Shared active cross-ventilation status banner (`.mv-cross-banner`, `.mv-cross-banner-info`, `.mv-cross-banner-text`, `.mv-cross-banner-title`, `.mv-cross-banner-flow`) |
@@ -610,11 +611,33 @@ composition rules to stay flat, responsive, and free of nested cards:
   `.mv-btn-primary` (single CTA), `.mv-btn-tonal`, `.mv-btn-secondary`
   (`>= 32px`), circular `.mv-icon-btn`, and shared accessible menus (see §2).
   Set `aria-busy="true"` during in-flight actions.
-- **Inline confirmation bars (`MV_CONFIRM_BAR_STYLES`):** Guard destructive or
-  high-impact actions (**All Off**, **Reset counters**) with an inline
-  confirmation bar (`role="region"` or `role="alertdialog"`, `Escape` cancels
-  via `EscapeController`, focus moves cleanly and restores on close) — never
-  browser `window.confirm()`.
+- **Inline confirmation bars (`MV_CONFIRM_BAR_STYLES`) vs. native Shadow-DOM
+  modal `<dialog>`:** Never use browser `window.confirm()`. Choose the pattern
+  that matches action scope:
+  - **Use inline `MV_CONFIRM_BAR_STYLES`** for single-question, in-card
+    confirmations (**All Off**, **Reset counters**, **Clear schedule**,
+    **Discard unsaved changes**, favorite delete) that belong in flow inside
+    the card (`role="region"` or `role="alertdialog"`, `Escape` cancels via
+    `EscapeController`, focus moves cleanly and restores on close).
+  - **Use a native Shadow-DOM modal `<dialog>`** (via `dialog.showModal()`) for
+    multi-step workflows (such as the lazy-loaded 4-step `<mv-pairing-dialog>`
+    in `frontend/src/components/pairing_dialog.ts`) or multi-option /
+    high-impact destructive actions (**Unbind from gateway**, **Soft-reboot
+    gateway**) that require browser top-layer focus trapping and inert
+    background behavior. Follow these mandatory `<dialog>` invariants:
+    - Scope flex/grid layout strictly to `dialog[open]` (never `display: flex`
+      on closed `dialog`, which breaks UA hidden state) and keep a single
+      persistent `<dialog>` mounted across multi-step transitions so focus
+      containment and top-layer state never drop.
+    - Place `autofocus` on the safe **Cancel** action in destructive
+      confirmation dialogs, specify explicit `type="button"` (or
+      `type="submit"`) on every `<button>`, and style destructive confirmation
+      actions with `mv-btn-secondary is-danger`.
+    - Set `overscroll-behavior: contain` on `dialog:modal` and
+      `dialog::backdrop` to prevent background scroll chaining, keep `dir="ltr"`
+      on code/serial inputs under RTL, provide a `320px`-safe compact stepper
+      for multi-step wizards, and add `@media (forced-colors: active)` border
+      and indicator fallbacks.
 - **Segmented tabs & selects (`MV_SEGMENTED_STYLES` + `MV_SELECT_STYLES`):**
   Use `.mv-segmented` / `.mv-seg-btn` (`aria-selected` / `aria-pressed`) on
   `--mv-surface-recessed` and `40px` `.mv-select` with `--mv-control-border`.

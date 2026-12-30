@@ -237,25 +237,45 @@ link-local scoped IPv6 zone IDs, and resolved IPv4/IPv6 socket endpoints in
 transport error messages) and R-codes, including R-codes in legacy unit
 previews and error messages; the diagnostics download also redacts
 `surface_temperature_entities` in `entry.options` so external room sensor
-entity IDs are never exported. This does not change the saved configuration,
-device registry, or optional app setup code entity. Review any download before
-sharing it because other contextual data, such as unit names, may still be
-present.
+entity IDs are never exported. Raw user pairing input strings, gateway MAC
+addresses, and cloud credential registers (`41030..41098`, permanently blocked
+from all Modbus reads and writes) are never exported in logs, WebSocket
+snapshots, or diagnostics downloads. This does not change the saved
+configuration, device registry, or optional app setup code entity. Review any
+download before sharing it because other contextual data, such as unit names,
+may still be present.
 
 The download lists every unit under `entry.units` with its stored address,
 profile, and identity. Under `coordinator`, `next_poll_delay_seconds` is the
 time the scheduler waits after its current tick, `poll_scheduled` shows that
 the next tick is planned, and `write_confirmations` lists recent command
-outcomes per unit. Each room state also includes the last raw mode-status
-registers `41100..41102`, before mode decoding, without adding extra register
-reads during polling. Their `fresh` flag distinguishes a current successful mode
-read from retained older values; the accompanying flow-control read health
-records its last successful time. Generating the download itself also performs
-one live gateway unit-list scan for `coordinator.gateway_units` (bounded by a
-10-second timeout, and skipped cleanly if the entry is unloading or Home
-Assistant is shutting down); if the scan fails or times out, the error is
-recorded under `coordinator.gateway_probe_error` and the download still
-completes. If a
+outcomes per unit. It also includes zero-latency (`0 ms`) cached hardware and
+commissioning diagnostics:
+
+- `coordinator.gateway_identity`: cached read-only gateway identity
+  (`model_id`, `product_id`, `sw_version`, `hw_version`, `sw_build_date`, and
+  `oem_number`), omitting raw MAC addresses.
+- `coordinator.gateway_clock`: cached `41015..41022` gateway clock registers
+  (`utc_timestamp`, `local_timestamp`, `uptime_seconds`, `dst_type`,
+  `tz_offset_minutes`) together with a live timezone/drift `evaluation`
+  (`state`: `synced` / `no_ntp` / `tz_mismatch` / `clock_drift`,
+  `drift_seconds`, `expected_dst_type`, `expected_tz_offset_minutes`,
+  `observed_offset_minutes`, `dst_rule_supported`).
+- `coordinator.unit_diagnostics`: per-unit cached `software_build_date`
+  (`40009..40010`) and read-only `available_internal_sensors` (`Tag 33`,
+  formatted as `{raw, bitmask, set_bits}` and populated lazily during paced
+  Tier-2 trickle so diagnostics export adds `0 ms` of Modbus latency).
+
+Each room state also includes the last raw mode-status registers
+`41100..41102` (and `41103..41106` when present), before mode decoding, without
+adding extra register reads during polling. Their `fresh` flag distinguishes a
+current successful mode read from retained older values; the accompanying
+flow-control read health records its last successful time. Generating the
+download itself also performs one live gateway unit-list scan for
+`coordinator.gateway_units` (bounded by a 10-second timeout, and skipped
+cleanly if the entry is unloading or Home Assistant is shutting down); if the
+scan fails or times out, the error is recorded under
+`coordinator.gateway_probe_error` and the download still completes. If a
 per-unit self-test has been run since the last reload, its latest results are
 also included under `coordinator.self_test`. Under
 `coordinator.building_physics`, the download includes a compact summary of the
@@ -381,7 +401,8 @@ The gateway device provides these overview and diagnostic entities:
 | Modbus link recycles | Persisted cumulative count of forced Modbus link recycles | No |
 | Failed read groups | Persisted cumulative count of failed room read groups | No |
 | Write command issues | Persisted cumulative count of failed, mismatched, or unconfirmed commands | No |
-| Reset diagnostic counters | Reset the persisted cumulative communication counters and start a new period | No |
+| Reset diagnostic counters | Reset the persisted cumulative communication counters and start a new period (admin-only) | No |
+| Soft-reboot gateway | Non-destructive `~3 s` soft-reboot of `M-WRG-GW` (`button.<gateway>_soft_reboot`, `EntityCategory.CONFIG`, admin-only; preserves all pairings and settings) | No |
 
 Except for the connected-device count, RF statistics, uptime, and UTC clock reads described
 below, these entities use existing runtime data and do not send additional
@@ -395,14 +416,16 @@ unavailable when no capable unit has available temperature and airflow data or
 when the latest coordinator update failed.
 
 **Modbus connection** detects recent gateway responses, not whether every unit behind
-it is reachable. A valid Modbus error response also proves that the link
-answered. Behind a separate Modbus TCP/MBAP bridge, the bridge itself usually
-sends the error responses `0x0A` or `0x0B` when it cannot reach the gateway,
-so **Modbus connection** can stay on while all units are unavailable. Before
-the first response, this entity and **Last Modbus response**
-are unknown. Once a response has been received, **Modbus connection** turns
-off after more than 30 seconds without another response, with up to 10 seconds
-of local refresh delay.
+it is reachable. On an empty gateway with `0` configured units, a lightweight
+`20 s` liveness heartbeat (`43901`, paused during active pairing) keeps
+**Modbus connection** steadily `on` while no room polls are scheduled. A valid
+Modbus error response also proves that the link answered. Behind a separate
+Modbus TCP/MBAP bridge, the bridge itself usually sends the error responses
+`0x0A` or `0x0B` when it cannot reach the gateway, so **Modbus connection** can
+stay on while all units are unavailable. Before the first response, this entity
+and **Last Modbus response** are unknown. Once a response has been received,
+**Modbus connection** turns off after more than 30 seconds without another
+response, with up to 10 seconds of local refresh delay.
 
 **Last Modbus response** records the Home Assistant host's UTC time when any
 valid read or write response arrives, including Modbus error replies. It stays
@@ -567,7 +590,8 @@ valid link response; it does not mean the physical gateway rebooted.
 
 | Symptom | Likely cause | Action |
 | --- | --- | --- |
-| No units found during setup or rescan | Gateway unpowered, wrong serial/TCP transport, charge-only USB cable, or units not yet paired in the Meltem app | Verify power, data-capable USB cable or reachable TCP bridge (`5020` for RTU over TCP, `502` for MBAP), and confirm units appear in the official Meltem app before retrying. |
+| Gateway reports `0` units during setup or rescan | Brand-new/empty gateway, or units not yet paired | Complete the Day-1 empty-gateway setup and pair units locally via **System → Gateway management & unit pairing → + Pair first unit** or **Add unit → Pair new ventilation unit**; if the gateway itself does not answer, verify power, a data-capable USB cable, or TCP bridge settings (`5020` for RTU over TCP, `502` for MBAP). |
+| Gateway clock shows `No NTP`, `Timezone mismatch`, or `Clock drift` | Gateway lacks Ethernet/LAN NTP access (`UTC_TIME` `41015..41016` is read-only over USB Modbus) or its timezone/DST registers (`41021`/`41022`) do not match Home Assistant | Click **Sync timezone** under **System → Gateway management & unit pairing** (or call `meltem_ventilation.sync_gateway_time_settings`) for timezone/DST mismatches; for `No NTP` or `Clock drift` on air-gapped LANs, provide a local NTP server (e.g. via router DHCP Option 42). |
 | Entities populate gradually over 60–90 s after startup | Normal staggered polling under the shared request-rate cap (`4 req/s` default) protecting the 868.3 MHz radio bus | Wait for initial groups (airflow → status → temperatures → filter/settings) to complete; avoid raising `max_requests_per_second` if retries or timeouts appear. |
 | A single unit is unavailable / **Reachable** is `off` | Unit powered off, RF link dropout, or `>= 3` failed read jobs / `> 120 s` without a unit reply | Check unit power and radio range, inspect **Data health** attributes and **Last read error per unit** in System Information; see [A single unit is unavailable](#a-single-unit-is-unavailable). |
 | **Modbus connection** stays `on` while all units are unavailable | Separate Modbus TCP (MBAP) bridge answers with gateway exceptions `0x0A` / `0x0B` while the gateway or RF bus is unreachable | Check the bridge-to-gateway serial link and set the bridge timeout to ~1 s; see [Modbus TCP through a separate bridge](#modbus-tcp-through-a-separate-bridge). |

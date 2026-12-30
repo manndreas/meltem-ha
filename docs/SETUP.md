@@ -28,11 +28,96 @@ when assigning devices to areas. If a code cannot be read, the name contains
 only the model family; duplicate initial names receive a numeric suffix.
 
 Each unit appears as its own entry under the gateway on the integration page.
-Use **Add unit** on the integration page to add an unconfigured unit reported
-by the gateway, or **Change profile** on a unit to update its profile without
-rescanning. Rename devices like any other Home Assistant device; the new name
-is also shown when you change a profile later. Existing device names are not
-changed.
+Use **Add unit** on the integration page to either **Pair new ventilation unit**
+locally over radio or **Add already paired unit** reported by the gateway, or
+**Change profile** on a unit to update its profile without rescanning. Rename
+devices like any other Home Assistant device; the new name is also shown when
+you change a profile later. Existing device names are not changed.
+
+## Day-1 empty gateway setup (0 units)
+
+You do not need the Meltem app or cloud access to commission a brand-new or
+factory-reset `M-WRG-GW` gateway:
+
+- Both **USB auto-discovery** and **manual setup** (USB serial, RTU over TCP,
+  or Modbus TCP) detect when the gateway reports `0` paired units and offer an
+  **Empty gateway** confirmation step instead of failing setup.
+- Completing setup creates the gateway hub device and opens the built-in
+  **Meltem** dashboard with an empty-gateway onboarding prompt while a
+  lightweight `20 s` liveness heartbeat keeps **Modbus connection** online.
+- Pair your first unit right away from the dashboard (**System → Gateway
+  management & unit pairing → + Pair first unit**) or from **Settings → Devices
+  & services → Meltem Modbus → Add unit → Pair new ventilation unit**.
+
+## Local unit pairing and unbinding (100% cloud-free)
+
+Up to `15` ventilation units (Modbus addresses `2..16`) can be paired to and
+unbound from the `M-WRG-GW` gateway completely locally over Modbus without the
+Meltem app or cloud account.
+
+### Pairing a new unit
+
+Start pairing from either of two equivalent entry points (Home Assistant
+administrator rights required):
+
+1. **Meltem Dashboard:** open **Meltem → System → Gateway management & unit
+   pairing → + Pair unit** (or **+ Pair first unit** on an empty gateway) to
+   launch the 4-step Pairing Wizard (*1. Identify → 2. Power cycle →
+   3. Pairing → 4. Save unit*).
+2. **Home Assistant Settings:** open **Settings → Devices & services → Meltem
+   Modbus → Add unit → Pair new ventilation unit** (use **Add already paired
+   unit** if the unit is already bound to the gateway).
+
+Both paths support:
+
+- **Code / QR (P2P mode, recommended):** scan or type the unit's DataMatrix
+  string or 6-digit hexadecimal `R-code` (from the label on the ventilation
+  unit) to bind that exact unit. Gateway QR codes and `R000000` are rejected,
+  and raw codes are never echoed in logs, error messages, or diagnostics.
+- **Broadcast mode:** leave the pairing code empty (or select **Broadcast**)
+  to pair whichever single ventilation unit is currently in its 5-minute
+  power-cycle pairing window. Make sure only one unit is in pairing mode at a
+  time.
+- **Automatic `M-WRG-II` / `M-WRG-S` detection:** leaving the series on
+  **Automatic** runs a `45 s` `M-WRG-II` pass followed by a `45 s` `M-WRG-S`
+  pass (or you can preselect `M-WRG-II` / `M-WRG-S` and an explicit free
+  gateway address under **Advanced options**). After binding succeeds, the
+  integration verifies the unit's product ID and firmware; if an `M-WRG-S` unit
+  responded during the `M-WRG-II` pass and exited pairing mode, the wizard
+  guides you to power-cycle it for 5 seconds and retry pre-locked to `M-WRG-S`.
+- **Save or undo:** once paired, assign the room/unit name and verify the model
+  profile against the unit's type plate. In the dashboard wizard, you can also
+  click **Undo pairing** on Step 4 to release the gateway slot immediately
+  without adding the unit to Home Assistant. Newly paired units typically
+  populate full airflow and sensor telemetry within `60–75 s` after binding.
+
+> [!NOTE]
+> **Air-gapped LANs and local NTP for weekly schedules:** On `M-WRG-GW`
+> (`BRDG-02EM23`), the gateway's UTC clock (`41015..41016`) is read-only over
+> USB Modbus and is populated via Ethernet NTP, whereas timezone offset and EU
+> daylight-saving settings (`41021`/`41022`) are synced locally from Home
+> Assistant via **System → Gateway management & unit pairing → Sync timezone**
+> or `meltem_ventilation.sync_gateway_time_settings`. If your gateway runs on a
+> completely air-gapped LAN without internet access and you use on-device
+> weekly schedules, provide a local NTP server on that LAN (for example via
+> router DHCP Option 42) so the gateway clock stays synced.
+
+### Unbinding a unit
+
+To remove a unit from both the gateway's radio binding table and Home
+Assistant, open **Meltem → System**, expand the unit under **System Health**,
+and choose **Unbind from gateway…** (admin-only, confirmation dialog). Unbinding
+frees the gateway slot (`43399`), removes the Home Assistant unit subentry,
+prunes its local filter-maintenance and building-physics options, and clears
+cached Home Assistant device names if that gateway slot is reused later.
+*(Deleting a unit subentry directly under Settings removes it only from Home
+Assistant without unbinding it from the gateway.)*
+
+> [!WARNING]
+> **Parallel Meltem app usage:** Local pairing and unbinding modify the
+> gateway's RF binding table directly and do not update the Meltem cloud device
+> list. If you still use the official Meltem app in parallel, cloud and local
+> unit lists can diverge.
 
 ## Changing the gateway connection
 
@@ -90,7 +175,8 @@ Open the options via **Settings** → **Devices & services** → **Meltem Modbus
     `m³` (for room and whole-house air change rate estimation in `h⁻¹`) and, on
     humidity-capable units, optional external temperature sensors mounted on an
     exterior wall or cold surface (for refined mold risk estimation). Leave a
-    field empty to disable it for that room.
+    field empty to disable it for that room. *(On an empty `0`-unit gateway,
+    this step reports that no units are configured yet.)*
   See [Dashboard](./DASHBOARD.md#custommeltem-house-control-card) and
   [Controls and entities](./CONTROLS.md) for details.
 - **Filter maintenance & reminders** applies immediately without reloading the

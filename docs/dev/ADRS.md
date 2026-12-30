@@ -24,6 +24,7 @@ graduate any lasting architectural rationale here before retiring the plan.
 | [ADR-9](#adr-9-scoped-frontend-custom-elements-and-three-tier-cross-repo-parity) | Scoped Frontend Elements & 3-Tier Parity | `<mv-*>`/`--mv-*` scoping, byte-identical headless controllers, prefix-normalized M3 `tokens.ts` |
 | [ADR-10](#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync) | Persistent Tag Allowlist & 2-Tier Sync | Compile-time 30-tag allowlist, separate `DeviceConfigStore`, zero Recorder attrs, Tier-1/Tier-2 paced trickle |
 | [ADR-11](#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save) | Schedule CRUD, `41126` Latch & Native Save | `490xx` split CRUD + `DELETE+ADD`, `41126` sticky-latch clearing, `41106` states `0/1/2/3`, imperial-safe WS save |
+| [ADR-12](#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs) | Offline Commissioning, Slave-1 Guardrails & Native Dialogs | Slave-1 choke point (`56789`/`41030..41098` blocked), locked soft-reboot, EU-DST winter offset, HA-free pairing, `<mv-pairing-dialog>`, 33 tags + RO `Tag 33` |
 
 ---
 
@@ -383,3 +384,90 @@ graduate any lasting architectural rationale here before retiring the plan.
   Slave 4: `183` schedule/latch requests with `0` errors across `ADD`,
   timestamp-moving `EDIT`, `41126 = 1/0/3`, `DELETE`, `DELETEALL`, and restore,
   plus live numeric/duration/boolean tag write/readback/restore).
+
+---
+
+## Offline Commissioning & Gateway Management (ADR-12)
+
+### ADR-12: Local 100% Offline Commissioning, Slave-1 Transport Guardrails, EU-DST Winter-Offset Sync, and Shadow-DOM Native Dialogs
+
+- **Context:** After persistent device settings ([ADR-10](#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync))
+  and weekly schedules ([ADR-11](#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save))
+  shipped, initial RF unit pairing/unbinding, gateway timezone/DST alignment,
+  and non-destructive gateway recovery still depended on the cloud-backed
+  Meltem app. Writing to Airios `BRDG-02EM23` slave `1` carries high blast
+  radius: registers `41030..41098` hold cloud credentials, `41107 = 56789`
+  factory-resets the gateway and wipes every RF binding, naive summer
+  timezone writes cause `UTC+3` EU-DST double-offsets, `41015..41016`
+  (`UTC_TIME`) is read-only over USB Modbus, unguarded USB soft-reboots can
+  retry into double-reboots or trigger Linux `ttyACM0` → `ttyACM1` shifts,
+  and pairing a brand-new `0`-unit gateway requires keeping `gateway_connectivity`
+  alive without any room poll jobs. Three additional hardware-verified comfort
+  tags (`19`, `122`, `132`) and read-only diagnostic `Tag 33` also needed to
+  join the tag pipeline safely.
+- **Decision:**
+  - **Defense-in-depth Slave-1 choke point (`PolicyUnit` in
+    `device/transport.py`):** Permanently reject any slave-1 read or write
+    overlapping `41030..41098`, allowlist slave-1 writes strictly to
+    `{41021, 41022, 41107, 43000..43005, 43399}`, forbid `FC 0x10` writes
+    overlapping `41107`, and require `is_strict_int(value) and value == 12345`
+    for `41107` (`FC 0x06` only, with `no_retry=True`). Factory reset
+    (`56789`) is permanently unsendable across transport, component, client,
+    and mock layers, verified dynamically via `vars(gateway)` introspection in
+    `test_security_surface.py`.
+  - **Locked gateway soft-reboot sequence:** Hold `coordinator._gateway_lock`
+    across `41107 = 12345` (`no_retry=True`) → immediate
+    `await client.async_disconnect_gateway()` (closing serial FDs / TCP
+    sockets before the `~3 s` USB reset to avoid Linux `ttyACM0` → `ttyACM1`
+    device shifts) → interruptible `3.5 s` wait → bounded readiness probe
+    (`<= 5 × 1.0 s`) → clearing component/mode backoffs and staged registers →
+    refreshing gateway clock and uptime.
+  - **EU-DST winter-standard-offset sync & non-raising clock status:** Model
+    `41022` as `WritableSignedRegister` (`-720..840` min) and allowlist `41021`
+    strictly to `{0, 4}`. Test `ZoneInfo(tz_name)` against March/October
+    last-Sunday `01:00 UTC` transitions: verified EU DST zones write
+    `dst_type = 4` plus the **winter standard offset** (`+60` year-round for
+    `Europe/Berlin`, preventing summer `UTC+3` double-offset); fixed-offset
+    and non-EU DST zones write `dst_type = 0` plus the current effective UTC
+    offset (with the UI flagging seasonal drift). Read `41015..41022` via a
+    dedicated non-raising `GatewayClockStatus` mapping `UTC = 0 / 0xFFFFFFFF`
+    cleanly to `"no_ntp"` because `41015..41016` is read-only (`0x02`) on
+    `BRDG-02EM23` and relies on Ethernet/LAN NTP.
+  - **HA-free `GatewayPairingRunner`, Day-1 empty gateway & atomic unbind:**
+    Implement the pairing state machine, DataMatrix/R-code parser (never
+    echoing raw input; rejecting `R000000` and gateway QR codes), and clock
+    evaluator in HA-free `gateway_pairing.py`. Run live
+    `discover_gateway_units(..., strict=True)` preflight under `_gateway_lock`
+    before `CREATE_NODE` (`43005`), track `node_created_by_session` so
+    rollback `REMOVE_NODE` (`43399`) can never delete a pre-existing unit, and
+    execute cleanup (`ABORT` + conditional `REMOVE_NODE` + zeroing
+    `43000..43003`) inside `asyncio.shield(hass.async_create_task(...))`.
+    Split `"auto"` into `45 s` Pass 1 (`M-WRG-II`) + `45 s` Pass 2
+    (`M-WRG-S`), polling `40021..40022` up to `15 s` and emitting
+    `power_cycle_retry_s` when an `M-WRG-S` unit answers Pass 1 and exits
+    binding mode. On empty gateways (`len(rooms) == 0`), run a lightweight
+    `20 s` `43901` liveness heartbeat (`EMPTY_GATEWAY_LIVENESS_SECONDS`) while
+    pairing is idle so `gateway_connectivity` (`30 s` timeout) stays steady,
+    and route both USB discovery and manual setup to `async_step_empty_gateway`.
+    Atomic unbind removes the gateway RF node (`43399`), deletes the HA unit
+    subentry, prunes `FilterMaintenanceStore`, room volumes, and surface
+    sensors, and clears HA `DeviceRegistry` `name_by_user` on slot reuse.
+  - **Shadow-DOM native `<dialog>`, expanded 33-tag allowlist & read-only
+    `Tag 33`:** Place the lazy-loaded code-split 4-step `<mv-pairing-dialog>`
+    at `frontend/src/components/pairing_dialog.ts` using a single persistent
+    native `<dialog>` (`showModal()`, `dialog[open]`, `overscroll-behavior:
+    contain`, reload holdover suppressing transient empty-config flashes during
+    expected entry reloads). Expand `ALLOWED_USER_TAG_IDS` from 30 to **33**
+    tags with `Tag 19` (`keypad_enabled`, all profiles, `raw_true = 2`),
+    `Tag 122` (`mode_led_on_time`, `M-WRG-II`, `0..180 s`), and `Tag 132`
+    (`status_led_on_time`, `M-WRG-II`, `0..180 s`), yielding `33`/`29`/`26`/
+    `24`/`21` settings per profile. Keep `Tag 33` (`available_internal_sensors`)
+    strictly read-only in `READ_ONLY_DIAGNOSTIC_TAG_IDS` (disjoint from
+    `ALLOWED_USER_TAG_IDS`), populated lazily during paced Tier-2 trickle so
+    `diagnostics.py` reads it in `0 ms`.
+- **Consequences:** Enables 100% cloud-free Day-1 commissioning, local unit
+  pairing/unbinding, accurate EU-DST schedule timing, and safe remote gateway
+  recovery without risking credential leaks, factory resets, or USB port
+  shifts; on completely air-gapped LANs without internet, a local NTP server
+  (e.g. router DHCP Option 42) remains required to populate read-only
+  `UTC_TIME` for on-device weekly schedules.

@@ -159,15 +159,15 @@ are retained before mode normalization for the diagnostics download.
 External-input configuration numbers (`42007..42009`, `number.py`) use
 independent single-register reads only while enabled and single-register FC06
 writes with post-write settle and readback confirmation, sharing the gateway
-lock and transport rate limit. At most one such room read is added per
-scheduler tick; disabled entities trigger none. Twelve integration service
-actions (`services.py`, `services.yaml`) are registered in `async_setup`:
-`set_airflow`, `set_cross_ventilation` (both writing explicit `m³/h` targets
-in one Mode-1/3/4 commit per unit via `coordinator.async_set_airflow`),
+lock and transport rate limit. At most one such room read is added per scheduler tick; disabled entities
+trigger none. Fourteen integration service actions (`services.py`,
+`services.yaml`) are registered in `async_setup`: `set_airflow`,
+`set_cross_ventilation` (both writing explicit `m³/h` targets in one
+Mode-1/3/4 commit per unit via `coordinator.async_set_airflow`),
 `export_dashboard_config`, `run_self_test`, `acknowledge_filter_check`,
 `sync_device_settings`, `copy_device_settings`, `get_schedule`,
-`set_schedule_point`, `delete_schedule_point`, `clear_schedule`, and
-`copy_schedule`.
+`set_schedule_point`, `delete_schedule_point`, `clear_schedule`,
+`copy_schedule`, `sync_gateway_time_settings`, and `reboot_gateway`.
 The CO2/VOC measurements use ppm and normal air-quality polling. Supply-air
 CO2 (`41012`) and extract-air VOC (`41008`) exist only on the VOC profile,
 where they are decoded from the `41006..41013` block it reads anyway; the
@@ -505,11 +505,12 @@ modules:
 | `levels.py` | supply/extract targets of a unit and their tolerances |
 | `overlay.py` | pending values shown until a readback confirms them |
 | `write_confirmation.py` | outcome of each write against its readback |
-| `device_settings.py` | compile-time 30-tag user allowlist (`ALLOWED_USER_TAG_IDS`), profile gating, scaling, and plausibility validation ([ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync)) |
+| `device_settings.py` | compile-time **33-tag** user allowlist (`ALLOWED_USER_TAG_IDS`, `33`/`29`/`26`/`24`/`21` per profile incl. `keypad_enabled` and `M-WRG-II` LED on-times), profile gating, scaling, and plausibility validation ([ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync), [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs)) |
+| `gateway_pairing.py` | HA-free offline RF pairing state machine (`GatewayPairingRunner`), DataMatrix/R-code parser, EU-DST winter-offset resolver, `GatewayClockEvaluation`, and shielded rollback ([ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs)) |
 | `schedule.py` | weekly schedule `49011..49017` codec, profile/capacity/duplicate validators ([ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save)) |
-| `modbus_device_config.py` | wire-level tag read/write (`40911`/`40901..40902`/`40949..40952`/`40954`) and split-block schedule CRUD (`49000..49002`, `49011..49017`) |
+| `modbus_device_config.py` | wire-level tag read/write (`40911`/`40901..40902`/`40949..40952`/`40954`), read-only diagnostic `Tag 33` (`READ_ONLY_DIAGNOSTIC_TAG_IDS`), and split-block schedule CRUD (`49000..49002`, `49011..49017`) |
 | `device_config_store.py` | persistent HA `Store` cache (`meltem_ventilation_device_config_<entry_id>`) kept strictly outside `RoomState` and `READ_GROUP_ENTITY_KEYS` |
-| `coordinator/device_config.py` | 2-tier low-priority background sync (chained into `coordinator/polling.py:schedule_next_tick` with 16-unit fairness floor and `6 h` restart preservation), per-room `schedule_lock`, and bus-safe bulk copy |
+| `coordinator/device_config.py` | 2-tier low-priority background sync (chained into `coordinator/polling.py:schedule_next_tick` with 16-unit fairness floor, `6 h` restart preservation, and lazy Tier-2 `Tag 33` caching), per-room `schedule_lock`, and bus-safe bulk copy |
 
 Current design:
 
@@ -562,6 +563,13 @@ Current design:
   [HW-9](HARDWARE_BACKLOG.md#t-11-harness-run-on-2026-11-02) checked the
   resulting timing on the gateway: no read broke `1 / rate`, also across live
   rate changes and a reload, so the wake-up needs no extra margin
+- on an empty gateway (`len(rooms) == 0`), the coordinator runs a lightweight
+  `20 s` `43901` liveness heartbeat (`EMPTY_GATEWAY_LIVENESS_SECONDS`, paused
+  during active pairing) so `gateway_connectivity` (`30 s` timeout) stays
+  steadily online with zero room poll jobs; slave-1 writes and soft-reboot
+  guardrails (`PolicyUnit`, `41030..41098` blocked, `41107 = 12345` only with
+  `no_retry=True` and locked disconnect/reconnect) are documented in
+  [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs)
 - the optional gateway values (uptime, UTC clock, device count, RF statistics,
   and the unit list for the new-unit repair issue) are `OptionalGatewayRead`
   instances managed by `OnDemandReads` (`gateway_reads.py`): read in the poll
@@ -1320,11 +1328,17 @@ requiring no external HACS frontend resources:
   automatically only while the corresponding entity is enabled in Home
   Assistant.
 - **Permission boundaries & WebSocket surface:** `frontend/ws_api.py` registers
-  **32** `meltem_ventilation/*` WebSocket commands in total: **21** strictly
+  **38** `meltem_ventilation/*` WebSocket commands in total: **21** strictly
   read-only commands (1 dashboard configuration command, 10 one-shot card
-  queries, and 10 push subscriptions) that perform zero Modbus I/O, plus **11**
-  admin-only control, configuration, and maintenance commands
+  queries, and 10 push subscriptions) that perform zero Modbus I/O, plus **17**
+  admin-only control, configuration, commissioning, and maintenance commands
   (`meltem_ventilation/start_self_test`, `meltem_ventilation/cancel_self_test`,
+  `meltem_ventilation/start_unit_pairing`,
+  `meltem_ventilation/cancel_unit_pairing`,
+  `meltem_ventilation/complete_unit_pairing`,
+  `meltem_ventilation/unbind_unit`,
+  `meltem_ventilation/sync_gateway_time_settings`,
+  `meltem_ventilation/reboot_gateway`,
   `meltem_ventilation/acknowledge_filter_check`,
   `meltem_ventilation/set_unit_settings`,
   `meltem_ventilation/sync_device_settings`,
@@ -1335,12 +1349,13 @@ requiring no external HACS frontend resources:
   `meltem_ventilation/clear_schedule`, and
   `meltem_ventilation/copy_schedule`). All commands validate bounded inputs
   with `probatio`, re-evaluate `connection.user.is_admin` on every build/push,
-  and suppress admin config URLs, raw error strings, and writable unit-setting
-  entity IDs for non-admins; `set_unit_settings` writes canonical native values
-  (`°C`, `m³/h`, `min`, `ppm`, `bool`) to prevent HA imperial-unit conversion
-  corruption. Backend writes to configuration entities, diagnostic counter
-  resets, and dashboard config exports also enforce `Unauthorized` for
-  authenticated non-admin users (see [SECURITY.md](../../SECURITY.md)).
+  and suppress admin config URLs, raw error strings, `"pairing"` payloads, and
+  writable unit-setting entity IDs for non-admins; `set_unit_settings` writes
+  canonical native values (`°C`, `m³/h`, `min`, `s`, `ppm`, `bool`) to prevent
+  HA imperial-unit conversion corruption. Backend writes to configuration
+  entities, diagnostic counter resets, gateway soft-reboot, timezone sync, and
+  dashboard config exports also enforce `Unauthorized` for authenticated
+  non-admin users (see [SECURITY.md](../../SECURITY.md)).
 - **Typed wire contracts & coalesced push updates:**
   `custom_components/meltem_ventilation/frontend/schemas.py` (`TypedDict`) is
   compiled into `frontend/src/generated/ws_types.ts` by
@@ -1362,7 +1377,10 @@ requiring no external HACS frontend resources:
   `meltem-climate-chart-card`, `meltem-climate-matrix-card`,
   `meltem-unit-settings-card`, `meltem-schedule-card`,
   `meltem-device-config-hub-card`, `meltem-filter-maintenance-card`,
-  `meltem-system-health-card`), with `frontend/src/cards/schedule/` and
+  `meltem-system-health-card`), plus the lazy-loaded code-split native
+  Shadow-DOM `<mv-pairing-dialog>` at
+  `frontend/src/components/pairing_dialog.ts` ([ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs)),
+  with `frontend/src/cards/schedule/` and
   `frontend/src/cards/device_config_hub/` implementing the unified 24 h
   schedule editor and whole-house comparison hub.
 - **Live sidebar toggle & editable export:** `CONF_SHOW_SIDEBAR_DASHBOARD`

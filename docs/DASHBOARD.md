@@ -16,7 +16,7 @@ The dashboard adapts automatically to your configured units and profiles:
 
 | Tab / Subview | Path | Shown when | Highlights |
 | --- | --- | --- | --- |
-| **Overview** *(DE: **Übersicht**)* | `overview` *(icon `mdi:home-outline`)* | Always | For `>= 2` units: whole-house balance, quick-preset, and **Auto** sensor-control cockpit (`meltem-house-control-card`, with a **Cross-ventilation ▾** pill/banner to saved favorites or the Studio) + responsive grid of directly operable `meltem-room-card` cards (2-column grid for 2 or 4 units so 4 rooms form a balanced 2×2 layout, 3-column grid for 3 or `>= 5` units; `compact` with calm `overview` KPIs, or `tile` layout automatically at `>= 7` units). For a single unit (`1` unit): renders the balanced 2-column room cockpit directly on Overview with no extra subview click. |
+| **Overview** *(DE: **Übersicht**)* | `overview` *(icon `mdi:home-outline`)* | Always | For `>= 2` units: whole-house balance, quick-preset, and **Auto** sensor-control cockpit (`meltem-house-control-card`, with a **Cross-ventilation ▾** pill/banner to saved favorites or the Studio) + responsive grid of directly operable `meltem-room-card` cards (2-column grid for 2 or 4 units so 4 rooms form a balanced 2×2 layout, 3-column grid for 3 or `>= 5` units; `compact` with calm `overview` KPIs, or `tile` layout automatically at `>= 7` units). For `1` unit: renders the balanced 2-column room cockpit directly on Overview with no extra subview click. For `0` units (Day-1 empty gateway): mounts `meltem-house-control-card` cleanly with an empty-gateway onboarding state linking to **System** to pair your first unit. |
 | **Climate** *(or **History**; DE: **Klima** / **Verlauf**)* | `climate` | `>= 2` units | Full-width whole-house climate & temperature history chart (`meltem-climate-chart-card`, defaulting to `scope: house` whenever at least one climate unit is present), automatic compact room-comparison matrix (`meltem-climate-matrix-card`) from `>= 2` climate units, and 4-airstream HRV schematics (`meltem-heat-recovery-card`) in a 2- or 3-column grid for up to `3` climate units (omitted at `>= 4` climate units where the matrix already provides 1-tap drill-down to each room's HRV view). On plain-unit-only setups (`>= 2` units without humidity sensors), adapts to a **History** tab showing whole-house and per-unit airflow trends. |
 | **System** *(DE: **Wartung**)* | `maintenance` | Always | 2-column desktop layout pairing urgency-sorted filter countdown & opt-in operating hours (`meltem-filter-maintenance-card`) alongside gateway Modbus link telemetry, urgency-sorted auto-expanded per-unit read-group & write health, a direct link to **Device Settings & Schedules**, opt-in cumulative counters, and admin quick links (`meltem-system-health-card`), with the 24 h native HA system `logbook` full-width underneath so Filters and System Health always stay ahead of the logbook on mobile. |
 | **Device Settings & Schedules** *(subview)* | `device-config` *(`back_path: maintenance`)* | `>= 1` unit *(via System tab)* | 3 event-coordinated sibling sections (`max_columns: 2`, zero nested `<ha-card>`s): full-width comparison matrix (`meltem-device-config-hub-card`, `column_span: 2`) above side-by-side `meltem-unit-settings-card` and `meltem-schedule-card` (`sync_selected_unit: true`) synchronized via two-phase cancelable selection with unsaved-draft protection. |
@@ -321,7 +321,8 @@ opened, with live at-a-glance summary headers and a header **Expand / Collapse
 all** toggle):
 
 1. **Keypad & Intensive:** `Low` / `Medium` / `High` `<mv-airflow-slider>`
-   controls with fine `−`/`+` nudges, intensive airflow + duration stepper
+   controls with fine `−`/`+` nudges, **Unit keypad** lock toggle
+   (`keypad_enabled`, all profiles), intensive airflow + duration stepper
    (with quick-duration chips), and `M-WRG-II` Key 4 directional supply/extract
    airflows.
 2. **App Programs:** **Interval**, **Temperature** (humidity profiles only,
@@ -329,8 +330,11 @@ all** toggle):
    **Summer-Night** parameters, each with a direct **Start** pill.
 3. **Cross-ventilation Defaults:** Hardware supply-only and extract-only
    directional airflow targets.
-4. **Standby & Acoustics:** Standby pause/sample timers, sample airflow, and
-   flat **Close flaps in standby** / **Filter buzzer** switches.
+4. **Standby, Acoustics & LEDs** *(dynamically titled **Standby & acoustics**
+   on `M-WRG-S`)*: Standby pause/sample timers, sample airflow, flat **Close
+   flaps in standby** / **Filter buzzer** switches, and on `M-WRG-II` units
+   **Mode LED on-time** and **Status LED on-time** (`0..180 s` steppers with
+   `0 / 10 / 30 / 180 s` quick chips).
 5. **Humidity / CO₂ Curves & 2-Sensor VOC** (`-F`, `-FC`, `O/VOC-AUL`): visual
    control curves with live measured value markers plus `O/VOC-AUL` 2-sensor
    VOC threshold, minimum supply airflow, and delay controls.
@@ -413,7 +417,8 @@ room_navigation_enabled: false # set true automatically on the Meltem sidebar da
 Resident-focused filter replacement and maintenance card without Modbus or
 admin clutter:
 
-- **Urgency-sorted countdowns & reminders:** header urgency summary (*All OK* /
+- **Urgency-sorted countdowns & reminders:** proper `<h2>` header with empty
+  state when `0` units are paired, header urgency summary (*All OK* /
   *check recommended* / *due soon* / *due*), remaining-life bars (`100 %` fresh
   → `0 %` due, `≤ 30 d` warning, healthy) with 2-line healthy readouts (days
   left + estimated due date), subtle DIN 1946-6 half-year check reminders
@@ -455,14 +460,36 @@ room_navigation_enabled: false # set true automatically on the Meltem sidebar da
 
 ### `custom:meltem-system-health-card`
 
-Dedicated gateway and Modbus diagnostics cockpit for administrators and
-troubleshooting:
+Dedicated gateway, offline commissioning, and Modbus diagnostics cockpit for
+administrators and troubleshooting:
 
-- **Gateway & Modbus link:** live connectivity pill, transport badge (USB
-  serial / RTU over TCP / Modbus TCP), units online vs. reported, mean response
-  time (`ms`), 5-minute request success rate (`%`), combined **Last answer** +
-  opt-in **Uptime** KPI tile, plus strictly opt-in RF load and RF messages/h
-  chips when enabled.
+- **Gateway & Modbus link:** live connectivity pill, gateway hardware subtitle
+  (model name, firmware version, and firmware build date when available),
+  live **Clock / NTP** status chip (`Clock synced`, `No NTP`, `Timezone
+  mismatch`, `Clock drift`), transport badge (USB serial / RTU over TCP /
+  Modbus TCP), units online vs. reported, mean response time (`ms`), 5-minute
+  request success rate (`%`), combined **Last answer** + opt-in **Uptime** KPI
+  tile, plus strictly opt-in RF load and RF messages/h chips when enabled.
+- **Gateway management & unit pairing (admin-only, collapsed by default):**
+  expandable disclosure showing free gateway slots (`X of 15 slots free`),
+  **+ Pair unit** (or an onboarding card with **+ Pair first unit** when `0`
+  units are paired; resumes an in-progress session across tabs), **Sync
+  timezone** (syncing Home Assistant's timezone and EU DST rules locally to the
+  gateway, with a non-EU DST seasonal re-sync note when applicable), and
+  **Reboot gateway…** (opens a native modal confirmation dialog for a
+  non-destructive `~3 s` soft-reboot that keeps all pairings, schedules, and
+  settings intact; factory reset is permanently blocked). Gateway management
+  actions pause automatically while a unit self-test is active.
+- **4-step Pairing Wizard (`<mv-pairing-dialog>`, lazy-loaded):** opens in a
+  native top-layer modal `<dialog>` without bloating the initial card bundle:
+  *1. Identify* (**Code / QR** P2P or **Broadcast** mode + optional series and
+  gateway-address overrides) → *2. Power cycle* (guided 5-second power-cycle
+  checklist) → *3. Pairing* (live countdown, pass progress, **Minimize** to
+  continue in background, or **Cancel pairing**) → *4. Save unit* (room name,
+  profile selector, **Add to Home Assistant**, or **Undo pairing** to release
+  the slot immediately). Holds the previous card state briefly during the
+  expected post-add/unbind reload so the UI closes cleanly with a toast instead
+  of flashing an empty state.
 - **Unit communication & read health:** urgency-sorted expandable per-unit
   matrix (unhealthy units with faults, offline state, stale groups, or write
   issues auto-expand on load) showing unit error, optional fault flags, and
@@ -470,8 +497,9 @@ troubleshooting:
   every supported read group, consecutive failure counts, recent write
   confirmation outcomes (`confirmed`, `pending`, `mismatch`, `unconfirmed`,
   `unverifiable`, `failed`, `superseded`), redacted error details, optional RF
-  signal/age telemetry, and links to the room subview (or `more-info` fallback
-  on standalone dashboards) and device page.
+  signal/age telemetry, links to the room subview (or `more-info` fallback on
+  standalone dashboards) and device page, and an admin-only **Unbind from
+  gateway…** action backed by a native confirmation dialog.
 - **Unit self-test (admin-only):** collapsible panel to run or cancel a
   sequential airflow self-test (`20 → 50 → 80 m³/h`) for one or all units with
   live step progress, per-step deviation verdicts, and restoration status.
