@@ -98,6 +98,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Link supply and extract air switch:** Added a per-unit switch (off by
   default) that keeps supply and extract airflow balanced in one command when
   adjusting either fan.
+- **App program decoding & weekly time-program sensor:** Expanded the
+  read-only mode status block to `41100..41106` (zero extra bus requests) to
+  display Meltem app programs (**Interval**, **Temperature program**, **Night
+  ventilation**) and **External override** badges in the room card and expose
+  a per-unit **Time program** (`time_program_active`) diagnostic binary sensor
+  showing when the unit's weekly schedule is enabled.
 - **One-step repair flow for new units:** Newly paired units on the gateway now
   appear under **Settings** → **System** → **Repairs** so you can add them in
   one step.
@@ -168,6 +174,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Stopping intensive ventilation reliably & external override handling:**
+  Fixed stopping intensive ventilation failing with a mismatch ("expected off,
+  unit reports on") after a gateway restart or when intensive was started from
+  the Meltem app or wall keypad by rewriting the known pre-override base mode
+  (`41120..41122`) alongside `41123/41124 = 0` in the same commit (which also
+  prevents staged registers from an interrupted command from taking effect).
+  Distinguished non-intensive external overrides in `41103..41105` from
+  intensive ventilation so they no longer falsely appear as intensive, disabled
+  the intensive toggle with an explanation while an external override is
+  active, and annotated preserved quick-mode presets with *"Applies after
+  override"*.
 - **Intensive ventilation restarting by itself:** After an intensive override
   ends on its own, the next manual, sensor-control, or unbalanced airflow
   command no longer starts it again.

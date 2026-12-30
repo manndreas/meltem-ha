@@ -641,6 +641,9 @@
       "value_error_status": {
         "name": "Value error"
       },
+      "time_program_active": {
+        "name": "Time program active"
+      },
       "data_health": {
         "name": "Data health"
       },
@@ -856,6 +859,9 @@
     },
     "self_test_already_running": {
       "message": "A unit self-test is already running for this gateway. Wait for it to finish or cancel it first."
+    },
+    "external_override_active": {
+      "message": "An external override is active on {unit} and cannot be stopped over Modbus."
     }
   },
   "issues": {

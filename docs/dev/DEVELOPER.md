@@ -42,10 +42,12 @@ These are the most important practical findings from the latest hardware tests:
 - a zero request gap was unstable in the pymodbus measurements and timed out
   during the 2026 tmodbus gap sweep; see HW-7 in
   [HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md)
-- read-only current mode and target state come from `41100..41102` for all
-  supported M-WRG-S and M-WRG-II profiles; register-level measurements are from
-  M-WRG-II, while M-WRG-S (`7 × M-WRG-S`, `1 × M-WRG-S/Z-T-F`) has a general
-  user report of normal operation without dedicated register captures
+- read-only current mode, override, and scheduler state come from
+  `41100..41106` (`ModeStatus`, 7 registers; benchmarked 180/180 in `T-13` on
+  2026-12-29) for all supported M-WRG-S and M-WRG-II profiles; register-level
+  measurements are from M-WRG-II, while M-WRG-S (`7 × M-WRG-S`,
+  `1 × M-WRG-S/Z-T-F`) has a general user report of normal operation without
+  dedicated register captures
   ([MELTEM.md](MELTEM.md#read-only-mode-status-at-4110041102))
 - `41120..41124` are set registers and are not used for routine polling
 - `41020/41021` behave like the effective/current airflow and may lag behind
@@ -749,20 +751,38 @@ Accepted settings without a successful readback are used instead of cached
 values for the opposite bound. Both values are compared after rounding to
 the register step.
 
-M-WRG-S and M-WRG-II mode state is decoded from `41100..41102`. Direct
-register-level validation is from M-WRG-II, supplemented by a user report of
-normal operation on M-WRG-S and M-WRG-S/Z-T-F without dedicated test captures
+M-WRG-S and M-WRG-II mode, override, and scheduler state are decoded from
+`41100..41106` (`ModeStatus`, 7 registers, benchmarked 180/180 in `T-13` on
+2026-12-29). Direct register-level validation is from M-WRG-II, supplemented
+by a user report of normal operation on M-WRG-S and M-WRG-S/Z-T-F without
+dedicated test captures
 ([MELTEM.md](MELTEM.md#read-only-mode-status-at-4110041102)). The status block
-reports intensive mode through its read-side mode/submode values, so routine
-polling does not read the write-side `41120..41124` block.
+reports intensive mode (`41103..41104 = 3/227` while `41100..41101 = 0/0`, or
+the community decode `3/227` in `41100..41101`), non-intensive external
+overrides (`41100..41101 = 0/0` with any other `41103..41104`), app programs
+(`3/231` interval, `2/224` temperature program, `3/226` night ventilation),
+and the weekly time-program scheduler state (`41106`), so routine polling does
+not read the write-side `41120..41124` block.
 
-An intensive status (`0/0`, observed, or `3/227`, community decode) hides the
-base mode. The client then keeps the last known operating mode, targets, and
-quick mode and only sets `intensive_active`. After a restart during intensive
-ventilation these values stay unknown until the override ends. A non-zero
-airflow or operating-mode write does not clear the intensive registers, so a
-readback that still reports intensive cannot show it: the write is recorded as
-`unverifiable`, which does not flag `data_health`. Unlike `confirmed` or
+An intensive or external override status hides the base mode. The client keeps
+the last known operating mode, targets, and quick mode and sets only
+`intensive_active` or `external_override_active`. After a restart during an
+override these base values stay unknown until the override ends. Cancelling an
+intensive override via `clear_intensive()` rewrites the known pre-override base
+mode (`41120..41122`) alongside `41123 = 0`, `41124 = 0`, `41132 = 0` because
+hardware ignores a bare `41123/41124 = 0` commit whenever `41120..41121` is
+unwritten (`0x05`) or zeroed by an app-started BOOST (`[0, 0]`), and rewriting
+the base mode also overwrites any staged registers left by an earlier
+interrupted command (see
+[HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105) and
+[HW-8](HARDWARE_BACKLOG.md#hw-8--an-interrupted-mode-command-leaves-staged-registers-for-the-next-commit)).
+Attempting to cancel intensive while a non-intensive external override is
+active raises a translated `HomeAssistantError` (`external_override_active`)
+instead of sending a write that cannot clear the external source. A non-zero
+airflow or operating-mode write does not clear the intensive registers (and
+base writes during an external override stay hidden underneath it), so a
+readback that still reports an override cannot show it: the write is recorded
+as `unverifiable`, which does not flag `data_health`. Unlike `confirmed` or
 `superseded` it is not final; the first readback after the override ends
 confirms or mismatches it. A balanced airflow write needs the `41121` read for
 that, so it is only judged within `WRITE_HEALTH_RETENTION_SECONDS` of the
@@ -780,12 +800,12 @@ The set-register block `41120..41124` is used for writes; the only read is
 the single-register confirmation read of `41121` described under
 [Target readback and measured airflow](#target-readback-and-measured-airflow).
 `41132` is still written last as the apply latch. Registers written before an
-interrupted command stay staged until the next `41132`; the client remembers
-them per unit and logs a warning when a later command's commit would also
-apply some it does not write again. A register whose write timed out or was
-cancelled counts as staged, because the unit may have stored it; one the unit
-refused with an exception response does not. Whether that commit really applies them is
-open ([HW-8](HARDWARE_BACKLOG.md#hw-8--an-interrupted-mode-command-leaves-staged-registers-for-the-next-commit)).
+interrupted command stay staged until the next `41132` (confirmed in `W-19` on
+2026-12-29 to persist ≥ 5 min and apply on the next commit); the client
+remembers them per unit, logs a warning when a later commit would also apply
+some it does not write again, and overwrites them when `clear_intensive()`
+replays the known base mode
+([HW-8](HARDWARE_BACKLOG.md#hw-8--an-interrupted-mode-command-leaves-staged-registers-for-the-next-commit)).
 
 Write errors reach the UI as translated `HomeAssistantError`s (`exceptions` in
 `strings.json`) instead of an "Unknown error". Only Modbus errors and Home

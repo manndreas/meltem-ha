@@ -40,8 +40,12 @@ from ..const import (
     REGISTER_MODE,
     REGISTER_MODE_STATUS,
     REGISTER_OUTDOOR_AIR_TEMPERATURE,
+    REGISTER_OVERRIDE_EXTRACT_MODE_STATUS,
+    REGISTER_OVERRIDE_MODE_STATUS,
+    REGISTER_OVERRIDE_SUPPLY_MODE_STATUS,
     REGISTER_PRESET_MODE,
     REGISTER_PRESET_VALUE,
+    REGISTER_SCHEDULER_STATE,
     REGISTER_SUPPLY_AIR_FLOW,
     REGISTER_SUPPLY_AIR_TEMPERATURE,
     REGISTER_SUPPLY_MODE_STATUS,
@@ -131,13 +135,17 @@ class ModeBlock(Component):
 
 
 class ModeStatus(Component):
-    """Read-only current mode and supply/extract targets."""
+    """Read-only current mode, targets, temporary override, and scheduler state."""
 
-    register_ranges = ((REGISTER_MODE_STATUS, REGISTER_EXTRACT_MODE_STATUS),)
+    register_ranges = ((REGISTER_MODE_STATUS, REGISTER_SCHEDULER_STATE),)
 
     mode = raw_register(REGISTER_MODE_STATUS)
     current_level = raw_register(REGISTER_SUPPLY_MODE_STATUS)
     extract_target_level = raw_register(REGISTER_EXTRACT_MODE_STATUS)
+    override_mode = raw_register(REGISTER_OVERRIDE_MODE_STATUS)
+    override_current_level = raw_register(REGISTER_OVERRIDE_SUPPLY_MODE_STATUS)
+    override_extract_target_level = raw_register(REGISTER_OVERRIDE_EXTRACT_MODE_STATUS)
+    scheduler_state = raw_register(REGISTER_SCHEDULER_STATE)
 
 
 class Command(Component):

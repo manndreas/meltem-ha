@@ -41,6 +41,12 @@
         "state": {
           "on": "mdi:wifi-alert"
         }
+      },
+      "time_program_active": {
+        "default": "mdi:calendar-clock-outline",
+        "state": {
+          "on": "mdi:calendar-clock"
+        }
       }
     },
     "button": {

@@ -34,11 +34,14 @@ from custom_components.meltem_ventilation.const import (
     MODE_OFF,
     MODE_SENSOR_CONTROL,
     MODE_STATUS_SENSOR_MODE_TO_RAW_VALUE,
+    MODE_TEMPERATURE_PROGRAM_VALUE,
     MODE_UNBALANCED,
     PRESET_MODE_CODE_HIGH,
     PRESET_MODE_CODE_INTENSIVE,
+    PRESET_MODE_CODE_INTERVAL,
     PRESET_MODE_CODE_LOW,
     PRESET_MODE_CODE_MEDIUM,
+    PRESET_MODE_CODE_NIGHT,
     PROFILE_METADATA,
     REGISTER_CO2_EXTRACT_AIR,
     REGISTER_CO2_SUPPLY_AIR,
@@ -66,8 +69,10 @@ from custom_components.meltem_ventilation.modbus_client import (
 )
 from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
 from custom_components.meltem_ventilation.mode_codec import (
+    CLEAR_INTENSIVE,
     ModeRead,
     apply_mode_read,
+    clear_intensive_writes,
     scale_airflow_to_raw,
     scale_raw_level_to_airflow,
 )
@@ -155,11 +160,12 @@ def _seed(
 
     unit.holding[REGISTER_EXTRACT_AIR_FLOW] = list(flow)
     if mode is None:
-        unit.holding[REGISTER_MODE_STATUS] = [MODE_OFF, 0, 0]
+        unit.holding[REGISTER_MODE_STATUS] = [MODE_OFF, 0, 0, 0, 0, 0, 0]
         return
 
     unit.holding[REGISTER_MODE] = list(mode)
     status_mode, status_current, status_extract = mode[:3]
+    override_mode, override_current, override_extract = 0, 0, 0
     if status_mode == MODE_SENSOR_CONTROL:
         write_to_status_mode = {
             write_value: status_mode_value
@@ -167,12 +173,21 @@ def _seed(
         }
         status_current = write_to_status_mode.get(status_current, status_current)
     if len(mode) > 4 and mode[3] == MODE_MANUAL and mode[4] == PRESET_MODE_CODE_INTENSIVE:
-        # Observed on slave 4 while an app-started override was running.
+        # Observed on hardware units while an intensive override is running.
         status_mode, status_current, status_extract = 0, 0, 0
+        override_mode, override_current, override_extract = (
+            MODE_MANUAL,
+            PRESET_MODE_CODE_INTENSIVE,
+            0,
+        )
     unit.holding[REGISTER_MODE_STATUS] = [
         status_mode,
         status_current,
         status_extract,
+        override_mode,
+        override_current,
+        override_extract,
+        0,
     ]
 
 
@@ -642,7 +657,7 @@ class TestRequestShapes:
             (40104, 1),
             (40100, 1),
             (40109, 1),
-            (REGISTER_MODE_STATUS, 3),
+            (REGISTER_MODE_STATUS, 7),
         ]
 
     async def test_plain_profile_reads_only_the_exhaust_temperature(
@@ -1149,7 +1164,7 @@ class TestReadHealth:
         second = await _read_flow(client, first)
 
         assert _reads(unit).count((REGISTER_EXTRACT_AIR_FLOW, 2)) == first_airflow_reads
-        assert _reads(unit).count((REGISTER_MODE_STATUS, 3)) == 2
+        assert _reads(unit).count((REGISTER_MODE_STATUS, 7)) == 2
         second_flow_health = second.read_health_for("flow")
         assert second_flow_health == first_flow_health
         assert second_flow_health.consecutive_failures == 1
@@ -1253,7 +1268,7 @@ class TestReadHealth:
         state, outcome = await client.read_room(room, RoomState(), _FLOW)
 
         assert state.target_level == 60
-        assert (REGISTER_MODE_STATUS, 3) in _reads(unit)
+        assert (REGISTER_MODE_STATUS, 7) in _reads(unit)
         assert "flow_control" in outcome.recorded_groups
         assert state.read_health_for("flow_control").last_successful_read is not None
 
@@ -1451,7 +1466,7 @@ class TestReadHealth:
         refused = await _read_flow(client, first)
         mode_health = refused.read_health_for("flow_control")
         intensive_health = refused.read_health_for("intensive")
-        mode_reads = _reads(unit).count((REGISTER_MODE_STATUS, 3))
+        mode_reads = _reads(unit).count((REGISTER_MODE_STATUS, 7))
 
         # Wait until just before the 30 s mode backoff ends, then trigger a 5 s read quarantine.
         clock.advance(28.0)
@@ -1459,7 +1474,7 @@ class TestReadHealth:
         failed = await _read_flow(client, refused)
         failed = await _read_flow(client, failed)
 
-        assert _reads(unit).count((REGISTER_MODE_STATUS, 3)) == mode_reads
+        assert _reads(unit).count((REGISTER_MODE_STATUS, 7)) == mode_reads
         assert failed.read_health_for("flow_control") == mode_health
         assert failed.read_health_for("intensive") == intensive_health
         assert failed.read_health_for("flow").consecutive_failures == 1
@@ -1689,7 +1704,7 @@ class TestAirflowTargets:
             _reads(unit)
             == [
                 (REGISTER_EXTRACT_AIR_FLOW, 2),
-                (REGISTER_MODE_STATUS, 3),
+                (REGISTER_MODE_STATUS, 7),
             ]
             * 2
         )
@@ -1699,7 +1714,7 @@ class TestAirflowTargets:
         self, client: MeltemModbusClient, unit: MockModbusUnit, profile: str
     ) -> None:
         unit.holding[REGISTER_EXTRACT_AIR_FLOW] = [30, 30]
-        unit.holding[REGISTER_MODE_STATUS] = [MODE_MANUAL, 229, 0]
+        unit.holding[REGISTER_MODE_STATUS] = [MODE_MANUAL, 229, 0, 0, 0, 0, 0]
 
         state = await _read_flow(client, room=replace(_PLAIN, profile=profile))
 
@@ -1707,7 +1722,7 @@ class TestAirflowTargets:
         assert state.preset_mode == "medium"
         assert _reads(unit) == [
             (REGISTER_EXTRACT_AIR_FLOW, 2),
-            (REGISTER_MODE_STATUS, 3),
+            (REGISTER_MODE_STATUS, 7),
         ]
 
     async def test_current_mode_status_clears_old_set_register_read_failures(
@@ -1761,7 +1776,7 @@ class TestAirflowTargets:
         supply_target: int,
     ) -> None:
         unit.holding[REGISTER_EXTRACT_AIR_FLOW] = [30, 34]
-        unit.holding[REGISTER_MODE_STATUS] = [MODE_UNBALANCED, 68, 203]
+        unit.holding[REGISTER_MODE_STATUS] = [MODE_UNBALANCED, 68, 203, 0, 0, 0, 0]
 
         state = await _read_flow(client, RoomState(), room)
 
@@ -1843,7 +1858,7 @@ class TestModeReadBackoff:
 
         assert first.target_level == 30
         assert second.target_level == 30
-        assert _reads(unit).count((REGISTER_MODE_STATUS, 3)) == 1
+        assert _reads(unit).count((REGISTER_MODE_STATUS, 7)) == 1
         assert second.read_health_for("flow_control") == first_health
 
     async def test_backed_off_status_is_retried_after_the_pause(
@@ -1859,11 +1874,11 @@ class TestModeReadBackoff:
 
         clock.advance(29.9)
         await _read_flow(client, first)
-        assert _reads(unit).count((REGISTER_MODE_STATUS, 3)) == 1
+        assert _reads(unit).count((REGISTER_MODE_STATUS, 7)) == 1
 
         clock.advance(0.1)
         await _read_flow(client, first)
-        assert _reads(unit).count((REGISTER_MODE_STATUS, 3)) == 2
+        assert _reads(unit).count((REGISTER_MODE_STATUS, 7)) == 2
 
     @pytest.mark.parametrize("error_type", [ModbusTimeoutError, ModbusProtocolError])
     async def test_unanswered_mode_reads_do_not_start_backoff(
@@ -1882,7 +1897,7 @@ class TestModeReadBackoff:
 
         assert _reads(unit) == [
             (REGISTER_EXTRACT_AIR_FLOW, 2),
-            (REGISTER_MODE_STATUS, 3),
+            (REGISTER_MODE_STATUS, 7),
         ]
         assert state.operation_mode == "manual"
         assert state.read_health_for("flow").consecutive_failures == 0
@@ -1892,7 +1907,7 @@ class TestModeReadBackoff:
         # Once the 5 s read quarantine ends, mode_status is retried immediately (no 30 s backoff).
         clock.advance(TRANSPORT_READ_RECOVERY_SECONDS)
         retried = await _read_flow(client, state)
-        assert _reads(unit).count((REGISTER_MODE_STATUS, 3)) == 2
+        assert _reads(unit).count((REGISTER_MODE_STATUS, 7)) == 2
         assert retried.read_health_for("flow_control").consecutive_failures == 2
 
     async def test_mode_backoff_doubles_and_caps_at_five_minutes(
@@ -1910,10 +1925,10 @@ class TestModeReadBackoff:
             (30.0, 60.0, 120.0, 240.0, 300.0, 300.0), start=1
         ):
             state = await _read_flow(client, state)
-            assert _reads(unit).count((REGISTER_MODE_STATUS, 3)) == expected_reads
+            assert _reads(unit).count((REGISTER_MODE_STATUS, 7)) == expected_reads
             clock.advance(pause_seconds - 0.1)
             state = await _read_flow(client, state)
-            assert _reads(unit).count((REGISTER_MODE_STATUS, 3)) == expected_reads
+            assert _reads(unit).count((REGISTER_MODE_STATUS, 7)) == expected_reads
             clock.advance(0.1)
 
     def test_backoff_caps_the_failure_counter(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1936,13 +1951,13 @@ class TestModeReadBackoff:
         _reject_mode_status_read(unit)
         first = await _read_flow(client)
         await _read_flow(client, first)
-        assert _reads(unit).count((REGISTER_MODE_STATUS, 3)) == 1
+        assert _reads(unit).count((REGISTER_MODE_STATUS, 7)) == 1
 
         unit.fail_read(REGISTER_MODE_STATUS, None)
         await client.write_level(_PLAIN, 40)
         recovered = await _read_flow(client, first)
 
-        assert _reads(unit).count((REGISTER_MODE_STATUS, 3)) == 2
+        assert _reads(unit).count((REGISTER_MODE_STATUS, 7)) == 2
         assert recovered.read_health_for("flow_control").consecutive_failures == 0
         assert recovered.read_health_for("flow_control").last_error is None
 
@@ -1965,12 +1980,12 @@ class TestModeDecoding:
         expected_mode: str | None,
     ) -> None:
         _seed(unit, flow=(30, 30))
-        unit.holding[REGISTER_MODE_STATUS] = [MODE_SENSOR_CONTROL, raw_submode, 0]
+        unit.holding[REGISTER_MODE_STATUS] = [MODE_SENSOR_CONTROL, raw_submode, 0, 0, 0, 0, 0]
 
         state = await _read_flow(client, room=_FC)
         assert state.operation_mode == expected_mode
-        assert state.mode_status_raw == (MODE_SENSOR_CONTROL, raw_submode, 0)
-        assert _reads(unit) == [(41020, 2), (41100, 3)]
+        assert state.mode_status_raw == (MODE_SENSOR_CONTROL, raw_submode, 0, 0, 0, 0, 0)
+        assert _reads(unit) == [(41020, 2), (41100, 7)]
 
         unit.fail_read(REGISTER_MODE_STATUS, _REJECTED)
         failed = await _read_flow(client, state, _FC)
@@ -2193,6 +2208,190 @@ class TestModeDecoding:
         state = apply_mode_read(_PLAIN, RoomState(), ModeRead(MODE_UNBALANCED, -5, -1))
         assert state.target_level is None
         assert state.extract_target_level is None
+
+    @pytest.mark.parametrize(
+        ("block", "expected_mode", "expected_scheduler"),
+        [
+            pytest.param(
+                ModeRead(MODE_MANUAL, PRESET_MODE_CODE_INTERVAL, 0, 0, 0, 0, 1),
+                "interval",
+                True,
+                id="interval-scheduler-active",
+            ),
+            pytest.param(
+                ModeRead(MODE_SENSOR_CONTROL, MODE_TEMPERATURE_PROGRAM_VALUE, 0, 0, 0, 0, 3),
+                "temperature_program",
+                False,
+                id="temperature-program-scheduler-inactive",
+            ),
+            pytest.param(
+                ModeRead(MODE_MANUAL, PRESET_MODE_CODE_NIGHT, 0, 0, 0, 0, 2),
+                "night_ventilation",
+                True,
+                id="night-ventilation-scheduler-2",
+            ),
+            pytest.param(
+                ModeRead(MODE_MANUAL, PRESET_MODE_CODE_LOW, 0, 0, 0, 0, 4),
+                "manual",
+                True,
+                id="low-scheduler-4",
+            ),
+            pytest.param(
+                ModeRead(MODE_OFF, 0, 0, 0, 0, 0, 0),
+                "off",
+                False,
+                id="off-scheduler-none",
+            ),
+        ],
+    )
+    def test_app_programs_and_scheduler_state_decode(
+        self,
+        block: ModeRead,
+        expected_mode: str,
+        expected_scheduler: bool,
+    ) -> None:
+        state = apply_mode_read(_PLAIN, RoomState(extract_air_flow=30, supply_air_flow=30), block)
+        assert state.operation_mode == expected_mode
+        assert state.time_program_active is expected_scheduler
+        assert state.intensive_active is False
+        assert state.external_override_active is False
+
+    def test_external_override_preserves_base_state_and_handles_missing_read(self) -> None:
+        base = RoomState(
+            operation_mode="manual",
+            target_level=30,
+            balanced_target_readback=30,
+            preset_mode="medium",
+        )
+        overridden = apply_mode_read(_PLAIN, base, ModeRead(0, 0, 0, 12, 60, 0, 1))
+        assert overridden.intensive_active is False
+        assert overridden.external_override_active is True
+        assert overridden.time_program_active is True
+        assert overridden.operation_mode == "manual"
+        assert overridden.target_level == 30
+        assert overridden.preset_mode == "medium"
+
+        # A missing mode read during external override leaves the preserved base untouched.
+        assert apply_mode_read(_PLAIN, overridden, None) == overridden
+
+    @pytest.mark.parametrize(
+        ("room", "base_state", "expected"),
+        [
+            pytest.param(_PLAIN, None, CLEAR_INTENSIVE, id="no-base-state"),
+            pytest.param(
+                _PLAIN,
+                RoomState(operation_mode="manual", preset_mode="low"),
+                (*CLEAR_INTENSIVE, ("mode", MODE_MANUAL), ("current_level", PRESET_MODE_CODE_LOW)),
+                id="preset-low",
+            ),
+            pytest.param(
+                _PLAIN,
+                RoomState(operation_mode="manual", preset_mode="intensive", target_level=40),
+                (*CLEAR_INTENSIVE, ("mode", MODE_MANUAL), ("current_level", 80)),
+                id="ignores-intensive-preset-uses-manual-target",
+            ),
+            pytest.param(
+                _PLAIN,
+                RoomState(operation_mode="manual", preset_mode="extract_only", target_level=0),
+                (*CLEAR_INTENSIVE, ("mode", MODE_OFF), ("current_level", 0)),
+                id="unknown-preset-code-manual-zero-maps-off",
+            ),
+            pytest.param(
+                _PLAIN,
+                RoomState(operation_mode="off"),
+                (*CLEAR_INTENSIVE, ("mode", MODE_OFF), ("current_level", 0)),
+                id="off",
+            ),
+            pytest.param(
+                _FC,
+                RoomState(operation_mode="humidity_control"),
+                (
+                    *CLEAR_INTENSIVE,
+                    ("mode", MODE_SENSOR_CONTROL),
+                    ("current_level", MODE_HUMIDITY_CONTROL_VALUE),
+                ),
+                id="sensor-control-supported",
+            ),
+            pytest.param(
+                _PLAIN,
+                RoomState(operation_mode="humidity_control"),
+                CLEAR_INTENSIVE,
+                id="sensor-control-unsupported-on-plain",
+            ),
+            pytest.param(
+                _PLAIN,
+                RoomState(operation_mode="interval"),
+                (
+                    *CLEAR_INTENSIVE,
+                    ("mode", MODE_MANUAL),
+                    ("current_level", PRESET_MODE_CODE_INTERVAL),
+                ),
+                id="interval-program",
+            ),
+            pytest.param(
+                _PLAIN,
+                RoomState(operation_mode="temperature_program"),
+                (
+                    *CLEAR_INTENSIVE,
+                    ("mode", MODE_SENSOR_CONTROL),
+                    ("current_level", MODE_TEMPERATURE_PROGRAM_VALUE),
+                ),
+                id="temperature-program",
+            ),
+            pytest.param(
+                _PLAIN,
+                RoomState(operation_mode="night_ventilation"),
+                (
+                    *CLEAR_INTENSIVE,
+                    ("mode", MODE_MANUAL),
+                    ("current_level", PRESET_MODE_CODE_NIGHT),
+                ),
+                id="night-ventilation-program",
+            ),
+            pytest.param(
+                _PLAIN,
+                RoomState(operation_mode="unbalanced", target_level=30, extract_target_level=60),
+                (
+                    *CLEAR_INTENSIVE,
+                    ("mode", MODE_UNBALANCED),
+                    ("current_level", 60),
+                    ("extract_target_level", 120),
+                ),
+                id="unbalanced-known-targets",
+            ),
+            pytest.param(
+                _PLAIN,
+                RoomState(operation_mode="unbalanced", target_level=30, extract_target_level=None),
+                CLEAR_INTENSIVE,
+                id="unbalanced-missing-extract",
+            ),
+            pytest.param(
+                _PLAIN,
+                RoomState(operation_mode="manual", target_level=30, balanced_target_readback=35),
+                (*CLEAR_INTENSIVE, ("mode", MODE_MANUAL), ("current_level", 70)),
+                id="manual-prefers-exact-readback",
+            ),
+            pytest.param(
+                _PLAIN,
+                RoomState(operation_mode="manual", target_level=None),
+                CLEAR_INTENSIVE,
+                id="manual-unknown-target",
+            ),
+            pytest.param(
+                _PLAIN,
+                RoomState(operation_mode=None),
+                CLEAR_INTENSIVE,
+                id="unknown-mode",
+            ),
+        ],
+    )
+    def test_clear_intensive_writes_covers_every_base_mode(
+        self,
+        room: RoomConfig,
+        base_state: RoomState | None,
+        expected: tuple[tuple[str, int], ...],
+    ) -> None:
+        assert clear_intensive_writes(room, base_state) == expected
 
 
 class TestMeltemGatewayMissingRegisterErrors:

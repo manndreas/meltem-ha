@@ -203,6 +203,6 @@ Make external sensors an opt-in feature of the integration:
   airflow automation?
 - What is the cleanest way to detect manual overrides reliably across
   Home Assistant restarts, write-confirmation windows, and unit time programs
-  ([TD-11](../TECHNICAL_DEBT.md#td-11--name-the-app-programs-and-the-time-program-state))?
+  (`41106` / [IDEAS.md #37](../IDEAS.md#37-local-app-programs-and-weekly-schedule-parity-41120--41126--490xx))?
 - How should multi-unit summer night cross ventilation coordinate with
   per-room CO2/humidity demand without conflicting writes?

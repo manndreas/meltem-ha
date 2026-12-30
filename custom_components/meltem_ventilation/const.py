@@ -217,9 +217,11 @@ PRESET_MODE_OPTIONS: Final[tuple[str, ...]] = (
     "high",
 )
 
+PRESET_MODE_CODE_NIGHT: Final = 226
 PRESET_MODE_CODE_LOW: Final = 228
 PRESET_MODE_CODE_MEDIUM: Final = 229
 PRESET_MODE_CODE_HIGH: Final = 230
+PRESET_MODE_CODE_INTERVAL: Final = 231
 PRESET_MODE_CODE_INTENSIVE: Final = 227
 PRESET_MODE_TO_RAW_CODE: Final[Mapping[str, int]] = MappingProxyType(
     {
@@ -241,6 +243,10 @@ OPERATION_MODE_UNBALANCED: Final = "unbalanced"
 OPERATION_MODE_HUMIDITY_CONTROL: Final = "humidity_control"
 OPERATION_MODE_CO2_CONTROL: Final = "co2_control"
 OPERATION_MODE_AUTOMATIC: Final = "automatic"
+# Read-only app programs decoded from 41100/41101 (interval, temperature, night).
+OPERATION_MODE_INTERVAL: Final = "interval"
+OPERATION_MODE_TEMPERATURE_PROGRAM: Final = "temperature_program"
+OPERATION_MODE_NIGHT_VENTILATION: Final = "night_ventilation"
 # Modes in which the user sets the airflow directly.
 DIRECT_OPERATION_MODES: Final[tuple[str, ...]] = (
     OPERATION_MODE_OFF,
@@ -255,6 +261,18 @@ MODE_UNBALANCED: Final = 4
 MODE_HUMIDITY_CONTROL_VALUE: Final = 112
 MODE_CO2_CONTROL_VALUE: Final = 144
 MODE_AUTOMATIC_VALUE: Final = 16
+MODE_TEMPERATURE_PROGRAM_VALUE: Final = 224
+
+# Register pairs (41120, 41121) for the app-managed programs.
+APP_PROGRAM_TO_MODE_REGISTERS: Final[Mapping[str, tuple[int, int]]] = MappingProxyType(
+    {
+        OPERATION_MODE_INTERVAL: (MODE_MANUAL, PRESET_MODE_CODE_INTERVAL),
+        OPERATION_MODE_TEMPERATURE_PROGRAM: (MODE_SENSOR_CONTROL, MODE_TEMPERATURE_PROGRAM_VALUE),
+        OPERATION_MODE_NIGHT_VENTILATION: (MODE_MANUAL, PRESET_MODE_CODE_NIGHT),
+    }
+)
+# Scheduler state values in 41106 that indicate an enabled weekly time program.
+SCHEDULER_ACTIVE_STATES: Final[frozenset[int]] = frozenset({1, 2, 4})
 
 # Sensor-control selectors written to REGISTER_CURRENT_LEVEL.
 SENSOR_MODE_TO_RAW_VALUE: Final[Mapping[str, int]] = MappingProxyType(
@@ -346,6 +364,10 @@ REGISTER_FAN_MOTOR_HOURS: Final = 41032
 REGISTER_MODE_STATUS: Final = 41100
 REGISTER_SUPPLY_MODE_STATUS: Final = 41101
 REGISTER_EXTRACT_MODE_STATUS: Final = 41102
+REGISTER_OVERRIDE_MODE_STATUS: Final = 41103
+REGISTER_OVERRIDE_SUPPLY_MODE_STATUS: Final = 41104
+REGISTER_OVERRIDE_EXTRACT_MODE_STATUS: Final = 41105
+REGISTER_SCHEDULER_STATE: Final = 41106
 
 # Registers written to change the operating mode and target.
 REGISTER_MODE: Final = 41120
@@ -435,7 +457,13 @@ READ_GROUP_ENTITY_KEYS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
             {"extract_air_flow", "supply_air_flow", "airflow_balance", "air_change_rate"}
         ),
         "flow_control": frozenset(
-            {"operation_mode", "preset_mode", "supply_level", "extract_level"}
+            {
+                "operation_mode",
+                "preset_mode",
+                "supply_level",
+                "extract_level",
+                "time_program_active",
+            }
         ),
         "intensive": frozenset({"intensive"}),
         "status": frozenset({"error_status", "frost_protection_active", "rf_comm_status"}),
@@ -600,6 +628,7 @@ ENTITY_DOMAIN_BY_KEY: Final[Mapping[str, EntityDomain]] = MappingProxyType(
                 "rf_comm_status",
                 "device_fault",
                 "value_error_status",
+                "time_program_active",
                 DATA_HEALTH_ENTITY_KEY,
                 "connectivity",
             ),

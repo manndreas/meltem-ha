@@ -39,14 +39,7 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 
 ## Recommended Next Steps
 
-1. **Bug, high (`M` fix — root cause proven live 2026-12-29!):** `TD-16`
-   (`clear_intensive()` silently fails whenever `41120..41121` is `0x05` or
-   `[0, 0]`, proven across Modbus, App, and Keypad triggers; writing the base
-   mode alongside `41123/41124 = 0` ends intensive in 2–3 s) together with
-   `HW-13` (`41100..41106` benchmarked 180/180 in `T-13`) and `TD-11`
-   (`3/231`, `2/224`, `3/226`, `41106` live-verified). Ready for immediate fix
-   PR and live gateway verification.
-2. **Productize cloud-free local app parity (`L`, recorded in `IDEAS.md`):**
+1. **Productize cloud-free local app parity (`L`, recorded in `IDEAS.md`):**
    2026-12-29 live tests cracked both the local `40911`/`40949` parameter tag
    protocol (27/27 user tags via `FC 0x06`/`FC 0x03`, tracked as
    [IDEAS.md #36](IDEAS.md#36-full-local-device-settings-via-the-4091140949-tag-protocol))
@@ -54,16 +47,16 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
    (tracked as
    [IDEAS.md #37](IDEAS.md#37-local-app-programs-and-weekly-schedule-parity-41120--41126--490xx)),
    resolving the `TD-07` and `TD-17` research blockers for `M-WRG-II`.
-3. **Cross-repo alignment execution (Waves 1–4 completed; optional Wave 5 gated on `TD-16`):**
+2. **Cross-repo alignment execution (Waves 1–4 completed; optional Wave 5 unblocked):**
    [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md)
    captures the verified `meltem-ha` ↔ `kraut-control` alignment analysis
    (retiring `TD-18`) and splits follow-up work into 18 disjoint work packages
    across 5 waves: **Waves 1–4 (`#129`–`#147`) are completed** (Wave 1
    `#129`–`#134`, Wave 2 `#136`–`#137`, Wave 3 `#139`–`#142`, Wave 4
-   `#144`–`#147`); only optional **Wave 5 (`TD-42`–`TD-44`, deeper
-   architecture & cross-repo drift check)** remains — gated on diagnosing and
-   fixing live regression `TD-16` first.
-4. **HA Core compatibility & lower-priority hygiene (`S`–`M`):** `TD-12` (Home
+   `#144`–`#147`); optional **Wave 5 (`TD-42`–`TD-44`, deeper architecture &
+   cross-repo drift check)** is now unblocked after fixing `TD-16` / `HW-13` /
+   `TD-11`.
+3. **HA Core compatibility & lower-priority hygiene (`S`–`M`):** `TD-12` (Home
    Assistant `2027.1` frontend/API compatibility review once `2027.1` ships;
    proactively monitored by `.github/workflows/ha-compat.yml`) and `TD-05`
    (startup timings when user measurements are available).
@@ -80,13 +73,11 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | [`TD-07`](#td-07--learn-more-about-the-gateway-and-unit-settings-schedules-etc--reverse-engineering-status) | Protocol / RE | Reverse-engineering status for gateway & unit settings (schedules etc.) | `S` | Low | ex `TODO-32`; `M-WRG-II` local `409xx` & `490xx` solved 2026-12-29 → `IDEAS.md #36`/`#37`; only `M-WRG-S` remains |
 | [`TD-09`](#td-09--shortcut-configuration-in-the-shadow-ranges-511xx--520xx) | Protocol / RE | Shortcut configuration in shadow ranges `511xx` / `520xx` | `S` | Low | ex `TODO-1`; unit shortcut params `42..47` now readable/writable via `40911`/`40949` (`#36`) |
 | [`TD-10`](#td-10--decode-product_id) | Protocol / Discovery | Verify `116819` / decode unknown `40002 PRODUCT_ID` values | `S` | Low | ex `TODO-2`; needs `M-WRG-S` hardware data |
-| [`TD-11`](#td-11--name-the-app-programs-and-the-time-program-state) | Protocol / State | Decode app programs (`3/226`, `3/231`, `2/224`) & time-program state (`41106`) | `S`–`M` | Low | ex `TODO-8`; **live-verified 2026-12-29** (`T-13` 180/180 + live captures); ready for implementation with `TD-16` |
 | [`TD-12`](#td-12--home-assistant-20271-compatibility-review-frontend-state-model--skeleton-overlay) | HA Core / Frontend | Home Assistant `2027.1` review (`set hass()` state model, `ha-skeleton-overlay`, API deprecations) | `S`–`M` | Low–Medium | kraut-control `TD-40` counterpart |
-| [`TD-16`](#td-16--intensive-ventilation-cannot-be-switched-off-quick-modes-have-no-effect) | Protocol / Writes | **Bug:** intensive cannot be switched off ("expected off, unit reports on") whenever `41120..41121` is `0x05` or `[0, 0]` | `M` | Medium | **root cause proven live 2026-12-29** across Modbus/App/Keypad (`HW-13`); ready for immediate fix PR |
 | [`TD-17`](#td-17--side-by-side-functional-review-against-the-official-meltem-app) | Review / Protocol | Side-by-side functional review against the official Meltem app (every app function ↔ registers ↔ HA state ↔ cards) | `S` | Low | `M-WRG-II` matrix completed 2026-12-29; gaps promoted to `IDEAS.md #36`/`#37`; only sensor-mode (`AUTO`/`CO2`/`RH`) units remain |
-| [`TD-42`](#td-42--eliminate-any-in-tools-and-tighten-coordinatorclient-typing) | Python Quality | Eliminate all 72 AST `Any` in `tools/**/*.py`, remove `button.py:65` ignore, add `disabled_entities` to `CoordinatorClient.read_room` + test doubles (0 runtime `# type: ignore`) | `M` | Low | Alignment Wave 5a (`WP-4A`, gated on `TD-16`) |
-| [`TD-43`](#td-43--adopt-strenum-sorted-__all__-richer-i18npy-helpers-and-optional-logbookpy) | Backend / Quality | `StrEnum` for closed domain enums (lockstep `schemas.py`), sorted `__all__`, richer `i18n.py`, optional native `logbook.py`, frontend `Object.create(null)` hygiene | `M` | Low–Medium | Alignment Wave 5b (`WP-4B`, gated on `TD-16`) |
-| [`TD-44`](#td-44--decompose-coordinatorpy-package-style-and-add-cross-repo-drift-check) | Architecture / Tooling | Package-split 1,871-LOC `coordinator.py` (`coordinator/` facade preserving `conftest.py` patches) & add `tools/check_cross_repo_drift.py` | `L` | Medium | Alignment Wave 5b (`WP-4C`, gated on `TD-16`) |
+| [`TD-42`](#td-42--eliminate-any-in-tools-and-tighten-coordinatorclient-typing) | Python Quality | Eliminate all 72 AST `Any` in `tools/**/*.py`, remove `button.py:65` ignore, add `disabled_entities` to `CoordinatorClient.read_room` + test doubles (0 runtime `# type: ignore`) | `M` | Low | Alignment Wave 5a (`WP-4A`) |
+| [`TD-43`](#td-43--adopt-strenum-sorted-__all__-richer-i18npy-helpers-and-optional-logbookpy) | Backend / Quality | `StrEnum` for closed domain enums (lockstep `schemas.py`), sorted `__all__`, richer `i18n.py`, optional native `logbook.py`, frontend `Object.create(null)` hygiene | `M` | Low–Medium | Alignment Wave 5b (`WP-4B`) |
+| [`TD-44`](#td-44--decompose-coordinatorpy-package-style-and-add-cross-repo-drift-check) | Architecture / Tooling | Package-split 1,871-LOC `coordinator.py` (`coordinator/` facade preserving `conftest.py` patches) & add `tools/check_cross_repo_drift.py` | `L` | Medium | Alignment Wave 5b (`WP-4C`) |
 
 ### UX Defects (`UX`)
 
@@ -301,30 +292,6 @@ Next step:
 - The manufacturer documents contain neither `116852` nor `VMD-22RPS44`; the
   article numbers do not match, see `docs/dev/reference/models.md`.
 
-### TD-11 — Name the app programs and the time-program state
-
-- **Priority:** medium · **Effort:** `S`–`M` · **Risk:** Low · **Status:** ready for implementation (live-verified 2026-12-29; implement together with `TD-16` / `HW-13`) *(formerly `TODO-8`)*
-- **Evidence:** `custom_components/meltem_ventilation/mode_codec.py`, `device/components.py`, `docs/dev/APK_ANALYSIS.md`, `docs/dev/MELTEM.md`, `docs/dev/HARDWARE_BACKLOG.md`, `docs/dev/measurements/2026-12-29/td11-app-programs-watch.txt`, `docs/dev/measurements/2026-12-29/t13-mode-status-benchmark.txt`
-
-Finding:
-
-- **Live-verified on 2026-12-29 (slaves `3` and `6`, `M-WRG-II`):**
-  - Interval (`3/231`), Temperature (`2/224`), and Summer-Night (`3/226`) all
-    report directly in `41100..41101` (with `41103..41105 = [0, 0, 0]`) — and
-    can even be started locally via `41120/41121 + 41132 = 0` (tracked for
-    control parity in [IDEAS.md #37](IDEAS.md#37-local-app-programs-and-weekly-schedule-parity-41120--41126--490xx)).
-  - `41106` transitions cleanly: `0` (no stored schedule), `3` (stored,
-    inactive), and `1` (active schedule).
-  - `T-13` benchmark confirmed `41100..41106` (`ModeStatus`, 7 registers)
-    succeeds 180/180 across all six units (`fw 2326` and `2584`) at identical
-    latency to `41100..41102`.
-
-Next step:
-
-- Expand `ModeStatus` to `41100..41106` together with `TD-16` / `HW-13`
-  Candidate B, decode `3/231`, `2/224`, `3/226`, and expose `41106` schedule
-  active state with translations and tests.
-
 ### TD-12 — Home Assistant `2027.1` compatibility review (frontend state model & skeleton overlay)
 
 - **Priority:** medium · **Effort:** `S`–`M` · **Risk:** Low–Medium · **Status:** open (counterpart to kraut-control `TD-40`)
@@ -361,52 +328,6 @@ Next step:
   suite and a live/demo smoke test against `2027.1`, verify `ha-skeleton-overlay`
   and `set hass()` behavior, and update `pyproject.toml` / `hacs.json` if
   appropriate.
-
-### TD-16 — Intensive ventilation cannot be switched off, quick modes have no effect
-
-- **Priority:** high · **Effort:** `M` (fix — root cause proven live 2026-12-29) · **Risk:** Medium (mode decode, write path) · **Status:** diagnosed, ready for fix PR
-- **Evidence:** `custom_components/meltem_ventilation/mode_codec.py`, `modbus_client.py` (`clear_intensive()`, `_write_mode_registers()`), `write_controller.py` (`async_deactivate_intensive()`, `async_set_preset_mode()`), [HW-13](HARDWARE_BACKLOG.md#t-13-benchmark-keypad-h-6-and-td-16-root-cause-proof-on-2026-12-29), [HW-8](HARDWARE_BACKLOG.md#w-19-measurement-on-2026-12-29), [td16-hw13-override-repro.txt](measurements/2026-12-29/td16-hw13-override-repro.txt)
-
-Root cause (proven live on real hardware on 2026-12-29 across Modbus, App, and Keypad):
-
-- `clear_intensive()` writes ONLY `41123 = 0`, `41124 = 0`, `41132 = 0` without
-  writing a base mode to `41120..41122`.
-- On real `M-WRG-II` hardware, committing `41123/41124 = 0` alone **silently
-  fails to exit intensive** whenever `41120..41121` does not already hold a
-  valid base mode — which happens after any gateway/USB restart (`41120..41121`
-  is `0x05`, verified on slaves `6` & `3`) OR after an App-started BOOST
-  (`41120..41121 = [0, 0]`, verified on slave `7`). Readback then keeps
-  reporting `41100..41106 = [0, 0, 0, 3, 227, 0, <sched>]` and `80/80 m³/h`,
-  producing the exact HA mismatch *"abweichende Rückmeldung: erwartet aus,
-  Gerät meldet ein"*.
-- Writing a valid base mode to `41120..41122` in the same commit as
-  `41123 = 0`, `41124 = 0`, `41132 = 0` ends intensive immediately within
-  2–3 s across all three trigger sources (Modbus, App BOOST, and Keypad H-6)
-  and simultaneously prevents staged-register leakage proven in `HW-8` / `W-19`.
-- **Why `v6.0.2` appeared unaffected:** whenever a unit had previously received
-  any Modbus base-mode write in the current gateway session (`41120..41121`
-  populated, e.g. `[3, 228]`), `clear_intensive()` succeeded in 2 s (reproduced
-  on slaves `6` & `5`). The failure depends on gateway set-register state
-  (`0x05` or `[0, 0]`), not on a `v6.0.2` code change.
-- **Secondary UX defect:** during an override, the base preset must not be
-  highlighted as active ("applies after override" instead).
-
-Next step (ready for immediate fix PR + live gateway verification):
-
-1. **Expand `ModeStatus` to `41100..41106`** (backed by `T-13` 180/180
-   benchmark) and implement `HW-13` Candidate B (`intensive_active` only when
-   `41103/41104 = 3/227`; foreign overrides exposed as read-only override state
-   rather than intensive) together with `TD-11` (`3/231`, `2/224`, `3/226`, and
-   `41106` schedule status).
-2. **Fix `clear_intensive()` / `async_deactivate_intensive()`:** always include
-   the unit's last known pre-override base mode (`41120..41122`) alongside
-   `41123 = 0`, `41124 = 0`, `41132 = 0` (replaying known preset, off, manual,
-   unbalanced, or sensor-control mode; falling back cleanly if no base mode was
-   ever observed before intensive started).
-3. **Mock-gateway & regression tests:** emulate the real `0x05` / `[0, 0]`
-   `clear_intensive()` rejection in `tools/_mock_model.py`, add full
-   red → green tests in `test_control_sequences.py`, `test_mode_codec.py`, and
-   frontend room-card override UX tests, then verify live on the real gateway.
 
 ### TD-17 — Side-by-side functional review against the official Meltem app
 

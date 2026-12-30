@@ -287,6 +287,9 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
         ".mv-controls-row .mv-preset-btn:not(.mv-intensive-btn).is-active",
       ),
     ).toHaveLength(0);
+    expect(queryButtonByText(card, ".mv-preset-btn", "Medium").getAttribute("title")).toBe(
+      "Applies after override",
+    );
     expect(queryRequired(card, ".mv-room-icon-badge").classList.contains("is-intensive")).toBe(
       true,
     );
@@ -297,6 +300,24 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       entity_id: "switch.living_intensive",
     });
     expect(document.getElementById("mv-fallback-toast")?.textContent).toBe("Intensive stop sent");
+
+    // Non-intensive external override disables intensive button and annotates preserved base preset.
+    push(
+      makeRoomPayload({
+        operation_mode: "manual",
+        preset_mode: "low",
+        intensive_active: false,
+        external_override_active: true,
+      }),
+    );
+    await card.updateComplete;
+    const extIntensiveBtn = queryButton(card, ".mv-intensive-btn");
+    expect(extIntensiveBtn.disabled).toBe(true);
+    expect(extIntensiveBtn.getAttribute("title")).toContain("external override");
+    expect(queryButtonByText(card, ".mv-preset-btn", "Low").getAttribute("title")).toBe(
+      "Applies after override",
+    );
+    expect(queryButton(card, ".mv-mode-trigger").textContent).toContain("External override");
 
     // Header mode dropdown on sensor-capable unit: opens on click, lists Manual + sensor modes,
     // selects CO₂, ignores clicking already-active CO₂, and returns to Manual when Manual is picked.

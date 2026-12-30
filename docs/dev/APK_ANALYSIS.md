@@ -1786,7 +1786,8 @@ error fields. This has no visible effect once the first error check has run.
   `40101` for detecting a silent unit
   ([HW-14](HARDWARE_BACKLOG.md#hw-14--detecting-a-silent-unit-through-40101)),
   the app program codes and `41106`
-  ([TD-11](TECHNICAL_DEBT.md#td-11--name-the-app-programs-and-the-time-program-state)),
+  (implemented in `mode_codec.py`, see
+  [HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105)),
   and the settings-page selector hypothesis for `40901`
   ([H-12](LIVE_GATEWAY_TESTS.md#h-12--app-settings-page-and-40901)).
 - Changes already made from this analysis: the tools in `tools/` refuse reads

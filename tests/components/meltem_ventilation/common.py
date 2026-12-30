@@ -217,6 +217,7 @@ class FakeCoordinatorClient:
         self.clear_intensive_flags: list[bool] = []
         self.write_preset_mode_calls: list[tuple[str, str]] = []
         self.clear_intensive_calls: list[str] = []
+        self.clear_intensive_base_states: list[RoomState | None] = []
         self.write_control_setting_calls: list[tuple[str, str, int]] = []
         self.silent_seconds_by_slave: dict[int, float] = {}
         self.next_read_state = RoomState(target_level=42)
@@ -390,9 +391,12 @@ class FakeCoordinatorClient:
         self._require_writes()
         self.write_preset_mode_calls.append((room.key, preset_mode))
 
-    async def clear_intensive(self, room: RoomConfig) -> None:
+    async def clear_intensive(
+        self, room: RoomConfig, *, base_state: RoomState | None = None
+    ) -> None:
         self._require_writes()
         self.clear_intensive_calls.append(room.key)
+        self.clear_intensive_base_states.append(base_state)
 
     async def write_control_setting(self, room: RoomConfig, setting_key: str, value: int) -> int:
         self._require_writes()

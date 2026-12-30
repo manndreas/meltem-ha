@@ -198,6 +198,25 @@ describe("room-logic pure helpers", () => {
         }),
       ),
     ).toBe(false);
+    expect(
+      isRoomStopped(
+        makeRoomPayload({
+          operation_mode: "off",
+          external_override_active: true,
+          supply_level: 0,
+          extract_level: 0,
+          supply_measured: 60,
+          extract_measured: 60,
+        }),
+      ),
+    ).toBe(false);
+    for (const appMode of ["interval", "temperature_program", "night_ventilation"] as const) {
+      expect(
+        isRoomStopped(
+          makeRoomPayload({ operation_mode: appMode, supply_level: 0, extract_level: 0 }),
+        ),
+      ).toBe(false);
+    }
     expect(isRoomStopped(makeRoomPayload({ operation_mode: "off" }))).toBe(true);
     expect(isRoomStopped(makeRoomPayload({ operation_mode: " off " }))).toBe(true);
 
@@ -220,6 +239,7 @@ describe("room-logic pure helpers", () => {
     expect(computeRoomCardTone(makeRoomPayload({ write_status: "unconfirmed" }))).toBe("amber");
     expect(computeRoomCardTone(makeRoomPayload({ filter_change_due: true }))).toBe("amber");
     expect(computeRoomCardTone(makeRoomPayload({ intensive_active: true }))).toBe("amber");
+    expect(computeRoomCardTone(makeRoomPayload({ external_override_active: true }))).toBe("amber");
     expect(
       computeRoomCardTone(
         makeRoomPayload({ alerts: [makeAlertItem({ severity: "warning", title: "Warn" })] }),
@@ -235,6 +255,7 @@ describe("room-logic pure helpers", () => {
     expect(computeRoomBadgeTone(makeRoomPayload({ write_status: "failed" }))).toBe("error");
     expect(computeRoomBadgeTone(makeRoomPayload({ frost_protection_active: true }))).toBe("info");
     expect(computeRoomBadgeTone(makeRoomPayload({ intensive_active: true }))).toBe("intensive");
+    expect(computeRoomBadgeTone(makeRoomPayload({ external_override_active: true }))).toBe("warn");
     expect(computeRoomBadgeTone(makeRoomPayload({ write_status: "mismatch" }))).toBe("warn");
     expect(computeRoomBadgeTone(makeRoomPayload({ filter_change_due: true }))).toBe("warn");
     expect(
@@ -517,6 +538,34 @@ describe("room-logic pure helpers", () => {
     expect(computeModeBadge(makeRoomPayload({ intensive_active: true }), enCommon)).toMatchObject({
       label: "Intensive",
       tone: "intensive",
+    });
+    expect(
+      computeModeBadge(makeRoomPayload({ external_override_active: true }), enCommon),
+    ).toMatchObject({
+      label: "External override",
+      tone: "warn",
+      icon: "mdi:electric-switch-closed",
+    });
+    expect(
+      computeModeBadge(makeRoomPayload({ operation_mode: "interval" }), enCommon),
+    ).toMatchObject({
+      label: "Interval",
+      tone: "info",
+      icon: "mdi:timer-sync-outline",
+    });
+    expect(
+      computeModeBadge(makeRoomPayload({ operation_mode: "temperature_program" }), enCommon),
+    ).toMatchObject({
+      label: "Temp. program",
+      tone: "info",
+      icon: "mdi:thermometer-auto",
+    });
+    expect(
+      computeModeBadge(makeRoomPayload({ operation_mode: "night_ventilation" }), enCommon),
+    ).toMatchObject({
+      label: "Night ventilation",
+      tone: "info",
+      icon: "mdi:weather-night",
     });
     expect(computeModeBadge(makeRoomPayload(), enCommon)).toMatchObject({
       label: "Manual",

@@ -145,13 +145,13 @@ _ALL_SENSOR_DESCRIPTIONS: dict[str, SensorEntityDescription] = {
 # Exact default-enabled and default-disabled entity counts per profile.
 # Updating these budgets requires an intentional review of recorder impact.
 _EXPECTED_PROFILE_COUNTS: dict[str, tuple[int, int]] = {
-    "s_plain": (15, 16),
-    "s_f": (26, 24),
-    "s_fc": (30, 24),
-    "ii_plain": (15, 16),
-    "ii_f": (26, 24),
-    "ii_fc": (30, 24),
-    "ii_fc_voc": (31, 26),
+    "s_plain": (16, 16),
+    "s_f": (27, 24),
+    "s_fc": (31, 24),
+    "ii_plain": (16, 16),
+    "ii_f": (27, 24),
+    "ii_fc": (31, 24),
+    "ii_fc_voc": (32, 26),
 }
 _EXPECTED_GATEWAY_COUNTS_PLAIN: tuple[int, int] = (5, 17)
 _EXPECTED_GATEWAY_COUNTS_WITH_HUMIDITY: tuple[int, int] = (5, 21)
@@ -165,7 +165,7 @@ _REFERENCE_SIX_UNIT_PROFILES: tuple[tuple[str, str, str, int], ...] = (
     ("unit_5", "Living Room", "ii_fc", 6),
     ("unit_6", "Bedroom", "ii_fc", 7),
 )
-_REFERENCE_SIX_UNIT_ENABLED_TOTAL = 147
+_REFERENCE_SIX_UNIT_ENABLED_TOTAL = 153
 _REFERENCE_SIX_UNIT_DISABLED_TOTAL = 149
 _ACTIVE_24H_STATE_WRITE_BUDGET = 6_500
 
@@ -769,7 +769,7 @@ class TestSixUnit24HourFootprint:
         entity_registry: er.EntityRegistry,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """Steady physical inputs across all 147 default-enabled entities emit zero state changes."""
+        """Steady physical inputs across all 153 default-enabled entities emit zero state changes."""
         patch_meltem_client(
             monkeypatch,
             resolve_port=True,

@@ -87,6 +87,10 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[MeltemBinarySensorDescription, ...] = (
         entity_registry_enabled_default=False,
         requires_room_available=False,
     ),
+    MeltemBinarySensorDescription(
+        key="time_program_active",
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
 )
 
 

@@ -105,9 +105,10 @@ def _confirmed_preset_mode(state: RoomState | None) -> str | None:
 
     While intensive ventilation is active, ``41100..41102`` report the override
     rather than the preserved base preset, matching ``write_confirmation._readback_value``.
+    During an external override, base writes cannot be confirmed until it ends.
     """
 
-    if state is None:
+    if state is None or state.external_override_active:
         return None
     if state.intensive_active:
         return PRESET_MODE_INTENSIVE
@@ -121,17 +122,17 @@ def _confirmed_levels(
 ) -> LevelPair | None:
     """Return levels confirmed by ``state`` for settling ``levels_overlay``.
 
-    When the mode status map is fresh, an active intensive override hides the
-    base targets, and sensor control or quick modes only expose measured
-    airflow (``source != LEVEL_SOURCE_TARGET``), neither of which confirms a
-    direct airflow write. Units without a fresh mode status map fall back to
-    fresh measured airflow.
+    When the mode status map is fresh, an active override hides the base
+    targets, and sensor control or quick modes only expose measured airflow
+    (``source != LEVEL_SOURCE_TARGET``), neither of which confirms a direct
+    airflow write. Units without a fresh mode status map fall back to fresh
+    measured airflow.
     """
 
     if state is None:
         return None
     if read_health.group_fresh(state, "flow_control") and (
-        state.intensive_active or source != LEVEL_SOURCE_TARGET
+        state.intensive_active or state.external_override_active or source != LEVEL_SOURCE_TARGET
     ):
         return None
     return reported
@@ -142,15 +143,15 @@ def _levels_reported_since(
 ) -> bool:
     """Return whether the group the unit's levels come from was read after the baselines.
 
-    While a fresh mode-status read reports intensive ventilation, ``41100..41102``
-    hides the base mode and targets, so that read cannot confirm or settle levels.
+    While a fresh mode-status read reports an override, ``41100..41102`` hides
+    the base mode and targets, so that read cannot confirm or settle levels.
     Without a fresh mode status map the levels come from the measured airflow
     (``levels.reported_levels``), so a unit whose map cannot be read is settled
     by a later airflow read instead of waiting for the map forever.
     """
 
     if read_health.read_since(state, "flow_control", flow_control_baseline):
-        return not state.intensive_active
+        return not (state.intensive_active or state.external_override_active)
     return not read_health.group_fresh(state, "flow_control") and read_health.read_since(
         state, "flow", flow_baseline
     )
@@ -452,17 +453,29 @@ class WriteController:
             )
 
     async def async_deactivate_intensive(self, room_key: str) -> None:
-        """Cancel a running intensive override and keep the base preset."""
+        """Cancel a running intensive override and restore the known base mode."""
 
         room = self._rooms_by_key[room_key]
         async with self._gateway_lock:
+            state = self._state_fn(room_key)
+            if (
+                state is not None
+                and state.external_override_active is True
+                and state.intensive_active is False
+            ):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="external_override_active",
+                    translation_placeholders={"unit": self._unit_display_name(room)},
+                )
             await self._async_write_with_confirmation_locked(
                 room,
                 "intensive",
                 False,
-                self._client().clear_intensive,
+                functools.partial(self._client().clear_intensive, base_state=state),
                 room,
                 read_back=True,
+                clears_intensive=True,
             )
 
     async def async_set_control_setting(

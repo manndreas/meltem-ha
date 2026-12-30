@@ -641,6 +641,9 @@
       "value_error_status": {
         "name": "Messwertfehler"
       },
+      "time_program_active": {
+        "name": "Zeitprogramm aktiv"
+      },
       "data_health": {
         "name": "Datenstatus"
       },
@@ -856,6 +859,9 @@
     },
     "self_test_already_running": {
       "message": "Für dieses Gateway läuft bereits ein Geräte-Selbsttest. Bitte warten, bis er abgeschlossen ist, oder ihn zuerst abbrechen."
+    },
+    "external_override_active": {
+      "message": "Auf {unit} ist eine externe Übersteuerung aktiv und kann nicht über Modbus beendet werden."
     }
   },
   "issues": {

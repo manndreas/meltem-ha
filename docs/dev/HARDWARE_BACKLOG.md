@@ -1624,7 +1624,7 @@ the short test does not justify changing either.
 ## HW-8 — An interrupted mode command leaves staged registers for the next commit
 
 Priority: medium
-Status: resolved (W-19 confirmed on 2026-12-29; Candidate B selected together with TD-16 fix)
+Status: resolved (W-19 confirmed on 2026-12-29; Candidate B implemented in `clear_intensive()`)
 Affected code: `modbus_client._write_mode_registers`, `modbus_client.clear_intensive`,
 `modbus_client.write_preset_mode`
 
@@ -1716,8 +1716,8 @@ On slave `5` (`M-WRG-II`, software `2584`, baseline LOW `[3, 228, 0, 0, 0, 0, 3]
 
 **Decision:** Candidate **B** — rewriting the known base mode `41120..41122`
 together with `41123/41124 = 0` in `clear_intensive()` (required anyway by the
-[TD-16](TECHNICAL_DEBT.md#td-16--intensive-ventilation-cannot-be-switched-off-quick-modes-have-no-effect)
-fix) both ends intensive reliably and overwrites any stale staged base registers.
+[HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105)
+intensive-exit fix) both ends intensive reliably and overwrites any stale staged base registers.
 
 ---
 
@@ -2139,7 +2139,7 @@ the single authoritative mode-status read.
 ## HW-13 — Temporary override status `41103..41105`
 
 Priority: high
-Status: in progress (measured 2026-12-29: T-13 180/180 pass, all 3 override sources & TD-16 root cause proven; ready for Candidate B + TD-16 fix)
+Status: resolved (measured 2026-12-29: T-13 180/180 pass, all 3 override sources & intensive-exit root cause proven; Candidate B + base-mode rewrite implemented)
 Affected code: `mode_codec._mode_status_reports_intensive`,
 `mode_codec.apply_mode_read`, `device/components.ModeStatus`, `modbus_client.clear_intensive`, `write_controller.async_deactivate_intensive`
 
@@ -2179,8 +2179,7 @@ therefore also produce `0/0` and would then be reported as intensive
 ventilation. That is a hypothesis; no external input was active in any
 capture.
 
-**User report on 2026-12-28 (open, see
-[TD-16](TECHNICAL_DEBT.md#td-16--intensive-ventilation-cannot-be-switched-off-quick-modes-have-no-effect)):**
+**User report on 2026-12-28 (resolved, formerly `TD-16`):**
 switching intensive off from Home Assistant produced "expected off, unit
 reports on". A following `Low` quick mode (which also zeroes `41123/41124`)
 did not lower the airflow from 80 m³/h either. According to the user, this
@@ -2275,10 +2274,11 @@ and the extra reads in
    None of the six units has a wired external 230 V input, so external-input
    override subcodes remain untested and are handled generically by Candidate B.
 
-**Decision:** Implement **Candidate B** (`ModeStatus` expanded to
-`41100..41106` covering both `HW-13` and `TD-11`) **plus** update
-`clear_intensive()` / `async_deactivate_intensive()` to write the known base
-mode (`41120..41122`) alongside `41123=0, 41124=0, 41132=0`.
+**Decision (implemented):** **Candidate B** is implemented (`ModeStatus`
+expanded to `41100..41106` covering both `HW-13` and `TD-11` app programs /
+`time_program_active`) together with `clear_intensive()` /
+`async_deactivate_intensive()` rewriting the known pre-override base mode
+(`41120..41122`) alongside `41123 = 0`, `41124 = 0`, `41132 = 0`.
 
 ---
 

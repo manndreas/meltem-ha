@@ -212,7 +212,11 @@ class WriteConfirmations:
     ) -> tuple[RoomState, bool]:
         """Return the state and whether register 41121 must be read to confirm a write."""
 
-        if not group_fresh(state, "flow_control") or state.intensive_active:
+        if (
+            not group_fresh(state, "flow_control")
+            or state.intensive_active
+            or state.external_override_active
+        ):
             return state, False
         if state.operation_mode != OPERATION_MODE_MANUAL:
             self._balanced_flow_converged.discard(room_key)
@@ -478,8 +482,10 @@ def _checked_confirmation(
             return None
         return replace(confirmation, status="unconfirmed", last_error=read_health.last_error)
 
-    if state.intensive_active and _hidden_by_intensive(write_key, confirmation.expected_value):
-        # The intensive status hides the base mode; a readback after it ends judges the write.
+    if (
+        state.intensive_active and _hidden_by_intensive(write_key, confirmation.expected_value)
+    ) or (state.external_override_active and write_key in BASE_MODE_WRITES):
+        # An active override hides the base mode; a readback after it ends judges the write.
         if confirmation.status == "unverifiable":
             return None
         return replace(confirmation, status="unverifiable", actual_value=None, last_error=None)
