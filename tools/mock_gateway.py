@@ -24,6 +24,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import ClassVar, Final
 
+from custom_components.meltem_ventilation.models import ScheduleSwitchPoint
 from tools._mock_model import (
     MAX_REGISTER_COUNT,
     NO_HUMIDITY_VALUE,
@@ -31,6 +32,7 @@ from tools._mock_model import (
     MockGatewayModel,
     RegisterRange,
     load_register_map,
+    load_schedule_file,
     parse_register_range,
     validate_profile,
     validate_unit_address,
@@ -45,8 +47,10 @@ __all__ = [
     "MbapRtuTcpMockBridge",
     "RtuTcpMockGateway",
     "build_gateway",
+    "load_schedule_file",
     "main",
     "parse_args",
+    "parse_refused_tags",
     "parse_units",
     "request_echo",
     "rtu_frame",
@@ -148,6 +152,30 @@ def _split_address_option(value: str, expected: str) -> tuple[int, str]:
         return int(address_text), rest
     except ValueError as err:
         raise argparse.ArgumentTypeError(f"invalid {value!r}; expected {expected}") from err
+
+
+def _parse_strict_uint(text: str) -> int | None:
+    return int(text) if text.isascii() and text.isdigit() else None
+
+
+def parse_refused_tags(value: str) -> tuple[int, tuple[int, ...]]:
+    """Parse ``ADDR:TAG[,TAG...]`` into a Modbus address (1..247) and u16 tag IDs."""
+
+    address_text, separator, raw_tags = value.partition(":")
+    address = _parse_strict_uint(address_text) if separator and raw_tags else None
+    if address is None or not 1 <= address <= 247:
+        raise argparse.ArgumentTypeError(
+            f"invalid {value!r}; expected ADDR:TAG[,TAG...] with address 1..247"
+        )
+    tags: list[int] = []
+    for part in raw_tags.split(","):
+        tag_id = _parse_strict_uint(part)
+        if tag_id is None or tag_id > 0xFFFF:
+            raise argparse.ArgumentTypeError(
+                f"invalid tag ID {part!r} in {value!r}; expected integers between 0 and 65535"
+            )
+        tags.append(tag_id)
+    return address, tuple(tags)
 
 
 def parse_refusal(value: str) -> tuple[int, RegisterRange]:
@@ -378,6 +406,7 @@ class RtuTcpMockGateway(_AsyncTcpServerBase):
         settle_seconds: float = 0,
         refused: Iterable[tuple[int, RegisterRange]] = (),
         refused_tags: Mapping[int, Iterable[int]] | None = None,
+        schedules: Mapping[int, Sequence[ScheduleSwitchPoint]] | None = None,
         unit_delays: Mapping[int, float] | None = None,
         drop_rate: float = 0,
         corrupt_rate: float = 0,
@@ -390,7 +419,6 @@ class RtuTcpMockGateway(_AsyncTcpServerBase):
             units,
             no_units=no_units,
             silent_units=silent_units,
-            refused_tags=refused_tags,
             warmup_seconds=warmup_seconds,
             settle_seconds=settle_seconds,
             clock=clock,
@@ -400,6 +428,10 @@ class RtuTcpMockGateway(_AsyncTcpServerBase):
             self.model.apply_register_map(data)
         for address, registers in refused:
             self.model.refuse(address, registers)
+        for address, tags in (refused_tags or {}).items():
+            self.model.refuse_tags(address, tags)
+        for address, points in (schedules or {}).items():
+            self.model.set_schedule(address, points)
         self.response_delay = _validate_delay(response_delay)
         self.unit_delays: dict[int, float] = {}
         for address, delay in (unit_delays or {}).items():
@@ -1175,6 +1207,25 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Answer these registers with Illegal Data Address; repeat for more.",
     )
     parser.add_argument(
+        "--refuse-tag",
+        type=parse_refused_tags,
+        action="append",
+        default=[],
+        metavar="ADDR:TAG[,TAG...]",
+        help=(
+            "Answer reads and writes for these device-setting tags with Illegal Data Address "
+            "(0x02); repeat for more."
+        ),
+    )
+    parser.add_argument(
+        "--schedule-file",
+        metavar="FILE",
+        help=(
+            "Seed weekly schedules from a JSON object mapping unit address strings (e.g. '2') "
+            "to lists of {day_of_week, hour, minute, mode, supply_airflow?, extract_airflow?}."
+        ),
+    )
+    parser.add_argument(
         "--drop-rate",
         type=float,
         default=0,
@@ -1231,6 +1282,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def build_gateway(args: argparse.Namespace) -> RtuTcpMockGateway:
     """Build the gateway from parsed arguments; raises ``ValueError`` on bad input."""
 
+    refused_tags: dict[int, list[int]] = {}
+    for address, tags in args.refuse_tag:
+        refused_tags.setdefault(address, []).extend(tags)
+    schedules = load_schedule_file(args.schedule_file) if args.schedule_file else None
     return RtuTcpMockGateway(
         args.units,
         no_units=args.no_units,
@@ -1240,6 +1295,8 @@ def build_gateway(args: argparse.Namespace) -> RtuTcpMockGateway:
         warmup_seconds=args.warmup_seconds,
         settle_seconds=args.settle_ms / 1000,
         refused=args.refuse,
+        refused_tags=refused_tags or None,
+        schedules=schedules,
         unit_delays={address: delay / 1000 for address, delay in args.unit_delay},
         drop_rate=args.drop_rate,
         corrupt_rate=args.corrupt_rate,

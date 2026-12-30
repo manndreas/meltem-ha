@@ -9,11 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Built-in Meltem dashboard & 9 custom cards:** Automatically adds a
+- **Built-in Meltem dashboard & 11 custom cards:** Automatically adds a
   ready-to-use **Meltem** dashboard to the Home Assistant sidebar in English or
   German (matching your user profile), with light/dark theme support and no
   extra Modbus reads. You can show or hide it live under **Configure** →
-  **Dashboard settings**, or add any of the 9 cards individually from the Card
+  **Dashboard settings**, or add any of the 11 cards individually from the Card
   Picker:
   - **Whole-house control (`custom:meltem-house-control-card`):** Live house
     airflow and balance graphic, outdoor temperature and filter status,
@@ -22,9 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     **Cross-ventilation** favorites, and confirmed **All off**.
   - **Room control (`custom:meltem-room-card`):** Adjust supply and extract
     airflow directly in `m³/h`, switch between **Linked** and **Split**
-    airflow, pick quick modes or sensor modes (**Manual**, **Humidity**,
-    **CO₂**, **Auto**), toggle power, and see live room climate and command
-    confirmation (`full`, `compact`, and `tile` layouts).
+    airflow, pick quick modes with live synced `m³/h` targets (and intensive
+    duration) or operating modes across all profiles (**Manual**, **Interval**,
+    **Night ventilation**, plus **Humidity**, **CO₂**, **Auto**, and
+    **Temperature program** on sensor-equipped units), toggle power or the
+    unit's weekly time program from the header, and see live room climate and
+    command confirmation (`full`, `compact`, and `tile` layouts).
   - **Cross-ventilation studio (`custom:meltem-cross-ventilation-card`):**
     Assign rooms to supply or extract, preview house balance with smart
     suggestions and frost/offline protection, save browser favorites, and
@@ -37,15 +40,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `30d` charts for airflow, temperatures (whole-house summary and room
     comparison), humidity, CO₂, VOC, and heat recovery efficiency, plus a
     compact room comparison table.
-  - **Unit sensor settings (`custom:meltem-unit-settings-card`):** Visual
-    humidity and CO₂ control curves with live sensor markers, safe batched
-    saving, and optional 230 V external input settings.
+  - **Unit settings (`custom:meltem-unit-settings-card`):** Flat hairline
+    6-section editor available on all unit profiles covering persistent keypad
+    presets, intensive boost, local app programs (Interval, Temperature,
+    Summer-Night), hardware cross-ventilation defaults, standby & acoustics,
+    visual humidity/CO₂/2-sensor VOC control curves, and optional 230 V
+    external input settings, with canonical native-unit batched saving and
+    room-to-room copy.
+  - **Weekly schedule (`custom:meltem-schedule-card`):** Unified 7-day 24 h
+    weekly timeline with today pre-selected, overnight carry-over hatching,
+    full switchpoint Add/Edit/Delete/Clear CRUD, weekly schedule toggle, and
+    room-to-room schedule copy.
+  - **Device config hub (`custom:meltem-device-config-hub-card`) & `System` →
+    `Device Settings & Schedules` subview:** Whole-house comparison matrix for
+    persistent device settings and weekly schedules highlighting cross-room
+    differences, `Sync all`, sequential reference-unit alignment, and atomic
+    sibling-section coordination with `meltem-unit-settings-card` and
+    `meltem-schedule-card`.
   - **Filter maintenance & system health (`custom:meltem-filter-maintenance-card`,
     `custom:meltem-system-health-card`):** Remaining filter life bars sorted by
-    urgency, gateway connection status, per-unit communication health, and
-    admin shortcuts.
+    urgency, gateway connection status, per-unit communication health, link to
+    **Device Settings & Schedules**, and admin shortcuts.
   - **Dashboard export (`meltem_ventilation.export_dashboard_config`):** Export
-    the generated dashboard or any individual view as editable YAML or JSON.
+    the generated dashboard or any individual view (`overview`,
+    `cross-ventilation`, `climate`, `maintenance`, `device-config`, or `room`)
+    as editable YAML or JSON.
+- **100% cloud-free Meltem App parity (persistent device settings, local app
+  programs & on-device weekly schedules):**
+  - **Persistent device settings (`40911`/`40949` tag protocol):** Exposes
+    20–30 enabled-by-default, profile-gated `EntityCategory.CONFIG` `number`
+    and `switch` entities per unit (strictly allowlisted across the 27 official
+    app parameters plus 3 hardware-verified Summer-Night ventilation parameters
+    — keypad `Low`/`Medium`/`High`/Key 4, intensive airflow & duration,
+    hardware cross-ventilation defaults, standby pause/sample/flaps, filter
+    buzzer, Interval/Temperature/Summer-Night program parameters, and 2-sensor
+    VOC settings) backed by a separate local HA cache (`DeviceConfigStore`,
+    zero Recorder attribute bloat) and a 2-tier bus-safe background sync
+    (Tier-1 keypad/intensive first, Tier-2 1-step trickle with 6 h restart
+    preservation).
+  - **Local app programs & writable weekly schedule toggle:** Promoted
+    `select.<unit>_operation_mode` to **all** unit profiles with writable
+    **Interval**, **Night ventilation**, and (on humidity profiles)
+    **Temperature program** modes, and added a primary household
+    `switch.<unit>_time_program` entity (`41126` with sticky-latch clearing and
+    `41106` state tracking) to arm/disarm on-device weekly schedules directly.
+  - **Full on-device weekly schedule CRUD & 7 new service actions:** Added
+    `meltem_ventilation.sync_device_settings`,
+    `meltem_ventilation.copy_device_settings`,
+    `meltem_ventilation.get_schedule`,
+    `meltem_ventilation.set_schedule_point`,
+    `meltem_ventilation.delete_schedule_point`,
+    `meltem_ventilation.clear_schedule`, and `meltem_ventilation.copy_schedule`
+    with pre-mutation slot verification, auto-sort/compaction handling,
+    auto-disarm on clearing an armed schedule, and bus-safe per-step lock
+    yielding with diff/skip bulk copy.
+  - **Local mock gateway app-parity emulation:** Extended `tools/mock_gateway.py`
+    and `tools/_mock_model.py` with full tag-protocol, weekly-schedule CRUD,
+    and `41126` sticky-latch emulation plus `--schedule-file` and
+    `--refuse-tag` CLI flags.
 - **DIN 1946-6 ventilation concept check & air change rate:** Configure living
   area, thermal insulation level, optional specialist planner targets (with
   monotonic `FL ≤ RL ≤ NL ≤ IL` validation across formula and planner values),
@@ -98,12 +150,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Link supply and extract air switch:** Added a per-unit switch (off by
   default) that keeps supply and extract airflow balanced in one command when
   adjusting either fan.
-- **App program decoding & weekly time-program sensor:** Expanded the
+- **App program decoding & weekly time-program control:** Expanded the
   read-only mode status block to `41100..41106` (zero extra bus requests) to
-  display Meltem app programs (**Interval**, **Temperature program**, **Night
-  ventilation**) and **External override** badges in the room card and expose
-  a per-unit **Time program** (`time_program_active`) diagnostic binary sensor
-  showing when the unit's weekly schedule is enabled.
+  display and control Meltem app programs (**Interval**, **Temperature
+  program**, **Night ventilation**) and **External override** badges in the
+  room card and expose a writable per-unit **Time program** (`switch.<unit>_time_program`)
+  control entity.
 - **One-step repair flow for new units:** Newly paired units on the gateway now
   appear under **Settings** → **System** → **Repairs** so you can add them in
   one step.

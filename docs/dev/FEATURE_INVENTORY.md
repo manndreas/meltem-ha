@@ -1,8 +1,8 @@
 # Low-Level Feature Inventory (`TD-08`)
 
-**Review date:** 2026-12-29 *(refreshed post-`#114` Material 3 redesign, `#115`–`#126` feature releases, and Alignment Waves 1–3)*
+**Review date:** 2026-12-30 *(refreshed post-Cloud-Free App Parity release: persistent device settings, local app programs, weekly schedule CRUD, System Device-Config subview, and 11 lazy cards)*
 
-**Scope:** Complete `meltem-ha` stack — **Backend** (`custom_components/meltem_ventilation/`, **66** Python modules: 54 core ~22.4k LOC + 12 `frontend/` ~6.6k LOC = ~29.0k LOC; **26** gateway + **57** distinct per-room entity keys across **7** platforms, **5** services, **2** triggers, **2** conditions, **4** flows, **2** repair types, **4** automation blueprints) and **Frontend & Dashboard** (`custom_components/meltem_ventilation/frontend/` + `frontend/src/`, **59** non-generated TypeScript modules ~45.7k LOC across 9 lazy-loaded Lit cards, shared primitives, 6 ReactiveControllers, and M3 design tokens; **7.4 KB** Lit-free entrypoint + **9** card chunks **21–116 KB** + 15 shared chunks **175.7 KB**). Verified directly against `main` (`4c6c880`).
+**Scope:** Complete `meltem-ha` stack — **Backend** (`custom_components/meltem_ventilation/`, **78** Python modules: 65 core + 13 `frontend/`; **26** gateway + **88** distinct per-room entity keys across **7** platforms, **12** services, **2** triggers, **2** conditions, **4** flows, **2** repair types, **4** automation blueprints) and **Frontend & Dashboard** (`custom_components/meltem_ventilation/frontend/` + `frontend/src/`, **68** non-generated TypeScript modules across **11** lazy-loaded Lit cards, shared primitives, ReactiveControllers, and M3 design tokens; **11.3 KB** Lit-free entrypoint + **11** card chunks **21–118 KB** + shared chunks; **32** WebSocket commands across 6 views and 11 section keys).
 
 ## Rating Legend
 
@@ -48,12 +48,14 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Directional fans (`fan.<room>_supply_level`, `fan.<room>_extract_level`, 1 m³/h steps, restore last speed) | S | A | S | Keep | All | Verified | Med | Med | Equal → balanced, differing → unbalanced, `0/0` → off; restores speed across restarts; `HW-16` small-delta lag open; M-WRG-S `97 m³/h` scaling unverified on HW. |
 | Link supply & extract air switch (`switch.<room>_link_airflow`, local HA state + `RestoreEntity`) | A | A | A | Keep | Standard | Verified | Low | Low | Couples directional sliders into single balanced write; off by default; disabling entity auto-uncouples; external actions/app still allow unbalanced. |
-| Quick mode select (`select.<room>_preset_mode`: `inactive`/`low`/`medium`/`high`) | S | B | A | Improve | All | Partial | Low | Med | App-configured preset airflows unreadable over Modbus; `TD-16` secondary issue highlights base preset during active override. |
-| Sensor control select (`select.<room>_operation_mode`: `inactive`/`humidity_control`/`co2_control`/`automatic`) | A | A | A | Keep | Standard | Partial | Low | Med | Primary Control entity; profile-gated (`-F`/`-FC`/`O/VOC-AUL`); community/APK-derived subcodes (`48/80/112/144/176/208`); limited field verification. |
-| Intensive ventilation switch (`switch.<room>_intensive`) + stale `41123`/`41124` auto-clearing | S | C | S | Improve | All | Partial | Med | High | Active `TD-16` regression: intensive cannot be switched off / `Low` fails while running at 80 m³/h; awaits `H-15` live-gateway bisect & `HW-13` (`41103..41105`). |
+| Quick mode select (`select.<room>_preset_mode`: `inactive`/`low`/`medium`/`high`) | S | S | S | Keep | All | Verified | Low | Low | Live synced keypad airflows (`Tags 13..15`) shown on Room card pills; clears intensive override cleanly. |
+| Operating mode & local app programs select (`select.<room>_operation_mode`: `inactive`, `interval`, `night_ventilation` on all profiles + `humidity_control`/`temperature_program`/`co2_control`/`automatic` on sensor profiles) | S | S | S | Keep | All | Verified | Low | Med | Promoted to all profiles (`ADR-10`/`ADR-11`); exits `0/0` pauses safely to synced medium airflow. |
+| Intensive ventilation switch (`switch.<room>_intensive`) + stale `41123`/`41124` auto-clearing | S | S | S | Keep | All | Verified | Med | Med | Base-mode rewrite on exit + external override guard verified live (`HW-1`/`HW-13`). |
+| Weekly time program switch (`switch.<room>_time_program`, `41126` sticky-latch clearing + `41106` states `0/1/2/3`) & on-device weekly schedule CRUD (`49000..49017`, `schedule.py`) | S | S | S | Keep | All | Verified | Med | Med | Household toggle + admin CRUD (up to 42 points / 6 per day), pre-mutation slot check, `DELETE + ADD` on timestamp move, auto-disarm on clear (`ADR-11`). Live-verified on `M-WRG-II` (2026-12-30). |
+| Persistent device settings (`device_settings.py`, `device_config_store.py`, `coordinator/device_config.py` — 20–30 profile-gated `EntityCategory.CONFIG` `number`/`switch` entities per unit) | S | S | S | Keep | Admin | Verified | Med | Med | Strict 30-tag allowlist (`ALLOWED_USER_TAG_IDS`), separate `DeviceConfigStore` (0 Recorder attrs), 2-tier paced sync (`Tier 1: 11..15`, `Tier 2` trickle + `6 h` restart preservation), canonical native-unit WS save (`ADR-10`/`ADR-11`). Live-verified across 6 `M-WRG-II` units (2026-12-30). |
 | Humidity & CO2 control thresholds (6 admin-gated `number` entities, `42000..42005`, enabled default, hourly poll, `min <= max` check) | A | A | A | Keep | Admin | Unverified-HW | Low | Med | Normalized to vendor steps (`1%`/`1ppm`/`10%` sliders); interactive writes require HA admin (`Unauthorized` for non-admins; automations allowed); `CONTROL_SETTING_SETTLE_SECONDS=1.5` unmeasured. |
 | External 230 V control input settings (3 admin-gated `number` entities, `42007..42009`, disabled default, on-demand hourly poll) | B | B | A | Keep | Admin | Partial | Med | Med | Configures level/on-delay/run-on only (cannot read active state); admin-only for interactive users; physical input overrides Modbus. |
-| Mode codec (`41100..41102` status decode, `41120..41124` + `41132` APPLY commit, `200+n` shortcuts, staged-register tracking) | S | B | S | Improve | All | Partial | Med | High | `HW-4` read-only map; `HW-3` (`200+n` heuristic) parked; `HW-8` staged-register warning log-only; app programs (`3/226`, `3/231`, `2/224`) & time program (`41106`) undecoded (`TD-11`). |
+| Mode codec (`41100..41106` status decode, `41120..41124`/`41126` + `41132` APPLY commit, `200+n` shortcuts, staged-register tracking) | S | S | S | Keep | All | Verified | Med | Med | Decodes and writes app programs (`3/226`, `3/231`, `2/224`), `41106` scheduler states (`0/1/2/3`), and `41126` sticky-latch clearing; `M-WRG-S` code `210` clamps cleanly to `97`. |
 | `WriteController` + `OptimisticOverlay` (15 s) + `WriteConfirmations` + exact `41121` balanced readback + uncertain-flow guard | S | B | A | Keep | All | Verified | High | High | Honest mismatch tracking (`W-17`/`W-20`/`W-21`); intensive-off base-mode rewrite and `coordinator/` package split landed (`#150`, `#153`). |
 
 ### 1.4 Sensors & Derived Physics
@@ -102,6 +104,7 @@
 | `meltem_ventilation.export_dashboard_config` response-only service (admin-only) | B | A | A | Keep | Admin | Verified | Low | Low | `SupportsResponse.ONLY`, zero Modbus I/O; exports full dashboard or single view (`yaml`/`json`, `en`/`de`); `view: room` exports with `subview: false`. |
 | `meltem_ventilation.run_self_test` service (admin-only) | A | S | S | Keep | Admin | Verified | Low | Low | `SupportsResponse.OPTIONAL`; sequential `20 → 50 → 80 m³/h` airflow check for one or all units with safety guards and state restoration. |
 | `meltem_ventilation.acknowledge_filter_check` service (admin-only) | A | S | S | Keep | Admin | Verified | Low | Low | Zero Modbus I/O; acknowledges intermediate filter check reminder until next reset. |
+| Device settings & weekly schedule services (`sync_device_settings`, `copy_device_settings`, `get_schedule`, `set_schedule_point`, `delete_schedule_point`, `clear_schedule`, `copy_schedule`) | S | S | S | Keep | Admin | Verified | Med | Low | 7 services (`get_schedule` `SupportsResponse.ONLY`; 6 action services `OPTIONAL`, admin-only); bus-safe lock yielding, diff/skip copy, pre-mutation slot verification, auto-disarm on clear. |
 | Filter triggers & conditions (`filter_change_due`, `filter_check_recommended` in `automation.py`, `trigger.py`, `condition.py`) | A | A | A | Keep | Standard | Verified | Low | Low | Purpose-specific automation blocks (`behavior` + `for`), strict enabled-entity & canonical-ID registry filtering, non-vacuous `behavior='all'` condition. |
 | 4 ready-to-import automation blueprints (`blueprints/automation/meltem_ventilation/`) | S | S | S | Keep | All | Verified | Low | Low | `bathroom_humidity_boost`, `window_open_pause`, `away_mode`, `maintenance_and_fault_notifications`; validated by `test_blueprints.py`, bundled in release ZIPs, syncable via `deploy_ha.py --blueprints`. |
 
@@ -129,10 +132,10 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Auto-registered Sidebar Panel (`/meltem-ventilation`, `mdi:fan`, `panel.py`) | S | S | S | Keep | All | Verified | Med | Low | `MeltemLovelaceDashboard` (`MODE_YAML`, `require_admin=False`); icon separated from filter UI; foreign-owner guard, rollback on error, stop-cleanup of all 4 listeners & `call_soon` handles. |
 | Live Registry Auto-Sync (`register_entity_registry_sync`) | A | S | S | Keep | All | Verified | Low | Low | Coalesces entity (`disabled_by`/`name`/`entity_id`), device, and area updates; pushes `config` WS event + Lovelace reload. |
-| Static Asset Serving & Code-Split Lazy Wrappers (`panel.py`, `lazy_wrappers.ts`) | S | A | S | Improve | All | Partial | Med | Med | 7.4 KB Lit-free entry (`?v=<ver>-<sha8>`, no-cache) + immutable `/chunks/*`; localized error card w/ 15 s retry cooldown. Harden CLS/ARIA (`TD-39`) and check HA `2027.1` (`TD-12`). |
-| Dashboard Strategy (`ll-strategy-dashboard-meltem-ventilation`) | S | A | S | Improve | All | Verified | Low | Low | Powers sidebar + custom embeds; per-browser `hass.locale.language`; localized fallback views & bounds guards tracked in `TD-39`. |
-| View Strategy (`ll-strategy-view-meltem-ventilation`) | A | A | A | Keep | Power | Verified | Low | Low | Embeds 1 of 5 views (`overview`, `cross-ventilation`, `climate`, `maintenance`, `room`); standalone `view: room` now emits `subview: false`. |
-| Section Strategy (`ll-strategy-section-meltem-ventilation`, 9 sections) | C | C | B | Simplify | Power | Verified | Low | Low | All 9 section keys wrap 1 custom card in `_grid_section`; YAML-only and largely redundant with visual Card Picker. |
+| Static Asset Serving & Code-Split Lazy Wrappers (`panel.py`, `lazy_wrappers.ts`) | S | A | S | Improve | All | Partial | Med | Med | 11.3 KB Lit-free entry (`?v=<ver>-<sha8>`, no-cache) + immutable `/chunks/*` for all 11 cards; localized error card w/ 15 s retry cooldown. Check HA `2027.1` (`TD-12`). |
+| Dashboard Strategy (`ll-strategy-dashboard-meltem-ventilation`) | S | A | S | Keep | All | Verified | Low | Low | Powers sidebar + custom embeds; per-browser `hass.locale.language`; localized fallback views & bounds guards. |
+| View Strategy (`ll-strategy-view-meltem-ventilation`) | A | A | A | Keep | Power | Verified | Low | Low | Embeds 1 of 6 views (`overview`, `cross-ventilation`, `climate`, `maintenance`, `device-config`, `room`); standalone `view: room` / `device-config` emit `subview: false`. |
+| Section Strategy (`ll-strategy-section-meltem-ventilation`, 11 sections) | C | C | B | Simplify | Power | Verified | Low | Low | All 11 section keys wrap 1 custom card in `_grid_section`; YAML-only and largely redundant with visual Card Picker. |
 | Visual Card Picker & Editor Forms (`meta.ts`, 735 LOC) | S | B | A | Improve | Standard | Verified | Med | Low | Meltem fan-device picker (excludes gateway), `preview: true`, `getGridOptions`; still hardcodes EN/DE strings outside `locale/*.json`. |
 
 ### 2.2 Generated Dashboard Views (`frontend/dashboard.py`)
@@ -142,20 +145,21 @@
 | Overview — single-unit direct cockpit (`1` unit) | S | S | S | Keep | All | Verified | Low | Low | Renders balanced 2-col room detail (`[Room \| HRV]`, `[History \| Unit settings]`) directly on Overview with telemetry preceding settings on mobile. |
 | Overview — multi-unit house + room grid (`>= 2` units, auto `tile` at `>= 7`) | S | S | S | Keep | All | Verified | Low | Low | Full-span `house-control-card` + balanced room grid (2×2 at 4 units, 3-col for 3 or `>= 5` units); concise 360 px tab labels (`Overview` / `Climate` / `System`). |
 | Climate tab (`climate`, `>= 2` units; `History` fallback on plain setups) | S | S | S | Keep | Standard | Verified | Low | Low | Full-width chart + Climate Matrix from `>= 2` climate units + HRV grid capped at `<= 3` climate units (omits HRV wall at `>= 4` where matrix drills into room views). |
-| System tab (`maintenance`) | S | S | S | Keep | All | Verified | Low | Low | 2-col desktop (`filters` + `system_health`) with 24 h native HA `logbook` full-width underneath so Filters and System Health stay ahead on mobile. |
+| System tab (`maintenance`) | S | S | S | Keep | All | Verified | Low | Low | 2-col desktop (`filters` + `system_health` with link to `device-config`) with 24 h native HA `logbook` full-width underneath so Filters and System Health stay ahead on mobile. |
+| Device Settings & Schedules subview (`device-config`, `>= 1` unit) | S | S | S | Keep | Admin | Verified | Low | Low | `back_path: maintenance`; 3 event-coordinated sibling sections (`device-config-hub` span 2 above side-by-side `unit-settings` + `schedule`, zero nested `<ha-card>`s, `ADR-6`). |
 | Cross-ventilation subview (`cross-ventilation`, `>= 2` units) | A | S | S | Keep | Standard | Verified | Low | Low | `back_path: overview`; pairs studio + chart (`default_house_temp_mode: "rooms"` on climate setups, `scope: "house"` airflow on plain setups). |
-| Room detail subviews (`room-<slug>`, per unit when `>= 2`) | S | S | S | Keep | All | Verified | Low | Low | Collision-safe slugs; balanced 2-col desktop & telemetry-first mobile stacking (`Room → HRV → History → Unit settings`). |
+| Room detail subviews (`room-<slug>`, per unit when `>= 2`, all profiles) | S | S | S | Keep | All | Verified | Low | Low | Collision-safe slugs; balanced 2-col desktop & telemetry-first mobile stacking (`Room → HRV → History → Unit settings → Weekly schedule`) across all profiles. |
 | Empty / unconfigured state fallback | A | A | A | Keep | All | Verified | Low | Low | Localized Markdown card pointing to Integration setup when no coordinator/units exist. |
 
-### 2.3 Custom Cards (9 Cards — Post-`#114` M3 Redesign & `#115`–`#142` Features)
+### 2.3 Custom Cards (11 Cards — Post-App Parity & M3 Redesign)
 
-#### `custom:meltem-room-card` (~4,643 TS LOC · 66.9 KB chunk)
+#### `custom:meltem-room-card` (74.3 KB chunk)
 
 | Feature | Usefulness | Usability Today | Potential | Action | Segment | Maturity | Maint. Cost | Risk | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Coupled & split M3 native-`m³/h` sliders + atomic `set_airflow` | S | S | S | Keep | All | Verified | High | Med | Borderless M3 track, inside-track indicator, floating drag preview, labeled **Linked** / **Split** chip, frost-protection guard on split writes, `UX-08`/`UX-09` resolved. |
-| Header mode dropdown, top-right Power button w/ memory & spinning WAAPI fan badge | S | S | S | Keep | All | Verified | Low | Low | Header combines room link/`more-info` fallback, `Manual`/`Humidity`/`CO₂`/`Auto` dropdown, and Power button; WAAPI fan pauses off-screen/background and respects `prefers-reduced-motion`. |
-| Quick mode presets (`Low`/`Medium`/`High`) & Intensive override | S | C | S | Improve | All | Partial | Med | Med | Layout/alignment fixed (`UX-07`), but backend `TD-16` intensive-off bug & base-preset highlighting during active override await `H-15`/`HW-13`. |
+| Coupled & split M3 native-`m³/h` sliders + atomic `set_airflow` | S | S | S | Keep | All | Verified | High | Med | Borderless M3 track, inside-track indicator, floating drag preview, labeled **Linked** / **Split** chip, frost-protection guard on split writes. |
+| Header mode dropdown (all profiles), weekly-schedule chip, Power button & WAAPI fan badge | S | S | S | Keep | All | Verified | Low | Low | Interactive mode dropdown on all profiles (`Interval`, `Night ventilation`, plus sensor modes & `Temperature program`); compact header schedule chip (`full`/`compact`, icon+dot collapse `<= 440 px`). |
+| Two-line quick mode presets (`Low`/`Medium`/`High`) & Intensive override | S | S | S | Keep | All | Verified | Med | Low | Live synced `m³/h` targets (and intensive duration) on preset pills; `2×2` grid wrap raised to `~390 px`; reliable exit & base-mode restoration. |
 | Inline write confirmation, retry feedback, dew point, mold risk & room ACH | S | S | S | Keep | All | Verified | Med | Low | Zero-shift confirmation/retry, measured-divergence readout across layouts, inline touch/keyboard dew point (`DP`/`TP`), non-color mold-risk badges, and room `h⁻¹` chip when volume configured. |
 | 3 layouts (`full`/`compact`/`tile`) & KPI modes (`all`/`overview`/`air_quality`/`none`) | A | A | A | Keep | All | Verified | High | Low | `tile` defaults to 6 section cols (2-up next to native HA tiles); legacy `show_kpis` retained for backwards compatibility. |
 
@@ -195,12 +199,24 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Live multi-room climate comparison table (dynamic capability columns) | S | S | S | Keep | Standard | Verified | Low | Low | Lean 20.7 KB card; shown from `>= 2` climate units; suppresses normal `Manual` pill; inline dew point `DP`/`TP`, mold-risk indicators, dehumidification tooltip, room/`more-info` drill-down. |
 
-#### `custom:meltem-unit-settings-card` (~3,196 TS LOC · 50.5 KB chunk)
+#### `custom:meltem-unit-settings-card` (97.0 KB chunk)
 
 | Feature | Usefulness | Usability Today | Potential | Action | Segment | Maturity | Maint. Cost | Risk | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Collapsible Humidity & CO2 curves w/ SVG plot, live typing & batched Save/Discard | A | S | S | Keep | Admin | Verified | Med | Med | Live dirty-state & instant SVG updates while typing, `min <= max` validation, no `more-info` bypass links on editable fields, admin-gated. |
-| Strictly opt-in 230 V External Input section | B | A | A | Keep | Admin | Verified | Low | Low | Concise **Sensor control** header while disabled; expands to **Sensor control & input** once enabled on the unit device page. |
+| Flat hairline 6-section persistent device-settings editor (all profiles) | S | S | S | Keep | Admin | Verified | Med | Med | Zero box-in-box nesting (unmounts collapsed bodies), `<mv-airflow-slider>` + fine nudges, `0.5 °C` decimal steppers, preserved SVG curves, dirty-only validation, canonical native-unit `set_unit_settings` WS save, sequential per-target Copy w/ Cancel, `sync_selected_unit` sibling guard. |
+| Strictly opt-in 230 V External Input section | B | A | A | Keep | Admin | Verified | Low | Low | Shown only once enabled on the unit device page. |
+
+#### `custom:meltem-schedule-card` (51.1 KB chunk)
+
+| Feature | Usefulness | Usability Today | Potential | Action | Segment | Maturity | Maint. Cost | Risk | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Unified 7-day 24 h weekly schedule timeline & CRUD editor (all profiles) | S | S | S | Keep | All / Admin | Verified | Med | Low | Server-TZ today pre-selected, diagonal carry-over hatching + Forced Colors, roving `tablist`/`tabpanel`, household `switch.time_program` toggle, admin Add/Edit/Delete/Clear/Copy w/ `<mv-airflow-slider>` & `expected_*` guard, `sync_selected_unit` sibling coordination. |
+
+#### `custom:meltem-device-config-hub-card` (33.0 KB chunk)
+
+| Feature | Usefulness | Usability Today | Potential | Action | Segment | Maturity | Maint. Cost | Risk | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Whole-house settings & schedule comparison matrix + reference alignment | S | S | S | Keep | Admin | Verified | Low | Low | Highlights cross-room differences, transforms to stacked unit cards `< 580 px`, atomic two-phase `DEVICE_CONFIG_SELECT_UNIT_EVENT` sibling selection w/ dirty-draft prompt, `Sync all`, sequential per-target `Align to reference unit` w/ Cancel. |
 
 #### `custom:meltem-filter-maintenance-card` (~2,358 TS LOC · 44.7 KB chunk)
 
@@ -227,7 +243,7 @@
 
 | Feature | Usefulness | Usability Today | Potential | Action | Segment | Maturity | Maint. Cost | Risk | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Declarative WS Command Layer (`ws_api.py`, 20 commands) & In-Memory Builders (`widgets*.py`) | S | S | S | Keep | All | Verified | Med | Med | 17 strictly read-only commands (zero Modbus I/O) + 3 admin-only commands (`start_self_test`, `cancel_self_test`, `acknowledge_filter_check`); fail-closed per-push `is_admin` evaluation; `test_security_surface.py`; WS error localization tracked in `TD-39`. |
+| Declarative WS Command Layer (`ws_api.py`, 32 commands) & In-Memory Builders (`widgets*.py`, `widgets_config.py`) | S | S | S | Keep | All | Verified | Med | Med | 21 strictly read-only commands (zero Modbus I/O: 1 dashboard config + 10 queries + 10 push subscriptions) + 11 admin-only commands (`start_self_test`, `cancel_self_test`, `acknowledge_filter_check`, `set_unit_settings`, `sync_device_settings`, `copy_device_settings`, `refresh_schedule`, `save_schedule_point`, `delete_schedule_point`, `clear_schedule`, `copy_schedule`); fail-closed per-push `is_admin` evaluation; `test_security_surface.py`. |
 | Coalesced, Digest-Deduplicated Push Subscriptions (`subscriptions.py`) | S | S | S | Keep | All | Verified | Low | Low | 50 ms debounce, 64-sub/connection cap, duplicate `msg_id` teardown, `blake2b` semantic diff ignoring `server_now_utc`. |
 | `WidgetDataController` (`controllers/widget_data.ts`, 488 LOC) | S | A | S | Improve | All | Partial | Med | Med | `subscribeMessage` primary + `callWS` watch-key fallback + clock offset sync; race/boundary guards in `TD-39`; HA `2027.1` `set hass()` check in `TD-12`. |
 | Python → TS WS Type Codegen (`schemas.py` → `ws_types.ts`) | S | S | S | Keep | All | Verified | Low | Low | Stdlib AST parser (`tools/generate_ws_types.py`), zero HA runtime import, CI-verified contract parity. |
@@ -235,13 +251,12 @@
 
 ---
 
-## Top Open Priorities (Post-Wave 5)
+## Top Open Priorities
 
 | Rank | Stack | Priority & Tracking ID | Verified Context & Impact |
 | --- | --- | --- | --- |
-| **1** | **Cross-Stack** | **Full local device settings via `40911`/`40949` tag protocol (`IDEAS.md #36`)** | 2026-12-29 live verification cracked all 27/27 user-facing app parameters (keypad speeds, intensive airflow/duration, cross-vent defaults, standby, buzzer, interval/temp thresholds); next milestone is entity + dashboard configuration parity without vendor cloud. |
-| **2** | **Cross-Stack** | **Local app programs & weekly schedule CRUD parity (`IDEAS.md #37`)** | 2026-12-29 live verification proved local `41126` schedule toggle, `49000..49017` full weekly CRUD, and `41120`/`41121` app-program activation (`interval`, `temperature_program`, `night_ventilation`); next milestone is full schedule management in HA & dashboard. |
-| **3** | **HA Core / Frontend** | **Home Assistant `2027.1` compatibility review (`TD-12`)** | Proactively monitored by `.github/workflows/ha-compat.yml`; verify `set hass()` state model, `ha-skeleton-overlay`, and API deprecations once `2027.1` ships. |
-| **4** | **Cross-Stack** | **Unify Cross-Ventilation Favorites & YAML Presets in server-side HA `Store` (`IDEAS.md #16`)** | Replaces browser-local `localStorage` favorites (up to 5) + YAML-only `presets` with device-synced HA storage, surfaced from the House card's **Cross-ventilation ▾** menu. |
-| **5** | **Backend** | **Verify/prune unverified APK-only AQ sensors & measure startup timings (`TD-05`, `TD-10`, `TD-17`)** | Evaluate removing never-observed `co2_supply_air` (`41012`) & `voc_extract_air` (`41008`) until `-FC`/`O/VOC-AUL` hardware proof arrives; verify `116819` `PRODUCT_ID` on `M-WRG-S`; collect user startup numbers (`TD-05`). |
-| **6** | **Frontend** | **Compile remaining inline bilingual strings & simplify redundant Section Strategy (`meta.ts`, `lazy_wrappers.ts`, `dashboard.py`)** | Moves remaining inline EN/DE strings in `meta.ts` / `lazy_wrappers.ts` / `errors.ts` into `locale/*.json` and evaluates simplifying the YAML-only 9-key Section Strategy. |
+| **1** | **HA Core / Frontend** | **Home Assistant `2027.1` compatibility review (`TD-12`)** | Proactively monitored by `.github/workflows/ha-compat.yml`; verify `set hass()` state model, `ha-skeleton-overlay`, and API deprecations once `2027.1` ships. |
+| **2** | **Cross-Stack** | **Unify Cross-Ventilation Favorites & YAML Presets in server-side HA `Store` (`IDEAS.md #16`)** | Replaces browser-local `localStorage` favorites (up to 5) + YAML-only `presets` with device-synced HA storage, surfaced from the House card's **Cross-ventilation ▾** menu. |
+| **3** | **Protocol / Setup** | **Local unit pairing & Airios `BRDG-02EM23` telemetry / offline clock sync (`IDEAS.md #38`, `#39`)** | Read-only bridge probe verified on 2026-12-30; gateway UTC/DST clock sync directly strengthens 100% cloud-free weekly schedules. |
+| **4** | **Backend** | **Verify/prune unverified APK-only AQ sensors & measure startup timings (`TD-05`, `TD-10`, `TD-17`)** | Evaluate removing never-observed `co2_supply_air` (`41012`) & `voc_extract_air` (`41008`) until `-FC`/`O/VOC-AUL` hardware proof arrives; verify `116819` `PRODUCT_ID` on `M-WRG-S`; collect user startup numbers (`TD-05`). |
+| **5** | **Frontend** | **Compile remaining inline bilingual strings & simplify redundant Section Strategy (`meta.ts`, `lazy_wrappers.ts`, `dashboard.py`)** | Moves remaining inline EN/DE strings in `meta.ts` / `lazy_wrappers.ts` / `errors.ts` into `locale/*.json` and evaluates simplifying the YAML-only 11-key Section Strategy. |

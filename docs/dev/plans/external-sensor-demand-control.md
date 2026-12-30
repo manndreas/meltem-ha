@@ -203,6 +203,6 @@ Make external sensors an opt-in feature of the integration:
   airflow automation?
 - What is the cleanest way to detect manual overrides reliably across
   Home Assistant restarts, write-confirmation windows, and unit time programs
-  (`41106` / [IDEAS.md #37](../IDEAS.md#37-local-app-programs-and-weekly-schedule-parity-41120--41126--490xx))?
+  (`41106` / [ADR-11](../ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save))?
 - How should multi-unit summer night cross ventilation coordinate with
   per-room CO2/humidity demand without conflicting writes?

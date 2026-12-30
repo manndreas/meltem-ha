@@ -87,10 +87,14 @@ no observation backs are marked as mock choices.
 
 | Behavior | Source |
 | --- | --- |
-| A unit answers only its readable register islands (`40000..40022`, `40024..40033`, `40041`, `40050..40051`, `40071`, `40100..40104`, `40109..40110`, `40120`, `40200..40209`, `41000..41034`, `41100..41113`, `42000..42009`). A block read that touches any other register fails as a whole with `0x02`; writes outside those islands, `41120..41124`, and `41132` also return `0x02`. | [Product registers and readable islands](MELTEM.md#product-registers-and-readable-islands); write restriction is a mock choice |
+| A unit answers only its readable register islands (`40000..40022`, `40024..40033`, `40041`, `40050..40051`, `40071`, `40100..40104`, `40109..40110`, `40120`, `40200..40209`, `40901..40902`, `40954`, `41000..41034`, `41100..41113`, `42000..42009`, `49000..49002`, `49011..49017`). A block read touching any unmapped register (including `41125` or the `49003..49010` hole) fails as a whole with `0x02`. | [Product registers and readable islands](MELTEM.md#product-registers-and-readable-islands), [Quick-reference register map](MELTEM.md#quick-reference-register-map) |
+| Register access classes enforce read-only (`40901..40902`, `40954`, `49001..49002` reject FC06 with `0x02`), write-only (`40911`, `40949..40952`, `41132` reject FC03 with `0x02`), read/write (`49000`, `49011..49017`), and cold-`0x05` (`40901..40902` until a tag is selected, `40954` until a tag write commits, and set registers `41120..41124` + `41126` until written in this session). | [MELTEM.md](MELTEM.md#quick-reference-register-map); `reboot` re-locks cold registers while preserving NVM tag values |
+| Persistent device-setting tag protocol (`40911` select → `40901..40902` u32 read; `40949..40952` write → `40954 = 2`): initialized per profile (`11=80, 12=15, 13=20, 14=30, 15=60` defaults matching Slave 3), coupled live to active preset/app-program airflows, rejecting unknown/service/profile-incompatible/`refused_tags` with `0x02` and out-of-range values or non-zero subindex with `0x03`. | [ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync), [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md) |
+| Weekly schedule CRUD (`49000..49002` + `49011..49017`, `49003..49010` unmapped `0x02`): supports `READ = 0`, `EDIT = 1`, `DELETE = 2` (dense auto-compaction), `DELETEALL = 3`, and `ADD = 4` (chronological auto-sort, max 42 slots / 6 per weekday, profile & duplicate validation). | [ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save) |
+| Scheduler sticky latch (`41126` + `41132 = 0` ↔ `41106`): `41126 = 1` activates directly from any mode (including `OFF`) and latches `41106 = 1` (clobbering subsequent normal `41120..41121` commits unless `41126 = 0` is also written, which applies the override and sets `41106 = 2`); `41126 = 3` disarms (`41106 = 3`) and restores prior status. | [ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save), [MELTEM.md](MELTEM.md#live-hardware-acceptance-on-2026-12-30) |
 | The gateway (address `1`) answers only its MAC, clock, uptime, RF statistics, and unit list; other registers, such as `41998..42001`, return `0x02`. Writes to the gateway return `0x02`. | [Gateway registers and function codes](MELTEM.md#gateway-registers-and-function-codes) |
 | An address without a paired unit gets no reply, so its requests time out. | [Discovery and unit list](MELTEM.md#discovery-and-unit-list) |
-| The set registers `41120..41124` answer reads with `0x05` until they are written in the current gateway session; written ones read back. `41132` is never readable. | [Set-register readback](MELTEM.md#set-register-readback-at-4112041124) |
+| The set registers `41120..41124` and `41126` answer reads with `0x05` until they are written in the current gateway session; written ones read back. `41125` and `41132` are never readable. | [Set-register readback](MELTEM.md#set-register-readback-at-4112041124) |
 | During an RF warm-up (`--warmup-seconds`, `reboot`, `warmup`), units answer `41000..41006`, `41009..41011`, and `41016..41021` with `0x05` while other blocks answer. | [Request pacing and block reads](MELTEM.md#request-pacing-and-block-reads), T-8 |
 | Writing `41132 = 0` commits the set registers to the status map `41100..41102` and the airflow `41020..41021`, optionally after `--settle-ms`. | [Operating mode and set registers](MELTEM.md#operating-mode-and-set-registers) |
 | Intensive (`41123 = 3`, `41124 = 227`) keeps running, also after switching off, while both registers still hold `3`/`227` (clearing either ends it on commit); its status reads `3/227/227` by default, or `0/0/0` with `41103..41105 = 3/227/0` when `intensive_status_encoding="0/0"`. An intensive start from the app (`app ADDR intensive`) reads `0/0/0` with `41103..41105 = 3/227/0`. | [Read-only mode status](MELTEM.md#read-only-mode-status-at-4110041102), W-8, [HW-13](HARDWARE_BACKLOG.md#hw-13--temporary-override-status-4110341105); `3/227/227` is a mock choice |
@@ -189,6 +193,26 @@ Fault actions:
   known.
 - `--refuse 1:41019-41020`: the gateway refuses its uptime, so the optional
   uptime read keeps failing and retries with a growing delay.
+- `--refuse-tag 3:58,60,61` (repeatable, format `ADDR:TAG[,TAG...]` with
+  address `1..247` and tag IDs `0..65535`): unit `3` rejects reads and writes
+  for the listed device-setting tags with `0x02` (`Illegal Data Address`) so
+  firmware-dependent unsupported-tag handling can be tested interactively.
+- `--schedule-file FILE`: seeds pre-configured weekly schedules from a JSON
+  object mapping unit address strings (`"2"`..`"16"`) to arrays of switchpoint
+  objects (`{day_of_week, hour, minute, mode, supply_airflow?,
+  extract_airflow?}`), validated against each unit's profile and sorted
+  chronologically on load:
+
+  ```json
+  {
+    "2": [
+      {"day_of_week": 0, "hour": 7, "minute": 30, "mode": "medium"},
+      {"day_of_week": 0, "hour": 22, "minute": 0, "mode": "low"},
+      {"day_of_week": 2, "hour": 18, "minute": 0, "mode": "unbalanced", "supply_airflow": 30, "extract_airflow": 60}
+    ]
+  }
+  ```
+
 - `--settle-ms 3000`: status and airflow change three seconds after each
   command, so pending values and write confirmation can be watched.
 - `--response-delay-ms 300` and `--unit-delay 3:500`: delay every reply, or

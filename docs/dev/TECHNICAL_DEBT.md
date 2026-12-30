@@ -39,14 +39,17 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 
 ## Recommended Next Steps
 
-1. **Productize cloud-free local app parity (`L`, recorded in `IDEAS.md`):**
-   2026-12-29 live tests cracked both the local `40911`/`40949` parameter tag
-   protocol (27/27 user tags via `FC 0x06`/`FC 0x03`, tracked as
-   [IDEAS.md #36](IDEAS.md#36-full-local-device-settings-via-the-4091140949-tag-protocol))
-   and the local app-program & `490xx`/`41126` weekly schedule CRUD protocol
-   (tracked as
-   [IDEAS.md #37](IDEAS.md#37-local-app-programs-and-weekly-schedule-parity-41120--41126--490xx)),
-   resolving the `TD-07` and `TD-17` research blockers for `M-WRG-II`.
+1. **HA Core compatibility & remaining `M-WRG-S` / sensor-unit verification (`S`–`M`):**
+   Cloud-free local app parity (`40911`/`40949` 30-tag allowlist, local app
+   programs, `490xx`/`41126` weekly schedule CRUD, and `System` →
+   `device-config` subview) has shipped and passed live `M-WRG-II` acceptance
+   ([ADR-6](ADRS.md#adr-6-three-tab-dashboard-architecture-and-system-device-config-subview),
+   [ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync),
+   [ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save)).
+   Remaining open work focuses on `TD-12` (Home Assistant `2027.1`
+   compatibility review, proactively monitored by `.github/workflows/ha-compat.yml`),
+   `TD-05` (startup timings when user measurements are available), and
+   `M-WRG-S` / sensor-unit hardware checks (`TD-07`, `TD-10`, `TD-17`).
 2. **Cross-repo alignment execution (all 5 waves completed on `meltem-ha`):**
    All 18 `meltem-ha` work packages across Waves 1–5 (`#129`–`#154`, retiring
    `TD-30`–`TD-47`) have shipped to `main`, including the zero-`Any` canonical
@@ -56,10 +59,6 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
    [plans/cross-repo-alignment-2026-12.md](plans/cross-repo-alignment-2026-12.md)
    remains in place only for Section 5's `kraut-control` handoff brief until
    the sibling repo completes Waves K1–K3.
-3. **HA Core compatibility & lower-priority hygiene (`S`–`M`):** `TD-12` (Home
-   Assistant `2027.1` frontend/API compatibility review once `2027.1` ships;
-   proactively monitored by `.github/workflows/ha-compat.yml`) and `TD-05`
-   (startup timings when user measurements are available).
 
 ---
 
@@ -70,11 +69,11 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | ID | Area | Item | Effort | Risk | Notes |
 | --- | --- | --- | --- | --- | --- |
 | [`TD-05`](#td-05--slow-initialization-on-a-medium-sized-installation) | Runtime / Startup | Investigate slow initialization on medium-sized installations | `S` | Low | ex `TODO-27`; needs user timings; kraut-control `TD-44` |
-| [`TD-07`](#td-07--learn-more-about-the-gateway-and-unit-settings-schedules-etc--reverse-engineering-status) | Protocol / RE | Reverse-engineering status for gateway & unit settings (schedules etc.) | `S` | Low | ex `TODO-32`; `M-WRG-II` local `409xx` & `490xx` solved 2026-12-29 → `IDEAS.md #36`/`#37`; only `M-WRG-S` remains |
-| [`TD-09`](#td-09--shortcut-configuration-in-the-shadow-ranges-511xx--520xx) | Protocol / RE | Shortcut configuration in shadow ranges `511xx` / `520xx` | `S` | Low | ex `TODO-1`; unit shortcut params `42..47` now readable/writable via `40911`/`40949` (`#36`) |
+| [`TD-07`](#td-07--learn-more-about-the-gateway-and-unit-settings-schedules-etc--reverse-engineering-status) | Protocol / RE | Reverse-engineering status for gateway & unit settings (schedules etc.) | `S` | Low | ex `TODO-32`; `M-WRG-II` local `409xx` & `490xx` shipped (`ADR-10`/`ADR-11`); only `M-WRG-S` remains |
+| [`TD-09`](#td-09--shortcut-configuration-in-the-shadow-ranges-511xx--520xx) | Protocol / RE | Shortcut configuration in shadow ranges `511xx` / `520xx` | `S` | Low | ex `TODO-1`; unit shortcut params `42..47` shipped via `40911`/`40949` (`ADR-10`) |
 | [`TD-10`](#td-10--decode-product_id) | Protocol / Discovery | Verify `116819` / decode unknown `40002 PRODUCT_ID` values | `S` | Low | ex `TODO-2`; needs `M-WRG-S` hardware data |
 | [`TD-12`](#td-12--home-assistant-20271-compatibility-review-frontend-state-model--skeleton-overlay) | HA Core / Frontend | Home Assistant `2027.1` review (`set hass()` state model, `ha-skeleton-overlay`, API deprecations) | `S`–`M` | Low–Medium | kraut-control `TD-40` counterpart |
-| [`TD-17`](#td-17--side-by-side-functional-review-against-the-official-meltem-app) | Review / Protocol | Side-by-side functional review against the official Meltem app (every app function ↔ registers ↔ HA state ↔ cards) | `S` | Low | `M-WRG-II` matrix completed 2026-12-29; gaps promoted to `IDEAS.md #36`/`#37`; only sensor-mode (`AUTO`/`CO2`/`RH`) units remain |
+| [`TD-17`](#td-17--side-by-side-functional-review-against-the-official-meltem-app) | Review / Protocol | Side-by-side functional review against the official Meltem app (every app function ↔ registers ↔ HA state ↔ cards) | `S` | Low | `M-WRG-II` matrix completed & app parity shipped (`ADR-10`/`ADR-11`); only sensor-mode (`AUTO`/`CO2`/`RH`) units remain |
 
 ### UX Defects (`UX`)
 
@@ -328,10 +327,10 @@ Next step:
 
 ### TD-17 — Side-by-side functional review against the official Meltem app
 
-- **Priority:** low · **Effort:** `S` (remaining: sensor-equipped units only) · **Risk:** Low · **Status:** `M-WRG-II` matrix completed on 2026-12-29; full app-parity feature gaps promoted to [IDEAS.md #36](IDEAS.md#36-full-local-device-settings-via-the-4091140949-tag-protocol) and [IDEAS.md #37](IDEAS.md#37-local-app-programs-and-weekly-schedule-parity-41120--41126--490xx)
+- **Priority:** low · **Effort:** `S` (remaining: sensor-equipped units only) · **Risk:** Low · **Status:** `M-WRG-II` matrix completed on 2026-12-29 and full cloud-free app parity shipped ([ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync), [ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save))
 - **Evidence:** [HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md), [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md), [MELTEM.md](MELTEM.md), [docs/dev/measurements/2026-12-29/](measurements/2026-12-29/td11-app-programs-watch.txt)
 
-Completed on 2026-12-29 (`M-WRG-II`, `ii_plain` units):
+Completed on 2026-12-29 / 2026-12-30 (`M-WRG-II`, `ii_plain` units):
 
 1. **Modes & directional shortcuts:** Standby, LOW/MED/HIGH, manual, unbalanced,
    and `200+n` extract/supply shortcuts verified (`HW-3`, `HW-12`, `HW-16`).
@@ -339,11 +338,12 @@ Completed on 2026-12-29 (`M-WRG-II`, `ii_plain` units):
    all verified and `TD-16` root cause proven (`HW-1`, `HW-13`).
 3. **App programs & weekly schedules:** Interval (`3/231`), Temperature
    (`2/224`), Summer-Night (`3/226`), `41106` scheduler state, local `41126`
-   toggle, and full local `490xx` schedule CRUD (`READ/ADD/EDIT/DELETE`)
-   verified (`TD-11`, `IDEAS.md #37`).
-4. **Device settings:** all 27/27 user-facing app tags verified locally via
-   `40911`/`40901..40902`/`40949..40952`/`40954` with physical write proof
-   (`IDEAS.md #36`). No filter-reset button exists in the app.
+   toggle & sticky-latch clearing, and full local `490xx` schedule CRUD
+   (`READ/ADD/EDIT/DELETE/DELETEALL`) verified and shipped ([ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save)).
+4. **Device settings:** all 27/27 user-facing app tags plus 3 Summer-Night tags
+   verified locally via `40911`/`40901..40902`/`40949..40952`/`40954` and
+   shipped ([ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync)).
+   No filter-reset button exists in the app.
 5. **Link failure (`H-14` / `HW-14`):** exact 30-min (`1800 s`) `40101`
    threshold confirmed matching the app's offline error to the second.
 6. **Remaining open matrix cell:** sensor-equipped units (`AUTO`/`CO2`/`RH`

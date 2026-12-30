@@ -120,13 +120,16 @@ from tools._mock_model import (
     IntensiveStatusEncoding,
     MockGatewayModel,
     RegisterMapError,
+    ScheduleFileError,
     load_register_map,
+    load_schedule_file,
     parse_register_range,
     unit_default_tags,
     unit_registers,
     word_swapped_float,
     word_swapped_u32,
 )
+from tools.mock_gateway import build_gateway, parse_args, parse_refused_tags
 
 _WALL_CLOCK = 1_800_000_000.0
 _MAX = profile_max_airflow("ii_fc_voc")
@@ -2091,4 +2094,155 @@ def test_set_schedule_seeds_sorted_switchpoints_and_validates() -> None:
                 ScheduleSwitchPoint(slot=0, day_of_week=0, hour=8, minute=0, mode="low"),
                 ScheduleSwitchPoint(slot=0, day_of_week=0, hour=8, minute=0, mode="high"),
             ),
+        )
+
+
+def test_parse_refused_tags_and_cli_refuse_tag_flag() -> None:
+    assert parse_refused_tags("4:58") == (4, (58,))
+    assert parse_refused_tags("4:58,60,61") == (4, (58, 60, 61))
+    assert parse_refused_tags("247:0,65535") == (247, (0, 65535))
+
+    for bad in (
+        "",
+        "4",
+        "4:",
+        ":58",
+        "0:58",
+        "248:58",
+        "-1:58",
+        "+4:58",
+        "4:58,",
+        "4:,58",
+        "4:58,,60",
+        "4:65536",
+        "4:-1",
+        "4:abc",
+    ):
+        with pytest.raises(SystemExit):
+            parse_args(["--refuse-tag", bad])
+
+    args = parse_args(
+        [
+            "--units",
+            "2:ii_fc,4:ii_plain",
+            "--refuse-tag",
+            "4:58,60",
+            "--refuse-tag",
+            "4:61",
+        ]
+    )
+    gateway = build_gateway(args)
+    assert gateway.model.refused_tags(4) == frozenset({58, 60, 61})
+    assert gateway.model.refused_tags(2) == frozenset()
+
+    # Runtime 0x02 refusal on refused tags while non-refused tags keep answering.
+    for tag_id in (58, 60, 61):
+        assert gateway.model.write(4, REGISTER_TAG_READ_SELECTOR, tag_id) == ILLEGAL_DATA_ADDRESS
+    assert _read_tag(gateway.model, 4, 13) == 20
+    assert _read_tag(gateway.model, 2, 60) == 10
+
+    # Gateway address 1 or unconfigured unit address fails cleanly in build_gateway.
+    with pytest.raises(ValueError, match="not the gateway"):
+        build_gateway(parse_args(["--units", "2:ii_plain", "--refuse-tag", "1:13"]))
+    with pytest.raises(ValueError, match="no unit 9 is configured"):
+        build_gateway(parse_args(["--units", "2:ii_plain", "--refuse-tag", "9:13"]))
+
+
+def test_load_schedule_file_and_cli_schedule_file_flag(tmp_path: Path) -> None:
+    schedule_path = tmp_path / "schedules.json"
+    schedule_path.write_text(
+        json.dumps(
+            {
+                "2": [
+                    {"day_of_week": 4, "hour": 22, "minute": 0, "mode": "low"},
+                    {
+                        "day_of_week": 0,
+                        "hour": 7,
+                        "minute": 30,
+                        "mode": "unbalanced",
+                        "supply_airflow": 30,
+                        "extract_airflow": 50,
+                    },
+                    {
+                        "day_of_week": 2,
+                        "hour": 12,
+                        "minute": 0,
+                        "mode": "manual",
+                        "supply_airflow": 40,
+                    },
+                ],
+                "3": [{"day_of_week": 1, "hour": 8, "minute": 0, "mode": "humidity_control"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    loaded = load_schedule_file(schedule_path)
+    assert set(loaded) == {2, 3}
+    assert len(loaded[2]) == 3
+
+    gateway = build_gateway(
+        parse_args(["--units", "2:ii_plain,3:ii_f", "--schedule-file", str(schedule_path)])
+    )
+    points_2 = gateway.model.schedule_points(2)
+    assert [(pt.slot, pt.day_of_week, pt.hour, pt.minute, pt.mode) for pt in points_2] == [
+        (0, 0, 7, 30, "unbalanced"),
+        (1, 2, 12, 0, "manual"),
+        (2, 4, 22, 0, "low"),
+    ]
+    assert (points_2[0].supply_airflow, points_2[0].extract_airflow) == (30, 50)
+    assert points_2[1].supply_airflow == 40
+
+    # Runtime Modbus 49000 READ returns the seeded, sorted switchpoints and empty sentinel.
+    assert gateway.model.write(2, REGISTER_SCHEDULE_SLOT, 0) is None
+    assert gateway.model.write(2, REGISTER_SCHEDULE_COMMAND, SCHEDULE_COMMAND_READ) is None
+    assert _read_words(gateway.model, 2, REGISTER_SCHEDULE_COMMAND, 3) == [0, 3, 0]
+    assert _read_words(gateway.model, 2, REGISTER_SCHEDULE_SLOT, 7) == [
+        0,
+        0,
+        7,
+        30,
+        MODE_UNBALANCED,
+        203,
+        205,
+    ]
+    assert gateway.model.write(2, REGISTER_SCHEDULE_SLOT, 3) is None
+    assert gateway.model.write(2, REGISTER_SCHEDULE_COMMAND, SCHEDULE_COMMAND_READ) is None
+    assert _read_words(gateway.model, 2, REGISTER_SCHEDULE_COMMAND, 3) == [0, 3, 1]
+
+    # Validation errors on bad schedule files.
+    with pytest.raises(ScheduleFileError, match="cannot read schedule file"):
+        load_schedule_file(tmp_path / "missing.json")
+
+    for idx, payload in enumerate(
+        (
+            "[]",
+            '{"not-a-num": []}',
+            '{"1": []}',
+            '{"2": "not-a-list"}',
+            '{"2": ["not-an-object"]}',
+            '{"2": [{"day_of_week": 0, "hour": 8, "minute": 0, "mode": "low", "extra": 1}]}',
+            '{"2": [{"day_of_week": 7, "hour": 8, "minute": 0, "mode": "low"}]}',
+            '{"2": [{"day_of_week": true, "hour": 8, "minute": 0, "mode": "low"}]}',
+            '{"2": [{"day_of_week": 0, "hour": 24, "minute": 0, "mode": "low"}]}',
+            '{"2": [{"day_of_week": 0, "hour": 8, "minute": 60, "mode": "low"}]}',
+            '{"2": [{"day_of_week": 0, "hour": 8, "minute": 0, "mode": ""}]}',
+            '{"2": [{"day_of_week": 0, "hour": 8, "minute": 0, "mode": "manual", "supply_airflow": "40"}]}',
+            '{"2": [{"day_of_week": 0, "hour": 8, "minute": 0, "mode": "unbalanced", "extract_airflow": true}]}',
+        )
+    ):
+        bad_path = tmp_path / f"bad_{idx}.json"
+        bad_path.write_text(payload, encoding="utf-8")
+        with pytest.raises(ScheduleFileError):
+            load_schedule_file(bad_path)
+
+    # Profile mismatch on schedule seed fails cleanly during build_gateway.
+    incompatible_path = tmp_path / "incompatible.json"
+    incompatible_path.write_text(
+        json.dumps({"2": [{"day_of_week": 0, "hour": 8, "minute": 0, "mode": "co2_control"}]}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="not supported on profile"):
+        build_gateway(
+            parse_args(["--units", "2:ii_plain", "--schedule-file", str(incompatible_path)])
         )

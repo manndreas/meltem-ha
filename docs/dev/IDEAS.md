@@ -40,8 +40,6 @@ and exploratory concepts.
 
 | Prio | ID | Area | Topic | Effort | Risk | Depends on / Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| **P1** | **#36** | Protocol / Config | Full local device settings via `40911`/`40949` tag protocol (27 user tags: intensive flow/duration, keypad LOW/MED/HIGH & key 4, cross-air, standby, buzzer, interval/temp params, 2-sensor VOC; all configurable via HA entities + collapsible dashboard sections) | `L` | `Medium` | hardware-proven 2026-12-29 (`fw 2326` & `2584`); cloud-free app parity; strict user-tag allowlist; feeds `#5` (`ADR-6`) |
-| **P2** | **#37** | Protocol / Schedule | Local app programs (`3/231` Interval, `2/224` Temp, `3/226` Summer-Night) & full weekly schedule CRUD (`41126` toggle + `49000..49017` `READ/ADD/EDIT/DELETE`) with HA entities + dashboard UI | `L` | `Medium` | hardware-proven 2026-12-29 on `M-WRG-II`; builds on `TD-11`; feeds `#5` (`ADR-6`) |
 | **P2** | **#16** | House / Cross-vent | Cross-ventilation favorites: HA server-side `Store` sync across devices + YAML preset unification *(Stage 1 browser-local dropdown shipped)* | `M` | `Low`–`Medium` | Stage 1 shipped in Material 3 redesign; Stage 2 open; links `#10` (4) |
 | **P2** | **#35** | Safety / Fire | Smoke detector coupling: a bound HA smoke/heat detector switches all units off (latched, with notification) | `S`–`M` | `Medium` | proposal 2026-12-28; hardware input `O/EGG-AUS` exists but is optional and not Modbus-visible; links `#10` (fireplace guard); kraut-control `#66` |
 | **P3** | **#20** | Frontend / HA fit | Tile card features: quick controls (presets, airflow) inside HA's native tile card | `M` | `Low` | proposal 2026-12-28; deferred post-`TD-12`; `<mv-airflow-slider>` kept decoupled in M3 redesign |
@@ -52,9 +50,8 @@ and exploratory concepts.
 | **P3** | **#29** | Docs | User documentation website (e.g. MkDocs Material on GitHub Pages, bilingual, search) built from `docs/` | `M` | `Low` | cross-repo; kraut-control `#65` |
 | **P3** | **#32** | Energy / Reports | Heating cost savings in € (recovered heat × heating price, heat pump COP, minus fan power from `#12`) plus a monthly/annual ventilation report | `S`–`M` | `Low` | builds on `heat_recovery_energy`; net savings need `#12` |
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
-| **P3** | **#5** | Dashboard / UX | Dedicated "Settings" dashboard view for dashboard and device settings | `M` | `Low`–`Medium` | ex `TODO-12`; [ADR-6](ADRS.md#adr-6-three-tab-and-two-subview-dashboard-architecture-and-deferred-settings-view): deferred until 2–3 dashboard-editable features ship |
 | **P3** | **#38** | Protocol / Setup | Local unit pairing & unbinding via gateway Modbus registers (`430xx`/`43399`/`43900` on Airios `BRDG-02EM23` slave `1`) for 100% cloud-free commissioning | `M`–`L` | `High` | Phases 1 & 2 verified live 2026-12-30 (`43000..43003`, `43006`, `43900..43933` open; Meltem OEM `0x006B`; `43004`/`43005`/`43399` W-only `0x02`); next: passive app bind/unbind trace |
-| **P3** | **#39** | Protocol / Diagnostics | Airios `BRDG-02EM23` telemetry & offline clock sync: gateway RF duty-cycle load (`42100..42105`), node RSSI (`40109`), UTC/DST clock (`41015..41022`), build dates (`40009`), `51xxx` status words, fault/RF stats (`40120..40131`, `40300..40307`), and accessory-intercept binding | `M` | `Low`–`Medium` | live-verified read-only 2026-12-30 on `M-WRG-GW` (`RF_LOAD 0.78%`, RSSI `-43..-70 dBm`, UTC/DST clock, OEM `0x006B`); clock sync directly strengthens cloud-free `#37` schedules |
+| **P3** | **#39** | Protocol / Diagnostics | Airios `BRDG-02EM23` telemetry & offline clock sync: gateway RF duty-cycle load (`42100..42105`), node RSSI (`40109`), UTC/DST clock (`41015..41022`), build dates (`40009`), `51xxx` status words, fault/RF stats (`40120..40131`, `40300..40307`), and accessory-intercept binding | `M` | `Low`–`Medium` | live-verified read-only 2026-12-30 on `M-WRG-GW` (`RF_LOAD 0.78%`, RSSI `-43..-70 dBm`, UTC/DST clock, OEM `0x006B`); clock sync directly strengthens cloud-free on-device weekly schedules ([ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save)) |
 | **P4** | **#40** | Gateway / Control | Gateway soft reboot & reset evaluation (`41107`: `12345` soft reset vs. `56789` factory reset) | `S` | `Medium`–`High` | sourced from `pyairios` (`BRDG-02EM23`); evaluate admin-only Soft-Reset button/service while deciding whether Factory Reset stays blocked |
 | **P4** | **#41** | Gateway / Diagnostics | Read-only gateway cloud-binding & credential inspection (`41030..41098` on slave `1`) | `S` | `Medium`–`High` | evaluate opt-in admin-only read-only status or backup before a reset, with strict zero-leak guardrails (never in logs, entities, or diagnostics) |
 | **P4** | **#1** | Diagnostics | Raw register diagnostics (`async_read_raw()`) | `S`–`M` | `Medium` | ex `TODO-5`; must exclude gateway `41030..41098` |
@@ -114,63 +111,6 @@ and exploratory concepts.
     [plans/external-sensor-demand-control.md](plans/external-sensor-demand-control.md).
   - Decide whether to start with Home Assistant Blueprints, read-only external
     sensor linking, or an opt-in built-in demand controller.
-
-### 5. Dedicated "Settings" dashboard view for dashboard and device settings
-
-- **Priority:** `P3` · **Effort:** `M` · **Risk:** `Low`–`Medium` · **Status:** deferred ([ADR-6](ADRS.md#adr-6-three-tab-and-two-subview-dashboard-architecture-and-deferred-settings-view), 2026-12-28; re-evaluate once 2–3 concrete dashboard-editable features ship) *(formerly `TODO-12`)*
-- **Finding:**
-  - Settings are spread over four places today:
-    1. **Integration options flow** (`options_flow.py`): only
-       `show_sidebar_dashboard` and `max_requests_per_second` (gateway request
-       rate, see `docs/dev/DEVELOPER.md` for the stability measurements).
-    2. **Subentries / reconfigure** for connection, units, and names.
-    3. **Per-room detail subviews** (`_room_detail_sections()` in
-       `frontend/dashboard.py`): the `meltem-unit-settings-card` with humidity
-       and CO2 control curves and the opt-in 230 V external input, written as a
-       batched Save/Discard to avoid a Modbus write flood.
-    4. **Config-category entities** (`number.py`, `EntityCategory.CONFIG`) in
-       the HA device page.
-  - The generated dashboard has the views Overview, Climate (or History),
-    System, the cross-ventilation subview, and one subview per room
-    (`_overview_view`, `_climate_view`, `_maintenance_view`, `_room_subview`).
-    System combines filter maintenance, system health, and the 24 h logbook.
-  - Open work that would add more settings: full local device settings (`#36`),
-    local app programs and weekly schedule parity (`#37`), external-sensor
-    demand control (`#3`), and raw register diagnostics (`#1`). Note that `#36`
-    and `#37` together satisfy the `ADR-6` re-evaluation trigger once they ship.
-- **User idea:** a new dashboard tab for (yet to be defined) dashboard and
-  device settings.
-- **UX review verdict ([ADR-6](ADRS.md#adr-6-three-tab-and-two-subview-dashboard-architecture-and-deferred-settings-view), 2026-12-28 — deferred):**
-  - Keep the 3-tab (`Overview`, `Climate` / `History`, `System`) + 2-subview
-    (`Cross-ventilation`, `Room`) macro-architecture
-    ([ADR-6](ADRS.md#adr-6-three-tab-and-two-subview-dashboard-architecture-and-deferred-settings-view),
-    [UI_STYLE_GUIDE.md](UI_STYLE_GUIDE.md)).
-  - Integration options (`show_sidebar_dashboard`, `max_requests_per_second`,
-    gateway/unit setup, rescans) stay in native HA flows; per-room control
-    curves (`meltem-unit-settings-card`) remain next to live room telemetry and
-    24 h history; base-unit installs would otherwise see an empty tab, and a
-    4th top-level tab hurts `360 px` mobile tab ergonomics.
-  - **Re-evaluation triggers** (revisit as a subview under `System`, not a 4th
-    top-level tab): only once at least **2–3 concrete dashboard-editable
-    features** ship — (a) server-side presets/favorites/away editor (`#16`
-    Stage 2, `#23`), (b) safety guards & external sensor bindings (`#10`
-    fireplace guard, `#35` smoke detector coupling, `#3` external demand
-    control), (c) editable weekly schedules (`TD-07`), or (d) heating-cost
-    inputs (`#32`; DIN 1946-6 building-physics options already live in the
-    integration options flow).
-- **Assessment (score `C+` as a free-form tab, `B` as a thin composed view):**
-  - *Pros:* one findable place instead of four; room views stay calm (curves are
-    collapsed by default for that reason); a natural home for future per-unit
-    settings; an admin-only surface can carry warnings for risky options.
-  - *Cons:* a tab without a concrete settings list is premature; duplicating the
-    options flow creates two write paths for `show_sidebar_dashboard` and
-    `max_requests_per_second`, and the request rate can overload the 868.3 MHz
-    gateway; per-room curves would move away from the live room context; a
-    dashboard strategy view has no storage of its own, so "dashboard
-    preferences" would need integration options or per-browser `localStorage`.
-  - kraut-control keeps hardware wiring in native HA flows (see kraut-control
-    `ADRS.md`) and shows only a read-only overview in its Settings Hub
-    (`IDEAS.md #40`).
 
 ### 9. Floor/zone awareness for cross-ventilation (general question)
 
@@ -290,8 +230,8 @@ and exploratory concepts.
      (north) units for supply during hot days; needs unit metadata that most
      users will not maintain.
   9. **Sleep / quiet scenes** (score `B`): cap airflow in bedrooms at night to
-     limit noise; overlaps with app time programs
-     (see [#37](#37-local-app-programs-and-weekly-schedule-parity-41120--41126--490xx)).
+     limit noise; overlaps with on-device weekly schedules
+     ([ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save)).
   10. **Demand-driven roles from CO2/humidity** (score `B-`): rooms with the
       highest CO2 get supply, wet rooms with a humidity spike get extract,
       automatically and temporarily; complex and overlaps `#3`.
@@ -808,85 +748,9 @@ and exploratory concepts.
   - Also offer it as an automation blueprint first, before a built-in option?
   - Per floor/zone (`#9`) or always the whole dwelling?
 
-### 36. Full local device settings via the `40911`/`40949` tag protocol
-
-- **Priority:** `P1` · **Effort:** `L` · **Risk:** `Medium` (NVM writes on unit, shared tag selector bus pacing) · **Status:** open (hardware-proven 2026-12-29 on `M-WRG-II` `fw 2326` & `2584`; user priority: full cloud-free app parity, all configurable via HA entities + clear dashboard UI)
-- **Protocol evidence (2026-12-29):**
-  - Standard `FC 0x06` + `FC 0x03` (no `FC 0x10`, no cloud) reads all **27/27**
-    user-facing Meltem app parameters via `40911 = <tag>` → `40901..40902`
-    (32-bit low-word-first; settled in `< 250 ms` across all 6 units including
-    previously cold `0x05` units) and persists changes via four `FC 0x06`
-    writes `40949..40952 = [tag, 0, val_lo, val_hi]` → status `40954 == 2` +
-    readback verification. Physically verified on tag `12` (intensive run-on
-    duration) and tag `13` (keypad LOW airflow). See
-    [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md) and
-    [tags-409xx-w9-hw1-programs.txt](measurements/2026-12-29/tags-409xx-w9-hw1-programs.txt).
-- **Idea (Option B — complete user-setting parity):**
-  - Expose every safe user-facing setting as a dedicated `EntityCategory.CONFIG`
-    entity (`number` / `switch`) per unit (profile-gated where needed, e.g.
-    `M-WRG-II` key 4 and 2-sensor VOC/CO2 only on matching profiles):
-    - **Intensive:** airflow (`11`), run-on duration (`12`)
-    - **Keypad presets:** `LOW` (`13`), `MED` (`14`), `HIGH` (`15`), plus key 4
-      extract/supply (`44`, `45` on `M-WRG-II`)
-    - **Cross-ventilation defaults:** supply-only supply/extract (`43`, `42`),
-      extract-only supply/extract (`47`, `46`)
-    - **Standby & acoustics:** standby pause (`7`), sample time (`8`), sample
-      airflow (`9`), close flaps (`10`), filter buzzer (`76`)
-    - **App program parameters:** interval operating/pause airflow (`66`, `67`)
-      and operating/pause time (`68`, `69`); temperature program airflow (`65`)
-      and min/max supply temperature (`81`, `82`, raw `°C × 2`)
-    - **Two-sensor VOC/CO2 (VOC profile only):** enable (`151`), VOC threshold
-      (`152`), min supply airflow (`153`), delay (`154`)
-  - **Dashboard UX:** organize all settings cleanly in collapsible sections on
-    the unit settings card (with batched Save/Discard to avoid Modbus write
-    bursts) and show the actual configured `m³/h` values on the Room Card's
-    `LOW`/`MED`/`HIGH`/`Intensive` buttons (plus configured duration for
-    intensive).
-- **Guardrails & architecture:**
-  - **Strict compile-time allowlist** of verified user-facing tags ONLY — never
-    expose or write service, calibration, frost-tuning, boot, RF-disable, or
-    factory-reset tags (`APK_ANALYSIS.md`).
-  - **Bus-friendly refresh:** serialize all `40911`/`40901`/`40949` accesses
-    under the gateway lock; read tags once on startup (low-priority background
-    pass) and on-demand after writes (or infrequent hourly refresh) so normal
-    polling is never slowed down and app-selector contention is avoided.
-  - Because `M-WRG-S` tag behavior is not yet hardware-checked, gate/gracefully
-    skip tags that return `0x02`/`0x05` on older firmware.
-- **Design prerequisite:** write a focused design plan under `docs/dev/plans/`
-  before implementation (entity matrix, profile gating, bus budget, collapsible
-  `meltem-unit-settings-card` layout, and mock-gateway tag emulation).
-
-### 37. Local app programs and weekly schedule parity (`41120` / `41126` / `490xx`)
-
-- **Priority:** `P2` · **Effort:** `L` · **Risk:** `Medium` (unit schedule NVM writes, weekday/index handling) · **Status:** open (hardware-proven 2026-12-29 on `M-WRG-II` `fw 2326`; builds on `TD-11` read-only decode; user priority: full app parity via HA entities + dashboard UI)
-- **Protocol evidence (2026-12-29):**
-  - **App programs start/stop locally** via `41120/41121 + 41132 = 0`:
-    Interval (`3/231`), Temperature (`2/224`), and even Summer-Night (`3/226`,
-    which has no button in the official app!).
-  - **Weekly schedule enable/disable locally** via `41126 = 1` (enable) /
-    `41126 = 3` (disable) + `41132 = 0`, reflected immediately in `41106`
-    (`0` = none, `1` = active, `3` = stored/inactive).
-  - **Full weekly schedule CRUD locally** via `FC 0x06` + `FC 0x03` on
-    `49011..49017` (`[idx, dayOfWeek(0=Mon..6=Sun), hour, minute, mode, sub1,
-    sub2]`) + `49000` (`READ = 0`, `EDIT = 1`, `DELETE = 2`, `DELETEALL = 3`,
-    `ADD = 4`), confirmed by `49001 == 3` (finished) and `49002 == 0` (OK; `1`
-    on empty slot). Raw trace:
-    [schedule-490xx-crud-slave3.txt](measurements/2026-12-29/schedule-490xx-crud-slave3.txt).
-- **Idea:**
-  - Allow starting/stopping Interval, Temperature, and Summer-Night programs
-    through HA entities/services (building on the `TD-11` read-only decode).
-  - Expose a `switch` entity per unit to enable/disable the stored weekly
-    schedule (`41126 = 1/3` ↔ `41106`).
-  - Expose schedule inspection and full CRUD (`READ`/`ADD`/`EDIT`/`DELETE`, up
-    to 42 points / 6 per day) via HA services + WebSocket API + a clean
-    dashboard schedule editor (using `#36` / `#5` settings architecture).
-- **Design prerequisite:** write a focused design plan under `docs/dev/plans/`
-  covering slot compaction/indexing semantics on `DELETE`, concurrent app edits,
-  weekday boundaries, bus budget, and mock-gateway schedule emulation.
-
 ### 38. Local unit pairing and unbinding via gateway Modbus registers (`430xx` / `43399` / `43900`)
 
-- **Priority:** `P3` · **Effort:** `M`–`L` · **Risk:** `High` (gateway RF binding table & slave slot mutations) · **Status:** open (Phase-1 OEM research completed 2026-12-30; final remaining Meltem app capability after `#36` + `#37`)
+- **Priority:** `P3` · **Effort:** `M`–`L` · **Risk:** `High` (gateway RF binding table & slave slot mutations) · **Status:** open (Phase-1 OEM research completed 2026-12-30; final remaining Meltem app capability after persistent settings & weekly schedules shipped per [ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync) / [ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save))
 - **Phase-1 OEM Research Findings (`scabrero/pyairios` `BRDG-02EM23` vs. `APK_ANALYSIS.md`, 2026-12-30):**
   - The Meltem `M-WRG-GW` gateway is hardware-identical to the OEM Airios
     `BRDG-02EM23` Ethernet RF bridge
@@ -1008,7 +872,9 @@ and exploratory concepts.
      - `41015..41016` (`U32`, R/W `UTC_TIME`), `41017..41018` (`U32`, R
        `LOCAL_TIME`), `41021` (`DAYLIGHT_SAVING_TYPE`), `41022`
        (`TIMEZONE_OFFSET`). Highly relevant for 100% cloud-free installations
-       running on-device weekly schedules (`#37`) if the gateway has no internet
+       running on-device weekly schedules
+       ([ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save))
+       if the gateway has no internet
        NTP/cloud time source.
   6. **Accessory intercept binding (`M-WRG-FT` / `FSF` / `FSC`):** `pyairios`
      documents `BindingMode.INCOMING_ON_EXISTING_NODE` (`0x0014`) to intercept
@@ -1030,7 +896,7 @@ and exploratory concepts.
     but are cold/unpopulated until indexed (`40120 = 255`).
 - **Next step:** Prioritize the highest-value zero-write diagnostics first
   (`42100..42105` RF duty cycle, `40109` per-unit RSSI, gateway clock/DST
-  readout & offline time sync for `#37`).
+  readout & offline time sync for on-device weekly schedules).
 
 ### 40. Gateway reboot & reset evaluation (`41107`)
 

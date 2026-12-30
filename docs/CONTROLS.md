@@ -7,13 +7,18 @@ airflow operation stays immediate while gateway wiring and unit configuration
 remain safe:
 
 - **Dashboard cards & device entities (immediate):** Adjust directional or
-  linked airflow, quick modes, sensor control, intensive ventilation, and
+  linked airflow, quick modes, operating modes & local app programs, intensive
+  ventilation, weekly time program (`switch.<unit>_time_program`), and
   cross-ventilation directly on the built-in **Meltem** dashboard or each
   unit's Home Assistant device page.
 - **Unit configuration entities (`EntityCategory.CONFIG`, admin-only for
-  interactive users):** Edit humidity and CO₂ sensor-control curves (and opt-in
-  230 V external-input parameters once enabled) via `meltem-unit-settings-card`
-  or the unit device page; writes commit directly to the unit with readback.
+  interactive users):** Edit persistent device settings (keypad presets,
+  intensive airflow & duration, app program parameters, hardware
+  cross-ventilation defaults, standby & acoustics, humidity/CO₂/2-sensor VOC
+  curves, and opt-in 230 V external-input parameters once enabled) and
+  on-device weekly schedules via `meltem-unit-settings-card`,
+  `meltem-schedule-card`, **System → Device Settings & Schedules**, or the unit
+  device page; writes commit directly to the unit with readback.
 - **Integration options (*Settings → Devices & services → Meltem Modbus →
   Configure*):** Tune the shared Modbus request rate, sidebar dashboard
   visibility, DIN 1946-6 building physics, and filter inspection reminders live
@@ -26,8 +31,10 @@ remain safe:
 | Topic / Setting | Where to change it | Scope | Takes effect |
 | --- | --- | --- | --- |
 | **Room airflow & fan linking** (`Supply air`, `Extract air`, `Link supply and extract air`, custom balanced/split targets) | **Room** card (`meltem-room-card`), **House** card (`meltem-house-control-card` **Custom** / **All off**), unit device page, or `meltem_ventilation.set_airflow` | Unit / All units | Immediate (single Modbus commit per unit; link switch is local HA state) |
-| **Quick modes, sensor control & intensive override** (`Low` / `Medium` / `High`, `Humidity` / `CO₂` / `Auto`, `Intensive ventilation`) | **Room** card (header mode dropdown & pills), **House** card (**Preset ▾** & **Intensive**), or unit device page | Unit / All units | Immediate Modbus write |
+| **Quick modes, operating modes, app programs & intensive override** (`Low` / `Medium` / `High`, `Interval` / `Temperature program` / `Night ventilation`, `Humidity` / `CO₂` / `Auto`, `Intensive ventilation`) | **Room** card (header mode dropdown & pills), **House** card (**Preset ▾** & **Intensive**), or unit device page | Unit / All units | Immediate Modbus write |
+| **Weekly time program (on-device schedule)** (`switch.<unit>_time_program` toggle + up to 42 weekly switchpoints / 6 per day) | **Room** card header schedule chip, **Weekly schedule** card (`meltem-schedule-card`), **System → Device Settings & Schedules**, unit device page, or `get_schedule` / `set_schedule_point` / `delete_schedule_point` / `clear_schedule` / `copy_schedule` | Unit / Multiple units | Toggle is immediate household control; schedule edits are admin-only and persisted in unit NVM |
 | **Multi-room cross-ventilation & favorites** (Supply / Unchanged / Extract roles, auto-balance, local browser favorites) | **Cross-ventilation** subview (`meltem-cross-ventilation-card`), **House** card **Cross-ventilation ▾** menu, or `meltem_ventilation.set_cross_ventilation` | Multiple units | Immediate sequential Modbus writes (favorites stored per browser) |
+| **Persistent device settings** (20–30 profile-gated parameters: keypad presets, intensive flow/duration, app programs, hardware cross-air defaults, standby, filter buzzer, 2-sensor VOC) | **Unit settings** card (`meltem-unit-settings-card`), **System → Device Settings & Schedules**, unit device page (`EntityCategory.CONFIG`, admin-only for interactive users), or `sync_device_settings` / `copy_device_settings` | Unit / Multiple units | Immediate NVM write with readback; cached locally and background-synced without bus flooding |
 | **Humidity & CO₂ sensor-control curves** (`starting point`, `minimum level`, `maximum level`) | **Unit settings** card (`meltem-unit-settings-card`, batched Save/Discard) or unit device page (`EntityCategory.CONFIG`, admin-only for interactive users) | Unit (`-F` / `-FC` / `O/VOC-AUL`) | Immediate Modbus write with readback |
 | **Wired 230 V external control input** (`level`, `switch-on delay`, `run-on time`) | Opt-in disabled-by-default `number` entities on unit device page (also surfaced in `meltem-unit-settings-card` once enabled; admin-only for interactive users) | Unit | Enabling starts hourly polling; writes apply immediately with readback |
 | **Gateway request rate & sidebar dashboard** (`max_requests_per_second`, `show_sidebar_dashboard`) | **Configure → Change request rate** / **Dashboard settings** | Gateway | Immediate in place (no Modbus reload) |
@@ -35,7 +42,7 @@ remain safe:
 | **Filter inspection reminders & acknowledgements** (`filter_check_mode`, `filter_check_days`, `filter_heating_season_hint`; **Mark checked**) | **Configure → Filter maintenance & reminders**; acknowledge via **Mark checked** in `meltem-filter-maintenance-card` or `meltem_ventilation.acknowledge_filter_check` (admin-only) | Gateway / Unit | Immediate in place (zero Modbus traffic) |
 | **Per-unit self-test & diagnostic counter reset** (`run_self_test`, `Reset diagnostic counters`) | **System** tab (`meltem-system-health-card`, admin-only), `meltem_ventilation.run_self_test`, or gateway device page (`Reset diagnostic counters` button, disabled by default, admin-only) | Unit / Gateway | Immediate (self-test runs sequentially and restores state afterwards) |
 | **Gateway connection, units & hardware profiles** (USB / RTU over TCP / MBAP, add/remove units, change profile) | **Reconfigure** (gateway link), **Add unit** / **Change profile** / **Delete** on unit subentries, **Configure → Rescan gateway units**, or **Settings → System → Repairs** | Gateway / Unit | Reloads integration |
-| **Meltem app-only settings** (unit-to-gateway pairing, `Low`/`Medium`/`High` airflow targets, intensive duration, weekly schedules, physical filter counter reset) | Official Meltem app or physical unit keypad | Gateway / Unit | Managed outside Modbus |
+| **Meltem app-only settings** (unit-to-gateway RF pairing/unbinding, physical filter counter reset) | Official Meltem app or physical unit keypad | Gateway / Unit | Managed outside Modbus |
 
 ## Directional fans
 
@@ -78,25 +85,41 @@ stopping the whole unit.
 ## Quick mode
 
 The **Quick mode** selector provides the Meltem app shortcuts `Low`, `Medium`
-and `High`. The airflow behind these modes is configured in the Meltem app and
-cannot be read over Modbus. Selecting `Low`, `Medium` or `High` also clears an
-active intensive override. `Individual` means no selectable `Low`, `Medium` or
-`High` quick mode is active; selecting `Individual` leaves an active quick mode
-while keeping the current airflow behavior. Extract-only and supply-only
-operation also appears as `Individual` in this selector and is shown through
-the two fan values.
+and `High`. Their configured airflow targets (`keypad_low_airflow`,
+`keypad_medium_airflow`, `keypad_high_airflow`) are synced locally from each
+unit and displayed directly on the Room card's preset pills. Selecting `Low`,
+`Medium` or `High` also clears an active intensive override. `Individual` means
+no selectable `Low`, `Medium` or `High` quick mode is active; selecting
+`Individual` leaves an active quick mode while keeping the current airflow
+behavior. Extract-only and supply-only operation also appears as `Individual`
+in this selector and is shown through the two fan values.
 
-## Sensor control
+## Operating mode, sensor control & local app programs
 
-Where supported, the **Sensor control** selector provides `Humidity control`
-(on `-F`, `-FC`, and `O/VOC-AUL` units) as well as `CO2 control` and
-`Automatic` (on `-FC` and `O/VOC-AUL` units). Selecting `Off` ends a running
-sensor mode and returns the unit to manual airflow; it does nothing when no
-sensor mode is active. While a sensor mode is active, the unit chooses the
-airflow itself, so the fans show measured values instead of targets. Setting a
-non-zero fan speed leaves sensor control with a balanced airflow; when **Link
-supply and extract air** is off, setting one direction to zero selects
-one-sided operation without stopping the whole unit.
+The **Operating mode** selector (`select.<unit>_operation_mode`) is available
+on **all** unit profiles and combines local Meltem app programs with
+profile-gated sensor-driven modes:
+
+- **All profiles (`s_plain`, `ii_plain`, and sensor models):** `Off`
+  (`inactive`), `Interval` (`interval`), and `Night ventilation`
+  (`night_ventilation`, Summer-Night program — writable locally even though the
+  official app has no dedicated button).
+- **Humidity-capable profiles (`-F`, `-FC`, `O/VOC-AUL`):** additionally
+  `Humidity control` (`humidity_control`) and `Temperature program`
+  (`temperature_program`, gated to profiles with a supply-air temperature
+  sensor).
+- **CO₂-capable profiles (`-FC`, `O/VOC-AUL`):** additionally `CO2 control`
+  (`co2_control`) and `Automatic` (`automatic`).
+
+Selecting `Off` (`inactive`) ends a running sensor mode or app program and
+returns the unit to manual airflow (falling back to the unit's synced
+`keypad_medium_airflow` or `30 m³/h` if the program was in a `0/0 m³/h` pause);
+it does nothing when no automated mode is active. While a sensor mode or app
+program is active, the unit chooses airflow itself, so the fans show measured
+values instead of targets. Setting a non-zero fan speed leaves the active mode
+with a balanced airflow; when **Link supply and extract air** is off, setting
+one direction to zero selects one-sided operation without stopping the whole
+unit.
 
 Sensor-capable units also expose writable configuration `number` entities
 (enabled by default, refreshed approximately once per hour):
@@ -112,6 +135,50 @@ A minimum level cannot be set above the corresponding maximum level (or vice
 versa). Each write normalizes to the manufacturer step and reads back the
 stored value from the gateway. Interactive writes require Home Assistant
 administrator rights (automations and system contexts remain allowed).
+
+## Weekly time program (`switch.<unit>_time_program`)
+
+Each unit exposes a primary household **Time program** switch
+(`switch.<unit>_time_program`, usable by non-admin household users alongside
+`switch.<unit>_intensive_ventilation`) that arms or disarms the unit's stored
+on-device weekly schedule (up to 42 switchpoints total, max 6 per weekday).
+
+- Turning the switch **on** activates the unit's stored weekly schedule
+  directly (even from `Off`); if the schedule has not synced yet, the
+  integration probes slot `0` on demand and refuses to arm an empty schedule.
+- Sending a normal manual or preset command while the weekly schedule is armed
+  temporarily overrides the current period while keeping the schedule armed for
+  the next switchpoint.
+- Turning the switch **off** disarms the weekly schedule without deleting its
+  stored switchpoints and restores the prior base mode. Clearing the schedule
+  or deleting its final switchpoint while armed automatically disarms the
+  switch.
+
+## Persistent device settings (`EntityCategory.CONFIG`)
+
+Each unit exposes **20–30** enabled-by-default persistent configuration
+`number` and `switch` entities (`EntityCategory.CONFIG`, zero extra state
+attributes to keep the Recorder compact, admin-only for interactive users;
+automations and system contexts remain allowed). Values are cached locally in
+Home Assistant and synced gently in the background (keypad/intensive first,
+remaining settings trickled without delaying 10 s airflow polls). Airflow
+settings use the nominal `0..100 m³/h` range (`step = 1` on `M-WRG-II`,
+`step = 10` on `M-WRG-S`):
+
+| Group | Entities (`number` / `switch`) | Profiles | Range & Step |
+| --- | --- | --- | --- |
+| **Intensive** | `intensive_airflow`, `intensive_duration` | All | `0..100 m³/h`, `0..240 min` (`1`) |
+| **Keypad** | `keypad_low_airflow`, `keypad_medium_airflow`, `keypad_high_airflow` | All | `0..100 m³/h` |
+| **Keypad (Key 4)** | `keypad_key4_extract_airflow`, `keypad_key4_supply_airflow` | `M-WRG-II` | `0..100 m³/h` (`1`) |
+| **Cross-air defaults** | `cross_air_supply_mode_supply_airflow`, `cross_air_supply_mode_extract_airflow`, `cross_air_extract_mode_supply_airflow`, `cross_air_extract_mode_extract_airflow` | All | `0..100 m³/h` |
+| **Standby & acoustics** | `standby_pause_time` (`1..255 min`), `standby_sample_time` (`5..255 min`), `standby_sample_airflow` (`10..100 m³/h`), `standby_close_flaps` (`switch`), `filter_buzzer_enabled` (`switch`) | All | per-entity |
+| **Interval program** | `interval_operating_airflow`, `interval_pause_airflow`, `interval_operating_time` (`1..1440 min`), `interval_pause_time` (`1..1440 min`) | All | per-entity |
+| **Temperature program** | `temperature_program_airflow` (`0..100 m³/h`), `temperature_program_min_supply_temp` (`0.0..50.0 °C`, `0.5`), `temperature_program_max_supply_temp` (`0.0..50.0 °C`, `0.5`, enforces `min ≤ max`) | `-F`, `-FC`, `O/VOC-AUL` | per-entity |
+| **Summer-Night program** | `night_ventilation_supply_airflow`, `night_ventilation_extract_airflow` (All); `night_ventilation_duration` (`0..1440 min`, `M-WRG-II` only) | All / `M-WRG-II` | per-entity |
+| **2-sensor VOC** | `two_sensor_voc_enabled` (`switch`), `two_sensor_voc_threshold` (`0..4000 ppm`, step `10`), `two_sensor_voc_min_supply_airflow` (`0..100 m³/h`), `two_sensor_voc_delay` (`0..120 min`) | `O/VOC-AUL` | per-entity |
+
+If an older firmware model refuses an optional parameter, only that individual
+entity becomes `unavailable` while all other settings continue working.
 
 ## Intensive ventilation
 
@@ -204,8 +271,8 @@ single view) as editable YAML or JSON without issuing any Modbus requests:
 - `language` (optional): `en` or `de` (defaults to Home Assistant's configured
   language).
 - `view` (optional): export a single view (`overview`, `cross-ventilation`,
-  `climate`, `maintenance`, or `room`) instead of the full multi-view
-  dashboard.
+  `climate`, `maintenance`, `device-config`, or `room`) instead of the full
+  multi-view dashboard.
 - `unit` (optional, used with `view: room`): Meltem unit device ID, unit name,
   or unit key.
 - **Permissions:** requires Home Assistant administrator rights when invoked by
@@ -240,6 +307,94 @@ acknowledged value), performing zero Modbus traffic:
 - `unit` (required): Meltem unit device ID, unit key, or unit name.
 - **Permissions:** requires Home Assistant administrator rights when invoked by
   an interactive user (automations and system contexts remain allowed).
+
+### `meltem_ventilation.sync_device_settings`
+
+Refreshes cached persistent device settings (and optionally the weekly
+schedule) from one unit or all configured units (`SupportsResponse.OPTIONAL`,
+admin-only for interactive users):
+
+- `unit` (optional): single Meltem unit device ID, unit key, or unit name;
+  omit to sync all configured units with bus-safe pacing.
+- `include_schedule` (optional, default `true`): also refresh the unit's
+  on-device weekly schedule.
+
+### `meltem_ventilation.copy_device_settings`
+
+Copies persistent device settings from one source unit to one or more target
+units (`SupportsResponse.OPTIONAL`, admin-only for interactive users), skipping
+unchanged parameters and yielding the gateway lock between writes so routine
+airflow polling stays fresh:
+
+- `source_unit` (required): source Meltem unit device ID, unit key, or unit name.
+- `target_units` (required): one or more target Meltem units (cannot include
+  `source_unit`).
+- `groups` (optional): subset of setting groups (`intensive`, `keypad`,
+  `cross_air`, `standby`, `interval`, `temperature`, `night`, `two_sensor`);
+  omit to copy all profile-compatible groups.
+
+### `meltem_ventilation.get_schedule`
+
+Response-only action (`SupportsResponse.ONLY`) returning a unit's weekly
+schedule switchpoints and `active` flag:
+
+- `unit` (required): Meltem unit device ID, unit key, or unit name.
+- `refresh` (optional, default `false`): read fresh switchpoints from the
+  gateway instead of returning the local cache (requires administrator rights
+  when `refresh: true`).
+
+### `meltem_ventilation.set_schedule_point`
+
+Adds one or more weekly schedule switchpoints (across one or more selected
+weekdays) or edits an existing slot (`SupportsResponse.OPTIONAL`, admin-only
+for interactive users):
+
+- `unit` (required): Meltem unit device ID, unit key, or unit name.
+- `days` (required): list of weekday indices (`0` = Monday … `6` = Sunday; must
+  contain exactly 1 day when `slot` is provided).
+- `hour` (`0..23`), `minute` (`0..59`), and `mode` (`off`, `low`, `medium`,
+  `high`, `manual`, `unbalanced`, `humidity_control`, `co2_control`,
+  `automatic`; sensor modes are profile-gated).
+- `supply_airflow` / `extract_airflow` (optional, `0..100 m³/h` in steps of
+  `10`): required for `manual` (`supply_airflow`, `10..100`) and `unbalanced`
+  (both directions, `0/0` rejected).
+- `slot` (optional, `0..41`): edits that slot (using in-place `EDIT` when the
+  timestamp is unchanged or `DELETE + ADD` when the timestamp moves).
+- `expected_day`, `expected_hour`, `expected_minute` (optional, all three
+  together when provided): concurrency guard verifying the target slot before
+  mutating.
+
+### `meltem_ventilation.delete_schedule_point`
+
+Deletes one switchpoint slot from a unit's weekly schedule
+(`SupportsResponse.OPTIONAL`, admin-only for interactive users), verifying the
+slot first and automatically disarming `switch.<unit>_time_program` if the
+final switchpoint is removed while armed:
+
+- `unit` (required): Meltem unit device ID, unit key, or unit name.
+- `slot` (required, `0..41`): compacted slot index to delete.
+- `expected_day`, `expected_hour`, `expected_minute` (optional, all three
+  together): concurrency guard verifying the slot before deletion.
+
+### `meltem_ventilation.clear_schedule`
+
+Clears all switchpoints on a unit atomically (`SupportsResponse.OPTIONAL`,
+admin-only for interactive users) and disarms `switch.<unit>_time_program` if
+currently active:
+
+- `unit` (required): Meltem unit device ID, unit key, or unit name.
+
+### `meltem_ventilation.copy_schedule`
+
+Copies a unit's weekly schedule to one or more profile-compatible target units
+(`SupportsResponse.OPTIONAL`, admin-only for interactive users), skipping
+targets whose schedule already matches, temporarily disarming and re-arming
+active schedules around replacement, and yielding the gateway lock between
+writes:
+
+- `source_unit` (required): source Meltem unit device ID, unit key, or unit name.
+- `target_units` (required): one or more target Meltem units (cannot include
+  `source_unit`).
 
 ## Measured airflow, heat recovery, and command feedback
 

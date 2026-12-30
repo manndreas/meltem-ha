@@ -329,9 +329,9 @@ Structure cards consistently from highest to lowest urgency:
      fan rotor tinted via `--mv-fan-badge-bg` / `--mv-fan-accent` on room
      cards; semantic status tints for active overrides, warnings, or errors;
      neutral `--mv-surface-tonal` when stopped/off).
-   - **Required `<h2>` heading landmark on all 9 cards:** Every card's visible
+   - **Required `<h2>` heading landmark on all 11 cards:** Every card's visible
      header title MUST render as an `<h2>` heading (`--mv-card-title-size`,
-     `font-weight: 600`; zero non-heading title exceptions across all 9 cards,
+     `font-weight: 600`; zero non-heading title exceptions across all 11 cards,
      enforced in `a11y_wcag.browser.test.ts`). When the title is clickable,
      place `<button class="mv-title-btn">` *inside* `<h2>` — never nest `<h2>`
      or `role="heading"` inside `<button>`.
@@ -549,9 +549,56 @@ instead of phase-jumping CSS `animation-duration` buckets:
     `.mv-select` chevrons, slider markers/bubbles, custom switch thumbs, and
     the symmetric `house-flow-svg` schematic under `:host(:dir(rtl))` (see §4).
   - Keep physical `dir="ltr"` (or `<bdi dir="ltr">`) on chronological
-    time-series plots/charts, SVG control curves, signed numeric readouts and
-    ranges, and `<input type="number">` fields so left-to-right time axes
-    (`start → now`) and signed numeric values remain unambiguous in RTL locales.
+    time-series plots/charts, 24 h schedule timelines, `0–50 °C` temperature
+    window bars, SVG control curves, signed numeric readouts and ranges, and
+    `<input type="number">` fields so left-to-right time axes (`00:00 → 24:00`,
+    `start → now`) and signed numeric values remain unambiguous in RTL locales.
+
+### Flat Hairline Disclosures, 24 h Timelines, `< 580px` Matrices & Sibling Coordination
+
+The device-configuration and weekly-schedule cards follow four additional
+composition rules to stay flat, responsive, and free of nested cards:
+
+- **Flat hairline disclosures (`meltem-unit-settings-card`):** Render
+  multi-section editors as flat hairline-separated `<button type="button"
+  aria-expanded>` disclosure rows directly on `<ha-card>` (`background:
+  transparent`, `border-top: 1px solid var(--mv-divider)`, `min-height: 44px`
+  on coarse pointers) with **zero nested inner `<ha-card>` or box-in-box tile
+  wrappers**. Unmount collapsed section bodies (`${open ? ... : nothing}`) so
+  hidden sliders are not mounted eagerly and native `<details>` toggle-bounce
+  loops are avoided; separate logical subgroups with uppercase typographic
+  subheadings and `1px` dividers.
+- **24 h weekly timeline carry-over hatching & Forced Colors
+  (`meltem-schedule-card`):** Keep the 7-day 24 h timeline `dir="ltr"` with
+  `aria-hidden="true"` visual tracks paired with `.mv-sr-only` window summaries
+  (WCAG 2.5.3), `role="tablist"` (`aria-orientation="vertical"`) +
+  `roving_tab.ts` + `role="tabpanel"`, and diagonal `repeating-linear-gradient`
+  hatching for overnight carry-over windows from the previous day. Under
+  `@media (forced-colors: active)`, replace color-mixed timeline segments with
+  explicit `Canvas`/`Highlight`/`ButtonBorder` system-color borders and keep
+  carry-over segments visually distinct with dashed/patterned borders so
+  schedule spans never collapse into blank strips.
+- **Responsive comparison table transformation `< 580px`
+  (`meltem-device-config-hub-card`):** Above `580px` container width, render a
+  compact multi-column comparison matrix highlighting cross-room differences;
+  below `@container (max-width: 580px)`, transform each row cleanly into a
+  stacked hairline-separated unit card (`320px` reflow safe, zero horizontal
+  scroll).
+- **Two-phase atomic sibling coordination
+  (`DEVICE_CONFIG_SELECT_UNIT_EVENT`):** On **System → Device Settings &
+  Schedules** (`device-config`), compose `meltem-device-config-hub-card`,
+  `meltem-unit-settings-card`, and `meltem-schedule-card` as sibling Lovelace
+  sections (zero nested `<ha-card>`s). Selecting a unit dispatches cancelable
+  `meltem-device-config-select-unit` in two phases:
+  1. **Phase 1 (`checkOnly: true`):** probes every listening sibling card
+     without mutating state; any sibling with unsaved drafts calls
+     `ev.preventDefault()`, prompting the hub to display an inline
+     *"Discard unsaved changes?"* confirmation bar (preventing a clean sibling
+     from switching while another sibling cancels).
+  2. **Phase 2 (commit):** once unblocked (or confirmed with `force: true`),
+     dispatches the commit event so all listening sibling cards switch units
+     atomically together. When no sibling listens (standalone placement), row
+     click falls back to room navigation or `dispatchMoreInfo()`.
 
 ---
 
@@ -763,7 +810,7 @@ Verify every new or redesigned card against this checklist before merging:
    `getCardSize()` matching `meta.ts`, display-only `setConfig()` guards,
    sequence-guarded async actions, `disconnectedCallback()` / `connectedCallback()`
    fetch & rAF cleanup/resume, post-load error banner, and Retry recovery.
-8. **Accessibility & WAAPI motion:** Valid HTML5/ARIA (required `<h2>` on all 9
+8. **Accessibility & WAAPI motion:** Valid HTML5/ARIA (required `<h2>` on all 11
    cards, no `<div>` or `role="heading"` inside `<button>`), persistent Lit
    live regions (SC 4.1.3, `.is-empty`), Label in Name (SC 2.5.3), Focus Not
    Obscured (SC 2.4.11), no empty `title=""`, full keyboard navigation & focus
