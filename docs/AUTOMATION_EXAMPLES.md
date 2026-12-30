@@ -75,8 +75,10 @@ may end the override before the occupancy sensor has been clear for 10 minutes.
 ## Set quick mode on a schedule
 
 This example uses the `Low` quick mode overnight and `Medium` during the day.
-Set the airflow values for these quick modes in the Meltem app; the integration
-cannot read those values over Modbus.
+You can configure the airflow values for the `Low`, `Medium`, and `High` quick
+modes locally under **Unit settings** (**Keypad & Intensive**) in the built-in
+**Meltem** dashboard, via the optional **Low / Medium / High preset airflow**
+configuration entities on each unit's device page, or in the Meltem app.
 
 ```yaml
 alias: Set Meltem quick mode by time
