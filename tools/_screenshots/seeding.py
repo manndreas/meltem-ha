@@ -183,18 +183,30 @@ class _DemoClient:
         payload: Mapping[str, object] | None = None,
         *,
         token: str | None = None,
+        timeout_s: float | None = None,
     ) -> object:
         auth_token = token if token is not None else self.token
         headers: dict[str, str] = {"Content-Type": "application/json"}
         if auth_token:
             self.register_secret(auth_token)
             headers["Authorization"] = f"Bearer {auth_token}"
-        async with self.session.request(
-            method,
-            f"{self.base_url}{path}",
-            json=payload,
-            headers=headers,
-        ) as resp:
+        request_ctx = (
+            self.session.request(
+                method,
+                f"{self.base_url}{path}",
+                json=payload,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=timeout_s),
+            )
+            if timeout_s is not None
+            else self.session.request(
+                method,
+                f"{self.base_url}{path}",
+                json=payload,
+                headers=headers,
+            )
+        )
+        async with request_ctx as resp:
             body = await resp.text()
             if resp.status >= 400:
                 snippet = self._redact(body[:_MAX_ERROR_SNIPPET_CHARS])
@@ -240,11 +252,21 @@ class _DemoClient:
     async def ws_command(self, payload: Mapping[str, object]) -> dict[str, object]:
         """Send an authenticated WebSocket command over a reused connection."""
         async with self._ws_lock:
+            reused = self._ws is not None and not self._ws.closed
             ws = await self._ensure_ws()
             self._ws_id += 1
             msg_id = self._ws_id
             try:
-                await ws.send_json({"id": msg_id, **payload})
+                try:
+                    await ws.send_json({"id": msg_id, **payload})
+                except ConnectionError, aiohttp.ClientError:
+                    if not reused:
+                        raise
+                    await self.close()
+                    ws = await self._ensure_ws()
+                    self._ws_id += 1
+                    msg_id = self._ws_id
+                    await ws.send_json({"id": msg_id, **payload})
                 while True:
                     msg = _as_json_object(
                         await ws.receive_json(timeout=30.0), context="WS response"
@@ -746,15 +768,17 @@ async def _sync_demo_device_settings(
     preset: FixturePreset,
     *,
     unit_by_slave: Mapping[str, str],
-    timeout_s: float = 45.0,
+    timeout_s: float = 120.0,
 ) -> None:
     """Sync persistent device settings and weekly schedules before screenshot capture."""
+    per_unit_timeout_s = max(120.0, timeout_s)
     for unit in preset.units:
         dev_id = unit_by_slave[str(unit.slave)]
         await client.http_json(
             "POST",
             "/api/services/meltem_ventilation/sync_device_settings",
             {"unit": dev_id, "include_schedule": True},
+            timeout_s=per_unit_timeout_s,
         )
 
     deadline = time.monotonic() + timeout_s

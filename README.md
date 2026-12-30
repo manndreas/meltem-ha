@@ -23,9 +23,10 @@ It communicates locally over USB serial, raw RTU over TCP, or experimental Modbu
 
 - **Directional and linked airflow:** Separate **Supply air** and **Extract air** `fan` entities for balanced, unbalanced, or one-sided airflow, a **Link supply and extract air** switch (off by default), and atomic `meltem_ventilation.set_airflow` writes in native `m³/h`.
 - **Multi-room cross-ventilation:** Room role assignment (**Supply**, **Unchanged**, **Extract**) via `meltem_ventilation.set_cross_ventilation` and `meltem-cross-ventilation-card`, including draft suggestions, saved local favorites, automatic total-flow balancing across unequal room counts, capacity caps, and frost-protection lockouts.
-- **Operating modes, sensor curves, and 230 V input:** **Quick mode** (`Low`, `Medium`, `High`), whole-house **Auto** sensor control, temporary **Intensive ventilation** override, capability-gated **Sensor control** (humidity, CO₂, auto), editable humidity and CO₂ curve thresholds, and optional wired 230 V external input parameters.
+- **Operating modes, sensor curves, and 230 V input:** **Quick mode** (`Low`, `Medium`, `High`), whole-house **Auto** sensor control, temporary **Intensive ventilation** override, capability-gated **Sensor control** (humidity, CO₂, auto, plus local **Interval**, **Temperature**, and **Summer-Night** programs), editable humidity and CO₂ curve thresholds, and optional wired 230 V external input parameters.
+- **Persistent device settings and weekly schedules:** Cloud-free read/write access to 20–30 profile-gated persistent unit settings (keypad presets, intensive airflow and duration, directional Key 4, cross-ventilation defaults, standby/acoustics, and 2-sensor VOC), autonomous on-device weekly schedules (`switch.<unit>_weekly_schedule`, up to 42 switchpoints per unit), house-wide comparison, and bus-safe room-to-room copy.
 - **Climate, 4-stream heat recovery, building physics, and energy:** Outdoor, supply, extract, and exhaust temperatures, multi-room climate comparison charts and room matrix, measured airflow and balance, humidity (`% RH` and `g/m³`), CO₂, VOC, extract-air dew point and **Mold risk** orientation indicator (with optional cold-surface sensor), DIN 1946-6 ventilation concept check and room air change rates (`h⁻¹`), psychrometric **Dehumidification possible**, sensible **Heat recovery efficiency** (`%`), and opt-in thermal power (`W`) and energy (`kWh`).
-- **Built-in dashboard and custom cards:** Automatic `/meltem-ventilation` sidebar dashboard (`mdi:fan`), embeddable `custom:meltem-ventilation` Lovelace strategies, 9 standalone Card Picker cards (including native-HA `tile` room cards, responsive from `360 px` to full width with High Contrast / Forced Colors support), and YAML/JSON export.
+- **Built-in dashboard and custom cards:** Automatic `/meltem-ventilation` sidebar dashboard (`mdi:fan`), embeddable `custom:meltem-ventilation` Lovelace strategies, 11 standalone Card Picker cards (including native-HA `tile` room cards, flat hairline device-settings and 7-day weekly-schedule editors, and a house-wide comparison matrix — responsive from `360 px` to full width with High Contrast / Forced Colors support), and YAML/JSON export.
 - **Maintenance, self-test, health, and repairs:** Filter countdown with **Filter change due** and **Filter check recommended** (DIN 1946-6 half-year / custom) automation triggers and conditions, automatic filter-change history, series-aware Meltem filter guide, opt-in per-unit airflow self-test (`meltem_ventilation.run_self_test`), per-unit **Data health** and write-confirmation tracking, gateway link metrics, opt-in operating hours and RF telemetry, redacted **Report a problem** links, and interactive **Repairs** for newly paired units or sensors reporting no value.
 
 ## Architecture and Polling
@@ -41,22 +42,23 @@ The `M-WRG-GW` gateway relays Modbus requests to each room unit over Meltem's in
 - **Airflow and operating mode (`10 s`):** Tracks `pending` → `target` / `measured` airflow (`level_source`) and verifies writes via readback.
 - **Temperatures, air quality, and status (`60 s`):** Separate read groups for 4 airstream temperatures, humidity / CO₂ / VOC, and device / frost-protection flags, plus opt-in per-unit RF diagnostics and on-demand gateway status and RF counters polled only when enabled in Home Assistant.
 - **Filters, control curves, and firmware (`1 h`):** Remaining filter days, humidity and CO₂ curve thresholds, and firmware version, plus opt-in operating hours, fan-motor hours, and 230 V external-input parameters polled only when enabled.
+- **Persistent device settings and weekly schedules (`6 h`, 2-tier trickle):** Loads keypad presets and intensive settings first, trickles remaining persistent settings and weekly schedules only when regular polling is idle, and persists the cache across restarts so startup never bursts the radio link.
 - **Psychrometrics, building physics, heat recovery, thermal energy, and filter reminders (`0` extra bus reads):** Computed locally from existing readings — absolute humidity (`g/m³`), dew point, mold-risk indicator, dehumidification margin, air change rate (`h⁻¹`), DIN 1946-6 ventilation coverage, sensible heat-recovery efficiency (`%`), restart-safe `W` / `kWh` totals, and half-year filter check reminders / change history.
 
 Opening the dashboard, browsing `6h` / `24h` / `7d` / `30d` history charts, acknowledging a filter check, or calling `meltem_ventilation.export_dashboard_config` does not trigger additional Modbus reads. Airflow sliders commit only on release via atomic `set_airflow` writes, and control entities remain operable as long as a unit responds even if an optional sensor read group is unavailable.
 
 ## Dashboard
 
-After configuration, Meltem Modbus registers a **Meltem** (`mdi:fan`) sidebar dashboard (`/meltem-ventilation`) with no external Marketplace frontend packages required. Views adapt to the configured setup: **Overview** (single-unit layout for 1 unit, whole-house summary and room grid for 2 or more units), **Climate** (or **History** for units without climate sensors), and **System**, plus **Cross-ventilation** and per-unit room detail subviews.
+After configuration, Meltem Modbus registers a **Meltem** (`mdi:fan`) sidebar dashboard (`/meltem-ventilation`) with no external Marketplace frontend packages required. Views adapt to the configured setup: **Overview** (single-unit layout for 1 unit, whole-house summary and room grid for 2 or more units), **Climate** (or **History** for units without climate sensors), and **System**, plus **Cross-ventilation**, **Device Settings & Schedules**, and per-unit room detail subviews.
 
 ### Room Detail
 
-Per-unit native-`m³/h` airflow control, interactive humidity and CO₂ control curves, 4-airstream heat-recovery schematic, and 24h history chart.
+Per-unit native-`m³/h` airflow control with live-synced presets, operating-mode and weekly-schedule controls, 4-airstream heat-recovery schematic, 24h history chart, persistent device settings, and on-device weekly schedule.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-room-dark.webp">
   <source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-room-light.webp">
-  <img alt="Meltem room detail view showing native m³/h controls, humidity and CO2 control curves, 4-airstream heat recovery schematic, and 24h history chart" src="./docs/images/screenshots/dashboard-room-dark.webp">
+  <img alt="Meltem room detail view showing native m³/h controls, 4-airstream heat recovery schematic, 24h history chart, flat device settings sections, and 7-day weekly schedule" src="./docs/images/screenshots/dashboard-room-dark.webp">
 </picture>
 
 ### Cross-Ventilation
@@ -69,21 +71,31 @@ Multi-room Supply / Unchanged / Extract assignment with balanced airflow preview
   <img alt="Meltem Cross-ventilation view showing Supply, Unchanged, and Extract room assignments, balanced distribution preview, and multi-room temperature trend" src="./docs/images/screenshots/dashboard-cross-vent-dark.webp">
 </picture>
 
+### Device Settings and Schedules
+
+House-wide comparison matrix for persistent unit settings and autonomous weekly schedules, paired with a flat 6-section settings editor (keypad presets, intensive boost, local Interval / Temperature / Summer-Night programs, cross-ventilation defaults, standby/acoustics, and sensor curves), unified 7-day 24h schedule timeline with overnight carry-over, and bus-safe room-to-room copy.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-device-config-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-device-config-light.webp">
+  <img alt="Meltem Device Settings and Schedules view showing house-wide settings comparison matrix, keypad and intensive airflow sliders, and 7-day 24h weekly schedule timeline" src="./docs/images/screenshots/dashboard-device-config-dark.webp">
+</picture>
+
 ### Maintenance and System Health
 
-Urgency-sorted filter countdowns with half-year check reminders, auto-detected change history, and Meltem filter guide, paired with gateway Modbus link metrics, expandable per-unit read-group health, admin per-unit self-test, and system logbook.
+Urgency-sorted filter countdowns with half-year check reminders, auto-detected change history, and Meltem filter guide, paired with gateway Modbus link metrics, expandable per-unit read-group health, admin per-unit self-test, a direct shortcut to **Device Settings & Schedules**, and system logbook.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-maintenance-dark.webp">
   <source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-maintenance-light.webp">
-  <img alt="Meltem System view showing filter countdown bars, system logbook, gateway Modbus metrics, and per-unit read health" src="./docs/images/screenshots/dashboard-maintenance-dark.webp">
+  <img alt="Meltem System view showing filter countdown bars, system logbook, gateway Modbus metrics, per-unit read health, and Device Settings and Schedules link" src="./docs/images/screenshots/dashboard-maintenance-dark.webp">
 </picture>
 
 ### Frontend Usage Options
 
 - **Automatic sidebar dashboard:** Enabled at `/meltem-ventilation` and toggleable live under **Configure → Dashboard settings** without restarting Modbus.
-- **Lovelace strategies:** Embed the full dashboard, any view (`overview`, `cross-ventilation`, `climate`, `maintenance`, `room`), or a single section (`custom:meltem-ventilation`) in existing dashboards.
-- **9 standalone Card Picker cards:** `meltem-house-control-card`, `meltem-room-card` (`full`, `compact`, `tile`), `meltem-cross-ventilation-card`, `meltem-heat-recovery-card`, `meltem-climate-chart-card`, `meltem-climate-matrix-card`, `meltem-unit-settings-card`, `meltem-filter-maintenance-card`, and `meltem-system-health-card`.
+- **Lovelace strategies:** Embed the full dashboard, any view (`overview`, `cross-ventilation`, `climate`, `maintenance`, `device-config`, `room`), or a single section (`custom:meltem-ventilation`) in existing dashboards.
+- **11 standalone Card Picker cards:** `meltem-house-control-card`, `meltem-room-card` (`full`, `compact`, `tile`), `meltem-cross-ventilation-card`, `meltem-heat-recovery-card`, `meltem-climate-chart-card`, `meltem-climate-matrix-card`, `meltem-unit-settings-card`, `meltem-schedule-card`, `meltem-device-config-hub-card`, `meltem-filter-maintenance-card`, and `meltem-system-health-card`.
 - **YAML / JSON export:** Export the complete dashboard or any single view via `meltem_ventilation.export_dashboard_config`.
 
 Additional screenshots — including **Climate**, gateway and unit device pages, unit subentries, and the setup wizard — along with YAML card options are documented in [Dashboard & Custom Cards](./docs/DASHBOARD.md#screenshots) and [Setup & Configuration](./docs/SETUP.md#screenshots).
@@ -141,7 +153,7 @@ Select the profile matching the unit series and sensor suffix (`-F`, `-FC`, or `
 
 ## Service Actions, Automations, and Localization
 
-- **5 service actions:** `meltem_ventilation.set_airflow` for atomic native-`m³/h` supply/extract targets, `meltem_ventilation.set_cross_ventilation` for auto-balanced multi-room cross-ventilation with frost-protection guards, `meltem_ventilation.export_dashboard_config` for YAML/JSON dashboard export (admin-only), `meltem_ventilation.run_self_test` for opt-in sequential airflow self-tests with automatic state restore (admin-only), and `meltem_ventilation.acknowledge_filter_check` for acknowledging intermediate filter inspection reminders (admin-only, zero Modbus traffic).
+- **12 service actions:** `meltem_ventilation.set_airflow` for atomic native-`m³/h` supply/extract targets, `meltem_ventilation.set_cross_ventilation` for auto-balanced multi-room cross-ventilation with frost-protection guards, `meltem_ventilation.export_dashboard_config` for YAML/JSON dashboard export (admin-only), `meltem_ventilation.run_self_test` for opt-in sequential airflow self-tests with automatic state restore (admin-only), `meltem_ventilation.acknowledge_filter_check` for acknowledging intermediate filter inspection reminders (admin-only, zero Modbus traffic), `meltem_ventilation.sync_device_settings` and `meltem_ventilation.copy_device_settings` for persistent device-settings sync and bus-safe room-to-room copy (admin-only), and `meltem_ventilation.get_schedule`, `meltem_ventilation.set_schedule_point`, `meltem_ventilation.delete_schedule_point`, `meltem_ventilation.clear_schedule`, and `meltem_ventilation.copy_schedule` for local weekly schedule management (mutations and forced refresh admin-only).
 - **Filter triggers and conditions:** Native [Filter change due trigger](./docs/TRIGGER_FILTER_CHANGE_DUE.md) and [condition](./docs/CONDITION_FILTER_CHANGE_DUE.md) (`meltem_ventilation.filter_change_due`), plus intermediate **Filter check recommended** (`meltem_ventilation.filter_check_recommended`) trigger and condition (see [Filter maintenance & reminders](./docs/CONTROLS.md#filter-maintenance-and-reminders) and [Automation Examples](./docs/AUTOMATION_EXAMPLES.md)).
 - **Ready-to-import automation blueprints:** Four tested blueprints under [`blueprints/automation/meltem_ventilation/`](./blueprints/automation/meltem_ventilation/) with conservative debounce defaults for the 868.3 MHz gateway radio link (details and input notes in [Automation Examples](./docs/AUTOMATION_EXAMPLES.md#ready-to-import-automation-blueprints)):
 
@@ -168,8 +180,8 @@ Readings populate progressively after startup through the rate-limited scheduler
 ### User Guides
 
 - [Setup & Configuration](./docs/SETUP.md) — Identifying units via `R-code`, network bridges, MBAP notes, integration options, and setup screenshots
-- [Dashboard & Custom Cards](./docs/DASHBOARD.md) — Built-in sidebar dashboard, Lovelace strategies, all 9 custom cards, YAML/JSON export, and standard Home Assistant cards
-- [Control Behavior & Service Actions](./docs/CONTROLS.md) — Setting-location map, directional and linked fans, quick and sensor modes, intensive ventilation, 230 V external input, building physics, filter reminders, and all 5 service actions
+- [Dashboard & Custom Cards](./docs/DASHBOARD.md) — Built-in sidebar dashboard, Lovelace strategies, all 11 custom cards, YAML/JSON export, and standard Home Assistant cards
+- [Control Behavior & Service Actions](./docs/CONTROLS.md) — Setting-location map, directional and linked fans, quick/sensor/program modes, persistent device settings, weekly schedules, intensive ventilation, 230 V external input, building physics, filter reminders, and all 12 service actions
 - [Automation Examples & Blueprints](./docs/AUTOMATION_EXAMPLES.md) — One-click Home Assistant blueprints, YAML automations, plus the [Filter change due trigger](./docs/TRIGGER_FILTER_CHANGE_DUE.md) and [condition](./docs/CONDITION_FILTER_CHANGE_DUE.md)
 - [Polling, Read Health & Diagnostics](./docs/DIAGNOSTICS.md) — Refresh intervals, read-group health, write confirmation, per-unit self-test, gateway counters, recorder guide, and troubleshooting
 - [Removing the Integration](./docs/REMOVE_INTEGRATION.md) — Removing single units, deleting the config entry, cleaning up blueprints, and uninstalling

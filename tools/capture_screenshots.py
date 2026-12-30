@@ -851,6 +851,24 @@ async def _prepare_maintenance_view(page: Page, *, logbook_timeout_ms: int = 400
         await _blur_and_reset_pointer(page)
 
 
+async def _prepare_device_config_view(
+    page: Page,
+    *,
+    expand_sections: tuple[str, ...] = ("keypad",),
+) -> None:
+    """Expand representative settings section(s) so device-config captures show live controls."""
+    toggled = False
+    for section_id in expand_sections:
+        toggle = page.locator(
+            f"meltem-unit-settings-card button.us-disclosure-btn[data-section='{section_id}']"
+        ).first
+        if await toggle.count() > 0 and await toggle.get_attribute("aria-expanded") != "true":
+            await toggle.click()
+            toggled = True
+    if toggled:
+        await _blur_and_reset_pointer(page)
+
+
 @dataclass(slots=True)
 class _ThemeCapture:
     """Single reusable Playwright page driving all post-setup captures for one theme."""
@@ -1058,6 +1076,7 @@ async def _capture_desktop_dashboard_views(
             width=VIEWPORT_DEVICE_CONFIG["width"],
             required_tags=dc_tags,
         )
+        await _prepare_device_config_view(cap.page)
         await cap.capture_selectors(
             "dashboard-device-config", VIEWPORT_DEVICE_CONFIG["width"], dc_tags
         )
@@ -1161,6 +1180,8 @@ async def _capture_responsive_views(
                 await _prepare_cross_vent_view(cap.page)
             elif view.slug == "maintenance":
                 await _prepare_maintenance_view(cap.page, logbook_timeout_ms=3000)
+            elif view.slug == "device-config":
+                await _prepare_device_config_view(cap.page)
 
             bottom = await _wait_for_stable(
                 cap.page,
