@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { MeltemClimateChartCard } from "../src/cards/climate_chart/climate-chart-card.ts";
 import { MeltemClimateMatrixCard } from "../src/cards/climate_matrix/climate-matrix-card.ts";
 import { MeltemCrossVentilationCard } from "../src/cards/cross_vent/cross-vent-card.ts";
+import { MeltemDeviceConfigHubCard } from "../src/cards/device_config_hub/device-config-hub-card.ts";
 import { MeltemFilterMaintenanceCard } from "../src/cards/filters/filter-maintenance-card.ts";
 import { MeltemHouseControlCard } from "../src/cards/house/house-card.ts";
 import { MeltemHeatRecoveryCard } from "../src/cards/hrv/hrv-card.ts";
@@ -16,6 +17,7 @@ import {
   resolveGridOptions,
 } from "../src/cards/meta.ts";
 import { MeltemRoomCard } from "../src/cards/room/room-card.ts";
+import { MeltemScheduleCard } from "../src/cards/schedule/schedule-card.ts";
 import { MeltemSystemHealthCard } from "../src/cards/system_health/system-health-card.ts";
 import { MeltemUnitSettingsCard } from "../src/cards/unit_settings/unit-settings-card.ts";
 import { defineElementOnce, registerCustomCard } from "../src/registry.ts";
@@ -822,7 +824,7 @@ describe("registry, toast, strategies & card metadata", () => {
     );
   });
 
-  it("verifies static metadata, config forms (EN/DE), and default sizes across all 9 cards", () => {
+  it("verifies static metadata, config forms (EN/DE), and default sizes across all 11 cards", () => {
     registerAllLazyCards();
     expect(customElements.get("meltem-health-maintenance-card")).toBeUndefined();
 
@@ -904,6 +906,30 @@ describe("registry, toast, strategies & card metadata", () => {
         defaultSize: 5,
         enLabel: ["unit", "Ventilation unit"],
         deLabel: ["default_expand_curves", "Regelkurven"],
+      },
+      {
+        tag: "meltem-schedule-card",
+        directClass: MeltemScheduleCard,
+        unitScoped: true,
+        stubMatch: {
+          type: "custom:meltem-schedule-card",
+          show_header: true,
+          show_unit_badge: true,
+        },
+        defaultSize: 5,
+        enLabel: ["sync_selected_unit", "hub card"],
+        deLabel: ["sync_selected_unit", "Übersichtskarte"],
+      },
+      {
+        tag: "meltem-device-config-hub-card",
+        directClass: MeltemDeviceConfigHubCard,
+        stubMatch: {
+          type: "custom:meltem-device-config-hub-card",
+          show_header: true,
+        },
+        defaultSize: 5,
+        enLabel: ["room_navigation_enabled", "room view"],
+        deLabel: ["room_navigation_enabled", "Links zu Raumansichten"],
       },
       {
         tag: "meltem-filter-maintenance-card",
@@ -1023,9 +1049,9 @@ describe("registry, toast, strategies & card metadata", () => {
   });
 
   it("enforces metadata immutability, bilingual helpers, cardName resolution, and config guards", () => {
-    expect(CARD_METAS).toHaveLength(9);
+    expect(CARD_METAS).toHaveLength(11);
     expect(Object.isFrozen(CARD_METAS)).toBe(true);
-    expect(new Set(CARD_METAS.map((m) => m.tagName)).size).toBe(9);
+    expect(new Set(CARD_METAS.map((m) => m.tagName)).size).toBe(11);
 
     for (const meta of CARD_METAS) {
       expect(Object.isFrozen(meta)).toBe(true);
@@ -1111,6 +1137,8 @@ describe("registry, toast, strategies & card metadata", () => {
     expect(healthForm.computeHelper({ name: "default_expand_diagnostics" })).toContain(
       "gateway counter entities",
     );
+    expect(healthForm.computeLabel({ name: "device_config_path" })).toContain("Device settings");
+    expect(healthForm.computeHelper({ name: "device_config_path" })).toContain("device-config");
     expect(healthForm.computeLabel({ name: "show_support_links" })).toBe(
       "Show project support links",
     );
@@ -1130,6 +1158,10 @@ describe("registry, toast, strategies & card metadata", () => {
     expect(healthForm.computeHelper({ name: "default_expand_diagnostics" })).toContain(
       "Gateway-Zähler-Entitäten",
     );
+    expect(healthForm.computeLabel({ name: "device_config_path" })).toContain(
+      "Geräteeinstellungen",
+    );
+    expect(healthForm.computeHelper({ name: "device_config_path" })).toContain("device-config");
     expect(healthForm.computeLabel({ name: "show_support_links" })).toBe(
       "Projekt-Unterstützungslinks anzeigen",
     );

@@ -826,4 +826,66 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
     expect(query(nonAdminCard, ".sh-links-footer")).toBeNull();
     expect(query(nonAdminCard, ".sh-support-footer")).toBeNull();
   });
+
+  it("renders prominent Device settings & schedules navigation entry when device_config_path is configured", async () => {
+    const nav = captureEvents(window, "location-changed");
+    const nonAdminPayload = makePayload({
+      language: "en",
+      integration_url: null,
+      repairs_url: null,
+      issue_report_url: null,
+      self_test: null,
+      gateway: makeSystemHealthGateway({ device_url: null }),
+    });
+
+    const card = mountHealthCard(
+      {
+        show_header: true,
+        device_config_path: "device-config",
+        show_support_links: false,
+      },
+      makeMockHass({ language: "en", callWS: async () => nonAdminPayload }),
+    );
+    await vi.waitFor(() => {
+      expect(query(card, ".sh-device-config-link")).not.toBeNull();
+    });
+
+    const link = mustQuery<HTMLAnchorElement>(card, ".sh-device-config-link");
+    expect(link.textContent?.trim()).toBe("Device settings & schedules");
+    link.click();
+    expect(window.location.pathname).toBe("/device-config");
+    expect(nav.events).toHaveLength(1);
+
+    // Explicit room_navigation_enabled: false hides the entry even when device_config_path is set.
+    card.setConfig({
+      show_header: true,
+      device_config_path: "device-config",
+      room_navigation_enabled: false,
+      show_support_links: false,
+    });
+    await card.updateComplete;
+    expect(query(card, ".sh-device-config-link")).toBeNull();
+    expect(query(card, ".sh-footer")).toBeNull();
+
+    // Unsafe scheme URLs are rejected during config normalization.
+    card.setConfig({
+      show_header: true,
+      device_config_path: "javascript:alert(1)",
+      show_support_links: false,
+    });
+    await card.updateComplete;
+    expect(query(card, ".sh-device-config-link")).toBeNull();
+
+    // Localized German label renders cleanly when configured.
+    card.setConfig({
+      show_header: true,
+      device_config_path: "device-config",
+      language: "de",
+      show_support_links: false,
+    });
+    await card.updateComplete;
+    expect(mustQuery(card, ".sh-device-config-link").textContent?.trim()).toBe(
+      "Geräteeinstellungen & Zeitprogramme",
+    );
+  });
 });

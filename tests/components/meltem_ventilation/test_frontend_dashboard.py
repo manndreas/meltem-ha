@@ -67,7 +67,8 @@ _ALLOWED_CARD_KEYS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
         "custom:meltem-device-config-hub-card": _COMMON_CARD_KEYS
         | {"entry_id", "room_navigation_enabled"},
         "custom:meltem-filter-maintenance-card": _COMMON_CARD_KEYS | {"room_navigation_enabled"},
-        "custom:meltem-system-health-card": _COMMON_CARD_KEYS | {"room_navigation_enabled"},
+        "custom:meltem-system-health-card": _COMMON_CARD_KEYS
+        | {"room_navigation_enabled", "device_config_path"},
     }
 )
 _VIEW_BASE_KEYS: Final[frozenset[str]] = frozenset(
@@ -255,7 +256,11 @@ def _assert_valid_dashboard(dashboard: object) -> None:
             )
         for section in view["sections"]:
             for card in section["cards"]:
-                for link_key in ("navigation_path", "cross_ventilation_path"):
+                for link_key in (
+                    "navigation_path",
+                    "cross_ventilation_path",
+                    "device_config_path",
+                ):
                     if link_key in card:
                         assert card[link_key] in subview_paths, (
                             f"Card {card['type']!r} links to missing subview {card[link_key]!r}"
@@ -405,7 +410,12 @@ class TestDashboardLayouts:
         maint = single_dash["views"][1]
         assert len(maint["sections"]) == 3
         assert maint["sections"][0]["cards"] == [_expected_card("meltem-filter-maintenance-card")]
-        assert maint["sections"][1]["cards"] == [_expected_card("meltem-system-health-card")]
+        assert maint["sections"][1]["cards"] == [
+            _expected_card(
+                "meltem-system-health-card",
+                device_config_path=DEVICE_CONFIG_VIEW_PATH,
+            )
+        ]
         assert maint["sections"][2]["column_span"] == 2
         assert maint["sections"][2]["cards"][0]["type"] == "logbook"
 
@@ -508,7 +518,12 @@ class TestDashboardLayouts:
         assert maint_single["sections"][0]["cards"] == [
             _expected_card("meltem-filter-maintenance-card")
         ]
-        assert maint_single["sections"][1]["cards"] == [_expected_card("meltem-system-health-card")]
+        assert maint_single["sections"][1]["cards"] == [
+            _expected_card(
+                "meltem-system-health-card",
+                device_config_path=DEVICE_CONFIG_VIEW_PATH,
+            )
+        ]
         assert maint_single["sections"][2]["column_span"] == 2
         assert maint_single["sections"][2]["cards"][0]["type"] == "logbook"
 
@@ -889,7 +904,11 @@ class TestDashboardLayouts:
             _expected_card("meltem-filter-maintenance-card", room_navigation_enabled=True)
         ]
         assert dash_maint["sections"][1]["cards"] == [
-            _expected_card("meltem-system-health-card", room_navigation_enabled=True)
+            _expected_card(
+                "meltem-system-health-card",
+                room_navigation_enabled=True,
+                device_config_path=DEVICE_CONFIG_VIEW_PATH,
+            )
         ]
         assert dash_maint["sections"][2]["column_span"] == 2
         assert dash_maint["sections"][2]["cards"] == [

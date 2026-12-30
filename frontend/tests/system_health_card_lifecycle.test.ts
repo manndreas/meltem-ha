@@ -211,6 +211,7 @@ describe("MeltemSystemHealthCard updates, lifecycle & accessibility", () => {
       "show_header",
       "default_expand_diagnostics",
       "room_navigation_enabled",
+      "device_config_path",
       "show_support_links",
     ]);
 

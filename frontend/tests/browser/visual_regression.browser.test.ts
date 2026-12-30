@@ -4,10 +4,12 @@ import { commands, page } from "vitest/browser";
 import type { MeltemClimateChartCard } from "../../src/cards/climate_chart/climate-chart-card.ts";
 import type { MeltemClimateMatrixCard } from "../../src/cards/climate_matrix/climate-matrix-card.ts";
 import type { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cross-vent-card.ts";
+import type { MeltemDeviceConfigHubCard } from "../../src/cards/device_config_hub/device-config-hub-card.ts";
 import type { MeltemFilterMaintenanceCard } from "../../src/cards/filters/filter-maintenance-card.ts";
 import type { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
 import type { MeltemHeatRecoveryCard } from "../../src/cards/hrv/hrv-card.ts";
 import type { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
+import type { MeltemScheduleCard } from "../../src/cards/schedule/schedule-card.ts";
 import type { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
 import type { MeltemUnitSettingsCard } from "../../src/cards/unit_settings/unit-settings-card.ts";
 import type { HomeAssistant } from "../../src/types.ts";
@@ -17,12 +19,14 @@ import {
   type BrowserCardTag,
   makeBrowserChartMeta,
   makeBrowserCrossVentPayload,
+  makeBrowserDeviceConfigHubPayload,
   makeBrowserFilterPayload,
   makeBrowserHass,
   makeBrowserHealthPayload,
   makeBrowserHousePayload,
   makeBrowserMatrixPayload,
   makeBrowserRoomPayload,
+  makeBrowserUnitSchedulePayload,
   makeBrowserUnitSettingsPayload,
   mountCard,
   setupBrowserSuite,
@@ -605,12 +609,60 @@ describe("Meltem cards visual regression baselines", () => {
       show_header: true,
       default_expand_diagnostics: true,
       room_navigation_enabled: true,
+      device_config_path: "device-config",
     },
     hass: () => makeBrowserHass(makeBrowserHealthPayload()),
     waitForSelector: ".sh-kpi-grid",
   }));
 
   for (const spec of systemHealthCases) {
+    it(`matches baseline: ${spec.name}`, async () => {
+      await captureCardSnapshot(spec);
+    });
+  }
+
+  const scheduleCases: ReadonlyArray<SnapshotCase<MeltemScheduleCard>> = (
+    [
+      { name: "schedule-light-412", theme: "light", width: 412 },
+      { name: "schedule-dark-880", theme: "dark", width: 880 },
+      { name: "schedule-light-1280", theme: "light", width: 1280 },
+    ] as const
+  ).map((variant) => ({
+    ...variant,
+    tag: "mv-browser-schedule-card",
+    config: {
+      unit: "slave_2",
+      show_header: true,
+      show_unit_badge: true,
+    },
+    hass: () => makeBrowserHass(makeBrowserUnitSchedulePayload()),
+    waitForSelector: '[role="tablist"]',
+  }));
+
+  for (const spec of scheduleCases) {
+    it(`matches baseline: ${spec.name}`, async () => {
+      await captureCardSnapshot(spec);
+    });
+  }
+
+  const deviceConfigHubCases: ReadonlyArray<SnapshotCase<MeltemDeviceConfigHubCard>> = (
+    [
+      { name: "device-config-hub-light-412", theme: "light", width: 412 },
+      { name: "device-config-hub-dark-880", theme: "dark", width: 880 },
+      { name: "device-config-hub-light-1280", theme: "light", width: 1280 },
+    ] as const
+  ).map((variant) => ({
+    ...variant,
+    tag: "mv-browser-device-config-hub-card",
+    config: {
+      show_header: true,
+      room_navigation_enabled: true,
+    },
+    hass: () => makeBrowserHass(makeBrowserDeviceConfigHubPayload()),
+    waitForSelector: "table.dc-table",
+  }));
+
+  for (const spec of deviceConfigHubCases) {
     it(`matches baseline: ${spec.name}`, async () => {
       await captureCardSnapshot(spec);
     });

@@ -115,6 +115,7 @@
           dict({
             'cards': list([
               dict({
+                'device_config_path': 'device-config',
                 'grid_options': dict({
                   'columns': 'full',
                   'rows': 'auto',

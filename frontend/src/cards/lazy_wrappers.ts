@@ -307,6 +307,10 @@ const _LOADERS: Readonly<Record<CardTagName, () => Promise<CustomElementConstruc
     (await import("./climate_matrix/climate-matrix-card.ts")).MeltemClimateMatrixCard,
   "meltem-unit-settings-card": async () =>
     (await import("./unit_settings/unit-settings-card.ts")).MeltemUnitSettingsCard,
+  "meltem-schedule-card": async () =>
+    (await import("./schedule/schedule-card.ts")).MeltemScheduleCard,
+  "meltem-device-config-hub-card": async () =>
+    (await import("./device_config_hub/device-config-hub-card.ts")).MeltemDeviceConfigHubCard,
   "meltem-filter-maintenance-card": async () =>
     (await import("./filters/filter-maintenance-card.ts")).MeltemFilterMaintenanceCard,
   "meltem-system-health-card": async () =>

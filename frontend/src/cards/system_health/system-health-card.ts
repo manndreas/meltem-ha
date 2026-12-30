@@ -111,6 +111,7 @@ export interface SystemHealthCardConfig {
   show_header?: boolean;
   default_expand_diagnostics?: boolean;
   room_navigation_enabled?: boolean;
+  device_config_path?: string;
   show_support_links?: boolean;
   language?: string;
 }
@@ -380,11 +381,15 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   }
 
   protected override _normalizeConfig(raw: Record<string, unknown>): SystemHealthCardConfig {
+    const rawDeviceConfigPath = cleanConfigString(raw.device_config_path);
     return {
       type: cleanConfigString(raw.type),
       show_header: cleanOptionalBoolean(raw.show_header),
       default_expand_diagnostics: cleanOptionalBoolean(raw.default_expand_diagnostics),
       room_navigation_enabled: cleanOptionalBoolean(raw.room_navigation_enabled),
+      device_config_path: canNavigateRoom(rawDeviceConfigPath, true)
+        ? rawDeviceConfigPath
+        : undefined,
       show_support_links: cleanOptionalBoolean(raw.show_support_links),
       language: cleanConfigString(raw.language),
     };
@@ -2005,12 +2010,42 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     `;
   }
 
+  private _renderDeviceConfigEntry(data: SystemHealthPayload): TemplateResult | typeof nothing {
+    if (this._config.room_navigation_enabled === false) return nothing;
+    const targetPath = this._config.device_config_path;
+    if (!targetPath || data.units.length === 0) return nothing;
+    const href = resolveRoomHref(targetPath, this);
+    return html`
+      <a
+        class="sh-device-config-link"
+        href=${href}
+        @click=${(ev: MouseEvent) => handleSpaLinkClick(ev, targetPath)}
+      >
+        <span class="sh-device-config-main">
+          <span class="sh-device-config-badge" aria-hidden="true">
+            <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
+          </span>
+          <span class="sh-device-config-label">${this._t("link_device_config")}</span>
+        </span>
+        <ha-icon
+          class="mv-drill-icon sh-device-config-chevron"
+          icon="mdi:chevron-right"
+          aria-hidden="true"
+        ></ha-icon>
+      </a>
+    `;
+  }
+
   private _renderFooter(data: SystemHealthPayload): TemplateResult | typeof nothing {
+    const deviceConfigEntry = this._renderDeviceConfigEntry(data);
     const quickLinks = this._renderQuickLinks(data);
     const supportFooter = this._renderSupportFooter();
-    if (quickLinks === nothing && supportFooter === nothing) return nothing;
+    if (deviceConfigEntry === nothing && quickLinks === nothing && supportFooter === nothing) {
+      return nothing;
+    }
     return html`
       <div class="sh-footer">
+        ${deviceConfigEntry}
         ${quickLinks}
         ${supportFooter}
       </div>

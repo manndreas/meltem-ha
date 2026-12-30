@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { commands, userEvent } from "vitest/browser";
 
-import { MeltemScheduleCard } from "../../src/cards/schedule/schedule-card.ts";
+import type { MeltemScheduleCard } from "../../src/cards/schedule/schedule-card.ts";
 import { SCHEDULE_STYLES } from "../../src/cards/schedule/schedule-styles.ts";
-import { defineElementOnce } from "../../src/registry.ts";
 import {
   DEVICE_CONFIG_SELECT_UNIT_EVENT,
   type DeviceConfigSelectUnitDetail,
@@ -27,7 +26,6 @@ import {
 } from "./browser_helpers.ts";
 
 const SCHEDULE_BROWSER_TAG = "mv-browser-schedule-card";
-defineElementOnce(SCHEDULE_BROWSER_TAG, MeltemScheduleCard);
 
 setupBrowserSuite();
 
