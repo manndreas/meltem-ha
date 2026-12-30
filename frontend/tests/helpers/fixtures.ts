@@ -862,7 +862,7 @@ export function makeUnitSettingsPayload(
     },
     device_settings_synced_at: TEST_RECENT_ISO,
     device_settings_synced_count: 7,
-    device_settings_total_count: 26,
+    device_settings_total_count: 29,
     copy_targets: [
       makeUnitTarget({
         key: "slave_3",
@@ -986,8 +986,8 @@ export function makeDeviceConfigHubUnit(
     standby_pause_time: 60,
     standby_close_flaps: true,
     filter_buzzer_enabled: true,
-    synced_tag_count: 26,
-    total_tag_count: 26,
+    synced_tag_count: 29,
+    total_tag_count: 29,
     tags_synced_at: TEST_RECENT_ISO,
     differs_from_majority: false,
     differing_columns: [],

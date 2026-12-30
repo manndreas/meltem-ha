@@ -106,6 +106,7 @@ import {
   findField,
   findSwitchField,
   hasAnyDeviceKey,
+  hasLedSettings,
   INTERVAL_KEYS,
   isCurveModeActive,
   isDecimalSettingField,
@@ -228,6 +229,7 @@ const _FIELD_LABEL_MAP: Readonly<Record<string, UnitSettingsCardI18nKey>> = {
   keypad_low_airflow: "field_keypad_low_airflow",
   keypad_medium_airflow: "field_keypad_medium_airflow",
   keypad_high_airflow: "field_keypad_high_airflow",
+  keypad_enabled: "field_keypad_enabled",
   keypad_key4_supply_airflow: "field_keypad_key4_supply_airflow",
   keypad_key4_extract_airflow: "field_keypad_key4_extract_airflow",
   cross_air_supply_mode_supply_airflow: "field_cross_air_supply_mode_supply_airflow",
@@ -239,6 +241,8 @@ const _FIELD_LABEL_MAP: Readonly<Record<string, UnitSettingsCardI18nKey>> = {
   standby_sample_airflow: "field_standby_sample_airflow",
   standby_close_flaps: "field_standby_close_flaps",
   filter_buzzer_enabled: "field_filter_buzzer_enabled",
+  mode_led_on_time: "field_mode_led_on_time",
+  status_led_on_time: "field_status_led_on_time",
   interval_operating_airflow: "field_interval_operating_airflow",
   interval_pause_airflow: "field_interval_pause_airflow",
   interval_operating_time: "field_interval_operating_time",
@@ -256,6 +260,7 @@ const _FIELD_LABEL_MAP: Readonly<Record<string, UnitSettingsCardI18nKey>> = {
 };
 
 const _SWITCH_DESC_MAP: Readonly<Record<string, UnitSettingsCardI18nKey>> = {
+  keypad_enabled: "field_keypad_enabled_desc",
   standby_close_flaps: "field_standby_close_flaps_desc",
   filter_buzzer_enabled: "field_filter_buzzer_enabled_desc",
   two_sensor_voc_enabled: "field_two_sensor_voc_enabled_desc",
@@ -1062,14 +1067,20 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const fmtInt = (v: number | null): string => (v === null ? "—" : formatInteger(v, lang));
 
     switch (sectionId) {
-      case "keypad":
-        return this._t("summary_keypad", {
+      case "keypad": {
+        const base = this._t("summary_keypad", {
           low: fmtInt(numVal("keypad_low_airflow")),
           med: fmtInt(numVal("keypad_medium_airflow")),
           high: fmtInt(numVal("keypad_high_airflow")),
           intensive: fmtInt(numVal("intensive_airflow")),
           duration: fmtInt(numVal("intensive_duration")),
         });
+        const keypadSw = findSwitchField(data, "keypad_enabled");
+        if (keypadSw && effectiveSwitchValue(keypadSw, this._drafts, applied) === false) {
+          return `${base} · ${this._t("summary_keypad_locked")}`;
+        }
+        return base;
+      }
       case "programs": {
         let count = 0;
         if (hasAnyDeviceKey(data, INTERVAL_KEYS)) count += 1;
@@ -1794,6 +1805,28 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       : nothing;
   }
 
+  private _optSwitch(ctx: RenderCtx, key: string): TemplateResult | typeof nothing {
+    const field = findSwitchField(ctx.data, key);
+    return field ? this._renderSwitchRow(field, ctx.data, ctx.applied, ctx.dirtyKeySet) : nothing;
+  }
+
+  private _sectionTitleKey(
+    sectionId: UnitSettingsSectionId,
+    data: UnitSettingsPayload,
+  ): UnitSettingsCardI18nKey {
+    if (sectionId === "standby" && hasLedSettings(data)) {
+      return "section_standby_leds";
+    }
+    return _SECTION_TITLES[sectionId];
+  }
+
+  private _copyGroupTitleKey(groupId: string, data: UnitSettingsPayload): UnitSettingsCardI18nKey {
+    if (groupId === "standby" && hasLedSettings(data)) {
+      return "section_standby_leds";
+    }
+    return ownGet(_COPY_GROUP_TITLES, groupId) ?? "section_keypad_intensive";
+  }
+
   private _renderKeypadBody(ctx: RenderCtx): TemplateResult {
     const presetFields = KEYPAD_PRESET_KEYS.map((k) => findField(ctx.data, k)).filter(
       (f): f is SettingFieldPayload => f !== undefined,
@@ -1803,6 +1836,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const hasKey4 =
       findField(ctx.data, "keypad_key4_supply_airflow") ||
       findField(ctx.data, "keypad_key4_extract_airflow");
+    const keypadSwitchRow = this._optSwitch(ctx, "keypad_enabled");
 
     return html`
       ${
@@ -1856,6 +1890,15 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
                   ${this._optSlider(ctx, "keypad_key4_supply_airflow", _SUPPLY_SLIDER_OPTS)}
                   ${this._optSlider(ctx, "keypad_key4_extract_airflow", _EXTRACT_SLIDER_OPTS)}
                 </div>
+              </div>
+            `
+          : nothing
+      }
+      ${
+        keypadSwitchRow !== nothing
+          ? html`
+              <div class="us-block">
+                <div class="us-switch-list">${keypadSwitchRow}</div>
               </div>
             `
           : nothing
@@ -2004,6 +2047,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const switches = STANDBY_SWITCH_KEYS.map((k) => findSwitchField(ctx.data, k)).filter(
       (s): s is SwitchSettingFieldPayload => s !== undefined,
     );
+    const hasLeds = hasLedSettings(ctx.data);
 
     return html`
       ${
@@ -2031,6 +2075,21 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
                 </div>
                 <div class="us-switch-list">
                   ${switches.map((sw) => this._renderSwitchRow(sw, ctx.data, ctx.applied, ctx.dirtyKeySet))}
+                </div>
+              </div>
+            `
+          : nothing
+      }
+      ${
+        hasLeds
+          ? html`
+              <div class="us-block">
+                <div class="us-block-head">
+                  <span class="us-block-title">${this._t("subgroup_standby_leds")}</span>
+                </div>
+                <div class="us-grid-2">
+                  ${this._optStepper(ctx, "mode_led_on_time", { quickChips: [0, 10, 30, 180] })}
+                  ${this._optStepper(ctx, "status_led_on_time", { quickChips: [0, 10, 30, 180] })}
                 </div>
               </div>
             `
@@ -2304,7 +2363,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
             ></ha-icon>
             <span class="us-disclosure-text">
               <span class="us-disclosure-title-row">
-                <span class="us-disclosure-title">${this._t(_SECTION_TITLES[sectionId])}</span>
+                <span class="us-disclosure-title">${this._t(this._sectionTitleKey(sectionId, data))}</span>
                 ${
                   hasInvalid
                     ? html`
@@ -2451,8 +2510,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
                 <div class="us-copy-chips">
                   ${groupOpts.map((opt) => {
                     const selected = this._copyGroupIds.has(opt.id);
-                    const titleKey =
-                      ownGet(_COPY_GROUP_TITLES, opt.id) ?? "section_keypad_intensive";
+                    const titleKey = this._copyGroupTitleKey(opt.id, data);
                     return html`
                       <button
                         type="button"

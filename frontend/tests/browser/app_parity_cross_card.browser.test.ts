@@ -268,6 +268,24 @@ function makeProfileSettingsPayload(
       step: 1,
       unit: "min",
     });
+    deviceSettings.mode_led_on_time = makeSettingField({
+      key: "mode_led_on_time",
+      entity_id: "number.unit_mode_led_on_time",
+      value: 10,
+      min_value: 0,
+      max_value: 180,
+      step: 1,
+      unit: "s",
+    });
+    deviceSettings.status_led_on_time = makeSettingField({
+      key: "status_led_on_time",
+      entity_id: "number.unit_status_led_on_time",
+      value: 10,
+      min_value: 0,
+      max_value: 180,
+      step: 1,
+      unit: "s",
+    });
   }
 
   if (hasHumidity) {
@@ -301,6 +319,11 @@ function makeProfileSettingsPayload(
   }
 
   const deviceSwitches: Record<string, SwitchSettingFieldPayload> = {
+    keypad_enabled: makeSwitchSettingField({
+      key: "keypad_enabled",
+      entity_id: "switch.unit_keypad_enabled",
+      value: true,
+    }),
     standby_close_flaps: makeSwitchSettingField({
       key: "standby_close_flaps",
       entity_id: "switch.unit_standby_flaps",
@@ -1049,6 +1072,36 @@ describe("All-profile Room Detail composition (Room + Unit Settings + Schedule)"
         } else {
           expect(sensorsBtn).toBeNull();
         }
+
+        // Standby section title and LED steppers adapt to M-WRG-II vs M-WRG-S capability.
+        const standbyBtn = settingsRoot.querySelector<HTMLButtonElement>(
+          '[data-section="standby"]',
+        )!;
+        const standbyTitle = standbyBtn.querySelector(".us-disclosure-title")?.textContent?.trim();
+        expect(standbyTitle).toBe(
+          II_PROFILES.has(profile) ? "Standby, acoustics & LEDs" : "Standby & acoustics",
+        );
+        standbyBtn.click();
+        await settings.updateComplete;
+        if (II_PROFILES.has(profile)) {
+          expect(settingsRoot.querySelector('[data-field-key="mode_led_on_time"]')).not.toBeNull();
+          expect(
+            settingsRoot.querySelector('[data-field-key="status_led_on_time"]'),
+          ).not.toBeNull();
+        } else {
+          expect(settingsRoot.querySelector('[data-field-key="mode_led_on_time"]')).toBeNull();
+          expect(settingsRoot.querySelector('[data-field-key="status_led_on_time"]')).toBeNull();
+        }
+        standbyBtn.click();
+        await settings.updateComplete;
+
+        // Keypad lock switch renders on all profiles.
+        const keypadBtn = settingsRoot.querySelector<HTMLButtonElement>('[data-section="keypad"]')!;
+        keypadBtn.click();
+        await settings.updateComplete;
+        expect(settingsRoot.querySelector('[data-field-key="keypad_enabled"]')).not.toBeNull();
+        keypadBtn.click();
+        await settings.updateComplete;
 
         // Temperature program window bar only appears on HUMIDITY_PROFILES.
         const programsBtn = settingsRoot.querySelector<HTMLButtonElement>(

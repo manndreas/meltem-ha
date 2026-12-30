@@ -228,8 +228,8 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
     const fullVocPayload = makeBrowserUnitSettingsPayload({
       profile: "ii_fc_voc",
       profile_label: "M-WRG-II (-FC VOC)",
-      device_settings_synced_count: 27,
-      device_settings_total_count: 27,
+      device_settings_synced_count: 33,
+      device_settings_total_count: 33,
       copy_targets: [
         makeUnitTarget({ key: "slave_3", name: "Schlafzimmer", available: true }),
         makeUnitTarget({ key: "slave_4", name: "Büro", available: true }),
@@ -451,6 +451,24 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           step: 1,
           unit: "m³/h",
         }),
+        mode_led_on_time: makeSettingField({
+          key: "mode_led_on_time",
+          entity_id: "number.living_mode_led_on_time",
+          value: 10,
+          min_value: 0,
+          max_value: 180,
+          step: 1,
+          unit: "s",
+        }),
+        status_led_on_time: makeSettingField({
+          key: "status_led_on_time",
+          entity_id: "number.living_status_led_on_time",
+          value: 10,
+          min_value: 0,
+          max_value: 180,
+          step: 1,
+          unit: "s",
+        }),
         two_sensor_voc_threshold: makeSettingField({
           key: "two_sensor_voc_threshold",
           entity_id: "number.living_voc_thresh",
@@ -480,6 +498,11 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         }),
       },
       device_switches: {
+        keypad_enabled: makeSwitchSettingField({
+          key: "keypad_enabled",
+          entity_id: "switch.living_keypad_enabled",
+          value: true,
+        }),
         standby_close_flaps: makeSwitchSettingField({
           key: "standby_close_flaps",
           entity_id: "switch.living_flaps",
@@ -663,6 +686,11 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         }),
       },
       device_switches: {
+        keypad_enabled: makeSwitchSettingField({
+          key: "keypad_enabled",
+          entity_id: "switch.living_keypad_enabled",
+          value: true,
+        }),
         standby_close_flaps: makeSwitchSettingField({
           key: "standby_close_flaps",
           entity_id: "switch.plain_flaps",
@@ -769,6 +797,11 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         }),
       },
       device_switches: {
+        keypad_enabled: makeSwitchSettingField({
+          key: "keypad_enabled",
+          entity_id: "switch.living_keypad_enabled",
+          value: true,
+        }),
         standby_close_flaps: makeSwitchSettingField({
           key: "standby_close_flaps",
           entity_id: "switch.living_flaps",

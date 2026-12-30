@@ -498,6 +498,24 @@ describe("system-health-logic pure helpers", () => {
     expect(formatWriteKeyLabel("device_setting:standby_pause_time", "de")).toBe(
       "Geräteeinstellung (Pausenzeit)",
     );
+    expect(formatWriteKeyLabel("device_setting:keypad_enabled", "en")).toBe(
+      "Device setting (Unit keypad)",
+    );
+    expect(formatWriteKeyLabel("device_setting:keypad_enabled", "de")).toBe(
+      "Geräteeinstellung (Gerätetastenfeld)",
+    );
+    expect(formatWriteKeyLabel("device_setting:mode_led_on_time", "en")).toBe(
+      "Device setting (Mode LED on-time)",
+    );
+    expect(formatWriteKeyLabel("device_setting:mode_led_on_time", "de")).toBe(
+      "Geräteeinstellung (Modus-LED-Leuchtdauer)",
+    );
+    expect(formatWriteKeyLabel("device_setting:status_led_on_time", "en")).toBe(
+      "Device setting (Status LED on-time)",
+    );
+    expect(formatWriteKeyLabel("device_setting:status_led_on_time", "de")).toBe(
+      "Geräteeinstellung (Status-LED-Leuchtdauer)",
+    );
     expect(formatWriteKeyLabel("device_setting:unknown_setting", "en")).toBe(
       "Device setting (unknown_setting)",
     );

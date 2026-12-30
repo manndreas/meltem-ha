@@ -428,7 +428,7 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
           key: "slave_2",
           name: "Living room",
           synced_tag_count: 18,
-          total_tag_count: 26,
+          total_tag_count: 29,
         }),
         makeDeviceConfigHubUnit({
           key: "slave_3",
