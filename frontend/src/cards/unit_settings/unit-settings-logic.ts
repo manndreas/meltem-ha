@@ -8,6 +8,7 @@ import type {
   SettingUnitKind,
   UnitSettingsPayload,
 } from "../../generated/ws_types.ts";
+import { ownGet } from "../../shared/format.ts";
 
 export type CurveKind = "humidity" | "co2";
 
@@ -396,7 +397,7 @@ export function buildControlCurveGeometry(
   maxPct: number | null,
   liveValue: number | null,
 ): CurveSvgGeometry {
-  const spec = _CURVE_SPECS[kind];
+  const spec = ownGet(_CURVE_SPECS, kind) ?? _CURVE_SPECS.humidity;
   const plotW = _CURVE_W - _CURVE_PAD_LEFT - _CURVE_PAD_RIGHT;
   const plotH = _CURVE_H - _CURVE_PAD_TOP - _CURVE_PAD_BOTTOM;
   const domainSpan = spec.xDomainMax - spec.xDomainMin;

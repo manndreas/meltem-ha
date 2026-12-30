@@ -7,6 +7,21 @@ from typing import Final
 from .const import DOMAIN
 from .models import RoomConfig
 
+__all__ = [
+    "APP_SETUP_CODE_IDENTIFIER_PREFIX",
+    "DeviceIdentifier",
+    "entry_entity_unique_id_prefix",
+    "gateway_entity_unique_id",
+    "gateway_identifier",
+    "gateway_identifiers",
+    "is_app_setup_code_identifier",
+    "legacy_room_entity_unique_id",
+    "room_entity_unique_id",
+    "room_entity_unique_id_prefix",
+    "room_identifier",
+    "room_identifiers",
+]
+
 type DeviceIdentifier = tuple[str, str]
 
 APP_SETUP_CODE_IDENTIFIER_PREFIX: Final = "app_setup_code:"

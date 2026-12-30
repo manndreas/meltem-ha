@@ -15,6 +15,13 @@ from .coordinator import MeltemDataUpdateCoordinator
 from .entity import MeltemGatewayBaseEntity
 from .models import MeltemIntegrationConfigEntry
 
+__all__ = [
+    "GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION",
+    "PARALLEL_UPDATES",
+    "MeltemGatewayResetDiagnosticsButton",
+    "async_setup_entry",
+]
+
 GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION = ButtonEntityDescription(
     key="gateway_reset_diagnostics",
     entity_category=EntityCategory.DIAGNOSTIC,

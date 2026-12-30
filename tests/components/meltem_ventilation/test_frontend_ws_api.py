@@ -20,7 +20,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import DATA_DISPATCHER, async_dispatcher_connect
 from homeassistant.util import dt as dt_util
 
-from custom_components.meltem_ventilation.const import DOMAIN
+from custom_components.meltem_ventilation.const import DOMAIN, WriteStatus
 from custom_components.meltem_ventilation.filter_maintenance import FilterMaintenanceStore
 from custom_components.meltem_ventilation.frontend import (
     async_notify_frontend_update,
@@ -1029,7 +1029,7 @@ class TestWsAdminGatingAndZeroModbus:
         coord.write_confirmations.set_status(
             "slave_2",
             "airflow_levels",
-            "failed",
+            WriteStatus.FAILED,
             error="Modbus timeout on /dev/serial/by-id/usb-meltem slave 2",
         )
 
@@ -1120,7 +1120,10 @@ class TestWsAdminGatingAndZeroModbus:
             "slave_2", "control_setting:humidity_starting_point", 60, baseline=fresh
         )
         coord.write_confirmations.set_status(
-            "slave_2", "control_setting:humidity_starting_point", "mismatch", actual_value=55
+            "slave_2",
+            "control_setting:humidity_starting_point",
+            WriteStatus.MISMATCH,
+            actual_value=55,
         )
         coord.write_confirmations.record_pending(
             "slave_2", "control_setting:co2_starting_point", 800, baseline=fresh
@@ -1128,7 +1131,7 @@ class TestWsAdminGatingAndZeroModbus:
         coord.write_confirmations.set_status(
             "slave_2",
             "control_setting:co2_starting_point",
-            "failed",
+            WriteStatus.FAILED,
             error="raw bus failure on /dev/serial/by-id/usb-meltem",
         )
 

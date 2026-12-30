@@ -46,6 +46,7 @@ from custom_components.meltem_ventilation.models import (
     RoomRead,
     RoomState,
     WriteConfirmation,
+    WriteStatus,
 )
 
 from ._coordinator_test_helpers import (
@@ -1880,7 +1881,7 @@ class TestAirflowWriteConfirmation:
         failed = WriteConfirmation(
             expected_value=(40, 40),
             started_at=dt_util.utcnow(),
-            status="failed",
+            status=WriteStatus.FAILED,
         )
         coordinator.write_confirmations.by_room["unit_1"] = {"airflow_levels": failed}
         assert coordinator.data_health_stale("unit_1") is True
@@ -2400,7 +2401,7 @@ class TestControlSettingWrites:
             _HUMIDITY_START_WRITE: WriteConfirmation(
                 expected_value=70,
                 started_at=started_at,
-                status="confirmed",
+                status=WriteStatus.CONFIRMED,
                 actual_value=70,
             )
         }

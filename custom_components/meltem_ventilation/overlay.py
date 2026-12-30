@@ -15,6 +15,10 @@ from homeassistant.helpers.event import async_call_later
 from .models import EMPTY_ROOM_STATE, ReadHealth, RoomState
 from .read_health import read_since
 
+__all__ = [
+    "OptimisticOverlay",
+]
+
 
 @dataclass(frozen=True, slots=True)
 class _OverlayEntry[T]:

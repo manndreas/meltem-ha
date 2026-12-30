@@ -31,6 +31,7 @@ from custom_components.meltem_ventilation.const import (
     CONNECTION_RTU_OVER_TCP,
     CONNECTION_SERIAL,
     DOMAIN,
+    WriteStatus,
 )
 from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
@@ -334,7 +335,7 @@ class TestDiagnostics:
             coordinator.write_confirmations.set_status(
                 "unit_1",
                 "airflow_levels",
-                "failed",
+                WriteStatus.FAILED,
                 error=f"Write to {_PORT} for R00CD34 failed",
             )
 

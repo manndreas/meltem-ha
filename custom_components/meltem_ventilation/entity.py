@@ -37,6 +37,20 @@ from .models import (
 from .models import room_has_entity as room_has_entity
 from .platforms import ENTITY_PLATFORM_BY_KEY, GATEWAY_ENTITY_PLATFORM_BY_KEY
 
+__all__ = [
+    "MeltemEntity",
+    "MeltemGatewayBaseEntity",
+    "MeltemGatewayEntity",
+    "MeltemLocalDiagnosticEntity",
+    "MeltemRoomDiagnosticEntity",
+    "async_add_room_entities",
+    "gateway_device_info",
+    "gateway_entity_platforms",
+    "gateway_has_entity",
+    "room_entity_platforms",
+    "room_has_entity",
+]
+
 
 @callback
 def async_add_room_entities(

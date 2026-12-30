@@ -32,6 +32,12 @@ if TYPE_CHECKING:
     from .schemas import ClimateChartScope
     from .widgets import EntryEntityIndex
 
+__all__ = [
+    "build_dashboard_config",
+    "build_section_config",
+    "build_view_config",
+]
+
 type _RoomCardLayout = Literal["full", "compact", "tile"]
 type _RoomKpiMode = Literal["all", "overview", "air_quality", "none"]
 type _ChartDefaultMetric = Literal["airflow", "temp"]

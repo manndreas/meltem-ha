@@ -33,6 +33,23 @@ from .models import MeltemRuntimeData, RoomConfig, RoomState, room_has_entity
 if TYPE_CHECKING:
     from .coordinator import MeltemDataUpdateCoordinator
 
+__all__ = [
+    "UNIT_DATA_KEYS",
+    "GatewayAggregate",
+    "GatewayAggregateKey",
+    "device_area_name",
+    "device_display_name",
+    "gateway_aggregate",
+    "loaded_coordinator",
+    "resolve_unit_display_name",
+    "room_config",
+    "unit_data",
+    "unit_rooms",
+    "unit_subentries",
+    "unit_subentry",
+    "unit_subentry_data",
+]
+
 type GatewayAggregateKey = Literal[
     "supply_air_flow",
     "extract_air_flow",

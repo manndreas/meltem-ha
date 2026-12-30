@@ -23,7 +23,14 @@ import {
   UNIT_SETTINGS_CARD_I18N,
   type UnitSettingsCardI18nKey,
 } from "../../generated/i18n/unit_settings.ts";
-import { formatDashSep, formatInteger, formatPercent, isGermanLang } from "../../shared/format.ts";
+import {
+  formatDashSep,
+  formatInteger,
+  formatPercent,
+  isGermanLang,
+  ownGet,
+  ownSet,
+} from "../../shared/format.ts";
 import { unrefTimer } from "../../shared/timer.ts";
 import {
   MV_ALERT_STYLES,
@@ -761,7 +768,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const saveGen = ++this._saveGen;
     const preValues: Record<string, number | null> = {};
     for (const f of allSettingFields(data)) {
-      preValues[f.key] = f.value;
+      ownSet(preValues, f.key, f.value);
     }
 
     this._saving = true;
@@ -804,7 +811,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
 
         const postData = this._widget.data;
         const liveField = postData?.found ? findField(postData, write.key) : undefined;
-        const preVal = preValues[write.key] ?? null;
+        const preVal = ownGet(preValues, write.key) ?? null;
         const readbackAlreadySettled =
           postData !== preDataRef &&
           (!postData?.found ||

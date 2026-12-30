@@ -18,6 +18,13 @@ from .automation import (
     filter_check_recommended_entities,
 )
 
+__all__ = [
+    "CONDITIONS",
+    "FilterChangeDueCondition",
+    "FilterCheckRecommendedCondition",
+    "async_get_conditions",
+]
+
 
 class _MeltemFilterEntityConditionBase(EntityStateConditionBase):
     """Shared base for Meltem filter binary-sensor conditions."""

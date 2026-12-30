@@ -3,7 +3,7 @@
  * normalization and localization helpers shared across Meltem controllers and cards.
  */
 
-import { isGermanLang } from "./shared/format.ts";
+import { isGermanLang, ownGet } from "./shared/format.ts";
 
 const _MAX_NESTING_DEPTH = 6;
 const _WHITESPACE_CTRL_RE = /[\r\n\t\v\f\u2028\u2029]+/g;
@@ -118,10 +118,7 @@ function _normalizeErrorText(value: unknown): string | null {
 
 function _lookupLocalizedSpec(code: string | null | undefined): _LocalizedHaErrorSpec | null {
   const normalized = _normalizeErrorText(code)?.toLowerCase();
-  if (!normalized || !Object.hasOwn(_LOCALIZED_HA_ERRORS, normalized)) {
-    return null;
-  }
-  return _LOCALIZED_HA_ERRORS[normalized];
+  return ownGet(_LOCALIZED_HA_ERRORS, normalized) ?? null;
 }
 
 function _formatSpec(spec: _LocalizedHaErrorSpec, lang?: string | null): string {

@@ -73,6 +73,38 @@ from .thermal_energy import (
 from .units import GatewayAggregate, GatewayAggregateKey, gateway_aggregate
 from .ventilation_concept import VentilationConceptEvaluation
 
+__all__ = [
+    "AIR_CHANGE_RATE_DESCRIPTION",
+    "APP_SETUP_CODE_DESCRIPTION",
+    "CUMULATIVE_GATEWAY_SENSOR_DESCRIPTIONS",
+    "GATEWAY_AGGREGATE_SENSOR_DESCRIPTIONS",
+    "GATEWAY_DIN_COVERAGE_DESCRIPTION",
+    "GATEWAY_SENSOR_DESCRIPTIONS",
+    "LAST_FILTER_CHANGE_DESCRIPTION",
+    "MODBUS_DEVICE_PATH_DESCRIPTION",
+    "MODBUS_SLAVE_ID_DESCRIPTION",
+    "MOLD_RISK_DESCRIPTION",
+    "PARALLEL_UPDATES",
+    "ROOM_DIAGNOSTIC_DESCRIPTIONS",
+    "SENSOR_DESCRIPTIONS",
+    "MeltemAirChangeRateSensor",
+    "MeltemCumulativeGatewayDiagnosticSensor",
+    "MeltemGatewayAggregateSensor",
+    "MeltemGatewayAggregateSensorDescription",
+    "MeltemGatewayDiagnosticSensor",
+    "MeltemGatewayDinCoverageSensor",
+    "MeltemGatewaySensorDescription",
+    "MeltemLastFilterChangeSensor",
+    "MeltemModbusDevicePathSensor",
+    "MeltemModbusSlaveSensor",
+    "MeltemMoldRiskSensor",
+    "MeltemRoomAppSetupCodeSensor",
+    "MeltemRoomDiagnosticSensor",
+    "MeltemSensorDescription",
+    "MeltemSensorEntity",
+    "async_setup_entry",
+]
+
 _LOGGER = logging.getLogger(__name__)
 _SECONDS_PER_DAY: Final = 86_400
 

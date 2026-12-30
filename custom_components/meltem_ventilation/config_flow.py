@@ -61,6 +61,10 @@ from .options_flow import MeltemVentilationOptionsFlow
 from .subentry_flow import MeltemUnitSubentryFlow
 from .units import loaded_coordinator, unit_subentry_data
 
+__all__ = [
+    "MeltemVentilationConfigFlow",
+]
+
 _LOGGER = logging.getLogger(__name__)
 
 

@@ -34,6 +34,17 @@ from .write_confirmation import WriteConfirmations
 if TYPE_CHECKING:
     from .coordinator import MeltemDataUpdateCoordinator
 
+__all__ = [
+    "DIAGNOSTICS_PROBE_TIMEOUT_SECONDS",
+    "TO_REDACT",
+    "SecretTarget",
+    "async_get_config_entry_diagnostics",
+    "connection_secret",
+    "connection_secrets",
+    "redact_error",
+    "redact_port",
+]
+
 TO_REDACT: Final[frozenset[str]] = frozenset(
     {CONF_PORT, CONF_HOST, CONF_SURFACE_TEMPERATURE_ENTITIES}
 )
@@ -176,7 +187,7 @@ def _sanitize_value(
     """Redact endpoints/setup codes and normalize containers and non-finite floats for JSON."""
 
     if isinstance(value, str):
-        return redact_error(value, secrets)
+        return redact_error(str(value), secrets)
     if isinstance(value, float):
         return value + 0.0 if math.isfinite(value) else None
     if not isinstance(value, Mapping | list | tuple | set | frozenset):

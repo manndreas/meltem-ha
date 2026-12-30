@@ -10,7 +10,7 @@
 
 import { defaultErrorFallback, extractHaErrorMessage } from "./errors.ts";
 import { defineElementOnce } from "./registry.ts";
-import { detectLang, isGermanLang } from "./shared/format.ts";
+import { detectLang, isGermanLang, ownGet } from "./shared/format.ts";
 import type { HassWebSocketMessage, HomeAssistant } from "./types.ts";
 
 const _WS_TYPE_DASHBOARD_CONFIG = "meltem_ventilation/dashboard_config";
@@ -174,7 +174,7 @@ export function sanitizeMarkdownErrorText(raw: string, fallback: string): string
       : singleLine;
   const text = bounded || fallback;
   return text
-    .replace(_MD_ESCAPE_RE, (ch) => _MD_ESCAPE_MAP[ch])
+    .replace(_MD_ESCAPE_RE, (ch) => ownGet(_MD_ESCAPE_MAP, ch) ?? ch)
     .replace(/:\/\//g, "&#58;//")
     .replace(/\b(www)\./gi, "$1&#46;");
 }

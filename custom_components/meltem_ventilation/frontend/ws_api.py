@@ -63,6 +63,12 @@ from .widgets import (
     resolve_room,
 )
 
+__all__ = [
+    "WIDGET_COMMAND_SPECS",
+    "WidgetCommandSpec",
+    "register_ws_commands",
+]
+
 _LOGGER: Final = logging.getLogger(__name__)
 _TRANSLATED_WS_EXCEPTION_KEYS: Final[Mapping[str, str]] = MappingProxyType(
     {

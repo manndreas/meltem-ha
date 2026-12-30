@@ -31,6 +31,13 @@ from .modbus_helpers import MeltemModbusError, MeltemReadQuarantinedError
 from .models import CoordinatorClient, RoomConfig
 from .new_units import NEW_UNIT_CHECK_FIRST_DELAY_SECONDS, NEW_UNIT_CHECK_SECONDS, NewUnitIssue
 
+__all__ = [
+    "EMPTY_OPTIONAL_READ_RESULT",
+    "OnDemandReads",
+    "OptionalGatewayRead",
+    "OptionalReadResult",
+]
+
 _LOGGER = logging.getLogger(__name__)
 
 

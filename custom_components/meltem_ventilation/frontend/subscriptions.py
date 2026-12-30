@@ -19,6 +19,18 @@ from ..coercion import opt_str
 from ..i18n import t
 from .const import SIGNAL_FRONTEND_UPDATE
 
+__all__ = [
+    "ALL_SUBSCRIPTION_TOPICS",
+    "FRONTEND_TOPIC_ALL",
+    "FRONTEND_TOPIC_CONFIG",
+    "FRONTEND_TOPIC_DIAGNOSTICS",
+    "FRONTEND_TOPIC_ROOM",
+    "MAX_SUBSCRIPTIONS_PER_CONNECTION",
+    "FrontendUpdateTopic",
+    "async_notify_frontend_update",
+    "subscribe_widget_payload",
+]
+
 _LOGGER = logging.getLogger(__name__)
 # Coalesce rapid multi-entity updates into a single WS payload build/push.
 _COALESCE_DELAY_SECONDS: Final = 0.05

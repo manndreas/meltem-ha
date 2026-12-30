@@ -31,6 +31,7 @@ from custom_components.meltem_ventilation.const import (
     CONNECTION_RTU_OVER_TCP,
     DOMAIN,
     WRITE_CONFIRMATION_TIMEOUT_SECONDS,
+    WriteStatus,
 )
 from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
@@ -547,7 +548,9 @@ class TestWidgetPrimitivesAndRoomResolution:
         now = dt_util.utcnow()
         assert (
             write_status_detail(
-                WriteConfirmation(expected_value=(40, 40), started_at=now, status="mismatch"),
+                WriteConfirmation(
+                    expected_value=(40, 40), started_at=now, status=WriteStatus.MISMATCH
+                ),
                 "mismatch",
                 lang="en",
                 secret="",
@@ -557,7 +560,10 @@ class TestWidgetPrimitivesAndRoomResolution:
         assert (
             write_status_detail(
                 WriteConfirmation(
-                    expected_value=(40, 40), started_at=now, status="unconfirmed", last_error="   "
+                    expected_value=(40, 40),
+                    started_at=now,
+                    status=WriteStatus.UNCONFIRMED,
+                    last_error="   ",
                 ),
                 "unconfirmed",
                 lang="en",
@@ -778,10 +784,12 @@ class TestHouseAndCrossVentilationWidgets:
         coord.write_confirmations.record_pending(
             "slave_2", "operation_mode", "automatic", baseline=fresh
         )
-        coord.write_confirmations.set_status("slave_2", "operation_mode", "failed", error="busy")
+        coord.write_confirmations.set_status(
+            "slave_2", "operation_mode", WriteStatus.FAILED, error="busy"
+        )
         coord.write_confirmations.record_pending("slave_2", "preset_mode", "high", baseline=fresh)
         coord.write_confirmations.set_status(
-            "slave_2", "preset_mode", "confirmed", actual_value="high"
+            "slave_2", "preset_mode", WriteStatus.CONFIRMED, actual_value="high"
         )
 
         house = build_house_overview_response(hass, language="en")
@@ -1033,7 +1041,7 @@ class TestHouseAndCrossVentilationWidgets:
         # Pending unbalanced write derives "unbalanced" and counts mismatch issues.
         with _optimistic_levels(coord, {"slave_2": (50, 0)}):
             coord.write_confirmations.set_status(
-                "slave_2", "airflow_levels", "mismatch", actual_value=(40, 40)
+                "slave_2", "airflow_levels", WriteStatus.MISMATCH, actual_value=(40, 40)
             )
             house_unbal = build_house_overview_response(hass, language="en")
             assert house_unbal["write_issue_unit_count"] == 1
@@ -1348,7 +1356,9 @@ class TestRoomOverviewWidget:
             transport_diag={"seconds_since_any_answer": 2.0},
         )
         coord.write_confirmations.record_pending("slave_2", write_key, expected, baseline=fresh)
-        coord.write_confirmations.set_status("slave_2", write_key, "mismatch", actual_value=actual)
+        coord.write_confirmations.set_status(
+            "slave_2", write_key, WriteStatus.MISMATCH, actual_value=actual
+        )
 
         payload = build_room_overview_response(hass, unit="slave_2", language=language)
         confirmation = coord.write_confirmations.get("slave_2", write_key)
@@ -1383,7 +1393,7 @@ class TestRoomOverviewWidget:
         coord.write_confirmations.set_status(
             "slave_2",
             "airflow_levels",
-            "failed",
+            WriteStatus.FAILED,
             error="port /dev/serial/by-id/usb-secret-gw failed for R00A123",
         )
         failed = build_room_overview_response(hass, unit="slave_2", language="en", is_admin=True)
@@ -1977,7 +1987,10 @@ class TestUnitSettingsWidget:
             "slave_2", "control_setting:humidity_starting_point", 60, baseline=fresh
         )
         coord.write_confirmations.set_status(
-            "slave_2", "control_setting:humidity_starting_point", "confirmed", actual_value=60
+            "slave_2",
+            "control_setting:humidity_starting_point",
+            WriteStatus.CONFIRMED,
+            actual_value=60,
         )
         coord._optional_reads.store_external_input_value("slave_2", "external_input_level", 70)
 
@@ -1998,7 +2011,7 @@ class TestUnitSettingsWidget:
         coord.write_confirmations.set_status(
             "slave_2",
             "control_setting:humidity_starting_point",
-            "failed",
+            WriteStatus.FAILED,
             error="port /dev/serial/by-id/usb-secret-gw failed for R00A123",
         )
         redacted = build_unit_settings_response(hass, unit="slave_2", language="en", is_admin=True)
@@ -2022,7 +2035,7 @@ class TestUnitSettingsWidget:
             "slave_2", "control_setting:co2_starting_point", 800, baseline=fresh
         )
         coord.write_confirmations.set_status(
-            "slave_2", "control_setting:co2_starting_point", "mismatch", actual_value=750
+            "slave_2", "control_setting:co2_starting_point", WriteStatus.MISMATCH, actual_value=750
         )
         after_expiry = build_unit_settings_response(hass, unit="slave_2", language="en")
         assert after_expiry["humidity_settings"][0]["write_status"] is None
@@ -2039,7 +2052,7 @@ class TestUnitSettingsWidget:
             "slave_3", "external_input:external_input_level", 60, baseline=fresh
         )
         coord.write_confirmations.set_status(
-            "slave_3", "external_input:external_input_level", "failed", error="bus busy"
+            "slave_3", "external_input:external_input_level", WriteStatus.FAILED, error="bus busy"
         )
         bath_settings = build_unit_settings_response(
             hass, unit="slave_3", language="en", is_admin=True
@@ -2090,7 +2103,10 @@ class TestUnitSettingsWidget:
             "slave_2", "external_input:external_input_on_delay", 10, baseline=fresh
         )
         coord.write_confirmations.set_status(
-            "slave_2", "external_input:external_input_on_delay", "mismatch", actual_value=5
+            "slave_2",
+            "external_input:external_input_on_delay",
+            WriteStatus.MISMATCH,
+            actual_value=5,
         )
 
         # Restricted supported_entity_keys suppresses unsupported curves and formats minute units.
@@ -2217,11 +2233,11 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
             "slave_3", "airflow_levels", (30, 30), baseline=fresh
         )
         coord.write_confirmations.set_status(
-            "slave_3", "airflow_levels", "failed", error=f"Port {port_path} busy"
+            "slave_3", "airflow_levels", WriteStatus.FAILED, error=f"Port {port_path} busy"
         )
         coord.write_confirmations.record_pending("slave_3", "preset_mode", "low", baseline=fresh)
         coord.write_confirmations.set_status(
-            "slave_3", "preset_mode", "confirmed", actual_value="low"
+            "slave_3", "preset_mode", WriteStatus.CONFIRMED, actual_value="low"
         )
         coord.optional_gateway_reads["connected_devices"].store_value(4)
         coord.optional_gateway_reads["uptime"].store_value(86_400 * 10)
@@ -2428,13 +2444,16 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
             "slave_2", "control_setting:co2_starting_point", 800, baseline=fresh
         )
         coord.write_confirmations.set_status(
-            "slave_2", "control_setting:co2_starting_point", "mismatch", actual_value=750
+            "slave_2", "control_setting:co2_starting_point", WriteStatus.MISMATCH, actual_value=750
         )
         coord.write_confirmations.record_pending(
             "slave_2", "external_input:external_input_on_delay", 10, baseline=fresh
         )
         coord.write_confirmations.set_status(
-            "slave_2", "external_input:external_input_on_delay", "mismatch", actual_value=5
+            "slave_2",
+            "external_input:external_input_on_delay",
+            WriteStatus.MISMATCH,
+            actual_value=5,
         )
         coord.cumulative_diagnostics = None
         coord.optional_gateway_reads["uptime"].store_value(-1)

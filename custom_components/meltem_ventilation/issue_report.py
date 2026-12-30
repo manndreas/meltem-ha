@@ -58,6 +58,17 @@ from .write_confirmation import confirmation_status
 if TYPE_CHECKING:
     from .coordinator import MeltemDataUpdateCoordinator
 
+__all__ = [
+    "MAX_ISSUE_URL_LENGTH",
+    "anonymized_unit_labels",
+    "async_cache_installation_type",
+    "build_issue_report_url",
+    "cached_issue_new_url",
+    "cached_manifest_metadata",
+    "cached_manifest_version",
+    "get_cached_installation_type",
+]
+
 MAX_ISSUE_URL_LENGTH: Final = 4096
 
 _INSTALLATION_TYPE_DATA_KEY: Final = f"{DOMAIN}_installation_type"
@@ -76,7 +87,7 @@ _CONNECTION_LABELS: Final[Mapping[str, str]] = {
     CONNECTION_MODBUS_TCP: "Modbus TCP (MBAP)",
 }
 _WRITE_ISSUE_STATUSES: Final[frozenset[WriteStatus]] = frozenset(
-    {"failed", "mismatch", "unconfirmed"}
+    {WriteStatus.FAILED, WriteStatus.MISMATCH, WriteStatus.UNCONFIRMED}
 )
 
 _FULL_JOB_ERROR_LIMIT: Final = 140

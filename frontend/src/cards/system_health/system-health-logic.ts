@@ -604,24 +604,24 @@ export function selfTestSummaryBadgeKey(
 
 /** Map a self-test unit or step verdict to a semantic badge tone. */
 export function selfTestVerdictTone(verdict: SelfTestUnitVerdict | SelfTestStepVerdict): BadgeTone {
-  return _SELFTEST_VERDICT_TONES[verdict];
+  return _ownLookup(_SELFTEST_VERDICT_TONES, verdict) ?? "muted";
 }
 
 /** Map a self-test unit or step verdict to its localized label key. */
 export function selfTestVerdictLabelKey(
   verdict: SelfTestUnitVerdict | SelfTestStepVerdict,
 ): SystemHealthCardI18nKey {
-  return _SELFTEST_VERDICT_LABEL_KEYS[verdict];
+  return _ownLookup(_SELFTEST_VERDICT_LABEL_KEYS, verdict) ?? "selftest_verdict_skipped";
 }
 
 /** Map a self-test step key (`low` / `medium` / `high`) to its shared preset label key. */
 export function selfTestStepLabelKey(step: SelfTestStepKey): CommonUiI18nKey {
-  return _SELFTEST_STEP_LABEL_KEYS[step];
+  return _ownLookup(_SELFTEST_STEP_LABEL_KEYS, step) ?? "preset_low";
 }
 
 /** Return the balanced target airflow in m³/h for one self-test step. */
 export function selfTestStepTargetAirflow(step: SelfTestStepKey): number {
-  return _SELFTEST_STEP_TARGETS[step];
+  return _ownLookup(_SELFTEST_STEP_TARGETS, step) ?? 0;
 }
 
 /** Compute deterministic step progress and 1-based current unit index for `<progress>`. */
@@ -635,7 +635,7 @@ export function selfTestProgress(st: Readonly<SystemHealthSelfTestPayload>): {
   const completedUnits = _isFiniteNumber(st.completed_units)
     ? Math.max(0, Math.min(totalUnits, Math.trunc(st.completed_units)))
     : 0;
-  const stepOffset = st.current_step ? _SELFTEST_STEP_ORDER[st.current_step] : 0;
+  const stepOffset = st.current_step ? (_ownLookup(_SELFTEST_STEP_ORDER, st.current_step) ?? 0) : 0;
   const completedSteps = Math.min(
     totalSteps,
     completedUnits * _SELFTEST_STEPS_PER_UNIT + stepOffset,

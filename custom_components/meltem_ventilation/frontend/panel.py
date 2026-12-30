@@ -42,6 +42,13 @@ from .subscriptions import async_notify_frontend_update
 if TYPE_CHECKING:
     from homeassistant.components.lovelace import LovelaceData
 
+__all__ = [
+    "MeltemLovelaceDashboard",
+    "async_register_static_assets",
+    "async_sync_sidebar_dashboard",
+    "register_entity_registry_sync",
+]
+
 _LOGGER = logging.getLogger(__name__)
 _FALLBACK_VERSION: Final = "0"
 

@@ -83,6 +83,46 @@ from .modbus_helpers import (
 from .models import UnitProbeResult
 from .ventilation_concept import DIN_INSULATION_LEVELS
 
+__all__ = [
+    "CONFIRM_REMOVE_SCHEMA",
+    "CONFIRM_REMOVE_SELECTOR",
+    "DIN_INSULATION_LEVEL_SELECTOR",
+    "FILTER_CHECK_MODE_SELECTOR",
+    "MAX_REQUEST_RATE_SELECTOR",
+    "PROFILE_MISMATCH_SCHEMA",
+    "PROFILE_MISMATCH_SELECTOR",
+    "PROFILE_SELECTOR",
+    "PortInUseError",
+    "async_confirm_profile_mismatch_step",
+    "async_discover_units",
+    "async_normalize_serial_port",
+    "async_probe_units",
+    "async_resolve_port",
+    "async_serial_port_options",
+    "async_validate_port",
+    "build_rooms_from_profiles",
+    "connection_error",
+    "connection_schema",
+    "default_room_name",
+    "detected_profile_default",
+    "device_names_by_slave",
+    "finish_reconfigure_update",
+    "match_existing_rooms",
+    "new_unit",
+    "profile_defaults",
+    "profile_field_key",
+    "profile_mismatches",
+    "profiles_form",
+    "schedule_reload_if_unmanaged",
+    "selected_profiles_by_slave",
+    "stored_unit_probe",
+    "temporary_units",
+    "unit_detail",
+    "unit_detail_placeholders",
+    "unit_details",
+    "unit_detected_sensors",
+]
+
 _LOGGER = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------

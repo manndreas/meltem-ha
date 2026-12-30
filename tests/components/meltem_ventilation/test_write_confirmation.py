@@ -112,7 +112,7 @@ def test_set_status_and_mark_unconfirmed_ignore_missing_or_non_pending() -> None
     issues: list[tuple[str, str, WriteStatus]] = []
     confirmations = WriteConfirmations(on_issue=lambda *issue: issues.append(issue))
 
-    assert confirmations.set_status("unit_1", "preset_mode", "confirmed") is False
+    assert confirmations.set_status("unit_1", "preset_mode", WriteStatus.CONFIRMED) is False
     assert confirmations.mark_unconfirmed("unit_1", "preset_mode", "no readback") is False
 
     confirmations.record_pending("unit_1", "preset_mode", "high")
@@ -130,7 +130,7 @@ def test_problematic_write_command_is_counted_once_across_status_changes() -> No
     confirmations.record_pending("unit_1", "airflow_levels", (60, 60))
 
     assert confirmations.mark_unconfirmed("unit_1", "airflow_levels", "no readback") is True
-    assert confirmations.set_status("unit_1", "airflow_levels", "mismatch") is True
+    assert confirmations.set_status("unit_1", "airflow_levels", WriteStatus.MISMATCH) is True
 
     outcome = _require_outcome(confirmations, "unit_1", "airflow_levels")
     assert outcome.status == "mismatch"
@@ -240,7 +240,7 @@ def test_airflow_readback_waits_for_a_supported_mode_and_available_targets() -> 
     )
     assert _checked_confirmation(unbalanced_without_targets, "airflow_levels", confirmation) is None
 
-    unverifiable = replace(confirmation, status="unverifiable")
+    unverifiable = replace(confirmation, status=WriteStatus.UNVERIFIABLE)
     during_intensive = _with_fresh_groups(
         RoomState(intensive_active=True), "flow_control", at=read_at
     )
@@ -354,7 +354,9 @@ def test_balanced_target_readback_persists_during_lag_and_clears_after_external_
     confirmations = WriteConfirmations()
     now = dt_util.utcnow()
     confirmations.record_pending("unit_1", "airflow_levels", (66, 66))
-    confirmations.set_status("unit_1", "airflow_levels", "confirmed", actual_value=(66, 66))
+    confirmations.set_status(
+        "unit_1", "airflow_levels", WriteStatus.CONFIRMED, actual_value=(66, 66)
+    )
 
     # Post-write lag: measured flow is still 60/60 while write is recent and has not yet converged.
     lagging_previous = _with_fresh_groups(
@@ -430,7 +432,9 @@ def test_balanced_target_readback_skips_unfresh_intensive_and_mode_changes() -> 
     assert not should_read
 
     # Once confirmed, changing target_level or activating a preset drops the carried readback.
-    confirmations.set_status("unit_1", "airflow_levels", "confirmed", actual_value=(66, 66))
+    confirmations.set_status(
+        "unit_1", "airflow_levels", WriteStatus.CONFIRMED, actual_value=(66, 66)
+    )
     previous = _with_fresh_groups(
         RoomState(
             operation_mode=OPERATION_MODE_MANUAL,
@@ -626,7 +630,7 @@ def test_confirmation_age_uses_monotonic_clock_and_expired_unverifiable_does_not
         assert issues == []
 
     # An unverifiable write whose retention already expired does not count a new issue.
-    confirmations.set_status("unit_1", "operation_mode", "unverifiable")
+    confirmations.set_status("unit_1", "operation_mode", WriteStatus.UNVERIFIABLE)
     _age_confirmation(
         confirmations,
         "unit_1",
@@ -733,10 +737,12 @@ def test_preset_intensive_confirms_and_unverifiable_clears_stale_actual_value() 
     # Previously mismatched non-zero airflow and non-off mode writes entering intensive
     # become unverifiable without keeping their stale pre-intensive actual_value.
     confirmations.record_pending("unit_1", "airflow_levels", (60, 60))
-    confirmations.set_status("unit_1", "airflow_levels", "mismatch", actual_value=(40, 40))
+    confirmations.set_status(
+        "unit_1", "airflow_levels", WriteStatus.MISMATCH, actual_value=(40, 40)
+    )
     confirmations.record_pending("unit_1", "operation_mode", OPERATION_MODE_HUMIDITY_CONTROL)
     confirmations.set_status(
-        "unit_1", "operation_mode", "mismatch", actual_value=OPERATION_MODE_MANUAL
+        "unit_1", "operation_mode", WriteStatus.MISMATCH, actual_value=OPERATION_MODE_MANUAL
     )
     assert confirmations.confirm({"unit_1": intensive_state}) is True
 
@@ -799,7 +805,7 @@ def test_supersede_replaces_only_open_matching_writes() -> None:
     confirmations.record_pending("unit_1", "airflow_levels", (60, 60))
     confirmations.record_pending("unit_1", "operation_mode", OPERATION_MODE_MANUAL)
     confirmations.record_pending("unit_1", "preset_mode", "high")
-    confirmations.set_status("unit_1", "preset_mode", "confirmed", actual_value="high")
+    confirmations.set_status("unit_1", "preset_mode", WriteStatus.CONFIRMED, actual_value="high")
     confirmations.record_pending("unit_1", "intensive", True)
     confirmations.record_pending("unit_1", _HUMIDITY_START_WRITE, 70)
 
@@ -882,7 +888,7 @@ def test_unconfirmed_control_setting_and_check_control_level_range() -> None:
     }
 
     # Confirmed, mismatched, or boolean values are ignored by unconfirmed_control_setting.
-    confirmations.set_status("unit_1", max_key, "confirmed", actual_value=40)
+    confirmations.set_status("unit_1", max_key, WriteStatus.CONFIRMED, actual_value=40)
     assert confirmations.unconfirmed_control_setting("unit_1", "humidity_max_level") is None
     confirmations.record_pending("unit_1", min_key, True)
     assert confirmations.unconfirmed_control_setting("unit_1", "humidity_min_level") is None
@@ -893,7 +899,11 @@ def test_room_views_unhealthy_and_attributes_handle_timeout_retention_and_redact
     confirmations.record_pending("unit_1", "airflow_levels", (60, 60))
     confirmations.record_pending("unit_1", "preset_mode", "high")
     confirmations.set_status(
-        "unit_1", "preset_mode", "failed", error="failed on /dev/ttyACM0", actual_value=None
+        "unit_1",
+        "preset_mode",
+        WriteStatus.FAILED,
+        error="failed on /dev/ttyACM0",
+        actual_value=None,
     )
 
     assert confirmations.has_any("unit_1")

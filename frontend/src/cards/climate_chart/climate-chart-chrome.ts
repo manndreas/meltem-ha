@@ -12,7 +12,7 @@ import {
   type ClimateChartCardI18nKey,
 } from "../../generated/i18n/climate_chart.ts";
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
-import { formatDecimal } from "../../shared/format.ts";
+import { formatDecimal, ownGet, ownSet } from "../../shared/format.ts";
 import type { ClimateHistoryMetaPayload, HassEntities } from "../../types.ts";
 import { type IconBadgeTone, renderCardHeader } from "../chrome.ts";
 import { tCard } from "../shared.ts";
@@ -635,13 +635,13 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
     let indoorBounds: SeriesBounds | null = null;
     if (hasAvg) {
       indoorBounds = computeMultiSeriesBounds(
-        { avg: geom.effectiveMap[HOUSE_TEMP_AVG_KEY] ?? [] },
+        { avg: ownGet(geom.effectiveMap, HOUSE_TEMP_AVG_KEY) ?? [] },
         true,
       );
     } else if (visibleRoomSeries.length > 0) {
       const roomMap: Record<string, readonly (typeof geom.effectiveMap)[string][number][]> = {};
       for (const s of visibleRoomSeries) {
-        roomMap[s.key] = geom.effectiveMap[s.key] ?? [];
+        ownSet(roomMap, s.key, ownGet(geom.effectiveMap, s.key) ?? []);
       }
       indoorBounds = computeMultiSeriesBounds(roomMap, false);
     }
@@ -657,7 +657,7 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
 
     if (visibleKeys.has(HOUSE_OUTDOOR_TEMP_KEY)) {
       const outBounds = computeMultiSeriesBounds(
-        { out: geom.effectiveMap[HOUSE_OUTDOOR_TEMP_KEY] ?? [] },
+        { out: ownGet(geom.effectiveMap, HOUSE_OUTDOOR_TEMP_KEY) ?? [] },
         false,
       );
       if (outBounds) {
@@ -816,7 +816,7 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
     (metric === "co2" || metric === "voc" || metric === "humidity") &&
     geom.visibleSeries.length > 0
   ) {
-    const primaryPts = geom.effectiveMap[geom.visibleSeries[0].key] ?? [];
+    const primaryPts = ownGet(geom.effectiveMap, geom.visibleSeries[0].key) ?? [];
     const peak = findSeriesPeak(primaryPts);
     if (peak && Number.isFinite(peak.t) && peak.v > geom.bounds.min) {
       const peakFmt = formatChartValue(metric, peak.v, lang, displayUnit, renderHumidityMode);

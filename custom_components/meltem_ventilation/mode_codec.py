@@ -42,6 +42,20 @@ from .const import (
 from .modbus_helpers import MeltemModbusError, derive_balanced_airflow
 from .models import RoomConfig, RoomState, sensor_control_options
 
+__all__ = [
+    "CLEAR_INTENSIVE",
+    "RAW_AIRFLOW_MAX",
+    "ModeRead",
+    "ModeRegister",
+    "ModeWrite",
+    "apply_mode_read",
+    "clear_intensive_writes",
+    "operating_mode_writes",
+    "preset_mode_writes",
+    "scale_airflow_to_raw",
+    "scale_raw_level_to_airflow",
+]
+
 type ModeRegister = Literal[
     "mode",
     "current_level",

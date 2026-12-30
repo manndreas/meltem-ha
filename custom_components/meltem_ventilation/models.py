@@ -10,7 +10,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, fields, replace
 from datetime import datetime
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, Literal, NamedTuple, Never, Protocol
+from typing import TYPE_CHECKING, Final, NamedTuple, Never, Protocol
 
 from .coercion import is_finite_number
 from .const import (
@@ -26,6 +26,7 @@ from .const import (
     READ_FAILURE_THRESHOLD,
     READ_GROUP_ENTITY_KEYS,
     LevelWriteFallback,
+    WriteStatus,
 )
 
 if TYPE_CHECKING:
@@ -33,12 +34,33 @@ if TYPE_CHECKING:
 
     from .coordinator import MeltemDataUpdateCoordinator
 
+__all__ = [
+    "EMPTY_READ_HEALTH",
+    "EMPTY_ROOM_STATE",
+    "CoordinatorClient",
+    "GatewayRfStatistics",
+    "MeltemIntegrationConfigEntry",
+    "MeltemRuntimeData",
+    "ReadHealth",
+    "ReadJobOutcome",
+    "RefreshPlan",
+    "RoomConfig",
+    "RoomRead",
+    "RoomReadError",
+    "RoomRuntime",
+    "RoomState",
+    "UnitProbeResult",
+    "WriteConfirmation",
+    "WriteStatus",
+    "WriteValue",
+    "gateway_connected",
+    "read_group_active_for",
+    "room_has_entity",
+    "sensor_control_options",
+]
+
 # A mode or preset name, a level, a flag, or a supply/extract level pair.
 type WriteValue = str | int | bool | tuple[int, int]
-# Outcome of one write as judged by the readbacks after it.
-type WriteStatus = Literal[
-    "pending", "confirmed", "mismatch", "unconfirmed", "unverifiable", "failed", "superseded"
-]
 
 _EMPTY_MAPPING: Final[Mapping[str, Never]] = MappingProxyType({})
 _MISSING: Final = object()
@@ -254,7 +276,7 @@ class WriteConfirmation:
 
     expected_value: WriteValue
     started_at: datetime
-    status: WriteStatus = "pending"
+    status: WriteStatus = WriteStatus.PENDING
     actual_value: WriteValue | None = None
     last_error: str | None = None
     issue_counted: bool = False

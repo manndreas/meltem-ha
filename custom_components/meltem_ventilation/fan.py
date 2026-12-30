@@ -35,6 +35,13 @@ from .coordinator import MeltemDataUpdateCoordinator
 from .entity import MeltemEntity, async_add_room_entities, room_has_entity
 from .models import MeltemIntegrationConfigEntry, RoomConfig
 
+__all__ = [
+    "DEFAULT_TURN_ON_PERCENTAGE",
+    "PARALLEL_UPDATES",
+    "MeltemDirectionalFanEntity",
+    "async_setup_entry",
+]
+
 DEFAULT_TURN_ON_PERCENTAGE = 50
 
 # The coordinator serializes all gateway access itself.
@@ -160,16 +167,16 @@ class MeltemDirectionalFanEntity(MeltemEntity, RestoreEntity, FanEntity):
         attributes: dict[str, str | bool | int | None] = {
             "opposite_airflow": other_level,
             "opposite_airflow_known": other_level is not None,
-            "level_source": level_source,
+            "level_source": str(level_source) if level_source is not None else None,
         }
         if (fallback := self.coordinator.level_write_fallback(self.room.key)) is not None:
-            attributes["last_write_fallback"] = fallback
+            attributes["last_write_fallback"] = str(fallback)
         elif (
             other_level is None
             and not self.coordinator.airflow_linked(self.room.key)
             and not self.coordinator.flow_write_uncertain(self.room.key)
         ):
-            attributes["next_write_fallback"] = LEVEL_WRITE_FALLBACK_BALANCED
+            attributes["next_write_fallback"] = str(LEVEL_WRITE_FALLBACK_BALANCED)
         mode_known = (
             level_source == LEVEL_SOURCE_PENDING
             and own_level is not None

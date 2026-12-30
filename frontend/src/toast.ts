@@ -8,7 +8,7 @@
  * explicit localized close button.
  */
 
-import { detectLang, isGermanLang } from "./shared/format.ts";
+import { detectLang, isGermanLang, ownGet } from "./shared/format.ts";
 import { unrefTimer } from "./shared/timer.ts";
 
 export type ToastKind = "info" | "success" | "warning" | "error";
@@ -239,7 +239,7 @@ function _renderFallbackToast(
     "border-width: 1px",
     "border-style: solid",
     "border-color: var(--divider-color, rgba(255, 255, 255, 0.14))",
-    `border-inline-start: 4px solid ${TOAST_ACCENTS[kind]}`,
+    `border-inline-start: 4px solid ${ownGet(TOAST_ACCENTS, kind) ?? TOAST_ACCENTS.info}`,
     "box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28)",
     "font-size: var(--ha-font-size-m, 0.875rem)",
     "line-height: var(--ha-line-height-normal, 1.45)",

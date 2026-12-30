@@ -47,6 +47,25 @@ from .identifiers import gateway_identifier, room_identifier
 from .models import EMPTY_ROOM_STATE, RoomConfig
 from .units import device_display_name, loaded_coordinator
 
+__all__ = [
+    "ATTR_AIRFLOW",
+    "ATTR_BALANCE_AIRFLOW",
+    "ATTR_EXTRACT_AIRFLOW",
+    "ATTR_EXTRACT_DEVICES",
+    "ATTR_FORMAT",
+    "ATTR_LANGUAGE",
+    "ATTR_SUPPLY_AIRFLOW",
+    "ATTR_SUPPLY_DEVICES",
+    "ATTR_UNIT",
+    "ATTR_VIEW",
+    "SERVICE_ACKNOWLEDGE_FILTER_CHECK",
+    "SERVICE_EXPORT_DASHBOARD_CONFIG",
+    "SERVICE_RUN_SELF_TEST",
+    "SERVICE_SET_AIRFLOW",
+    "SERVICE_SET_CROSS_VENTILATION",
+    "async_register_services",
+]
+
 SERVICE_SET_AIRFLOW: Final = "set_airflow"
 SERVICE_SET_CROSS_VENTILATION: Final = "set_cross_ventilation"
 SERVICE_EXPORT_DASHBOARD_CONFIG: Final = "export_dashboard_config"

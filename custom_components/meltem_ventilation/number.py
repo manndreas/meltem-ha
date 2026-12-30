@@ -31,6 +31,15 @@ from .coordinator import MeltemDataUpdateCoordinator
 from .entity import MeltemEntity, async_add_room_entities, room_has_entity
 from .models import MeltemIntegrationConfigEntry, RoomConfig
 
+__all__ = [
+    "CONTROL_SETTING_DESCRIPTIONS",
+    "EXTERNAL_INPUT_NUMBER_DESCRIPTIONS",
+    "PARALLEL_UPDATES",
+    "MeltemControlSettingNumber",
+    "MeltemExternalInputNumber",
+    "async_setup_entry",
+]
+
 
 def _number_mode(unit: str, step: int) -> NumberMode:
     """Use a slider for coarse 10 % airflow-step settings and a box for exact inputs."""

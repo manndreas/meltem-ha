@@ -15,6 +15,7 @@ import {
   formatDecimal,
   formatPercent,
   isGermanLang,
+  ownGet,
   resolveIntlLocale,
 } from "../../shared/format.ts";
 import type { ChipToneOption, IconBadgeTone } from "../chrome.ts";
@@ -699,7 +700,9 @@ export function computeHouseWriteStatus(
 /** Sort alerts by severity (errors first, then warnings, then info) without mutating input. */
 export function sortHouseAlerts(alerts: readonly AlertItemPayload[]): AlertItemPayload[] {
   return [...alerts].sort(
-    (a, b) => (_ALERT_SEVERITY_RANK[a.severity] ?? 3) - (_ALERT_SEVERITY_RANK[b.severity] ?? 3),
+    (a, b) =>
+      (ownGet(_ALERT_SEVERITY_RANK, a.severity) ?? 3) -
+      (ownGet(_ALERT_SEVERITY_RANK, b.severity) ?? 3),
   );
 }
 

@@ -15,6 +15,13 @@ from .coordinator import MeltemDataUpdateCoordinator
 from .entity import MeltemEntity, async_add_room_entities, room_has_entity
 from .models import MeltemIntegrationConfigEntry, RoomConfig
 
+__all__ = [
+    "PARALLEL_UPDATES",
+    "MeltemIntensiveSwitch",
+    "MeltemLinkAirflowSwitch",
+    "async_setup_entry",
+]
+
 # The coordinator serializes all gateway access itself.
 PARALLEL_UPDATES = 0
 

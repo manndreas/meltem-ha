@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 from types import MappingProxyType
 from typing import Final, Literal
 
@@ -36,6 +37,76 @@ PLATFORM_DOMAINS: Final[tuple[EntityDomain, ...]] = (
     "switch",
 )
 
+
+class ConnectionType(StrEnum):
+    """Gateway Modbus transport framing type."""
+
+    SERIAL = "serial"
+    RTU_OVER_TCP = "rtu_over_tcp"
+    MODBUS_TCP = "modbus_tcp"
+
+
+class OperationMode(StrEnum):
+    """Unit operating mode."""
+
+    INACTIVE = "inactive"
+    OFF = "off"
+    MANUAL = "manual"
+    UNBALANCED = "unbalanced"
+    HUMIDITY_CONTROL = "humidity_control"
+    CO2_CONTROL = "co2_control"
+    AUTOMATIC = "automatic"
+    INTERVAL = "interval"
+    TEMPERATURE_PROGRAM = "temperature_program"
+    NIGHT_VENTILATION = "night_ventilation"
+
+
+class PresetMode(StrEnum):
+    """Unit preset / quick mode."""
+
+    INACTIVE = "inactive"
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    INTENSIVE = "intensive"
+    EXTRACT_ONLY = "extract_only"
+    SUPPLY_ONLY = "supply_only"
+
+
+class Direction(StrEnum):
+    """Airflow direction for one fan entity."""
+
+    SUPPLY = "supply"
+    EXTRACT = "extract"
+
+
+class LevelSource(StrEnum):
+    """Where the airflow shown by a fan entity comes from."""
+
+    PENDING = "pending"
+    TARGET = "target"
+    MEASURED = "measured"
+
+
+class LevelWriteFallback(StrEnum):
+    """How a fan write filled in what the unit did not report."""
+
+    BALANCED = "both_directions_balanced_manual"
+    UNKNOWN_MODE = "unknown_mode_overridden"
+
+
+class WriteStatus(StrEnum):
+    """Outcome of one write as judged by the readbacks after it."""
+
+    PENDING = "pending"
+    CONFIRMED = "confirmed"
+    MISMATCH = "mismatch"
+    UNCONFIRMED = "unconfirmed"
+    UNVERIFIABLE = "unverifiable"
+    FAILED = "failed"
+    SUPERSEDED = "superseded"
+
+
 CONF_MAX_REQUESTS_PER_SECOND: Final = "max_requests_per_second"
 CONF_SHOW_SIDEBAR_DASHBOARD: Final = "show_sidebar_dashboard"
 CONF_PORT: Final = "port"
@@ -43,9 +114,9 @@ CONF_CONNECTION_TYPE: Final = "connection_type"
 CONF_HOST: Final = "host"
 CONF_NETWORK_PORT: Final = "network_port"
 CONF_MODBUS_TCP_PORT: Final = "modbus_tcp_port"
-CONNECTION_SERIAL: Final = "serial"
-CONNECTION_RTU_OVER_TCP: Final = "rtu_over_tcp"
-CONNECTION_MODBUS_TCP: Final = "modbus_tcp"
+CONNECTION_SERIAL: Final = ConnectionType.SERIAL
+CONNECTION_RTU_OVER_TCP: Final = ConnectionType.RTU_OVER_TCP
+CONNECTION_MODBUS_TCP: Final = ConnectionType.MODBUS_TCP
 # Only in config entries before version 2, which stored the units in their data.
 CONF_ROOMS: Final = "rooms"
 
@@ -208,17 +279,17 @@ def profile_max_airflow(profile: str) -> int:
 #  Operating and preset modes
 # ---------------------------------------------------------------------------
 
-PRESET_MODE_INTENSIVE: Final = "intensive"
-PRESET_MODE_INACTIVE: Final = "inactive"
+PRESET_MODE_INTENSIVE: Final = PresetMode.INTENSIVE
+PRESET_MODE_INACTIVE: Final = PresetMode.INACTIVE
 # Still decoded from the device, but no longer selectable: the separate supply
 # and extract fans express these states directly.
-PRESET_MODE_EXTRACT_ONLY: Final = "extract_only"
-PRESET_MODE_SUPPLY_ONLY: Final = "supply_only"
-PRESET_MODE_OPTIONS: Final[tuple[str, ...]] = (
-    PRESET_MODE_INACTIVE,
-    "low",
-    "medium",
-    "high",
+PRESET_MODE_EXTRACT_ONLY: Final = PresetMode.EXTRACT_ONLY
+PRESET_MODE_SUPPLY_ONLY: Final = PresetMode.SUPPLY_ONLY
+PRESET_MODE_OPTIONS: Final[tuple[PresetMode, ...]] = (
+    PresetMode.INACTIVE,
+    PresetMode.LOW,
+    PresetMode.MEDIUM,
+    PresetMode.HIGH,
 )
 
 PRESET_MODE_CODE_NIGHT: Final = 226
@@ -229,9 +300,9 @@ PRESET_MODE_CODE_INTERVAL: Final = 231
 PRESET_MODE_CODE_INTENSIVE: Final = 227
 PRESET_MODE_TO_RAW_CODE: Final[Mapping[str, int]] = MappingProxyType(
     {
-        "low": PRESET_MODE_CODE_LOW,
-        "medium": PRESET_MODE_CODE_MEDIUM,
-        "high": PRESET_MODE_CODE_HIGH,
+        PresetMode.LOW: PRESET_MODE_CODE_LOW,
+        PresetMode.MEDIUM: PRESET_MODE_CODE_MEDIUM,
+        PresetMode.HIGH: PRESET_MODE_CODE_HIGH,
         PRESET_MODE_INTENSIVE: PRESET_MODE_CODE_INTENSIVE,
     }
 )
@@ -240,19 +311,19 @@ RAW_CODE_TO_PRESET_MODE: Final[Mapping[int, str]] = MappingProxyType(
 )
 APP_UNBALANCED_PRESET_BASE: Final = 200
 
-OPERATION_MODE_INACTIVE: Final = "inactive"
-OPERATION_MODE_OFF: Final = "off"
-OPERATION_MODE_MANUAL: Final = "manual"
-OPERATION_MODE_UNBALANCED: Final = "unbalanced"
-OPERATION_MODE_HUMIDITY_CONTROL: Final = "humidity_control"
-OPERATION_MODE_CO2_CONTROL: Final = "co2_control"
-OPERATION_MODE_AUTOMATIC: Final = "automatic"
+OPERATION_MODE_INACTIVE: Final = OperationMode.INACTIVE
+OPERATION_MODE_OFF: Final = OperationMode.OFF
+OPERATION_MODE_MANUAL: Final = OperationMode.MANUAL
+OPERATION_MODE_UNBALANCED: Final = OperationMode.UNBALANCED
+OPERATION_MODE_HUMIDITY_CONTROL: Final = OperationMode.HUMIDITY_CONTROL
+OPERATION_MODE_CO2_CONTROL: Final = OperationMode.CO2_CONTROL
+OPERATION_MODE_AUTOMATIC: Final = OperationMode.AUTOMATIC
 # Read-only app programs decoded from 41100/41101 (interval, temperature, night).
-OPERATION_MODE_INTERVAL: Final = "interval"
-OPERATION_MODE_TEMPERATURE_PROGRAM: Final = "temperature_program"
-OPERATION_MODE_NIGHT_VENTILATION: Final = "night_ventilation"
+OPERATION_MODE_INTERVAL: Final = OperationMode.INTERVAL
+OPERATION_MODE_TEMPERATURE_PROGRAM: Final = OperationMode.TEMPERATURE_PROGRAM
+OPERATION_MODE_NIGHT_VENTILATION: Final = OperationMode.NIGHT_VENTILATION
 # Modes in which the user sets the airflow directly.
-DIRECT_OPERATION_MODES: Final[tuple[str, ...]] = (
+DIRECT_OPERATION_MODES: Final[tuple[OperationMode, ...]] = (
     OPERATION_MODE_OFF,
     OPERATION_MODE_MANUAL,
     OPERATION_MODE_UNBALANCED,
@@ -304,20 +375,17 @@ MODE_STATUS_SENSOR_MODE_TO_RAW_VALUE: Final[Mapping[int, int]] = MappingProxyTyp
     }
 )
 
-type Direction = Literal["supply", "extract"]
-DIRECTION_SUPPLY: Final = "supply"
-DIRECTION_EXTRACT: Final = "extract"
+DIRECTION_SUPPLY: Final = Direction.SUPPLY
+DIRECTION_EXTRACT: Final = Direction.EXTRACT
 
 # Where the airflow shown by a fan entity comes from.
-type LevelSource = Literal["pending", "target", "measured"]
-LEVEL_SOURCE_PENDING: Final = "pending"
-LEVEL_SOURCE_TARGET: Final = "target"
-LEVEL_SOURCE_MEASURED: Final = "measured"
+LEVEL_SOURCE_PENDING: Final = LevelSource.PENDING
+LEVEL_SOURCE_TARGET: Final = LevelSource.TARGET
+LEVEL_SOURCE_MEASURED: Final = LevelSource.MEASURED
 
 # How a fan write filled in what the unit did not report.
-type LevelWriteFallback = Literal["both_directions_balanced_manual", "unknown_mode_overridden"]
-LEVEL_WRITE_FALLBACK_BALANCED: Final = "both_directions_balanced_manual"
-LEVEL_WRITE_FALLBACK_UNKNOWN_MODE: Final = "unknown_mode_overridden"
+LEVEL_WRITE_FALLBACK_BALANCED: Final = LevelWriteFallback.BALANCED
+LEVEL_WRITE_FALLBACK_UNKNOWN_MODE: Final = LevelWriteFallback.UNKNOWN_MODE
 
 # ---------------------------------------------------------------------------
 #  Modbus registers
@@ -682,3 +750,212 @@ BASE_SUPPORTED_ENTITY_KEYS: Final[frozenset[str]] = frozenset(
     for key in ENTITY_DOMAIN_BY_KEY
     if key != DATA_HEALTH_ENTITY_KEY and key not in ENTITY_PROFILES
 )
+
+__all__ = [
+    "AIRFLOW_STALE_AFTER_SECONDS",
+    "ALL_PROFILES",
+    "ALWAYS_POLLED_SUPPORTED_READ_GROUPS",
+    "APP_PROGRAM_TO_MODE_REGISTERS",
+    "APP_UNBALANCED_PRESET_BASE",
+    "BASE_SUPPORTED_ENTITY_KEYS",
+    "BRIDGE_RF_REGISTERS",
+    "CO2_PROFILES",
+    "CONF_CONNECTION_TYPE",
+    "CONF_HOST",
+    "CONF_MAX_REQUESTS_PER_SECOND",
+    "CONF_MODBUS_TCP_PORT",
+    "CONF_NAME_IS_DEVICE_NAME",
+    "CONF_NETWORK_PORT",
+    "CONF_PORT",
+    "CONF_PROFILE",
+    "CONF_ROOMS",
+    "CONF_SHOW_SIDEBAR_DASHBOARD",
+    "CONF_SLAVE",
+    "CONF_UNIT_KEY",
+    "CONNECTION_MODBUS_TCP",
+    "CONNECTION_RTU_OVER_TCP",
+    "CONNECTION_SERIAL",
+    "CONTROL_LEVEL_RANGES",
+    "CONTROL_SETTINGS_REFRESH_SECONDS",
+    "CONTROL_SETTING_LIMITS",
+    "CONTROL_SETTING_REGISTERS",
+    "CONTROL_SETTING_SETTLE_SECONDS",
+    "DATA_HEALTH_ENTITY_KEY",
+    "DEFAULT_GATEWAY_DEVICE_ID",
+    "DEFAULT_MAX_REQUESTS_PER_SECOND",
+    "DEFAULT_MODBUS_TCP_PORT",
+    "DEFAULT_NETWORK_PORT",
+    "DEFAULT_PORT",
+    "DEFAULT_SCAN_SLAVE_END",
+    "DEFAULT_SCAN_SLAVE_START",
+    "DEFAULT_SHOW_SIDEBAR_DASHBOARD",
+    "DIRECTION_EXTRACT",
+    "DIRECTION_SUPPLY",
+    "DIRECT_OPERATION_MODES",
+    "DOMAIN",
+    "ENTITY_DOMAIN_BY_KEY",
+    "ENTITY_PROFILES",
+    "EXTERNAL_INPUT_LIMITS",
+    "EXTERNAL_INPUT_REFRESH_SECONDS",
+    "EXTERNAL_INPUT_REGISTERS",
+    "EXTERNAL_INPUT_STALE_SECONDS",
+    "FILTER_REFRESH_SECONDS",
+    "FIXED_BAUDRATE",
+    "FIXED_BYTESIZE",
+    "FIXED_PARITY",
+    "FIXED_STOPBITS",
+    "FIXED_TIMEOUT",
+    "FLOW_REFRESH_SECONDS",
+    "GATEWAY_DIAGNOSTIC_REFRESH_SECONDS",
+    "GATEWAY_DIAGNOSTIC_STALE_SECONDS",
+    "GATEWAY_ENTITY_DOMAIN_BY_KEY",
+    "GATEWAY_NAME",
+    "GATEWAY_REQUIRED_ROOM_ENTITY",
+    "GATEWAY_SILENT_AFTER_SECONDS",
+    "HUMIDITY_PROFILES",
+    "INTEGRATION_NAME",
+    "LEVEL_SOURCE_MEASURED",
+    "LEVEL_SOURCE_PENDING",
+    "LEVEL_SOURCE_TARGET",
+    "LEVEL_WRITE_FALLBACK_BALANCED",
+    "LEVEL_WRITE_FALLBACK_UNKNOWN_MODE",
+    "MAX_MAX_REQUESTS_PER_SECOND",
+    "MIN_MAX_REQUESTS_PER_SECOND",
+    "MODEL_PROFILES",
+    "MODEL_PROFILE_LABELS",
+    "MODE_AUTOMATIC_VALUE",
+    "MODE_CO2_CONTROL_VALUE",
+    "MODE_HUMIDITY_CONTROL_VALUE",
+    "MODE_MANUAL",
+    "MODE_OFF",
+    "MODE_SENSOR_CONTROL",
+    "MODE_STATUS_SENSOR_MODE_TO_RAW_VALUE",
+    "MODE_TEMPERATURE_PROGRAM_VALUE",
+    "MODE_UNBALANCED",
+    "NETWORK_TIMEOUT",
+    "OPERATING_HOURS_REFRESH_SECONDS",
+    "OPERATION_MODE_AUTOMATIC",
+    "OPERATION_MODE_CO2_CONTROL",
+    "OPERATION_MODE_HUMIDITY_CONTROL",
+    "OPERATION_MODE_INACTIVE",
+    "OPERATION_MODE_INTERVAL",
+    "OPERATION_MODE_MANUAL",
+    "OPERATION_MODE_NIGHT_VENTILATION",
+    "OPERATION_MODE_OFF",
+    "OPERATION_MODE_TEMPERATURE_PROGRAM",
+    "OPERATION_MODE_UNBALANCED",
+    "OPTIONAL_DIAGNOSTIC_READ_GROUPS",
+    "OPTIONAL_READ_RETRY_SECONDS",
+    "OPTIONAL_ROOM_ENTITY_KEYS",
+    "PLAIN_PROFILES",
+    "PLATFORM_DOMAINS",
+    "PRESET_MODE_CODE_HIGH",
+    "PRESET_MODE_CODE_INTENSIVE",
+    "PRESET_MODE_CODE_INTERVAL",
+    "PRESET_MODE_CODE_LOW",
+    "PRESET_MODE_CODE_MEDIUM",
+    "PRESET_MODE_CODE_NIGHT",
+    "PRESET_MODE_EXTRACT_ONLY",
+    "PRESET_MODE_INACTIVE",
+    "PRESET_MODE_INTENSIVE",
+    "PRESET_MODE_OPTIONS",
+    "PRESET_MODE_SUPPLY_ONLY",
+    "PRESET_MODE_TO_RAW_CODE",
+    "PRODUCT_ID_M_WRG",
+    "PRODUCT_ID_M_WRG_II",
+    "PRODUCT_METADATA",
+    "PROFILE_METADATA",
+    "RAW_CODE_TO_PRESET_MODE",
+    "RAW_VALUE_TO_SENSOR_MODE",
+    "READ_FAILURE_THRESHOLD",
+    "READ_GROUP_ENTITY_KEYS",
+    "REGISTER_APPLY",
+    "REGISTER_APP_SETUP_CODE",
+    "REGISTER_CO2_EXTRACT_AIR",
+    "REGISTER_CO2_MAX_LEVEL",
+    "REGISTER_CO2_MIN_LEVEL",
+    "REGISTER_CO2_STARTING_POINT",
+    "REGISTER_CO2_SUPPLY_AIR",
+    "REGISTER_CURRENT_LEVEL",
+    "REGISTER_DAYS_UNTIL_FILTER_CHANGE",
+    "REGISTER_DEVICE_FAULT",
+    "REGISTER_ERROR_STATUS",
+    "REGISTER_EXHAUST_AIR_TEMPERATURE",
+    "REGISTER_EXTERNAL_INPUT_LEVEL",
+    "REGISTER_EXTERNAL_INPUT_ON_DELAY",
+    "REGISTER_EXTERNAL_INPUT_RUN_ON",
+    "REGISTER_EXTRACT_AIR_FLOW",
+    "REGISTER_EXTRACT_AIR_TARGET_LEVEL",
+    "REGISTER_EXTRACT_AIR_TEMPERATURE",
+    "REGISTER_EXTRACT_MODE_STATUS",
+    "REGISTER_FAN_MOTOR_HOURS",
+    "REGISTER_FILTER_CHANGE_DUE",
+    "REGISTER_FROST_PROTECTION_ACTIVE",
+    "REGISTER_GATEWAY_MAC_START",
+    "REGISTER_GATEWAY_NODE_ADDRESS_1",
+    "REGISTER_GATEWAY_NUMBER_OF_NODES",
+    "REGISTER_GATEWAY_RF_LOAD_CURRENT_HOUR",
+    "REGISTER_GATEWAY_RF_LOAD_PREVIOUS_HOUR",
+    "REGISTER_GATEWAY_RF_MESSAGES_CURRENT_HOUR",
+    "REGISTER_GATEWAY_RF_MESSAGES_PREVIOUS_HOUR",
+    "REGISTER_GATEWAY_UPTIME",
+    "REGISTER_GATEWAY_UTC_CLOCK",
+    "REGISTER_HUMIDITY_EXTRACT_AIR",
+    "REGISTER_HUMIDITY_MAX_LEVEL",
+    "REGISTER_HUMIDITY_MIN_LEVEL",
+    "REGISTER_HUMIDITY_STARTING_POINT",
+    "REGISTER_HUMIDITY_SUPPLY_AIR",
+    "REGISTER_MODE",
+    "REGISTER_MODE_STATUS",
+    "REGISTER_OPERATING_HOURS",
+    "REGISTER_OUTDOOR_AIR_TEMPERATURE",
+    "REGISTER_OVERRIDE_EXTRACT_MODE_STATUS",
+    "REGISTER_OVERRIDE_MODE_STATUS",
+    "REGISTER_OVERRIDE_SUPPLY_MODE_STATUS",
+    "REGISTER_PRESET_MODE",
+    "REGISTER_PRESET_VALUE",
+    "REGISTER_PRODUCT_ID",
+    "REGISTER_RF_COMM_STATUS",
+    "REGISTER_RF_LAST_SEEN_AGE",
+    "REGISTER_RF_SIGNAL_STRENGTH",
+    "REGISTER_SCHEDULER_STATE",
+    "REGISTER_SOFTWARE_VERSION",
+    "REGISTER_SUPPLY_AIR_FLOW",
+    "REGISTER_SUPPLY_AIR_TEMPERATURE",
+    "REGISTER_SUPPLY_MODE_STATUS",
+    "REGISTER_VALUE_ERROR_STATUS",
+    "REGISTER_VOC_EXTRACT_AIR",
+    "REGISTER_VOC_SUPPLY_AIR",
+    "REQUEST_GAP_SECONDS",
+    "RF_LAST_SEEN_STALE_SECONDS",
+    "SCHEDULER_ACTIVE_STATES",
+    "SENSOR_CONTROL_PROFILES",
+    "SENSOR_MODE_TO_RAW_VALUE",
+    "SENSOR_OPERATION_MODES",
+    "STATUS_REFRESH_SECONDS",
+    "SUBENTRY_TYPE_UNIT",
+    "TARGET_OPTIMISTIC_SECONDS",
+    "TEMPERATURE_REFRESH_SECONDS",
+    "TRANSPORT_DISCONNECT_AFTER_TIMEOUTS",
+    "TRANSPORT_LINK_QUIET_SECONDS",
+    "TRANSPORT_READ_RECOVERY_SECONDS",
+    "TRANSPORT_RETRY_DELAY_SECONDS",
+    "VOC_PROFILES",
+    "WRITE_CONFIRMATION_TIMEOUT_SECONDS",
+    "WRITE_HEALTH_RETENTION_SECONDS",
+    "WRITE_SETTLE_SECONDS",
+    "ConnectionType",
+    "Direction",
+    "EntityDomain",
+    "LevelSource",
+    "LevelWriteFallback",
+    "OperationMode",
+    "PresetMode",
+    "ProductMetadata",
+    "ProfileCapability",
+    "ProfileMetadata",
+    "WriteStatus",
+    "product_metadata",
+    "profile_label",
+    "profile_max_airflow",
+]

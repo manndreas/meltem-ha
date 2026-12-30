@@ -16,6 +16,7 @@ from ._widget_common import (
     RoomClimateSnapshot,
     avg_outdoor_temp,
     float_opt,
+    level_source_wire,
     optional_house_thermal_power,
     optional_room_thermal_power,
     resolve_entry_entity_index,
@@ -39,6 +40,11 @@ from .schemas import (
 
 if TYPE_CHECKING:
     from ..coordinator import MeltemDataUpdateCoordinator
+
+__all__ = [
+    "build_climate_history_meta_response",
+    "build_climate_matrix_response",
+]
 
 _ROOM_CHART_ENTITY_KEYS: Final[tuple[str, ...]] = (
     "supply_air_flow",
@@ -499,7 +505,7 @@ def build_climate_matrix_response(
         )
         available = update_ok and coordinator.room_available(room.key)
         level_source: LevelSourceKind | None = (
-            coordinator.level_source(room.key) if available else None
+            level_source_wire(coordinator.level_source(room.key)) if available else None
         )
         supply, extract = unit_live_flows(coordinator, room.key, available)
         operation_mode, _preset_mode, intensive_active = resolved_live_mode(

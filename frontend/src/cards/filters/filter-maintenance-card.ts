@@ -26,7 +26,7 @@ import type {
   FilterReferenceItemPayload,
   UnitSeriesKind,
 } from "../../generated/ws_types.ts";
-import { formatInteger, formatPercent } from "../../shared/format.ts";
+import { formatInteger, formatPercent, ownGet, ownSet } from "../../shared/format.ts";
 import {
   MV_BUTTON_STYLES,
   MV_CARD_CHROME_STYLES,
@@ -265,7 +265,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
       const nextErrors: Record<string, string> = {};
       for (const key of errorKeys) {
         if (byKey.has(key)) {
-          nextErrors[key] = this._rowErrors[key];
+          ownSet(nextErrors, key, this._rowErrors[key]);
         } else {
           changed = true;
         }
@@ -309,10 +309,9 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
       this._rowErrors = next;
       return;
     }
-    this._rowErrors = {
-      ...this._rowErrors,
-      [unitKey]: message,
-    };
+    const next = { ...this._rowErrors };
+    ownSet(next, unitKey, message);
+    this._rowErrors = next;
   }
 
   private _toggleHistory(unitKey: string): void {
@@ -883,8 +882,10 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
   }
 
   private _renderReferenceFilterItem(flt: FilterReferenceItemPayload): TemplateResult {
-    const positionLabel = this._t(_POSITION_I18N[flt.position]);
-    const noteLabel = this._t(_NOTE_I18N[flt.note_key]);
+    const positionKey = ownGet(_POSITION_I18N, flt.position);
+    const positionLabel = positionKey ? this._t(positionKey) : flt.position;
+    const noteKey = ownGet(_NOTE_I18N, flt.note_key);
+    const noteLabel = noteKey ? this._t(noteKey) : flt.note_key;
     const discColor =
       flt.end_disc_color === "turquoise" || flt.end_disc_color === "yellow"
         ? flt.end_disc_color
