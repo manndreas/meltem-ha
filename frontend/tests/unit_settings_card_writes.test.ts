@@ -1397,4 +1397,80 @@ describe("MeltemUnitSettingsCard editing, WS batch save, refresh, copy & sibling
     expect(flapSwitch.disabled).toBe(true);
     expect(humStartInput.disabled).toBe(true);
   });
+
+  it("aborts in-flight sequential copy cleanly on live admin revocation and blocks non-admin refresh/copy calls", async () => {
+    const firstCopy = createDeferred<unknown>();
+    const wsCalls: Array<Record<string, unknown>> = [];
+    const callWS = mockCallWS(async (msg) => {
+      wsCalls.push(msg);
+      if (msg.type === WS_COMMANDS.syncDeviceSettings) {
+        throw new Error("Sync temporarily unavailable");
+      }
+      if (msg.type === WS_COMMANDS.copyDeviceSettings) {
+        return firstCopy.promise;
+      }
+      return makeRichSettings();
+    });
+
+    const { hass, push } = makeSubHass(makeRichSettings(), { callWS });
+    const el = mountSettingsCard({ unit: "slave_2", language: "en" }, hass);
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector('[data-action="copy"]')).not.toBeNull();
+    });
+
+    // 1) Trigger an admin error banner, then confirm live admin revocation clears it cleanly.
+    requireEl<HTMLButtonElement>(el, '[data-action="refresh"]').click();
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mv-error-box")?.textContent).toContain(
+        "Sync temporarily unavailable",
+      );
+    });
+    push(makeRichSettings({ can_manage: false, device_url: null }));
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
+
+    // 2) Restore admin, start a 3-target sequential copy, and revoke admin mid-flight.
+    push(makeRichSettings({ can_manage: true }));
+    await el.updateComplete;
+    requireEl<HTMLButtonElement>(el, '[data-action="copy"]').click();
+    await el.updateComplete;
+    requireEl<HTMLButtonElement>(el, '[data-copy-target="slave_3"]').click();
+    requireEl<HTMLButtonElement>(el, '[data-copy-target="slave_4"]').click();
+    requireEl<HTMLButtonElement>(el, '[data-copy-target="slave_5"]').click();
+    await el.updateComplete;
+    requireEl<HTMLButtonElement>(el, "[data-copy-apply]").click();
+    await el.updateComplete;
+
+    expect(requireEl(el, ".us-copy-progress").textContent).toContain("Copying unit 1 of 3");
+    expect(wsCalls.filter((c) => c.type === WS_COMMANDS.copyDeviceSettings)).toHaveLength(1);
+
+    // Revoke admin permission while target 1 is still in flight.
+    push(makeRichSettings({ can_manage: false, device_url: null }));
+    await el.updateComplete;
+
+    expect(el.shadowRoot?.querySelector(".us-copy-panel")).toBeNull();
+    expect(el.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
+
+    // Even when target 1 rejects with Unauthorized afterwards, no error banner appears
+    // and no follow-up copy calls are dispatched for targets 2 or 3.
+    firstCopy.reject(new Error("Unauthorized"));
+    await Promise.resolve();
+    await el.updateComplete;
+
+    expect(wsCalls.filter((c) => c.type === WS_COMMANDS.copyDeviceSettings)).toHaveLength(1);
+    expect(el.shadowRoot?.querySelector(".mv-error-box")).toBeNull();
+
+    // 3) Non-admin entry guards prevent direct refresh/copy invocations from dispatching WS calls.
+    const internal = el as unknown as {
+      _refreshSettings: () => Promise<void>;
+      _runSequentialCopy: () => Promise<void>;
+    };
+    const syncCallsBefore = wsCalls.filter((c) => c.type === WS_COMMANDS.syncDeviceSettings).length;
+    await internal._refreshSettings();
+    await internal._runSequentialCopy();
+    expect(wsCalls.filter((c) => c.type === WS_COMMANDS.syncDeviceSettings)).toHaveLength(
+      syncCallsBefore,
+    );
+    expect(wsCalls.filter((c) => c.type === WS_COMMANDS.copyDeviceSettings)).toHaveLength(1);
+  });
 });

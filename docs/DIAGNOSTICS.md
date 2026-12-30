@@ -594,7 +594,7 @@ valid link response; it does not mean the physical gateway rebooted.
 | Gateway reports `0` units during setup or rescan | Brand-new/empty gateway, or units not yet paired | Complete the Day-1 empty-gateway setup and pair units locally via **System → Gateway management & unit pairing → + Pair first unit** or **Add unit → Pair new ventilation unit**; if the gateway itself does not answer, verify power, a data-capable USB cable, or TCP bridge settings (`5020` for RTU over TCP, `502` for MBAP). |
 | Gateway clock shows `No NTP`, `Timezone mismatch`, or `Clock drift` | Gateway lacks Ethernet/LAN NTP access (the gateway UTC clock is read-only over USB Modbus) or its timezone/DST settings do not match Home Assistant | Click **Sync timezone** under **System → Gateway management & unit pairing** (or call `meltem_ventilation.sync_gateway_time_settings`) for timezone/DST mismatches; for `No NTP` or `Clock drift` on air-gapped LANs, provide a local NTP server (e.g. via router DHCP Option 42). |
 | Entities populate gradually over 60–90 s after startup | Normal staggered polling under the shared request-rate cap (`4 req/s` default) protecting the 868.3 MHz radio bus | Wait for initial groups (airflow → status → temperatures → filter/settings) to complete; avoid raising `max_requests_per_second` if retries or timeouts appear. |
-| A single unit is unavailable / **Reachable** is `off` | Unit powered off, RF link dropout, or `>= 3` failed read jobs / `> 120 s` without a unit reply | Check unit power and radio range, inspect **Data health** attributes and **Last read error per unit** in System Information; see [A single unit is unavailable](#a-single-unit-is-unavailable). |
+| A single unit is unavailable / **Reachable** is `off` | Unit powered off, RF link dropout, or `>= 3` failed read jobs / `> 120 s` without a unit reply | Check unit power and radio range, inspect the unit's read-group details in the **System** tab (or enable **Data health** on the unit's device page to inspect its attributes), and check **Last read error per unit** in System Information; see [A single unit is unavailable](#a-single-unit-is-unavailable). |
 | **Modbus connection** stays `on` while all units are unavailable | Separate Modbus TCP (MBAP) bridge answers with gateway exceptions `0x0A` / `0x0B` while the gateway or RF bus is unreachable | Check the bridge-to-gateway serial link and set the bridge timeout to ~1 s; see [Modbus TCP through a separate bridge](#modbus-tcp-through-a-separate-bridge). |
 | Setup reports port already in use or requests time out slowly | Another integration uses the same serial/TCP endpoint with different parameters or a longer timeout | Align link settings (`19200 8E1` for USB; `115200 8N1` for `rtuovertcp`) or isolate the port; see [Serial port shared with another integration](#serial-port-shared-with-another-integration). |
 | **Data health** is `on` or command shows `mismatch`, `unconfirmed`, or `unverifiable` | Read group stale (`>= 3` failures or past stale window), command readback did not match, or an intensive override / physical 230 V input took precedence | Expand the unit in `meltem-system-health-card` (or enable `binary_sensor.<unit>_data_health` on the unit device page to inspect its attributes) to see the exact failing group or write outcome; cancel intensive or wait for the next fresh mode read. |
@@ -602,7 +602,7 @@ valid link response; it does not mean the physical gateway rebooted.
 | Cross-ventilation refuses to start or a room toggle is locked | One or more participating units report active **Frost protection** or are offline/unavailable | Wait for frost protection to clear or remove the affected/offline unit from the cross-ventilation group before starting. |
 | Repair notice for unconfigured units or missing profile sensors | Newly paired unit on the gateway, or selected profile includes a humidity/CO₂/VOC sensor the unit did not report for 3 consecutive reads | Open **Settings → System → Repairs** to add the unit or fix the profile against the unit's type plate; see [Repair notices](#repair-notices). |
 | Sensor-curve edits, counter reset, self-test, or **Mark checked** fail with `Unauthorized` or are hidden | Signed-in Home Assistant user is not an administrator | Sign in as a Home Assistant administrator for configuration and maintenance actions (everyday airflow controls and automations remain available to non-admin users; see [SECURITY.md](../SECURITY.md)). |
-| Optional sensors (RF, operating hours, thermal energy, dew point, mold risk, air change rate, DIN 1946-6 coverage) are missing or `unknown` | Entities are disabled by default to protect bus traffic and the recorder, or room volumes / DIN 1946-6 options are not yet configured | Enable the desired entities on the unit or gateway device page; for air change rate and DIN 1946-6 coverage, also fill in **Configure → Building physics & ventilation concept**. |
+| Optional entities (persistent unit settings, humidity/CO₂ curve controls, **Airflow balance**, **Dehumidification possible**, **Data health**, **Connected device count**, RF, operating hours, thermal energy, dew point, mold risk, air change rate, DIN 1946-6 coverage) are missing or `unknown` | Entities are disabled by default to keep device pages lean and protect bus traffic and the recorder, or room volumes / DIN 1946-6 options are not yet configured | Enable the desired entities on the unit or gateway device page (persistent unit settings, sensor curves, and unit health are also available directly in the built-in **Meltem** dashboard); for air change rate and DIN 1946-6 coverage, also fill in **Configure → Building physics & ventilation concept**. |
 | High recorder / database write volume | High-churn optional diagnostics (`last_successful_update`, `last_modbus_response`, `rf_last_seen_age`, `uptime`, `utc_clock`) were enabled | Disable unused high-churn diagnostics or apply the [Recommended `recorder:` exclusions](#recommended-recorder-exclusions). |
 
 ## A single unit is unavailable
@@ -611,7 +611,9 @@ After 120 seconds without a successful read, airflow polling for that unit is
 spaced to 60 seconds to reduce its load on the shared link; other units
 continue to be polled. The unit becomes available automatically after a
 successful read. Check its power supply and radio link to the gateway. The
-**Data health** attributes and diagnostics download show which reads failed.
+unit's read-group details in the **System** tab (or the optional **Data
+health** entity's attributes once enabled on the unit's device page) and the
+diagnostics download show which reads failed.
 Home Assistant's system information page lists the last read error of each
 unit with its time under **Last read error per unit**; the diagnostics
 download has the same under `last_room_errors`. Both keep the error of a unit
@@ -681,13 +683,13 @@ peaks, sensor-controlled airflow modulation, and a daily boost:
 | --- | ---: | ---: |
 | Temperatures (6 units, 18 sensors) | ~2,050 | ~42 % |
 | Heat recovery efficiency (4 units) | ~830 | ~17 % |
-| Humidity, CO2, and dehumidification (4 units) | ~690 | ~14 % |
-| Room airflow and balance sensors (6 units) | ~450 | ~9 % |
+| Humidity and CO2 (4 units) | ~670 | ~14 % |
+| Room airflow sensors (6 units) | ~440 | ~9 % |
 | Directional fans (6 units, 12 fans) | ~440 | ~9 % |
 | Gateway airflow aggregates (3 sensors) | ~420 | ~9 % |
 | Filter countdown, status flags, and controls | ~10 | < 1 % |
-| Data health and connectivity (healthy day) | 0 | 0 % |
-| **Total (active day, default entities)** | **~4,900** | **100 %** |
+| Connectivity (healthy day) | 0 | 0 % |
+| **Total (active day, default entities)** | **~4,860** | **100 %** |
 
 Using Home Assistant's typical SQLite overhead (~120–180 bytes per `states` row
 including indexes and shared `state_attributes`), this corresponds to roughly

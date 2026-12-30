@@ -42,7 +42,6 @@ from custom_components.meltem_ventilation.device_settings import DEVICE_SETTING_
 from custom_components.meltem_ventilation.entity import gateway_has_entity, room_has_entity
 from custom_components.meltem_ventilation.environment import (
     absolute_humidity,
-    dehumidification_possible,
     room_heat_recovery_efficiency,
     room_heat_recovery_efficiency_status,
 )
@@ -862,7 +861,7 @@ class TestSixUnit24HourFootprint:
             unsub = hass.bus.async_listen(EVENT_STATE_CHANGED, _on_state_changed)
             try:
                 # Simulate 2 hours of 10-second flow polls + 60-second temp/status polls
-                # advancing data_health timestamps on every poll while measurements stay flat.
+                # advancing group read-health timestamps on every poll while measurements stay flat.
                 for step in range(1, 721):
                     now = base_time + timedelta(seconds=step * const.FLOW_REFRESH_SECONDS)
                     for room in coordinator.rooms:
@@ -925,11 +924,6 @@ class TestSixUnit24HourFootprint:
 
                 _record("airflow", f"{room.key}.supply_air_flow", room_state.supply_air_flow)
                 _record("airflow", f"{room.key}.extract_air_flow", room_state.extract_air_flow)
-                _record(
-                    "airflow",
-                    f"{room.key}.airflow_balance",
-                    room_state.supply_air_flow - room_state.extract_air_flow,
-                )
 
                 # Directional fans expose live diagnostic attrs, all excluded via
                 # _unrecorded_attributes; verify both total state writes and recorded
@@ -962,9 +956,9 @@ class TestSixUnit24HourFootprint:
                 _record("controls", f"{room.key}.preset_mode", room_state.preset_mode)
                 if room.profile != "ii_plain":
                     _record("controls", f"{room.key}.operation_mode", room_state.operation_mode)
-                # Healthy data_health stays gated and emits zero state changes.
-                _record("data_health", f"{room.key}.data_health", False)
+                _record("connectivity", f"{room.key}.connectivity", True)
 
+            _record("connectivity", "gw.connectivity", True)
             _record("gateway_aggregates", "gw.supply", total_supply)
             _record("gateway_aggregates", "gw.extract", total_extract)
             _record("gateway_aggregates", "gw.delta", total_supply - total_extract)
@@ -1003,14 +997,6 @@ class TestSixUnit24HourFootprint:
                             room_state.humidity_supply_air,
                         )
                         _record(
-                            "air_quality",
-                            f"{room.key}.dehumidification_possible",
-                            dehumidification_possible(
-                                room_state.absolute_humidity_extract_air,
-                                room_state.absolute_humidity_supply_air,
-                            ),
-                        )
-                        _record(
                             "heat_recovery_efficiency",
                             f"{room.key}.heat_recovery_efficiency",
                             room_heat_recovery_efficiency(room_state),
@@ -1032,7 +1018,7 @@ class TestSixUnit24HourFootprint:
                     )
 
         total_writes = sum(writes_by_group.values())
-        assert writes_by_group["data_health"] == 0
+        assert writes_by_group["connectivity"] == 0
         assert total_writes <= _ACTIVE_24H_STATE_WRITE_BUDGET, (
             f"6-unit 24h state writes ({total_writes}) exceeded budget "
             f"({_ACTIVE_24H_STATE_WRITE_BUDGET}): {dict(writes_by_group)}"

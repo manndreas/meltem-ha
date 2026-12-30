@@ -82,9 +82,9 @@ that room only.
 Absolute humidity is computed only when the matching temperature and humidity
 arrive in the same room read; a partial or invalid pair clears the derived
 value instead of combining fresh and stale inputs. On the same `-F`, `-FC`, and
-`O/VOC-AUL` profiles, `environment.py` also derives `dehumidification_possible`
-(`supply < extract` absolute humidity), `heat_recovery_efficiency`, and
-default-disabled `heat_recovery_power` and `heat_loss_power` (`0.34 Wh/(m³·K)`
+`O/VOC-AUL` profiles, `environment.py` also derives `heat_recovery_efficiency`
+plus default-disabled `dehumidification_possible` (`supply < extract` absolute
+humidity; `ADR-13`), `heat_recovery_power`, and `heat_loss_power` (`0.34 Wh/(m³·K)`
 sensible heating recovery and remaining ventilation heat loss; `heat_loss_power`
 returns `0 W` when both fans are stopped and `None` during one-sided airflow),
 while `MeltemHeatRecoveryEnergySensor` and `MeltemGatewayHeatRecoveryEnergySensor`
@@ -237,8 +237,9 @@ uptime (`41019..41020`, low-word-first U32 seconds), UTC clock
 registered-device count (`43901`), and RF statistics
 (`42100..42105`) use optional 60-second reads on gateway unit `1` through the
 same lock and policy. Their errors are isolated from room availability/backoff
-counters. Cached observations expire after 180 seconds. Uptime, clock, and RF
-entities are disabled by default; the registered count is enabled by default.
+counters. Cached observations expire after 180 seconds. Uptime, clock, RF, and
+`gateway_connected_devices` (registered count) entities are all disabled by
+default (`ADR-13`), so each polls on demand only while enabled.
 The four RF entities register consumers of one shared read, cancelled only
 when the last consumer disables it or the entry unloads. Existing component
 ranges remain unchanged; RF statistics have their own six-register component,
@@ -692,7 +693,7 @@ stay disabled by default to avoid recorder churn). Airflow uses a
 times their polling interval. Control entities (fans, selects, the intensive
 switch) stay available while the unit answers and report `unknown` values
 instead, so a command can still be sent. The `data_health` diagnostic binary
-sensor exposes per-group read status and write confirmation details without
+sensor (disabled by default per `ADR-13`) exposes per-group read status and write confirmation details without
 issuing extra gateway requests; it gates state updates on semantic health
 changes (ignoring routine poll-timestamp advances) and excludes its attributes
 from the recorder, alongside volatile directional-fan and gateway-transport
@@ -1322,11 +1323,11 @@ requiring no external HACS frontend resources:
   from in-memory coordinator state (`safe_data`, `rooms`, `device_config`,
   `write_confirmations`, `transport_diagnostics()`, `cumulative_diagnostics`)
   and Home Assistant registries. Builders never issue Modbus requests and never
-  enable disabled-by-default on-demand entities (`gateway_uptime`,
-  `gateway_rf_*`, `external_input_*`, `operating_hours`, `fan_motor_hours`,
-  `rf_*`, cumulative counters, or thermal power/energy). Those values appear
-  automatically only while the corresponding entity is enabled in Home
-  Assistant.
+  enable disabled-by-default on-demand entities (`gateway_connected_devices`,
+  `gateway_uptime`, `gateway_rf_*`, `external_input_*`, `operating_hours`,
+  `fan_motor_hours`, `rf_*`, cumulative counters, or thermal power/energy).
+  Those values appear automatically only while the corresponding entity is
+  enabled in Home Assistant.
 - **Permission boundaries & WebSocket surface:** `frontend/ws_api.py` registers
   **38** `meltem_ventilation/*` WebSocket commands in total: **21** strictly
   read-only commands (1 dashboard configuration command, 10 one-shot card

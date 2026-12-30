@@ -466,12 +466,20 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     }
     this._lastUnitKey = payload.unit_key;
     if (!payload.can_manage) {
+      // Abort any in-flight sequential copy or stale admin error banner on live
+      // permission revocation so no further admin WS mutations are dispatched.
+      this._copyGen += 1;
+      this._copyCancelled = true;
+      this._copying = false;
+      this._copyDone = 0;
+      this._copyTotal = 0;
       this._drafts = {};
       this._editingRaw = {};
       this._invalidRawKeys = new Set();
       this._editingPreDraft.clear();
       this._sliderPreDrag.clear();
       this._copyOpen = false;
+      this._actionError = null;
     }
     this._pruneAppliedFromPayload(payload);
 
@@ -1244,7 +1252,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   private async _refreshSettings(): Promise<void> {
     const hass = this._widget.hass;
     const data = this._widget.data;
-    if (!hass || !data?.found || !data.unit_key || this._refreshing) {
+    if (!hass || !data?.found || !data.unit_key || !data.can_manage || this._refreshing) {
       return;
     }
     const gen = ++this._refreshGen;
@@ -1336,7 +1344,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   private async _runSequentialCopy(): Promise<void> {
     const hass = this._widget.hass;
     const data = this._widget.data;
-    if (!hass || !data?.found || !data.unit_key || this._copying) return;
+    if (!hass || !data?.found || !data.unit_key || !data.can_manage || this._copying) return;
 
     const targets = data.copy_targets
       .filter((t) => t.available && this._copyTargets.has(t.key))
@@ -1361,7 +1369,14 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     let completed = 0;
     try {
       for (const targetKey of targets) {
-        if (gen !== this._copyGen || this._copyCancelled || !this.isConnected) break;
+        if (
+          !this._widget.data?.can_manage ||
+          gen !== this._copyGen ||
+          this._copyCancelled ||
+          !this.isConnected
+        ) {
+          break;
+        }
         this._copyDone = completed + 1;
         const activeHass = this._widget.hass;
         if (!activeHass) break;
