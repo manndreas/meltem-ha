@@ -13,15 +13,28 @@ import probatio as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.util import dt as dt_util
 
 from ..coercion import is_finite_number, is_strict_int, opt_str
-from ..const import DOMAIN, SCHEDULE_MAX_SLOTS
+from ..const import (
+    CONF_SLAVE,
+    CONF_UNIT_KEY,
+    DOMAIN,
+    II_PROFILES,
+    MAX_UNIT_SLAVE,
+    MIN_UNIT_SLAVE,
+    MODEL_PROFILES,
+    S_PROFILES,
+    SCHEDULE_MAX_SLOTS,
+)
 from ..device_settings import DeviceSettingGroup, device_settings_for_profile
 from ..diagnostics import redact_error
+from ..gateway_pairing import PairingMode, PairingSeriesChoice
 from ..i18n import normalize_language, t
 from ..models import DeviceSettingValue, RoomConfig, ScheduleSwitchPoint
 from ..schedule import SCHEDULE_MODE_PROFILES
 from ..self_test import SelfTestRunner
+from ..units import unit_subentries
 from ._widget_common import entry_secret
 from .const import (
     CLIMATE_VIEW_PATH,
@@ -31,9 +44,11 @@ from .const import (
     OVERVIEW_VIEW_PATH,
     WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
     WS_TYPE_CANCEL_SELF_TEST,
+    WS_TYPE_CANCEL_UNIT_PAIRING,
     WS_TYPE_CLEAR_SCHEDULE,
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CLIMATE_MATRIX,
+    WS_TYPE_COMPLETE_UNIT_PAIRING,
     WS_TYPE_COPY_DEVICE_SETTINGS,
     WS_TYPE_COPY_SCHEDULE,
     WS_TYPE_CROSS_VENTILATION,
@@ -42,11 +57,13 @@ from .const import (
     WS_TYPE_DEVICE_CONFIG_HUB,
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
+    WS_TYPE_REBOOT_GATEWAY,
     WS_TYPE_REFRESH_SCHEDULE,
     WS_TYPE_ROOM_OVERVIEW,
     WS_TYPE_SAVE_SCHEDULE_POINT,
     WS_TYPE_SET_UNIT_SETTINGS,
     WS_TYPE_START_SELF_TEST,
+    WS_TYPE_START_UNIT_PAIRING,
     WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
     WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
     WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
@@ -58,7 +75,9 @@ from .const import (
     WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE,
     WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
     WS_TYPE_SYNC_DEVICE_SETTINGS,
+    WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS,
     WS_TYPE_SYSTEM_HEALTH,
+    WS_TYPE_UNBIND_UNIT,
     WS_TYPE_UNIT_SCHEDULE,
     WS_TYPE_UNIT_SETTINGS,
 )
@@ -83,6 +102,7 @@ from .widgets import (
     resolve_loaded_coordinator,
     resolve_room,
 )
+from .widgets_maintenance import build_gateway_clock_summary, serialize_pairing_snapshot
 
 if TYPE_CHECKING:
     from ..coordinator import MeltemDataUpdateCoordinator
@@ -102,8 +122,23 @@ _TRANSLATED_WS_EXCEPTION_KEYS: Final[Mapping[str, str]] = MappingProxyType(
         "source_equals_target_unit": "source_equals_target_unit",
         "schedule_edit_single_day": "schedule_edit_single_day",
         "incomplete_expected_timestamp": "incomplete_expected_timestamp",
+        "pairing_already_running": "pairing_already_running",
+        "pairing_not_awaiting_completion": "pairing_not_awaiting_completion",
+        "pairing_code_empty": "pairing_code_empty",
+        "pairing_code_gateway_code_scanned": "pairing_code_gateway_code_scanned",
+        "pairing_code_invalid_format": "pairing_code_invalid_format",
+        "pairing_code_invalid_zero_serial": "pairing_code_invalid_zero_serial",
+        "invalid_unit_profile": "invalid_unit_profile",
+        "unit_slot_already_configured": "unit_slot_already_configured",
+        "invalid_slave_address": "invalid_slave_address",
+        "invalid_gateway_timezone": "invalid_gateway_timezone",
+        "gateway_reboot_timeout": "gateway_reboot_timeout",
     }
 )
+_PAIRING_MODES: Final[tuple[PairingMode, ...]] = ("p2p", "broadcast")
+_PAIRING_SERIES_CHOICES: Final[tuple[PairingSeriesChoice, ...]] = ("auto", "m_wrg_ii", "m_wrg_s")
+_MAX_UNIT_NAME_LENGTH: Final = 128
+_MAX_PAIRING_CODE_LENGTH: Final = 256
 _CLIMATE_CHART_SCOPES: Final[tuple[str, ...]] = ("room", "house")
 _DASHBOARD_VIEWS: Final[frozenset[str]] = frozenset(
     {
@@ -248,8 +283,30 @@ def _settings_map(value: Any) -> dict[str, DeviceSettingValue]:
     return validated
 
 
+def _pairing_code_str(value: Any) -> str:
+    """Validate a raw DataMatrix/R-code string without echoing its contents."""
+
+    if not isinstance(value, str):
+        raise vol.Invalid("Expected a string value")
+    if len(value) > _MAX_PAIRING_CODE_LENGTH:
+        raise vol.Invalid(
+            f"Pairing code exceeds maximum length of {_MAX_PAIRING_CODE_LENGTH} characters"
+        )
+    return value
+
+
+def _non_empty_name_str(value: Any) -> str:
+    """Validate a non-empty trimmed unit name."""
+
+    text = _bounded_str(_MAX_UNIT_NAME_LENGTH)(value).strip()
+    if not text:
+        raise vol.Invalid("Unit name must not be empty")
+    return text
+
+
 _LANGUAGE_SCHEMA: Final = _bounded_str(_MAX_LANGUAGE_LENGTH)
 _IDENTIFIER_SCHEMA: Final = _bounded_str(_MAX_IDENTIFIER_LENGTH)
+_SLAVE_SCHEMA: Final = _strict_int_range(MIN_UNIT_SLAVE, MAX_UNIT_SLAVE)
 _VIEW_SCHEMA: Final = _optional_enum_str(_DASHBOARD_VIEWS, "view")
 _SECTION_SCHEMA: Final = _optional_enum_str(_DASHBOARD_SECTIONS, "section")
 _TARGET_UNITS_SCHEMA: Final = _bounded_str_list(1, _MAX_TARGET_UNITS, _MAX_IDENTIFIER_LENGTH)
@@ -282,6 +339,64 @@ _START_SELF_TEST_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_
 _CANCEL_SELF_TEST_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
     {
         vol.Required("type"): WS_TYPE_CANCEL_SELF_TEST,
+        vol.Optional("language"): _LANGUAGE_SCHEMA,
+        vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
+    }
+)
+
+_START_UNIT_PAIRING_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+    {
+        vol.Required("type"): WS_TYPE_START_UNIT_PAIRING,
+        vol.Required("mode"): vol.In(_PAIRING_MODES),
+        vol.Optional("pairing_code"): _pairing_code_str,
+        vol.Optional("series", default="auto"): vol.In(_PAIRING_SERIES_CHOICES),
+        vol.Optional("target_slave"): _SLAVE_SCHEMA,
+        vol.Optional("language"): _LANGUAGE_SCHEMA,
+        vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
+    }
+)
+
+_CANCEL_UNIT_PAIRING_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+    {
+        vol.Required("type"): WS_TYPE_CANCEL_UNIT_PAIRING,
+        vol.Optional("language"): _LANGUAGE_SCHEMA,
+        vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
+    }
+)
+
+_COMPLETE_UNIT_PAIRING_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+    {
+        vol.Required("type"): WS_TYPE_COMPLETE_UNIT_PAIRING,
+        vol.Required("name"): _non_empty_name_str,
+        vol.Required("profile"): vol.In(MODEL_PROFILES),
+        vol.Optional("language"): _LANGUAGE_SCHEMA,
+        vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
+    }
+)
+
+_UNBIND_UNIT_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+    {
+        vol.Required("type"): WS_TYPE_UNBIND_UNIT,
+        vol.Required("slave"): _SLAVE_SCHEMA,
+        vol.Optional("remove_from_ha", default=True): _strict_bool,
+        vol.Optional("language"): _LANGUAGE_SCHEMA,
+        vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
+    }
+)
+
+_SYNC_GATEWAY_TIME_SETTINGS_SCHEMA: Final[vol.Schema] = (
+    websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+        {
+            vol.Required("type"): WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS,
+            vol.Optional("language"): _LANGUAGE_SCHEMA,
+            vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
+        }
+    )
+)
+
+_REBOOT_GATEWAY_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
+    {
+        vol.Required("type"): WS_TYPE_REBOOT_GATEWAY,
         vol.Optional("language"): _LANGUAGE_SCHEMA,
         vol.Optional("entry_id"): _IDENTIFIER_SCHEMA,
     }
@@ -1407,12 +1522,287 @@ async def _ws_handle_copy_schedule(
     )
 
 
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _ws_handle_start_unit_pairing(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Start an admin-only offline RF unit pairing session on the gateway."""
+
+    resolved = _resolve_admin_target(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_START_UNIT_PAIRING,
+        unit_field=None,
+        require_room=False,
+    )
+    if resolved is None:
+        return
+    coordinator, _ = resolved
+    mode: PairingMode = msg["mode"]
+    series: PairingSeriesChoice = msg["series"]
+    pairing_code: str | None = msg.get("pairing_code")
+    target_slave: int | None = msg.get("target_slave")
+
+    async def _action() -> Mapping[str, object]:
+        snapshot = await coordinator.async_start_unit_pairing(
+            mode=mode,
+            series=series,
+            pairing_code=pairing_code,
+            target_slave=target_slave,
+        )
+        return serialize_pairing_snapshot(snapshot)
+
+    await _run_ws_mutation(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_START_UNIT_PAIRING,
+        action=_action,
+        entry_id=coordinator.entry_id,
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _ws_handle_cancel_unit_pairing(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Cancel an active or uncommitted admin-only unit pairing session."""
+
+    resolved = _resolve_admin_target(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_CANCEL_UNIT_PAIRING,
+        unit_field=None,
+        require_room=False,
+    )
+    if resolved is None:
+        return
+    coordinator, _ = resolved
+
+    async def _action() -> Mapping[str, object]:
+        snapshot = await coordinator.async_cancel_unit_pairing()
+        return serialize_pairing_snapshot(snapshot)
+
+    await _run_ws_mutation(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_CANCEL_UNIT_PAIRING,
+        action=_action,
+        entry_id=coordinator.entry_id,
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _ws_handle_complete_unit_pairing(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Commit an awaiting-completion paired unit as a Home Assistant subentry."""
+
+    resolved = _resolve_admin_target(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_COMPLETE_UNIT_PAIRING,
+        unit_field=None,
+        require_room=False,
+    )
+    if resolved is None:
+        return
+    coordinator, _ = resolved
+    unit_name: str = msg["name"]
+    profile: str = msg["profile"]
+
+    async def _action() -> dict[str, object]:
+        pending = coordinator.pairing.pending_completion
+        if pending is not None and pending.detected_series is not None:
+            allowed_profiles = II_PROFILES if pending.detected_series == "m_wrg_ii" else S_PROFILES
+            if profile not in allowed_profiles:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="invalid_unit_profile",
+                )
+        subentry = await coordinator.async_complete_unit_pairing(
+            name=unit_name,
+            profile=profile,
+        )
+        return {
+            "unit_key": str(subentry.data[CONF_UNIT_KEY]),
+            "slave": int(subentry.data[CONF_SLAVE]),
+            "name": str(subentry.title),
+            "reloading": True,
+        }
+
+    await _run_ws_mutation(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_COMPLETE_UNIT_PAIRING,
+        action=_action,
+        entry_id=coordinator.entry_id,
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _ws_handle_unbind_unit(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Unbind a unit RF node on the gateway and optionally remove it from Home Assistant."""
+
+    resolved = _resolve_admin_target(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_UNBIND_UNIT,
+        unit_field=None,
+        require_room=False,
+    )
+    if resolved is None:
+        return
+    coordinator, _ = resolved
+    slave: int = msg["slave"]
+    remove_from_ha: bool = msg["remove_from_ha"]
+
+    async def _action() -> dict[str, object]:
+        entry = hass.config_entries.async_get_entry(coordinator.entry_id)
+        had_subentry = entry is not None and any(
+            int(sub.data[CONF_SLAVE]) == slave for sub in unit_subentries(entry)
+        )
+        await coordinator.async_unbind_unit(slave, remove_from_ha=remove_from_ha)
+        removed = bool(remove_from_ha and had_subentry)
+        return {
+            "slave": slave,
+            "removed_from_ha": removed,
+            "reloading": removed,
+        }
+
+    await _run_ws_mutation(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_UNBIND_UNIT,
+        action=_action,
+        entry_id=coordinator.entry_id,
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _ws_handle_sync_gateway_time_settings(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Write Home Assistant's timezone and EU DST rule to the gateway."""
+
+    resolved = _resolve_admin_target(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS,
+        unit_field=None,
+        require_room=False,
+    )
+    if resolved is None:
+        return
+    coordinator, _ = resolved
+
+    async def _action() -> dict[str, object]:
+        status = await coordinator.async_sync_gateway_time_settings()
+        (
+            clock_state,
+            dst_type,
+            tz_offset_minutes,
+            dst_rule_supported,
+            clock_drift_seconds,
+        ) = build_gateway_clock_summary(hass, status, now_utc=dt_util.utcnow())
+        return {
+            "clock_status": clock_state,
+            "dst_type": dst_type,
+            "tz_offset_minutes": tz_offset_minutes,
+            "dst_rule_supported": dst_rule_supported,
+            "clock_drift_seconds": clock_drift_seconds,
+        }
+
+    await _run_ws_mutation(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS,
+        action=_action,
+        entry_id=coordinator.entry_id,
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _ws_handle_reboot_gateway(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Perform an admin-only non-destructive soft-reboot of the Meltem gateway."""
+
+    resolved = _resolve_admin_target(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_REBOOT_GATEWAY,
+        unit_field=None,
+        require_room=False,
+    )
+    if resolved is None:
+        return
+    coordinator, _ = resolved
+
+    async def _action() -> dict[str, object]:
+        await coordinator.async_soft_reboot_gateway()
+        return {"rebooted": True}
+
+    await _run_ws_mutation(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_REBOOT_GATEWAY,
+        action=_action,
+        entry_id=coordinator.entry_id,
+    )
+
+
 _STATIC_WS_COMMANDS: Final[
     tuple[tuple[str, websocket_api.WebSocketCommandHandler, vol.Schema], ...]
 ] = (
     (WS_TYPE_DASHBOARD_CONFIG, _ws_handle_dashboard_config, _DASHBOARD_CONFIG_SCHEMA),
     (WS_TYPE_START_SELF_TEST, _ws_handle_start_self_test, _START_SELF_TEST_SCHEMA),
     (WS_TYPE_CANCEL_SELF_TEST, _ws_handle_cancel_self_test, _CANCEL_SELF_TEST_SCHEMA),
+    (WS_TYPE_START_UNIT_PAIRING, _ws_handle_start_unit_pairing, _START_UNIT_PAIRING_SCHEMA),
+    (WS_TYPE_CANCEL_UNIT_PAIRING, _ws_handle_cancel_unit_pairing, _CANCEL_UNIT_PAIRING_SCHEMA),
+    (
+        WS_TYPE_COMPLETE_UNIT_PAIRING,
+        _ws_handle_complete_unit_pairing,
+        _COMPLETE_UNIT_PAIRING_SCHEMA,
+    ),
+    (WS_TYPE_UNBIND_UNIT, _ws_handle_unbind_unit, _UNBIND_UNIT_SCHEMA),
+    (
+        WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS,
+        _ws_handle_sync_gateway_time_settings,
+        _SYNC_GATEWAY_TIME_SETTINGS_SCHEMA,
+    ),
+    (WS_TYPE_REBOOT_GATEWAY, _ws_handle_reboot_gateway, _REBOOT_GATEWAY_SCHEMA),
     (
         WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
         _ws_handle_acknowledge_filter_check,

@@ -589,7 +589,9 @@ describe("MeltemSystemHealthCard updates, lifecycle & accessibility", () => {
       integration_url: "javascript:alert(1)",
       repairs_url: "https://evil.example/repairs",
       issue_report_url: "http://github.com/manndreas/meltem-ha/issues/new",
+      can_manage_gateway: false,
       self_test: null,
+      pairing: null,
       gateway: makeSystemHealthGateway({
         connected: true,
         configured_unit_count: Number.NaN,

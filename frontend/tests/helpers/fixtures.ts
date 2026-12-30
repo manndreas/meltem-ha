@@ -22,6 +22,7 @@ import type {
   FilterMaintenancePayload,
   FilterReferenceGuidePayload,
   FilterReferenceItemPayload,
+  GatewayPairingPayload,
   HouseOverviewPayload,
   HouseUnitSummaryPayload,
   RoomOverviewPayload,
@@ -1234,6 +1235,17 @@ export function makeSystemHealthGateway(
     uptime_days: null,
     rf_load_current_hour: null,
     rf_messages_current_hour: null,
+    model_id: null,
+    sw_version: null,
+    sw_build_date: null,
+    clock_status: "unknown",
+    dst_type: null,
+    tz_offset_minutes: null,
+    dst_rule_supported: null,
+    clock_drift_seconds: null,
+    free_slot_count: 13,
+    free_slaves: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+    max_units: 15,
     device_url: "/config/devices/device/dev_gw",
     entities: {
       gateway_connectivity: "binary_sensor.gw_conn",
@@ -1336,6 +1348,28 @@ export function makeSystemHealthSelfTest(
   };
 }
 
+export function makeGatewayPairingPayload(
+  overrides: Partial<GatewayPairingPayload> = {},
+): GatewayPairingPayload {
+  return {
+    status: "idle",
+    mode: null,
+    series_choice: null,
+    current_pass: 0,
+    total_passes: 0,
+    slave: null,
+    detected_series: null,
+    product_id: null,
+    sw_version: null,
+    sw_build_date: null,
+    error_code: null,
+    started_at: null,
+    finished_at: null,
+    expires_at_utc: null,
+    ...overrides,
+  };
+}
+
 export function makeSystemHealthPayload(
   overrides: Partial<SystemHealthPayload> = {},
 ): SystemHealthPayload {
@@ -1388,7 +1422,9 @@ export function makeSystemHealthPayload(
     repairs_url: "/config/repairs",
     issue_report_url:
       "https://github.com/manndreas/meltem-ha/issues/new?template=bug_report.yml&environment=test&unit=test&diagnostics=test",
+    can_manage_gateway: true,
     self_test: makeSystemHealthSelfTest(),
+    pairing: makeGatewayPairingPayload(),
     ...overrides,
   };
 }

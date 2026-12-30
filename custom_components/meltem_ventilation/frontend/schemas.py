@@ -35,12 +35,17 @@ __all__ = [
     "FilterPositionKind",
     "FilterReferenceGuidePayload",
     "FilterReferenceItemPayload",
+    "GatewayClockStateKind",
+    "GatewayPairingPayload",
     "HeatRecoveryStatusKind",
     "HouseOverviewPayload",
     "HouseUnitSummaryPayload",
     "LevelSourceKind",
     "MoldRiskBasis",
     "MoldRiskLevel",
+    "PairingModeKind",
+    "PairingSeriesKind",
+    "PairingStatusKind",
     "PresetAirflowsPayload",
     "RoomOverviewPayload",
     "ScheduleCopyTargetPayload",
@@ -85,6 +90,7 @@ type FilterNoteKeyKind = Literal[
     "s_outdoor_carbon",
 ]
 type FilterPositionKind = Literal["outdoor", "extract", "both"]
+type GatewayClockStateKind = Literal["synced", "no_ntp", "tz_mismatch", "clock_drift", "unknown"]
 type HeatRecoveryStatusKind = Literal[
     "ok",
     "missing_readings",
@@ -94,6 +100,16 @@ type HeatRecoveryStatusKind = Literal[
 type LevelSourceKind = Literal["pending", "target", "measured"]
 type MoldRiskBasis = Literal["extract_air", "surface_temperature"]
 type MoldRiskLevel = Literal["low", "elevated", "high"]
+type PairingModeKind = Literal["p2p", "broadcast"]
+type PairingSeriesKind = Literal["auto", "m_wrg_ii", "m_wrg_s"]
+type PairingStatusKind = Literal[
+    "idle",
+    "running",
+    "verifying",
+    "awaiting_completion",
+    "cancelled",
+    "failed",
+]
 type ScheduleModeKind = Literal[
     "off",
     "low",
@@ -732,6 +748,17 @@ class SystemHealthGatewayPayload(TypedDict):
     uptime_days: float | None
     rf_load_current_hour: float | None
     rf_messages_current_hour: int | None
+    model_id: str | None
+    sw_version: str | None
+    sw_build_date: str | None
+    clock_status: GatewayClockStateKind
+    dst_type: int | None
+    tz_offset_minutes: int | None
+    dst_rule_supported: bool | None
+    clock_drift_seconds: int | None
+    free_slot_count: int
+    free_slaves: list[int]
+    max_units: int
     device_url: str | None
     entities: dict[str, str]
 
@@ -792,6 +819,25 @@ class SystemHealthSelfTestPayload(TypedDict):
     units: list[SystemHealthSelfTestUnitPayload]
 
 
+class GatewayPairingPayload(TypedDict):
+    """Secret-free live state of an admin-only gateway unit pairing session."""
+
+    status: PairingStatusKind
+    mode: PairingModeKind | None
+    series_choice: PairingSeriesKind | None
+    current_pass: int
+    total_passes: int
+    slave: int | None
+    detected_series: UnitSeriesKind | None
+    product_id: int | None
+    sw_version: int | None
+    sw_build_date: str | None
+    error_code: str | None
+    started_at: str | None
+    finished_at: str | None
+    expires_at_utc: str | None
+
+
 class SystemHealthPayload(TypedDict):
     """Gateway diagnostics, per-unit communication health, and admin quick links payload."""
 
@@ -805,4 +851,6 @@ class SystemHealthPayload(TypedDict):
     integration_url: str | None
     repairs_url: str | None
     issue_report_url: str | None
+    can_manage_gateway: bool
     self_test: SystemHealthSelfTestPayload | None
+    pairing: GatewayPairingPayload | None

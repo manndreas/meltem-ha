@@ -41,6 +41,7 @@ import {
   renderCardChromeState,
   renderCardHeader,
   renderDismissibleErrorBox,
+  renderEmptyState,
   renderEntityChip,
   renderLiveRegion,
   renderPostLoadErrorBanner,
@@ -1098,7 +1099,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     const { data, loading, error } = this._widget;
     const chrome = renderCardChromeState({
       loading,
-      hasData: Boolean(data?.found && data.filters.length > 0),
+      hasData: Boolean(data?.found),
       error,
       lang,
       skeletonHeights: [24, 54, 54],
@@ -1108,6 +1109,30 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     });
     if (chrome) return chrome;
     const resolvedData = data as FilterMaintenancePayload;
+
+    if (resolvedData.filters.length === 0) {
+      return html`
+        <ha-card>
+          ${
+            this._config.show_header === false
+              ? nothing
+              : renderCardHeader({
+                  icon: "mdi:air-filter",
+                  badgeTone: "off",
+                  title: this._t("title"),
+                  heading: true,
+                })
+          }
+          ${renderPostLoadErrorBanner(
+            error,
+            this._common("retry"),
+            this._widget.retry,
+            "fm-post-error",
+          )}
+          ${renderEmptyState(this._common("no_units"), "mdi:air-filter")}
+        </ha-card>
+      `;
+    }
 
     const summary = summarizeFilters(resolvedData.filters, this._optimisticAckUnits);
     const showProfile = hasMixedFilterProfiles(resolvedData.filters);

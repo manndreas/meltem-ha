@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from operator import itemgetter
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
@@ -20,6 +20,9 @@ from ..const import (
     CONNECTION_SERIAL,
     DEVICE_SETTING_WRITE_PREFIX,
     DOMAIN,
+    MAX_GATEWAY_UNITS,
+    MAX_UNIT_SLAVE,
+    MIN_UNIT_SLAVE,
     READ_GROUP_ENTITY_KEYS,
     profile_label,
 )
@@ -31,11 +34,19 @@ from ..filter_maintenance import (
     FilterMaintenanceStore,
     is_filter_check_recommended,
 )
+from ..gateway_pairing import (
+    PAIRING_PASS_TIMEOUT_SECONDS,
+    GatewayPairingRunner,
+    PairingSnapshot,
+    evaluate_gateway_clock,
+)
 from ..i18n import normalize_language
 from ..issue_report import anonymized_unit_labels, build_issue_report_url
 from ..models import (
     EMPTY_READ_HEALTH,
     EMPTY_ROOM_STATE,
+    GatewayClockStatus,
+    GatewayIdentityInfo,
     GatewayRfStatistics,
     RoomConfig,
     RoomReadError,
@@ -69,6 +80,8 @@ from .schemas import (
     FilterMaintenancePayload,
     FilterReferenceGuidePayload,
     FilterReferenceItemPayload,
+    GatewayClockStateKind,
+    GatewayPairingPayload,
     SettingUnitKind,
     SystemHealthCumulativeCountersPayload,
     SystemHealthGatewayPayload,
@@ -88,8 +101,10 @@ if TYPE_CHECKING:
 
 __all__ = [
     "build_filter_maintenance_response",
+    "build_gateway_clock_summary",
     "build_system_health_response",
     "build_unit_settings_response",
+    "serialize_pairing_snapshot",
 ]
 
 _SECONDS_PER_DAY: Final = 86_400
@@ -550,12 +565,80 @@ def _build_cumulative_payload(
     }
 
 
+def _pairing_expires_at_utc(snapshot: PairingSnapshot) -> str | None:
+    if snapshot.status != "running" or snapshot.started_at is None:
+        return None
+    try:
+        started_dt = datetime.fromisoformat(snapshot.started_at)
+    except ValueError:
+        return None
+    if started_dt.tzinfo is None:
+        started_dt = started_dt.replace(tzinfo=UTC)
+    total_seconds = max(1, snapshot.total_passes) * PAIRING_PASS_TIMEOUT_SECONDS
+    return (started_dt + timedelta(seconds=total_seconds)).astimezone(UTC).isoformat()
+
+
+def serialize_pairing_snapshot(snapshot: PairingSnapshot) -> GatewayPairingPayload:
+    """Serialize a secret-free gateway pairing snapshot for admin WS consumers."""
+
+    return {
+        "status": snapshot.status,
+        "mode": snapshot.mode,
+        "series_choice": snapshot.series_choice,
+        "current_pass": snapshot.current_pass,
+        "total_passes": snapshot.total_passes,
+        "slave": snapshot.slave,
+        "detected_series": snapshot.detected_series,
+        "product_id": snapshot.product_id,
+        "sw_version": snapshot.sw_version,
+        "sw_build_date": snapshot.sw_build_date,
+        "error_code": snapshot.error_code,
+        "started_at": snapshot.started_at,
+        "finished_at": snapshot.finished_at,
+        "expires_at_utc": _pairing_expires_at_utc(snapshot),
+    }
+
+
+def build_gateway_clock_summary(
+    hass: HomeAssistant,
+    clock_status: GatewayClockStatus | None,
+    *,
+    now_utc: datetime,
+) -> tuple[GatewayClockStateKind, int | None, int | None, bool | None, int | None]:
+    """Evaluate cached gateway clock registers against Home Assistant's timezone and UTC clock."""
+
+    if clock_status is None:
+        return ("unknown", None, None, None, None)
+
+    tz_name = opt_str(getattr(hass.config, "time_zone", None)) or "UTC"
+    try:
+        evaluation = evaluate_gateway_clock(clock_status, tz_name=tz_name, now_utc=now_utc)
+    except ValueError:
+        return (
+            "unknown",
+            clock_status.dst_type,
+            clock_status.tz_offset_minutes,
+            False,
+            None,
+        )
+
+    return (
+        evaluation.state,
+        clock_status.dst_type,
+        clock_status.tz_offset_minutes,
+        evaluation.dst_rule_supported,
+        evaluation.drift_seconds,
+    )
+
+
 def _build_system_health_gateway(
+    hass: HomeAssistant,
     coordinator: MeltemDataUpdateCoordinator,
     gw_entities: Mapping[str, str],
     *,
     connection_type: ConnectionKind,
     available_count: int,
+    now_utc: datetime,
     secret: SecretTarget,
     is_admin: bool,
 ) -> SystemHealthGatewayPayload:
@@ -591,6 +674,31 @@ def _build_system_health_gateway(
         if want_rf_messages:
             rf_messages_current = opt_int_or_none(rf_stats.messages_current_hour)
 
+    raw_identity = getattr(coordinator, "gateway_identity", None)
+    identity = raw_identity if isinstance(raw_identity, GatewayIdentityInfo) else None
+    model_id = opt_str(identity.product_name) if identity is not None else None
+    sw_version = (
+        str(identity.software_version)
+        if identity is not None and identity.software_version is not None
+        else None
+    )
+    sw_build_date = opt_str(identity.software_build_date) if identity is not None else None
+
+    raw_clock = getattr(coordinator, "gateway_clock_status", None)
+    cached_clock = raw_clock if isinstance(raw_clock, GatewayClockStatus) else None
+    (
+        clock_state,
+        dst_type,
+        tz_offset_minutes,
+        dst_rule_supported,
+        clock_drift_seconds,
+    ) = build_gateway_clock_summary(hass, cached_clock, now_utc=now_utc)
+
+    occupied_slaves = {room.slave for room in coordinator.rooms}
+    free_slaves = [
+        slave for slave in range(MIN_UNIT_SLAVE, MAX_UNIT_SLAVE + 1) if slave not in occupied_slaves
+    ]
+
     last_job_err = coordinator.last_job_error
     return {
         "connected": gateway_connected(transport),
@@ -611,6 +719,17 @@ def _build_system_health_gateway(
         "uptime_days": uptime_days,
         "rf_load_current_hour": rf_load_current,
         "rf_messages_current_hour": rf_messages_current,
+        "model_id": model_id,
+        "sw_version": sw_version,
+        "sw_build_date": sw_build_date,
+        "clock_status": clock_state,
+        "dst_type": dst_type,
+        "tz_offset_minutes": tz_offset_minutes,
+        "dst_rule_supported": dst_rule_supported,
+        "clock_drift_seconds": clock_drift_seconds,
+        "free_slot_count": len(free_slaves),
+        "free_slaves": free_slaves,
+        "max_units": MAX_GATEWAY_UNITS,
         "device_url": _device_url(coordinator.gateway_device_id, is_admin=is_admin),
         "entities": {
             key: gw_entities[key]
@@ -741,8 +860,13 @@ def _build_self_test_payload(
         }
 
     snapshot = runner.snapshot()
+    raw_pairing = getattr(coordinator, "pairing", None)
+    pairing_running = isinstance(raw_pairing, GatewayPairingRunner) and raw_pairing.is_running
     can_run = bool(
-        not runner.is_running and len(coordinator.rooms) > 0 and gateway_is_connected is not False
+        not runner.is_running
+        and not pairing_running
+        and len(coordinator.rooms) > 0
+        and gateway_is_connected is not False
     )
     units: list[SystemHealthSelfTestUnitPayload] = []
     for unit in snapshot.units:
@@ -819,7 +943,9 @@ def build_system_health_response(
             "integration_url": _INTEGRATION_URL if is_admin else None,
             "repairs_url": _REPAIRS_URL if is_admin else None,
             "issue_report_url": None,
+            "can_manage_gateway": False,
             "self_test": None,
+            "pairing": None,
         }
 
     entry = hass.config_entries.async_get_entry(coordinator.entry_id)
@@ -856,21 +982,27 @@ def build_system_health_response(
         )
 
     gw_payload = _build_system_health_gateway(
+        hass,
         coordinator,
         gw_entities,
         connection_type=connection_type,
         available_count=available_count,
+        now_utc=now,
         secret=secret,
         is_admin=is_admin,
     )
     issue_report_url: str | None = None
     self_test_payload: SystemHealthSelfTestPayload | None = None
+    pairing_payload: GatewayPairingPayload | None = None
     if is_admin:
         self_test_payload = _build_self_test_payload(
             coordinator,
             secret=secret,
             gateway_is_connected=gw_payload["connected"],
         )
+        raw_pairing = getattr(coordinator, "pairing", None)
+        if isinstance(raw_pairing, GatewayPairingRunner):
+            pairing_payload = serialize_pairing_snapshot(raw_pairing.snapshot)
         raw_runner = getattr(coordinator, "self_test", None)
         summary_lines = (
             raw_runner.summary_lines(anonymized_unit_labels(coordinator.rooms))
@@ -895,5 +1027,7 @@ def build_system_health_response(
         "integration_url": _INTEGRATION_URL if is_admin else None,
         "repairs_url": _REPAIRS_URL if is_admin else None,
         "issue_report_url": issue_report_url,
+        "can_manage_gateway": is_admin,
         "self_test": self_test_payload,
+        "pairing": pairing_payload,
     }

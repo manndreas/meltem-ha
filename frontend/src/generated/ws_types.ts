@@ -16,6 +16,8 @@ export type FilterNoteKeyKind = "outdoor_standard" | "outdoor_carbon" | "extract
 
 export type FilterPositionKind = "outdoor" | "extract" | "both";
 
+export type GatewayClockStateKind = "synced" | "no_ntp" | "tz_mismatch" | "clock_drift" | "unknown";
+
 export type HeatRecoveryStatusKind = "ok" | "missing_readings" | "fans_stopped" | "temperature_spread_too_small";
 
 export type LevelSourceKind = "pending" | "target" | "measured";
@@ -23,6 +25,12 @@ export type LevelSourceKind = "pending" | "target" | "measured";
 export type MoldRiskBasis = "extract_air" | "surface_temperature";
 
 export type MoldRiskLevel = "low" | "elevated" | "high";
+
+export type PairingModeKind = "p2p" | "broadcast";
+
+export type PairingSeriesKind = "auto" | "m_wrg_ii" | "m_wrg_s";
+
+export type PairingStatusKind = "idle" | "running" | "verifying" | "awaiting_completion" | "cancelled" | "failed";
 
 export type ScheduleModeKind = "off" | "low" | "medium" | "high" | "manual" | "unbalanced" | "humidity_control" | "co2_control" | "automatic";
 
@@ -582,6 +590,17 @@ export interface SystemHealthGatewayPayload {
   uptime_days: number | null;
   rf_load_current_hour: number | null;
   rf_messages_current_hour: number | null;
+  model_id: string | null;
+  sw_version: string | null;
+  sw_build_date: string | null;
+  clock_status: GatewayClockStateKind;
+  dst_type: number | null;
+  tz_offset_minutes: number | null;
+  dst_rule_supported: boolean | null;
+  clock_drift_seconds: number | null;
+  free_slot_count: number;
+  free_slaves: number[];
+  max_units: number;
   device_url: string | null;
   entities: Record<string, string>;
 }
@@ -634,6 +653,23 @@ export interface SystemHealthSelfTestPayload {
   units: SystemHealthSelfTestUnitPayload[];
 }
 
+export interface GatewayPairingPayload {
+  status: PairingStatusKind;
+  mode: PairingModeKind | null;
+  series_choice: PairingSeriesKind | null;
+  current_pass: number;
+  total_passes: number;
+  slave: number | null;
+  detected_series: UnitSeriesKind | null;
+  product_id: number | null;
+  sw_version: number | null;
+  sw_build_date: string | null;
+  error_code: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  expires_at_utc: string | null;
+}
+
 export interface SystemHealthPayload {
   found: boolean;
   language: string;
@@ -645,5 +681,7 @@ export interface SystemHealthPayload {
   integration_url: string | null;
   repairs_url: string | null;
   issue_report_url: string | null;
+  can_manage_gateway: boolean;
   self_test: SystemHealthSelfTestPayload | null;
+  pairing: GatewayPairingPayload | null;
 }

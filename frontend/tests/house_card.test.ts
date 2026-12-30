@@ -846,4 +846,47 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
 
     cardB.remove();
   });
+
+  it("renders calm empty-gateway onboarding card with header and System tab link when configured_unit_count is 0", async () => {
+    window.history.replaceState(null, "", "/meltem-ventilation/overview");
+    const nav = captureEvents<{ replace: boolean }>(window, "location-changed");
+    const { hass, push } = makeSubHass(
+      makeHousePayload({
+        found: true,
+        gateway_connected: true,
+        configured_unit_count: 0,
+        available_unit_count: 0,
+        units: [],
+      }),
+    );
+    const card = mountHouse({ show_header: true, room_navigation_enabled: true }, hass);
+    await vi.waitFor(() => {
+      expect(queryEl(card, ".mv-house-empty-gateway")).not.toBeNull();
+    });
+
+    // Renders proper h2 header, zero KPI grid, calm onboarding hint, and System tab button.
+    expect(requireEl(card, "h2.mv-card-title").textContent?.trim()).toBe("Whole-house ventilation");
+    expect(queryEl(card, ".mv-house-kpis")).toBeNull();
+    expect(requireEl(card, ".mv-house-empty-body").textContent).toContain("System");
+    const navBtn = requireButton(card, ".mv-house-empty-gateway .mv-btn-primary");
+    navBtn.click();
+    expect(window.location.pathname).toBe("/meltem-ventilation/maintenance");
+    expect(nav.events).toHaveLength(1);
+
+    // Offline gateway reflects offline chip; room_navigation_enabled=false omits navigation button.
+    push(
+      makeHousePayload({
+        found: true,
+        gateway_connected: false,
+        configured_unit_count: 0,
+        available_unit_count: 0,
+        units: [],
+      }),
+    );
+    card.setConfig({ show_header: false, room_navigation_enabled: false });
+    await card.updateComplete;
+    expect(queryEl(card, ".mv-card-header")).toBeNull();
+    expect(queryEl(card, ".mv-house-empty-gateway .mv-btn-primary")).toBeNull();
+    expect(queryEl(card, ".mv-house-empty-gateway")).not.toBeNull();
+  });
 });

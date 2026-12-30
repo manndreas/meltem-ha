@@ -1478,4 +1478,34 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     await Promise.resolve();
     await Promise.resolve();
   });
+
+  it("renders card header with h2 and calm empty state when gateway has zero configured units (found=true, filters=[])", async () => {
+    const emptyUnitsHass = makeMockHass({
+      callWS: async () => makePayload({ found: true, filters: [] }),
+    });
+    const card = mountCard<MeltemFilterMaintenanceCard>(
+      CARD_TAG,
+      { show_header: true },
+      emptyUnitsHass,
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
+    });
+    expect(card.shadowRoot?.querySelector("ha-card")?.classList.contains("is-chrome-state")).toBe(
+      false,
+    );
+    expect(
+      card.shadowRoot?.querySelector(".mv-card-header h2.mv-card-title")?.textContent?.trim(),
+    ).toBe("Filter maintenance");
+    expect(card.shadowRoot?.querySelector(".mv-empty-state")?.getAttribute("role")).toBe("status");
+    expect(card.shadowRoot?.querySelector(".mv-empty-state ha-icon")?.getAttribute("icon")).toBe(
+      "mdi:air-filter",
+    );
+
+    // show_header: false suppresses the header while keeping the empty state.
+    card.setConfig({ show_header: false });
+    await card.updateComplete;
+    expect(card.shadowRoot?.querySelector(".mv-card-header")).toBeNull();
+    expect(card.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
+  });
 });

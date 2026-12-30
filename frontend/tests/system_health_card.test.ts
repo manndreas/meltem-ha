@@ -4,10 +4,12 @@ import { MeltemSystemHealthCard } from "../src/cards/system_health/system-health
 import type { SystemHealthPayload } from "../src/generated/ws_types.ts";
 import { defineElementOnce } from "../src/registry.ts";
 import {
+  makeGatewayPairingPayload,
   makeSystemHealthPayload as makePayload,
   makeSystemHealthReadGroup as makeReadGroup,
   makeSystemHealthCumulative,
   makeSystemHealthGateway,
+  makeSystemHealthSelfTest,
   makeSystemHealthUnit as makeUnit,
   makeSystemHealthWriteItem as makeWriteItem,
 } from "./helpers/fixtures.ts";
@@ -329,6 +331,8 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
             units: [],
             integration_url: null,
             repairs_url: null,
+            can_manage_gateway: false,
+            pairing: null,
             gateway: makeSystemHealthGateway({
               connected: false,
               configured_unit_count: 0,
@@ -497,7 +501,8 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
     expect(hallwaySummaryChip.textContent?.trim()).toBe("1/2 fresh");
     expect(hallwaySummaryChip.classList.contains("is-ok")).toBe(false);
     expect(hallwaySummaryChip.classList.contains("is-warn")).toBe(false);
-    expect(query(hallwayDetails, ".sh-detail-actions button")).toBeNull();
+    expect(query(hallwayDetails, ".sh-detail-actions button:not(.is-danger)")).toBeNull();
+    expect(query(hallwayDetails, '.sh-detail-actions button[data-action="unbind"]')).not.toBeNull();
     const hallwayLinks = queryAll<HTMLAnchorElement>(hallwayDetails, ".sh-detail-actions a");
     expect(hallwayLinks).toHaveLength(1);
     expect(hallwayLinks[0].getAttribute("href")).toBe("/config/devices/device/dev_3");
@@ -513,7 +518,9 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
             integration_url: null,
             repairs_url: null,
             issue_report_url: null,
+            can_manage_gateway: false,
             self_test: null,
+            pairing: null,
             gateway: makeSystemHealthGateway({ device_url: null }),
             cumulative: makeSystemHealthCumulative(),
           }),
@@ -535,6 +542,8 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
             repairs_url: null,
             issue_report_url: null,
             self_test: null,
+            can_manage_gateway: false,
+            pairing: null,
             gateway: makeSystemHealthGateway({ device_url: null }),
             cumulative: makeSystemHealthCumulative({
               any_enabled: true,
@@ -887,5 +896,563 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
     expect(mustQuery(card, ".sh-device-config-link").textContent?.trim()).toBe(
       "Geräteeinstellungen & Zeitprogramme",
     );
+  });
+
+  it("renders gateway hardware subtitle, clock status chips, collapsed-by-default admin management disclosure, and hides admin controls for non-admins", async () => {
+    const wsCalls: Array<Record<string, unknown>> = [];
+    let failSync = false;
+    let dstSupported = false;
+    const { hass, push } = makeSubHass(
+      makePayload({
+        entry_id: "entry_1",
+        can_manage_gateway: true,
+        gateway: makeSystemHealthGateway({
+          model_id: "BRDG-02EM23",
+          sw_version: "65332",
+          sw_build_date: "2023-10-18",
+          clock_status: "tz_mismatch",
+          free_slot_count: 13,
+          free_slaves: [4, 5, 6],
+        }),
+        pairing: makeGatewayPairingPayload({ status: "idle" }),
+      }),
+      {
+        callWS: async (msg) => {
+          wsCalls.push(msg);
+          if (msg.type === "meltem_ventilation/sync_gateway_time_settings") {
+            if (failSync) throw new Error("Sync failed");
+            return {
+              clock_status: "synced",
+              dst_type: dstSupported ? 1 : 0,
+              tz_offset_minutes: 60,
+              dst_rule_supported: dstSupported,
+              clock_drift_seconds: 0,
+            };
+          }
+          return { ok: true };
+        },
+      },
+    );
+
+    const card = mountHealthCard({ show_header: true }, hass);
+    await vi.waitFor(() => {
+      expect(query(card, ".sh-gw-hw-sub")).not.toBeNull();
+    });
+
+    // Hardware subtitle and clock chip render cleanly.
+    expect(mustQuery(card, ".sh-gw-hw-sub").textContent?.trim()).toBe(
+      "BRDG-02EM23 · FW 65332 (2023-10-18)",
+    );
+    expect(mustQuery(card, ".sh-gateway-head-badges").textContent).toContain("Timezone mismatch");
+
+    // Admin gateway management disclosure is collapsed by default.
+    const mgmtToggle = mustQuery<HTMLButtonElement>(card, ".sh-gw-mgmt-toggle");
+    expect(mgmtToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(query(card, "#sh-gw-mgmt-panel")).toBeNull();
+
+    // Expanding shows Pair unit, Sync timezone, and Reboot gateway actions.
+    mgmtToggle.click();
+    await card.updateComplete;
+    expect(mgmtToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(query(card, "#sh-gw-mgmt-panel")).not.toBeNull();
+
+    // Sync timezone error -> alert appears and dismisses; success with non-EU DST shows note.
+    failSync = true;
+    mustQuery<HTMLButtonElement>(card, '[data-action="sync-tz"]').click();
+    await vi.waitFor(() => {
+      expect(mustQuery(card, "#sh-gw-mgmt-panel .mv-error-box").textContent).toContain(
+        "Sync failed",
+      );
+    });
+    mustQuery<HTMLButtonElement>(card, "#sh-gw-mgmt-panel .mv-error-box .mv-retry-btn").click();
+    await card.updateComplete;
+    expect(query(card, "#sh-gw-mgmt-panel .mv-error-box")).toBeNull();
+
+    failSync = false;
+    dstSupported = false;
+    const syncBtn = mustQuery<HTMLButtonElement>(card, '[data-action="sync-tz"]');
+    syncBtn.click();
+    await vi.waitFor(() => {
+      expect(
+        wsCalls.filter((m) => m.type === "meltem_ventilation/sync_gateway_time_settings"),
+      ).toHaveLength(2);
+    });
+    await card.updateComplete;
+    await Promise.resolve();
+    await card.updateComplete;
+    dstSupported = true;
+    syncBtn.click();
+    await vi.waitFor(() => {
+      expect(
+        wsCalls.filter((m) => m.type === "meltem_ventilation/sync_gateway_time_settings"),
+      ).toHaveLength(3);
+    });
+    await card.updateComplete;
+
+    // Self-test running disables gateway management buttons.
+    push(
+      makePayload({
+        entry_id: "entry_1",
+        can_manage_gateway: true,
+        self_test: makeSystemHealthSelfTest({ status: "running", can_run: false }),
+      }),
+    );
+    await card.updateComplete;
+    expect(mustQuery<HTMLButtonElement>(card, '[data-action="sync-tz"]').disabled).toBe(true);
+    expect(mustQuery<HTMLButtonElement>(card, '[data-action="reboot"]').disabled).toBe(true);
+
+    // Non-admin hides gateway management disclosure and unit Unbind button completely.
+    push(
+      makePayload({
+        entry_id: "entry_1",
+        can_manage_gateway: false,
+        pairing: null,
+        self_test: null,
+        units: [makeUnit({ key: "slave_2", name: "Living", available: true })],
+      }),
+    );
+    await card.updateComplete;
+    expect(query(card, ".sh-gw-mgmt-toggle")).toBeNull();
+    // Expand unit details for non-admin: no Unbind button.
+    mustQuery<HTMLButtonElement>(card, ".sh-unit-summary").click();
+    await card.updateComplete;
+    expect(query(card, '[data-action="unbind"]')).toBeNull();
+  });
+
+  it("handles native Reboot & Unbind confirmation dialogs, 10 s reload holdover, empty-gateway onboarding, and lazy pairing dialog", async () => {
+    const wsCalls: Array<Record<string, unknown>> = [];
+    let failReboot = false;
+    let failUnbind = false;
+    const { hass, push } = makeSubHass(
+      makePayload({
+        entry_id: "entry_1",
+        can_manage_gateway: true,
+        units: [
+          makeUnit({
+            key: "slave_2",
+            name: "Living Room",
+            slave: 2,
+            available: true,
+          }),
+        ],
+      }),
+      {
+        callWS: async (msg) => {
+          wsCalls.push(msg);
+          if (msg.type === "meltem_ventilation/reboot_gateway") {
+            if (failReboot) throw new Error("Reboot blocked");
+            return { rebooted: true };
+          }
+          if (msg.type === "meltem_ventilation/unbind_unit") {
+            if (failUnbind) throw new Error("Unbind blocked");
+            return { slave: 2, removed_from_ha: true, reloading: true };
+          }
+          return { ok: true };
+        },
+      },
+    );
+
+    const card = mountHealthCard({ show_header: true }, hass);
+    await vi.waitFor(() => {
+      expect(query(card, ".sh-gw-mgmt-toggle")).not.toBeNull();
+    });
+
+    // Open Reboot dialog -> Cancel closes cleanly; Confirm error shows banner in panel; Confirm success arms holdover.
+    mustQuery<HTMLButtonElement>(card, ".sh-gw-mgmt-toggle").click();
+    await card.updateComplete;
+    mustQuery<HTMLButtonElement>(card, '[data-action="reboot"]').click();
+    await card.updateComplete;
+    const confirmDlg = mustQuery<HTMLDialogElement>(card, "dialog.sh-confirm-dialog");
+    expect(confirmDlg.open).toBe(true);
+    expect(confirmDlg.hasAttribute("role")).toBe(false);
+    expect(confirmDlg.hasAttribute("aria-modal")).toBe(false);
+    // Cancel button closes dialog.
+    mustQuery<HTMLButtonElement>(card, ".sh-dialog-cancel").click();
+    await card.updateComplete;
+    expect(confirmDlg.open).toBe(false);
+
+    // Confirm reboot error closes modal and displays alert inside management panel; then confirm success.
+    failReboot = true;
+    mustQuery<HTMLButtonElement>(card, '[data-action="reboot"]').click();
+    await card.updateComplete;
+    mustQuery<HTMLButtonElement>(card, '[data-action="confirm-modal"]').click();
+    await vi.waitFor(() => {
+      expect(confirmDlg.open).toBe(false);
+      expect(mustQuery(card, "#sh-gw-mgmt-panel .mv-error-box").textContent).toContain(
+        "Reboot blocked",
+      );
+    });
+    failReboot = false;
+    mustQuery<HTMLButtonElement>(card, '[data-action="reboot"]').click();
+    await card.updateComplete;
+    mustQuery<HTMLButtonElement>(card, '[data-action="confirm-modal"]').click();
+    await vi.waitFor(() => {
+      expect(confirmDlg.open).toBe(false);
+      expect(wsCalls.filter((m) => m.type === "meltem_ventilation/reboot_gateway")).toHaveLength(2);
+    });
+
+    // During 10 s reload holdover, transient `{ found: false }` retains last payload with reloading banner.
+    push(makePayload({ found: false, gateway: null, units: [] }));
+    await card.updateComplete;
+    expect(query(card, ".sh-reload-banner")).not.toBeNull();
+    expect(query(card, ".sh-kpi-grid")).not.toBeNull();
+
+    // Next `{ found: true }` clears the holdover banner immediately.
+    push(
+      makePayload({
+        found: true,
+        entry_id: "entry_1",
+        can_manage_gateway: true,
+        units: [makeUnit({ key: "slave_2", name: "Living Room", slave: 2 })],
+      }),
+    );
+    await card.updateComplete;
+    expect(query(card, ".sh-reload-banner")).toBeNull();
+
+    // Expand unit -> Unbind from gateway… dialog -> error then confirm.
+    mustQuery<HTMLButtonElement>(card, ".sh-unit-summary").click();
+    await card.updateComplete;
+    mustQuery<HTMLButtonElement>(card, '[data-action="unbind"]').click();
+    await card.updateComplete;
+    expect(confirmDlg.open).toBe(true);
+    failUnbind = true;
+    mustQuery<HTMLButtonElement>(card, '[data-action="confirm-modal"]').click();
+    await vi.waitFor(() => {
+      expect(confirmDlg.open).toBe(false);
+      expect(mustQuery(card, "#sh-gw-mgmt-panel .mv-error-box").textContent).toContain(
+        "Unbind blocked",
+      );
+    });
+    failUnbind = false;
+    mustQuery<HTMLButtonElement>(card, '[data-action="unbind"]').click();
+    await card.updateComplete;
+    mustQuery<HTMLButtonElement>(card, '[data-action="confirm-modal"]').click();
+    await vi.waitFor(() => {
+      expect(wsCalls.filter((m) => m.type === "meltem_ventilation/unbind_unit")).toHaveLength(2);
+      expect(confirmDlg.open).toBe(false);
+    });
+
+    // Empty gateway (0 units): omits idle self-test, shows admin "+ Pair first unit" onboarding CTA.
+    push(
+      makePayload({
+        found: true,
+        entry_id: "entry_1",
+        can_manage_gateway: true,
+        units: [],
+        self_test: makeSystemHealthSelfTest({ status: "idle", units: [] }),
+        pairing: makeGatewayPairingPayload({ status: "idle" }),
+      }),
+    );
+    await card.updateComplete;
+    expect(query(card, ".sh-selftest-toggle")).toBeNull();
+    const pairFirstBtn = mustQuery<HTMLButtonElement>(card, '[data-action="pair-first"]');
+    expect(pairFirstBtn.textContent).toContain("Pair first unit");
+
+    // Clicking "+ Pair first unit" lazy-loads <mv-pairing-dialog> and opens it.
+    pairFirstBtn.click();
+    await vi.waitFor(() => {
+      const pairingEl = query<HTMLElement & { open?: boolean }>(card, "mv-pairing-dialog");
+      expect(pairingEl).not.toBeNull();
+      expect(pairingEl?.open).toBe(true);
+    });
+
+    // Dispatch dialog events to verify card handlers (refresh, undone, completed, close).
+    const pairingEl = mustQuery(card, "mv-pairing-dialog");
+    pairingEl.dispatchEvent(
+      new CustomEvent("mv-pairing-refresh", { bubbles: true, composed: true }),
+    );
+    pairingEl.dispatchEvent(
+      new CustomEvent("mv-pairing-undone", {
+        detail: { slave: 4 },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+    pairingEl.dispatchEvent(
+      new CustomEvent("mv-pairing-completed", {
+        detail: { unit_key: "slave_4", slave: 4, name: "Office", reloading: true },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+    await card.updateComplete;
+    expect((pairingEl as HTMLElement & { open?: boolean }).open).toBe(false);
+    pairingEl.dispatchEvent(new CustomEvent("mv-pairing-close", { bubbles: true, composed: true }));
+    await card.updateComplete;
+
+    // Resumable pairing auto-expands management disclosure unless user collapses it while running.
+    push(
+      makePayload({
+        found: true,
+        entry_id: "entry_1",
+        can_manage_gateway: true,
+        units: [],
+        pairing: makeGatewayPairingPayload({ status: "running", slave: 4 }),
+      }),
+    );
+    await card.updateComplete;
+    expect(mustQuery(card, '[data-action="pair-first"]').textContent).toContain("Resume pairing");
+    expect(mustQuery(card, ".sh-gw-mgmt-toggle").getAttribute("aria-expanded")).toBe("true");
+    // Manual collapse persists while running.
+    mustQuery<HTMLButtonElement>(card, ".sh-gw-mgmt-toggle").click();
+    await card.updateComplete;
+    expect(mustQuery(card, ".sh-gw-mgmt-toggle").getAttribute("aria-expanded")).toBe("false");
+
+    // Non-admin on empty gateway sees calm empty state without admin CTA.
+    push(
+      makePayload({
+        found: true,
+        entry_id: "entry_1",
+        can_manage_gateway: false,
+        units: [],
+        pairing: null,
+      }),
+    );
+    await card.updateComplete;
+    expect(query(card, '[data-action="pair-first"]')).toBeNull();
+    expect(query(card, ".sh-col-units .mv-empty-state")).not.toBeNull();
+  });
+
+  it("handles confirm dialog Escape blocking while busy, holdover timer expiry, non-subscribed fallback refreshes, and disconnect cleanup", async () => {
+    vi.useFakeTimers();
+    try {
+      let refreshCount = 0;
+      const pendingReboot = createDeferred<{ rebooted: boolean }>();
+      const basePayload = makePayload({
+        entry_id: "entry_1",
+        can_manage_gateway: true,
+        units: [makeUnit({ key: "slave_2", name: "Living", slave: 2 })],
+      });
+      const fallbackHass = makeMockHass({
+        callWS: (msg) => {
+          if (msg.type === WS_TYPE) {
+            refreshCount += 1;
+            return Promise.resolve(basePayload);
+          }
+          if (msg.type === "meltem_ventilation/sync_gateway_time_settings") {
+            return Promise.resolve({ dst_rule_supported: true });
+          }
+          if (msg.type === "meltem_ventilation/reboot_gateway") {
+            return pendingReboot.promise;
+          }
+          return Promise.resolve({ ok: true });
+        },
+      });
+
+      const card = mountHealthCard({ show_header: true }, fallbackHass);
+      await vi.waitFor(() => {
+        expect(query(card, ".sh-gw-mgmt-toggle")).not.toBeNull();
+      });
+
+      // Expand management panel -> click Pair unit (inside panel) & dispatch non-subscribed pairing events.
+      mustQuery<HTMLButtonElement>(card, ".sh-gw-mgmt-toggle").click();
+      await card.updateComplete;
+      mustQuery<HTMLButtonElement>(card, ".sh-gw-mgmt-pair").click();
+      await vi.waitFor(() => {
+        expect(query(card, "mv-pairing-dialog")).not.toBeNull();
+      });
+
+      const beforeEvents = refreshCount;
+      const pairingEl = mustQuery(card, "mv-pairing-dialog");
+      pairingEl.dispatchEvent(
+        new CustomEvent("mv-pairing-refresh", { bubbles: true, composed: true }),
+      );
+      pairingEl.dispatchEvent(
+        new CustomEvent("mv-pairing-undone", { bubbles: true, composed: true }),
+      );
+      pairingEl.dispatchEvent(
+        new CustomEvent("mv-pairing-completed", {
+          detail: { unitKey: "slave_3", slave: 3, name: "Study", reloading: true },
+          bubbles: true,
+          composed: true,
+        }),
+      );
+      await vi.waitFor(() => {
+        expect(refreshCount).toBeGreaterThan(beforeEvents);
+      });
+
+      // Advance 10 s holdover timer to cover expiry callback.
+      vi.advanceTimersByTime(10_500);
+      await card.updateComplete;
+
+      // Non-subscribed Sync timezone triggers fallback refresh.
+      const beforeSync = refreshCount;
+      mustQuery<HTMLButtonElement>(card, '[data-action="sync-tz"]').click();
+      await vi.waitFor(() => {
+        expect(refreshCount).toBeGreaterThan(beforeSync);
+      });
+      await card.updateComplete;
+
+      // Confirm dialog @cancel when idle is allowed; while reboot is busy it is prevented.
+      mustQuery<HTMLButtonElement>(card, '[data-action="reboot"]').click();
+      await card.updateComplete;
+      const confirmDlg = mustQuery<HTMLDialogElement>(card, "dialog.sh-confirm-dialog");
+      const idleCancel = new Event("cancel", { cancelable: true });
+      confirmDlg.dispatchEvent(idleCancel);
+      expect(idleCancel.defaultPrevented).toBe(false);
+
+      // Start reboot (stays pending), then verify @cancel is prevented while busy.
+      mustQuery<HTMLButtonElement>(card, '[data-action="confirm-modal"]').click();
+      await card.updateComplete;
+      const busyCancel = new Event("cancel", { cancelable: true });
+      confirmDlg.dispatchEvent(busyCancel);
+      expect(busyCancel.defaultPrevented).toBe(true);
+
+      // Resolve reboot -> triggers fallback refresh & closes confirm dialog.
+      const beforeRebootDone = refreshCount;
+      pendingReboot.resolve({ rebooted: true });
+      await vi.waitFor(() => {
+        expect(confirmDlg.open).toBe(false);
+        expect(refreshCount).toBeGreaterThan(beforeRebootDone);
+      });
+
+      // Open confirm dialog and disconnect card to cover disconnectedCallback cleanup.
+      mustQuery<HTMLButtonElement>(card, '[data-action="reboot"]').click();
+      await card.updateComplete;
+      expect(confirmDlg.open).toBe(true);
+      card.remove();
+      expect(confirmDlg.open).toBe(false);
+
+      // Clock synced chip renders ok tone when attention overall vs subtle when healthy; entry_id=null & unbind reloading=false.
+      const { hass: attnHass, push: pushAttn } = makeSubHass(
+        makePayload({
+          entry_id: null,
+          can_manage_gateway: true,
+          gateway: makeSystemHealthGateway({
+            clock_status: "synced",
+            free_slot_count: Number.NaN,
+            max_units: 0,
+            consecutive_timeouts: 2,
+          }),
+          units: [makeUnit({ key: "slave_2", name: "Living", slave: 2 })],
+        }),
+        {
+          callWS: async (msg) => {
+            if (msg.type === "meltem_ventilation/sync_gateway_time_settings") {
+              return { dst_rule_supported: true };
+            }
+            if (msg.type === "meltem_ventilation/unbind_unit") {
+              return { slave: 2, removed_from_ha: false, reloading: false };
+            }
+            return { rebooted: true };
+          },
+        },
+      );
+      const attnCard = mountHealthCard({ show_header: true }, attnHass);
+      await vi.waitFor(() => {
+        expect(query(attnCard, ".sh-gw-mgmt-toggle")).not.toBeNull();
+      });
+      expect(mustQuery(attnCard, ".sh-gateway-head-badges").textContent).toContain("Clock synced");
+      mustQuery<HTMLButtonElement>(attnCard, ".sh-gw-mgmt-toggle").click();
+      await attnCard.updateComplete;
+      mustQuery<HTMLButtonElement>(attnCard, '[data-action="sync-tz"]').click();
+      await attnCard.updateComplete;
+      await Promise.resolve();
+      await attnCard.updateComplete;
+      mustQuery<HTMLButtonElement>(attnCard, ".sh-unit-summary").click();
+      await attnCard.updateComplete;
+      mustQuery<HTMLButtonElement>(attnCard, '[data-action="unbind"]').click();
+      await attnCard.updateComplete;
+      mustQuery<HTMLButtonElement>(attnCard, '[data-action="confirm-modal"]').click();
+      await vi.waitFor(() => {
+        expect(mustQuery<HTMLDialogElement>(attnCard, "dialog.sh-confirm-dialog").open).toBe(false);
+      });
+      // Healthy synced clock chip renders subtle tone.
+      pushAttn(
+        makePayload({
+          entry_id: null,
+          can_manage_gateway: true,
+          gateway: makeSystemHealthGateway({ clock_status: "synced" }),
+          units: [makeUnit({ key: "slave_2", name: "Living", slave: 2 })],
+        }),
+      );
+      await attnCard.updateComplete;
+      attnCard.remove();
+
+      // Disconnect mid-flight on sync-tz (resolve + reject) and reboot/unbind (resolve + reject).
+      const syncOkDef = createDeferred<{ dst_rule_supported: boolean }>();
+      const syncErrDef = createDeferred<{ dst_rule_supported: boolean }>();
+      const rebootErrDef = createDeferred<unknown>();
+      const unbindOkDef = createDeferred<{ reloading: boolean }>();
+      let syncIdx = 0;
+      const midCard1 = mountHealthCard(
+        { show_header: true },
+        makeSubHass(basePayload, {
+          callWS: (msg) => {
+            if (msg.type === "meltem_ventilation/sync_gateway_time_settings") {
+              syncIdx += 1;
+              return syncIdx === 1 ? syncOkDef.promise : syncErrDef.promise;
+            }
+            if (msg.type === "meltem_ventilation/reboot_gateway") return rebootErrDef.promise;
+            if (msg.type === "meltem_ventilation/unbind_unit") return unbindOkDef.promise;
+            return Promise.resolve({ ok: true });
+          },
+        }).hass,
+      );
+      await vi.waitFor(() => {
+        expect(query(midCard1, ".sh-gw-mgmt-toggle")).not.toBeNull();
+      });
+      mustQuery<HTMLButtonElement>(midCard1, ".sh-gw-mgmt-toggle").click();
+      await midCard1.updateComplete;
+      mustQuery<HTMLButtonElement>(midCard1, '[data-action="sync-tz"]').click();
+      midCard1.remove();
+      syncOkDef.resolve({ dst_rule_supported: true });
+
+      const midCard2 = mountHealthCard(
+        { show_header: true },
+        makeSubHass(basePayload, {
+          callWS: () => syncErrDef.promise,
+        }).hass,
+      );
+      await vi.waitFor(() => {
+        expect(query(midCard2, ".sh-gw-mgmt-toggle")).not.toBeNull();
+      });
+      mustQuery<HTMLButtonElement>(midCard2, ".sh-gw-mgmt-toggle").click();
+      await midCard2.updateComplete;
+      mustQuery<HTMLButtonElement>(midCard2, '[data-action="sync-tz"]').click();
+      midCard2.remove();
+      syncErrDef.reject(new Error("late sync"));
+
+      const midCard3 = mountHealthCard(
+        { show_header: true },
+        makeSubHass(basePayload, {
+          callWS: (msg) =>
+            msg.type === "meltem_ventilation/reboot_gateway"
+              ? rebootErrDef.promise
+              : unbindOkDef.promise,
+        }).hass,
+      );
+      await vi.waitFor(() => {
+        expect(query(midCard3, ".sh-gw-mgmt-toggle")).not.toBeNull();
+      });
+      mustQuery<HTMLButtonElement>(midCard3, ".sh-gw-mgmt-toggle").click();
+      await midCard3.updateComplete;
+      mustQuery<HTMLButtonElement>(midCard3, '[data-action="reboot"]').click();
+      await midCard3.updateComplete;
+      mustQuery<HTMLButtonElement>(midCard3, '[data-action="confirm-modal"]').click();
+      midCard3.remove();
+      rebootErrDef.reject(new Error("late reboot"));
+
+      const midCard4 = mountHealthCard(
+        { show_header: true },
+        makeSubHass(basePayload, {
+          callWS: () => unbindOkDef.promise,
+        }).hass,
+      );
+      await vi.waitFor(() => {
+        expect(query(midCard4, ".sh-unit-summary")).not.toBeNull();
+      });
+      mustQuery<HTMLButtonElement>(midCard4, ".sh-unit-summary").click();
+      await midCard4.updateComplete;
+      mustQuery<HTMLButtonElement>(midCard4, '[data-action="unbind"]').click();
+      await midCard4.updateComplete;
+      mustQuery<HTMLButtonElement>(midCard4, '[data-action="confirm-modal"]').click();
+      midCard4.remove();
+      unbindOkDef.resolve({ reloading: true });
+      await Promise.resolve();
+      await Promise.resolve();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
