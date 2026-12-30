@@ -901,7 +901,7 @@ describe("registry, toast, strategies & card metadata", () => {
           show_unit_badge: true,
           show_profile_badge: true,
         },
-        defaultSize: 3,
+        defaultSize: 5,
         enLabel: ["unit", "Ventilation unit"],
         deLabel: ["default_expand_curves", "Regelkurven"],
       },
@@ -1017,7 +1017,7 @@ describe("registry, toast, strategies & card metadata", () => {
 
     const settingsLazy = document.createElement("meltem-unit-settings-card") as SizedLazyElement;
     settingsLazy.setConfig({ unit: "slave_2" });
-    expect(settingsLazy.getCardSize()).toBe(3);
+    expect(settingsLazy.getCardSize()).toBe(5);
     settingsLazy.setConfig({ unit: "slave_2", default_expand_curves: true });
     expect(settingsLazy.getCardSize()).toBe(6);
   });

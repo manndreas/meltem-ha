@@ -31,7 +31,16 @@ import {
 } from "../src/cards/system_health/system-health-logic.ts";
 import {
   buildControlCurveGeometry,
+  buildOrderedSettingWrites,
+  buildSettingsBatchPayload,
   type CurveKind,
+  computeDirtyKeys,
+  effectiveSettingValue,
+  effectiveSwitchValue,
+  findField,
+  findSwitchField,
+  hasAnyDeviceKey,
+  validateSettingDrafts,
 } from "../src/cards/unit_settings/unit-settings-logic.ts";
 import { extractHaErrorMessage, localizeHaErrorCode } from "../src/errors.ts";
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../src/generated/i18n/common.ts";
@@ -47,6 +56,7 @@ import type {
 } from "../src/generated/ws_types.ts";
 import { ownGet, ownSet, resolveTemperatureUnit } from "../src/shared/format.ts";
 import { sanitizeMarkdownErrorText } from "../src/strategy.ts";
+import { makeUnitSettingsPayload } from "./helpers/fixtures.ts";
 import { makeMockHass } from "./helpers/hass.ts";
 
 const PROTO_KEYS = ["constructor", "toString", "__proto__", "valueOf", "hasOwnProperty"] as const;
@@ -223,5 +233,30 @@ describe("prototype-pollution lookup hygiene", () => {
       const curve = buildControlCurveGeometry(key as CurveKind, 55, 20, 80, 60);
       expect(Number.isFinite(curve.xStart)).toBe(true);
     }
+
+    const settingsPayload = makeUnitSettingsPayload();
+    for (const key of PROTO_KEYS) {
+      expect(findField(settingsPayload, key)).toBeUndefined();
+      expect(findSwitchField(settingsPayload, key)).toBeUndefined();
+      expect(hasAnyDeviceKey(settingsPayload, [key])).toBe(false);
+    }
+    const protoDrafts: Record<string, number | boolean> = {};
+    for (const key of PROTO_KEYS) {
+      ownSet(protoDrafts, key, 42);
+    }
+    expect(computeDirtyKeys(settingsPayload, protoDrafts)).toEqual([]);
+    expect(validateSettingDrafts(settingsPayload, protoDrafts)).toEqual([]);
+    expect(buildOrderedSettingWrites(settingsPayload, protoDrafts)).toEqual([]);
+    const swField = settingsPayload.device_switches.standby_close_flaps;
+    expect(effectiveSwitchValue(swField, protoDrafts)).toBe(true);
+    expect(effectiveSettingValue(settingsPayload.humidity_settings[0], protoDrafts)).toBe(60);
+
+    const protoBatch = buildSettingsBatchPayload([
+      { key: "__proto__", entity_id: "number.proto", value: 12 },
+      { key: "constructor", entity_id: "switch.proto", value: false },
+    ]);
+    expect(Object.getPrototypeOf(protoBatch)).toBe(Object.prototype);
+    expect(ownGet(protoBatch, "__proto__")).toBe(12);
+    expect(ownGet(protoBatch, "constructor")).toBe(false);
   });
 });

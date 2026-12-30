@@ -1,16 +1,34 @@
 /**
- * Pure validation, safe Modbus write-ordering, and SVG control-curve geometry
- * helpers for `custom:meltem-unit-settings-card`.
+ * Pure validation, safe Modbus write-ordering, section visibility, and SVG
+ * control-curve geometry helpers for `custom:meltem-unit-settings-card`.
  */
 
 import type {
   SettingFieldPayload,
   SettingUnitKind,
+  SwitchSettingFieldPayload,
   UnitSettingsPayload,
 } from "../../generated/ws_types.ts";
-import { ownGet } from "../../shared/format.ts";
+import { ownGet, ownSet } from "../../shared/format.ts";
 
 export type CurveKind = "humidity" | "co2";
+
+export type RangePairKind = "humidity" | "co2" | "temperature";
+
+export type SettingDraftValue = number | boolean;
+
+export type UnitSettingsSectionId =
+  "keypad" | "programs" | "cross_air" | "standby" | "sensors" | "external_input";
+
+export type DeviceSettingGroupName =
+  | "intensive"
+  | "keypad"
+  | "cross_air"
+  | "standby"
+  | "interval"
+  | "temperature"
+  | "night"
+  | "two_sensor";
 
 export interface UnitSettingsCardConfig {
   readonly type?: string;
@@ -20,16 +38,17 @@ export interface UnitSettingsCardConfig {
   readonly show_unit_badge?: boolean;
   readonly show_profile_badge?: boolean;
   readonly default_expand_curves?: boolean;
+  readonly sync_selected_unit?: boolean;
   readonly language?: string;
 }
 
 export type SettingValidationIssue =
   | {
       readonly kind: "min_exceeds_max";
-      readonly curve: CurveKind;
+      readonly curve: RangePairKind;
       readonly min: number;
       readonly max: number;
-      readonly unit: "%";
+      readonly unit: "%" | "°C";
     }
   | {
       readonly kind: "out_of_range";
@@ -41,8 +60,13 @@ export type SettingValidationIssue =
 
 export interface OrderedSettingWrite {
   readonly key: string;
-  readonly entity_id: string;
-  readonly value: number;
+  readonly entity_id: string | null;
+  readonly value: SettingDraftValue;
+}
+
+export interface CopyGroupOption {
+  readonly id: string;
+  readonly backendGroups: readonly DeviceSettingGroupName[];
 }
 
 export interface CurveSvgGeometry {
@@ -69,6 +93,7 @@ export interface CurveSvgGeometry {
 }
 
 type EditableSettingField = Readonly<SettingFieldPayload> & { readonly entity_id: string };
+type EditableSwitchField = Readonly<SwitchSettingFieldPayload> & { readonly entity_id: string };
 
 interface CurveDomainSpec {
   readonly xDomainMin: number;
@@ -78,6 +103,13 @@ interface CurveDomainSpec {
   readonly rampMargin: number;
 }
 
+interface RangePairSpec {
+  readonly curve: RangePairKind;
+  readonly minKey: string;
+  readonly maxKey: string;
+  readonly unit: "%" | "°C";
+}
+
 const _CURVE_W = 300;
 const _CURVE_H = 132;
 const _CURVE_PAD_LEFT = 50;
@@ -85,6 +117,80 @@ const _CURVE_PAD_RIGHT = 52;
 const _CURVE_PAD_TOP = 15;
 const _CURVE_PAD_BOTTOM = 26;
 const _MIN_RAMP_PX = 10;
+
+const _VOC_ENABLED_KEY = "two_sensor_voc_enabled";
+const _VOC_PREFIX = "two_sensor_voc_";
+
+export const TEMPERATURE_MIN_KEY = "temperature_program_min_supply_temp";
+export const TEMPERATURE_MAX_KEY = "temperature_program_max_supply_temp";
+
+export const SECTION_ORDER: readonly UnitSettingsSectionId[] = [
+  "keypad",
+  "programs",
+  "cross_air",
+  "standby",
+  "sensors",
+  "external_input",
+];
+
+export const KEYPAD_PRESET_KEYS: readonly string[] = [
+  "keypad_low_airflow",
+  "keypad_medium_airflow",
+  "keypad_high_airflow",
+];
+
+export const INTENSIVE_KEYS: readonly string[] = ["intensive_airflow", "intensive_duration"];
+
+export const KEYPAD_KEY4_KEYS: readonly string[] = [
+  "keypad_key4_supply_airflow",
+  "keypad_key4_extract_airflow",
+];
+
+export const INTERVAL_KEYS: readonly string[] = [
+  "interval_operating_airflow",
+  "interval_pause_airflow",
+  "interval_operating_time",
+  "interval_pause_time",
+];
+
+export const TEMPERATURE_PROGRAM_KEYS: readonly string[] = [
+  "temperature_program_airflow",
+  TEMPERATURE_MIN_KEY,
+  TEMPERATURE_MAX_KEY,
+];
+
+export const NIGHT_PROGRAM_KEYS: readonly string[] = [
+  "night_ventilation_supply_airflow",
+  "night_ventilation_extract_airflow",
+  "night_ventilation_duration",
+];
+
+export const CROSS_AIR_SUPPLY_KEYS: readonly string[] = [
+  "cross_air_supply_mode_supply_airflow",
+  "cross_air_supply_mode_extract_airflow",
+];
+
+export const CROSS_AIR_EXTRACT_KEYS: readonly string[] = [
+  "cross_air_extract_mode_supply_airflow",
+  "cross_air_extract_mode_extract_airflow",
+];
+
+export const STANDBY_NUMBER_KEYS: readonly string[] = [
+  "standby_pause_time",
+  "standby_sample_time",
+  "standby_sample_airflow",
+];
+
+export const STANDBY_SWITCH_KEYS: readonly string[] = [
+  "standby_close_flaps",
+  "filter_buzzer_enabled",
+];
+
+export const VOC_NUMBER_KEYS: readonly string[] = [
+  "two_sensor_voc_threshold",
+  "two_sensor_voc_min_supply_airflow",
+  "two_sensor_voc_delay",
+];
 
 const _CURVE_SPECS: Readonly<Record<CurveKind, CurveDomainSpec>> = {
   humidity: {
@@ -103,22 +209,28 @@ const _CURVE_SPECS: Readonly<Record<CurveKind, CurveDomainSpec>> = {
   },
 };
 
-const _LEVEL_PAIRS: readonly {
-  readonly curve: CurveKind;
-  readonly minKey: string;
-  readonly maxKey: string;
-}[] = [
-  { curve: "humidity", minKey: "humidity_min_level", maxKey: "humidity_max_level" },
-  { curve: "co2", minKey: "co2_min_level", maxKey: "co2_max_level" },
+const _LEVEL_PAIRS: readonly RangePairSpec[] = [
+  { curve: "humidity", minKey: "humidity_min_level", maxKey: "humidity_max_level", unit: "%" },
+  { curve: "co2", minKey: "co2_min_level", maxKey: "co2_max_level", unit: "%" },
+  {
+    curve: "temperature",
+    minKey: TEMPERATURE_MIN_KEY,
+    maxKey: TEMPERATURE_MAX_KEY,
+    unit: "°C",
+  },
 ];
 
 function _normalizeZero(value: number): number {
   return value === 0 ? 0 : value;
 }
 
-function _finiteOrNull(value: number | null | undefined): number | null {
+function _finiteOrNull(value: unknown): number | null {
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
   return _normalizeZero(value);
+}
+
+function _boolOrNull(value: unknown): boolean | null {
+  return typeof value === "boolean" ? value : null;
 }
 
 function _clamp(value: number, min: number, max: number): number {
@@ -126,37 +238,70 @@ function _clamp(value: number, min: number, max: number): number {
 }
 
 function _effectiveStep(step: number): number {
-  return Number.isFinite(step) && step >= 1 ? Math.round(step) : 1;
+  return Number.isFinite(step) && step > 0 ? step : 1;
+}
+
+function _roundToStepPrecision(value: number, step: number): number {
+  if (Number.isInteger(step)) return _normalizeZero(Math.round(value));
+  const frac = String(step).split(".")[1] ?? "";
+  const factor = 10 ** Math.max(1, frac.length);
+  return _normalizeZero(Math.round(value * factor) / factor);
 }
 
 function _isEditableField(field: Readonly<SettingFieldPayload>): field is EditableSettingField {
   return field.enabled && typeof field.entity_id === "string" && field.entity_id.trim().length > 0;
 }
 
+function _isEditableSwitch(
+  field: Readonly<SwitchSettingFieldPayload>,
+): field is EditableSwitchField {
+  return field.enabled && typeof field.entity_id === "string" && field.entity_id.trim().length > 0;
+}
+
 function _baselineSettingValue(
   field: Readonly<SettingFieldPayload>,
-  applied: Readonly<Record<string, number>>,
+  applied: Readonly<Record<string, SettingDraftValue>>,
 ): number | null {
-  if (Object.hasOwn(applied, field.key)) {
-    const appliedVal = _finiteOrNull(applied[field.key]);
-    if (appliedVal !== null) return appliedVal;
-  }
+  const appliedVal = _finiteOrNull(ownGet(applied, field.key));
+  if (appliedVal !== null) return appliedVal;
   return _finiteOrNull(field.value);
 }
 
-function _collectDirtyFields(
+function _baselineSwitchValue(
+  field: Readonly<SwitchSettingFieldPayload>,
+  applied: Readonly<Record<string, SettingDraftValue>>,
+): boolean | null {
+  const appliedVal = _boolOrNull(ownGet(applied, field.key));
+  if (appliedVal !== null) return appliedVal;
+  return _boolOrNull(field.value);
+}
+
+/** Return true when a numeric setting has a fractional step (e.g. `0.5 °C`). */
+export function isDecimalSettingField(field: Readonly<SettingFieldPayload>): boolean {
+  const step = _effectiveStep(field.step);
+  return !Number.isInteger(step);
+}
+
+/** Parse a user-entered numeric string accepting both `.` and `,` decimal separators. */
+export function parseLocalizedNumber(raw: string): number | null {
+  const trimmed = raw.trim().replace(/\u00a0/g, "");
+  if (!trimmed) return null;
+  const normalized = trimmed.replace(",", ".");
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(normalized)) return null;
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? _normalizeZero(parsed) : null;
+}
+
+export function allDeviceNumericFields(
   payload: Readonly<UnitSettingsPayload>,
-  drafts: Readonly<Record<string, number>>,
-  applied: Readonly<Record<string, number>>,
-): Map<string, EditableSettingField> {
-  const dirty = new Map<string, EditableSettingField>();
-  for (const field of allSettingFields(payload)) {
-    if (!_isEditableField(field) || !Object.hasOwn(drafts, field.key)) continue;
-    if (drafts[field.key] !== _baselineSettingValue(field, applied)) {
-      dirty.set(field.key, field);
-    }
-  }
-  return dirty;
+): readonly SettingFieldPayload[] {
+  return payload.device_settings ? Object.values(payload.device_settings) : [];
+}
+
+export function allSwitchFields(
+  payload: Readonly<UnitSettingsPayload>,
+): readonly SwitchSettingFieldPayload[] {
+  return payload.device_switches ? Object.values(payload.device_switches) : [];
 }
 
 export function allSettingFields(
@@ -166,6 +311,7 @@ export function allSettingFields(
     ...payload.humidity_settings,
     ...payload.co2_settings,
     ...payload.external_input_settings,
+    ...allDeviceNumericFields(payload),
   ];
 }
 
@@ -174,10 +320,140 @@ export function findField(
   key: string,
 ): SettingFieldPayload | undefined {
   return (
+    ownGet(payload.device_settings, key) ??
     payload.humidity_settings.find((f) => f.key === key) ??
     payload.co2_settings.find((f) => f.key === key) ??
     payload.external_input_settings.find((f) => f.key === key)
   );
+}
+
+export function findSwitchField(
+  payload: Readonly<UnitSettingsPayload>,
+  key: string,
+): SwitchSettingFieldPayload | undefined {
+  return ownGet(payload.device_switches, key);
+}
+
+/** Return true if any key in `keys` is present in `payload.device_settings` or `payload.device_switches`. */
+export function hasAnyDeviceKey(
+  payload: Readonly<UnitSettingsPayload>,
+  keys: readonly string[],
+): boolean {
+  return keys.some(
+    (k) =>
+      ownGet(payload.device_settings, k) !== undefined ||
+      ownGet(payload.device_switches, k) !== undefined,
+  );
+}
+
+/** Return true when the unit payload includes any 2-Sensor VOC fields. */
+export function hasVocSettings(payload: Readonly<UnitSettingsPayload>): boolean {
+  return (
+    ownGet(payload.device_switches, _VOC_ENABLED_KEY) !== undefined ||
+    hasAnyDeviceKey(payload, VOC_NUMBER_KEYS)
+  );
+}
+
+/** Return the ordered list of visible flat disclosure sections for this unit's profile. */
+export function visibleSectionIds(
+  payload: Readonly<UnitSettingsPayload>,
+): readonly UnitSettingsSectionId[] {
+  const out: UnitSettingsSectionId[] = [];
+  if (hasAnyDeviceKey(payload, [...KEYPAD_PRESET_KEYS, ...INTENSIVE_KEYS, ...KEYPAD_KEY4_KEYS])) {
+    out.push("keypad");
+  }
+  if (
+    hasAnyDeviceKey(payload, [...INTERVAL_KEYS, ...TEMPERATURE_PROGRAM_KEYS, ...NIGHT_PROGRAM_KEYS])
+  ) {
+    out.push("programs");
+  }
+  if (hasAnyDeviceKey(payload, [...CROSS_AIR_SUPPLY_KEYS, ...CROSS_AIR_EXTRACT_KEYS])) {
+    out.push("cross_air");
+  }
+  if (hasAnyDeviceKey(payload, [...STANDBY_NUMBER_KEYS, ...STANDBY_SWITCH_KEYS])) {
+    out.push("standby");
+  }
+  if (
+    payload.supports_humidity_control ||
+    payload.supports_co2_control ||
+    hasVocSettings(payload)
+  ) {
+    out.push("sensors");
+  }
+  if (payload.external_input_enabled && payload.external_input_settings.some((f) => f.enabled)) {
+    out.push("external_input");
+  }
+  return out;
+}
+
+/** Return all setting keys (numeric + switch) belonging to `sectionId` that exist on `payload`. */
+export function sectionSettingKeys(
+  payload: Readonly<UnitSettingsPayload>,
+  sectionId: UnitSettingsSectionId,
+): readonly string[] {
+  const filterExisting = (keys: readonly string[]): string[] =>
+    keys.filter(
+      (k) => findField(payload, k) !== undefined || findSwitchField(payload, k) !== undefined,
+    );
+
+  switch (sectionId) {
+    case "keypad":
+      return filterExisting([...KEYPAD_PRESET_KEYS, ...INTENSIVE_KEYS, ...KEYPAD_KEY4_KEYS]);
+    case "programs":
+      return filterExisting([...INTERVAL_KEYS, ...TEMPERATURE_PROGRAM_KEYS, ...NIGHT_PROGRAM_KEYS]);
+    case "cross_air":
+      return filterExisting([...CROSS_AIR_SUPPLY_KEYS, ...CROSS_AIR_EXTRACT_KEYS]);
+    case "standby":
+      return filterExisting([...STANDBY_NUMBER_KEYS, ...STANDBY_SWITCH_KEYS]);
+    case "sensors": {
+      const keys: string[] = [];
+      for (const f of payload.humidity_settings) keys.push(f.key);
+      for (const f of payload.co2_settings) keys.push(f.key);
+      if (ownGet(payload.device_switches, _VOC_ENABLED_KEY)) keys.push(_VOC_ENABLED_KEY);
+      for (const k of VOC_NUMBER_KEYS) {
+        if (ownGet(payload.device_settings, k)) keys.push(k);
+      }
+      return keys;
+    }
+    case "external_input":
+      return payload.external_input_settings.filter((f) => f.enabled).map((f) => f.key);
+  }
+}
+
+/** Return selectable copy-group options matching the device settings supported by `payload`. */
+export function availableCopyGroupOptions(
+  payload: Readonly<UnitSettingsPayload>,
+): readonly CopyGroupOption[] {
+  const options: CopyGroupOption[] = [];
+  const keypadGroups: DeviceSettingGroupName[] = [];
+  if (hasAnyDeviceKey(payload, [...KEYPAD_PRESET_KEYS, ...KEYPAD_KEY4_KEYS])) {
+    keypadGroups.push("keypad");
+  }
+  if (hasAnyDeviceKey(payload, INTENSIVE_KEYS)) {
+    keypadGroups.push("intensive");
+  }
+  if (keypadGroups.length > 0) {
+    options.push({ id: "keypad", backendGroups: keypadGroups });
+  }
+
+  const progGroups: DeviceSettingGroupName[] = [];
+  if (hasAnyDeviceKey(payload, INTERVAL_KEYS)) progGroups.push("interval");
+  if (hasAnyDeviceKey(payload, TEMPERATURE_PROGRAM_KEYS)) progGroups.push("temperature");
+  if (hasAnyDeviceKey(payload, NIGHT_PROGRAM_KEYS)) progGroups.push("night");
+  if (progGroups.length > 0) {
+    options.push({ id: "programs", backendGroups: progGroups });
+  }
+
+  if (hasAnyDeviceKey(payload, [...CROSS_AIR_SUPPLY_KEYS, ...CROSS_AIR_EXTRACT_KEYS])) {
+    options.push({ id: "cross_air", backendGroups: ["cross_air"] });
+  }
+  if (hasAnyDeviceKey(payload, [...STANDBY_NUMBER_KEYS, ...STANDBY_SWITCH_KEYS])) {
+    options.push({ id: "standby", backendGroups: ["standby"] });
+  }
+  if (hasVocSettings(payload)) {
+    options.push({ id: "two_sensor", backendGroups: ["two_sensor"] });
+  }
+  return options;
 }
 
 /** Return true when the unit's live operating mode actively evaluates the given curve. */
@@ -193,23 +469,28 @@ export function isCurveModeActive(
 /**
  * Return true when `field` can currently be written safely over Modbus.
  *
- * Blocks writes when the unit is unreachable, when the owning read group is
- * unavailable, or when a curve min/max partner's effective value is unknown
- * (`null`) so `min <= max` invariants cannot be bypassed.
+ * Blocks writes when the unit is unreachable, non-admin, when the owning read
+ * group or device tag is unsynced/unavailable, or when a min/max partner's
+ * effective value is unknown (`null`) so `min <= max` invariants cannot be bypassed.
  */
 export function isSettingFieldWritable(
   payload: Readonly<UnitSettingsPayload>,
   field: Readonly<SettingFieldPayload>,
-  drafts: Readonly<Record<string, number>> = {},
-  applied: Readonly<Record<string, number>> = {},
+  drafts: Readonly<Record<string, SettingDraftValue>> = {},
+  applied: Readonly<Record<string, SettingDraftValue>> = {},
 ): boolean {
-  if (!payload.found || !payload.available || !_isEditableField(field)) {
+  if (!payload.found || !payload.available || !payload.can_manage || !_isEditableField(field)) {
     return false;
   }
   if (payload.external_input_settings.some((f) => f.key === field.key)) {
     return payload.external_input_enabled && _baselineSettingValue(field, applied) !== null;
   }
-  if (!payload.control_settings_available) {
+  const isDeviceSetting = ownGet(payload.device_settings, field.key) !== undefined;
+  if (isDeviceSetting) {
+    if (!field.synced && _baselineSettingValue(field, applied) === null) {
+      return false;
+    }
+  } else if (!payload.control_settings_available) {
     return false;
   }
   for (const pair of _LEVEL_PAIRS) {
@@ -222,16 +503,40 @@ export function isSettingFieldWritable(
   return true;
 }
 
-/** Return the effective displayed integer value for `field`, preferring local unsaved drafts then session applied values. */
+/** Return true when a boolean switch setting can be toggled safely over Modbus. */
+export function isSwitchFieldWritable(
+  payload: Readonly<UnitSettingsPayload>,
+  field: Readonly<SwitchSettingFieldPayload>,
+  applied: Readonly<Record<string, SettingDraftValue>> = {},
+): boolean {
+  if (!payload.found || !payload.available || !payload.can_manage || !_isEditableSwitch(field)) {
+    return false;
+  }
+  return field.synced || _baselineSwitchValue(field, applied) !== null;
+}
+
+/** Return the effective displayed numeric value for `field`, preferring local unsaved drafts then session applied values. */
 export function effectiveSettingValue(
   field: Readonly<SettingFieldPayload>,
-  drafts: Readonly<Record<string, number>>,
-  applied: Readonly<Record<string, number>> = {},
+  drafts: Readonly<Record<string, SettingDraftValue>>,
+  applied: Readonly<Record<string, SettingDraftValue>> = {},
 ): number | null {
   if (_isEditableField(field) && Object.hasOwn(drafts, field.key)) {
-    return _finiteOrNull(drafts[field.key]);
+    return _finiteOrNull(ownGet(drafts, field.key));
   }
   return _baselineSettingValue(field, applied);
+}
+
+/** Return the effective displayed boolean value for a switch setting. */
+export function effectiveSwitchValue(
+  field: Readonly<SwitchSettingFieldPayload>,
+  drafts: Readonly<Record<string, SettingDraftValue>>,
+  applied: Readonly<Record<string, SettingDraftValue>> = {},
+): boolean | null {
+  if (_isEditableSwitch(field) && Object.hasOwn(drafts, field.key)) {
+    return _boolOrNull(ownGet(drafts, field.key));
+  }
+  return _baselineSwitchValue(field, applied);
 }
 
 /** Compute next stepped value clamped within `[field.min_value, field.max_value]`. */
@@ -245,8 +550,10 @@ export function stepSettingValue(
   const hi = Math.max(lo, field.max_value);
   const base = _finiteOrNull(current) ?? lo;
   const offset = (base - lo) / step;
-  const nextIndex = direction > 0 ? Math.floor(offset) + 1 : Math.ceil(offset) - 1;
-  return _normalizeZero(_clamp(lo + nextIndex * step, lo, hi));
+  // Tiny epsilon guards exact multiples from IEEE-754 floor/ceil drift on fractional steps.
+  const eps = 1e-9;
+  const nextIndex = direction > 0 ? Math.floor(offset + eps) + 1 : Math.ceil(offset - eps) - 1;
+  return _roundToStepPrecision(_clamp(lo + nextIndex * step, lo, hi), step);
 }
 
 /** Snap an arbitrary finite value to the field's step grid relative to `field.min_value`. */
@@ -256,36 +563,67 @@ export function normalizeSettingInput(
 ): number {
   if (!Number.isFinite(rawValue)) return rawValue;
   const step = _effectiveStep(field.step);
-  const snapped =
-    step > 1
-      ? Math.round((rawValue - field.min_value) / step) * step + field.min_value
-      : Math.round(rawValue);
-  return _normalizeZero(snapped);
+  const snapped = Math.round((rawValue - field.min_value) / step) * step + field.min_value;
+  return _roundToStepPrecision(snapped, step);
 }
 
-/** Return keys that have an unsaved draft differing from the effective baseline value. */
+function _collectDirtyNumericFields(
+  payload: Readonly<UnitSettingsPayload>,
+  drafts: Readonly<Record<string, SettingDraftValue>>,
+  applied: Readonly<Record<string, SettingDraftValue>>,
+): Map<string, { readonly field: EditableSettingField; readonly value: number }> {
+  const dirty = new Map<string, { readonly field: EditableSettingField; readonly value: number }>();
+  for (const field of allSettingFields(payload)) {
+    if (!_isEditableField(field) || !Object.hasOwn(drafts, field.key)) continue;
+    const draftVal = ownGet(drafts, field.key);
+    if (typeof draftVal === "number" && draftVal !== _baselineSettingValue(field, applied)) {
+      dirty.set(field.key, { field, value: draftVal });
+    }
+  }
+  return dirty;
+}
+
+function _collectDirtySwitchFields(
+  payload: Readonly<UnitSettingsPayload>,
+  drafts: Readonly<Record<string, SettingDraftValue>>,
+  applied: Readonly<Record<string, SettingDraftValue>>,
+): Map<string, { readonly field: EditableSwitchField; readonly value: boolean }> {
+  const dirty = new Map<string, { readonly field: EditableSwitchField; readonly value: boolean }>();
+  for (const field of allSwitchFields(payload)) {
+    if (!_isEditableSwitch(field) || !Object.hasOwn(drafts, field.key)) continue;
+    const draftVal = ownGet(drafts, field.key);
+    if (typeof draftVal === "boolean" && draftVal !== _baselineSwitchValue(field, applied)) {
+      dirty.set(field.key, { field, value: draftVal });
+    }
+  }
+  return dirty;
+}
+
+/** Return keys (numeric + switch) that have an unsaved draft differing from the effective baseline value. */
 export function computeDirtyKeys(
   payload: Readonly<UnitSettingsPayload>,
-  drafts: Readonly<Record<string, number>>,
-  applied: Readonly<Record<string, number>> = {},
+  drafts: Readonly<Record<string, SettingDraftValue>>,
+  applied: Readonly<Record<string, SettingDraftValue>> = {},
 ): readonly string[] {
-  return Array.from(_collectDirtyFields(payload, drafts, applied).keys());
+  const numDirty = _collectDirtyNumericFields(payload, drafts, applied);
+  const swDirty = _collectDirtySwitchFields(payload, drafts, applied);
+  return [...numDirty.keys(), ...swDirty.keys()];
 }
 
 /**
- * Validate range bounds and `min <= max` invariants across humidity and CO₂ control curves
- * matching backend `CONTROL_SETTING_LIMITS` and `CONTROL_LEVEL_RANGES`.
+ * Validate ONLY dirty fields: range bounds and `min <= max` invariants across
+ * humidity, CO₂, and temperature-program pairs. Untouched device values (e.g. a
+ * legacy standby sample time below interactive write_min) never block unrelated saves.
  */
 export function validateSettingDrafts(
   payload: Readonly<UnitSettingsPayload>,
-  drafts: Readonly<Record<string, number>>,
-  applied: Readonly<Record<string, number>> = {},
+  drafts: Readonly<Record<string, SettingDraftValue>>,
+  applied: Readonly<Record<string, SettingDraftValue>> = {},
 ): readonly SettingValidationIssue[] {
   const issues: SettingValidationIssue[] = [];
+  const dirtyNumeric = _collectDirtyNumericFields(payload, drafts, applied);
 
-  for (const field of allSettingFields(payload)) {
-    if (!_isEditableField(field) || !Object.hasOwn(drafts, field.key)) continue;
-    const val = drafts[field.key];
+  for (const { field, value: val } of dirtyNumeric.values()) {
     if (!Number.isFinite(val) || val < field.min_value || val > field.max_value) {
       issues.push({
         kind: "out_of_range",
@@ -298,6 +636,7 @@ export function validateSettingDrafts(
   }
 
   for (const pair of _LEVEL_PAIRS) {
+    if (!dirtyNumeric.has(pair.minKey) && !dirtyNumeric.has(pair.maxKey)) continue;
     const minField = findField(payload, pair.minKey);
     const maxField = findField(payload, pair.maxKey);
     if (!minField || !maxField) continue;
@@ -309,7 +648,7 @@ export function validateSettingDrafts(
         curve: pair.curve,
         min: minVal,
         max: maxVal,
-        unit: "%",
+        unit: pair.unit,
       });
     }
   }
@@ -318,66 +657,100 @@ export function validateSettingDrafts(
 }
 
 /**
- * Build a sequentially safe write order so raising both `min` and `max` writes `max`
- * before `min` (avoiding transient `min > max` rejection by the coordinator), while
- * lowering both writes `min` before `max`.
- *
- * Returns an empty list if any draft fails validation (`validateSettingDrafts`).
+ * Build a sequentially safe write order for a canonical `set_unit_settings` WS batch:
+ * - Writes `two_sensor_voc_enabled = true` before any `two_sensor_voc_*` numeric fields,
+ * - Writes `max` before `min` when raising a pair (humidity, CO₂, temperature),
+ *   and `min` before `max` when lowering a pair,
+ * - Returns an empty list if offline, non-admin, or any dirty draft fails validation.
  */
 export function buildOrderedSettingWrites(
   payload: Readonly<UnitSettingsPayload>,
-  drafts: Readonly<Record<string, number>>,
-  applied: Readonly<Record<string, number>> = {},
+  drafts: Readonly<Record<string, SettingDraftValue>>,
+  applied: Readonly<Record<string, SettingDraftValue>> = {},
 ): readonly OrderedSettingWrite[] {
-  if (!payload.found || !payload.available) return [];
-  const dirtyFields = _collectDirtyFields(payload, drafts, applied);
-  if (dirtyFields.size === 0) return [];
+  if (!payload.found || !payload.available || !payload.can_manage) return [];
+  const dirtyNumeric = _collectDirtyNumericFields(payload, drafts, applied);
+  const dirtySwitches = _collectDirtySwitchFields(payload, drafts, applied);
+  if (dirtyNumeric.size === 0 && dirtySwitches.size === 0) return [];
   if (validateSettingDrafts(payload, drafts, applied).length > 0) return [];
 
   const writes: OrderedSettingWrite[] = [];
   const emitted = new Set<string>();
 
-  const pushKey = (key: string): void => {
-    const field = dirtyFields.get(key);
-    if (!field || emitted.has(key)) return;
-    if (!isSettingFieldWritable(payload, field, drafts, applied)) return;
+  const pushNumeric = (key: string): void => {
+    const entry = dirtyNumeric.get(key);
+    if (!entry || emitted.has(key)) return;
+    if (!isSettingFieldWritable(payload, entry.field, drafts, applied)) return;
     writes.push({
       key,
-      entity_id: field.entity_id,
-      value: _normalizeZero(drafts[key]),
+      entity_id: entry.field.entity_id,
+      value: _normalizeZero(entry.value),
     });
     emitted.add(key);
   };
 
+  const pushSwitch = (key: string): void => {
+    const entry = dirtySwitches.get(key);
+    if (!entry || emitted.has(key)) return;
+    if (!isSwitchFieldWritable(payload, entry.field, applied)) return;
+    writes.push({
+      key,
+      entity_id: entry.field.entity_id,
+      value: entry.value,
+    });
+    emitted.add(key);
+  };
+
+  // Enabling 2-sensor VOC must precede any VOC sub-parameter writes.
+  if (dirtySwitches.get(_VOC_ENABLED_KEY)?.value === true) {
+    pushSwitch(_VOC_ENABLED_KEY);
+  }
+
   for (const pair of _LEVEL_PAIRS) {
-    const minField = dirtyFields.get(pair.minKey);
-    const maxField = dirtyFields.get(pair.maxKey);
-    if (minField && maxField) {
-      const liveMin = _baselineSettingValue(minField, applied);
-      const liveMax = _baselineSettingValue(maxField, applied);
-      const nextMin = drafts[pair.minKey];
-      const nextMax = drafts[pair.maxKey];
+    const minEntry = dirtyNumeric.get(pair.minKey);
+    const maxEntry = dirtyNumeric.get(pair.maxKey);
+    if (minEntry && maxEntry) {
+      const liveMin = _baselineSettingValue(minEntry.field, applied);
+      const liveMax = _baselineSettingValue(maxEntry.field, applied);
       const writeMaxFirst =
         liveMax !== null &&
-        (nextMin > liveMax || (nextMax > liveMax && (liveMin === null || nextMax >= liveMin)));
+        (minEntry.value > liveMax ||
+          (maxEntry.value > liveMax && (liveMin === null || maxEntry.value >= liveMin)));
       if (writeMaxFirst) {
-        pushKey(pair.maxKey);
-        pushKey(pair.minKey);
+        pushNumeric(pair.maxKey);
+        pushNumeric(pair.minKey);
       } else {
-        pushKey(pair.minKey);
-        pushKey(pair.maxKey);
+        pushNumeric(pair.minKey);
+        pushNumeric(pair.maxKey);
       }
     } else {
-      pushKey(pair.minKey);
-      pushKey(pair.maxKey);
+      pushNumeric(pair.minKey);
+      pushNumeric(pair.maxKey);
     }
   }
 
-  for (const key of dirtyFields.keys()) {
-    pushKey(key);
+  for (const key of dirtyNumeric.keys()) {
+    if (key.startsWith(_VOC_PREFIX)) pushNumeric(key);
+  }
+  for (const key of dirtyNumeric.keys()) {
+    pushNumeric(key);
+  }
+  for (const key of dirtySwitches.keys()) {
+    pushSwitch(key);
   }
 
   return writes;
+}
+
+/** Build a prototype-safe ordered dictionary ready for `meltem_ventilation/set_unit_settings`. */
+export function buildSettingsBatchPayload(
+  writes: readonly OrderedSettingWrite[],
+): Record<string, SettingDraftValue> {
+  const settings: Record<string, SettingDraftValue> = {};
+  for (const write of writes) {
+    ownSet(settings, write.key, write.value);
+  }
+  return settings;
 }
 
 /** Convert a 0–100 % level step into approximate airflow in m³/h for a unit's max airflow. */
