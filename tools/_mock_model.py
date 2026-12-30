@@ -12,13 +12,15 @@ import math
 import struct
 import time
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final, Literal, TypeGuard
 
 from custom_components.meltem_ventilation.const import (
     APP_UNBALANCED_PRESET_BASE,
+    HUMIDITY_PROFILES,
     MODE_MANUAL,
     MODE_OFF,
     MODE_SENSOR_CONTROL,
@@ -81,14 +83,57 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_RF_COMM_STATUS,
     REGISTER_RF_LAST_SEEN_AGE,
     REGISTER_RF_SIGNAL_STRENGTH,
+    REGISTER_SCHEDULE_COMMAND,
+    REGISTER_SCHEDULE_HOUR,
+    REGISTER_SCHEDULE_MINUTE,
+    REGISTER_SCHEDULE_MODE,
+    REGISTER_SCHEDULE_RESULT,
+    REGISTER_SCHEDULE_SLOT,
+    REGISTER_SCHEDULE_STATUS,
+    REGISTER_SCHEDULE_VALUE_1,
+    REGISTER_SCHEDULE_VALUE_2,
+    REGISTER_SCHEDULE_WEEKDAY,
+    REGISTER_SCHEDULER_COMMAND,
     REGISTER_SCHEDULER_STATE,
     REGISTER_SOFTWARE_VERSION,
     REGISTER_SUPPLY_AIR_FLOW,
     REGISTER_SUPPLY_AIR_TEMPERATURE,
     REGISTER_SUPPLY_MODE_STATUS,
+    REGISTER_TAG_READ_SELECTOR,
+    REGISTER_TAG_VALUE_HIGH,
+    REGISTER_TAG_VALUE_LOW,
+    REGISTER_TAG_WRITE_ID,
+    REGISTER_TAG_WRITE_STATUS,
+    REGISTER_TAG_WRITE_SUBINDEX,
+    REGISTER_TAG_WRITE_VALUE_HIGH,
+    REGISTER_TAG_WRITE_VALUE_LOW,
     REGISTER_VOC_EXTRACT_AIR,
     REGISTER_VOC_SUPPLY_AIR,
+    SCHEDULE_COMMAND_ADD,
+    SCHEDULE_COMMAND_DELETE,
+    SCHEDULE_COMMAND_DELETE_ALL,
+    SCHEDULE_COMMAND_EDIT,
+    SCHEDULE_COMMAND_READ,
+    SCHEDULE_MAX_PER_DAY,
+    SCHEDULE_MAX_SLOTS,
+    SCHEDULE_RESULT_EMPTY,
+    SCHEDULE_RESULT_OK,
+    SCHEDULE_STATUS_FINISHED,
+    SCHEDULER_COMMAND_DISABLE,
+    SCHEDULER_COMMAND_ENABLE,
+    TAG_WRITE_STATUS_SUCCESS,
     profile_max_airflow,
+)
+from custom_components.meltem_ventilation.device_settings import (
+    DEVICE_SETTINGS_BY_TAG_ID,
+    device_settings_for_profile,
+    encode_device_setting_value,
+)
+from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
+from custom_components.meltem_ventilation.models import ScheduleSwitchPoint
+from custom_components.meltem_ventilation.schedule import (
+    decode_schedule_registers,
+    validate_schedule_point,
 )
 
 GATEWAY_ADDRESS: Final = 1
@@ -116,7 +161,9 @@ type RegisterRange = tuple[int, int]
 # Single-register islands of the R-2 scan on units 3 and 5 (MELTEM.md,
 # "Product registers and readable islands"). A block read that touches any
 # other register fails as a whole with Illegal Data Address. 41113 answered in
-# the later app-derived survey.
+# the later app-derived survey; 40901..40902, 40954, 49000..49002, and
+# 49011..49017 belong to the tag and weekly-schedule protocols (49003..49010
+# stay unmapped so spanning block reads fail as a whole).
 UNIT_READABLE_RANGES: Final[tuple[RegisterRange, ...]] = (
     (40000, 40022),
     (40024, 40033),
@@ -127,9 +174,13 @@ UNIT_READABLE_RANGES: Final[tuple[RegisterRange, ...]] = (
     (40109, 40110),
     (40120, 40120),
     (40200, 40209),
+    (REGISTER_TAG_VALUE_LOW, REGISTER_TAG_VALUE_HIGH),
+    (REGISTER_TAG_WRITE_STATUS, REGISTER_TAG_WRITE_STATUS),
     (41000, 41034),
     (41100, 41113),
     (42000, 42009),
+    (REGISTER_SCHEDULE_COMMAND, REGISTER_SCHEDULE_RESULT),
+    (REGISTER_SCHEDULE_SLOT, REGISTER_SCHEDULE_VALUE_2),
 )
 # The gateway serves only its own registers; 41998..42001 returned 0x02
 # (MELTEM.md, "Gateway registers and function codes").
@@ -141,7 +192,102 @@ GATEWAY_READABLE_RANGES: Final[tuple[RegisterRange, ...]] = (
 )
 # Set registers refuse reads with Acknowledge until they were written in this
 # gateway session (MELTEM.md, "Set-register readback at 41120..41124").
-SET_REGISTERS: Final = range(REGISTER_MODE, REGISTER_PRESET_VALUE + 1)
+# Register 41125 stays unmapped (0x02); 41126 is the sticky scheduler latch.
+SET_REGISTERS: Final[frozenset[int]] = frozenset(
+    (*range(REGISTER_MODE, REGISTER_PRESET_VALUE + 1), REGISTER_SCHEDULER_COMMAND)
+)
+READ_ONLY_REGISTERS: Final[frozenset[int]] = frozenset(
+    {
+        REGISTER_TAG_VALUE_LOW,
+        REGISTER_TAG_VALUE_HIGH,
+        REGISTER_TAG_WRITE_STATUS,
+        REGISTER_SCHEDULE_STATUS,
+        REGISTER_SCHEDULE_RESULT,
+    }
+)
+WRITE_ONLY_REGISTERS: Final[frozenset[int]] = frozenset(
+    {
+        REGISTER_TAG_READ_SELECTOR,
+        REGISTER_TAG_WRITE_ID,
+        REGISTER_TAG_WRITE_SUBINDEX,
+        REGISTER_TAG_WRITE_VALUE_LOW,
+        REGISTER_TAG_WRITE_VALUE_HIGH,
+        REGISTER_APPLY,
+    }
+)
+COLD_TAG_REGISTERS: Final[frozenset[int]] = frozenset(
+    {
+        REGISTER_TAG_VALUE_LOW,
+        REGISTER_TAG_VALUE_HIGH,
+        REGISTER_TAG_WRITE_STATUS,
+    }
+)
+_TAG_VALUE_REGISTERS: Final[frozenset[int]] = frozenset(
+    {REGISTER_TAG_VALUE_LOW, REGISTER_TAG_VALUE_HIGH}
+)
+_BASE_MODE_SET_REGISTERS: Final[frozenset[int]] = frozenset(
+    {REGISTER_MODE, REGISTER_CURRENT_LEVEL, REGISTER_EXTRACT_AIR_TARGET_LEVEL}
+)
+_SCHEDULE_COMMANDS: Final[frozenset[int]] = frozenset(
+    {
+        SCHEDULE_COMMAND_READ,
+        SCHEDULE_COMMAND_EDIT,
+        SCHEDULE_COMMAND_DELETE,
+        SCHEDULE_COMMAND_DELETE_ALL,
+        SCHEDULE_COMMAND_ADD,
+    }
+)
+_SCHEDULE_SLOT_REGISTERS: Final[tuple[int, ...]] = (
+    REGISTER_SCHEDULE_SLOT,
+    REGISTER_SCHEDULE_WEEKDAY,
+    REGISTER_SCHEDULE_HOUR,
+    REGISTER_SCHEDULE_MINUTE,
+    REGISTER_SCHEDULE_MODE,
+    REGISTER_SCHEDULE_VALUE_1,
+    REGISTER_SCHEDULE_VALUE_2,
+)
+_PRESET_CODE_TO_TAG_ID: Final[Mapping[int, int]] = MappingProxyType(
+    {
+        PRESET_MODE_CODE_LOW: 13,
+        PRESET_MODE_CODE_MEDIUM: 14,
+        PRESET_MODE_CODE_HIGH: 15,
+        PRESET_MODE_CODE_INTENSIVE: 11,
+    }
+)
+# Keep existing mock quick-mode airflow defaults aligned with Slave 3 / W-8 so
+# existing mock and control-sequence suites keep identical baseline values.
+_MOCK_DEFAULT_TAG_OVERRIDES: Final[Mapping[int, int]] = MappingProxyType(
+    {
+        11: 80,
+        12: 15,
+        13: 20,
+        14: 30,
+        15: 60,
+    }
+)
+_TAG_ID_INTENSIVE_AIRFLOW: Final = 11
+_TAG_ID_LOW_AIRFLOW: Final = 13
+_TAG_ID_MEDIUM_AIRFLOW: Final = 14
+_TAG_ID_HIGH_AIRFLOW: Final = 15
+_TAG_ID_NIGHT_SUPPLY_AIRFLOW: Final = 60
+_TAG_ID_NIGHT_EXTRACT_AIRFLOW: Final = 61
+_TAG_ID_TEMP_PROGRAM_AIRFLOW: Final = 65
+_TAG_ID_INTERVAL_AIRFLOW: Final = 66
+_TAG_ID_TEMP_PROGRAM_MIN: Final = 81
+_TAG_ID_TEMP_PROGRAM_MAX: Final = 82
+_STATUS_SNAPSHOT_REGISTERS: Final[tuple[int, ...]] = (
+    REGISTER_MODE_STATUS,
+    REGISTER_SUPPLY_MODE_STATUS,
+    REGISTER_EXTRACT_MODE_STATUS,
+    REGISTER_OVERRIDE_MODE_STATUS,
+    REGISTER_OVERRIDE_SUPPLY_MODE_STATUS,
+    REGISTER_OVERRIDE_EXTRACT_MODE_STATUS,
+    REGISTER_EXTRACT_AIR_FLOW,
+    REGISTER_SUPPLY_AIR_FLOW,
+)
+_SCHEDULER_STATE_ACTIVE: Final = 1
+_SCHEDULER_STATE_OVERRIDE: Final = 2
+_SCHEDULER_STATE_INACTIVE: Final = 3
 # Blocks a unit answered with Acknowledge during the RF warm-up after the
 # gateway connection, while it already answered others (MELTEM.md, "Request
 # pacing and block reads", T-8).
@@ -211,6 +357,24 @@ def word_swapped_u32(address: int, value: int) -> dict[int, int]:
 def word_swapped_float(address: int, value: float) -> dict[int, int]:
     high_word, low_word = struct.unpack(">HH", struct.pack(">f", value))
     return {address: low_word, address + 1: high_word}
+
+
+def _decode_word_swapped_float(low_word: int, high_word: int) -> float:
+    return float(struct.unpack(">f", struct.pack(">HH", high_word, low_word))[0])
+
+
+def unit_default_tags(profile: str) -> dict[int, int]:
+    """Build initial raw NVM device-setting tag values for ``profile``."""
+
+    validate_profile(profile)
+    tags: dict[int, int] = {}
+    for spec in device_settings_for_profile(profile):
+        if spec.tag_id in _MOCK_DEFAULT_TAG_OVERRIDES:
+            tags[spec.tag_id] = _MOCK_DEFAULT_TAG_OVERRIDES[spec.tag_id]
+        else:
+            raw, _normalized = encode_device_setting_value(spec, spec.default, profile=profile)
+            tags[spec.tag_id] = raw
+    return tags
 
 
 def in_ranges(register: int, ranges: Iterable[RegisterRange]) -> bool:
@@ -301,6 +465,7 @@ def unit_registers(profile: str, app_setup_code: int) -> dict[int, int]:
             REGISTER_EXTRACT_AIR_TARGET_LEVEL: 80,
             REGISTER_PRESET_MODE: 0,
             REGISTER_PRESET_VALUE: 0,
+            REGISTER_SCHEDULER_COMMAND: 0,
             REGISTER_APPLY: 0,
         }
     )
@@ -338,14 +503,158 @@ def load_register_map(path: str | Path) -> dict[str, object]:
     return data
 
 
-def _airflow(raw_level: int, max_airflow: int, *, quick_modes: bool = True) -> int:
+def _airflow(
+    raw_level: int,
+    max_airflow: int,
+    *,
+    quick_modes: bool = True,
+    tags: Mapping[int, int] | None = None,
+) -> int:
     """Return the airflow for a raw target, quick-mode code, or app preset value."""
 
     if quick_modes and raw_level in QUICK_MODE_AIRFLOW:
-        return min(QUICK_MODE_AIRFLOW[raw_level], max_airflow)
+        tag_id = _PRESET_CODE_TO_TAG_ID[raw_level]
+        configured = (
+            tags.get(tag_id, QUICK_MODE_AIRFLOW[raw_level])
+            if tags is not None
+            else QUICK_MODE_AIRFLOW[raw_level]
+        )
+        return min(configured, max_airflow)
     if 0 <= raw_level <= 200:
         return round(raw_level * max_airflow / 200)
     return min((raw_level - APP_UNBALANCED_PRESET_BASE) * 10, max_airflow)
+
+
+def _tag_airflow(device: _Device, tag_id: int, fallback: int, max_airflow: int) -> int:
+    return min(device.tags.get(tag_id, fallback), max_airflow)
+
+
+def _temperature_program_airflow(device: _Device, max_airflow: int) -> int:
+    if device.profile not in HUMIDITY_PROFILES:
+        return 0
+    flow = device.tags.get(_TAG_ID_TEMP_PROGRAM_AIRFLOW, 30)
+    min_raw = device.tags.get(_TAG_ID_TEMP_PROGRAM_MIN, 6)
+    max_raw = device.tags.get(_TAG_ID_TEMP_PROGRAM_MAX, 60)
+    supply_temp = _decode_word_swapped_float(
+        device.registers.get(REGISTER_SUPPLY_AIR_TEMPERATURE, 0),
+        device.registers.get(REGISTER_SUPPLY_AIR_TEMPERATURE + 1, 0),
+    )
+    if not math.isfinite(supply_temp):
+        return 0
+    if min_raw / 2.0 <= supply_temp <= max_raw / 2.0:
+        return min(flow, max_airflow)
+    return 0
+
+
+def _active_mode_airflow(
+    device: _Device,
+    mode_status: int,
+    supply_status: int,
+    override_mode: int,
+    override_supply: int,
+    tag_id: int,
+) -> tuple[int, int] | None:
+    """Recompute ``(extract, supply)`` airflow if ``tag_id`` affects the active mode."""
+
+    assert device.profile is not None
+    max_airflow = profile_max_airflow(device.profile)
+    is_intensive = (
+        override_mode == MODE_MANUAL and override_supply == PRESET_MODE_CODE_INTENSIVE
+    ) or (mode_status == MODE_MANUAL and supply_status == PRESET_MODE_CODE_INTENSIVE)
+    if is_intensive:
+        if tag_id != _TAG_ID_INTENSIVE_AIRFLOW:
+            return None
+        flow = _airflow(PRESET_MODE_CODE_INTENSIVE, max_airflow, tags=device.tags)
+        return (flow, flow)
+    if mode_status == MODE_MANUAL:
+        if (
+            supply_status in _PRESET_CODE_TO_TAG_ID
+            and _PRESET_CODE_TO_TAG_ID[supply_status] == tag_id
+        ):
+            flow = _airflow(supply_status, max_airflow, tags=device.tags)
+            return (flow, flow)
+        if supply_status == PRESET_MODE_CODE_INTERVAL and tag_id == _TAG_ID_INTERVAL_AIRFLOW:
+            flow = _tag_airflow(device, _TAG_ID_INTERVAL_AIRFLOW, 30, max_airflow)
+            return (flow, flow)
+        if supply_status == PRESET_MODE_CODE_NIGHT and tag_id in (
+            _TAG_ID_NIGHT_SUPPLY_AIRFLOW,
+            _TAG_ID_NIGHT_EXTRACT_AIRFLOW,
+        ):
+            extract_flow = _tag_airflow(device, _TAG_ID_NIGHT_EXTRACT_AIRFLOW, 10, max_airflow)
+            supply_flow = _tag_airflow(device, _TAG_ID_NIGHT_SUPPLY_AIRFLOW, 10, max_airflow)
+            return (extract_flow, supply_flow)
+    if (
+        mode_status == MODE_SENSOR_CONTROL
+        and supply_status == MODE_TEMPERATURE_PROGRAM_VALUE
+        and tag_id
+        in (_TAG_ID_TEMP_PROGRAM_AIRFLOW, _TAG_ID_TEMP_PROGRAM_MIN, _TAG_ID_TEMP_PROGRAM_MAX)
+    ):
+        flow = _temperature_program_airflow(device, max_airflow)
+        return (flow, flow)
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class _ScheduleEntry:
+    day_of_week: int
+    hour: int
+    minute: int
+    mode_reg: int
+    value_1: int
+    value_2: int
+    point: ScheduleSwitchPoint
+
+    @property
+    def sort_key(self) -> tuple[int, int, int]:
+        return (self.day_of_week, self.hour, self.minute)
+
+    def payload(self, slot: int) -> tuple[int, int, int, int, int, int, int]:
+        return (
+            slot,
+            self.day_of_week,
+            self.hour,
+            self.minute,
+            self.mode_reg,
+            self.value_1,
+            self.value_2,
+        )
+
+
+def _parse_schedule_entry(
+    profile: str,
+    slot: int,
+    fields: tuple[int, int, int, int, int, int],
+) -> _ScheduleEntry | None:
+    day_of_week, hour, minute, mode_reg, value_1, value_2 = fields
+    try:
+        point = decode_schedule_registers(
+            (slot, day_of_week, hour, minute, mode_reg, value_1, value_2)
+        )
+        validate_schedule_point(point, profile=profile)
+    except MeltemModbusError:
+        return None
+    return _ScheduleEntry(
+        day_of_week=day_of_week,
+        hour=hour,
+        minute=minute,
+        mode_reg=mode_reg,
+        value_1=value_1,
+        value_2=value_2,
+        point=point,
+    )
+
+
+def _set_schedule_status(device: _Device, command: int, result: int) -> None:
+    device.registers[REGISTER_SCHEDULE_COMMAND] = command
+    device.registers[REGISTER_SCHEDULE_STATUS] = SCHEDULE_STATUS_FINISHED
+    device.registers[REGISTER_SCHEDULE_RESULT] = result
+
+
+def _set_schedule_slot_registers(
+    device: _Device, payload: tuple[int, int, int, int, int, int, int]
+) -> None:
+    for register, reg_value in zip(_SCHEDULE_SLOT_REGISTERS, payload, strict=True):
+        device.registers[register] = reg_value
 
 
 def _status(
@@ -397,6 +706,14 @@ class _Device:
     readable_extra: set[int] = field(default_factory=set)
     refused: set[int] = field(default_factory=set)
     written: set[int] = field(default_factory=set)
+    tags: dict[int, int] = field(default_factory=dict)
+    refused_tags: set[int] = field(default_factory=set)
+    tag_value_ready: bool = False
+    tag_write_status_ready: bool = False
+    tag_write_tag_id: int | None = None
+    schedule: list[_ScheduleEntry] = field(default_factory=list)
+    pre_schedule_status: dict[int, int] | None = None
+    base_staged_since_commit: bool = False
     pending: tuple[float, dict[int, int]] | None = None
     external_override: _ExternalOverride | None = None
     pre_override_airflow: tuple[int, int] | None = None
@@ -409,7 +726,9 @@ class _Device:
         )
 
     def writable(self, register: int) -> bool:
-        return self.profile is not None and (self.readable(register) or register == REGISTER_APPLY)
+        if self.profile is None or register in READ_ONLY_REGISTERS:
+            return False
+        return self.readable(register) or register in WRITE_ONLY_REGISTERS
 
 
 class MockGatewayModel:
@@ -425,6 +744,7 @@ class MockGatewayModel:
         *,
         no_units: bool = False,
         silent_units: Iterable[int] = (),
+        refused_tags: Mapping[int, Iterable[int]] | None = None,
         warmup_seconds: float = 0.0,
         settle_seconds: float = 0.0,
         intensive_status_encoding: IntensiveStatusEncoding = "3/227",
@@ -450,6 +770,8 @@ class MockGatewayModel:
         self.silent: set[int] = set()
         for address in silent_units:
             self.set_silent(address, True)
+        for address, tags in (refused_tags or {}).items():
+            self.refuse_tags(address, tags)
         # A list, as the real gateway reports its units in pairing order.
         self.paired: list[int] = [] if no_units else sorted(units)
         self._sync_node_list()
@@ -530,6 +852,23 @@ class MockGatewayModel:
     def refused(self, address: int) -> frozenset[int]:
         return frozenset(self._device(address).refused)
 
+    def refused_tags(self, address: int) -> frozenset[int]:
+        return frozenset(self._unit(address).refused_tags)
+
+    def tag_value(self, address: int, tag_id: int) -> int:
+        """Return the raw NVM value stored for ``tag_id`` on unit ``address``."""
+
+        device = self._unit(address)
+        if not _is_int(tag_id) or tag_id not in device.tags:
+            raise ValueError(f"unit {address} has no tag {tag_id!r}")
+        return device.tags[tag_id]
+
+    def schedule_points(self, address: int) -> list[ScheduleSwitchPoint]:
+        """Return the unit's current compacted weekly schedule switchpoints."""
+
+        device = self._unit(address)
+        return [replace(entry.point, slot=index) for index, entry in enumerate(device.schedule)]
+
     def readable_set_registers(self, address: int) -> frozenset[int]:
         return frozenset(self._device(address).written)
 
@@ -575,6 +914,10 @@ class MockGatewayModel:
                 details.append(f"readable set registers {_format_registers(device.written)}")
             if device.refused:
                 details.append(f"refuses {_format_registers(device.refused)}")
+            if device.refused_tags:
+                details.append(f"refused tags {_format_registers(device.refused_tags)}")
+            if device.schedule:
+                details.append(f"schedule {len(device.schedule)} points")
             lines.append(", ".join(details))
         return "\n".join(lines)
 
@@ -597,14 +940,22 @@ class MockGatewayModel:
         registers = range(register, register + count)
         if any(item in device.refused or not device.readable(item) for item in registers):
             return ILLEGAL_DATA_ADDRESS
-        if device.profile is not None:
-            if any(item in SET_REGISTERS and item not in device.written for item in registers):
-                return ACKNOWLEDGE
-            if self.warmup_remaining > 0 and any(
-                in_ranges(item, WARMUP_ACKNOWLEDGE_RANGES) for item in registers
-            ):
-                return ACKNOWLEDGE
+        if device.profile is not None and (ack := self._unit_read_acknowledge(device, registers)):
+            return ack
         return [device.registers.get(item, 0) for item in registers]
+
+    def _unit_read_acknowledge(self, device: _Device, registers: range) -> int | None:
+        if any(item in SET_REGISTERS and item not in device.written for item in registers):
+            return ACKNOWLEDGE
+        if not device.tag_value_ready and any(item in _TAG_VALUE_REGISTERS for item in registers):
+            return ACKNOWLEDGE
+        if not device.tag_write_status_ready and REGISTER_TAG_WRITE_STATUS in registers:
+            return ACKNOWLEDGE
+        if self.warmup_remaining > 0 and any(
+            in_ranges(item, WARMUP_ACKNOWLEDGE_RANGES) for item in registers
+        ):
+            return ACKNOWLEDGE
+        return None
 
     def write(self, address: int, register: int, value: int) -> int | None:
         """Apply a single-register write; return an exception code on refusal."""
@@ -615,13 +966,28 @@ class MockGatewayModel:
         if register in device.refused or not device.writable(register):
             return ILLEGAL_DATA_ADDRESS
         self._settle(device)
-        device.registers[register] = value
-        if register in SET_REGISTERS:
-            device.written.add(register)
+        if error := self._apply_unit_write(device, register, value):
+            return error
         self.writes += 1
         self.write_history.append((address, register, value))
         if register == REGISTER_APPLY and value == 0:
             self._commit(device)
+        return None
+
+    def _apply_unit_write(self, device: _Device, register: int, value: int) -> int | None:
+        if register == REGISTER_TAG_READ_SELECTOR:
+            return self._handle_tag_read_select(device, value)
+        if register == REGISTER_TAG_WRITE_VALUE_HIGH:
+            return self._handle_tag_write_commit(device, value)
+        if register == REGISTER_SCHEDULE_COMMAND:
+            return self._handle_schedule_command(device, value)
+        device.registers[register] = value
+        if register == REGISTER_TAG_WRITE_ID:
+            device.tag_write_tag_id = value
+        if register in SET_REGISTERS:
+            device.written.add(register)
+        if register in _BASE_MODE_SET_REGISTERS:
+            device.base_staged_since_commit = True
         return None
 
     # -- Runtime changes --------------------------------------------------
@@ -681,6 +1047,36 @@ class MockGatewayModel:
         else:
             device.refused.difference_update(range(first, last + 1))
 
+    def refuse_tags(self, address: int, tag_ids: Iterable[int], refused: bool = True) -> None:
+        """Mark or unmark device-setting tags as unsupported (0x02) on one unit."""
+
+        device = self._unit(address)
+        validated: list[int] = []
+        for tag_id in tag_ids:
+            if not _is_u16(tag_id):
+                raise ValueError(f"tag IDs must be between 0 and 65535, got {tag_id!r}")
+            validated.append(tag_id)
+        if refused:
+            device.refused_tags.update(validated)
+        else:
+            device.refused_tags.difference_update(validated)
+
+    def set_tag(self, address: int, tag_id: int, raw_value: int) -> None:
+        """Directly set one profile-supported raw NVM tag value on unit ``address``."""
+
+        device = self._unit(address)
+        assert device.profile is not None
+        spec = DEVICE_SETTINGS_BY_TAG_ID.get(tag_id) if _is_int(tag_id) else None
+        if spec is None or device.profile not in spec.profiles:
+            raise ValueError(f"tag {tag_id!r} is not supported on profile {device.profile!r}")
+        min_raw = round(spec.write_min * spec.scale)
+        max_raw = round(spec.write_max * spec.scale)
+        if not _is_int(raw_value) or not min_raw <= raw_value <= max_raw:
+            raise ValueError(f"raw value for tag {tag_id} must be between {min_raw} and {max_raw}")
+        self._settle(device)
+        device.tags[tag_id] = raw_value
+        self._refresh_active_tag_airflow(device, tag_id)
+
     def set_flag(self, address: int, flag: str, active: bool) -> None:
         register = STATUS_FLAGS.get(flag)
         if register is None:
@@ -704,7 +1100,7 @@ class MockGatewayModel:
                 # 3/227/0 and set-side 41120..41121 = 0/0, 41123..41124 = 3/227
                 # (MELTEM.md, 2026-11-03 and 2026-12-29 live captures).
                 is_intensive = True
-                airflow = _airflow(PRESET_MODE_CODE_INTENSIVE, max_airflow)
+                airflow = _airflow(PRESET_MODE_CODE_INTENSIVE, max_airflow, tags=device.tags)
                 device.registers.update(
                     {
                         REGISTER_MODE: 0,
@@ -730,14 +1126,20 @@ class MockGatewayModel:
                     override=(MODE_MANUAL, PRESET_MODE_CODE_INTENSIVE, 0),
                 )
             elif supply == "interval":
-                updates = _status(MODE_MANUAL, PRESET_MODE_CODE_INTERVAL, 0, 30, 30)
+                flow = _tag_airflow(device, _TAG_ID_INTERVAL_AIRFLOW, 30, max_airflow)
+                updates = _status(MODE_MANUAL, PRESET_MODE_CODE_INTERVAL, 0, flow, flow)
             elif supply == "temperature_program":
-                updates = _status(MODE_SENSOR_CONTROL, MODE_TEMPERATURE_PROGRAM_VALUE, 0, 0, 0)
+                flow = _temperature_program_airflow(device, max_airflow)
+                updates = _status(
+                    MODE_SENSOR_CONTROL, MODE_TEMPERATURE_PROGRAM_VALUE, 0, flow, flow
+                )
             elif supply == "night_ventilation":
-                updates = _status(MODE_MANUAL, PRESET_MODE_CODE_NIGHT, 0, 10, 10)
+                supply_flow = _tag_airflow(device, _TAG_ID_NIGHT_SUPPLY_AIRFLOW, 10, max_airflow)
+                extract_flow = _tag_airflow(device, _TAG_ID_NIGHT_EXTRACT_AIRFLOW, 10, max_airflow)
+                updates = _status(MODE_MANUAL, PRESET_MODE_CODE_NIGHT, 0, extract_flow, supply_flow)
             else:
                 code = QUICK_MODE_CODES[supply]
-                airflow = _airflow(code, max_airflow)
+                airflow = _airflow(code, max_airflow, tags=device.tags)
                 updates = _status(MODE_MANUAL, code, code, airflow, airflow)
         else:
             supply_airflow = self._parse_airflow(supply, max_airflow)
@@ -855,6 +1257,10 @@ class MockGatewayModel:
         for device in self._devices.values():
             self._settle(device, force=True)
             device.written.clear()
+            device.tag_value_ready = False
+            device.tag_write_status_ready = False
+            device.tag_write_tag_id = None
+            device.base_staged_since_commit = False
 
     def start_warmup(self, seconds: float) -> None:
         _validate_seconds(seconds, "the warm-up must be non-negative")
@@ -924,10 +1330,12 @@ class MockGatewayModel:
     # -- Internals --------------------------------------------------------
 
     def _new_unit(self, address: int, profile: str) -> _Device:
+        validated = validate_profile(profile)
         return _Device(
-            validate_profile(profile),
-            unit_registers(profile, 0xA000 + address),
+            validated,
+            unit_registers(validated, 0xA000 + address),
             UNIT_READABLE_RANGES,
+            tags=unit_default_tags(validated),
         )
 
     def _device(self, address: int) -> _Device:
@@ -988,7 +1396,236 @@ class MockGatewayModel:
         utc = int(self._wall_clock()) + self.clock_offset
         registers.update(word_swapped_u32(REGISTER_GATEWAY_UTC_CLOCK, utc & 0xFFFFFFFF))
 
+    def _handle_tag_read_select(self, device: _Device, tag_id: int) -> int | None:
+        assert device.profile is not None
+        spec = DEVICE_SETTINGS_BY_TAG_ID.get(tag_id)
+        if (
+            spec is None
+            or device.profile not in spec.profiles
+            or tag_id in device.refused_tags
+            or tag_id not in device.tags
+        ):
+            return ILLEGAL_DATA_ADDRESS
+        raw = device.tags[tag_id]
+        device.registers[REGISTER_TAG_READ_SELECTOR] = tag_id
+        device.registers[REGISTER_TAG_VALUE_LOW] = raw & 0xFFFF
+        device.registers[REGISTER_TAG_VALUE_HIGH] = (raw >> 16) & 0xFFFF
+        device.tag_value_ready = True
+        return None
+
+    def _handle_tag_write_commit(self, device: _Device, value_high: int) -> int | None:
+        assert device.profile is not None
+        tag_id = device.tag_write_tag_id
+        spec = DEVICE_SETTINGS_BY_TAG_ID.get(tag_id) if tag_id is not None else None
+        if (
+            tag_id is None
+            or spec is None
+            or device.profile not in spec.profiles
+            or tag_id in device.refused_tags
+        ):
+            return ILLEGAL_DATA_ADDRESS
+        subindex = device.registers.get(REGISTER_TAG_WRITE_SUBINDEX, 0)
+        low = device.registers.get(REGISTER_TAG_WRITE_VALUE_LOW, 0)
+        raw = low | (value_high << 16)
+        min_raw = round(spec.write_min * spec.scale)
+        max_raw = round(spec.write_max * spec.scale)
+        if subindex != 0 or not min_raw <= raw <= max_raw:
+            return ILLEGAL_DATA_VALUE
+        device.registers[REGISTER_TAG_WRITE_VALUE_HIGH] = value_high
+        device.tags[tag_id] = raw
+        device.registers[REGISTER_TAG_WRITE_STATUS] = TAG_WRITE_STATUS_SUCCESS
+        device.tag_write_status_ready = True
+        self._refresh_active_tag_airflow(device, tag_id)
+        return None
+
+    def _refresh_active_tag_airflow(self, device: _Device, tag_id: int) -> None:
+        if device.external_override is not None:
+            return
+        pending_regs = device.pending[1] if device.pending is not None else {}
+        mode_status = pending_regs.get(
+            REGISTER_MODE_STATUS, device.registers.get(REGISTER_MODE_STATUS, 0)
+        )
+        supply_status = pending_regs.get(
+            REGISTER_SUPPLY_MODE_STATUS, device.registers.get(REGISTER_SUPPLY_MODE_STATUS, 0)
+        )
+        override_mode = pending_regs.get(
+            REGISTER_OVERRIDE_MODE_STATUS, device.registers.get(REGISTER_OVERRIDE_MODE_STATUS, 0)
+        )
+        override_supply = pending_regs.get(
+            REGISTER_OVERRIDE_SUPPLY_MODE_STATUS,
+            device.registers.get(REGISTER_OVERRIDE_SUPPLY_MODE_STATUS, 0),
+        )
+        flows = _active_mode_airflow(
+            device, mode_status, supply_status, override_mode, override_supply, tag_id
+        )
+        if flows is None:
+            return
+        flow_updates = {
+            REGISTER_EXTRACT_AIR_FLOW: flows[0],
+            REGISTER_SUPPLY_AIR_FLOW: flows[1],
+        }
+        if self.settle_seconds:
+            merged = {**pending_regs, **flow_updates}
+            device.pending = (self._clock() + self.settle_seconds, merged)
+        else:
+            device.registers.update(flow_updates)
+
+    def _handle_schedule_command(self, device: _Device, command: int) -> int | None:
+        assert device.profile is not None
+        if command not in _SCHEDULE_COMMANDS:
+            return ILLEGAL_DATA_VALUE
+        if command == SCHEDULE_COMMAND_DELETE_ALL:
+            device.schedule.clear()
+            _set_schedule_status(device, command, SCHEDULE_RESULT_OK)
+            return None
+        if command == SCHEDULE_COMMAND_ADD:
+            return self._schedule_add(device)
+        slot = device.registers.get(REGISTER_SCHEDULE_SLOT, 0)
+        if not 0 <= slot < SCHEDULE_MAX_SLOTS:
+            return ILLEGAL_DATA_VALUE
+        if command == SCHEDULE_COMMAND_READ:
+            self._schedule_read(device, slot)
+        elif command == SCHEDULE_COMMAND_EDIT:
+            self._schedule_edit(device, slot)
+        else:
+            self._schedule_delete(device, slot)
+        return None
+
+    @staticmethod
+    def _schedule_read(device: _Device, slot: int) -> None:
+        if slot >= len(device.schedule):
+            _set_schedule_status(device, SCHEDULE_COMMAND_READ, SCHEDULE_RESULT_EMPTY)
+            _set_schedule_slot_registers(device, (slot, 0, 0, 0, 0, 0, 0))
+            return
+        _set_schedule_status(device, SCHEDULE_COMMAND_READ, SCHEDULE_RESULT_OK)
+        _set_schedule_slot_registers(device, device.schedule[slot].payload(slot))
+
+    @staticmethod
+    def _schedule_fields(device: _Device) -> tuple[int, int, int, int, int, int]:
+        registers = device.registers
+        return (
+            registers.get(REGISTER_SCHEDULE_WEEKDAY, 0),
+            registers.get(REGISTER_SCHEDULE_HOUR, 0),
+            registers.get(REGISTER_SCHEDULE_MINUTE, 0),
+            registers.get(REGISTER_SCHEDULE_MODE, 0),
+            registers.get(REGISTER_SCHEDULE_VALUE_1, 0),
+            registers.get(REGISTER_SCHEDULE_VALUE_2, 0),
+        )
+
+    def _schedule_add(self, device: _Device) -> int | None:
+        assert device.profile is not None
+        entry = _parse_schedule_entry(device.profile, 0, self._schedule_fields(device))
+        if (
+            entry is None
+            or len(device.schedule) >= SCHEDULE_MAX_SLOTS
+            or any(existing.sort_key == entry.sort_key for existing in device.schedule)
+            or sum(1 for existing in device.schedule if existing.day_of_week == entry.day_of_week)
+            >= SCHEDULE_MAX_PER_DAY
+        ):
+            _set_schedule_status(device, SCHEDULE_COMMAND_ADD, SCHEDULE_RESULT_EMPTY)
+            return None
+        device.schedule.append(entry)
+        device.schedule.sort(key=lambda item: item.sort_key)
+        _set_schedule_status(device, SCHEDULE_COMMAND_ADD, SCHEDULE_RESULT_OK)
+        return None
+
+    def _schedule_edit(self, device: _Device, slot: int) -> None:
+        assert device.profile is not None
+        if slot >= len(device.schedule):
+            _set_schedule_status(device, SCHEDULE_COMMAND_EDIT, SCHEDULE_RESULT_EMPTY)
+            return
+        entry = _parse_schedule_entry(device.profile, slot, self._schedule_fields(device))
+        others = [existing for index, existing in enumerate(device.schedule) if index != slot]
+        if (
+            entry is None
+            or any(existing.sort_key == entry.sort_key for existing in others)
+            or sum(1 for existing in others if existing.day_of_week == entry.day_of_week)
+            >= SCHEDULE_MAX_PER_DAY
+        ):
+            _set_schedule_status(device, SCHEDULE_COMMAND_EDIT, SCHEDULE_RESULT_EMPTY)
+            return
+        device.schedule[slot] = entry
+        _set_schedule_status(device, SCHEDULE_COMMAND_EDIT, SCHEDULE_RESULT_OK)
+
+    @staticmethod
+    def _schedule_delete(device: _Device, slot: int) -> None:
+        if slot >= len(device.schedule):
+            _set_schedule_status(device, SCHEDULE_COMMAND_DELETE, SCHEDULE_RESULT_EMPTY)
+            return
+        del device.schedule[slot]
+        _set_schedule_status(device, SCHEDULE_COMMAND_DELETE, SCHEDULE_RESULT_OK)
+
+    def _active_schedule_entry(self, device: _Device) -> _ScheduleEntry | None:
+        if not device.schedule:
+            return None
+        utc = int(self._wall_clock()) + self.clock_offset
+        now = datetime.fromtimestamp(utc, tz=UTC)
+        now_key = (now.weekday(), now.hour, now.minute)
+        elapsed = [entry for entry in device.schedule if entry.sort_key <= now_key]
+        return elapsed[-1] if elapsed else device.schedule[-1]
+
+    @staticmethod
+    def _schedule_entry_updates(device: _Device, entry: _ScheduleEntry) -> dict[int, int]:
+        assert device.profile is not None
+        max_airflow = profile_max_airflow(device.profile)
+        mode_reg, value_1, value_2 = entry.mode_reg, entry.value_1, entry.value_2
+        if mode_reg == MODE_OFF:
+            return _status(MODE_OFF, 0, 0, 0, 0)
+        if mode_reg == MODE_SENSOR_CONTROL:
+            status = value_1 | SENSOR_STATUS_BIT
+            return _status(MODE_SENSOR_CONTROL, status, status, None, None)
+        if mode_reg == MODE_UNBALANCED:
+            return _status(
+                MODE_UNBALANCED,
+                value_1,
+                value_2,
+                _airflow(value_2, max_airflow, quick_modes=False),
+                _airflow(value_1, max_airflow, quick_modes=False),
+            )
+        if value_1 in _PRESET_CODE_TO_TAG_ID:
+            flow = _airflow(value_1, max_airflow, tags=device.tags)
+        else:
+            flow = _airflow(value_1, max_airflow, quick_modes=False)
+        return _status(MODE_MANUAL, value_1, 0, flow, flow)
+
+    @staticmethod
+    def _capture_status_snapshot(device: _Device) -> dict[int, int]:
+        pending_regs = device.pending[1] if device.pending is not None else {}
+        return {
+            register: pending_regs.get(register, device.registers.get(register, 0))
+            for register in _STATUS_SNAPSHOT_REGISTERS
+        }
+
+    def _scheduler_commit_updates(
+        self, device: _Device, *, scheduler_cmd: int, base_staged: bool
+    ) -> dict[int, int] | None:
+        if scheduler_cmd == SCHEDULER_COMMAND_ENABLE:
+            if device.pre_schedule_status is None:
+                device.pre_schedule_status = self._capture_status_snapshot(device)
+            entry = self._active_schedule_entry(device)
+            updates = (
+                self._schedule_entry_updates(device, entry)
+                if entry is not None
+                else self._capture_status_snapshot(device)
+            )
+            updates[REGISTER_SCHEDULER_STATE] = _SCHEDULER_STATE_ACTIVE
+            return updates
+        if scheduler_cmd == SCHEDULER_COMMAND_DISABLE:
+            if base_staged:
+                updates = self._base_mode_updates(device)
+            elif device.pre_schedule_status is not None:
+                updates = dict(device.pre_schedule_status)
+            else:
+                updates = {}
+            device.pre_schedule_status = None
+            updates[REGISTER_SCHEDULER_STATE] = _SCHEDULER_STATE_INACTIVE
+            return updates
+        return None
+
     def _commit(self, device: _Device) -> None:
+        base_staged = device.base_staged_since_commit
+        device.base_staged_since_commit = False
+        scheduler_cmd = device.registers.get(REGISTER_SCHEDULER_COMMAND, 0)
         # On real hardware (2026-12-29 live captures), zeroing 41123/41124 + APPLY
         # fails to exit an active intensive override whenever 41120 is unwritten
         # (cold gateway session) or holds 0 (after an app-started BOOST).
@@ -1008,9 +1645,10 @@ class MockGatewayModel:
             and device.external_override is None
             and not self._intensive_latched(device)
             and not base_mode_valid
+            and scheduler_cmd not in (SCHEDULER_COMMAND_ENABLE, SCHEDULER_COMMAND_DISABLE)
         ):
             return
-        updates = self._mode_updates(device)
+        updates = self._commit_updates(device, scheduler_cmd=scheduler_cmd, base_staged=base_staged)
         if device.external_override is None:
             if self._intensive_latched(device):
                 self._capture_pre_override_airflow(device)
@@ -1021,6 +1659,28 @@ class MockGatewayModel:
         else:
             device.pending = None
             device.registers.update(updates)
+
+    def _commit_updates(
+        self, device: _Device, *, scheduler_cmd: int, base_staged: bool
+    ) -> dict[int, int]:
+        if device.external_override is not None:
+            return _external_override_updates(device.external_override)
+        if self._intensive_latched(device):
+            return self._mode_updates(device)
+        if (
+            sched_updates := self._scheduler_commit_updates(
+                device, scheduler_cmd=scheduler_cmd, base_staged=base_staged
+            )
+        ) is not None:
+            return sched_updates
+        updates = self._base_mode_updates(device)
+        pending_regs = device.pending[1] if device.pending is not None else {}
+        current_sched = pending_regs.get(
+            REGISTER_SCHEDULER_STATE, device.registers.get(REGISTER_SCHEDULER_STATE, 0)
+        )
+        if current_sched == _SCHEDULER_STATE_ACTIVE:
+            updates[REGISTER_SCHEDULER_STATE] = _SCHEDULER_STATE_OVERRIDE
+        return updates
 
     def _settle(self, device: _Device, *, force: bool = False) -> None:
         if device.pending is not None and (force or self._clock() >= device.pending[0]):
@@ -1052,8 +1712,6 @@ class MockGatewayModel:
 
     def _mode_updates(self, device: _Device) -> dict[int, int]:
         assert device.profile is not None
-        if device.external_override is not None:
-            return _external_override_updates(device.external_override)
         max_airflow = profile_max_airflow(device.profile)
         # Intensive stays active while the shadow registers still hold 3/227,
         # even when the base registers switch the unit off (MELTEM.md, W-8).
@@ -1061,7 +1719,7 @@ class MockGatewayModel:
         # ``app_change``) lets tests exercise both intensive status encodings in
         # ``mode_codec``.
         if self._intensive_latched(device):
-            airflow = _airflow(PRESET_MODE_CODE_INTENSIVE, max_airflow)
+            airflow = _airflow(PRESET_MODE_CODE_INTENSIVE, max_airflow, tags=device.tags)
             if self._intensive_status_encoding == "0/0":
                 return _status(
                     0,
@@ -1090,7 +1748,8 @@ class MockGatewayModel:
         max_airflow = profile_max_airflow(device.profile)
         if mode == MODE_SENSOR_CONTROL:
             if level == MODE_TEMPERATURE_PROGRAM_VALUE:
-                return _status(mode, level, 0, 0, 0)
+                flow = _temperature_program_airflow(device, max_airflow)
+                return _status(mode, level, 0, flow, flow)
             status = level | SENSOR_STATUS_BIT
             return _status(mode, status, status, None, None)
         if mode == MODE_OFF:
@@ -1105,10 +1764,13 @@ class MockGatewayModel:
                 _airflow(level, max_airflow, quick_modes=False),
             )
         if level == PRESET_MODE_CODE_INTERVAL:
-            return _status(mode, level, 0, 30, 30)
+            flow = _tag_airflow(device, _TAG_ID_INTERVAL_AIRFLOW, 30, max_airflow)
+            return _status(mode, level, 0, flow, flow)
         if level == PRESET_MODE_CODE_NIGHT:
-            return _status(mode, level, 0, 10, 10)
-        airflow = _airflow(level, max_airflow)
+            supply_flow = _tag_airflow(device, _TAG_ID_NIGHT_SUPPLY_AIRFLOW, 10, max_airflow)
+            extract_flow = _tag_airflow(device, _TAG_ID_NIGHT_EXTRACT_AIRFLOW, 10, max_airflow)
+            return _status(mode, level, 0, extract_flow, supply_flow)
+        airflow = _airflow(level, max_airflow, tags=device.tags)
         return _status(mode, level, level, airflow, airflow)
 
     def _apply_values(self, address: int, values: object) -> None:
@@ -1125,11 +1787,15 @@ class MockGatewayModel:
         device = self._device(address)
         for register, value in parsed:
             if value is None:
-                # Unreadable set registers in a capture mean "not written yet",
-                # which the set-register model already covers.
+                # Unreadable set, write-only, and cold-0x05 tag registers in a
+                # capture mean "not written/selected yet", not permanently refused.
                 if not (
                     device.profile is not None
-                    and (register in SET_REGISTERS or register == REGISTER_APPLY)
+                    and (
+                        register in SET_REGISTERS
+                        or register in WRITE_ONLY_REGISTERS
+                        or register in COLD_TAG_REGISTERS
+                    )
                 ):
                     device.refused.add(register)
                 continue
