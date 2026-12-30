@@ -2373,6 +2373,7 @@ all six slaves every 30 s (slaves `3..7` served as a live control group):
 **Decision (implemented):** **Candidate B + C** are implemented via a single
 2-register `RfStatus` block (`40100..40101`, polled once per 60 s in the
 `status` job with zero extra requests over `40101` alone):
+
 - `40101 = 1` (`rf_comm_status = True`, exact 30-minute firmware threshold)
   marks the unit unavailable, logs once on transition and once on recovery,
   stretches flow polling to `SILENT_ROOM_POLL_SECONDS`, and keeps
