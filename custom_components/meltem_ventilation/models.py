@@ -285,6 +285,10 @@ class RoomRuntime:
     # them. The unit keeps them after the override runs out, and nothing is
     # known about them after a restart, so it starts as set.
     intensive_registers_set: bool = True
+    # Whether register 41126 may still hold a sticky scheduler command latch:
+    # set whenever write_time_program sends 41126 = 1 or 3, cleared once a
+    # normal non-schedule mode commit zeroes 41126 = 0 alongside 41132 = 0.
+    scheduler_register_set: bool = False
 
 
 @dataclass(slots=True, frozen=True)

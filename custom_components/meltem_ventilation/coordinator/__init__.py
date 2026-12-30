@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time as time
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from types import MappingProxyType
 from typing import Any, NoReturn
@@ -45,6 +45,7 @@ from ..const import (
     LevelWriteFallback,
 )
 from ..cumulative_diagnostics import CumulativeDiagnostics
+from ..device_config_store import DeviceConfigStore
 from ..filter_maintenance import FilterCheckConfig, FilterMaintenanceStore
 from ..frontend.subscriptions import (
     FRONTEND_TOPIC_DIAGNOSTICS,
@@ -61,6 +62,7 @@ from ..modbus_helpers import MeltemConnectionError, MeltemModbusError
 from ..models import (
     EMPTY_ROOM_STATE,
     CoordinatorClient,
+    DeviceSettingValue,
     MeltemIntegrationConfigEntry,
     ReadHealth,
     RefreshPlan,
@@ -69,6 +71,7 @@ from ..models import (
     RoomReadError,
     RoomRuntime,
     RoomState,
+    ScheduleSwitchPoint,
     UnitProbeResult,
     WriteStatus,
 )
@@ -105,6 +108,11 @@ from ._types import (
 from ._types import (
     _SharedTimerListeners as _SharedTimerListeners,
 )
+from .device_config import (
+    CopyDeviceSettingsUnitResult,
+    CopyScheduleUnitResult,
+    DeviceConfigManager,
+)
 from .optional_entities import (
     _clear_optional_entity_field as _clear_optional_entity_field,
 )
@@ -134,11 +142,13 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         max_requests_per_second: float,
         cumulative_diagnostics: CumulativeDiagnostics | None = None,
         filter_maintenance: FilterMaintenanceStore | None = None,
+        device_config_store: DeviceConfigStore | None = None,
     ) -> None:
         self.client = client
         self.rooms = rooms
         self.cumulative_diagnostics = cumulative_diagnostics
         self.filter_maintenance = filter_maintenance
+        self.device_config_store = device_config_store
         self._entry = config_entry
         self._entry_id = config_entry.entry_id
         self._rooms_by_key = {room.key: room for room in rooms}
@@ -195,6 +205,9 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             self._optional_reads.room_reads
         )
 
+        self._device_config = DeviceConfigManager(self, device_config_store)
+        self.device_config = self._device_config
+
         self._writes = WriteController(
             hass,
             gateway_lock=self._gateway_lock,
@@ -212,6 +225,11 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             reschedule_readback=self._reschedule_readback_job,
             on_issue=self._record_write_issue,
             sleep=self._async_sleep,
+            device_setting_value=self._device_config.device_setting_value,
+            read_device_setting_now=self._device_config.async_read_device_setting_now,
+            on_device_setting_written=self._device_config.async_record_written_tag,
+            on_device_setting_unsupported=self._device_config.mark_tag_unsupported,
+            probe_schedule_non_empty=self._device_config.async_probe_schedule_non_empty,
         )
         self.write_confirmations = self._writes.confirmations
 
@@ -596,6 +614,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
             await self.self_test.async_shutdown()
         finally:
             self._polling_stopped = True
+        await self._device_config.async_shutdown()
         if self._cancel_entity_registry_listener is not None:
             self._cancel_entity_registry_listener()
             self._cancel_entity_registry_listener = None
@@ -617,14 +636,21 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         filter_maintenance = self.filter_maintenance
         if filter_maintenance is not None:
             filter_maintenance.close()
+        device_config_store = self.device_config_store
+        if device_config_store is not None:
+            device_config_store.close()
         # Repair issues stay: deleting them would forget that the user ignored them.
         await super().async_shutdown()
         try:
-            if diagnostics is not None:
-                await diagnostics.async_flush()
+            try:
+                if diagnostics is not None:
+                    await diagnostics.async_flush()
+            finally:
+                if filter_maintenance is not None:
+                    await filter_maintenance.async_flush()
         finally:
-            if filter_maintenance is not None:
-                await filter_maintenance.async_flush()
+            if device_config_store is not None:
+                await device_config_store.async_flush()
 
     async def async_reset_cumulative_diagnostics(self) -> None:
         """Clear persisted cumulative diagnostics and start a new counter period."""
@@ -751,6 +777,10 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         """Return the pending intensive override while the gateway confirms it."""
         return self._writes.optimistic_intensive(room_key)
 
+    def optimistic_time_program(self, room_key: str) -> bool | None:
+        """Return the pending weekly-schedule toggle while the gateway confirms it."""
+        return self._writes.optimistic_time_program(room_key)
+
     def effective_levels(self, room_key: str) -> LevelPair:
         """Return the supply/extract targets a fan entity should act on."""
         return self._writes.resolve_levels(room_key)[0]
@@ -818,6 +848,123 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
     ) -> None:
         """Write one external-input setting and read back its stored value."""
         await self._writes.async_set_external_input_setting(room_key, setting_key, value)
+
+    async def async_set_time_program(self, room_key: str, enabled: bool) -> None:
+        """Enable or disable the weekly time program for one room."""
+        await self._writes.async_set_time_program(room_key, enabled)
+
+    async def async_set_device_setting(
+        self, room_key: str, setting_key: str, value: DeviceSettingValue
+    ) -> DeviceSettingValue:
+        """Write, verify, and cache one persistent device setting tag."""
+        return await self._writes.async_set_device_setting(room_key, setting_key, value)
+
+    async def async_set_unit_settings(
+        self, room_key: str, settings: Mapping[str, DeviceSettingValue]
+    ) -> dict[str, DeviceSettingValue]:
+        """Validate and write a mixed batch of device, control, and external-input settings."""
+        return await self._writes.async_set_unit_settings(room_key, settings)
+
+    # --- Persistent device-setting cache, 2-tier sync & weekly schedule CRUD ---
+
+    def device_setting_value(self, room_key: str, key: str) -> DeviceSettingValue | None:
+        """Return one cached device setting value for ``room_key``, if synced and supported."""
+        return self._device_config.device_setting_value(room_key, key)
+
+    def device_setting_synced_at(self, room_key: str, key: str) -> str | None:
+        """Return the UTC ISO-8601 sync timestamp for one cached device setting."""
+        return self._device_config.device_setting_synced_at(room_key, key)
+
+    def device_setting_unsupported(self, room_key: str, key: str) -> bool:
+        """Return whether ``room_key`` permanently rejected ``key``."""
+        return self._device_config.device_setting_unsupported(room_key, key)
+
+    def room_schedule(self, room_key: str) -> list[ScheduleSwitchPoint]:
+        """Return a detached copy of ``room_key``'s cached weekly schedule."""
+        return self._device_config.room_schedule(room_key)
+
+    def room_schedule_synced_at(self, room_key: str) -> str | None:
+        """Return the UTC ISO-8601 sync timestamp of ``room_key``'s cached schedule."""
+        return self._device_config.room_schedule_synced_at(room_key)
+
+    def device_config_diagnostics(self, room_key: str | None = None) -> dict[str, object]:
+        """Return a JSON-safe, redacted diagnostics summary for device-config state."""
+        return self._device_config.diagnostics(room_key)
+
+    async def async_read_device_setting_now(self, room_key: str, key: str) -> DeviceSettingValue:
+        """Read one device setting on demand under the shared gateway lock."""
+        return await self._device_config.async_read_device_setting_now(room_key, key)
+
+    async def async_sync_device_settings(
+        self, unit: str | None = None, *, include_schedule: bool = True
+    ) -> dict[str, object]:
+        """Queue and run a paced sync of device settings and optional schedules."""
+        return await self._device_config.async_sync_device_settings(
+            unit=unit, include_schedule=include_schedule
+        )
+
+    async def async_refresh_schedule(self, room_key: str) -> list[ScheduleSwitchPoint]:
+        """Read one room's weekly schedule from the device and update the cache."""
+        return await self._device_config.async_refresh_schedule(room_key)
+
+    async def async_probe_schedule_non_empty(self, room_key: str) -> bool:
+        """Return whether ``room_key`` has at least one schedule switchpoint."""
+        return await self._device_config.async_probe_schedule_non_empty(room_key)
+
+    async def async_add_schedule_points(
+        self, room_key: str, points: Sequence[ScheduleSwitchPoint]
+    ) -> list[ScheduleSwitchPoint]:
+        """Atomically validate and add one or more weekly schedule switchpoints."""
+        return await self._device_config.async_add_schedule_points(room_key, points)
+
+    async def async_edit_schedule_point(
+        self,
+        room_key: str,
+        slot: int,
+        point: ScheduleSwitchPoint,
+        *,
+        expected_timestamp: tuple[int, int, int] | None = None,
+    ) -> list[ScheduleSwitchPoint]:
+        """Validate and edit one weekly schedule switchpoint."""
+        return await self._device_config.async_edit_schedule_point(
+            room_key, slot, point, expected_timestamp=expected_timestamp
+        )
+
+    async def async_delete_schedule_point(
+        self,
+        room_key: str,
+        slot: int,
+        *,
+        expected_timestamp: tuple[int, int, int] | None = None,
+    ) -> list[ScheduleSwitchPoint]:
+        """Delete one weekly schedule switchpoint, auto-disarming if it was the last."""
+        return await self._device_config.async_delete_schedule_point(
+            room_key, slot, expected_timestamp=expected_timestamp
+        )
+
+    async def async_clear_schedule(self, room_key: str) -> list[ScheduleSwitchPoint]:
+        """Auto-disarm if active and clear all weekly schedule switchpoints."""
+        return await self._device_config.async_clear_schedule(room_key)
+
+    async def async_copy_device_settings(
+        self,
+        source_room_key: str,
+        target_room_keys: Sequence[str],
+        *,
+        setting_keys: Sequence[str] | None = None,
+    ) -> list[CopyDeviceSettingsUnitResult]:
+        """Copy device settings from one room to target rooms safely."""
+        return await self._device_config.async_copy_device_settings(
+            source_room_key, target_room_keys, setting_keys=setting_keys
+        )
+
+    async def async_copy_schedule(
+        self,
+        source_room_key: str,
+        target_room_keys: Sequence[str],
+    ) -> list[CopyScheduleUnitResult]:
+        """Copy weekly schedule from one room to target rooms safely."""
+        return await self._device_config.async_copy_schedule(source_room_key, target_room_keys)
 
     def _reschedule_readback_job(self, room_key: str, refresh_plan: RefreshPlan) -> None:
         """Run a skipped readback's poll job once the unit's read pause ends."""

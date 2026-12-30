@@ -67,21 +67,56 @@ async def async_update_data(coordinator: MeltemDataUpdateCoordinator) -> dict[st
         coordinator._pending_gateway_diagnostics_push = False
         now = time.monotonic()
         job, startup = coordinator._scheduler.select_job(now, has_data=bool(coordinator.safe_data))
+        if (
+            job is not None
+            and not startup
+            and coordinator._device_config.should_preempt_for_fairness(
+                now, tick_seconds=coordinator._scheduler.tick_seconds
+            )
+        ):
+            optional = await coordinator._async_read_optional_gateway_values_due()
+            if optional == EMPTY_OPTIONAL_READ_RESULT:
+                updated_room = await coordinator._device_config.async_run_background_step(now)
+                coordinator._schedule_next_tick()
+                coordinator._limit_next_update_to(
+                    (updated_room,) if updated_room is not None else ()
+                )
+                return coordinator.safe_data
+            coordinator._schedule_next_tick()
+            coordinator._pending_gateway_diagnostics_push = optional.gateway_updated
+            coordinator._limit_next_update_to(optional.room_keys)
+            return coordinator.safe_data
+
         if job is None:
             optional = (
                 EMPTY_OPTIONAL_READ_RESULT
                 if coordinator._scheduler.backoff_seconds is not None
                 else await coordinator._async_read_optional_gateway_values_due()
             )
+            device_config_room: str | None = None
+            if (
+                optional == EMPTY_OPTIONAL_READ_RESULT
+                and coordinator._device_config.can_run_background_step(now)
+            ):
+                device_config_room = await coordinator._device_config.async_run_background_step(now)
             coordinator._schedule_next_tick()
             if coordinator._startup_states:
                 coordinator._fail_startup_update(coordinator._last_job_error, preserve_delay=True)
             coordinator._pending_gateway_diagnostics_push = optional.gateway_updated
-            coordinator._limit_next_update_to(optional.room_keys)
+            updated_rooms = (
+                optional.room_keys | {device_config_room}
+                if device_config_room is not None
+                else optional.room_keys
+            )
+            coordinator._limit_next_update_to(updated_rooms)
             return coordinator.safe_data
 
         # Move the job forward before running it so a failing read
         # cannot get stuck at the front of the queue forever.
+        if startup:
+            coordinator._device_config.note_startup_active()
+        else:
+            coordinator._device_config.note_regular_job_run(now)
         was_silent = coordinator._room_silent(job.room_key)
         previous_read_started = coordinator._scheduler.start_job(job, now, room_silent=was_silent)
         coordinator._last_job_error = None
@@ -143,8 +178,9 @@ async def async_update_data(coordinator: MeltemDataUpdateCoordinator) -> dict[st
 def schedule_next_tick(coordinator: MeltemDataUpdateCoordinator) -> None:
     """Sleep until the next job is due instead of waking up on every tick."""
     delay = coordinator._scheduler.next_tick_delay(
-        lambda seconds, tick: coordinator._optional_reads.next_due_seconds(
-            seconds, tick_seconds=tick
+        lambda seconds, tick: coordinator._device_config.next_due_seconds(
+            coordinator._optional_reads.next_due_seconds(seconds, tick_seconds=tick),
+            tick_seconds=tick,
         )
     )
     if delay is not None:

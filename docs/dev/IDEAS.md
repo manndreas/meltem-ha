@@ -15,7 +15,7 @@ and exploratory concepts.
 
 ## How to Use This Backlog
 
-- **IDs are permanent and monotonic** (`#1..#37`; *next free ID: `#38`*) so
+- **IDs are permanent and monotonic** (`#1..#38`; *next free ID: `#39`*) so
   cross-references in [TECHNICAL_DEBT.md](./TECHNICAL_DEBT.md),
   [HARDWARE_BACKLOG.md](./HARDWARE_BACKLOG.md), design plans, and git history
   stay valid. *(Items migrated from the retired `docs/dev/TODO.md` note their
@@ -53,6 +53,7 @@ and exploratory concepts.
 | **P3** | **#32** | Energy / Reports | Heating cost savings in € (recovered heat × heating price, heat pump COP, minus fan power from `#12`) plus a monthly/annual ventilation report | `S`–`M` | `Low` | builds on `heat_recovery_energy`; net savings need `#12` |
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
 | **P3** | **#5** | Dashboard / UX | Dedicated "Settings" dashboard view for dashboard and device settings | `M` | `Low`–`Medium` | ex `TODO-12`; [ADR-6](ADRS.md#adr-6-three-tab-and-two-subview-dashboard-architecture-and-deferred-settings-view): deferred until 2–3 dashboard-editable features ship |
+| **P3** | **#38** | Protocol / Setup | Local unit pairing & unbinding via gateway Modbus registers (`430xx`/`43900` on Airios `BRDG-02EM23` slave `1`) for 100% cloud-free commissioning | `M`–`L` | `High` | exploratory; verify `430xx`/`43900` read-only on `M-WRG-GW` first; never touch `41030..41098`; requires design plan |
 | **P4** | **#1** | Diagnostics | Raw register diagnostics (`async_read_raw()`) | `S`–`M` | `Medium` | ex `TODO-5`; must exclude gateway `41030..41098` |
 | **P4** | **#2** | Discovery | Discover RTU-over-TCP bridges via mDNS (`_modbus._tcp`) | `S`–`M` | `Low`–`Medium` | ex `TODO-7`; verify HA mDNS reliability |
 | **P4** | **#9** | Cross-vent | Floor/zone awareness for cross-ventilation | `M` | `Low`–`Medium` | ex `TODO-22`; could reuse HA floor/area registries |
@@ -879,3 +880,53 @@ and exploratory concepts.
 - **Design prerequisite:** write a focused design plan under `docs/dev/plans/`
   covering slot compaction/indexing semantics on `DELETE`, concurrent app edits,
   weekday boundaries, bus budget, and mock-gateway schedule emulation.
+
+### 38. Local unit pairing and unbinding via gateway Modbus registers (`430xx` / `43900`)
+
+- **Priority:** `P3` · **Effort:** `M`–`L` · **Risk:** `High` (gateway RF binding table & slave slot mutations) · **Status:** open (exploratory concept 2026-12-30; final remaining Meltem app capability after `#36` + `#37`)
+- **Background & plausibility:**
+  - The Meltem `M-WRG-GW` gateway is hardware-identical to the OEM Airios
+    `BRDG-02EM23` RF bridge ([MELTEM.md](MELTEM.md#network-settings-mac-address-and-uptime-width)),
+    which already exposes unit discovery (`43901` count, `43902..43917` slave
+    addresses) on Modbus address `1`.
+  - On sister OEM Airios bridges (`pyairios`, Alnor, Siber, Orcon, Vasco),
+    868.3 MHz unit binding and unbinding is controlled locally via Modbus
+    holding registers on the bridge (`43000..43005` for product ID, target
+    slave slot, and bind/unbind command; `43900` for binding status).
+  - The official Meltem app performs pairing through cloud REST endpoints
+    (`POST /bridge/bindProduct`, `GET /device/unbind`), passing the exact unit
+    product IDs (`0x0001C874` for `M-WRG-II`, `0x0001C853` for `M-WRG-S`),
+    optional hex serial (`Rxxxxxx`) for P2P binding (`skipP2P`), and a 5-minute
+    power-cycle binding window on the unit
+    ([APK_ANALYSIS.md](APK_ANALYSIS.md#unit-binding-and-unbinding)).
+- **Risks & guardrails:**
+  - Unknown whether Meltem's `BRDG-02EM23` cloud firmware leaves `430xx`
+    binding registers open over USB Modbus or blocks them with `0x02`.
+  - **Never touch `41030..41098`** on slave `1` (cloud credentials and bridge
+    URL binding).
+  - Writing wrong values to slave `1` could drop existing pairings or overwrite
+    slave slots; local bind/unbind changes will also desync the Meltem cloud
+    device list if the official app is used in parallel.
+  - True zero-cloud commissioning from a factory-reset gateway
+    ([gateway.md](reference/gateway.md#factory-reset)) can only be proven safely
+    on a spare/reset gateway without risking existing production pairings.
+- **Staged investigation & implementation plan:**
+  1. **OEM research (zero risk):** inspect `pyairios` and public Airios
+     `BRDG-02EM23`/`BRDG-02R13` Modbus register maps for exact `43000..430xx`
+     layouts, `43900` status/error codes, bind/abort/unbind commands, and OEM
+     code handling.
+  2. **Read-only slave `1` probe (zero write risk):** single-register `FC 0x03`
+     scan of `43000..43050` and `43890..43950` on slave `1` (strictly excluding
+     `41030..41098`) to check whether the binding block exists on Meltem
+     firmware or returns `0x02`.
+  3. **Passive observation (optional, low risk):** monitor `43900`, `43901`,
+     `43902..43917`, and `43000..43010` read-only over USB while performing one
+     normal unbind + bind via the official Meltem app.
+  4. **Controlled single-unit test:** with explicit user sign-off and confirmed
+     register map, unbind and locally re-bind one easily reachable unit (power
+     breaker accessible) and verify `43900`/`43901`/`43902..` recovery.
+  5. **Integration & UX (requires design plan under `docs/dev/plans/`):**
+     admin-only pairing/unbinding wizard in the config/options flow or System
+     UI (QR-code/serial input, guided 5 s power-cycle prompt, live `43900`
+     status countdown + Abort, automatic subentry discovery/cleanup, and clear
+     cloud-desync warning).

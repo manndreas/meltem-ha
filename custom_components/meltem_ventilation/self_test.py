@@ -21,8 +21,14 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
 
 from .coercion import parse_iso_utc
-from .const import DOMAIN, OPERATION_MODE_OFF, SENSOR_OPERATION_MODES
+from .const import (
+    APP_PROGRAM_OPERATION_MODES,
+    DOMAIN,
+    OPERATION_MODE_OFF,
+    SENSOR_OPERATION_MODES,
+)
 from .modbus_helpers import MeltemModbusError
+from .mode_codec import operation_mode_options
 from .models import MeltemIntegrationConfigEntry, RoomConfig, RoomState
 
 if TYPE_CHECKING:
@@ -87,9 +93,12 @@ SELF_TEST_STEP_TIMEOUT_SECONDS: Final = 30.0
 SELF_TEST_RESTORE_TIMEOUT_SECONDS: Final = 15.0
 
 _RESTORABLE_PRESET_MODES: Final[frozenset[str]] = frozenset({"low", "medium", "high"})
-_RESTORABLE_OPERATION_MODES: Final[frozenset[str]] = frozenset(
-    (*SENSOR_OPERATION_MODES, OPERATION_MODE_OFF)
+_RESTORABLE_AUTOMATED_MODES: Final[frozenset[str]] = frozenset(
+    (*SENSOR_OPERATION_MODES, *APP_PROGRAM_OPERATION_MODES)
 )
+_RESTORABLE_OPERATION_MODES: Final[frozenset[str]] = _RESTORABLE_AUTOMATED_MODES | {
+    OPERATION_MODE_OFF
+}
 
 
 @dataclass(slots=True, frozen=True)
@@ -147,13 +156,15 @@ class _SavedUnitState:
     operation_mode: str | None
     supply_level: int | None
     extract_level: int | None
+    time_program_active: bool = False
 
     @property
     def is_restorable(self) -> bool:
         """Return whether enough state was captured to restore the unit safely."""
 
         return (
-            self.preset_mode in _RESTORABLE_PRESET_MODES
+            self.time_program_active
+            or self.preset_mode in _RESTORABLE_PRESET_MODES
             or self.operation_mode in _RESTORABLE_OPERATION_MODES
             or (self.supply_level is not None and self.extract_level is not None)
         )
@@ -195,6 +206,8 @@ class SelfTestCoordinator(Protocol):
     async def async_set_preset_mode(self, room_key: str, preset_mode: str) -> None: ...
 
     async def async_set_operation_mode(self, room_key: str, operation_mode: str) -> None: ...
+
+    async def async_set_time_program(self, room_key: str, enabled: bool) -> None: ...
 
 
 def _make_step_result(
@@ -552,12 +565,13 @@ class SelfTestRunner:
         return self._cancel_event.is_set()
 
     def _capture_saved_state(self, room: RoomConfig, state: RoomState) -> _SavedUnitState:
+        flow_control_fresh = self._coordinator.read_group_fresh(room.key, "flow_control")
         preset_mode = state.preset_mode if state.preset_mode in _RESTORABLE_PRESET_MODES else None
-        operation_mode = (
-            state.operation_mode
-            if self._coordinator.read_group_fresh(room.key, "flow_control")
-            else None
-        )
+        raw_mode = state.operation_mode if flow_control_fresh else None
+        if raw_mode in _RESTORABLE_AUTOMATED_MODES and raw_mode not in operation_mode_options(room):
+            operation_mode = None
+        else:
+            operation_mode = raw_mode
         effective_supply, effective_extract = self._coordinator.effective_levels(room.key)
         supply_level = effective_supply if effective_supply is not None else state.supply_air_flow
         extract_level = (
@@ -568,6 +582,7 @@ class SelfTestRunner:
             operation_mode=operation_mode,
             supply_level=supply_level,
             extract_level=extract_level,
+            time_program_active=bool(flow_control_fresh and state.time_program_active is True),
         )
 
     async def _async_preflight(self, room: RoomConfig) -> _SavedUnitState | SelfTestSkipReason:
@@ -830,17 +845,20 @@ class SelfTestRunner:
     async def _async_apply_saved_state(self, room: RoomConfig, saved: _SavedUnitState) -> None:
         if saved.preset_mode is not None and saved.preset_mode in _RESTORABLE_PRESET_MODES:
             await self._coordinator.async_set_preset_mode(room.key, saved.preset_mode)
-            return
-        if saved.operation_mode is not None and saved.operation_mode in SENSOR_OPERATION_MODES:
+        elif (
+            saved.operation_mode is not None
+            and saved.operation_mode in _RESTORABLE_AUTOMATED_MODES
+            and saved.operation_mode in operation_mode_options(room)
+        ):
             await self._coordinator.async_set_operation_mode(room.key, saved.operation_mode)
-            return
-        if saved.operation_mode == OPERATION_MODE_OFF:
+        elif saved.operation_mode == OPERATION_MODE_OFF:
             await self._coordinator.async_set_operation_mode(room.key, OPERATION_MODE_OFF)
-            return
-        if saved.supply_level is not None and saved.extract_level is not None:
+        elif saved.supply_level is not None and saved.extract_level is not None:
             await self._coordinator.async_set_airflow(
                 room.key, saved.supply_level, saved.extract_level
             )
+        if saved.time_program_active:
+            await self._coordinator.async_set_time_program(room.key, True)
 
     def _serialize_snapshot(
         self,

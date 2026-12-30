@@ -12,9 +12,10 @@ from typing import Final
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
 
-from .coercion import is_strict_int
+from .coercion import is_finite_number, is_strict_int
 from .const import (
     CONTROL_LEVEL_RANGES,
+    DEVICE_SETTING_WRITE_PREFIX,
     DOMAIN,
     OPERATION_MODE_MANUAL,
     OPERATION_MODE_OFF,
@@ -25,10 +26,12 @@ from .const import (
     WRITE_HEALTH_RETENTION_SECONDS,
     WRITE_KEY_TIME_PROGRAM,
 )
+from .device_settings import DEVICE_SETTING_RANGE_PAIRS
 from .levels import levels_reached, target_levels
 from .modbus_helpers import normalize_control_setting
 from .models import (
     EMPTY_READ_HEALTH,
+    DeviceSettingValue,
     ReadHealth,
     RoomConfig,
     RoomState,
@@ -41,6 +44,7 @@ from .read_health import group_fresh
 __all__ = [
     "BASE_MODE_WRITES",
     "CONTROL_SETTING_WRITE_PREFIX",
+    "DEVICE_SETTING_WRITE_PREFIX",
     "EXTERNAL_INPUT_WRITE_PREFIX",
     "WriteConfirmations",
     "confirmation_status",
@@ -192,6 +196,49 @@ class WriteConfirmations:
             return confirmation.expected_value
         return None
 
+    def unconfirmed_device_setting(self, room_key: str, setting_key: str) -> int | float | None:
+        """Return an accepted numeric device setting awaiting readback, supporting floats."""
+
+        confirmation = self.get(room_key, f"{DEVICE_SETTING_WRITE_PREFIX}{setting_key}")
+        if (
+            confirmation is not None
+            and confirmation.status in (WriteStatus.PENDING, WriteStatus.UNCONFIRMED)
+            and is_finite_number(confirmation.expected_value)
+        ):
+            return confirmation.expected_value
+        return None
+
+    def check_device_setting_range(
+        self,
+        room: RoomConfig,
+        setting_key: str,
+        value: float,
+        *,
+        sibling_value: float | None,
+        unit_name: str | None = None,
+    ) -> None:
+        """Refuse inverted numeric device-setting pairs (e.g. temperature min > max)."""
+
+        for min_key, max_key in DEVICE_SETTING_RANGE_PAIRS:
+            if setting_key == min_key:
+                minimum: float | None = value
+                pending_max = self.unconfirmed_device_setting(room.key, max_key)
+                maximum: float | None = (
+                    float(pending_max) if pending_max is not None else sibling_value
+                )
+            elif setting_key == max_key:
+                pending_min = self.unconfirmed_device_setting(room.key, min_key)
+                minimum = float(pending_min) if pending_min is not None else sibling_value
+                maximum = value
+            else:
+                continue
+            if minimum is not None and maximum is not None and minimum > maximum:
+                raise ServiceValidationError(
+                    f"Minimum temperature ({minimum:g} °C) for {unit_name or room.name} "
+                    f"must not exceed maximum temperature ({maximum:g} °C)"
+                )
+            return
+
     def check_control_level_range(
         self,
         room: RoomConfig,
@@ -331,6 +378,24 @@ class WriteConfirmations:
         status = (
             WriteStatus.CONFIRMED if confirmation.expected_value == actual else WriteStatus.MISMATCH
         )
+        if confirmation.status == status and confirmation.actual_value == actual:
+            return False
+        return self.set_status(room_key, write_key, status, actual_value=actual)
+
+    def confirm_device_setting(
+        self, room_key: str, setting_key: str, actual: DeviceSettingValue
+    ) -> bool:
+        """Judge a device-setting write by its readback value; return whether it changed."""
+
+        write_key = f"{DEVICE_SETTING_WRITE_PREFIX}{setting_key}"
+        confirmation = self.get(room_key, write_key)
+        if confirmation is None or confirmation.status in _FINAL_STATUSES:
+            return False
+        if isinstance(confirmation.expected_value, bool) or isinstance(actual, bool):
+            matches = confirmation.expected_value is actual
+        else:
+            matches = confirmation.expected_value == actual
+        status = WriteStatus.CONFIRMED if matches else WriteStatus.MISMATCH
         if confirmation.status == status and confirmation.actual_value == actual:
             return False
         return self.set_status(room_key, write_key, status, actual_value=actual)
@@ -496,7 +561,9 @@ def _checked_confirmation(
 ) -> WriteConfirmation | None:
     """Return the new outcome of one write after a readback, or ``None`` if unchanged."""
 
-    if confirmation.status in _FINAL_STATUSES or write_key.startswith(EXTERNAL_INPUT_WRITE_PREFIX):
+    if confirmation.status in _FINAL_STATUSES or write_key.startswith(
+        (EXTERNAL_INPUT_WRITE_PREFIX, DEVICE_SETTING_WRITE_PREFIX)
+    ):
         return None
     read_health = state.read_health_for(write_group(write_key))
     # Unchanged health means no read happened since the write.

@@ -41,6 +41,7 @@ from .const import (
 )
 from .coordinator import MeltemDataUpdateCoordinator
 from .cumulative_diagnostics import CumulativeDiagnostics
+from .device_config_store import DeviceConfigStore
 from .entity import gateway_device_info, gateway_entity_platforms, room_entity_platforms
 from .filter_maintenance import FilterMaintenanceStore
 from .flow_helpers import async_normalize_serial_port
@@ -301,6 +302,7 @@ async def _async_cleanup_failed_setup(
     *,
     cumulative_diagnostics: CumulativeDiagnostics,
     filter_maintenance: FilterMaintenanceStore | None = None,
+    device_config_store: DeviceConfigStore | None = None,
     client: MeltemModbusClient | None,
     coordinator: MeltemDataUpdateCoordinator | None,
     forwarded: bool,
@@ -316,12 +318,17 @@ async def _async_cleanup_failed_setup(
                 await coordinator.async_shutdown()
             else:
                 try:
-                    cumulative_diagnostics.close()
-                    await cumulative_diagnostics.async_flush()
+                    try:
+                        cumulative_diagnostics.close()
+                        await cumulative_diagnostics.async_flush()
+                    finally:
+                        if filter_maintenance is not None:
+                            filter_maintenance.close()
+                            await filter_maintenance.async_flush()
                 finally:
-                    if filter_maintenance is not None:
-                        filter_maintenance.close()
-                        await filter_maintenance.async_flush()
+                    if device_config_store is not None:
+                        device_config_store.close()
+                        await device_config_store.async_flush()
         finally:
             if client is not None:
                 client.shutdown()
@@ -358,6 +365,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
         await async_cache_installation_type(hass)
     cumulative_diagnostics = await CumulativeDiagnostics.async_create(hass, entry.entry_id)
     filter_maintenance: FilterMaintenanceStore | None = None
+    device_config_store: DeviceConfigStore | None = None
 
     client: MeltemModbusClient | None = None
     coordinator: MeltemDataUpdateCoordinator | None = None
@@ -366,6 +374,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
     setup_completed = False
     try:
         filter_maintenance = await FilterMaintenanceStore.async_create(hass, entry.entry_id)
+        device_config_store = await DeviceConfigStore.async_create(hass, entry.entry_id)
+        device_config_store.prune_for_rooms(rooms)
         # All rooms share one client, and the client asks Home Assistant's modbus
         # integration for its units, so the gateway only ever sees one connection.
         client = MeltemModbusClient(
@@ -386,6 +396,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
             max_requests_per_second=max_requests_per_second,
             cumulative_diagnostics=cumulative_diagnostics,
             filter_maintenance=filter_maintenance,
+            device_config_store=device_config_store,
         )
         coordinator.refresh_building_physics_options()
         entry.runtime_data = MeltemRuntimeData(
@@ -413,6 +424,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeltemIntegrationConfigE
                 entry,
                 cumulative_diagnostics=cumulative_diagnostics,
                 filter_maintenance=filter_maintenance,
+                device_config_store=device_config_store,
                 client=client,
                 coordinator=coordinator,
                 forwarded=forwarded,
@@ -485,9 +497,12 @@ async def async_remove_entry(hass: HomeAssistant, entry: MeltemIntegrationConfig
 
     try:
         try:
-            await CumulativeDiagnostics.async_remove(hass, entry.entry_id)
+            try:
+                await CumulativeDiagnostics.async_remove(hass, entry.entry_id)
+            finally:
+                await FilterMaintenanceStore.async_remove(hass, entry.entry_id)
         finally:
-            await FilterMaintenanceStore.async_remove(hass, entry.entry_id)
+            await DeviceConfigStore.async_remove(hass, entry.entry_id)
     finally:
         await async_sync_sidebar_dashboard(hass, removing_entry_id=entry.entry_id)
         async_notify_frontend_update(hass, topic="config")

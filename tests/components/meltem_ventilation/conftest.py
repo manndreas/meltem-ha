@@ -50,6 +50,7 @@ def clock_fixture(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         "coordinator",
         "cumulative_diagnostics",
         "device.transport",
+        "device_config_store",
         "frontend._widget_common",
         "frontend.widgets_maintenance",
         "gateway_reads",

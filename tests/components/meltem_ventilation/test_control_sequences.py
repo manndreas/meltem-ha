@@ -47,6 +47,7 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_MODE_STATUS,
     REGISTER_PRESET_MODE,
     REGISTER_PRESET_VALUE,
+    REGISTER_SCHEDULER_COMMAND,
 )
 from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.device import TransportPolicy
@@ -1050,6 +1051,7 @@ async def test_app_programs_and_time_program_state_end_to_end(
             (REGISTER_PRESET_VALUE, 0),
             (REGISTER_MODE, MODE_MANUAL),
             (REGISTER_CURRENT_LEVEL, PRESET_MODE_CODE_INTERVAL),
+            (REGISTER_SCHEDULER_COMMAND, 0),
             (REGISTER_APPLY, 0),
         ]
         assert harness.confirmation("slave_2", "intensive").status == "confirmed"
