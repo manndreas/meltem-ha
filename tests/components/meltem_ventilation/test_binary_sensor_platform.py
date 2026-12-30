@@ -72,7 +72,6 @@ _ROOM_AVAILABLE_KEYS = (
     "frost_protection_active",
     "filter_change_due",
     "dehumidification_possible",
-    "time_program_active",
 )
 _BRIDGE_LOCAL_KEYS = ("rf_comm_status", "device_fault", "value_error_status")
 
@@ -102,8 +101,6 @@ def _state_for_sensor(key: str, value: bool | None) -> RoomState:
             return RoomState(device_fault=value)
         case "value_error_status":
             return RoomState(value_error_status=value)
-        case "time_program_active":
-            return RoomState(time_program_active=value)
         case _:
             raise AssertionError(f"Unexpected binary sensor key: {key}")
 
@@ -154,13 +151,6 @@ class TestBinarySensorEntityCreation:
                 EntityCategory.DIAGNOSTIC,
                 False,
                 False,
-                (),
-            ),
-            "time_program_active": (
-                None,
-                EntityCategory.DIAGNOSTIC,
-                True,
-                True,
                 (),
             ),
         }
@@ -298,7 +288,6 @@ class TestBinarySensorEntityCreation:
                     "rf_comm_status",
                     "device_fault",
                     "value_error_status",
-                    "time_program_active",
                 )
             ),
             (MeltemDataHealthBinarySensor, f"{DOMAIN}_{TEST_ENTRY_ID}_unit_1_data_health"),
@@ -322,7 +311,6 @@ class TestBinarySensorEntityCreation:
                     "rf_comm_status",
                     "device_fault",
                     "value_error_status",
-                    "time_program_active",
                 )
             ),
             (MeltemDataHealthBinarySensor, f"{DOMAIN}_{TEST_ENTRY_ID}_unit_2_data_health"),
@@ -597,8 +585,6 @@ class TestBinarySensorIsOn:
             ("device_fault", "status", True),
             ("value_error_status", "value_error", False),
             ("value_error_status", "status", True),
-            ("time_program_active", "flow_control", False),
-            ("time_program_active", "status", True),
         ],
     )
     def test_binary_sensor_follows_the_freshness_of_its_required_read_groups(

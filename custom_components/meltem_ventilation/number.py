@@ -6,7 +6,10 @@ entity shows the value the unit actually stored after step normalization.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
+from types import MappingProxyType
+from typing import Final
 
 from homeassistant.components.number import (
     NumberDeviceClass,
@@ -19,29 +22,39 @@ from homeassistant.const import (
     PERCENTAGE,
     EntityCategory,
     UnitOfRatio,
+    UnitOfTemperature,
     UnitOfTime,
+    UnitOfVolumeFlowRate,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ServiceValidationError, Unauthorized
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coercion import is_finite_number
 from .const import CONTROL_SETTING_LIMITS, EXTERNAL_INPUT_LIMITS
 from .coordinator import MeltemDataUpdateCoordinator
+from .device_settings import (
+    DEVICE_SETTING_SPECS,
+    DeviceSettingSpec,
+    device_setting_step,
+    device_settings_for_profile,
+)
 from .entity import MeltemEntity, async_add_room_entities, room_has_entity
 from .models import MeltemIntegrationConfigEntry, RoomConfig
 
 __all__ = [
     "CONTROL_SETTING_DESCRIPTIONS",
+    "DEVICE_SETTING_NUMBER_DESCRIPTIONS",
     "EXTERNAL_INPUT_NUMBER_DESCRIPTIONS",
     "PARALLEL_UPDATES",
     "MeltemControlSettingNumber",
+    "MeltemDeviceSettingNumber",
     "MeltemExternalInputNumber",
     "async_setup_entry",
 ]
 
 
-def _number_mode(unit: str, step: int) -> NumberMode:
+def _number_mode(unit: str | None, step: int | float) -> NumberMode:
     """Use a slider for coarse 10 % airflow-step settings and a box for exact inputs."""
 
     if unit == PERCENTAGE and step == 10:
@@ -120,6 +133,59 @@ EXTERNAL_INPUT_NUMBER_DESCRIPTIONS: tuple[NumberEntityDescription, ...] = (
 )
 
 
+_DEVICE_SETTING_UNIT_CLASS: Final[
+    Mapping[str | None, tuple[str | None, NumberDeviceClass | None]]
+] = MappingProxyType(
+    {
+        # Raw firmware °C and m³/h tags keep device_class = None so Home
+        # Assistant never converts hardware step grids under imperial (°F / CFM).
+        "m³/h": (UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR, None),
+        "°C": (UnitOfTemperature.CELSIUS, None),
+        "min": (UnitOfTime.MINUTES, NumberDeviceClass.DURATION),
+        "ppm": (
+            UnitOfRatio.PARTS_PER_MILLION,
+            NumberDeviceClass.VOLATILE_ORGANIC_COMPOUNDS_PARTS,
+        ),
+    }
+)
+
+
+def _device_setting_description(
+    spec: DeviceSettingSpec,
+    *,
+    profile: str | None = None,
+) -> NumberEntityDescription:
+    """Describe one persistent device-setting number entity."""
+
+    unit, device_class = _DEVICE_SETTING_UNIT_CLASS.get(spec.unit, (spec.unit, None))
+    step_raw = device_setting_step(spec, profile) if profile is not None else spec.step_ii
+    if spec.scale > 1:
+        # Preserve float literals (0.0, 50.0, 0.5) so HA renders 1-decimal precision.
+        min_value: float = float(spec.write_min)
+        max_value: float = float(spec.write_max)
+        step: float = float(step_raw)
+    else:
+        min_value = int(spec.write_min)
+        max_value = int(spec.write_max)
+        step = int(step_raw)
+    return NumberEntityDescription(
+        key=spec.key,
+        device_class=device_class,
+        mode=_number_mode(unit, step),
+        native_min_value=min_value,
+        native_max_value=max_value,
+        native_step=step,
+        native_unit_of_measurement=unit,
+        entity_category=EntityCategory.CONFIG,
+        entity_registry_enabled_default=True,
+    )
+
+
+DEVICE_SETTING_NUMBER_DESCRIPTIONS: tuple[NumberEntityDescription, ...] = tuple(
+    _device_setting_description(spec) for spec in DEVICE_SETTING_SPECS if spec.domain == "number"
+)
+
+
 # The coordinator serializes all gateway access itself.
 PARALLEL_UPDATES = 0
 
@@ -144,6 +210,11 @@ async def async_setup_entry(
             for description in EXTERNAL_INPUT_NUMBER_DESCRIPTIONS
             if room_has_entity(room, description.key)
         )
+        entities.extend(
+            MeltemDeviceSettingNumber(coordinator, room, spec)
+            for spec in device_settings_for_profile(room.profile)
+            if spec.domain == "number" and room_has_entity(room, spec.key)
+        )
         return entities
 
     async_add_room_entities(coordinator, async_add_entities, entities_of)
@@ -163,19 +234,8 @@ class _MeltemNumberEntity(MeltemEntity, NumberEntity):
         super().__init__(coordinator, room, description.key)
         self.entity_description = description
 
-    async def _async_require_admin_if_user(self) -> None:
-        """Require an admin user for interactive writes while allowing automations/system calls."""
-
-        context = self._context
-        if context is None or context.user_id is None:
-            return
-        auth = getattr(self.hass, "auth", None)
-        user = await auth.async_get_user(context.user_id) if auth is not None else None
-        if user is None or getattr(user, "is_admin", False) is not True:
-            raise Unauthorized(context=context, entity_id=self.entity_id)
-
-    def _coerce_native_int(self, value: float) -> int:
-        """Validate that a number value is finite and within limits before rounding."""
+    def _validate_native_value(self, value: float) -> float:
+        """Validate that a number value is finite and within limits."""
 
         if (
             not is_finite_number(value)
@@ -192,7 +252,18 @@ class _MeltemNumberEntity(MeltemEntity, NumberEntity):
                     "max_value": str(self.native_max_value),
                 },
             )
-        return round(value)
+        return float(value)
+
+    def _coerce_native_int(self, value: float) -> int:
+        """Validate that a number value is finite and within limits before rounding."""
+
+        return round(self._validate_native_value(value))
+
+    def _coerce_native_half_step(self, value: float) -> float:
+        """Validate and round a number value to the nearest 0.5 step (half-up)."""
+
+        validated = self._validate_native_value(value)
+        return math.floor(validated * 2.0 + 0.5) / 2.0
 
 
 class MeltemControlSettingNumber(_MeltemNumberEntity):
@@ -270,3 +341,46 @@ class MeltemExternalInputNumber(_MeltemNumberEntity):
         await self.coordinator.async_set_external_input_setting(
             self.room.key, self.entity_description.key, self._coerce_native_int(value)
         )
+
+
+class MeltemDeviceSettingNumber(_MeltemNumberEntity):
+    """Writable config number for one persistent Meltem device setting."""
+
+    _requires_fresh_read_group = False
+
+    def __init__(
+        self,
+        coordinator: MeltemDataUpdateCoordinator,
+        room: RoomConfig,
+        spec: DeviceSettingSpec,
+    ) -> None:
+        self._spec = spec
+        super().__init__(
+            coordinator,
+            room,
+            _device_setting_description(spec, profile=room.profile),
+        )
+
+    @property
+    def available(self) -> bool:
+        return super().available and not self.coordinator.device_setting_unsupported(
+            self.room.key, self._spec.key
+        )
+
+    @property
+    def native_value(self) -> int | float | None:
+        value = self.coordinator.device_setting_value(self.room.key, self._spec.key)
+        if isinstance(value, bool) or not is_finite_number(value):
+            return None
+        if self._spec.scale > 1:
+            return float(value)
+        return int(value)
+
+    async def async_set_native_value(self, value: float) -> None:
+        await self._async_require_admin_if_user()
+        coerced: int | float = (
+            self._coerce_native_half_step(value)
+            if self._spec.scale > 1
+            else self._coerce_native_int(value)
+        )
+        await self.coordinator.async_set_device_setting(self.room.key, self._spec.key, coerced)

@@ -40,6 +40,7 @@ from custom_components.meltem_ventilation.coordinator import (
     ROOM_UNAVAILABLE_AFTER_FAILURES,
     MeltemDataUpdateCoordinator,
 )
+from custom_components.meltem_ventilation.device_settings import device_settings_for_profile
 from custom_components.meltem_ventilation.identifiers import (
     entry_entity_unique_id_prefix,
     gateway_entity_unique_id,
@@ -123,7 +124,6 @@ _BASE_BINARY_SENSORS: Final[frozenset[str]] = frozenset(
         "rf_comm_status",
         "device_fault",
         "value_error_status",
-        "time_program_active",
         "data_health",
         "connectivity",
     }
@@ -163,10 +163,14 @@ _PROFILE_CAPABILITIES: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
 
 def _expected(profile: str) -> dict[Platform, set[str]]:
     capabilities = _PROFILE_CAPABILITIES[profile]
+    device_specs = device_settings_for_profile(profile)
 
     sensors = set(_BASE_SENSORS)
     binary_sensors = set(_BASE_BINARY_SENSORS)
-    numbers = set(_BASE_NUMBERS)
+    numbers = set(_BASE_NUMBERS) | {spec.key for spec in device_specs if spec.domain == "number"}
+    switches = {"intensive", "link_airflow", "time_program"} | {
+        spec.key for spec in device_specs if spec.domain == "switch"
+    }
     if "humidity" in capabilities:
         sensors |= _HUMIDITY_SENSORS
         binary_sensors |= _HUMIDITY_BINARY_SENSORS
@@ -177,18 +181,14 @@ def _expected(profile: str) -> dict[Platform, set[str]]:
     if "voc" in capabilities:
         sensors |= _VOC_SENSORS
 
-    selects = {"preset_mode"}
-    if capabilities & {"humidity", "co2"}:
-        selects.add("operation_mode")
-
     return {
         Platform.SENSOR: sensors,
         Platform.BINARY_SENSOR: binary_sensors,
         Platform.BUTTON: set(),
         Platform.NUMBER: numbers,
-        Platform.SELECT: selects,
+        Platform.SELECT: {"operation_mode", "preset_mode"},
         Platform.FAN: {"supply_level", "extract_level"},
-        Platform.SWITCH: {"intensive", "link_airflow"},
+        Platform.SWITCH: switches,
     }
 
 

@@ -53,6 +53,42 @@
         "half_year": "Half-yearly (182 days remaining, DIN 1946-6)",
         "custom": "Custom threshold"
       }
+    },
+    "device_setting_group": {
+      "options": {
+        "intensive": "Intensive ventilation",
+        "keypad": "Keypad presets",
+        "cross_air": "Cross-ventilation defaults",
+        "standby": "Standby & acoustics",
+        "interval": "Interval program",
+        "temperature": "Temperature program",
+        "night": "Night ventilation",
+        "two_sensor": "Outdoor VOC protection"
+      }
+    },
+    "schedule_weekday": {
+      "options": {
+        "0": "Monday",
+        "1": "Tuesday",
+        "2": "Wednesday",
+        "3": "Thursday",
+        "4": "Friday",
+        "5": "Saturday",
+        "6": "Sunday"
+      }
+    },
+    "schedule_mode": {
+      "options": {
+        "off": "Off",
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High",
+        "manual": "Manual airflow",
+        "unbalanced": "Unbalanced airflow",
+        "humidity_control": "Humidity control",
+        "co2_control": "CO2 control",
+        "automatic": "Automatic"
+      }
     }
   },
   "config": {
@@ -641,9 +677,6 @@
       "value_error_status": {
         "name": "Value error"
       },
-      "time_program_active": {
-        "name": "Time program active"
-      },
       "data_health": {
         "name": "Data health"
       },
@@ -665,6 +698,18 @@
       },
       "link_airflow": {
         "name": "Link supply and extract air"
+      },
+      "time_program": {
+        "name": "Weekly schedule"
+      },
+      "standby_close_flaps": {
+        "name": "Close flaps in standby"
+      },
+      "filter_buzzer_enabled": {
+        "name": "Filter change buzzer"
+      },
+      "two_sensor_voc_enabled": {
+        "name": "Outdoor VOC protection"
       }
     },
     "number": {
@@ -694,6 +739,87 @@
       },
       "external_input_run_on": {
         "name": "External control input run-on time"
+      },
+      "intensive_airflow": {
+        "name": "Intensive ventilation airflow"
+      },
+      "intensive_duration": {
+        "name": "Intensive ventilation duration"
+      },
+      "keypad_low_airflow": {
+        "name": "Low preset airflow"
+      },
+      "keypad_medium_airflow": {
+        "name": "Medium preset airflow"
+      },
+      "keypad_high_airflow": {
+        "name": "High preset airflow"
+      },
+      "keypad_key4_extract_airflow": {
+        "name": "Key 4 extract airflow"
+      },
+      "keypad_key4_supply_airflow": {
+        "name": "Key 4 supply airflow"
+      },
+      "cross_air_supply_mode_supply_airflow": {
+        "name": "Supply-only program supply airflow"
+      },
+      "cross_air_supply_mode_extract_airflow": {
+        "name": "Supply-only program extract airflow"
+      },
+      "cross_air_extract_mode_supply_airflow": {
+        "name": "Extract-only program supply airflow"
+      },
+      "cross_air_extract_mode_extract_airflow": {
+        "name": "Extract-only program extract airflow"
+      },
+      "standby_pause_time": {
+        "name": "Standby pause duration"
+      },
+      "standby_sample_time": {
+        "name": "Standby air-sampling duration"
+      },
+      "standby_sample_airflow": {
+        "name": "Standby air-sampling airflow"
+      },
+      "interval_operating_airflow": {
+        "name": "Interval program operating airflow"
+      },
+      "interval_pause_airflow": {
+        "name": "Interval program pause airflow"
+      },
+      "interval_operating_time": {
+        "name": "Interval program operating duration"
+      },
+      "interval_pause_time": {
+        "name": "Interval program pause duration"
+      },
+      "temperature_program_airflow": {
+        "name": "Temperature program airflow"
+      },
+      "temperature_program_min_supply_temp": {
+        "name": "Temperature program minimum supply temperature"
+      },
+      "temperature_program_max_supply_temp": {
+        "name": "Temperature program maximum supply temperature"
+      },
+      "night_ventilation_duration": {
+        "name": "Night ventilation duration"
+      },
+      "night_ventilation_supply_airflow": {
+        "name": "Night ventilation supply airflow"
+      },
+      "night_ventilation_extract_airflow": {
+        "name": "Night ventilation extract airflow"
+      },
+      "two_sensor_voc_threshold": {
+        "name": "Outdoor VOC protection threshold"
+      },
+      "two_sensor_voc_min_supply_airflow": {
+        "name": "Outdoor VOC protection minimum supply airflow"
+      },
+      "two_sensor_voc_delay": {
+        "name": "Outdoor VOC protection delay"
       }
     },
     "fan": {
@@ -711,7 +837,10 @@
           "inactive": "Off",
           "humidity_control": "Humidity control",
           "co2_control": "CO2 control",
-          "automatic": "Automatic"
+          "automatic": "Automatic",
+          "interval": "Interval",
+          "temperature_program": "Temperature program",
+          "night_ventilation": "Night ventilation"
         }
       },
       "preset_mode": {
@@ -815,6 +944,152 @@
           "description": "Meltem unit whose filter inspection reminder should be acknowledged (YAML calls also accept a unit name or unit key)."
         }
       }
+    },
+    "sync_device_settings": {
+      "name": "Sync device settings",
+      "description": "Reads stored device settings (and optionally the weekly schedule) from one or all Meltem units and updates the local cache.",
+      "fields": {
+        "unit": {
+          "name": "Unit",
+          "description": "Optional Meltem unit to sync. Omit to sync all configured units sequentially (YAML calls also accept a unit name or unit key)."
+        },
+        "include_schedule": {
+          "name": "Include weekly schedule",
+          "description": "Also read the unit's weekly schedule switchpoints during the sync."
+        }
+      }
+    },
+    "copy_device_settings": {
+      "name": "Copy device settings",
+      "description": "Copies stored device settings from one Meltem unit to one or more target units, skipping unchanged values.",
+      "fields": {
+        "source_unit": {
+          "name": "Source unit",
+          "description": "Meltem unit whose device settings will be copied (YAML calls also accept a unit name or unit key)."
+        },
+        "target_units": {
+          "name": "Target units",
+          "description": "One or more Meltem units to receive the copied settings."
+        },
+        "groups": {
+          "name": "Setting groups",
+          "description": "Optional subset of setting groups to copy. Omit to copy all compatible device settings."
+        }
+      }
+    },
+    "get_schedule": {
+      "name": "Get weekly schedule",
+      "description": "Returns the stored weekly schedule switchpoints and active state for one Meltem unit.",
+      "fields": {
+        "unit": {
+          "name": "Unit",
+          "description": "Meltem unit whose weekly schedule should be returned (YAML calls also accept a unit name or unit key)."
+        },
+        "refresh": {
+          "name": "Refresh from unit",
+          "description": "Read the live schedule from the unit before returning it (requires administrator permissions)."
+        }
+      }
+    },
+    "set_schedule_point": {
+      "name": "Set schedule switchpoint",
+      "description": "Adds one or more weekly schedule switchpoints or edits an existing switchpoint on a Meltem unit.",
+      "fields": {
+        "unit": {
+          "name": "Unit",
+          "description": "Meltem unit to update (YAML calls also accept a unit name or unit key)."
+        },
+        "days": {
+          "name": "Weekdays",
+          "description": "One or more weekdays (0 = Monday through 6 = Sunday). Editing an existing slot requires exactly one weekday."
+        },
+        "hour": {
+          "name": "Hour",
+          "description": "Switchpoint hour in 24-hour format (0–23)."
+        },
+        "minute": {
+          "name": "Minute",
+          "description": "Switchpoint minute (0–59)."
+        },
+        "mode": {
+          "name": "Mode",
+          "description": "Operating mode or preset activated at this switchpoint."
+        },
+        "supply_airflow": {
+          "name": "Supply airflow",
+          "description": "Target supply airflow in m³/h (step 10) for manual or unbalanced modes."
+        },
+        "extract_airflow": {
+          "name": "Extract airflow",
+          "description": "Target extract airflow in m³/h (step 10) for unbalanced mode."
+        },
+        "slot": {
+          "name": "Slot index",
+          "description": "Optional existing slot index (0–41) to edit instead of adding new switchpoints."
+        },
+        "expected_day": {
+          "name": "Expected weekday",
+          "description": "Optional original weekday (0–6) to verify the slot has not shifted before editing."
+        },
+        "expected_hour": {
+          "name": "Expected hour",
+          "description": "Optional original hour (0–23) to verify the slot has not shifted before editing."
+        },
+        "expected_minute": {
+          "name": "Expected minute",
+          "description": "Optional original minute (0–59) to verify the slot has not shifted before editing."
+        }
+      }
+    },
+    "delete_schedule_point": {
+      "name": "Delete schedule switchpoint",
+      "description": "Deletes one weekly schedule switchpoint from a Meltem unit and automatically disarms the weekly schedule if the final point is removed.",
+      "fields": {
+        "unit": {
+          "name": "Unit",
+          "description": "Meltem unit to update (YAML calls also accept a unit name or unit key)."
+        },
+        "slot": {
+          "name": "Slot index",
+          "description": "Slot index (0–41) of the switchpoint to delete."
+        },
+        "expected_day": {
+          "name": "Expected weekday",
+          "description": "Optional weekday (0–6) to verify the slot has not shifted before deleting."
+        },
+        "expected_hour": {
+          "name": "Expected hour",
+          "description": "Optional hour (0–23) to verify the slot has not shifted before deleting."
+        },
+        "expected_minute": {
+          "name": "Expected minute",
+          "description": "Optional minute (0–59) to verify the slot has not shifted before deleting."
+        }
+      }
+    },
+    "clear_schedule": {
+      "name": "Clear weekly schedule",
+      "description": "Disarms the weekly schedule if active and removes all stored switchpoints from one Meltem unit.",
+      "fields": {
+        "unit": {
+          "name": "Unit",
+          "description": "Meltem unit whose weekly schedule should be cleared (YAML calls also accept a unit name or unit key)."
+        }
+      }
+    },
+    "copy_schedule": {
+      "name": "Copy weekly schedule",
+      "description": "Copies the weekly schedule from one Meltem unit to one or more target units, skipping targets that already match.",
+      "fields": {
+        "source_unit": {
+          "name": "Source unit",
+          "description": "Meltem unit whose weekly schedule will be copied (YAML calls also accept a unit name or unit key)."
+        },
+        "target_units": {
+          "name": "Target units",
+          "description": "One or more Meltem units to receive the copied weekly schedule."
+        }
+      }
     }
   },
   "exceptions": {
@@ -862,6 +1137,18 @@
     },
     "external_override_active": {
       "message": "An external override is active on {unit} and cannot be stopped over Modbus."
+    },
+    "empty_schedule_cannot_enable": {
+      "message": "Cannot enable the weekly schedule on {unit} because no switchpoints are configured. Add at least one switchpoint first."
+    },
+    "source_equals_target_unit": {
+      "message": "{unit} cannot be both the source and a target unit."
+    },
+    "schedule_edit_single_day": {
+      "message": "Editing an existing schedule slot requires exactly one weekday."
+    },
+    "incomplete_expected_timestamp": {
+      "message": "Provide expected_day, expected_hour, and expected_minute together when verifying a schedule slot."
     }
   },
   "issues": {

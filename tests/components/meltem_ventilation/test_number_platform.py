@@ -9,11 +9,21 @@ from unittest.mock import MagicMock, call, patch
 
 import pytest
 from homeassistant.components.number import NumberDeviceClass, NumberMode
-from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.const import (
+    EntityCategory,
+    UnitOfRatio,
+    UnitOfTemperature,
+    UnitOfTime,
+    UnitOfVolumeFlowRate,
+)
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers.entity import Entity
 
+from custom_components.meltem_ventilation.device_settings import (
+    DEVICE_SETTINGS_BY_KEY,
+    device_settings_for_profile,
+)
 from custom_components.meltem_ventilation.models import (
     MeltemIntegrationConfigEntry,
     RoomConfig,
@@ -21,9 +31,11 @@ from custom_components.meltem_ventilation.models import (
 )
 from custom_components.meltem_ventilation.number import (
     CONTROL_SETTING_DESCRIPTIONS,
+    DEVICE_SETTING_NUMBER_DESCRIPTIONS,
     EXTERNAL_INPUT_NUMBER_DESCRIPTIONS,
     PARALLEL_UPDATES,
     MeltemControlSettingNumber,
+    MeltemDeviceSettingNumber,
     MeltemExternalInputNumber,
     async_setup_entry,
 )
@@ -393,11 +405,19 @@ async def test_async_setup_entry_creates_entities_per_room_profile() -> None:
     external_expected = [
         (MeltemExternalInputNumber, desc.key) for desc in EXTERNAL_INPUT_NUMBER_DESCRIPTIONS
     ]
+
+    def _device_expected(profile: str) -> list[tuple[type[Entity], str]]:
+        return [
+            (MeltemDeviceSettingNumber, spec.key)
+            for spec in device_settings_for_profile(profile)
+            if spec.domain == "number"
+        ]
+
     assert [
         (subentry_id, [(type(entity), entity.entity_description.key) for entity in entities])
         for entities, subentry_id in added
     ] == [
-        ("sub-1", external_expected),
+        ("sub-1", [*external_expected, *_device_expected("ii_plain")]),
         (
             "sub-2",
             [
@@ -405,6 +425,7 @@ async def test_async_setup_entry_creates_entities_per_room_profile() -> None:
                 (MeltemControlSettingNumber, "humidity_min_level"),
                 (MeltemControlSettingNumber, "humidity_max_level"),
                 *external_expected,
+                *_device_expected("ii_f"),
             ],
         ),
         (
@@ -412,6 +433,124 @@ async def test_async_setup_entry_creates_entities_per_room_profile() -> None:
             [
                 *[(MeltemControlSettingNumber, desc.key) for desc in CONTROL_SETTING_DESCRIPTIONS],
                 *external_expected,
+                *_device_expected("ii_fc"),
             ],
         ),
     ]
+
+
+class TestDeviceSettingNumber:
+    def test_descriptions_units_device_classes_and_zero_extra_attributes(self) -> None:
+        coordinator = mock_coordinator()
+        coordinator.device_setting_unsupported.return_value = False
+        coordinator.device_setting_value.return_value = None
+        voc_room = RoomConfig(key="unit_1", name="Unit 1", profile="ii_fc_voc", slave=2)
+        s_room = RoomConfig(key="unit_2", name="Unit 2", profile="s_f", slave=3)
+
+        assert len(DEVICE_SETTING_NUMBER_DESCRIPTIONS) == 27
+        for spec in device_settings_for_profile("ii_fc_voc"):
+            if spec.domain != "number":
+                continue
+            entity = MeltemDeviceSettingNumber(coordinator, voc_room, spec)
+            assert entity.entity_category is EntityCategory.CONFIG
+            assert entity.entity_registry_enabled_default is True
+            assert entity.mode is NumberMode.BOX
+            assert entity.extra_state_attributes is None
+
+            if spec.unit == "m³/h":
+                assert entity.device_class is None
+                assert entity.native_unit_of_measurement == (
+                    UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR
+                )
+            elif spec.unit == "°C":
+                assert entity.device_class is None
+                assert entity.native_unit_of_measurement == UnitOfTemperature.CELSIUS
+                assert type(entity.native_min_value) is float
+                assert type(entity.native_max_value) is float
+                assert type(entity.native_step) is float
+                assert entity.native_min_value == 0.0
+                assert entity.native_max_value == 50.0
+                assert entity.native_step == 0.5
+            elif spec.unit == "min":
+                assert entity.device_class is NumberDeviceClass.DURATION
+                assert entity.native_unit_of_measurement == UnitOfTime.MINUTES
+            elif spec.unit == "ppm":
+                assert entity.device_class is NumberDeviceClass.VOLATILE_ORGANIC_COMPOUNDS_PARTS
+                assert entity.native_unit_of_measurement == UnitOfRatio.PARTS_PER_MILLION
+
+        # S-series airflow tags expose step=10 on nominal 0..100 scale.
+        s_intensive = MeltemDeviceSettingNumber(
+            coordinator, s_room, DEVICE_SETTINGS_BY_KEY["intensive_airflow"]
+        )
+        assert s_intensive.native_min_value == 0
+        assert s_intensive.native_max_value == 100
+        assert s_intensive.native_step == 10
+
+    def test_availability_and_native_value_coercion(self) -> None:
+        coordinator = mock_coordinator()
+        coordinator.device_setting_unsupported.return_value = False
+        coordinator.device_setting_value.return_value = 65
+        voc_room = RoomConfig(key="unit_1", name="Unit 1", profile="ii_fc_voc", slave=2)
+        airflow = MeltemDeviceSettingNumber(
+            coordinator, voc_room, DEVICE_SETTINGS_BY_KEY["intensive_airflow"]
+        )
+        temp = MeltemDeviceSettingNumber(
+            coordinator, voc_room, DEVICE_SETTINGS_BY_KEY["temperature_program_min_supply_temp"]
+        )
+
+        assert airflow.available is True
+        assert airflow.native_value == 65
+        assert type(airflow.native_value) is int
+
+        coordinator.device_setting_value.return_value = 18.5
+        assert temp.native_value == 18.5
+        assert type(temp.native_value) is float
+
+        # Non-numeric / bool / None values safely return None.
+        for bad in (None, True, False, float("nan")):
+            coordinator.device_setting_value.return_value = bad
+            assert airflow.native_value is None
+
+        # Unsupported tag marks only this entity unavailable.
+        coordinator.device_setting_unsupported.return_value = True
+        assert airflow.available is False
+
+        coordinator.device_setting_unsupported.return_value = False
+        coordinator.room_available.return_value = False
+        assert airflow.available is False
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"), [(0.0, 0.0), (12.25, 12.5), (12.75, 13.0), (50.0, 50.0)]
+    )
+    async def test_half_step_coercion_and_admin_guard(self, raw: float, expected: float) -> None:
+        coordinator = mock_coordinator()
+        voc_room = RoomConfig(key="unit_1", name="Unit 1", profile="ii_fc_voc", slave=2)
+        temp = MeltemDeviceSettingNumber(
+            coordinator, voc_room, DEVICE_SETTINGS_BY_KEY["temperature_program_min_supply_temp"]
+        )
+        await temp.async_set_native_value(raw)
+        coordinator.async_set_device_setting.assert_awaited_once_with(
+            "unit_1", "temperature_program_min_supply_temp", expected
+        )
+
+        # Integer setting rounds cleanly.
+        coordinator.async_set_device_setting.reset_mock()
+        airflow = MeltemDeviceSettingNumber(
+            coordinator, voc_room, DEVICE_SETTINGS_BY_KEY["intensive_airflow"]
+        )
+        await airflow.async_set_native_value(44.6)
+        coordinator.async_set_device_setting.assert_awaited_once_with(
+            "unit_1", "intensive_airflow", 45
+        )
+
+        # Out-of-range value raises ServiceValidationError before coordinator call.
+        coordinator.async_set_device_setting.reset_mock()
+        with pytest.raises(ServiceValidationError):
+            await temp.async_set_native_value(50.5)
+        coordinator.async_set_device_setting.assert_not_awaited()
+
+        # Non-admin user context fails closed with Unauthorized.
+        temp.async_set_context(Context(user_id="non-admin-user"))
+        with pytest.raises(Unauthorized):
+            await temp.async_set_native_value(20.0)
+        coordinator.async_set_device_setting.assert_not_awaited()

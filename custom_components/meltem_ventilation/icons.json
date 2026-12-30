@@ -41,12 +41,6 @@
         "state": {
           "on": "mdi:wifi-alert"
         }
-      },
-      "time_program_active": {
-        "default": "mdi:calendar-clock-outline",
-        "state": {
-          "on": "mdi:calendar-clock"
-        }
       }
     },
     "button": {
@@ -72,6 +66,18 @@
       "co2_starting_point": {
         "default": "mdi:molecule-co2"
       },
+      "cross_air_extract_mode_extract_airflow": {
+        "default": "mdi:home-export-outline"
+      },
+      "cross_air_extract_mode_supply_airflow": {
+        "default": "mdi:home-import-outline"
+      },
+      "cross_air_supply_mode_extract_airflow": {
+        "default": "mdi:home-export-outline"
+      },
+      "cross_air_supply_mode_supply_airflow": {
+        "default": "mdi:home-import-outline"
+      },
       "external_input_level": {
         "default": "mdi:fan"
       },
@@ -89,6 +95,75 @@
       },
       "humidity_starting_point": {
         "default": "mdi:water-percent"
+      },
+      "intensive_airflow": {
+        "default": "mdi:fan-chevron-up"
+      },
+      "intensive_duration": {
+        "default": "mdi:timer-outline"
+      },
+      "interval_operating_airflow": {
+        "default": "mdi:fan"
+      },
+      "interval_operating_time": {
+        "default": "mdi:timer-play-outline"
+      },
+      "interval_pause_airflow": {
+        "default": "mdi:fan-minus"
+      },
+      "interval_pause_time": {
+        "default": "mdi:timer-pause-outline"
+      },
+      "keypad_high_airflow": {
+        "default": "mdi:fan-speed-3"
+      },
+      "keypad_key4_extract_airflow": {
+        "default": "mdi:home-export-outline"
+      },
+      "keypad_key4_supply_airflow": {
+        "default": "mdi:home-import-outline"
+      },
+      "keypad_low_airflow": {
+        "default": "mdi:fan-speed-1"
+      },
+      "keypad_medium_airflow": {
+        "default": "mdi:fan-speed-2"
+      },
+      "night_ventilation_duration": {
+        "default": "mdi:weather-night"
+      },
+      "night_ventilation_extract_airflow": {
+        "default": "mdi:home-export-outline"
+      },
+      "night_ventilation_supply_airflow": {
+        "default": "mdi:home-import-outline"
+      },
+      "standby_pause_time": {
+        "default": "mdi:timer-pause-outline"
+      },
+      "standby_sample_airflow": {
+        "default": "mdi:fan"
+      },
+      "standby_sample_time": {
+        "default": "mdi:timer-outline"
+      },
+      "temperature_program_airflow": {
+        "default": "mdi:thermometer-auto"
+      },
+      "temperature_program_max_supply_temp": {
+        "default": "mdi:thermometer-chevron-up"
+      },
+      "temperature_program_min_supply_temp": {
+        "default": "mdi:thermometer-chevron-down"
+      },
+      "two_sensor_voc_delay": {
+        "default": "mdi:timer-outline"
+      },
+      "two_sensor_voc_min_supply_airflow": {
+        "default": "mdi:home-import-outline"
+      },
+      "two_sensor_voc_threshold": {
+        "default": "mdi:molecule"
       }
     },
     "select": {
@@ -98,7 +173,10 @@
           "automatic": "mdi:fan-auto",
           "co2_control": "mdi:molecule-co2",
           "humidity_control": "mdi:water-percent",
-          "inactive": "mdi:fan-off"
+          "inactive": "mdi:fan-off",
+          "interval": "mdi:timer-sync-outline",
+          "night_ventilation": "mdi:weather-night",
+          "temperature_program": "mdi:thermometer-auto"
         }
       },
       "preset_mode": {
@@ -219,6 +297,12 @@
       }
     },
     "switch": {
+      "filter_buzzer_enabled": {
+        "default": "mdi:volume-off",
+        "state": {
+          "on": "mdi:volume-high"
+        }
+      },
       "intensive": {
         "default": "mdi:fan-chevron-up"
       },
@@ -227,6 +311,24 @@
         "state": {
           "on": "mdi:link-variant"
         }
+      },
+      "standby_close_flaps": {
+        "default": "mdi:valve-open",
+        "state": {
+          "on": "mdi:valve-closed"
+        }
+      },
+      "time_program": {
+        "default": "mdi:calendar-clock-outline",
+        "state": {
+          "on": "mdi:calendar-clock"
+        }
+      },
+      "two_sensor_voc_enabled": {
+        "default": "mdi:shield-off-outline",
+        "state": {
+          "on": "mdi:shield-check-outline"
+        }
       }
     }
   },
@@ -234,8 +336,23 @@
     "acknowledge_filter_check": {
       "service": "mdi:check-circle-outline"
     },
+    "clear_schedule": {
+      "service": "mdi:calendar-remove-outline"
+    },
+    "copy_device_settings": {
+      "service": "mdi:content-copy"
+    },
+    "copy_schedule": {
+      "service": "mdi:calendar-multiselect"
+    },
+    "delete_schedule_point": {
+      "service": "mdi:calendar-minus"
+    },
     "export_dashboard_config": {
       "service": "mdi:file-export-outline"
+    },
+    "get_schedule": {
+      "service": "mdi:calendar-clock"
     },
     "run_self_test": {
       "service": "mdi:check-decagram-outline"
@@ -245,6 +362,12 @@
     },
     "set_cross_ventilation": {
       "service": "mdi:swap-horizontal"
+    },
+    "set_schedule_point": {
+      "service": "mdi:calendar-plus"
+    },
+    "sync_device_settings": {
+      "service": "mdi:sync"
     }
   },
   "triggers": {

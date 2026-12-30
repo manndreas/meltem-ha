@@ -51,6 +51,7 @@ from custom_components.meltem_ventilation.filter_maintenance import (
 from custom_components.meltem_ventilation.models import ReadHealth, RoomConfig, RoomState
 from custom_components.meltem_ventilation.number import (
     CONTROL_SETTING_DESCRIPTIONS,
+    DEVICE_SETTING_NUMBER_DESCRIPTIONS,
     EXTERNAL_INPUT_NUMBER_DESCRIPTIONS,
 )
 from custom_components.meltem_ventilation.read_health import data_health_attributes
@@ -107,6 +108,7 @@ _ROOM_DESCRIPTIONS: dict[str, EntityDescription] = {
         DATA_HEALTH_DESCRIPTION,
         *CONTROL_SETTING_DESCRIPTIONS,
         *EXTERNAL_INPUT_NUMBER_DESCRIPTIONS,
+        *DEVICE_SETTING_NUMBER_DESCRIPTIONS,
     )
 }
 _GATEWAY_DESCRIPTIONS: dict[str, EntityDescription] = {
@@ -145,13 +147,13 @@ _ALL_SENSOR_DESCRIPTIONS: dict[str, SensorEntityDescription] = {
 # Exact default-enabled and default-disabled entity counts per profile.
 # Updating these budgets requires an intentional review of recorder impact.
 _EXPECTED_PROFILE_COUNTS: dict[str, tuple[int, int]] = {
-    "s_plain": (16, 16),
-    "s_f": (27, 24),
-    "s_fc": (31, 24),
-    "ii_plain": (16, 16),
-    "ii_f": (27, 24),
-    "ii_fc": (31, 24),
-    "ii_fc_voc": (32, 26),
+    "s_plain": (37, 16),
+    "s_f": (50, 24),
+    "s_fc": (54, 24),
+    "ii_plain": (40, 16),
+    "ii_f": (53, 24),
+    "ii_fc": (57, 24),
+    "ii_fc_voc": (62, 26),
 }
 _EXPECTED_GATEWAY_COUNTS_PLAIN: tuple[int, int] = (5, 17)
 _EXPECTED_GATEWAY_COUNTS_WITH_HUMIDITY: tuple[int, int] = (5, 21)
@@ -165,7 +167,7 @@ _REFERENCE_SIX_UNIT_PROFILES: tuple[tuple[str, str, str, int], ...] = (
     ("unit_5", "Living Room", "ii_fc", 6),
     ("unit_6", "Bedroom", "ii_fc", 7),
 )
-_REFERENCE_SIX_UNIT_ENABLED_TOTAL = 153
+_REFERENCE_SIX_UNIT_ENABLED_TOTAL = 305
 _REFERENCE_SIX_UNIT_DISABLED_TOTAL = 149
 _ACTIVE_24H_STATE_WRITE_BUDGET = 6_500
 

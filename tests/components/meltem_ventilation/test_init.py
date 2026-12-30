@@ -814,7 +814,8 @@ class TestAsyncSetupEntry:
             pytest.param("binary_sensor", "intensive_active", id="intensive-binary-sensor"),
             pytest.param("sensor", "co2_extract_air", id="previous-profile-sensor"),
             pytest.param("number", "co2_max_level", id="previous-profile-number"),
-            pytest.param("select", "operation_mode", id="previous-profile-select"),
+            pytest.param("binary_sensor", "time_program_active", id="removed-time-program-sensor"),
+            pytest.param("switch", "two_sensor_voc_enabled", id="previous-profile-switch"),
         ],
     )
     @pytest.mark.usefixtures("setup_mocks")

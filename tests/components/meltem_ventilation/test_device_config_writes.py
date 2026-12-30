@@ -327,10 +327,13 @@ class TestStickySchedulerLatchAndTimeProgram:
     ) -> None:
         coordinator, client, _store = _build(hass, _PLAIN)
 
-        # Empty schedule refuses enabling time_program.
+        # Empty schedule refuses enabling time_program with localized error.
         client.schedule_slots["unit_1"] = []
-        with pytest.raises(HomeAssistantError, match="switchpoint"):
+        with pytest.raises(HomeAssistantError) as empty_err:
             await coordinator.async_set_time_program("unit_1", True)
+        assert empty_err.value.translation_domain == DOMAIN
+        assert empty_err.value.translation_key == "empty_schedule_cannot_enable"
+        assert empty_err.value.translation_placeholders == {"unit": "Living"}
         assert client.write_time_program_calls == []
 
         # Add 1 switchpoint -> enabling succeeds, sets scheduler_register_set & overlay,

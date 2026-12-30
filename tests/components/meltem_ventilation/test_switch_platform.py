@@ -10,8 +10,16 @@ from unittest.mock import AsyncMock, call, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
-from homeassistant.core import HomeAssistant, State
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    EntityCategory,
+    Platform,
+)
+from homeassistant.core import Context, HomeAssistant, State
+from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity
 from pytest_homeassistant.common import MockConfigEntry
@@ -20,14 +28,17 @@ from custom_components.meltem_ventilation.const import DOMAIN
 from custom_components.meltem_ventilation.coordinator import (
     MeltemDataUpdateCoordinator,
 )
+from custom_components.meltem_ventilation.device_settings import DEVICE_SETTINGS_BY_KEY
 from custom_components.meltem_ventilation.models import (
     MeltemIntegrationConfigEntry,
     RoomState,
 )
 from custom_components.meltem_ventilation.switch import (
     PARALLEL_UPDATES,
+    MeltemDeviceSettingSwitch,
     MeltemIntensiveSwitch,
     MeltemLinkAirflowSwitch,
+    MeltemTimeProgramSwitch,
     async_setup_entry,
 )
 
@@ -65,6 +76,16 @@ def _link_switch() -> MeltemLinkAirflowSwitch:
     return MeltemLinkAirflowSwitch(mock_coordinator(), TEST_UNIT_1)
 
 
+def _time_program_switch(
+    state: RoomState | None = None,
+    *,
+    optimistic: bool | None = None,
+) -> MeltemTimeProgramSwitch:
+    coordinator = mock_coordinator(data={"unit_1": state or RoomState()})
+    coordinator.optimistic_time_program.return_value = optimistic
+    return MeltemTimeProgramSwitch(coordinator, TEST_UNIT_1)
+
+
 async def _setup_linked_airflow_entry(
     hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[MockConfigEntry, str]:
@@ -82,9 +103,13 @@ async def _setup_linked_airflow_entry(
     return entry, entity_id
 
 
-@pytest.mark.parametrize("build", [_switch, _link_switch], ids=("intensive", "link-airflow"))
+@pytest.mark.parametrize(
+    "build",
+    [_switch, _link_switch, _time_program_switch],
+    ids=("intensive", "link-airflow", "time-program"),
+)
 def test_switch_entities_are_primary_controls(
-    build: Callable[[], MeltemIntensiveSwitch | MeltemLinkAirflowSwitch],
+    build: Callable[[], MeltemIntensiveSwitch | MeltemLinkAirflowSwitch | MeltemTimeProgramSwitch],
 ) -> None:
     assert build().entity_category is None
 
@@ -139,6 +164,15 @@ async def test_setup_entry_creates_only_supported_switch_entities() -> None:
             [
                 (MeltemIntensiveSwitch, f"{DOMAIN}_{TEST_ENTRY_ID}_both_intensive"),
                 (MeltemLinkAirflowSwitch, f"{DOMAIN}_{TEST_ENTRY_ID}_both_link_airflow"),
+                (MeltemTimeProgramSwitch, f"{DOMAIN}_{TEST_ENTRY_ID}_both_time_program"),
+                (
+                    MeltemDeviceSettingSwitch,
+                    f"{DOMAIN}_{TEST_ENTRY_ID}_both_standby_close_flaps",
+                ),
+                (
+                    MeltemDeviceSettingSwitch,
+                    f"{DOMAIN}_{TEST_ENTRY_ID}_both_filter_buzzer_enabled",
+                ),
             ],
         ),
         (
@@ -420,3 +454,102 @@ class TestLinkAirflowSwitch:
         assert reloaded_state is not None
         assert reloaded_state.state == STATE_ON
         assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+class TestTimeProgramSwitch:
+    @pytest.mark.parametrize(
+        ("time_program_active", "optimistic", "fresh", "expected"),
+        [
+            pytest.param(True, None, True, True, id="active"),
+            pytest.param(False, None, True, False, id="inactive"),
+            pytest.param(None, None, True, None, id="unknown"),
+            pytest.param(True, None, False, None, id="stale-flow-control"),
+            pytest.param(False, True, False, True, id="pending-enable-while-stale"),
+            pytest.param(True, False, True, False, id="pending-disable"),
+        ],
+    )
+    def test_is_on_and_availability(
+        self,
+        time_program_active: bool | None,
+        optimistic: bool | None,
+        fresh: bool,
+        expected: bool | None,
+    ) -> None:
+        coordinator = mock_coordinator(
+            data={"unit_1": RoomState(time_program_active=time_program_active)},
+            read_group_available=False,
+            read_group_fresh=fresh,
+        )
+        coordinator.optimistic_time_program.return_value = optimistic
+        switch = MeltemTimeProgramSwitch(coordinator, TEST_UNIT_1)
+
+        assert switch.unique_id == f"{DOMAIN}_{TEST_ENTRY_ID}_unit_1_time_program"
+        assert switch.translation_key == "time_program"
+        assert switch.entity_category is None
+        assert switch.entity_registry_enabled_default is True
+        assert switch.available is True
+        assert switch.is_on is expected
+
+        coordinator.room_available.return_value = False
+        assert switch.available is False
+
+    async def test_household_user_can_toggle_time_program(self) -> None:
+        coordinator = mock_coordinator()
+        switch = MeltemTimeProgramSwitch(coordinator, TEST_UNIT_1)
+        # Household non-admin context must NOT be blocked on switch.time_program.
+        switch.async_set_context(Context(user_id="regular-household-user"))
+
+        await switch.async_turn_on()
+        await switch.async_turn_off()
+
+        assert coordinator.async_set_time_program.await_args_list == [
+            call("unit_1", True),
+            call("unit_1", False),
+        ]
+
+
+class TestDeviceSettingSwitch:
+    def test_metadata_availability_and_is_on(self) -> None:
+        coordinator = mock_coordinator()
+        coordinator.device_setting_unsupported.return_value = False
+        coordinator.device_setting_value.return_value = True
+        spec = DEVICE_SETTINGS_BY_KEY["standby_close_flaps"]
+        switch = MeltemDeviceSettingSwitch(coordinator, TEST_UNIT_1, spec)
+
+        assert switch.unique_id == f"{DOMAIN}_{TEST_ENTRY_ID}_unit_1_standby_close_flaps"
+        assert switch.translation_key == "standby_close_flaps"
+        assert switch.entity_category is EntityCategory.CONFIG
+        assert switch.entity_registry_enabled_default is True
+        assert switch.extra_state_attributes is None
+        assert switch.available is True
+        assert switch.is_on is True
+
+        coordinator.device_setting_value.return_value = False
+        assert switch.is_on is False
+        coordinator.device_setting_value.return_value = None
+        assert switch.is_on is None
+        coordinator.device_setting_value.return_value = 1
+        assert switch.is_on is None
+
+        coordinator.device_setting_unsupported.return_value = True
+        assert switch.available is False
+
+    async def test_writes_are_admin_guarded(self) -> None:
+        coordinator = mock_coordinator()
+        spec = DEVICE_SETTINGS_BY_KEY["filter_buzzer_enabled"]
+        switch = MeltemDeviceSettingSwitch(coordinator, TEST_UNIT_1, spec)
+
+        await switch.async_turn_on()
+        await switch.async_turn_off()
+        assert coordinator.async_set_device_setting.await_args_list == [
+            call("unit_1", "filter_buzzer_enabled", True),
+            call("unit_1", "filter_buzzer_enabled", False),
+        ]
+
+        coordinator.async_set_device_setting.reset_mock()
+        switch.async_set_context(Context(user_id="non-admin-user"))
+        with pytest.raises(Unauthorized):
+            await switch.async_turn_on()
+        with pytest.raises(Unauthorized):
+            await switch.async_turn_off()
+        coordinator.async_set_device_setting.assert_not_awaited()

@@ -6,19 +6,22 @@ from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON, EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .coordinator import MeltemDataUpdateCoordinator
+from .device_settings import DeviceSettingSpec, device_settings_for_profile
 from .entity import MeltemEntity, async_add_room_entities, room_has_entity
 from .models import MeltemIntegrationConfigEntry, RoomConfig
 
 __all__ = [
     "PARALLEL_UPDATES",
+    "MeltemDeviceSettingSwitch",
     "MeltemIntensiveSwitch",
     "MeltemLinkAirflowSwitch",
+    "MeltemTimeProgramSwitch",
     "async_setup_entry",
 ]
 
@@ -41,6 +44,13 @@ async def async_setup_entry(
             entities.append(MeltemIntensiveSwitch(coordinator, room))
         if room_has_entity(room, "link_airflow"):
             entities.append(MeltemLinkAirflowSwitch(coordinator, room))
+        if room_has_entity(room, "time_program"):
+            entities.append(MeltemTimeProgramSwitch(coordinator, room))
+        entities.extend(
+            MeltemDeviceSettingSwitch(coordinator, room, spec)
+            for spec in device_settings_for_profile(room.profile)
+            if spec.domain == "switch" and room_has_entity(room, spec.key)
+        )
         return entities
 
     async_add_room_entities(coordinator, async_add_entities, entities_of)
@@ -125,3 +135,63 @@ class MeltemLinkAirflowSwitch(MeltemEntity, RestoreEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         self.coordinator.set_airflow_linked(self.room.key, False)
+
+
+class MeltemTimeProgramSwitch(MeltemEntity, SwitchEntity):
+    """Primary household switch to enable or disable the unit's weekly schedule."""
+
+    _requires_fresh_read_group = False
+
+    def __init__(self, coordinator: MeltemDataUpdateCoordinator, room: RoomConfig) -> None:
+        super().__init__(coordinator, room, "time_program")
+
+    @property
+    def is_on(self) -> bool | None:
+        optimistic = self.coordinator.optimistic_time_program(self.room.key)
+        if optimistic is not None:
+            return optimistic
+        if not self.coordinator.read_group_fresh(self.room.key, "flow_control"):
+            return None
+        return self.room_state.time_program_active
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_time_program(self.room.key, True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_time_program(self.room.key, False)
+
+
+class MeltemDeviceSettingSwitch(MeltemEntity, SwitchEntity):
+    """Writable config switch for one persistent boolean Meltem device setting."""
+
+    _requires_fresh_read_group = False
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_entity_registry_enabled_default = True
+
+    def __init__(
+        self,
+        coordinator: MeltemDataUpdateCoordinator,
+        room: RoomConfig,
+        spec: DeviceSettingSpec,
+    ) -> None:
+        self._spec = spec
+        super().__init__(coordinator, room, spec.key)
+
+    @property
+    def available(self) -> bool:
+        return super().available and not self.coordinator.device_setting_unsupported(
+            self.room.key, self._spec.key
+        )
+
+    @property
+    def is_on(self) -> bool | None:
+        value = self.coordinator.device_setting_value(self.room.key, self._spec.key)
+        return value if isinstance(value, bool) else None
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self._async_require_admin_if_user()
+        await self.coordinator.async_set_device_setting(self.room.key, self._spec.key, True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self._async_require_admin_if_user()
+        await self.coordinator.async_set_device_setting(self.room.key, self._spec.key, False)

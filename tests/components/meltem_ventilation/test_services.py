@@ -42,6 +42,10 @@ from custom_components.meltem_ventilation.const import (
     READ_FAILURE_THRESHOLD,
 )
 from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
+from custom_components.meltem_ventilation.coordinator.device_config import (
+    CopyDeviceSettingsUnitResult,
+    CopyScheduleUnitResult,
+)
 from custom_components.meltem_ventilation.identifiers import (
     gateway_identifier,
     room_entity_unique_id,
@@ -58,23 +62,45 @@ from custom_components.meltem_ventilation.models import (
     RoomConfig,
     RoomRead,
     RoomState,
+    ScheduleSwitchPoint,
 )
 from custom_components.meltem_ventilation.services import (
     ATTR_AIRFLOW,
     ATTR_BALANCE_AIRFLOW,
+    ATTR_DAYS,
+    ATTR_EXPECTED_DAY,
+    ATTR_EXPECTED_HOUR,
+    ATTR_EXPECTED_MINUTE,
     ATTR_EXTRACT_AIRFLOW,
     ATTR_EXTRACT_DEVICES,
     ATTR_FORMAT,
+    ATTR_GROUPS,
+    ATTR_HOUR,
+    ATTR_INCLUDE_SCHEDULE,
     ATTR_LANGUAGE,
+    ATTR_MINUTE,
+    ATTR_MODE,
+    ATTR_REFRESH,
+    ATTR_SLOT,
+    ATTR_SOURCE_UNIT,
     ATTR_SUPPLY_AIRFLOW,
     ATTR_SUPPLY_DEVICES,
+    ATTR_TARGET_UNITS,
     ATTR_UNIT,
     ATTR_VIEW,
     SERVICE_ACKNOWLEDGE_FILTER_CHECK,
+    SERVICE_CLEAR_SCHEDULE,
+    SERVICE_COPY_DEVICE_SETTINGS,
+    SERVICE_COPY_SCHEDULE,
+    SERVICE_DELETE_SCHEDULE_POINT,
     SERVICE_EXPORT_DASHBOARD_CONFIG,
+    SERVICE_GET_SCHEDULE,
     SERVICE_RUN_SELF_TEST,
     SERVICE_SET_AIRFLOW,
     SERVICE_SET_CROSS_VENTILATION,
+    SERVICE_SET_SCHEDULE_POINT,
+    SERVICE_SYNC_DEVICE_SETTINGS,
+    _resolve_unit_list,
     async_register_services,
 )
 
@@ -225,6 +251,13 @@ class TestSetAirflowService:
         assert hass.services.has_service(DOMAIN, SERVICE_EXPORT_DASHBOARD_CONFIG)
         assert hass.services.has_service(DOMAIN, SERVICE_RUN_SELF_TEST)
         assert hass.services.has_service(DOMAIN, SERVICE_ACKNOWLEDGE_FILTER_CHECK)
+        assert hass.services.has_service(DOMAIN, SERVICE_SYNC_DEVICE_SETTINGS)
+        assert hass.services.has_service(DOMAIN, SERVICE_COPY_DEVICE_SETTINGS)
+        assert hass.services.has_service(DOMAIN, SERVICE_GET_SCHEDULE)
+        assert hass.services.has_service(DOMAIN, SERVICE_SET_SCHEDULE_POINT)
+        assert hass.services.has_service(DOMAIN, SERVICE_DELETE_SCHEDULE_POINT)
+        assert hass.services.has_service(DOMAIN, SERVICE_CLEAR_SCHEDULE)
+        assert hass.services.has_service(DOMAIN, SERVICE_COPY_SCHEDULE)
         assert not hass.services.has_service(DOMAIN, "log_filter_change")
         assert hass.services.supports_response(DOMAIN, SERVICE_SET_AIRFLOW) is SupportsResponse.NONE
         assert (
@@ -242,6 +275,33 @@ class TestSetAirflowService:
         assert (
             hass.services.supports_response(DOMAIN, SERVICE_ACKNOWLEDGE_FILTER_CHECK)
             is SupportsResponse.NONE
+        )
+        assert (
+            hass.services.supports_response(DOMAIN, SERVICE_SYNC_DEVICE_SETTINGS)
+            is SupportsResponse.OPTIONAL
+        )
+        assert (
+            hass.services.supports_response(DOMAIN, SERVICE_COPY_DEVICE_SETTINGS)
+            is SupportsResponse.OPTIONAL
+        )
+        assert (
+            hass.services.supports_response(DOMAIN, SERVICE_GET_SCHEDULE) is SupportsResponse.ONLY
+        )
+        assert (
+            hass.services.supports_response(DOMAIN, SERVICE_SET_SCHEDULE_POINT)
+            is SupportsResponse.OPTIONAL
+        )
+        assert (
+            hass.services.supports_response(DOMAIN, SERVICE_DELETE_SCHEDULE_POINT)
+            is SupportsResponse.OPTIONAL
+        )
+        assert (
+            hass.services.supports_response(DOMAIN, SERVICE_CLEAR_SCHEDULE)
+            is SupportsResponse.OPTIONAL
+        )
+        assert (
+            hass.services.supports_response(DOMAIN, SERVICE_COPY_SCHEDULE)
+            is SupportsResponse.OPTIONAL
         )
 
     async def test_writes_balanced_unbalanced_and_off_in_single_commits(
@@ -1732,3 +1792,539 @@ class TestFilterMaintenanceServices:
                 blocking=True,
             )
         _assert_ha_error(unloaded_err.value, "no_valid_units")
+
+
+class TestDeviceSettingsAndScheduleServices:
+    async def test_sync_device_settings_single_all_redaction_and_admin_guard(
+        self,
+        hass: HomeAssistant,
+        monkeypatch: pytest.MonkeyPatch,
+        setup_units: _SetupUnits,
+    ) -> None:
+        assert await async_setup_component(hass, DOMAIN, {})
+        with pytest.raises(ServiceValidationError) as no_entries_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SYNC_DEVICE_SETTINGS,
+                {},
+                blocking=True,
+                return_response=True,
+            )
+        _assert_ha_error(no_entries_err.value, "no_valid_units")
+
+        setup = await setup_units("ii_fc", "ii_plain", port="/dev/serial/by-id/usb-sync-secret")
+        admin_user = await hass.auth.async_create_user("Sync Admin", group_ids=[GROUP_ID_ADMIN])
+        regular_user = await hass.auth.async_create_user("Sync Viewer", group_ids=[GROUP_ID_USER])
+        unit_1_dev = _unit_device_id(hass, setup.entry_id, "unit_1")
+
+        sync_mock = AsyncMock(
+            return_value={
+                "synced_rooms": ["unit_1"],
+                "synced_tags": 5,
+                "synced_schedules": 1,
+                "errors": {
+                    "unit_1:intensive_airflow": "Timeout on /dev/serial/by-id/usb-sync-secret"
+                },
+            }
+        )
+        monkeypatch.setattr(setup.coordinator, "async_sync_device_settings", sync_mock)
+
+        with pytest.raises(Unauthorized):
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SYNC_DEVICE_SETTINGS,
+                {ATTR_UNIT: unit_1_dev},
+                blocking=True,
+                return_response=True,
+                context=Context(user_id=regular_user.id),
+            )
+        sync_mock.assert_not_awaited()
+
+        single = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SYNC_DEVICE_SETTINGS,
+            {ATTR_UNIT: unit_1_dev, ATTR_INCLUDE_SCHEDULE: False},
+            blocking=True,
+            return_response=True,
+            context=Context(user_id=admin_user.id),
+        )
+        sync_mock.assert_awaited_once_with(unit="unit_1", include_schedule=False)
+        assert isinstance(single, dict)
+        assert single["synced_rooms"] == ["unit_1"]
+        assert single["synced_tags"] == 5
+        assert single["synced_schedules"] == 1
+        assert "usb-sync-secret" not in str(single["errors"])
+
+        sync_mock.reset_mock()
+        sync_mock.return_value = {
+            "synced_rooms": ["unit_2", "unit_1"],
+            "synced_tags": 10,
+            "synced_schedules": 2,
+            "errors": "not-a-mapping",
+        }
+        all_res = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SYNC_DEVICE_SETTINGS,
+            {},
+            blocking=True,
+            return_response=True,
+        )
+        sync_mock.assert_awaited_once_with(unit=None, include_schedule=True)
+        assert all_res == {
+            "synced_rooms": ["unit_1", "unit_2"],
+            "synced_tags": 10,
+            "synced_schedules": 2,
+            "errors": {},
+        }
+
+    async def test_copy_device_settings_resolves_units_groups_and_rejects_invalid_targets(
+        self,
+        hass: HomeAssistant,
+        monkeypatch: pytest.MonkeyPatch,
+        setup_units: _SetupUnits,
+    ) -> None:
+        setup = await setup_units("ii_fc", "ii_plain", "s_f")
+        other_entry = await setup_units("ii_plain", port="/dev/ttyACM9", entry_id="other-entry")
+        admin_user = await hass.auth.async_create_user("Copy Admin", group_ids=[GROUP_ID_ADMIN])
+        regular_user = await hass.auth.async_create_user("Copy Viewer", group_ids=[GROUP_ID_USER])
+        unit_1_dev = _unit_device_id(hass, setup.entry_id, "unit_1")
+        unit_2_dev = _unit_device_id(hass, setup.entry_id, "unit_2")
+        other_dev = _unit_device_id(hass, other_entry.entry_id, "unit_1")
+
+        copy_mock = AsyncMock(
+            return_value=[
+                CopyDeviceSettingsUnitResult(
+                    room_key="unit_2",
+                    copied=("intensive_airflow",),
+                    skipped=("intensive_duration",),
+                    clamped=(),
+                    unsupported=(),
+                    aborted=False,
+                ),
+                CopyDeviceSettingsUnitResult(
+                    room_key="unit_3",
+                    copied=("intensive_airflow",),
+                    skipped=(),
+                    clamped=("intensive_airflow: 85 -> 90",),
+                    unsupported=(),
+                    aborted=False,
+                ),
+            ]
+        )
+        monkeypatch.setattr(setup.coordinator, "async_copy_device_settings", copy_mock)
+
+        # Non-admin blocked.
+        with pytest.raises(Unauthorized):
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_COPY_DEVICE_SETTINGS,
+                {ATTR_SOURCE_UNIT: unit_1_dev, ATTR_TARGET_UNITS: [unit_2_dev]},
+                blocking=True,
+                return_response=True,
+                context=Context(user_id=regular_user.id),
+            )
+
+        # Empty target_units rejected.
+        with pytest.raises(ServiceValidationError) as empty_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_COPY_DEVICE_SETTINGS,
+                {ATTR_SOURCE_UNIT: unit_1_dev, ATTR_TARGET_UNITS: []},
+                blocking=True,
+                return_response=True,
+            )
+        _assert_ha_error(empty_err.value, "no_valid_units")
+
+        # source == target rejected.
+        with pytest.raises(ServiceValidationError) as same_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_COPY_DEVICE_SETTINGS,
+                {ATTR_SOURCE_UNIT: "unit_1", ATTR_TARGET_UNITS: [unit_1_dev]},
+                blocking=True,
+                return_response=True,
+            )
+        _assert_ha_error(
+            same_err.value, "source_equals_target_unit", {"unit": "Meltem Modbus Unit 1"}
+        )
+
+        # Target on a different gateway config entry rejected cleanly.
+        with pytest.raises(ServiceValidationError) as cross_gw_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_COPY_DEVICE_SETTINGS,
+                {ATTR_SOURCE_UNIT: unit_1_dev, ATTR_TARGET_UNITS: [other_dev]},
+                blocking=True,
+                return_response=True,
+            )
+        assert cross_gw_err.value.translation_key == "invalid_unit_device"
+
+        # Mixed device ID, room key, display name, and duplicate dedup + group filtering.
+        response = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_COPY_DEVICE_SETTINGS,
+            {
+                ATTR_SOURCE_UNIT: unit_1_dev,
+                ATTR_TARGET_UNITS: [unit_2_dev, "unit_2", "Unit 3"],
+                ATTR_GROUPS: ["intensive"],
+            },
+            blocking=True,
+            return_response=True,
+            context=Context(user_id=admin_user.id),
+        )
+        copy_mock.assert_awaited_once_with(
+            "unit_1",
+            ["unit_2", "unit_3"],
+            setting_keys=["intensive_airflow", "intensive_duration"],
+        )
+        assert response == {
+            "source_unit": "unit_1",
+            "results": [
+                {
+                    "unit": "unit_2",
+                    "copied": ["intensive_airflow"],
+                    "skipped": ["intensive_duration"],
+                    "clamped": [],
+                    "unsupported": [],
+                    "aborted": False,
+                },
+                {
+                    "unit": "unit_3",
+                    "copied": ["intensive_airflow"],
+                    "skipped": [],
+                    "clamped": ["intensive_airflow: 85 -> 90"],
+                    "unsupported": [],
+                    "aborted": False,
+                },
+            ],
+        }
+
+        # Omitting groups passes setting_keys=None.
+        copy_mock.reset_mock()
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_COPY_DEVICE_SETTINGS,
+            {ATTR_SOURCE_UNIT: unit_1_dev, ATTR_TARGET_UNITS: [unit_2_dev]},
+            blocking=True,
+            return_response=True,
+        )
+        copy_mock.assert_awaited_once_with("unit_1", ["unit_2"], setting_keys=None)
+
+        # _resolve_unit_list also resolves mixed lists without a source constraint.
+        resolved_all = _resolve_unit_list(hass, [unit_1_dev, "unit_2", "Unit 3", "unit_2"])
+        assert [item.room.key for item in resolved_all] == ["unit_1", "unit_2", "unit_3"]
+
+    async def test_get_schedule_allows_non_admin_cached_but_guards_refresh(
+        self,
+        hass: HomeAssistant,
+        monkeypatch: pytest.MonkeyPatch,
+        setup_units: _SetupUnits,
+    ) -> None:
+        setup = await setup_units("ii_fc")
+        admin_user = await hass.auth.async_create_user("Sched Admin", group_ids=[GROUP_ID_ADMIN])
+        regular_user = await hass.auth.async_create_user("Sched Viewer", group_ids=[GROUP_ID_USER])
+        unit_dev = _unit_device_id(hass, setup.entry_id, "unit_1")
+
+        point = ScheduleSwitchPoint(slot=0, day_of_week=0, hour=7, minute=30, mode="medium")
+        setup.coordinator.device_config.store.set_schedule("unit_1", [point], debounce=False)
+        setup.coordinator.async_set_updated_data(
+            {"unit_1": with_fresh_read_groups(RoomState(time_program_active=True), "flow_control")}
+        )
+        refresh_mock = AsyncMock(return_value=[point])
+        monkeypatch.setattr(setup.coordinator, "async_refresh_schedule", refresh_mock)
+
+        # Non-admin can read cached schedule without Modbus I/O.
+        cached = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_GET_SCHEDULE,
+            {ATTR_UNIT: unit_dev},
+            blocking=True,
+            return_response=True,
+            context=Context(user_id=regular_user.id),
+        )
+        refresh_mock.assert_not_awaited()
+        assert isinstance(cached, dict)
+        assert cached["unit"] == "unit_1"
+        assert cached["active"] is True
+        assert cached["synced_at"] is not None
+        assert cached["points"] == [
+            {
+                "slot": 0,
+                "day_of_week": 0,
+                "hour": 7,
+                "minute": 30,
+                "mode": "medium",
+                "supply_airflow": None,
+                "extract_airflow": None,
+            }
+        ]
+
+        # Non-admin is blocked when refresh=True.
+        with pytest.raises(Unauthorized):
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_GET_SCHEDULE,
+                {ATTR_UNIT: unit_dev, ATTR_REFRESH: True},
+                blocking=True,
+                return_response=True,
+                context=Context(user_id=regular_user.id),
+            )
+        refresh_mock.assert_not_awaited()
+
+        # Admin succeeds with refresh=True.
+        refreshed = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_GET_SCHEDULE,
+            {ATTR_UNIT: unit_dev, ATTR_REFRESH: True},
+            blocking=True,
+            return_response=True,
+            context=Context(user_id=admin_user.id),
+        )
+        refresh_mock.assert_awaited_once_with("unit_1")
+        assert isinstance(refreshed, dict)
+        assert isinstance(refreshed["points"], list)
+        assert len(refreshed["points"]) == 1
+
+    async def test_set_delete_clear_and_copy_schedule_services(
+        self,
+        hass: HomeAssistant,
+        monkeypatch: pytest.MonkeyPatch,
+        setup_units: _SetupUnits,
+    ) -> None:
+        setup = await setup_units("ii_fc", "ii_plain")
+        admin_user = await hass.auth.async_create_user("CRUD Admin", group_ids=[GROUP_ID_ADMIN])
+        regular_user = await hass.auth.async_create_user("CRUD Viewer", group_ids=[GROUP_ID_USER])
+        unit_1_dev = _unit_device_id(hass, setup.entry_id, "unit_1")
+        unit_2_dev = _unit_device_id(hass, setup.entry_id, "unit_2")
+
+        added_points = [
+            ScheduleSwitchPoint(
+                slot=0, day_of_week=0, hour=8, minute=0, mode="manual", supply_airflow=40
+            ),
+            ScheduleSwitchPoint(
+                slot=1, day_of_week=2, hour=8, minute=0, mode="manual", supply_airflow=40
+            ),
+        ]
+        add_mock = AsyncMock(return_value=added_points)
+        edit_mock = AsyncMock(return_value=[added_points[0]])
+        delete_mock = AsyncMock(return_value=[])
+        clear_mock = AsyncMock(return_value=[])
+        copy_mock = AsyncMock(
+            return_value=[
+                CopyScheduleUnitResult(
+                    room_key="unit_2",
+                    copied_count=2,
+                    skipped=False,
+                    warnings=(),
+                    rearmed=True,
+                    aborted=False,
+                )
+            ]
+        )
+        monkeypatch.setattr(setup.coordinator, "async_add_schedule_points", add_mock)
+        monkeypatch.setattr(setup.coordinator, "async_edit_schedule_point", edit_mock)
+        monkeypatch.setattr(setup.coordinator, "async_delete_schedule_point", delete_mock)
+        monkeypatch.setattr(setup.coordinator, "async_clear_schedule", clear_mock)
+        monkeypatch.setattr(setup.coordinator, "async_copy_schedule", copy_mock)
+
+        # Non-admin rejected across all 4 mutating schedule services.
+        for svc, data in (
+            (
+                SERVICE_SET_SCHEDULE_POINT,
+                {
+                    ATTR_UNIT: unit_1_dev,
+                    ATTR_DAYS: [0],
+                    ATTR_HOUR: 8,
+                    ATTR_MINUTE: 0,
+                    ATTR_MODE: "low",
+                },
+            ),
+            (SERVICE_DELETE_SCHEDULE_POINT, {ATTR_UNIT: unit_1_dev, ATTR_SLOT: 0}),
+            (SERVICE_CLEAR_SCHEDULE, {ATTR_UNIT: unit_1_dev}),
+            (
+                SERVICE_COPY_SCHEDULE,
+                {ATTR_SOURCE_UNIT: unit_1_dev, ATTR_TARGET_UNITS: [unit_2_dev]},
+            ),
+        ):
+            with pytest.raises(Unauthorized):
+                await hass.services.async_call(
+                    DOMAIN,
+                    svc,
+                    data,
+                    blocking=True,
+                    return_response=True,
+                    context=Context(user_id=regular_user.id),
+                )
+
+        # Invalid weekday value rejected by schema.
+        with pytest.raises(vol.Invalid):
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_SCHEDULE_POINT,
+                {
+                    ATTR_UNIT: unit_1_dev,
+                    ATTR_DAYS: [7],
+                    ATTR_HOUR: 8,
+                    ATTR_MINUTE: 0,
+                    ATTR_MODE: "low",
+                },
+                blocking=True,
+            )
+
+        # slot + multiple days rejected before coordinator call.
+        with pytest.raises(ServiceValidationError) as multi_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_SET_SCHEDULE_POINT,
+                {
+                    ATTR_UNIT: unit_1_dev,
+                    ATTR_DAYS: ["0", "2"],
+                    ATTR_HOUR: 8,
+                    ATTR_MINUTE: 0,
+                    ATTR_MODE: "low",
+                    ATTR_SLOT: 0,
+                },
+                blocking=True,
+                context=Context(user_id=admin_user.id),
+            )
+        _assert_ha_error(multi_err.value, "schedule_edit_single_day")
+
+        # Partial expected_* timestamp rejected on edit and delete.
+        with pytest.raises(ServiceValidationError) as partial_ts_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_DELETE_SCHEDULE_POINT,
+                {ATTR_UNIT: unit_1_dev, ATTR_SLOT: 0, ATTR_EXPECTED_DAY: 0},
+                blocking=True,
+            )
+        _assert_ha_error(partial_ts_err.value, "incomplete_expected_timestamp")
+
+        # Multi-day add (accepts string weekday indices from UI selector too).
+        add_res = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_SCHEDULE_POINT,
+            {
+                ATTR_UNIT: unit_1_dev,
+                ATTR_DAYS: ["0", 2],
+                ATTR_HOUR: 8,
+                ATTR_MINUTE: 0,
+                ATTR_MODE: "manual",
+                ATTR_SUPPLY_AIRFLOW: 40,
+            },
+            blocking=True,
+            return_response=True,
+            context=Context(user_id=admin_user.id),
+        )
+        add_mock.assert_awaited_once_with(
+            "unit_1",
+            [
+                ScheduleSwitchPoint(
+                    slot=0, day_of_week=0, hour=8, minute=0, mode="manual", supply_airflow=40
+                ),
+                ScheduleSwitchPoint(
+                    slot=0, day_of_week=2, hour=8, minute=0, mode="manual", supply_airflow=40
+                ),
+            ],
+        )
+        assert isinstance(add_res, dict)
+        assert isinstance(add_res["points"], list)
+        assert len(add_res["points"]) == 2
+
+        # Single-day edit with expected_* optimistic verification.
+        edit_res = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_SCHEDULE_POINT,
+            {
+                ATTR_UNIT: unit_1_dev,
+                ATTR_DAYS: [0],
+                ATTR_HOUR: 9,
+                ATTR_MINUTE: 15,
+                ATTR_MODE: "unbalanced",
+                ATTR_SUPPLY_AIRFLOW: 50,
+                ATTR_EXTRACT_AIRFLOW: 30,
+                ATTR_SLOT: 0,
+                ATTR_EXPECTED_DAY: 0,
+                ATTR_EXPECTED_HOUR: 8,
+                ATTR_EXPECTED_MINUTE: 0,
+            },
+            blocking=True,
+            return_response=True,
+        )
+        edit_mock.assert_awaited_once_with(
+            "unit_1",
+            0,
+            ScheduleSwitchPoint(
+                slot=0,
+                day_of_week=0,
+                hour=9,
+                minute=15,
+                mode="unbalanced",
+                supply_airflow=50,
+                extract_airflow=30,
+            ),
+            expected_timestamp=(0, 8, 0),
+        )
+        assert isinstance(edit_res, dict)
+        assert edit_res["unit"] == "unit_1"
+
+        # Delete slot with expected timestamp.
+        del_res = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_DELETE_SCHEDULE_POINT,
+            {
+                ATTR_UNIT: unit_1_dev,
+                ATTR_SLOT: 0,
+                ATTR_EXPECTED_DAY: 0,
+                ATTR_EXPECTED_HOUR: 9,
+                ATTR_EXPECTED_MINUTE: 15,
+            },
+            blocking=True,
+            return_response=True,
+        )
+        delete_mock.assert_awaited_once_with("unit_1", 0, expected_timestamp=(0, 9, 15))
+        assert del_res == {"unit": "unit_1", "synced_at": None, "points": []}
+
+        # Clear schedule.
+        clear_res = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_CLEAR_SCHEDULE,
+            {ATTR_UNIT: unit_1_dev},
+            blocking=True,
+            return_response=True,
+        )
+        clear_mock.assert_awaited_once_with("unit_1")
+        assert clear_res == {"unit": "unit_1", "synced_at": None, "points": []}
+
+        # Copy schedule (rejects source==target, succeeds across targets).
+        with pytest.raises(ServiceValidationError) as same_sched_err:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_COPY_SCHEDULE,
+                {ATTR_SOURCE_UNIT: unit_1_dev, ATTR_TARGET_UNITS: [unit_1_dev]},
+                blocking=True,
+            )
+        _assert_ha_error(
+            same_sched_err.value, "source_equals_target_unit", {"unit": "Meltem Modbus Unit 1"}
+        )
+
+        copy_res = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_COPY_SCHEDULE,
+            {ATTR_SOURCE_UNIT: unit_1_dev, ATTR_TARGET_UNITS: [unit_2_dev]},
+            blocking=True,
+            return_response=True,
+        )
+        copy_mock.assert_awaited_once_with("unit_1", ["unit_2"])
+        assert copy_res == {
+            "source_unit": "unit_1",
+            "results": [
+                {
+                    "unit": "unit_2",
+                    "copied_count": 2,
+                    "skipped": False,
+                    "warnings": [],
+                    "rearmed": True,
+                    "aborted": False,
+                }
+            ],
+        }

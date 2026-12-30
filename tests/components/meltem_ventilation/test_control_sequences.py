@@ -1029,17 +1029,13 @@ async def test_app_programs_and_time_program_state_end_to_end(
     async with _loaded_mock_system(
         hass, {2: "ii_plain"}, intensive_status_encoding="0/0"
     ) as harness:
-        assert harness.state(Platform.BINARY_SENSOR, "slave_2", "time_program_active").state == (
-            STATE_OFF
-        )
+        assert harness.state(Platform.SWITCH, "slave_2", "time_program").state == STATE_OFF
 
         harness.gateway.model.set_scheduler_state(2, 1)
         harness.gateway.model.app_change(2, "interval")
         await harness.refresh_airflow("slave_2")
         assert harness.coordinator.safe_data["slave_2"].operation_mode == "interval"
-        assert harness.state(Platform.BINARY_SENSOR, "slave_2", "time_program_active").state == (
-            STATE_ON
-        )
+        assert harness.state(Platform.SWITCH, "slave_2", "time_program").state == STATE_ON
 
         # Intensive on then off while in Interval program restores 3/231 cleanly.
         await harness.set_intensive("slave_2", active=True)
@@ -1063,9 +1059,7 @@ async def test_app_programs_and_time_program_state_end_to_end(
         harness.gateway.model.app_change(2, "temperature_program")
         await harness.refresh_airflow("slave_2")
         assert harness.coordinator.safe_data["slave_2"].operation_mode == "temperature_program"
-        assert harness.state(Platform.BINARY_SENSOR, "slave_2", "time_program_active").state == (
-            STATE_OFF
-        )
+        assert harness.state(Platform.SWITCH, "slave_2", "time_program").state == STATE_OFF
 
         harness.gateway.model.app_change(2, "night_ventilation")
         await harness.refresh_airflow("slave_2")

@@ -36,6 +36,7 @@ from custom_components.meltem_ventilation.binary_sensor import (
 )
 from custom_components.meltem_ventilation.button import GATEWAY_RESET_DIAGNOSTICS_DESCRIPTION
 from custom_components.meltem_ventilation.const import (
+    APP_PROGRAM_OPERATION_MODES,
     DEFAULT_SCAN_SLAVE_END,
     DEFAULT_SCAN_SLAVE_START,
     DOMAIN,
@@ -45,11 +46,13 @@ from custom_components.meltem_ventilation.const import (
     PRESET_MODE_OPTIONS,
     SENSOR_OPERATION_MODES,
 )
+from custom_components.meltem_ventilation.device_settings import DEVICE_SETTING_SPECS
 from custom_components.meltem_ventilation.frontend import const as frontend_const
 from custom_components.meltem_ventilation.frontend.ws_api import WIDGET_COMMAND_SPECS
 from custom_components.meltem_ventilation.modbus_client import PROFILE_SENSORS
 from custom_components.meltem_ventilation.number import (
     CONTROL_SETTING_DESCRIPTIONS,
+    DEVICE_SETTING_NUMBER_DESCRIPTIONS,
     EXTERNAL_INPUT_NUMBER_DESCRIPTIONS,
 )
 from custom_components.meltem_ventilation.sensor import (
@@ -115,6 +118,10 @@ _ALL_BINARY_SENSOR_DESCRIPTIONS: Final = (
 _ALL_NUMBER_DESCRIPTIONS: Final = (
     *CONTROL_SETTING_DESCRIPTIONS,
     *EXTERNAL_INPUT_NUMBER_DESCRIPTIONS,
+    *DEVICE_SETTING_NUMBER_DESCRIPTIONS,
+)
+_DEVICE_SETTING_SWITCH_KEYS: Final = frozenset(
+    spec.key for spec in DEVICE_SETTING_SPECS if spec.domain == "switch"
 )
 
 
@@ -408,8 +415,30 @@ def _assert_service_field_parity(
     if not isinstance(select_cfg := selector_cfg.get("select"), dict):
         return
     yaml_options = tuple(select_cfg.get("options") or ())
-    assert isinstance(validator, vol.In), f"Expected vol.In validator for {field_label}"
-    assert tuple(validator.container) == yaml_options, f"Select option mismatch for {field_label}"
+    if select_cfg.get("multiple"):
+        inner_in = next(
+            (
+                item[0]
+                for item in getattr(validator, "validators", ())
+                if isinstance(item, list) and len(item) == 1 and isinstance(item[0], vol.In)
+            ),
+            None,
+        )
+        if inner_in is not None:
+            assert tuple(inner_in.container) == yaml_options, (
+                f"Select option mismatch for {field_label}"
+            )
+        else:
+            # Multi-select coercion validators (such as weekday indices 0..6) must accept
+            # every option listed in services.yaml.
+            assert callable(validator), f"Expected callable validator for {field_label}"
+            for option in yaml_options:
+                validator([option])
+    else:
+        assert isinstance(validator, vol.In), f"Expected vol.In validator for {field_label}"
+        assert tuple(validator.container) == yaml_options, (
+            f"Select option mismatch for {field_label}"
+        )
     translation_key = select_cfg.get("translation_key")
     assert isinstance(translation_key, str) and translation_key in strings_selectors, (
         f"Missing selector translation_key for {field_label}"
@@ -556,7 +585,12 @@ class TestTranslations:
         assert set(strings["number"]) == _keys(_ALL_NUMBER_DESCRIPTIONS)
         assert set(strings["fan"]) == {"supply_level", "extract_level"}
         assert set(strings["select"]) == {"operation_mode", "preset_mode"}
-        assert set(strings["switch"]) == {"intensive", "link_airflow"}
+        assert set(strings["switch"]) == {
+            "intensive",
+            "link_airflow",
+            "time_program",
+            *_DEVICE_SETTING_SWITCH_KEYS,
+        }
 
     def test_service_translations_match_services_yaml(self) -> None:
         services = _load_yaml(_COMPONENT_DIR / "services.yaml")
@@ -690,6 +724,7 @@ class TestTranslations:
         assert set(strings["operation_mode"]["state"]) == {
             OPERATION_MODE_INACTIVE,
             *SENSOR_OPERATION_MODES,
+            *APP_PROGRAM_OPERATION_MODES,
         }
 
     def test_icon_translations_structure_and_invariants(self) -> None:
@@ -793,6 +828,7 @@ class TestTranslations:
         assert set(select_icons["operation_mode"]["state"]) == {
             OPERATION_MODE_INACTIVE,
             *SENSOR_OPERATION_MODES,
+            *APP_PROGRAM_OPERATION_MODES,
         }
         assert set(select_icons["preset_mode"]["state"]) == set(PRESET_MODE_OPTIONS)
 

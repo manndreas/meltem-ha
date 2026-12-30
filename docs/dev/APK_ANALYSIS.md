@@ -44,6 +44,36 @@ The app and decompiled source are not distributed with this repository.
   Where a finding rests only on that pass, it says so; nothing from it was
   executed or confirmed at runtime.
 
+### Version 1.24.0 delta check (2026-12-30)
+
+A static delta check of a newer third-party XAPK confirmed that the protocol,
+cloud API, product catalog, register tables, parameter tags, and native bridge
+setup module are unchanged from 1.17:
+
+- Input: `Meltem_1.24.0_APKPure.xapk`, SHA-256
+  `ec5a1e7d11f4634e37af1ed8d9e73894a621f2d41301047e5616c6ffd8161ed4`.
+- Package `com.meltem.cloudapp`, version name `1.24.0`, version code `124`,
+  `minSdkVersion 24`, `targetSdkVersion 36`. Base APK (`com.meltem.cloudapp.apk`)
+  SHA-256: `efc88d8c888567ebab234605fba21ef53af24592dcd000186caf2f1e5c6bbc7d`.
+- Packaging & stack changes: React Native migrated from a plain Metro JS bundle
+  to **Hermes JavaScript bytecode v96** (`assets/index.android.bundle`, ~2.6 MB,
+  23,179 decoded string-table entries), with Google MLKit barcode scanning
+  (replacing `react-native-camera`), `react-native-reanimated`, and updated
+  Android permissions (`NEARBY_WIFI_DEVICES`).
+- **Unchanged vs. 1.17:** identical 2-product catalog (`0001c874` /
+  `VMD-22RPS44` and `0001c853` / `VMD-22RES22`), identical 38 cloud API
+  endpoints on `api.connect2myhome.eu/v1` and `wss://gw.connect2myhome.eu/meltem`,
+  identical 29 holding-register keys (`40101..42005`), no new user-facing
+  parameter tags or operating modes (Summer-Night tags `58`/`60`/`61` remain
+  unexposed in the UI), and identical 6 native `com.meltem.bridgeSetupModule`
+  classes (`BridgeSetupModule`, `BridgeSetupPackage`, `ModbusProtocol`,
+  `TcpClient`, `UDPClient`, `UDPClient$1`) exposing the same three JS methods
+  (`discoverModbus`, `writeServerConfig`, `tcpPing`).
+- **Notable client-side deltas:** added a client-side 42-switchpoint limit
+  check (`MAX_NUM_SWITCHPOINTS` / `checkMaxSwitchPoints`) reporting affected
+  devices on multi-unit schedule saves, plus minor UI/shop updates
+  (`Filterbestellung` link to `shop.meltem.com`, `AccountScreen`, `ZoneView`).
+
 See also [APP_CATALOG.md](APP_CATALOG.md) for the existing product and sensor
 analysis, [MELTEM.md](MELTEM.md) for actual gateway measurements,
 [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md) for local setting experiments,

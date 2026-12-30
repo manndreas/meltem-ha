@@ -7,6 +7,7 @@ from typing import Any
 
 from homeassistant.const import Platform
 from homeassistant.core import callback
+from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
@@ -266,6 +267,17 @@ class MeltemEntity(CoordinatorEntity[MeltemDataUpdateCoordinator]):
             sw_version=sw_version if sw_changed else Undefined,
             hw_version=hw_version if hw_changed else Undefined,
         )
+
+    async def _async_require_admin_if_user(self) -> None:
+        """Require an admin user for interactive writes while allowing automations/system calls."""
+
+        context = self._context
+        if context is None or context.user_id is None:
+            return
+        auth = getattr(self.hass, "auth", None)
+        user = await auth.async_get_user(context.user_id) if auth is not None else None
+        if user is None or getattr(user, "is_admin", False) is not True:
+            raise Unauthorized(context=context, entity_id=self.entity_id)
 
 
 class MeltemRoomDiagnosticEntity(MeltemLocalDiagnosticEntity, MeltemEntity):
