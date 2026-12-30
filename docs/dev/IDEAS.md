@@ -682,14 +682,14 @@ and exploratory concepts.
     shipping different versions of an unprefixed element silently pin whichever
     loads first, and external packages break static `css_parity.test.ts`
     parsing.
-  - **Adopt 3-tier repo-local parity model (`TD-44` drift check):**
+  - **Adopt 3-tier repo-local parity model (enforced by `tools/check_cross_repo_drift.py`):**
     1. *Custom elements & tags:* strictly integration-scoped (`<mv-*>` vs.
        `<kc-*>`, `--mv-*` vs. `--kc-*`).
     2. *Pure headless Lit controllers & helpers* (`confirm_action.ts`,
        `card_width.ts`, `animation_visibility.ts`, `interval.ts`, `escape.ts`,
        `registry.ts`): zero custom elements or CSS prefixes — maintain as
        **byte-identical** files guarded by `tools/check_cross_repo_drift.py`.
-    3. *Core M3 `tokens.ts` & `<*-tooltip>` (`TD-33`, `TD-40`):* delimit the
+    3. *Core M3 `tokens.ts` & `<*-tooltip>`:* delimit the
        shared core block above domain palettes and enforce prefix-normalized
        (`mv` ↔ `kc`) parity via `tools/check_cross_repo_drift.py` once
        kraut-control `#53` lands.
