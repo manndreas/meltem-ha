@@ -71,7 +71,7 @@ _CONF_TARGET_SLAVE = "target_slave"
 _CONF_NAME = "name"
 
 _NO_FREE_SLOT_ERROR_CODES = frozenset(
-    {"gateway_full", "node_list_full", "binding_error_103", "no_free_slot"}
+    {"gateway_full", "node_list_full", "binding_error_102", "no_free_slot"}
 )
 
 
@@ -140,18 +140,24 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
 
     @callback
     def async_remove(self) -> None:
-        """Cancel an owned active RF pairing session if the user closes the dialog."""
+        """Cancel an owned active or uncommitted RF pairing session if the dialog closes."""
 
         if (loaded := self._loaded_entry()) is None:
             return
-        _, coordinator = loaded
+        entry, coordinator = loaded
         pairing = getattr(coordinator, "pairing", None)
-        if (
-            pairing is not None
-            and getattr(pairing, "owner_flow_id", None) == self.flow_id
-            and getattr(pairing, "is_running", False) is True
-        ):
+        if pairing is None or getattr(pairing, "owner_flow_id", None) != self.flow_id:
+            return
+        if getattr(pairing, "is_running", False) is True:
             pairing.request_cancel()
+            return
+        snapshot = getattr(pairing, "snapshot", None)
+        if getattr(snapshot, "status", None) == "awaiting_completion":
+            _ = entry.async_create_background_task(
+                self.hass,
+                coordinator.async_cancel_unit_pairing(),
+                "meltem_subentry_pair_cancel",
+            )
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         """Choose between pairing a new ventilation unit or adding an existing gateway unit."""
@@ -403,7 +409,7 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
             error_key = "power_cycle_retry_s"
         elif error_code in {"no_answer", "timeout"}:
             error_key = "no_answer"
-        elif error_code in {"invalid_serial", "binding_error_102"}:
+        elif error_code in {"invalid_serial", "binding_error_105", "binding_error_201"}:
             error_key = "invalid_serial"
         elif error_code in {"connection_lost", "modbus_error"}:
             error_key = "cannot_connect"

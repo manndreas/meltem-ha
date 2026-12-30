@@ -1126,16 +1126,30 @@ async def _async_handle_copy_schedule(hass: HomeAssistant, call: ServiceCall) ->
 def _resolve_gateway_coordinator(
     hass: HomeAssistant, call: ServiceCall
 ) -> MeltemDataUpdateCoordinator:
-    """Resolve the target loaded gateway coordinator, including 0-unit gateways."""
+    """Resolve the target loaded gateway coordinator strictly for gateway mutations."""
 
-    entry_id = opt_str(call.data.get(ATTR_ENTRY_ID))
-    coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id)
-    if coordinator is None:
+    loaded = _loaded_coordinators(hass)
+    if ATTR_ENTRY_ID in call.data:
+        entry_id = opt_str(call.data[ATTR_ENTRY_ID])
+        coordinator = loaded.get(entry_id) if entry_id is not None else None
+        if coordinator is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="gateway_not_loaded",
+            )
+        return coordinator
+
+    if not loaded:
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="gateway_not_loaded",
         )
-    return coordinator
+    if len(loaded) > 1:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="gateway_entry_id_required",
+        )
+    return next(iter(loaded.values()))
 
 
 async def _async_handle_reboot_gateway(hass: HomeAssistant, call: ServiceCall) -> None:

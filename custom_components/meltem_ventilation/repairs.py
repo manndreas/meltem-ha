@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 import probatio as vol
@@ -15,6 +16,7 @@ from .flow_helpers import (
     PROFILE_SELECTOR,
     async_confirm_profile_mismatch_step,
     async_probe_units,
+    filter_real_units,
     new_unit,
     profile_field_key,
     profile_mismatches,
@@ -31,7 +33,7 @@ from .missing_sensors import (
 from .modbus_client import PROFILE_SENSORS
 from .modbus_helpers import MeltemModbusError
 from .models import UnitProbeResult
-from .new_units import NEW_UNITS_ISSUE_PREFIX, new_units_issue_id
+from .new_units import NEW_UNITS_ISSUE_PREFIX, NewUnitIssue, new_units_issue_id
 from .units import (
     loaded_coordinator,
     resolve_unit_display_name,
@@ -131,6 +133,19 @@ def _resolve_missing_sensor_target(
                 return candidate, subentry
         return None
     return None
+
+
+def _update_new_unit_issue(
+    coordinator: MeltemDataUpdateCoordinator,
+    reported: list[int],
+    configured: Mapping[int, dict[str, Any]],
+) -> tuple[int, ...]:
+    update_fn = getattr(coordinator, "update_new_unit_issue", None)
+    if callable(update_fn):
+        result = update_fn(reported, configured)
+        if isinstance(result, tuple):
+            return result
+    return coordinator.new_unit_issue.update(reported, configured)
 
 
 def _resolve_new_units_entry(
@@ -288,14 +303,27 @@ class NewUnitsRepairFlow(RepairsFlow):
             return resolved
         entry, coordinator = resolved
 
-        configured = set(unit_rooms(entry))
-        self._slaves = list(coordinator.new_unit_issue.update(slaves, configured))
+        unconfigured = list(_update_new_unit_issue(coordinator, slaves, unit_rooms(entry)))
+        if not unconfigured:
+            return _abort_and_delete_issue(self, "no_new_units")
+
+        probed = await async_probe_units(unconfigured, coordinator.async_probe_slave_details)
+        real_unconfigured, real_probes = filter_real_units(unconfigured, probed)
+        self._probe_results_by_slave = real_probes
+
+        resolved = self._resolve_loaded_entry()
+        if not isinstance(resolved, tuple):
+            return resolved
+        entry, coordinator = resolved
+
+        existing_rooms = unit_rooms(entry)
+        non_ghost_reported = [
+            slave for slave in slaves if slave in existing_rooms or slave in real_unconfigured
+        ]
+        self._slaves = list(_update_new_unit_issue(coordinator, non_ghost_reported, existing_rooms))
         if not self._slaves:
             return _abort_and_delete_issue(self, "no_new_units")
 
-        self._probe_results_by_slave = await async_probe_units(
-            self._slaves, coordinator.async_probe_slave_details
-        )
         return await self.async_step_profiles()
 
     async def async_step_profiles(
@@ -359,6 +387,11 @@ class NewUnitsRepairFlow(RepairsFlow):
             added = True
         if added:
             schedule_reload_if_unmanaged(self.hass, entry)
+        (
+            coordinator.new_unit_issue
+            if (coordinator := loaded_coordinator(entry)) is not None
+            else NewUnitIssue(self.hass, entry.entry_id)
+        ).restore(existing)
         return self.async_create_entry(data={})
 
 

@@ -324,20 +324,22 @@ class MeltemModbusClient:
         return self._staged_tag_ids.get(slave)
 
     def clear_slave_state(self, slave: int) -> None:
-        """Clear cached staged registers and read backoffs for one unbound unit."""
+        """Clear cached staged registers, read backoffs, and transport state for one unit."""
 
         self._staged_mode_registers.pop(slave, None)
         self._staged_tag_ids.pop(slave, None)
         self._component_backoff.clear_slave(slave)
         self._mode_backoff.clear_slave(slave)
+        self._policy.clear_unit_state(slave)
 
     def clear_after_gateway_reboot(self) -> None:
-        """Clear staged registers and read backoffs across all units after a gateway reboot."""
+        """Clear staged registers, backoffs, and read quarantine after a gateway reboot."""
 
         self._staged_mode_registers.clear()
         self._staged_tag_ids.clear()
         self._component_backoff.clear_all()
         self._mode_backoff.clear_all()
+        self._policy.clear_read_quarantine()
 
     def seconds_since_successful_read(self, slave: int) -> float | None:
         """Return the age of the last answered register read for one unit.
@@ -630,6 +632,8 @@ class MeltemModbusClient:
                 await self._unit(DEFAULT_GATEWAY_DEVICE_ID).disconnect()
             except ModbusConnectionError as err:
                 _LOGGER.debug("Dropping the Meltem gateway link failed: %s", err)
+            finally:
+                self._policy.clear_read_quarantine()
 
     async def discover_gateway_units(
         self, start: int, end: int, *, strict: bool = False

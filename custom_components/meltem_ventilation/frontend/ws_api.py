@@ -20,11 +20,9 @@ from ..const import (
     CONF_SLAVE,
     CONF_UNIT_KEY,
     DOMAIN,
-    II_PROFILES,
     MAX_UNIT_SLAVE,
     MIN_UNIT_SLAVE,
     MODEL_PROFILES,
-    S_PROFILES,
     SCHEDULE_MAX_SLOTS,
 )
 from ..device_settings import DeviceSettingGroup, device_settings_for_profile
@@ -34,7 +32,7 @@ from ..i18n import normalize_language, t
 from ..models import DeviceSettingValue, RoomConfig, ScheduleSwitchPoint
 from ..schedule import SCHEDULE_MODE_PROFILES
 from ..self_test import SelfTestRunner
-from ..units import unit_subentries
+from ..units import loaded_coordinator, unit_subentries
 from ._widget_common import entry_secret
 from .const import (
     CLIMATE_VIEW_PATH,
@@ -283,18 +281,6 @@ def _settings_map(value: Any) -> dict[str, DeviceSettingValue]:
     return validated
 
 
-def _pairing_code_str(value: Any) -> str:
-    """Validate a raw DataMatrix/R-code string without echoing its contents."""
-
-    if not isinstance(value, str):
-        raise vol.Invalid("Expected a string value")
-    if len(value) > _MAX_PAIRING_CODE_LENGTH:
-        raise vol.Invalid(
-            f"Pairing code exceeds maximum length of {_MAX_PAIRING_CODE_LENGTH} characters"
-        )
-    return value
-
-
 def _non_empty_name_str(value: Any) -> str:
     """Validate a non-empty trimmed unit name."""
 
@@ -348,7 +334,7 @@ _START_UNIT_PAIRING_SCHEMA: Final[vol.Schema] = websocket_api.BASE_COMMAND_MESSA
     {
         vol.Required("type"): WS_TYPE_START_UNIT_PAIRING,
         vol.Required("mode"): vol.In(_PAIRING_MODES),
-        vol.Optional("pairing_code"): _pairing_code_str,
+        vol.Optional("pairing_code"): object,
         vol.Optional("series", default="auto"): vol.In(_PAIRING_SERIES_CHOICES),
         vol.Optional("target_slave"): _SLAVE_SCHEMA,
         vol.Optional("language"): _LANGUAGE_SCHEMA,
@@ -773,6 +759,42 @@ def _parse_expected_timestamp(msg: Mapping[str, Any]) -> tuple[int, int, int] | 
     return (int(day), int(hour), int(minute))
 
 
+def _resolve_strict_mutation_coordinator(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: Mapping[str, Any],
+    *,
+    command: str,
+    raw_unit: str | None = None,
+    allow_unloaded: bool = False,
+) -> tuple[bool, MeltemDataUpdateCoordinator | None]:
+    """Resolve one gateway strictly for mutations, rejecting blank or ambiguous entry IDs."""
+
+    has_entry_id = "entry_id" in msg
+    entry_id = opt_str(msg.get("entry_id"))
+    if has_entry_id and entry_id is None:
+        _send_ws_action_error(hass, connection, msg, "invalid_input", command=command)
+        return False, None
+
+    if entry_id is None and raw_unit is None:
+        loaded = [
+            coord
+            for entry in hass.config_entries.async_entries(DOMAIN)
+            if (coord := loaded_coordinator(entry)) is not None
+        ]
+        if len(loaded) > 1:
+            _send_ws_action_error(hass, connection, msg, "invalid_input", command=command)
+            return False, None
+        coordinator = loaded[0] if loaded else None
+    else:
+        coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id, unit=raw_unit)
+
+    if coordinator is None and not allow_unloaded:
+        _send_ws_action_error(hass, connection, msg, "not_loaded", command=command)
+        return False, None
+    return True, coordinator
+
+
 def _resolve_admin_target(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
@@ -794,11 +816,15 @@ def _resolve_admin_target(
         )
         return None
 
-    entry_id = opt_str(msg.get("entry_id"))
     raw_unit = opt_str(msg.get(unit_field)) if unit_field is not None else None
-    coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id, unit=raw_unit)
-    if coordinator is None:
-        _send_ws_action_error(hass, connection, msg, "not_loaded", command=command)
+    ok, coordinator = _resolve_strict_mutation_coordinator(
+        hass,
+        connection,
+        msg,
+        command=command,
+        raw_unit=raw_unit,
+    )
+    if not ok or coordinator is None:
         return None
 
     if not require_room and raw_unit is None:
@@ -940,16 +966,19 @@ def _ws_handle_start_self_test(
         )
         return
 
-    entry_id = opt_str(msg.get("entry_id"))
     unit = opt_str(msg.get("unit"))
-    coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id, unit=unit)
-    entry = (
-        hass.config_entries.async_get_entry(coordinator.entry_id)
-        if coordinator is not None
-        else None
+    ok, coordinator = _resolve_strict_mutation_coordinator(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_START_SELF_TEST,
+        raw_unit=unit,
     )
+    if not ok or coordinator is None:
+        return
+    entry = hass.config_entries.async_get_entry(coordinator.entry_id)
     runner = getattr(coordinator, "self_test", None)
-    if coordinator is None or entry is None or not isinstance(runner, SelfTestRunner):
+    if entry is None or not isinstance(runner, SelfTestRunner):
         _send_ws_action_error(
             hass,
             connection,
@@ -1037,8 +1066,15 @@ def _ws_handle_cancel_self_test(
         )
         return
 
-    entry_id = opt_str(msg.get("entry_id"))
-    coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id)
+    ok, coordinator = _resolve_strict_mutation_coordinator(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_CANCEL_SELF_TEST,
+        allow_unloaded=True,
+    )
+    if not ok:
+        return
     runner = getattr(coordinator, "self_test", None) if coordinator is not None else None
     cancelled = runner.cancel() if isinstance(runner, SelfTestRunner) else False
     connection.send_result(msg["id"], {"cancelled": cancelled})
@@ -1063,11 +1099,18 @@ async def _ws_handle_acknowledge_filter_check(
         )
         return
 
-    entry_id = opt_str(msg.get("entry_id"))
     unit = opt_str(msg.get("unit"))
-    coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id, unit=unit)
+    ok, coordinator = _resolve_strict_mutation_coordinator(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+        raw_unit=unit,
+    )
+    if not ok or coordinator is None:
+        return
     ack_fn = getattr(coordinator, "async_acknowledge_filter_check", None)
-    if coordinator is None or not callable(ack_fn):
+    if not callable(ack_fn):
         _send_ws_action_error(
             hass,
             connection,
@@ -1544,7 +1587,26 @@ async def _ws_handle_start_unit_pairing(
     coordinator, _ = resolved
     mode: PairingMode = msg["mode"]
     series: PairingSeriesChoice = msg["series"]
-    pairing_code: str | None = msg.get("pairing_code")
+    pairing_code: str | None = None
+    if "pairing_code" in msg:
+        raw_pairing_code = msg["pairing_code"]
+        if (
+            not isinstance(raw_pairing_code, str)
+            or len(raw_pairing_code) > _MAX_PAIRING_CODE_LENGTH
+        ):
+            _send_ws_action_error(
+                hass,
+                connection,
+                msg,
+                "invalid_input",
+                command=WS_TYPE_START_UNIT_PAIRING,
+                err=ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="pairing_code_invalid_format",
+                ),
+            )
+            return
+        pairing_code = raw_pairing_code
     target_slave: int | None = msg.get("target_slave")
 
     async def _action() -> Mapping[str, object]:
@@ -1625,14 +1687,6 @@ async def _ws_handle_complete_unit_pairing(
     profile: str = msg["profile"]
 
     async def _action() -> dict[str, object]:
-        pending = coordinator.pairing.pending_completion
-        if pending is not None and pending.detected_series is not None:
-            allowed_profiles = II_PROFILES if pending.detected_series == "m_wrg_ii" else S_PROFILES
-            if profile not in allowed_profiles:
-                raise ServiceValidationError(
-                    translation_domain=DOMAIN,
-                    translation_key="invalid_unit_profile",
-                )
         subentry = await coordinator.async_complete_unit_pairing(
             name=unit_name,
             profile=profile,

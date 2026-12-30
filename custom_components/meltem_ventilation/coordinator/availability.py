@@ -61,6 +61,8 @@ def room_unavailable_reason(
     (register ``40101 = 1``) instead of flapping on one lost telegram.
     """
     runtime = coordinator._runtimes[room_key]
+    if coordinator.is_slave_unbound(runtime.room.slave):
+        return "unit unbound from gateway"
     if runtime.read_failures >= ROOM_UNAVAILABLE_AFTER_FAILURES:
         return f"after {runtime.read_failures} consecutive read failures"
     silent_for = coordinator.client.seconds_since_successful_read(runtime.room.slave)

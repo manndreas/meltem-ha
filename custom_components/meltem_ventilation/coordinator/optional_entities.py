@@ -186,6 +186,8 @@ def on_optional_room_entity_enabled(
     entity_key: str,
 ) -> None:
     """Enable the poll job for ``entity_key`` and clear stale hours health when needed."""
+    if coordinator.is_slave_unbound(room.slave):
+        return
     read_group = read_health.read_group_for_entity(entity_key)
     if read_group is None:
         return
@@ -238,8 +240,12 @@ def on_optional_room_entity_disabled(
             if store is coordinator.data:
                 data_changed = True
 
-    if needs_shared_refresh and coordinator._scheduler.enable_job(
-        room, job_group, due_now=True, disabled_entities=disabled
+    if (
+        needs_shared_refresh
+        and not coordinator.is_slave_unbound(room.slave)
+        and coordinator._scheduler.enable_job(
+            room, job_group, due_now=True, disabled_entities=disabled
+        )
     ):
         scheduler_changed = True
     if scheduler_changed:

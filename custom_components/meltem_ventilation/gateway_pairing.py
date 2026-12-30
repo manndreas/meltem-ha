@@ -463,6 +463,7 @@ class PairingSnapshot:
     sw_build_date: str | None = None
     error_code: str | None = None
     started_at: str | None = None
+    pass_started_at: str | None = None
     finished_at: str | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -481,6 +482,7 @@ class PairingSnapshot:
             "sw_build_date": self.sw_build_date,
             "error_code": self.error_code,
             "started_at": self.started_at,
+            "pass_started_at": self.pass_started_at,
             "finished_at": self.finished_at,
         }
 
@@ -537,6 +539,7 @@ class GatewayPairingRunner:
         self._pending_completion: PairingCompletionInfo | None = None
         self._task: asyncio.Task[None] | None = None
         self._cancel_requested = False
+        self._cancel_lock = asyncio.Lock()
         self._owner_flow_id: str | None = None
 
     @property
@@ -613,7 +616,9 @@ class GatewayPairingRunner:
     ) -> PairingSnapshot:
         """Validate inputs and launch a background pairing session."""
 
-        if self._snapshot.status in {"running", "verifying", "awaiting_completion"}:
+        if self._snapshot.status in {"running", "verifying", "awaiting_completion"} or (
+            self._task is not None and not self._task.done()
+        ):
             raise PairingStateError("already_active")
         if mode not in {"p2p", "broadcast"}:
             raise ValueError(f"Unsupported pairing mode: {mode!r}")
@@ -647,6 +652,7 @@ class GatewayPairingRunner:
                 total_passes=len(passes),
                 slave=target_slave,
                 started_at=started_at,
+                pass_started_at=started_at,
             )
         )
         self._task = self._create_task(
@@ -685,35 +691,39 @@ class GatewayPairingRunner:
     async def cancel(self) -> PairingSnapshot:
         """Cancel an active session or undo an uncommitted ``awaiting_completion`` node."""
 
-        if self._snapshot.status in {"running", "verifying"} and self._task is not None:
-            self._cancel_requested = True
-            self._owner_flow_id = None
-            self._task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._task
-            return self._snapshot
+        async with self._cancel_lock:
+            if self._snapshot.status in {"running", "verifying"} and self._task is not None:
+                self._cancel_requested = True
+                self._owner_flow_id = None
+                self._task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await self._task
+                return self._snapshot
 
-        if self._snapshot.status == "awaiting_completion" and self._pending_completion is not None:
-            slave = self._pending_completion.slave
-            self._pending_completion = None
-            self._owner_flow_id = None
-            await self._run_shielded_cleanup(slave=slave, remove_node=True)
-            self._emit(
-                replace(
-                    self._snapshot,
-                    status="cancelled",
-                    error_code=None,
-                    finished_at=_utc_now_iso(),
+            if (
+                self._snapshot.status == "awaiting_completion"
+                and self._pending_completion is not None
+            ):
+                slave = self._pending_completion.slave
+                self._pending_completion = None
+                self._owner_flow_id = None
+                await self._run_shielded_cleanup(slave=slave, remove_node=True)
+                self._emit(
+                    replace(
+                        self._snapshot,
+                        status="cancelled",
+                        error_code=None,
+                        finished_at=_utc_now_iso(),
+                    )
                 )
-            )
-            return self._snapshot
+                return self._snapshot
 
-        return self._snapshot
+            return self._snapshot
 
     def mark_completed(self) -> PairingSnapshot:
         """Reset the runner back to ``idle`` after the caller commits the new unit subentry."""
 
-        if self._snapshot.status != "awaiting_completion":
+        if self._snapshot.status != "awaiting_completion" or self._pending_completion is None:
             raise PairingStateError("not_awaiting_completion")
         self._pending_completion = None
         self._owner_flow_id = None
@@ -871,6 +881,77 @@ class GatewayPairingRunner:
             app_setup_code = f"R{serial_int:06X}"
         return sw_build_date, app_setup_code
 
+    async def _start_binding_pass(
+        self,
+        *,
+        assigned_slave: int,
+        product_id: int,
+        serial_int: int,
+        mode: PairingMode,
+    ) -> None:
+        async with self._bus_lock():
+            await self._client.async_abort_gateway_binding()
+            await self._client.async_write_binding_product_id(product_id)
+            await self._client.async_write_binding_serial(serial_int)
+            await self._client.async_create_gateway_node(assigned_slave)
+            await self._client.async_start_gateway_binding(assigned_slave, mode=mode)
+
+    async def _complete_bound_pass(
+        self,
+        *,
+        mode: PairingMode,
+        series: PairingSeriesChoice,
+        pass_index: int,
+        total_passes: int,
+        pass_series: DetectedUnitSeries,
+        product_id: int,
+        serial_int: int,
+        assigned_slave: int,
+        started_at: str,
+        pass_started_at: str,
+        has_next_pass: bool,
+    ) -> tuple[Literal["done", "retry_m_wrg_s", "failed"], str | None]:
+        self._emit(replace(self._snapshot, status="verifying"))
+        received_pid, sw_version = await self._verify_bound_unit(assigned_slave)
+        if received_pid == PRODUCT_ID_GATEWAY_BRDG:
+            return "failed", "unexpected_gateway_product_id"
+        if has_next_pass and pass_series == "m_wrg_ii" and received_pid == PRODUCT_ID_M_WRG_S:
+            return "retry_m_wrg_s", None
+        if received_pid is None and sw_version is None:
+            return "failed", "verification_timeout"
+
+        resolved_series = _series_from_product_id(received_pid) or pass_series
+        sw_build_date, app_setup_code = await self._read_optional_unit_metadata(
+            assigned_slave, mode=mode, serial_int=serial_int
+        )
+        await self._run_shielded_cleanup(slave=assigned_slave, remove_node=False)
+        self._pending_completion = PairingCompletionInfo(
+            slave=assigned_slave,
+            detected_series=resolved_series,
+            product_id=received_pid or product_id,
+            sw_version=sw_version,
+            sw_build_date=sw_build_date,
+            app_setup_code=app_setup_code,
+        )
+        self._emit(
+            PairingSnapshot(
+                status="awaiting_completion",
+                mode=mode,
+                series_choice=series,
+                current_pass=pass_index,
+                total_passes=total_passes,
+                slave=assigned_slave,
+                detected_series=resolved_series,
+                product_id=received_pid or product_id,
+                sw_version=sw_version,
+                sw_build_date=sw_build_date,
+                started_at=started_at,
+                pass_started_at=pass_started_at,
+                finished_at=_utc_now_iso(),
+            )
+        )
+        return "done", None
+
     async def _run_session(
         self,
         *,
@@ -887,28 +968,28 @@ class GatewayPairingRunner:
         detected_series: DetectedUnitSeries | None = None
         mismatched_s_on_pass1 = False
         error_code: str | None = None
+        terminal_snapshot: PairingSnapshot | None = None
 
         try:
             async with self._bus_lock():
                 assigned_slave, preflight_error = await self._preflight_select_slave(target_slave)
             if preflight_error is not None or assigned_slave is None:
-                self._emit(
-                    PairingSnapshot(
-                        status="failed",
-                        mode=mode,
-                        series_choice=series,
-                        current_pass=1,
-                        total_passes=len(passes),
-                        slave=target_slave,
-                        error_code=preflight_error or "no_free_slot",
-                        started_at=started_at,
-                        finished_at=_utc_now_iso(),
-                    )
+                terminal_snapshot = PairingSnapshot(
+                    status="failed",
+                    mode=mode,
+                    series_choice=series,
+                    current_pass=1,
+                    total_passes=len(passes),
+                    slave=target_slave,
+                    error_code=preflight_error or "no_free_slot",
+                    started_at=started_at,
+                    pass_started_at=self._snapshot.pass_started_at,
                 )
                 return
 
             for pass_index, (pass_series, product_id) in enumerate(passes, start=1):
                 has_next_pass = pass_index < len(passes)
+                pass_started_at = _utc_now_iso()
                 self._emit(
                     PairingSnapshot(
                         status="running",
@@ -919,159 +1000,115 @@ class GatewayPairingRunner:
                         slave=assigned_slave,
                         detected_series=detected_series,
                         started_at=started_at,
+                        pass_started_at=pass_started_at,
                     )
                 )
 
-                async with self._bus_lock():
-                    await self._client.async_abort_gateway_binding()
-                    await self._client.async_write_binding_product_id(product_id)
-                    await self._client.async_write_binding_serial(serial_int)
-                    # Only set after preflight proved assigned_slave is unoccupied.
-                    node_created_by_session = True
-                    await self._client.async_create_gateway_node(assigned_slave)
-                    await self._client.async_start_gateway_binding(assigned_slave, mode=mode)
+                # Only set after preflight proved assigned_slave is unoccupied.
+                node_created_by_session = True
+                await self._start_binding_pass(
+                    assigned_slave=assigned_slave,
+                    product_id=product_id,
+                    serial_int=serial_int,
+                    mode=mode,
+                )
 
                 outcome, status_code = await self._poll_binding_pass(
                     deadline=time.monotonic() + self._pass_timeout_seconds
                 )
 
                 if outcome == "completed":
-                    self._emit(
-                        replace(
-                            self._snapshot,
-                            status="verifying",
-                        )
+                    verify_status, verify_error = await self._complete_bound_pass(
+                        mode=mode,
+                        series=series,
+                        pass_index=pass_index,
+                        total_passes=len(passes),
+                        pass_series=pass_series,
+                        product_id=product_id,
+                        serial_int=serial_int,
+                        assigned_slave=assigned_slave,
+                        started_at=started_at,
+                        pass_started_at=pass_started_at,
+                        has_next_pass=has_next_pass,
                     )
-                    received_pid, sw_version = await self._verify_bound_unit(assigned_slave)
-                    if received_pid == PRODUCT_ID_GATEWAY_BRDG:
-                        error_code = "unexpected_gateway_product_id"
-                        break
-
-                    if (
-                        has_next_pass
-                        and pass_series == "m_wrg_ii"
-                        and received_pid == PRODUCT_ID_M_WRG_S
-                    ):
+                    if verify_status == "done":
+                        keep_bound_node = True
+                        return
+                    if verify_status == "retry_m_wrg_s":
                         detected_series = "m_wrg_s"
                         mismatched_s_on_pass1 = True
                         await self._run_shielded_cleanup(slave=assigned_slave, remove_node=True)
                         node_created_by_session = False
                         continue
-
-                    if received_pid is None and sw_version is None:
-                        error_code = "verification_timeout"
-                        break
-
-                    resolved_series = _series_from_product_id(received_pid) or pass_series
-                    detected_series = resolved_series
-                    sw_build_date, app_setup_code = await self._read_optional_unit_metadata(
-                        assigned_slave, mode=mode, serial_int=serial_int
-                    )
-                    keep_bound_node = True
-                    await self._run_shielded_cleanup(slave=assigned_slave, remove_node=False)
-                    self._pending_completion = PairingCompletionInfo(
-                        slave=assigned_slave,
-                        detected_series=resolved_series,
-                        product_id=received_pid or product_id,
-                        sw_version=sw_version,
-                        sw_build_date=sw_build_date,
-                        app_setup_code=app_setup_code,
-                    )
-                    self._emit(
-                        PairingSnapshot(
-                            status="awaiting_completion",
-                            mode=mode,
-                            series_choice=series,
-                            current_pass=pass_index,
-                            total_passes=len(passes),
-                            slave=assigned_slave,
-                            detected_series=resolved_series,
-                            product_id=received_pid or product_id,
-                            sw_version=sw_version,
-                            sw_build_date=sw_build_date,
-                            started_at=started_at,
-                            finished_at=_utc_now_iso(),
-                        )
-                    )
-                    return
+                    error_code = verify_error
+                    break
 
                 if outcome == "hard_error":
                     error_code = f"binding_error_{status_code}"
                     break
 
-                # Soft failure: NO_ANSWER (100) or pass timeout.
                 if has_next_pass:
                     await self._run_shielded_cleanup(slave=assigned_slave, remove_node=True)
                     node_created_by_session = False
                     continue
 
-                if mismatched_s_on_pass1:
-                    error_code = "power_cycle_retry_s"
-                elif outcome == "no_answer":
-                    error_code = "no_answer"
-                else:
-                    error_code = "timeout"
+                error_code = (
+                    "power_cycle_retry_s"
+                    if mismatched_s_on_pass1
+                    else ("no_answer" if outcome == "no_answer" else "timeout")
+                )
                 break
 
-            self._emit(
-                PairingSnapshot(
-                    status="failed",
-                    mode=mode,
-                    series_choice=series,
-                    current_pass=self._snapshot.current_pass,
-                    total_passes=len(passes),
-                    slave=assigned_slave,
-                    detected_series=detected_series,
-                    error_code=error_code or "pairing_failed",
-                    started_at=started_at,
-                    finished_at=_utc_now_iso(),
-                )
+            terminal_snapshot = PairingSnapshot(
+                status="failed",
+                mode=mode,
+                series_choice=series,
+                current_pass=self._snapshot.current_pass,
+                total_passes=len(passes),
+                slave=assigned_slave,
+                detected_series=detected_series,
+                error_code=error_code or "pairing_failed",
+                started_at=started_at,
+                pass_started_at=self._snapshot.pass_started_at,
             )
         except asyncio.CancelledError:
-            self._emit(
-                replace(
-                    self._snapshot,
-                    status="cancelled",
-                    error_code=None,
-                    finished_at=_utc_now_iso(),
-                )
-            )
+            terminal_snapshot = replace(self._snapshot, status="cancelled", error_code=None)
             raise
         except MeltemConnectionError:
             _LOGGER.warning("Gateway connection lost during RF pairing session")
-            self._emit(
-                PairingSnapshot(
-                    status="failed",
-                    mode=mode,
-                    series_choice=series,
-                    current_pass=self._snapshot.current_pass,
-                    total_passes=len(passes),
-                    slave=assigned_slave,
-                    detected_series=detected_series,
-                    error_code="connection_lost",
-                    started_at=started_at,
-                    finished_at=_utc_now_iso(),
-                )
+            terminal_snapshot = PairingSnapshot(
+                status="failed",
+                mode=mode,
+                series_choice=series,
+                current_pass=self._snapshot.current_pass,
+                total_passes=len(passes),
+                slave=assigned_slave,
+                detected_series=detected_series,
+                error_code="connection_lost",
+                started_at=started_at,
+                pass_started_at=self._snapshot.pass_started_at,
             )
         except MeltemModbusError:
             _LOGGER.warning("Modbus error during RF pairing session")
-            self._emit(
-                PairingSnapshot(
-                    status="failed",
-                    mode=mode,
-                    series_choice=series,
-                    current_pass=self._snapshot.current_pass,
-                    total_passes=len(passes),
-                    slave=assigned_slave,
-                    detected_series=detected_series,
-                    error_code="modbus_error",
-                    started_at=started_at,
-                    finished_at=_utc_now_iso(),
-                )
+            terminal_snapshot = PairingSnapshot(
+                status="failed",
+                mode=mode,
+                series_choice=series,
+                current_pass=self._snapshot.current_pass,
+                total_passes=len(passes),
+                slave=assigned_slave,
+                detected_series=detected_series,
+                error_code="modbus_error",
+                started_at=started_at,
+                pass_started_at=self._snapshot.pass_started_at,
             )
         finally:
             if not keep_bound_node:
-                await self._run_shielded_cleanup(
-                    slave=assigned_slave if node_created_by_session else None,
-                    remove_node=node_created_by_session,
-                )
+                try:
+                    await self._run_shielded_cleanup(
+                        slave=assigned_slave if node_created_by_session else None,
+                        remove_node=node_created_by_session,
+                    )
+                finally:
+                    if terminal_snapshot is not None:
+                        self._emit(replace(terminal_snapshot, finished_at=_utc_now_iso()))

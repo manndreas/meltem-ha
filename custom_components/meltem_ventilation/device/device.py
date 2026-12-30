@@ -126,8 +126,10 @@ def _decode_product_name(words: tuple[int | None, ...]) -> str | None:
     return cleaned or None
 
 
-def _validate_uint32(value: int, *, label: str) -> int:
+def _validate_uint32(value: int, *, label: str, redact: bool = False) -> int:
     if not is_strict_int(value) or not 0 <= value <= 0xFFFFFFFF:
+        if redact:
+            raise ValueError(f"{label} must be an unsigned 32-bit integer")
         raise ValueError(f"{label} must be an unsigned 32-bit integer, got {value!r}")
     return value
 
@@ -425,7 +427,7 @@ class MeltemGateway(Device):
     async def async_write_binding_serial(self, serial: int) -> None:
         """Stage a 32-bit little-endian serial number in ``43002..43003`` via ``FC 0x06``."""
 
-        validated = _validate_uint32(serial, label="Binding serial")
+        validated = _validate_uint32(serial, label="Binding serial", redact=True)
         await self.binding.write("serial_low", validated & 0xFFFF)
         await self.binding.write("serial_high", (validated >> 16) & 0xFFFF)
 

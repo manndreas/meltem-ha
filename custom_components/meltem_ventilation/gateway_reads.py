@@ -247,6 +247,7 @@ class OnDemandReads:
         on_external_input_value: Callable[[str, str, int], object] | None = None,
         pause_during_pairing: Callable[[], bool] | None = None,
         reserved_slave_getter: Callable[[], int | None] | None = None,
+        is_room_unbound: Callable[[str], bool] | None = None,
     ) -> None:
         self._hass = hass
         self._client = client_getter
@@ -255,6 +256,7 @@ class OnDemandReads:
         self._on_external_input_value = on_external_input_value
         self._pause_during_pairing = pause_during_pairing
         self._reserved_slave_getter = reserved_slave_getter
+        self._is_room_unbound_fn = is_room_unbound
 
         async def _read_utc_clock() -> datetime:
             seconds = await self._client().async_read_gateway_utc_clock()
@@ -362,6 +364,9 @@ class OnDemandReads:
     def _is_paused_for_pairing(self) -> bool:
         return self._pause_during_pairing is not None and self._pause_during_pairing()
 
+    def _is_room_unbound(self, room_key: str) -> bool:
+        return self._is_room_unbound_fn is not None and self._is_room_unbound_fn(room_key)
+
     def next_due_seconds(self, seconds: float, *, tick_seconds: float) -> float:
         now = time.monotonic()
         paused = self._is_paused_for_pairing()
@@ -371,7 +376,9 @@ class OnDemandReads:
             if (due_in := read.seconds_until_due(now=now)) is not None:
                 seconds = min(seconds, max(tick_seconds, due_in))
         if not paused:
-            for read in self.room_reads.values():
+            for (room_key, _key), read in self.room_reads.items():
+                if self._is_room_unbound(room_key):
+                    continue
                 if (due_in := read.seconds_until_due(now=now)) is not None:
                     seconds = min(seconds, max(tick_seconds, due_in))
         return seconds
@@ -391,7 +398,9 @@ class OnDemandReads:
         due_reads = [
             (due, room_key, read)
             for (room_key, _key), read in self.room_reads.items()
-            if (due := read.seconds_until_due(now=now)) is not None and due <= 0
+            if not self._is_room_unbound(room_key)
+            and (due := read.seconds_until_due(now=now)) is not None
+            and due <= 0
         ]
         for _, room_key, read in sorted(due_reads, key=operator.itemgetter(0)):
             if await read.async_read_if_due():

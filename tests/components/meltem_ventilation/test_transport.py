@@ -1071,3 +1071,120 @@ class TestPolicyUnit:
         assert link.for_unit(1).holding[43001] == 0x0001
         assert link.for_unit(1).holding[43002] == 0x1234
         assert link.for_unit(1).holding[43003] == 0x0000
+
+    async def test_clear_read_quarantine_and_clear_unit_state(
+        self, policy: TransportPolicy, unit: AsyncMock, clock: SimpleNamespace
+    ) -> None:
+        # Quarantine two units and record a last-read answer on unit 2.
+        await policy.run(unit, 2, AsyncMock(return_value=[10]), 41020, 1, is_read=True)
+        assert policy.seconds_since_read_answer(2) == 0.0
+        with pytest.raises(ModbusTimeoutError):
+            await policy.run(unit, 1, AsyncMock(side_effect=_SILENT), 41019, 2, is_read=True)
+        with pytest.raises(ModbusTimeoutError):
+            await policy.run(unit, 2, AsyncMock(side_effect=_SILENT), 41020, 1, is_read=True)
+        assert policy.read_quarantined(1)
+        assert policy.read_quarantined(2)
+
+        # Clearing a single unit leaves other units quarantined.
+        policy.clear_read_quarantine(1)
+        assert not policy.read_quarantined(1)
+        assert policy.read_quarantined(2)
+
+        # clear_unit_state clears both quarantine and last-read timestamp for that unit.
+        policy.clear_unit_state(2)
+        assert not policy.read_quarantined(2)
+        assert policy.seconds_since_read_answer(2) is None
+
+        # clear_read_quarantine(None) clears every quarantined unit at once.
+        with pytest.raises(ModbusTimeoutError):
+            await policy.run(unit, 1, AsyncMock(side_effect=_SILENT), 41019, 2, is_read=True)
+        with pytest.raises(ModbusTimeoutError):
+            await policy.run(unit, 3, AsyncMock(side_effect=_SILENT), 41020, 1, is_read=True)
+        policy.clear_read_quarantine()
+        assert not policy.read_quarantined(1)
+        assert not policy.read_quarantined(3)
+        del clock
+
+    @pytest.mark.parametrize("bad_unit_id", [0, -1, 248, True, False, "1", 1.0])
+    def test_policy_unit_rejects_invalid_unit_ids(
+        self, policy: TransportPolicy, bad_unit_id: object
+    ) -> None:
+        raw_unit = MockModbusConnection().for_unit(1)
+        with pytest.raises(ValueError, match="between 1 and 247"):
+            PolicyUnit(raw_unit, bad_unit_id, policy)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        "method_name",
+        [
+            "mask_write_register",
+            "read_write_registers",
+            "write_coil",
+            "write_coils",
+            "write_file_record",
+            "read_input_registers",
+            "read_coils",
+            "read_discrete_inputs",
+            "read_file_record",
+            "read_fifo_queue",
+            "read_exception_status",
+            "get_comm_event_counter",
+            "get_comm_event_log",
+            "report_server_id",
+            "read_device_identification",
+            "diagnostics",
+        ],
+    )
+    async def test_policy_unit_rejects_unguarded_raw_modbus_methods(
+        self, policy: TransportPolicy, method_name: str
+    ) -> None:
+        gw_unit = PolicyUnit(MockModbusConnection().for_unit(1), 1, policy)
+        method = getattr(gw_unit, method_name)
+        with pytest.raises(ValueError, match="Raw Modbus operation"):
+            await method()
+
+    async def test_policy_unit_slave_1_bounds_and_type_guards(
+        self, policy: TransportPolicy
+    ) -> None:
+        gw_unit = PolicyUnit(MockModbusConnection().for_unit(1), 1, policy)
+
+        # Read guard: non-strict-int, count < 1, negative/overflow address, forbidden cloud range.
+        for bad_addr, bad_count in (
+            (True, 1),
+            (41019, True),
+            (41019, 0),
+            (41019, -2),
+            (-1, 1),
+            (0xFFFF, 2),
+            (41030, 1),
+            (41025, 10),
+        ):
+            with pytest.raises(ValueError):
+                await gw_unit.read_holding_registers(bad_addr, bad_count)
+
+        # Single write guard: non-strict-int address/value, out-of-range u16, non-allowlist, bad reset.
+        for bad_addr, bad_val in (
+            (True, 0),
+            (41000, 0),
+            (41021, True),
+            (41021, -1),
+            (41021, 0x10000),
+            (41107, 56789),
+        ):
+            with pytest.raises(ValueError):
+                await gw_unit.write_register(bad_addr, bad_val)
+
+        # Multi-write guard: non-strict-int address, empty, overflow/negative, bad value, reset/non-allowlist.
+        bad_multi: tuple[tuple[int, list[int]], ...] = (
+            (True, [0]),
+            (43000, []),
+            (-1, [0]),
+            (0xFFFF, [0, 1]),
+            (43000, [True]),
+            (43000, [-1]),
+            (43000, [0x10000]),
+            (41107, [12345]),
+            (43000, [0, 0, 0, 0, 0, 0, 0]),
+        )
+        for bad_addr, bad_vals in bad_multi:
+            with pytest.raises(ValueError):
+                await gw_unit.write_registers(bad_addr, bad_vals)

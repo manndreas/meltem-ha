@@ -566,16 +566,18 @@ def _build_cumulative_payload(
 
 
 def _pairing_expires_at_utc(snapshot: PairingSnapshot) -> str | None:
-    if snapshot.status != "running" or snapshot.started_at is None:
+    if snapshot.status != "running":
+        return None
+    anchor = snapshot.pass_started_at or snapshot.started_at
+    if anchor is None:
         return None
     try:
-        started_dt = datetime.fromisoformat(snapshot.started_at)
+        anchor_dt = datetime.fromisoformat(anchor)
     except ValueError:
         return None
-    if started_dt.tzinfo is None:
-        started_dt = started_dt.replace(tzinfo=UTC)
-    total_seconds = max(1, snapshot.total_passes) * PAIRING_PASS_TIMEOUT_SECONDS
-    return (started_dt + timedelta(seconds=total_seconds)).astimezone(UTC).isoformat()
+    if anchor_dt.tzinfo is None:
+        anchor_dt = anchor_dt.replace(tzinfo=UTC)
+    return (anchor_dt + timedelta(seconds=PAIRING_PASS_TIMEOUT_SECONDS)).astimezone(UTC).isoformat()
 
 
 def serialize_pairing_snapshot(snapshot: PairingSnapshot) -> GatewayPairingPayload:
@@ -707,7 +709,17 @@ def _build_system_health_gateway(
         sampled_at_utc=cached_clock_sampled,
     )
 
-    occupied_slaves = {room.slave for room in coordinator.rooms}
+    occupied_slaves: set[int] = {room.slave for room in coordinator.rooms}
+    new_unit_issue = getattr(coordinator, "new_unit_issue", None)
+    new_units = getattr(new_unit_issue, "new_units", ())
+    if isinstance(new_units, (tuple, list, set, frozenset)):
+        occupied_slaves.update(slave for slave in new_units if isinstance(slave, int))
+    raw_pairing = getattr(coordinator, "pairing", None)
+    if (
+        isinstance(raw_pairing, GatewayPairingRunner)
+        and (reserved_slave := raw_pairing.active_or_pending_slave) is not None
+    ):
+        occupied_slaves.add(reserved_slave)
     free_slaves = [
         slave for slave in range(MIN_UNIT_SLAVE, MAX_UNIT_SLAVE + 1) if slave not in occupied_slaves
     ]

@@ -2238,21 +2238,8 @@ class TestWsAdminGatingAndZeroModbus:
             handler(hass, admin_conn, schema({"id": msg_id, "type": cmd_type, **fields}))
             await hass.async_block_till_done()
 
-        # Schema bounds checks for pairing_code and unit name.
-        start_schema = ws_handlers[WS_TYPE_START_UNIT_PAIRING][1]
-        with pytest.raises(vol.Invalid):
-            start_schema(
-                {"id": 1, "type": WS_TYPE_START_UNIT_PAIRING, "mode": "p2p", "pairing_code": 123}
-            )
-        with pytest.raises(vol.Invalid):
-            start_schema(
-                {
-                    "id": 1,
-                    "type": WS_TYPE_START_UNIT_PAIRING,
-                    "mode": "p2p",
-                    "pairing_code": "X" * 300,
-                }
-            )
+        # Schema bounds checks for unit name; pairing_code is validated in the handler without
+        # echoing raw secrets in errors or logs.
         complete_schema = ws_handlers[WS_TYPE_COMPLETE_UNIT_PAIRING][1]
         with pytest.raises(vol.Invalid):
             complete_schema(
@@ -2264,7 +2251,32 @@ class TestWsAdminGatingAndZeroModbus:
                 }
             )
 
+        secret_oversized = "VMD-22RPS44?RSECRET99?" + ("X" * 300)
+        await _call(
+            90,
+            WS_TYPE_START_UNIT_PAIRING,
+            mode="p2p",
+            pairing_code=123456789,
+            entry_id=entry.entry_id,
+        )
+        assert admin_conn.errors[-1][0] == 90
+        assert admin_conn.errors[-1][1] == "invalid_input"
+        assert "123456789" not in admin_conn.errors[-1][2]
+
+        await _call(
+            91,
+            WS_TYPE_START_UNIT_PAIRING,
+            mode="p2p",
+            pairing_code=secret_oversized,
+            entry_id=entry.entry_id,
+        )
+        assert admin_conn.errors[-1][0] == 91
+        assert admin_conn.errors[-1][1] == "invalid_input"
+        assert "RSECRET99" not in admin_conn.errors[-1][2]
+        assert secret_oversized not in admin_conn.errors[-1][2]
+
         started_iso = datetime(2026, 12, 30, 12, 0, 0, tzinfo=UTC).isoformat()
+        pass2_iso = datetime(2026, 12, 30, 12, 0, 45, tzinfo=UTC).isoformat()
         start_mock = AsyncMock(
             return_value=PairingSnapshot(
                 status="running",
@@ -2286,11 +2298,31 @@ class TestWsAdminGatingAndZeroModbus:
             target_slave=3,
             entry_id=entry.entry_id,
         )
-        assert admin_conn.errors == []
+        assert admin_conn.results[-1][0] == 1
         res_start = admin_conn.results[-1][1]
         assert res_start["status"] == "running"
         assert res_start["slave"] == 3
-        assert res_start["expires_at_utc"] == "2026-12-30T12:01:30+00:00"
+        # Falls back to started_at + 45 s when pass_started_at is None.
+        assert res_start["expires_at_utc"] == "2026-12-30T12:00:45+00:00"
+
+        # When pass_started_at is present (e.g. pass 2), expires_at_utc uses pass_started_at + 45 s.
+        start_mock.return_value = PairingSnapshot(
+            status="running",
+            mode="p2p",
+            series_choice="auto",
+            current_pass=2,
+            total_passes=2,
+            slave=3,
+            started_at=started_iso,
+            pass_started_at=pass2_iso,
+        )
+        await _call(
+            92,
+            WS_TYPE_START_UNIT_PAIRING,
+            mode="broadcast",
+            entry_id=entry.entry_id,
+        )
+        assert admin_conn.results[-1][1]["expires_at_utc"] == "2026-12-30T12:01:30+00:00"
 
         cancel_mock = AsyncMock(return_value=PairingSnapshot(status="cancelled", slave=3))
         monkeypatch.setattr(coord, "async_cancel_unit_pairing", cancel_mock)
@@ -2298,7 +2330,12 @@ class TestWsAdminGatingAndZeroModbus:
         assert admin_conn.results[-1][1]["status"] == "cancelled"
         assert admin_conn.results[-1][1]["expires_at_utc"] is None
 
-        # Series mismatch on complete_unit_pairing is rejected cleanly before calling coordinator.
+        # Series mismatch on complete_unit_pairing is rejected via coordinator._build_paired_unit_room.
+        coord.pairing._snapshot = PairingSnapshot(
+            status="awaiting_completion",
+            slave=3,
+            detected_series="m_wrg_ii",
+        )
         coord.pairing._pending_completion = PairingCompletionInfo(
             slave=3,
             detected_series="m_wrg_ii",
@@ -2378,4 +2415,36 @@ class TestWsAdminGatingAndZeroModbus:
         await _call(8, WS_TYPE_REBOOT_GATEWAY, entry_id=entry.entry_id)
         assert admin_conn.results[-1] == (8, {"rebooted": True})
         reboot_mock.assert_awaited_once()
+
+        # Blank/whitespace entry_id is rejected on mutation commands.
+        await _call(9, WS_TYPE_REBOOT_GATEWAY, entry_id="   ")
+        assert admin_conn.errors[-1][0] == 9
+        assert admin_conn.errors[-1][1] == "invalid_input"
+
+        # Multiple loaded gateways require explicit entry_id for gateway mutations.
+        entry2, _coord2 = attach_loaded_entry(
+            hass,
+            rooms=[RoomConfig(key="slave_2", name="Other", profile="ii_plain", slave=2)],
+            states={},
+            entry_id="second-gw-entry",
+        )
+        try:
+            for idx, cmd_type in enumerate(
+                (
+                    WS_TYPE_REBOOT_GATEWAY,
+                    WS_TYPE_SYNC_GATEWAY_TIME_SETTINGS,
+                    WS_TYPE_CANCEL_UNIT_PAIRING,
+                    WS_TYPE_START_SELF_TEST,
+                    WS_TYPE_CANCEL_SELF_TEST,
+                ),
+                start=100,
+            ):
+                await _call(idx, cmd_type)
+                assert admin_conn.errors[-1][0] == idx
+                assert admin_conn.errors[-1][1] == "invalid_input"
+            # Explicit entry_id still succeeds with multiple gateways loaded.
+            await _call(110, WS_TYPE_REBOOT_GATEWAY, entry_id=entry.entry_id)
+            assert admin_conn.results[-1] == (110, {"rebooted": True})
+        finally:
+            await hass.config_entries.async_unload(entry2.entry_id)
         await hass.config_entries.async_unload(entry.entry_id)
