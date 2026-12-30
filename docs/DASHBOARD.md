@@ -634,14 +634,14 @@ Full size: [Light](./images/screenshots/dashboard-overview-light.webp) · [Dark]
   <img alt="Meltem built-in sidebar dashboard overview showing whole-house cockpit with Auto sensor control and room cards" src="./images/screenshots/dashboard-overview-dark.webp">
 </picture>
 
-### Room detail (`meltem-room-card`, `meltem-unit-settings-card`, `meltem-heat-recovery-card`, `meltem-climate-chart-card`)
+### Room detail (`meltem-room-card`, `meltem-heat-recovery-card`, `meltem-climate-chart-card`, `meltem-unit-settings-card` & `meltem-schedule-card`)
 
 Full size: [Light](./images/screenshots/dashboard-room-light.webp) · [Dark](./images/screenshots/dashboard-room-dark.webp)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/dashboard-room-dark.webp">
   <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/dashboard-room-light.webp">
-  <img alt="Meltem room detail subview showing full room card, humidity and CO2 control curves, heat recovery schematic, and history chart" src="./images/screenshots/dashboard-room-dark.webp">
+  <img alt="Meltem room detail subview showing full room card, heat recovery schematic, history chart, flat device settings sections, and 7-day weekly schedule" src="./images/screenshots/dashboard-room-dark.webp">
 </picture>
 
 ### Cross-ventilation Studio (`meltem-cross-ventilation-card` & `meltem-climate-chart-card`)
@@ -671,5 +671,15 @@ Full size: [Light](./images/screenshots/dashboard-maintenance-light.webp) · [Da
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/dashboard-maintenance-dark.webp">
   <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/dashboard-maintenance-light.webp">
-  <img alt="Meltem System tab showing filter countdown bars, gateway Modbus telemetry, expandable per-unit read-group health, and system logbook" src="./images/screenshots/dashboard-maintenance-dark.webp">
+  <img alt="Meltem System tab showing filter countdown bars, gateway Modbus telemetry, expandable per-unit read-group health, Device Settings and Schedules link, and system logbook" src="./images/screenshots/dashboard-maintenance-dark.webp">
+</picture>
+
+### Device Settings & Schedules (`meltem-device-config-hub-card`, `meltem-unit-settings-card` & `meltem-schedule-card`)
+
+Full size: [Light](./images/screenshots/dashboard-device-config-light.webp) · [Dark](./images/screenshots/dashboard-device-config-dark.webp)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/dashboard-device-config-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/dashboard-device-config-light.webp">
+  <img alt="Meltem Device Settings and Schedules subview showing house-wide comparison matrix, expanded keypad and intensive settings sliders, and 7-day 24h weekly schedule timeline" src="./images/screenshots/dashboard-device-config-dark.webp">
 </picture>

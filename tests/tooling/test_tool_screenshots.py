@@ -1487,6 +1487,7 @@ class TestCaptureScreenshots:
                 "/api/services/meltem_ventilation/sync_device_settings",
                 {"unit": dev_id, "include_schedule": True},
             )
+            assert fake_client.http_json.await_args_list[idx].kwargs == {"timeout_s": 120.0}
         assert fake_client.ws_command.await_count == 2
         assert fake_client.ws_command.await_args_list[0].args == (
             {"type": "meltem_ventilation/device_config_hub", "language": "en"},
@@ -1505,3 +1506,100 @@ class TestCaptureScreenshots:
                 unit_by_slave={"2": "dev-2"},
                 timeout_s=0.05,
             )
+
+    async def test_prepare_device_config_view_expands_collapsed_sections_idempotently(self) -> None:
+        from unittest.mock import MagicMock
+
+        class _FakeToggle:
+            def __init__(self, *, present: bool, expanded: str | None) -> None:
+                self._present = present
+                self._expanded = expanded
+                self.click = AsyncMock()
+
+            async def count(self) -> int:
+                return 1 if self._present else 0
+
+            async def get_attribute(self, _name: str) -> str | None:
+                return self._expanded
+
+        toggles = {
+            "meltem-unit-settings-card button.us-disclosure-btn[data-section='keypad']": _FakeToggle(
+                present=True, expanded="false"
+            ),
+            "meltem-unit-settings-card button.us-disclosure-btn[data-section='sensors']": _FakeToggle(
+                present=True, expanded="true"
+            ),
+            "meltem-unit-settings-card button.us-disclosure-btn[data-section='missing']": _FakeToggle(
+                present=False, expanded=None
+            ),
+        }
+
+        def _locator(selector: str) -> MagicMock:
+            loc = MagicMock()
+            loc.first = toggles[selector]
+            return loc
+
+        fake_page = MagicMock()
+        fake_page.locator.side_effect = _locator
+        blur_mock = AsyncMock()
+
+        with patch.object(capture_screenshots, "_blur_and_reset_pointer", blur_mock):
+            await capture_screenshots._prepare_device_config_view(
+                fake_page, expand_sections=("keypad", "sensors", "missing")
+            )
+            toggles[
+                "meltem-unit-settings-card button.us-disclosure-btn[data-section='keypad']"
+            ].click.assert_awaited_once()
+            toggles[
+                "meltem-unit-settings-card button.us-disclosure-btn[data-section='sensors']"
+            ].click.assert_not_awaited()
+            toggles[
+                "meltem-unit-settings-card button.us-disclosure-btn[data-section='missing']"
+            ].click.assert_not_awaited()
+            blur_mock.assert_awaited_once_with(fake_page)
+
+            # No toggle clicked when all requested sections are already expanded or absent.
+            blur_mock.reset_mock()
+            await capture_screenshots._prepare_device_config_view(
+                fake_page, expand_sections=("sensors", "missing")
+            )
+            blur_mock.assert_not_awaited()
+
+    async def test_demo_client_ws_command_reconnects_after_idle_transport_reset(self) -> None:
+        from unittest.mock import MagicMock
+
+        import aiohttp
+
+        stale_ws = MagicMock()
+        stale_ws.closed = False
+        stale_ws.send_json = AsyncMock(
+            side_effect=aiohttp.ClientConnectionResetError("Cannot write to closing transport")
+        )
+        stale_ws.close = AsyncMock()
+
+        fresh_ws = MagicMock()
+        fresh_ws.closed = False
+        fresh_ws.receive_json = AsyncMock(
+            side_effect=[
+                {"type": "auth_required"},
+                {"type": "auth_ok"},
+                {"id": 1, "success": True, "result": {"ok": True}},
+            ]
+        )
+        fresh_ws.send_json = AsyncMock()
+        fresh_ws.close = AsyncMock()
+
+        fake_session = MagicMock()
+        fake_session.ws_connect = AsyncMock(return_value=fresh_ws)
+
+        client = capture_screenshots._DemoClient(session=fake_session, token="tok")
+        client._ws = stale_ws
+        client._ws_id = 4
+
+        msg = await client.ws_command({"type": "meltem_ventilation/device_config_hub"})
+        assert msg["result"] == {"ok": True}
+        stale_ws.close.assert_awaited_once()
+        fake_session.ws_connect.assert_awaited_once()
+        fresh_ws.send_json.assert_any_await(
+            {"id": 1, "type": "meltem_ventilation/device_config_hub"}
+        )
