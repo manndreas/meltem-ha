@@ -45,6 +45,8 @@ from ..const import (
     REGISTER_OVERRIDE_SUPPLY_MODE_STATUS,
     REGISTER_PRESET_MODE,
     REGISTER_PRESET_VALUE,
+    REGISTER_RF_COMM_STATUS,
+    REGISTER_RF_LAST_SEEN_AGE,
     REGISTER_SCHEDULER_STATE,
     REGISTER_SUPPLY_AIR_FLOW,
     REGISTER_SUPPLY_AIR_TEMPERATURE,
@@ -164,6 +166,15 @@ class Status(Component):
     error_status = raw_register(REGISTER_ERROR_STATUS)
     filter_change_due = raw_register(REGISTER_FILTER_CHANGE_DUE)
     frost_protection_active = raw_register(REGISTER_FROST_PROTECTION_ACTIVE)
+
+
+class RfStatus(Component):
+    """Bridge-local RF last-seen age and communication-loss status (``40100..40101``)."""
+
+    register_ranges = ((REGISTER_RF_LAST_SEEN_AGE, REGISTER_RF_COMM_STATUS),)
+
+    rf_last_seen_age_seconds = raw_register(REGISTER_RF_LAST_SEEN_AGE)
+    rf_comm_status = raw_register(REGISTER_RF_COMM_STATUS)
 
 
 class Temperatures(Component):

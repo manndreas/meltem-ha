@@ -585,9 +585,11 @@ Current job groups (`polling.JOB_GROUPS`):
 
 - `flow`: measured airflow (`flow`), plus read-only mode status
   (`flow_control` and `intensive` read-health groups)
-- `status`: fault, frost, and RF communication status (`status`)
-- `rf`: optional bridge-local RF diagnostics (`rf_last_seen`, `rf_signal`,
-  `device_fault`, and `value_error` read-health groups)
+- `status`: fault and frost flags (`status`, `41016..41018`) plus bridge-local
+  RF age and communication-loss status (`rf_last_seen`, `40100..40101` in one
+  2-register `RfStatus` block)
+- `rf`: optional bridge-local RF diagnostics (`rf_signal`, `device_fault`, and
+  `value_error` read-health groups)
 - `temperature`: temperatures (`temperature`), plus humidity, CO2, and VOC
   values in their own read-health group `air_quality`, so that a refused
   air-quality read leaves the temperatures available
@@ -651,18 +653,19 @@ alone is not a healthy reading. Existing confirmed failures and stale values
 continue to flag a problem during startup.
 
 Read-only entities are available only while their own group's last successful
-read is fresh. Bridge-local `401xx` RF diagnostic entities
-(`rf_last_seen_age_seconds`, `rf_signal_strength`, `device_fault`,
+read is fresh. Bridge-local `401xx` RF diagnostic entities (`rf_comm_status`,
+`rf_last_seen_age_seconds`, `rf_signal_strength`, `device_fault`,
 `value_error_status`) stay available while their gateway-side read group is
 fresh even during unit RF outages, and `modbus_slave_id` and `app_setup_code`
-stay available as static/on-demand room sensors. All seven disabled-by-default
-room diagnostic and operating-hours entities (`OPTIONAL_ROOM_ENTITY_KEYS`:
-`rf_comm_status`, `device_fault`, `value_error_status`,
-`rf_last_seen_age_seconds`, `rf_signal_strength`, `operating_hours`,
-`fan_motor_hours`) are skipped by the Modbus client and poll scheduler while
-disabled in Home Assistant, and trigger an immediate targeted refresh when
-enabled (while keeping `error_status`, `frost_protection_active`, and
-`software_version` polled). Airflow uses a
+stay available as static/on-demand room sensors. The five opt-in
+disabled-by-default room diagnostic and operating-hours entities
+(`OPTIONAL_ROOM_ENTITY_KEYS`: `device_fault`, `value_error_status`,
+`rf_signal_strength`, `operating_hours`, `fan_motor_hours`) are skipped by the
+Modbus client and poll scheduler while disabled in Home Assistant, and trigger
+an immediate targeted refresh when enabled (while keeping `error_status`,
+`frost_protection_active`, `software_version`, and the combined `40100..40101`
+RF link check polled; `rf_comm_status` and `rf_last_seen_age_seconds` entities
+stay disabled by default to avoid recorder churn). Airflow uses a
 30-second freshness limit; other groups use three
 times their polling interval. Control entities (fans, selects, the intensive
 switch) stay available while the unit answers and report `unknown` values
@@ -986,9 +989,18 @@ unavailable rather than showing frozen values:
 - before the first successful state read, room entities are unavailable rather
   than accepting commands built from unknown fallback values
 - a unit is considered unavailable after `ROOM_UNAVAILABLE_AFTER_FAILURES`
-  consecutive failures, or after `ROOM_SILENT_AFTER_SECONDS` without any
-  successful read, even if the gateway itself still answers
-- silent units are polled less often so they do not starve the others
+  consecutive failures, after `ROOM_SILENT_AFTER_SECONDS` without any
+  successful read, or when the gateway sets `40101 = 1` (`rf_comm_status = True`,
+  indicating 30 minutes without a radio frame even while the gateway keeps
+  answering with cached readings; see
+  [HW-14](HARDWARE_BACKLOG.md#hw-14--detecting-a-silent-unit-through-40101))
+- when `40100` (`rf_last_seen_age_seconds`) exceeds
+  `RF_LAST_SEEN_STALE_SECONDS` (`600 s` = 10 minutes), `read_health` flags the
+  `rf_last_seen` group stale in **Data health** as an early warning before the
+  30-minute offline cutoff
+- silent units (both unanswered and `rf_comm_status = True`) are polled less
+  often (`SILENT_ROOM_POLL_SECONDS`) so they do not starve the others, and
+  recover normal cadence as soon as radio contact or unit answers return
 - units that still respond keep working independently
 - polling backs off progressively while the gateway stays unreachable, that is
   after timeouts or lost connections; a unit that refuses reads with Modbus

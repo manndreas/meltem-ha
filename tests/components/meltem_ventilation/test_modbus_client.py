@@ -390,7 +390,6 @@ async def test_rf_load_boundaries_and_negative_zero_canonicalization(
 async def test_rf_diagnostics_read_separate_registers(
     client: MeltemModbusClient, unit: MockModbusUnit, raw_rssi: int, expected: int
 ) -> None:
-    unit.holding[40100] = [50]
     unit.holding[40103] = [0]
     unit.holding[40104] = [0]
     unit.holding[40109] = [raw_rssi]
@@ -399,15 +398,52 @@ async def test_rf_diagnostics_read_separate_registers(
         _PLAIN, EMPTY_ROOM_STATE, RefreshPlan.only(refresh_rf_diagnostics=True)
     )
 
-    assert state.rf_last_seen_age_seconds == 50
     assert state.device_fault is False
     assert state.value_error_status is False
     assert state.rf_signal_strength == expected
-    assert sorted(_reads(unit)) == [(40100, 1), (40103, 1), (40104, 1), (40109, 1)]
-    assert outcome.recorded_groups == {"device_fault", "value_error", "rf_last_seen", "rf_signal"}
+    assert sorted(_reads(unit)) == [(40103, 1), (40104, 1), (40109, 1)]
+    assert outcome.recorded_groups == {"device_fault", "value_error", "rf_signal"}
     assert outcome.unit_success_groups == frozenset()
     assert outcome.value_groups == frozenset()
     assert client.seconds_since_successful_read(_PLAIN.slave) is None
+
+
+async def test_status_read_includes_combined_rf_status_block_and_isolates_refusal(
+    client: MeltemModbusClient, unit: MockModbusUnit
+) -> None:
+    unit.holding[41016] = [0, 0, 0]
+    unit.holding[40100] = [1809, 1]
+    plan = RefreshPlan.only(refresh_status=True)
+
+    state, outcome = await client.read_room(_PLAIN, EMPTY_ROOM_STATE, plan)
+
+    assert _reads(unit) == [(41016, 3), (40100, 2)]
+    assert state.error_status is False
+    assert state.frost_protection_active is False
+    assert state.rf_last_seen_age_seconds == 1809
+    assert state.rf_comm_status is True
+    assert outcome.recorded_groups == {"status", "rf_last_seen"}
+    assert outcome.unit_success_groups == {"status"}
+    assert state.read_health_for("rf_last_seen").last_error is None
+
+    # Refusing 40100..40101 backs off rf_status without failing status.
+    unit.read_events.clear()
+    unit.fail_read(40100, _REJECTED)
+    failed_state, failed_outcome = await client.read_room(_PLAIN, EMPTY_ROOM_STATE, plan)
+    assert _reads(unit) == [(41016, 3), (40100, 2)]
+    assert failed_state.error_status is False
+    assert failed_outcome.unit_success_groups == {"status"}
+    assert "status" not in failed_outcome.errors
+    assert "rf_last_seen" in failed_outcome.errors
+    assert failed_state.read_health_for("rf_last_seen").last_error_timed_out is False
+
+    # Backoff skips 40100..40101 on the next status poll while still reading 41016..41018.
+    unit.read_events.clear()
+    next_state = await client.read_room_state(_PLAIN, failed_state, plan)
+    assert _reads(unit) == [(41016, 3)]
+    assert next_state.read_health_for("rf_last_seen") == failed_state.read_health_for(
+        "rf_last_seen"
+    )
 
 
 @pytest.mark.parametrize(
@@ -437,15 +473,15 @@ async def test_device_fault_and_value_error_decoding(
 async def test_rejected_rf_diagnostic_does_not_fail_other_groups(
     client: MeltemModbusClient, unit: MockModbusUnit
 ) -> None:
-    unit.holding[40100] = [50]
+    unit.holding[40103] = [0]
     unit.fail_read(40109, _REJECTED)
     plan = RefreshPlan.only(refresh_rf_diagnostics=True)
 
     state = await client.read_room_state(_PLAIN, EMPTY_ROOM_STATE, plan)
 
-    assert state.rf_last_seen_age_seconds == 50
-    assert state.read_health_for("rf_last_seen").last_error is None
-    assert state.read_health_for("rf_last_seen").last_successful_read is not None
+    assert state.device_fault is False
+    assert state.read_health_for("device_fault").last_error is None
+    assert state.read_health_for("device_fault").last_successful_read is not None
     rf_signal_health = state.read_health_for("rf_signal")
     assert rf_signal_health.last_error is not None
     assert rf_signal_health.last_successful_read is None
@@ -454,7 +490,7 @@ async def test_rejected_rf_diagnostic_does_not_fail_other_groups(
 
     second = await client.read_room_state(_PLAIN, state, plan)
     assert _reads(unit).count((40109, 1)) == 1
-    assert _reads(unit).count((40100, 1)) == 2
+    assert _reads(unit).count((40103, 1)) == 2
     assert second.read_health_for("rf_signal") == rf_signal_health
 
 
@@ -652,10 +688,9 @@ class TestRequestShapes:
             (41032, 2),
             (40004, 1),
             (42000, 6),
-            (40101, 1),
+            (40100, 2),
             (40103, 1),
             (40104, 1),
-            (40100, 1),
             (40109, 1),
             (REGISTER_MODE_STATUS, 7),
         ]

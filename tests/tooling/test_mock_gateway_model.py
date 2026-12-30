@@ -63,6 +63,8 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_PRESET_MODE,
     REGISTER_PRESET_VALUE,
     REGISTER_PRODUCT_ID,
+    REGISTER_RF_COMM_STATUS,
+    REGISTER_RF_LAST_SEEN_AGE,
     REGISTER_RF_SIGNAL_STRENGTH,
     REGISTER_SCHEDULER_STATE,
     REGISTER_SOFTWARE_VERSION,
@@ -730,6 +732,30 @@ def test_app_program_commits_and_scheduler_state_register() -> None:
             model.set_scheduler_state(2, invalid)
     with pytest.raises(ValueError):
         model.set_scheduler_state(GATEWAY_ADDRESS, 1)
+
+
+def test_set_rf_status_updates_age_and_comm_loss_registers() -> None:
+    model, _ = _model({2: "ii_plain"})
+
+    model.set_rf_status(2, last_seen_age=630, comm_lost=False)
+    assert _read_words(model, 2, REGISTER_RF_LAST_SEEN_AGE, 2) == [630, 0]
+
+    model.set_rf_status(2, last_seen_age=1809, comm_lost=True)
+    assert _read_words(model, 2, REGISTER_RF_LAST_SEEN_AGE, 2) == [1809, 1]
+
+    model.set_rf_status(2, last_seen_age=5)
+    assert _read_words(model, 2, REGISTER_RF_LAST_SEEN_AGE, 2) == [5, 1]
+
+    model.set_rf_status(2, comm_lost=False)
+    assert _read_words(model, 2, REGISTER_RF_COMM_STATUS, 1) == [0]
+
+    for invalid_age in (-1, 0x10000, True):
+        with pytest.raises(ValueError):
+            model.set_rf_status(2, last_seen_age=invalid_age)
+    with pytest.raises(ValueError):
+        model.set_rf_status(2, comm_lost=1)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        model.set_rf_status(GATEWAY_ADDRESS, last_seen_age=10)
 
 
 @pytest.mark.parametrize(

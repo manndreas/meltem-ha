@@ -122,22 +122,31 @@ map specifies the signed encoding but does not establish the physical unit for
 this register. See the [hardware observations](dev/MELTEM.md) for the measured
 values.
 
-These seven disabled-by-default room diagnostic and operating-hour entities
-(**RF communication status**, **RF last-seen age**, **RF signal strength**,
-**Device fault**, **Value error**, **Operating hours**, and **Fan operating
-hours**) use separate register reads and read-health groups; an unsupported
-diagnostic does not invalidate the existing measurements or controls. **They
-are polled strictly on demand while enabled in Home Assistant:** leaving them
-disabled skips their register reads completely (saving 30 requests/min and
-12 requests/hr on a 6-unit installation while still reading `error_status`,
-`frost_protection_active`, and firmware version `40004` normally). Enabling one
-triggers a targeted refresh; disabling it stops those reads and clears its
-cached value and read health. Because `401xx` RF diagnostics (**RF last-seen
-age**, **RF signal strength**, **Device fault**, and **Value error**) are
-served directly by the gateway, they stay available during a unit RF outage as
-long as the gateway keeps returning fresh reads for them; **Modbus slave ID**
-and **App setup code** likewise stay available as static or one-shot
-diagnostics.
+The gateway's combined `40100..40101` RF link block is polled once per minute
+per unit alongside status flags so powered-off or out-of-range units are
+detected even while the gateway keeps answering from cache: **Data health**
+warns after **10 minutes** without a radio frame (`40100 > 600 s`), and the
+unit's measurements and controls become **unavailable** once the gateway sets
+`40101 = 1` after **30 minutes** (matching the official Meltem app). Both
+**RF communication status** and **RF last-seen age** entities remain disabled
+by default to avoid unnecessary recorder writes.
+
+The remaining five disabled-by-default room diagnostic and operating-hour
+entities (**RF signal strength**, **Device fault**, **Value error**,
+**Operating hours**, and **Fan operating hours**) use separate register reads
+and read-health groups; an unsupported diagnostic does not invalidate the
+existing measurements or controls. **They are polled strictly on demand while
+enabled in Home Assistant:** leaving them disabled skips their register reads
+completely (saving 18 requests/min and 12 requests/hr on a 6-unit installation
+while still reading `error_status`, `frost_protection_active`, `40100..40101`
+RF link health, and firmware version `40004` normally). Enabling one triggers a
+targeted refresh; disabling it stops those reads and clears its cached value
+and read health. Because `401xx` RF diagnostics (**RF communication status**,
+**RF last-seen age**, **RF signal strength**, **Device fault**, and **Value
+error**) are served directly by the gateway, they stay available during a unit
+RF outage as long as the gateway keeps returning fresh reads for them;
+**Modbus slave ID** and **App setup code** likewise stay available as static or
+one-shot diagnostics.
 
 **External control input level**, **External control input switch-on delay**,
 and **External control input run-on time** are configurable `number` entities

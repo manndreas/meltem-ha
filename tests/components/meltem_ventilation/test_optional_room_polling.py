@@ -128,18 +128,23 @@ class TestDirectModbusClientGating:
         unit = link.for_unit(ROOM_1.slave)
         _seed_unit(unit)
 
-        # Status job still reads error/frost block (41016, 3) while skipping rf_comm_status (40101).
+        # Status job always reads error/frost (41016, 3) and combined RF status (40100, 2)
+        # so RF outages and stale RF ages are detected even on default installs.
         status_state, status_outcome = await client.read_room(
             ROOM_1,
             EMPTY_ROOM_STATE,
             RefreshPlan.only(refresh_status=True),
             disabled_entities=OPTIONAL_ROOM_ENTITY_KEYS,
         )
-        assert _holding_reads(unit) == [(REGISTER_ERROR_STATUS, 3)]
+        assert _holding_reads(unit) == [
+            (REGISTER_ERROR_STATUS, 3),
+            (REGISTER_RF_LAST_SEEN_AGE, 2),
+        ]
         assert status_state.error_status is False
         assert status_state.frost_protection_active is False
-        assert status_state.rf_comm_status is None
-        assert status_outcome.recorded_groups == frozenset({"status"})
+        assert status_state.rf_last_seen_age_seconds == 12
+        assert status_state.rf_comm_status is False
+        assert status_outcome.recorded_groups == frozenset({"status", "rf_last_seen"})
         assert status_outcome.errors == {}
 
         # Hours job still reads software_version (40004) while skipping operating_hours & fan_hours.
@@ -157,7 +162,7 @@ class TestDirectModbusClientGating:
         assert hours_outcome.recorded_groups == frozenset({"hours"})
         assert hours_state.read_health_for("fan_hours").last_attempt is None
 
-        # RF job with all 4 disabled sends zero requests and records nothing.
+        # RF job with all 3 optional RF diagnostics disabled sends zero requests and records nothing.
         unit.read_events.clear()
         rf_state, rf_outcome = await client.read_room(
             ROOM_1,
@@ -324,7 +329,7 @@ async def _count_job_requests(
 
 
 class TestSixUnitRequestSavings:
-    async def test_six_units_save_thirty_per_minute_and_twelve_per_hour_requests(
+    async def test_six_units_save_eighteen_per_minute_and_twelve_per_hour_requests(
         self, hass: HomeAssistant, clock: SimpleNamespace
     ) -> None:
         rooms = [
@@ -338,7 +343,7 @@ class TestSixUnitRequestSavings:
             for slave in range(2, 8)
         ]
 
-        # Measure default (all 7 optional entities disabled) traffic across status + rf + hours.
+        # Measure default (all 5 optional entities disabled) traffic across status + rf + hours.
         async with real_client_coordinator(hass, *rooms, max_requests_per_second=100.0) as (
             coordinator,
             _,
@@ -362,24 +367,24 @@ class TestSixUnitRequestSavings:
                 coordinator, link, rooms, clock, job_keys={"hours"}, ticks=len(rooms)
             )
 
-            # Status + RF: 1 request/unit (6 total) vs 6 requests/unit (36 total) -> 30/min saved.
-            assert status_rf_requests_disabled == 6
+            # Status + RF: 2 req/unit (41016:3 + 40100:2 = 12) vs 5/unit (30) -> 18/min saved.
+            assert status_rf_requests_disabled == 12
             # Hours: 1 request/unit for software_version (6 total) vs 3/unit (18 total) -> 12/hr saved.
             assert hours_requests_disabled == 6
             assert all(
                 state.software_version == 421
                 and state.error_status is False
+                and state.rf_comm_status is False
+                and state.rf_last_seen_age_seconds == 12
                 and state.operating_hours is None
                 and state.fan_motor_hours is None
-                and state.rf_comm_status is None
                 and state.rf_signal_strength is None
-                and state.rf_last_seen_age_seconds is None
                 and state.device_fault is None
                 and state.value_error_status is None
                 for state in coordinator.safe_data.values()
             )
 
-            # Now enable all 7 optional entities on all 6 units and confirm baseline request count.
+            # Now enable all 5 optional entities on all 6 units and confirm baseline request count.
             for room in rooms:
                 for key in OPTIONAL_ROOM_ENTITY_KEYS:
                     coordinator.set_optional_room_entity_enabled(room.key, key, True)
@@ -391,8 +396,8 @@ class TestSixUnitRequestSavings:
                 coordinator, link, rooms, clock, job_keys={"hours"}, ticks=len(rooms)
             )
 
-            assert status_rf_requests_enabled == 36
-            assert status_rf_requests_enabled - status_rf_requests_disabled == 30
+            assert status_rf_requests_enabled == 30
+            assert status_rf_requests_enabled - status_rf_requests_disabled == 18
             assert hours_requests_enabled == 18
             assert hours_requests_enabled - hours_requests_disabled == 12
 
@@ -547,7 +552,7 @@ class TestCoordinatorLifecycleAndRegistryGating:
         assert all(job.key != "rf" for job in coordinator.poll_jobs)
         await coordinator.async_shutdown()
 
-    async def test_full_ha_setup_gates_all_seven_entities_and_updates_widgets_on_toggle(
+    async def test_full_ha_setup_gates_all_five_optional_entities_and_updates_widgets_on_toggle(
         self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, clock: SimpleNamespace
     ) -> None:
         _advance_transport_clock(monkeypatch, clock)
@@ -587,14 +592,15 @@ class TestCoordinatorLifecycleAndRegistryGating:
         await hass.async_block_till_done()
         coordinator = entry.runtime_data.coordinator
         try:
-            # All 7 optional entities start disabled in HA entity registry.
+            # All 5 optional entities start disabled in HA entity registry.
             registry = er.async_get(hass)
             for key in OPTIONAL_ROOM_ENTITY_KEYS:
                 assert not coordinator.optional_room_entity_enabled("slave_2", key)
             assert all(job.key != "rf" for job in coordinator.poll_jobs)
 
-            # Drain all startup jobs; verify none of the 7 optional registers are read,
-            # while status (error_status) and hours (software_version -> sw_version) ARE read.
+            # Drain all startup jobs; verify none of the 5 optional registers are read,
+            # while status (error_status + combined 40100..40101 RF status) and hours
+            # (software_version -> sw_version) ARE read.
             unit.read_events.clear()
             while has_startup_jobs(coordinator):
                 clock.now += 1.0
@@ -613,12 +619,11 @@ class TestCoordinatorLifecycleAndRegistryGating:
 
             read_addresses = {addr for addr, _ in _holding_reads(unit)}
             assert REGISTER_ERROR_STATUS in read_addresses
+            assert REGISTER_RF_LAST_SEEN_AGE in read_addresses
             assert REGISTER_SOFTWARE_VERSION in read_addresses
             for forbidden in (
                 REGISTER_OPERATING_HOURS,
                 REGISTER_FAN_MOTOR_HOURS,
-                REGISTER_RF_COMM_STATUS,
-                REGISTER_RF_LAST_SEEN_AGE,
                 REGISTER_DEVICE_FAULT,
                 REGISTER_VALUE_ERROR_STATUS,
                 REGISTER_RF_SIGNAL_STRENGTH,
@@ -627,6 +632,8 @@ class TestCoordinatorLifecycleAndRegistryGating:
 
             state = coordinator.safe_data["slave_2"]
             assert state.software_version == 421
+            assert state.rf_last_seen_age_seconds == 12
+            assert state.rf_comm_status is False
             assert state.operating_hours is None
             assert state.fan_motor_hours is None
             assert state.rf_signal_strength is None
@@ -638,7 +645,7 @@ class TestCoordinatorLifecycleAndRegistryGating:
             assert device is not None
             assert device.sw_version == "421"
 
-            # Maintenance and system_health widgets keep disabled optional values as None.
+            # Maintenance and system_health widgets keep disabled entities as None.
             filters_before = build_filter_maintenance_response(hass)
             assert filters_before["filters"][0]["operating_hours"] is None
             assert filters_before["filters"][0]["fan_motor_hours"] is None
@@ -646,6 +653,7 @@ class TestCoordinatorLifecycleAndRegistryGating:
             unit_before = health_before["units"][0]
             assert unit_before["rf_signal_strength"] is None
             assert unit_before["rf_comm_status"] is None
+            assert unit_before["rf_last_seen_age_seconds"] is None
             assert unit_before["device_fault"] is None
 
             # Enable operating_hours and rf_signal_strength via the HA entity registry.

@@ -287,9 +287,9 @@ def test_job_with_no_attempt_is_neither_a_failure_nor_a_success(
 @pytest.mark.parametrize("answer", ["success", "refused"])
 def test_a_response_prevents_a_mixed_job_from_counting_as_unanswered(answer: str) -> None:
     outcome = (
-        _outcome(ok=("rf_last_seen",), failed={"rf_signal": "timeout"})
+        _outcome(ok=("device_fault",), failed={"rf_signal": "timeout"})
         if answer == "success"
-        else _outcome(failed={"rf_signal": "timeout", "rf_last_seen": "refused"})
+        else _outcome(failed={"rf_signal": "timeout", "device_fault": "refused"})
     )
 
     failure = read_health.job_read_failure(_ROOM, outcome, _RF_PLAN)
@@ -302,9 +302,58 @@ def test_a_response_prevents_a_mixed_job_from_counting_as_unanswered(answer: str
     else:
         assert failure is not None
         assert isinstance(failure.error, MeltemModbusError)
-        # Plan order picks rf_last_seen before rf_signal as the representative error.
-        assert str(failure.error) == "refused"
+        # Plan order picks rf_signal before device_fault as the representative error.
+        assert str(failure.error) == "timeout"
         assert failure.link_failure is False
+
+
+def test_status_job_outcome_ignores_bridge_local_rf_last_seen_group() -> None:
+    plan = RefreshPlan.only(refresh_status=True)
+    # A bridge-local rf_last_seen answer cannot mask a unit status failure.
+    status_failed = _outcome(ok=("rf_last_seen",), failed={"status": "refused"})
+    failure = read_health.job_read_failure(_ROOM, status_failed, plan)
+    assert failure is not None
+    assert str(failure.error) == "refused"
+    assert read_health.job_read_succeeded(_ROOM, status_failed, plan) is False
+
+    # A refused optional rf_last_seen block cannot fail a healthy status job.
+    rf_refused = replace(
+        _outcome(ok=("status",), failed={"rf_last_seen": "refused"}),
+        value_groups=frozenset({"status"}),
+    )
+    assert read_health.job_read_failure(_ROOM, rf_refused, plan) is None
+    assert read_health.job_read_succeeded(_ROOM, rf_refused, plan) is True
+
+
+def test_rf_last_seen_age_threshold_flags_data_health_and_group_stale() -> None:
+    fresh = ReadHealth(last_attempt=_NOW, last_successful_read=_NOW)
+    healthy = RoomState(rf_last_seen_age_seconds=600).with_read_health("rf_last_seen", fresh)
+    stale_age = RoomState(rf_last_seen_age_seconds=601).with_read_health("rf_last_seen", fresh)
+    stale_no_health = RoomState(rf_last_seen_age_seconds=601)
+
+    assert read_health.rf_last_seen_stale(RoomState()) is False
+    assert read_health.rf_last_seen_stale(healthy) is False
+    assert read_health.group_stale(healthy, "rf_last_seen") is False
+    assert read_health.any_group_stale(healthy) is False
+    assert read_health.data_health_stale(healthy, writes_unhealthy=False, has_writes=False) is False
+
+    assert read_health.rf_last_seen_stale(stale_age) is True
+    assert read_health.group_stale(stale_age, "rf_last_seen") is True
+    assert read_health.any_group_stale(stale_age) is True
+    assert read_health.data_health_stale(stale_age, writes_unhealthy=False, has_writes=False) is (
+        True
+    )
+    assert read_health.data_health_attributes(_ROOM, stale_age, {})["rf_last_seen"]["stale"] is True
+
+    assert read_health.any_group_stale(stale_no_health) is True
+    assert (
+        read_health.data_health_stale(stale_no_health, writes_unhealthy=False, has_writes=False)
+        is True
+    )
+    assert (
+        read_health.data_health_attributes(_ROOM, stale_no_health, {})["rf_last_seen"]["stale"]
+        is True
+    )
 
 
 def test_values_from_the_airflow_group_decide_an_airflow_job() -> None:

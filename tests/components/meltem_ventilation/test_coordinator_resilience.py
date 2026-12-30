@@ -170,6 +170,80 @@ class TestCoordinatorResilience:
             assert "reachable" in caplog.records[1].message
             assert coordinator.room_available(ROOM_1.key)
 
+    async def test_rf_comm_loss_marks_room_unavailable_logs_once_throttles_and_recovers(
+        self,
+        hass: HomeAssistant,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        coordinator, client = build_coordinator(hass, ROOM_1)
+        now = dt_util.utcnow()
+        fresh = ReadHealth(last_attempt=now, last_successful_read=now)
+        base = RoomState(
+            target_level=30,
+            rf_last_seen_age_seconds=12,
+            rf_comm_status=False,
+        ).with_read_health("rf_last_seen", fresh)
+        coordinator.data = {ROOM_1.key: base}
+        client.next_read_state = base
+        job = due_job("status", ROOM_1.key)
+
+        assert coordinator.room_available(ROOM_1.key)
+        assert coordinator.data_health_stale(ROOM_1.key) is False
+        assert coordinator._room_silent(ROOM_1.key) is False
+
+        with caplog.at_level(logging.INFO, logger=_COORDINATOR_LOGGER):
+            # 10+ minutes without RF frames flags Data health early while room stays available.
+            stale_rf = RoomState(
+                target_level=30,
+                rf_last_seen_age_seconds=630,
+                rf_comm_status=False,
+            ).with_read_health("rf_last_seen", fresh)
+            client.next_read_state = stale_rf
+            states = await run_job(coordinator, {ROOM_1.key: base}, job)
+            coordinator.data = states
+            assert coordinator.room_available(ROOM_1.key) is True
+            assert coordinator.data_health_stale(ROOM_1.key) is True
+            assert coordinator._room_silent(ROOM_1.key) is False
+            assert not caplog.records
+
+            # 30 minutes (40101 = 1) marks the unit unavailable, logs once, and throttles polling.
+            lost_rf = RoomState(
+                target_level=30,
+                rf_last_seen_age_seconds=1809,
+                rf_comm_status=True,
+            ).with_read_health("rf_last_seen", fresh)
+            client.next_read_state = lost_rf
+            states = await run_job(coordinator, states, job)
+            coordinator.data = states
+            states = await run_job(coordinator, states, job)
+            coordinator.data = states
+            assert coordinator.room_available(ROOM_1.key) is False
+            assert coordinator.room_connectivity(ROOM_1.key) is False
+            assert coordinator._room_silent(ROOM_1.key) is True
+            assert len(caplog.records) == 1
+            assert ROOM_1.key in caplog.records[0].message
+            assert "unavailable" in caplog.records[0].message
+            assert "RF communication lost" in caplog.records[0].message
+
+            # First frame after power-on clears 40101 and restores availability and cadence.
+            recovered_rf = RoomState(
+                target_level=30,
+                rf_last_seen_age_seconds=5,
+                rf_comm_status=False,
+            ).with_read_health("rf_last_seen", fresh)
+            client.next_read_state = recovered_rf
+            states = await run_job(coordinator, states, job)
+            coordinator.data = states
+            states = await run_job(coordinator, states, job)
+            coordinator.data = states
+            assert coordinator.room_available(ROOM_1.key) is True
+            assert coordinator.room_connectivity(ROOM_1.key) is True
+            assert coordinator.data_health_stale(ROOM_1.key) is False
+            assert coordinator._room_silent(ROOM_1.key) is False
+            assert len(caplog.records) == 2
+            assert ROOM_1.key in caplog.records[1].message
+            assert "reachable" in caplog.records[1].message
+
     def test_availability_queries_do_not_log(
         self,
         hass: HomeAssistant,

@@ -101,6 +101,10 @@ OPERATING_HOURS_REFRESH_SECONDS: Final = 3600
 CONTROL_SETTINGS_REFRESH_SECONDS: Final = 3600
 FILTER_REFRESH_SECONDS: Final = 3600
 AIRFLOW_STALE_AFTER_SECONDS: Final = 30
+# Healthy units reset 40100 roughly every 30 s under active polling (up to
+# ~408 s observed when completely unpolled); exceeding 10 min flags Data health
+# 20 min before the 30 min 40101 offline cutoff.
+RF_LAST_SEEN_STALE_SECONDS: Final = 600
 READ_FAILURE_THRESHOLD: Final = 3
 
 # The status map already shows a committed mode write at the first read (HW-2),
@@ -466,7 +470,7 @@ READ_GROUP_ENTITY_KEYS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
             }
         ),
         "intensive": frozenset({"intensive"}),
-        "status": frozenset({"error_status", "frost_protection_active", "rf_comm_status"}),
+        "status": frozenset({"error_status", "frost_protection_active"}),
         "temperature": frozenset(
             {
                 "exhaust_temperature",
@@ -500,7 +504,7 @@ READ_GROUP_ENTITY_KEYS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
         ),
         "hours": frozenset({"operating_hours"}),
         "fan_hours": frozenset({"fan_motor_hours"}),
-        "rf_last_seen": frozenset({"rf_last_seen_age_seconds"}),
+        "rf_last_seen": frozenset({"rf_last_seen_age_seconds", "rf_comm_status"}),
         "rf_signal": frozenset({"rf_signal_strength"}),
         "device_fault": frozenset({"device_fault"}),
         "value_error": frozenset({"value_error_status"}),
@@ -516,10 +520,8 @@ OPTIONAL_DIAGNOSTIC_READ_GROUPS: Final[frozenset[str]] = frozenset(
 # require dedicated Modbus reads and are skipped until enabled in HA.
 OPTIONAL_ROOM_ENTITY_KEYS: Final[frozenset[str]] = frozenset(
     {
-        "rf_comm_status",
         "device_fault",
         "value_error_status",
-        "rf_last_seen_age_seconds",
         "rf_signal_strength",
         "operating_hours",
         "fan_motor_hours",
@@ -527,8 +529,8 @@ OPTIONAL_ROOM_ENTITY_KEYS: Final[frozenset[str]] = frozenset(
 )
 
 # Read groups that stay active even while their optional entities are disabled
-# because they also deliver always-needed device metadata (e.g. sw_version).
-ALWAYS_POLLED_SUPPORTED_READ_GROUPS: Final[frozenset[str]] = frozenset({"hours"})
+# because they also deliver always-needed device metadata or RF availability.
+ALWAYS_POLLED_SUPPORTED_READ_GROUPS: Final[frozenset[str]] = frozenset({"hours", "rf_last_seen"})
 
 # Diagnostic of the airflow reads and write outcomes, present while a unit has airflow.
 DATA_HEALTH_ENTITY_KEY: Final = "data_health"
