@@ -624,12 +624,12 @@ export const CARD_METAS = Object.freeze([
   _defineCardMeta({
     tagName: "meltem-unit-settings-card",
     name: {
-      en: "Meltem Sensor Control & Input",
-      de: "Meltem Sensorregelung & Steuereingang",
+      en: "Meltem Unit Settings",
+      de: "Meltem Geräteeinstellungen",
     },
     description: {
-      en: "Visual humidity and CO₂ sensor control curves with live markers, minimum ≤ maximum validation, batched Modbus-safe saving, and optional external 230 V input settings.",
-      de: "Visuelle Feuchte- und CO₂-Regelkurven mit Live-Markierung, Grenzwertprüfung, gebündeltem Speichern über Modbus und optionalen Einstellungen für den externen 230-V-Steuereingang.",
+      en: "Full local device settings for one Meltem M-WRG unit: keypad presets, intensive boost, app programs, cross-ventilation defaults, standby, humidity/CO₂/VOC curves, external 230 V input, and room-to-room copy.",
+      de: "Vollständige lokale Geräteeinstellungen für ein Meltem-M-WRG-Gerät: Tastenfeld-Stufen, Intensivlüftung, App-Programme, Querlüftung-Vorgaben, Standby, Feuchte-/CO₂-/VOC-Kurven, externer 230-V-Eingang und Raum-Kopie.",
     },
     stubDefaults: {
       show_header: true,
@@ -643,11 +643,16 @@ export const CARD_METAS = Object.freeze([
       _boolField("show_unit_badge"),
       _boolField("show_profile_badge"),
       _boolField("default_expand_curves"),
+      _boolField("sync_selected_unit"),
     ],
     labels: {
       default_expand_curves: {
         en: "Expand control curves by default",
         de: "Regelkurven standardmäßig aufklappen",
+      },
+      sync_selected_unit: {
+        en: "Sync selected unit with hub card",
+        de: "Ausgewähltes Gerät mit Übersichtskarte synchronisieren",
       },
     },
     helpers: {
@@ -655,8 +660,12 @@ export const CARD_METAS = Object.freeze([
         en: "Keep humidity and CO₂ control curves expanded on load instead of starting collapsed.",
         de: "Feuchte- und CO₂-Regelkurven beim Laden aufgeklappt statt eingeklappt anzeigen.",
       },
+      sync_selected_unit: {
+        en: "Follow unit selections broadcast by a Device Config Hub card on the same view.",
+        de: "Übernimmt Geräteauswahlen einer Konfigurations-Übersichtskarte auf derselben Ansicht.",
+      },
     },
-    cardSize: (config) => (config?.default_expand_curves === true ? 6 : 3),
+    cardSize: (config) => (config?.default_expand_curves === true ? 6 : 5),
   }),
   _defineCardMeta({
     tagName: "meltem-filter-maintenance-card",

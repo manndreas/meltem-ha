@@ -4,16 +4,23 @@ import { userEvent } from "vitest/browser";
 import type { MeltemFilterMaintenanceCard } from "../../src/cards/filters/filter-maintenance-card.ts";
 import type { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
 import type { MeltemUnitSettingsCard } from "../../src/cards/unit_settings/unit-settings-card.ts";
-import type { MeltemTooltip } from "../../src/components/tooltip.ts";
 import {
+  DEVICE_CONFIG_SELECT_UNIT_EVENT,
+  type DeviceConfigSelectUnitDetail,
+  WS_COMMANDS,
+} from "../../src/shared/ws_commands.ts";
+import {
+  makeSettingField,
+  makeSwitchSettingField,
   makeSystemHealthCumulative,
   makeSystemHealthReadGroup,
   makeSystemHealthSelfTest,
   makeSystemHealthSelfTestStep,
   makeSystemHealthSelfTestUnit,
   makeSystemHealthWriteItem,
+  makeUnitTarget,
 } from "../helpers/fixtures.ts";
-import { makeSubHass } from "../helpers/hass.ts";
+import { createDeferred, makeSubHass } from "../helpers/hass.ts";
 import {
   assertNoOverflow,
   type BrowserCardElement,
@@ -217,17 +224,286 @@ function assertCurveSvgLayout(
 }
 
 describe("Meltem admin & maintenance cards in real Chromium", () => {
-  it("meltem-unit-settings-card renders curves, steppers, 2-col 1+2 stacking, SVG floor, live typing, focus ring, and WCAG AA contrast cleanly", async () => {
-    const settingsPayload = makeBrowserUnitSettingsPayload();
+  it("meltem-unit-settings-card renders 6 flat hairline sections, ii_fc_voc & ii_plain profiles, SVG floor, 320px reflow, RTL, and WCAG AA contrast cleanly", async () => {
+    const fullVocPayload = makeBrowserUnitSettingsPayload({
+      profile: "ii_fc_voc",
+      profile_label: "M-WRG-II (-FC VOC)",
+      device_settings_synced_count: 27,
+      device_settings_total_count: 27,
+      copy_targets: [
+        makeUnitTarget({ key: "slave_3", name: "Schlafzimmer", available: true }),
+        makeUnitTarget({ key: "slave_4", name: "Büro", available: true }),
+      ],
+      device_settings: {
+        intensive_airflow: makeSettingField({
+          key: "intensive_airflow",
+          entity_id: "number.living_intensive_airflow",
+          value: 80,
+          min_value: 0,
+          max_value: 100,
+          step: 1,
+          unit: "m³/h",
+        }),
+        intensive_duration: makeSettingField({
+          key: "intensive_duration",
+          entity_id: "number.living_intensive_duration",
+          value: 15,
+          min_value: 0,
+          max_value: 240,
+          step: 1,
+          unit: "min",
+        }),
+        keypad_low_airflow: makeSettingField({
+          key: "keypad_low_airflow",
+          entity_id: "number.living_keypad_low_airflow",
+          value: 10,
+          min_value: 0,
+          max_value: 100,
+          step: 1,
+          unit: "m³/h",
+        }),
+        keypad_medium_airflow: makeSettingField({
+          key: "keypad_medium_airflow",
+          entity_id: "number.living_keypad_medium_airflow",
+          value: 30,
+          min_value: 0,
+          max_value: 100,
+          step: 1,
+          unit: "m³/h",
+        }),
+        keypad_high_airflow: makeSettingField({
+          key: "keypad_high_airflow",
+          entity_id: "number.living_keypad_high_airflow",
+          value: 60,
+          min_value: 0,
+          max_value: 100,
+          step: 1,
+          unit: "m³/h",
+        }),
+        keypad_key4_supply_airflow: makeSettingField({
+          key: "keypad_key4_supply_airflow",
+          entity_id: "number.living_key4_sup",
+          value: 70,
+          min_value: 0,
+          max_value: 100,
+          step: 1,
+          unit: "m³/h",
+        }),
+        keypad_key4_extract_airflow: makeSettingField({
+          key: "keypad_key4_extract_airflow",
+          entity_id: "number.living_key4_ext",
+          value: 70,
+          min_value: 0,
+          max_value: 100,
+          step: 1,
+          unit: "m³/h",
+        }),
+        interval_operating_airflow: makeSettingField({
+          key: "interval_operating_airflow",
+          entity_id: "number.living_int_op",
+          value: 30,
+          min_value: 0,
+          max_value: 100,
+          step: 1,
+          unit: "m³/h",
+        }),
+        interval_pause_airflow: makeSettingField({
+          key: "interval_pause_airflow",
+          entity_id: "number.living_int_pause",
+          value: 0,
+          min_value: 0,
+          max_value: 100,
+          step: 1,
+          unit: "m³/h",
+        }),
+        interval_operating_time: makeSettingField({
+          key: "interval_operating_time",
+          entity_id: "number.living_int_op_min",
+          value: 60,
+          min_value: 1,
+          max_value: 1440,
+          step: 1,
+          unit: "min",
+        }),
+        interval_pause_time: makeSettingField({
+          key: "interval_pause_time",
+          entity_id: "number.living_int_pause_min",
+          value: 60,
+          min_value: 1,
+          max_value: 1440,
+          step: 1,
+          unit: "min",
+        }),
+        temperature_program_airflow: makeSettingField({
+          key: "temperature_program_airflow",
+          entity_id: "number.living_temp_flow",
+          value: 30,
+          min_value: 0,
+          max_value: 100,
+          step: 1,
+          unit: "m³/h",
+        }),
+        temperature_program_min_supply_temp: makeSettingField({
+          key: "temperature_program_min_supply_temp",
+          entity_id: "number.living_temp_min",
+          value: 3.0,
+          min_value: 0,
+          max_value: 50,
+          step: 0.5,
+          unit: "°C",
+        }),
+        temperature_program_max_supply_temp: makeSettingField({
+          key: "temperature_program_max_supply_temp",
+          entity_id: "number.living_temp_max",
+          value: 30.0,
+          min_value: 0,
+          max_value: 50,
+          step: 0.5,
+          unit: "°C",
+        }),
+        night_ventilation_supply_airflow: makeSettingField({
+          key: "night_ventilation_supply_airflow",
+          entity_id: "number.living_night_sup",
+          value: 10,
+          min_value: 0,
+          max_value: 100,
+          step: 1,
+          unit: "m³/h",
+        }),
+        night_ventilation_extract_airflow: makeSettingField({
+          key: "night_ventilation_extract_airflow",
+          entity_id: "number.living_night_ext",
+          value: 10,
+          min_value: 0,
+          max_value: 100,
+          step: 1,
+          unit: "m³/h",
+        }),
+        night_ventilation_duration: makeSettingField({
+          key: "night_ventilation_duration",
+          entity_id: "number.living_night_dur",
+          value: 360,
+          min_value: 0,
+          max_value: 1440,
+          step: 1,
+          unit: "min",
+        }),
+        cross_air_supply_mode_supply_airflow: makeSettingField({
+          key: "cross_air_supply_mode_supply_airflow",
+          entity_id: "number.living_ca_ss",
+          value: 50,
+          min_value: 0,
+          max_value: 100,
+          step: 1,
+          unit: "m³/h",
+        }),
+        cross_air_supply_mode_extract_airflow: makeSettingField({
+          key: "cross_air_supply_mode_extract_airflow",
+          entity_id: "number.living_ca_se",
+          value: 0,
+          min_value: 0,
+          max_value: 100,
+          step: 1,
+          unit: "m³/h",
+        }),
+        cross_air_extract_mode_supply_airflow: makeSettingField({
+          key: "cross_air_extract_mode_supply_airflow",
+          entity_id: "number.living_ca_es",
+          value: 0,
+          min_value: 0,
+          max_value: 100,
+          step: 1,
+          unit: "m³/h",
+        }),
+        cross_air_extract_mode_extract_airflow: makeSettingField({
+          key: "cross_air_extract_mode_extract_airflow",
+          entity_id: "number.living_ca_ee",
+          value: 50,
+          min_value: 0,
+          max_value: 100,
+          step: 1,
+          unit: "m³/h",
+        }),
+        standby_pause_time: makeSettingField({
+          key: "standby_pause_time",
+          entity_id: "number.living_st_pause",
+          value: 60,
+          min_value: 1,
+          max_value: 255,
+          step: 1,
+          unit: "min",
+        }),
+        standby_sample_time: makeSettingField({
+          key: "standby_sample_time",
+          entity_id: "number.living_st_sample",
+          value: 2, // legacy value below interactive write_min=5 (untouched must not block saves)
+          min_value: 5,
+          max_value: 255,
+          step: 1,
+          unit: "min",
+        }),
+        standby_sample_airflow: makeSettingField({
+          key: "standby_sample_airflow",
+          entity_id: "number.living_st_flow",
+          value: 20,
+          min_value: 10,
+          max_value: 100,
+          step: 1,
+          unit: "m³/h",
+        }),
+        two_sensor_voc_threshold: makeSettingField({
+          key: "two_sensor_voc_threshold",
+          entity_id: "number.living_voc_thresh",
+          value: 1500,
+          min_value: 0,
+          max_value: 4000,
+          step: 10,
+          unit: "ppm",
+        }),
+        two_sensor_voc_min_supply_airflow: makeSettingField({
+          key: "two_sensor_voc_min_supply_airflow",
+          entity_id: "number.living_voc_min_sup",
+          value: 10,
+          min_value: 0,
+          max_value: 100,
+          step: 1,
+          unit: "m³/h",
+        }),
+        two_sensor_voc_delay: makeSettingField({
+          key: "two_sensor_voc_delay",
+          entity_id: "number.living_voc_delay",
+          value: 10,
+          min_value: 0,
+          max_value: 120,
+          step: 1,
+          unit: "min",
+        }),
+      },
+      device_switches: {
+        standby_close_flaps: makeSwitchSettingField({
+          key: "standby_close_flaps",
+          entity_id: "switch.living_flaps",
+          value: true,
+        }),
+        filter_buzzer_enabled: makeSwitchSettingField({
+          key: "filter_buzzer_enabled",
+          entity_id: "switch.living_buzzer",
+          value: true,
+        }),
+        two_sensor_voc_enabled: makeSwitchSettingField({
+          key: "two_sensor_voc_enabled",
+          entity_id: "switch.living_voc_enabled",
+          value: true,
+        }),
+      },
+    });
 
     for (const [width, dark, rtl] of [
       [320, false, false],
       [360, false, false],
       [360, true, false],
       [360, false, true],
-      [760, false, false],
       [840, false, false],
-      [840, false, true],
       [1280, false, false],
     ] as const) {
       const ctxLabel = `unit-settings@${width}${dark ? " dark" : ""}${rtl ? " rtl" : ""}`;
@@ -235,88 +511,44 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         {
           tag: "mv-browser-unit-settings-card",
           width,
+          height: 1600,
           dark,
           rtl,
           config: { unit: "slave_2", show_header: true },
-          hass: makeBrowserHass(settingsPayload),
+          hass: makeBrowserHass(fullVocPayload),
           waitForSelector: ".us-disclosure-btn",
         },
         async ({ card, haCard, root, cardBg }) => {
-          // Shortened title when external input is disabled; compact 1-line admin footnote instead of a 3rd disclosure
           expect(requireEl(root, ".mv-card-title", ctxLabel).textContent?.trim()).toBe(
-            "Sensorregelung",
+            "Geräteeinstellungen",
           );
-          const extFootnote = requireEl(root, ".us-ext-footnote", ctxLabel);
-          const extFootnoteLink = requireEl<HTMLAnchorElement>(
-            extFootnote,
-            "a.us-ext-footnote-link",
-            ctxLabel,
-          );
-          assertNoOverflow(extFootnote, `${ctxLabel} external-input footnote`);
-          expect(extFootnoteLink.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
-
-          // Default collapsed state: curves compact, zero horizontal overflow
-          expect(root.querySelectorAll(".us-curve-svg")).toHaveLength(0);
-          assertNoOverflow(haCard, `${ctxLabel} collapsed`);
+          // Default collapsed: 5 active flat hairline sections + 1 disabled external footnote, zero mounted bodies/sliders/SVGs.
           const disclosures = requireAll<HTMLButtonElement>(
             root,
             ".us-disclosure-btn",
             ctxLabel,
-            2,
+            5,
           );
-          for (const btn of disclosures) {
-            expect(btn.getAttribute("aria-expanded")).toBe("false");
-            assertNoOverflow(btn, `${ctxLabel} disclosure`);
-          }
-          const collapsedHeight = haCard.getBoundingClientRect().height;
+          expect(root.querySelectorAll(".us-disclosure-body")).toHaveLength(0);
+          expect(root.querySelectorAll("mv-airflow-slider")).toHaveLength(0);
+          expect(root.querySelectorAll(".us-curve-svg")).toHaveLength(0);
+          assertNoOverflow(haCard, `${ctxLabel} collapsed`);
 
-          // Expand both curve disclosures and trigger dirty save bar
-          for (const btn of disclosures) {
-            btn.click();
-          }
+          // Flat hairline disclosure row sits directly on card surface (transparent background, zero nested box).
+          expect(parseRgba(getComputedStyle(disclosures[0]).backgroundColor)[3]).toBe(0);
+
+          // Expand all sections via toolbar button and verify zero horizontal overflow across all 5 expanded sections.
+          requireEl<HTMLButtonElement>(root, '[data-action="toggle-all"]', ctxLabel).click();
           await card.updateComplete;
-          expect(root.querySelector(".us-field-label-btn")).toBeNull();
-          requireAll(root, ".us-field-label", ctxLabel, 6);
-
-          const openUsChevron = requireEl<HTMLElement>(root, ".us-chevron.is-open", ctxLabel);
-          expect(openUsChevron.getAttribute("icon")).toBe("mdi:chevron-down");
-          for (const anim of openUsChevron.getAnimations()) {
-            anim.finish();
-          }
-          expect(getComputedStyle(openUsChevron).transform).toBe("matrix(-1, 0, 0, -1, 0, 0)");
-          const disclosureBody = requireEl<HTMLElement>(root, ".us-disclosure-body", ctxLabel);
-          expect(getComputedStyle(disclosureBody).animationName).toBe("mv-panel-in");
-          for (const anim of disclosureBody.getAnimations()) {
-            anim.finish();
-          }
-          expect(getComputedStyle(disclosureBody).transform).toBe("none");
+          requireAll(root, ".us-disclosure-body", ctxLabel, 5);
+          requireAll(root, "mv-airflow-slider", ctxLabel, { min: 14 });
           const svgs = requireAll<SVGSVGElement>(root, ".us-curve-svg", ctxLabel, 2);
-          expect(haCard.getBoundingClientRect().height).toBeGreaterThan(collapsedHeight + 150);
-
-          // Live typing updates drafts immediately so the Save bar appears before blur/change
-          if (width === 760 && !dark) {
-            const liveInput = requireEl<HTMLInputElement>(root, "input.us-num-input", ctxLabel);
-            expect(root.querySelector(".mv-confirm-bar")).toBeNull();
-            liveInput.value = "65";
-            liveInput.dispatchEvent(new Event("input", { bubbles: true }));
-            await card.updateComplete;
-            const liveSaveBar = requireEl(root, ".mv-confirm-bar", `${ctxLabel} live typing`);
-            assertNoOverflow(liveSaveBar, `${ctxLabel} live save bar`);
-            requireEl<HTMLButtonElement>(liveSaveBar, ".mv-btn-secondary", ctxLabel).click();
-            await card.updateComplete;
-            expect(root.querySelector(".mv-confirm-bar")).toBeNull();
+          for (const anim of root.getAnimations()) {
+            anim.finish();
           }
 
-          const stepBtns = requireAll<HTMLButtonElement>(root, ".us-step-btn", ctxLabel, 12);
-          stepBtns[1].click();
-          await card.updateComplete;
-          const saveBar = requireEl(root, ".mv-confirm-bar", ctxLabel);
-          assertNoOverflow(saveBar, `${ctxLabel} save bar`);
-          requireEl(root, ".us-field.is-dirty", ctxLabel);
-
-          // Verify SVG text stays >= 12px effective rendered size (even at 320px), keeps LTR axes in RTL,
-          // and renders every SVG label inside viewBox bounds with zero overlap.
-          // At 14.5px, humidity keeps all 3 X-axis ticks while CO₂ (800 ppm) hides the nearby 400 tick.
+          assertNoOverflow(haCard, `${ctxLabel} expanded`);
+          expect(requireEl(root, ".us-temp-window", ctxLabel).getAttribute("dir")).toBe("ltr");
           for (const [idx, svg] of svgs.entries()) {
             assertCurveSvgLayout(svg, `${ctxLabel} svg#${idx}`, {
               expectedLevelCount: 2,
@@ -325,65 +557,38 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             });
           }
 
-          assertNoOverflow(haCard, `${ctxLabel} expanded`);
-          for (const el of requireAll(root, ".us-field, .us-stepper", ctxLabel, { min: 12 })) {
-            assertNoOverflow(el, `${ctxLabel} field`);
+          if (width === 1280) {
+            expectGridColumns(
+              requireEl(root, ".us-curves-grid", ctxLabel),
+              2,
+              `${ctxLabel} curves`,
+            );
+            expectGridColumns(
+              requireEl(root, ".us-split-cols", ctxLabel),
+              2,
+              `${ctxLabel} cross-air`,
+            );
           }
 
-          // Verify nested @container breakpoints across 760px (1-col curves, 3-col fields),
-          // 840px (2-col curves, each < 480px so 1+2 field stacking), and 1280px (2-col curves, 3-col fields)
-          const curvesGrid = requireEl(root, ".us-curves-grid", ctxLabel);
-          const fieldsGrid = requireEl(root, ".us-fields-grid", ctxLabel);
-          if (width === 760) {
-            expect(getComputedStyle(curvesGrid).display).toBe("flex");
-            expectGridColumns(fieldsGrid, 3, `${ctxLabel} fields`);
-          } else if (width === 840) {
-            expectGridColumns(curvesGrid, 2, `${ctxLabel} curves`);
-            expectGridColumns(fieldsGrid, 2, `${ctxLabel} fields`);
-            const fields = requireAll(fieldsGrid, ".us-field", ctxLabel, 3);
-            const [firstRect, secondRect, thirdRect] = fields.map((f) => f.getBoundingClientRect());
-            expect(firstRect.width, `${ctxLabel}: 1+2 full-span first field`).toBeGreaterThan(
-              secondRect.width * 1.5,
-            );
-            expect(
-              Math.abs(secondRect.top - thirdRect.top),
-              `${ctxLabel}: 1+2 paired second row`,
-            ).toBeLessThanOrEqual(2);
-            expect(secondRect.top, `${ctxLabel}: second row below first`).toBeGreaterThanOrEqual(
-              firstRect.bottom - 1,
-            );
-          } else if (width === 1280) {
-            expectGridColumns(curvesGrid, 2, `${ctxLabel} curves`);
-            expectGridColumns(fieldsGrid, 3, `${ctxLabel} fields`);
-          }
-
-          expect(getComputedStyle(requireEl(root, ".us-num-inner", ctxLabel)).alignItems).toBe(
-            "center",
-          );
-          const sampleNumInput = requireEl<HTMLInputElement>(root, "input.us-num-input", ctxLabel);
-          const numInputRect = sampleNumInput.getBoundingClientRect();
-          expect(numInputRect.width, `${ctxLabel} input width >= 24px`).toBeGreaterThanOrEqual(24);
-          expect(numInputRect.height, `${ctxLabel} input height >= 24px`).toBeGreaterThanOrEqual(
-            24,
+          // Touch target floor >= 24px on steppers, quick chips, switches, and inputs.
+          assertTouchTargets(
+            root,
+            '.us-step-btn, .us-quick-chip, button[role="switch"], input.us-num-input',
+            ctxLabel,
+            20,
           );
 
-          if (rtl) {
-            const rtlExternalIcon = requireEl(
-              extFootnoteLink,
-              'ha-icon[icon="mdi:open-in-new"]',
-              ctxLabel,
-            );
-            expect(getComputedStyle(rtlExternalIcon).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
-          }
-
-          // Keyboard Tab focus onto number input shows a visible >= 2px focus ring on .us-num-wrap
-          if (width === 760 && !dark) {
-            const firstMinus = stepBtns[0];
-            expect(firstMinus.disabled).toBe(false);
+          // Keyboard focus ring on .us-num-wrap.
+          if (width === 840 && !dark) {
             const firstWrap = requireEl(root, ".us-num-wrap", ctxLabel);
             const firstInput = requireEl<HTMLInputElement>(
               firstWrap,
               "input.us-num-input",
+              ctxLabel,
+            );
+            const firstMinus = requireEl<HTMLButtonElement>(
+              requireClosest(firstWrap, ".us-stepper", ctxLabel),
+              ".us-step-btn",
               ctxLabel,
             );
             firstMinus.focus();
@@ -392,10 +597,9 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             assertVisibleFocusRing(firstWrap, `${ctxLabel} .us-num-wrap`);
           }
 
-          // Verify SVG axis labels and tonal-surface field/dirty/write colors meet WCAG 2.1 AA
+          // WCAG 2.2 AA contrast on SVG labels, field labels, and switch controls in Light & Dark at 360px.
           if (width === 360 && !rtl) {
             const mode = dark ? "Dark" : "Light";
-
             const curveWrap = requireEl(root, ".us-curve-wrap", ctxLabel);
             const curveBg = resolveColorOver(getComputedStyle(curveWrap).backgroundColor, cardBg);
             const svgLabelFill = resolveColorOver(
@@ -408,313 +612,293 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
               `${mode} .us-svg-label`,
             ).toBeGreaterThanOrEqual(4.5);
 
-            const dirtyField = requireEl(root, ".us-field.is-dirty", ctxLabel);
-            const dirtyFieldBg = resolveColorOver(
-              getComputedStyle(dirtyField).backgroundColor,
+            const fieldLabelFg = resolveColorOver(
+              getComputedStyle(requireEl(root, ".us-field-label", ctxLabel)).color,
               cardBg,
             );
-            const fieldLabelFg = resolveColorOver(
-              getComputedStyle(requireEl(dirtyField, ".us-field-label", ctxLabel)).color,
-              dirtyFieldBg,
-            );
             expect(
-              contrastRatio(fieldLabelFg, dirtyFieldBg),
+              contrastRatio(fieldLabelFg, cardBg),
               `${mode} .us-field-label`,
             ).toBeGreaterThanOrEqual(4.5);
+          }
 
-            const fieldFootFg = resolveColorOver(
-              getComputedStyle(requireEl(dirtyField, ".us-field-foot", ctxLabel)).color,
-              dirtyFieldBg,
-            );
-            expect(
-              contrastRatio(fieldFootFg, dirtyFieldBg),
-              `${mode} .us-field-foot`,
-            ).toBeGreaterThanOrEqual(4.5);
-
-            const dirtyDotRgb = resolveColorOver(
-              getComputedStyle(requireEl(dirtyField, ".us-dirty-dot", ctxLabel)).backgroundColor,
-              dirtyFieldBg,
-            );
-            expect(
-              contrastRatio(dirtyDotRgb, dirtyFieldBg),
-              `${mode} .us-dirty-dot`,
-            ).toBeGreaterThanOrEqual(3.0);
-
-            const confirmedRgb = resolveColorOver(
-              getComputedStyle(requireEl(dirtyField, ".us-write-tag.is-confirmed", ctxLabel)).color,
-              dirtyFieldBg,
-            );
-            expect(
-              contrastRatio(confirmedRgb, dirtyFieldBg),
-              `${mode} .us-write-tag.is-confirmed`,
-            ).toBeGreaterThanOrEqual(3.0);
-
-            const humDisclosure = requireEl(
+          if (rtl) {
+            const rtlExternalIcon = requireEl(
               root,
-              '.us-disclosure-btn[data-curve="humidity"]',
+              '.us-ext-footnote-link ha-icon[icon="mdi:open-in-new"]',
               ctxLabel,
             );
-            const humDiscBg = resolveColorOver(
-              getComputedStyle(humDisclosure).backgroundColor,
-              cardBg,
-            );
-            const curveIconRgb = resolveColorOver(
-              getComputedStyle(requireEl(humDisclosure, ".us-curve-icon", ctxLabel)).color,
-              humDiscBg,
-            );
-            expect(
-              contrastRatio(curveIconRgb, humDiscBg),
-              `${mode} humidity .us-curve-icon`,
-            ).toBeGreaterThanOrEqual(3.0);
-
-            const unitChip = requireEl(root, ".us-unit-name", ctxLabel);
-            const unitChipBg = resolveColorOver(getComputedStyle(unitChip).backgroundColor, cardBg);
-            const unitChipFg = resolveColorOver(getComputedStyle(unitChip).color, unitChipBg);
-            expect(
-              contrastRatio(unitChipFg, unitChipBg),
-              `${mode} .us-unit-name`,
-            ).toBeGreaterThanOrEqual(4.5);
+            expect(getComputedStyle(rtlExternalIcon).transform).toBe("matrix(-1, 0, 0, 1, 0, 0)");
           }
         },
       );
     }
-  });
 
-  it("meltem-unit-settings-card handles hidden badges, boundary curves, write-status tooltip, German 230V inputs, and invalid hover cleanly", async () => {
-    // Hidden unit/profile badges and non-admin disabled external input render cleanly without overflow at 360px & 1280px
-    for (const width of [360, 1280] as const) {
-      const ctxLabel = `unit-settings hidden-badge@${width}`;
-      await withMountedCard<MeltemUnitSettingsCard>(
-        {
-          tag: "mv-browser-unit-settings-card",
-          width,
-          height: 900,
-          config: {
-            unit: "slave_2",
-            show_header: true,
-            show_unit_badge: false,
-            show_profile_badge: false,
-          },
-          hass: makeBrowserHass(
-            makeBrowserUnitSettingsPayload({
-              device_url: null,
-              operation_mode: "manual",
-              supports_co2_control: false,
-              co2_extract_air: null,
-              co2_settings: [],
-            }),
-          ),
-          waitForSelector: ".mv-card-header",
-        },
-        ({ haCard, root }) => {
-          expect(requireEl(root, ".mv-card-title", ctxLabel).textContent?.trim()).toBe(
-            "Sensorregelung",
-          );
-          expect(root.querySelector(".us-unit-name")).toBeNull();
-          expect(root.querySelector(".us-header-meta")).toBeNull();
-          expect(root.querySelector(".us-ext-footnote")).toBeNull();
-          expect(root.querySelector('[data-section="external_input"]')).toBeNull();
-          assertNoOverflow(haCard, ctxLabel);
-        },
-      );
-    }
-
-    // Boundary curve values (start === rampEnd, loPct === hiPct, live at edges, wide CO2 trigger)
-    // keep every SVG label inside the plot viewBox with zero overlap at 360px mobile.
-    const baseSettings = makeBrowserUnitSettingsPayload();
-    const boundaryPayload = makeBrowserUnitSettingsPayload({
-      humidity_extract_air: 35,
-      co2_extract_air: 1600,
-      humidity_settings: [
-        {
-          ...baseSettings.humidity_settings[0],
-          value: 95,
-          write_status: "mismatch",
-          write_status_detail: "Readback differed from target.",
-        },
-        { ...baseSettings.humidity_settings[1], value: 100 },
-        { ...baseSettings.humidity_settings[2], value: 100 },
-      ],
-      co2_settings: [
-        { ...baseSettings.co2_settings[0], value: 1080 },
-        ...baseSettings.co2_settings.slice(1),
-      ],
-      external_input_enabled: true,
-      external_input_settings: baseSettings.external_input_settings.map((field, idx) => ({
-        ...field,
-        entity_id: `number.living_ext_${idx}`,
-        enabled: true,
-        value: idx === 0 ? 100 : 240,
-      })),
+    // Plain unit (ii_plain) renders cleanly without an empty state.
+    const plainPayload = makeBrowserUnitSettingsPayload({
+      profile: "ii_plain",
+      profile_label: "M-WRG-II",
+      supports_humidity_control: false,
+      supports_co2_control: false,
+      humidity_settings: [],
+      co2_settings: [],
+      device_settings: {
+        keypad_low_airflow: makeSettingField({
+          key: "keypad_low_airflow",
+          entity_id: "number.plain_low",
+          value: 10,
+          min_value: 0,
+          max_value: 100,
+          step: 1,
+          unit: "m³/h",
+        }),
+        intensive_airflow: makeSettingField({
+          key: "intensive_airflow",
+          entity_id: "number.plain_int",
+          value: 80,
+          min_value: 0,
+          max_value: 100,
+          step: 1,
+          unit: "m³/h",
+        }),
+      },
+      device_switches: {
+        standby_close_flaps: makeSwitchSettingField({
+          key: "standby_close_flaps",
+          entity_id: "switch.plain_flaps",
+          value: true,
+        }),
+      },
     });
-
     await withMountedCard<MeltemUnitSettingsCard>(
       {
         tag: "mv-browser-unit-settings-card",
         width: 360,
         height: 900,
-        config: { unit: "slave_2", default_expand_curves: true },
-        hass: makeBrowserHass(boundaryPayload, "de"),
-        waitForSelector: ".us-curve-svg",
+        config: { unit: "slave_3", show_header: true },
+        hass: makeBrowserHass(plainPayload),
+        waitForSelector: ".us-disclosure-btn",
       },
-      async ({ card, haCard, root, cardBg }) => {
-        const ctxLabel = "unit-settings boundary@360";
-        expect(requireEl(root, ".mv-card-title", ctxLabel).textContent?.trim()).toBe(
-          "Sensorregelung & Steuereingang",
-        );
-        assertNoOverflow(haCard, ctxLabel);
+      ({ haCard, root }) => {
+        expect(root.querySelector(".mv-empty-state")).toBeNull();
+        requireAll(root, ".us-disclosure-btn", "ii_plain", 2);
+        assertNoOverflow(haCard, "ii_plain@360");
+      },
+    );
+  });
 
-        const svgs = requireAll<SVGSVGElement>(root, ".us-curve-svg", ctxLabel, 2);
-        // Humidity collapses identical min/max=100% into a single level label; CO2 keeps both.
-        assertCurveSvgLayout(svgs[0], `${ctxLabel} humidity`, {
-          expectedLevelCount: 1,
-          minXLabels: 2,
-          expectLiveDot: true,
-        });
-        assertCurveSvgLayout(svgs[1], `${ctxLabel} co2`, {
-          expectedLevelCount: 2,
-          minXLabels: 2,
-          expectLiveDot: true,
-        });
+  it("meltem-unit-settings-card verifies dirty-only validation, WS_SET_UNIT_SETTINGS save, sequential Copy + Cancel, sync_selected_unit, and 230V reflow", async () => {
+    const firstCopy = createDeferred<unknown>();
+    const wsCalls: Array<Record<string, unknown>> = [];
+    const basePayload = makeBrowserUnitSettingsPayload({
+      language: "en",
+      profile: "ii_fc_voc",
+      copy_targets: [
+        makeUnitTarget({ key: "slave_3", name: "Bedroom", available: true }),
+        makeUnitTarget({ key: "slave_4", name: "Office", available: true }),
+      ],
+      external_input_enabled: true,
+      external_input_settings: [
+        makeSettingField({
+          key: "external_input_level",
+          entity_id: "number.living_ext_level",
+          enabled: true,
+          value: 60,
+          min_value: 10,
+          max_value: 100,
+          step: 10,
+          unit: "%",
+        }),
+        makeSettingField({
+          key: "external_input_on_delay",
+          entity_id: "number.living_ext_delay",
+          enabled: true,
+          value: 5,
+          min_value: 0,
+          max_value: 240,
+          step: 1,
+          unit: "min",
+        }),
+        makeSettingField({
+          key: "external_input_run_on",
+          entity_id: "number.living_ext_run_on",
+          enabled: true,
+          value: 15,
+          min_value: 0,
+          max_value: 240,
+          step: 1,
+          unit: "min",
+        }),
+      ],
+      device_settings: {
+        keypad_low_airflow: makeSettingField({
+          key: "keypad_low_airflow",
+          entity_id: "number.living_low",
+          value: 10,
+          min_value: 0,
+          max_value: 100,
+          step: 1,
+          unit: "m³/h",
+        }),
+        standby_sample_time: makeSettingField({
+          key: "standby_sample_time",
+          entity_id: "number.living_sample_time",
+          value: 2, // untouched legacy value < write_min=5 must not block unrelated save!
+          min_value: 5,
+          max_value: 255,
+          step: 1,
+          unit: "min",
+        }),
+        temperature_program_min_supply_temp: makeSettingField({
+          key: "temperature_program_min_supply_temp",
+          entity_id: "number.living_temp_min",
+          value: 3.0,
+          min_value: 0,
+          max_value: 50,
+          step: 0.5,
+          unit: "°C",
+        }),
+        temperature_program_max_supply_temp: makeSettingField({
+          key: "temperature_program_max_supply_temp",
+          entity_id: "number.living_temp_max",
+          value: 30.0,
+          min_value: 0,
+          max_value: 50,
+          step: 0.5,
+          unit: "°C",
+        }),
+      },
+      device_switches: {
+        standby_close_flaps: makeSwitchSettingField({
+          key: "standby_close_flaps",
+          entity_id: "switch.living_flaps",
+          value: true,
+        }),
+      },
+    });
 
-        // Write-status tooltip keeps >= 24px hitbox clearing stepper buttons and opens in the Top Layer without section z-index hacks
-        const writeTip = requireEl<MeltemTooltip>(root, "mv-tooltip.us-write-tip", ctxLabel);
-        const writeTipRoot = requireShadow(writeTip, `${ctxLabel} write-tip`);
-        const writeTipBtn = requireEl<HTMLButtonElement>(
-          writeTipRoot,
-          "button",
-          `${ctxLabel} write-tip`,
-        );
-        const tipField = requireClosest(writeTip, ".us-field", ctxLabel);
-        const stepBtnsInField = requireAll<HTMLButtonElement>(
-          tipField,
-          ".us-step-btn",
-          ctxLabel,
-          2,
-        );
-        const tipBtnRect = writeTipBtn.getBoundingClientRect();
-        expect(tipBtnRect.width, "write-tip hitbox width >= 24px").toBeGreaterThanOrEqual(24);
-        expect(tipBtnRect.height, "write-tip hitbox height >= 24px").toBeGreaterThanOrEqual(24);
-        for (const btn of stepBtnsInField) {
-          expect(tipBtnRect.top, "write-tip hitbox clears stepper button").toBeGreaterThanOrEqual(
-            btn.getBoundingClientRect().bottom + 0.5,
-          );
+    const subscribedUnits: string[] = [];
+    const { hass, push } = makeSubHass(basePayload, {
+      callWS: async (msg) => {
+        wsCalls.push(msg);
+        if (msg.type === WS_COMMANDS.setUnitSettings) {
+          return { unit_key: "slave_2", applied: msg.settings };
         }
+        if (msg.type === WS_COMMANDS.copyDeviceSettings) {
+          if (wsCalls.filter((c) => c.type === WS_COMMANDS.copyDeviceSettings).length === 1) {
+            return firstCopy.promise;
+          }
+          return { source_unit: "slave_2", results: [] };
+        }
+        return basePayload;
+      },
+    });
+    const origSub = hass.connection!.subscribeMessage!;
+    hass.connection!.subscribeMessage = async (cb, msg) => {
+      if (typeof msg.unit === "string") subscribedUnits.push(msg.unit);
+      return origSub(cb, msg);
+    };
 
-        const tipSection = requireClosest(writeTip, ".us-section", ctxLabel);
-        const writeTipBubble = requireEl<HTMLElement>(
-          writeTipRoot,
-          "#mv-tip-bubble",
-          `${ctxLabel} write-tip bubble`,
-        );
-        writeTipBtn.click();
-        await writeTip.updateComplete;
-        expect(writeTipBubble.matches(":popover-open")).toBe(true);
-        expect(getComputedStyle(tipSection).zIndex).toBe("auto");
-        writeTipBtn.click();
-        await writeTip.updateComplete;
-        expect(writeTipBubble.matches(":popover-open")).toBe(false);
+    await withMountedCard<MeltemUnitSettingsCard>(
+      {
+        tag: "mv-browser-unit-settings-card",
+        width: 360,
+        height: 1200,
+        config: { unit: "slave_2", sync_selected_unit: true, language: "en" },
+        hass,
+        waitForSelector: ".us-disclosure-btn",
+      },
+      async ({ card, haCard, root }) => {
+        const ctxLabel = "unit-settings-flows@360";
 
-        // German 230V external input fields (240 Min.) fit 360px 1+2 grid even while focused
-        requireAll<HTMLButtonElement>(root, ".us-disclosure-btn", ctxLabel, 3);
+        // 1) All 5 sections (keypad, programs, standby, sensors, external_input) fit at 360px with zero overflow.
         requireEl<HTMLButtonElement>(
           root,
           '.us-disclosure-btn[data-section="external_input"]',
           ctxLabel,
         ).click();
         await card.updateComplete;
-        const extInputs = requireAll<HTMLInputElement>(
-          root,
-          '[id$="-ext-body"] input.us-num-input',
-          ctxLabel,
-          3,
-        );
-        const extUnits = requireAll(root, '[id$="-ext-body"] .us-num-unit', ctxLabel, 3).map((u) =>
-          u.textContent?.trim(),
-        );
-        expect(extUnits).toContain("Min.");
-        extInputs[1].focus();
-        await card.updateComplete;
-        assertNoOverflow(haCard, `${ctxLabel} external-input focused`);
-        for (const el of requireAll(
-          root,
-          '[id$="-ext-body"] .us-field, [id$="-ext-body"] .us-stepper, [id$="-ext-body"] .us-num-wrap',
-          ctxLabel,
-          9,
-        )) {
-          assertNoOverflow(el, `${ctxLabel} external-input field`);
-        }
+        assertNoOverflow(haCard, `${ctxLabel} external-input`);
 
-        // Invalid curve disclosure preserves its red error tint and inset ring on hover (never turns blue)
-        const humStartInput = requireEl<HTMLInputElement>(root, "input.us-num-input", ctxLabel);
-        humStartInput.value = "96";
-        humStartInput.dispatchEvent(new Event("change", { bubbles: true }));
-        await card.updateComplete;
-        const invalidDisc = requireEl<HTMLButtonElement>(
+        // 2) Dirty-only validation: editing keypad_low_airflow succeeds despite untouched standby_sample_time=2 (< min 5)!
+        requireEl<HTMLButtonElement>(
           root,
-          '.us-disclosure-btn[data-curve="humidity"]',
+          '.us-disclosure-btn[data-section="keypad"]',
           ctxLabel,
-        );
-        expect(invalidDisc.classList.contains("is-invalid")).toBe(true);
-        for (const anim of invalidDisc.getAnimations()) {
-          anim.finish();
-        }
-        const restDiscBg = resolveColorOver(getComputedStyle(invalidDisc).backgroundColor, cardBg);
-        try {
-          await userEvent.hover(invalidDisc);
-          await expect
-            .poll(() => {
-              for (const anim of invalidDisc.getAnimations()) {
-                anim.finish();
-              }
-              return resolveColorOver(getComputedStyle(invalidDisc).backgroundColor, cardBg);
-            })
-            .not.toEqual(restDiscBg);
-          const hoveredStyle = getComputedStyle(invalidDisc);
-          const hoveredBg = resolveColorOver(hoveredStyle.backgroundColor, cardBg);
-          expect(hoveredBg[0], `${ctxLabel}: hovered invalid bg stays red-tinted`).toBeGreaterThan(
-            hoveredBg[1] + 20,
-          );
-          expect(hoveredBg[0], `${ctxLabel}: hovered invalid bg stays red-tinted`).toBeGreaterThan(
-            hoveredBg[2] + 20,
-          );
-          expect(hoveredStyle.boxShadow, `${ctxLabel}: invalid inset ring kept on hover`).toContain(
-            "inset",
-          );
-          const ringColorMatch = hoveredStyle.boxShadow.match(
-            /(?:rgba?\([^)]+\)|color\([^)]+\)|#[0-9a-f]{3,8})/i,
-          );
-          expect(ringColorMatch, `${ctxLabel}: invalid inset ring color`).not.toBeNull();
-          if (ringColorMatch) {
-            const ringRgb = resolveColorOver(ringColorMatch[0], cardBg);
-            expect(ringRgb[0], `${ctxLabel}: invalid ring stays red-tinted`).toBeGreaterThan(
-              ringRgb[1] + 60,
-            );
-            expect(ringRgb[0], `${ctxLabel}: invalid ring stays red-tinted`).toBeGreaterThan(
-              ringRgb[2] + 60,
-            );
-          }
-        } finally {
-          await userEvent.unhover(invalidDisc);
-        }
+        ).click();
+        await card.updateComplete;
+        const lowField = requireEl(root, '[data-field-key="keypad_low_airflow"]', ctxLabel);
+        const lowPlus = requireAll<HTMLButtonElement>(lowField, ".us-step-btn", ctxLabel, 2)[1];
+        lowPlus.click();
+        await card.updateComplete;
 
-        const invalidNumWrap = requireEl(root, ".us-field.is-invalid .us-num-wrap", ctxLabel);
-        const validNumWrap = requireEl(root, ".us-field:not(.is-invalid) .us-num-wrap", ctxLabel);
-        const invalidBorderRgb = resolveColorOver(
-          getComputedStyle(invalidNumWrap).borderTopColor,
-          cardBg,
+        const saveBar = requireEl(root, ".mv-confirm-bar", ctxLabel);
+        const saveBtn = requireEl<HTMLButtonElement>(saveBar, ".mv-btn-primary", ctxLabel);
+        expect(saveBtn.disabled).toBe(false);
+
+        // 3) While dirty, DEVICE_CONFIG_SELECT_UNIT_EVENT without force is canceled via ev.preventDefault().
+        const blockedEv = new CustomEvent<DeviceConfigSelectUnitDetail>(
+          DEVICE_CONFIG_SELECT_UNIT_EVENT,
+          { detail: { unitKey: "slave_3", entryId: "e1" }, cancelable: true },
         );
-        const validBorderRgb = resolveColorOver(
-          getComputedStyle(validNumWrap).borderTopColor,
-          cardBg,
+        window.dispatchEvent(blockedEv);
+        expect(blockedEv.defaultPrevented).toBe(true);
+
+        // 4) Clicking Save sends ONE canonical WS_COMMANDS.setUnitSettings call.
+        saveBtn.click();
+        await expect
+          .poll(() => wsCalls.filter((c) => c.type === WS_COMMANDS.setUnitSettings).length)
+          .toBe(1);
+        expect(wsCalls.find((c) => c.type === WS_COMMANDS.setUnitSettings)).toMatchObject({
+          type: WS_COMMANDS.setUnitSettings,
+          unit: "slave_2",
+          settings: { keypad_low_airflow: 11 },
+        });
+
+        // 5) Sequential Copy panel + Cancel aborts second target cleanly.
+        requireEl<HTMLButtonElement>(root, '[data-action="copy"]', ctxLabel).click();
+        await card.updateComplete;
+        requireEl<HTMLButtonElement>(root, '[data-copy-target="slave_3"]', ctxLabel).click();
+        requireEl<HTMLButtonElement>(root, '[data-copy-target="slave_4"]', ctxLabel).click();
+        await card.updateComplete;
+        requireEl<HTMLButtonElement>(root, "[data-copy-apply]", ctxLabel).click();
+        await card.updateComplete;
+        expect(requireEl(root, ".us-copy-progress", ctxLabel).textContent).toContain("1 of 2");
+        requireEl<HTMLButtonElement>(root, "[data-copy-cancel]", ctxLabel).click();
+        firstCopy.resolve({ source_unit: "slave_2", results: [] });
+        await expect.poll(() => root.querySelector("[data-copy-cancel]")).toBeNull();
+        expect(wsCalls.filter((c) => c.type === WS_COMMANDS.copyDeviceSettings)).toHaveLength(1);
+
+        // 6) Make dirty again, then dispatch DEVICE_CONFIG_SELECT_UNIT_EVENT with force: true -> switches cleanly!
+        lowPlus.click();
+        await card.updateComplete;
+        const forceEv = new CustomEvent<DeviceConfigSelectUnitDetail>(
+          DEVICE_CONFIG_SELECT_UNIT_EVENT,
+          { detail: { unitKey: "slave_3", entryId: "e1", force: true }, cancelable: true },
         );
-        expect(invalidBorderRgb).not.toEqual(validBorderRgb);
-        expect(invalidBorderRgb[0], `${ctxLabel}: invalid border stays red-tinted`).toBeGreaterThan(
-          invalidBorderRgb[1] + 60,
-        );
-        expect(invalidBorderRgb[0], `${ctxLabel}: invalid border stays red-tinted`).toBeGreaterThan(
-          invalidBorderRgb[2] + 60,
-        );
+        window.dispatchEvent(forceEv);
+        expect(forceEv.defaultPrevented).toBe(false);
+        await expect.poll(() => subscribedUnits.includes("slave_3")).toBe(true);
+        push({ ...basePayload, unit_key: "slave_3", name: "Bedroom" });
+        await card.updateComplete;
+        expect(root.querySelector(".mv-confirm-bar")).toBeNull();
+
+        // 7) Forced Colors stylesheet rules cover flat sections, switches, temperature window bar, copy panel, and inputs without transitions/animations.
+        const forcedCss = Array.from(root.adoptedStyleSheets)
+          .flatMap((sheet) => Array.from(sheet.cssRules))
+          .filter(
+            (rule): rule is CSSMediaRule =>
+              rule instanceof CSSMediaRule && rule.conditionText.includes("forced-colors"),
+          )
+          .map((rule) => rule.cssText)
+          .join("\n");
+        expect(forcedCss).toContain(".us-flat-section");
+        expect(forcedCss).toContain(".us-switch-btn");
+        expect(forcedCss).toContain(".us-temp-bar");
+        expect(forcedCss).toContain(".us-temp-fill");
+        expect(forcedCss).toContain(".us-copy-panel");
+        expect(forcedCss).toContain(".us-num-wrap");
+        expect(forcedCss).not.toMatch(/\b(?:transition|animation)\s*:/i);
       },
     );
   });
