@@ -1522,7 +1522,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       );
     }
     const dataHealthEntity = _cleanEntityId(unit.entities.data_health);
-    if (dataHealthEntity) {
+    if (unit.data_health_stale !== null || dataHealthEntity) {
       const dhKey: SystemHealthCardI18nKey =
         unit.data_health_stale === true
           ? "unit_chip_data_stale"
@@ -1534,7 +1534,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
         renderEntityChip(this, {
           icon: "mdi:heart-pulse",
           label,
-          entityId: dataHealthEntity,
+          entityId: dataHealthEntity ?? undefined,
           ariaLabel: this._scopedUnitLabel(label, unit.name, lang),
           tone: unit.data_health_stale === true ? "warn" : undefined,
         }),

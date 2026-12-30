@@ -676,7 +676,7 @@ describe("MeltemSystemHealthCard updates, lifecycle & accessibility", () => {
           navigation_path: "",
           available: true,
           connectivity: true,
-          data_health_stale: false,
+          data_health_stale: null,
           last_successful_update: null,
           rf_signal_strength: null,
           rf_last_seen_age_seconds: 90,
@@ -763,9 +763,14 @@ describe("MeltemSystemHealthCard updates, lifecycle & accessibility", () => {
     const badDeviceLink = queryAll<HTMLAnchorElement>(details[0], ".sh-detail-actions a")[1];
     expect(badDeviceLink.getAttribute("aria-label")).toBe("Geräteseite – Bad");
 
-    // Panel 1 (Wohnzimmer): blank errors omitted, unsafe device_url omitted, scoped German link label, list roles.
+    // Panel 1 (Wohnzimmer): blank errors omitted, unsafe device_url omitted, stale data-health renders as non-clickable span chip, scoped German link label, list roles.
     expect(query(details[1], ".sh-callout")).toBeNull();
-    expect(query(details[1], ".sh-chip-row")).toBeNull();
+    const livingChips = queryAll(details[1], ".sh-chip-row .mv-chip");
+    expect(livingChips).toHaveLength(1);
+    expect(livingChips[0].tagName).toBe("SPAN");
+    expect(livingChips[0].classList.contains("is-warn")).toBe(true);
+    expect(livingChips[0].textContent?.trim()).toBe("Daten veraltet");
+    expect(query(details[1], ".sh-chip-row button")).toBeNull();
     expect(query(details[1], ".sh-write-err")).toBeNull();
     expect(query(details[1], '.sh-group-grid[role="list"]')).not.toBeNull();
     expect(query(details[1], '.sh-writes-list[role="list"]')).not.toBeNull();
@@ -774,7 +779,8 @@ describe("MeltemSystemHealthCard updates, lifecycle & accessibility", () => {
     expect(livingLinks).toHaveLength(1);
     expect(livingLinks[0].getAttribute("aria-label")).toBe("Raum öffnen – Wohnzimmer");
 
-    // Panel 2 (Flur): no telemetry chips, no detail actions, DIN 5008 grouped failure count ("1.234 Fehler").
+    // Panel 2 (Flur): no telemetry chips when data_health_stale and entities are absent, no detail actions, DIN 5008 grouped failure count ("1.234 Fehler").
+    expect(query(details[2], ".sh-chip-row")).toBeNull();
     expect(query(details[2], ".sh-detail-actions")).toBeNull();
     expect(mustQuery(details[2], ".sh-group-meta").textContent?.trim()).toBe("1.234 Fehler");
 

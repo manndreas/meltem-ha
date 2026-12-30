@@ -465,6 +465,14 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       this._cancelTransientState(true);
     }
     this._lastUnitKey = payload.unit_key;
+    if (!payload.can_manage) {
+      this._drafts = {};
+      this._editingRaw = {};
+      this._invalidRawKeys = new Set();
+      this._editingPreDraft.clear();
+      this._sliderPreDrag.clear();
+      this._copyOpen = false;
+    }
     this._pruneAppliedFromPayload(payload);
 
     // Prune copy target selections that disappeared from copy_targets.
@@ -988,7 +996,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     for (const [key, raw] of entries) {
       if (hadInvalid.has(key)) continue;
       const field = findField(data, key);
-      if (!field?.enabled || !cleanConfigString(field.entity_id)) continue;
+      if (!field?.enabled) continue;
       const parsed = parseLocalizedNumber(raw);
       if (parsed !== null) {
         this._setDraftValue(field.key, field.value, normalizeSettingInput(field, parsed));
@@ -1133,6 +1141,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       !hass ||
       !data?.found ||
       !data.unit_key ||
+      !data.can_manage ||
       this._saving ||
       this._invalidRawKeys.size > 0 ||
       this._hasIncompleteRawEdit()
@@ -2814,17 +2823,19 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     for (const issue of baseIssues) {
       if (issue.kind === "out_of_range") seenOutOfRange.add(issue.fieldKey);
     }
-    for (const key of this._invalidRawKeys) {
-      if (seenOutOfRange.has(key)) continue;
-      const field = findField(resolvedData, key);
-      if (!field?.enabled || !cleanConfigString(field.entity_id)) continue;
-      issues.push({
-        kind: "out_of_range",
-        fieldKey: field.key,
-        min: field.min_value,
-        max: field.max_value,
-        unit: field.unit,
-      });
+    if (resolvedData.can_manage) {
+      for (const key of this._invalidRawKeys) {
+        if (seenOutOfRange.has(key)) continue;
+        const field = findField(resolvedData, key);
+        if (!field?.enabled) continue;
+        issues.push({
+          kind: "out_of_range",
+          fieldKey: field.key,
+          min: field.min_value,
+          max: field.max_value,
+          unit: field.unit,
+        });
+      }
     }
 
     const invalidKeys = new Set<string>();

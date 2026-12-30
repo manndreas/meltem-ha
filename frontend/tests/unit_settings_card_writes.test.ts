@@ -1270,4 +1270,131 @@ describe("MeltemUnitSettingsCard editing, WS batch save, refresh, copy & sibling
       },
     });
   });
+
+  it("allows admins to edit, validate raw input, save, and settle optimistic values when entity_id is null, and clears drafts on live admin revocation", async () => {
+    const base = makeRichSettings();
+    const stripEntities = (src: UnitSettingsPayload): UnitSettingsPayload => ({
+      ...src,
+      humidity_settings: src.humidity_settings.map((f) => ({
+        ...f,
+        enabled: true,
+        entity_id: null,
+      })),
+      co2_settings: src.co2_settings.map((f) => ({
+        ...f,
+        enabled: true,
+        entity_id: null,
+      })),
+      device_settings: Object.fromEntries(
+        Object.entries(src.device_settings).map(([k, f]) => [
+          k,
+          { ...f, enabled: k !== "intensive_airflow", entity_id: null },
+        ]),
+      ),
+      device_switches: Object.fromEntries(
+        Object.entries(src.device_switches).map(([k, f]) => [
+          k,
+          { ...f, enabled: true, entity_id: null },
+        ]),
+      ),
+    });
+
+    const initialPayload = stripEntities(base);
+    const savedBatches: Array<Record<string, unknown>> = [];
+    const callWS = mockCallWS(async (msg) => {
+      if (msg.type === WS_COMMANDS.setUnitSettings) {
+        savedBatches.push(msg.settings as Record<string, unknown>);
+        return { unit_key: "slave_2", applied: msg.settings };
+      }
+      return initialPayload;
+    });
+    const { hass, push } = makeSubHass(initialPayload, { callWS });
+    const el = mountSettingsCard(
+      { unit: "slave_2", language: "en", default_expand_curves: true },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".us-curve-svg")).not.toBeNull();
+    });
+
+    // Unsupported device setting (enabled: false) stays disabled; supported settings with entity_id: null stay enabled.
+    getSectionBtn(el, "keypad").click();
+    getSectionBtn(el, "standby").click();
+    await el.updateComplete;
+
+    const unsupportedSlider = requireEl(
+      el,
+      '[data-field-key="intensive_airflow"] mv-airflow-slider',
+    ) as HTMLElement & { disabled: boolean };
+    expect(unsupportedSlider.disabled).toBe(true);
+
+    const lowSlider = requireEl(
+      el,
+      '[data-field-key="keypad_low_airflow"] mv-airflow-slider',
+    ) as HTMLElement & { disabled: boolean };
+    expect(lowSlider.disabled).toBe(false);
+    lowSlider.dispatchEvent(
+      new CustomEvent("airflow-commit", { detail: { value: 20 }, bubbles: true, composed: true }),
+    );
+    await el.updateComplete;
+
+    const flapSwitch = requireEl<HTMLButtonElement>(
+      el,
+      '[data-field-key="standby_close_flaps"] button[role="switch"]',
+    );
+    expect(flapSwitch.disabled).toBe(false);
+    flapSwitch.click();
+    await el.updateComplete;
+
+    // Raw invalid input on humidity_starting_point (entity_id: null) triggers validation and blocks Save.
+    const humStartInput = requireEl<HTMLInputElement>(
+      el,
+      '[data-field-key="humidity_starting_point"] input.us-num-input',
+    );
+    expect(humStartInput.disabled).toBe(false);
+    await typeInput(el, humStartInput, "1e999");
+    expect(getValidationAlert(el).classList.contains("is-empty")).toBe(false);
+    expect(getSaveBtn(el).disabled).toBe(true);
+
+    // Replacing with valid uncommitted typing flushes cleanly on Save.
+    await typeInput(el, humStartInput, "66");
+    expect(getSaveBtn(el).disabled).toBe(false);
+    getSaveBtn(el).click();
+    await vi.waitFor(() => {
+      expect(savedBatches).toHaveLength(1);
+    });
+    expect(savedBatches[0]).toEqual({
+      humidity_starting_point: 66,
+      keypad_low_airflow: 20,
+      standby_close_flaps: false,
+    });
+    // Optimistic applied value stays displayed until WS push confirms it.
+    expect(humStartInput.value).toBe("66");
+
+    const confirmed = stripEntities(makeRichSettings());
+    confirmed.humidity_settings[0].value = 66;
+    confirmed.device_settings.keypad_low_airflow.value = 20;
+    confirmed.device_switches.standby_close_flaps.value = false;
+    push(confirmed);
+    await el.updateComplete;
+    expect(humStartInput.value).toBe("66");
+    expect(flapSwitch.getAttribute("aria-checked")).toBe("false");
+
+    // Stage a new draft + open copy panel, then revoke admin via live WS push -> clears drafts & hides save bar!
+    lowSlider.dispatchEvent(
+      new CustomEvent("airflow-commit", { detail: { value: 25 }, bubbles: true, composed: true }),
+    );
+    requireEl<HTMLButtonElement>(el, '[data-action="copy"]').click();
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mv-confirm-bar")).not.toBeNull();
+    expect(el.shadowRoot?.querySelector(".us-copy-panel")).not.toBeNull();
+
+    push({ ...confirmed, can_manage: false, device_url: null });
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mv-confirm-bar")).toBeNull();
+    expect(el.shadowRoot?.querySelector(".us-copy-panel")).toBeNull();
+    expect(lowSlider.disabled).toBe(true);
+    expect(flapSwitch.disabled).toBe(true);
+    expect(humStartInput.disabled).toBe(true);
+  });
 });

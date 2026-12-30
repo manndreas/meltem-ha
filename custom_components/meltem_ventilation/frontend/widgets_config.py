@@ -248,7 +248,7 @@ def _collect_room_device_settings(
         unsupported = coordinator.device_setting_unsupported(room.key, spec.key)
         synced_at = coordinator.device_setting_synced_at(room.key, spec.key)
         write_key = f"{DEVICE_SETTING_WRITE_PREFIX}{spec.key}"
-        is_enabled = field_entity_id is not None and not unsupported
+        is_enabled = not unsupported
 
         if spec.domain == "switch":
             bool_val = _cached_bool_setting(coordinator, room.key, spec.key)
@@ -423,7 +423,7 @@ def build_unit_settings_response(
                     key,
                     unit_label,
                     entity_id=field_entity_id if is_admin else None,
-                    enabled=field_entity_id is not None,
+                    enabled=True,
                     limits=CONTROL_SETTING_LIMITS[key],
                     value=val,
                     synced=ctrl_ok and val is not None,
