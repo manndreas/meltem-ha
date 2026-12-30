@@ -486,9 +486,18 @@ describe("system-health-logic pure helpers", () => {
     expect(readGroupLabel("constructor", "de")).toBe("constructor");
 
     expect(formatWriteKeyLabel("airflow_levels", "en")).toBe("Airflow");
-    expect(formatWriteKeyLabel("operation_mode", "de")).toBe("Sensorregelung");
+    expect(formatWriteKeyLabel("operation_mode", "en")).toBe("Operating mode");
+    expect(formatWriteKeyLabel("operation_mode", "de")).toBe("Betriebsart");
     expect(formatWriteKeyLabel("preset_mode", "en")).toBe("Quick mode");
     expect(formatWriteKeyLabel("intensive", "de")).toBe("Intensiv");
+    expect(formatWriteKeyLabel("time_program", "en")).toBe("Weekly schedule");
+    expect(formatWriteKeyLabel("time_program", "de")).toBe("Wochenzeitprogramm");
+    expect(formatWriteKeyLabel("device_setting:intensive_airflow", "en")).toBe(
+      "Device setting (intensive_airflow)",
+    );
+    expect(formatWriteKeyLabel("device_setting:standby_pause_time", "de")).toBe(
+      "Geräteeinstellung (standby_pause_time)",
+    );
     expect(formatWriteKeyLabel("control_setting:humidity_starting_point", "en")).toBe(
       "Setting (Humidity starting point)",
     );
@@ -514,6 +523,8 @@ describe("system-health-logic pure helpers", () => {
     expect(formatWriteKeyLabel("control_setting:   ", "de")).toBe("control_setting:   ");
     expect(formatWriteKeyLabel("external_input:", "en")).toBe("external_input:");
     expect(formatWriteKeyLabel("external_input:   ", "de")).toBe("external_input:   ");
+    expect(formatWriteKeyLabel("device_setting:", "en")).toBe("device_setting:");
+    expect(formatWriteKeyLabel("device_setting:   ", "de")).toBe("device_setting:   ");
     expect(formatWriteKeyLabel("control_setting:toString", "en")).toBe("Setting (toString)");
     expect(formatWriteKeyLabel("external_input:constructor", "en")).toBe(
       "External input (constructor)",

@@ -19,10 +19,14 @@ from .widgets_climate import (
     build_climate_history_meta_response,
     build_climate_matrix_response,
 )
+from .widgets_config import (
+    build_device_config_hub_response,
+    build_unit_schedule_response,
+    build_unit_settings_response,
+)
 from .widgets_maintenance import (
     build_filter_maintenance_response,
     build_system_health_response,
-    build_unit_settings_response,
 )
 from .widgets_overview import (
     build_cross_ventilation_response,
@@ -35,10 +39,12 @@ __all__ = [
     "build_climate_history_meta_response",
     "build_climate_matrix_response",
     "build_cross_ventilation_response",
+    "build_device_config_hub_response",
     "build_filter_maintenance_response",
     "build_house_overview_response",
     "build_room_overview_response",
     "build_system_health_response",
+    "build_unit_schedule_response",
     "build_unit_settings_response",
     "has_enabled_external_input_entities",
     "resolve_entry_entity_index",

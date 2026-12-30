@@ -98,6 +98,18 @@ CARD_I18N_SECTIONS: Final[tuple[CardI18nSection, ...]] = (
         "UnitSettingsCardI18nKey",
     ),
     CardI18nSection(
+        "schedule_card",
+        "schedule",
+        "SCHEDULE_CARD_I18N",
+        "ScheduleCardI18nKey",
+    ),
+    CardI18nSection(
+        "device_config_hub_card",
+        "device_config_hub",
+        "DEVICE_CONFIG_HUB_CARD_I18N",
+        "DeviceConfigHubCardI18nKey",
+    ),
+    CardI18nSection(
         "filter_maintenance_card",
         "filter_maintenance",
         "FILTER_MAINTENANCE_CARD_I18N",

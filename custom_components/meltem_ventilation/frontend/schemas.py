@@ -25,6 +25,8 @@ __all__ = [
     "ConnectionKind",
     "CrossVentilationPayload",
     "CrossVentilationUnitPayload",
+    "DeviceConfigHubPayload",
+    "DeviceConfigHubUnitPayload",
     "FilterEndDiscColorKind",
     "FilterHistoryEntryPayload",
     "FilterMaintenanceItemPayload",
@@ -39,13 +41,18 @@ __all__ = [
     "LevelSourceKind",
     "MoldRiskBasis",
     "MoldRiskLevel",
+    "PresetAirflowsPayload",
     "RoomOverviewPayload",
+    "ScheduleCopyTargetPayload",
+    "ScheduleModeKind",
+    "ScheduleSwitchPointPayload",
     "SelfTestRunStatus",
     "SelfTestStepKey",
     "SelfTestStepVerdict",
     "SelfTestUnitVerdict",
     "SettingFieldPayload",
     "SettingUnitKind",
+    "SwitchSettingFieldPayload",
     "SystemHealthCumulativeCountersPayload",
     "SystemHealthGatewayPayload",
     "SystemHealthPayload",
@@ -55,8 +62,10 @@ __all__ = [
     "SystemHealthSelfTestUnitPayload",
     "SystemHealthUnitPayload",
     "SystemHealthWriteItemPayload",
+    "UnitSchedulePayload",
     "UnitSeriesKind",
     "UnitSettingsPayload",
+    "UnitTargetPayload",
     "VentilationConceptPayload",
     "VentilationConceptSource",
     "VentilationLevelReached",
@@ -85,11 +94,22 @@ type HeatRecoveryStatusKind = Literal[
 type LevelSourceKind = Literal["pending", "target", "measured"]
 type MoldRiskBasis = Literal["extract_air", "surface_temperature"]
 type MoldRiskLevel = Literal["low", "elevated", "high"]
+type ScheduleModeKind = Literal[
+    "off",
+    "low",
+    "medium",
+    "high",
+    "manual",
+    "unbalanced",
+    "humidity_control",
+    "co2_control",
+    "automatic",
+]
 type SelfTestStepKey = Literal["low", "medium", "high"]
 type SelfTestStepVerdict = Literal["pass", "warn", "fail", "aborted"]
 type SelfTestUnitVerdict = Literal["pass", "warn", "fail", "skipped", "aborted"]
 type SelfTestRunStatus = Literal["idle", "running", "completed", "cancelled", "failed"]
-type SettingUnitKind = Literal["%", "ppm", "min"]
+type SettingUnitKind = Literal["%", "ppm", "min", "m³/h", "°C"]
 type UnitSeriesKind = Literal["m_wrg_ii", "m_wrg_s"]
 type VentilationConceptSource = Literal["din_formula", "planner", "mixed"]
 type VentilationLevelReached = Literal[
@@ -239,12 +259,20 @@ class RoomOverviewPayload(TypedDict):
     intensive_active: bool | None
     external_override_active: bool | None
     time_program_active: bool | None
+    time_program_entity_id: str | None
+    time_program_write_status: WriteStatusKind | None
     frost_protection_active: bool | None
     write_status: WriteStatusKind | None
     write_status_detail: str | None
     write_status_at: str | None
+    operation_mode_options: list[str]
     sensor_control_options: list[str]
     preset_options: list[str]
+    preset_low_airflow: int | None
+    preset_medium_airflow: int | None
+    preset_high_airflow: int | None
+    preset_intensive_airflow: int | None
+    preset_intensive_duration: int | None
     supports_intensive: bool
     supports_humidity: bool
     supports_co2: bool
@@ -405,17 +433,40 @@ class SettingFieldPayload(TypedDict):
     key: str
     entity_id: str | None
     enabled: bool
-    value: int | None
-    min_value: int
-    max_value: int
-    step: int
+    value: float | None
+    min_value: float
+    max_value: float
+    step: float
     unit: SettingUnitKind
+    synced: bool
     write_status: WriteStatusKind | None
     write_status_detail: str | None
 
 
+class SwitchSettingFieldPayload(TypedDict):
+    """Writable boolean device setting switch metadata, value, and readback status."""
+
+    key: str
+    entity_id: str | None
+    enabled: bool
+    value: bool | None
+    synced: bool
+    write_status: WriteStatusKind | None
+    write_status_detail: str | None
+
+
+class UnitTargetPayload(TypedDict):
+    """Selectable target unit for copy-settings panels."""
+
+    key: str
+    name: str
+    profile: str
+    profile_label: str
+    available: bool
+
+
 class UnitSettingsPayload(TypedDict):
-    """Sensor control curves and optional external-input configuration for one unit."""
+    """Persistent device settings, sensor control curves, and optional external-input state."""
 
     found: bool
     language: str
@@ -424,10 +475,14 @@ class UnitSettingsPayload(TypedDict):
     unit_key: str | None
     device_url: str | None
     name: str
+    profile: str
     profile_label: str
     max_airflow: int
     available: bool
+    can_manage: bool
     operation_mode: str | None
+    active_operation_mode: str | None
+    available_programs: list[str]
     control_settings_available: bool
     supports_humidity_control: bool
     supports_co2_control: bool
@@ -437,7 +492,109 @@ class UnitSettingsPayload(TypedDict):
     co2_settings: list[SettingFieldPayload]
     external_input_enabled: bool
     external_input_settings: list[SettingFieldPayload]
+    device_settings: dict[str, SettingFieldPayload]
+    device_switches: dict[str, SwitchSettingFieldPayload]
+    device_settings_synced_at: str | None
+    device_settings_synced_count: int
+    device_settings_total_count: int
+    copy_targets: list[UnitTargetPayload]
     entities: dict[str, str]
+
+
+class ScheduleSwitchPointPayload(TypedDict):
+    """One weekly schedule switchpoint stored on the ventilation unit."""
+
+    slot: int
+    day_of_week: int
+    hour: int
+    minute: int
+    mode: ScheduleModeKind
+    supply_airflow: int | None
+    extract_airflow: int | None
+
+
+class PresetAirflowsPayload(TypedDict):
+    """Synced keypad preset airflows used to label low/medium/high schedule modes."""
+
+    low: int | None
+    medium: int | None
+    high: int | None
+
+
+class ScheduleCopyTargetPayload(TypedDict):
+    """Target unit option for copy-schedule panels with profile compatibility info."""
+
+    key: str
+    name: str
+    profile: str
+    profile_label: str
+    available: bool
+    incompatible_modes: list[ScheduleModeKind]
+
+
+class UnitSchedulePayload(TypedDict):
+    """In-memory weekly schedule and time-program control payload for one unit."""
+
+    found: bool
+    language: str
+    server_now_utc: str
+    entry_id: str | None
+    unit_key: str | None
+    unit: str | None
+    name: str
+    profile: str
+    profile_label: str
+    available: bool
+    can_manage: bool
+    today_day_of_week: int
+    time_program_active: bool | None
+    time_program_entity_id: str | None
+    time_program_write_status: WriteStatusKind | None
+    allowed_modes: list[ScheduleModeKind]
+    points: list[ScheduleSwitchPointPayload]
+    synced_at: str | None
+    max_slots: int
+    max_per_day: int
+    preset_airflows: PresetAirflowsPayload
+    copy_targets: list[ScheduleCopyTargetPayload]
+
+
+class DeviceConfigHubUnitPayload(TypedDict):
+    """Per-unit summary row for the whole-house device settings and schedule hub."""
+
+    key: str
+    name: str
+    profile: str
+    profile_label: str
+    available: bool
+    room_path: str
+    low_airflow: int | None
+    medium_airflow: int | None
+    high_airflow: int | None
+    intensive_airflow: int | None
+    intensive_duration: int | None
+    time_program_active: bool | None
+    schedule_count: int
+    schedule_synced: bool
+    standby_pause_time: int | None
+    standby_close_flaps: bool | None
+    filter_buzzer_enabled: bool | None
+    synced_tag_count: int
+    total_tag_count: int
+    tags_synced_at: str | None
+    differs_from_majority: bool
+    differing_columns: list[str]
+
+
+class DeviceConfigHubPayload(TypedDict):
+    """Whole-house comparison matrix payload for persistent settings and schedules."""
+
+    found: bool
+    language: str
+    server_now_utc: str
+    entry_id: str | None
+    can_manage: bool
+    units: list[DeviceConfigHubUnitPayload]
 
 
 class FilterHistoryEntryPayload(TypedDict):

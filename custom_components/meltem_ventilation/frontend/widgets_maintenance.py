@@ -18,14 +18,13 @@ from ..const import (
     CONNECTION_MODBUS_TCP,
     CONNECTION_RTU_OVER_TCP,
     CONNECTION_SERIAL,
-    CONTROL_SETTING_LIMITS,
+    DEVICE_SETTING_WRITE_PREFIX,
     DOMAIN,
-    EXTERNAL_INPUT_LIMITS,
     READ_GROUP_ENTITY_KEYS,
     profile_label,
-    profile_max_airflow,
 )
 from ..cumulative_diagnostics import CumulativeDiagnostics
+from ..device_settings import DEVICE_SETTINGS_BY_KEY
 from ..diagnostics import SecretTarget, connection_secrets, redact_error
 from ..filter_maintenance import (
     FilterCheckConfig,
@@ -42,7 +41,6 @@ from ..models import (
     RoomReadError,
     RoomState,
     gateway_connected,
-    room_has_entity,
 )
 from ..read_health import group_stale
 from ..reference_facts import (
@@ -57,13 +55,10 @@ from ..write_confirmation import (
     confirmation_status,
 )
 from ._widget_common import (
-    entry_secret,
     optional_room_value,
     resolve_entry_entity_index,
     resolve_loaded_coordinator,
-    resolve_room,
     room_view_path,
-    setting_write_status,
     write_status_detail,
     write_status_wire,
 )
@@ -74,7 +69,6 @@ from .schemas import (
     FilterMaintenancePayload,
     FilterReferenceGuidePayload,
     FilterReferenceItemPayload,
-    SettingFieldPayload,
     SettingUnitKind,
     SystemHealthCumulativeCountersPayload,
     SystemHealthGatewayPayload,
@@ -85,9 +79,9 @@ from .schemas import (
     SystemHealthSelfTestUnitPayload,
     SystemHealthUnitPayload,
     SystemHealthWriteItemPayload,
-    UnitSettingsPayload,
     WriteStatusKind,
 )
+from .widgets_config import build_unit_settings_response
 
 if TYPE_CHECKING:
     from ..coordinator import MeltemDataUpdateCoordinator
@@ -124,13 +118,6 @@ _SETTING_UNIT_BY_KEY: Final[Mapping[str, SettingUnitKind]] = MappingProxyType(
         **dict(_CO2_CONTROL_FIELDS),
         **dict(_EXTERNAL_INPUT_FIELDS),
     }
-)
-
-_UNIT_SETTINGS_ENTITY_KEYS: Final[tuple[str, ...]] = (
-    "connectivity",
-    "operation_mode",
-    "humidity_extract_air",
-    "co2_extract_air",
 )
 
 _WRITE_SEVERITY_ORDER: Final[Mapping[WriteStatusKind, int]] = MappingProxyType(
@@ -209,188 +196,10 @@ def _setting_unit_for_write_key(write_key: str) -> str:
         return _SETTING_UNIT_BY_KEY.get(write_key.removeprefix(CONTROL_SETTING_WRITE_PREFIX), "")
     if write_key.startswith(EXTERNAL_INPUT_WRITE_PREFIX):
         return _SETTING_UNIT_BY_KEY.get(write_key.removeprefix(EXTERNAL_INPUT_WRITE_PREFIX), "")
+    if write_key.startswith(DEVICE_SETTING_WRITE_PREFIX):
+        spec = DEVICE_SETTINGS_BY_KEY.get(write_key.removeprefix(DEVICE_SETTING_WRITE_PREFIX))
+        return spec.unit or "" if spec is not None else ""
     return ""
-
-
-def _build_setting_field(
-    coordinator: MeltemDataUpdateCoordinator,
-    room_key: str,
-    key: str,
-    unit: SettingUnitKind,
-    *,
-    entity_id: str | None,
-    enabled: bool | None = None,
-    limits: tuple[int, int, int],
-    value: int | None,
-    write_key: str | None,
-    lang: str,
-    secret: SecretTarget,
-    include_errors: bool = False,
-) -> SettingFieldPayload:
-    min_val, max_val, step = limits
-    write_status, write_detail = (
-        setting_write_status(
-            coordinator,
-            room_key,
-            write_key,
-            lang=lang,
-            secret=secret,
-            unit=unit,
-            include_errors=include_errors,
-        )
-        if write_key is not None
-        else (None, None)
-    )
-    return {
-        "key": key,
-        "entity_id": entity_id,
-        "enabled": entity_id is not None if enabled is None else enabled,
-        "value": value,
-        "min_value": min_val,
-        "max_value": max_val,
-        "step": step,
-        "unit": unit,
-        "write_status": write_status,
-        "write_status_detail": write_detail,
-    }
-
-
-def build_unit_settings_response(
-    hass: HomeAssistant,
-    *,
-    unit: str | None = None,
-    entity_id: str | None = None,
-    entry_id: str | None = None,
-    language: str | None = None,
-    is_admin: bool = False,
-) -> UnitSettingsPayload:
-    """Build sensor control curves and opt-in external-input metadata without Modbus reads."""
-
-    lang = normalize_language(language or hass.config.language)
-    now_iso = dt_util.utcnow().isoformat()
-    coordinator = resolve_loaded_coordinator(
-        hass, entity_id=entity_id, unit=unit, entry_id=entry_id
-    )
-    room = (
-        None
-        if coordinator is None
-        else resolve_room(hass, coordinator, unit=unit, entity_id=entity_id)
-    )
-    if coordinator is None or room is None:
-        return {
-            "found": False,
-            "language": lang,
-            "server_now_utc": now_iso,
-            "entry_id": coordinator.entry_id if coordinator is not None else None,
-            "unit_key": None,
-            "device_url": None,
-            "name": "",
-            "profile_label": "",
-            "max_airflow": 100,
-            "available": False,
-            "operation_mode": None,
-            "control_settings_available": False,
-            "supports_humidity_control": False,
-            "supports_co2_control": False,
-            "humidity_extract_air": None,
-            "co2_extract_air": None,
-            "humidity_settings": [],
-            "co2_settings": [],
-            "external_input_enabled": False,
-            "external_input_settings": [],
-            "entities": {},
-        }
-
-    state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
-    entity_index = resolve_entry_entity_index(hass, coordinator.entry_id, (room.key,))
-    entities = entity_index.units[room.key]
-    device_id = entity_index.unit_device_ids[room.key]
-    available = coordinator.last_update_success and coordinator.room_available(room.key)
-    aq_ok = available and coordinator.read_group_available(room.key, "air_quality")
-    ctrl_ok = available and coordinator.read_group_available(room.key, "control_settings")
-    flow_ctrl_fresh = available and coordinator.read_group_fresh(room.key, "flow_control")
-
-    supports_humidity = any(room_has_entity(room, key) for key, _ in _HUMIDITY_CONTROL_FIELDS)
-    supports_co2 = any(room_has_entity(room, key) for key, _ in _CO2_CONTROL_FIELDS)
-    secret = entry_secret(hass, coordinator.entry_id)
-
-    def _control_fields(
-        specs: tuple[tuple[str, SettingUnitKind], ...],
-    ) -> list[SettingFieldPayload]:
-        fields: list[SettingFieldPayload] = []
-        for key, unit_label in specs:
-            field_entity_id = entities.get(key)
-            fields.append(
-                _build_setting_field(
-                    coordinator,
-                    room.key,
-                    key,
-                    unit_label,
-                    entity_id=field_entity_id if is_admin else None,
-                    enabled=field_entity_id is not None,
-                    limits=CONTROL_SETTING_LIMITS[key],
-                    value=opt_int_or_none(getattr(state, key, None)) if ctrl_ok else None,
-                    write_key=f"{CONTROL_SETTING_WRITE_PREFIX}{key}",
-                    lang=lang,
-                    secret=secret,
-                    include_errors=is_admin,
-                )
-            )
-        return fields
-
-    humidity_fields = _control_fields(_HUMIDITY_CONTROL_FIELDS) if supports_humidity else []
-    co2_fields = _control_fields(_CO2_CONTROL_FIELDS) if supports_co2 else []
-    ext_fields: list[SettingFieldPayload] = []
-    for key, unit_label in _EXTERNAL_INPUT_FIELDS:
-        field_entity_id = entities.get(key)
-        is_enabled = field_entity_id is not None
-        ext_fields.append(
-            _build_setting_field(
-                coordinator,
-                room.key,
-                key,
-                unit_label,
-                entity_id=field_entity_id if is_admin else None,
-                enabled=is_enabled,
-                limits=EXTERNAL_INPUT_LIMITS[key],
-                # Strictly opt-in: only inspect cached value when the entity is enabled and available.
-                value=(
-                    opt_int_or_none(coordinator.external_input_value(room.key, key))
-                    if is_enabled and available
-                    else None
-                ),
-                write_key=f"{EXTERNAL_INPUT_WRITE_PREFIX}{key}" if is_enabled else None,
-                lang=lang,
-                secret=secret,
-                include_errors=is_admin,
-            )
-        )
-
-    return {
-        "found": True,
-        "language": lang,
-        "server_now_utc": now_iso,
-        "entry_id": coordinator.entry_id,
-        "unit_key": room.key,
-        "device_url": _device_url(device_id, is_admin=is_admin),
-        "name": coordinator.unit_display_name(room),
-        "profile_label": profile_label(room.profile),
-        "max_airflow": profile_max_airflow(room.profile),
-        "available": available,
-        "operation_mode": state.operation_mode if flow_ctrl_fresh else None,
-        "control_settings_available": ctrl_ok,
-        "supports_humidity_control": supports_humidity,
-        "supports_co2_control": supports_co2,
-        "humidity_extract_air": (
-            state.humidity_extract_air if aq_ok and supports_humidity else None
-        ),
-        "co2_extract_air": state.co2_extract_air if aq_ok and supports_co2 else None,
-        "humidity_settings": humidity_fields,
-        "co2_settings": co2_fields,
-        "external_input_enabled": any(item["enabled"] for item in ext_fields),
-        "external_input_settings": ext_fields,
-        "entities": {key: entities[key] for key in _UNIT_SETTINGS_ENTITY_KEYS if key in entities},
-    }
 
 
 def _filter_sort_key(

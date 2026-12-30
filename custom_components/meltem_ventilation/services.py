@@ -39,6 +39,7 @@ from .diagnostics import connection_secrets, redact_error
 from .frontend.const import (
     CLIMATE_VIEW_PATH,
     CROSS_VENTILATION_VIEW_PATH,
+    DEVICE_CONFIG_VIEW_PATH,
     MAINTENANCE_VIEW_PATH,
     OVERVIEW_VIEW_PATH,
 )
@@ -145,6 +146,7 @@ _EXPORT_VIEWS: Final = (
     CROSS_VENTILATION_VIEW_PATH,
     CLIMATE_VIEW_PATH,
     MAINTENANCE_VIEW_PATH,
+    DEVICE_CONFIG_VIEW_PATH,
     "room",
 )
 _MAX_CROSS_VENTILATION_DEVICES: Final = 128

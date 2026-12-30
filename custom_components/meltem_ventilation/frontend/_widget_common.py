@@ -31,8 +31,11 @@ from ..const import (
     OPERATION_MODE_AUTOMATIC,
     OPERATION_MODE_CO2_CONTROL,
     OPERATION_MODE_HUMIDITY_CONTROL,
+    OPERATION_MODE_INTERVAL,
     OPERATION_MODE_MANUAL,
+    OPERATION_MODE_NIGHT_VENTILATION,
     OPERATION_MODE_OFF,
+    OPERATION_MODE_TEMPERATURE_PROGRAM,
     OPERATION_MODE_UNBALANCED,
     PRESET_MODE_INACTIVE,
     PRESET_MODE_INTENSIVE,
@@ -50,7 +53,7 @@ from ..environment import (
     room_heat_recovery_power,
     room_mold_risk,
 )
-from ..i18n import format_percent, normalize_language, t
+from ..i18n import format_number, format_percent, normalize_language, t
 from ..identifiers import (
     entry_entity_unique_id_prefix,
     gateway_identifier,
@@ -138,6 +141,7 @@ _CONTROL_WRITE_KEYS: Final[tuple[str, ...]] = (
     "operation_mode",
     "preset_mode",
     "intensive",
+    "time_program",
 )
 
 _WRITE_STRING_VALUE_KEYS: Final[Mapping[str, str]] = MappingProxyType(
@@ -148,6 +152,9 @@ _WRITE_STRING_VALUE_KEYS: Final[Mapping[str, str]] = MappingProxyType(
         OPERATION_MODE_HUMIDITY_CONTROL: "common_ui.humidity",
         OPERATION_MODE_CO2_CONTROL: "common_ui.co2",
         OPERATION_MODE_AUTOMATIC: "common_ui.mode_automatic",
+        OPERATION_MODE_INTERVAL: "common_ui.mode_interval",
+        OPERATION_MODE_TEMPERATURE_PROGRAM: "common_ui.mode_temperature_program",
+        OPERATION_MODE_NIGHT_VENTILATION: "common_ui.mode_night_ventilation",
         "low": "common_ui.preset_low",
         "medium": "common_ui.preset_medium",
         "high": "common_ui.preset_high",
@@ -873,6 +880,14 @@ def _format_write_value(value: object, lang: str, *, unit: str = "") -> str:
         if supply == extract:
             return f"{supply}\u00a0m³/h"
         return f"{supply}/{extract}\u00a0m³/h"
+    if isinstance(value, float):
+        formatted = format_number(value, lang, decimals=1)
+        if unit == "%":
+            return f"{formatted}{t(lang, 'format.percent_space')}%"
+        if unit:
+            display_unit = "Min." if unit == "min" and normalize_language(lang) == "de" else unit
+            return f"{formatted}\u00a0{display_unit}"
+        return formatted
     if isinstance(value, bool):
         return t(lang, "write_status.value_on" if value else "write_status.value_off")
     if isinstance(value, int):

@@ -38,6 +38,7 @@
         "cross-ventilation": "Querlüftung",
         "climate": "Klima & WRG",
         "maintenance": "Wartung & System",
+        "device-config": "Geräteeinstellungen & Zeitprogramme",
         "room": "Einzelraum-Detailansicht"
       }
     },

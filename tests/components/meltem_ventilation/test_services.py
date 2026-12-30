@@ -1479,6 +1479,20 @@ class TestExportDashboardConfigService:
         assert json.loads(res["content"]) == cfg
         setup.read_room.assert_not_awaited()
 
+        dev_cfg_res = await hass.services.async_call(
+            DOMAIN,
+            SERVICE_EXPORT_DASHBOARD_CONFIG,
+            {ATTR_FORMAT: "json", ATTR_VIEW: "device-config"},
+            blocking=True,
+            return_response=True,
+        )
+        assert isinstance(dev_cfg_res, dict)
+        dev_cfg = dev_cfg_res["config"]
+        assert isinstance(dev_cfg, dict)
+        assert dev_cfg["path"] == "device-config"
+        assert dev_cfg_res["filename"] == "meltem-ventilation-device-config.json"
+        setup.read_room.assert_not_awaited()
+
 
 class TestRunSelfTestService:
     @staticmethod

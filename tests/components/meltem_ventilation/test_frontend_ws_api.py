@@ -21,6 +21,10 @@ from homeassistant.helpers.dispatcher import DATA_DISPATCHER, async_dispatcher_c
 from homeassistant.util import dt as dt_util
 
 from custom_components.meltem_ventilation.const import DOMAIN, WriteStatus
+from custom_components.meltem_ventilation.coordinator.device_config import (
+    CopyDeviceSettingsUnitResult,
+    CopyScheduleUnitResult,
+)
 from custom_components.meltem_ventilation.filter_maintenance import FilterMaintenanceStore
 from custom_components.meltem_ventilation.frontend import (
     async_notify_frontend_update,
@@ -30,23 +34,35 @@ from custom_components.meltem_ventilation.frontend.const import (
     SIGNAL_FRONTEND_UPDATE,
     WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
     WS_TYPE_CANCEL_SELF_TEST,
+    WS_TYPE_CLEAR_SCHEDULE,
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CLIMATE_MATRIX,
+    WS_TYPE_COPY_DEVICE_SETTINGS,
+    WS_TYPE_COPY_SCHEDULE,
     WS_TYPE_CROSS_VENTILATION,
     WS_TYPE_DASHBOARD_CONFIG,
+    WS_TYPE_DELETE_SCHEDULE_POINT,
+    WS_TYPE_DEVICE_CONFIG_HUB,
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
+    WS_TYPE_REFRESH_SCHEDULE,
     WS_TYPE_ROOM_OVERVIEW,
+    WS_TYPE_SAVE_SCHEDULE_POINT,
+    WS_TYPE_SET_UNIT_SETTINGS,
     WS_TYPE_START_SELF_TEST,
     WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
     WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
     WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
+    WS_TYPE_SUBSCRIBE_DEVICE_CONFIG_HUB,
     WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
     WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
     WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
     WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
+    WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE,
     WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
+    WS_TYPE_SYNC_DEVICE_SETTINGS,
     WS_TYPE_SYSTEM_HEALTH,
+    WS_TYPE_UNIT_SCHEDULE,
     WS_TYPE_UNIT_SETTINGS,
 )
 from custom_components.meltem_ventilation.frontend.subscriptions import (
@@ -64,7 +80,12 @@ from custom_components.meltem_ventilation.frontend.ws_api import (
 )
 from custom_components.meltem_ventilation.identifiers import room_identifier
 from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
-from custom_components.meltem_ventilation.models import ReadHealth, RoomConfig, RoomState
+from custom_components.meltem_ventilation.models import (
+    ReadHealth,
+    RoomConfig,
+    RoomState,
+    ScheduleSwitchPoint,
+)
 
 from ._frontend_helpers import (
     FakeWsConnection,
@@ -687,6 +708,14 @@ class TestWsCommandsAndSchemas:
             WS_TYPE_START_SELF_TEST,
             WS_TYPE_CANCEL_SELF_TEST,
             WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+            WS_TYPE_SET_UNIT_SETTINGS,
+            WS_TYPE_SYNC_DEVICE_SETTINGS,
+            WS_TYPE_COPY_DEVICE_SETTINGS,
+            WS_TYPE_REFRESH_SCHEDULE,
+            WS_TYPE_SAVE_SCHEDULE_POINT,
+            WS_TYPE_DELETE_SCHEDULE_POINT,
+            WS_TYPE_CLEAR_SCHEDULE,
+            WS_TYPE_COPY_SCHEDULE,
             WS_TYPE_HOUSE_OVERVIEW,
             WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
             WS_TYPE_ROOM_OVERVIEW,
@@ -699,6 +728,10 @@ class TestWsCommandsAndSchemas:
             WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
             WS_TYPE_UNIT_SETTINGS,
             WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
+            WS_TYPE_UNIT_SCHEDULE,
+            WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE,
+            WS_TYPE_DEVICE_CONFIG_HUB,
+            WS_TYPE_SUBSCRIBE_DEVICE_CONFIG_HUB,
             WS_TYPE_FILTER_MAINTENANCE,
             WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
             WS_TYPE_SYSTEM_HEALTH,
@@ -720,6 +753,14 @@ class TestWsCommandsAndSchemas:
             WS_TYPE_START_SELF_TEST,
             WS_TYPE_CANCEL_SELF_TEST,
             WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+            WS_TYPE_SET_UNIT_SETTINGS,
+            WS_TYPE_SYNC_DEVICE_SETTINGS,
+            WS_TYPE_COPY_DEVICE_SETTINGS,
+            WS_TYPE_REFRESH_SCHEDULE,
+            WS_TYPE_SAVE_SCHEDULE_POINT,
+            WS_TYPE_DELETE_SCHEDULE_POINT,
+            WS_TYPE_CLEAR_SCHEDULE,
+            WS_TYPE_COPY_SCHEDULE,
         }
 
         ack_schema = ws_handlers[WS_TYPE_ACKNOWLEDGE_FILTER_CHECK][1]
@@ -906,6 +947,20 @@ class TestWsCommandsAndSchemas:
                 {"unit": "slave_2"},
                 "unit_key",
                 "slave_2",
+            ),
+            (
+                WS_TYPE_UNIT_SCHEDULE,
+                WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE,
+                {"unit": "slave_2"},
+                "unit_key",
+                "slave_2",
+            ),
+            (
+                WS_TYPE_DEVICE_CONFIG_HUB,
+                WS_TYPE_SUBSCRIBE_DEVICE_CONFIG_HUB,
+                {},
+                "found",
+                True,
             ),
             (WS_TYPE_FILTER_MAINTENANCE, WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE, {}, "found", True),
             (WS_TYPE_SYSTEM_HEALTH, WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH, {}, "found", True),
@@ -1666,4 +1721,473 @@ class TestWsAdminGatingAndZeroModbus:
         ]
         for unsub in quota_conn.subscriptions.values():
             unsub()
+        await hass.config_entries.async_unload(entry.entry_id)
+
+    async def test_device_config_ws_mutations_and_error_paths(
+        self,
+        hass: HomeAssistant,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        bath = RoomConfig(key="slave_3", name="Bath", profile="s_plain", slave=3)
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living, bath],
+            states={"slave_2": RoomState(), "slave_3": RoomState()},
+            port="/dev/serial/by-id/usb-secret-port",
+        )
+        register_ws_commands(hass)
+        ws_handlers = hass.data[WS_DOMAIN]
+        admin_conn = FakeWsConnection(is_admin=True)
+
+        async def _call(msg_id: int, cmd_type: str, **payload: object) -> None:
+            handler, schema = ws_handlers[cmd_type]
+            handler(hass, admin_conn, schema({"id": msg_id, "type": cmd_type, **payload}))
+            await hass.async_block_till_done()
+
+        # Schema validation checks on new mutations.
+        set_schema = ws_handlers[WS_TYPE_SET_UNIT_SETTINGS][1]
+        for bad_settings in (
+            {},
+            {"   ": 1},
+            {"bad\nkey": 1},
+            {"keypad_low_airflow": float("nan")},
+            {"keypad_low_airflow": "20"},
+            {f"k{i}": i for i in range(65)},
+        ):
+            with pytest.raises(vol.Invalid):
+                set_schema(
+                    {
+                        "id": 1,
+                        "type": WS_TYPE_SET_UNIT_SETTINGS,
+                        "unit": "slave_2",
+                        "settings": bad_settings,
+                    }
+                )
+        sync_schema = ws_handlers[WS_TYPE_SYNC_DEVICE_SETTINGS][1]
+        with pytest.raises(vol.Invalid):
+            sync_schema({"id": 1, "type": WS_TYPE_SYNC_DEVICE_SETTINGS, "include_schedule": "yes"})
+        copy_settings_schema = ws_handlers[WS_TYPE_COPY_DEVICE_SETTINGS][1]
+        bad_copy_cases: tuple[dict[str, object], ...] = (
+            {"target_units": "slave_3"},
+            {"target_units": []},
+            {"target_units": ["slave_3"], "groups": "keypad"},
+            {"target_units": ["slave_3"], "groups": []},
+            {"target_units": ["slave_3"], "groups": ["nonexistent"]},
+        )
+        for bad_copy in bad_copy_cases:
+            with pytest.raises(vol.Invalid):
+                copy_settings_schema(
+                    {
+                        "id": 1,
+                        "type": WS_TYPE_COPY_DEVICE_SETTINGS,
+                        "source_unit": "slave_2",
+                        **bad_copy,
+                    }
+                )
+        save_schema = ws_handlers[WS_TYPE_SAVE_SCHEDULE_POINT][1]
+        for bad_save in (
+            {"days": [], "hour": 7, "minute": 0, "mode": "low"},
+            {"days": [7], "hour": 7, "minute": 0, "mode": "low"},
+            {"days": [0], "hour": 24, "minute": 0, "mode": "low"},
+            {"days": [0], "hour": 7, "minute": 60, "mode": "low"},
+            {"days": [0], "hour": 7, "minute": 0, "mode": "bogus"},
+            {"days": [0], "hour": 7, "minute": 0, "mode": "manual", "supply_airflow": True},
+        ):
+            with pytest.raises(vol.Invalid):
+                save_schema(
+                    {"id": 1, "type": WS_TYPE_SAVE_SCHEDULE_POINT, "unit": "slave_2", **bad_save}
+                )
+
+        # 1. set_unit_settings: success, invalid unit, HomeAssistantError, unexpected error.
+        async def _fake_set(room_key: str, settings: Mapping[str, object]) -> dict[str, object]:
+            assert room_key == "slave_2"
+            return dict(settings)
+
+        monkeypatch.setattr(coord, "async_set_unit_settings", _fake_set)
+        await _call(
+            1,
+            WS_TYPE_SET_UNIT_SETTINGS,
+            unit="slave_2",
+            settings={
+                "keypad_low_airflow": 15,
+                "temperature_program_min_supply_temp": 18.5,
+                "standby_close_flaps": True,
+            },
+        )
+        assert admin_conn.results[-1] == (
+            1,
+            {
+                "unit_key": "slave_2",
+                "applied": {
+                    "keypad_low_airflow": 15,
+                    "temperature_program_min_supply_temp": 18.5,
+                    "standby_close_flaps": True,
+                },
+            },
+        )
+
+        await _call(
+            2,
+            WS_TYPE_SET_UNIT_SETTINGS,
+            unit="missing",
+            settings={"keypad_low_airflow": 15},
+            language="de",
+        )
+        assert admin_conn.errors[-1] == (2, "invalid_unit", "Meltem-Gerät nicht gefunden")
+
+        async def _raise_ha_err(*_args: object, **_kwargs: object) -> object:
+            raise HomeAssistantError("Write failed on /dev/serial/by-id/usb-secret-port")
+
+        monkeypatch.setattr(coord, "async_set_unit_settings", _raise_ha_err)
+        await _call(
+            3,
+            WS_TYPE_SET_UNIT_SETTINGS,
+            unit="slave_2",
+            settings={"keypad_low_airflow": 15},
+        )
+        assert admin_conn.errors[-1][0] == 3
+        assert admin_conn.errors[-1][1] == "action_failed"
+        assert "usb-secret-port" not in admin_conn.errors[-1][2]
+
+        async def _raise_boom(*_args: object, **_kwargs: object) -> object:
+            raise RuntimeError("boom /dev/serial/by-id/usb-secret-port")
+
+        monkeypatch.setattr(coord, "async_set_unit_settings", _raise_boom)
+        with caplog.at_level("ERROR"):
+            await _call(
+                4,
+                WS_TYPE_SET_UNIT_SETTINGS,
+                unit="slave_2",
+                settings={"keypad_low_airflow": 15},
+                language="de",
+            )
+        assert admin_conn.errors[-1] == (4, "unknown_error", "Unbekannter Fehler")
+
+        # 2. sync_device_settings: whole-house + secret redaction + malformed fallback.
+        async def _fake_sync(
+            *, unit: str | None = None, include_schedule: bool = False
+        ) -> dict[str, object]:
+            assert unit is None
+            assert include_schedule is True
+            return {
+                "synced_rooms": ["slave_2", "slave_3"],
+                "synced_tags": 14,
+                "synced_schedules": 2,
+                "errors": {"slave_3": "Timeout on /dev/serial/by-id/usb-secret-port"},
+            }
+
+        monkeypatch.setattr(coord, "async_sync_device_settings", _fake_sync)
+        await _call(5, WS_TYPE_SYNC_DEVICE_SETTINGS, include_schedule=True)
+        sync_res = cast(dict[str, Any], admin_conn.results[-1][1])
+        assert sync_res["synced_rooms"] == ["slave_2", "slave_3"]
+        assert sync_res["synced_tags"] == 14
+        assert sync_res["synced_schedules"] == 2
+        assert "usb-secret-port" not in sync_res["errors"]["slave_3"]
+
+        async def _fake_sync_unit(
+            *, unit: str | None = None, include_schedule: bool = False
+        ) -> dict[str, object]:
+            assert unit == "slave_2"
+            assert include_schedule is False
+            return {"synced_rooms": "bad", "synced_tags": True, "synced_schedules": None}
+
+        monkeypatch.setattr(coord, "async_sync_device_settings", _fake_sync_unit)
+        await _call(6, WS_TYPE_SYNC_DEVICE_SETTINGS, unit="slave_2", include_schedule=False)
+        assert admin_conn.results[-1][1] == {
+            "synced_rooms": [],
+            "synced_tags": 0,
+            "synced_schedules": 0,
+            "errors": {},
+        }
+
+        # 3. copy_device_settings: group filter, deduplication, invalid target, self-target.
+        copy_calls: list[tuple[str, list[str], list[str] | None]] = []
+
+        async def _fake_copy_settings(
+            source_key: str,
+            target_keys: list[str],
+            *,
+            setting_keys: list[str] | None = None,
+        ) -> list[CopyDeviceSettingsUnitResult]:
+            copy_calls.append((source_key, list(target_keys), setting_keys))
+            return [
+                CopyDeviceSettingsUnitResult(
+                    room_key=target_keys[0],
+                    copied=("keypad_low_airflow",),
+                    skipped=("keypad_medium_airflow",),
+                    clamped=(),
+                    unsupported=("keypad_key4_supply_airflow",),
+                    aborted=False,
+                )
+            ]
+
+        monkeypatch.setattr(coord, "async_copy_device_settings", _fake_copy_settings)
+        await _call(
+            7,
+            WS_TYPE_COPY_DEVICE_SETTINGS,
+            source_unit="slave_2",
+            target_units=["slave_3", "slave_3"],
+            groups=["keypad"],
+        )
+        assert copy_calls[-1][0] == "slave_2"
+        assert copy_calls[-1][1] == ["slave_3"]
+        assert copy_calls[-1][2] is not None and "keypad_low_airflow" in copy_calls[-1][2]
+        copy_res = cast(dict[str, Any], admin_conn.results[-1][1])
+        assert copy_res["results"][0]["unit"] == "slave_3"
+
+        await _call(
+            71,
+            WS_TYPE_COPY_DEVICE_SETTINGS,
+            source_unit="slave_2",
+            target_units=["slave_3"],
+        )
+        assert copy_calls[-1][2] is None
+
+        await _call(
+            8,
+            WS_TYPE_COPY_DEVICE_SETTINGS,
+            source_unit="slave_2",
+            target_units=["slave_2"],
+            language="de",
+        )
+        assert admin_conn.errors[-1] == (
+            8,
+            "invalid_input",
+            "Quell- und Zielgerät dürfen nicht identisch sein",
+        )
+
+        await _call(
+            9,
+            WS_TYPE_COPY_DEVICE_SETTINGS,
+            source_unit="slave_2",
+            target_units=["missing"],
+        )
+        assert admin_conn.errors[-1][1] == "invalid_unit"
+        await hass.config_entries.async_unload(entry.entry_id)
+
+    async def test_schedule_ws_mutations_and_error_paths(
+        self,
+        hass: HomeAssistant,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        bath = RoomConfig(key="slave_3", name="Bath", profile="s_plain", slave=3)
+        entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living, bath],
+            states={"slave_2": RoomState(), "slave_3": RoomState()},
+        )
+        register_ws_commands(hass)
+        ws_handlers = hass.data[WS_DOMAIN]
+        admin_conn = FakeWsConnection(is_admin=True)
+
+        async def _call(msg_id: int, cmd_type: str, **payload: object) -> None:
+            handler, schema = ws_handlers[cmd_type]
+            handler(hass, admin_conn, schema({"id": msg_id, "type": cmd_type, **payload}))
+            await hass.async_block_till_done()
+
+        pt = ScheduleSwitchPoint(
+            slot=0,
+            day_of_week=1,
+            hour=7,
+            minute=30,
+            mode="manual",
+            supply_airflow=40,
+            extract_airflow=40,
+        )
+
+        async def _fake_refresh(room_key: str) -> list[ScheduleSwitchPoint]:
+            assert room_key == "slave_2"
+            return [pt]
+
+        monkeypatch.setattr(coord, "async_refresh_schedule", _fake_refresh)
+        await _call(10, WS_TYPE_REFRESH_SCHEDULE, unit="slave_2")
+        assert admin_conn.results[-1][1]["points"] == [
+            {
+                "slot": 0,
+                "day_of_week": 1,
+                "hour": 7,
+                "minute": 30,
+                "mode": "manual",
+                "supply_airflow": 40,
+                "extract_airflow": 40,
+            }
+        ]
+
+        added_batches: list[list[ScheduleSwitchPoint]] = []
+
+        async def _fake_add(
+            room_key: str, points: list[ScheduleSwitchPoint]
+        ) -> list[ScheduleSwitchPoint]:
+            assert room_key == "slave_2"
+            added_batches.append(list(points))
+            return [pt]
+
+        edited_calls: list[tuple[int, ScheduleSwitchPoint, tuple[int, int, int] | None]] = []
+
+        async def _fake_edit(
+            room_key: str,
+            slot: int,
+            point: ScheduleSwitchPoint,
+            *,
+            expected_timestamp: tuple[int, int, int] | None = None,
+        ) -> list[ScheduleSwitchPoint]:
+            assert room_key == "slave_2"
+            edited_calls.append((slot, point, expected_timestamp))
+            return [point]
+
+        monkeypatch.setattr(coord, "async_add_schedule_points", _fake_add)
+        monkeypatch.setattr(coord, "async_edit_schedule_point", _fake_edit)
+
+        await _call(
+            11,
+            WS_TYPE_SAVE_SCHEDULE_POINT,
+            unit="slave_2",
+            days=[0, 2],
+            hour=7,
+            minute=0,
+            mode="low",
+        )
+        assert [p.day_of_week for p in added_batches[-1]] == [0, 2]
+
+        await _call(
+            12,
+            WS_TYPE_SAVE_SCHEDULE_POINT,
+            unit="slave_2",
+            slot=0,
+            days=[1],
+            hour=8,
+            minute=15,
+            mode="manual",
+            supply_airflow=45,
+            extract_airflow=45,
+            expected_day=1,
+            expected_hour=7,
+            expected_minute=30,
+        )
+        assert edited_calls[-1][0] == 0
+        assert edited_calls[-1][2] == (1, 7, 30)
+
+        await _call(
+            13,
+            WS_TYPE_SAVE_SCHEDULE_POINT,
+            unit="slave_2",
+            slot=0,
+            days=[0, 1],
+            hour=8,
+            minute=0,
+            mode="low",
+            language="de",
+        )
+        assert admin_conn.errors[-1] == (
+            13,
+            "invalid_input",
+            "Beim Bearbeiten eines Schaltpunkts muss genau ein Wochentag angegeben werden",
+        )
+
+        await _call(
+            14,
+            WS_TYPE_SAVE_SCHEDULE_POINT,
+            unit="slave_2",
+            slot=0,
+            days=[1],
+            hour=8,
+            minute=0,
+            mode="low",
+            expected_day=1,
+            language="en",
+        )
+        assert admin_conn.errors[-1] == (
+            14,
+            "invalid_input",
+            "Provide expected day, hour, and minute together",
+        )
+
+        deleted_calls: list[tuple[int, tuple[int, int, int] | None]] = []
+
+        async def _fake_delete(
+            room_key: str,
+            slot: int,
+            *,
+            expected_timestamp: tuple[int, int, int] | None = None,
+        ) -> list[ScheduleSwitchPoint]:
+            assert room_key == "slave_2"
+            deleted_calls.append((slot, expected_timestamp))
+            return []
+
+        monkeypatch.setattr(coord, "async_delete_schedule_point", _fake_delete)
+        await _call(
+            15,
+            WS_TYPE_DELETE_SCHEDULE_POINT,
+            unit="slave_2",
+            slot=0,
+            expected_day=1,
+            expected_hour=8,
+            expected_minute=15,
+        )
+        assert deleted_calls[-1] == (0, (1, 8, 15))
+        assert admin_conn.results[-1][1]["points"] == []
+
+        await _call(
+            16,
+            WS_TYPE_DELETE_SCHEDULE_POINT,
+            unit="slave_2",
+            slot=0,
+            expected_hour=8,
+        )
+        assert admin_conn.errors[-1][1] == "invalid_input"
+
+        async def _fake_clear(room_key: str) -> list[ScheduleSwitchPoint]:
+            assert room_key == "slave_2"
+            return []
+
+        monkeypatch.setattr(coord, "async_clear_schedule", _fake_clear)
+        await _call(17, WS_TYPE_CLEAR_SCHEDULE, unit="slave_2")
+        assert admin_conn.results[-1][1]["points"] == []
+
+        async def _fake_copy_schedule(
+            source_key: str, target_keys: list[str]
+        ) -> list[CopyScheduleUnitResult]:
+            assert source_key == "slave_2"
+            assert target_keys == ["slave_3"]
+            return [
+                CopyScheduleUnitResult(
+                    room_key="slave_3",
+                    copied_count=2,
+                    skipped=False,
+                    warnings=("co2_control",),
+                    rearmed=True,
+                    aborted=False,
+                )
+            ]
+
+        monkeypatch.setattr(coord, "async_copy_schedule", _fake_copy_schedule)
+        await _call(
+            18,
+            WS_TYPE_COPY_SCHEDULE,
+            source_unit="slave_2",
+            target_units=["slave_3", "slave_3"],
+        )
+        assert admin_conn.results[-1][1] == {
+            "source_unit": "slave_2",
+            "results": [
+                {
+                    "unit": "slave_3",
+                    "copied_count": 2,
+                    "skipped": False,
+                    "warnings": ["co2_control"],
+                    "rearmed": True,
+                    "aborted": False,
+                }
+            ],
+        }
+        await _call(
+            19,
+            WS_TYPE_COPY_SCHEDULE,
+            source_unit="slave_2",
+            target_units=["slave_2"],
+        )
+        assert admin_conn.errors[-1][1] == "invalid_input"
         await hass.config_entries.async_unload(entry.entry_id)

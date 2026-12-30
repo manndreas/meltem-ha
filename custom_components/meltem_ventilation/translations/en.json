@@ -38,6 +38,7 @@
         "cross-ventilation": "Cross-ventilation",
         "climate": "Climate & HRV",
         "maintenance": "Maintenance & system",
+        "device-config": "Device settings & schedules",
         "room": "Single room detail"
       }
     },

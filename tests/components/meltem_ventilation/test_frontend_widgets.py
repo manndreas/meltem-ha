@@ -3405,3 +3405,81 @@ class TestVentilationConceptAndMoldRiskWidgets:
         assert coordinator_ventilation_concept_evaluation(bad) is None  # type: ignore[arg-type]
 
         assert coordinator_room_volume(zero, "slave_2") is None  # type: ignore[arg-type]
+
+
+class TestDeviceConfigAndScheduleWidgets:
+    async def test_format_write_value_handles_float_units_and_fallback_objects(self) -> None:
+        from custom_components.meltem_ventilation.frontend._widget_common import _format_write_value
+
+        assert _format_write_value(21.5, "en", unit="%") == "21.5%"
+        assert _format_write_value(21.5, "de", unit="%") == "21,5\u00a0%"
+        assert _format_write_value(21.5, "de", unit="min") == "21,5\u00a0Min."
+        assert _format_write_value(21.5, "en", unit="°C") == "21.5\u00a0°C"
+        assert _format_write_value(21.5, "en") == "21.5"
+        assert _format_write_value([1, 2], "en") == "[1, 2]"
+
+    async def test_widgets_config_edge_helpers_and_blake2b_hygiene(
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from custom_components.meltem_ventilation.frontend import (
+            build_device_config_hub_response,
+            build_unit_schedule_response,
+            build_unit_settings_response,
+        )
+        from custom_components.meltem_ventilation.frontend.widgets_config import (
+            _cached_numeric_setting,
+            _latest_iso_timestamp,
+        )
+
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        bath = RoomConfig(key="slave_3", name="Bath", profile="s_plain", slave=3)
+        _entry, coord = attach_loaded_entry(
+            hass,
+            rooms=[living, bath],
+            states={
+                "slave_2": with_fresh_read_groups(
+                    RoomState(supply_air_flow=30, extract_air_flow=30, time_program_active=False),
+                    "flow",
+                    "flow_control",
+                ),
+                "slave_3": with_fresh_read_groups(
+                    RoomState(supply_air_flow=30, extract_air_flow=30, time_program_active=False),
+                    "flow",
+                    "flow_control",
+                ),
+            },
+        )
+        ts = dt_util.utcnow()
+        coord.device_config.store.set_tag(
+            "slave_2", "keypad_low_airflow", 15, synced_at=ts, debounce=False
+        )
+        coord.device_config.store.set_tag(
+            "slave_2", "standby_close_flaps", True, synced_at=ts, debounce=False
+        )
+
+        # Bool tags are rejected by _cached_numeric_setting; invalid timestamps are ignored.
+        assert _cached_numeric_setting(coord, "slave_2", "standby_close_flaps") is None
+        assert _latest_iso_timestamp(["not-a-timestamp", "2026-01-01T00:00:00+00:00"]) == (
+            "2026-01-01T00:00:00+00:00"
+        )
+
+        # Optimistic time_program takes precedence over polled flow_control state.
+        monkeypatch.setattr(coord, "optimistic_time_program", lambda _k: True)
+        sched = build_unit_schedule_response(hass, unit="slave_2", language="en", is_admin=True)
+        assert sched["time_program_active"] is True
+        hub = build_device_config_hub_response(hass, language="en", is_admin=True)
+        assert hub["units"][0]["time_program_active"] is True
+
+        # RoomOverviewPayload exposes preset values without tags_synced_at (Blake2b hygiene).
+        room_payload = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert room_payload["preset_low_airflow"] == 15
+        assert "tags_synced_at" not in room_payload
+        assert "device_settings_synced_at" not in room_payload
+
+        # UnitSettingsPayload includes device_settings & device_switches with zero Modbus I/O.
+        settings_payload = build_unit_settings_response(
+            hass, unit="slave_2", language="en", is_admin=True
+        )
+        assert settings_payload["can_manage"] is True
+        assert settings_payload["device_settings"]["keypad_low_airflow"]["value"] == 15
+        assert settings_payload["device_switches"]["standby_close_flaps"]["value"] is True

@@ -24,6 +24,8 @@ export type MoldRiskBasis = "extract_air" | "surface_temperature";
 
 export type MoldRiskLevel = "low" | "elevated" | "high";
 
+export type ScheduleModeKind = "off" | "low" | "medium" | "high" | "manual" | "unbalanced" | "humidity_control" | "co2_control" | "automatic";
+
 export type SelfTestStepKey = "low" | "medium" | "high";
 
 export type SelfTestStepVerdict = "pass" | "warn" | "fail" | "aborted";
@@ -32,7 +34,7 @@ export type SelfTestUnitVerdict = "pass" | "warn" | "fail" | "skipped" | "aborte
 
 export type SelfTestRunStatus = "idle" | "running" | "completed" | "cancelled" | "failed";
 
-export type SettingUnitKind = "%" | "ppm" | "min";
+export type SettingUnitKind = "%" | "ppm" | "min" | "m\u00b3/h" | "\u00b0C";
 
 export type UnitSeriesKind = "m_wrg_ii" | "m_wrg_s";
 
@@ -159,12 +161,20 @@ export interface RoomOverviewPayload {
   intensive_active: boolean | null;
   external_override_active: boolean | null;
   time_program_active: boolean | null;
+  time_program_entity_id: string | null;
+  time_program_write_status: WriteStatusKind | null;
   frost_protection_active: boolean | null;
   write_status: WriteStatusKind | null;
   write_status_detail: string | null;
   write_status_at: string | null;
+  operation_mode_options: string[];
   sensor_control_options: string[];
   preset_options: string[];
+  preset_low_airflow: number | null;
+  preset_medium_airflow: number | null;
+  preset_high_airflow: number | null;
+  preset_intensive_airflow: number | null;
+  preset_intensive_duration: number | null;
   supports_intensive: boolean;
   supports_humidity: boolean;
   supports_co2: boolean;
@@ -314,8 +324,27 @@ export interface SettingFieldPayload {
   max_value: number;
   step: number;
   unit: SettingUnitKind;
+  synced: boolean;
   write_status: WriteStatusKind | null;
   write_status_detail: string | null;
+}
+
+export interface SwitchSettingFieldPayload {
+  key: string;
+  entity_id: string | null;
+  enabled: boolean;
+  value: boolean | null;
+  synced: boolean;
+  write_status: WriteStatusKind | null;
+  write_status_detail: string | null;
+}
+
+export interface UnitTargetPayload {
+  key: string;
+  name: string;
+  profile: string;
+  profile_label: string;
+  available: boolean;
 }
 
 export interface UnitSettingsPayload {
@@ -326,10 +355,14 @@ export interface UnitSettingsPayload {
   unit_key: string | null;
   device_url: string | null;
   name: string;
+  profile: string;
   profile_label: string;
   max_airflow: number;
   available: boolean;
+  can_manage: boolean;
   operation_mode: string | null;
+  active_operation_mode: string | null;
+  available_programs: string[];
   control_settings_available: boolean;
   supports_humidity_control: boolean;
   supports_co2_control: boolean;
@@ -339,7 +372,97 @@ export interface UnitSettingsPayload {
   co2_settings: SettingFieldPayload[];
   external_input_enabled: boolean;
   external_input_settings: SettingFieldPayload[];
+  device_settings: Record<string, SettingFieldPayload>;
+  device_switches: Record<string, SwitchSettingFieldPayload>;
+  device_settings_synced_at: string | null;
+  device_settings_synced_count: number;
+  device_settings_total_count: number;
+  copy_targets: UnitTargetPayload[];
   entities: Record<string, string>;
+}
+
+export interface ScheduleSwitchPointPayload {
+  slot: number;
+  day_of_week: number;
+  hour: number;
+  minute: number;
+  mode: ScheduleModeKind;
+  supply_airflow: number | null;
+  extract_airflow: number | null;
+}
+
+export interface PresetAirflowsPayload {
+  low: number | null;
+  medium: number | null;
+  high: number | null;
+}
+
+export interface ScheduleCopyTargetPayload {
+  key: string;
+  name: string;
+  profile: string;
+  profile_label: string;
+  available: boolean;
+  incompatible_modes: ScheduleModeKind[];
+}
+
+export interface UnitSchedulePayload {
+  found: boolean;
+  language: string;
+  server_now_utc: string;
+  entry_id: string | null;
+  unit_key: string | null;
+  unit: string | null;
+  name: string;
+  profile: string;
+  profile_label: string;
+  available: boolean;
+  can_manage: boolean;
+  today_day_of_week: number;
+  time_program_active: boolean | null;
+  time_program_entity_id: string | null;
+  time_program_write_status: WriteStatusKind | null;
+  allowed_modes: ScheduleModeKind[];
+  points: ScheduleSwitchPointPayload[];
+  synced_at: string | null;
+  max_slots: number;
+  max_per_day: number;
+  preset_airflows: PresetAirflowsPayload;
+  copy_targets: ScheduleCopyTargetPayload[];
+}
+
+export interface DeviceConfigHubUnitPayload {
+  key: string;
+  name: string;
+  profile: string;
+  profile_label: string;
+  available: boolean;
+  room_path: string;
+  low_airflow: number | null;
+  medium_airflow: number | null;
+  high_airflow: number | null;
+  intensive_airflow: number | null;
+  intensive_duration: number | null;
+  time_program_active: boolean | null;
+  schedule_count: number;
+  schedule_synced: boolean;
+  standby_pause_time: number | null;
+  standby_close_flaps: boolean | null;
+  filter_buzzer_enabled: boolean | null;
+  synced_tag_count: number;
+  total_tag_count: number;
+  tags_synced_at: string | null;
+  differs_from_majority: boolean;
+  differing_columns: string[];
+}
+
+export interface DeviceConfigHubPayload {
+  found: boolean;
+  language: string;
+  server_now_utc: string;
+  entry_id: string | null;
+  can_manage: boolean;
+  units: DeviceConfigHubUnitPayload[];
 }
 
 export interface FilterHistoryEntryPayload {

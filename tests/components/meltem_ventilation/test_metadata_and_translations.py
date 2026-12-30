@@ -1033,6 +1033,14 @@ class TestReleaseAndTestHarnessMetadata:
             frontend_const.WS_TYPE_START_SELF_TEST,
             frontend_const.WS_TYPE_CANCEL_SELF_TEST,
             frontend_const.WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+            frontend_const.WS_TYPE_SET_UNIT_SETTINGS,
+            frontend_const.WS_TYPE_SYNC_DEVICE_SETTINGS,
+            frontend_const.WS_TYPE_COPY_DEVICE_SETTINGS,
+            frontend_const.WS_TYPE_REFRESH_SCHEDULE,
+            frontend_const.WS_TYPE_SAVE_SCHEDULE_POINT,
+            frontend_const.WS_TYPE_DELETE_SCHEDULE_POINT,
+            frontend_const.WS_TYPE_CLEAR_SCHEDULE,
+            frontend_const.WS_TYPE_COPY_SCHEDULE,
             *(cmd for spec in WIDGET_COMMAND_SPECS for cmd in (spec.ws_type, spec.subscribe_type)),
         }
         assert registered_ws_types == backend_ws_types

@@ -15,6 +15,8 @@ import type {
   ClimateMatrixUnitPayload,
   CrossVentilationPayload,
   CrossVentilationUnitPayload,
+  DeviceConfigHubPayload,
+  DeviceConfigHubUnitPayload,
   FilterHistoryEntryPayload,
   FilterMaintenanceItemPayload,
   FilterMaintenancePayload,
@@ -23,7 +25,10 @@ import type {
   HouseOverviewPayload,
   HouseUnitSummaryPayload,
   RoomOverviewPayload,
+  ScheduleCopyTargetPayload,
+  ScheduleSwitchPointPayload,
   SettingFieldPayload,
+  SwitchSettingFieldPayload,
   SystemHealthCumulativeCountersPayload,
   SystemHealthGatewayPayload,
   SystemHealthPayload,
@@ -33,7 +38,9 @@ import type {
   SystemHealthSelfTestUnitPayload,
   SystemHealthUnitPayload,
   SystemHealthWriteItemPayload,
+  UnitSchedulePayload,
   UnitSettingsPayload,
+  UnitTargetPayload,
   VentilationConceptPayload,
 } from "../../src/generated/ws_types.ts";
 
@@ -117,12 +124,28 @@ export function makeRoomPayload(overrides: Partial<RoomOverviewPayload> = {}): R
     intensive_active: false,
     external_override_active: false,
     time_program_active: false,
+    time_program_entity_id: "switch.living_time_program",
+    time_program_write_status: null,
     frost_protection_active: false,
     write_status: null,
     write_status_detail: null,
     write_status_at: null,
+    operation_mode_options: [
+      "inactive",
+      "humidity_control",
+      "co2_control",
+      "automatic",
+      "interval",
+      "temperature_program",
+      "night_ventilation",
+    ],
     sensor_control_options: ["humidity_control", "co2_control", "automatic"],
     preset_options: ["low", "medium", "high"],
+    preset_low_airflow: 10,
+    preset_medium_airflow: 30,
+    preset_high_airflow: 60,
+    preset_intensive_airflow: 100,
+    preset_intensive_duration: 15,
     supports_intensive: true,
     supports_humidity: true,
     supports_co2: true,
@@ -622,16 +645,44 @@ export function makeClimateMatrixPayload(
 export function makeSettingField(
   overrides: Partial<SettingFieldPayload> & { key: string },
 ): SettingFieldPayload {
+  const value = overrides.value === undefined ? 50 : overrides.value;
   return {
     entity_id: null,
     enabled: true,
-    value: 50,
+    value,
     min_value: 0,
     max_value: 100,
     step: 10,
     unit: "%",
+    synced: overrides.synced ?? value !== null,
     write_status: null,
     write_status_detail: null,
+    ...overrides,
+  };
+}
+
+export function makeSwitchSettingField(
+  overrides: Partial<SwitchSettingFieldPayload> & { key: string },
+): SwitchSettingFieldPayload {
+  const value = overrides.value === undefined ? true : overrides.value;
+  return {
+    entity_id: null,
+    enabled: true,
+    value,
+    synced: overrides.synced ?? value !== null,
+    write_status: null,
+    write_status_detail: null,
+    ...overrides,
+  };
+}
+
+export function makeUnitTarget(
+  overrides: Partial<UnitTargetPayload> & { key: string; name: string },
+): UnitTargetPayload {
+  return {
+    profile: "ii_fc",
+    profile_label: "M-WRG-II (-FC)",
+    available: true,
     ...overrides,
   };
 }
@@ -639,6 +690,8 @@ export function makeSettingField(
 export function makeUnitSettingsPayload(
   overrides: Partial<UnitSettingsPayload> = {},
 ): UnitSettingsPayload {
+  const operationMode =
+    overrides.operation_mode === undefined ? "automatic" : overrides.operation_mode;
   return {
     found: true,
     language: "en",
@@ -647,10 +700,14 @@ export function makeUnitSettingsPayload(
     unit_key: "slave_2",
     device_url: "/config/devices/device/dev_living",
     name: "Living room",
+    profile: "ii_fc",
     profile_label: "M-WRG-II (-FC)",
     max_airflow: 100,
     available: true,
-    operation_mode: "automatic",
+    can_manage: true,
+    operation_mode: operationMode,
+    active_operation_mode: operationMode,
+    available_programs: ["interval", "temperature_program", "night_ventilation"],
     control_settings_available: true,
     supports_humidity_control: true,
     supports_co2_control: true,
@@ -744,7 +801,220 @@ export function makeUnitSettingsPayload(
         unit: "min",
       }),
     ],
+    device_settings: {
+      intensive_airflow: makeSettingField({
+        key: "intensive_airflow",
+        entity_id: "number.living_intensive_airflow",
+        value: 100,
+        min_value: 0,
+        max_value: 100,
+        step: 1,
+        unit: "m³/h",
+      }),
+      intensive_duration: makeSettingField({
+        key: "intensive_duration",
+        entity_id: "number.living_intensive_duration",
+        value: 15,
+        min_value: 0,
+        max_value: 240,
+        step: 1,
+        unit: "min",
+      }),
+      keypad_low_airflow: makeSettingField({
+        key: "keypad_low_airflow",
+        entity_id: "number.living_keypad_low_airflow",
+        value: 10,
+        min_value: 0,
+        max_value: 100,
+        step: 1,
+        unit: "m³/h",
+      }),
+      keypad_medium_airflow: makeSettingField({
+        key: "keypad_medium_airflow",
+        entity_id: "number.living_keypad_medium_airflow",
+        value: 30,
+        min_value: 0,
+        max_value: 100,
+        step: 1,
+        unit: "m³/h",
+      }),
+      keypad_high_airflow: makeSettingField({
+        key: "keypad_high_airflow",
+        entity_id: "number.living_keypad_high_airflow",
+        value: 60,
+        min_value: 0,
+        max_value: 100,
+        step: 1,
+        unit: "m³/h",
+      }),
+    },
+    device_switches: {
+      standby_close_flaps: makeSwitchSettingField({
+        key: "standby_close_flaps",
+        entity_id: "switch.living_standby_close_flaps",
+        value: true,
+      }),
+      filter_buzzer_enabled: makeSwitchSettingField({
+        key: "filter_buzzer_enabled",
+        entity_id: "switch.living_filter_buzzer_enabled",
+        value: true,
+      }),
+    },
+    device_settings_synced_at: TEST_RECENT_ISO,
+    device_settings_synced_count: 7,
+    device_settings_total_count: 26,
+    copy_targets: [
+      makeUnitTarget({
+        key: "slave_3",
+        name: "Bedroom",
+        profile: "ii_f",
+        profile_label: "M-WRG-II (-F)",
+      }),
+    ],
     entities: {},
+    ...overrides,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Weekly schedule & device config hub
+// ---------------------------------------------------------------------------
+
+export function makeScheduleSwitchPoint(
+  overrides: Partial<ScheduleSwitchPointPayload> = {},
+): ScheduleSwitchPointPayload {
+  return {
+    slot: 0,
+    day_of_week: 0,
+    hour: 7,
+    minute: 0,
+    mode: "medium",
+    supply_airflow: null,
+    extract_airflow: null,
+    ...overrides,
+  };
+}
+
+export function makeScheduleCopyTarget(
+  overrides: Partial<ScheduleCopyTargetPayload> & { key: string; name: string },
+): ScheduleCopyTargetPayload {
+  return {
+    profile: "ii_f",
+    profile_label: "M-WRG-II (-F)",
+    available: true,
+    incompatible_modes: [],
+    ...overrides,
+  };
+}
+
+export function makeUnitSchedulePayload(
+  overrides: Partial<UnitSchedulePayload> = {},
+): UnitSchedulePayload {
+  const unitKey = overrides.unit_key === undefined ? "slave_2" : overrides.unit_key;
+  return {
+    found: true,
+    language: "en",
+    server_now_utc: TEST_NOW_ISO,
+    entry_id: "e1",
+    unit_key: unitKey,
+    unit: overrides.unit === undefined ? unitKey : overrides.unit,
+    name: "Living room",
+    profile: "ii_fc",
+    profile_label: "M-WRG-II (-FC)",
+    available: true,
+    can_manage: true,
+    today_day_of_week: 1,
+    time_program_active: true,
+    time_program_entity_id: "switch.living_time_program",
+    time_program_write_status: null,
+    allowed_modes: [
+      "off",
+      "low",
+      "medium",
+      "high",
+      "manual",
+      "unbalanced",
+      "humidity_control",
+      "co2_control",
+      "automatic",
+    ],
+    points: [
+      makeScheduleSwitchPoint({ slot: 0, day_of_week: 0, hour: 7, minute: 0, mode: "medium" }),
+      makeScheduleSwitchPoint({ slot: 1, day_of_week: 0, hour: 22, minute: 0, mode: "low" }),
+      makeScheduleSwitchPoint({
+        slot: 2,
+        day_of_week: 1,
+        hour: 8,
+        minute: 30,
+        mode: "automatic",
+      }),
+    ],
+    synced_at: TEST_RECENT_ISO,
+    max_slots: 42,
+    max_per_day: 6,
+    preset_airflows: { low: 10, medium: 30, high: 60 },
+    copy_targets: [
+      makeScheduleCopyTarget({
+        key: "slave_3",
+        name: "Bedroom",
+        profile: "ii_f",
+        profile_label: "M-WRG-II (-F)",
+        incompatible_modes: ["automatic"],
+      }),
+    ],
+    ...overrides,
+  };
+}
+
+export function makeDeviceConfigHubUnit(
+  overrides: Partial<DeviceConfigHubUnitPayload> & { key: string; name: string },
+): DeviceConfigHubUnitPayload {
+  return {
+    profile: "ii_fc",
+    profile_label: "M-WRG-II (-FC)",
+    available: true,
+    room_path: roomNavPath(overrides.key),
+    low_airflow: 10,
+    medium_airflow: 30,
+    high_airflow: 60,
+    intensive_airflow: 100,
+    intensive_duration: 15,
+    time_program_active: true,
+    schedule_count: 3,
+    schedule_synced: true,
+    standby_pause_time: 60,
+    standby_close_flaps: true,
+    filter_buzzer_enabled: true,
+    synced_tag_count: 26,
+    total_tag_count: 26,
+    tags_synced_at: TEST_RECENT_ISO,
+    differs_from_majority: false,
+    differing_columns: [],
+    ...overrides,
+  };
+}
+
+export function makeDeviceConfigHubPayload(
+  overrides: Partial<DeviceConfigHubPayload> = {},
+): DeviceConfigHubPayload {
+  return {
+    found: true,
+    language: "en",
+    server_now_utc: TEST_NOW_ISO,
+    entry_id: "e1",
+    can_manage: true,
+    units: [
+      makeDeviceConfigHubUnit({ key: "slave_2", name: "Living room" }),
+      makeDeviceConfigHubUnit({
+        key: "slave_3",
+        name: "Bedroom",
+        profile: "ii_f",
+        profile_label: "M-WRG-II (-F)",
+        medium_airflow: 20,
+        differs_from_majority: true,
+        differing_columns: ["presets"],
+      }),
+    ],
     ...overrides,
   };
 }

@@ -36,6 +36,7 @@ const _SECONDS_PER_DAY = 86_400;
 const _MAX_DATE_MS = 8_640_000_000_000_000;
 const _CONTROL_SETTING_PREFIX = "control_setting:";
 const _EXTERNAL_INPUT_PREFIX = "external_input:";
+const _DEVICE_SETTING_PREFIX = "device_setting:";
 const _SHORT_DATE_OPTIONS: Intl.DateTimeFormatOptions = {
   dateStyle: "medium",
   timeStyle: "short",
@@ -177,9 +178,10 @@ const _GROUP_COMMON_KEY_MAP: Readonly<Record<string, CommonUiI18nKey>> = {
 
 const _WRITE_KEY_COMMON_MAP: Readonly<Record<string, CommonUiI18nKey>> = {
   airflow_levels: "airflow",
-  operation_mode: "sensor_control",
+  operation_mode: "operation_mode",
   preset_mode: "quick_mode",
   intensive: "intensive",
+  time_program: "time_program",
 };
 
 const _CONTROL_SETTING_LABEL_MAP: Readonly<Record<string, SystemHealthCardI18nKey>> = {
@@ -483,6 +485,13 @@ export function formatWriteKeyLabel(writeKey: string, lang: string | null | unde
     const friendly = labelKey ? tCard(COMMON_UI_I18N, lang, labelKey) : rawKey;
     return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "write_external_input", {
       key: friendly,
+    });
+  }
+  if (writeKey.startsWith(_DEVICE_SETTING_PREFIX)) {
+    const rawKey = writeKey.slice(_DEVICE_SETTING_PREFIX.length).trim();
+    if (!rawKey) return writeKey;
+    return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "write_device_setting", {
+      key: rawKey,
     });
   }
   return writeKey;

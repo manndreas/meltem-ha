@@ -1,0 +1,79 @@
+=== PURE READ-ONLY AIRIOS BRDG-02EM23 PROBE (SLAVE 1 + SLAVE 4 + RSSI SLAVES 2..7) ===
+Date: 2026-12-30 (10:50 local time, USB <usb-port>)
+Pacing: 0.15s message spacing, 100% FC 0x03 reads (0 writes issued).
+Excluded: gateway 41030..41098 (cloud credentials/URL) and 41107 (reset).
+Redacted: RF_ADDRESS (40000..40001) and RF_STATS_DEVICE (40122..40123).
+
+=== PART A: GATEWAY (SLAVE 1) — IDENTITY, CLOCK, OEM, EVENTS ===
+40000..40001 RF_ADDRESS (redacted)       : OK (non-zero=True)
+40002..40003 PRODUCT_ID                  : 0x0001C848 (116808)
+40004        SOFTWARE_VERSION            : 65332
+40005        OEM_NUMBER                  : 0x006B (107)
+40006        RF_CAPABILITIES             : 0xFEFE (65278)
+40007..40008 MANUFACTURE_DATE            : raw=0xFFFFFFFF
+40009..40010 SOFTWARE_BUILD_DATE         : 2023-10-18 (raw=0x120A07E7)
+40011..40020 PRODUCT_NAME                : 'BRDG-02EM23'
+40023        CUSTOMER_PRODUCT_ID         : 0xC848 (51272)
+41015..41016 UTC_TIME                    : 2026-12-30T09:50:49+00:00 (raw=1798624249)
+41017..41018 LOCAL_TIME                  : 2026-12-30T10:50:49+00:00 (raw=1798627849)
+41019..41020 UPTIME                      : 94
+41021        DAYLIGHT_SAVING_TYPE        : 4
+41022        TIMEZONE_OFFSET             : 60 (raw=60)
+41101        OEM_CODE                    : 0x006B (107)
+41103        MODBUS_EVENTS               : 3
+
+=== PART B: GATEWAY (SLAVE 1) — RF DUTY CYCLE & MESSAGE TELEMETRY ===
+42100        MESSAGES_SEND_CURRENT_HOUR  : 38
+42101        MESSAGES_SEND_LAST_HOUR     : 0
+42102..42103 RF_LOAD_CURRENT_HOUR (%)    : 0.7826% (raw=[22649, 16200])
+42104..42105 RF_LOAD_LAST_HOUR (%)       : 0.0000% (raw=[0, 0])
+
+=== PART C: GATEWAY (SLAVE 1) — BINDING & NODE MANAGEMENT ===
+43000..43001 BINDING_PRODUCT_ID          : [0, 0]
+43002..43003 BINDING_SERIAL              : OK (non-zero=False)
+43004        BINDING_COMMAND             : EXC 0x02 (write-only, matches pyairios)
+43005        CREATE_NODE                 : EXC 0x02 (write-only, matches pyairios)
+43006        FIRST_ADDR_TO_ASSIGN        : [1]
+43399        REMOVE_NODE                 : EXC 0x02 (write-only, matches pyairios)
+43900        ACTUAL_BINDING_STATUS       : [0] (NOT_AVAILABLE / idle)
+43901        NUMBER_OF_NODES             : [6]
+43902..43917 ADDRESS_NODE_1..16          : [3, 2, 4, 5, 7, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+43918..43933 ADDRESS_NODE_17..32         : [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+=== PART D: SLAVE 4 (M-WRG-II, fw 2326) — IDENTITY, RF SIGNAL, STATS, FAULT HISTORY ===
+40000..40001 RF_ADDRESS (redacted)       : OK (non-zero=True)
+40002..40003 PRODUCT_ID                  : 0x0001C874 (116852)
+40004        SOFTWARE_VERSION            : 2326
+40005        OEM_NUMBER                  : 0x006B (107)
+40006        RF_CAPABILITIES             : 0xFEFF (65279)
+40007..40008 MANUFACTURE_DATE            : raw=0xFFFFFFFF
+40009..40010 SOFTWARE_BUILD_DATE         : 2021-07-15 (raw=0x0F0707E5)
+40100        RF_LAST_SEEN                : 2
+40101        RF_COMM_STATUS              : 0
+40102        BATTERY_STATUS              : 0xFFFF (not applicable / mains-powered)
+40103        FAULT_STATUS                : 0x0000
+40104        VALUE_ERROR_STATUS          : 0
+40109        RF_LAST_RSSI                : -46 dBm (raw=65490)
+40110        BOUND_STATUS                : 0
+40120        RF_STATS_INDEX              : 255
+40121..40131 RF_STATS_*                  : EXC 0x05 (AcknowledgeError — present, unpopulated/cold)
+40300..40307 FAULT_HISTORY_*             : EXC 0x05 (AcknowledgeError — present, unpopulated/cold)
+
+=== PART E: SLAVE 4 — REGISTER STATUS SHADOW (addr + 10000) ===
+50101        status of 40101             : EXC 0x02
+51000        status of 41000             : raw=0x0001
+51020        status of 41020             : raw=0x0001
+51021        status of 41021             : raw=0x0001
+51100        status of 41100             : raw=0x0001
+51106        status of 41106             : raw=0x0001
+52000        status of 42000             : raw=0x0001
+
+=== PART F: ALL UNITS (SLAVES 2..7) — RF_LAST_RSSI (40109) & BOUND_STATUS (40110) ===
+Slave 2: RSSI=-43 dBm | BOUND_STATUS=0 | RF_LAST_SEEN=26 s
+Slave 3: RSSI=-70 dBm | BOUND_STATUS=0 | RF_LAST_SEEN=38 s
+Slave 4: RSSI=-46 dBm | BOUND_STATUS=0 | RF_LAST_SEEN=9 s
+Slave 5: RSSI=-47 dBm | BOUND_STATUS=0 | RF_LAST_SEEN=14 s
+Slave 6: RSSI=-45 dBm | BOUND_STATUS=0 | RF_LAST_SEEN=48 s
+Slave 7: RSSI=-64 dBm | BOUND_STATUS=0 | RF_LAST_SEEN=27 s
+
+Elapsed: 15.0s (0 writes issued)

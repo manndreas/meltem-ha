@@ -59,6 +59,7 @@ from custom_components.meltem_ventilation.const import (
 )
 from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
+from custom_components.meltem_ventilation.device_settings import DEVICE_SETTING_SPECS
 from custom_components.meltem_ventilation.environment import (
     HeatRecoveryEfficiencyStatus,
     MoldRiskBasis,
@@ -91,33 +92,47 @@ from custom_components.meltem_ventilation.frontend import ws_api as ws_api_mod
 from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
     WS_TYPE_CANCEL_SELF_TEST,
+    WS_TYPE_CLEAR_SCHEDULE,
     WS_TYPE_CLIMATE_HISTORY_META,
     WS_TYPE_CLIMATE_MATRIX,
+    WS_TYPE_COPY_DEVICE_SETTINGS,
+    WS_TYPE_COPY_SCHEDULE,
     WS_TYPE_CROSS_VENTILATION,
     WS_TYPE_DASHBOARD_CONFIG,
+    WS_TYPE_DELETE_SCHEDULE_POINT,
+    WS_TYPE_DEVICE_CONFIG_HUB,
     WS_TYPE_FILTER_MAINTENANCE,
     WS_TYPE_HOUSE_OVERVIEW,
+    WS_TYPE_REFRESH_SCHEDULE,
     WS_TYPE_ROOM_OVERVIEW,
+    WS_TYPE_SAVE_SCHEDULE_POINT,
+    WS_TYPE_SET_UNIT_SETTINGS,
     WS_TYPE_START_SELF_TEST,
     WS_TYPE_SUBSCRIBE_CLIMATE_HISTORY_META,
     WS_TYPE_SUBSCRIBE_CLIMATE_MATRIX,
     WS_TYPE_SUBSCRIBE_CROSS_VENTILATION,
+    WS_TYPE_SUBSCRIBE_DEVICE_CONFIG_HUB,
     WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
     WS_TYPE_SUBSCRIBE_HOUSE_OVERVIEW,
     WS_TYPE_SUBSCRIBE_ROOM_OVERVIEW,
     WS_TYPE_SUBSCRIBE_SYSTEM_HEALTH,
+    WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE,
     WS_TYPE_SUBSCRIBE_UNIT_SETTINGS,
+    WS_TYPE_SYNC_DEVICE_SETTINGS,
     WS_TYPE_SYSTEM_HEALTH,
+    WS_TYPE_UNIT_SCHEDULE,
     WS_TYPE_UNIT_SETTINGS,
 )
 from custom_components.meltem_ventilation.frontend.schemas import (
     ClimateHistoryMetaPayload,
     ClimateMatrixPayload,
     CrossVentilationPayload,
+    DeviceConfigHubPayload,
     FilterMaintenancePayload,
     HouseOverviewPayload,
     RoomOverviewPayload,
     SystemHealthPayload,
+    UnitSchedulePayload,
     UnitSettingsPayload,
 )
 from custom_components.meltem_ventilation.frontend.widgets import resolve_entry_entity_index
@@ -130,6 +145,7 @@ from custom_components.meltem_ventilation.models import (
     RoomConfig,
     RoomReadError,
     RoomState,
+    ScheduleSwitchPoint,
     WriteStatus,
     WriteValue,
 )
@@ -139,6 +155,7 @@ from custom_components.meltem_ventilation.reference_facts import (
     FilterPosition,
     UnitSeries,
 )
+from custom_components.meltem_ventilation.schedule import SCHEDULE_MODE_PROFILES
 from custom_components.meltem_ventilation.self_test import (
     SelfTestRunner,
     SelfTestRunStatus,
@@ -787,6 +804,20 @@ _WIDGET_CONTRACT_CASES: Final[tuple[_WidgetContractCase, ...]] = (
         "unit_settings.slave_3",
     ),
     _WidgetContractCase(
+        WS_TYPE_UNIT_SCHEDULE,
+        WS_TYPE_SUBSCRIBE_UNIT_SCHEDULE,
+        UnitSchedulePayload,
+        {"unit": "slave_2", "language": "en"},
+        "unit_schedule.slave_2",
+    ),
+    _WidgetContractCase(
+        WS_TYPE_DEVICE_CONFIG_HUB,
+        WS_TYPE_SUBSCRIBE_DEVICE_CONFIG_HUB,
+        DeviceConfigHubPayload,
+        {"language": "en"},
+        "device_config_hub",
+    ),
+    _WidgetContractCase(
         WS_TYPE_FILTER_MAINTENANCE,
         WS_TYPE_SUBSCRIBE_FILTER_MAINTENANCE,
         FilterMaintenancePayload,
@@ -1015,6 +1046,11 @@ def _register_rich_entities(hass: HomeAssistant, entry: MockConfigEntry) -> None
             ("number", "co2_starting_point"),
             ("number", "co2_min_level"),
             ("number", "co2_max_level"),
+            ("switch", "time_program"),
+            ("switch", "standby_close_flaps"),
+            ("switch", "filter_buzzer_enabled"),
+            ("switch", "two_sensor_voc_enabled"),
+            ("number", "keypad_low_airflow"),
         ],
     )
     hass.states.async_set(living_ents["heat_recovery_energy"].entity_id, "14.6")
@@ -1124,12 +1160,75 @@ async def _setup_rich_meltem_entry(
             None,
             f"Bus error on {_SERIAL_PORT} R00A005",
         ),
+        ("slave_2", "time_program", True, WriteStatus.CONFIRMED, True, None),
+        (
+            "slave_2",
+            "device_setting:standby_close_flaps",
+            True,
+            WriteStatus.FAILED,
+            None,
+            f"Bus error on {_SERIAL_PORT}",
+        ),
     )
     for room_key, write_key, expected, status, actual, error in write_seeds:
         coord.write_confirmations.record_pending(room_key, write_key, expected, baseline=fresh)
         coord.write_confirmations.set_status(
             room_key, write_key, status, actual_value=actual, error=error
         )
+
+    # Seed persistent device config cache (settings across units + full schedule coverage).
+    device_config = coord.device_config.store
+    for room_key, low, med, high, intensive, dur, pause, flaps, buzzer in (
+        ("slave_2", 15, 35, 65, 95, 25, 30, True, True),
+        ("slave_3", 20, 40, 60, 80, 15, 60, False, False),
+        ("slave_4", 15, 35, 65, 95, 25, 30, True, True),
+    ):
+        device_config.set_tag(room_key, "keypad_low_airflow", low, synced_at=ts, debounce=False)
+        device_config.set_tag(room_key, "keypad_medium_airflow", med, synced_at=ts, debounce=False)
+        device_config.set_tag(room_key, "keypad_high_airflow", high, synced_at=ts, debounce=False)
+        device_config.set_tag(
+            room_key, "intensive_airflow", intensive, synced_at=ts, debounce=False
+        )
+        device_config.set_tag(room_key, "intensive_duration", dur, synced_at=ts, debounce=False)
+        device_config.set_tag(room_key, "standby_pause_time", pause, synced_at=ts, debounce=False)
+        device_config.set_tag(room_key, "standby_close_flaps", flaps, synced_at=ts, debounce=False)
+        device_config.set_tag(
+            room_key, "filter_buzzer_enabled", buzzer, synced_at=ts, debounce=False
+        )
+    device_config.set_tag(
+        "slave_2", "temperature_program_min_temp", 21.5, synced_at=ts, debounce=False
+    )
+    device_config.set_tag("slave_2", "two_sensor_voc_enabled", True, synced_at=ts, debounce=False)
+    schedule_points = [
+        ScheduleSwitchPoint(slot=0, day_of_week=0, hour=6, minute=0, mode="off"),
+        ScheduleSwitchPoint(slot=1, day_of_week=0, hour=8, minute=0, mode="low"),
+        ScheduleSwitchPoint(slot=2, day_of_week=0, hour=10, minute=0, mode="medium"),
+        ScheduleSwitchPoint(slot=3, day_of_week=1, hour=7, minute=30, mode="high"),
+        ScheduleSwitchPoint(
+            slot=4,
+            day_of_week=1,
+            hour=12,
+            minute=0,
+            mode="manual",
+            supply_airflow=45,
+            extract_airflow=45,
+        ),
+        ScheduleSwitchPoint(
+            slot=5,
+            day_of_week=2,
+            hour=18,
+            minute=0,
+            mode="unbalanced",
+            supply_airflow=50,
+            extract_airflow=30,
+        ),
+        ScheduleSwitchPoint(slot=6, day_of_week=3, hour=20, minute=0, mode="humidity_control"),
+        ScheduleSwitchPoint(slot=7, day_of_week=4, hour=21, minute=0, mode="co2_control"),
+        ScheduleSwitchPoint(slot=8, day_of_week=5, hour=22, minute=0, mode="automatic"),
+    ]
+    device_config.set_schedule("slave_2", schedule_points, synced_at=ts, debounce=False)
+    device_config.set_schedule("slave_3", [schedule_points[0]], synced_at=ts, debounce=False)
+    device_config.set_schedule("slave_4", schedule_points[:2], synced_at=ts, debounce=False)
 
     # Seed optional gateway telemetry and cumulative counters.
     coord.optional_gateway_reads["connected_devices"].store_value(4)
@@ -1367,12 +1466,14 @@ def test_schema_literal_aliases_match_canonical_backend_types() -> None:
         ),
         ws_schemas.MoldRiskBasis: (_literal_values(MoldRiskBasis),),
         ws_schemas.MoldRiskLevel: (_literal_values(MoldRiskLevel),),
+        ws_schemas.ScheduleModeKind: (frozenset(SCHEDULE_MODE_PROFILES),),
         ws_schemas.SelfTestStepKey: (_literal_values(SelfTestStepKey),),
         ws_schemas.SelfTestStepVerdict: (_literal_values(SelfTestStepVerdict),),
         ws_schemas.SelfTestUnitVerdict: (_literal_values(SelfTestUnitVerdict),),
         ws_schemas.SelfTestRunStatus: (_literal_values(SelfTestRunStatus),),
         ws_schemas.SettingUnitKind: (
-            frozenset(ws_widgets_maintenance._SETTING_UNIT_BY_KEY.values()),
+            frozenset(ws_widgets_maintenance._SETTING_UNIT_BY_KEY.values())
+            | frozenset(spec.unit for spec in DEVICE_SETTING_SPECS if spec.unit),
         ),
         ws_schemas.UnitSeriesKind: (_literal_values(UnitSeries),),
         ws_schemas.VentilationConceptSource: (_literal_values(VentilationConceptSource),),
@@ -1930,6 +2031,39 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
     ]
     covered_commands.add(WS_TYPE_ACKNOWLEDGE_FILTER_CHECK)
 
+    unloaded_mutations: tuple[tuple[str, dict[str, object]], ...] = (
+        (
+            WS_TYPE_SET_UNIT_SETTINGS,
+            {"unit": "slave_2", "settings": {"keypad_low_airflow": 20}},
+        ),
+        (WS_TYPE_SYNC_DEVICE_SETTINGS, {"include_schedule": False}),
+        (
+            WS_TYPE_COPY_DEVICE_SETTINGS,
+            {"source_unit": "slave_2", "target_units": ["slave_3"]},
+        ),
+        (WS_TYPE_REFRESH_SCHEDULE, {"unit": "slave_2"}),
+        (
+            WS_TYPE_SAVE_SCHEDULE_POINT,
+            {"unit": "slave_2", "days": [0], "hour": 7, "minute": 0, "mode": "low"},
+        ),
+        (WS_TYPE_DELETE_SCHEDULE_POINT, {"unit": "slave_2", "slot": 0}),
+        (WS_TYPE_CLEAR_SCHEDULE, {"unit": "slave_2"}),
+        (WS_TYPE_COPY_SCHEDULE, {"source_unit": "slave_2", "target_units": ["slave_3"]}),
+    )
+    for mutation_idx, (cmd_type, payload_fields) in enumerate(unloaded_mutations, start=92):
+        handler, schema = hass.data["websocket_api"][cmd_type]
+        unloaded_mut_conn = FakeWsConnection(is_admin=True)
+        handler(
+            hass,
+            unloaded_mut_conn,
+            schema({"id": mutation_idx, "type": cmd_type, **payload_fields}),
+        )
+        await hass.async_block_till_done()
+        assert unloaded_mut_conn.errors == [
+            (mutation_idx, "not_loaded", "Meltem integration is not loaded")
+        ]
+        covered_commands.add(cmd_type)
+
     # 2. Live rich state: dispatch all 20 WS commands (one-shot, subscribe initial, fallback).
     entry, coord, _diag = await _setup_rich_meltem_entry(hass)
     _validate_dashboard_ws_contracts(hass, prefix="live.dashboard", loaded=True)
@@ -1970,9 +2104,11 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
         supply_air_flow=55,
         target_level=55,
         humidity_starting_point=58,
+        time_program_active=False,
     )
     coord.data["slave_4"] = replace(coord.data["slave_4"], extract_air_temperature=21.2)
     coord._optional_reads.store_external_input_value("slave_3", "external_input_level", 70)
+    coord.device_config.store.set_tag("slave_2", "keypad_low_airflow", 18, debounce=False)
     async_notify_frontend_update(hass, entry_id=entry.entry_id)
     await asyncio.sleep(0)
     await asyncio.sleep(0)
@@ -2193,6 +2329,14 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
         WS_TYPE_START_SELF_TEST,
         WS_TYPE_CANCEL_SELF_TEST,
         WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+        WS_TYPE_SET_UNIT_SETTINGS,
+        WS_TYPE_SYNC_DEVICE_SETTINGS,
+        WS_TYPE_COPY_DEVICE_SETTINGS,
+        WS_TYPE_REFRESH_SCHEDULE,
+        WS_TYPE_SAVE_SCHEDULE_POINT,
+        WS_TYPE_DELETE_SCHEDULE_POINT,
+        WS_TYPE_CLEAR_SCHEDULE,
+        WS_TYPE_COPY_SCHEDULE,
     } | {cmd for spec in WIDGET_COMMAND_SPECS for cmd in (spec.ws_type, spec.subscribe_type)}
     assert registered_meltem_commands == expected_commands
     assert covered_commands == registered_meltem_commands

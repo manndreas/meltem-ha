@@ -20,10 +20,12 @@ import type {
   ClimateHistoryMetaPayload,
   ClimateMatrixPayload,
   CrossVentilationPayload,
+  DeviceConfigHubPayload,
   FilterMaintenancePayload,
   HouseOverviewPayload,
   RoomOverviewPayload,
   SystemHealthPayload,
+  UnitSchedulePayload,
   UnitSettingsPayload,
 } from "../../src/generated/ws_types.ts";
 import { defineElementOnce } from "../../src/registry.ts";
@@ -34,16 +36,21 @@ import {
   makeClimateMatrixUnit,
   makeCrossVentPayload,
   makeCrossVentUnit,
+  makeDeviceConfigHubPayload,
+  makeDeviceConfigHubUnit,
   makeFilterMaintenanceItem,
   makeFilterMaintenancePayload,
   makeHousePayload,
   makeHouseUnit,
   makeRoomPayload,
+  makeScheduleCopyTarget,
+  makeScheduleSwitchPoint,
   makeSettingField,
   makeSystemHealthCumulative,
   makeSystemHealthGateway,
   makeSystemHealthPayload,
   makeSystemHealthUnit,
+  makeUnitSchedulePayload,
   makeUnitSettingsPayload,
   TEST_NOW_MS,
 } from "../helpers/fixtures.ts";
@@ -1209,6 +1216,61 @@ export function makeBrowserHealthPayload(
       write_issues_total: 1,
       reset_button_entity_id: "button.gw_reset",
     }),
+    ...overrides,
+  });
+}
+
+export function makeBrowserUnitSchedulePayload(
+  overrides: Partial<UnitSchedulePayload> = {},
+): UnitSchedulePayload {
+  return makeUnitSchedulePayload({
+    language: "de",
+    name: "Wohnzimmer",
+    points: [
+      makeScheduleSwitchPoint({ slot: 0, day_of_week: 0, hour: 6, minute: 30, mode: "medium" }),
+      makeScheduleSwitchPoint({ slot: 1, day_of_week: 0, hour: 22, minute: 0, mode: "low" }),
+      makeScheduleSwitchPoint({ slot: 2, day_of_week: 1, hour: 8, minute: 0, mode: "automatic" }),
+    ],
+    copy_targets: [
+      makeScheduleCopyTarget({
+        key: "slave_3",
+        name: "Schlafzimmer",
+        profile: "ii_f",
+        profile_label: "M-WRG-II (-F)",
+        incompatible_modes: ["automatic"],
+      }),
+    ],
+    ...overrides,
+  });
+}
+
+export function makeBrowserDeviceConfigHubPayload(
+  overrides: Partial<DeviceConfigHubPayload> = {},
+): DeviceConfigHubPayload {
+  return makeDeviceConfigHubPayload({
+    language: "de",
+    units: [
+      makeDeviceConfigHubUnit({ key: "slave_2", name: "Wohnzimmer" }),
+      makeDeviceConfigHubUnit({
+        key: "slave_3",
+        name: "Schlafzimmer",
+        profile: "ii_f",
+        profile_label: "M-WRG-II (-F)",
+        medium_airflow: 20,
+        differs_from_majority: true,
+        differing_columns: ["presets"],
+      }),
+      makeDeviceConfigHubUnit({
+        key: "slave_4",
+        name: "Badezimmer",
+        profile: "s_plain",
+        profile_label: "M-WRG-S",
+        schedule_count: 0,
+        time_program_active: false,
+        differs_from_majority: true,
+        differing_columns: ["schedule"],
+      }),
+    ],
     ...overrides,
   });
 }

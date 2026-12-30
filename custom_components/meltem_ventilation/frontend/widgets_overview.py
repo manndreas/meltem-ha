@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Final
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from ..coercion import is_finite_number, opt_finite_round, opt_int_or_none, opt_str
+from ..coercion import is_finite_number, is_strict_int, opt_finite_round, opt_int_or_none, opt_str
 from ..const import (
     PRESET_MODE_INACTIVE,
     PRESET_MODE_OPTIONS,
@@ -20,6 +20,7 @@ from ..const import (
 from ..diagnostics import SecretTarget
 from ..environment import room_air_change_rate
 from ..i18n import normalize_language, t
+from ..mode_codec import operation_mode_options
 from ..models import (
     EMPTY_ROOM_STATE,
     RoomConfig,
@@ -48,6 +49,7 @@ from ._widget_common import (
     resolved_live_mode,
     room_climate_snapshot,
     room_view_path,
+    setting_write_status,
     state_float,
     unit_alerts,
     unit_live_flows,
@@ -95,6 +97,7 @@ _ROOM_OVERVIEW_ENTITY_KEYS: Final[tuple[str, ...]] = (
     "operation_mode",
     "preset_mode",
     "intensive",
+    "time_program",
     "connectivity",
     "error_status",
     "device_fault",
@@ -360,6 +363,15 @@ def _empty_house_overview(lang: str, now_iso: str) -> HouseOverviewPayload:
     }
 
 
+def _cached_int_setting(
+    coordinator: MeltemDataUpdateCoordinator, room_key: str, key: str
+) -> int | None:
+    """Return one cached integer device setting without touching Modbus or sync timestamps."""
+
+    val = coordinator.device_setting_value(room_key, key)
+    return val if is_strict_int(val) else None
+
+
 def _empty_room_overview(lang: str, now_iso: str, entry_id: str | None) -> RoomOverviewPayload:
     """Return an empty room-overview payload when no matching gateway or room exists."""
 
@@ -386,12 +398,20 @@ def _empty_room_overview(lang: str, now_iso: str, entry_id: str | None) -> RoomO
         "intensive_active": None,
         "external_override_active": None,
         "time_program_active": None,
+        "time_program_entity_id": None,
+        "time_program_write_status": None,
         "frost_protection_active": None,
         "write_status": None,
         "write_status_detail": None,
         "write_status_at": None,
+        "operation_mode_options": [],
         "sensor_control_options": [],
         "preset_options": [],
+        "preset_low_airflow": None,
+        "preset_medium_airflow": None,
+        "preset_high_airflow": None,
+        "preset_intensive_airflow": None,
+        "preset_intensive_duration": None,
         "supports_intensive": False,
         "supports_humidity": False,
         "supports_co2": False,
@@ -661,8 +681,23 @@ def build_room_overview_response(
         extract=extract_level,
         level_source=level_source,
     )
+    secret = entry_secret(hass, coordinator.entry_id)
     write_status, write_status_detail, write_status_at = latest_write_status(
-        hass, coordinator, room.key, lang=lang, include_errors=is_admin
+        hass, coordinator, room.key, lang=lang, include_errors=is_admin, secret=secret
+    )
+    tp_write_status, _tp_detail = setting_write_status(
+        coordinator,
+        room.key,
+        "time_program",
+        lang=lang,
+        secret=secret,
+        include_errors=is_admin,
+    )
+    opt_time_program = coordinator.optimistic_time_program(room.key)
+    time_program_active = (
+        opt_time_program
+        if available and opt_time_program is not None
+        else (state.time_program_active if flow_ctrl_fresh else None)
     )
     snap = room_climate_snapshot(coordinator, room, state, entities, available=available)
     thermal_ok = snap.temp_ok and snap.flow_ok
@@ -695,14 +730,26 @@ def build_room_overview_response(
         "preset_mode": preset_mode,
         "intensive_active": intensive_active,
         "external_override_active": state.external_override_active if flow_ctrl_fresh else None,
-        "time_program_active": state.time_program_active if flow_ctrl_fresh else None,
+        "time_program_active": time_program_active,
+        "time_program_entity_id": entities.get("time_program"),
+        "time_program_write_status": tp_write_status,
         "frost_protection_active": state.frost_protection_active if status_ok else None,
         "write_status": write_status,
         "write_status_detail": write_status_detail,
         "write_status_at": write_status_at,
+        "operation_mode_options": operation_mode_options(room),
         "sensor_control_options": sensor_control_options(room),
         "preset_options": (
             list(_ACTIVE_PRESET_OPTIONS) if room_has_entity(room, "preset_mode") else []
+        ),
+        "preset_low_airflow": _cached_int_setting(coordinator, room.key, "keypad_low_airflow"),
+        "preset_medium_airflow": _cached_int_setting(
+            coordinator, room.key, "keypad_medium_airflow"
+        ),
+        "preset_high_airflow": _cached_int_setting(coordinator, room.key, "keypad_high_airflow"),
+        "preset_intensive_airflow": _cached_int_setting(coordinator, room.key, "intensive_airflow"),
+        "preset_intensive_duration": _cached_int_setting(
+            coordinator, room.key, "intensive_duration"
         ),
         "supports_intensive": room_has_entity(room, "intensive"),
         "supports_humidity": snap.caps.humidity,
