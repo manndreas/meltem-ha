@@ -3485,3 +3485,132 @@ class TestDeviceConfigAndScheduleWidgets:
         assert settings_payload["can_manage"] is True
         assert settings_payload["device_settings"]["keypad_low_airflow"]["value"] == 15
         assert settings_payload["device_switches"]["standby_close_flaps"]["value"] is True
+
+    async def test_comfort_tags_payload_units_profile_counts_and_hub_majority_scope(
+        self, hass: HomeAssistant
+    ) -> None:
+        from custom_components.meltem_ventilation.frontend import (
+            build_device_config_hub_response,
+            build_unit_settings_response,
+        )
+
+        rooms = [
+            RoomConfig(key="slave_2", name="Living", profile="ii_fc_voc", slave=2),
+            RoomConfig(key="slave_3", name="Bedroom", profile="ii_fc", slave=3),
+            RoomConfig(key="slave_4", name="Office", profile="ii_f", slave=4),
+            RoomConfig(key="slave_5", name="Hall", profile="ii_plain", slave=5),
+            RoomConfig(key="slave_6", name="Guest", profile="s_fc", slave=6),
+            RoomConfig(key="slave_7", name="Utility", profile="s_f", slave=7),
+            RoomConfig(key="slave_8", name="Bath", profile="s_plain", slave=8),
+        ]
+        fresh_state = with_fresh_read_groups(
+            RoomState(supply_air_flow=30, extract_air_flow=30, time_program_active=False),
+            "flow",
+            "flow_control",
+        )
+        _entry, coord = attach_loaded_entry(
+            hass,
+            rooms=rooms,
+            states={r.key: fresh_state for r in rooms},
+        )
+        ts = dt_util.utcnow()
+
+        # Seed identical visible DeviceConfigHub columns across Living & Bedroom,
+        # while differing ONLY on keypad_enabled, mode_led_on_time, and status_led_on_time.
+        for rk in ("slave_2", "slave_3"):
+            coord.device_config.store.set_tag(
+                rk, "keypad_low_airflow", 10, synced_at=ts, debounce=False
+            )
+            coord.device_config.store.set_tag(
+                rk, "keypad_medium_airflow", 30, synced_at=ts, debounce=False
+            )
+            coord.device_config.store.set_tag(
+                rk, "keypad_high_airflow", 60, synced_at=ts, debounce=False
+            )
+            coord.device_config.store.set_tag(
+                rk, "intensive_airflow", 100, synced_at=ts, debounce=False
+            )
+            coord.device_config.store.set_tag(
+                rk, "intensive_duration", 15, synced_at=ts, debounce=False
+            )
+            coord.device_config.store.set_tag(
+                rk, "standby_pause_time", 60, synced_at=ts, debounce=False
+            )
+            coord.device_config.store.set_tag(
+                rk, "standby_close_flaps", True, synced_at=ts, debounce=False
+            )
+            coord.device_config.store.set_tag(
+                rk, "filter_buzzer_enabled", True, synced_at=ts, debounce=False
+            )
+
+        coord.device_config.store.set_tag(
+            "slave_2", "keypad_enabled", True, synced_at=ts, debounce=False
+        )
+        coord.device_config.store.set_tag(
+            "slave_2", "mode_led_on_time", 10, synced_at=ts, debounce=False
+        )
+        coord.device_config.store.set_tag(
+            "slave_2", "status_led_on_time", 10, synced_at=ts, debounce=False
+        )
+
+        coord.device_config.store.set_tag(
+            "slave_3", "keypad_enabled", False, synced_at=ts, debounce=False
+        )
+        coord.device_config.store.set_tag(
+            "slave_3", "mode_led_on_time", 30, synced_at=ts, debounce=False
+        )
+        coord.device_config.store.set_tag(
+            "slave_3", "status_led_on_time", 180, synced_at=ts, debounce=False
+        )
+
+        coord.device_config.store.set_tag(
+            "slave_8", "keypad_enabled", False, synced_at=ts, debounce=False
+        )
+
+        # UnitSettingsPayload: M-WRG-II serializes mode_led_on_time & status_led_on_time with unit == "s" (never "m³/h"),
+        # and keypad_enabled as a boolean switch.
+        living_settings = build_unit_settings_response(
+            hass, unit="slave_2", language="en", is_admin=True
+        )
+        assert living_settings["device_settings_total_count"] == 33
+        assert living_settings["device_switches"]["keypad_enabled"]["value"] is True
+        mode_led = living_settings["device_settings"]["mode_led_on_time"]
+        status_led = living_settings["device_settings"]["status_led_on_time"]
+        assert mode_led["unit"] == "s"
+        assert mode_led["min_value"] == 0
+        assert mode_led["max_value"] == 180
+        assert mode_led["step"] == 1
+        assert mode_led["value"] == 10
+        assert status_led["unit"] == "s"
+        assert status_led["min_value"] == 0
+        assert status_led["max_value"] == 180
+        assert status_led["value"] == 10
+
+        # UnitSettingsPayload: M-WRG-S exposes keypad_enabled switch and omits M-WRG-II LED tags.
+        bath_settings = build_unit_settings_response(
+            hass, unit="slave_8", language="en", is_admin=True
+        )
+        assert bath_settings["device_settings_total_count"] == 21
+        assert bath_settings["device_switches"]["keypad_enabled"]["value"] is False
+        assert "mode_led_on_time" not in bath_settings["device_settings"]
+        assert "status_led_on_time" not in bath_settings["device_settings"]
+
+        # DeviceConfigHubPayload: reports exact 33-tag catalog counts per profile and keeps
+        # majority-diff signatures scoped strictly to displayed columns (ignoring 19/122/132).
+        hub = build_device_config_hub_response(hass, language="en", is_admin=True)
+        counts_by_profile = {u["profile"]: u["total_tag_count"] for u in hub["units"]}
+        assert counts_by_profile == {
+            "ii_fc_voc": 33,
+            "ii_fc": 29,
+            "ii_f": 29,
+            "ii_plain": 26,
+            "s_fc": 24,
+            "s_f": 24,
+            "s_plain": 21,
+        }
+        living_row = _by_key(hub["units"], "slave_2")
+        bedroom_row = _by_key(hub["units"], "slave_3")
+        assert living_row["differs_from_majority"] is False
+        assert living_row["differing_columns"] == []
+        assert bedroom_row["differs_from_majority"] is False
+        assert bedroom_row["differing_columns"] == []

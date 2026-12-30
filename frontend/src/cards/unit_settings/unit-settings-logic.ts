@@ -140,6 +140,8 @@ export const KEYPAD_PRESET_KEYS: readonly string[] = [
   "keypad_high_airflow",
 ];
 
+export const KEYPAD_SWITCH_KEYS: readonly string[] = ["keypad_enabled"];
+
 export const INTENSIVE_KEYS: readonly string[] = ["intensive_airflow", "intensive_duration"];
 
 export const KEYPAD_KEY4_KEYS: readonly string[] = [
@@ -186,6 +188,8 @@ export const STANDBY_SWITCH_KEYS: readonly string[] = [
   "standby_close_flaps",
   "filter_buzzer_enabled",
 ];
+
+export const STANDBY_LED_KEYS: readonly string[] = ["mode_led_on_time", "status_led_on_time"];
 
 export const VOC_NUMBER_KEYS: readonly string[] = [
   "two_sensor_voc_threshold",
@@ -347,6 +351,11 @@ export function hasAnyDeviceKey(
   );
 }
 
+/** Return true when the unit payload includes M-WRG-II LED duration settings. */
+export function hasLedSettings(payload: Readonly<UnitSettingsPayload>): boolean {
+  return hasAnyDeviceKey(payload, STANDBY_LED_KEYS);
+}
+
 /** Return true when the unit payload includes any 2-Sensor VOC fields. */
 export function hasVocSettings(payload: Readonly<UnitSettingsPayload>): boolean {
   return (
@@ -360,7 +369,14 @@ export function visibleSectionIds(
   payload: Readonly<UnitSettingsPayload>,
 ): readonly UnitSettingsSectionId[] {
   const out: UnitSettingsSectionId[] = [];
-  if (hasAnyDeviceKey(payload, [...KEYPAD_PRESET_KEYS, ...INTENSIVE_KEYS, ...KEYPAD_KEY4_KEYS])) {
+  if (
+    hasAnyDeviceKey(payload, [
+      ...KEYPAD_PRESET_KEYS,
+      ...INTENSIVE_KEYS,
+      ...KEYPAD_KEY4_KEYS,
+      ...KEYPAD_SWITCH_KEYS,
+    ])
+  ) {
     out.push("keypad");
   }
   if (
@@ -371,7 +387,9 @@ export function visibleSectionIds(
   if (hasAnyDeviceKey(payload, [...CROSS_AIR_SUPPLY_KEYS, ...CROSS_AIR_EXTRACT_KEYS])) {
     out.push("cross_air");
   }
-  if (hasAnyDeviceKey(payload, [...STANDBY_NUMBER_KEYS, ...STANDBY_SWITCH_KEYS])) {
+  if (
+    hasAnyDeviceKey(payload, [...STANDBY_NUMBER_KEYS, ...STANDBY_SWITCH_KEYS, ...STANDBY_LED_KEYS])
+  ) {
     out.push("standby");
   }
   if (
@@ -399,13 +417,18 @@ export function sectionSettingKeys(
 
   switch (sectionId) {
     case "keypad":
-      return filterExisting([...KEYPAD_PRESET_KEYS, ...INTENSIVE_KEYS, ...KEYPAD_KEY4_KEYS]);
+      return filterExisting([
+        ...KEYPAD_PRESET_KEYS,
+        ...INTENSIVE_KEYS,
+        ...KEYPAD_KEY4_KEYS,
+        ...KEYPAD_SWITCH_KEYS,
+      ]);
     case "programs":
       return filterExisting([...INTERVAL_KEYS, ...TEMPERATURE_PROGRAM_KEYS, ...NIGHT_PROGRAM_KEYS]);
     case "cross_air":
       return filterExisting([...CROSS_AIR_SUPPLY_KEYS, ...CROSS_AIR_EXTRACT_KEYS]);
     case "standby":
-      return filterExisting([...STANDBY_NUMBER_KEYS, ...STANDBY_SWITCH_KEYS]);
+      return filterExisting([...STANDBY_NUMBER_KEYS, ...STANDBY_SWITCH_KEYS, ...STANDBY_LED_KEYS]);
     case "sensors": {
       const keys: string[] = [];
       for (const f of payload.humidity_settings) keys.push(f.key);
@@ -427,7 +450,9 @@ export function availableCopyGroupOptions(
 ): readonly CopyGroupOption[] {
   const options: CopyGroupOption[] = [];
   const keypadGroups: DeviceSettingGroupName[] = [];
-  if (hasAnyDeviceKey(payload, [...KEYPAD_PRESET_KEYS, ...KEYPAD_KEY4_KEYS])) {
+  if (
+    hasAnyDeviceKey(payload, [...KEYPAD_PRESET_KEYS, ...KEYPAD_KEY4_KEYS, ...KEYPAD_SWITCH_KEYS])
+  ) {
     keypadGroups.push("keypad");
   }
   if (hasAnyDeviceKey(payload, INTENSIVE_KEYS)) {
@@ -448,7 +473,9 @@ export function availableCopyGroupOptions(
   if (hasAnyDeviceKey(payload, [...CROSS_AIR_SUPPLY_KEYS, ...CROSS_AIR_EXTRACT_KEYS])) {
     options.push({ id: "cross_air", backendGroups: ["cross_air"] });
   }
-  if (hasAnyDeviceKey(payload, [...STANDBY_NUMBER_KEYS, ...STANDBY_SWITCH_KEYS])) {
+  if (
+    hasAnyDeviceKey(payload, [...STANDBY_NUMBER_KEYS, ...STANDBY_SWITCH_KEYS, ...STANDBY_LED_KEYS])
+  ) {
     options.push({ id: "standby", backendGroups: ["standby"] });
   }
   if (hasVocSettings(payload)) {

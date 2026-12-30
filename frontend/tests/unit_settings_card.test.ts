@@ -39,8 +39,8 @@ function makeFullProfilePayload(overrides: Partial<UnitSettingsPayload> = {}): U
   return sampleSettings({
     profile: "ii_fc_voc",
     profile_label: "M-WRG-II (-FC VOC)",
-    device_settings_synced_count: 20,
-    device_settings_total_count: 20,
+    device_settings_synced_count: 33,
+    device_settings_total_count: 33,
     copy_targets: [
       makeUnitTarget({ key: "slave_3", name: "Bedroom", available: true }),
       makeUnitTarget({ key: "slave_4", name: "Office", available: true }),
@@ -263,6 +263,24 @@ function makeFullProfilePayload(overrides: Partial<UnitSettingsPayload> = {}): U
         step: 1,
         unit: "m³/h",
       }),
+      mode_led_on_time: makeSettingField({
+        key: "mode_led_on_time",
+        entity_id: "number.living_mode_led_on_time",
+        value: 10,
+        min_value: 0,
+        max_value: 180,
+        step: 1,
+        unit: "s",
+      }),
+      status_led_on_time: makeSettingField({
+        key: "status_led_on_time",
+        entity_id: "number.living_status_led_on_time",
+        value: 10,
+        min_value: 0,
+        max_value: 180,
+        step: 1,
+        unit: "s",
+      }),
       two_sensor_voc_threshold: makeSettingField({
         key: "two_sensor_voc_threshold",
         entity_id: "number.living_voc_thresh",
@@ -292,6 +310,11 @@ function makeFullProfilePayload(overrides: Partial<UnitSettingsPayload> = {}): U
       }),
     },
     device_switches: {
+      keypad_enabled: makeSwitchSettingField({
+        key: "keypad_enabled",
+        entity_id: "switch.living_keypad_enabled",
+        value: true,
+      }),
       standby_close_flaps: makeSwitchSettingField({
         key: "standby_close_flaps",
         entity_id: "switch.living_flaps",
@@ -404,7 +427,7 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
     expect(toggleAllBtn.textContent?.trim()).toBe("Collapse all");
     expect(el.shadowRoot?.querySelectorAll(".us-disclosure-body")).toHaveLength(6);
     expect(el.shadowRoot?.querySelectorAll("mv-airflow-slider").length).toBeGreaterThanOrEqual(15);
-    expect(el.shadowRoot?.querySelectorAll('button[role="switch"]')).toHaveLength(3);
+    expect(el.shadowRoot?.querySelectorAll('button[role="switch"]')).toHaveLength(4);
     expect(el.shadowRoot?.querySelector(".us-temp-window")?.getAttribute("dir")).toBe("ltr");
     expect(el.shadowRoot?.querySelectorAll("svg.us-curve-svg")).toHaveLength(2);
     expect(el.shadowRoot?.textContent).not.toMatch(
@@ -949,5 +972,147 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
     getSectionBtn(el2, "standby").click();
     await el2.updateComplete;
     expect(el2.shadowRoot?.querySelector('button[role="switch"]')).not.toBeNull();
+  });
+
+  it("renders M-WRG-II LED steppers, dynamic Standby titles (section & copy panel), M-WRG-S gating, and calm keypad-locked summary", async () => {
+    // 1) M-WRG-II (EN): dynamic "Standby, acoustics & LEDs" in section + Copy panel, LED steppers with quick chips & non-breaking "s".
+    const iiEn = makeFullProfilePayload({ language: "en" });
+    const elIiEn = mountSettingsCard(
+      { unit: "slave_2", language: "en" },
+      makeMockHass({ callWS: async () => iiEn }),
+    );
+    await vi.waitFor(() => {
+      expect(elIiEn.shadowRoot?.querySelectorAll(".us-disclosure-btn")).toHaveLength(6);
+    });
+
+    // Keypad enabled === true keeps collapsed summary calm (no "Keypad locked").
+    const keypadSubEn = getSectionBtn(elIiEn, "keypad").querySelector(".us-disclosure-sub")!;
+    expect(keypadSubEn.textContent).not.toContain("Keypad locked");
+
+    // Standby section title switches to "Standby, acoustics & LEDs" on M-WRG-II.
+    expect(
+      getSectionBtn(elIiEn, "standby").querySelector(".us-disclosure-title")?.textContent?.trim(),
+    ).toBe("Standby, acoustics & LEDs");
+
+    // Copy panel standby group chip also uses "Standby, acoustics & LEDs".
+    requireEl<HTMLButtonElement>(elIiEn, '[data-action="copy"]').click();
+    await elIiEn.updateComplete;
+    expect(requireEl(elIiEn, '[data-copy-group="standby"]').textContent?.trim()).toBe(
+      "Standby, acoustics & LEDs",
+    );
+
+    // Expand Standby -> renders Status LEDs subgroup with both steppers, quickChips [0, 10, 30, 180], and "0–180\u00a0s".
+    getSectionBtn(elIiEn, "standby").click();
+    await elIiEn.updateComplete;
+    const modeLedField = requireEl(elIiEn, '[data-field-key="mode_led_on_time"]');
+    const statusLedField = requireEl(elIiEn, '[data-field-key="status_led_on_time"]');
+    expect(modeLedField.querySelector("input.us-num-input")).not.toBeNull();
+    expect(modeLedField.querySelector("mv-airflow-slider")).toBeNull();
+    expect(
+      Array.from(modeLedField.querySelectorAll(".us-quick-chip")).map((c) => c.textContent?.trim()),
+    ).toEqual(["0", "10", "30", "180"]);
+    expect(
+      Array.from(statusLedField.querySelectorAll(".us-quick-chip")).map((c) =>
+        c.textContent?.trim(),
+      ),
+    ).toEqual(["0", "10", "30", "180"]);
+    expect(modeLedField.querySelector(".us-field-foot")?.textContent).toContain("0–180\u00a0s");
+    expect(statusLedField.querySelector(".us-num-unit")?.textContent?.trim()).toBe("s");
+
+    // Expand Keypad -> toggle keypad_enabled to false -> collapsed summary immediately appends "· Keypad locked".
+    getSectionBtn(elIiEn, "keypad").click();
+    await elIiEn.updateComplete;
+    const keypadSwitchEn = requireEl<HTMLButtonElement>(
+      elIiEn,
+      '[data-field-key="keypad_enabled"] button[role="switch"]',
+    );
+    expect(keypadSwitchEn.getAttribute("aria-checked")).toBe("true");
+    keypadSwitchEn.click();
+    await elIiEn.updateComplete;
+    expect(keypadSwitchEn.getAttribute("aria-checked")).toBe("false");
+    expect(keypadSubEn.textContent).toContain("· Keypad locked");
+    elIiEn.remove();
+
+    // 2) M-WRG-II (DE): keeps "Tastenfeld & Intensiv", switches Standby to "Standby, Akustik & LEDs", and appends "· Tasten gesperrt" when locked.
+    const iiDe = makeFullProfilePayload({ language: "de" });
+    iiDe.device_switches.keypad_enabled = makeSwitchSettingField({
+      key: "keypad_enabled",
+      entity_id: "switch.living_keypad_enabled",
+      value: false,
+    });
+    const elIiDe = mountSettingsCard(
+      { unit: "slave_2", language: "de" },
+      makeMockHass({ callWS: async () => iiDe }),
+    );
+    await vi.waitFor(() => {
+      expect(elIiDe.shadowRoot?.querySelectorAll(".us-disclosure-btn")).toHaveLength(6);
+    });
+    expect(
+      getSectionBtn(elIiDe, "keypad").querySelector(".us-disclosure-title")?.textContent?.trim(),
+    ).toBe("Tastenfeld & Intensiv");
+    expect(
+      getSectionBtn(elIiDe, "keypad").querySelector(".us-disclosure-sub")?.textContent,
+    ).toContain("· Tasten gesperrt");
+    expect(
+      getSectionBtn(elIiDe, "standby").querySelector(".us-disclosure-title")?.textContent?.trim(),
+    ).toBe("Standby, Akustik & LEDs");
+    getSectionBtn(elIiDe, "standby").click();
+    await elIiDe.updateComplete;
+    expect(
+      requireEl(elIiDe, '[data-field-key="mode_led_on_time"] .us-field-foot').textContent,
+    ).toContain("0–180\u00a0s");
+    elIiDe.remove();
+
+    // 3) M-WRG-S: renders keypad_enabled, keeps "Standby & acoustics" in section & Copy panel, and omits LED steppers.
+    const sPayload = sampleSettings({
+      language: "en",
+      profile: "s_plain",
+      profile_label: "M-WRG-S",
+      max_airflow: 97,
+      supports_humidity_control: false,
+      supports_co2_control: false,
+      humidity_settings: [],
+      co2_settings: [],
+      device_settings_synced_count: 21,
+      device_settings_total_count: 21,
+      device_switches: {
+        keypad_enabled: makeSwitchSettingField({
+          key: "keypad_enabled",
+          entity_id: "switch.bath_keypad_enabled",
+          value: true,
+        }),
+        standby_close_flaps: makeSwitchSettingField({
+          key: "standby_close_flaps",
+          entity_id: "switch.bath_flaps",
+          value: true,
+        }),
+        filter_buzzer_enabled: makeSwitchSettingField({
+          key: "filter_buzzer_enabled",
+          entity_id: "switch.bath_buzzer",
+          value: true,
+        }),
+      },
+    });
+    const elS = mountSettingsCard(
+      { unit: "slave_4", language: "en" },
+      makeMockHass({ callWS: async () => sPayload }),
+    );
+    await vi.waitFor(() => {
+      expect(elS.shadowRoot?.querySelectorAll(".us-disclosure-btn")).toHaveLength(2);
+    });
+    expect(
+      getSectionBtn(elS, "standby").querySelector(".us-disclosure-title")?.textContent?.trim(),
+    ).toBe("Standby & acoustics");
+    requireEl<HTMLButtonElement>(elS, '[data-action="copy"]').click();
+    await elS.updateComplete;
+    expect(requireEl(elS, '[data-copy-group="standby"]').textContent?.trim()).toBe(
+      "Standby & acoustics",
+    );
+    getSectionBtn(elS, "keypad").click();
+    getSectionBtn(elS, "standby").click();
+    await elS.updateComplete;
+    expect(elS.shadowRoot?.querySelector('[data-field-key="keypad_enabled"]')).not.toBeNull();
+    expect(elS.shadowRoot?.querySelector('[data-field-key="mode_led_on_time"]')).toBeNull();
+    expect(elS.shadowRoot?.querySelector('[data-field-key="status_led_on_time"]')).toBeNull();
   });
 });

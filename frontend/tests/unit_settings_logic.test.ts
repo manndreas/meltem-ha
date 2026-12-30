@@ -13,14 +13,17 @@ import {
   effectiveSwitchValue,
   findField,
   findSwitchField,
+  hasLedSettings,
   hasVocSettings,
   isCurveModeActive,
   isDecimalSettingField,
   isSettingFieldWritable,
   isSwitchFieldWritable,
+  KEYPAD_SWITCH_KEYS,
   normalizeSettingInput,
   parseLocalizedNumber,
   percentToApproxAirflow,
+  STANDBY_LED_KEYS,
   sectionSettingKeys,
   stepSettingValue,
   TEMPERATURE_MAX_KEY,
@@ -716,5 +719,100 @@ describe("unit settings pure logic", () => {
     expect(invertedLevels.loPct).toBe(70);
     expect(invertedLevels.hiPct).toBe(70);
     expect(invertedLevels.yMin).toBe(invertedLevels.yMax);
+  });
+
+  it("wires keypad lock and M-WRG-II LED on-time tags into visibility, section keys, copy groups, validation, and writes", () => {
+    expect(KEYPAD_SWITCH_KEYS).toEqual(["keypad_enabled"]);
+    expect(STANDBY_LED_KEYS).toEqual(["mode_led_on_time", "status_led_on_time"]);
+
+    const iiPayload = sampleSettings({
+      profile: "ii_plain",
+      supports_humidity_control: false,
+      supports_co2_control: false,
+      humidity_settings: [],
+      co2_settings: [],
+      device_settings: {
+        mode_led_on_time: makeSettingField({
+          key: "mode_led_on_time",
+          entity_id: "number.living_mode_led_on_time",
+          value: 10,
+          min_value: 0,
+          max_value: 180,
+          step: 1,
+          unit: "s",
+        }),
+        status_led_on_time: makeSettingField({
+          key: "status_led_on_time",
+          entity_id: "number.living_status_led_on_time",
+          value: 10,
+          min_value: 0,
+          max_value: 180,
+          step: 1,
+          unit: "s",
+        }),
+      },
+      device_switches: {
+        keypad_enabled: makeSwitchSettingField({
+          key: "keypad_enabled",
+          entity_id: "switch.living_keypad_enabled",
+          value: true,
+        }),
+      },
+    });
+
+    expect(hasLedSettings(iiPayload)).toBe(true);
+    expect(visibleSectionIds(iiPayload)).toEqual(["keypad", "standby"]);
+    expect(sectionSettingKeys(iiPayload, "keypad")).toEqual(["keypad_enabled"]);
+    expect(sectionSettingKeys(iiPayload, "standby")).toEqual([
+      "mode_led_on_time",
+      "status_led_on_time",
+    ]);
+    expect(availableCopyGroupOptions(iiPayload)).toEqual([
+      { id: "keypad", backendGroups: ["keypad"] },
+      { id: "standby", backendGroups: ["standby"] },
+    ]);
+
+    // Validation enforces 0..180 s bounds on dirty LED fields.
+    expect(validateSettingDrafts(iiPayload, { mode_led_on_time: 181 })).toEqual([
+      { kind: "out_of_range", fieldKey: "mode_led_on_time", min: 0, max: 180, unit: "s" },
+    ]);
+    expect(
+      validateSettingDrafts(iiPayload, {
+        keypad_enabled: false,
+        mode_led_on_time: 30,
+        status_led_on_time: 0,
+      }),
+    ).toEqual([]);
+
+    const writes = buildOrderedSettingWrites(iiPayload, {
+      keypad_enabled: false,
+      mode_led_on_time: 30,
+      status_led_on_time: 180,
+    });
+    expect(buildSettingsBatchPayload(writes)).toEqual({
+      mode_led_on_time: 30,
+      status_led_on_time: 180,
+      keypad_enabled: false,
+    });
+
+    // M-WRG-S payload omits LED keys (hasLedSettings === false) while keeping keypad_enabled.
+    const sPayload = sampleSettings({
+      profile: "s_plain",
+      supports_humidity_control: false,
+      supports_co2_control: false,
+      humidity_settings: [],
+      co2_settings: [],
+      device_settings: {},
+      device_switches: {
+        keypad_enabled: makeSwitchSettingField({
+          key: "keypad_enabled",
+          entity_id: "switch.bath_keypad_enabled",
+          value: true,
+        }),
+      },
+    });
+    expect(hasLedSettings(sPayload)).toBe(false);
+    expect(visibleSectionIds(sPayload)).toEqual(["keypad"]);
+    expect(sectionSettingKeys(sPayload, "standby")).toEqual([]);
   });
 });

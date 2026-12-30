@@ -1170,4 +1170,104 @@ describe("MeltemUnitSettingsCard editing, WS batch save, refresh, copy & sibling
     });
     await el.updateComplete;
   });
+
+  it("edits, validates (0–180 s), and saves keypad_enabled, mode_led_on_time, and status_led_on_time", async () => {
+    const wsCalls: Array<Record<string, unknown>> = [];
+    const payload = makeRichSettings({
+      language: "de",
+      device_settings: {
+        ...makeRichSettings().device_settings,
+        mode_led_on_time: makeSettingField({
+          key: "mode_led_on_time",
+          entity_id: "number.living_mode_led_on_time",
+          value: 10,
+          min_value: 0,
+          max_value: 180,
+          step: 1,
+          unit: "s",
+        }),
+        status_led_on_time: makeSettingField({
+          key: "status_led_on_time",
+          entity_id: "number.living_status_led_on_time",
+          value: 10,
+          min_value: 0,
+          max_value: 180,
+          step: 1,
+          unit: "s",
+        }),
+      },
+      device_switches: {
+        ...makeRichSettings().device_switches,
+        keypad_enabled: makeSwitchSettingField({
+          key: "keypad_enabled",
+          entity_id: "switch.living_keypad_enabled",
+          value: true,
+        }),
+      },
+    });
+
+    const callWS = mockCallWS(async (msg) => {
+      wsCalls.push(msg);
+      if (msg.type === WS_COMMANDS.setUnitSettings) {
+        return { unit_key: "slave_2", applied: msg.settings };
+      }
+      return payload;
+    });
+    const { hass } = makeSubHass(payload, { callWS });
+    const el = mountSettingsCard({ unit: "slave_2", language: "de" }, hass);
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelectorAll(".us-disclosure-btn")).toHaveLength(4);
+    });
+
+    // Toggle keypad_enabled off.
+    getSectionBtn(el, "keypad").click();
+    await el.updateComplete;
+    requireEl<HTMLButtonElement>(
+      el,
+      '[data-field-key="keypad_enabled"] button[role="switch"]',
+    ).click();
+    await el.updateComplete;
+
+    // Expand Standby: test out-of-range German validation for seconds, then pick valid chips.
+    getSectionBtn(el, "standby").click();
+    await el.updateComplete;
+    const modeInput = requireEl<HTMLInputElement>(
+      el,
+      '[data-field-key="mode_led_on_time"] input.us-num-input',
+    );
+    await commitInput(el, modeInput, "200");
+    expect(getValidationAlert(el).textContent).toContain("180\u00a0s");
+    expect(getSaveBtn(el).disabled).toBe(true);
+
+    // Click quick chip 30 on mode_led_on_time and 180 on status_led_on_time.
+    const modeChip30 = Array.from(
+      requireEl(el, '[data-field-key="mode_led_on_time"]').querySelectorAll<HTMLButtonElement>(
+        ".us-quick-chip",
+      ),
+    ).find((b) => b.textContent?.trim() === "30");
+    const statusChip180 = Array.from(
+      requireEl(el, '[data-field-key="status_led_on_time"]').querySelectorAll<HTMLButtonElement>(
+        ".us-quick-chip",
+      ),
+    ).find((b) => b.textContent?.trim() === "180");
+    modeChip30?.click();
+    statusChip180?.click();
+    await el.updateComplete;
+
+    expect(getSaveBtn(el).disabled).toBe(false);
+    getSaveBtn(el).click();
+    await vi.waitFor(() => {
+      expect(wsCalls.some((c) => c.type === WS_COMMANDS.setUnitSettings)).toBe(true);
+    });
+    const setCall = wsCalls.find((c) => c.type === WS_COMMANDS.setUnitSettings);
+    expect(setCall).toMatchObject({
+      type: WS_COMMANDS.setUnitSettings,
+      unit: "slave_2",
+      settings: {
+        mode_led_on_time: 30,
+        status_led_on_time: 180,
+        keypad_enabled: false,
+      },
+    });
+  });
 });

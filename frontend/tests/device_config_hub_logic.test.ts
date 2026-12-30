@@ -36,8 +36,8 @@ describe("device-config-hub-logic pure helpers", () => {
       schedule_count: 4,
       standby_close_flaps: true,
       filter_buzzer_enabled: false,
-      synced_tag_count: 26,
-      total_tag_count: 26,
+      synced_tag_count: 29,
+      total_tag_count: 29,
     });
 
     expect(formatPresetsCell(syncedUnit, "en")).toEqual({
@@ -140,14 +140,14 @@ describe("device-config-hub-logic pure helpers", () => {
     ).toEqual({ text: "—", synced: false });
 
     expect(formatSyncStatusCell(syncedUnit, "en")).toEqual({
-      text: "26/26",
+      text: "29/29",
       isComplete: true,
       isOffline: false,
     });
     expect(
-      formatSyncStatusCell({ synced_tag_count: 14, total_tag_count: 26, available: true }, "en"),
+      formatSyncStatusCell({ synced_tag_count: 14, total_tag_count: 29, available: true }, "en"),
     ).toEqual({
-      text: "14/26",
+      text: "14/29",
       isComplete: false,
       isOffline: false,
     });
@@ -159,7 +159,7 @@ describe("device-config-hub-logic pure helpers", () => {
       isOffline: false,
     });
     expect(
-      formatSyncStatusCell({ synced_tag_count: 26, total_tag_count: 26, available: false }, "de"),
+      formatSyncStatusCell({ synced_tag_count: 29, total_tag_count: 29, available: false }, "de"),
     ).toEqual({
       text: "Nicht verfügbar",
       isComplete: false,

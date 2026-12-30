@@ -1272,6 +1272,8 @@ export function makeBrowserDeviceConfigHubPayload(
         profile_label: "M-WRG-S",
         schedule_count: 0,
         time_program_active: false,
+        synced_tag_count: 21,
+        total_tag_count: 21,
         differs_from_majority: true,
         differing_columns: ["schedule"],
       }),
