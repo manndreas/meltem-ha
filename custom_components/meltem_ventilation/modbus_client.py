@@ -84,6 +84,12 @@ from .models import (
     UnitProbeResult,
 )
 
+__all__ = [
+    "PROFILE_SENSORS",
+    "MeltemModbusClient",
+    "placeholder_sensors",
+]
+
 _LOGGER = logging.getLogger(__name__)
 
 _OPTIONAL_READ_BACKOFF_START_SECONDS: Final = 30.0

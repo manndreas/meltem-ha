@@ -87,6 +87,10 @@ from .ventilation_concept import (
     validate_ventilation_concept_config,
 )
 
+__all__ = [
+    "MeltemVentilationOptionsFlow",
+]
+
 _LOGGER = logging.getLogger(__name__)
 
 _SECTION_PLANNER_OVERRIDES = "planner_overrides"

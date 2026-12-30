@@ -26,6 +26,19 @@ from .entity import MeltemEntity, MeltemGatewayEntity, room_has_entity
 from .environment import room_heat_loss_power, room_heat_recovery_power
 from .models import RoomConfig, RoomState
 
+__all__ = [
+    "GATEWAY_HEAT_LOSS_ENERGY_DESCRIPTION",
+    "GATEWAY_HEAT_RECOVERY_ENERGY_DESCRIPTION",
+    "GATEWAY_THERMAL_ENERGY_DESCRIPTIONS",
+    "HEAT_LOSS_ENERGY_DESCRIPTION",
+    "HEAT_RECOVERY_ENERGY_DESCRIPTION",
+    "HEAT_RECOVERY_ENERGY_MAX_GAP_SECONDS",
+    "THERMAL_ENERGY_DESCRIPTIONS",
+    "MeltemGatewayHeatRecoveryEnergySensor",
+    "MeltemHeatRecoveryEnergySensor",
+    "MeltemThermalEnergySensorDescription",
+]
+
 # Skip integrating energy across outages or long pauses.
 HEAT_RECOVERY_ENERGY_MAX_GAP_SECONDS: Final = TEMPERATURE_REFRESH_SECONDS * 3
 _WATT_SECONDS_PER_KWH: Final = 3_600_000.0

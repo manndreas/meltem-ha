@@ -16,6 +16,11 @@ from .diagnostics import connection_secrets, redact_error
 from .models import RoomConfig
 from .units import loaded_coordinator
 
+__all__ = [
+    "async_register",
+    "system_health_info",
+]
+
 
 @dataclass(frozen=True, slots=True)
 class _LoadedEntry:

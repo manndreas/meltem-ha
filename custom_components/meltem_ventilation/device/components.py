@@ -55,6 +55,26 @@ from ..const import (
     REGISTER_VOC_SUPPLY_AIR,
 )
 
+__all__ = [
+    "AirQuality",
+    "Airflow",
+    "Command",
+    "ControlSettings",
+    "ExtractAirQuality",
+    "GatewayMac",
+    "GatewayRfStatisticsBlock",
+    "ModeBlock",
+    "ModeStatus",
+    "Register",
+    "RfStatus",
+    "SignedRegister",
+    "Status",
+    "SupplyTemperature",
+    "Temperatures",
+    "Uint32Register",
+    "WritableRegister",
+]
+
 # The gateway sends 32-bit values low word first.
 _float32 = partial(float32, word_order="little")
 _uint32 = partial(uint32, word_order="little")

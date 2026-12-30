@@ -12,7 +12,6 @@ from homeassistant.util import dt as dt_util
 
 from ..coercion import is_finite_number, opt_finite_round, opt_int_or_none, opt_str
 from ..const import (
-    LEVEL_SOURCE_PENDING,
     PRESET_MODE_INACTIVE,
     PRESET_MODE_OPTIONS,
     profile_label,
@@ -40,6 +39,7 @@ from ._widget_common import (
     entry_secret,
     float_opt,
     latest_write_status,
+    level_source_wire,
     optional_house_thermal_power,
     optional_room_thermal_power,
     resolve_entry_entity_index,
@@ -69,6 +69,12 @@ from .schemas import (
 
 if TYPE_CHECKING:
     from ..coordinator import MeltemDataUpdateCoordinator
+
+__all__ = [
+    "build_cross_ventilation_response",
+    "build_house_overview_response",
+    "build_room_overview_response",
+]
 
 _HOUSE_GATEWAY_ENTITY_KEYS: Final[tuple[str, ...]] = (
     "gateway_connectivity",
@@ -138,7 +144,7 @@ _CROSS_VENT_UNIT_ENTITY_KEYS: Final[tuple[str, ...]] = (
 )
 
 _ACTIVE_PRESET_OPTIONS: Final[tuple[str, ...]] = tuple(
-    opt for opt in PRESET_MODE_OPTIONS if opt != PRESET_MODE_INACTIVE
+    str(opt) for opt in PRESET_MODE_OPTIONS if opt != PRESET_MODE_INACTIVE
 )
 
 _ALERT_SEVERITY_RANK: Final[Mapping[AlertSeverity, int]] = MappingProxyType(
@@ -223,7 +229,7 @@ def _room_control_snapshot(
     """Resolve live flows, operating mode, write status, and sensor target for one room."""
 
     available = coordinator.last_update_success and coordinator.room_available(room.key)
-    level_source: LevelSourceKind | None = coordinator.level_source(room.key) if available else None
+    level_source = level_source_wire(coordinator.level_source(room.key)) if available else None
     supply, extract = unit_live_flows(coordinator, room.key, available)
     operation_mode, preset_mode, intensive_active = resolved_live_mode(
         coordinator,
@@ -499,7 +505,7 @@ def build_house_overview_response(
             extract_total += ctrl.extract
         else:
             unknown_units.append(display_name)
-        if ctrl.level_source == LEVEL_SOURCE_PENDING or ctrl.write_status == "pending":
+        if ctrl.level_source == "pending" or ctrl.write_status == "pending":
             pending_unit_count += 1
         if ctrl.write_status in WRITE_ISSUE_STATUSES:
             write_issue_unit_count += 1
@@ -644,7 +650,7 @@ def build_room_overview_response(
     )
     status_ok = available and coordinator.read_group_available(room.key, "status")
     filter_ok = available and coordinator.read_group_available(room.key, "filter")
-    level_source: LevelSourceKind | None = coordinator.level_source(room.key) if available else None
+    level_source = level_source_wire(coordinator.level_source(room.key)) if available else None
     flow_ctrl_fresh = available and coordinator.read_group_fresh(room.key, "flow_control")
     operation_mode, preset_mode, intensive_active = resolved_live_mode(
         coordinator,

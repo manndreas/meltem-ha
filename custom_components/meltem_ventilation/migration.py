@@ -34,6 +34,13 @@ from .identifiers import legacy_room_entity_unique_id, room_entity_unique_id, ro
 from .models import MeltemIntegrationConfigEntry
 from .units import unit_subentry
 
+__all__ = [
+    "CONFIG_ENTRY_MINOR_VERSION",
+    "CONFIG_ENTRY_VERSION",
+    "RENAMED_ENTITY_KEYS",
+    "async_migrate_entry",
+]
+
 CONFIG_ENTRY_VERSION: Final = 2
 CONFIG_ENTRY_MINOR_VERSION: Final = 2
 

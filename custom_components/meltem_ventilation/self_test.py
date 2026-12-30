@@ -28,6 +28,27 @@ from .models import MeltemIntegrationConfigEntry, RoomConfig, RoomState
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
+__all__ = [
+    "SELF_TEST_INITIAL_SETTLE_SECONDS",
+    "SELF_TEST_PASS_TOLERANCE_M3H",
+    "SELF_TEST_POLL_INTERVAL_SECONDS",
+    "SELF_TEST_RESTORE_TIMEOUT_SECONDS",
+    "SELF_TEST_STEPS",
+    "SELF_TEST_STEP_TIMEOUT_SECONDS",
+    "SELF_TEST_WARN_TOLERANCE_M3H",
+    "SelfTestAbortReason",
+    "SelfTestCoordinator",
+    "SelfTestRunStatus",
+    "SelfTestRunner",
+    "SelfTestSkipReason",
+    "SelfTestSnapshot",
+    "SelfTestStepKey",
+    "SelfTestStepResult",
+    "SelfTestStepVerdict",
+    "SelfTestUnitReport",
+    "SelfTestUnitVerdict",
+]
+
 _LOGGER = logging.getLogger(__name__)
 
 type SelfTestStepKey = Literal["low", "medium", "high"]

@@ -51,7 +51,16 @@
     "unknown_error": "Unknown error"
   },
   "format": {
-    "percent": "{value}%"
+    "percent": "{value}%",
+    "decimal_sep": ".",
+    "thousands_sep": ",",
+    "percent_space": "",
+    "unit_h": "h",
+    "unit_min": "min",
+    "unit_d": "d",
+    "unit_s": "s",
+    "unit_min_per_day": "min/d",
+    "unit_s_per_day": "s/d"
   },
   "common_ui": {
     "retry": "Retry",

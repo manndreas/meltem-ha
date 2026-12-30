@@ -29,9 +29,21 @@ from .const import (
     FIXED_STOPBITS,
     FIXED_TIMEOUT,
     NETWORK_TIMEOUT,
+    ConnectionType,
 )
 
-type ConnectionType = Literal["serial", "rtu_over_tcp", "modbus_tcp"]
+__all__ = [
+    "CONNECTION_DATA_KEYS",
+    "ConnectionType",
+    "GatewayConnection",
+    "ModbusTcpGatewayConnection",
+    "NetworkGatewayConnection",
+    "RtuTcpGatewayConnection",
+    "SerialGatewayConnection",
+    "gateway_connection_from_data",
+    "gateway_connection_from_user_input",
+    "replace_connection_data",
+]
 
 # Keys managed by a gateway connection, including the split MBAP form key.
 CONNECTION_DATA_KEYS: Final[frozenset[str]] = frozenset(
@@ -96,7 +108,7 @@ class SerialGatewayConnection:
 
     port: str
 
-    connection_type: ClassVar[Literal["serial"]] = CONNECTION_SERIAL
+    connection_type: ClassVar[Literal[ConnectionType.SERIAL]] = CONNECTION_SERIAL
 
     def __post_init__(self) -> None:
         if not isinstance(self.port, str):
@@ -134,7 +146,7 @@ class NetworkGatewayConnection(ABC):
     host: str
     port: int
 
-    connection_type: ClassVar[Literal["rtu_over_tcp", "modbus_tcp"]]
+    connection_type: ClassVar[Literal[ConnectionType.RTU_OVER_TCP, ConnectionType.MODBUS_TCP]]
     _SCHEME: ClassVar[str]
 
     def __post_init__(self) -> None:
@@ -161,7 +173,7 @@ class NetworkGatewayConnection(ABC):
         # Both network types store their port under ``network_port``; only the
         # flow form splits it into two fields, so each keeps its own default.
         return {
-            CONF_CONNECTION_TYPE: self.connection_type,
+            CONF_CONNECTION_TYPE: self.connection_type.value,
             CONF_HOST: self.host,
             CONF_NETWORK_PORT: self.port,
         }
@@ -177,7 +189,7 @@ class RtuTcpGatewayConnection(NetworkGatewayConnection):
 
     port: int = DEFAULT_NETWORK_PORT
 
-    connection_type: ClassVar[Literal["rtu_over_tcp"]] = CONNECTION_RTU_OVER_TCP
+    connection_type: ClassVar[Literal[ConnectionType.RTU_OVER_TCP]] = CONNECTION_RTU_OVER_TCP
     _SCHEME: ClassVar[str] = "rtu-over-tcp"
 
     def modbus_params(self) -> ModbusSerialParams:
@@ -194,7 +206,7 @@ class ModbusTcpGatewayConnection(NetworkGatewayConnection):
 
     port: int = DEFAULT_MODBUS_TCP_PORT
 
-    connection_type: ClassVar[Literal["modbus_tcp"]] = CONNECTION_MODBUS_TCP
+    connection_type: ClassVar[Literal[ConnectionType.MODBUS_TCP]] = CONNECTION_MODBUS_TCP
     _SCHEME: ClassVar[str] = "modbus-tcp"
 
     def modbus_params(self) -> ModbusTcpParams:

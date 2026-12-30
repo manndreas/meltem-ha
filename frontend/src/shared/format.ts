@@ -5,6 +5,37 @@ import type { HomeAssistant } from "../types.ts";
 /** Canonical temperature display units supported by Meltem cards. */
 export type TemperatureUnit = "°C" | "°F" | "K";
 
+/**
+ * Safely read an own property from a plain dictionary without falling through
+ * to `Object.prototype` keys such as `"constructor"`, `"toString"`, or `"__proto__"`.
+ */
+export function ownGet<V>(
+  record: Readonly<Record<string, V>> | null | undefined,
+  key: string | null | undefined,
+): V | undefined {
+  if (!record || typeof key !== "string" || !Object.hasOwn(record, key)) {
+    return undefined;
+  }
+  return record[key];
+}
+
+/**
+ * Safely assign an own data property on a dictionary without invoking
+ * `Object.prototype.__proto__` setters when `key === "__proto__"`.
+ */
+export function ownSet<V>(record: Record<string, V>, key: string, value: V): void {
+  if (key === "__proto__") {
+    Object.defineProperty(record, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+    return;
+  }
+  record[key] = value;
+}
+
 const _MAX_INTL_CACHE = 64;
 const _MAX_FIXED_DECIMALS = 100;
 const _MAX_DATE_MS = 8_640_000_000_000_000;
@@ -197,7 +228,7 @@ export function resolveTemperatureUnit(
 ): TemperatureUnit {
   if (entityId) {
     const entityUnit = _parseTemperatureUnit(
-      hass?.states?.[entityId]?.attributes?.unit_of_measurement,
+      ownGet(hass?.states, entityId)?.attributes?.unit_of_measurement,
     );
     if (entityUnit) return entityUnit;
   }

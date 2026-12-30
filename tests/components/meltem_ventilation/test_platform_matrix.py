@@ -34,6 +34,7 @@ from custom_components.meltem_ventilation.const import (
     READ_GROUP_ENTITY_KEYS,
     WRITE_CONFIRMATION_TIMEOUT_SECONDS,
     WRITE_HEALTH_RETENTION_SECONDS,
+    WriteStatus,
 )
 from custom_components.meltem_ventilation.coordinator import (
     ROOM_UNAVAILABLE_AFTER_FAILURES,
@@ -908,7 +909,7 @@ async def test_read_health_updates_without_reads_and_stops_after_unload(
         coordinator.write_confirmations.record_pending("unit_1", "operation_mode", "manual")
         if scenario == "write_retention":
             coordinator.write_confirmations.set_status(
-                "unit_1", "operation_mode", "failed", error="write failed"
+                "unit_1", "operation_mode", WriteStatus.FAILED, error="write failed"
             )
     coordinator.async_set_updated_data({"unit_1": state})
     await hass.async_block_till_done()

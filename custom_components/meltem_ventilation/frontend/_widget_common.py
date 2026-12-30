@@ -37,6 +37,8 @@ from ..const import (
     PRESET_MODE_INACTIVE,
     PRESET_MODE_INTENSIVE,
     VOC_PROFILES,
+    LevelSource,
+    WriteStatus,
 )
 from ..diagnostics import SecretTarget, connection_secrets, redact_error
 from ..environment import (
@@ -81,6 +83,39 @@ from .schemas import (
 
 if TYPE_CHECKING:
     from ..coordinator import MeltemDataUpdateCoordinator
+
+_LEVEL_SOURCE_WIRE: Final[Mapping[LevelSource, LevelSourceKind]] = MappingProxyType(
+    {
+        LevelSource.PENDING: "pending",
+        LevelSource.TARGET: "target",
+        LevelSource.MEASURED: "measured",
+    }
+)
+
+_WRITE_STATUS_WIRE: Final[Mapping[WriteStatus, WriteStatusKind]] = MappingProxyType(
+    {
+        WriteStatus.PENDING: "pending",
+        WriteStatus.CONFIRMED: "confirmed",
+        WriteStatus.MISMATCH: "mismatch",
+        WriteStatus.UNCONFIRMED: "unconfirmed",
+        WriteStatus.UNVERIFIABLE: "unverifiable",
+        WriteStatus.FAILED: "failed",
+        WriteStatus.SUPERSEDED: "superseded",
+    }
+)
+
+
+def level_source_wire(source: LevelSource | None) -> LevelSourceKind | None:
+    """Convert a domain ``LevelSource`` enum into its wire ``LevelSourceKind`` literal."""
+
+    return None if source is None else _LEVEL_SOURCE_WIRE[source]
+
+
+def write_status_wire(status: WriteStatus) -> WriteStatusKind:
+    """Convert a domain ``WriteStatus`` enum into its wire ``WriteStatusKind`` literal."""
+
+    return _WRITE_STATUS_WIRE[status]
+
 
 _WRITE_STATUS_PRIORITY: Final[Mapping[WriteStatusKind, int]] = MappingProxyType(
     {
@@ -765,7 +800,7 @@ def resolved_live_mode(
         return None, None, None
     flow_ctrl_fresh = coordinator.read_group_fresh(room_key, "flow_control")
     intensive_fresh = coordinator.read_group_fresh(room_key, "intensive")
-    is_pending = level_source == LEVEL_SOURCE_PENDING
+    is_pending = level_source == "pending"
     opt_preset = coordinator.optimistic_preset_mode(room_key)
     opt_intensive = coordinator.optimistic_intensive(room_key)
 
@@ -885,9 +920,11 @@ def _active_write_status(
     now_monotonic: float,
 ) -> WriteStatusKind | None:
     status = confirmation_status(confirmation, now=now, now_monotonic=now_monotonic)
-    if status != "pending" and not is_recent(confirmation, now=now, now_monotonic=now_monotonic):
+    if status != WriteStatus.PENDING and not is_recent(
+        confirmation, now=now, now_monotonic=now_monotonic
+    ):
         return None
-    return status
+    return write_status_wire(status)
 
 
 def latest_write_status(

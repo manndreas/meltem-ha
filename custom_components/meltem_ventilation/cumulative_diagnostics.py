@@ -16,6 +16,20 @@ from .coercion import is_strict_int, normalize_iso_utc
 from .const import DOMAIN
 from .device.transport import RequestOutcome
 
+__all__ = [
+    "REQUEST_FAILURE_CATEGORIES",
+    "SAVE_DELAY_SECONDS",
+    "SAVE_INTERVAL_SECONDS",
+    "STORAGE_KEY_PREFIX",
+    "STORAGE_VERSION",
+    "WRITE_ISSUE_CATEGORIES",
+    "CumulativeDiagnostics",
+    "ReadFailureCounters",
+    "RequestFailureCategory",
+    "WriteIssueCategory",
+    "WriteIssueCounters",
+]
+
 _LOGGER = logging.getLogger(__name__)
 
 type RequestFailureCategory = Literal["no_answer", "modbus_exception", "other"]

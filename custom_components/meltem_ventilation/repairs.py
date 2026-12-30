@@ -44,6 +44,12 @@ from .units import (
 if TYPE_CHECKING:
     from .coordinator import MeltemDataUpdateCoordinator
 
+__all__ = [
+    "MissingSensorRepairFlow",
+    "NewUnitsRepairFlow",
+    "async_create_fix_flow",
+]
+
 type _IssueData = dict[str, str | int | float | None]
 
 

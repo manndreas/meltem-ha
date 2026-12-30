@@ -16,6 +16,14 @@ from homeassistant.helpers.automation import DomainSpec
 from .const import CONF_UNIT_KEY, DOMAIN, SUBENTRY_TYPE_UNIT
 from .identifiers import entry_entity_unique_id_prefix, room_entity_unique_id
 
+__all__ = [
+    "FILTER_CHANGE_DUE_DOMAIN_SPECS",
+    "FILTER_CHANGE_DUE_ENTITY_KEY",
+    "FILTER_CHECK_RECOMMENDED_ENTITY_KEY",
+    "filter_change_due_entities",
+    "filter_check_recommended_entities",
+]
+
 FILTER_CHANGE_DUE_ENTITY_KEY: Final = "filter_change_due"
 FILTER_CHECK_RECOMMENDED_ENTITY_KEY: Final = "filter_check_recommended"
 _DOMAIN_UNIQUE_ID_PREFIX: Final = f"{DOMAIN}_"

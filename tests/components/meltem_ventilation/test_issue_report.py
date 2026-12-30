@@ -29,6 +29,7 @@ from custom_components.meltem_ventilation.const import (
     CONNECTION_SERIAL,
     DOMAIN,
     READ_FAILURE_THRESHOLD,
+    WriteStatus,
 )
 from custom_components.meltem_ventilation.issue_report import (
     MAX_ISSUE_URL_LENGTH,
@@ -493,17 +494,17 @@ def test_unit_flags_and_diagnostics_details(hass: HomeAssistant) -> None:
         "airflow_levels": WriteConfirmation(
             expected_value=(40, 40),
             started_at=now,
-            status="mismatch",
+            status=WriteStatus.MISMATCH,
         ),
         "preset_mode": WriteConfirmation(
             expected_value="high",
             started_at=now - timedelta(minutes=2),
-            status="pending",
+            status=WriteStatus.PENDING,
         ),
         "operation_mode": WriteConfirmation(
             expected_value="manual",
             started_at=now,
-            status="confirmed",
+            status=WriteStatus.CONFIRMED,
         ),
     }
 
@@ -928,7 +929,7 @@ def test_stress_16_units_huge_errors_and_self_test_respects_ceiling_and_keeps_re
     for room in rooms:
         writes.by_room[room.key] = {
             "airflow_levels": WriteConfirmation(
-                expected_value=(50, 50), started_at=now, status="failed"
+                expected_value=(50, 50), started_at=now, status=WriteStatus.FAILED
             )
         }
     room_errors = {

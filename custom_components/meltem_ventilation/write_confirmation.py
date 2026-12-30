@@ -37,6 +37,16 @@ from .models import (
 )
 from .read_health import group_fresh
 
+__all__ = [
+    "BASE_MODE_WRITES",
+    "CONTROL_SETTING_WRITE_PREFIX",
+    "EXTERNAL_INPUT_WRITE_PREFIX",
+    "WriteConfirmations",
+    "confirmation_status",
+    "is_recent",
+    "write_group",
+]
+
 CONTROL_SETTING_WRITE_PREFIX: Final = "control_setting:"
 EXTERNAL_INPUT_WRITE_PREFIX: Final = "external_input:"
 
@@ -45,15 +55,22 @@ BASE_MODE_WRITES: Final[frozenset[str]] = frozenset(
 )
 _FLOW_CONTROL_WRITES: Final[frozenset[str]] = BASE_MODE_WRITES | {"intensive"}
 # Outcomes a later readback can no longer change.
-_FINAL_STATUSES: Final[frozenset[WriteStatus]] = frozenset({"failed", "confirmed", "superseded"})
+_FINAL_STATUSES: Final[frozenset[WriteStatus]] = frozenset(
+    {WriteStatus.FAILED, WriteStatus.CONFIRMED, WriteStatus.SUPERSEDED}
+)
 # Outcomes a later exact readback can still turn into a confirmation; an
 # unverifiable write is judged once the intensive override has ended.
 _CONFIRMABLE_STATUSES: Final[frozenset[WriteStatus]] = frozenset(
-    {"pending", "unconfirmed", "mismatch", "unverifiable"}
+    {
+        WriteStatus.PENDING,
+        WriteStatus.UNCONFIRMED,
+        WriteStatus.MISMATCH,
+        WriteStatus.UNVERIFIABLE,
+    }
 )
 # Outcomes that flag data health while they are recent.
 _UNHEALTHY_STATUSES: Final[frozenset[WriteStatus]] = frozenset(
-    {"unconfirmed", "mismatch", "failed"}
+    {WriteStatus.UNCONFIRMED, WriteStatus.MISMATCH, WriteStatus.FAILED}
 )
 _EMPTY_CONFIRMATIONS: Final[Mapping[str, WriteConfirmation]] = MappingProxyType({})
 
@@ -92,11 +109,11 @@ def confirmation_status(
     """Return the status, treating a write that stays pending too long as unconfirmed."""
 
     if (
-        confirmation.status == "pending"
+        confirmation.status == WriteStatus.PENDING
         and _age_seconds(confirmation, now=now, now_monotonic=now_monotonic)
         > WRITE_CONFIRMATION_TIMEOUT_SECONDS
     ):
-        return "unconfirmed"
+        return WriteStatus.UNCONFIRMED
     return confirmation.status
 
 
@@ -155,7 +172,7 @@ class WriteConfirmations:
                 and previous_key in replaceable
                 and confirmation.status not in _FINAL_STATUSES
             ):
-                confirmations[previous_key] = replace(confirmation, status="superseded")
+                confirmations[previous_key] = replace(confirmation, status=WriteStatus.SUPERSEDED)
                 superseded.append(previous_key)
         return tuple(superseded)
 
@@ -165,7 +182,7 @@ class WriteConfirmations:
         confirmation = self.get(room_key, f"{CONTROL_SETTING_WRITE_PREFIX}{setting_key}")
         if (
             confirmation is not None
-            and confirmation.status in ("pending", "unconfirmed")
+            and confirmation.status in (WriteStatus.PENDING, WriteStatus.UNCONFIRMED)
             and is_strict_int(confirmation.expected_value)
         ):
             return confirmation.expected_value
@@ -296,9 +313,9 @@ class WriteConfirmations:
         """Mark a still pending write unconfirmed; return whether it changed."""
 
         confirmation = self.get(room_key, write_key)
-        if confirmation is None or confirmation.status != "pending":
+        if confirmation is None or confirmation.status != WriteStatus.PENDING:
             return False
-        return self.set_status(room_key, write_key, "unconfirmed", error=error)
+        return self.set_status(room_key, write_key, WriteStatus.UNCONFIRMED, error=error)
 
     def confirm_external_input(self, room_key: str, setting_key: str, actual: int) -> bool:
         """Judge an external-input write by an on-demand readback; return whether it changed."""
@@ -307,7 +324,9 @@ class WriteConfirmations:
         confirmation = self.get(room_key, write_key)
         if confirmation is None or confirmation.status in _FINAL_STATUSES:
             return False
-        status: WriteStatus = "confirmed" if confirmation.expected_value == actual else "mismatch"
+        status = (
+            WriteStatus.CONFIRMED if confirmation.expected_value == actual else WriteStatus.MISMATCH
+        )
         if confirmation.status == status and confirmation.actual_value == actual:
             return False
         return self.set_status(room_key, write_key, status, actual_value=actual)
@@ -335,13 +354,13 @@ class WriteConfirmations:
                     changed = True
                     continue
                 if (
-                    confirmation.status == "pending"
+                    confirmation.status == WriteStatus.PENDING
                     and not confirmation.issue_counted
                     and _age_seconds(confirmation, now=now, now_monotonic=now_monotonic)
                     > WRITE_CONFIRMATION_TIMEOUT_SECONDS
                 ):
                     self._store_outcome(
-                        room_key, write_key, confirmation, issue_status="unconfirmed"
+                        room_key, write_key, confirmation, issue_status=WriteStatus.UNCONFIRMED
                     )
                     changed = True
         return changed
@@ -405,7 +424,9 @@ class WriteConfirmations:
         now_monotonic = time.monotonic()
         return {
             write_key: {
-                "status": confirmation_status(confirmation, now=now, now_monotonic=now_monotonic),
+                "status": str(
+                    confirmation_status(confirmation, now=now, now_monotonic=now_monotonic)
+                ),
                 "expected_value": confirmation.expected_value,
                 "actual_value": confirmation.actual_value,
                 "started_at": confirmation.started_at.isoformat(),
@@ -478,23 +499,27 @@ def _checked_confirmation(
     if read_health.last_attempt is None or read_health == confirmation.baseline:
         return None
     if read_health.last_error is not None:
-        if confirmation.status != "pending":
+        if confirmation.status != WriteStatus.PENDING:
             return None
-        return replace(confirmation, status="unconfirmed", last_error=read_health.last_error)
+        return replace(
+            confirmation, status=WriteStatus.UNCONFIRMED, last_error=read_health.last_error
+        )
 
     if (
         state.intensive_active and _hidden_by_intensive(write_key, confirmation.expected_value)
     ) or (state.external_override_active and write_key in BASE_MODE_WRITES):
         # An active override hides the base mode; a readback after it ends judges the write.
-        if confirmation.status == "unverifiable":
+        if confirmation.status == WriteStatus.UNVERIFIABLE:
             return None
-        return replace(confirmation, status="unverifiable", actual_value=None, last_error=None)
+        return replace(
+            confirmation, status=WriteStatus.UNVERIFIABLE, actual_value=None, last_error=None
+        )
 
     actual = _readback_value(state, write_key)
     if actual is None:
         return None
     matches = _values_match(write_key, confirmation.expected_value, actual)
-    status: WriteStatus = "confirmed" if matches else "mismatch"
+    status = WriteStatus.CONFIRMED if matches else WriteStatus.MISMATCH
     if confirmation.status == status and confirmation.actual_value == actual:
         return None
     return replace(confirmation, status=status, actual_value=actual, last_error=None)

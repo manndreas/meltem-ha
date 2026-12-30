@@ -27,6 +27,8 @@ import {
   formatPercent,
   formatTemperature,
   isGermanLang,
+  ownGet,
+  ownSet,
   resolveTemperatureUnit,
 } from "../../shared/format.ts";
 import {
@@ -181,7 +183,7 @@ function _firstUnitEntity(
   key: string,
 ): string | undefined {
   for (const unit of units) {
-    const id = unit.entities?.[key]?.trim();
+    const id = ownGet(unit.entities, key)?.trim();
     if (id) return id;
   }
   return undefined;
@@ -194,7 +196,7 @@ function _hasBothSidesForUnits(
   let hasSupply = false;
   let hasExtract = false;
   for (const unit of units) {
-    const role = roles[unit.key];
+    const role = ownGet(roles, unit.key);
     if (role === "supply") hasSupply = true;
     else if (role === "extract") hasExtract = true;
     if (hasSupply && hasExtract) return true;
@@ -538,8 +540,9 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     unitKey: string,
     role: CrossVentRole,
   ): void {
-    if ((this._roles[unitKey] ?? "neutral") === role) return;
-    const nextRoles = { ...this._roles, [unitKey]: role };
+    if ((ownGet(this._roles, unitKey) ?? "neutral") === role) return;
+    const nextRoles = { ...this._roles };
+    ownSet(nextRoles, unitKey, role);
     this._mutateDraft({
       roles: nextRoles,
       closeSave: !_hasBothSidesForUnits(units, nextRoles),
@@ -866,7 +869,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     common: CrossVentCommonLabels,
     controlsBusy: boolean,
   ): TemplateResult {
-    const role: CrossVentRole = this._roles[unit.key] ?? "neutral";
+    const role: CrossVentRole = ownGet(this._roles, unit.key) ?? "neutral";
     const frostLocked = unit.frost_protection_active === true;
     const roleDisabled = controlsBusy || frostLocked || !unit.available || !unit.device_id?.trim();
     const writeBadge = computeUnitWriteBadge(unit, common);
@@ -1996,7 +1999,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     const neutralUnbalancedUnits = data.units
       .filter(
         (u) =>
-          (this._roles[u.key] ?? "neutral") === "neutral" &&
+          (ownGet(this._roles, u.key) ?? "neutral") === "neutral" &&
           _isFiniteNumber(u.supply_air_flow) &&
           _isFiniteNumber(u.extract_air_flow) &&
           u.supply_air_flow !== u.extract_air_flow,

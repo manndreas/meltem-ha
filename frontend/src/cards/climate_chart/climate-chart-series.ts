@@ -8,6 +8,7 @@ import type { ReactiveController } from "lit";
 
 import { IntervalController, type IntervalHost } from "../../controllers/interval.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
+import { ownSet } from "../../shared/format.ts";
 import type {
   ClimateHistoryMetaPayload,
   HassWebSocketMessage,
@@ -128,7 +129,7 @@ function _prepareSeriesRequest(
       parse: (res) => {
         const nextMap: Record<string, ChartPoint[]> = {};
         for (const { key, entityId } of activeSources) {
-          nextMap[key] = parseStatisticsSeries(res, entityId, gapMs);
+          ownSet(nextMap, key, parseStatisticsSeries(res, entityId, gapMs));
         }
         return nextMap;
       },
@@ -149,9 +150,10 @@ function _prepareSeriesRequest(
     parse: (res) => {
       const nextMap: Record<string, ChartPoint[]> = {};
       for (const { key, entityId } of activeSources) {
-        nextMap[key] = downsampleSeries(
-          parseHistorySeries(res, entityId, startMs),
-          MAX_DOWNSAMPLE_BUCKETS,
+        ownSet(
+          nextMap,
+          key,
+          downsampleSeries(parseHistorySeries(res, entityId, startMs), MAX_DOWNSAMPLE_BUCKETS),
         );
       }
       return nextMap;

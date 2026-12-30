@@ -65,6 +65,7 @@ from ._widget_common import (
     room_view_path,
     setting_write_status,
     write_status_detail,
+    write_status_wire,
 )
 from .schemas import (
     ConnectionKind,
@@ -90,6 +91,12 @@ from .schemas import (
 
 if TYPE_CHECKING:
     from ..coordinator import MeltemDataUpdateCoordinator
+
+__all__ = [
+    "build_filter_maintenance_response",
+    "build_system_health_response",
+    "build_unit_settings_response",
+]
 
 _SECONDS_PER_DAY: Final = 86_400
 
@@ -621,10 +628,10 @@ def _connection_kind(entry_data: Mapping[str, object] | None) -> ConnectionKind:
         entry_data.get(CONF_CONNECTION_TYPE, CONNECTION_SERIAL) if entry_data is not None else None
     )
     if raw == CONNECTION_RTU_OVER_TCP:
-        return CONNECTION_RTU_OVER_TCP
+        return "rtu_over_tcp"
     if raw == CONNECTION_MODBUS_TCP:
-        return CONNECTION_MODBUS_TCP
-    return CONNECTION_SERIAL
+        return "modbus_tcp"
+    return "serial"
 
 
 def _build_unit_read_groups(
@@ -676,7 +683,9 @@ def _build_unit_recent_writes(
         return []
     recent_writes: list[SystemHealthWriteItemPayload] = []
     for write_key, confirmation in room_writes.items():
-        status = confirmation_status(confirmation, now=now, now_monotonic=now_monotonic)
+        status = write_status_wire(
+            confirmation_status(confirmation, now=now, now_monotonic=now_monotonic)
+        )
         recent_writes.append(
             {
                 "write_key": write_key,

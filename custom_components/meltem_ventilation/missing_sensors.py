@@ -12,6 +12,15 @@ from .const import DOMAIN, profile_label
 from .modbus_client import PROFILE_SENSORS, placeholder_sensors
 from .models import ReadJobOutcome, RoomConfig
 
+__all__ = [
+    "LEGACY_MISSING_SENSOR_ISSUE_PREFIX",
+    "MISSING_MULTIPLE_SENSORS_TRANSLATION_KEY",
+    "MISSING_SENSORS_ISSUE_PREFIX",
+    "MISSING_SENSOR_ISSUE_AFTER_READS",
+    "MissingSensorIssues",
+    "missing_sensors_issue_id",
+]
+
 # Consecutive reads with a "no sensor" placeholder before an issue is raised;
 # the environment values are read once a minute, so this is about three minutes.
 MISSING_SENSOR_ISSUE_AFTER_READS: Final = 3

@@ -14,6 +14,7 @@ import {
   formatDecimal,
   formatPercent,
   formatSignedDecimal,
+  ownGet,
 } from "../../shared/format.ts";
 import type {
   ClimateChartScope,
@@ -722,7 +723,7 @@ export function seriesEntityId(
   descriptor: ChartSeriesDescriptor,
   meta: ClimateHistoryMetaPayload | null,
 ): string | undefined {
-  return descriptor.entityId ?? meta?.entities[descriptor.key];
+  return descriptor.entityId ?? ownGet(meta?.entities, descriptor.key);
 }
 
 function _compareEntityKeyForMetric(
@@ -885,7 +886,7 @@ export function seriesForMetric(
     for (let idx = 0; idx < compareUnits.length; idx += 1) {
       const unit = compareUnits[idx];
       const entityKey = _compareEntityKeyForMetric(metric, unit.entities, useAbs);
-      const eid = unit.entities[entityKey];
+      const eid = ownGet(unit.entities, entityKey);
       if (!eid) continue;
       const pal = _MULTI_ROOM_PALETTE[idx % _MULTI_ROOM_PALETTE.length];
       const dash = idx >= _MULTI_ROOM_PALETTE.length ? (pal.dash ? "2 2 6 2" : "5 3") : pal.dash;
@@ -894,7 +895,7 @@ export function seriesForMetric(
         labelText: unit.name,
         entityId: eid,
         unitKey: unit.key,
-        liveFallback: unit.live[entityKey] ?? null,
+        liveFallback: ownGet(unit.live, entityKey) ?? null,
         color: pal.color,
         dash,
         strokeWidth: 2.2,
@@ -903,9 +904,9 @@ export function seriesForMetric(
     return out;
   }
   if (useAbs) {
-    return _ABS_HUMIDITY_SERIES_DEFS.filter((s) => Boolean(meta.entities[s.key]));
+    return _ABS_HUMIDITY_SERIES_DEFS.filter((s) => Boolean(ownGet(meta.entities, s.key)));
   }
-  return _METRIC_SERIES_DEFS[metric].filter((s) => Boolean(meta.entities[s.key]));
+  return _METRIC_SERIES_DEFS[metric].filter((s) => Boolean(ownGet(meta.entities, s.key)));
 }
 
 /**
@@ -1005,7 +1006,7 @@ function _firstEntityDisplayUnit(
 ): string | null {
   if (!meta || !states) return null;
   for (const src of historyFetchSourcesForMetric(metric, meta, humidityMode)) {
-    const rawUnit = states[src.entityId]?.attributes?.unit_of_measurement;
+    const rawUnit = ownGet(states, src.entityId)?.attributes?.unit_of_measurement;
     if (typeof rawUnit === "string" && rawUnit.trim()) {
       return rawUnit.trim();
     }
@@ -1076,7 +1077,7 @@ function _resolveEntityLive(
   displayUnit: string | undefined,
   unavailableFallback: boolean,
 ): LiveValueResult {
-  if (eid && states && eid in states) {
+  if (eid && states && Object.hasOwn(states, eid)) {
     const rawState = states[eid]?.state;
     const normalized = typeof rawState === "string" ? rawState.trim().toLowerCase() : "";
     if (normalized === "unavailable" || normalized === "unknown") {
@@ -1115,9 +1116,9 @@ export function resolveCompareUnitLiveValue(
   displayUnit?: string,
 ): LiveValueResult {
   return _resolveEntityLive(
-    unit.entities[entityKey],
+    ownGet(unit.entities, entityKey),
     states,
-    unit.live[entityKey],
+    ownGet(unit.live, entityKey),
     metric,
     displayUnit,
     !unit.available,
@@ -1168,7 +1169,7 @@ export function resolveSeriesLiveValue(
     let sum = 0;
     let anyUnavailable = false;
     for (const unit of meta.compare_units) {
-      if (!unit.entities[entityKey]) continue;
+      if (!ownGet(unit.entities, entityKey)) continue;
       const res = resolveCompareUnitLiveValue(unit, entityKey, states, metric, displayUnit);
       if (res.unavailable) {
         anyUnavailable = true;
@@ -1183,7 +1184,9 @@ export function resolveSeriesLiveValue(
     return { value: null, unavailable: anyUnavailable || meta.available === false };
   }
   const fallback =
-    descriptor.liveFallback !== undefined ? descriptor.liveFallback : meta?.live?.[descriptor.key];
+    descriptor.liveFallback !== undefined
+      ? descriptor.liveFallback
+      : ownGet(meta?.live, descriptor.key);
   const unit = descriptor.unitKey
     ? meta?.compare_units?.find((u) => u.key === descriptor.unitKey)
     : undefined;
@@ -1206,9 +1209,9 @@ export function resolveLiveEntityValue(
   displayUnit?: string,
 ): LiveValueResult {
   return _resolveEntityLive(
-    meta?.entities?.[entityKey],
+    ownGet(meta?.entities, entityKey),
     states,
-    meta?.live?.[entityKey],
+    ownGet(meta?.live, entityKey),
     _metricForEntityKey(entityKey),
     displayUnit,
     meta?.available === false,
@@ -2209,7 +2212,7 @@ export function mergeAnchorTimeline(
   orderedKeys: readonly string[],
 ): ChartPoint[] {
   const nonEmpty = orderedKeys
-    .map((key) => seriesMap[key])
+    .map((key) => ownGet(seriesMap, key))
     .filter((pts): pts is readonly ChartPoint[] => Boolean(pts && pts.length > 0));
   if (nonEmpty.length === 0) return [];
   if (nonEmpty.length === 1) return [...nonEmpty[0]];

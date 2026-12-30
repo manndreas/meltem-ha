@@ -18,6 +18,7 @@ import {
   formatInteger,
   formatPercent,
   formatTemperature,
+  ownGet,
   resolveTemperatureUnit,
 } from "../../shared/format.ts";
 import { MV_CARD_CHROME_STYLES, MV_CHIP_STYLES, MV_TOKENS } from "../../styles/tokens.ts";
@@ -102,7 +103,7 @@ function _resolveRoomFallbackEntity(
 ): string | undefined {
   const keys = isOnline ? _ONLINE_FALLBACK_ENTITY_KEYS : _OFFLINE_FALLBACK_ENTITY_KEYS;
   for (const key of keys) {
-    const entityId = _cleanEntityId(entities[key]);
+    const entityId = _cleanEntityId(ownGet(entities, key));
     if (entityId) return entityId;
   }
   return undefined;

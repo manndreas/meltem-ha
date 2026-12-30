@@ -24,6 +24,7 @@ import {
   formatDecimal,
   formatPercent,
   formatTemperature,
+  ownGet,
   resolveTemperatureUnit,
 } from "../../shared/format.ts";
 import {
@@ -309,7 +310,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
     if (!data?.found || !data.entities) return "";
     return buildEntityWatchKey(
       this._widget.hass?.states,
-      _WATCH_ENTITY_KEYS.map((key) => data.entities[key]),
+      _WATCH_ENTITY_KEYS.map((key) => ownGet(data.entities, key)),
     );
   }
 
@@ -323,7 +324,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
     ];
     const unitEntity =
       candidates.find((id): id is string =>
-        Boolean(id && states?.[id]?.attributes?.unit_of_measurement),
+        Boolean(id && ownGet(states, id)?.attributes?.unit_of_measurement),
       ) ?? candidates.find((id): id is string => Boolean(id));
     return resolveTemperatureUnit(this._widget.hass, unitEntity);
   }

@@ -236,21 +236,35 @@ def _flatten_keys(payload: object, prefix: str = "") -> set[str]:
     return keys
 
 
-def _leaf_strings(payload: object, *, label: str, prefix: str = "") -> dict[str, str]:
+def _leaf_strings(
+    payload: object,
+    *,
+    label: str,
+    prefix: str = "",
+    allow_blank_keys: frozenset[str] = frozenset(),
+) -> dict[str, str]:
     """Flatten a translation mapping and verify every leaf is a non-empty string."""
     leaves: dict[str, str] = {}
     if isinstance(payload, dict):
         for key, value in payload.items():
             path = f"{prefix}.{key}" if prefix else str(key)
-            leaves.update(_leaf_strings(value, label=label, prefix=path))
+            leaves.update(
+                _leaf_strings(value, label=label, prefix=path, allow_blank_keys=allow_blank_keys)
+            )
     else:
         assert isinstance(payload, str), f"Non-string leaf at {label}:{prefix}: {payload!r}"
-        assert payload.strip(), f"Empty translation at {label}:{prefix}"
+        if prefix not in allow_blank_keys:
+            assert payload.strip(), f"Empty translation at {label}:{prefix}"
         leaves[prefix] = payload
     return leaves
 
 
-def _assert_translation_tree_parity(base_path: Path, target_path: Path) -> None:
+def _assert_translation_tree_parity(
+    base_path: Path,
+    target_path: Path,
+    *,
+    allow_blank_keys: frozenset[str] = frozenset(),
+) -> None:
     """Verify two translation JSON trees have identical keys, non-empty strings, and placeholders."""
     base_data = _load_json(base_path)
     target_data = _load_json(target_path)
@@ -259,8 +273,10 @@ def _assert_translation_tree_parity(base_path: Path, target_path: Path) -> None:
 
     assert _flatten_keys(target_data) == _flatten_keys(base_data)
 
-    expected_leaves = _leaf_strings(base_data, label=base_label)
-    actual_leaves = _leaf_strings(target_data, label=target_label)
+    expected_leaves = _leaf_strings(base_data, label=base_label, allow_blank_keys=allow_blank_keys)
+    actual_leaves = _leaf_strings(
+        target_data, label=target_label, allow_blank_keys=allow_blank_keys
+    )
     assert set(actual_leaves) == set(expected_leaves)
     for path, source_text in expected_leaves.items():
         assert sorted(_PLACEHOLDER_RE.findall(actual_leaves[path])) == sorted(
@@ -431,6 +447,7 @@ class TestTranslations:
         _assert_translation_tree_parity(
             _COMPONENT_DIR / "locale" / "en.json",
             _COMPONENT_DIR / "locale" / f"{language}.json",
+            allow_blank_keys=frozenset({"format.percent_space"}),
         )
 
     @pytest.mark.parametrize("language", _LANGUAGES)

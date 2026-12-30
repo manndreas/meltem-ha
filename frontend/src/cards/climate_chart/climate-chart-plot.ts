@@ -6,7 +6,7 @@
 
 import { html, nothing, svg, type TemplateResult } from "lit";
 
-import { formatDecimal } from "../../shared/format.ts";
+import { formatDecimal, ownGet, ownSet } from "../../shared/format.ts";
 import type { ClimateHistoryMetaPayload, HassEntities } from "../../types.ts";
 import { renderErrorBox } from "../chrome.ts";
 import type { ChartTextHelper } from "./climate-chart-chrome.ts";
@@ -272,7 +272,7 @@ function _buildEffectiveSeriesMap(input: PlotGeometryInput): Record<string, Char
     for (const unit of meta.compare_units) {
       if (unit.entities.extract_air_temperature) {
         const key = `room_${unit.key}`;
-        const pts = [...(input.seriesMap[key] ?? [])];
+        const pts = [...(ownGet(input.seriesMap, key) ?? [])];
         if (nowMs !== null) {
           _appendLiveTail(
             pts,
@@ -288,12 +288,12 @@ function _buildEffectiveSeriesMap(input: PlotGeometryInput): Record<string, Char
             statsGapMs,
           );
         }
-        out[key] = pts;
+        ownSet(out, key, pts);
         if (pts.length > 0) roomSeriesList.push(pts);
       }
       if (unit.entities.supply_air_temperature) {
         const key = `supply_${unit.key}`;
-        const pts = [...(input.seriesMap[key] ?? [])];
+        const pts = [...(ownGet(input.seriesMap, key) ?? [])];
         if (nowMs !== null) {
           _appendLiveTail(
             pts,
@@ -309,12 +309,12 @@ function _buildEffectiveSeriesMap(input: PlotGeometryInput): Record<string, Char
             statsGapMs,
           );
         }
-        out[key] = pts;
+        ownSet(out, key, pts);
         if (pts.length > 0) supplySeriesList.push(pts);
       }
       if (unit.entities.outdoor_air_temperature) {
         const key = `outdoor_${unit.key}`;
-        const pts = [...(input.seriesMap[key] ?? [])];
+        const pts = [...(ownGet(input.seriesMap, key) ?? [])];
         if (nowMs !== null) {
           _appendLiveTail(
             pts,
@@ -330,7 +330,7 @@ function _buildEffectiveSeriesMap(input: PlotGeometryInput): Record<string, Char
             statsGapMs,
           );
         }
-        out[key] = pts;
+        ownSet(out, key, pts);
         if (pts.length > 0) outdoorSeriesList.push(pts);
       }
     }
@@ -341,7 +341,7 @@ function _buildEffectiveSeriesMap(input: PlotGeometryInput): Record<string, Char
   }
 
   for (const s of input.activeSeries) {
-    const pts = [...(input.seriesMap[s.key] ?? [])];
+    const pts = [...(ownGet(input.seriesMap, s.key) ?? [])];
     if (nowMs !== null) {
       _appendLiveTail(
         pts,
@@ -351,7 +351,7 @@ function _buildEffectiveSeriesMap(input: PlotGeometryInput): Record<string, Char
         statsGapMs,
       );
     }
-    out[s.key] = pts;
+    ownSet(out, s.key, pts);
   }
   return out;
 }
@@ -391,19 +391,20 @@ export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
   const effectiveMap = _buildEffectiveSeriesMap(input);
   const visibleMap: Record<string, ChartPoint[]> = {};
   for (const s of visibleSeries) {
-    visibleMap[s.key] = effectiveMap[s.key] ?? [];
+    ownSet(visibleMap, s.key, ownGet(effectiveMap, s.key) ?? []);
   }
-  const hasPoints = input.activeSeries.some((s) => (effectiveMap[s.key]?.length ?? 0) > 0);
+  const hasPoints = input.activeSeries.some((s) => (ownGet(effectiveMap, s.key)?.length ?? 0) > 0);
   const { startMs, endMs } = _resolveWindowBounds(input, effectiveMap, hasPoints);
 
   const stepMode = seriesStepMode(renderMetric, seriesRange);
   const threshold = thresholdForMetric(renderMetric, meta, renderHumidityMode);
   const thresholdActive = isThresholdControlActive(renderMetric, meta);
   const houseAvgPts = isHouseTemperatureView(renderMetric, meta)
-    ? visibleMap[HOUSE_TEMP_AVG_KEY]
+    ? ownGet(visibleMap, HOUSE_TEMP_AVG_KEY)
     : undefined;
   const showHouseRoomBand = Boolean(houseAvgPts?.some(_hasFiniteEnvelope));
-  const primaryPts = visibleSeries.length === 1 ? visibleMap[visibleSeries[0].key] : undefined;
+  const primaryPts =
+    visibleSeries.length === 1 ? ownGet(visibleMap, visibleSeries[0].key) : undefined;
   const showMinMaxEnv =
     !showHouseRoomBand &&
     isStatisticsRange(seriesRange) &&
@@ -453,7 +454,7 @@ export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
 
   const seriesItems: SeriesRenderItem[] = [];
   for (const s of visibleSeries) {
-    const pts = visibleMap[s.key];
+    const pts = ownGet(visibleMap, s.key) ?? [];
     if (pts.length === 0) continue;
     const linePath = buildLinePath(pts, startMs, endMs, yDomain, stepMode);
     const areaPath = s.areaFill ? buildAreaPath(pts, startMs, endMs, yDomain, stepMode) : "";
@@ -564,7 +565,7 @@ function _computeCrosshairExtraLine(opts: {
       for (const unit of houseTempRoomUnits(meta)) {
         const val = _asFinite(
           interpolateSeriesAtTimestamp(
-            effectiveMap[`room_${unit.key}`] ?? [],
+            ownGet(effectiveMap, `room_${unit.key}`) ?? [],
             hoverTimeMs,
             false,
             "linear",
@@ -651,7 +652,7 @@ function _computeCrosshairExtraLine(opts: {
   }
 
   if (isStatisticsRange(seriesRange) && visibleSeries.length === 1) {
-    const pt = effectiveMap[visibleSeries[0].key]?.[hoverIdx];
+    const pt = ownGet(effectiveMap, visibleSeries[0].key)?.[hoverIdx];
     if (pt && pt.t === hoverTimeMs && _hasFiniteEnvelope(pt)) {
       return text.t("tooltip_minmax", {
         min: formatChartValue(renderMetric, pt.min, lang, displayUnit, renderHumidityMode),
@@ -689,7 +690,7 @@ function _buildCrosshairModel(opts: {
   const rawRows = geom.visibleSeries.map((descriptor) => {
     const val = _asFinite(
       interpolateSeriesAtTimestamp(
-        geom.effectiveMap[descriptor.key] ?? [],
+        ownGet(geom.effectiveMap, descriptor.key) ?? [],
         hoverTimeMs,
         false,
         geom.stepMode,

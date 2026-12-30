@@ -11,6 +11,7 @@ import types
 import typing
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, Final, Literal, NotRequired, ReadOnly, Required, TypedDict
 
@@ -28,11 +29,33 @@ from custom_components.meltem_ventilation.const import (
     CONNECTION_MODBUS_TCP,
     CONNECTION_RTU_OVER_TCP,
     CONNECTION_SERIAL,
+    DIRECTION_EXTRACT,
+    DIRECTION_SUPPLY,
     DOMAIN,
     LEVEL_SOURCE_MEASURED,
     LEVEL_SOURCE_PENDING,
     LEVEL_SOURCE_TARGET,
+    LEVEL_WRITE_FALLBACK_BALANCED,
+    LEVEL_WRITE_FALLBACK_UNKNOWN_MODE,
+    OPERATION_MODE_AUTOMATIC,
+    OPERATION_MODE_CO2_CONTROL,
+    OPERATION_MODE_HUMIDITY_CONTROL,
+    OPERATION_MODE_INACTIVE,
+    OPERATION_MODE_INTERVAL,
+    OPERATION_MODE_MANUAL,
+    OPERATION_MODE_NIGHT_VENTILATION,
+    OPERATION_MODE_OFF,
+    OPERATION_MODE_TEMPERATURE_PROGRAM,
+    OPERATION_MODE_UNBALANCED,
+    PRESET_MODE_EXTRACT_ONLY,
+    PRESET_MODE_INACTIVE,
+    PRESET_MODE_INTENSIVE,
+    PRESET_MODE_SUPPLY_ONLY,
+    Direction,
     LevelSource,
+    LevelWriteFallback,
+    OperationMode,
+    PresetMode,
 )
 from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
@@ -432,6 +455,11 @@ def _all_schema_literal_aliases() -> set[typing.TypeAliasType]:
 def _literal_values(alias: typing.TypeAliasType) -> frozenset[Any]:
     """Extract the literal member values from a PEP 695 ``type X = Literal[...]`` alias."""
     return frozenset(typing.get_args(alias.__value__))
+
+
+def _enum_values(enum_cls: type[StrEnum]) -> frozenset[str]:
+    """Extract the wire string values from a ``StrEnum`` class."""
+    return frozenset(member.value for member in enum_cls)
 
 
 type _SampleTag = Literal["alpha", "beta"]
@@ -1052,26 +1080,47 @@ async def _setup_rich_meltem_entry(
     write_seeds: tuple[
         tuple[str, str, WriteValue, WriteStatus, WriteValue | None, str | None], ...
     ] = (
-        ("slave_2", "airflow_levels", (50, 0), "mismatch", (40, 40), None),
-        ("slave_2", "control_setting:humidity_starting_point", 55, "confirmed", 55, None),
-        ("slave_2", "control_setting:humidity_min_level", 20, "unconfirmed", None, None),
+        ("slave_2", "airflow_levels", (50, 0), WriteStatus.MISMATCH, (40, 40), None),
+        (
+            "slave_2",
+            "control_setting:humidity_starting_point",
+            55,
+            WriteStatus.CONFIRMED,
+            55,
+            None,
+        ),
+        (
+            "slave_2",
+            "control_setting:humidity_min_level",
+            20,
+            WriteStatus.UNCONFIRMED,
+            None,
+            None,
+        ),
         (
             "slave_2",
             "control_setting:co2_starting_point",
             800,
-            "failed",
+            WriteStatus.FAILED,
             None,
             f"Bus busy on {_SERIAL_PORT}",
         ),
-        ("slave_3", "external_input:external_input_level", 65, "pending", None, None),
-        ("slave_4", "preset_mode", "medium", "confirmed", "medium", None),
-        ("slave_4", "operation_mode", "humidity_control", "unverifiable", None, None),
-        ("slave_4", "airflow_levels", (35, 35), "superseded", None, None),
+        ("slave_3", "external_input:external_input_level", 65, WriteStatus.PENDING, None, None),
+        ("slave_4", "preset_mode", "medium", WriteStatus.CONFIRMED, "medium", None),
+        (
+            "slave_4",
+            "operation_mode",
+            "humidity_control",
+            WriteStatus.UNVERIFIABLE,
+            None,
+            None,
+        ),
+        ("slave_4", "airflow_levels", (35, 35), WriteStatus.SUPERSEDED, None, None),
         (
             "slave_5",
             "operation_mode",
             "manual",
-            "failed",
+            WriteStatus.FAILED,
             None,
             f"Bus error on {_SERIAL_PORT} R00A005",
         ),
@@ -1304,7 +1353,7 @@ def test_schema_literal_aliases_match_canonical_backend_types() -> None:
             frozenset(ws_api_mod._CLIMATE_CHART_SCOPES),
         ),
         ws_schemas.ConnectionKind: (
-            _literal_values(ConnectionType),
+            _enum_values(ConnectionType),
             frozenset({CONNECTION_SERIAL, CONNECTION_RTU_OVER_TCP, CONNECTION_MODBUS_TCP}),
         ),
         ws_schemas.FilterEndDiscColorKind: (_literal_values(FilterEndDiscColor),),
@@ -1312,8 +1361,9 @@ def test_schema_literal_aliases_match_canonical_backend_types() -> None:
         ws_schemas.FilterPositionKind: (_literal_values(FilterPosition),),
         ws_schemas.HeatRecoveryStatusKind: (_literal_values(HeatRecoveryEfficiencyStatus),),
         ws_schemas.LevelSourceKind: (
-            _literal_values(LevelSource),
+            _enum_values(LevelSource),
             frozenset({LEVEL_SOURCE_PENDING, LEVEL_SOURCE_TARGET, LEVEL_SOURCE_MEASURED}),
+            frozenset(ws_widget_common._LEVEL_SOURCE_WIRE),
         ),
         ws_schemas.MoldRiskBasis: (_literal_values(MoldRiskBasis),),
         ws_schemas.MoldRiskLevel: (_literal_values(MoldRiskLevel),),
@@ -1328,7 +1378,8 @@ def test_schema_literal_aliases_match_canonical_backend_types() -> None:
         ws_schemas.VentilationConceptSource: (_literal_values(VentilationConceptSource),),
         ws_schemas.VentilationLevelReached: (_literal_values(VentilationLevelReached),),
         ws_schemas.WriteStatusKind: (
-            _literal_values(WriteStatus),
+            _enum_values(WriteStatus),
+            frozenset(ws_widget_common._WRITE_STATUS_WIRE),
             frozenset(ws_widget_common._WRITE_STATUS_PRIORITY),
             frozenset(ws_widgets_maintenance._WRITE_SEVERITY_ORDER),
         ),
@@ -1338,6 +1389,61 @@ def test_schema_literal_aliases_match_canonical_backend_types() -> None:
         actual = _literal_values(alias)
         for expected in expected_groups:
             assert actual == expected, f"Drift in {alias.__name__}: {actual!r} != {expected!r}"
+
+
+def test_domain_strenums_stay_in_lockstep_with_constants_and_wire_literals() -> None:
+    """Verify domain StrEnum members match module constants and produce plain str wire values."""
+    enum_constant_bindings: dict[type[StrEnum], tuple[StrEnum, ...]] = {
+        ConnectionType: (CONNECTION_SERIAL, CONNECTION_RTU_OVER_TCP, CONNECTION_MODBUS_TCP),
+        OperationMode: (
+            OPERATION_MODE_INACTIVE,
+            OPERATION_MODE_OFF,
+            OPERATION_MODE_MANUAL,
+            OPERATION_MODE_UNBALANCED,
+            OPERATION_MODE_HUMIDITY_CONTROL,
+            OPERATION_MODE_CO2_CONTROL,
+            OPERATION_MODE_AUTOMATIC,
+            OPERATION_MODE_INTERVAL,
+            OPERATION_MODE_TEMPERATURE_PROGRAM,
+            OPERATION_MODE_NIGHT_VENTILATION,
+        ),
+        PresetMode: (
+            PRESET_MODE_INACTIVE,
+            PresetMode.LOW,
+            PresetMode.MEDIUM,
+            PresetMode.HIGH,
+            PRESET_MODE_INTENSIVE,
+            PRESET_MODE_EXTRACT_ONLY,
+            PRESET_MODE_SUPPLY_ONLY,
+        ),
+        Direction: (DIRECTION_SUPPLY, DIRECTION_EXTRACT),
+        LevelSource: (LEVEL_SOURCE_PENDING, LEVEL_SOURCE_TARGET, LEVEL_SOURCE_MEASURED),
+        LevelWriteFallback: (LEVEL_WRITE_FALLBACK_BALANCED, LEVEL_WRITE_FALLBACK_UNKNOWN_MODE),
+        WriteStatus: tuple(WriteStatus),
+    }
+    for enum_cls, bound_constants in enum_constant_bindings.items():
+        assert issubclass(enum_cls, StrEnum)
+        assert tuple(enum_cls) == bound_constants
+        for member in enum_cls:
+            assert isinstance(member, enum_cls)
+            assert str(member) == member.value
+
+    assert ws_widget_common.level_source_wire(None) is None
+    for source in LevelSource:
+        wire_source = ws_widget_common.level_source_wire(source)
+        assert type(wire_source) is str
+        assert wire_source == source.value
+        assert wire_source in typing.get_args(ws_schemas.LevelSourceKind.__value__)
+
+    for status in WriteStatus:
+        wire_status = ws_widget_common.write_status_wire(status)
+        assert type(wire_status) is str
+        assert wire_status == status.value
+        assert wire_status in typing.get_args(ws_schemas.WriteStatusKind.__value__)
+
+    assert _enum_values(ConnectionType) == frozenset(
+        typing.get_args(ws_schemas.ConnectionKind.__value__)
+    )
 
 
 def test_schema_exports_match_all_and_generated_ts() -> None:

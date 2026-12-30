@@ -24,6 +24,20 @@ from .const import (
 from .models import RoomConfig, RoomState
 from .read_health import group_fresh
 
+__all__ = [
+    "BALANCED_LEVEL_TOLERANCE",
+    "LEVEL_CONFIRM_TOLERANCE",
+    "LevelPair",
+    "first_known",
+    "levels_balanced",
+    "levels_reached",
+    "mode_write_levels",
+    "pending_operation_mode",
+    "plan_direction_write",
+    "reported_levels",
+    "target_levels",
+]
+
 # Rounding between m3/h and the raw 0..200 register costs at most 1 m3/h.
 LEVEL_CONFIRM_TOLERANCE = 2
 # Percent-to-m3/h rounding can leave two meant-to-be-equal directions one step apart.

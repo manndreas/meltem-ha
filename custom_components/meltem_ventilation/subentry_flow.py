@@ -43,6 +43,10 @@ from .units import loaded_coordinator, unit_data, unit_rooms
 if TYPE_CHECKING:
     from .coordinator import MeltemDataUpdateCoordinator
 
+__all__ = [
+    "MeltemUnitSubentryFlow",
+]
+
 type _ProfileSource = Literal["user", "profile", "reconfigure"]
 
 

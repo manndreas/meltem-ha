@@ -22,6 +22,13 @@ from .coordinator import MeltemDataUpdateCoordinator
 from .entity import MeltemEntity, async_add_room_entities, room_has_entity
 from .models import MeltemIntegrationConfigEntry, RoomConfig, sensor_control_options
 
+__all__ = [
+    "PARALLEL_UPDATES",
+    "MeltemOperationModeSelect",
+    "MeltemPresetModeSelect",
+    "async_setup_entry",
+]
+
 # The coordinator serializes all gateway access itself.
 PARALLEL_UPDATES = 0
 
@@ -64,7 +71,7 @@ class _MeltemSelectEntity(MeltemEntity, SelectEntity):
         options: list[str],
     ) -> None:
         super().__init__(coordinator, room, object_key)
-        self._attr_options = options
+        self._attr_options = [str(opt) for opt in options]
 
     def _validate_option(self, option: str) -> None:
         """Reject options outside the entity's offered choices before writing."""

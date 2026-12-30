@@ -72,6 +72,10 @@ from .write_confirmation import (
     write_group,
 )
 
+__all__ = [
+    "WriteController",
+]
+
 _LOGGER = logging.getLogger(__name__)
 
 # Readback for each register group a write can target.
@@ -713,7 +717,7 @@ class WriteController:
             self.confirmations.record_pending(
                 room.key, write_key, expected_value, baseline=baseline
             )
-            self.confirmations.set_status(room.key, write_key, "failed", error=str(err))
+            self.confirmations.set_status(room.key, write_key, WriteStatus.FAILED, error=str(err))
             raise
 
         self._on_transport_success()

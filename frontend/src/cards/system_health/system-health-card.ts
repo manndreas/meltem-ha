@@ -24,7 +24,13 @@ import type {
   SystemHealthSelfTestUnitPayload,
   SystemHealthUnitPayload,
 } from "../../generated/ws_types.ts";
-import { formatDashSep, formatDecimal, formatInteger, formatPercent } from "../../shared/format.ts";
+import {
+  formatDashSep,
+  formatDecimal,
+  formatInteger,
+  formatPercent,
+  ownGet,
+} from "../../shared/format.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -1132,7 +1138,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
           renderEntityChip(this, {
             icon: spec.icon,
             label,
-            entityId: unit.entities[spec.flag],
+            entityId: ownGet(unit.entities, spec.flag),
             ariaLabel: this._scopedUnitLabel(label, unit.name, lang),
             tone: "error",
           }),
@@ -1826,7 +1832,13 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     const tiles = _CUMULATIVE_TILE_SPECS.flatMap((spec) => {
       const value = cum[spec.field];
       return _isNonNegativeFinite(value)
-        ? [{ label: this._t(spec.labelKey), value, entityId: cum.entities[spec.entityKey] }]
+        ? [
+            {
+              label: this._t(spec.labelKey),
+              value,
+              entityId: ownGet(cum.entities, spec.entityKey),
+            },
+          ]
         : [];
     });
 

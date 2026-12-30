@@ -10,6 +10,15 @@ from homeassistant.helpers import issue_registry as ir
 
 from .const import DEFAULT_SCAN_SLAVE_END, DEFAULT_SCAN_SLAVE_START, DOMAIN
 
+__all__ = [
+    "NEW_UNITS_ISSUE_PREFIX",
+    "NEW_UNITS_TRANSLATION_KEY",
+    "NEW_UNIT_CHECK_FIRST_DELAY_SECONDS",
+    "NEW_UNIT_CHECK_SECONDS",
+    "NewUnitIssue",
+    "new_units_issue_id",
+]
+
 # The gateway's unit list changes only when units are paired in the Meltem app,
 # so an hourly check is enough; the first one waits until startup reads settle.
 NEW_UNIT_CHECK_SECONDS: Final = 3600.0

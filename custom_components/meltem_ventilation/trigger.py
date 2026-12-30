@@ -18,6 +18,13 @@ from .automation import (
     filter_check_recommended_entities,
 )
 
+__all__ = [
+    "TRIGGERS",
+    "FilterChangeDueTrigger",
+    "FilterCheckRecommendedTrigger",
+    "async_get_triggers",
+]
+
 
 class FilterChangeDueTrigger(EntityTargetStateTriggerBase):
     """Trigger when a selected Meltem unit reports a filter change due."""

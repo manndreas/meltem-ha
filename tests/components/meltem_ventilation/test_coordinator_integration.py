@@ -44,6 +44,7 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_VALUE_ERROR_STATUS,
     TRANSPORT_READ_RECOVERY_SECONDS,
     WRITE_HEALTH_RETENTION_SECONDS,
+    WriteStatus,
 )
 from custom_components.meltem_ventilation.coordinator import (
     ROOM_UNAVAILABLE_AFTER_FAILURES,
@@ -766,7 +767,7 @@ class TestReadOneJob:
         coordinator, client = build_with_fresh_airflow(hass)
         client.next_read_state = _fresh_manual_state()
         coordinator.write_confirmations.record_pending("unit_1", "airflow_levels", (65, 65))
-        coordinator.write_confirmations.set_status("unit_1", "airflow_levels", "mismatch")
+        coordinator.write_confirmations.set_status("unit_1", "airflow_levels", WriteStatus.MISMATCH)
         confirmation = coordinator.write_confirmations.get("unit_1", "airflow_levels")
         assert confirmation is not None
         assert confirmation.started_monotonic is not None

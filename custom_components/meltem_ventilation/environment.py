@@ -10,6 +10,38 @@ from typing import Final, Literal
 from .coercion import is_finite_number
 from .models import RoomState
 
+__all__ = [
+    "MIN_EFFICIENCY_DELTA_T_C",
+    "MOLD_RISK_ELEVATED_DEW_MARGIN_K",
+    "MOLD_RISK_ELEVATED_RH",
+    "MOLD_RISK_ELEVATED_SURFACE_RH",
+    "MOLD_RISK_HIGH_DEW_MARGIN_K",
+    "MOLD_RISK_HIGH_RH",
+    "MOLD_RISK_HIGH_SURFACE_RH",
+    "VOLUMETRIC_HEAT_CAPACITY_WH_PER_M3_K",
+    "HeatRecoveryEfficiencyStatus",
+    "MoldRiskAssessment",
+    "MoldRiskBasis",
+    "MoldRiskLevel",
+    "absolute_humidity",
+    "air_change_rate",
+    "dehumidification_possible",
+    "dew_point",
+    "heat_loss_power",
+    "heat_recovery_efficiency",
+    "heat_recovery_efficiency_status",
+    "heat_recovery_power",
+    "mold_risk",
+    "room_air_change_rate",
+    "room_dew_point",
+    "room_heat_loss_power",
+    "room_heat_recovery_efficiency",
+    "room_heat_recovery_efficiency_status",
+    "room_heat_recovery_power",
+    "room_mold_risk",
+    "surface_relative_humidity",
+]
+
 _LOGGER = logging.getLogger(__name__)
 
 # Magnus-Tetens saturation vapor pressure coefficients over water.

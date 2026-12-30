@@ -46,6 +46,7 @@ from custom_components.meltem_ventilation.const import (
     DIRECTION_SUPPLY,
     DOMAIN,
     OPERATION_MODE_HUMIDITY_CONTROL,
+    WriteStatus,
 )
 from custom_components.meltem_ventilation.cumulative_diagnostics import CumulativeDiagnostics
 from custom_components.meltem_ventilation.device import MeltemGateway
@@ -513,7 +514,7 @@ class TestWebSocketSecuritySurface:
         coord.write_confirmations.set_status(
             "slave_2",
             "control_setting:humidity_starting_point",
-            "failed",
+            WriteStatus.FAILED,
             error="Write failed on /dev/serial/by-id/usb-meltem",
         )
 
@@ -611,7 +612,7 @@ class TestWebSocketSecuritySurface:
         coord.write_confirmations.set_status(
             "slave_2",
             "airflow_levels",
-            "failed",
+            WriteStatus.FAILED,
             error="Write failed on /dev/serial/by-id/usb-meltem",
         )
         setattr(coord, "self_test", SelfTestRunner(coord))
@@ -1533,7 +1534,7 @@ class TestDiagnosticsRedactionAndRegisterExclusion:
         coordinator.write_confirmations.set_status(
             "unit_1",
             "airflow_levels",
-            "failed",
+            WriteStatus.FAILED,
             error=f"Write failed on {raw_secret} for {setup_code}",
         )
 

@@ -55,6 +55,28 @@ from .device.components import Register, Uint32Register
 from .device.transport import ReadQuarantinedError, RequestOutcome
 from .models import UnitProbeResult
 
+__all__ = [
+    "PLAUSIBLE_RANGES",
+    "MeltemConnectionError",
+    "MeltemModbusError",
+    "MeltemReadQuarantinedError",
+    "async_sleep",
+    "derive_balanced_airflow",
+    "detect_slave_details",
+    "discover_gateway_nodes",
+    "discover_serial_ports",
+    "is_connection_error",
+    "is_plausible",
+    "new_transport_policy",
+    "normalize_control_setting",
+    "normalize_external_input_setting",
+    "prepare_unit",
+    "read_gateway_node_count",
+    "resolve_preferred_port_path",
+    "supported_entity_keys_for_profile",
+    "translate_modbus_error",
+]
+
 _LOGGER = logging.getLogger(__name__)
 
 

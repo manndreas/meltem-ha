@@ -1982,7 +1982,7 @@ class TestSharedModbusConnection:
                 assert confirmation.expected_value == (80, 80)
                 assert confirmation.status == "unconfirmed"
                 with pytest.raises(HomeAssistantError):
-                    await coordinator.async_set_direction_level("unit_1", "extract", 40)
+                    await coordinator.async_set_direction_level("unit_1", Direction.EXTRACT, 40)
                 assert (REGISTER_APPLY in written) is (
                     cancel_address == REGISTER_APPLY and after_write
                 )
@@ -2031,7 +2031,7 @@ class TestSharedModbusConnection:
                 assert coordinator.effective_levels("unit_1") == (None, None)
                 assert coordinator.data_health_stale("unit_1") is True
                 with pytest.raises(HomeAssistantError):
-                    await coordinator.async_set_direction_level("unit_1", "extract", 40)
+                    await coordinator.async_set_direction_level("unit_1", Direction.EXTRACT, 40)
 
                 await self._poll_job(hass, coordinator, "flow")
                 assert coordinator.effective_levels("unit_1") == (80, 80)

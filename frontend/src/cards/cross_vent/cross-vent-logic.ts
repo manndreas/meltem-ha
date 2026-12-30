@@ -13,6 +13,7 @@ import type {
   CrossVentilationPayload,
   CrossVentilationUnitPayload,
 } from "../../generated/ws_types.ts";
+import { ownGet, ownSet } from "../../shared/format.ts";
 import {
   type CardTone,
   type ChipTone,
@@ -308,7 +309,7 @@ export function rolesFromActiveCrossVent(
 ): Record<string, CrossVentRole> {
   const roles: Record<string, CrossVentRole> = {};
   for (const unit of units) {
-    roles[unit.key] = _inspectOneSidedFlow(unit).role;
+    ownSet(roles, unit.key, _inspectOneSidedFlow(unit).role);
   }
   return roles;
 }
@@ -330,7 +331,7 @@ export function draftFromActiveCrossVent(
 
   for (const unit of units) {
     const inspected = _inspectOneSidedFlow(unit);
-    roles[unit.key] = inspected.role;
+    ownSet(roles, unit.key, inspected.role);
     if (inspected.role === "supply") {
       supplyCount += 1;
       supplyUnitTotal += inspected.flow;
@@ -381,11 +382,11 @@ export function rolesFromPreset(
   const extractRefs = _normalizeStringRefList(preset.extract_units) ?? [];
   for (const unit of units) {
     if (supplyRefs.some((ref) => matchUnitReference(unit, ref))) {
-      roles[unit.key] = "supply";
+      ownSet(roles, unit.key, "supply");
     } else if (extractRefs.some((ref) => matchUnitReference(unit, ref))) {
-      roles[unit.key] = "extract";
+      ownSet(roles, unit.key, "extract");
     } else {
-      roles[unit.key] = "neutral";
+      ownSet(roles, unit.key, "neutral");
     }
   }
   return roles;
@@ -418,7 +419,7 @@ export function swapRoles(
 ): Record<string, CrossVentRole> {
   const swapped: Record<string, CrossVentRole> = {};
   for (const [key, role] of Object.entries(roles)) {
-    swapped[key] = role === "supply" ? "extract" : role === "extract" ? "supply" : "neutral";
+    ownSet(swapped, key, role === "supply" ? "extract" : role === "extract" ? "supply" : "neutral");
   }
   return swapped;
 }
@@ -576,13 +577,13 @@ export function rolesFromSuggestion(
   const roles: Record<string, CrossVentRole> = {};
   for (const unit of units) {
     if (!_isSuggestionEligible(unit)) {
-      roles[unit.key] = "neutral";
+      ownSet(roles, unit.key, "neutral");
     } else if (supplySet.has(unit.key)) {
-      roles[unit.key] = "supply";
+      ownSet(roles, unit.key, "supply");
     } else if (extractSet.has(unit.key)) {
-      roles[unit.key] = "extract";
+      ownSet(roles, unit.key, "extract");
     } else {
-      roles[unit.key] = "neutral";
+      ownSet(roles, unit.key, "neutral");
     }
   }
   return roles;
@@ -595,7 +596,7 @@ export function rolesMatchSuggestion(
   suggestion: CrossVentSuggestion,
 ): boolean {
   const expected = rolesFromSuggestion(units, suggestion);
-  return units.every((u) => (roles[u.key] ?? "neutral") === expected[u.key]);
+  return units.every((u) => (ownGet(roles, u.key) ?? "neutral") === ownGet(expected, u.key));
 }
 
 /** Per-config-entry localStorage key for studio favorites. */
@@ -726,8 +727,8 @@ export function createLocalFavorite(
   const cleanedName = name.trim().slice(0, MAX_FAVORITE_NAME_LENGTH).trimEnd();
   if (!cleanedName) return null;
 
-  const supplyUnits = units.filter((u) => roles[u.key] === "supply").map((u) => u.key);
-  const extractUnits = units.filter((u) => roles[u.key] === "extract").map((u) => u.key);
+  const supplyUnits = units.filter((u) => ownGet(roles, u.key) === "supply").map((u) => u.key);
+  const extractUnits = units.filter((u) => ownGet(roles, u.key) === "extract").map((u) => u.key);
   if (supplyUnits.length === 0 || extractUnits.length === 0) return null;
 
   const safeAirflow = _isFiniteNumber(airflow)
@@ -790,8 +791,8 @@ export function buildDefaultFavoriteName(
   roles: Readonly<Record<string, CrossVentRole>>,
   existing: readonly CrossVentLocalFavorite[] = [],
 ): string {
-  const supplyNames = units.filter((u) => roles[u.key] === "supply").map((u) => u.name);
-  const extractNames = units.filter((u) => roles[u.key] === "extract").map((u) => u.name);
+  const supplyNames = units.filter((u) => ownGet(roles, u.key) === "supply").map((u) => u.name);
+  const extractNames = units.filter((u) => ownGet(roles, u.key) === "extract").map((u) => u.name);
   if (supplyNames.length === 0 || extractNames.length === 0) return "";
 
   const formatSide = (names: readonly string[]): string =>
@@ -852,8 +853,8 @@ export function computeCrossVentPlan(
   balanceAirflow: boolean,
   unitLabel = "m³/h",
 ): CrossVentPlan {
-  const supplyUnits = units.filter((u) => roles[u.key] === "supply");
-  const extractUnits = units.filter((u) => roles[u.key] === "extract");
+  const supplyUnits = units.filter((u) => ownGet(roles, u.key) === "supply");
+  const extractUnits = units.filter((u) => ownGet(roles, u.key) === "extract");
   const assigned = [...supplyUnits, ...extractUnits];
   const safeAirflow = _isFiniteNumber(airflow)
     ? Math.max(_MIN_CROSS_VENT_AIRFLOW, Math.round(airflow))

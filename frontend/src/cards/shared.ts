@@ -10,7 +10,7 @@ import {
   type CommonUiI18nKey,
   SUPPORTED_CARD_LOCALES,
 } from "../generated/i18n/common.ts";
-import { detectLang, formatDecimal, isGermanLang } from "../shared/format.ts";
+import { detectLang, formatDecimal, isGermanLang, ownGet } from "../shared/format.ts";
 
 export {
   handleRovingTabKeydown,
@@ -163,8 +163,7 @@ function _interpolateTemplate(
   params: Readonly<Record<string, string | number>>,
 ): string {
   return template.replace(_TEMPLATE_PARAM_RE, (match, paramKey: string) => {
-    if (!Object.hasOwn(params, paramKey)) return match;
-    const val = params[paramKey];
+    const val = ownGet(params, paramKey);
     return val !== undefined ? String(val) : match;
   });
 }
@@ -207,7 +206,7 @@ export function buildEntityWatchKey(
   return Array.from(idSet)
     .sort()
     .map((id) => {
-      const entity = Object.hasOwn(states, id) ? states[id] : undefined;
+      const entity = ownGet(states, id);
       return `${id}:${entity?.state ?? ""}:${entity?.last_updated ?? ""}`;
     })
     .join("|");
@@ -427,7 +426,8 @@ export function tCard<K extends string>(
   key: K,
   params?: Readonly<Record<string, string | number>>,
 ): string {
-  const text = catalog[normalizeCardLocale(lang)][key];
+  const labels = catalog[normalizeCardLocale(lang)];
+  const text = ownGet(labels, key) ?? "";
   return params ? _interpolateTemplate(text, params) : text;
 }
 

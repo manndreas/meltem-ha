@@ -36,6 +36,22 @@ from .models import (
     gateway_connected,
 )
 
+__all__ = [
+    "BINARY_SENSOR_DESCRIPTIONS",
+    "DATA_HEALTH_DESCRIPTION",
+    "FILTER_CHECK_RECOMMENDED_DESCRIPTION",
+    "GATEWAY_CONNECTIVITY_DESCRIPTION",
+    "PARALLEL_UPDATES",
+    "ROOM_CONNECTIVITY_DESCRIPTION",
+    "MeltemBinarySensorDescription",
+    "MeltemBinarySensorEntity",
+    "MeltemDataHealthBinarySensor",
+    "MeltemFilterCheckRecommendedBinarySensor",
+    "MeltemGatewayConnectivitySensor",
+    "MeltemRoomConnectivitySensor",
+    "async_setup_entry",
+]
+
 
 @dataclass(frozen=True, kw_only=True)
 class MeltemBinarySensorDescription(BinarySensorEntityDescription):
