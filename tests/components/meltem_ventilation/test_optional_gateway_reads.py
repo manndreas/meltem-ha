@@ -1082,7 +1082,7 @@ async def test_rf_diagnostic_rejections_do_not_mark_room_unavailable(
 
     rf_groups = ("rf_last_seen", "rf_signal", "device_fault", "value_error")
 
-    async def fail_rf_reads(*_args: object) -> RoomRead:
+    async def fail_rf_reads(*_args: object, **_kwargs: object) -> RoomRead:
         health = ReadHealth().failed(dt_util.utcnow(), "unsupported RF read", timed_out=timed_out)
         return _read_result(
             _with_health(state, rf_groups, health),

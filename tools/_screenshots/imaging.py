@@ -7,7 +7,7 @@ import os
 from concurrent.futures import ProcessPoolExecutor
 from itertools import repeat
 from pathlib import Path
-from typing import Any, Final, Protocol
+from typing import Final, Protocol
 
 from tools._atomic_io import write_bytes_atomic
 
@@ -23,6 +23,30 @@ class _RgbImageLike(Protocol):
     def size(self) -> tuple[int, int]: ...
 
     def tobytes(self) -> bytes: ...
+
+
+class _SavableRgbImageLike(_RgbImageLike, Protocol):
+    """Context-managed Pillow RGB image returned by ``Image.convert('RGB')``."""
+
+    def __enter__(self) -> _SavableRgbImageLike: ...
+
+    def __exit__(self, *args: object) -> object: ...
+
+    def save(
+        self,
+        fp: io.BytesIO,
+        format: str | None = None,
+        *,
+        lossless: bool = ...,
+        quality: int = ...,
+        method: int = ...,
+    ) -> None: ...
+
+
+class _ConvertibleImageLike(Protocol):
+    """Minimal Pillow image interface accepted by ``_encode_rgb_webp_and_audit``."""
+
+    def convert(self, mode: str) -> _SavableRgbImageLike: ...
 
 
 type _DarkAudit = tuple[str, int, int, int]
@@ -52,7 +76,7 @@ def _audit_dark_rgb(name: str, rgb: _RgbImageLike) -> _DarkAudit | None:
 
 
 def _encode_rgb_webp_and_audit(
-    img: Any, name: str, *, lossless: bool = True
+    img: _ConvertibleImageLike, name: str, *, lossless: bool = True
 ) -> tuple[bytes, _DarkAudit | None]:
     """Encode an open Pillow image to RGB WebP bytes and run the dark framing audit."""
     with img.convert("RGB") as rgb:

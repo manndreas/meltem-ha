@@ -18,10 +18,10 @@ import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, Final, override
+from typing import IO, Final, override
 
 from .archives import (
     collect_directory_hashes,
@@ -225,10 +225,10 @@ class SafeGitHubRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(
         self,
         req: urllib.request.Request,
-        fp: Any,
+        fp: IO[bytes] | None,
         code: int,
         msg: str,
-        headers: Any,
+        headers: http.client.HTTPMessage | Mapping[str, str],
         newurl: str,
     ) -> urllib.request.Request | None:
         redact = _extract_request_secrets(req)
@@ -397,15 +397,21 @@ def _validate_positive_int(value: int, *, name: str) -> int:
     return value
 
 
-def _parse_declared_content_length(resp: Any) -> int | None:
+def _parse_declared_content_length(resp: object) -> int | None:
     if getattr(resp, "chunked", False):
         return None
-    headers = getattr(resp, "headers", None)
+    headers: object = getattr(resp, "headers", None)
     if headers is None:
         return None
     get_all = getattr(headers, "get_all", None)
-    raw_values = get_all("Content-Length") if callable(get_all) else [headers.get("Content-Length")]
-    cleaned_values = {v.strip() for v in (raw_values or ()) if isinstance(v, str)}
+    if callable(get_all):
+        raw_values: object = get_all("Content-Length")
+    else:
+        get_one = getattr(headers, "get", None)
+        raw_values = [get_one("Content-Length")] if callable(get_one) else []
+    if not isinstance(raw_values, Iterable) or isinstance(raw_values, (str, bytes)):
+        return None
+    cleaned_values = {v.strip() for v in raw_values if isinstance(v, str)}
     if len(cleaned_values) != 1:
         return None
     cleaned = next(iter(cleaned_values))
@@ -469,7 +475,7 @@ def _fetch_github_release_metadata(
     *,
     env_values: Mapping[str, str] | None = None,
     opener: _HttpOpener | None = None,
-) -> dict[str, Any]:
+) -> dict[str, object]:
     token = _resolve_github_token(env_values)
     redact = (token,) if token else ()
     endpoint = (
@@ -501,12 +507,13 @@ def _fetch_github_release_metadata(
             f"Unable to reach GitHub Releases API ({detail}). Use --release-source git when offline."
         ) from err
     try:
-        data = json.loads(raw.decode("utf-8"))
+        raw_data: object = json.loads(raw.decode("utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError) as err:
         detail = _sanitize_error_text(str(err), redact_values=redact)
         raise DeployRuntimeError(f"GitHub Releases API returned invalid JSON: {detail}") from err
-    if not isinstance(data, dict) or not isinstance(data.get("tag_name"), str):
+    if not isinstance(raw_data, dict) or not isinstance(raw_data.get("tag_name"), str):
         raise DeployRuntimeError("Unexpected response payload from GitHub Releases API.")
+    data: dict[str, object] = {str(key): value for key, value in raw_data.items()}
     return data
 
 
@@ -532,7 +539,7 @@ def _parse_asset_sha256(raw_digest: object, asset_name: str) -> str | None:
 
 
 def _select_release_asset(
-    spec: DeploySpec, release: dict[str, Any], tag_name: str
+    spec: DeploySpec, release: Mapping[str, object], tag_name: str
 ) -> _ReleaseAsset:
     expected_asset = f"{spec.release_asset_prefix}-{tag_name}.zip"
     assets = release.get("assets")

@@ -13,13 +13,13 @@ import io
 import math
 import time
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, fields
 from datetime import datetime
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Final, Protocol, TypeIs, cast
+from typing import Final, Protocol, TypeIs, cast
 
 from modbus_connection import ModbusConnectionError, ModbusUnit
 from modbus_connection.tmodbus import ModbusConnection
@@ -75,14 +75,25 @@ class CountingUnit:
         self._slave = slave
         self._counts = CountingUnit.counts if counts is None else counts
 
-    def __getattr__(self, name: str) -> Any:
-        attr = getattr(self._unit, name)
+    async def read_holding_registers(self, address: int, count: int) -> list[int]:
+        self._counts[self._slave] += 1
+        return await self._unit.read_holding_registers(address, count)
+
+    async def write_register(self, address: int, value: int) -> None:
+        self._counts[self._slave] += 1
+        await self._unit.write_register(address, value)
+
+    def __getattr__(self, name: str) -> object:
+        attr: object = getattr(self._unit, name)
         if not (callable(attr) and name.startswith(_COUNTED_METHOD_PREFIXES)):
             return attr
 
-        async def counted(*args: Any, **kwargs: Any) -> Any:
+        async def counted(*args: object, **kwargs: object) -> object:
             self._counts[self._slave] += 1
-            return await attr(*args, **kwargs)
+            result = attr(*args, **kwargs)
+            if not isinstance(result, Awaitable):
+                raise TypeError(f"Expected awaitable from {name!r}, got {type(result).__name__}")
+            return await result
 
         return counted
 

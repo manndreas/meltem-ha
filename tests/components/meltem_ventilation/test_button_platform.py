@@ -234,8 +234,19 @@ async def test_unauthorized_press_hides_pre_auth_timestamp_until_authorized_pres
             unauth_ctx = Context(user_id=regular_user.id)
             button.async_set_context(unauth_ctx)
             assert button.state == "2026-11-02T12:00:00+00:00"
-            with pytest.raises(Unauthorized):
+            in_flight_states: list[str | None] = []
+            orig_get_user = hass.auth.async_get_user
+
+            async def _spy_get_user(user_id: str) -> object:
+                in_flight_states.append(button.state)
+                return await orig_get_user(user_id)
+
+            with (
+                patch.object(hass.auth, "async_get_user", side_effect=_spy_get_user),
+                pytest.raises(Unauthorized),
+            ):
                 await button._async_press_action()
+            assert in_flight_states == ["2026-11-02T12:00:00+00:00"]
             assert super_write.call_count == 1
             button.async_set_context(Context())
 
@@ -245,12 +256,25 @@ async def test_unauthorized_press_hides_pre_auth_timestamp_until_authorized_pres
             assert super_write.call_count == 2
             assert button.state == "2026-11-02T12:00:00+00:00"
 
-            # 3. Subsequent authorized admin press at T3 clears the rejected marker and updates state.
+            # 3. Automation press at the same frozen timestamp T2 clears the rejected marker
+            # and exposes T2 cleanly.
+            await button._async_press_action()
+            assert button.state == "2026-11-02T12:05:00+00:00"
+            assert super_write.call_count == 4
+
+            # 4. Subsequent unauthorized press at T3 followed by authorized admin press at
+            # the same frozen timestamp T3 clears the rejected marker and updates state.
             freezer.move_to("2026-11-02T12:10:00+00:00")
+            button.async_set_context(Context(user_id=regular_user.id))
+            with pytest.raises(Unauthorized):
+                await button._async_press_action()
+            assert button.state == "2026-11-02T12:05:00+00:00"
+            assert super_write.call_count == 4
+
             button.async_set_context(Context(user_id=admin_user.id))
             await button._async_press_action()
             button.async_set_context(Context())
             assert button.state == "2026-11-02T12:10:00+00:00"
-            assert super_write.call_count == 3
+            assert super_write.call_count == 5
     finally:
         await button.async_internal_will_remove_from_hass()

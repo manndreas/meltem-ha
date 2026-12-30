@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Final
+from typing import Final, TypedDict
 
 from custom_components.meltem_ventilation.const import (
     CO2_PROFILES,
@@ -630,11 +630,26 @@ def get_fixture_preset(preset_name: str) -> FixturePreset:
     return preset
 
 
+class FixtureUnitMapEntry(TypedDict):
+    """Serialized unit entry inside a mock gateway register map."""
+
+    profile: str
+    paired: bool
+    registers: dict[str, int]
+
+
+class FixtureRegisterMap(TypedDict):
+    """Serialized mock gateway register map JSON structure."""
+
+    format: int
+    units: dict[str, FixtureUnitMapEntry]
+
+
 def build_fixture_register_map(
     preset_name: str = "default",
     *,
     initial_setup: bool = False,
-) -> dict[str, Any]:
+) -> FixtureRegisterMap:
     """Build a valid ``mock_gateway`` register-map JSON dict for ``preset_name``.
 
     With ``initial_setup=False`` (the default), returns the steady-state register
@@ -644,7 +659,7 @@ def build_fixture_register_map(
     post-setup state transitions are applied.
     """
     preset = get_fixture_preset(preset_name)
-    units_payload: dict[str, dict[str, Any]] = {}
+    units_payload: dict[str, FixtureUnitMapEntry] = {}
     for unit in preset.units:
         registers = dict(unit.registers) if initial_setup else unit.steady_state_registers()
         units_payload[str(unit.slave)] = {
@@ -658,6 +673,6 @@ def build_fixture_register_map(
     }
 
 
-def _build_demo_register_map() -> dict[str, Any]:
+def _build_demo_register_map() -> FixtureRegisterMap:
     """Build the default multi-room register map for Living Room, Bedroom, and Bathroom."""
     return build_fixture_register_map("default")

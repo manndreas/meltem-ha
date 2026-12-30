@@ -1678,6 +1678,8 @@ class TestCountRequests:
             room: RoomConfig,
             previous: RoomState,
             plan: _integration.RefreshPlan,
+            *,
+            disabled_entities: frozenset[str] = frozenset(),
         ) -> RoomRead:
             nonlocal call_count
             call_count += 1
@@ -1685,7 +1687,9 @@ class TestCountRequests:
                 with csv_path.open(encoding="utf-8", newline="") as handle:
                     flushed_rows.append(len(list(csv.reader(handle))))
                 raise _integration.MeltemConnectionError("usb unplugged")
-            return await real_read_room(self, room, previous, plan)
+            return await real_read_room(
+                self, room, previous, plan, disabled_entities=disabled_entities
+            )
 
         with (
             patch.object(_integration, "open_connection", return_value=link),

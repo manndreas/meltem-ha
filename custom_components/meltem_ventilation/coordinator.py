@@ -13,7 +13,6 @@ values in ``overlay.py``, and write outcomes in ``write_confirmation.py``.
 from __future__ import annotations
 
 import asyncio
-import inspect
 import logging
 import math
 import time
@@ -1587,23 +1586,14 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         refresh_plan: RefreshPlan,
         disabled_entities: frozenset[str],
     ) -> RoomRead:
-        """Invoke ``client.read_room``, forwarding ``disabled_entities`` when accepted."""
+        """Invoke ``client.read_room`` with the active disabled optional entities."""
 
-        read_room = self.client.read_room
-        if disabled_entities:
-            params: Mapping[str, inspect.Parameter]
-            try:
-                params = inspect.signature(read_room).parameters
-            except TypeError, ValueError:
-                params = {}
-            if "disabled_entities" in params:
-                return await read_room(  # type: ignore[call-arg]
-                    room,
-                    previous_state,
-                    refresh_plan,
-                    disabled_entities=disabled_entities,
-                )
-        return await read_room(room, previous_state, refresh_plan)
+        return await self.client.read_room(
+            room,
+            previous_state,
+            refresh_plan,
+            disabled_entities=disabled_entities,
+        )
 
     async def _async_read_room_and_recover(
         self,

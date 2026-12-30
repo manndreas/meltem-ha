@@ -11,8 +11,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
-from typing import Any, Final, Never, override
+from collections.abc import Callable, Mapping
+from typing import Final, Never, override
 
 from .models import (
     HA_API_LONG_TIMEOUT_SECONDS,
@@ -135,7 +135,7 @@ def _format_timeout_seconds(seconds: float) -> str:
     return str(int(value)) if value.is_integer() else f"{value:g}"
 
 
-def _optional_str(payload: dict[str, Any], key: str) -> str:
+def _optional_str(payload: Mapping[str, object], key: str) -> str:
     value = payload.get(key)
     return value if isinstance(value, str) else ""
 
@@ -251,7 +251,7 @@ class HaApiClient:
         method: str,
         path: str,
         *,
-        body: dict[str, Any] | None = None,
+        body: Mapping[str, object] | None = None,
         timeout: float = HA_API_TIMEOUT_SECONDS,
         allow_truncate: bool = True,
     ) -> tuple[int, str]:
@@ -308,19 +308,20 @@ class HaApiClient:
         method: str,
         path: str,
         *,
-        body: dict[str, Any] | None = None,
+        body: Mapping[str, object] | None = None,
         timeout: float = HA_API_TIMEOUT_SECONDS,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         _status, raw = self._request(method, path, body=body, timeout=timeout, allow_truncate=False)
         try:
-            parsed = json.loads(raw.removeprefix("\ufeff"))
+            parsed: object = json.loads(raw.removeprefix("\ufeff"))
         except (json.JSONDecodeError, RecursionError) as err:
             raise DeployRuntimeError(f"Home Assistant {path} returned non-JSON response.") from err
         if not isinstance(parsed, dict):
             raise DeployRuntimeError(
                 f"Home Assistant {path} returned unexpected non-object payload."
             )
-        return parsed
+        result: dict[str, object] = {str(key): value for key, value in parsed.items()}
+        return result
 
     def check_api_root(self) -> str:
         """Verify authenticated connectivity against ``GET /api/``."""

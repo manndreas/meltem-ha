@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import http.client
+import io
 import json
 import os
 import re
@@ -17,10 +18,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final, Literal, override
+from typing import IO, Final, Literal, override
 
 REPO_ROOT: Final = Path(__file__).resolve().parent.parent
 DEFAULT_PYPROJECT_PATH: Final = REPO_ROOT / "pyproject.toml"
@@ -381,14 +382,25 @@ def _strip_sensitive_headers(req: urllib.request.Request) -> None:
 class _SafeFetchRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Allow HTTPS redirects only to allowlisted hosts, stripping credentials cross-host."""
 
+    @staticmethod
+    def _as_http_message(
+        headers: http.client.HTTPMessage | Mapping[str, str],
+    ) -> http.client.HTTPMessage:
+        if isinstance(headers, http.client.HTTPMessage):
+            return headers
+        message = http.client.HTTPMessage()
+        for key, value in headers.items():
+            message[key] = value
+        return message
+
     @override
     def redirect_request(
         self,
         req: urllib.request.Request,
-        fp: Any,
+        fp: IO[bytes] | None,
         code: int,
         msg: str,
-        headers: Any,
+        headers: http.client.HTTPMessage | Mapping[str, str],
         newurl: str,
     ) -> urllib.request.Request | None:
         try:
@@ -399,7 +411,9 @@ class _SafeFetchRedirectHandler(urllib.request.HTTPRedirectHandler):
             ) from exc
         if not _is_allowed_fetch_url(target):
             raise ScheduledCIError(f"Refusing untrusted or non-HTTPS redirect target: {target!r}")
-        redirected = super().redirect_request(req, fp, code, msg, headers, target)
+        super_fp: IO[bytes] = io.BytesIO() if fp is None else fp
+        super_headers = self._as_http_message(headers)
+        redirected = super().redirect_request(req, super_fp, code, msg, super_headers, target)
         if redirected is None:
             return None
         origin_host = (urllib.parse.urlsplit(req.full_url).hostname or "").lower()
@@ -424,15 +438,21 @@ def _build_safe_opener() -> urllib.request.OpenerDirector:
     return opener
 
 
-def _parse_declared_content_length(response: Any) -> int | None:
+def _parse_declared_content_length(response: object) -> int | None:
     if getattr(response, "chunked", False):
         return None
-    headers = getattr(response, "headers", None)
+    headers: object = getattr(response, "headers", None)
     if headers is None:
         return None
     get_all = getattr(headers, "get_all", None)
-    raw_values = get_all("Content-Length") if callable(get_all) else [headers.get("Content-Length")]
-    cleaned_values = {v.strip() for v in (raw_values or ()) if isinstance(v, str)}
+    if callable(get_all):
+        raw_values: object = get_all("Content-Length")
+    else:
+        get_one = getattr(headers, "get", None)
+        raw_values = [get_one("Content-Length")] if callable(get_one) else []
+    if not isinstance(raw_values, Iterable) or isinstance(raw_values, (str, bytes)):
+        return None
+    cleaned_values = {v.strip() for v in raw_values if isinstance(v, str)}
     if len(cleaned_values) != 1:
         return None
     cleaned = next(iter(cleaned_values))

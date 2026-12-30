@@ -15,11 +15,11 @@ import stat
 import sys
 import tempfile
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, TextIO
+from typing import TYPE_CHECKING, Final, Protocol, TextIO, runtime_checkable
 
 import aiohttp
 
@@ -81,6 +81,37 @@ from tools.mock_gateway import RtuTcpMockGateway
 
 if TYPE_CHECKING:
     from playwright.async_api import Browser, BrowserContext, Page
+
+
+@runtime_checkable
+class _BrowserTypeLike(Protocol):
+    """Minimal Playwright BrowserType interface used to launch headless Chromium."""
+
+    async def launch(
+        self,
+        *,
+        headless: bool = ...,
+        executable_path: str | None = ...,
+    ) -> Browser: ...
+
+
+@runtime_checkable
+class _PlaywrightLike(Protocol):
+    """Minimal Playwright root interface exposing the Chromium launcher."""
+
+    @property
+    def chromium(self) -> _BrowserTypeLike: ...
+
+
+type _AsyncPlaywrightFactory = Callable[[], contextlib.AbstractAsyncContextManager[object]]
+
+
+def _as_float(value: object, default: float = 0.0) -> float:
+    """Narrow a JSON numeric value to ``float``, returning ``default`` otherwise."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return default
+
 
 SCREENSHOT_DIR: Final = REPO_ROOT / "docs" / "images" / "screenshots"
 OUTPUT_DIR: Final = SCREENSHOT_DIR
@@ -524,7 +555,7 @@ def _resolve_breakpoints(raw: str | None) -> tuple[tuple[str, int], ...]:
 
 
 async def _inject_auth(
-    context: BrowserContext, tokens: dict[str, Any], *, dark: bool = False
+    context: BrowserContext, tokens: Mapping[str, object], *, dark: bool = False
 ) -> None:
     base_url = _validate_base_url(BASE_URL)
     hass_tokens = json.dumps(
@@ -730,27 +761,33 @@ async def _measure_shadow_content_height(
     min_height: int = 400,
     max_height: int = 3600,
 ) -> tuple[int, float, int, int]:
-    result: dict[str, Any] = await page.evaluate(
+    raw_result: object = await page.evaluate(
         _MEASURE_SHADOW_JS,
         {"hostTag": host_tag, "itemSelectors": list(item_selectors)},
     )
-    cards: list[dict[str, Any]] = result.get("cards", [])
+    result: Mapping[str, object] = raw_result if isinstance(raw_result, Mapping) else {}
+    raw_cards = result.get("cards")
+    cards: list[Mapping[str, object]] = (
+        [item for item in raw_cards if isinstance(item, Mapping)]
+        if isinstance(raw_cards, list)
+        else []
+    )
     stop_prefixes = tuple(h.casefold() for h in stop_before_headers)
-    max_bottom = float(result.get("maxBottom", 0))
+    max_bottom = _as_float(result.get("maxBottom"))
     effective_pad = padding
 
     if stop_prefixes and cards:
         cutoff_top = min(
             (
-                float(card["top"])
+                _as_float(card.get("top"))
                 for card in cards
                 if any(str(card.get("header", "")).casefold().startswith(p) for p in stop_prefixes)
             ),
             default=None,
         )
         if cutoff_top is not None:
-            kept = [card for card in cards if float(card["bottom"]) <= cutoff_top + 1.0]
-            max_bottom = max((float(card["bottom"]) for card in kept), default=0.0)
+            kept = [card for card in cards if _as_float(card.get("bottom")) <= cutoff_top + 1.0]
+            max_bottom = max((_as_float(card.get("bottom")) for card in kept), default=0.0)
             gap = cutoff_top - max_bottom
             effective_pad = max(10, min(padding, math.floor(gap) - 2)) if max_bottom > 0 else 0
 
@@ -1095,11 +1132,22 @@ async def _capture_responsive_views(
             target_h = _clamp_capture_height(
                 bottom, padding=BOTTOM_PADDING_PX, min_height=720, max_height=3200
             )
-            overflow_result: dict[str, Any] = await cap.page.evaluate(
+            raw_overflow: object = await cap.page.evaluate(
                 _OVERFLOW_CHECK_JS, list(card_selectors[:-1])
             )
-            checked_cards = int(overflow_result.get("checkedCards", 0))
-            overflows: list[str] = list(overflow_result.get("bad") or [])
+            overflow_result: Mapping[str, object] = (
+                raw_overflow if isinstance(raw_overflow, Mapping) else {}
+            )
+            raw_checked = overflow_result.get("checkedCards", 0)
+            checked_cards = (
+                raw_checked
+                if isinstance(raw_checked, int) and not isinstance(raw_checked, bool)
+                else 0
+            )
+            raw_bad = overflow_result.get("bad")
+            overflows: list[str] = (
+                [str(item) for item in raw_bad] if isinstance(raw_bad, list) else []
+            )
             total_checked_cards += checked_cards
             total_overflows += len(overflows)
             if checked_cards == 0:
@@ -1246,7 +1294,7 @@ def _find_cached_chromium() -> Path | None:
 
 
 async def _create_theme_context(
-    browser: Browser, tokens: dict[str, Any], *, dark: bool
+    browser: Browser, tokens: Mapping[str, object], *, dark: bool
 ) -> BrowserContext:
     ctx = await browser.new_context(
         viewport={"width": VIEWPORT_MAIN["width"], "height": MEASURE_HEIGHT},
@@ -1264,7 +1312,9 @@ async def _create_theme_context(
     return ctx
 
 
-async def _launch_browser(pw: Any) -> Browser:
+async def _launch_browser(pw: object) -> Browser:
+    if not isinstance(pw, _PlaywrightLike):
+        raise TypeError(f"Expected Playwright instance, got {type(pw).__name__}")
     try:
         return await pw.chromium.launch(headless=True)
     except Exception as err:
@@ -1422,7 +1472,7 @@ async def _run_demo_session(
     lossless: bool,
     responsive_dir: Path | None,
     t_total_start: float,
-    async_playwright_fn: Any | None = None,
+    async_playwright_fn: _AsyncPlaywrightFactory | None = None,
     preset: FixturePreset | None = None,
     out_dir: Path | None = OUTPUT_DIR,
     breakpoints: tuple[tuple[str, int], ...] = RESPONSIVE_BREAKPOINTS,
@@ -1493,7 +1543,7 @@ async def _drive_browser_session(
     lossless: bool,
     responsive_dir: Path | None,
     t_total_start: float,
-    async_playwright_fn: Any,
+    async_playwright_fn: _AsyncPlaywrightFactory,
     hass_proc: asyncio.subprocess.Process | None = None,
     preset: FixturePreset | None = None,
     out_dir: Path | None = OUTPUT_DIR,

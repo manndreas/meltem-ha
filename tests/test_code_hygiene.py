@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import ast
+import io
 import re
 import sys
+import tokenize
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Final
@@ -450,3 +453,122 @@ def test_stale_id_scanner_rejects_tracking_tags_and_allows_valid_strings() -> No
     assert rules_by_name["audit_comment_marker"].search("// " + "H1/" * 100 + "!") is None
     assert rules_by_name["audit_block_comment_marker"].search("/* " + "H1/" * 100 + "!") is None
     assert rules_by_name["stale_ts_test_title"].search('it("' + "H1/" * 100 + "!") is None
+
+
+_TYPE_IGNORE_COMMENT_RE: Final = re.compile(r"#\s*type:\s*ignore\b")
+
+
+def _iter_python_files(root: Path) -> Iterator[Path]:
+    """Yield all non-symlink ``.py`` files under ``root``, skipping cache directories."""
+    assert root.is_dir() and not root.is_symlink(), f"Invalid Python scan root: {root}"
+    for dirpath, dirnames, filenames in root.walk(follow_symlinks=False):
+        dirnames[:] = sorted(
+            name
+            for name in dirnames
+            if name not in SKIP_DIR_NAMES and not (dirpath / name).is_symlink()
+        )
+        for filename in sorted(filenames):
+            path = dirpath / filename
+            if path.suffix != ".py" or path.is_symlink() or not path.is_file():
+                continue
+            yield path
+
+
+def _find_ast_any_references(source: str) -> list[tuple[int, str]]:
+    """Return ``(line_number, kind)`` pairs for AST ``Any`` imports or name/attribute references."""
+    tree = ast.parse(source)
+    findings: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == "Any":
+            findings.append((node.lineno, "Name(Any)"))
+        elif isinstance(node, ast.Attribute) and node.attr == "Any":
+            findings.append((node.lineno, "Attribute(Any)"))
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name == "Any" or alias.asname == "Any":
+                    findings.append((node.lineno, "ImportFrom(Any)"))
+    findings.sort()
+    return findings
+
+
+def _find_type_ignore_comments(source: str) -> list[tuple[int, str]]:
+    """Return ``(line_number, comment)`` pairs for ``# type: ignore`` comments."""
+    findings: list[tuple[int, str]] = []
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type == tokenize.COMMENT and _TYPE_IGNORE_COMMENT_RE.search(token.string):
+            findings.append((token.start[0], token.string.strip()))
+    return findings
+
+
+def test_no_any_references_in_tools() -> None:
+    """Enforce zero ``typing.Any`` imports or references across ``tools/**/*.py``."""
+    tools_root = REPO_ROOT / "tools"
+    violations: list[str] = []
+    scanned = 0
+    for path in _iter_python_files(tools_root):
+        scanned += 1
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        source = path.read_text(encoding="utf-8")
+        for line_no, kind in _find_ast_any_references(source):
+            violations.append(f"{rel}:{line_no} [{kind}]")
+
+    assert scanned >= 10, f"Expected to scan tools/**/*.py, found only {scanned} files"
+    assert not violations, (
+        "Found forbidden Any references in tools/**/*.py "
+        "(use object, Mapping/Sequence, TypedDict, or narrow Protocols instead):\n"
+        + "\n".join(violations)
+    )
+
+
+def test_no_type_ignore_comments_in_runtime_and_tools() -> None:
+    """Enforce zero ``# type: ignore`` comments across integration runtime and ``tools/``."""
+    roots = (
+        REPO_ROOT / "custom_components" / "meltem_ventilation",
+        REPO_ROOT / "tools",
+    )
+    violations: list[str] = []
+    scanned_counts: dict[str, int] = {}
+    for root in roots:
+        count = 0
+        for path in _iter_python_files(root):
+            count += 1
+            rel = path.relative_to(REPO_ROOT).as_posix()
+            source = path.read_text(encoding="utf-8")
+            for line_no, comment in _find_type_ignore_comments(source):
+                violations.append(f"{rel}:{line_no} {comment}")
+        scanned_counts[root.relative_to(REPO_ROOT).as_posix()] = count
+
+    for rel_root, count in scanned_counts.items():
+        assert count >= 10, f"Expected to scan {rel_root}/**/*.py, found only {count} files"
+    assert not violations, (
+        "Found forbidden '# type: ignore' comments in integration runtime or tools:\n"
+        + "\n".join(violations)
+    )
+
+
+def test_typing_hygiene_scanners_catch_synthetic_violations_and_ignore_literals() -> None:
+    """Verify AST Any and type-ignore scanners fire on synthetic code and skip string literals."""
+    sample_any = (
+        "import typing\n"
+        "from typing import Any, Final\n"
+        "x: Any = 1\n"
+        "y: typing.Any = 2\n"
+        'doc = "Any typing.Any"\n'
+    )
+    assert _find_ast_any_references(sample_any) == [
+        (2, "ImportFrom(Any)"),
+        (3, "Name(Any)"),
+        (4, "Attribute(Any)"),
+    ]
+    assert _find_ast_any_references('def f(x: object) -> str:\n    return "Any"\n') == []
+
+    sample_ignores = (
+        'msg = "# type: ignore[misc]"\n'
+        "a = 1  # type: ignore[assignment]\n"
+        "b = 2  #  type:  ignore\n"
+        "# normal comment\n"
+    )
+    assert _find_type_ignore_comments(sample_ignores) == [
+        (2, "# type: ignore[assignment]"),
+        (3, "#  type:  ignore"),
+    ]

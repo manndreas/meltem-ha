@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Final, Literal, TypeGuard
+from typing import Final, Literal, TypeGuard
 
 from custom_components.meltem_ventilation.const import (
     APP_UNBALANCED_PRESET_BASE,
@@ -325,15 +325,16 @@ def gateway_registers() -> dict[int, int]:
     return registers
 
 
-def load_register_map(path: str | Path) -> dict[str, Any]:
+def load_register_map(path: str | Path) -> dict[str, object]:
     """Read a register map or a ``capture_setting_family`` capture."""
 
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        raw: object = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as err:
         raise RegisterMapError(f"cannot read register map {path}: {err}") from err
-    if not isinstance(data, dict):
+    if not isinstance(raw, dict):
         raise RegisterMapError(f"register map {path} must contain a JSON object")
+    data: dict[str, object] = {str(key): value for key, value in raw.items()}
     return data
 
 
@@ -861,7 +862,7 @@ class MockGatewayModel:
 
     # -- Register maps ----------------------------------------------------
 
-    def apply_register_map(self, data: Mapping[str, Any]) -> None:
+    def apply_register_map(self, data: Mapping[str, object]) -> None:
         """Apply a register map or a ``capture_setting_family`` capture.
 
         Values override the generated registers and become readable even
@@ -893,7 +894,7 @@ class MockGatewayModel:
         for key, unit in units.items():
             self._apply_unit_map(key, unit)
 
-    def to_register_map(self) -> dict[str, Any]:
+    def to_register_map(self) -> dict[str, object]:
         """Return the current registers in the format ``apply_register_map`` reads."""
 
         def values(device: _Device) -> dict[str, int | None]:
@@ -948,7 +949,7 @@ class MockGatewayModel:
         if not device.readable(register):
             device.readable_extra.add(register)
 
-    def _apply_unit_map(self, key: object, unit: Any) -> None:
+    def _apply_unit_map(self, key: object, unit: object) -> None:
         if not isinstance(unit, Mapping):
             raise RegisterMapError(f"unit {key} must be an object")
         raw_address = _parse_ascii_uint(key) if isinstance(key, str) else None
@@ -1110,7 +1111,7 @@ class MockGatewayModel:
         airflow = _airflow(level, max_airflow)
         return _status(mode, level, level, airflow, airflow)
 
-    def _apply_values(self, address: int, values: Any) -> None:
+    def _apply_values(self, address: int, values: object) -> None:
         if not isinstance(values, Mapping):
             raise RegisterMapError(f"the registers of address {address} must be an object")
         parsed: list[tuple[int, int | None]] = []
