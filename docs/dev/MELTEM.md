@@ -1788,6 +1788,20 @@ capabilities over USB Modbus RTU
   - Read-only `Tag 33` (`available_internal_sensors`) returned `8` (`0b1000`)
     on `ii_plain`; `40009..40010` (`SOFTWARE_BUILD_DATE`) decoded to
     `2021-07-15` (`fw 2326`) and `2022-12-07` (`fw 2584`).
+- **End-to-end shipped integration acceptance (`MeltemModbusClient` + `PolicyUnit`, [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs)):**
+  - Verified live against the connected `M-WRG-GW` with zero errors: `PolicyUnit`
+    blocked slave-1 cloud reads (`41030`), `41107 = 56789`, `FC 0x10` on
+    `41107`, and unallowlisted writes (`41015`) before touching the bus;
+    `async_read_gateway_identity()` and `async_read_unit_software_build_date()`
+    decoded all identities/dates cleanly; `evaluate_gateway_clock()` +
+    `async_write_gateway_time_settings()` passed the `synced -> tz_mismatch ->
+    synced` round-trip (`Europe/Berlin` `(4, 60)` ↔ `(0, 0)`);
+    `async_read_diagnostic_tag(33)` returned `8` and extra tags `19`/`122`/`132`
+    passed write/readback/restore; `async_soft_reboot_gateway()` +
+    `async_disconnect_gateway()` recovered in **`3.7 s`** (`uptime 11214 s ->
+    2 s`, `clock_state = no_ntp`, all 6 nodes & `DST`/`TZ` preserved in flash),
+    followed by automatic Ethernet NTP recovery to `synced` (`drift = 0 s`) at
+    `uptime = 7 s`.
 
 ## Unit and link lifecycle
 
