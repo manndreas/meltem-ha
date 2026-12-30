@@ -8,6 +8,7 @@ export const UNIT_SETTINGS_CARD_I18N = {
   "en": {
     "title": "Sensor control & input",
     "unsupported_curves": "Automatic humidity and CO₂ control curves are available on -F, -FC, and O/VOC-AUL units.",
+    "gateway_offline": "Meltem gateway is disconnected — changes can be saved once reconnected.",
     "unit_offline": "Unit is currently unreachable — settings cannot be saved until the connection returns.",
     "control_unavailable": "Control settings are currently waiting for a fresh readback from the unit.",
     "manual_mode_hint": "Unit is currently in manual mode — switch to sensor control to activate these curves.",
@@ -138,6 +139,7 @@ export const UNIT_SETTINGS_CARD_I18N = {
   "de": {
     "title": "Sensorregelung & Steuereingang",
     "unsupported_curves": "Automatische Feuchte- und CO₂-Regelkurven stehen bei -F-, -FC- und O/VOC-AUL-Geräten zur Verfügung.",
+    "gateway_offline": "Meltem-Gateway ist getrennt – Änderungen können erst nach Wiederverbindung gespeichert werden.",
     "unit_offline": "Gerät ist derzeit nicht erreichbar – Einstellungen können erst nach Wiederverbindung gespeichert werden.",
     "control_unavailable": "Regelungseinstellungen warten derzeit auf eine aktuelle Rückmeldung vom Gerät.",
     "manual_mode_hint": "Das Gerät läuft derzeit manuell – auf Sensorregelung wechseln, damit diese Kurven greifen.",

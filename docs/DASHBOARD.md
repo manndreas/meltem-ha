@@ -23,6 +23,18 @@ The dashboard adapts automatically to your configured units and profiles:
 | **Cross-ventilation** *(subview)* | `cross-ventilation` *(`back_path: overview`)* | `>= 2` units *(via House card)* | Interactive Supply / Unchanged / Extract studio (`meltem-cross-ventilation-card`) with smart 1-click draft suggestions and saved browser favorites, paired beside a multi-room climate comparison chart (`meltem-climate-chart-card` with `default_house_temp_mode: "rooms"` on climate setups, or `scope: "house"` airflow on plain-unit setups). |
 | **Room detail** *(subview)* | `room-<unit-slug>` *(e.g. `room-slave-2`)* | Per configured unit *(when `>= 2` units)* | Balanced 2-column desktop grid across **all profiles**: on climate units, `meltem-room-card` and `meltem-heat-recovery-card` sit above a full-width `meltem-climate-chart-card` (`column_span: 2`) and side-by-side `meltem-unit-settings-card` and `meltem-schedule-card`; on plain units, the 4 cards form a symmetric 2×2 grid. Mobile always stacks live controls and telemetry ahead of settings and schedules. Also works as a normal visible view when embedded standalone via `view: room`. |
 
+### Disconnected gateway vs. single offline unit
+
+When the Meltem gateway loses its connection, the dashboard highlights the
+gateway outage once at the top of the view instead of repeating error banners
+for every individual room. Each card shows a single calm **Gateway offline**
+status indicator in its header (with a dash `—` where live measurements are
+paused), while controls that require an active connection stay disabled until
+the gateway reconnects. If only one individual ventilation unit goes offline
+while the gateway itself remains connected, that room's card and overview
+tables continue to highlight that unit as **Unavailable** so you can spot the
+affected room immediately.
+
 ## Four ways to use the Meltem frontend
 
 1. **Automatic sidebar dashboard:** Enabled by default at `/meltem-ventilation`.

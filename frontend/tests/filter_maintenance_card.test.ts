@@ -1508,4 +1508,64 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     expect(card.shadowRoot?.querySelector(".mv-card-header")).toBeNull();
     expect(card.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
   });
+
+  it("shows calm Gateway offline header chip and em-dash rows during gateway disconnect while keeping Unavailable for single offline unit", async () => {
+    const { hass, push } = makeSubHass(
+      makePayload({
+        gateway_connected: false,
+        filters: [
+          makeFilter({
+            unit_key: "slave_2",
+            name: "Living Room",
+            available: false,
+            filter_change_due: null,
+            days_until_filter_change: null,
+            days_entity_id: null,
+            filter_entity_id: null,
+          }),
+          makeFilter({
+            unit_key: "slave_3",
+            name: "Bath",
+            available: false,
+            filter_change_due: null,
+            days_until_filter_change: null,
+          }),
+        ],
+      }),
+    );
+    const card = mountCard<MeltemFilterMaintenanceCard>(CARD_TAG, { show_header: true }, hass);
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".fm-filter-row")).not.toBeNull();
+    });
+
+    const root = card.shadowRoot!;
+    const headerChip = root.querySelector(".mv-card-header .mv-chip");
+    expect(headerChip?.textContent).toContain("Gateway offline");
+    expect(headerChip?.classList.contains("is-error")).toBe(false);
+    expect(headerChip?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:lan-disconnect");
+    const statusCells = Array.from(root.querySelectorAll(".fm-filter-status"));
+    expect(statusCells).toHaveLength(2);
+    expect(statusCells[0].querySelector('[aria-hidden="true"]')?.textContent).toBe("—");
+    expect(statusCells[0].querySelector(".mv-sr-only")?.textContent).toBe("Gateway offline");
+    expect(statusCells[1].getAttribute("aria-label")).toContain("Gateway offline");
+
+    // When gateway is connected, an unavailable unit keeps Unavailable text.
+    push(
+      makePayload({
+        gateway_connected: true,
+        filters: [
+          makeFilter({
+            unit_key: "slave_2",
+            name: "Living Room",
+            available: false,
+            filter_change_due: null,
+            days_until_filter_change: null,
+          }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(root.querySelector(".mv-card-header .mv-chip")?.textContent).toContain("Unavailable");
+    expect(root.querySelector(".fm-filter-status")?.textContent).toContain("Unavailable");
+  });
 });

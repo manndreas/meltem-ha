@@ -298,6 +298,16 @@ function _hasRoomErrorState(data: RoomOverviewPayload): boolean {
   );
 }
 
+function _isQuietGatewayOffline(data: RoomOverviewPayload, layout: RoomCardLayout): boolean {
+  return (
+    !data.available &&
+    data.gateway_connected === false &&
+    layout !== "full" &&
+    data.write_status !== "failed" &&
+    !data.alerts.some((a) => a.severity === "error" && a.code !== "unit_offline")
+  );
+}
+
 /** Return true when active frost protection blocks an unbalanced airflow write (`supply !== extract`). */
 export function isFrostSplitBlocked(
   data: Pick<RoomOverviewPayload, "available" | "frost_protection_active">,
@@ -308,7 +318,13 @@ export function isFrostSplitBlocked(
 }
 
 /** Compute the outer `<ha-card>` semantic status tone. */
-export function computeRoomCardTone(data: RoomOverviewPayload): CardTone {
+export function computeRoomCardTone(
+  data: RoomOverviewPayload,
+  layout: RoomCardLayout = "full",
+): CardTone {
+  if (_isQuietGatewayOffline(data, layout)) {
+    return "grey";
+  }
   if (_hasRoomErrorState(data)) {
     return "red";
   }
@@ -331,7 +347,13 @@ export function computeRoomCardTone(data: RoomOverviewPayload): CardTone {
 }
 
 /** Compute the circular Material 3 header icon-badge tone (`"fan"` when running normally). */
-export function computeRoomBadgeTone(data: RoomOverviewPayload): IconBadgeTone {
+export function computeRoomBadgeTone(
+  data: RoomOverviewPayload,
+  layout: RoomCardLayout = "full",
+): IconBadgeTone {
+  if (_isQuietGatewayOffline(data, layout)) {
+    return "off";
+  }
   if (_hasRoomErrorState(data)) {
     return "error";
   }
@@ -413,7 +435,11 @@ export function fanSpinDurationSeconds(
 export function computeRoomFanVisual(
   data: RoomOverviewPayload,
   hasCommittedTarget = false,
+  layout: RoomCardLayout = "full",
 ): RoomFanVisual {
+  if (_isQuietGatewayOffline(data, layout)) {
+    return { icon: "mdi:lan-disconnect", spinDurationS: null, playbackRate: 0 };
+  }
   if (_hasRoomErrorState(data)) {
     return { icon: "mdi:fan-alert", spinDurationS: null, playbackRate: 0 };
   }
@@ -444,8 +470,19 @@ export function computeRoomHeaderIcon(data: RoomOverviewPayload): string {
 }
 
 /** Derive the compact mode pill shown in the room card header. */
-export function computeModeBadge(data: RoomOverviewPayload, common: CommonLabels): ModeBadgeInfo {
+export function computeModeBadge(
+  data: RoomOverviewPayload,
+  common: CommonLabels,
+  layout: RoomCardLayout = "full",
+): ModeBadgeInfo {
   if (!data.available) {
+    if (data.gateway_connected === false) {
+      return {
+        label: common.gateway_offline,
+        tone: layout === "full" ? "error" : "neutral",
+        icon: "mdi:lan-disconnect",
+      };
+    }
     return { label: common.unavailable, tone: "error", icon: "mdi:lan-disconnect" };
   }
   if (data.intensive_active) {
@@ -616,8 +653,8 @@ export function computeAirflowHeadline(
   if (!data.available) {
     return {
       mode: "unavailable",
-      primary: common.unavailable,
-      secondary: null,
+      primary: "—",
+      secondary: common.m3h_unit,
       supplyText: null,
       extractText: null,
       supplyValue: null,
@@ -1074,6 +1111,7 @@ export function computeTileAlert(
   }> = [];
 
   for (const alert of data.alerts) {
+    if (alert.code === "unit_offline") continue;
     const severity: TileAlertInfo["severity"] =
       alert.severity === "error" ? "error" : alert.severity === "warning" ? "warn" : "info";
     issues.push({

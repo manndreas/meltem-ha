@@ -11,7 +11,7 @@ from homeassistant.util import dt as dt_util
 from ..coercion import is_finite_number, opt_int_or_none, opt_str
 from ..const import profile_label
 from ..i18n import normalize_language, t
-from ..models import EMPTY_ROOM_STATE, RoomConfig, RoomState, room_has_entity
+from ..models import EMPTY_ROOM_STATE, RoomConfig, RoomState, gateway_connected, room_has_entity
 from ._widget_common import (
     RoomClimateSnapshot,
     avg_outdoor_temp,
@@ -156,6 +156,7 @@ def _empty_climate_history_meta(
         "name": "",
         "profile_label": "",
         "available": False,
+        "gateway_connected": None,
         "operation_mode": None,
         "humidity_starting_point": None,
         "co2_starting_point": None,
@@ -293,6 +294,7 @@ def _build_house_climate_history_meta(
         "name": t(lang, "house_card.title"),
         "profile_label": "",
         "available": any_available,
+        "gateway_connected": gateway_connected(coordinator.client.transport_diagnostics()),
         "operation_mode": None,
         "humidity_starting_point": None,
         "co2_starting_point": None,
@@ -382,6 +384,7 @@ def _build_room_climate_history_meta(
         "name": unit_option["name"],
         "profile_label": profile_label(room.profile),
         "available": available,
+        "gateway_connected": gateway_connected(coordinator.client.transport_diagnostics()),
         "operation_mode": state.operation_mode if flow_ctrl_fresh else None,
         "humidity_starting_point": (
             opt_int_or_none(state.humidity_starting_point)
@@ -485,6 +488,7 @@ def build_climate_matrix_response(
             "language": lang,
             "server_now_utc": now_iso,
             "entry_id": coordinator.entry_id if coordinator is not None else None,
+            "gateway_connected": None,
             "outdoor_air_temperature": None,
             "outdoor_temperature_entity_id": None,
             "units": [],
@@ -568,6 +572,7 @@ def build_climate_matrix_response(
         "language": lang,
         "server_now_utc": now_iso,
         "entry_id": coordinator.entry_id,
+        "gateway_connected": gateway_connected(coordinator.client.transport_diagnostics()),
         "outdoor_air_temperature": avg_outdoor,
         "outdoor_temperature_entity_id": (
             outdoor_temp_entity_id if avg_outdoor is not None else None

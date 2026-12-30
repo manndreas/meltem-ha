@@ -1360,7 +1360,13 @@ requiring no external HACS frontend resources:
 - **Typed wire contracts & coalesced push updates:**
   `custom_components/meltem_ventilation/frontend/schemas.py` (`TypedDict`) is
   compiled into `frontend/src/generated/ws_types.ts` by
-  `tools/generate_ws_types.py` (`make ws-types`).
+  `tools/generate_ws_types.py` (`make ws-types`). All **10** card payload
+  schemas propagate gateway connectivity (`gateway_connected: bool | None`, or
+  `gateway.connected` on `SystemHealthPayload`) so cards distinguish a
+  whole-gateway disconnect from an isolated offline unit, and
+  `SystemHealthGatewayPayload` / `SystemHealthUnitPayload` expose a structured
+  `TransportErrorKind` classification (`last_job_error_kind`,
+  `last_room_error_kind`) alongside admin-gated redacted raw error strings.
   `custom_components/meltem_ventilation/frontend/subscriptions.py` coalesces
   coordinator room, device-config, overlay, write-confirmation, and diagnostic
   signals over a 50 ms window, deduplicates semantic payloads with Blake2b

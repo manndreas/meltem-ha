@@ -160,6 +160,7 @@ export interface RoomOverviewPayload {
   max_airflow: number;
   navigation_path: string;
   available: boolean;
+  gateway_connected: boolean | null;
   supply_level: number | null;
   extract_level: number | null;
   supply_measured: number | null;
@@ -281,6 +282,7 @@ export interface ClimateHistoryMetaPayload {
   name: string;
   profile_label: string;
   available: boolean;
+  gateway_connected: boolean | null;
   operation_mode: string | null;
   humidity_starting_point: number | null;
   co2_starting_point: number | null;
@@ -320,6 +322,7 @@ export interface ClimateMatrixPayload {
   language: string;
   server_now_utc: string;
   entry_id: string | null;
+  gateway_connected: boolean | null;
   outdoor_air_temperature: number | null;
   outdoor_temperature_entity_id: string | null;
   units: ClimateMatrixUnitPayload[];
@@ -369,6 +372,7 @@ export interface UnitSettingsPayload {
   profile_label: string;
   max_airflow: number;
   available: boolean;
+  gateway_connected: boolean | null;
   can_manage: boolean;
   operation_mode: string | null;
   active_operation_mode: string | null;
@@ -427,6 +431,7 @@ export interface UnitSchedulePayload {
   profile: string;
   profile_label: string;
   available: boolean;
+  gateway_connected: boolean | null;
   can_manage: boolean;
   today_day_of_week: number;
   time_program_active: boolean | null;
@@ -472,6 +477,7 @@ export interface DeviceConfigHubPayload {
   language: string;
   server_now_utc: string;
   entry_id: string | null;
+  gateway_connected: boolean | null;
   can_manage: boolean;
   units: DeviceConfigHubUnitPayload[];
 }
@@ -533,6 +539,7 @@ export interface FilterMaintenancePayload {
   language: string;
   server_now_utc: string;
   entry_id: string | null;
+  gateway_connected: boolean | null;
   can_manage: boolean;
   check_threshold_days: number | null;
   filters: FilterMaintenanceItemPayload[];

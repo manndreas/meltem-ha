@@ -1072,12 +1072,13 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       });
       const root = requireShadowRoot(houseOff.card, `chart house-offline@360 ${mode}`);
       assertNoOverflow(houseOff.haCard, `chart house-offline@360 ${mode}`);
-      const offlineAlert = requireEl(
+      const offlineChip = requireEl(
         root,
-        ".mv-alert-stack:not(.is-empty) .mv-alert-row.sev-warning",
-        `${mode} house offline alert`,
+        ".mc-header-right .mv-chip.is-warn",
+        `${mode} house offline header chip`,
       );
-      expect(offlineAlert.textContent?.trim()).toBeTruthy();
+      expect(offlineChip.textContent?.trim()).toBeTruthy();
+      expect(root.querySelector(".mv-alert-row")).toBeNull();
 
       const singleLive = requireEl(root, ".mc-single-live");
       expect(singleLive.getAttribute("style")).toContain("--mc-accent:");

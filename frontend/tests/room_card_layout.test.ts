@@ -203,13 +203,44 @@ describe("<meltem-room-card> tile layout & accessibility", () => {
     expect(tilePending.classList.contains("mv-pending-pulse")).toBe(true);
     expect(queryRequired(card, ".mv-tile-mode-chip.is-write").textContent).toContain("Sending");
 
-    // Offline hides duplicate mode chip; kpi_mode="none" hides Row 3.
+    // Single-unit offline in tile layout shows calm "— m³/h" hero + single error chip; kpi_mode="none" hides Row 3.
     card.setConfig({ unit: "slave_2", layout: "tile", kpi_mode: "none" });
-    push(makeRoomPayload({ available: false, alerts: [] }));
+    push(
+      makeRoomPayload({
+        available: false,
+        gateway_connected: true,
+        alerts: [
+          makeAlertItem({
+            code: "unit_offline",
+            severity: "error",
+            title: "Living Room unavailable",
+          }),
+        ],
+      }),
+    );
     await card.updateComplete;
     expect(shadowOf(card).querySelector(".mv-tile-kpis")).toBeNull();
-    expect(shadowOf(card).querySelector(".mv-tile-mode-chip")).toBeNull();
-    expect(queryRequired(card, ".mv-tile-flow.is-muted").textContent).toContain("Unavailable");
+    expect(queryRequired(card, ".mv-tile-mode-chip.is-error").textContent).toContain("Unavailable");
+    expect(shadowOf(card).querySelector(".mv-tile-alert")).toBeNull();
+    const tileOfflineFlow = queryRequired(card, ".mv-tile-flow.is-muted");
+    expect(tileOfflineFlow.querySelector('[aria-hidden="true"]')?.textContent).toBe("—");
+    expect(tileOfflineFlow.querySelector(".mv-sr-only")?.textContent?.trim()).toBe("Unavailable");
+    expect(tileOfflineFlow.querySelector(".mv-tile-unit")?.textContent).toBe("m³/h");
+
+    // Gateway offline in tile layout uses calm grey/off tone and neutral Gateway offline chip.
+    push(makeRoomPayload({ available: false, gateway_connected: false, alerts: [] }));
+    await card.updateComplete;
+    expect(shadowOf(card).querySelector("ha-card.tone-grey")).not.toBeNull();
+    expect(shadowOf(card).querySelector(".mv-tile-icon.is-off")).not.toBeNull();
+    expect(queryRequired(card, ".mv-tile-icon ha-icon").getAttribute("icon")).toBe(
+      "mdi:lan-disconnect",
+    );
+    const gwTileChip = queryRequired(card, ".mv-tile-mode-chip");
+    expect(gwTileChip.classList.contains("is-error")).toBe(false);
+    expect(gwTileChip.textContent).toContain("Gateway offline");
+    expect(queryRequired(card, ".mv-tile-flow .mv-sr-only").textContent?.trim()).toBe(
+      "Gateway offline",
+    );
 
     // Without navigation_path, tile header falls back through supply -> extract -> operation_mode -> connectivity -> static div.
     const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");

@@ -44,7 +44,8 @@ export const DEVICE_CONFIG_HUB_CARD_I18N = {
     "discard_unsaved_prompt": "Discard unsaved changes on {unit} and switch to {target}?",
     "discard_unsaved_confirm": "Discard & switch",
     "selected_unit_hint": "Showing settings and schedule below for {unit}",
-    "row_select_aria": "Select {unit} to view settings and schedule"
+    "row_select_aria": "Select {unit} to view settings and schedule",
+    "gateway_offline_hint": "Meltem gateway is disconnected — sync and align actions require a connection."
   },
   "de": {
     "title": "Geräteeinstellungen & Zeitprogramme",
@@ -85,7 +86,8 @@ export const DEVICE_CONFIG_HUB_CARD_I18N = {
     "discard_unsaved_prompt": "Ungespeicherte Änderungen für {unit} verwerfen und zu {target} wechseln?",
     "discard_unsaved_confirm": "Verwerfen & wechseln",
     "selected_unit_hint": "Unten angezeigt: Einstellungen und Zeitprogramm für {unit}",
-    "row_select_aria": "{unit} auswählen, um Einstellungen und Zeitprogramm anzuzeigen"
+    "row_select_aria": "{unit} auswählen, um Einstellungen und Zeitprogramm anzuzeigen",
+    "gateway_offline_hint": "Meltem-Gateway ist getrennt – Synchronisieren und Angleichen erfordern eine Verbindung."
   }
 } as const;
 export type DeviceConfigHubCardI18nKey = keyof typeof DEVICE_CONFIG_HUB_CARD_I18N.en;

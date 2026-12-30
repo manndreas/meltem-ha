@@ -1258,4 +1258,33 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
       expect(saveLocalFavorites("entry_stub", [])).toBe(false);
     });
   });
+
+  it("suppresses redundant per-unit offline draft issue when gatewayOffline is true while keeping canStart false", () => {
+    const units = [
+      makeUnit({ key: "slave_2", name: "Living", available: false }),
+      makeUnit({ key: "slave_3", name: "Bath", available: false }),
+    ];
+
+    const singleSidePlan = computeCrossVentPlan(
+      units,
+      { slave_2: "supply" },
+      30,
+      true,
+      "m³/h",
+      true,
+    );
+    expect(singleSidePlan.canStart).toBe(false);
+    expect(singleSidePlan.issues.some((i) => i.kind === "offline")).toBe(false);
+
+    const bothSidesPlan = computeCrossVentPlan(
+      units,
+      { slave_2: "supply", slave_3: "extract" },
+      30,
+      true,
+      "m³/h",
+      true,
+    );
+    expect(bothSidesPlan.canStart).toBe(false);
+    expect(bothSidesPlan.issues.some((i) => i.kind === "offline")).toBe(false);
+  });
 });

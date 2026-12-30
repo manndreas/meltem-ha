@@ -1602,6 +1602,167 @@ function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
       },
     },
     {
+      id: "room_compact_gateway_offline",
+      tag: "mv-browser-room-card",
+      config: { unit: "slave_2", layout: "compact", show_header: true },
+      makeHass: () =>
+        makeBrowserHass(
+          makeBrowserRoomPayload({
+            available: false,
+            gateway_connected: false,
+            supply_level: null,
+            extract_level: null,
+            supply_measured: null,
+            extract_measured: null,
+            alerts: [],
+          }),
+        ),
+      waitForSelector: ".mv-hero-value",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "room_compact_gateway_offline");
+        expect(root.querySelector("ha-card.tone-grey")).not.toBeNull();
+        expect(root.querySelector(".mv-room-icon-badge.is-off")).not.toBeNull();
+        expect(root.querySelectorAll(".mv-alert-row")).toHaveLength(0);
+        expect(root.querySelector(".mv-mode-trigger")?.textContent).toContain("Gateway getrennt");
+      },
+    },
+    {
+      id: "room_full_gateway_offline",
+      tag: "mv-browser-room-card",
+      config: { unit: "slave_2", layout: "full", show_header: true },
+      makeHass: () =>
+        makeBrowserHass(
+          makeBrowserRoomPayload({
+            available: false,
+            gateway_connected: false,
+            supply_level: null,
+            extract_level: null,
+            supply_measured: null,
+            extract_measured: null,
+            alerts: [],
+          }),
+        ),
+      waitForSelector: ".mv-hero-value",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "room_full_gateway_offline");
+        expect(root.querySelector("ha-card.tone-red")).not.toBeNull();
+        expect(root.querySelector(".mv-mode-trigger.is-error")?.textContent).toContain(
+          "Gateway getrennt",
+        );
+        expect(root.querySelectorAll(".mv-alert-row")).toHaveLength(0);
+      },
+    },
+    {
+      id: "unit_settings_gateway_offline",
+      tag: "mv-browser-unit-settings-card",
+      config: { unit: "slave_2", show_header: true },
+      makeHass: () =>
+        makeBrowserHass(
+          makeBrowserUnitSettingsPayload({
+            available: false,
+            gateway_connected: false,
+          }),
+        ),
+      waitForSelector: ".us-header-meta .mv-chip.is-muted",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "unit_settings_gateway_offline");
+        expect(root.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+        expect(root.querySelector(".us-header-meta .mv-chip.is-muted")?.textContent).toContain(
+          "Gateway getrennt",
+        );
+        expect(root.querySelector(".mv-alert-row")).toBeNull();
+      },
+    },
+    {
+      id: "schedule_gateway_offline",
+      tag: "mv-browser-schedule-card",
+      config: { unit: "slave_2", show_header: true },
+      makeHass: () =>
+        makeBrowserHass(
+          makeBrowserUnitSchedulePayload({
+            available: false,
+            gateway_connected: false,
+          }),
+        ),
+      waitForSelector: ".sc-header-trailing .mv-chip.is-muted",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "schedule_gateway_offline");
+        expect(root.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+        expect(root.querySelector(".sc-header-trailing .mv-chip.is-muted")?.textContent).toContain(
+          "Gateway getrennt",
+        );
+        expect(root.querySelector(".mv-alert-row")).toBeNull();
+      },
+    },
+    {
+      id: "cross_vent_gateway_offline",
+      tag: "mv-browser-cross-vent-card",
+      config: { show_header: true },
+      makeHass: () => {
+        const base = makeBrowserCrossVentPayload();
+        return makeBrowserHass({
+          ...base,
+          gateway_connected: false,
+          active_cross_ventilation: {
+            active: false,
+            supply_units: [],
+            extract_units: [],
+            supply_flow: 0,
+            extract_flow: 0,
+          },
+          units: base.units.map((u) => ({ ...u, available: false })),
+        });
+      },
+      waitForSelector: ".mv-cv-header-right .mv-chip.is-error",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "cross_vent_gateway_offline");
+        expect(root.querySelector(".mv-cv-gateway-offline")).toBeNull();
+        expect(root.querySelectorAll(".mv-cv-unit-row.is-error")).toHaveLength(0);
+      },
+    },
+    {
+      id: "climate_matrix_gateway_offline",
+      tag: "mv-browser-climate-matrix-card",
+      config: { show_header: true, room_navigation_enabled: true },
+      makeHass: () => {
+        const base = makeBrowserMatrixPayload();
+        return makeBrowserHass({
+          ...base,
+          gateway_connected: false,
+          units: base.units.map((u) => ({ ...u, available: false })),
+        });
+      },
+      waitForSelector: ".cm-header-meta .mv-chip.is-error",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "climate_matrix_gateway_offline");
+        expect(root.querySelector(".cm-header-meta .mv-chip.is-error")?.textContent).toContain(
+          "Gateway getrennt",
+        );
+        expect(root.querySelectorAll(".cm-mode-chip")).toHaveLength(0);
+      },
+    },
+    {
+      id: "device_config_hub_gateway_offline",
+      tag: "mv-browser-device-config-hub-card",
+      config: { show_header: true, room_navigation_enabled: true },
+      makeHass: () => {
+        const base = makeBrowserDeviceConfigHubPayload();
+        return makeBrowserHass({
+          ...base,
+          gateway_connected: false,
+          units: base.units.map((u) => ({ ...u, available: false })),
+        });
+      },
+      waitForSelector: ".mv-card-header .mv-chip.is-error",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "device_config_hub_gateway_offline");
+        expect(root.querySelector(".mv-card-header .mv-chip.is-error")?.textContent).toContain(
+          "Gateway getrennt",
+        );
+        expect(root.querySelectorAll("tbody .mv-chip.is-error")).toHaveLength(0);
+      },
+    },
+    {
       id: "house_din_expanded",
       tag: "mv-browser-house-card",
       config: {

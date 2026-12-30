@@ -1606,4 +1606,54 @@ describe("meltem-climate-matrix-card element", () => {
     expect(deHighRhCell?.textContent).toContain("(Schimmelrisiko)");
     expect(deHighRhCell?.querySelector(".cm-val-sub")?.textContent).toBe("TP 16,2\u00a0°C");
   });
+
+  it("shows single Gateway offline header chip and suppresses per-row Unavailable chips during gateway outage", async () => {
+    const offlineUnit = sampleUnit({ available: false });
+    expect(
+      matrixModeBadge(offlineUnit, CLIMATE_MATRIX_CARD_I18N.en, COMMON_UI_I18N.en, true),
+    ).toBeNull();
+    expect(
+      matrixModeBadge(offlineUnit, CLIMATE_MATRIX_CARD_I18N.en, COMMON_UI_I18N.en, false),
+    ).toEqual({
+      label: COMMON_UI_I18N.en.unavailable,
+      tone: "error",
+      icon: "mdi:lan-disconnect",
+    });
+
+    const { hass, push } = makeSubHass(
+      sampleMatrix({
+        gateway_connected: false,
+        units: [
+          sampleUnit({ key: "slave_2", name: "Living room", available: false }),
+          sampleUnit({ key: "slave_3", name: "Office", available: false }),
+        ],
+      }),
+    );
+    const el = mountMatrixCard({ show_header: true, language: "en" }, hass);
+    await settle(el);
+
+    const root = el.shadowRoot!;
+    expect(root.querySelector(".mv-icon-badge.is-error")).not.toBeNull();
+    expect(root.querySelector(".cm-header-meta .mv-chip.is-error")?.textContent).toContain(
+      "Gateway offline",
+    );
+    expect(root.querySelectorAll(".cm-mode-chip")).toHaveLength(0);
+
+    // Connected gateway with 1 offline unit keeps "1 offline" header chip + per-row Unavailable badge.
+    push(
+      sampleMatrix({
+        gateway_connected: true,
+        units: [
+          sampleUnit({ key: "slave_2", name: "Living room", available: true }),
+          sampleUnit({ key: "slave_3", name: "Office", available: false }),
+        ],
+      }),
+    );
+    await settle(el);
+    expect(root.querySelector(".cm-header-meta .mv-chip.is-error")?.textContent).toContain(
+      "1 offline",
+    );
+    expect(root.querySelectorAll(".cm-mode-chip.is-error")).toHaveLength(1);
+    expect(root.querySelector(".cm-mode-chip.is-error")?.textContent).toContain("Unavailable");
+  });
 });

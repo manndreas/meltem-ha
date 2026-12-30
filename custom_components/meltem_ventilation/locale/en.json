@@ -424,6 +424,7 @@
     "status_fans_stopped": "Efficiency is unavailable while the supply or extract fan is stopped.",
     "status_missing": "Waiting for fresh temperature and airflow readings.",
     "status_unavailable": "Unit is currently unavailable.",
+    "status_gateway_offline": "The Meltem gateway is currently disconnected.",
     "show_in_chart": "Show {unit} in climate history",
     "aria_temp_gain_open": "{label}: {value} — open details for {entity}",
     "aria_schematic": "Heat exchanger schematic: outdoor {outdoor} to supply {supply}, extract {extract} to exhaust {exhaust}, heat recovery {hrv}."
@@ -499,6 +500,8 @@
     "no_data": "No recorded history data for this time range yet.",
     "no_metrics": "No enabled history sensors found for this selection.",
     "recorder_unavailable": "The Home Assistant Recorder is not available — history charts require the Recorder integration.",
+    "live_paused": "Live paused",
+    "alert_gateway_offline": "Meltem gateway is disconnected — live readings are paused.",
     "alert_unit_unavailable": "Unit is currently unavailable — live readings are paused.",
     "alert_house_unavailable": "All units are currently unavailable — live readings are paused.",
     "aria_plot": "{target} — {metric} history over {range}. Use left and right arrow keys to inspect values.",
@@ -508,6 +511,7 @@
   "unit_settings_card": {
     "title": "Sensor control & input",
     "unsupported_curves": "Automatic humidity and CO₂ control curves are available on -F, -FC, and O/VOC-AUL units.",
+    "gateway_offline": "Meltem gateway is disconnected — changes can be saved once reconnected.",
     "unit_offline": "Unit is currently unreachable — settings cannot be saved until the connection returns.",
     "control_unavailable": "Control settings are currently waiting for a fresh readback from the unit.",
     "manual_mode_hint": "Unit is currently in manual mode — switch to sensor control to activate these curves.",
@@ -702,6 +706,7 @@
     "mode_humidity_control": "Humidity control",
     "mode_co2_control": "CO₂ control",
     "mode_automatic": "Auto",
+    "gateway_offline": "Meltem gateway is disconnected — schedule changes require a connection.",
     "unit_offline": "Unit is currently unreachable — schedule edits are unavailable until connection returns.",
     "readonly_admin_hint": "Administrator privileges are required to edit switchpoints. You can still turn the weekly schedule on or off."
   },
@@ -744,7 +749,8 @@
     "discard_unsaved_prompt": "Discard unsaved changes on {unit} and switch to {target}?",
     "discard_unsaved_confirm": "Discard & switch",
     "selected_unit_hint": "Showing settings and schedule below for {unit}",
-    "row_select_aria": "Select {unit} to view settings and schedule"
+    "row_select_aria": "Select {unit} to view settings and schedule",
+    "gateway_offline_hint": "Meltem gateway is disconnected — sync and align actions require a connection."
   },
   "filter_maintenance_card": {
     "title": "Filter maintenance",

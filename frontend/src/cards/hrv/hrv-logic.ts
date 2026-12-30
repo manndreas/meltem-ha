@@ -101,6 +101,7 @@ export function hrvFlowModeBadge(
   common: CommonLabels,
   balancedFlow: number | null = null,
   m3hUnit = "",
+  gatewayOffline = false,
 ): HrvFlowModeBadge {
   switch (mode) {
     case "balanced": {
@@ -131,6 +132,9 @@ export function hrvFlowModeBadge(
     case "stopped":
       return { label: labels.state_stopped, tone: "neutral", icon: "mdi:fan-off" };
     case "unavailable":
+      if (gatewayOffline) {
+        return { label: common.gateway_offline, tone: "neutral", icon: "mdi:lan-disconnect" };
+      }
       return { label: common.unavailable, tone: "error", icon: "mdi:lan-disconnect" };
   }
 }
@@ -174,7 +178,7 @@ export function computeDehumidifyDelta(data: Readonly<RoomOverviewPayload>): num
  * `grey` for stopped/missing flow, and `red` for offline units.
  */
 export function computeHrvCardTone(data: Readonly<RoomOverviewPayload>): CardTone {
-  if (!data.available) return "red";
+  if (!data.available) return data.gateway_connected === false ? "grey" : "red";
   if (data.frost_protection_active === true) return "blue";
   const mode = computeHrvFlowMode(data);
   if (mode === "stopped" || mode === "unavailable") return "grey";
@@ -197,8 +201,9 @@ export function hrvExplanationText(
   labels: HrvLabels,
   common: CommonLabels,
   available = true,
+  gatewayOffline = false,
 ): string {
-  if (!available) return labels.status_unavailable;
+  if (!available) return gatewayOffline ? labels.status_gateway_offline : labels.status_unavailable;
   switch (status) {
     case "ok":
       return labels.status_ok;

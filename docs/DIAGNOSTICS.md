@@ -605,6 +605,14 @@ valid link response; it does not mean the physical gateway rebooted.
 | Optional entities (persistent unit settings, humidity/CO₂ curve controls, **Airflow balance**, **Dehumidification possible**, **Data health**, **Connected device count**, RF, operating hours, thermal energy, dew point, mold risk, air change rate, DIN 1946-6 coverage) are missing or `unknown` | Entities are disabled by default to keep device pages lean and protect bus traffic and the recorder, or room volumes / DIN 1946-6 options are not yet configured | Enable the desired entities on the unit or gateway device page (persistent unit settings, sensor curves, and unit health are also available directly in the built-in **Meltem** dashboard); for air change rate and DIN 1946-6 coverage, also fill in **Configure → Building physics & ventilation concept**. |
 | High recorder / database write volume | High-churn optional diagnostics (`last_successful_update`, `last_modbus_response`, `rf_last_seen_age`, `uptime`, `utc_clock`) were enabled | Disable unused high-churn diagnostics or apply the [Recommended `recorder:` exclusions](#recommended-recorder-exclusions). |
 
+In the **System** tab (`meltem-system-health-card`), connection and unit read
+failures are summarized as clear, localized English or German status messages
+instead of raw protocol errors. Administrators can expand **Technical
+details** to inspect the underlying redacted error message when troubleshooting.
+When all read groups of a unit are stale at the same time (for example during a
+gateway disconnect), the per-group list collapses into a single summary line
+that can still be expanded to inspect individual groups.
+
 ## A single unit is unavailable
 
 After 120 seconds without a successful read, airflow polling for that unit is

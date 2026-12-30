@@ -1184,4 +1184,71 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     );
     expect(queryRequired(card, ".mv-measured-note mv-tooltip")).not.toBeNull();
   });
+
+  it("renders single-signal offline states for gateway outage, single-unit offline, and headerless fallback", async () => {
+    const { card, push } = await mountSubscribedRoomCard(
+      {
+        available: false,
+        gateway_connected: false,
+        alerts: [],
+      },
+      { unit: "slave_2", layout: "compact", show_header: true },
+    );
+
+    // Compact layout during gateway outage stays calm (grey tone, off badge, neutral header chip, calm "— m³/h" hero).
+    expect(shadowOf(card).querySelector("ha-card.tone-grey")).not.toBeNull();
+    expect(shadowOf(card).querySelector(".mv-room-icon-badge.is-off")).not.toBeNull();
+    expect(queryRequired(card, ".mv-room-icon-badge ha-icon").getAttribute("icon")).toBe(
+      "mdi:lan-disconnect",
+    );
+    const compactModeTrigger = queryRequired(card, ".mv-mode-trigger");
+    expect(compactModeTrigger.classList.contains("is-error")).toBe(false);
+    expect(compactModeTrigger.textContent).toContain("Gateway offline");
+    expect(queryRequired(card, ".mv-hero-value [aria-hidden='true']").textContent).toBe("—");
+    expect(queryRequired(card, ".mv-hero-value .mv-sr-only").textContent?.trim()).toBe(
+      "Gateway offline",
+    );
+    expect(queryRequired(card, ".mv-hero-unit").textContent).toBe("m³/h");
+    expect(shadowOf(card).querySelectorAll(".mv-alert-row")).toHaveLength(0);
+
+    // Full layout during gateway outage keeps prominent red tone + error header chip.
+    card.setConfig({ unit: "slave_2", layout: "full", show_header: true });
+    await card.updateComplete;
+    expect(shadowOf(card).querySelector("ha-card.tone-red")).not.toBeNull();
+    expect(shadowOf(card).querySelector(".mv-room-icon-badge.is-error")).not.toBeNull();
+    expect(queryRequired(card, ".mv-mode-trigger.is-error").textContent).toContain(
+      "Gateway offline",
+    );
+    expect(shadowOf(card).querySelectorAll(".mv-alert-row")).toHaveLength(0);
+
+    // Single-unit offline with header hides duplicate unit_offline alert row (shown in header chip).
+    push(
+      makeRoomPayload({
+        available: false,
+        gateway_connected: true,
+        alerts: [
+          makeAlertItem({
+            code: "unit_offline",
+            severity: "error",
+            title: "Living Room unavailable",
+          }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(queryRequired(card, ".mv-mode-trigger.is-error").textContent).toContain("Unavailable");
+    expect(shadowOf(card).querySelectorAll(".mv-alert-row")).toHaveLength(0);
+
+    // Headerless single-unit offline keeps unit_offline alert row.
+    card.setConfig({ unit: "slave_2", layout: "full", show_header: false });
+    await card.updateComplete;
+    expect(shadowOf(card).querySelectorAll(".mv-alert-row")).toHaveLength(1);
+    expect(queryRequired(card, ".mv-alert-row").textContent).toContain("unavailable");
+
+    // Headerless gateway outage prepends synthetic gateway_offline alert row.
+    push(makeRoomPayload({ available: false, gateway_connected: false, alerts: [] }));
+    await card.updateComplete;
+    expect(shadowOf(card).querySelectorAll(".mv-alert-row")).toHaveLength(1);
+    expect(queryRequired(card, ".mv-alert-row").textContent).toContain("Gateway offline");
+  });
 });

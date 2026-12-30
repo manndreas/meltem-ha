@@ -852,6 +852,7 @@ export function computeCrossVentPlan(
   airflow: number,
   balanceAirflow: boolean,
   unitLabel = "m³/h",
+  gatewayOffline = false,
 ): CrossVentPlan {
   const supplyUnits = units.filter((u) => ownGet(roles, u.key) === "supply");
   const extractUnits = units.filter((u) => ownGet(roles, u.key) === "extract");
@@ -869,7 +870,9 @@ export function computeCrossVentPlan(
       units: [],
     });
     _appendAssignedUnitIssues(assigned, issues);
-    _appendOfflineIssue(assigned, issues);
+    if (!gatewayOffline) {
+      _appendOfflineIssue(assigned, issues);
+    }
     return {
       supplyAssignments: supplyUnits.map((unit) => ({
         unit,
@@ -934,7 +937,9 @@ export function computeCrossVentPlan(
     });
   }
 
-  _appendOfflineIssue(assigned, issues);
+  if (!gatewayOffline) {
+    _appendOfflineIssue(assigned, issues);
+  }
 
   const totalSupply = supplyFlows.reduce((sum, v) => sum + v, 0);
   const totalExtract = extractFlows.reduce((sum, v) => sum + v, 0);
@@ -948,7 +953,7 @@ export function computeCrossVentPlan(
     balanced: totalSupply === totalExtract,
     maxFeasibleAirflow,
     issues,
-    canStart: !hasBlocking,
+    canStart: !hasBlocking && !gatewayOffline,
   };
 }
 

@@ -868,6 +868,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     labels: CrossVentLabels,
     common: CrossVentCommonLabels,
     controlsBusy: boolean,
+    gatewayOffline: boolean,
   ): TemplateResult {
     const role: CrossVentRole = ownGet(this._roles, unit.key) ?? "neutral";
     const frostLocked = unit.frost_protection_active === true;
@@ -875,8 +876,9 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     const writeBadge = computeUnitWriteBadge(unit, common);
     const hasWriteError = writeBadge?.kind === "failed";
     const hasWriteWarn = writeBadge?.kind === "mismatch" || writeBadge?.kind === "unconfirmed";
+    const showUnitOffline = !unit.available && !gatewayOffline;
     const rowTone =
-      !unit.available || hasWriteError ? "is-error" : frostLocked || hasWriteWarn ? "is-warn" : "";
+      showUnitOffline || hasWriteError ? "is-error" : frostLocked || hasWriteWarn ? "is-warn" : "";
     const temp = _isFiniteNumber(unit.extract_air_temperature)
       ? unit.extract_air_temperature
       : null;
@@ -907,7 +909,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
                 : nothing
             }
             ${
-              !unit.available
+              showUnitOffline
                 ? html`
                     <span class="mv-chip is-error">
                       <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
@@ -1106,8 +1108,9 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     controlsBusy: boolean,
   ): TemplateResult {
     const gatewayOffline = data.gateway_connected === false;
+    const showGatewayOfflineAlert = gatewayOffline && this._config.show_header === false;
     const hasWriteIssues = writeSummary.issueUnits.length > 0;
-    const isEmpty = !gatewayOffline && !hasWriteIssues;
+    const isEmpty = !showGatewayOfflineAlert && !hasWriteIssues;
 
     const writeIssueSeverity = writeSummary.failedUnits.length > 0 ? "error" : "warning";
     const writeIssueList = hasWriteIssues
@@ -1130,7 +1133,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
         : html`
             <div class="mv-alert-stack">
               ${
-                gatewayOffline
+                showGatewayOfflineAlert
                   ? renderAlertRow({
                       severity: "error",
                       icon: "mdi:lan-disconnect",
@@ -1981,12 +1984,14 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     const data = rawData as CrossVentilationPayload;
 
     const displayAirflow = this._airflowPreview ?? this._airflow;
+    const gatewayOffline = data.gateway_connected === false;
     const plan = computeCrossVentPlan(
       data.units,
       this._roles,
       displayAirflow,
       this._balanceAirflow,
       common.m3h_unit,
+      gatewayOffline,
     );
     const tone = computeCrossVentCardTone(data, plan);
     const writeSummary = summarizeCrossVentWriteState(data.units, data.active_cross_ventilation);
@@ -2049,7 +2054,15 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
             <div class="mv-cv-units-col">
               <div class="mv-divider-list">
                 ${data.units.map((unit) =>
-                  this._renderUnitRow(data.units, unit, lang, labels, common, controlsBusy),
+                  this._renderUnitRow(
+                    data.units,
+                    unit,
+                    lang,
+                    labels,
+                    common,
+                    controlsBusy,
+                    gatewayOffline,
+                  ),
                 )}
               </div>
             </div>

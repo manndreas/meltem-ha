@@ -1176,6 +1176,8 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
       })}
     `;
 
+    const showOfflineAlert = !meta.available && this._config.show_header === false;
+
     return html`
       <ha-card>
         ${headerTpl}
@@ -1183,17 +1185,21 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
           ${renderPostLoadErrorBanner(err, text.common("retry"), () => this._onMetaRetryClick())}
 
           <div
-            class="mv-alert-stack ${meta.available ? "is-empty" : ""}"
+            class="mv-alert-stack ${showOfflineAlert ? "" : "is-empty"}"
             role="status"
             aria-live="polite"
           >
             ${
-              !meta.available
+              showOfflineAlert
                 ? renderAlertRow({
                     severity: "warning",
                     icon: "mdi:lan-disconnect",
                     title: text.t(
-                      meta.scope === "house" ? "alert_house_unavailable" : "alert_unit_unavailable",
+                      meta.gateway_connected === false
+                        ? "alert_gateway_offline"
+                        : meta.scope === "house"
+                          ? "alert_house_unavailable"
+                          : "alert_unit_unavailable",
                     ),
                   })
                 : nothing
