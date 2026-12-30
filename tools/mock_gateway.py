@@ -26,10 +26,22 @@ from typing import ClassVar, Final
 
 from custom_components.meltem_ventilation.models import ScheduleSwitchPoint
 from tools._mock_model import (
+    DEFAULT_MOCK_PAIR_DELAY,
+    DEFAULT_MOCK_PAIR_PROFILE,
+    GATEWAY_ALLOWED_DST_TYPES,
+    GATEWAY_DEFAULT_DST_TYPE,
+    GATEWAY_DEFAULT_TZ_OFFSET,
+    GATEWAY_MAX_TZ_OFFSET,
+    GATEWAY_MIN_TZ_OFFSET,
+    ILLEGAL_DATA_VALUE,
     MAX_REGISTER_COUNT,
+    MAX_WRITE_REGISTER_COUNT,
+    MOCK_PAIR_OUTCOMES,
     NO_HUMIDITY_VALUE,
     NO_SENSOR_VALUE,
     MockGatewayModel,
+    MockPairOutcome,
+    ModbusException,
     RegisterRange,
     load_register_map,
     load_schedule_file,
@@ -124,12 +136,15 @@ HELP: Final = f"""Commands (ADDR 1 is the gateway):
 
 
 def parse_units(value: str) -> dict[int, str]:
-    """Parse comma-separated ``address:profile`` pairs."""
+    """Parse comma-separated ``address:profile`` pairs, or ``none`` for an empty gateway."""
 
-    units: dict[int, str] = {}
-    if not value.strip():
+    stripped = value.strip()
+    if not stripped:
         raise argparse.ArgumentTypeError("provide at least one address:profile pair")
-    for item in value.split(","):
+    if stripped.lower() == "none":
+        return {}
+    units: dict[int, str] = {}
+    for item in stripped.split(","):
         address_text, separator, profile = item.strip().partition(":")
         if not separator or not address_text or not profile:
             raise argparse.ArgumentTypeError(f"invalid unit {item!r}; expected address:profile")
@@ -142,6 +157,14 @@ def parse_units(value: str) -> dict[int, str]:
             raise argparse.ArgumentTypeError(f"duplicate unit address {address}")
         units[address] = profile
     return units
+
+
+def _parse_cli_units(value: str) -> dict[int, str]:
+    """Parse ``--units`` CLI values, accepting ``""`` and ``none`` for a 0-unit gateway."""
+
+    if not value.strip():
+        return {}
+    return parse_units(value)
 
 
 def _split_address_option(value: str, expected: str) -> tuple[int, str]:
@@ -251,9 +274,9 @@ def _distort(action: str | None, response: bytes, address: int, value: int) -> b
         return rtu_frame(response[:1] + bytes((4,)) + response[2:-2])
     if response[1] == 3 and action == "wrong-length":
         return rtu_frame(response[:2] + bytes((response[2] + 2,)) + response[3:-2] + b"\0\0")
-    if response[1] == 6 and action == "wrong-address":
+    if response[1] in (6, 0x10) and action == "wrong-address":
         return rtu_frame(response[:2] + request_echo((address + 1) & 0xFFFF, value))
-    if response[1] == 6 and action == "wrong-value":
+    if response[1] in (6, 0x10) and action == "wrong-value":
         return rtu_frame(response[:2] + request_echo(address, (value + 1) & 0xFFFF))
     return response
 
@@ -412,6 +435,12 @@ class RtuTcpMockGateway(_AsyncTcpServerBase):
         corrupt_rate: float = 0,
         seed: int | None = None,
         register_maps: Iterable[Mapping[str, object]] = (),
+        tz_offset: int = GATEWAY_DEFAULT_TZ_OFFSET,
+        dst_type: int = GATEWAY_DEFAULT_DST_TYPE,
+        no_ntp: bool = False,
+        pair_outcome: MockPairOutcome = "success",
+        pair_delay: float = DEFAULT_MOCK_PAIR_DELAY,
+        pair_profile: str = DEFAULT_MOCK_PAIR_PROFILE,
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], float] = time.time,
     ) -> None:
@@ -421,6 +450,12 @@ class RtuTcpMockGateway(_AsyncTcpServerBase):
             silent_units=silent_units,
             warmup_seconds=warmup_seconds,
             settle_seconds=settle_seconds,
+            tz_offset=tz_offset,
+            dst_type=dst_type,
+            no_ntp=no_ntp,
+            pair_outcome=pair_outcome,
+            pair_delay=pair_delay,
+            pair_profile=pair_profile,
             clock=clock,
             wall_clock=wall_clock,
         )
@@ -559,16 +594,26 @@ class RtuTcpMockGateway(_AsyncTcpServerBase):
                 print(f"Truncated RTU request from {peer}; closing client.", flush=True)
             return None
         function = prefix[1]
-        if function not in (3, 6):
+        if function in (3, 6):
+            try:
+                request = prefix + await reader.readexactly(6)
+            except asyncio.IncompleteReadError:
+                print(f"Truncated RTU request from {peer}; closing client.", flush=True)
+                return None
+        elif function == 0x10:
+            try:
+                header_tail = await reader.readexactly(5)
+                byte_count = header_tail[4]
+                body_and_crc = await reader.readexactly(byte_count + 2)
+            except asyncio.IncompleteReadError:
+                print(f"Truncated RTU request from {peer}; closing client.", flush=True)
+                return None
+            request = prefix + header_tail + body_and_crc
+        else:
             print(
                 f"Closing client after unsupported function 0x{function:02X}.",
                 flush=True,
             )
-            return None
-        try:
-            request = prefix + await reader.readexactly(6)
-        except asyncio.IncompleteReadError:
-            print(f"Truncated RTU request from {peer}; closing client.", flush=True)
             return None
         if rtu_frame(request[:-2]) != request:
             print(f"Invalid RTU CRC from {peer}; closing client.", flush=True)
@@ -588,6 +633,7 @@ class RtuTcpMockGateway(_AsyncTcpServerBase):
                     self.requests += 1
                     address = int.from_bytes(request[2:4], "big")
                     value = int.from_bytes(request[4:6], "big")
+                    write_payload = request[6:-2] if function == 0x10 else b""
                     if not self.model.answers(unit_id):
                         print(
                             f"DROP unit={unit_id} function=0x{function:02X} address={address}",
@@ -608,7 +654,9 @@ class RtuTcpMockGateway(_AsyncTcpServerBase):
                     ):
                         response = _exception_frame(unit_id, function, exception_code)
                     else:
-                        response = self._respond(unit_id, function, address, value)
+                        response = self._respond(
+                            unit_id, function, address, value, payload=write_payload
+                        )
                         if fault == "lost-reply":
                             continue
                         response = _distort(fault, response, address, value)
@@ -621,7 +669,15 @@ class RtuTcpMockGateway(_AsyncTcpServerBase):
             except (ConnectionError, OSError) as err:
                 print(f"Client {peer} disconnected: {err}", flush=True)
 
-    def _respond(self, unit_id: int, function: int, address: int, value: int) -> bytes:
+    def _respond(
+        self,
+        unit_id: int,
+        function: int,
+        address: int,
+        value: int,
+        *,
+        payload: bytes = b"",
+    ) -> bytes:
         if function == 3:
             result = self.model.read(unit_id, address, value)
             if isinstance(result, int):
@@ -631,10 +687,38 @@ class RtuTcpMockGateway(_AsyncTcpServerBase):
                 )
                 return _exception_frame(unit_id, function, result)
             print(f"READ unit={unit_id} {address} x{value} -> {result}", flush=True)
-            payload = bytes((unit_id, function, value * 2)) + b"".join(
+            frame_payload = bytes((unit_id, function, value * 2)) + b"".join(
                 register.to_bytes(2, "big") for register in result
             )
-            return rtu_frame(payload)
+            return rtu_frame(frame_payload)
+        if function == 0x10:
+            if (
+                not payload
+                or not 1 <= value <= MAX_WRITE_REGISTER_COUNT
+                or payload[0] != value * 2
+                or len(payload) - 1 != payload[0]
+            ):
+                print(
+                    f"WRITE_MANY unit={unit_id} {address} x{value} -> exception "
+                    f"0x{ILLEGAL_DATA_VALUE:02X}",
+                    flush=True,
+                )
+                return _exception_frame(unit_id, function, ILLEGAL_DATA_VALUE)
+            raw_data = payload[1:]
+            values = [
+                int.from_bytes(raw_data[offset : offset + 2], "big")
+                for offset in range(0, len(raw_data), 2)
+            ]
+            try:
+                self.model.write_many(unit_id, address, values)
+            except ModbusException as err:
+                print(
+                    f"WRITE_MANY unit={unit_id} {address} x{value} -> exception 0x{err.code:02X}",
+                    flush=True,
+                )
+                return _exception_frame(unit_id, function, err.code)
+            print(f"WRITE_MANY unit={unit_id} {address} x{value} = {values}", flush=True)
+            return rtu_frame(bytes((unit_id, function)) + request_echo(address, value))
         error = self.model.write(unit_id, address, value)
         if error is not None:
             print(
@@ -1013,8 +1097,16 @@ class MbapRtuTcpMockBridge(_AsyncTcpServerBase):
                         print(f"Closing malformed MBAP client {peer}.", flush=True)
                         return
                     pdu = await reader.readexactly(length - 1)
-                    if len(pdu) != 5 or pdu[0] not in (3, 6):
-                        raise ValueError("mock MBAP bridge supports 5-byte 0x03 and 0x06 requests")
+                    if pdu[0] in (3, 6):
+                        if len(pdu) != 5:
+                            raise ValueError(
+                                "mock MBAP bridge supports 5-byte 0x03 and 0x06 requests"
+                            )
+                    elif pdu[0] == 0x10:
+                        if len(pdu) < 6 or len(pdu) != 6 + pdu[5]:
+                            raise ValueError("malformed 0x10 request PDU in MBAP frame")
+                    else:
+                        raise ValueError("mock MBAP bridge supports 0x03, 0x06, and 0x10 requests")
                     hold_late = self._gateway is not None and self._gateway.take_late_fault(unit_id)
                     backend, response_pdu = await self._exchange_backend(backend, unit_id, pdu)
                     if response_pdu is None:
@@ -1147,9 +1239,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--units",
-        type=parse_units,
+        type=_parse_cli_units,
         default=parse_units(DEFAULT_UNITS),
-        help=f"Comma-separated address:profile pairs (default: {DEFAULT_UNITS}).",
+        help=(
+            f"Comma-separated address:profile pairs, or 'none'/'' for an empty gateway "
+            f"(default: {DEFAULT_UNITS})."
+        ),
     )
     parser.add_argument(
         "--no-units",
@@ -1255,15 +1350,62 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         type=int,
         help="Also accept runtime commands on this TCP port (0 picks a free one).",
     )
+    parser.add_argument(
+        "--mock-tz-offset",
+        type=int,
+        default=GATEWAY_DEFAULT_TZ_OFFSET,
+        help=(
+            f"Initial gateway timezone offset in signed minutes "
+            f"({GATEWAY_MIN_TZ_OFFSET}..{GATEWAY_MAX_TZ_OFFSET}, "
+            f"default: {GATEWAY_DEFAULT_TZ_OFFSET})."
+        ),
+    )
+    parser.add_argument(
+        "--mock-dst-type",
+        type=int,
+        default=GATEWAY_DEFAULT_DST_TYPE,
+        choices=sorted(GATEWAY_ALLOWED_DST_TYPES),
+        help=f"Initial gateway DST mode: 0 (off) or 4 (EU DST) (default: {GATEWAY_DEFAULT_DST_TYPE}).",
+    )
+    parser.add_argument(
+        "--mock-no-ntp",
+        action="store_true",
+        help="Report UTC_TIME = 0 on the gateway to emulate missing NTP sync.",
+    )
+    parser.add_argument(
+        "--mock-pair-outcome",
+        default="success",
+        choices=sorted(MOCK_PAIR_OUTCOMES),
+        help="Simulated outcome for local Modbus pairing sessions (default: success).",
+    )
+    parser.add_argument(
+        "--mock-pair-delay",
+        type=float,
+        default=DEFAULT_MOCK_PAIR_DELAY,
+        help=f"Seconds a local pairing session stays in progress (default: {DEFAULT_MOCK_PAIR_DELAY:g}).",
+    )
+    parser.add_argument(
+        "--mock-pair-profile",
+        default=DEFAULT_MOCK_PAIR_PROFILE,
+        help=f"Default profile assigned to newly paired units (default: {DEFAULT_MOCK_PAIR_PROFILE}).",
+    )
     args = parser.parse_args(argv)
     for name in ("port", "mbap_port", "control_port"):
         value = getattr(args, name)
         if value is not None and not 0 <= value <= 65535:
             parser.error(f"--{name.replace('_', '-')} must be between 0 and 65535")
-    for name in ("response_delay_ms", "warmup_seconds", "settle_ms"):
+    for name in ("response_delay_ms", "warmup_seconds", "settle_ms", "mock_pair_delay"):
         value = getattr(args, name)
         if not math.isfinite(value) or value < 0:
             parser.error(f"--{name.replace('_', '-')} must be finite and non-negative")
+    if not GATEWAY_MIN_TZ_OFFSET <= args.mock_tz_offset <= GATEWAY_MAX_TZ_OFFSET:
+        parser.error(
+            f"--mock-tz-offset must be between {GATEWAY_MIN_TZ_OFFSET} and {GATEWAY_MAX_TZ_OFFSET}"
+        )
+    try:
+        validate_profile(args.mock_pair_profile)
+    except ValueError as err:
+        parser.error(f"--mock-pair-profile: {err}")
     for name in ("drop_rate", "corrupt_rate"):
         value = getattr(args, name)
         if not math.isfinite(value) or not 0 <= value <= 1:
@@ -1302,6 +1444,12 @@ def build_gateway(args: argparse.Namespace) -> RtuTcpMockGateway:
         corrupt_rate=args.corrupt_rate,
         seed=args.seed,
         register_maps=[load_register_map(path) for path in args.register_map],
+        tz_offset=args.mock_tz_offset,
+        dst_type=args.mock_dst_type,
+        no_ntp=args.mock_no_ntp,
+        pair_outcome=args.mock_pair_outcome,
+        pair_delay=args.mock_pair_delay,
+        pair_profile=args.mock_pair_profile,
     )
 
 
