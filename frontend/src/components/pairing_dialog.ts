@@ -20,6 +20,7 @@ import {
   pairingCodeErrorLabelKey,
   pairingCountdown,
   pairingErrorMessage,
+  pairingFailureKey,
   pairingProfileOptions,
   pairingStatusLabelKey,
   pairingStatusTone,
@@ -175,6 +176,7 @@ const PAIRING_DIALOG_STYLES = css`
   }
 
   .mv-pd-step-bar {
+    box-sizing: border-box;
     height: 4px;
     border-radius: var(--mv-radius-pill);
     background: var(--mv-surface-recessed);
@@ -203,6 +205,7 @@ const PAIRING_DIALOG_STYLES = css`
     display: flex;
     align-items: center;
     justify-content: center;
+    gap: 4px;
     text-align: center;
     min-width: 0;
     padding: 6px 6px;
@@ -214,6 +217,11 @@ const PAIRING_DIALOG_STYLES = css`
     font-weight: 500;
     line-height: 1.25;
     overflow-wrap: anywhere;
+  }
+
+  .mv-pd-step-check {
+    --mdc-icon-size: 14px;
+    flex-shrink: 0;
   }
 
   .mv-pd-step.is-active {
@@ -233,7 +241,7 @@ const PAIRING_DIALOG_STYLES = css`
     }
 
     .mv-pd-stepper {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      display: none;
     }
   }
 
@@ -471,15 +479,34 @@ const PAIRING_DIALOG_STYLES = css`
     }
 
     .mv-pd-step {
-      border-color: CanvasText;
+      border: 1px dashed CanvasText;
       background: Canvas;
       color: CanvasText;
     }
 
+    .mv-pd-step.is-done {
+      border: 2px solid CanvasText;
+      background: Canvas;
+      color: CanvasText;
+      font-weight: 600;
+    }
+
     .mv-pd-step.is-active {
-      border-color: Highlight;
+      border: 2px solid Highlight;
       background: Highlight;
       color: HighlightText;
+    }
+
+    .mv-pd-step-bar {
+      height: 6px;
+      border: 1px solid CanvasText;
+      background: Canvas;
+    }
+
+    .mv-pd-step-bar.is-done,
+    .mv-pd-step-bar.is-active {
+      border-color: Highlight;
+      background: Highlight;
     }
 
     .mv-pd-input {
@@ -566,8 +593,10 @@ export class MeltemPairingDialog extends LitElement {
 
   private readonly _countdownTicker: IntervalController;
   private _wasOpen = false;
+  private _wasActive = false;
   private _lastSyncedSlave: number | null = null;
   private _lastSyncedSeries: string | null = null;
+  private _acknowledgedFailureKey: string | null = null;
 
   private readonly _onCountdownTick = (): void => {
     this._nowMs = Date.now();
@@ -635,6 +664,11 @@ export class MeltemPairingDialog extends LitElement {
     }
   }
 
+  private _hydrateFromPairing(p: GatewayPairingPayload): void {
+    if (p.mode) this._mode = p.mode;
+    if (p.series_choice) this._series = p.series_choice;
+  }
+
   private _syncStepFromPairing(opening: boolean): void {
     const p = this.pairing;
     if (!p) {
@@ -642,12 +676,16 @@ export class MeltemPairingDialog extends LitElement {
       return;
     }
     if (p.status === "running" || p.status === "verifying") {
+      this._hydrateFromPairing(p);
+      this._acknowledgedFailureKey = null;
       this._step = 3;
       this._activeCloseNotice = false;
       this._nowMs = Date.now();
       return;
     }
     if (p.status === "awaiting_completion") {
+      this._hydrateFromPairing(p);
+      this._acknowledgedFailureKey = null;
       this._step = 4;
       this._activeCloseNotice = false;
       const seriesKey = p.detected_series ?? "";
@@ -659,11 +697,29 @@ export class MeltemPairingDialog extends LitElement {
       }
       return;
     }
+    if (p.status === "failed") {
+      this._hydrateFromPairing(p);
+      const failKey = pairingFailureKey(p);
+      if (opening) {
+        if (failKey !== null && failKey !== this._acknowledgedFailureKey) {
+          this._step = 3;
+          this._actionError = null;
+          this._activeCloseNotice = false;
+          return;
+        }
+        this._resetForFreshStart();
+        return;
+      }
+      if (this._step === 3) {
+        this._activeCloseNotice = false;
+      }
+      return;
+    }
     if (opening) {
       this._resetForFreshStart();
       return;
     }
-    if (this._step === 3 && (p.status === "failed" || p.status === "cancelled")) {
+    if (this._step === 3 && p.status === "cancelled") {
       this._activeCloseNotice = false;
     }
   }
@@ -693,12 +749,32 @@ export class MeltemPairingDialog extends LitElement {
     }
   }
 
+  private _focusCurrentStep(): void {
+    const root = this.shadowRoot;
+    if (!root || !this.open || !this._dialogEl?.open) return;
+    const selector =
+      this._step === 1
+        ? this._mode === "p2p"
+          ? "#mv-pd-code"
+          : ".mv-pd-mode-group .mv-seg-btn.is-active"
+        : this._step === 2
+          ? ".mv-pd-actions .mv-btn-primary"
+          : this._step === 3
+            ? isPairingActive(this.pairing)
+              ? '.mv-pd-actions [data-action="minimize"]'
+              : ".mv-pd-actions .mv-btn-primary"
+            : "#mv-pd-name";
+    root.querySelector<HTMLElement>(selector)?.focus();
+  }
+
   protected override updated(changed: Map<PropertyKey, unknown>): void {
     const dialog = this._dialogEl;
+    let justOpened = false;
     if (dialog) {
       if (this.open && !dialog.open && dialog.isConnected) {
         this._wasOpen = true;
         dialog.showModal();
+        justOpened = true;
       } else if (!this.open && dialog.open) {
         this._wasOpen = false;
         dialog.close();
@@ -714,8 +790,17 @@ export class MeltemPairingDialog extends LitElement {
       this._countdownTicker.stop();
     }
 
-    if (changed.has("_step") && this.open && this._step === 4) {
-      this.shadowRoot?.querySelector<HTMLInputElement>("#mv-pd-name")?.focus();
+    const nowActive = isPairingActive(this.pairing);
+    const activeDropped = this._wasActive && !nowActive;
+    this._wasActive = nowActive;
+
+    if (
+      this.open &&
+      (justOpened ||
+        changed.has("_step") ||
+        (this._step === 3 && activeDropped && !this.shadowRoot?.activeElement))
+    ) {
+      this._focusCurrentStep();
     }
   }
 
@@ -782,7 +867,9 @@ export class MeltemPairingDialog extends LitElement {
         return;
       }
     }
-    this._retryPowerCycleS = false;
+    if (this._series !== "m_wrg_s") {
+      this._retryPowerCycleS = false;
+    }
     this._step = 2;
   }
 
@@ -813,6 +900,7 @@ export class MeltemPairingDialog extends LitElement {
       );
       if (!this.isConnected) return;
       this.pairing = snapshot;
+      this._acknowledgedFailureKey = null;
       this._retryPowerCycleS = false;
       this._nowMs = Date.now();
       this._step = snapshot.status === "awaiting_completion" ? 4 : 3;
@@ -824,6 +912,9 @@ export class MeltemPairingDialog extends LitElement {
       showToast(errMsg, { kind: "error", host: this, lang: this.lang });
     } finally {
       this._submitting = false;
+      if (!isPairingActive(this.pairing)) {
+        this._activeCloseNotice = false;
+      }
     }
   }
 
@@ -855,15 +946,40 @@ export class MeltemPairingDialog extends LitElement {
     }
   }
 
+  private _handleStartOver(): void {
+    const failKey = pairingFailureKey(this.pairing);
+    if (failKey !== null) {
+      this._acknowledgedFailureKey = failKey;
+      this.dispatchEvent(
+        new CustomEvent<{ failureKey: string }>("mv-pairing-failure-acknowledged", {
+          bubbles: true,
+          composed: true,
+          detail: { failureKey: failKey },
+        }),
+      );
+    }
+    this._resetForFreshStart();
+  }
+
   private _handleRetry(): void {
     this._actionError = null;
-    if (this.pairing?.error_code === "power_cycle_retry_s") {
+    const p = this.pairing;
+    const mode = p?.mode ?? this._mode;
+    this._mode = mode;
+    if (p?.error_code === "power_cycle_retry_s") {
       this._series = "m_wrg_s";
       this._retryPowerCycleS = true;
-      this._step = 2;
+    } else {
+      if (p?.series_choice) {
+        this._series = p.series_choice;
+      }
+      this._retryPowerCycleS = false;
+    }
+    if (mode === "p2p" && this._parsedCode()?.ok !== true) {
+      this._codeTouched = false;
+      this._step = 1;
       return;
     }
-    this._retryPowerCycleS = false;
     this._step = 2;
   }
 
@@ -956,7 +1072,7 @@ export class MeltemPairingDialog extends LitElement {
   private _renderStepper(): TemplateResult {
     return html`
       <div class="mv-pd-stepper-wrap">
-        <div class="mv-pd-step-compact">
+        <div class="mv-pd-step-compact" role="status" aria-live="polite">
           <span class="mv-chip is-compact is-info">
             ${this._t("pairing_step_badge", { current: this._step, total: 4 })}
           </span>
@@ -973,15 +1089,21 @@ export class MeltemPairingDialog extends LitElement {
         <ol class="mv-pd-stepper" aria-label=${this._t("pairing_dialog_title")}>
           ${_STEP_KEYS.map((key, i) => {
             const stepNum = (i + 1) as WizardStep;
+            const isDone = stepNum < this._step;
             const cls =
               stepNum === this._step
                 ? "mv-pd-step is-active"
-                : stepNum < this._step
+                : isDone
                   ? "mv-pd-step is-done"
                   : "mv-pd-step";
             return html`
               <li class=${cls} aria-current=${stepNum === this._step ? "step" : nothing}>
-                ${this._t(key)}
+                ${
+                  isDone
+                    ? html`<ha-icon class="mv-pd-step-check" icon="mdi:check" aria-hidden="true"></ha-icon>`
+                    : nothing
+                }
+                <span>${this._t(key)}</span>
               </li>
             `;
           })}
@@ -1002,6 +1124,16 @@ export class MeltemPairingDialog extends LitElement {
 
     return html`
       <form class="mv-pd-body" @submit=${(ev: Event) => this._handleStep1Submit(ev)}>
+        ${
+          this._retryPowerCycleS
+            ? renderAlertRow({
+                severity: "warning",
+                icon: "mdi:power-cycle",
+                title: this._t("pairing_power_retry_s_title"),
+                detail: this._t("pairing_power_retry_s_body"),
+              })
+            : nothing
+        }
         <div class="mv-pd-field">
           <span class="mv-pd-label" id="mv-pd-mode-label">${this._t("pairing_mode_label")}</span>
           <div
@@ -1337,16 +1469,6 @@ export class MeltemPairingDialog extends LitElement {
             : nothing
         }
 
-        ${
-          this._activeCloseNotice && active
-            ? html`
-                <p id="mv-pd-active-notice" class="mv-pd-hint" role="status" aria-live="polite">
-                  ${this._t("pairing_active_close_notice")}
-                </p>
-              `
-            : nothing
-        }
-
         <div class="mv-pd-actions mv-pd-actions-split">
           ${
             active
@@ -1354,6 +1476,7 @@ export class MeltemPairingDialog extends LitElement {
                   <button
                     type="button"
                     class="mv-btn-secondary is-danger"
+                    data-action="cancel-pairing"
                     ?disabled=${this._submitting}
                     aria-busy=${this._submitting ? "true" : nothing}
                     aria-describedby=${this._activeCloseNotice ? "mv-pd-active-notice" : nothing}
@@ -1367,6 +1490,7 @@ export class MeltemPairingDialog extends LitElement {
                   <button
                     type="button"
                     class="mv-btn-secondary"
+                    data-action="minimize"
                     @click=${() => this._minimizeDialog()}
                   >
                     <ha-icon icon="mdi:window-minimize" aria-hidden="true"></ha-icon>
@@ -1377,13 +1501,16 @@ export class MeltemPairingDialog extends LitElement {
                   <button
                     type="button"
                     class="mv-btn-secondary"
-                    @click=${() => this._requestCloseDialog()}
+                    data-action="start-over"
+                    @click=${() => this._handleStartOver()}
                   >
-                    ${this._t("pairing_close_btn")}
+                    <ha-icon icon="mdi:restart" aria-hidden="true"></ha-icon>
+                    <span>${this._t("pairing_start_over_btn")}</span>
                   </button>
                   <button
                     type="button"
                     class="mv-btn-primary"
+                    data-action="retry"
                     @click=${() => this._handleRetry()}
                   >
                     <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
@@ -1581,6 +1708,16 @@ export class MeltemPairingDialog extends LitElement {
             role: "alert",
             politeness: "assertive",
           })}
+
+          ${
+            this._activeCloseNotice && (active || this._submitting)
+              ? html`
+                  <p id="mv-pd-active-notice" class="mv-pd-hint" role="status" aria-live="polite">
+                    ${this._t("pairing_active_close_notice")}
+                  </p>
+                `
+              : nothing
+          }
 
           ${
             this._step === 1

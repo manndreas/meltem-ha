@@ -782,12 +782,19 @@ const _PAIRING_ERROR_LABEL_KEYS: Readonly<Record<string, SystemHealthCardI18nKey
   no_answer: "pairing_err_no_answer",
   timeout: "pairing_err_timeout",
   gateway_full: "pairing_err_gateway_full",
+  node_list_full: "pairing_err_gateway_full",
+  binding_error_102: "pairing_err_gateway_full",
+  binding_error_103: "pairing_err_address_in_use",
+  binding_error_105: "pairing_err_invalid_serial",
+  binding_error_201: "pairing_err_invalid_serial",
+  invalid_serial: "pairing_err_invalid_serial",
   slot_occupied: "pairing_err_slot_occupied",
   no_free_slot: "pairing_err_no_free_slot",
   verification_timeout: "pairing_err_verification_timeout",
   unexpected_gateway_product_id: "pairing_err_unexpected_gateway_product_id",
   connection_lost: "pairing_err_connection_lost",
   modbus_error: "pairing_err_modbus_error",
+  pairing_failed: "pairing_err_generic",
 };
 
 const _GATEWAY_CLOCK_CHIP_SPECS: Readonly<
@@ -878,12 +885,7 @@ export function pairingErrorMessage(
 ): string {
   const code = typeof errorCode === "string" ? errorCode.trim() : "";
   const mappedKey = code ? _ownLookup(_PAIRING_ERROR_LABEL_KEYS, code) : undefined;
-  if (mappedKey) {
-    return tCard(SYSTEM_HEALTH_CARD_I18N, lang, mappedKey);
-  }
-  return tCard(SYSTEM_HEALTH_CARD_I18N, lang, "pairing_err_generic", {
-    code: code || "unknown",
-  });
+  return tCard(SYSTEM_HEALTH_CARD_I18N, lang, mappedKey ?? "pairing_err_generic");
 }
 
 /** Map a pairing lifecycle status to its localized System Health i18n key. */
@@ -910,7 +912,15 @@ export function isPairingResumable(
   return isPairingActive(pairing) || pairing?.status === "awaiting_completion";
 }
 
-/** Compute live remaining seconds and `<progress>` value/max against `serverNowMs`. */
+/** Return a stable key identifying a failed pairing snapshot, or `null` when not failed. */
+export function pairingFailureKey(
+  pairing: Readonly<GatewayPairingPayload> | null | undefined,
+): string | null {
+  if (pairing?.status !== "failed") return null;
+  return `${pairing.started_at ?? ""}|${pairing.finished_at ?? ""}|${pairing.error_code ?? ""}|${pairing.slave ?? ""}`;
+}
+
+/** Compute live remaining seconds and `<progress>` value/max for the active 45 s pass window. */
 export function pairingCountdown(
   pairing: Readonly<GatewayPairingPayload>,
   serverNowMs: number,
@@ -922,15 +932,8 @@ export function pairingCountdown(
   if (expiresMs === null) {
     return { remainingSeconds: null, progressValue: null, progressMax: 100 };
   }
-  const startedMs = _parseIsoTimestamp(pairing.started_at);
-  const fallbackTotal =
-    Math.max(1, _isPositiveFinite(pairing.total_passes) ? Math.trunc(pairing.total_passes) : 1) *
-    _PAIRING_DEFAULT_PASS_SECONDS;
-  const totalSeconds =
-    startedMs !== null && expiresMs > startedMs
-      ? Math.max(1, Math.round((expiresMs - startedMs) / 1000))
-      : fallbackTotal;
   const remainingSeconds = Math.max(0, Math.ceil((expiresMs - serverNowMs) / 1000));
+  const totalSeconds = Math.max(_PAIRING_DEFAULT_PASS_SECONDS, remainingSeconds);
   const progressValue = Math.max(0, Math.min(totalSeconds, totalSeconds - remainingSeconds));
   return { remainingSeconds, progressValue, progressMax: totalSeconds };
 }

@@ -520,7 +520,8 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
 
   .sh-reset-error.is-empty:not(:first-child),
   .sh-selftest-error.is-empty:not(:first-child),
-  .sh-gw-mgmt-error.is-empty:not(:first-child) {
+  .sh-gw-mgmt-error.is-empty:not(:first-child),
+  .sh-dialog-error.is-empty:not(:first-child) {
     margin-block-start: -10px;
   }
 

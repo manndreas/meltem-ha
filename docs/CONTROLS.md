@@ -11,8 +11,8 @@ remain safe:
   ventilation, weekly schedule (`switch.<unit>_weekly_schedule`), and
   cross-ventilation directly on the built-in **Meltem** dashboard or each
   unit's Home Assistant device page.
-- **Unit configuration entities (`EntityCategory.CONFIG`, admin-only for
-  interactive users):** Edit persistent device settings (keypad presets,
+- **Unit configuration entities (admin-only for interactive users):** Edit
+  persistent device settings (keypad presets,
   intensive airflow & duration, app program parameters, hardware
   cross-ventilation defaults, standby & acoustics, humidity/CO₂/2-sensor VOC
   curves, and opt-in 230 V external-input parameters once enabled) and
@@ -34,8 +34,8 @@ remain safe:
 | **Quick modes, operating modes, app programs & intensive override** (`Low` / `Medium` / `High`, `Interval` / `Temperature program` / `Night ventilation`, `Humidity` / `CO₂` / `Auto`, `Intensive ventilation`) | **Room** card (header mode dropdown & preset buttons), **House** card (**Preset ▾** & **Intensive**), or unit device page | Unit / All units | Immediate Modbus write |
 | **Weekly schedule (on-device schedule)** (`switch.<unit>_weekly_schedule` toggle + up to 42 weekly switchpoints / 6 per day) | **Room** card header schedule toggle, **Weekly schedule** card (`meltem-schedule-card`), **System → Device Settings & Schedules**, unit device page, or `get_schedule` / `set_schedule_point` / `delete_schedule_point` / `clear_schedule` / `copy_schedule` | Unit / Multiple units | Toggle is immediate household control; schedule edits are admin-only and saved directly on the unit |
 | **Multi-room cross-ventilation & favorites** (Supply / Unchanged / Extract roles, auto-balance, local browser favorites) | **Cross-ventilation** subview (`meltem-cross-ventilation-card`), **House** card **Cross-ventilation ▾** menu, or `meltem_ventilation.set_cross_ventilation` | Multiple units | Immediate sequential Modbus writes (favorites stored per browser) |
-| **Persistent device settings** (21–33 profile-gated parameters: keypad presets & keypad lock, intensive flow/duration, app programs, hardware cross-air defaults, standby, filter buzzer, `M-WRG-II` LED on-times, 2-sensor VOC) | **Unit settings** card (`meltem-unit-settings-card`), **System → Device Settings & Schedules**, unit device page (`EntityCategory.CONFIG`, admin-only for interactive users), or `sync_device_settings` / `copy_device_settings` | Unit / Multiple units | Immediate write to the unit with readback; cached locally and synced gently in the background |
-| **Humidity & CO₂ sensor-control curves** (`starting point`, `minimum level`, `maximum level`) | **Unit settings** card (`meltem-unit-settings-card`, batched Save/Discard) or unit device page (`EntityCategory.CONFIG`, admin-only for interactive users) | Unit (`-F` / `-FC` / `O/VOC-AUL`) | Immediate Modbus write with readback |
+| **Persistent device settings** (21–33 profile-gated parameters: keypad presets & keypad lock, intensive flow/duration, app programs, hardware cross-air defaults, standby, filter buzzer, `M-WRG-II` LED on-times, 2-sensor VOC) | **Unit settings** card (`meltem-unit-settings-card`), **System → Device Settings & Schedules**, unit device page (configuration entities, admin-only for interactive users), or `sync_device_settings` / `copy_device_settings` | Unit / Multiple units | Immediate write to the unit with readback; cached locally and synced gently in the background |
+| **Humidity & CO₂ sensor-control curves** (`starting point`, `minimum level`, `maximum level`) | **Unit settings** card (`meltem-unit-settings-card`, batched Save/Discard) or unit device page (configuration entities, admin-only for interactive users) | Unit (`-F` / `-FC` / `O/VOC-AUL`) | Immediate Modbus write with readback |
 | **Wired 230 V external control input** (`level`, `switch-on delay`, `run-on time`) | Opt-in disabled-by-default `number` entities on unit device page (also surfaced in `meltem-unit-settings-card` once enabled; admin-only for interactive users) | Unit | Enabling starts hourly polling; writes apply immediately with readback |
 | **Gateway request rate & sidebar dashboard** (`max_requests_per_second`, `show_sidebar_dashboard`) | **Configure → Change request rate** / **Dashboard settings** | Gateway | Immediate in place (no Modbus reload) |
 | **Building physics & DIN 1946-6 ventilation concept** (living area, insulation level, planner `FL/RL/NL/IL` targets, room volumes, cold-surface sensors) | **Configure → Building physics & ventilation concept** | Gateway & per-unit | Immediate in place (no Modbus reload; dedicated sensors disabled by default) |
@@ -155,12 +155,13 @@ on-device weekly schedule (up to 42 switchpoints total, max 6 per weekday).
   or deleting its final switchpoint while armed automatically disarms the
   switch.
 
-## Persistent device settings (`EntityCategory.CONFIG`)
+## Persistent device settings
 
 Each unit exposes **21–33** enabled-by-default persistent configuration
 `number` and `switch` entities (`33` on `M-WRG-II (O/VOC-AUL)`, `29` on
 `M-WRG-II (-F)` / `(-FC)`, `26` on `M-WRG-II`, `24` on `M-WRG-S (-F)` /
-`(-FC)`, and `21` on `M-WRG-S`; `EntityCategory.CONFIG`, zero extra state
+`(-FC)`, and `21` on `M-WRG-S`; listed under **Configuration** on the device
+page, zero extra state
 attributes to keep the Recorder compact, admin-only for interactive users;
 automations and system contexts remain allowed). Values are cached locally in
 Home Assistant and synced gently in the background (loading keypad presets and
@@ -211,7 +212,7 @@ external input take precedence over Modbus airflow commands on the unit.
 ## Gateway soft-reboot button (`button.<gateway>_soft_reboot`)
 
 The gateway device exposes a disabled-by-default configuration button
-(`button.<gateway>_soft_reboot`, `EntityCategory.CONFIG`, admin-only for
+(`button.<gateway>_soft_reboot`, listed under **Configuration**, admin-only for
 interactive users; automations and system contexts remain allowed). Pressing it
 sends a non-destructive soft-reboot to `M-WRG-GW`, cleanly disconnects the
 USB/TCP link while the gateway restarts (`~3 s`), probes until ready, and clears
@@ -306,9 +307,9 @@ operating state afterwards:
   omit to test all configured units sequentially.
 - **Permissions:** requires Home Assistant administrator rights when invoked by
   an interactive user (automations and system contexts remain allowed).
-- **Response:** supports optional response data (`SupportsResponse.OPTIONAL`)
-  containing run status, timestamps, per-unit verdicts, per-step targets,
-  measured flows, deviations, settle times, and restoration status.
+- **Response:** optionally returns response data containing run status,
+  timestamps, per-unit verdicts, per-step targets, measured flows, deviations,
+  settle times, and restoration status.
 
 See [Per-unit self-test](./DIAGNOSTICS.md#per-unit-self-test) for tolerance
 thresholds, safety guards, and where results appear.
@@ -326,8 +327,8 @@ acknowledged value), performing zero Modbus traffic:
 ### `meltem_ventilation.sync_device_settings`
 
 Refreshes cached persistent device settings (and optionally the weekly
-schedule) from one unit or all configured units (`SupportsResponse.OPTIONAL`,
-admin-only for interactive users):
+schedule) from one unit or all configured units (optionally returns response
+data; admin-only for interactive users):
 
 - `unit` (optional): single Meltem unit device ID, unit key, or unit name;
   omit to sync all configured units with bus-safe pacing.
@@ -337,9 +338,9 @@ admin-only for interactive users):
 ### `meltem_ventilation.copy_device_settings`
 
 Copies persistent device settings from one source unit to one or more target
-units (`SupportsResponse.OPTIONAL`, admin-only for interactive users), skipping
-unchanged parameters and yielding the gateway lock between writes so routine
-airflow polling stays fresh:
+units (optionally returns response data; admin-only for interactive users),
+skipping unchanged parameters and yielding the gateway lock between writes so
+routine airflow polling stays fresh:
 
 - `source_unit` (required): source Meltem unit device ID, unit key, or unit name.
 - `target_units` (required): one or more target Meltem units (cannot include
@@ -350,8 +351,8 @@ airflow polling stays fresh:
 
 ### `meltem_ventilation.get_schedule`
 
-Response-only action (`SupportsResponse.ONLY`) returning a unit's weekly
-schedule switchpoints and `active` flag:
+Response-only action returning a unit's weekly schedule switchpoints and
+`active` flag:
 
 - `unit` (required): Meltem unit device ID, unit key, or unit name.
 - `refresh` (optional, default `false`): read fresh switchpoints from the
@@ -361,8 +362,8 @@ schedule switchpoints and `active` flag:
 ### `meltem_ventilation.set_schedule_point`
 
 Adds one or more weekly schedule switchpoints (across one or more selected
-weekdays) or edits an existing slot (`SupportsResponse.OPTIONAL`, admin-only
-for interactive users):
+weekdays) or edits an existing slot (optionally returns response data;
+admin-only for interactive users):
 
 - `unit` (required): Meltem unit device ID, unit key, or unit name.
 - `days` (required): list of weekday indices (`0` = Monday … `6` = Sunday; must
@@ -381,10 +382,10 @@ for interactive users):
 
 ### `meltem_ventilation.delete_schedule_point`
 
-Deletes one switchpoint slot from a unit's weekly schedule
-(`SupportsResponse.OPTIONAL`, admin-only for interactive users), verifying the
-slot first and automatically disarming `switch.<unit>_weekly_schedule` if the
-final switchpoint is removed while armed:
+Deletes one switchpoint slot from a unit's weekly schedule (optionally returns
+response data; admin-only for interactive users), verifying the slot first and
+automatically disarming `switch.<unit>_weekly_schedule` if the final
+switchpoint is removed while armed:
 
 - `unit` (required): Meltem unit device ID, unit key, or unit name.
 - `slot` (required, `0..41`): compacted slot index to delete.
@@ -393,7 +394,7 @@ final switchpoint is removed while armed:
 
 ### `meltem_ventilation.clear_schedule`
 
-Clears all switchpoints on a unit atomically (`SupportsResponse.OPTIONAL`,
+Clears all switchpoints on a unit atomically (optionally returns response data;
 admin-only for interactive users) and disarms `switch.<unit>_weekly_schedule` if
 currently active:
 
@@ -402,7 +403,7 @@ currently active:
 ### `meltem_ventilation.copy_schedule`
 
 Copies a unit's weekly schedule to one or more profile-compatible target units
-(`SupportsResponse.OPTIONAL`, admin-only for interactive users), skipping
+(optionally returns response data; admin-only for interactive users), skipping
 targets whose schedule already matches, temporarily disarming and re-arming
 active schedules around replacement, and yielding the gateway lock between
 writes:
@@ -415,15 +416,16 @@ writes:
 
 Synchronizes Home Assistant's configured timezone offset and daylight-saving
 mode to the `M-WRG-GW` gateway (saved in gateway memory; admin-only for
-interactive users, `SupportsResponse.OPTIONAL`):
+interactive users, optionally returns response data):
 
 - `entry_id` (optional): Meltem config entry ID (resolved automatically when
   only one gateway entry is loaded).
-- For verified EU DST timezones (such as `Europe/Berlin`), writes `dst_type = 4`
-  and the **winter standard offset** (e.g. `+60 min` year-round) so the
-  gateway's built-in EU DST rule does not double-offset in summer. For
-  fixed-offset and non-EU DST timezones, writes `dst_type = 0` and the current
-  effective UTC offset (re-run after seasonal DST transitions in non-EU zones).
+- For verified EU DST timezones (such as `Europe/Berlin`), enables the
+  gateway's built-in automatic EU daylight-saving rule and writes the **winter
+  standard offset** (e.g. `+60 min` year-round) so summer time is not applied
+  twice. For fixed-offset and non-EU DST timezones, disables automatic
+  daylight-saving switching and writes the current effective UTC offset (re-run
+  after seasonal DST transitions in non-EU zones).
 - Note: the gateway's UTC clock is read-only over USB Modbus and populated by
   Ethernet/LAN NTP (see [Setup](./SETUP.md#local-unit-pairing-and-unbinding-100-cloud-free)).
 

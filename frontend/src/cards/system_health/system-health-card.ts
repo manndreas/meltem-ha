@@ -6,6 +6,7 @@
 
 import { html, nothing, type TemplateResult } from "lit";
 
+import type { PairingCompletedEventDetail } from "../../components/pairing_dialog.ts";
 import { ConfirmActionController } from "../../controllers/confirm_action.ts";
 import { IntervalController } from "../../controllers/interval.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
@@ -86,6 +87,7 @@ import {
   normalizeSafeGitHubIssueUrl,
   type OverallHealthKind,
   overallSystemHealth,
+  pairingFailureKey,
   pairingStatusLabelKey,
   pairingStatusTone,
   partitionReadGroups,
@@ -363,6 +365,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   private _selfTestUserCollapsedWhileRunning = false;
   private _pairingWasResumable = false;
   private _pairingUserCollapsedWhileRunning = false;
+  private _acknowledgedPairingFailureKey: string | null = null;
   private _pairingDialogLoadPromise: Promise<unknown> | null = null;
   private _lastValidPayload: SystemHealthPayload | null = null;
   private _reloadHoldoverUntilMs = 0;
@@ -517,6 +520,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       this._pairingDialogOpen = false;
       this._pairingWasResumable = false;
       this._pairingUserCollapsedWhileRunning = false;
+      this._acknowledgedPairingFailureKey = null;
     }
   }
 
@@ -608,6 +612,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       } else {
         const resumable = isPairingResumable(payload.pairing);
         if (resumable) {
+          this._acknowledgedPairingFailureKey = null;
           if (!this._pairingWasResumable) {
             this._pairingUserCollapsedWhileRunning = false;
           }
@@ -817,6 +822,17 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     }
   }
 
+  private _dismissConfirmModalError(): void {
+    const restoreFocus = this.shadowRoot?.activeElement?.closest(".sh-dialog-error") !== null;
+    this._gatewayActionError = null;
+    if (restoreFocus) {
+      focusShadowElement(this, [
+        '.sh-confirm-dialog [data-action="confirm-modal"]',
+        ".sh-dialog-cancel",
+      ]);
+    }
+  }
+
   private _openGatewayConfirmModal(modal: GatewayConfirmModalState): void {
     if (this._gatewayActionBusy) return;
     this._gatewayActionError = null;
@@ -829,6 +845,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     if (dialog?.open) {
       dialog.close();
     } else {
+      this._gatewayActionError = null;
       this._gatewayConfirmModal = null;
     }
   }
@@ -844,6 +861,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     if (dialog) {
       dialog.returnValue = "";
     }
+    this._gatewayActionError = null;
     this._gatewayConfirmModal = null;
   }
 
@@ -951,7 +969,6 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       this._gatewayActionError = errMessage;
       this._gatewayActionBusy = false;
       this._gatewayActionKind = null;
-      this._closeGatewayConfirmModal();
       showToast(errMessage, { kind: "error", host: this, lang: this._lang() });
     } finally {
       if (gen === this._gatewayActionGen) {
@@ -1362,6 +1379,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   private _renderUnitsSection(
     data: SystemHealthPayload,
     units: readonly SystemHealthUnitPayload[],
+    holdingOver: boolean,
   ): TemplateResult {
     const sortedUnits = sortUnitsByUrgency(units);
     return html`
@@ -1370,13 +1388,17 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
           <h3 id="sh-units-heading" class="sh-section-title">${this._t("units_heading")}</h3>
         </div>
         <div class="sh-unit-list" role="list">
-          ${sortedUnits.map((unit) => this._renderUnitRow(data, unit))}
+          ${sortedUnits.map((unit) => this._renderUnitRow(data, unit, holdingOver))}
         </div>
       </section>
     `;
   }
 
-  private _renderUnitRow(data: SystemHealthPayload, unit: SystemHealthUnitPayload): TemplateResult {
+  private _renderUnitRow(
+    data: SystemHealthPayload,
+    unit: SystemHealthUnitPayload,
+    holdingOver: boolean,
+  ): TemplateResult {
     const lang = this._lang();
     const health = unitHealthStatus(unit);
     const healthSpec = _UNIT_HEALTH_SPEC[health];
@@ -1460,7 +1482,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
           </span>
         </button>
 
-        ${expanded ? this._renderUnitDetails(data, unit, panelId) : nothing}
+        ${expanded ? this._renderUnitDetails(data, unit, panelId, holdingOver) : nothing}
       </div>
     `;
   }
@@ -1655,6 +1677,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     data: SystemHealthPayload,
     unit: SystemHealthUnitPayload,
     panelId: string,
+    holdingOver: boolean,
   ): TemplateResult {
     const lang = this._lang();
     const nowMs = this._serverNow();
@@ -1667,6 +1690,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       _cleanEntityId(unit.entities.error_status);
     const canUnbind = data.can_manage_gateway === true;
     const unbindDisabled =
+      holdingOver ||
       this._gatewayActionBusy ||
       data.gateway?.connected === false ||
       data.self_test?.status === "running" ||
@@ -1983,26 +2007,33 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   private _renderGatewayManagementSection(
     data: SystemHealthPayload,
     gw: SystemHealthGatewayPayload,
+    holdingOver: boolean,
   ): TemplateResult | typeof nothing {
     if (!data.can_manage_gateway) return nothing;
     const lang = this._lang();
     const pairing: GatewayPairingPayload | null = data.pairing;
     const resumable = isPairingResumable(pairing);
+    const failureKey = pairingFailureKey(pairing);
+    const hasUnackedFailure =
+      failureKey !== null && failureKey !== this._acknowledgedPairingFailureKey;
+    const showPairingStatus = (resumable || hasUnackedFailure) && pairing !== null;
     const pairingActive = isPairingActive(pairing);
     const selfTestRunning = data.self_test?.status === "running";
     const gatewayOffline = gw.connected === false;
     const freeSlots = _isNonNegativeFinite(gw.free_slot_count) ? gw.free_slot_count : 0;
     const maxUnits = _isPositiveFinite(gw.max_units) ? gw.max_units : 15;
-    const pairingBadgeTone = resumable && pairing ? pairingStatusTone(pairing.status) : undefined;
-    const pairingBadgeText =
-      resumable && pairing ? this._t(pairingStatusLabelKey(pairing.status)) : null;
+    const pairingBadgeTone = showPairingStatus ? pairingStatusTone(pairing.status) : undefined;
+    const pairingBadgeText = showPairingStatus
+      ? this._t(pairingStatusLabelKey(pairing.status))
+      : null;
     const pairDisabled =
+      holdingOver ||
       this._gatewayActionBusy ||
       selfTestRunning ||
       gatewayOffline ||
-      (!resumable && freeSlots === 0);
+      (!showPairingStatus && freeSlots === 0);
     const otherActionsDisabled =
-      this._gatewayActionBusy || selfTestRunning || gatewayOffline || pairingActive;
+      holdingOver || this._gatewayActionBusy || selfTestRunning || gatewayOffline || pairingActive;
 
     return html`
       <div class="mv-disclosure sh-disclosure">
@@ -2060,12 +2091,12 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
                       @click=${() => void this._openPairingDialog()}
                     >
                       <ha-icon
-                        icon=${resumable ? "mdi:radio-tower" : "mdi:plus-circle-outline"}
+                        icon=${showPairingStatus ? "mdi:radio-tower" : "mdi:plus-circle-outline"}
                         aria-hidden="true"
                       ></ha-icon>
                       <span>
                         ${
-                          resumable && pairingBadgeText
+                          showPairingStatus && pairingBadgeText
                             ? this._t("gateway_mgmt_resume_pairing", {
                                 status: pairingBadgeText,
                               })
@@ -2109,14 +2140,15 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
                     </button>
                   </div>
                   ${renderLiveRegion({
-                    content: this._gatewayActionError
-                      ? renderDismissibleErrorBox(
-                          this._gatewayActionError,
-                          this._common("close"),
-                          () => this._dismissGatewayActionError(),
-                          null,
-                        )
-                      : nothing,
+                    content:
+                      this._gatewayActionError && !this._gatewayConfirmModal
+                        ? renderDismissibleErrorBox(
+                            this._gatewayActionError,
+                            this._common("close"),
+                            () => this._dismissGatewayActionError(),
+                            null,
+                          )
+                        : nothing,
                     role: "alert",
                     politeness: "assertive",
                     extraClass: "sh-gw-mgmt-error",
@@ -2132,15 +2164,24 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   private _renderEmptyUnitsBlock(
     data: SystemHealthPayload,
     gw: SystemHealthGatewayPayload,
+    holdingOver: boolean,
   ): TemplateResult | typeof nothing {
     if (!data.can_manage_gateway) {
       return renderEmptyState(this._common("no_units"), "mdi:air-filter");
     }
-    const resumable = isPairingResumable(data.pairing);
+    const pairing = data.pairing;
+    const resumable = isPairingResumable(pairing);
+    const failureKey = pairingFailureKey(pairing);
+    const hasUnackedFailure =
+      failureKey !== null && failureKey !== this._acknowledgedPairingFailureKey;
+    const showPairingStatus = (resumable || hasUnackedFailure) && pairing !== null;
     const statusText =
-      resumable && data.pairing ? this._t(pairingStatusLabelKey(data.pairing.status)) : null;
+      showPairingStatus && pairing ? this._t(pairingStatusLabelKey(pairing.status)) : null;
     const disabled =
-      this._gatewayActionBusy || gw.connected === false || data.self_test?.status === "running";
+      holdingOver ||
+      this._gatewayActionBusy ||
+      gw.connected === false ||
+      data.self_test?.status === "running";
 
     return html`
       <div class="sh-empty-onboarding">
@@ -2156,10 +2197,10 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
           ?disabled=${disabled}
           @click=${() => void this._openPairingDialog()}
         >
-          <ha-icon icon=${resumable ? "mdi:radio-tower" : "mdi:plus-circle-outline"} aria-hidden="true"></ha-icon>
+          <ha-icon icon=${showPairingStatus ? "mdi:radio-tower" : "mdi:plus-circle-outline"} aria-hidden="true"></ha-icon>
           <span>
             ${
-              resumable && statusText
+              showPairingStatus && statusText
                 ? this._t("gateway_mgmt_resume_pairing", { status: statusText })
                 : this._t("gateway_mgmt_pair_first_btn")
             }
@@ -2214,6 +2255,19 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
                 <div class="sh-dialog-surface">
                   <h1 id="sh-confirm-dialog-title" class="sh-dialog-title">${title}</h1>
                   <p id="sh-confirm-dialog-body" class="sh-dialog-body">${body}</p>
+                  ${renderLiveRegion({
+                    content: this._gatewayActionError
+                      ? renderDismissibleErrorBox(
+                          this._gatewayActionError,
+                          this._common("close"),
+                          () => this._dismissConfirmModalError(),
+                          null,
+                        )
+                      : nothing,
+                    role: "alert",
+                    politeness: "assertive",
+                    extraClass: "sh-dialog-error",
+                  })}
                   <div class="sh-dialog-actions">
                     <button
                       type="button"
@@ -2730,13 +2784,13 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
         <div class="sh-wrap">
           <div class="sh-col-gateway">
             ${this._renderGatewaySection(gateway, overallHealthy)}
-            ${this._renderGatewayManagementSection(activeData, gateway)}
+            ${this._renderGatewayManagementSection(activeData, gateway, holdingOver)}
           </div>
           <div class="sh-col-units">
             ${
               activeData.units.length > 0
-                ? this._renderUnitsSection(activeData, activeData.units)
-                : this._renderEmptyUnitsBlock(activeData, gateway)
+                ? this._renderUnitsSection(activeData, activeData.units, holdingOver)
+                : this._renderEmptyUnitsBlock(activeData, gateway, holdingOver)
             }
             ${this._renderSelfTestSection(activeData)}
             ${this._renderCumulativeSection(activeData)}
@@ -2758,9 +2812,19 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
                   @mv-pairing-close=${() => {
                     this._pairingDialogOpen = false;
                   }}
-                  @mv-pairing-completed=${() => {
+                  @mv-pairing-failure-acknowledged=${(ev: CustomEvent<{ failureKey?: string }>) => {
+                    this._acknowledgedPairingFailureKey =
+                      ev.detail?.failureKey ?? pairingFailureKey(activeData.pairing);
+                    this.requestUpdate();
+                  }}
+                  @mv-pairing-completed=${(ev: CustomEvent<PairingCompletedEventDetail>) => {
                     this._pairingDialogOpen = false;
-                    this._armReloadHoldover();
+                    if (this._lastValidPayload) {
+                      this._lastValidPayload = { ...this._lastValidPayload, pairing: null };
+                    }
+                    if (ev.detail?.reloading !== false) {
+                      this._armReloadHoldover();
+                    }
                     if (!this._widget.isSubscribed) {
                       this._widget.invalidateWatchKey();
                       void this._widget.refresh();

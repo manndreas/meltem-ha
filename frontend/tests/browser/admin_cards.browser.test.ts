@@ -1986,7 +1986,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         total_passes: 2,
         slave: 5,
         started_at: "2026-12-30T12:00:00Z",
-        expires_at_utc: "2026-12-30T12:01:30Z",
+        expires_at_utc: "2026-12-30T12:00:45Z",
       });
       const awaitingSnap = makeGatewayPairingPayload({
         status: "awaiting_completion",
@@ -2089,6 +2089,16 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           expect(pDlg.matches(":modal")).toBe(true);
           assertNoOverflow(pDlg, `pairing-step1-${themeLabel}@320`);
 
+          // At 320px viewport (dialog <= 380px container), ONLY compact stepper renders (zero duplicate stepper).
+          expect(
+            getComputedStyle(requireEl(pRoot, ".mv-pd-step-compact", themeLabel)).display,
+            `compact stepper visible@320 (${themeLabel})`,
+          ).toBe("flex");
+          expect(
+            getComputedStyle(requireEl(pRoot, ".mv-pd-stepper", themeLabel)).display,
+            `full stepper hidden@320 (${themeLabel})`,
+          ).toBe("none");
+
           // Surface & heading contrast >= 4.5:1 in both Light and Dark themes.
           const surface = requireEl(pRoot, ".mv-pd-surface", themeLabel);
           const surfaceBg = resolveColorOver(getComputedStyle(surface).backgroundColor, cardBg);
@@ -2101,29 +2111,44 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
             `pairing title contrast (${themeLabel})`,
           ).toBeGreaterThanOrEqual(4.5);
 
-          // Code input has dir="ltr" and minimum touch target >= 24px.
+          // Code input has dir="ltr", receives initial Step 1 focus, and meets touch target floor >= 24px.
           const codeInput = requireEl<HTMLInputElement>(pRoot, "#mv-pd-code", themeLabel);
+          expect(pRoot.activeElement).toBe(codeInput);
           expect(codeInput.getAttribute("dir")).toBe("ltr");
           expect(codeInput.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
           codeInput.value = "VMD-22RPS44?R0A1B2C";
           codeInput.dispatchEvent(new Event("input"));
           await pairingHost.updateComplete;
 
-          // Step 2 (German power-cycle instructions) @ 320px: zero overflow.
+          // Step 2 (German power-cycle instructions) @ 320px: focuses primary Start button, zero overflow.
           requireEl<HTMLFormElement>(pRoot, "form", themeLabel).dispatchEvent(
             new Event("submit", { cancelable: true }),
           );
           await pairingHost.updateComplete;
+          expect(pRoot.activeElement).toBe(
+            requireEl(pRoot, ".mv-pd-actions .mv-btn-primary", themeLabel),
+          );
           assertNoOverflow(pDlg, `pairing-step2-${themeLabel}@320`);
 
-          // Step 3 (Live binding with <progress>) @ 320px: Escape blocked while active, zero overflow.
+          // Step 3 (Live binding with <progress>) @ 320px: focuses Minimize, Escape blocked with notice, zero overflow.
           requireEl<HTMLButtonElement>(pRoot, ".mv-pd-actions .mv-btn-primary", themeLabel).click();
           await vi.waitFor(() => {
             expect(pRoot.querySelector("progress")).not.toBeNull();
           });
+          await pairingHost.updateComplete;
+          expect(pRoot.activeElement).toBe(
+            requireEl(pRoot, '.mv-pd-actions [data-action="minimize"]', themeLabel),
+          );
+          const cancelEv = new Event("cancel", { cancelable: true });
+          pDlg.dispatchEvent(cancelEv);
+          await pairingHost.updateComplete;
+          expect(cancelEv.defaultPrevented).toBe(true);
+          expect(requireEl(pRoot, "#mv-pd-active-notice", themeLabel).textContent?.trim()).not.toBe(
+            "",
+          );
           assertNoOverflow(pDlg, `pairing-step3-${themeLabel}@320`);
 
-          // Step 4 (awaiting_completion) @ 320px: Undo button contrast >= 4.5:1, zero overflow.
+          // Step 4 (awaiting_completion) @ 320px: focuses #mv-pd-name, Undo contrast >= 4.5:1, zero overflow.
           push(
             makeBrowserHealthPayload({
               language: "de",
@@ -2136,6 +2161,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           await vi.waitFor(() => {
             expect(pRoot.querySelector("#mv-pd-name")).not.toBeNull();
           });
+          expect(pRoot.activeElement).toBe(requireEl(pRoot, "#mv-pd-name", themeLabel));
           assertNoOverflow(pDlg, `pairing-step4-${themeLabel}@320`);
           const undoBtn = requireEl<HTMLButtonElement>(
             pRoot,
@@ -2191,7 +2217,111 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
         expect(
           requireEl<HTMLInputElement>(pRoot, "#mv-pd-code", "rtl-fc").getAttribute("dir"),
         ).toBe("ltr");
+        // Forced-colors: compact step bar has explicit 1px border distinction.
+        const stepBar = requireEl(pRoot, ".mv-pd-step-bar", "rtl-fc");
+        expect(getComputedStyle(stepBar).borderTopWidth).toBe("1px");
         assertNoOverflow(pDlg, "pairing-rtl-forced-colors@360");
+      },
+    );
+    await commands.setForcedColors("none");
+
+    // 3. Failed unbind keeps confirm modal open with role="alert"; background pairing failure reopens on Step 3 with P2P Retry -> Step 1.
+    const failedPairing = makeGatewayPairingPayload({
+      status: "failed",
+      mode: "p2p",
+      series_choice: "auto",
+      error_code: "power_cycle_retry_s",
+      slave: 5,
+      started_at: "2026-12-30T12:00:00Z",
+      finished_at: "2026-12-30T12:00:30Z",
+    });
+    const { hass: errHass } = makeSubHass(
+      makeBrowserHealthPayload({
+        language: "en",
+        can_manage_gateway: true,
+        pairing: failedPairing,
+      }),
+      {
+        language: "en",
+        callWS: async (msg) => {
+          if (msg.type === "meltem_ventilation/unbind_unit") {
+            throw new Error("Gateway busy during unbind");
+          }
+          return { ok: true };
+        },
+      },
+    );
+    await withMountedCard<MeltemSystemHealthCard>(
+      {
+        tag: "mv-browser-system-health-card",
+        width: 560,
+        height: 960,
+        config: { show_header: true },
+        hass: errHass,
+        waitForSelector: ".sh-unit-summary",
+      },
+      async ({ card, root }) => {
+        // Unbind failure while gateway management disclosure stays collapsed keeps confirm modal open with alert.
+        expect(root.querySelector("#sh-gw-mgmt-panel")).toBeNull();
+        const firstUnitSummary = requireEl<HTMLButtonElement>(
+          root,
+          ".sh-unit-summary",
+          "unbind-err",
+        );
+        if (firstUnitSummary.getAttribute("aria-expanded") !== "true") {
+          firstUnitSummary.click();
+          await card.updateComplete;
+        }
+        requireEl<HTMLButtonElement>(root, '[data-action="unbind"]', "unbind-err").click();
+        await card.updateComplete;
+        const confirmDlg = requireEl<HTMLDialogElement>(
+          root,
+          "dialog.sh-confirm-dialog",
+          "unbind-err",
+        );
+        expect(confirmDlg.open).toBe(true);
+        requireEl<HTMLButtonElement>(root, '[data-action="confirm-modal"]', "unbind-err").click();
+        await vi.waitFor(() => {
+          expect(confirmDlg.open).toBe(true);
+          expect(
+            requireEl(confirmDlg, '.sh-dialog-error[role="alert"] .mv-error-box', "unbind-err")
+              .textContent,
+          ).toContain("Gateway busy during unbind");
+        });
+        requireEl<HTMLButtonElement>(confirmDlg, ".sh-dialog-cancel", "unbind-err").click();
+        await card.updateComplete;
+        expect(confirmDlg.open).toBe(false);
+
+        // Expand gateway management, reopen pairing dialog on background P2P failure -> lands on Step 3 (wide stepper).
+        requireEl<HTMLButtonElement>(root, ".sh-gw-mgmt-toggle", "bg-fail").click();
+        await card.updateComplete;
+        requireEl<HTMLButtonElement>(root, ".sh-gw-mgmt-pair", "bg-fail").click();
+        await vi.waitFor(() => {
+          expect(root.querySelector("mv-pairing-dialog")).not.toBeNull();
+        });
+        const pairingHost = requireEl<HTMLElement & { updateComplete: Promise<boolean> }>(
+          root,
+          "mv-pairing-dialog",
+          "bg-fail",
+        );
+        await pairingHost.updateComplete;
+        const pRoot = requireShadow(pairingHost, "pairing-bg-fail");
+        expect(getComputedStyle(requireEl(pRoot, ".mv-pd-stepper", "bg-fail")).display).toBe(
+          "grid",
+        );
+        expect(getComputedStyle(requireEl(pRoot, ".mv-pd-step-compact", "bg-fail")).display).toBe(
+          "none",
+        );
+        expect(pRoot.querySelectorAll(".mv-pd-step.is-done .mv-pd-step-check")).toHaveLength(2);
+        expect(requireEl(pRoot, ".mv-alert-row", "bg-fail").textContent).toContain("M-WRG-S");
+
+        // P2P retry without cached code routes cleanly to Step 1 with M-WRG-S retry guidance.
+        requireEl<HTMLButtonElement>(pRoot, '[data-action="retry"]', "bg-fail").click();
+        await pairingHost.updateComplete;
+        expect(pRoot.querySelector("#mv-pd-code")).not.toBeNull();
+        expect(requireEl(pRoot, ".mv-alert-row", "bg-fail").textContent).toContain(
+          "Power-cycle M-WRG-S",
+        );
       },
     );
   });

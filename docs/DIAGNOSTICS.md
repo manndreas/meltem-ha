@@ -395,7 +395,7 @@ The gateway device provides these overview and diagnostic entities:
 | Failed read groups | Persisted cumulative count of failed room read groups | No |
 | Write command issues | Persisted cumulative count of failed, mismatched, or unconfirmed commands | No |
 | Reset diagnostic counters | Reset the persisted cumulative communication counters and start a new period (admin-only) | No |
-| Soft-reboot gateway | Non-destructive `~3 s` soft-reboot of `M-WRG-GW` (`button.<gateway>_soft_reboot`, `EntityCategory.CONFIG`, admin-only; preserves all pairings and settings) | No |
+| Soft-reboot gateway | Non-destructive `~3 s` soft-reboot of `M-WRG-GW` (`button.<gateway>_soft_reboot`, configuration entity, admin-only; preserves all pairings and settings) | No |
 
 Except for the connected-device count, RF statistics, uptime, and UTC clock reads described
 below, these entities use existing runtime data and do not send additional
