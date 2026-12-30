@@ -40,7 +40,11 @@ import {
   resolveHouseCrossVentFavorite,
   sortHouseAlerts,
 } from "../src/cards/house/house-logic.ts";
-import { isSensorControlledOperationMode, planSensorReturn } from "../src/cards/shared.ts";
+import {
+  isAutomatedOperationMode,
+  isSensorControlledOperationMode,
+  planSensorReturn,
+} from "../src/cards/shared.ts";
 import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
 import { HOUSE_CARD_I18N } from "../src/generated/i18n/house.ts";
 import type { AlertItemPayload } from "../src/types.ts";
@@ -2070,5 +2074,78 @@ describe("house-logic pure helpers", () => {
         "en",
       ),
     ).toBeNull();
+  });
+
+  it("treats active app programs in 0/0 pauses as automated rather than All off while keeping sensor control sensor-only", () => {
+    for (const mode of [
+      "humidity_control",
+      "co2_control",
+      "automatic",
+      "interval",
+      "temperature_program",
+      "night_ventilation",
+      " interval ",
+    ]) {
+      expect(isAutomatedOperationMode(mode)).toBe(true);
+    }
+    for (const mode of [
+      "manual",
+      "off",
+      "unbalanced",
+      "inactive",
+      "__proto__",
+      "constructor",
+      "toString",
+      "",
+      null,
+      undefined,
+    ]) {
+      expect(isAutomatedOperationMode(mode)).toBe(false);
+    }
+    for (const appMode of ["interval", "temperature_program", "night_ventilation"] as const) {
+      expect(isSensorControlledOperationMode(appMode)).toBe(false);
+
+      const pausedHouse = makeHouseWithUnits(
+        [
+          makeHouseUnit({
+            key: "slave_2",
+            name: "Living",
+            operation_mode: appMode,
+            preset_mode: "medium",
+            supply_air_flow: 0,
+            extract_air_flow: 0,
+          }),
+        ],
+        { total_supply_air_flow: 0, total_extract_air_flow: 0, total_airflow_balance: 0 },
+      );
+
+      // Pause phase at 0/0 must NOT report "off" (All off), grey tone, or off badge.
+      expect(computeActiveHousePreset(pausedHouse)).toBeNull();
+      expect(computeHouseCardTone(pausedHouse)).toBe("green");
+      expect(computeHouseIconBadgeTone(pausedHouse)).toBe("primary");
+
+      // Active app program running with a stale preset_mode must neither claim that preset nor skip targeting.
+      const runningHouse = makeHouseWithUnits([
+        makeHouseUnit({
+          key: "slave_2",
+          name: "Living",
+          operation_mode: appMode,
+          preset_mode: "medium",
+          supply_air_flow: 30,
+          extract_air_flow: 30,
+        }),
+      ]);
+      expect(computeActiveHousePreset(runningHouse)).toBeNull();
+      expect(collectPresetModeTargets(runningHouse, "medium")).toEqual([
+        { entityId: "select.slave_2_preset_mode", unitName: "Living" },
+      ]);
+
+      // Whole-house sensor state stays strictly sensor-controlled (excludes local app programs).
+      expect(computeHouseSensorState(runningHouse)).toMatchObject({
+        state: "none",
+        activeCount: 0,
+        onlineCapableCount: 1,
+      });
+    }
   });
 });

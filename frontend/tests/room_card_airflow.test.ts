@@ -464,7 +464,11 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
 
     // While _busy is true, slider is disabled and any commit is prevented.
     pendingGate = createDeferred<void>();
-    queryButtonByText(card, ".mv-preset-btn", "High").click();
+    const highPresetBtn = Array.from(
+      shadowOf(card).querySelectorAll<HTMLButtonElement>(".mv-preset-btn"),
+    ).find((b) => b.querySelector(".mv-preset-label")?.textContent?.trim() === "High");
+    expect(highPresetBtn).toBeDefined();
+    highPresetBtn!.click();
     await card.updateComplete;
     expect(coupledSlider.disabled).toBe(true);
     dispatchSlider(coupledSlider, "airflow-preview", 80);
@@ -631,7 +635,11 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
       }),
     );
     await card.updateComplete;
-    queryButtonByText(card, ".mv-preset-btn", "High").click();
+    const retryHighBtn = Array.from(
+      shadowOf(card).querySelectorAll<HTMLButtonElement>(".mv-preset-btn"),
+    ).find((b) => b.querySelector(".mv-preset-label")?.textContent?.trim() === "High");
+    expect(retryHighBtn).toBeDefined();
+    retryHighBtn!.click();
     await settle(card);
     callService.mockClear();
     push(makeRoomPayload({ write_status: "failed", write_status_detail: "Preset bus timeout" }));

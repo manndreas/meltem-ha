@@ -63,6 +63,7 @@ import {
   dispatchMoreInfo,
   focusShadowElement,
   handleSpaLinkClick,
+  isAutomatedOperationMode,
   isSensorControlledOperationMode as isSensorControlledMode,
   isTerminalWriteIssue,
   navigateToLovelacePath,
@@ -98,11 +99,15 @@ import {
   formatHumidityKpiTooltip,
   hrvStatusTooltip,
   humidityMoldTone,
+  intensivePresetMeta,
   isFrostSplitBlocked,
   isRoomStopped,
   isTransientWriteStatus,
   loadRememberedAirflow,
   type ModeBadgeInfo,
+  operationModeOptionIcon,
+  operationModeOptionLabel,
+  presetAirflowMeta,
   presetOptionIcon,
   presetOptionLabel,
   type RoomCardConfig,
@@ -112,12 +117,11 @@ import {
   type RoomKpiMode,
   type RoomLabels,
   type RoomWriteBadge,
+  resolveModeMenuOptions,
   resolveRoomKpiMode,
   resolveRoomLayout,
   resolveSplitMode,
   saveRememberedAirflow,
-  sensorOptionIcon,
-  sensorOptionLabel,
   stripUnitAlertPrefix,
 } from "./room-logic.ts";
 import { ROOM_CARD_STYLES } from "./room-styles.ts";
@@ -190,7 +194,8 @@ type RetryableWriteIntent =
   | { readonly kind: "airflow"; readonly supply: number; readonly extract: number }
   | { readonly kind: "preset"; readonly option: string }
   | { readonly kind: "intensive"; readonly turnOn: boolean }
-  | { readonly kind: "mode"; readonly option: string };
+  | { readonly kind: "mode"; readonly option: string }
+  | { readonly kind: "time_program"; readonly turnOn: boolean };
 
 interface RoomRenderView {
   data: RoomOverviewPayload;
@@ -203,6 +208,7 @@ interface RoomRenderView {
   badgeTone: IconBadgeTone;
   fanVisual: RoomFanVisual;
   modeBadge: ModeBadgeInfo;
+  modeMenuOptions: readonly string[];
   splitMode: boolean;
   target: EffectiveTargetPair;
   headline: RoomHeadline;
@@ -213,7 +219,7 @@ interface RoomRenderView {
   extractDivergence: number | null;
   measuredSummaryValue: string | null;
   hasDivergence: boolean;
-  isSensorControlled: boolean;
+  isAutomatedMode: boolean;
   isFrostLocked: boolean;
   isStopped: boolean;
   isRunning: boolean;
@@ -227,6 +233,9 @@ interface RoomRenderView {
   canRetryWrite: boolean;
   showBalanceApply: boolean;
   isIntensiveActive: boolean;
+  timeProgramEntity: string | undefined;
+  isTimeProgramActive: boolean;
+  isTimeProgramPending: boolean;
   isPending: boolean;
   sliderTone: "balanced" | "intensive";
   showHeader: boolean;
@@ -571,6 +580,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     if (!data?.found) return "";
     const ids: Array<string | null | undefined> = [
       ...Object.values(data.entities ?? {}),
+      data.time_program_entity_id,
       ...data.alerts.map((a) => a.entity_id),
     ];
     return buildEntityWatchKey(this._widget.hass?.states, ids);
@@ -585,7 +595,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     if (this._lastNonZeroUnitKey !== null && nextUnitKey !== this._lastNonZeroUnitKey) {
       this._resetTransientState(true);
     }
-    if (!payload.available || payload.sensor_control_options.length === 0) {
+    if (!payload.available || resolveModeMenuOptions(payload).length === 0) {
       this._closeModeMenu(false);
     }
     if (this._lastAirflowLinked !== null && payload.airflow_linked !== this._lastAirflowLinked) {
@@ -841,7 +851,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       return;
     }
     const target = effectiveTargetPair(effective);
-    if (target.known || isSensorControlledMode(data.operation_mode) || data.intensive_active) {
+    if (target.known || isAutomatedOperationMode(data.operation_mode) || data.intensive_active) {
       await this._sendAirflow(data, 0, 0);
     }
   }
@@ -897,8 +907,8 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     if (!hass || this._busy || !data.available || !presetEntity) return;
     if (!forceWrite) {
       const stopped = isRoomStopped(this._effectiveData(data));
-      const sensorActive = isSensorControlledMode(data.operation_mode);
-      if (data.preset_mode === preset && !stopped && !data.intensive_active && !sensorActive) {
+      const automatedActive = isAutomatedOperationMode(data.operation_mode);
+      if (data.preset_mode === preset && !stopped && !data.intensive_active && !automatedActive) {
         return;
       }
     }
@@ -942,7 +952,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     if (!hass || this._busy || !data.available || !opEntity) return;
     if (!forceWrite) {
       if (targetOption === "inactive") {
-        if (!isSensorControlledMode(data.operation_mode) && data.operation_mode !== null) {
+        if (!isAutomatedOperationMode(data.operation_mode) && data.operation_mode !== null) {
           return;
         }
       } else if (data.operation_mode === targetOption) {
@@ -951,14 +961,38 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     }
     this._lastWriteIntent = { kind: "mode", option: targetOption };
     const roomLabels = resolveCardLabels(ROOM_CARD_I18N, this._lang());
+    const toastMsg =
+      targetOption === "inactive"
+        ? roomLabels.toast_mode_manual_sent
+        : isSensorControlledMode(targetOption)
+          ? roomLabels.toast_mode_sent
+          : roomLabels.toast_program_sent;
+    await this._runAction(async () => {
+      await callHaService(hass, "select", "select_option", {
+        entity_id: opEntity,
+        option: targetOption,
+      });
+    }, toastMsg);
+  }
+
+  private async _onToggleTimeProgram(
+    data: RoomOverviewPayload,
+    desiredTurnOn?: boolean,
+  ): Promise<void> {
+    const hass = this._widget.hass;
+    const timeProgramEntity =
+      _cleanEntityId(data.time_program_entity_id) ?? _cleanEntityId(data.entities.time_program);
+    if (!hass || this._busy || !data.available || !timeProgramEntity) return;
+    const turnOn = desiredTurnOn ?? data.time_program_active !== true;
+    this._lastWriteIntent = { kind: "time_program", turnOn };
+    const roomLabels = resolveCardLabels(ROOM_CARD_I18N, this._lang());
     await this._runAction(
       async () => {
-        await callHaService(hass, "select", "select_option", {
-          entity_id: opEntity,
-          option: targetOption,
+        await callHaService(hass, "switch", turnOn ? "turn_on" : "turn_off", {
+          entity_id: timeProgramEntity,
         });
       },
-      targetOption === "inactive" ? roomLabels.toast_mode_manual_sent : roomLabels.toast_mode_sent,
+      turnOn ? roomLabels.toast_schedule_on : roomLabels.toast_schedule_off,
     );
   }
 
@@ -972,6 +1006,8 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         await this._onSelectPreset(data, intent.option, true);
       } else if (intent.kind === "intensive") {
         await this._onToggleIntensive(data, intent.turnOn);
+      } else if (intent.kind === "time_program") {
+        await this._onToggleTimeProgram(data, intent.turnOn);
       } else {
         await this._onSelectMode(data, intent.option, true);
       }
@@ -1100,7 +1136,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         .pending=${view.isPending}
         .paused=${this._animVis.paused}
         .autoModulated=${view.isAutoModulated}
-        .overrideHint=${view.isSensorControlled ? room.manual_override_preview : ""}
+        .overrideHint=${view.isAutomatedMode ? room.manual_override_preview : ""}
         .showTicks=${false}
         .label=${_sliderLabel(data.name, common.airflow)}
         .unitLabel=${common.m3h_unit}
@@ -1184,12 +1220,13 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       room,
       common,
       modeBadge,
-      isSensorControlled,
+      modeMenuOptions,
+      isAutomatedMode,
       isStopped,
       isIntensiveActive,
       controlsDisabled,
     } = view;
-    if (data.sensor_control_options.length === 0) {
+    if (modeMenuOptions.length === 0) {
       return renderEntityChip(this, {
         icon: modeBadge.icon,
         label: modeBadge.label,
@@ -1199,9 +1236,20 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
 
     const opEntity = _cleanEntityId(data.entities.operation_mode);
     const triggerDisabled = controlsDisabled || !opEntity;
-    const isManualActive =
-      data.available && !isSensorControlled && !isStopped && !isIntensiveActive;
-    const items: MenuItemOption[] = [
+    const isManualActive = data.available && !isAutomatedMode && !isStopped && !isIntensiveActive;
+    const sensorOpts = modeMenuOptions.filter((opt) => isSensorControlledMode(opt));
+    const programOpts = modeMenuOptions.filter((opt) => !isSensorControlledMode(opt));
+    const toMenuOption = (opt: string): MenuItemOption => ({
+      label: operationModeOptionLabel(opt, common),
+      icon: operationModeOptionIcon(opt),
+      active: data.available && data.operation_mode === opt,
+      disabled: triggerDisabled,
+      onSelect: () => {
+        this._closeModeMenu(true);
+        void this._onSelectMode(data, opt);
+      },
+    });
+    const items: Array<MenuItemOption | "divider"> = [
       {
         label: room.mode_manual,
         icon: "mdi:fan",
@@ -1212,16 +1260,9 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
           void this._onSelectMode(data, "inactive");
         },
       },
-      ...data.sensor_control_options.map((opt) => ({
-        label: sensorOptionLabel(opt, common),
-        icon: sensorOptionIcon(opt),
-        active: data.available && data.operation_mode === opt,
-        disabled: triggerDisabled,
-        onSelect: () => {
-          this._closeModeMenu(true);
-          void this._onSelectMode(data, opt);
-        },
-      })),
+      ...sensorOpts.map(toMenuOption),
+      ...(sensorOpts.length > 0 && programOpts.length > 0 ? (["divider"] as const) : []),
+      ...programOpts.map(toMenuOption),
     ];
 
     const triggerEl = this.shadowRoot?.querySelector<HTMLElement>(".mv-mode-trigger") ?? null;
@@ -1257,6 +1298,42 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
           restoreFocusTo: triggerEl,
         })}
       </div>
+    `;
+  }
+
+  private _renderScheduleChip(view: RoomRenderView): TemplateResult | typeof nothing {
+    const {
+      data,
+      room,
+      timeProgramEntity,
+      isTimeProgramActive,
+      isTimeProgramPending,
+      controlsDisabled,
+    } = view;
+    if (!timeProgramEntity) return nothing;
+    const label = isTimeProgramActive ? room.schedule_chip_on : room.schedule_chip_off;
+    const ariaLabel = `${label} — ${room.schedule_toggle_aria}`;
+    const pendingCls = isTimeProgramPending
+      ? ` mv-pending-pulse${this._animVis.paused ? " is-paused" : ""}`
+      : "";
+    const stateCls = isTimeProgramActive ? "is-active" : "is-muted";
+    return html`
+      <button
+        type="button"
+        class="mv-chip mv-schedule-chip ${stateCls}${pendingCls}"
+        aria-pressed=${isTimeProgramActive ? "true" : "false"}
+        aria-label=${ariaLabel}
+        title=${ariaLabel}
+        ?disabled=${controlsDisabled}
+        @click=${() => void this._onToggleTimeProgram(data)}
+      >
+        <ha-icon
+          icon=${isTimeProgramPending ? "mdi:progress-clock" : "mdi:calendar-clock"}
+          aria-hidden="true"
+        ></ha-icon>
+        <span class="mv-schedule-dot" aria-hidden="true"></span>
+        <span class="mv-schedule-label">${label}</span>
+      </button>
     `;
   }
 
@@ -1324,6 +1401,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         </div>
         <div class="mv-room-header-end">
           ${this._renderHeaderModeControl(view)}
+          ${this._renderScheduleChip(view)}
           ${this._renderPowerButton(view)}
         </div>
       </div>
@@ -1589,13 +1667,13 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       canToggleLink,
       controlsDisabled,
       canControlAirflow,
-      isSensorControlled,
+      isAutomatedMode,
       supplyDivergence,
       extractDivergence,
       sliderTone,
     } = view;
     const baseDisabled = controlsDisabled || !canControlAirflow;
-    const overrideHint = isSensorControlled ? room.manual_override_preview : "";
+    const overrideHint = isAutomatedMode ? room.manual_override_preview : "";
     const coupledFallback = target.known ? coupledSliderValue(target) : null;
     const supplyTarget = splitMode ? target.supply : (target.supply ?? coupledFallback);
     const extractTarget = splitMode ? target.extract : (target.extract ?? coupledFallback);
@@ -1702,20 +1780,17 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
   }
 
   private _renderToolbar(view: RoomRenderView): TemplateResult | typeof nothing {
-    const {
-      data,
-      room,
-      common,
-      isStopped,
-      isSensorControlled,
-      isIntensiveActive,
-      controlsDisabled,
-    } = view;
+    const { data, room, common, isStopped, isAutomatedMode, isIntensiveActive, controlsDisabled } =
+      view;
     const totalControls = data.preset_options.length + (data.supports_intensive ? 1 : 0);
     if (totalControls === 0) return nothing;
     const presetEntity = _cleanEntityId(data.entities.preset_mode);
     const intensiveEntity = _cleanEntityId(data.entities.intensive);
     const intensiveActive = isIntensiveActive;
+    const presetMetas = data.preset_options.map((opt) => presetAirflowMeta(opt, data, common));
+    const intensiveMeta = data.supports_intensive ? intensivePresetMeta(data, room, common) : null;
+    const hasTwoLine = presetMetas.some((meta) => meta !== null) || intensiveMeta !== null;
+    const twoLineCls = hasTwoLine ? " is-two-line" : "";
     const controlsClass = [
       "mv-controls-row",
       totalControls >= 4 ? "has-grid-wrap" : "",
@@ -1732,27 +1807,30 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
           role="group"
           aria-label=${common.quick_mode}
         >
-          ${data.preset_options.map((opt) => {
+          ${data.preset_options.map((opt, idx) => {
             const overrideActive = isIntensiveActive || data.external_override_active === true;
             const active =
               data.available &&
               data.preset_mode === opt &&
               !isStopped &&
-              !isSensorControlled &&
+              !isAutomatedMode &&
               !overrideActive;
             const queuedAfterOverride =
               data.available && data.preset_mode === opt && overrideActive;
+            const subLabel = presetMetas[idx];
             return html`
               <button
                 type="button"
-                class="mv-btn-secondary mv-preset-btn ${active ? "is-active" : ""}"
+                class="mv-btn-secondary mv-preset-btn${twoLineCls} ${active ? "is-active" : ""}"
                 aria-pressed=${active ? "true" : "false"}
                 title=${queuedAfterOverride ? room.preset_after_override : nothing}
                 ?disabled=${controlsDisabled || !presetEntity}
                 @click=${() => void this._onSelectPreset(data, opt)}
               >
-                <ha-icon icon=${presetOptionIcon(opt)} aria-hidden="true"></ha-icon>
-                <span>${presetOptionLabel(opt, common)}</span>
+                <span class="mv-preset-main">
+                  <ha-icon icon=${presetOptionIcon(opt)} aria-hidden="true"></ha-icon>
+                  <span class="mv-preset-label">${presetOptionLabel(opt, common)}</span>
+                </span>${subLabel ? html` <span class="mv-preset-sub">${subLabel}</span>` : nothing}
               </button>
             `;
           })}
@@ -1761,7 +1839,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
               ? html`
                   <button
                     type="button"
-                    class="mv-btn-secondary mv-preset-btn mv-intensive-btn ${
+                    class="mv-btn-secondary mv-preset-btn mv-intensive-btn${twoLineCls} ${
                       intensiveActive ? "is-active" : ""
                     }"
                     aria-pressed=${intensiveActive ? "true" : "false"}
@@ -1777,8 +1855,10 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
                     }
                     @click=${() => void this._onToggleIntensive(data)}
                   >
-                    <ha-icon icon="mdi:fan-plus" aria-hidden="true"></ha-icon>
-                    <span>${common.intensive}</span>
+                    <span class="mv-preset-main">
+                      <ha-icon icon="mdi:fan-plus" aria-hidden="true"></ha-icon>
+                      <span class="mv-preset-label">${common.intensive}</span>
+                    </span>${intensiveMeta ? html` <span class="mv-preset-sub">${intensiveMeta}</span>` : nothing}
                   </button>
                 `
               : nothing
@@ -2349,7 +2429,12 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     );
     const inlineWriteBadge =
       writeBadge && isTransientWriteStatus(writeBadge.status) ? writeBadge : null;
-    const isSensorControlled = data.available && isSensorControlledMode(data.operation_mode);
+    const isAutomatedMode = data.available && isAutomatedOperationMode(data.operation_mode);
+    const modeMenuOptions = resolveModeMenuOptions(data);
+    const timeProgramEntity =
+      _cleanEntityId(data.time_program_entity_id) ?? _cleanEntityId(data.entities.time_program);
+    const isTimeProgramActive = data.available && data.time_program_active === true;
+    const isTimeProgramPending = data.available && data.time_program_write_status === "pending";
     const isFrostLocked = data.available && data.frost_protection_active === true;
     const isStopped = isRoomStopped(effectiveData);
     const isRunning = data.available && !isStopped && headline.mode !== "unknown";
@@ -2409,7 +2494,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     const canToggleLink = canControlAirflow || Boolean(_cleanEntityId(data.entities.link_airflow));
     const canTogglePower =
       canControlAirflow &&
-      (isStopped || target.known || isSensorControlled || Boolean(data.intensive_active));
+      (isStopped || target.known || isAutomatedMode || Boolean(data.intensive_active));
     const controlsDisabled = !data.available || this._busy || !this._widget.hass;
     const isIntensiveActive = data.available && Boolean(effectiveData.intensive_active);
     const showBalanceApply =
@@ -2448,6 +2533,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       badgeTone: computeRoomBadgeTone(effectiveData),
       fanVisual,
       modeBadge: computeModeBadge(effectiveData, common),
+      modeMenuOptions,
       splitMode,
       target,
       headline,
@@ -2458,7 +2544,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       extractDivergence,
       measuredSummaryValue,
       hasDivergence,
-      isSensorControlled,
+      isAutomatedMode,
       isFrostLocked,
       isStopped,
       isRunning,
@@ -2472,6 +2558,9 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       canRetryWrite,
       showBalanceApply,
       isIntensiveActive,
+      timeProgramEntity,
+      isTimeProgramActive,
+      isTimeProgramPending,
       isPending: (data.available && data.level_source === "pending") || this._busy,
       sliderTone: isIntensiveActive ? "intensive" : "balanced",
       showHeader: this._config.show_header !== false,
@@ -2482,7 +2571,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       moreInfoEntity,
       kpiMode: resolveRoomKpiMode(this._config),
       isPreviewing,
-      isAutoModulated: isSensorControlled && data.level_source === "measured",
+      isAutoModulated: isAutomatedMode && data.level_source === "measured",
       err,
       writeAnnouncement,
     };

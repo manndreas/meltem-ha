@@ -28,12 +28,17 @@ import {
   formatHumidityKpiTooltip,
   hrvStatusTooltip,
   humidityMoldTone,
+  intensivePresetMeta,
   isFrostSplitBlocked,
   isRoomStopped,
   isTransientWriteStatus,
   loadRememberedAirflow,
+  operationModeOptionIcon,
+  operationModeOptionLabel,
+  presetAirflowMeta,
   presetOptionIcon,
   presetOptionLabel,
+  resolveModeMenuOptions,
   resolveRoomKpiMode,
   resolveRoomLayout,
   resolveSplitMode,
@@ -44,6 +49,7 @@ import {
 } from "../src/cards/room/room-logic.ts";
 import {
   co2ChipTone,
+  isAutomatedOperationMode,
   isSensorControlledOperationMode as isSensorControlledMode,
 } from "../src/cards/shared.ts";
 import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
@@ -1556,6 +1562,142 @@ describe("room-logic pure helpers", () => {
         enRoom,
         "en",
       )?.tooltip,
+    ).toBeNull();
+  });
+
+  it("resolves mode menu options, localized app-program metadata, and two-line preset airflow sub-labels", () => {
+    const deRoom = ROOM_CARD_I18N.de;
+    const deCommon = COMMON_UI_I18N.de;
+
+    expect(isAutomatedOperationMode("interval")).toBe(true);
+    expect(isAutomatedOperationMode("temperature_program")).toBe(true);
+    expect(isAutomatedOperationMode("night_ventilation")).toBe(true);
+    expect(isAutomatedOperationMode("co2_control")).toBe(true);
+    expect(isAutomatedOperationMode("manual")).toBe(false);
+    expect(isAutomatedOperationMode("constructor")).toBe(false);
+
+    // Idling app programs at 0/0 flow are not stopped and display the auto-fan icon.
+    for (const appMode of ["interval", "temperature_program", "night_ventilation"] as const) {
+      const paused = makeRoomPayload({
+        operation_mode: ` ${appMode} `,
+        supply_level: 0,
+        extract_level: 0,
+        supply_measured: 0,
+        extract_measured: 0,
+      });
+      expect(isRoomStopped(paused)).toBe(false);
+      expect(computeRoomFanVisual(paused)).toEqual({
+        icon: "mdi:fan-auto",
+        spinDurationS: null,
+        playbackRate: 0,
+      });
+    }
+
+    // resolveModeMenuOptions drives menus from operation_mode_options across all profiles with safe fallback.
+    expect(
+      resolveModeMenuOptions({
+        operation_mode_options: [
+          "inactive",
+          "humidity_control",
+          "co2_control",
+          "automatic",
+          "interval",
+          "temperature_program",
+          "night_ventilation",
+        ],
+        sensor_control_options: ["humidity_control", "co2_control", "automatic"],
+      }),
+    ).toEqual([
+      "humidity_control",
+      "co2_control",
+      "automatic",
+      "interval",
+      "temperature_program",
+      "night_ventilation",
+    ]);
+    expect(
+      resolveModeMenuOptions({
+        operation_mode_options: ["inactive", "interval", "night_ventilation", "interval", "  "],
+        sensor_control_options: [],
+      }),
+    ).toEqual(["interval", "night_ventilation"]);
+    expect(
+      resolveModeMenuOptions({
+        operation_mode_options: [],
+        sensor_control_options: ["humidity_control"],
+      }),
+    ).toEqual(["humidity_control"]);
+    expect(
+      resolveModeMenuOptions({
+        operation_mode_options: ["inactive"],
+        sensor_control_options: [],
+      }),
+    ).toEqual([]);
+    expect(
+      resolveModeMenuOptions({
+        operation_mode_options: [],
+        sensor_control_options: [],
+      }),
+    ).toEqual([]);
+
+    // Labels and icons cover both sensor modes and app programs cleanly.
+    expect(operationModeOptionLabel("interval", enCommon)).toBe("Interval");
+    expect(operationModeOptionLabel("temperature_program", enCommon)).toBe("Temp. program");
+    expect(operationModeOptionLabel("night_ventilation", enCommon)).toBe("Night ventilation");
+    expect(operationModeOptionLabel("interval", deCommon)).toBe("Intervall");
+    expect(operationModeOptionLabel("temperature_program", deCommon)).toBe("Temp.-Programm");
+    expect(operationModeOptionLabel("night_ventilation", deCommon)).toBe("Nachtlüftung");
+    expect(operationModeOptionLabel("custom_mode", enCommon)).toBe("custom_mode");
+    expect(operationModeOptionIcon("interval")).toBe("mdi:timer-sync-outline");
+    expect(operationModeOptionIcon("temperature_program")).toBe("mdi:thermometer-auto");
+    expect(operationModeOptionIcon("night_ventilation")).toBe("mdi:weather-night");
+    expect(operationModeOptionIcon("custom_mode")).toBe("mdi:tune-variant");
+
+    // Two-line preset sub-labels format synced m³/h values and fall back to null when unsynced.
+    const synced = makeRoomPayload({
+      preset_low_airflow: 10,
+      preset_medium_airflow: 29.6,
+      preset_high_airflow: 60,
+      preset_intensive_airflow: 80,
+      preset_intensive_duration: 15,
+    });
+    expect(presetAirflowMeta("low", synced, enCommon)).toBe("10\u00a0m³/h");
+    expect(presetAirflowMeta("medium", synced, enCommon)).toBe("30\u00a0m³/h");
+    expect(presetAirflowMeta("high", synced, enCommon)).toBe("60\u00a0m³/h");
+    expect(presetAirflowMeta("unknown", synced, enCommon)).toBeNull();
+    expect(
+      presetAirflowMeta(
+        "low",
+        makeRoomPayload({ preset_low_airflow: null, preset_medium_airflow: Number.NaN }),
+        enCommon,
+      ),
+    ).toBeNull();
+    expect(
+      presetAirflowMeta("medium", makeRoomPayload({ preset_medium_airflow: Number.NaN }), enCommon),
+    ).toBeNull();
+
+    expect(intensivePresetMeta(synced, enRoom, enCommon)).toBe("80 · 15m");
+    expect(intensivePresetMeta(synced, deRoom, deCommon)).toBe("80 · 15\u00a0Min.");
+    expect(
+      intensivePresetMeta(
+        makeRoomPayload({ preset_intensive_airflow: 80, preset_intensive_duration: null }),
+        enRoom,
+        enCommon,
+      ),
+    ).toBe("80\u00a0m³/h");
+    expect(
+      intensivePresetMeta(
+        makeRoomPayload({ preset_intensive_airflow: 80, preset_intensive_duration: 0 }),
+        enRoom,
+        enCommon,
+      ),
+    ).toBe("80\u00a0m³/h");
+    expect(
+      intensivePresetMeta(
+        makeRoomPayload({ preset_intensive_airflow: null, preset_intensive_duration: 15 }),
+        enRoom,
+        enCommon,
+      ),
     ).toBeNull();
   });
 });

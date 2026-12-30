@@ -23,6 +23,7 @@ import {
   type CardTone,
   type ChipTone,
   DEFAULT_BALANCED_RETURN_AIRFLOW,
+  isAutomatedOperationMode,
   isSensorCapableUnit,
   isSensorControlledOperationMode,
   isTerminalWriteIssue,
@@ -271,7 +272,7 @@ function _isUnitRunningQuickPreset(
     unit.preset_mode === preset &&
     unit.intensive_active !== true &&
     unit.operation_mode !== "unbalanced" &&
-    !isSensorControlledOperationMode(unit.operation_mode) &&
+    !isAutomatedOperationMode(unit.operation_mode) &&
     !_isUnitZeroOrOff(unit) &&
     !_isUnitOneSided(unit)
   );
@@ -545,7 +546,7 @@ export function computeActiveHousePreset(
   const allOff = availableUnits.every(
     (u) =>
       u.intensive_active !== true &&
-      !isSensorControlledOperationMode(u.operation_mode) &&
+      !isAutomatedOperationMode(u.operation_mode) &&
       _isUnitZeroOrOff(u),
   );
   if (allOff) {
@@ -588,7 +589,7 @@ export function computeHouseCardTone(data: Readonly<HouseOverviewPayload>): Card
   if (
     data.total_supply_air_flow === 0 &&
     data.total_extract_air_flow === 0 &&
-    !data.units.some((u) => u.available && isSensorControlledOperationMode(u.operation_mode))
+    !data.units.some((u) => u.available && isAutomatedOperationMode(u.operation_mode))
   ) {
     return "grey";
   }
@@ -623,7 +624,7 @@ export function computeHouseIconBadgeTone(data: Readonly<HouseOverviewPayload>):
   if (
     data.total_supply_air_flow === 0 &&
     data.total_extract_air_flow === 0 &&
-    !data.units.some((u) => u.available && isSensorControlledOperationMode(u.operation_mode))
+    !data.units.some((u) => u.available && isAutomatedOperationMode(u.operation_mode))
   ) {
     return "off";
   }

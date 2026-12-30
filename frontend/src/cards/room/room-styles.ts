@@ -172,6 +172,43 @@ export const ROOM_CARD_STYLES = css`
     line-height: 1;
   }
 
+  .mv-schedule-chip {
+    min-height: 30px;
+    padding-inline: 9px;
+    gap: 5px;
+    flex-shrink: 0;
+    transition:
+      background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      box-shadow var(--mv-dur-normal) var(--mv-ease-standard);
+  }
+
+  .mv-schedule-chip.is-active {
+    background: var(--mv-active-fill);
+    color: var(--primary-text-color, #212121);
+    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
+  }
+
+  .mv-schedule-chip.is-active:hover:not(:disabled) {
+    background: var(--mv-active-fill-hover);
+  }
+
+  .mv-schedule-chip.is-active ha-icon {
+    color: var(--mv-primary-accent);
+  }
+
+  .mv-schedule-dot {
+    display: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--mv-primary-accent);
+    flex-shrink: 0;
+  }
+
+  .mv-schedule-label {
+    white-space: nowrap;
+  }
+
   .mv-hero-row {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
@@ -436,6 +473,11 @@ export const ROOM_CARD_STYLES = css`
       min-height: 40px;
     }
 
+    .mv-schedule-chip {
+      min-height: 40px;
+      min-width: 40px;
+    }
+
     .mv-slider-rows {
       gap: 8px 8px;
     }
@@ -476,10 +518,41 @@ export const ROOM_CARD_STYLES = css`
     white-space: nowrap;
   }
 
+  .mv-preset-btn.is-two-line {
+    flex-direction: column;
+    justify-content: center;
+    min-height: 48px;
+    padding: 6px 6px;
+    gap: 2px;
+  }
+
+  .mv-preset-main {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .mv-preset-label,
   .mv-preset-btn > span {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    text-box: normal;
+  }
+
+  .mv-preset-sub {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: var(--mv-font-xs);
+    font-weight: 500;
+    line-height: 1.2;
+    color: var(--mv-subtle-muted);
+    font-variant-numeric: tabular-nums;
     text-box: normal;
   }
 
@@ -957,11 +1030,40 @@ export const ROOM_CARD_STYLES = css`
   }
 
   @container (max-width: 440px) {
+    .mv-mode-menu-anchor {
+      max-width: 120px;
+    }
+
+    .mv-schedule-chip {
+      min-width: 30px;
+      padding-inline: 7px;
+      justify-content: center;
+      gap: 4px;
+    }
+
+    .mv-schedule-label {
+      display: none;
+    }
+
+    .mv-schedule-chip.is-active .mv-schedule-dot {
+      display: inline-block;
+    }
+
     .mv-controls-row.has-grid-wrap .mv-preset-btn {
       padding: 6px 5px;
       gap: 4px;
       font-size: var(--mv-font-xs);
       --mdc-icon-size: 14px;
+    }
+
+    .mv-controls-row.has-grid-wrap .mv-preset-btn.is-two-line {
+      gap: 2px;
+    }
+  }
+
+  @container (max-width: 390px) {
+    .mv-controls-row.has-grid-wrap {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 
@@ -974,14 +1076,6 @@ export const ROOM_CARD_STYLES = css`
   }
 
   @container (max-width: 332px) {
-    .mv-controls-row.has-grid-wrap {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-
-    .mv-controls-row.has-grid-wrap .mv-intensive-btn {
-      grid-column: 1 / -1;
-    }
-
     .mv-hero-status-slot.is-split .mv-hero-write-label {
       position: absolute;
       width: 1px;
@@ -999,11 +1093,50 @@ export const ROOM_CARD_STYLES = css`
     }
   }
 
+  @container (max-width: 300px) {
+    .mv-room-card > .mv-card-header {
+      flex-wrap: wrap;
+      row-gap: 6px;
+    }
+
+    .mv-room-header-main {
+      flex: 1 1 160px;
+    }
+
+    .mv-room-header-end {
+      flex-wrap: wrap;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .mv-schedule-chip.is-active,
+    .mv-intensive-btn.is-active,
+    .mv-power-btn.is-on {
+      background: Highlight;
+      color: HighlightText;
+      border: 1px solid Highlight;
+      box-shadow: none;
+    }
+
+    .mv-schedule-chip.is-active ha-icon,
+    .mv-intensive-btn.is-active ha-icon,
+    .mv-power-btn.is-on ha-icon,
+    .mv-preset-btn.is-active .mv-preset-sub,
+    .mv-intensive-btn.is-active .mv-preset-sub {
+      color: HighlightText;
+    }
+
+    .mv-schedule-dot {
+      background: HighlightText;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .mv-room-title-btn,
     .mv-room-title-link,
     .mv-room-title-chevron,
     .mv-mode-chevron,
+    .mv-schedule-chip,
     .mv-tile-main-btn,
     .mv-tile-alert,
     .mv-metric-item {
