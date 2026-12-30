@@ -122,6 +122,17 @@ _FLAG_FIELDS: Final[frozenset[str]] = frozenset(
     {"error_status", "filter_change_due", "frost_protection_active", "rf_comm_status"}
 )
 
+# Float32 temperature fields where unfitted/missing sensors report IEEE-754 NaN
+# (decoded to ``None`` by ``modbus-connection``).
+_TEMPERATURE_FIELDS: Final[frozenset[str]] = frozenset(
+    {
+        "exhaust_temperature",
+        "outdoor_air_temperature",
+        "extract_air_temperature",
+        "supply_air_temperature",
+    }
+)
+
 _BRIDGE_RF_COMPONENTS: Final[frozenset[str]] = frozenset(
     {
         "rf_status",
@@ -1214,22 +1225,60 @@ def _coerce_field_value(name: str, value: Any) -> Any:
     return value
 
 
+def _apply_nan_temperatures(
+    values: dict[str, Any], nan_temperatures: list[str], job: _ReadJob
+) -> None:
+    """Clear partial NaN temperature fields to unknown; fail when no valid temperature arrived."""
+
+    if not nan_temperatures:
+        return
+    if "temperature" in job.value_groups and "temperature" not in job.errors:
+        for name in nan_temperatures:
+            _LOGGER.debug("Sensor %s reports no value (NaN)", name)
+            values[name] = None
+        return
+    job.record_error(("temperature",), f"Invalid {nan_temperatures[0]} readback: None")
+
+
+def _update_absolute_humidities(
+    values: dict[str, Any], due: dict[str, _FieldRead], updated: set[str]
+) -> None:
+    """Derive absolute humidity from fresh paired temperature and humidity readings."""
+
+    for result_key, temperature_key, humidity_key in _ABSOLUTE_HUMIDITY_PAIRS:
+        temp_source = due.get(temperature_key)
+        hum_source = due.get(humidity_key)
+        if (temp_source is not None and temp_source.component in updated) or (
+            hum_source is not None and hum_source.component in updated
+        ):
+            values[result_key] = absolute_humidity(
+                values.get(temperature_key), values.get(humidity_key)
+            )
+
+
 def _fresh_values(
     device: MeltemRoomDevice, due: dict[str, _FieldRead], updated: set[str], job: _ReadJob
 ) -> dict[str, Any]:
     """Return the due fields whose component answered with a usable value.
 
-    A non-finite value fails the read group. A hardware sentinel such as 239 or
-    32767 only means that one sensor reports nothing: that field becomes
-    unknown instead of keeping a value that no longer tracks the room, and the
-    rest of the group stays healthy.
+    Hardware "no sensor" sentinels — 239 or 32767 on air-quality registers, or
+    IEEE-754 NaN (decoded to ``None``) on an individual temperature register —
+    clear only that field to unknown instead of keeping a stale value, while the
+    rest of the group stays healthy. Non-finite floats (``±Inf``), unexpected
+    ``None`` readbacks, and temperature polls where every updated temperature
+    register decoded to ``NaN`` still fail the read group.
     """
 
     values: dict[str, Any] = {}
+    nan_temperatures: list[str] = []
     for name, source in due.items():
         if source.component not in updated:
             continue
         value = getattr(getattr(device, source.component), source.attribute)
+        if value is None and name in _TEMPERATURE_FIELDS:
+            # FloatField decodes IEEE-754 NaN (unfitted/missing sensor) to None.
+            nan_temperatures.append(name)
+            continue
         if value is None or (isinstance(value, float) and not math.isfinite(value)):
             job.record_error((source.group,), f"Invalid {name} readback: {value!r}")
             continue
@@ -1244,15 +1293,8 @@ def _fresh_values(
         values[name] = coerced
         if coerced is not None and source.component not in _BRIDGE_RF_COMPONENTS:
             job.value_groups.add(source.group)
-    for result_key, temperature_key, humidity_key in _ABSOLUTE_HUMIDITY_PAIRS:
-        temp_source = due.get(temperature_key)
-        hum_source = due.get(humidity_key)
-        if (temp_source is not None and temp_source.component in updated) or (
-            hum_source is not None and hum_source.component in updated
-        ):
-            values[result_key] = absolute_humidity(
-                values.get(temperature_key), values.get(humidity_key)
-            )
+    _apply_nan_temperatures(values, nan_temperatures, job)
+    _update_absolute_humidities(values, due, updated)
     return values
 
 

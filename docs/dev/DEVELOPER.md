@@ -624,13 +624,19 @@ the revised behavior is part of H-9 in [LIVE_GATEWAY_TESTS.md](LIVE_GATEWAY_TEST
 Each supported read group tracks its own last attempt, last successful read,
 consecutive failures, and most recent error. Optional Modbus failures preserve
 the last cached value, but only affect the health of the group that performed
-the read. Non-finite decoded values (`NaN`/`Inf` floats) also preserve the last
-cached value and mark their read group as failed. A successful read in another
-group does not clear that failure. Out-of-range hardware sentinels such as
-`239` or `32767` on humidity, CO2, and VOC registers (`PLAUSIBLE_RANGES`) only
-mean that one sensor reports nothing: that field becomes unknown instead of
-keeping a value that no longer tracks the room, it is logged at debug level,
-and the rest of the group stays healthy. When one or more sensors of the selected profile
+the read. Out-of-range hardware sentinels such as `239` or `32767` on
+humidity, CO2, and VOC registers (`PLAUSIBLE_RANGES`), as well as an
+individual IEEE-754 `NaN` (decoded to `None`) on a float32 temperature
+register while at least one other temperature sensor in the poll returned a
+valid finite value, only mean that one sensor reports nothing: that field
+becomes unknown instead of keeping a value that no longer tracks the room, it
+is logged at debug level, and the rest of the group stays healthy. Non-finite
+`±Inf` floats, unexpected `None` readbacks on non-temperature registers, and
+temperature polls where every updated temperature register decoded to `NaN`
+(such as `exhaust_temperature` on a plain unit or all four channels on a
+sensor-equipped unit) still preserve the last cached values and mark their
+read group as failed. A successful read in another group does not clear that
+failure. When one or more sensors of the selected profile
 report such a placeholder `MISSING_SENSOR_ISSUE_AFTER_READS` times in a row
 (about three minutes), `missing_sensors.py` raises one grouped non-persistent
 fixable repair issue for that unit; `repairs.py` lets the user change the

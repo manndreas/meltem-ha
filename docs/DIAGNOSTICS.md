@@ -63,7 +63,11 @@ other groups become stale after three times their normal interval. Read-only
 sensors and control-threshold numbers become unavailable when their own read
 group is stale or has failed three times in a row. Temperatures and the
 air-quality sensors have separate read groups, so a unit that refuses its
-humidity registers still shows its temperatures. Fans, mode selectors, and
+humidity registers still shows its temperatures. Likewise, if an individual
+temperature channel reports no reading (`NaN`) while at least one other
+temperature sensor on the unit reports a valid value, only that missing sensor
+shows `unknown` and the remaining temperature readings stay available. Fans,
+mode selectors, and
 the intensive switch stay available as long as the unit itself answers, so
 commands can still be sent. A unit as a whole is marked unavailable after
 three consecutive failed read jobs or more than 120 seconds without a

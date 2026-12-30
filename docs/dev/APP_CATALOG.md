@@ -29,7 +29,7 @@ Subsequent, separate hardware checks of selected leads are recorded in
 | App catalog ID | Decimal | App series label | App product identifier | Local evidence |
 | --- | ---: | --- | --- | --- |
 | `0x0001C874` | 116852 | `M-WRG-II` | `VMD-22RPS44` | Six M-WRG-II units returned the same ID at `40002` and identifier at `40011`. |
-| `0x0001C853` | 116819 | `M-WRG` | `VMD-22RES22` | No M-WRG-S unit was available to confirm these local registers. |
+| `0x0001C853` | 116819 | `M-WRG` | `VMD-22RES22` | User field report on 2026-12-28 (issue `#113`, `M-WRG-S` with humidity sensor, `sw 3873`) matched `116819` / `VMD-22RES22`; direct local `40011` capture still pending. |
 
 The M-WRG-II observations are recorded in
 [MELTEM.md](MELTEM.md#product-registers-and-readable-islands); they support the

@@ -57,11 +57,16 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_MODE,
     REGISTER_MODE_STATUS,
     REGISTER_OPERATING_HOURS,
+    REGISTER_OUTDOOR_AIR_TEMPERATURE,
     REGISTER_SUPPLY_AIR_TEMPERATURE,
     TRANSPORT_READ_RECOVERY_SECONDS,
 )
 from custom_components.meltem_ventilation.device import MeltemGateway
-from custom_components.meltem_ventilation.device.components import ModeStatus, Uint32Register
+from custom_components.meltem_ventilation.device.components import (
+    Airflow,
+    ModeStatus,
+    Uint32Register,
+)
 from custom_components.meltem_ventilation.device.transport import ReadQuarantinedError
 from custom_components.meltem_ventilation.modbus_client import (
     MeltemModbusClient,
@@ -1055,40 +1060,139 @@ class TestMeasuredValues:
         assert "co2_supply_air" not in outcome.missing_sensor_values
         assert _reads(unit) == [(41000, 6), (41009, 2), (41006, 2), (41011, 1)]
 
-    async def test_nan_temperature_keeps_the_previous_value(
+    async def test_partial_nan_temperature_clears_missing_channels_without_failing_the_group(
         self, client: MeltemModbusClient, unit: MockModbusUnit
     ) -> None:
-        unit.holding[REGISTER_SUPPLY_AIR_TEMPERATURE] = [0x0000, 0x7FC0]
-        plan = RefreshPlan.only(refresh_temperatures=True)
-
-        without_previous = await client.read_room_state(_F, RoomState(), plan)
-        with_previous = await client.read_room_state(
-            _F, RoomState(supply_air_temperature=19.5), plan
+        # Regression guard: a humidity-equipped M-WRG-S reporting NaN for
+        # unfitted outdoor/supply temperature channels must keep its valid
+        # extract/exhaust temperatures and derived sensors available.
+        _seed_environment(
+            unit,
+            temps=(20.98, math.nan, 12.8),
+            supply_temp=math.nan,
+            extract_aq=(50,),
+            supply_aq=(45,),
+        )
+        previous = RoomState(
+            outdoor_air_temperature=5.5,
+            supply_air_temperature=19.5,
+            absolute_humidity_supply_air=7.1,
         )
 
-        assert without_previous.supply_air_temperature is None
-        assert with_previous.supply_air_temperature == 19.5
-        health = with_previous.read_health_for("temperature")
+        state, outcome = await client.read_room(_S_F, previous, _TEMPERATURES)
+
+        assert state.extract_air_temperature == pytest.approx(20.98)
+        assert state.exhaust_temperature == pytest.approx(12.8)
+        assert state.outdoor_air_temperature is None
+        assert state.supply_air_temperature is None
+        assert state.humidity_extract_air == 50
+        assert state.humidity_supply_air == 45
+        assert state.absolute_humidity_extract_air == pytest.approx(9.139, abs=0.01)
+        assert state.absolute_humidity_supply_air is None
+        assert outcome.errors == {}
+        health = state.read_health_for("temperature")
+        assert health.consecutive_failures == 0
+        assert health.last_error is None
+        assert health.last_successful_read is not None
+        assert read_health.group_available(state, "temperature") is True
+        assert (
+            read_health.data_health_stale(state, writes_unhealthy=False, has_writes=False) is False
+        )
+
+    @pytest.mark.parametrize("room", [_PLAIN, _F], ids=["plain", "sensor"])
+    async def test_all_nan_temperatures_keep_previous_values_and_fail_the_group(
+        self, client: MeltemModbusClient, unit: MockModbusUnit, room: RoomConfig
+    ) -> None:
+        plan = RefreshPlan.only(refresh_temperatures=True)
+        unit.holding[REGISTER_EXTRACT_AIR_TEMPERATURE] = (
+            _float_words(21.0) + _float_words(6.0) + _float_words(15.0)
+        )
+        unit.holding[REGISTER_SUPPLY_AIR_TEMPERATURE] = _float_words(19.5)
+        initial = await client.read_room_state(room, RoomState(), plan)
+        unit.holding[REGISTER_EXTRACT_AIR_TEMPERATURE] = (
+            _float_words(math.nan) + _float_words(math.nan) + _float_words(math.nan)
+        )
+        unit.holding[REGISTER_SUPPLY_AIR_TEMPERATURE] = _float_words(math.nan)
+
+        failed = await client.read_room_state(room, initial, plan)
+        without_previous = await client.read_room_state(room, RoomState(), plan)
+
+        assert without_previous.exhaust_temperature is None
+        assert failed.exhaust_temperature == pytest.approx(15.0)
+        if room is _F:
+            assert failed.supply_air_temperature == pytest.approx(19.5)
+        health = failed.read_health_for("temperature")
         assert health.consecutive_failures == 1
-        assert health.last_successful_read is None
-        assert health.last_error is not None
+        assert (
+            health.last_successful_read
+            == initial.read_health_for("temperature").last_successful_read
+        )
+        assert health.last_error == "Invalid exhaust_temperature readback: None"
         assert health.last_error_timed_out is False
 
-    async def test_nan_temperature_preserves_the_last_successful_read(
+    async def test_infinite_temperature_fails_the_group_even_with_valid_siblings(
         self, client: MeltemModbusClient, unit: MockModbusUnit
     ) -> None:
         plan = RefreshPlan.only(refresh_temperatures=True)
+        unit.holding[REGISTER_EXTRACT_AIR_TEMPERATURE] = (
+            _float_words(21.0) + _float_words(6.0) + _float_words(15.0)
+        )
         unit.holding[REGISTER_SUPPLY_AIR_TEMPERATURE] = _float_words(19.5)
         initial = await client.read_room_state(_F, RoomState(), plan)
-        unit.holding[REGISTER_SUPPLY_AIR_TEMPERATURE] = [0x0000, 0x7FC0]
+        unit.holding[REGISTER_OUTDOOR_AIR_TEMPERATURE] = _float_words(math.nan)
+        unit.holding[REGISTER_SUPPLY_AIR_TEMPERATURE] = _float_words(math.inf)
 
         failed = await client.read_room_state(_F, initial, plan)
 
-        assert failed.supply_air_temperature == 19.5
-        assert failed.read_health_for("temperature").last_successful_read == (
-            initial.read_health_for("temperature").last_successful_read
+        assert failed.supply_air_temperature == pytest.approx(19.5)
+        assert failed.outdoor_air_temperature == pytest.approx(6.0)
+        health = failed.read_health_for("temperature")
+        assert health.consecutive_failures == 1
+        assert (
+            health.last_successful_read
+            == initial.read_health_for("temperature").last_successful_read
         )
-        assert failed.read_health_for("temperature").consecutive_failures == 1
+        assert health.last_error == "Invalid supply_air_temperature readback: inf"
+        assert health.last_error_timed_out is False
+
+    async def test_partial_nan_temperature_preserves_sibling_component_modbus_error(
+        self, client: MeltemModbusClient, unit: MockModbusUnit
+    ) -> None:
+        plan = RefreshPlan.only(refresh_temperatures=True)
+        previous = RoomState(outdoor_air_temperature=5.5, supply_air_temperature=19.5)
+        unit.holding[REGISTER_EXTRACT_AIR_TEMPERATURE] = (
+            _float_words(20.98) + _float_words(math.nan) + _float_words(12.8)
+        )
+        unit.fail_read(REGISTER_SUPPLY_AIR_TEMPERATURE, AcknowledgeError())
+
+        failed_supply = await client.read_room_state(_S_F, previous, plan)
+        supply_health = failed_supply.read_health_for("temperature")
+        assert supply_health.consecutive_failures == 1
+        assert supply_health.last_error is not None
+        assert "Invalid " not in supply_health.last_error
+        assert failed_supply.outdoor_air_temperature == pytest.approx(5.5)
+        assert failed_supply.supply_air_temperature == pytest.approx(19.5)
+
+        unit.fail_read(REGISTER_SUPPLY_AIR_TEMPERATURE, None)
+        unit.holding[REGISTER_SUPPLY_AIR_TEMPERATURE] = _float_words(math.nan)
+        unit.fail_read(REGISTER_EXTRACT_AIR_TEMPERATURE, AcknowledgeError())
+
+        failed_block = await client.read_room_state(_S_F, previous, plan)
+        block_health = failed_block.read_health_for("temperature")
+        assert block_health.consecutive_failures == 1
+        assert block_health.last_error is not None
+        assert "Invalid " not in block_health.last_error
+        assert failed_block.supply_air_temperature == pytest.approx(19.5)
+
+    async def test_unexpected_none_on_non_temperature_register_fails_the_group(
+        self, client: MeltemModbusClient, unit: MockModbusUnit
+    ) -> None:
+        with patch.object(Airflow, "async_update", AsyncMock(return_value=None)):
+            state, outcome = await client.read_room(_PLAIN, RoomState(), _FLOW)
+
+        assert outcome.errors["flow"] == "Invalid extract_air_flow readback: None"
+        assert state.read_health_for("flow").consecutive_failures == 1
+        assert state.read_health_for("flow").last_successful_read is None
 
     async def test_hardware_sentinel_air_quality_values_become_unknown_without_failing_the_group(
         self, client: MeltemModbusClient, unit: MockModbusUnit

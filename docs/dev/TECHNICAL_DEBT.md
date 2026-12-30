@@ -71,7 +71,7 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 | [`TD-05`](#td-05--slow-initialization-on-a-medium-sized-installation) | Runtime / Startup | Investigate slow initialization on medium-sized installations | `S` | Low | ex `TODO-27`; needs user timings; kraut-control `TD-44` |
 | [`TD-07`](#td-07--learn-more-about-the-gateway-and-unit-settings-schedules-etc--reverse-engineering-status) | Protocol / RE | Reverse-engineering status for gateway & unit settings (schedules etc.) | `S` | Low | ex `TODO-32`; `M-WRG-II` local `409xx` & `490xx` shipped (`ADR-10`/`ADR-11`); only `M-WRG-S` remains |
 | [`TD-09`](#td-09--shortcut-configuration-in-the-shadow-ranges-511xx--520xx) | Protocol / RE | Shortcut configuration in shadow ranges `511xx` / `520xx` | `S` | Low | ex `TODO-1`; unit shortcut params `42..47` shipped via `40911`/`40949` (`ADR-10`) |
-| [`TD-10`](#td-10--decode-product_id) | Protocol / Discovery | Verify `116819` / decode unknown `40002 PRODUCT_ID` values | `S` | Low | ex `TODO-2`; needs `M-WRG-S` hardware data |
+| [`TD-10`](#td-10--decode-product_id) | Protocol / Discovery | Decode unknown `40002 PRODUCT_ID` values & capture `40011` on `M-WRG-S` | `S` | Low | ex `TODO-2`; `116819` reported on `M-WRG-S` (`#113`), other IDs unknown |
 | [`TD-12`](#td-12--home-assistant-20271-compatibility-review-frontend-state-model--skeleton-overlay) | HA Core / Frontend | Home Assistant `2027.1` review (`set hass()` state model, `ha-skeleton-overlay`, API deprecations) | `S`–`M` | Low–Medium | kraut-control `TD-40` counterpart |
 | [`TD-17`](#td-17--side-by-side-functional-review-against-the-official-meltem-app) | Review / Protocol | Side-by-side functional review against the official Meltem app (every app function ↔ registers ↔ HA state ↔ cards) | `S` | Low | `M-WRG-II` matrix completed & app parity shipped (`ADR-10`/`ADR-11`); only sensor-mode (`AUTO`/`CO2`/`RH`) units remain |
 
@@ -275,9 +275,11 @@ Finding:
   preselects an `M-WRG-S` default profile for `116819`, and warns (with
   confirmation) on series mismatches; the M-WRG-II entry also matches the
   observed product name.
-- The older-series entry (`116819` / `VMD-22RES22`) has not been checked on
-  hardware, unknown IDs remain raw, and a mapping to concrete model variants
-  is not known. See [APP_CATALOG.md](APP_CATALOG.md).
+- A user field report on 2026-12-28 (issue `#113`, `M-WRG-S` with humidity
+  sensor, `sw 3873`) reported `product_id = 116819` (`VMD-22RES22`), matching
+  the older-series app catalog entry, though no direct `40011` register dump
+  was captured. Unknown IDs still remain raw, and a mapping to concrete model
+  variants is not known. See [APP_CATALOG.md](APP_CATALOG.md).
 
 Next step:
 

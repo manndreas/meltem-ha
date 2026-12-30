@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import math
+import struct
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import timedelta
@@ -68,6 +70,11 @@ from custom_components.meltem_ventilation.polling import (
     TRANSPORT_BACKOFF_AFTER_FAILURES,
     TRANSPORT_BACKOFF_START_SECONDS,
     JobGroup,
+)
+from custom_components.meltem_ventilation.sensor import (
+    SENSOR_DESCRIPTIONS,
+    MeltemMoldRiskSensor,
+    MeltemSensorEntity,
 )
 
 from ._coordinator_test_helpers import (
@@ -362,6 +369,79 @@ class TestReadOneJob:
             assert coordinator.backoff_seconds is None
             assert transport_failure_count(coordinator) == 0
             assert coordinator.room_runtime("unit_1").read_failures == 0
+
+    @pytest.mark.usefixtures("sleeps")
+    async def test_partial_nan_temperature_keeps_other_temperature_sensors_available(
+        self, hass: HomeAssistant
+    ) -> None:
+        def _float_words(value: float) -> list[int]:
+            high, low = struct.unpack(">HH", struct.pack(">f", value))
+            return [low, high]
+
+        room_s_f = replace(
+            UNIT_F,
+            profile="s_f",
+            supported_entity_keys=frozenset(supported_entity_keys_for_profile("s_f")),
+        )
+        descriptions = {desc.key: desc for desc in SENSOR_DESCRIPTIONS}
+        async with real_client_coordinator(hass, room_s_f) as (coordinator, _, link, _):
+            unit = link.for_unit(room_s_f.slave)
+            unit.holding[REGISTER_EXTRACT_AIR_TEMPERATURE] = (
+                _float_words(20.98) + _float_words(math.nan) + _float_words(12.8)
+            )
+            unit.holding[REGISTER_SUPPLY_AIR_TEMPERATURE] = _float_words(math.nan)
+            unit.holding[REGISTER_HUMIDITY_EXTRACT_AIR] = [50]
+            unit.holding[REGISTER_HUMIDITY_SUPPLY_AIR] = [45]
+            coordinator.data = {"unit_1": RoomState(extract_air_flow=30, supply_air_flow=30)}
+            coordinator.data["unit_1"] = coordinator.data["unit_1"].with_read_health(
+                "flow", read_ok(dt_util.utcnow())
+            )
+            skip_startup(coordinator)
+
+            await _run_only_job_tick(coordinator, "temperature")
+
+            assert coordinator.read_group_available("unit_1", "temperature") is True
+            assert coordinator.read_group_available("unit_1", "air_quality") is True
+            assert coordinator.data_health_stale("unit_1") is False
+
+            data_health = MeltemDataHealthBinarySensor(coordinator, room_s_f)
+            assert data_health.is_on is False
+
+            extract_temp = MeltemSensorEntity(
+                coordinator, room_s_f, descriptions["extract_air_temperature"]
+            )
+            exhaust_temp = MeltemSensorEntity(
+                coordinator, room_s_f, descriptions["exhaust_temperature"]
+            )
+            outdoor_temp = MeltemSensorEntity(
+                coordinator, room_s_f, descriptions["outdoor_air_temperature"]
+            )
+            dew_point = MeltemSensorEntity(
+                coordinator, room_s_f, descriptions["dew_point_extract_air"]
+            )
+            abs_hum = MeltemSensorEntity(
+                coordinator, room_s_f, descriptions["absolute_humidity_extract_air"]
+            )
+            hrv = MeltemSensorEntity(
+                coordinator, room_s_f, descriptions["heat_recovery_efficiency"]
+            )
+            mold = MeltemMoldRiskSensor(coordinator, room_s_f)
+
+            assert extract_temp.available is True
+            assert extract_temp.native_value == pytest.approx(20.98)
+            assert exhaust_temp.available is True
+            assert exhaust_temp.native_value == pytest.approx(12.8)
+            assert outdoor_temp.available is True
+            assert outdoor_temp.native_value is None
+            assert dew_point.available is True
+            assert dew_point.native_value == pytest.approx(10.1, abs=0.2)
+            assert abs_hum.available is True
+            assert abs_hum.native_value == pytest.approx(9.14, abs=0.05)
+            assert mold.available is True
+            assert mold.native_value == "low"
+            assert hrv.available is True
+            assert hrv.native_value is None
+            assert hrv.extra_state_attributes == {"calculation_status": "missing_readings"}
 
     async def test_partial_temperature_read_proves_the_gateway_and_room_answered(
         self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, clock: SimpleNamespace
