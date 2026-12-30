@@ -59,13 +59,14 @@ describe("<meltem-room-card> tile layout & accessibility", () => {
     await settle(card);
     expect(shadowOf(card).querySelector(".mv-room-card.is-tile")).not.toBeNull();
 
-    // No bulky toolbar, presets, intensive, sensor row, link toggle, alert stack, or footer.
+    // No bulky toolbar, presets, intensive, sensor row, link toggle, alert stack, schedule chip, or footer.
     for (const selector of [
       ".mv-room-toolbar",
       ".mv-preset-segmented",
       ".mv-intensive-btn",
       ".mv-sensor-row",
       ".mv-coupling-bracket",
+      ".mv-schedule-chip",
       ".mv-alert-stack",
       ".mv-card-footer",
     ]) {

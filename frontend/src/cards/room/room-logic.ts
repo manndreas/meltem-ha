@@ -30,7 +30,7 @@ import {
   co2ChipTone,
   computeWriteStatusBadge,
   formatDehumTooltip,
-  isSensorControlledOperationMode as isSensorControlledMode,
+  isAutomatedOperationMode,
   isTerminalWriteIssue,
   type WriteStatusBadge,
 } from "../shared.ts";
@@ -279,10 +279,7 @@ export function isRoomStopped(data: RoomOverviewPayload): boolean {
   if (
     data.intensive_active ||
     data.external_override_active ||
-    isSensorControlledMode(data.operation_mode) ||
-    data.operation_mode === "interval" ||
-    data.operation_mode === "temperature_program" ||
-    data.operation_mode === "night_ventilation"
+    isAutomatedOperationMode(data.operation_mode)
   ) {
     return false;
   }
@@ -435,7 +432,7 @@ export function computeRoomFanVisual(
   if (data.intensive_active) {
     return { icon: "mdi:fan-plus", spinDurationS: null, playbackRate: 0 };
   }
-  if (isSensorControlledMode(data.operation_mode)) {
+  if (isAutomatedOperationMode(data.operation_mode)) {
     return { icon: "mdi:fan-auto", spinDurationS: null, playbackRate: 0 };
   }
   return { icon: "mdi:fan", spinDurationS: null, playbackRate: 0 };
@@ -757,8 +754,30 @@ export function hrvStatusTooltip(
   }
 }
 
-/** Localized sensor-control button label for an `operation_mode` option. */
-export function sensorOptionLabel(option: string, common: CommonLabels): string {
+/**
+ * Resolve selectable automated operating-mode options (excluding `"inactive"`)
+ * from `operation_mode_options`, falling back safely to `sensor_control_options`.
+ */
+export function resolveModeMenuOptions(
+  data: Pick<RoomOverviewPayload, "operation_mode_options" | "sensor_control_options">,
+): string[] {
+  const raw =
+    data.operation_mode_options.length > 0
+      ? data.operation_mode_options
+      : data.sensor_control_options;
+  const seen = new Set<string>();
+  const activeOptions: string[] = [];
+  for (const entry of raw) {
+    const opt = typeof entry === "string" ? entry.trim() : "";
+    if (!opt || opt === "inactive" || seen.has(opt)) continue;
+    seen.add(opt);
+    activeOptions.push(opt);
+  }
+  return activeOptions;
+}
+
+/** Localized menu label for any active `operation_mode` option (sensor mode or app program). */
+export function operationModeOptionLabel(option: string, common: CommonLabels): string {
   switch (option) {
     case "humidity_control":
       return common.humidity;
@@ -766,13 +785,19 @@ export function sensorOptionLabel(option: string, common: CommonLabels): string 
       return common.co2;
     case "automatic":
       return common.mode_automatic;
+    case "interval":
+      return common.mode_interval;
+    case "temperature_program":
+      return common.mode_temperature_program;
+    case "night_ventilation":
+      return common.mode_night_ventilation;
     default:
       return option;
   }
 }
 
-/** MDI icon corresponding to a sensor-control `operation_mode` option. */
-export function sensorOptionIcon(option: string): string {
+/** MDI icon corresponding to any active `operation_mode` option (sensor mode or app program). */
+export function operationModeOptionIcon(option: string): string {
   switch (option) {
     case "humidity_control":
       return "mdi:water-percent";
@@ -780,9 +805,25 @@ export function sensorOptionIcon(option: string): string {
       return "mdi:molecule-co2";
     case "automatic":
       return "mdi:fan-auto";
+    case "interval":
+      return "mdi:timer-sync-outline";
+    case "temperature_program":
+      return "mdi:thermometer-auto";
+    case "night_ventilation":
+      return "mdi:weather-night";
     default:
       return "mdi:tune-variant";
   }
+}
+
+/** Localized sensor-control button label for an `operation_mode` option. */
+export function sensorOptionLabel(option: string, common: CommonLabels): string {
+  return operationModeOptionLabel(option, common);
+}
+
+/** MDI icon corresponding to a sensor-control `operation_mode` option. */
+export function sensorOptionIcon(option: string): string {
+  return operationModeOptionIcon(option);
 }
 
 /** Localized preset button label for `low` / `medium` / `high`. */
@@ -797,6 +838,51 @@ export function presetOptionLabel(option: string, common: CommonLabels): string 
     default:
       return option;
   }
+}
+
+/** Format the synced airflow sub-label (`e.g. "30 m³/h"`) for a quick-mode preset, or `null` when unsynced. */
+export function presetAirflowMeta(
+  option: string,
+  data: Pick<
+    RoomOverviewPayload,
+    "preset_low_airflow" | "preset_medium_airflow" | "preset_high_airflow"
+  >,
+  common: CommonLabels,
+): string | null {
+  let raw: number | null | undefined;
+  switch (option) {
+    case "low":
+      raw = data.preset_low_airflow;
+      break;
+    case "medium":
+      raw = data.preset_medium_airflow;
+      break;
+    case "high":
+      raw = data.preset_high_airflow;
+      break;
+    default:
+      return null;
+  }
+  const airflow = _finiteRoundedNonNegative(raw);
+  if (airflow === null) return null;
+  return `${airflow}\u00a0${common.m3h_unit}`;
+}
+
+/** Format the synced airflow (+ duration) sub-label for the Intensive pill, or `null` when unsynced. */
+export function intensivePresetMeta(
+  data: Pick<RoomOverviewPayload, "preset_intensive_airflow" | "preset_intensive_duration">,
+  room: RoomLabels,
+  common: CommonLabels,
+): string | null {
+  const airflow = _finiteRoundedNonNegative(data.preset_intensive_airflow);
+  if (airflow === null) return null;
+  const duration = _finiteRoundedNonNegative(data.preset_intensive_duration);
+  if (duration !== null && duration > 0) {
+    return room.preset_intensive_meta
+      .replaceAll("{airflow}", String(airflow))
+      .replaceAll("{duration}", String(duration));
+  }
+  return `${airflow}\u00a0${common.m3h_unit}`;
 }
 
 /** MDI icon matching Whole-House presets (`low` / `medium` / `high`). */

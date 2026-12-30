@@ -43,6 +43,14 @@ const _SENSOR_CONTROL_MODES: ReadonlySet<string> = new Set([
   "co2_control",
   "automatic",
 ]);
+const _AUTOMATED_OPERATION_MODES: ReadonlySet<string> = new Set([
+  "humidity_control",
+  "co2_control",
+  "automatic",
+  "interval",
+  "temperature_program",
+  "night_ventilation",
+]);
 const _TEMPLATE_PARAM_RE = /\{([^{}]+)\}/g;
 const _NAV_CONTROL_RE = /\p{Cc}/u;
 const _NAV_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
@@ -53,6 +61,11 @@ const _DOCUMENT_NODE = 9;
 /** Return true when `operation_mode` is an active sensor-driven control mode. */
 export function isSensorControlledOperationMode(mode: string | null | undefined): boolean {
   return typeof mode === "string" && _SENSOR_CONTROL_MODES.has(mode.trim());
+}
+
+/** Return true when `operation_mode` is an active sensor-driven mode or local app program. */
+export function isAutomatedOperationMode(mode: string | null | undefined): boolean {
+  return typeof mode === "string" && _AUTOMATED_OPERATION_MODES.has(mode.trim());
 }
 
 export type TerminalWriteIssueKind = "failed" | "mismatch" | "unconfirmed";

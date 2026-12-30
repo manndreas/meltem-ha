@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { commands, page, userEvent } from "vitest/browser";
 
 import type { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cross-vent-card.ts";
 import type { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
@@ -920,7 +920,8 @@ describe("Meltem control cards in real Chromium", () => {
       assertNoOverflow(haCard, `${scLabel} mode menu open`);
 
       const modeItems = Array.from(modeMenu.querySelectorAll<HTMLButtonElement>(".mv-menu-item"));
-      expect(modeItems).toHaveLength(4);
+      expect(modeItems).toHaveLength(7);
+      expect(modeMenu.querySelectorAll("hr.mv-menu-divider")).toHaveLength(1);
       expect(modeItems[0].getAttribute("aria-checked")).toBe("true");
       modeItems[2].click();
       await vi.waitFor(() => {
@@ -2926,20 +2927,30 @@ describe("Meltem control cards in real Chromium", () => {
       "room elevated mold composite pill whole-pill hover",
     );
 
-    // Preset row keeps Low / Medium / High / Intensive on ONE single row in 3-column layout width (400px).
+    // Two-line preset pills wrap into a clean symmetric 2×2 grid at <= 390px container width (420px viewport = 370px inner)
+    // so localized two-line labels like "100 · 15 Min." never truncate.
     const presetRowBtns = Array.from(
       elevated.card.shadowRoot?.querySelectorAll<HTMLButtonElement>(
         ".mv-controls-row .mv-preset-btn",
       ) ?? [],
     );
     expect(presetRowBtns).toHaveLength(4);
-    const firstPresetTop = presetRowBtns[0].getBoundingClientRect().top;
-    for (const btn of presetRowBtns) {
-      expect(
-        Math.abs(btn.getBoundingClientRect().top - firstPresetTop),
-        "all 4 presets stay on one row at 420px card width",
-      ).toBeLessThanOrEqual(1);
-    }
+    expect(
+      Math.abs(
+        presetRowBtns[0].getBoundingClientRect().top - presetRowBtns[1].getBoundingClientRect().top,
+      ),
+      "Low and Medium stay on row 1 at 420px card width",
+    ).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(
+        presetRowBtns[2].getBoundingClientRect().top - presetRowBtns[3].getBoundingClientRect().top,
+      ),
+      "High and Intensive share row 2 in 2x2 wrap at 420px card width",
+    ).toBeLessThanOrEqual(1);
+    expect(
+      presetRowBtns[2].getBoundingClientRect().top,
+      "Row 2 sits cleanly below row 1 at 420px card width",
+    ).toBeGreaterThan(presetRowBtns[0].getBoundingClientRect().bottom - 1);
     const elevatedTipBubble = await toggleTooltip(
       elevatedMoldWrap,
       "mv-tooltip",
@@ -2987,7 +2998,7 @@ describe("Meltem control cards in real Chromium", () => {
     });
 
     assertNoOverflow(high.haCard, "room-mold-high@360:dark");
-    // Even on narrow 360px phones (<= 332px inner width), Low / Medium / High stay on ONE row (3+1, never 2x2).
+    // On narrow 360px phones (<= 390px container width), two-line quick presets form a clean 2x2 grid.
     const narrowPresets = Array.from(
       high.card.shadowRoot?.querySelectorAll<HTMLButtonElement>(
         ".mv-controls-row .mv-preset-btn",
@@ -2996,13 +3007,19 @@ describe("Meltem control cards in real Chromium", () => {
     expect(narrowPresets).toHaveLength(4);
     expect(
       Math.abs(
-        narrowPresets[0].getBoundingClientRect().top - narrowPresets[2].getBoundingClientRect().top,
+        narrowPresets[0].getBoundingClientRect().top - narrowPresets[1].getBoundingClientRect().top,
       ),
-      "Low/Medium/High stay on row 1 at 360px width",
+      "Low and Medium stay on row 1 at 360px width",
     ).toBeLessThanOrEqual(1);
     expect(
-      narrowPresets[3].getBoundingClientRect().top,
-      "Intensive wraps cleanly to row 2 at 360px width",
+      Math.abs(
+        narrowPresets[2].getBoundingClientRect().top - narrowPresets[3].getBoundingClientRect().top,
+      ),
+      "High and Intensive share row 2 at 360px width",
+    ).toBeLessThanOrEqual(1);
+    expect(
+      narrowPresets[2].getBoundingClientRect().top,
+      "Row 2 sits cleanly below row 1 at 360px width",
     ).toBeGreaterThan(narrowPresets[0].getBoundingClientRect().bottom - 1);
 
     const highHumBtn = requireEl<HTMLButtonElement>(
@@ -3132,6 +3149,329 @@ describe("Meltem control cards in real Chromium", () => {
       expect(humTile.textContent).toContain("72");
       assertNoOverflow(tile.haCard, `room-tile-mold-${tileCase.label}@360`);
       tile.cleanup();
+    }
+  });
+
+  it("meltem-room-card supports 320px reflow, plain-unit app-program menu, two-line preset pills, weekly schedule chip toggle, and reduced motion", async () => {
+    // 1. Wide desktop (Light & Dark): single-row 4-column two-line presets with >= 12px sub-labels,
+    // >= 4.5:1 WCAG AA contrast, and full-text weekly schedule chip toggle.
+    for (const dark of [false, true] as const) {
+      const modeLabel = dark ? "Dark" : "Light";
+      const callService = vi.fn(async () => ({}));
+      const { hass, push } = makeSubHass(
+        makeBrowserRoomPayload({
+          name: "Wohnzimmer",
+          operation_mode: "manual",
+          preset_mode: "medium",
+          intensive_active: false,
+          preset_low_airflow: 10,
+          preset_medium_airflow: 30,
+          preset_high_airflow: 60,
+          preset_intensive_airflow: 80,
+          preset_intensive_duration: 15,
+          time_program_active: true,
+          time_program_entity_id: "switch.living_time_program",
+          alerts: [],
+        }),
+        { callService },
+      );
+
+      const wide = await mountCard<MeltemRoomCard>({
+        tag: "mv-browser-room-card",
+        width: 560,
+        height: 900,
+        dark,
+        config: { unit: "slave_2", layout: "full", show_header: true },
+        hass,
+        waitForSelector: ".mv-schedule-chip",
+      });
+
+      assertNoOverflow(wide.haCard, `room-parity@${modeLabel}:560`);
+
+      // All 4 two-line preset pills sit on ONE row above 390px container width with >= 12px sub-labels and >= 4.5:1 contrast.
+      const presetBtns = Array.from(
+        wide.card.shadowRoot?.querySelectorAll<HTMLButtonElement>(
+          ".mv-controls-row .mv-preset-btn",
+        ) ?? [],
+      );
+      expect(presetBtns).toHaveLength(4);
+      const rowTop = presetBtns[0].getBoundingClientRect().top;
+      for (const btn of presetBtns) {
+        expect(Math.abs(btn.getBoundingClientRect().top - rowTop)).toBeLessThanOrEqual(1);
+        expect(btn.classList.contains("is-two-line")).toBe(true);
+        const subEl = requireEl(btn, ".mv-preset-sub");
+        expect(Number.parseFloat(getComputedStyle(subEl).fontSize)).toBeGreaterThanOrEqual(12);
+        const btnBg = resolvedBg(btn, wide.cardBg);
+        expect(
+          contrastRatio(resolvedFg(subEl, btnBg), btnBg),
+          `${modeLabel} preset sub-label contrast`,
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(btn.textContent?.replace(/\s+/g, " ").trim()).toMatch(/\S+ \S+/);
+      }
+      expect(presetBtns[3].textContent?.replace(/\s+/g, " ").trim()).toBe("Intensiv 80 · 15 Min.");
+
+      // Schedule chip shows full label above 440px, meets WCAG AA contrast, and toggles switch.turn_off.
+      const schedBtn = requireEl<HTMLButtonElement>(wide.card.shadowRoot, ".mv-schedule-chip");
+      expect(schedBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(schedBtn.classList.contains("is-active")).toBe(true);
+      expect(getComputedStyle(requireEl(schedBtn, ".mv-schedule-label")).display).not.toBe("none");
+      expectTouchTarget(schedBtn, 24, `${modeLabel} wide schedule chip`);
+      const schedBg = resolvedBg(schedBtn, wide.cardBg);
+      expect(
+        contrastRatio(resolvedFg(requireEl(schedBtn, ".mv-schedule-label"), schedBg), schedBg),
+        `${modeLabel} active schedule chip text`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(resolvedFg(requireEl(schedBtn, "ha-icon"), schedBg), schedBg),
+        `${modeLabel} active schedule chip icon`,
+      ).toBeGreaterThanOrEqual(3.0);
+
+      schedBtn.click();
+      await vi.waitFor(() => {
+        expect(callService).toHaveBeenCalledWith("switch", "turn_off", {
+          entity_id: "switch.living_time_program",
+        });
+      });
+
+      // Intensive-active sub-label also preserves >= 4.5:1 contrast.
+      push(
+        makeBrowserRoomPayload({
+          intensive_active: true,
+          preset_intensive_airflow: 80,
+          preset_intensive_duration: 15,
+          time_program_active: false,
+          time_program_entity_id: "switch.living_time_program",
+          alerts: [],
+        }),
+      );
+      await wide.card.updateComplete;
+      const activeIntensive = requireEl(wide.card.shadowRoot, ".mv-intensive-btn.is-active");
+      const intBg = resolvedBg(activeIntensive, wide.cardBg);
+      expect(
+        contrastRatio(resolvedFg(requireEl(activeIntensive, ".mv-preset-sub"), intBg), intBg),
+        `${modeLabel} active intensive sub-label contrast`,
+      ).toBeGreaterThanOrEqual(4.5);
+
+      // Unsynced preset airflows cleanly collapse back to single-line pills.
+      push(
+        makeBrowserRoomPayload({
+          preset_low_airflow: null,
+          preset_medium_airflow: null,
+          preset_high_airflow: null,
+          preset_intensive_airflow: null,
+          preset_intensive_duration: null,
+          alerts: [],
+        }),
+      );
+      await wide.card.updateComplete;
+      expect(wide.card.shadowRoot?.querySelector(".mv-preset-btn.is-two-line")).toBeNull();
+      expect(wide.card.shadowRoot?.querySelector(".mv-preset-sub")).toBeNull();
+
+      wide.cleanup();
+    }
+
+    // 2. Plain unit (ii_plain) mode menu, active app-program exit during 0/0 pause, and zero duplicate aria-checked.
+    const plainCallService = vi.fn(async () => ({}));
+    const { hass: plainHass, push: pushPlain } = makeSubHass(
+      makeBrowserRoomPayload({
+        name: "Büro",
+        profile_label: "M-WRG-II",
+        operation_mode: "manual",
+        operation_mode_options: ["inactive", "interval", "night_ventilation"],
+        sensor_control_options: [],
+        preset_mode: "medium",
+        supports_humidity: false,
+        supports_co2: false,
+        supports_voc: false,
+        supports_hrv: false,
+        time_program_active: true,
+        time_program_entity_id: "switch.office_time_program",
+        alerts: [],
+      }),
+      { callService: plainCallService },
+    );
+
+    const plain = await mountCard<MeltemRoomCard>({
+      tag: "mv-browser-room-card",
+      width: 480,
+      height: 800,
+      config: { unit: "slave_4", layout: "full", show_header: true },
+      hass: plainHass,
+      waitForSelector: ".mv-mode-trigger",
+    });
+
+    const plainTrigger = requireEl<HTMLButtonElement>(plain.card.shadowRoot, ".mv-mode-trigger");
+    plainTrigger.click();
+    await plain.card.updateComplete;
+    const plainItems = Array.from(
+      plain.card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-mode-menu .mv-menu-item") ??
+        [],
+    );
+    expect(plainItems).toHaveLength(3);
+    expect(plain.card.shadowRoot?.querySelector(".mv-mode-menu hr.mv-menu-divider")).toBeNull();
+    plainItems[1].click();
+    await vi.waitFor(() => {
+      expect(plainCallService).toHaveBeenCalledWith("select", "select_option", {
+        entity_id: "select.living_mode",
+        option: "interval",
+      });
+    });
+    await vi.waitFor(() => {
+      expect(plainTrigger.disabled).toBe(false);
+    });
+
+    // Interval running in 0/0 pause phase: only Interval is checked, clicking Manual sends "inactive",
+    // and Power stays enabled to turn off.
+    plainCallService.mockClear();
+    pushPlain(
+      makeBrowserRoomPayload({
+        name: "Büro",
+        profile_label: "M-WRG-II",
+        operation_mode: "interval",
+        operation_mode_options: ["inactive", "interval", "night_ventilation"],
+        sensor_control_options: [],
+        preset_mode: "medium",
+        supply_level: 0,
+        extract_level: 0,
+        supply_measured: 0,
+        extract_measured: 0,
+        time_program_active: true,
+        time_program_entity_id: "switch.office_time_program",
+        alerts: [],
+      }),
+    );
+    await plain.card.updateComplete;
+    plainTrigger.click();
+    await plain.card.updateComplete;
+    const checkedNow = Array.from(
+      plain.card.shadowRoot?.querySelectorAll<HTMLButtonElement>(
+        '.mv-mode-menu .mv-menu-item[aria-checked="true"]',
+      ) ?? [],
+    );
+    expect(checkedNow).toHaveLength(1);
+    expect(checkedNow[0].textContent?.trim()).toBe("Intervall");
+
+    requireEl<HTMLButtonElement>(plain.card.shadowRoot, ".mv-mode-menu .mv-menu-item").click();
+    await vi.waitFor(() => {
+      expect(plainCallService).toHaveBeenCalledWith("select", "select_option", {
+        entity_id: "select.living_mode",
+        option: "inactive",
+      });
+    });
+    await vi.waitFor(() => {
+      expect(plainTrigger.disabled).toBe(false);
+    });
+
+    plainCallService.mockClear();
+    requireEl<HTMLButtonElement>(plain.card.shadowRoot, ".mv-power-btn").click();
+    await vi.waitFor(() => {
+      expect(plainCallService).toHaveBeenCalledWith(
+        "meltem_ventilation",
+        "set_airflow",
+        { supply_airflow: 0, extract_airflow: 0 },
+        { device_id: "dev_living" },
+      );
+    });
+    plain.cleanup();
+
+    // 3. 320px reflow (LTR & RTL, full & compact): schedule chip collapses to icon + active dot,
+    // 2x2 two-line presets never truncate or overflow, and tile layout omits schedule chip entirely.
+    for (const [layout, rtl] of [
+      ["full", false],
+      ["full", true],
+      ["compact", false],
+    ] as const) {
+      const reflow = await mountCard<MeltemRoomCard>({
+        tag: "mv-browser-room-card",
+        width: 320,
+        height: 900,
+        rtl,
+        config: { unit: "slave_2", layout, show_header: true, navigation_path: "room-slave-2" },
+        hass: makeBrowserHass(
+          makeBrowserRoomPayload({
+            name: "Wohn-/Esszimmer Obergeschoss",
+            operation_mode: "temperature_program",
+            preset_low_airflow: 10,
+            preset_medium_airflow: 30,
+            preset_high_airflow: 60,
+            preset_intensive_airflow: 80,
+            preset_intensive_duration: 15,
+            time_program_active: true,
+            time_program_entity_id: "switch.living_time_program",
+            alerts: [],
+          }),
+        ),
+        waitForSelector: ".mv-schedule-chip",
+      });
+
+      assertNoOverflow(reflow.haCard, `room-reflow-320:${layout}${rtl ? ":rtl" : ""}`);
+      const compactSched = requireEl<HTMLButtonElement>(
+        reflow.card.shadowRoot,
+        ".mv-schedule-chip",
+      );
+      expectTouchTarget(compactSched, 24, `320px schedule chip (${layout})`);
+      expect(getComputedStyle(requireEl(compactSched, ".mv-schedule-label")).display).toBe("none");
+      const dotEl = requireEl(compactSched, ".mv-schedule-dot");
+      expect(getComputedStyle(dotEl).display).not.toBe("none");
+      expect(dotEl.getBoundingClientRect().width).toBeGreaterThanOrEqual(5);
+      expect(compactSched.getAttribute("aria-label")).toContain("Wochenzeitprogramm");
+
+      const reflowPresets = Array.from(
+        reflow.card.shadowRoot?.querySelectorAll<HTMLButtonElement>(
+          ".mv-controls-row .mv-preset-btn",
+        ) ?? [],
+      );
+      expect(reflowPresets).toHaveLength(4);
+      for (const btn of reflowPresets) {
+        const sub = requireEl(btn, ".mv-preset-sub");
+        expect(sub.scrollWidth).toBeLessThanOrEqual(sub.clientWidth + 1);
+      }
+      reflow.cleanup();
+    }
+
+    // Tile layout omits the schedule chip even when time_program_entity_id is populated.
+    const tileNoSched = await mountCard<MeltemRoomCard>({
+      tag: "mv-browser-room-card",
+      width: 360,
+      hostWidth: 220,
+      height: 400,
+      config: { unit: "slave_2", layout: "tile" },
+      hass: makeBrowserHass(
+        makeBrowserRoomPayload({
+          time_program_active: true,
+          time_program_entity_id: "switch.living_time_program",
+        }),
+      ),
+      waitForSelector: ".mv-room-card.is-tile",
+    });
+    expect(tileNoSched.card.shadowRoot?.querySelector(".mv-schedule-chip")).toBeNull();
+    assertNoOverflow(tileNoSched.haCard, "room-tile-no-schedule@220");
+    tileNoSched.cleanup();
+
+    // 4. Reduced motion stops transitions and pending pulse animation on the schedule chip.
+    await commands.setReducedMotion("reduce");
+    try {
+      const reduced = await mountCard<MeltemRoomCard>({
+        tag: "mv-browser-room-card",
+        width: 520,
+        height: 600,
+        config: { unit: "slave_2", layout: "full", show_header: true },
+        hass: makeBrowserHass(
+          makeBrowserRoomPayload({
+            time_program_active: true,
+            time_program_entity_id: "switch.living_time_program",
+            time_program_write_status: "pending",
+            alerts: [],
+          }),
+        ),
+        waitForSelector: ".mv-schedule-chip.mv-pending-pulse",
+      });
+      const schedPending = requireEl(reduced.card.shadowRoot, ".mv-schedule-chip.mv-pending-pulse");
+      expect(getComputedStyle(schedPending).transitionDuration).toBe("0s");
+      expect(getComputedStyle(schedPending).animationName).toBe("none");
+      reduced.cleanup();
+    } finally {
+      await commands.setReducedMotion("no-preference");
     }
   });
 });
