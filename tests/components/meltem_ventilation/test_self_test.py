@@ -77,6 +77,8 @@ class FakeCoordinator:
         self.airflow_writes: list[tuple[str, int, int]] = []
         self.preset_writes: list[tuple[str, str]] = []
         self.mode_writes: list[tuple[str, str]] = []
+        self.time_program_writes: list[tuple[str, bool]] = []
+        self.write_time_program_hook: Callable[[str, bool], Coroutine[Any, Any, None]] | None = None
         self.refresh_calls: list[str] = []
 
     def room_config(self, room_key: str) -> RoomConfig | None:
@@ -130,6 +132,11 @@ class FakeCoordinator:
         self.mode_writes.append((room_key, operation_mode))
         if self.write_mode_hook is not None:
             await self.write_mode_hook(room_key, operation_mode)
+
+    async def async_set_time_program(self, room_key: str, enabled: bool) -> None:
+        self.time_program_writes.append((room_key, enabled))
+        if self.write_time_program_hook is not None:
+            await self.write_time_program_hook(room_key, enabled)
 
 
 class FakeClock:

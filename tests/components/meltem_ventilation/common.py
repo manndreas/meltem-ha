@@ -217,10 +217,24 @@ class FakeCoordinatorClient:
         self.write_unbalanced_calls: list[tuple[str, int, int]] = []
         self.write_operating_mode_calls: list[tuple[str, str]] = []
         self.clear_intensive_flags: list[bool] = []
+        self.clear_stale_scheduler_flags: list[bool] = []
         self.write_preset_mode_calls: list[tuple[str, str]] = []
         self.clear_intensive_calls: list[str] = []
         self.clear_intensive_base_states: list[RoomState | None] = []
+        self.write_time_program_calls: list[tuple[str, bool, bool]] = []
         self.write_control_setting_calls: list[tuple[str, str, int]] = []
+        self.device_setting_read_calls: list[tuple[str, int]] = []
+        self.device_setting_write_calls: list[tuple[str, int, DeviceSettingValue]] = []
+        self.device_setting_values: dict[tuple[str, int], DeviceSettingValue] = {}
+        self.staged_tag_ids: dict[int, int] = {}
+        self.schedule_slots: dict[str, list[ScheduleSwitchPoint]] = {}
+        self.schedule_slot_read_calls: list[tuple[str, int]] = []
+        self.schedule_add_calls: list[tuple[str, ScheduleSwitchPoint]] = []
+        self.schedule_edit_calls: list[
+            tuple[str, int, ScheduleSwitchPoint, tuple[int, int, int] | None]
+        ] = []
+        self.schedule_delete_calls: list[tuple[str, int, tuple[int, int, int] | None]] = []
+        self.schedule_clear_calls: list[str] = []
         self.silent_seconds_by_slave: dict[int, float] = {}
         self.next_read_state = RoomState(target_level=42)
         self.fresh_read_groups = fresh_read_groups
@@ -368,10 +382,10 @@ class FakeCoordinatorClient:
         clear_intensive: bool = False,
         clear_stale_scheduler: bool = False,
     ) -> None:
-        del clear_stale_scheduler
         self._require_writes()
         self.write_level_calls.append((room.key, level))
         self.clear_intensive_flags.append(clear_intensive)
+        self.clear_stale_scheduler_flags.append(clear_stale_scheduler)
 
     async def write_unbalanced_levels(
         self,
@@ -382,10 +396,10 @@ class FakeCoordinatorClient:
         clear_intensive: bool = False,
         clear_stale_scheduler: bool = False,
     ) -> None:
-        del clear_stale_scheduler
         self._require_writes()
         self.write_unbalanced_calls.append((room.key, supply_level, extract_level))
         self.clear_intensive_flags.append(clear_intensive)
+        self.clear_stale_scheduler_flags.append(clear_stale_scheduler)
 
     async def write_operating_mode(
         self,
@@ -397,10 +411,10 @@ class FakeCoordinatorClient:
         clear_intensive: bool = False,
         clear_stale_scheduler: bool = False,
     ) -> None:
-        del clear_stale_scheduler
         self._require_writes()
         self.write_operating_mode_calls.append((room.key, operation_mode))
         self.clear_intensive_flags.append(clear_intensive)
+        self.clear_stale_scheduler_flags.append(clear_stale_scheduler)
 
     async def write_preset_mode(
         self,
@@ -409,9 +423,9 @@ class FakeCoordinatorClient:
         *,
         clear_stale_scheduler: bool = False,
     ) -> None:
-        del clear_stale_scheduler
         self._require_writes()
         self.write_preset_mode_calls.append((room.key, preset_mode))
+        self.clear_stale_scheduler_flags.append(clear_stale_scheduler)
 
     async def clear_intensive(
         self,
@@ -420,10 +434,10 @@ class FakeCoordinatorClient:
         base_state: RoomState | None = None,
         clear_stale_scheduler: bool = False,
     ) -> None:
-        del clear_stale_scheduler
         self._require_writes()
         self.clear_intensive_calls.append(room.key)
         self.clear_intensive_base_states.append(base_state)
+        self.clear_stale_scheduler_flags.append(clear_stale_scheduler)
 
     async def write_time_program(
         self,
@@ -432,8 +446,8 @@ class FakeCoordinatorClient:
         *,
         clear_stale_intensive: bool = False,
     ) -> None:
-        del room, enabled, clear_stale_intensive
         self._require_writes()
+        self.write_time_program_calls.append((room.key, enabled, clear_stale_intensive))
 
     async def write_control_setting(self, room: RoomConfig, setting_key: str, value: int) -> int:
         self._require_writes()
@@ -441,31 +455,39 @@ class FakeCoordinatorClient:
         return normalize_control_setting(setting_key, value)
 
     def staged_tag_id(self, slave: int) -> int | None:
-        del slave
-        return None
+        return self.staged_tag_ids.get(slave)
 
     async def read_device_setting(self, room: RoomConfig, tag_id: int) -> DeviceSettingValue:
-        del room, tag_id
-        raise AssertionError("Device setting reads are disabled in these tests")
+        self.device_setting_read_calls.append((room.key, tag_id))
+        if (room.key, tag_id) in self.device_setting_values:
+            return self.device_setting_values[(room.key, tag_id)]
+        raise AssertionError(f"Device setting read not configured for {(room.key, tag_id)}")
 
     async def write_device_setting(
         self, room: RoomConfig, tag_id: int, value: DeviceSettingValue
     ) -> DeviceSettingValue:
-        del room, tag_id
         self._require_writes()
+        self.device_setting_write_calls.append((room.key, tag_id, value))
+        self.device_setting_values[(room.key, tag_id)] = value
         return value
 
     async def read_schedule_slot(self, room: RoomConfig, slot: int) -> ScheduleSwitchPoint | None:
-        del room, slot
-        raise AssertionError("Schedule reads are disabled in these tests")
+        self.schedule_slot_read_calls.append((room.key, slot))
+        points = self.schedule_slots.get(room.key, [])
+        return points[slot] if slot < len(points) else None
 
     async def read_schedule(self, room: RoomConfig) -> list[ScheduleSwitchPoint]:
-        del room
-        raise AssertionError("Schedule reads are disabled in these tests")
+        return list(self.schedule_slots.get(room.key, []))
 
     async def add_schedule_point(self, room: RoomConfig, point: ScheduleSwitchPoint) -> None:
-        del room, point
         self._require_writes()
+        self.schedule_add_calls.append((room.key, point))
+        points = list(self.schedule_slots.get(room.key, []))
+        points.append(point)
+        points.sort(key=lambda item: (item.day_of_week, item.hour, item.minute))
+        self.schedule_slots[room.key] = [
+            replace(item, slot=index) for index, item in enumerate(points)
+        ]
 
     async def edit_schedule_point(
         self,
@@ -475,8 +497,14 @@ class FakeCoordinatorClient:
         *,
         expected_timestamp: tuple[int, int, int] | None = None,
     ) -> None:
-        del room, slot, point, expected_timestamp
         self._require_writes()
+        self.schedule_edit_calls.append((room.key, slot, point, expected_timestamp))
+        points = list(self.schedule_slots.get(room.key, []))
+        points[slot] = point
+        points.sort(key=lambda item: (item.day_of_week, item.hour, item.minute))
+        self.schedule_slots[room.key] = [
+            replace(item, slot=index) for index, item in enumerate(points)
+        ]
 
     async def delete_schedule_point(
         self,
@@ -485,12 +513,18 @@ class FakeCoordinatorClient:
         *,
         expected_timestamp: tuple[int, int, int] | None = None,
     ) -> None:
-        del room, slot, expected_timestamp
         self._require_writes()
+        self.schedule_delete_calls.append((room.key, slot, expected_timestamp))
+        points = list(self.schedule_slots.get(room.key, []))
+        points.pop(slot)
+        self.schedule_slots[room.key] = [
+            replace(item, slot=index) for index, item in enumerate(points)
+        ]
 
     async def clear_schedule(self, room: RoomConfig) -> None:
-        del room
         self._require_writes()
+        self.schedule_clear_calls.append(room.key)
+        self.schedule_slots[room.key] = []
 
     def update_request_rate(self, max_requests_per_second: float) -> None:
         self.max_requests_per_second = max_requests_per_second
@@ -544,6 +578,7 @@ def mock_coordinator(
     coordinator.read_group_fresh.return_value = read_group_fresh
     coordinator.optimistic_intensive.return_value = None
     coordinator.optimistic_preset_mode.return_value = None
+    coordinator.optimistic_time_program.return_value = None
     coordinator.flow_write_uncertain.return_value = False
     coordinator.level_write_fallback.return_value = None
     coordinator.async_add_listener.return_value = _noop

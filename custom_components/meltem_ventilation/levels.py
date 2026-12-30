@@ -5,6 +5,7 @@ from __future__ import annotations
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import (
+    APP_PROGRAM_OPERATION_MODES,
     DIRECTION_SUPPLY,
     DOMAIN,
     LEVEL_SOURCE_MEASURED,
@@ -216,8 +217,11 @@ def plan_direction_write(
         other = round((supply + extract) / 2)
 
     starting_from_off = operation_mode == OPERATION_MODE_OFF
-    leaving_sensor_control = level > 0 and operation_mode in SENSOR_OPERATION_MODES
-    if levels_balanced(level, other) or starting_from_off or leaving_sensor_control:
+    leaving_program_or_sensor_control = level > 0 and operation_mode in (
+        *SENSOR_OPERATION_MODES,
+        *APP_PROGRAM_OPERATION_MODES,
+    )
+    if levels_balanced(level, other) or starting_from_off or leaving_program_or_sensor_control:
         return level, fallback
 
     pair = (level, other) if direction == DIRECTION_SUPPLY else (other, level)
