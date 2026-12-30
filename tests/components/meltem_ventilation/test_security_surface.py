@@ -1276,6 +1276,7 @@ class TestAuthorizationAndServiceHardening:
         assert ext_ent_id is not None
         assert reset_ent_id is not None
         assert reboot_ent_id is not None
+        ent_reg.async_update_entity(control_ent_id, disabled_by=None)
         ent_reg.async_update_entity(ext_ent_id, disabled_by=None)
         ent_reg.async_update_entity(reset_ent_id, disabled_by=None)
         ent_reg.async_update_entity(reboot_ent_id, disabled_by=None)
@@ -1501,6 +1502,40 @@ class TestAuthorizationAndServiceHardening:
         time_program_id = _ent("switch", "unit_1", "time_program")
         config_num_id = _ent("number", "unit_1", "intensive_airflow")
         config_switch_id = _ent("switch", "unit_1", "standby_close_flaps")
+        ent_reg.async_update_entity(config_num_id, disabled_by=None)
+        ent_reg.async_update_entity(config_switch_id, disabled_by=None)
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        entry.runtime_data.coordinator.async_set_updated_data(
+            {
+                "unit_1": with_fresh_read_groups(
+                    RoomState(
+                        supply_air_flow=40,
+                        extract_air_flow=40,
+                        operation_mode="manual",
+                        preset_mode="inactive",
+                        intensive_active=False,
+                    ),
+                    "flow",
+                    "flow_control",
+                    "intensive",
+                    "status",
+                ),
+                "unit_2": with_fresh_read_groups(
+                    RoomState(
+                        supply_air_flow=30,
+                        extract_air_flow=30,
+                        operation_mode="manual",
+                        preset_mode="inactive",
+                        intensive_active=False,
+                    ),
+                    "flow",
+                    "flow_control",
+                    "intensive",
+                    "status",
+                ),
+            }
+        )
 
         dev_1 = dev_reg.async_get_device_by_identifier(room_identifier("unit_1"), entry.entry_id)
         dev_2 = dev_reg.async_get_device_by_identifier(room_identifier("unit_2"), entry.entry_id)

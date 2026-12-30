@@ -275,7 +275,6 @@ GATEWAY_SENSOR_DESCRIPTIONS: tuple[MeltemGatewaySensorDescription, ...] = (
     MeltemGatewaySensorDescription(
         key="gateway_connected_devices",
         optional_read_key="connected_devices",
-        entity_registry_enabled_default=True,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
         state_fn=_gateway_connected_devices,
@@ -399,6 +398,7 @@ SENSOR_DESCRIPTIONS: tuple[MeltemSensorDescription, ...] = (
         device_class=SensorDeviceClass.VOLUME_FLOW_RATE,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR,
+        entity_registry_enabled_default=False,
         value_fn=_room_airflow_balance,
     ),
     MeltemSensorDescription(

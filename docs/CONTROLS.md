@@ -11,14 +11,16 @@ remain safe:
   ventilation, weekly schedule (`switch.<unit>_weekly_schedule`), and
   cross-ventilation directly on the built-in **Meltem** dashboard or each
   unit's Home Assistant device page.
-- **Unit configuration entities (admin-only for interactive users):** Edit
-  persistent device settings (keypad presets,
-  intensive airflow & duration, app program parameters, hardware
-  cross-ventilation defaults, standby & acoustics, humidity/CO₂/2-sensor VOC
-  curves, and opt-in 230 V external-input parameters once enabled) and
-  on-device weekly schedules via `meltem-unit-settings-card`,
-  `meltem-schedule-card`, **System → Device Settings & Schedules**, or the unit
-  device page; writes commit directly to the unit with readback.
+- **Unit configuration entities (admin-only for interactive users, disabled by
+  default):** Edit persistent device settings (keypad presets, intensive
+  airflow & duration, app program parameters, hardware cross-ventilation
+  defaults, standby & acoustics, humidity/CO₂/2-sensor VOC curves, and opt-in
+  230 V external-input parameters once enabled) and on-device weekly schedules
+  directly in the built-in **Meltem** dashboard (`meltem-unit-settings-card`,
+  `meltem-schedule-card`, and **System → Device Settings & Schedules**) — or
+  enable any individual configuration entity on the unit's Home Assistant
+  device page for automations or dashboard-free use; writes commit directly to
+  the unit with readback.
 - **Integration options (*Settings → Devices & services → Meltem Modbus →
   Configure*):** Tune the shared Modbus request rate, sidebar dashboard
   visibility, DIN 1946-6 building physics, and filter inspection reminders live
@@ -34,8 +36,8 @@ remain safe:
 | **Quick modes, operating modes, app programs & intensive override** (`Low` / `Medium` / `High`, `Interval` / `Temperature program` / `Night ventilation`, `Humidity` / `CO₂` / `Auto`, `Intensive ventilation`) | **Room** card (header mode dropdown & preset buttons), **House** card (**Preset ▾** & **Intensive**), or unit device page | Unit / All units | Immediate Modbus write |
 | **Weekly schedule (on-device schedule)** (`switch.<unit>_weekly_schedule` toggle + up to 42 weekly switchpoints / 6 per day) | **Room** card header schedule toggle, **Weekly schedule** card (`meltem-schedule-card`), **System → Device Settings & Schedules**, unit device page, or `get_schedule` / `set_schedule_point` / `delete_schedule_point` / `clear_schedule` / `copy_schedule` | Unit / Multiple units | Toggle is immediate household control; schedule edits are admin-only and saved directly on the unit |
 | **Multi-room cross-ventilation & favorites** (Supply / Unchanged / Extract roles, auto-balance, local browser favorites) | **Cross-ventilation** subview (`meltem-cross-ventilation-card`), **House** card **Cross-ventilation ▾** menu, or `meltem_ventilation.set_cross_ventilation` | Multiple units | Immediate sequential Modbus writes (favorites stored per browser) |
-| **Persistent device settings** (21–33 profile-gated parameters: keypad presets & keypad lock, intensive flow/duration, app programs, hardware cross-air defaults, standby, filter buzzer, `M-WRG-II` LED on-times, 2-sensor VOC) | **Unit settings** card (`meltem-unit-settings-card`), **System → Device Settings & Schedules**, unit device page (configuration entities, admin-only for interactive users), or `sync_device_settings` / `copy_device_settings` | Unit / Multiple units | Immediate write to the unit with readback; cached locally and synced gently in the background |
-| **Humidity & CO₂ sensor-control curves** (`starting point`, `minimum level`, `maximum level`) | **Unit settings** card (`meltem-unit-settings-card`, batched Save/Discard) or unit device page (configuration entities, admin-only for interactive users) | Unit (`-F` / `-FC` / `O/VOC-AUL`) | Immediate Modbus write with readback |
+| **Persistent device settings** (21–33 profile-gated parameters: keypad presets & keypad lock, intensive flow/duration, app programs, hardware cross-air defaults, standby, filter buzzer, `M-WRG-II` LED on-times, 2-sensor VOC) | **Unit settings** card (`meltem-unit-settings-card`), **System → Device Settings & Schedules**, opt-in disabled-by-default configuration entities on the unit device page (admin-only for interactive users), or `sync_device_settings` / `copy_device_settings` | Unit / Multiple units | Immediate write to the unit with readback; cached locally and synced gently in the background |
+| **Humidity & CO₂ sensor-control curves** (`starting point`, `minimum level`, `maximum level`) | **Unit settings** card (`meltem-unit-settings-card`, batched Save/Discard) or opt-in disabled-by-default configuration entities on the unit device page (admin-only for interactive users) | Unit (`-F` / `-FC` / `O/VOC-AUL`) | Immediate Modbus write with readback |
 | **Wired 230 V external control input** (`level`, `switch-on delay`, `run-on time`) | Opt-in disabled-by-default `number` entities on unit device page (also surfaced in `meltem-unit-settings-card` once enabled; admin-only for interactive users) | Unit | Enabling starts hourly polling; writes apply immediately with readback |
 | **Gateway request rate & sidebar dashboard** (`max_requests_per_second`, `show_sidebar_dashboard`) | **Configure → Change request rate** / **Dashboard settings** | Gateway | Immediate in place (no Modbus reload) |
 | **Building physics & DIN 1946-6 ventilation concept** (living area, insulation level, planner `FL/RL/NL/IL` targets, room volumes, cold-surface sensors) | **Configure → Building physics & ventilation concept** | Gateway & per-unit | Immediate in place (no Modbus reload; dedicated sensors disabled by default) |
@@ -122,8 +124,11 @@ with a balanced airflow; when **Link supply and extract air** is off, setting
 one direction to zero selects one-sided operation without stopping the whole
 unit.
 
-Sensor-capable units also expose writable configuration `number` entities
-(enabled by default, refreshed approximately once per hour):
+Sensor-capable units also provide writable configuration `number` entities
+(disabled by default — all curve parameters remain directly editable in the
+built-in **Meltem** dashboard under **Unit settings**, and any individual
+entity can be enabled on the unit's Home Assistant device page for automations
+or dashboard-free use; refreshed approximately once per hour):
 
 - On `-F`, `-FC`, and `O/VOC-AUL` units: **Humidity starting point**
   (`40..80 %`, step `1 %`), **Humidity minimum level** (`0..100 %`, step
@@ -157,16 +162,20 @@ on-device weekly schedule (up to 42 switchpoints total, max 6 per weekday).
 
 ## Persistent device settings
 
-Each unit exposes **21–33** enabled-by-default persistent configuration
-`number` and `switch` entities (`33` on `M-WRG-II (O/VOC-AUL)`, `29` on
-`M-WRG-II (-F)` / `(-FC)`, `26` on `M-WRG-II`, `24` on `M-WRG-S (-F)` /
-`(-FC)`, and `21` on `M-WRG-S`; listed under **Configuration** on the device
-page, zero extra state
+Each unit provides **21–33** persistent configuration `number` and `switch`
+entities (`33` on `M-WRG-II (O/VOC-AUL)`, `29` on `M-WRG-II (-F)` / `(-FC)`,
+`26` on `M-WRG-II`, `24` on `M-WRG-S (-F)` / `(-FC)`, and `21` on `M-WRG-S`;
+disabled by default under **Configuration** on the device page to keep the
+entity list tidy — all settings remain directly accessible in the built-in
+**Meltem** dashboard under **Unit settings** and **System → Device Settings &
+Schedules**, and any entity can be enabled in one click on the unit's Home
+Assistant device page for automations or dashboard-free use; zero extra state
 attributes to keep the Recorder compact, admin-only for interactive users;
 automations and system contexts remain allowed). Values are cached locally in
 Home Assistant and synced gently in the background (loading keypad presets and
 intensive settings first, then syncing the remaining settings during idle bus
-intervals without delaying 10 s airflow polls). Airflow settings use the nominal `0..100 m³/h` range (`step = 1` on `M-WRG-II`,
+intervals without delaying 10 s airflow polls), so enabling any entity exposes
+its live value immediately. Airflow settings use the nominal `0..100 m³/h` range (`step = 1` on `M-WRG-II`,
 `step = 10` on `M-WRG-S`):
 
 | Group | Entities (`number` / `switch`) | Profiles | Range & Step |
@@ -443,16 +452,20 @@ for interactive users; takes approx. `3 s`):
 
 ## Measured airflow, heat recovery, and command feedback
 
-**Airflow balance** is measured supply minus extract airflow, in m³/h. Positive
-values mean more supply and negative values more extract. It uses the same
-readings as the directional airflow sensors, not the fan targets; both
-directions must be known. The gateway's **Total supply air flow**, **Total
-extract air flow**, and **Total airflow balance** sensors aggregate the usable
-measured values across all configured units and remain unknown if any required
-unit value is unavailable or stale.
+**Airflow balance** (disabled by default; enable it on the unit's device page
+if you want a dedicated entity) is measured supply minus extract airflow, in
+m³/h. Positive values mean more supply and negative values more extract. It
+uses the same readings as the directional airflow sensors, not the fan targets;
+both directions must be known (the built-in dashboard displays per-room balance
+directly from the supply and extract sensors). The gateway's **Total supply air
+flow**, **Total extract air flow**, and **Total airflow balance** sensors
+aggregate the usable measured values across all configured units and remain
+unknown if any required unit value is unavailable or stale.
 
-Write readback and failure details are available through the unit's **Data
-health** diagnostic and the integration diagnostics download. An accepted
+Write readback and failure details are shown live in the dashboard's **System**
+tab, through the unit's optional **Data health** diagnostic (disabled by
+default; enable it on the unit's device page for automations or the logbook),
+and in the integration diagnostics download. An accepted
 command is not automatically confirmed; during intensive ventilation a non-zero
 airflow or sensor-control write leaves the override active and may temporarily
 be `unverifiable` until intensive ends. See the
@@ -464,7 +477,9 @@ extra Modbus traffic:
 
 - **Absolute extract air humidity** and **Absolute supply air humidity**
   (`g/m³`, both disabled by default), plus **Dehumidification possible**
-  (`binary_sensor`, enabled by default): on when supply air has a lower
+  (`binary_sensor`, disabled by default — shown directly in the dashboard's
+  **Heat recovery** and **Climate** views, or enable it on the unit's device
+  page for automations and custom cards): on when supply air has a lower
   absolute humidity than extract air, matching the condition under which
   humidity control can dry the room.
 - **Heat recovery efficiency** (`%`): sensible temperature-transfer ratio

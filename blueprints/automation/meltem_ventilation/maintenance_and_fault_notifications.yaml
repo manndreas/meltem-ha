@@ -29,8 +29,10 @@ blueprint:
       name: Error and data-health sensors (optional)
       description: >-
         Unit Error status, Data health, Device fault, or RF communication
-        status binary sensors. Leave Filter change due entities out of this
-        list since they are already handled above.
+        status binary sensors (Data health, Device fault, and RF communication
+        status are disabled by default — enable them on each unit's device page
+        before selecting). Leave Filter change due entities out of this list
+        since they are already handled above.
       default: []
       selector:
         entity:

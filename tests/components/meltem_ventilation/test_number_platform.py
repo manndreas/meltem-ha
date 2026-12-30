@@ -106,7 +106,7 @@ class TestNumberDescriptions:
     def test_description_categories_defaults_and_device_classes(self) -> None:
         for description in CONTROL_SETTING_DESCRIPTIONS:
             assert description.entity_category is EntityCategory.CONFIG
-            assert description.entity_registry_enabled_default is True
+            assert description.entity_registry_enabled_default is False
             assert description.device_class is None
 
         assert {desc.key: desc.device_class for desc in EXTERNAL_INPUT_NUMBER_DESCRIPTIONS} == {
@@ -453,7 +453,7 @@ class TestDeviceSettingNumber:
                 continue
             entity = MeltemDeviceSettingNumber(coordinator, voc_room, spec)
             assert entity.entity_category is EntityCategory.CONFIG
-            assert entity.entity_registry_enabled_default is True
+            assert entity.entity_registry_enabled_default is False
             assert entity.mode is NumberMode.BOX
             assert entity.extra_state_attributes is None
 

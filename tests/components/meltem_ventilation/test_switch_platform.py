@@ -523,7 +523,7 @@ class TestDeviceSettingSwitch:
         assert switch.unique_id == f"{DOMAIN}_{TEST_ENTRY_ID}_unit_1_standby_close_flaps"
         assert switch.translation_key == "standby_close_flaps"
         assert switch.entity_category is EntityCategory.CONFIG
-        assert switch.entity_registry_enabled_default is True
+        assert switch.entity_registry_enabled_default is False
         assert switch.extra_state_attributes is None
         assert switch.available is True
         assert switch.is_on is True

@@ -103,15 +103,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `meltem-unit-settings-card`.
 - **100% cloud-free Meltem App parity (persistent device settings, local app
   programs & on-device weekly schedules):**
-  - **Persistent device settings:** Exposes 21–33 enabled-by-default,
-    profile-gated configuration `number` and `switch` entities per
-    unit (keypad `Low`/`Medium`/`High`/Key 4, physical keypad lock, intensive
-    airflow & duration, hardware cross-ventilation defaults, standby
+  - **Persistent device settings:** Provides 21–33 profile-gated persistent unit
+    settings (keypad `Low`/`Medium`/`High`/Key 4, physical keypad lock,
+    intensive airflow & duration, hardware cross-ventilation defaults, standby
     pause/sample/flaps, filter buzzer, `M-WRG-II` mode/status LED on-times,
     Interval/Temperature/Summer-Night program parameters, and 2-sensor VOC
-    settings), loading keypad presets and intensive settings first, syncing the
-    remaining settings gently in the background during idle bus intervals, and
-    caching them across restarts with zero extra Recorder attribute bloat.
+    settings) directly in the built-in dashboard and as opt-in configuration
+    entities on each unit's device page, loading keypad presets and intensive
+    settings first, syncing the remaining settings gently in the background
+    during idle bus intervals, and caching them across restarts with zero extra
+    Recorder attribute bloat.
   - **Local app programs & writable weekly schedule toggle:** Promoted
     `select.<unit>_sensor_control` to **all** unit profiles with writable
     **Interval**, **Night ventilation**, and (on humidity profiles)
@@ -213,6 +214,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Streamlined default entity set (~60 % fewer default entities per unit):**
+  Newly configured gateways and units now enable only everyday ventilation
+  controls, live measurements, and core alerts by default (`15–23` entities per
+  unit depending on model profile, plus `4` gateway entities). Secondary
+  configuration entities (persistent unit settings and humidity/CO₂ control
+  curves), derived helpers (**Airflow balance**, **Dehumidification possible**),
+  and optional diagnostics (**Data health**, **Connected device count**) now
+  start disabled by default to keep Home Assistant device pages tidy and reduce
+  Recorder database noise. The built-in **Meltem** dashboard continues to show
+  and edit every setting, schedule, and system-health detail directly without
+  requiring those entities to be enabled; any disabled entity can be enabled in
+  one click on the unit or gateway device page for automations or
+  dashboard-free use, and existing installations keep already-enabled entities
+  untouched.
 - **Breaking — Minimum Home Assistant version:** Requires Home Assistant
   `2026.12.3` or newer.
 - **Setup, rescans, and repairs:** Added a serial port picker with clearer

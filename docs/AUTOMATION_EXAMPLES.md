@@ -118,9 +118,12 @@ the `Low` and `Medium` choices shown in Home Assistant.
 ## Notify when Data health reports a problem
 
 The **Data health** binary sensor reports a problem (`on`) when a read group is
-stale or a recent command has failed, mismatched, or remained unconfirmed. This
-example waits five minutes before creating a persistent notification to avoid
-notifying on brief problems.
+stale or a recent command has failed, mismatched, or remained unconfirmed.
+**Note:** `binary_sensor.<unit>_data_health` is disabled by default (the
+built-in **System** tab displays live read-group freshness directly) — enable
+it on each unit's Home Assistant device page before using this automation or
+selecting it in the notifications blueprint. This example waits five minutes
+before creating a persistent notification to avoid notifying on brief problems.
 
 ```yaml
 alias: Notify when Meltem data health needs attention

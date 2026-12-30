@@ -166,7 +166,7 @@ class MeltemDeviceSettingSwitch(MeltemEntity, SwitchEntity):
 
     _requires_fresh_read_group = False
     _attr_entity_category = EntityCategory.CONFIG
-    _attr_entity_registry_enabled_default = True
+    _attr_entity_registry_enabled_default = False
 
     def __init__(
         self,

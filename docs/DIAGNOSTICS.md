@@ -40,7 +40,8 @@ On units with humidity sensors, **Absolute extract air humidity** and
 **Absolute supply air humidity** estimate g/m³ from the matching temperature
 and relative humidity (disabled by default); stale temperature or humidity data
 makes them and **Dehumidification possible** unavailable. The same profiles
-also derive **Dehumidification possible**, **Heat recovery efficiency** (`%`),
+also derive optional (disabled-by-default) **Dehumidification possible**,
+enabled-by-default **Heat recovery efficiency** (`%`),
 and optional (disabled-by-default) **Heat recovery power** (`W`), **Recovered
 heat energy** (`kWh`), **Heat loss power** (`W`), and **Lost heat energy**
 (`kWh`) without extra Modbus reads. Derived temperature-and-airflow entities
@@ -83,7 +84,7 @@ Each Meltem unit provides these per-unit diagnostic entities:
 | Days until filter change | `days_until_filter_change` (`sensor`) | Remaining runtime days reported by the unit | Yes |
 | Filter check recommended | `filter_check_recommended` (`binary_sensor`) | Intermediate DIN 1946-6 / custom filter inspection reminder derived locally from **Days until filter change** with zero extra Modbus traffic | No |
 | Last filter change | `last_filter_change` (`sensor`, timestamp) | Timestamp of the most recent automatically detected filter reset, persisted locally per unit | No |
-| Data health | `data_health` (`binary_sensor`) | Reports stale read groups or recent failed, mismatched, or unconfirmed commands | Yes |
+| Data health | `data_health` (`binary_sensor`) | Reports stale read groups or recent failed, mismatched, or unconfirmed commands | No |
 | Reachable | `connectivity` (`binary_sensor`) | Unit availability based on recent successful unit responses | Yes |
 | Last successful update | `last_successful_update` (`sensor`, timestamp) | Latest successful supported read group answered by the unit itself | No |
 | Operating hours | `operating_hours` (`sensor`) | Total unit operating hours (`h`) | No |
@@ -97,8 +98,13 @@ Each Meltem unit provides these per-unit diagnostic entities:
 | App setup code | `app_setup_code` (`sensor`) | One-shot read of the unit's R-code | No |
 | Mold risk | `mold_risk` (`sensor`, `-F`/`-FC`/`O/VOC-AUL`) | Local orientation estimate (`low` / `elevated` / `high`) from extract air and optional surface temperature | No |
 
-**Filter change due**, **Days until filter change**, and **Data health** are
-enabled diagnostic entities by default. **Filter check recommended**
+**Filter change due**, **Days until filter change**, and **Reachable** are
+enabled diagnostic entities by default. **Data health** is disabled by default:
+the built-in **System** tab (`meltem-system-health-card`) displays live
+data-freshness status and command outcomes directly even while the entity is
+disabled, and enabling **Data health** on a unit's device page adds it to the
+maintenance logbook and lets you trigger automations on it without extra Modbus
+traffic. **Filter check recommended**
 (`filter_check_recommended`, `binary_sensor`, disabled by default) derives
 locally from **Days until filter change** with zero extra Modbus traffic and
 exposes `acknowledged`, `threshold_days`, and `heating_season_hint` as
@@ -372,7 +378,7 @@ The gateway device provides these overview and diagnostic entities:
 | Modbus connection | The gateway replied within the last 30 seconds | Yes |
 | Modbus endpoint | Configured serial path or normalized network endpoint URI | No |
 | Last Modbus response | Time of the most recent valid Modbus response | No |
-| Connected device count | Number of devices registered with the gateway | Yes |
+| Connected device count | Number of devices registered with the gateway | No |
 | RF messages sent this hour | Gateway RF messages sent during the current hour | No |
 | RF messages sent previous hour | Gateway RF messages sent during the previous hour | No |
 | RF load this hour | Gateway-reported current-hour RF load in percent | No |
@@ -443,7 +449,8 @@ from the recorder.
 The totals use only configured units and their supported, available read
 groups; they do not discover other gateway nodes. They combine the most recent
 usable measured readings, not fan targets or optimistic writes, and are not
-a simultaneous measurement of every unit. **Airflow balance** on each unit is
+a simultaneous measurement of every unit. **Airflow balance** on each unit
+(disabled by default; enable it on the unit's device page if needed) is
 measured supply minus extract airflow in m³/h: positive means more supply,
 negative means more extract. Both directions must be known and the flow group
 must be available. This is an ordinary measurement, not a command or diagnostic.
@@ -481,7 +488,10 @@ including ones not configured in Home Assistant. It is not an instantaneous
 count of reachable RF devices and does not indicate individual room health.
 Zero is a valid count.
 
-The sensor is enabled by default. Its reads share the gateway lock and
+The sensor is disabled by default — the built-in **System** tab already shows
+live configured and online unit counts directly. Enabling **Connected device
+count** on the gateway device page starts polling every 60 seconds; its reads
+share the gateway lock and
 read-rate limit; scheduling, retries, or backoff may delay them. Disabling the
 entity stops the reads. A failed read preserves the last count until it becomes
 unavailable after more than 180 seconds without a successful read. A count-read
@@ -587,7 +597,7 @@ valid link response; it does not mean the physical gateway rebooted.
 | A single unit is unavailable / **Reachable** is `off` | Unit powered off, RF link dropout, or `>= 3` failed read jobs / `> 120 s` without a unit reply | Check unit power and radio range, inspect **Data health** attributes and **Last read error per unit** in System Information; see [A single unit is unavailable](#a-single-unit-is-unavailable). |
 | **Modbus connection** stays `on` while all units are unavailable | Separate Modbus TCP (MBAP) bridge answers with gateway exceptions `0x0A` / `0x0B` while the gateway or RF bus is unreachable | Check the bridge-to-gateway serial link and set the bridge timeout to ~1 s; see [Modbus TCP through a separate bridge](#modbus-tcp-through-a-separate-bridge). |
 | Setup reports port already in use or requests time out slowly | Another integration uses the same serial/TCP endpoint with different parameters or a longer timeout | Align link settings (`19200 8E1` for USB; `115200 8N1` for `rtuovertcp`) or isolate the port; see [Serial port shared with another integration](#serial-port-shared-with-another-integration). |
-| **Data health** is `on` or command shows `mismatch`, `unconfirmed`, or `unverifiable` | Read group stale (`>= 3` failures or past stale window), command readback did not match, or an intensive override / physical 230 V input took precedence | Expand the unit in `meltem-system-health-card` (or inspect `binary_sensor.<unit>_data_health` attributes) to see the exact failing group or write outcome; cancel intensive or wait for the next fresh mode read. |
+| **Data health** is `on` or command shows `mismatch`, `unconfirmed`, or `unverifiable` | Read group stale (`>= 3` failures or past stale window), command readback did not match, or an intensive override / physical 230 V input took precedence | Expand the unit in `meltem-system-health-card` (or enable `binary_sensor.<unit>_data_health` on the unit device page to inspect its attributes) to see the exact failing group or write outcome; cancel intensive or wait for the next fresh mode read. |
 | Unit airflow does not follow target or measured flow diverges | Active physical 230 V external input, frost protection, intensive override, clogged filter, or fan/sensor fault | Run [Per-unit self-test](#per-unit-self-test) (`20 → 50 → 80 m³/h`) from the **System** tab or `meltem_ventilation.run_self_test` to verify measured flow tracking across all three steps. |
 | Cross-ventilation refuses to start or a room toggle is locked | One or more participating units report active **Frost protection** or are offline/unavailable | Wait for frost protection to clear or remove the affected/offline unit from the cross-ventilation group before starting. |
 | Repair notice for unconfigured units or missing profile sensors | Newly paired unit on the gateway, or selected profile includes a humidity/CO₂/VOC sensor the unit did not report for 3 consecutive reads | Open **Settings → System → Repairs** to add the unit or fix the profile against the unit's type plate; see [Repair notices](#repair-notices). |
@@ -652,12 +662,15 @@ For a typical 6-unit residential setup (**2× M-WRG-II**, **2× M-WRG-II (-F)**,
 
 | Scope | Enabled by default | Disabled by default | Total |
 | --- | ---: | ---: | ---: |
-| `M-WRG-S` / `M-WRG-II` (plain) | 15 | 16 | 31 |
-| `M-WRG-S (-F)` / `M-WRG-II (-F)` | 26 | 24 | 50 |
-| `M-WRG-S (-FC)` / `M-WRG-II (-FC)` | 30 | 24 | 54 |
-| `M-WRG-II (O/VOC-AUL)` | 31 | 26 | 57 |
-| Gateway (with humidity-capable units) | 5 | 21 | 26 |
-| **6-unit reference setup (total)** | **147** | **149** | **296** |
+| `M-WRG-S` (plain) | 15 | 39 | 54 |
+| `M-WRG-II` (plain) | 15 | 44 | 59 |
+| `M-WRG-S (-F)` | 21 | 54 | 75 |
+| `M-WRG-II (-F)` | 21 | 59 | 80 |
+| `M-WRG-S (-FC)` | 22 | 57 | 79 |
+| `M-WRG-II (-FC)` | 22 | 62 | 84 |
+| `M-WRG-II (O/VOC-AUL)` | 23 | 68 | 91 |
+| Gateway (with humidity-capable units) | 4 | 23 | 27 |
+| **6-unit reference setup (total)** | **120** | **353** | **473** |
 
 In steady state (healthy polling with unchanged physical readings), the default
 entity set produces **0 recorder state rows per day**. On a realistic active
@@ -698,9 +711,10 @@ Enabling optional high-churn entities increases writes proportionally:
 
 The integration minimizes recorder growth out of the box:
 
-- **Disabled-by-default diagnostics and thermal power/energy**: 149 of 296
-  entities on the 6-unit reference setup stay disabled unless you explicitly
-  enable them.
+- **Disabled-by-default configuration, derived, and diagnostic entities**: 353
+  of 473 entities on the 6-unit reference setup stay disabled unless you
+  explicitly enable them (all settings and system-health details remain
+  accessible directly in the built-in **Meltem** dashboard).
 - **Attribute exclusions (`_unrecorded_attributes`)**: volatile and UI-helper
   attributes stay available live in Home Assistant without bloating the
   `state_attributes` table — including per-group read health and `writes` on
@@ -726,8 +740,9 @@ to `configuration.yaml` (adjust the entity globs if you renamed devices or
 created entity IDs in another language).
 
 **Conservative (keeps all climate, air-quality, airflow, and Climate History
-card data intact):** excludes diagnostic entities and any high-churn optional
-sensors you may have enabled:
+card data intact):** excludes diagnostic entities and any optional sensors you
+may have enabled (`data_health` and the sensors below it are already disabled
+by default, so keeping these globs protects you if you enable them later):
 
 ```yaml
 recorder:

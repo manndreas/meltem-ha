@@ -2051,10 +2051,19 @@ class TestSharedModbusConnection:
         entry = _entry(hass, rooms=[room], options={CONF_MAX_REQUESTS_PER_SECOND: 1000.0})
 
         with self._patch_link() as links:
-            async with self._setup_entry(hass, entry) as coordinator:
-                unit = links[0].for_unit(2)
+            async with self._setup_entry(hass, entry) as initial_coordinator:
+                active_coordinator = initial_coordinator
+                if kind == "number":
+                    ent_id = self._room_entity_id(
+                        hass, entry, Platform.NUMBER, "humidity_starting_point"
+                    )
+                    er.async_get(hass).async_update_entity(ent_id, disabled_by=None)
+                    assert await hass.config_entries.async_reload(entry.entry_id)
+                    await hass.async_block_till_done(wait_background_tasks=True)
+                    active_coordinator = entry.runtime_data.coordinator
+                unit = links[-1].for_unit(2)
                 unit.holding[REGISTER_HUMIDITY_STARTING_POINT] = [55, 20, 90]
-                await self._poll_job(hass, coordinator, "control_settings")
+                await self._poll_job(hass, active_coordinator, "control_settings")
 
                 writes: list[WriteEvent] = []
 
@@ -2116,14 +2125,16 @@ class TestSharedModbusConnection:
                     ]
                     assert float(state.state) == 65.0
                     assert (
-                        self._write_status(coordinator, "control_setting:humidity_starting_point")
+                        self._write_status(
+                            active_coordinator, "control_setting:humidity_starting_point"
+                        )
                         == "confirmed"
                     )
                 else:
                     assert writes[-1].address == REGISTER_APPLY
                     assert state.state == ("high" if kind == "select" else "on")
                     key = "preset_mode" if kind == "select" else "intensive"
-                    assert self._write_status(coordinator, key) == "confirmed"
+                    assert self._write_status(active_coordinator, key) == "confirmed"
 
     @pytest.mark.usefixtures("skip_settle_delays")
     async def test_invalid_control_range_is_rejected_before_writing(
@@ -2133,13 +2144,17 @@ class TestSharedModbusConnection:
         entry = _entry(hass, rooms=[room], options={CONF_MAX_REQUESTS_PER_SECOND: 1000.0})
 
         with self._patch_link() as links:
-            async with self._setup_entry(hass, entry) as coordinator:
-                unit = links[0].for_unit(2)
+            async with self._setup_entry(hass, entry):
+                entity_id = self._room_entity_id(hass, entry, Platform.NUMBER, "humidity_min_level")
+                er.async_get(hass).async_update_entity(entity_id, disabled_by=None)
+                assert await hass.config_entries.async_reload(entry.entry_id)
+                await hass.async_block_till_done(wait_background_tasks=True)
+                active_coordinator = entry.runtime_data.coordinator
+                unit = links[-1].for_unit(2)
                 unit.holding[REGISTER_HUMIDITY_STARTING_POINT] = [55, 20, 60]
-                await self._poll_job(hass, coordinator, "control_settings")
+                await self._poll_job(hass, active_coordinator, "control_settings")
                 writes: list[WriteEvent] = []
                 unit.on_write(writes.append)
-                entity_id = self._room_entity_id(hass, entry, Platform.NUMBER, "humidity_min_level")
 
                 with pytest.raises(HomeAssistantError):
                     await hass.services.async_call(

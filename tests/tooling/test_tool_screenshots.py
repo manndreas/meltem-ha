@@ -1127,8 +1127,8 @@ class TestCaptureScreenshots:
         assert full_curves["sensor.gw_delta"](48) == -5
         assert full_curves["sensor.gw_hrv_power"](48) > 0
 
-        # Minimal preset required entity counts do not wait on humidity/CO2/HRV sensors,
-        # but include always-enabled weekly_schedule, sensor_control, and synced device settings.
+        # Minimal preset required entity counts do not wait on humidity/CO2/HRV or
+        # disabled-by-default config entities, only enabled primary and filter entities.
         minimal_preset = fixtures.get_fixture_preset("minimal")
         assert dict(seeding._required_initial_entity_counts(minimal_preset)) == {
             "exhaust_temperature": 1,
@@ -1138,24 +1138,14 @@ class TestCaptureScreenshots:
         }
         assert dict(seeding._required_post_config_entity_counts(minimal_preset)) == {
             "days_until_filter_change": 1,
-            "intensive_ventilation_airflow": 1,
-            "low_preset_airflow": 1,
-            "close_flaps_in_standby": 1,
         }
-        assert dict(
-            seeding._required_post_config_entity_counts(
-                minimal_preset, include_device_settings=False
-            )
-        ) == {
-            "days_until_filter_change": 1,
-        }
-        # Full preset waits for enabled external-input, gateway thermal power, and all 5 units' device settings.
+        # Full preset waits for enabled filter, external-input, and gateway thermal power entities.
         full_post_counts = dict(seeding._required_post_config_entity_counts(full_preset))
-        assert full_post_counts["external_control_input_level"] == 1
-        assert full_post_counts["total_heat_recovery_power"] == 1
-        assert full_post_counts["intensive_ventilation_airflow"] == 5
-        assert full_post_counts["low_preset_airflow"] == 5
-        assert full_post_counts["close_flaps_in_standby"] == 5
+        assert full_post_counts == {
+            "days_until_filter_change": 5,
+            "external_control_input_level": 1,
+            "total_heat_recovery_power": 1,
+        }
 
     async def test_apply_post_setup_fixture_states_transitions_states_preset(self) -> None:
         from unittest.mock import MagicMock

@@ -77,6 +77,7 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[MeltemBinarySensorDescription, ...] = (
     ),
     MeltemBinarySensorDescription(
         key="dehumidification_possible",
+        entity_registry_enabled_default=False,
         extra_read_groups=("temperature",),
         value_fn=lambda state: dehumidification_possible(
             state.absolute_humidity_extract_air,
@@ -125,6 +126,7 @@ DATA_HEALTH_DESCRIPTION = BinarySensorEntityDescription(
     key=DATA_HEALTH_ENTITY_KEY,
     device_class=BinarySensorDeviceClass.PROBLEM,
     entity_category=EntityCategory.DIAGNOSTIC,
+    entity_registry_enabled_default=False,
 )
 
 

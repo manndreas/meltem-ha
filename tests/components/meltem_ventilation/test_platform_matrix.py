@@ -546,7 +546,6 @@ async def test_gateway_entities_are_created_once_on_the_gateway(
             if key
             in {
                 "gateway_connectivity",
-                "gateway_connected_devices",
                 *airflow_gateway_keys,
             }
             else er.RegistryEntryDisabler.INTEGRATION
@@ -558,17 +557,9 @@ async def test_gateway_connected_devices_activation_and_unload(
 ) -> None:
     entry_id = await setup_profile("ii_plain")
     registry = er.async_get(hass)
-    entity_id = _entity_id(
-        hass, Platform.SENSOR, gateway_entity_unique_id(entry_id, "gateway_connected_devices")
-    )
-    assert _coordinator(hass, entry_id).optional_gateway_reads["connected_devices"].enabled
-    registry.async_update_entity(entity_id, disabled_by=er.RegistryEntryDisabler.USER)
-    assert await hass.config_entries.async_reload(entry_id)
-    await hass.async_block_till_done()
+    unique_id = gateway_entity_unique_id(entry_id, "gateway_connected_devices")
     assert not _coordinator(hass, entry_id).optional_gateway_reads["connected_devices"].enabled
-    registry.async_update_entity(entity_id, disabled_by=None)
-    assert await hass.config_entries.async_reload(entry_id)
-    await hass.async_block_till_done()
+    entity_id, _ = await _enable_and_reload(hass, entry_id, Platform.SENSOR, unique_id)
     coordinator = _coordinator(hass, entry_id)
     connected_devices = coordinator.optional_gateway_reads["connected_devices"]
     assert connected_devices.enabled
@@ -578,9 +569,18 @@ async def test_gateway_connected_devices_activation_and_unload(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == "6"
+    registry.async_update_entity(entity_id, disabled_by=er.RegistryEntryDisabler.USER)
+    assert await hass.config_entries.async_reload(entry_id)
+    await hass.async_block_till_done()
+    assert not _coordinator(hass, entry_id).optional_gateway_reads["connected_devices"].enabled
+    registry.async_update_entity(entity_id, disabled_by=None)
+    assert await hass.config_entries.async_reload(entry_id)
+    await hass.async_block_till_done()
+    reloaded_connected = _coordinator(hass, entry_id).optional_gateway_reads["connected_devices"]
+    assert reloaded_connected.enabled
     assert await hass.config_entries.async_unload(entry_id)
-    assert not connected_devices.enabled
-    assert not connected_devices.reading
+    assert not reloaded_connected.enabled
+    assert not reloaded_connected.reading
 
 
 @pytest.mark.parametrize(
@@ -896,13 +896,19 @@ async def test_read_health_updates_without_reads_and_stops_after_unload(
     expected: str,
 ) -> None:
     entry_id = await setup_profile("ii_plain")
+    entity_id, _ = await _enable_and_reload(
+        hass,
+        entry_id,
+        Platform.BINARY_SENSOR,
+        room_entity_unique_id(entry_id, "unit_1", "data_health"),
+    )
+    # Drain Home Assistant's 30 s debounced entity-registry auto-reload timer before
+    # advancing frozen time across the 30 s / 600 s health thresholds below.
+    await _advance_time(hass, freezer, dt_util.utcnow() + timedelta(seconds=31))
     coordinator = _coordinator(hass, entry_id)
     _stop_polling(coordinator)
     read_room = _as_async_mock(coordinator.client.read_room)
     read_room.reset_mock()
-    entity_id = _entity_id(
-        hass, Platform.BINARY_SENSOR, room_entity_unique_id(entry_id, "unit_1", "data_health")
-    )
     now = dt_util.utcnow()
     group = "flow" if scenario == "stale_flow" else "hours"
     state = with_fresh_read_groups(
@@ -1002,3 +1008,161 @@ async def test_gateway_answer_timestamp_survives_outage_without_reads(
         diagnostics.reset_mock()
         await _advance_time(hass, freezer, now + timedelta(seconds=22))
         diagnostics.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("profile", "expected_room_enabled"),
+    [
+        ("s_plain", 15),
+        ("s_f", 21),
+        ("s_fc", 22),
+        ("ii_plain", 15),
+        ("ii_f", 21),
+        ("ii_fc", 22),
+        ("ii_fc_voc", 23),
+    ],
+)
+async def test_profile_default_enabled_entity_counts_in_registry(
+    hass: HomeAssistant,
+    setup_profile: SetupProfile,
+    profile: str,
+    expected_room_enabled: int,
+) -> None:
+    entry_id = await setup_profile(profile)
+    entries = _entries(hass, entry_id)
+    room_enabled = [
+        entity
+        for entity in entries
+        if entity.config_subentry_id is not None and entity.disabled_by is None
+    ]
+    gateway_enabled = [
+        entity
+        for entity in entries
+        if entity.config_subentry_id is None and entity.disabled_by is None
+    ]
+    assert len(room_enabled) == expected_room_enabled
+    assert len(gateway_enabled) == 4
+
+
+async def test_enabling_disabled_config_entities_allows_immediate_reads_and_writes(
+    hass: HomeAssistant, setup_profile: SetupProfile
+) -> None:
+    entry_id = await setup_profile("ii_f")
+    registry = er.async_get(hass)
+    targets = (
+        (Platform.NUMBER, "intensive_airflow"),
+        (Platform.SWITCH, "standby_close_flaps"),
+        (Platform.NUMBER, "humidity_starting_point"),
+    )
+    entity_ids: dict[str, str] = {}
+    for platform, key in targets:
+        eid = _entity_id(hass, platform, room_entity_unique_id(entry_id, "unit_1", key))
+        reg_entry = registry.async_get(eid)
+        assert reg_entry is not None
+        assert reg_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+        registry.async_update_entity(eid, disabled_by=None)
+        entity_ids[key] = eid
+
+    assert await hass.config_entries.async_reload(entry_id)
+    await hass.async_block_till_done()
+
+    coordinator = _coordinator(hass, entry_id)
+    _stop_polling(coordinator)
+    coordinator.async_set_updated_data(
+        {
+            "unit_1": with_fresh_read_groups(
+                RoomState(humidity_starting_point=58),
+                "control_settings",
+            )
+        }
+    )
+    assert coordinator.device_config_store is not None
+    coordinator.device_config_store.set_tag("unit_1", "intensive_airflow", 80, debounce=False)
+    coordinator.device_config_store.set_tag("unit_1", "standby_close_flaps", False, debounce=False)
+    coordinator.async_update_listeners()
+    await hass.async_block_till_done()
+
+    intensive_state = hass.states.get(entity_ids["intensive_airflow"])
+    flaps_state = hass.states.get(entity_ids["standby_close_flaps"])
+    humidity_state = hass.states.get(entity_ids["humidity_starting_point"])
+    assert intensive_state is not None and float(intensive_state.state) == 80.0
+    assert flaps_state is not None and flaps_state.state == "off"
+    assert humidity_state is not None and float(humidity_state.state) == 58.0
+
+    with (
+        patch.object(coordinator, "async_set_device_setting", AsyncMock()) as set_device,
+        patch.object(coordinator, "async_set_control_setting", AsyncMock()) as set_control,
+    ):
+        await hass.services.async_call(
+            Platform.NUMBER,
+            "set_value",
+            {"entity_id": entity_ids["intensive_airflow"], "value": 90},
+            blocking=True,
+        )
+        await hass.services.async_call(
+            Platform.SWITCH,
+            "turn_on",
+            {"entity_id": entity_ids["standby_close_flaps"]},
+            blocking=True,
+        )
+        await hass.services.async_call(
+            Platform.NUMBER,
+            "set_value",
+            {"entity_id": entity_ids["humidity_starting_point"], "value": 62},
+            blocking=True,
+        )
+
+    set_device.assert_any_await("unit_1", "intensive_airflow", 90)
+    set_device.assert_any_await("unit_1", "standby_close_flaps", True)
+    set_control.assert_awaited_once_with("unit_1", "humidity_starting_point", 62)
+
+
+async def test_enabling_derived_airflow_balance_and_dehumidification_uses_zero_extra_reads(
+    hass: HomeAssistant, setup_profile: SetupProfile
+) -> None:
+    entry_id = await setup_profile("ii_f")
+    registry = er.async_get(hass)
+    balance_id = _entity_id(
+        hass, Platform.SENSOR, room_entity_unique_id(entry_id, "unit_1", "airflow_balance")
+    )
+    dehum_id = _entity_id(
+        hass,
+        Platform.BINARY_SENSOR,
+        room_entity_unique_id(entry_id, "unit_1", "dehumidification_possible"),
+    )
+    for eid in (balance_id, dehum_id):
+        reg_entry = registry.async_get(eid)
+        assert reg_entry is not None
+        assert reg_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+        registry.async_update_entity(eid, disabled_by=None)
+
+    assert await hass.config_entries.async_reload(entry_id)
+    await hass.async_block_till_done()
+
+    coordinator = _coordinator(hass, entry_id)
+    _stop_polling(coordinator)
+    read_room = _as_async_mock(coordinator.client.read_room)
+    read_room.reset_mock()
+
+    coordinator.async_set_updated_data(
+        {
+            "unit_1": with_fresh_read_groups(
+                RoomState(
+                    supply_air_flow=45,
+                    extract_air_flow=35,
+                    absolute_humidity_extract_air=10.5,
+                    absolute_humidity_supply_air=6.2,
+                ),
+                "flow",
+                "temperature",
+                "air_quality",
+            )
+        }
+    )
+    await hass.async_block_till_done()
+
+    balance_state = hass.states.get(balance_id)
+    dehum_state = hass.states.get(dehum_id)
+    assert balance_state is not None and balance_state.state == "10"
+    assert dehum_state is not None and dehum_state.state == "on"
+    read_room.assert_not_awaited()

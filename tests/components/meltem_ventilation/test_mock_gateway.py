@@ -2058,6 +2058,10 @@ async def test_end_to_end_setup_entities_diagnostics_options_and_reconfigure(
         assert fan_entity_id is not None
         assert extract_entity_id is not None
         assert number_entity_id is not None
+        # Control-curve numbers default to disabled; enable it here to verify opt-in writes.
+        registry.async_update_entity(number_entity_id, disabled_by=None)
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
         await _wait_for_entities(hass, (fan_entity_id, extract_entity_id, number_entity_id))
         await hass.services.async_call(
             "fan",
