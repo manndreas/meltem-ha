@@ -4,10 +4,12 @@ import { commands, userEvent } from "vitest/browser";
 
 import type { MeltemClimateChartCard } from "../../src/cards/climate_chart/climate-chart-card.ts";
 import type { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cross-vent-card.ts";
+import type { MeltemDeviceConfigHubCard } from "../../src/cards/device_config_hub/device-config-hub-card.ts";
 import type { MeltemFilterMaintenanceCard } from "../../src/cards/filters/filter-maintenance-card.ts";
 import type { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
 import type { MeltemHeatRecoveryCard } from "../../src/cards/hrv/hrv-card.ts";
 import type { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
+import type { MeltemScheduleCard } from "../../src/cards/schedule/schedule-card.ts";
 import type { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
 import type { MeltemUnitSettingsCard } from "../../src/cards/unit_settings/unit-settings-card.ts";
 import type { MeltemAirflowSlider } from "../../src/components/airflow_slider.ts";
@@ -55,10 +57,12 @@ import {
   type MountedCard,
   makeBrowserChartMeta,
   makeBrowserCrossVentPayload,
+  makeBrowserDeviceConfigHubPayload,
   makeBrowserHass,
   makeBrowserHousePayload,
   makeBrowserMatrixPayload,
   makeBrowserRoomPayload,
+  makeBrowserUnitSchedulePayload,
   makeBrowserUnitSettingsPayload,
   mountCard,
   parseRgba,
@@ -2641,6 +2645,130 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
             `${mode} all 8 --mc-room-* colors must resolve to distinct RGB values`,
           ).toBe(8);
           assertChartColorContrast("--mc-color-threshold");
+        },
+      );
+
+      // 5. Weekly schedule card: header, master switch, weekday tabs, detail rows, and inline form contrast in Light & Dark
+      await withMountedCard<MeltemScheduleCard>(
+        {
+          tag: "mv-browser-schedule-card",
+          width: 1280,
+          hostWidth: 640,
+          dark,
+          config: { unit: "slave_2", show_header: true, language: "en" },
+          hass: makeBrowserHass(makeBrowserUnitSchedulePayload({ language: "en" }), "en"),
+          waitForSelector: '[role="tablist"]',
+        },
+        async (sc) => {
+          const root = requireShadowRoot(sc.card, `${mode} schedule`);
+          for (const sel of [
+            "h2.mv-card-title",
+            ".sc-subtitle",
+            '.sc-day-row[aria-selected="true"] .sc-day-name-cell',
+            '.sc-day-row[aria-selected="false"] .sc-day-name-cell',
+            ".sc-detail-heading",
+            ".sc-add-btn",
+            ".sc-copy-btn",
+            ".sc-clear-btn",
+          ] as const) {
+            assertTextContrast(
+              queryRequired(root, sel, `${mode} schedule`),
+              sc.cardBg,
+              `${mode} schedule ${sel}`,
+              sc.haCard,
+            );
+          }
+
+          const masterSwitch = queryRequired<HTMLButtonElement>(
+            root,
+            '[role="switch"]',
+            `${mode} schedule switch`,
+          );
+          assertBoxContrastAgainstBackdrop(
+            masterSwitch,
+            sc.cardBg,
+            `${mode} schedule master switch`,
+            sc.haCard,
+          );
+
+          // Open Add form and verify form controls meet WCAG AA contrast.
+          queryRequired<HTMLButtonElement>(root, ".sc-add-btn", `${mode} schedule add`).click();
+          await sc.card.updateComplete;
+          const formPanel = queryRequired(root, "form.sc-form-panel", `${mode} schedule form`);
+          for (const anim of formPanel.getAnimations({ subtree: true })) {
+            anim.finish();
+          }
+          const modeSelect = queryRequired<HTMLSelectElement>(
+            formPanel,
+            ".sc-mode-select",
+            `${mode} schedule mode select`,
+          );
+          assertTextContrast(modeSelect, sc.cardBg, `${mode} schedule .sc-mode-select`, sc.haCard);
+          const submitBtn = queryRequired<HTMLButtonElement>(
+            formPanel,
+            'button[type="submit"]',
+            `${mode} schedule submit`,
+          );
+          assertTextContrast(submitBtn, sc.cardBg, `${mode} schedule submit text`, sc.haCard);
+        },
+      );
+
+      // 6. Device config hub card: header, table headers, selected/unselected rows, diff chips, and Align panel contrast in Light & Dark
+      await withMountedCard<MeltemDeviceConfigHubCard>(
+        {
+          tag: "mv-browser-device-config-hub-card",
+          width: 1280,
+          hostWidth: 960,
+          dark,
+          config: { show_header: true, room_navigation_enabled: true, language: "en" },
+          hass: makeBrowserHass(makeBrowserDeviceConfigHubPayload({ language: "en" }), "en"),
+          waitForSelector: "table.dc-table",
+        },
+        async (hub) => {
+          const root = requireShadowRoot(hub.card, `${mode} device_config_hub`);
+          for (const sel of [
+            "h2.mv-card-title",
+            "table.dc-table th",
+            "tr.dc-row.is-selected button.dc-row-btn",
+            "tr.dc-row:not(.is-selected) button.dc-row-btn",
+            ".dc-diff-chip",
+            ".dc-sync-btn",
+            ".dc-align-toggle",
+          ] as const) {
+            assertTextContrast(
+              queryRequired(root, sel, `${mode} device_config_hub`),
+              hub.cardBg,
+              `${mode} device_config_hub ${sel}`,
+              hub.haCard,
+            );
+          }
+
+          // Open Align panel and verify reference select + start CTA contrast.
+          queryRequired<HTMLButtonElement>(
+            root,
+            ".dc-align-toggle",
+            `${mode} device_config_hub align`,
+          ).click();
+          await hub.card.updateComplete;
+          const alignPanel = queryRequired(
+            root,
+            ".dc-align-panel",
+            `${mode} device_config_hub align panel`,
+          );
+          for (const anim of alignPanel.getAnimations({ subtree: true })) {
+            anim.finish();
+          }
+          const alignStart = queryRequired<HTMLButtonElement>(
+            alignPanel,
+            ".dc-align-start",
+            `${mode} device_config_hub align start`,
+          );
+          assertTextContrast(
+            alignStart,
+            hub.cardBg,
+            `${mode} device_config_hub .dc-align-start`,
+            hub.haCard,
+          );
         },
       );
     }

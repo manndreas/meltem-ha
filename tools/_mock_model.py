@@ -11,7 +11,7 @@ import json
 import math
 import struct
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -133,6 +133,8 @@ from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusErro
 from custom_components.meltem_ventilation.models import ScheduleSwitchPoint
 from custom_components.meltem_ventilation.schedule import (
     decode_schedule_registers,
+    encode_schedule_registers,
+    validate_schedule_batch_addition,
     validate_schedule_point,
 )
 
@@ -1076,6 +1078,38 @@ class MockGatewayModel:
         self._settle(device)
         device.tags[tag_id] = raw_value
         self._refresh_active_tag_airflow(device, tag_id)
+
+    def set_schedule(self, address: int, points: Sequence[ScheduleSwitchPoint]) -> None:
+        """Replace unit ``address``'s weekly schedule with validated, sorted switchpoints."""
+
+        device = self._unit(address)
+        assert device.profile is not None
+        if not points:
+            device.schedule.clear()
+            return
+        normalized = [replace(point, slot=0) for point in points]
+        try:
+            validate_schedule_batch_addition((), normalized, profile=device.profile)
+            entries: list[_ScheduleEntry] = []
+            for point in normalized:
+                _slot, day_of_week, hour, minute, mode_reg, value_1, value_2 = (
+                    encode_schedule_registers(point, profile=device.profile)
+                )
+                entries.append(
+                    _ScheduleEntry(
+                        day_of_week=day_of_week,
+                        hour=hour,
+                        minute=minute,
+                        mode_reg=mode_reg,
+                        value_1=value_1,
+                        value_2=value_2,
+                        point=point,
+                    )
+                )
+        except MeltemModbusError as err:
+            raise ValueError(str(err)) from err
+        entries.sort(key=lambda item: item.sort_key)
+        device.schedule = entries
 
     def set_flag(self, address: int, flag: str, active: bool) -> None:
         register = STATUS_FLAGS.get(flag)

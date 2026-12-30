@@ -30,6 +30,7 @@ from tools._screenshots.fixtures import (
     FixturePreset,
     FixtureUnitSpec,
     _build_demo_register_map,
+    apply_fixture_device_config,
     build_fixture_register_map,
     get_fixture_preset,
 )
@@ -71,6 +72,7 @@ from tools._screenshots.seeding import (
     _required_initial_entity_counts,
     _required_post_config_entity_counts,
     _seed_recorder_history,
+    _sync_demo_device_settings,
     _validate_base_url,
     _wait_for_ha,
     _wait_for_populated_entities,
@@ -121,6 +123,7 @@ VIEWPORT_ROOM: Final = {"width": 1280, "height": 2000}
 VIEWPORT_CROSS_VENT: Final = {"width": 1280, "height": 1200}
 VIEWPORT_CLIMATE: Final = {"width": 1320, "height": 1600}
 VIEWPORT_MAINTENANCE: Final = {"width": 1280, "height": 1400}
+VIEWPORT_DEVICE_CONFIG: Final = {"width": 1280, "height": 2000}
 VIEWPORT_DEVICE: Final = {"width": 1200, "height": 2800}
 VIEWPORT_INTEGRATION: Final = {"width": 1200, "height": 1800}
 VIEWPORT_DIALOG: Final = {"width": 1000, "height": 740}
@@ -146,6 +149,7 @@ ALL_SHOT_NAMES: Final[tuple[str, ...]] = (
     "dashboard-cross-vent",
     "dashboard-climate",
     "dashboard-maintenance",
+    "dashboard-device-config",
     "integration-overview",
     "device-unit",
     "device-gateway",
@@ -195,9 +199,11 @@ __all__ = [
     "_reoptimize_webp_and_audit_worker",
     "_report_optimization_and_audit",
     "_seed_recorder_history",
+    "_sync_demo_device_settings",
     "_validate_base_url",
     "_wait_for_ha",
     "_wait_for_populated_entities",
+    "apply_fixture_device_config",
     "build_fixture_history_curves",
     "build_fixture_register_map",
     "get_fixture_preset",
@@ -391,11 +397,15 @@ class ResponsiveViewSpec:
 def _room_detail_required_tags(unit: FixtureUnitSpec) -> tuple[str, ...]:
     """Return the custom card tags mounted by ``_room_detail_sections`` for ``unit``."""
     tags: list[str] = ["meltem-room-card"]
-    if unit.is_climate_unit or unit.has_external_input_enabled:
-        tags.append("meltem-unit-settings-card")
     if unit.is_climate_unit:
         tags.append("meltem-heat-recovery-card")
-    tags.append("meltem-climate-chart-card")
+    tags.extend(
+        (
+            "meltem-climate-chart-card",
+            "meltem-unit-settings-card",
+            "meltem-schedule-card",
+        )
+    )
     return tuple(tags)
 
 
@@ -459,6 +469,17 @@ def _responsive_views_for_preset(
             "maintenance",
             "/meltem-ventilation/maintenance",
             ("meltem-filter-maintenance-card", "meltem-system-health-card"),
+        )
+    )
+    views.append(
+        ResponsiveViewSpec(
+            "device-config",
+            "/meltem-ventilation/device-config",
+            (
+                "meltem-device-config-hub-card",
+                "meltem-unit-settings-card",
+                "meltem-schedule-card",
+            ),
         )
     )
     return tuple(views)
@@ -1026,6 +1047,21 @@ async def _capture_desktop_dashboard_views(
             ("meltem-filter-maintenance-card", "meltem-system-health-card", "hui-logbook-card"),
         )
 
+    if cap.wants("dashboard-device-config"):
+        dc_tags = (
+            "meltem-device-config-hub-card",
+            "meltem-unit-settings-card",
+            "meltem-schedule-card",
+        )
+        await cap.navigate(
+            "/meltem-ventilation/device-config",
+            width=VIEWPORT_DEVICE_CONFIG["width"],
+            required_tags=dc_tags,
+        )
+        await cap.capture_selectors(
+            "dashboard-device-config", VIEWPORT_DEVICE_CONFIG["width"], dc_tags
+        )
+
 
 async def _capture_desktop_views(
     cap: _ThemeCapture,
@@ -1101,6 +1137,8 @@ async def _capture_responsive_views(
         "meltem-climate-chart-card",
         "meltem-climate-matrix-card",
         "meltem-unit-settings-card",
+        "meltem-schedule-card",
+        "meltem-device-config-hub-card",
         "meltem-filter-maintenance-card",
         "meltem-system-health-card",
         "hui-logbook-card",
@@ -1489,6 +1527,7 @@ async def _run_demo_session(
         active_preset.unit_profiles,
         register_maps=[build_fixture_register_map(active_preset.name, initial_setup=True)],
     )
+    apply_fixture_device_config(gateway, active_preset)
     print(
         f"Starting mock Meltem gateway (fixture={active_preset.name}) "
         f"on {MOCK_GATEWAY_HOST}:{MOCK_GATEWAY_PORT}..."

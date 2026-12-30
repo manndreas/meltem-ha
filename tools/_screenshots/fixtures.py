@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Final, TypedDict
+from typing import TYPE_CHECKING, Final, TypedDict
 
 from custom_components.meltem_ventilation.const import (
     CO2_PROFILES,
@@ -44,6 +44,7 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_PRESET_MODE,
     REGISTER_PRESET_VALUE,
     REGISTER_RF_SIGNAL_STRENGTH,
+    REGISTER_SCHEDULER_STATE,
     REGISTER_SUPPLY_AIR_FLOW,
     REGISTER_SUPPLY_AIR_TEMPERATURE,
     REGISTER_SUPPLY_MODE_STATUS,
@@ -51,12 +52,16 @@ from custom_components.meltem_ventilation.const import (
     REGISTER_VOC_SUPPLY_AIR,
     VOC_PROFILES,
 )
+from custom_components.meltem_ventilation.models import ScheduleSwitchPoint
 from tools._mock_model import (
     NO_HUMIDITY_VALUE,
     NO_SENSOR_VALUE,
     REGISTER_MAP_FORMAT,
     word_swapped_float,
 )
+
+if TYPE_CHECKING:
+    from tools.mock_gateway import RtuTcpMockGateway
 
 # Threshold matching dashboard._CLIMATE_MATRIX_THRESHOLD for mounting the climate matrix card.
 CLIMATE_MATRIX_THRESHOLD: Final = 4
@@ -121,6 +126,112 @@ def _freeze_regs(regs: Mapping[str, int]) -> Mapping[str, int]:
     return MappingProxyType(dict(regs))
 
 
+def _freeze_tags(tags: Mapping[int, int]) -> Mapping[int, int]:
+    """Return a read-only mapping copy of raw NVM device-setting tag overrides."""
+    return MappingProxyType(dict(tags))
+
+
+def _pt(
+    day_of_week: int,
+    hour: int,
+    minute: int,
+    mode: str,
+    *,
+    supply_airflow: int | None = None,
+    extract_airflow: int | None = None,
+) -> ScheduleSwitchPoint:
+    """Build a compact unslotted weekly schedule switchpoint for fixture definitions."""
+    return ScheduleSwitchPoint(
+        slot=0,
+        day_of_week=day_of_week,
+        hour=hour,
+        minute=minute,
+        mode=mode,
+        supply_airflow=supply_airflow,
+        extract_airflow=extract_airflow,
+    )
+
+
+# Realistic weekly schedules seeded with Friday/Sunday late-evening points so
+# Saturday (DEMO_FIXED_NOW) and Monday always display hatched overnight carry-over.
+_LIVING_SCHEDULE_CO2: Final[tuple[ScheduleSwitchPoint, ...]] = (
+    _pt(0, 7, 0, "medium"),
+    _pt(0, 18, 0, "automatic"),
+    _pt(0, 22, 30, "low"),
+    _pt(2, 7, 0, "medium"),
+    _pt(2, 18, 30, "high"),
+    _pt(2, 22, 30, "low"),
+    _pt(4, 7, 0, "medium"),
+    _pt(4, 22, 30, "low"),
+    _pt(5, 8, 30, "medium"),
+    _pt(5, 13, 0, "automatic"),
+    _pt(5, 23, 0, "low"),
+    _pt(6, 9, 0, "medium"),
+    _pt(6, 22, 30, "low"),
+)
+_BEDROOM_SCHEDULE_HUMIDITY: Final[tuple[ScheduleSwitchPoint, ...]] = (
+    _pt(0, 7, 30, "medium"),
+    _pt(0, 21, 30, "low"),
+    _pt(2, 7, 30, "medium"),
+    _pt(2, 21, 30, "low"),
+    _pt(4, 7, 30, "medium"),
+    _pt(4, 22, 0, "low"),
+    _pt(5, 9, 0, "medium"),
+    _pt(5, 22, 30, "low"),
+    _pt(6, 9, 0, "humidity_control"),
+    _pt(6, 22, 0, "low"),
+)
+_BATHROOM_SCHEDULE_HUMIDITY: Final[tuple[ScheduleSwitchPoint, ...]] = (
+    _pt(0, 6, 30, "humidity_control"),
+    _pt(0, 22, 0, "low"),
+    _pt(4, 22, 0, "low"),
+    _pt(5, 8, 0, "humidity_control"),
+    _pt(5, 22, 30, "low"),
+    _pt(6, 22, 0, "low"),
+)
+_OFFICE_SCHEDULE_HUMIDITY: Final[tuple[ScheduleSwitchPoint, ...]] = (
+    _pt(0, 8, 0, "high"),
+    _pt(0, 18, 0, "low"),
+    _pt(2, 8, 0, "high"),
+    _pt(2, 18, 0, "low"),
+    _pt(4, 8, 0, "medium"),
+    _pt(4, 17, 30, "low"),
+    _pt(5, 10, 0, "low"),
+)
+_PLAIN_SCHEDULE: Final[tuple[ScheduleSwitchPoint, ...]] = (
+    _pt(0, 7, 0, "medium"),
+    _pt(0, 22, 0, "low"),
+    _pt(2, 7, 0, "manual", supply_airflow=40),
+    _pt(2, 22, 0, "low"),
+    _pt(4, 22, 0, "low"),
+    _pt(5, 8, 30, "medium"),
+    _pt(5, 18, 0, "unbalanced", supply_airflow=30, extract_airflow=50),
+    _pt(5, 22, 30, "low"),
+    _pt(6, 22, 0, "low"),
+)
+
+# Representative unit NVM tag overrides so multi-unit fixtures display realistic
+# keypad/intensive/standby values and cross-room comparison highlights.
+_LIVING_TAG_OVERRIDES: Final[Mapping[int, int]] = _freeze_tags(
+    {11: 90, 12: 15, 13: 10, 14: 30, 15: 60, 60: 20, 61: 20}
+)
+_BEDROOM_TAG_OVERRIDES: Final[Mapping[int, int]] = _freeze_tags(
+    {11: 70, 12: 20, 13: 10, 14: 20, 15: 50, 76: 0}
+)
+_BATHROOM_TAG_OVERRIDES: Final[Mapping[int, int]] = _freeze_tags(
+    {11: 100, 12: 30, 13: 10, 14: 30, 15: 60}
+)
+_OFFICE_TAG_OVERRIDES: Final[Mapping[int, int]] = _freeze_tags(
+    {11: 90, 12: 15, 13: 10, 14: 30, 15: 60}
+)
+_HALLWAY_TAG_OVERRIDES: Final[Mapping[int, int]] = _freeze_tags(
+    {11: 80, 12: 15, 13: 10, 14: 20, 15: 50}
+)
+_MINIMAL_TAG_OVERRIDES: Final[Mapping[int, int]] = _freeze_tags(
+    {11: 90, 12: 15, 13: 10, 14: 30, 15: 60}
+)
+
+
 @dataclass(frozen=True, slots=True)
 class FixtureUnitSpec:
     """Typed specification for one simulated Meltem ventilation unit."""
@@ -137,6 +248,8 @@ class FixtureUnitSpec:
     initial_balanced_airflow: int | None = None
     post_setup_registers: Mapping[str, int] = MappingProxyType({})
     optional_entities: tuple[str, ...] = ()
+    tag_overrides: Mapping[int, int] = MappingProxyType({})
+    schedule: tuple[ScheduleSwitchPoint, ...] = ()
 
     def __post_init__(self) -> None:
         if self.profile not in PROFILE_METADATA:
@@ -262,6 +375,7 @@ def _default_living_regs() -> dict[str, int]:
         str(REGISTER_MODE): MODE_MANUAL,
         str(REGISTER_CURRENT_LEVEL): 80,
         str(REGISTER_EXTRACT_AIR_TARGET_LEVEL): 80,
+        str(REGISTER_SCHEDULER_STATE): 1,
         str(REGISTER_HUMIDITY_STARTING_POINT): 60,
         str(REGISTER_HUMIDITY_MIN_LEVEL): 20,
         str(REGISTER_HUMIDITY_MAX_LEVEL): 70,
@@ -286,6 +400,7 @@ def _default_bedroom_regs() -> dict[str, int]:
         str(REGISTER_MODE): MODE_MANUAL,
         str(REGISTER_CURRENT_LEVEL): 50,
         str(REGISTER_EXTRACT_AIR_TARGET_LEVEL): 50,
+        str(REGISTER_SCHEDULER_STATE): 1,
     }
 
 
@@ -322,6 +437,8 @@ def _build_default_preset() -> FixturePreset:
                 registers=_freeze_regs(_default_living_regs()),
                 link_airflow=True,
                 initial_balanced_airflow=40,
+                tag_overrides=_LIVING_TAG_OVERRIDES,
+                schedule=_LIVING_SCHEDULE_CO2,
             ),
             FixtureUnitSpec(
                 key="bedroom",
@@ -331,6 +448,8 @@ def _build_default_preset() -> FixturePreset:
                 area_name="Bedroom",
                 area_icon="mdi:bed-king",
                 registers=_freeze_regs(_default_bedroom_regs()),
+                tag_overrides=_BEDROOM_TAG_OVERRIDES,
+                schedule=_BEDROOM_SCHEDULE_HUMIDITY,
             ),
             FixtureUnitSpec(
                 key="bathroom",
@@ -340,6 +459,8 @@ def _build_default_preset() -> FixturePreset:
                 area_name="Bathroom",
                 area_icon="mdi:shower",
                 registers=_freeze_regs(_default_bathroom_regs()),
+                tag_overrides=_BATHROOM_TAG_OVERRIDES,
+                schedule=_BATHROOM_SCHEDULE_HUMIDITY,
             ),
         ),
     )
@@ -360,6 +481,7 @@ def _build_minimal_preset() -> FixturePreset:
         str(REGISTER_MODE): MODE_MANUAL,
         str(REGISTER_CURRENT_LEVEL): 72,
         str(REGISTER_EXTRACT_AIR_TARGET_LEVEL): 72,
+        str(REGISTER_SCHEDULER_STATE): 1,
     }
     return FixturePreset(
         name="minimal",
@@ -374,6 +496,8 @@ def _build_minimal_preset() -> FixturePreset:
                 area_icon="mdi:sofa",
                 registers=_freeze_regs(minimal_regs),
                 link_airflow=True,
+                tag_overrides=_MINIMAL_TAG_OVERRIDES,
+                schedule=_PLAIN_SCHEDULE,
             ),
         ),
     )
@@ -454,6 +578,8 @@ def _build_full_preset() -> FixturePreset:
                     *_VOC_EXTRA_OPTIONAL_ENTITIES,
                     *_EXTERNAL_INPUT_OPTIONAL_ENTITIES,
                 ),
+                tag_overrides=_LIVING_TAG_OVERRIDES,
+                schedule=_LIVING_SCHEDULE_CO2,
             ),
             FixtureUnitSpec(
                 key="bedroom",
@@ -464,6 +590,8 @@ def _build_full_preset() -> FixturePreset:
                 area_icon="mdi:bed-king",
                 registers=_freeze_regs(bedroom_regs),
                 optional_entities=_THERMAL_OPTIONAL_ENTITIES,
+                tag_overrides=_BEDROOM_TAG_OVERRIDES,
+                schedule=_BEDROOM_SCHEDULE_HUMIDITY,
             ),
             FixtureUnitSpec(
                 key="office",
@@ -474,6 +602,8 @@ def _build_full_preset() -> FixturePreset:
                 area_icon="mdi:desk",
                 registers=_freeze_regs(office_regs),
                 optional_entities=_THERMAL_OPTIONAL_ENTITIES,
+                tag_overrides=_OFFICE_TAG_OVERRIDES,
+                schedule=_OFFICE_SCHEDULE_HUMIDITY,
             ),
             FixtureUnitSpec(
                 key="bathroom",
@@ -484,6 +614,8 @@ def _build_full_preset() -> FixturePreset:
                 area_icon="mdi:shower",
                 registers=_freeze_regs(_default_bathroom_regs()),
                 optional_entities=_THERMAL_OPTIONAL_ENTITIES,
+                tag_overrides=_BATHROOM_TAG_OVERRIDES,
+                schedule=_BATHROOM_SCHEDULE_HUMIDITY,
             ),
             FixtureUnitSpec(
                 key="hallway",
@@ -493,6 +625,8 @@ def _build_full_preset() -> FixturePreset:
                 area_name="Hallway",
                 area_icon="mdi:door",
                 registers=_freeze_regs(hallway_regs),
+                tag_overrides=_HALLWAY_TAG_OVERRIDES,
+                schedule=_PLAIN_SCHEDULE,
             ),
         ),
     )
@@ -581,6 +715,8 @@ def _build_states_preset() -> FixturePreset:
                 registers=_freeze_regs(living_base_regs),
                 post_setup_registers=_freeze_regs(living_intensive_regs),
                 link_airflow=True,
+                tag_overrides=_LIVING_TAG_OVERRIDES,
+                schedule=_LIVING_SCHEDULE_CO2,
             ),
             FixtureUnitSpec(
                 key="bedroom",
@@ -590,6 +726,8 @@ def _build_states_preset() -> FixturePreset:
                 area_name="Bedroom",
                 area_icon="mdi:bed-king",
                 registers=_freeze_regs(bedroom_regs),
+                tag_overrides=_BEDROOM_TAG_OVERRIDES,
+                schedule=_BEDROOM_SCHEDULE_HUMIDITY,
             ),
             FixtureUnitSpec(
                 key="bathroom",
@@ -600,6 +738,8 @@ def _build_states_preset() -> FixturePreset:
                 area_icon="mdi:shower",
                 registers=_freeze_regs(bathroom_regs),
                 paired=False,
+                tag_overrides=_BATHROOM_TAG_OVERRIDES,
+                schedule=_BATHROOM_SCHEDULE_HUMIDITY,
             ),
         ),
     )
@@ -671,6 +811,18 @@ def build_fixture_register_map(
         "format": REGISTER_MAP_FORMAT,
         "units": units_payload,
     }
+
+
+def apply_fixture_device_config(
+    gateway: RtuTcpMockGateway,
+    preset: FixturePreset,
+) -> None:
+    """Seed preset NVM tag overrides and weekly schedule switchpoints on ``gateway``."""
+    for unit in preset.units:
+        for tag_id, raw_value in unit.tag_overrides.items():
+            gateway.model.set_tag(unit.slave, tag_id, raw_value)
+        if unit.schedule:
+            gateway.model.set_schedule(unit.slave, unit.schedule)
 
 
 def _build_demo_register_map() -> FixtureRegisterMap:

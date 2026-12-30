@@ -416,10 +416,13 @@ async def _wait_for_populated_entities(
 
 def _required_initial_entity_counts(preset: FixturePreset) -> tuple[tuple[str, int], ...]:
     """Return entity suffixes that must populate after initial setup for ``preset``."""
+    unit_count = len(preset.units)
     climate_count = len(preset.climate_units)
     counts: list[tuple[str, int]] = [
-        ("exhaust_temperature", len(preset.units)),
+        ("exhaust_temperature", unit_count),
         ("total_supply_air_flow", 1),
+        ("weekly_schedule", unit_count),
+        ("sensor_control", unit_count),
     ]
     if climate_count > 0:
         counts.extend(
@@ -433,9 +436,22 @@ def _required_initial_entity_counts(preset: FixturePreset) -> tuple[tuple[str, i
     return tuple(counts)
 
 
-def _required_post_config_entity_counts(preset: FixturePreset) -> tuple[tuple[str, int], ...]:
+def _required_post_config_entity_counts(
+    preset: FixturePreset,
+    *,
+    include_device_settings: bool = True,
+) -> tuple[tuple[str, int], ...]:
     """Return entity suffixes that must populate after device/optional-entity setup."""
-    counts: list[tuple[str, int]] = [("days_until_filter_change", len(preset.units))]
+    unit_count = len(preset.units)
+    counts: list[tuple[str, int]] = [("days_until_filter_change", unit_count)]
+    if include_device_settings:
+        counts.extend(
+            (
+                ("intensive_ventilation_airflow", unit_count),
+                ("low_preset_airflow", unit_count),
+                ("close_flaps_in_standby", unit_count),
+            )
+        )
     if preset.climate_units:
         counts.append(("humidity_starting_point", 1))
     if any(unit.has_co2 for unit in preset.units):
@@ -700,6 +716,63 @@ async def _create_demo_automations(
     )
 
 
+def _is_device_config_hub_synced(
+    hub_payload: Mapping[str, object],
+    *,
+    expected_units: int,
+) -> bool:
+    """Return True when every unit in ``device_config_hub`` has synced tags and schedule."""
+    if hub_payload.get("found") is not True:
+        return False
+    units = _as_object_list(hub_payload.get("units"))
+    if len(units) < expected_units:
+        return False
+    for unit in units:
+        if unit.get("schedule_synced") is not True:
+            return False
+        synced_raw = unit.get("synced_tag_count")
+        total_raw = unit.get("total_tag_count")
+        synced = (
+            synced_raw if isinstance(synced_raw, int) and not isinstance(synced_raw, bool) else 0
+        )
+        total = total_raw if isinstance(total_raw, int) and not isinstance(total_raw, bool) else 0
+        if total <= 0 or synced < total:
+            return False
+    return True
+
+
+async def _sync_demo_device_settings(
+    client: _DemoClient,
+    preset: FixturePreset,
+    *,
+    unit_by_slave: Mapping[str, str],
+    timeout_s: float = 45.0,
+) -> None:
+    """Sync persistent device settings and weekly schedules before screenshot capture."""
+    for unit in preset.units:
+        dev_id = unit_by_slave[str(unit.slave)]
+        await client.http_json(
+            "POST",
+            "/api/services/meltem_ventilation/sync_device_settings",
+            {"unit": dev_id, "include_schedule": True},
+        )
+
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        res = await client.ws_command(
+            {"type": "meltem_ventilation/device_config_hub", "language": "en"}
+        )
+        raw_result = res.get("result")
+        payload: Mapping[str, object] = raw_result if isinstance(raw_result, Mapping) else {}
+        if _is_device_config_hub_synced(payload, expected_units=len(preset.units)):
+            return
+        await asyncio.sleep(0.2)
+    raise TimeoutError(
+        f"Timed out waiting for Meltem device settings and schedules to finish syncing "
+        f"for {len(preset.units)} unit(s)"
+    )
+
+
 async def _configure_demo_devices_and_dashboard(
     client: _DemoClient,
     preset: FixturePreset | None = None,
@@ -730,7 +803,7 @@ async def _configure_demo_devices_and_dashboard(
         await _wait_for_populated_entities(
             client,
             _required_initial_entity_counts(active_preset)
-            + _required_post_config_entity_counts(active_preset),
+            + _required_post_config_entity_counts(active_preset, include_device_settings=False),
             timeout_s=60.0,
         )
         entities_res = await client.ws_command({"type": "config/entity_registry/list"})
@@ -757,6 +830,7 @@ async def _configure_demo_devices_and_dashboard(
         unit_device_ids=[unit_by_slave[str(unit.slave)] for unit in active_preset.units],
     )
     await _wait_until_house_settled(client, expected_online_units=len(active_preset.units))
+    await _sync_demo_device_settings(client, active_preset, unit_by_slave=unit_by_slave)
     return {
         "gatewayId": gateway_id,
         "unitBySlave": unit_by_slave,

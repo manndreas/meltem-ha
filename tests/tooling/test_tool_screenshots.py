@@ -1024,6 +1024,7 @@ class TestCaptureScreenshots:
             "cross-vent",
             "climate",
             "maintenance",
+            "device-config",
         ]
         assert default_views[0].required_tags == (
             "meltem-house-control-card",
@@ -1031,9 +1032,10 @@ class TestCaptureScreenshots:
         )
         assert default_views[1].required_tags == (
             "meltem-room-card",
-            "meltem-unit-settings-card",
             "meltem-heat-recovery-card",
             "meltem-climate-chart-card",
+            "meltem-unit-settings-card",
+            "meltem-schedule-card",
         )
         assert default_views[2].required_tags == (
             "meltem-cross-ventilation-card",
@@ -1047,15 +1049,29 @@ class TestCaptureScreenshots:
             "meltem-filter-maintenance-card",
             "meltem-system-health-card",
         )
+        assert default_views[5].rel_url == "/meltem-ventilation/device-config"
+        assert default_views[5].required_tags == (
+            "meltem-device-config-hub-card",
+            "meltem-unit-settings-card",
+            "meltem-schedule-card",
+        )
 
-        # Single-unit minimal preset skips room, cross-vent, and climate cleanly.
+        # Single-unit minimal preset skips room, cross-vent, and climate cleanly,
+        # while still mounting unit-settings + schedule on overview and device-config subview.
         minimal_views = capture_screenshots._responsive_views_for_preset(
             fixtures.get_fixture_preset("minimal"), meta
         )
-        assert [v.slug for v in minimal_views] == ["overview", "maintenance"]
+        assert [v.slug for v in minimal_views] == ["overview", "maintenance", "device-config"]
         assert minimal_views[0].required_tags == (
             "meltem-room-card",
             "meltem-climate-chart-card",
+            "meltem-unit-settings-card",
+            "meltem-schedule-card",
+        )
+        assert minimal_views[2].required_tags == (
+            "meltem-device-config-hub-card",
+            "meltem-unit-settings-card",
+            "meltem-schedule-card",
         )
 
         # Full preset requires climate matrix card alongside chart and HRV cards on climate view.
@@ -1067,6 +1083,7 @@ class TestCaptureScreenshots:
             "cross-vent",
             "climate",
             "maintenance",
+            "device-config",
         ]
         assert full_views[3].required_tags == (
             "meltem-climate-chart-card",
@@ -1074,7 +1091,8 @@ class TestCaptureScreenshots:
             "meltem-heat-recovery-card",
         )
 
-        # Multi-unit all-plain custom preset omits unit-settings and HRV tags on room/climate views.
+        # Multi-unit all-plain custom preset still mounts unit-settings and schedule on room detail
+        # while omitting HRV cards on room/climate views.
         plain_a = fixtures.get_fixture_preset("minimal").units[0]
         plain_b = fixtures.FixtureUnitSpec(
             key="hallway",
@@ -1092,8 +1110,11 @@ class TestCaptureScreenshots:
         assert all_plain_views[1].required_tags == (
             "meltem-room-card",
             "meltem-climate-chart-card",
+            "meltem-unit-settings-card",
+            "meltem-schedule-card",
         )
         assert all_plain_views[3].required_tags == ("meltem-climate-chart-card",)
+        assert all_plain_views[5].slug == "device-config"
 
         # Multi-unit history curves on full preset include VOC, supply CO2, thermal power, and 5-unit totals.
         full_curves = seeding.build_fixture_history_curves(full_preset, meta, 49)
@@ -1106,19 +1127,35 @@ class TestCaptureScreenshots:
         assert full_curves["sensor.gw_delta"](48) == -5
         assert full_curves["sensor.gw_hrv_power"](48) > 0
 
-        # Minimal preset required entity counts do not wait on humidity/CO2/HRV sensors.
+        # Minimal preset required entity counts do not wait on humidity/CO2/HRV sensors,
+        # but include always-enabled weekly_schedule, sensor_control, and synced device settings.
         minimal_preset = fixtures.get_fixture_preset("minimal")
         assert dict(seeding._required_initial_entity_counts(minimal_preset)) == {
             "exhaust_temperature": 1,
             "total_supply_air_flow": 1,
+            "weekly_schedule": 1,
+            "sensor_control": 1,
         }
         assert dict(seeding._required_post_config_entity_counts(minimal_preset)) == {
             "days_until_filter_change": 1,
+            "intensive_ventilation_airflow": 1,
+            "low_preset_airflow": 1,
+            "close_flaps_in_standby": 1,
         }
-        # Full preset waits for enabled external-input and gateway thermal power entities.
+        assert dict(
+            seeding._required_post_config_entity_counts(
+                minimal_preset, include_device_settings=False
+            )
+        ) == {
+            "days_until_filter_change": 1,
+        }
+        # Full preset waits for enabled external-input, gateway thermal power, and all 5 units' device settings.
         full_post_counts = dict(seeding._required_post_config_entity_counts(full_preset))
         assert full_post_counts["external_control_input_level"] == 1
         assert full_post_counts["total_heat_recovery_power"] == 1
+        assert full_post_counts["intensive_ventilation_airflow"] == 5
+        assert full_post_counts["low_preset_airflow"] == 5
+        assert full_post_counts["close_flaps_in_standby"] == 5
 
     async def test_apply_post_setup_fixture_states_transitions_states_preset(self) -> None:
         from unittest.mock import MagicMock
@@ -1335,3 +1372,136 @@ class TestCaptureScreenshots:
         assert "tail-auth Bearer [REDACTED]" in err
         assert 'tail-kv "password": "[REDACTED]"' in err
         assert "tail-final-ok" in err
+
+    def test_fixture_device_config_seeding_applies_tags_and_schedules(self) -> None:
+        from tools._screenshots import fixtures
+        from tools.mock_gateway import RtuTcpMockGateway
+
+        assert "dashboard-device-config" in capture_screenshots.ALL_SHOT_NAMES
+        assert capture_screenshots._resolve_selected_shots(["dashboard-device-config"]) == {
+            "dashboard-device-config"
+        }
+        assert capture_screenshots.apply_fixture_device_config is (
+            fixtures.apply_fixture_device_config
+        )
+
+        # Every preset seeds valid NVM tags and weekly schedules with Friday->Saturday carry-over.
+        for name in fixtures.FIXTURE_PRESET_NAMES:
+            preset = fixtures.get_fixture_preset(name)
+            gateway = RtuTcpMockGateway(
+                preset.unit_profiles,
+                register_maps=[fixtures.build_fixture_register_map(name, initial_setup=True)],
+            )
+            fixtures.apply_fixture_device_config(gateway, preset)
+            for unit in preset.units:
+                points = gateway.model.schedule_points(unit.slave)
+                assert len(points) >= 6, f"{name} slave {unit.slave} should have weekly points"
+                days = {pt.day_of_week for pt in points}
+                assert 4 in days and 5 in days, (
+                    f"{name} slave {unit.slave} should seed Friday->Saturday carry-over"
+                )
+                for tag_id, expected_raw in unit.tag_overrides.items():
+                    assert gateway.model.tag_value(unit.slave, tag_id) == expected_raw
+
+        # Default preset exposes realistic cross-room differences (presets, intensive, buzzer).
+        default_preset = fixtures.get_fixture_preset("default")
+        default_gw = RtuTcpMockGateway(default_preset.unit_profiles)
+        fixtures.apply_fixture_device_config(default_gw, default_preset)
+        assert default_gw.model.tag_value(2, 14) == 30
+        assert default_gw.model.tag_value(3, 14) == 20
+        assert default_gw.model.tag_value(3, 76) == 0
+        assert default_gw.model.tag_value(4, 12) == 30
+
+    async def test_sync_demo_device_settings_awaits_service_and_hub_completion(self) -> None:
+        from unittest.mock import MagicMock
+
+        from tools._screenshots import fixtures, seeding
+
+        preset = fixtures.get_fixture_preset("default")
+        unit_by_slave = {"2": "dev-2", "3": "dev-3", "4": "dev-4"}
+
+        fake_client = MagicMock()
+        fake_client.http_json = AsyncMock(return_value={})
+        fake_client.ws_command = AsyncMock(
+            side_effect=[
+                # First poll: schedule not synced yet -> polls again.
+                {
+                    "success": True,
+                    "result": {
+                        "found": True,
+                        "units": [
+                            {
+                                "schedule_synced": True,
+                                "synced_tag_count": 26,
+                                "total_tag_count": 26,
+                            },
+                            {
+                                "schedule_synced": True,
+                                "synced_tag_count": 26,
+                                "total_tag_count": 26,
+                            },
+                            {
+                                "schedule_synced": False,
+                                "synced_tag_count": 23,
+                                "total_tag_count": 23,
+                            },
+                        ],
+                    },
+                },
+                # Second poll: all 3 units fully synced.
+                {
+                    "success": True,
+                    "result": {
+                        "found": True,
+                        "units": [
+                            {
+                                "schedule_synced": True,
+                                "synced_tag_count": 26,
+                                "total_tag_count": 26,
+                            },
+                            {
+                                "schedule_synced": True,
+                                "synced_tag_count": 26,
+                                "total_tag_count": 26,
+                            },
+                            {
+                                "schedule_synced": True,
+                                "synced_tag_count": 23,
+                                "total_tag_count": 23,
+                            },
+                        ],
+                    },
+                },
+            ]
+        )
+
+        with patch.object(asyncio, "sleep", AsyncMock()):
+            await seeding._sync_demo_device_settings(
+                fake_client, preset, unit_by_slave=unit_by_slave, timeout_s=5.0
+            )
+
+        assert fake_client.http_json.await_count == 3
+        for idx, dev_id in enumerate(("dev-2", "dev-3", "dev-4")):
+            assert fake_client.http_json.await_args_list[idx].args == (
+                "POST",
+                "/api/services/meltem_ventilation/sync_device_settings",
+                {"unit": dev_id, "include_schedule": True},
+            )
+        assert fake_client.ws_command.await_count == 2
+        assert fake_client.ws_command.await_args_list[0].args == (
+            {"type": "meltem_ventilation/device_config_hub", "language": "en"},
+        )
+
+        # Timeout when hub never reports synced units (prevents cold-cache blanks).
+        cold_client = MagicMock()
+        cold_client.http_json = AsyncMock(return_value={})
+        cold_client.ws_command = AsyncMock(
+            return_value={"success": True, "result": {"found": True, "units": []}}
+        )
+        with pytest.raises(TimeoutError, match="device settings and schedules to finish syncing"):
+            await seeding._sync_demo_device_settings(
+                cold_client,
+                fixtures.get_fixture_preset("minimal"),
+                unit_by_slave={"2": "dev-2"},
+                timeout_s=0.05,
+            )
