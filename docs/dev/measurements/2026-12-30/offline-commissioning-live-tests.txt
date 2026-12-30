@@ -1,0 +1,86 @@
+=== LIVE HARDWARE VERIFICATION: OFFLINE COMMISSIONING, CLOCK/TZ, SOFT-REBOOT & EXTRA TAGS ===
+Date: 2026-12-30 (15:24–15:39 UTC, USB <usb-port>, 19200 8E1, 0.15–0.20 s spacing)
+Hardware: Meltem M-WRG-GW (BRDG-02EM23, sw 65332, build 2023-10-18, OEM 0x006B) + 6x M-WRG-II (ii_plain, slaves 2..7)
+Excluded: gateway 41030..41098 (cloud credentials/URL) and 41107 = 56789 (factory reset).
+Redacted: unit RF_ADDRESS / R-codes, MAC address, LAN IP, USB serial path.
+
+--- STEP A: GATEWAY IDENTITY, BUILD DATES, EXTRA TAGS, BINDING REGISTERS, CLOCK/TZ ---
+Gateway (slave 1):
+  40002..40005: PID=0x0001C848 (116808), SW=65332, OEM=0x006B (107)
+  40009..40010: SW_BUILD_DATE = 2023-10-18 (raw=0x120A07E7)
+  40011..40020: PRODUCT_NAME = 'BRDG-02EM23'
+  41015..41022: UTC synced (drift=-1 s), LOCAL=UTC+3600 s, UPTIME=20144 s, DST=4, TZ=60
+  43900..43917: [0, 6, 3, 2, 4, 5, 7, 6, 0, ...]
+
+Units (slaves 2..7):
+  Slaves 2, 3, 4, 6, 7: sw=2326, build=2021-07-15 (raw=0x0F0707E5), err/flt/frst=[0, 0, 0]
+  Slave 5:              sw=2584, build=2022-12-07 (raw=0x070C07E6), err/flt/frst=[0, 0, 0]
+
+Extra tags read-only probe on slave 4 (40911 -> 0.35 s -> 40901..40902, 41016=0 throughout):
+  Tag  33 (Available internal sensors): 8 (0x0008, bin=0000000000001000)
+  Tag  19 (Five-button switch enabled): 2
+  Tag  24 (Filter lifetime):            8760 h
+  Tag 122 (Mode LED on-time):           10 s
+  Tag 132 (Status LED on-time):         10 s
+  Tag  92 (Unit Unixtime):              0
+  Tag 123 (Unit TZ offset):             60 min
+  Tag 131 (Unit DST flag):              1
+  Tag  95 (Priority override mode):     12 (matches 42006)
+  Tag 196 (Cross-ventilation duration): 120 min
+  Tag 130 (Day/night min-speed enable): 0 (126..129: 8 h..20 h, 40% / 20%)
+
+Gateway binding register write checks (no real node mutated):
+  FC06 43004 = 0x00C8 (ABORT)                         : OK -> 43900..43901=[0, 6]
+  FC06 43000..43001 = [51316, 1] (0x0001C874)         : OK -> readback=[51316, 1]
+  FC10 43000..43001 = [51283, 1] (0x0001C853)         : OK -> readback=[51283, 1]
+  FC06 43002..43003 = dummy                           : OK -> exact readback
+  FC10 43002..43003 = dummy2                          : OK -> exact readback
+  Restored 43000..43003 = [0, 0, 0, 0]                : OK
+
+Gateway clock & timezone write checks:
+  FC06 41015/41016 (UTC_TIME)                         : IllegalDataAddressError (0x02, read-only)
+  FC10 41015..41016 (UTC_TIME)                        : IllegalDataAddressError (0x02, read-only)
+  FC06 41022 = 0 (TZ_OFFSET)                          : OK -> DST=4, TZ=0, LOCAL-UTC=+0 s
+  FC06 41021 = 0 (DAYLIGHT_SAVING_TYPE)               : OK -> DST=0, TZ=0, LOCAL-UTC=+0 s
+  Restored 41021=4, 41022=60                          : OK -> DST=4, TZ=60, LOCAL-UTC=+3600 s
+
+--- STEPS A2 & A3: UNUSED SLOT 16 CREATE_NODE / REMOVE_NODE ---
+  43399 = 16 (non-existent slot)                      : OK (safe no-op, 6 nodes unchanged)
+  43005 = 16 with 43000..43001 = [0, 0]               : OK -> 43900=201 (UNKNOWN_PRODUCT_TYPE), count stayed 6
+  ABORT + 43000..43001 = 0x0001C874 + 43005 = 16      : OK -> 43900=5, count=7, slot 16 added
+    Unbound slot 16 40000..40004                      : [0, 0, 51316, 1, 0] (RF_ADDRESS=0 ghost signature!)
+  43399 = 16 + ABORT + zero 43000..43001              : OK -> 43900=0, count=6, byte-identical baseline
+  ABORT + 43000..43001 = 0x0001C853 (M-WRG-S) + 43005 = 16 : OK -> 43900=5, count=7, slot 16 added
+  43399 = 16 + ABORT + zero 43000..43001              : OK -> 43900=0, count=6
+
+--- STEPS B1 & B2: LIVE UNBIND + LOCAL P2P RE-BIND ON SLAVE 2 (M-WRG-II) ---
+Pre-unbind snapshot (slave 2):
+  pid=0x0001C874, rpid=0x0001C874, sw=2326, mode=[4, 202, 204, 0, 0, 0, 0], flow=[40, 20],
+  status=[0, 0, 0], tag12=15, tag13=20.
+Unbind (43399 = 2):
+  43900..43917 -> [0, 5, 3, 4, 5, 7, 6, 0, ...]; probing slave 2 timed out; slaves 3..7 unaffected (41016=0).
+User power-cycled unit 2 (~10 s off, then on) while slaves 3..7 remained powered on.
+Local P2P re-bind (43004=0x00C8 -> 43000..43001=0x0001C874 -> 43005=2 -> 43002..43003=<RF_ADDRESS> -> 43004=0x0204):
+  [ 1.0 s] 43900 = 2 (OUTGOING_BINDING_COMPLETED), 43901 = 6, slave 2 restored in node list.
+  [ 0.0 s post-bind] rf_match=True, pid=0x0001C874, sw=0,    rpid=0x00000000, age=2 s,  bound=2 (NEW_BOUND)
+  [ 4.1 s post-bind] rf_match=True, pid=0x0001C874, sw=2326, rpid=0x0001C874, age=6 s,  bound=2
+  [43.0 s post-bind] first RSSI beacon: age=2 s, rssi=-34 dBm, bound=2
+  [60.0 s post-bind] NVM tags verified intact: tag12=15, tag13=20; restored mode [4, 202, 204] via 41120..41122 + 41132=0
+  [~75 s post-bind]  full telemetry live: flow=[40, 20], mode=[4, 202, 204, 0, 0, 0, 0], status=[0, 0, 0], rf=[0, 0]
+Post-bind cleanup (43004=0x00C8, 43000..43003=[0, 0, 0, 0]):
+  43900..43917 -> [0, 6, 3, 4, 5, 7, 6, 2, 0, ...]; 43000..43003 -> [0, 0, 0, 0]; slave 2 flow=[40, 20].
+User verified official Meltem app continued operating unit 2 seamlessly without re-provisioning.
+
+--- STEP C: GATEWAY SOFT-REBOOT (41107 = 12345) ---
+Before: uptime=20926 s, DST=4, TZ=60, 43900..43917=[0, 6, 3, 4, 5, 7, 6, 2, 0, ...]
+  [ 0.02 s] FC06 41107 = 12345 -> ACK received
+  [ 1.0  s] USB serial device disappeared (re-enumerating)
+  [ 3.0  s] Recovered! uptime=1 s, UTC=0 (pre-NTP), LOCAL-UTC=+3600 s, DST=4, TZ=60,
+            43900..43917=[0, 6, 3, 2, 4, 5, 7, 6, 0, ...] (all 6 bound nodes incl. re-bound slave 2 persisted in flash!)
+  [14.0  s] uptime=14 s, UTC synced via Ethernet NTP (drift=0 s), LOCAL-UTC=+3600 s, DST=4, TZ=60.
+
+--- EXTRA TAG WRITE / READBACK / RESTORE (SLAVE 4) ---
+  Tag 122 (Mode LED on-time):           orig=10 -> write(15) status=2 rb=15 -> restore(10) status=2 rb=10
+  Tag 132 (Status LED on-time):         orig=10 -> write(15) status=2 rb=15 -> restore(10) status=2 rb=10
+  Tag  19 (Five-button switch enabled): orig=2  -> write(0)  status=2 rb=0  -> restore(2)  status=2 rb=2
+  Slave 4 error register 41016 = 0 throughout.
