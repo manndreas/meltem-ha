@@ -176,8 +176,8 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
 
     const hourLinks = card.shadowRoot?.querySelectorAll<HTMLButtonElement>(".fm-meta-link") ?? [];
     expect(hourLinks).toHaveLength(2);
-    expect(hourLinks[0]?.textContent?.trim()).toBe("Gerät 1.240\u00a0h");
-    expect(hourLinks[1]?.textContent?.trim()).toBe("Lüfter 1.180\u00a0h");
+    expect(hourLinks[0]?.textContent?.trim()).toBe("Gerät 1.240\u00a0Std.");
+    expect(hourLinks[1]?.textContent?.trim()).toBe("Lüfter 1.180\u00a0Std.");
     hourLinks[0]?.click();
     hourLinks[1]?.click();
 
@@ -418,10 +418,10 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     await vi.waitFor(() => {
       const opBtn = deCard.shadowRoot?.querySelector<HTMLButtonElement>(".fm-meta-link");
       expect(opBtn?.textContent?.trim()).toBe("Gerät 3,8\u00a0J.");
-      expect(opBtn?.getAttribute("title")).toBe("Gerät 33.547\u00a0h");
+      expect(opBtn?.getAttribute("title")).toBe("Gerät 33.547\u00a0Std.");
       const fanSpan = deCard.shadowRoot?.querySelector<HTMLElement>(".fm-meta-static");
       expect(fanSpan?.textContent?.trim()).toBe("Lüfter 4,6\u00a0J.");
-      expect(fanSpan?.getAttribute("title")).toBe("Lüfter 40.076\u00a0h");
+      expect(fanSpan?.getAttribute("title")).toBe("Lüfter 40.076\u00a0Std.");
     });
   });
 

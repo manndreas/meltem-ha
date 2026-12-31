@@ -2270,7 +2270,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       expect(moreInfoIds).toEqual(["sensor.living_last_change"]);
 
       // Subtle single-line .fm-check-strip with <mv-tooltip> + admin ack button + optimistic ack
-      expect(checkStrip.textContent).toContain("Halbzeit-Check");
+      expect(checkStrip.textContent).toContain("Halbzeitprüfung");
       const checkTip = requireEl<MeltemTooltip>(checkStrip, "mv-tooltip", "check strip tooltip");
       await checkTip.updateComplete;
       const checkTipBtn = requireEl<HTMLButtonElement>(

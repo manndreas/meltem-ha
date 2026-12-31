@@ -27,7 +27,6 @@ export const HRV_CARD_I18N = {
     "status_unavailable": "Unit is currently unavailable.",
     "status_gateway_offline": "The Meltem gateway is currently disconnected.",
     "show_in_chart": "Show {unit} in climate history",
-    "aria_temp_gain_open": "{label}: {value} — open details for {entity}",
     "aria_schematic": "Heat exchanger schematic: outdoor {outdoor} to supply {supply}, extract {extract} to exhaust {exhaust}, heat recovery {hrv}."
   },
   "de": {
@@ -52,7 +51,6 @@ export const HRV_CARD_I18N = {
     "status_unavailable": "Gerät ist derzeit nicht verfügbar.",
     "status_gateway_offline": "Das Meltem-Gateway ist derzeit getrennt.",
     "show_in_chart": "{unit} im Klimaverlauf anzeigen",
-    "aria_temp_gain_open": "{label}: {value} – Details zu {entity} öffnen",
     "aria_schematic": "Wärmetauscher-Schema: Außenluft {outdoor} zu Zuluft {supply}, Abluft {extract} zu Fortluft {exhaust}, Wärmerückgewinnung {hrv}."
   }
 } as const;

@@ -79,7 +79,7 @@ export const SCHEDULE_CARD_I18N = {
   "de": {
     "title": "Wochenzeitprogramm",
     "subtitle_count": "{count} von {max} Schaltpunkten · Läuft autark auf dem Gerät",
-    "subtitle_unsynced": "Warte auf Synchronisierung des Zeitprogramms…",
+    "subtitle_unsynced": "Warten auf Synchronisierung des Zeitprogramms…",
     "toggle_aria": "Wochenzeitprogramm aktivieren",
     "status_active": "Aktiv",
     "status_inactive": "Inaktiv",
@@ -126,7 +126,7 @@ export const SCHEDULE_CARD_I18N = {
     "copy_profile_warning": "Nicht unterstützte Modi auf {unit} werden übersprungen: {modes}",
     "copy_apply_btn": "Auf {count} Räume kopieren",
     "copy_apply_btn_one": "Auf 1 Raum kopieren",
-    "copy_progress": "Kopiere Zeitprogramm {done} von {total}…",
+    "copy_progress": "Zeitprogramm {done} von {total} wird kopiert…",
     "toast_saved": "Schaltpunkt gespeichert",
     "toast_deleted": "Schaltpunkt gelöscht",
     "toast_cleared": "Wochenzeitprogramm geleert",

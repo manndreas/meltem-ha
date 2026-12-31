@@ -1569,12 +1569,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'CO2 maximum level',
+    'object_id_base': 'CO₂ maximum level',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'CO2 maximum level',
+    'original_name': 'CO₂ maximum level',
     'platform': 'meltem_ventilation',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -1587,7 +1587,7 @@
 # name: test_entities[number][number.meltem_modbus_unit_1_co2_maximum_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 CO2 maximum level',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 CO₂ maximum level',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 100,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 10,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.SLIDER: 'slider'>,
@@ -1629,12 +1629,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'CO2 minimum level',
+    'object_id_base': 'CO₂ minimum level',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'CO2 minimum level',
+    'original_name': 'CO₂ minimum level',
     'platform': 'meltem_ventilation',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -1647,7 +1647,7 @@
 # name: test_entities[number][number.meltem_modbus_unit_1_co2_minimum_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 CO2 minimum level',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 CO₂ minimum level',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 100,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.SLIDER: 'slider'>,
@@ -1689,12 +1689,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'CO2 starting point',
+    'object_id_base': 'CO₂ starting point',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'CO2 starting point',
+    'original_name': 'CO₂ starting point',
     'platform': 'meltem_ventilation',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -1707,7 +1707,7 @@
 # name: test_entities[number][number.meltem_modbus_unit_1_co2_starting_point-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 CO2 starting point',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 CO₂ starting point',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 1200,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 500,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
@@ -5777,12 +5777,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Extract air CO2',
+    'object_id_base': 'Extract air CO₂',
     'options': dict({
     }),
     'original_device_class': <SensorDeviceClass.CO2: 'carbon_dioxide'>,
     'original_icon': None,
-    'original_name': 'Extract air CO2',
+    'original_name': 'Extract air CO₂',
     'platform': 'meltem_ventilation',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -5796,7 +5796,7 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'carbon_dioxide',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 Extract air CO2',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 Extract air CO₂',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfRatio.PARTS_PER_MILLION: 'ppm'>,
     }),
@@ -6915,12 +6915,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Supply air CO2',
+    'object_id_base': 'Supply air CO₂',
     'options': dict({
     }),
     'original_device_class': <SensorDeviceClass.CO2: 'carbon_dioxide'>,
     'original_icon': None,
-    'original_name': 'Supply air CO2',
+    'original_name': 'Supply air CO₂',
     'platform': 'meltem_ventilation',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -6934,7 +6934,7 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'carbon_dioxide',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 Supply air CO2',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Meltem Modbus Unit 1 Supply air CO₂',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfRatio.PARTS_PER_MILLION: 'ppm'>,
     }),
