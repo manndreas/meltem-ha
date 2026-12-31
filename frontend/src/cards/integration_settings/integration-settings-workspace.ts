@@ -413,25 +413,6 @@ function _renderIntegrationDetailPane(
             : nothing
         }
 
-        ${
-          reloadRecommended
-            ? renderAlertRow({
-                severity: "info",
-                icon: "mdi:refresh",
-                title: t("reload_hint"),
-                action: html`
-                  <button
-                    type="button"
-                    class="mv-btn-secondary ig-toolbar-btn"
-                    @click=${() => ctx.onReloadPage()}
-                  >
-                    ${t("reload_btn")}
-                  </button>
-                `,
-              })
-            : nothing
-        }
-
         <div class="ig-ws-section-fields">
           ${renderIntegrationSettingsSectionBody(sectionId, ctx)}
         </div>
@@ -448,29 +429,55 @@ function _renderIntegrationDetailPane(
       </div>
 
       ${
-        payload.can_manage && (dirtyCount > 0 || saving)
+        payload.can_manage
           ? html`
-              <div class="ig-ws-save-bar">
-                <span class="ig-save-status">
-                  ${
-                    dirtyCount === 1
-                      ? t("unsaved_changes_one")
-                      : t("unsaved_changes", { count: dirtyCount })
-                  }
-                </span>
-                <div class="ig-save-actions">
-                  <button
-                    type="button"
-                    class="mv-btn-secondary"
-                    ?disabled=${saving}
-                    @click=${() => ctx.onDiscard()}
-                  >
-                    ${t("discard")}
-                  </button>
-                  <button type="submit" class="mv-btn-primary" ?disabled=${saving}>
-                    ${saving ? t("saving") : t("save_changes_count", { count: dirtyCount })}
-                  </button>
-                </div>
+              <div class="ig-ws-save-bar ${dirtyCount > 0 || saving ? "is-dirty" : ""}">
+                ${
+                  dirtyCount > 0 || saving
+                    ? html`
+                        <span class="ig-save-status">
+                          ${
+                            dirtyCount === 1
+                              ? t("unsaved_changes_one")
+                              : t("unsaved_changes", { count: dirtyCount })
+                          }
+                        </span>
+                        <div class="ig-save-actions">
+                          <button
+                            type="button"
+                            class="mv-btn-secondary"
+                            ?disabled=${saving}
+                            @click=${() => ctx.onDiscard()}
+                          >
+                            ${t("discard")}
+                          </button>
+                          <button type="submit" class="mv-btn-primary" ?disabled=${saving}>
+                            ${saving ? t("saving") : t("save_changes_count", { count: dirtyCount })}
+                          </button>
+                        </div>
+                      `
+                    : reloadRecommended
+                      ? html`
+                          <span class="ig-ws-save-hint">${t("reload_hint")}</span>
+                          <div class="ig-save-actions">
+                            <button
+                              type="button"
+                              class="mv-btn-secondary ig-toolbar-btn"
+                              @click=${() => ctx.onReloadPage()}
+                            >
+                              ${t("reload_btn")}
+                            </button>
+                          </div>
+                        `
+                      : html`
+                          <span class="ig-ws-save-hint">${t("workspace_all_saved")}</span>
+                          <div class="ig-save-actions">
+                            <button type="submit" class="mv-btn-primary" disabled>
+                              ${t("save_changes")}
+                            </button>
+                          </div>
+                        `
+                }
               </div>
             `
           : nothing

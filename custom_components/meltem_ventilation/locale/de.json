@@ -1245,6 +1245,7 @@
     "workspace_desc_dashboard": "Gilt einheitlich für Übersicht, Klima, Wartung und den Geräte-Baum links.",
     "workspace_desc_physics": "Wohnfläche, Dämmstandard, Außensensor und Raumvolumina für Luftwechselrate (h⁻¹) und Schimmelrisiko.",
     "workspace_desc_filters": "Halbzeit-Check, eigenes Prüfintervall und saisonale Hinweise für alle Geräte.",
-    "workspace_desc_advanced": "Bus-Drosselung im laufenden Betrieb und Home-Assistant-Integrationsoptionen."
+    "workspace_desc_advanced": "Bus-Drosselung im laufenden Betrieb und Home-Assistant-Integrationsoptionen.",
+    "workspace_all_saved": "Alle Änderungen gespeichert"
   }
 }

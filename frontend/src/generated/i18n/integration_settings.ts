@@ -117,7 +117,8 @@ export const INTEGRATION_SETTINGS_CARD_I18N = {
     "workspace_desc_dashboard": "Applies across Overview, Climate, System, and the device tree.",
     "workspace_desc_physics": "Living area, insulation level, outdoor sensor, and room volumes for air-change rate (h⁻¹) and mold risk.",
     "workspace_desc_filters": "Half-year check, custom reminder threshold, and pre-heating-season hints.",
-    "workspace_desc_advanced": "Live Modbus request throttling and Home Assistant gateway options."
+    "workspace_desc_advanced": "Live Modbus request throttling and Home Assistant gateway options.",
+    "workspace_all_saved": "All changes saved"
   },
   "de": {
     "title": "Integration & Dashboard",
@@ -231,7 +232,8 @@ export const INTEGRATION_SETTINGS_CARD_I18N = {
     "workspace_desc_dashboard": "Gilt einheitlich für Übersicht, Klima, Wartung und den Geräte-Baum links.",
     "workspace_desc_physics": "Wohnfläche, Dämmstandard, Außensensor und Raumvolumina für Luftwechselrate (h⁻¹) und Schimmelrisiko.",
     "workspace_desc_filters": "Halbzeit-Check, eigenes Prüfintervall und saisonale Hinweise für alle Geräte.",
-    "workspace_desc_advanced": "Bus-Drosselung im laufenden Betrieb und Home-Assistant-Integrationsoptionen."
+    "workspace_desc_advanced": "Bus-Drosselung im laufenden Betrieb und Home-Assistant-Integrationsoptionen.",
+    "workspace_all_saved": "Alle Änderungen gespeichert"
   }
 } as const;
 export type IntegrationSettingsCardI18nKey = keyof typeof INTEGRATION_SETTINGS_CARD_I18N.en;

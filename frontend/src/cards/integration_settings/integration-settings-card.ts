@@ -164,6 +164,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
   private readonly _hubWidget: WidgetDataController<DeviceConfigHubPayload>;
   private _saveGen = 0;
   private _lastPayload: IntegrationSettingsPayload | null = null;
+  private _savedOverride: IntegrationSettingsPayload | null = null;
   private _unitSelectWindow: Window | null = null;
 
   declare private _draft: IntegrationSettingsDraft | null;
@@ -289,6 +290,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     if (prevConfig.entry_id !== nextConfig.entry_id) {
       this._draft = null;
       this._lastPayload = null;
+      this._savedOverride = null;
       this._actionError = null;
       this._reloadRecommended = false;
       this._hubWidget.resetForConfig(true);
@@ -315,6 +317,15 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
   }
 
   protected override _onPayload(payload: IntegrationSettingsPayload): void {
+    // Ignore stale pushes generated before our most recent confirmed save response.
+    if (
+      this._savedOverride?.found &&
+      payload.found &&
+      payload.server_now_utc < this._savedOverride.server_now_utc
+    ) {
+      return;
+    }
+    this._savedOverride = null;
     const prevData = this._lastPayload;
     this._lastPayload = payload;
     if (!payload.found) {
@@ -384,7 +395,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
   private _updateDraft(
     updater: (prev: IntegrationSettingsDraft) => IntegrationSettingsDraft,
   ): void {
-    const data = this._widget.data;
+    const data = this._resolvedData();
     if (!data?.found) return;
     const base = this._draft ?? draftFromPayload(data);
     this._draft = updater(base);
@@ -392,7 +403,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
   }
 
   private _moveRoom(index: number, delta: -1 | 1): void {
-    const data = this._widget.data;
+    const data = this._resolvedData();
     if (!data?.found) return;
     const current = this._draft ?? draftFromPayload(data);
     const visibleKeys = orderedDraftRooms(data, current).map((room) => room.key);
@@ -406,10 +417,15 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
   }
 
   private _discardChanges(): void {
-    const data = this._widget.data;
+    const data = this._resolvedData();
     if (!data?.found) return;
     this._draft = draftFromPayload(data);
     this._actionError = null;
+  }
+
+  private _resolvedData(): IntegrationSettingsPayload | null {
+    if (this._savedOverride?.found) return this._savedOverride;
+    return this._widget.data;
   }
 
   private async _onSubmit(ev: Event): Promise<void> {
@@ -418,7 +434,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
   }
 
   private async _saveChanges(): Promise<void> {
-    const data = this._widget.data;
+    const data = this._resolvedData();
     const hass = this._widget.hass;
     if (!data?.found || !data.can_manage || !hass || this._saving) return;
 
@@ -455,6 +471,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
       if (data.entry_id) msg.entry_id = data.entry_id;
       const response = await hass.callWS<SetIntegrationSettingsResponsePayload>(msg);
       if (!this.isConnected || gen !== this._saveGen) return;
+      this._savedOverride = response.settings;
       this._lastPayload = response.settings;
       this._draft = draftFromPayload(response.settings);
       if (response.dashboard_reload_recommended) {
@@ -484,9 +501,8 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
 
   protected override render(): TemplateResult {
     const lang = this._lang();
-    const { data, loading, error } = this._widget;
-    const resolvedData =
-      this._lastPayload?.found && (!data?.found || this._saving) ? this._lastPayload : data;
+    const { loading, error } = this._widget;
+    const resolvedData = this._resolvedData();
 
     if (!resolvedData?.found) {
       return renderCardChromeState({

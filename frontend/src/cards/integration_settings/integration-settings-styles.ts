@@ -854,14 +854,24 @@ export const INTEGRATION_SETTINGS_STYLES = css`
   }
 
   .ig-ws-save-bar {
+    box-sizing: border-box;
     display: flex;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 8px 12px;
+    min-height: 58px;
     padding: 12px 20px;
     border-top: 1px solid var(--mv-divider);
     background: color-mix(in srgb, var(--mv-surface-recessed) 55%, var(--mv-surface-card));
+  }
+
+  .ig-ws-save-hint {
+    font-size: var(--mv-font-xs);
+    font-weight: 500;
+    color: var(--mv-subtle-muted);
+    flex: 1 1 180px;
+    min-width: 0;
   }
 
   .ig-ws-room-head {
