@@ -76,16 +76,26 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     ).toEqual(["100%", "100%", "58%", "0%"]);
     expect(segs[0].querySelector(".hc-din-seg-fill")?.classList.contains("tone-info")).toBe(true);
 
-    // 4-stage target grid highlights currently reached RL stage with checkmark + aria-current.
-    const stages = queryAll(card, ".hc-din-stage");
+    // 4-stage target grid cumulatively marks met FL (is-reached) + active RL (is-current + aria-current)
+    // and shows concise stage explanations inline on every card.
+    const stages = queryAll<HTMLButtonElement>(card, "button.hc-din-stage");
     expect(stages).toHaveLength(4);
     expect(stages.map((el) => el.getAttribute("data-stage"))).toEqual(["fl", "rl", "nl", "il"]);
+    expect(stages[0].classList.contains("is-reached")).toBe(true);
+    expect(stages[0].classList.contains("is-current")).toBe(false);
+    expect(stages[0].classList.contains("tone-info")).toBe(true);
+    expect(stages[0].querySelector(".hc-din-stage-check")?.getAttribute("icon")).toBe("mdi:check");
+    expect(stages[0].querySelector(".hc-din-stage-desc")?.textContent).toContain("moisture damage");
     expect(stages[1].classList.contains("is-current")).toBe(true);
     expect(stages[1].classList.contains("tone-info")).toBe(true);
     expect(stages[1].getAttribute("aria-current")).toBe("step");
-    expect(stages[1].querySelector(".hc-din-stage-check")?.getAttribute("icon")).toBe("mdi:check");
-    expect(stages[0].classList.contains("is-current")).toBe(false);
-    expect(stages[0].querySelector(".hc-din-stage-check")).toBeNull();
+    expect(stages[1].querySelector(".hc-din-stage-check")?.getAttribute("icon")).toBe(
+      "mdi:check-circle",
+    );
+    expect(stages[2].classList.contains("is-reached")).toBe(false);
+    expect(stages[2].classList.contains("is-current")).toBe(false);
+    expect(stages[2].querySelector(".hc-din-stage-check")).toBeNull();
+    expect(stages[3].querySelector(".hc-din-stage-desc")?.textContent).toContain("Peak demand");
 
     // Formula source metadata, disclaimer, and no area-range note.
     expect(requireEl(card, ".hc-din-source").textContent).toBe("DIN 1946-6 area formula (120 m²)");
@@ -309,18 +319,26 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
       card,
       ".hc-din-house-ach mv-tooltip",
     );
-    expect(houseAchTip.text).toBe("135 m³/h across 280 m³ configured room volume.");
+    expect(houseAchTip.text).toContain("135 m³/h across 280 m³ configured room volume.");
+    expect(houseAchTip.text).toContain("Living-room guide:");
 
-    // Standalone card: unit with air_change_rate_entity_id opens More Info; unit without renders static muted span.
+    // Standalone card: unit with air_change_rate_entity_id opens More Info and carries nominal band styling;
+    // unit without renders static muted span with elevated band icon/class.
     const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
     const achMoreInfoBtn = requireButton(card, ".hc-din-ach-chips button.hc-din-ach-chip");
     expect(achMoreInfoBtn.textContent).toContain("Living: 0.45\u00a0h⁻¹");
+    expect(achMoreInfoBtn.classList.contains("ach-nominal")).toBe(true);
+    expect(achMoreInfoBtn.querySelector("ha-icon")?.getAttribute("icon")).toBe(
+      "mdi:check-circle-outline",
+    );
     achMoreInfoBtn.click();
     expect(moreInfo.events.map((e) => e.entityId)).toEqual(["sensor.living_ach"]);
 
     const staticChips = queryAll(card, ".hc-din-ach-chips span.hc-din-ach-chip.is-static");
     expect(staticChips).toHaveLength(1);
     expect(staticChips[0].textContent).toContain("Bath: 1.20\u00a0h⁻¹");
+    expect(staticChips[0].classList.contains("ach-high")).toBe(true);
+    expect(staticChips[0].querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:fan-plus");
 
     // Enabling room navigation turns ACH chips into clickable navigation buttons.
     card.setConfig({ show_header: true, room_navigation_enabled: true });
@@ -469,5 +487,117 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     await card.updateComplete;
     expect(queryEl(card, ".hc-din-house-ach")).toBeNull();
     expect(requireEl(card, ".hc-din-ach-chip.is-static").textContent).toContain("Living");
+    // Standalone ACH guide tooltip appears next to heading when whole-house summary is absent.
+    expect(
+      requireEl<HTMLElement & { text: string }>(card, ".hc-din-ach-heading-wrap mv-tooltip").text,
+    ).toContain("Living-room guide:");
+  });
+
+  it("opens confirmation popout on DIN stage click and applies balanced airflow with headroom", async () => {
+    const units = Array.from({ length: 6 }, (_, i) =>
+      makeHouseUnit({
+        key: `slave_${i + 2}`,
+        name: `Room ${i + 1}`,
+        device_id: `dev_${i + 2}`,
+        available: true,
+        max_airflow: 100,
+      }),
+    );
+    const { hass } = makeSubHass(
+      makeHousePayload({
+        configured_unit_count: 6,
+        available_unit_count: 6,
+        gateway_device_id: "gw_dev",
+        max_common_airflow: 100,
+        units,
+        ventilation_concept: makeVentilationConcept({
+          moisture_protection_m3h: 39.8,
+          reduced_m3h: 93,
+          nominal_m3h: 132.8,
+          intensive_m3h: 172.6,
+          current_airflow_m3h: 130,
+          level_reached: "reduced",
+        }),
+      }),
+    );
+    const card = mountHouse({ show_header: true }, hass);
+    await vi.waitFor(() => {
+      expect(queryEl(card, '.hc-din-stage[data-stage="nl"]')).not.toBeNull();
+    });
+
+    // Click NL stage -> opens confirmation popout (24 m³/h per unit = 144 m³/h >= 132.8 m³/h).
+    const nlBtn = requireButton(card, '.hc-din-stage[data-stage="nl"]');
+    nlBtn.click();
+    await card.updateComplete;
+
+    expect(nlBtn.getAttribute("aria-expanded")).toBe("true");
+    const confirmBar = requireEl(card, "#mv-house-din-confirm-bar");
+    expect(confirmBar.textContent).toContain("Apply DIN stage Nominal");
+    expect(confirmBar.textContent).toContain("24 m³/h");
+    expect(confirmBar.textContent).toContain("144 m³/h");
+
+    // Cancel closes popout without calling service.
+    requireButton(card, "#mv-house-din-confirm-bar .mv-confirm-cancel").click();
+    await card.updateComplete;
+    expect(queryEl(card, "#mv-house-din-confirm-bar")).toBeNull();
+    expect(hass.callService).not.toHaveBeenCalled();
+
+    // Reopen NL and confirm -> sends balanced set_airflow(24, 24) to gateway device.
+    nlBtn.click();
+    await card.updateComplete;
+    requireButton(card, "#mv-house-din-confirm-bar .hc-din-confirm-apply").click();
+    await vi.waitFor(() => {
+      expect(hass.callService).toHaveBeenCalledWith(
+        "meltem_ventilation",
+        "set_airflow",
+        { supply_airflow: 24, extract_airflow: 24 },
+        { device_id: "gw_dev" },
+      );
+    });
+    expect(queryEl(card, "#mv-house-din-confirm-bar")).toBeNull();
+  });
+
+  it("shows warning tone when DIN stage target exceeds capacity and disables stages offline", async () => {
+    const { hass, push } = makeSubHass(
+      makeHousePayload({
+        configured_unit_count: 1,
+        available_unit_count: 1,
+        gateway_device_id: "gw_dev",
+        max_common_airflow: 100,
+        units: [
+          makeHouseUnit({ key: "slave_2", name: "Living", device_id: "dev_2", available: true }),
+        ],
+        ventilation_concept: makeVentilationConcept({
+          intensive_m3h: 150,
+        }),
+      }),
+    );
+    const card = mountHouse({ show_header: true }, hass);
+    await vi.waitFor(() => {
+      expect(queryEl(card, '.hc-din-stage[data-stage="il"]')).not.toBeNull();
+    });
+
+    const ilBtn = requireButton(card, '.hc-din-stage[data-stage="il"]');
+    ilBtn.click();
+    await card.updateComplete;
+    const confirmBar = requireEl(card, "#mv-house-din-confirm-bar");
+    expect(confirmBar.classList.contains("is-warn")).toBe(true);
+    expect(confirmBar.textContent).toContain("max 100 m³/h");
+
+    // Going offline closes the popout and disables all stage buttons.
+    push(
+      makeHousePayload({
+        gateway_connected: false,
+        configured_unit_count: 1,
+        available_unit_count: 0,
+        units: [
+          makeHouseUnit({ key: "slave_2", name: "Living", device_id: "dev_2", available: false }),
+        ],
+        ventilation_concept: makeVentilationConcept({ intensive_m3h: 150 }),
+      }),
+    );
+    await card.updateComplete;
+    expect(queryEl(card, "#mv-house-din-confirm-bar")).toBeNull();
+    expect(requireButton(card, '.hc-din-stage[data-stage="il"]').disabled).toBe(true);
   });
 });

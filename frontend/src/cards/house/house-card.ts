@@ -86,8 +86,14 @@ import {
   computeHouseIntensiveState,
   computeHouseProgramModeState,
   computeHouseSensorState,
+  type DinStageApplyPlan,
+  type DinStageKey,
+  type DinTargetStage,
   defaultHouseCustomAirflow,
+  dinStageConfirmAction,
+  dinStageKeyFromConfirmAction,
   type HouseCardConfig,
+  type HouseConfirmAction,
   type HouseCrossVentFavorite,
   type HouseCrossVentFavoriteResolution,
   type HouseLabels,
@@ -180,7 +186,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
   private readonly _svgUid: number;
   private readonly _animVis: AnimationVisibilityController;
   private readonly _flowAnim: FlowAnimationController;
-  private readonly _confirm: ConfirmActionController<"all_off" | "intensive_partial">;
+  private readonly _confirm: ConfirmActionController<HouseConfirmAction>;
   private readonly _escape: EscapeController;
   private readonly _outsidePointer: OutsidePointerController;
   private readonly _popoutPosition: PopoutPositionController;
@@ -309,10 +315,26 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     ) {
       this._closeDrawers();
     } else {
-      this._confirm.reconcile(
-        (action) =>
-          action !== "intensive_partial" || computeHouseIntensiveState(payload).state === "partial",
-      );
+      this._confirm.reconcile((action) => {
+        if (action === "intensive_partial") {
+          return computeHouseIntensiveState(payload).state === "partial";
+        }
+        const dinKey = dinStageKeyFromConfirmAction(action);
+        if (dinKey !== null) {
+          const concept = payload.ventilation_concept;
+          if (!concept) return false;
+          const threshold =
+            dinKey === "fl"
+              ? concept.moisture_protection_m3h
+              : dinKey === "rl"
+                ? concept.reduced_m3h
+                : dinKey === "nl"
+                  ? concept.nominal_m3h
+                  : concept.intensive_m3h;
+          return isFiniteNumber(threshold) && threshold > 0;
+        }
+        return true;
+      });
     }
     if (this._visibleAlerts(payload).length <= HOUSE_COLLAPSED_ALERT_LIMIT) {
       this._alertsExpanded = false;
@@ -401,6 +423,12 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     }
     if (this._confirm.is("all_off")) {
       return this.shadowRoot?.querySelector('.mv-confirm-anchor[data-menu="confirm-off"]') ?? null;
+    }
+    const dinStage = dinStageKeyFromConfirmAction(this._confirm.pending);
+    if (dinStage !== null) {
+      return (
+        this.shadowRoot?.querySelector(`.hc-din-stage-anchor[data-stage="${dinStage}"]`) ?? null
+      );
     }
     return (
       this.shadowRoot?.querySelector('.mv-confirm-anchor[data-menu="confirm-intensive"]') ?? null
@@ -673,7 +701,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       return false;
     }
     const gen = ++this._actionGen;
-    const closedConfirm = this._confirm.is("all_off");
+    const closedConfirm = this._confirm.isOpen;
     let closedCustom = false;
     this._busy = true;
     this._busyTargetCount = resolved.targetCount;
@@ -1019,6 +1047,35 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     });
   }
 
+  private _toggleConfirmDinStage(stageKey: DinStageKey): void {
+    if (this._busy) return;
+    this._closeNonConfirmDrawers();
+    this._confirm.open(dinStageConfirmAction(stageKey), {
+      open: ".mv-confirm-cancel",
+      returnPrimary: `.hc-din-stage[data-stage="${stageKey}"]`,
+    });
+  }
+
+  private _applyDinStage(
+    data: HouseOverviewPayload,
+    stage: DinTargetStage,
+    plan: DinStageApplyPlan,
+    house: HouseLabels,
+  ): void {
+    const full = interpolateTemplate(house.din_stage_toast, { stage: stage.label });
+    const partial = interpolateTemplate(house.din_stage_toast_partial, { stage: stage.label });
+    void this._applyHouseAirflow(
+      data,
+      plan.perUnitM3h,
+      plan.perUnitM3h,
+      { full, partial },
+      {
+        closeCustomOnStart: true,
+        restoreFocusSelector: `.hc-din-stage[data-stage="${stage.key}"]`,
+      },
+    );
+  }
+
   private _visibleAlerts(data: HouseOverviewPayload): readonly AlertItemPayload[] {
     if (this._config.show_header !== false && data.gateway_connected === false) {
       return data.alerts.filter((alert) => alert.code !== "gateway_offline");
@@ -1252,9 +1309,15 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
             host: this,
             data: resolvedData,
             allowRoomNav,
+            confirm: this._confirm,
+            controlsDisabled,
+            busy: this._busy,
             lang,
             house,
             common,
+            onSelectDinStage: (stageKey) => this._toggleConfirmDinStage(stageKey),
+            onConfirmDinStage: (stage, plan) =>
+              this._applyDinStage(resolvedData, stage, plan, house),
           })}
         </div>
       </ha-card>

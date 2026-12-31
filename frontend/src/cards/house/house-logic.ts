@@ -175,6 +175,11 @@ export interface HouseFilterSoonInfo {
 }
 
 export type DinStageKey = "fl" | "rl" | "nl" | "il";
+export type DinConfirmAction = `din_${DinStageKey}`;
+export type HouseConfirmAction = "all_off" | "intensive_partial" | DinConfirmAction;
+export type RoomAirChangeBand = "off" | "low" | "reduced" | "nominal" | "high";
+
+export const DIN_STAGE_HEADROOM_FACTOR = 1.05;
 
 export interface DinCoverageSummary {
   readonly basis: "nominal" | "fl" | null;
@@ -189,15 +194,28 @@ export interface DinTargetStage {
   readonly code: "FL" | "RL" | "NL" | "IL";
   readonly level: Exclude<VentilationLevelReached, "below_moisture_protection">;
   readonly label: string;
+  readonly description: string;
   readonly airflowM3h: number;
   readonly formattedAirflow: string;
   readonly isCurrent: boolean;
+  readonly isReached: boolean;
+}
+
+export interface DinStageApplyPlan {
+  readonly perUnitM3h: number;
+  readonly totalM3h: number;
+  readonly targetCount: number;
+  readonly configuredCount: number;
+  readonly partial: boolean;
+  readonly reachesTarget: boolean;
+  readonly capped: boolean;
 }
 
 export interface DinRoomAirChangeItem {
   readonly key: string;
   readonly name: string;
   readonly rate: number;
+  readonly band: RoomAirChangeBand;
   readonly formattedRate: string;
   readonly label: string;
   readonly navigationPath: string;
@@ -210,6 +228,7 @@ export interface DinHouseAirChangeSummary {
 }
 
 const _DEFAULT_HOUSE_AIRFLOW_CAP = 100;
+const _DIN_MIN_OPERATING_AIRFLOW = 10;
 const _HOUSE_FILTER_SOON_DAYS = 30;
 const _MAINTENANCE_VIEW_PATH = "maintenance";
 const _MIN_BALANCE_GAUGE_SCALE = 40;
@@ -1498,9 +1517,110 @@ export function computeDinCoverage(
   };
 }
 
+/** Return the confirm action identifier for a DIN 1946-6 target stage. */
+export function dinStageConfirmAction(key: DinStageKey): DinConfirmAction {
+  return `din_${key}`;
+}
+
+/** Extract the DIN stage key from a confirmation action, or `null` for non-DIN actions. */
+export function dinStageKeyFromConfirmAction(
+  action: HouseConfirmAction | null,
+): DinStageKey | null {
+  switch (action) {
+    case "din_fl":
+      return "fl";
+    case "din_rl":
+      return "rl";
+    case "din_nl":
+      return "nl";
+    case "din_il":
+      return "il";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Plan a balanced per-unit airflow setpoint (`m³/h`) that satisfies a DIN 1946-6
+ * stage target with ~5% headroom, rounded up to whole `m³/h`, floored at the
+ * Meltem minimum operating level (`10 m³/h`), and capped at the house airflow cap.
+ */
+export function planDinStageAirflow(
+  data: Readonly<HouseOverviewPayload>,
+  stageAirflowM3h: number,
+): DinStageApplyPlan | null {
+  const resolved = resolveHouseAirflowTarget(data);
+  if (
+    !resolved ||
+    resolved.targetCount <= 0 ||
+    !isFiniteNumber(stageAirflowM3h) ||
+    stageAirflowM3h <= 0
+  ) {
+    return null;
+  }
+  const cap = resolveHouseAirflowCap(data);
+  const minFlow = Math.min(cap, _DIN_MIN_OPERATING_AIRFLOW);
+  const targetCount = resolved.targetCount;
+  const configuredCount = Math.max(targetCount, _sanitizeCount(data.configured_unit_count));
+  const rawWithHeadroom = Math.ceil((stageAirflowM3h * DIN_STAGE_HEADROOM_FACTOR) / targetCount);
+  const perUnitM3h = Math.min(cap, Math.max(minFlow, rawWithHeadroom));
+  const totalM3h = perUnitM3h * targetCount;
+  return {
+    perUnitM3h,
+    totalM3h,
+    targetCount,
+    configuredCount,
+    partial: targetCount < configuredCount,
+    reachesTarget: totalM3h >= stageAirflowM3h,
+    capped: rawWithHeadroom > cap,
+  };
+}
+
+/** Classify a room air change rate (`h⁻¹`) into a gentle living-room orientation band. */
+export function classifyRoomAirChangeRate(rate: number): RoomAirChangeBand {
+  if (rate <= 0) return "off";
+  if (rate < 0.25) return "low";
+  if (rate < 0.4) return "reduced";
+  if (rate <= 0.8) return "nominal";
+  return "high";
+}
+
+/** Return a non-color-only Material Design Icon for a room air change rate band. */
+export function roomAirChangeBandIcon(band: RoomAirChangeBand): string {
+  switch (band) {
+    case "off":
+      return "mdi:fan-off";
+    case "low":
+      return "mdi:alert-outline";
+    case "reduced":
+      return "mdi:weather-windy";
+    case "nominal":
+      return "mdi:check-circle-outline";
+    case "high":
+      return "mdi:fan-plus";
+  }
+}
+
+/** Return the localized orientation label for a room air change rate band. */
+export function roomAirChangeBandLabel(band: RoomAirChangeBand, labels: HouseLabels): string {
+  switch (band) {
+    case "off":
+      return labels.din_ach_band_off;
+    case "low":
+      return labels.din_ach_band_low;
+    case "reduced":
+      return labels.din_ach_band_reduced;
+    case "nominal":
+      return labels.din_ach_band_nominal;
+    case "high":
+      return labels.din_ach_band_high;
+  }
+}
+
 /**
  * Build the ordered list of configured (non-null) DIN 1946-6 target airflow stages
- * (`FL` / `RL` / `NL` / `IL`), marking the currently reached stage.
+ * (`FL` / `RL` / `NL` / `IL`), marking both cumulatively reached stages and the
+ * highest currently reached stage.
  */
 export function buildDinTargetStages(
   concept: Readonly<VentilationConceptPayload>,
@@ -1513,6 +1633,7 @@ export function buildDinTargetStages(
     readonly code: "FL" | "RL" | "NL" | "IL";
     readonly level: Exclude<VentilationLevelReached, "below_moisture_protection">;
     readonly label: string;
+    readonly description: string;
     readonly value: number | null;
   }> = [
     {
@@ -1520,6 +1641,7 @@ export function buildDinTargetStages(
       code: "FL",
       level: "moisture_protection",
       label: labels.din_target_fl,
+      description: labels.din_target_fl_desc,
       value: concept.moisture_protection_m3h,
     },
     {
@@ -1527,6 +1649,7 @@ export function buildDinTargetStages(
       code: "RL",
       level: "reduced",
       label: labels.din_target_rl,
+      description: labels.din_target_rl_desc,
       value: concept.reduced_m3h,
     },
     {
@@ -1534,6 +1657,7 @@ export function buildDinTargetStages(
       code: "NL",
       level: "nominal",
       label: labels.din_target_nl,
+      description: labels.din_target_nl_desc,
       value: concept.nominal_m3h,
     },
     {
@@ -1541,20 +1665,28 @@ export function buildDinTargetStages(
       code: "IL",
       level: "intensive",
       label: labels.din_target_il,
+      description: labels.din_target_il_desc,
       value: concept.intensive_m3h,
     },
   ];
+  const currentFlow = isFiniteNumber(concept.current_airflow_m3h)
+    ? concept.current_airflow_m3h
+    : null;
   const stages: DinTargetStage[] = [];
   for (const spec of specs) {
     if (!isFiniteNumber(spec.value) || spec.value < 0) continue;
+    const isCurrent = concept.level_reached === spec.level;
+    const isReached = isCurrent || (currentFlow !== null && currentFlow >= spec.value);
     stages.push({
       key: spec.key,
       code: spec.code,
       level: spec.level,
       label: spec.label,
+      description: spec.description,
       airflowM3h: spec.value,
       formattedAirflow: `${_formatCompactDinNumber(spec.value, lang)}\u00a0${common.m3h_unit}`,
-      isCurrent: concept.level_reached === spec.level,
+      isCurrent,
+      isReached,
     });
   }
   return stages;
@@ -1607,6 +1739,7 @@ export function collectRoomAirChangeRates(
       key: unit.key,
       name: unit.name,
       rate: unit.air_change_rate,
+      band: classifyRoomAirChangeRate(unit.air_change_rate),
       formattedRate,
       label: `${unit.name}: ${formattedRate}`,
       navigationPath: unit.navigation_path,

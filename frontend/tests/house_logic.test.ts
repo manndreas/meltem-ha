@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   areMissingTotalsInitializingOnly,
   buildDinTargetStages,
+  classifyRoomAirChangeRate,
   collectIntensiveTargets,
   collectPresetModeTargets,
   collectProgramModeTargets,
@@ -42,10 +43,13 @@ import {
   houseProgramModeLabel,
   isHouseInitializingCalmly,
   loadHouseCrossVentFavorites,
+  planDinStageAirflow,
   resolveDinEntityId,
   resolveHouseAirflowCap,
   resolveHouseAirflowTarget,
   resolveHouseCrossVentFavorite,
+  roomAirChangeBandIcon,
+  roomAirChangeBandLabel,
   sortHouseAlerts,
 } from "../src/cards/house/house-logic.ts";
 import {
@@ -1768,12 +1772,13 @@ describe("house-logic pure helpers", () => {
 
   it("builds DIN 1946-6 target stages, source labels, under-ventilation banners, room ACH items, and entity IDs", () => {
     const stagesEn = buildDinTargetStages(makeVentilationConcept(), enHouse, enCommon, "en");
-    expect(stagesEn.map((s) => [s.code, s.formattedAirflow, s.isCurrent])).toEqual([
-      ["FL", "36.1\u00a0m³/h", false],
-      ["RL", "84.1\u00a0m³/h", true],
-      ["NL", "120.2\u00a0m³/h", false],
-      ["IL", "156.3\u00a0m³/h", false],
+    expect(stagesEn.map((s) => [s.code, s.formattedAirflow, s.isReached, s.isCurrent])).toEqual([
+      ["FL", "36.1\u00a0m³/h", true, false],
+      ["RL", "84.1\u00a0m³/h", true, true],
+      ["NL", "120.2\u00a0m³/h", false, false],
+      ["IL", "156.3\u00a0m³/h", false, false],
     ]);
+    expect(stagesEn.every((s) => s.description.length > 10)).toBe(true);
 
     const stagesPartialDe = buildDinTargetStages(
       makeVentilationConcept({
@@ -1781,15 +1786,18 @@ describe("house-logic pure helpers", () => {
         reduced_m3h: null,
         nominal_m3h: 120.4,
         intensive_m3h: -5,
+        current_airflow_m3h: 20,
         level_reached: "below_moisture_protection",
       }),
       deHouse,
       deCommon,
       "de",
     );
-    expect(stagesPartialDe.map((s) => [s.code, s.formattedAirflow, s.isCurrent])).toEqual([
-      ["FL", "40\u00a0m³/h", false],
-      ["NL", "120,4\u00a0m³/h", false],
+    expect(
+      stagesPartialDe.map((s) => [s.code, s.formattedAirflow, s.isReached, s.isCurrent]),
+    ).toEqual([
+      ["FL", "40\u00a0m³/h", false, false],
+      ["NL", "120,4\u00a0m³/h", false, false],
     ]);
 
     expect(formatDinSourceLabel(makeVentilationConcept(), enHouse, "en")).toBe(
@@ -1892,6 +1900,7 @@ describe("house-logic pure helpers", () => {
         key: "slave_2",
         name: "Living",
         rate: 0.45,
+        band: "nominal",
         formattedRate: "0.45\u00a0h⁻¹",
         label: "Living: 0.45\u00a0h⁻¹",
         navigationPath: "room-slave_2",
@@ -1901,6 +1910,7 @@ describe("house-logic pure helpers", () => {
         key: "slave_4",
         name: "Bath",
         rate: 0,
+        band: "off",
         formattedRate: "0.00\u00a0h⁻¹",
         label: "Bath: 0.00\u00a0h⁻¹",
         navigationPath: "room-slave_4",
@@ -1908,6 +1918,62 @@ describe("house-logic pure helpers", () => {
       },
     ]);
     expect(collectRoomAirChangeRates([achUnits[0]], "de")[0].label).toBe("Living: 0,45\u00a0h⁻¹");
+
+    expect(classifyRoomAirChangeRate(0)).toBe("off");
+    expect(classifyRoomAirChangeRate(0.18)).toBe("low");
+    expect(classifyRoomAirChangeRate(0.33)).toBe("reduced");
+    expect(classifyRoomAirChangeRate(0.5)).toBe("nominal");
+    expect(classifyRoomAirChangeRate(0.8)).toBe("nominal");
+    expect(classifyRoomAirChangeRate(1.0)).toBe("high");
+    expect(roomAirChangeBandIcon("off")).toBe("mdi:fan-off");
+    expect(roomAirChangeBandIcon("low")).toBe("mdi:alert-outline");
+    expect(roomAirChangeBandIcon("reduced")).toBe("mdi:weather-windy");
+    expect(roomAirChangeBandIcon("nominal")).toBe("mdi:check-circle-outline");
+    expect(roomAirChangeBandIcon("high")).toBe("mdi:fan-plus");
+    expect(roomAirChangeBandLabel("nominal", deHouse)).toContain("Zielbereich");
+    expect(roomAirChangeBandLabel("high", enHouse)).toContain("Elevated");
+
+    const sixUnitHouse = makeHousePayload({
+      configured_unit_count: 6,
+      available_unit_count: 6,
+      max_common_airflow: 100,
+      units: Array.from({ length: 6 }, (_, i) =>
+        makeHouseUnit({
+          key: `slave_${i + 2}`,
+          name: `Room ${i + 1}`,
+          device_id: `dev_${i + 2}`,
+          available: true,
+        }),
+      ),
+    });
+    expect(planDinStageAirflow(sixUnitHouse, 39.8)).toEqual({
+      perUnitM3h: 10,
+      totalM3h: 60,
+      targetCount: 6,
+      configuredCount: 6,
+      partial: false,
+      reachesTarget: true,
+      capped: false,
+    });
+    expect(planDinStageAirflow(sixUnitHouse, 132.8)).toEqual({
+      perUnitM3h: 24,
+      totalM3h: 144,
+      targetCount: 6,
+      configuredCount: 6,
+      partial: false,
+      reachesTarget: true,
+      capped: false,
+    });
+    expect(planDinStageAirflow(sixUnitHouse, 700)).toEqual({
+      perUnitM3h: 100,
+      totalM3h: 600,
+      targetCount: 6,
+      configuredCount: 6,
+      partial: false,
+      reachesTarget: false,
+      capped: true,
+    });
+    expect(planDinStageAirflow(makeHousePayload({ gateway_connected: false }), 100)).toBeNull();
 
     expect(resolveDinEntityId(makeVentilationConcept())).toBe(
       "sensor.meltem_gateway_din_ventilation_coverage",

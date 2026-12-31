@@ -523,7 +523,7 @@ describe("Meltem house control card in real Chromium", () => {
       "Light positive balance fill contrast",
     ).toBeGreaterThanOrEqual(3.0);
 
-    // Active Intensive stays warm orange with >= 3.0:1 contrast and deepens its warm tonal tint on hover.
+    // Active Intensive stays deep orange (#e64a19 accent) with >= 3.0:1 contrast and deepens its warm tonal tint on hover.
     const intensiveBtn = requireEl<HTMLButtonElement>(
       card.shadowRoot,
       ".mv-preset-intensive.is-active",
@@ -531,8 +531,9 @@ describe("Meltem house control card in real Chromium", () => {
     const intensiveBg = resolvedBg(intensiveBtn, cardBg);
     const intensiveRgb = resolvedFg(requireEl(intensiveBtn, "ha-icon"), intensiveBg);
     expect(intensiveRgb[0], "intensive icon red").toBeGreaterThan(170);
-    expect(intensiveRgb[1], "intensive icon green").toBeGreaterThan(70);
-    expect(intensiveRgb[2], "intensive icon blue").toBeLessThan(30);
+    expect(intensiveRgb[1], "intensive icon green").toBeGreaterThan(50);
+    expect(intensiveRgb[1], "intensive icon green ceiling").toBeLessThan(110);
+    expect(intensiveRgb[2], "intensive icon blue").toBeLessThan(40);
     expect(
       contrastRatio(intensiveRgb, intensiveBg),
       "Light intensive icon contrast",

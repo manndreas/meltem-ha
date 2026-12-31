@@ -31,6 +31,7 @@ import {
   computeHouseWriteStatus,
   HOUSE_PROGRAM_MODES,
   HOUSE_QUICK_PRESETS,
+  type HouseConfirmAction,
   type HouseCrossVentFavorite,
   type HouseCrossVentFavoriteResolution,
   type HouseLabels,
@@ -102,7 +103,7 @@ export function renderHouseActions(opts: {
   readonly customPanel: TemplateResult | typeof nothing;
   readonly allOffConfirmPanel: TemplateResult | typeof nothing;
   readonly intensiveConfirmPanel: TemplateResult | typeof nothing;
-  readonly confirm: ConfirmActionController<"all_off" | "intensive_partial">;
+  readonly confirm: ConfirmActionController<HouseConfirmAction>;
   readonly house: HouseLabels;
   readonly common: CommonLabels;
   readonly controlsDisabled: boolean;
@@ -745,7 +746,7 @@ export function renderHouseCustomPanel(opts: {
 
 export function renderHouseAllOffConfirm(opts: {
   readonly data: HouseOverviewPayload;
-  readonly confirm: ConfirmActionController<"all_off" | "intensive_partial">;
+  readonly confirm: ConfirmActionController<HouseConfirmAction>;
   readonly house: HouseLabels;
   readonly common: CommonLabels;
   readonly controlsDisabled: boolean;
@@ -795,7 +796,7 @@ export function renderHouseAllOffConfirm(opts: {
 
 export function renderHouseIntensiveConfirm(opts: {
   readonly data: HouseOverviewPayload;
-  readonly confirm: ConfirmActionController<"all_off" | "intensive_partial">;
+  readonly confirm: ConfirmActionController<HouseConfirmAction>;
   readonly house: HouseLabels;
   readonly common: CommonLabels;
   readonly baseDisabled: boolean;
