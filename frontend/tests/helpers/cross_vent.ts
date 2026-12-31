@@ -15,7 +15,7 @@ import {
   type SubHassOptions,
 } from "./hass.ts";
 
-export type MountedCrossVentCard = MountedCardWithHass<MeltemCrossVentilationCard>;
+type MountedCrossVentCard = MountedCardWithHass<MeltemCrossVentilationCard>;
 
 export function queryRequired<T extends Element = HTMLElement>(
   host: { shadowRoot: ShadowRoot | null },

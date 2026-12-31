@@ -52,8 +52,7 @@ export const TEST_NOW_MS = Date.parse(TEST_NOW_ISO);
 const TEST_RECENT_ISO = "2026-12-22T19:59:50Z";
 
 /** Supported Meltem unit profile keys matching `const.PROFILE_METADATA`. */
-export type UnitProfileKind =
-  "s_plain" | "s_f" | "s_fc" | "ii_plain" | "ii_f" | "ii_fc" | "ii_fc_voc";
+type UnitProfileKind = "s_plain" | "s_f" | "s_fc" | "ii_plain" | "ii_f" | "ii_fc" | "ii_fc_voc";
 
 function roomNavPath(unitKey: string): string {
   return `room-${unitKey.replaceAll("_", "-")}`;
