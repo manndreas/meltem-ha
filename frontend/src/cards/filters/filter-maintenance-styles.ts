@@ -229,7 +229,8 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
   }
 
   .fm-meta-items {
-    display: inline-flex;
+    display: flex;
+    flex: 1 1 auto;
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 6px;
@@ -261,7 +262,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     min-height: 24px;
-    max-width: 100%;
+    max-width: calc(100% + 6px);
     padding: 2px 3px;
     margin-inline: -3px;
     border: none;
@@ -500,19 +501,22 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
   .fm-guide-wrap {
     border-block-start: 1px solid var(--mv-divider);
     margin-block-start: 14px;
-    padding-block-start: 12px;
+    padding-block-start: 8px;
   }
 
   .fm-guide-disclosure {
-    border-radius: var(--mv-radius-m);
-    background: var(--mv-surface-tonal);
-    overflow: clip;
+    border-radius: 0;
+    background: transparent;
   }
 
   .fm-guide-disclosure::details-content {
     interpolate-size: allow-keywords;
     overflow: clip;
     contain: layout;
+  }
+
+  .fm-guide-disclosure[open]::details-content {
+    overflow: visible;
   }
 
   .fm-guide-disclosure:not([open])::details-content {
@@ -526,7 +530,9 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     justify-content: space-between;
     gap: 8px;
     min-height: 36px;
-    padding: 9px 12px;
+    padding: 6px 6px;
+    margin-inline: -6px;
+    border-radius: var(--mv-radius-s);
     color: var(--primary-text-color);
     font-size: var(--mv-font-s);
     font-weight: 600;
@@ -541,7 +547,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
   }
 
   .fm-guide-summary:hover {
-    background: var(--mv-surface-tonal-hover);
+    background: var(--mv-state-hover);
   }
 
   .fm-guide-summary:focus-visible {
@@ -590,8 +596,8 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     display: flex;
     flex-direction: column;
     gap: 10px;
-    padding: 10px 12px 12px;
-    border-block-start: 1px solid var(--mv-divider);
+    padding: 8px 0 4px;
+    border-block-start: none;
   }
 
   .fm-guide-topbar {
@@ -660,9 +666,9 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 4px 10px;
-    padding: 6px 9px;
-    border-radius: var(--mv-radius-s);
-    background: var(--mv-surface-card);
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
     font-size: var(--mv-font-xs);
     line-height: var(--mv-lh-tight);
   }
@@ -709,18 +715,23 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 0;
+    border-block: 1px solid var(--mv-divider);
   }
 
   .fm-ref-filter-item {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding: 8px 10px;
-    border-radius: var(--mv-radius-s);
-    background: var(--mv-surface-card);
+    padding: 9px 0;
+    border-radius: 0;
+    background: transparent;
     font-size: var(--mv-font-xs);
     line-height: var(--mv-lh-normal);
+  }
+
+  .fm-ref-filter-item + .fm-ref-filter-item {
+    border-block-start: 1px solid var(--mv-divider);
   }
 
   .fm-ref-filter-head {
@@ -820,14 +831,15 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
   }
 
   .fm-ref-filter-sub {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 4px 8px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 4px 12px;
     color: var(--mv-subtle-muted);
   }
 
   .fm-ref-filter-detail {
+    min-width: 0;
     overflow-wrap: anywhere;
   }
 
@@ -835,6 +847,7 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    justify-self: end;
     padding: 1px 7px;
     border-radius: var(--mv-radius-pill);
     background: var(--mv-surface-tonal);
@@ -893,6 +906,16 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     }
   }
 
+  @container mv-filter-card (max-width: 380px) {
+    .fm-ref-filter-sub {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .fm-disc-badge {
+      justify-self: start;
+    }
+  }
+
   @media (prefers-reduced-motion: no-preference) {
     .fm-guide-summary-start::before {
       transition: rotate var(--mv-dur-normal) var(--mv-ease-standard);
@@ -931,11 +954,14 @@ export const FILTER_MAINTENANCE_CARD_STYLES = css`
     .fm-check-strip,
     .fm-history-panel,
     .fm-history-item,
-    .fm-guide-disclosure,
-    .fm-guide-kit-bar,
-    .fm-ref-filter-item,
     .fm-disc-badge {
       border: 1px solid CanvasText;
+    }
+
+    .fm-guide-wrap,
+    .fm-ref-filter-list,
+    .fm-ref-filter-item + .fm-ref-filter-item {
+      border-color: CanvasText;
     }
 
     .fm-bar-fill {

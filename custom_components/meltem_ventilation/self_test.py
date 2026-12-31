@@ -89,7 +89,7 @@ SELF_TEST_PASS_TOLERANCE_M3H: Final = 5
 SELF_TEST_WARN_TOLERANCE_M3H: Final = 12
 SELF_TEST_INITIAL_SETTLE_SECONDS: Final = 5.0
 SELF_TEST_POLL_INTERVAL_SECONDS: Final = 5.0
-SELF_TEST_STEP_TIMEOUT_SECONDS: Final = 30.0
+SELF_TEST_STEP_TIMEOUT_SECONDS: Final = 45.0
 SELF_TEST_RESTORE_TIMEOUT_SECONDS: Final = 15.0
 
 _RESTORABLE_PRESET_MODES: Final[frozenset[str]] = frozenset({"low", "medium", "high"})
@@ -730,6 +730,7 @@ class SelfTestRunner:
         target: int,
         step_start: float,
     ) -> tuple[SelfTestStepResult, SelfTestAbortReason | None]:
+        write_retried = False
         while True:
             try:
                 refreshed = await self._coordinator.async_refresh_room_for_self_test(room.key)
@@ -807,7 +808,8 @@ class SelfTestRunner:
                     None,
                 )
 
-            remaining = self._step_timeout_seconds - self._elapsed(step_start)
+            elapsed = self._elapsed(step_start)
+            remaining = self._step_timeout_seconds - elapsed
             if remaining <= 0:
                 return (
                     _make_step_result(
@@ -815,12 +817,46 @@ class SelfTestRunner:
                         target,
                         supply,
                         extract,
-                        self._elapsed(step_start),
+                        elapsed,
                         verdict,
                         detail,
                     ),
                     None,
                 )
+
+            if (
+                not write_retried
+                and verdict == "fail"
+                and elapsed >= self._step_timeout_seconds / 2
+            ):
+                # Recover from a single lost 868 MHz RF command frame without
+                # masking genuine motor/damper failures.
+                write_retried = True
+                _LOGGER.debug(
+                    "Meltem self-test step %s (%d m³/h) on %s still at %s/%s after %.1fs; "
+                    "resending target",
+                    step_key,
+                    target,
+                    room.key,
+                    supply,
+                    extract,
+                    elapsed,
+                )
+                try:
+                    await self._coordinator.async_set_airflow(room.key, target, target)
+                except HomeAssistantError, MeltemModbusError:
+                    return (
+                        _make_step_result(
+                            step_key,
+                            target,
+                            supply,
+                            extract,
+                            self._elapsed(step_start),
+                            "fail",
+                            "write_failed",
+                        ),
+                        "write_failed",
+                    )
 
             if await self._wait_or_cancel(min(self._poll_interval_seconds, remaining)):
                 return (

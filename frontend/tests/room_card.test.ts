@@ -1304,4 +1304,63 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     await card.updateComplete;
     expect(queryRequired(card, ".mv-alert-row").textContent).toContain("Gateway offline");
   });
+
+  it("pairs airflow hero label with right-aligned readout inside the airflow block", async () => {
+    const { card, push } = await mountSubscribedRoomCard(
+      {
+        supply_level: 30,
+        extract_level: 30,
+        supply_measured: 30,
+        extract_measured: 30,
+      },
+      { unit: "slave_2", layout: "full", show_header: true },
+    );
+    const block = queryRequired(card, ".mv-airflow-block");
+    expect(block.querySelector(".mv-hero-row")).not.toBeNull();
+    expect(block.querySelector(".mv-slider-section")).not.toBeNull();
+    expect(queryRequired(card, ".mv-hero-label").textContent?.trim()).toBe("Airflow · Balanced");
+    expect(queryRequired(card, ".mv-hero-value").textContent?.trim()).toBe("30");
+
+    // Stopped unit shows plain "Airflow" label without "Balanced".
+    push(
+      makeRoomPayload({
+        supply_level: 0,
+        extract_level: 0,
+        supply_measured: 0,
+        extract_measured: 0,
+        operation_mode: "off",
+      }),
+    );
+    await card.updateComplete;
+    expect(queryRequired(card, ".mv-hero-label").textContent?.trim()).toBe("Airflow");
+
+    // Linked-but-unbalanced unit shows plain "Airflow" (never "Balanced") alongside split readout.
+    push(
+      makeRoomPayload({
+        airflow_linked: true,
+        supply_level: 70,
+        extract_level: 40,
+        supply_measured: 70,
+        extract_measured: 40,
+        operation_mode: "unbalanced",
+      }),
+    );
+    await card.updateComplete;
+    expect(queryRequired(card, ".mv-hero-label").textContent?.trim()).toBe("Airflow");
+
+    // True split unbalanced mode replaces the quiet label with the balance chip.
+    push(
+      makeRoomPayload({
+        airflow_linked: false,
+        supply_level: 70,
+        extract_level: 40,
+        supply_measured: 70,
+        extract_measured: 40,
+        operation_mode: "unbalanced",
+      }),
+    );
+    await card.updateComplete;
+    expect(shadowOf(card).querySelector(".mv-hero-label")).toBeNull();
+    expect(shadowOf(card).querySelector(".mv-balance-chip")).not.toBeNull();
+  });
 });
