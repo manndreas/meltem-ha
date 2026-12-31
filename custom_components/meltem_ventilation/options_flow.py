@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import probatio as vol
@@ -12,6 +14,7 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     ConfigSubentry,
 )
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.selector import (
     BooleanSelector,
     EntitySelector,
@@ -67,8 +70,15 @@ from .flow_helpers import (
 from .frontend.panel import async_sync_sidebar_dashboard
 from .gateway_connection import gateway_connection_from_data
 from .modbus_helpers import MeltemModbusError
-from .models import UnitProbeResult
-from .units import loaded_coordinator, unit_data, unit_rooms, unit_subentries, unit_subentry
+from .models import RoomConfig, UnitProbeResult
+from .units import (
+    loaded_coordinator,
+    resolve_unit_display_name,
+    unit_data,
+    unit_rooms,
+    unit_subentries,
+    unit_subentry,
+)
 from .ventilation_concept import (
     CONF_DIN_INSULATION_LEVEL,
     CONF_LIVING_AREA_M2,
@@ -151,6 +161,33 @@ def _optional_suggested(key: str, suggested_value: object | None) -> vol.Optiona
     if suggested_value is None:
         return vol.Optional(key)
     return vol.Optional(key, description={"suggested_value": suggested_value})
+
+
+def _room_physics_display_names(
+    hass: HomeAssistant,
+    entry_id: str,
+    rooms_sorted: Sequence[tuple[int, Mapping[str, Any]]],
+) -> dict[int, str]:
+    """Return unique, area-aware display labels for each unit in ``room_physics``."""
+
+    room_configs = [
+        RoomConfig(
+            key=str(room[CONF_UNIT_KEY]),
+            name=str(room.get("name") or f"Unit {slave}"),
+            profile=str(room.get(CONF_PROFILE) or ""),
+            slave=slave,
+        )
+        for slave, room in rooms_sorted
+    ]
+    raw_names = {
+        cfg.slave: resolve_unit_display_name(hass, entry_id, room_configs, cfg)
+        for cfg in room_configs
+    }
+    counts = Counter(label.casefold() for label in raw_names.values())
+    return {
+        slave: f"{label} (#{slave})" if counts[label.casefold()] > 1 else label
+        for slave, label in raw_names.items()
+    }
 
 
 class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
@@ -402,10 +439,10 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
             return self.async_create_entry(title="", data=options)
 
         concept = VentilationConceptConfig.from_options(self.config_entry.options)
-        names_by_slave = device_names_by_slave(
+        display_names = _room_physics_display_names(
             self.hass,
             self.config_entry.entry_id,
-            (room for _, room in rooms_sorted),
+            rooms_sorted,
         )
         schema_fields: dict[Any, Any] = {
             _optional_suggested(
@@ -416,8 +453,7 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
         placeholders: dict[str, str] = {}
         for slave, room in rooms_sorted:
             room_key = str(room[CONF_UNIT_KEY])
-            display_name = names_by_slave.get(slave) or str(room.get("name") or f"Unit {slave}")
-            placeholders[f"slave_{slave}_name"] = display_name
+            placeholders[f"slave_{slave}_name"] = display_names[slave]
             schema_fields[
                 _optional_suggested(f"volume_slave_{slave}", concept.room_volume(room_key))
             ] = _ROOM_VOLUME_SELECTOR

@@ -84,6 +84,7 @@ from .modbus_helpers import (
     resolve_preferred_port_path,
 )
 from .models import UnitProbeResult
+from .units import device_area_name
 from .ventilation_concept import DIN_INSULATION_LEVELS
 
 if TYPE_CHECKING:
@@ -559,20 +560,45 @@ def stored_unit_probe(room: Mapping[str, Any]) -> UnitProbeResult:
 def device_names_by_slave(
     hass: HomeAssistant, config_entry_id: str, rooms: Iterable[Mapping[str, Any]]
 ) -> dict[int, str]:
-    """Map unit addresses to the device names the user set in Home Assistant.
+    """Map unit addresses to user-visible device/area names from Home Assistant registries.
 
-    Naming belongs to the device registry, so the stored room name is only ever
-    the initial value and is not shown here.
+    Naming belongs to the device and area registries, so auto-generated model
+    names are omitted unless an area or custom user name is set.
     """
 
     registry = dr.async_get(hass)
-    names: dict[int, str] = {}
+    entries: list[tuple[int, str | None, str | None, str | None]] = []
     for room in rooms:
         device = registry.async_get_device_by_identifier(
             room_identifier(str(room[CONF_UNIT_KEY])), config_entry_id
         )
-        if device is not None and (user_name := opt_str(device.name_by_user)) is not None:
-            names[int(room[CONF_SLAVE])] = user_name
+        if device is None:
+            continue
+        user_name = opt_str(device.name_by_user)
+        area_name = device_area_name(hass, device)
+        if user_name is not None or area_name is not None:
+            entries.append((int(room[CONF_SLAVE]), user_name, area_name, device.area_id))
+
+    user_name_counts = Counter(
+        user_name.casefold() for _, user_name, _, _ in entries if user_name is not None
+    )
+    area_id_counts = Counter(area_id for _, _, _, area_id in entries if area_id is not None)
+
+    names: dict[int, str] = {}
+    for slave, user_name, area_name, area_id in entries:
+        if user_name is None:
+            assert area_name is not None
+            names[slave] = area_name
+        elif area_name is None or area_name.casefold() in user_name.casefold():
+            names[slave] = user_name
+        elif (
+            user_name_counts[user_name.casefold()] > 1
+            and area_id is not None
+            and area_id_counts[area_id] == 1
+        ):
+            names[slave] = area_name
+        else:
+            names[slave] = f"{area_name} · {user_name}"
     return names
 
 

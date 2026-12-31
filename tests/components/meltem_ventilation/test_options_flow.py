@@ -16,6 +16,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -1592,6 +1593,83 @@ class TestOptionsFlow:
         assert CONF_ROOM_VOLUMES not in entry.options
         assert CONF_SURFACE_TEMPERATURE_ENTITIES not in entry.options
         assert entry.options[CONF_LIVING_AREA_M2] == 95.0
+
+    async def test_room_physics_uses_ha_areas_and_disambiguates_duplicate_names(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        # Scenario 1: All units named identically ("Lüftung") in distinct HA areas -> show area names.
+        hass.config_entries.async_add_subentry(
+            entry,
+            unit_subentry({"key": "unit_2", "name": "Lüftung", "slave": 3, "profile": "ii_plain"}),
+        )
+        hass.config_entries.async_add_subentry(
+            entry,
+            unit_subentry({"key": "unit_3", "name": "Lüftung", "slave": 4, "profile": "ii_f"}),
+        )
+        area_reg = ar.async_get(hass)
+        living = area_reg.async_create("Wohnzimmer")
+        bath = area_reg.async_create("Badezimmer")
+        dev_reg = dr.async_get(hass)
+        dev_2 = dev_reg.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, "unit_1")},
+            name="M-WRG-II",
+        )
+        dev_3 = dev_reg.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, "unit_2")},
+            name="M-WRG-II",
+        )
+        dev_4 = dev_reg.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, "unit_3")},
+            name="M-WRG-II",
+        )
+        dev_reg.async_update_device(dev_2.id, name_by_user="Lüftung", area_id=living.id)
+        dev_reg.async_update_device(dev_3.id, name_by_user="Lüftung", area_id=bath.id)
+        dev_reg.async_update_device(dev_4.id, name_by_user="Lüftung", area_id=None)
+
+        submenu = await _async_open_option(hass, entry, "building_physics")
+        form = await _async_configure(hass, submenu["flow_id"], {"next_step_id": "room_physics"})
+        assert _flow_placeholders(form) == {
+            "slave_2_name": "Wohnzimmer",
+            "slave_3_name": "Badezimmer",
+            "slave_4_name": "Lüftung",
+        }
+
+        # Scenario 2: Duplicate names in the same area AND unassigned duplicates -> append (#slave).
+        dev_reg.async_update_device(dev_3.id, area_id=living.id)
+        submenu_2 = await _async_open_option(hass, entry, "building_physics")
+        form_2 = await _async_configure(
+            hass, submenu_2["flow_id"], {"next_step_id": "room_physics"}
+        )
+        assert _flow_placeholders(form_2) == {
+            "slave_2_name": "Wohnzimmer · Lüftung (#2)",
+            "slave_3_name": "Wohnzimmer · Lüftung (#3)",
+            "slave_4_name": "Lüftung",
+        }
+
+        # Also verify device_names_by_slave resolves area-only & area+custom names cleanly.
+        from custom_components.meltem_ventilation.flow_helpers import device_names_by_slave
+        from custom_components.meltem_ventilation.units import unit_rooms
+
+        rooms_map = unit_rooms(entry)
+        dev_reg.async_update_device(dev_2.id, name_by_user=None, area_id=living.id)
+        dev_reg.async_update_device(dev_3.id, name_by_user="Nord", area_id=living.id)
+        dev_reg.async_update_device(dev_4.id, name_by_user="Lüftung", area_id=bath.id)
+        assert device_names_by_slave(hass, entry.entry_id, rooms_map.values()) == {
+            2: "Wohnzimmer",
+            3: "Wohnzimmer · Nord",
+            4: "Badezimmer · Lüftung",
+        }
+        # Shared generic name across distinct areas collapses cleanly to area names.
+        dev_reg.async_update_device(dev_2.id, name_by_user="Lüftung", area_id=living.id)
+        dev_reg.async_update_device(dev_3.id, name_by_user="Lüftung", area_id=None)
+        assert device_names_by_slave(hass, entry.entry_id, rooms_map.values()) == {
+            2: "Wohnzimmer",
+            3: "Lüftung",
+            4: "Badezimmer",
+        }
 
     # ------------------------------------------------------------------
     # Maintenance settings: filter inspection reminders & seasonal hints
