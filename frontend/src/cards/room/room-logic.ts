@@ -17,6 +17,7 @@ import type {
 } from "../../generated/ws_types.ts";
 import { fanPlaybackRate } from "../../shared/flow_motion.ts";
 import {
+  finiteNumber,
   formatAirflow,
   formatDashSep,
   formatDecimal,
@@ -30,6 +31,7 @@ import {
   co2ChipTone,
   computeWriteStatusBadge,
   formatDehumTooltip,
+  interpolateTemplate,
   isAutomatedOperationMode,
   isTerminalWriteIssue,
   type WriteStatusBadge,
@@ -43,7 +45,6 @@ export interface ModeBadgeInfo {
 
 export interface RoomFanVisual {
   readonly icon: string;
-  readonly spinDurationS: number | null;
   readonly playbackRate: number;
 }
 
@@ -124,17 +125,13 @@ const _LAST_AIRFLOW_STORAGE_PREFIX = "meltem_room_last_airflow:";
 const _MEASURED_MISMATCH_MIN_DELTA = 2;
 const _FILTER_WARN_DAYS = 30;
 
-function _finiteNumber(value: number | null | undefined): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
 function _finiteNonNegative(value: number | null | undefined): number | null {
-  const finite = _finiteNumber(value);
+  const finite = finiteNumber(value);
   return finite !== null && finite >= 0 ? finite : null;
 }
 
 function _finiteRoundedNonNegative(value: number | null | undefined): number | null {
-  const finite = _finiteNumber(value);
+  const finite = finiteNumber(value);
   return finite !== null ? Math.max(0, Math.round(finite)) : null;
 }
 
@@ -242,8 +239,8 @@ export function resolveSplitMode(
  * when the coordinator has not yet received fresh airflow readings (`null`).
  */
 export function effectiveTargetPair(data: RoomOverviewPayload): EffectiveTargetPair {
-  const rawSupply = _finiteNumber(data.supply_level) ?? _finiteNumber(data.supply_measured);
-  const rawExtract = _finiteNumber(data.extract_level) ?? _finiteNumber(data.extract_measured);
+  const rawSupply = finiteNumber(data.supply_level) ?? finiteNumber(data.supply_measured);
+  const rawExtract = finiteNumber(data.extract_level) ?? finiteNumber(data.extract_measured);
   const supply = rawSupply !== null ? clampAirflow(rawSupply, data.max_airflow) : null;
   const extract = rawExtract !== null ? clampAirflow(rawExtract, data.max_airflow) : null;
   return { supply, extract, known: supply !== null && extract !== null };
@@ -251,8 +248,8 @@ export function effectiveTargetPair(data: RoomOverviewPayload): EffectiveTargetP
 
 /** Compute the single average measured airflow across supply/extract when available. */
 export function averageMeasuredAirflow(data: RoomOverviewPayload): number | null {
-  const supply = _finiteNumber(data.supply_measured);
-  const extract = _finiteNumber(data.extract_measured);
+  const supply = finiteNumber(data.supply_measured);
+  const extract = finiteNumber(data.extract_measured);
   if (supply !== null && extract !== null) {
     return Math.max(0, Math.round((supply + extract) / 2));
   }
@@ -262,8 +259,8 @@ export function averageMeasuredAirflow(data: RoomOverviewPayload): number | null
 
 /** Compute the slider position for the coupled slider even during one-sided operation (e.g. 0/50 -> 25). */
 export function coupledSliderValue(target: EffectiveTargetPair): number {
-  const supply = _finiteNumber(target.supply);
-  const extract = _finiteNumber(target.extract);
+  const supply = finiteNumber(target.supply);
+  const extract = finiteNumber(target.extract);
   if (supply !== null && extract !== null) {
     return Math.max(0, Math.round((supply + extract) / 2));
   }
@@ -431,28 +428,7 @@ export function effectiveFanAirflow(
 }
 
 /**
- * Quantize live airflow into 5 calm rotation durations (seconds per revolution)
- * so CSS animations never churn on small telemetry fluctuations, or `null` when stopped.
- */
-export function fanSpinDurationSeconds(
-  flow: number | null | undefined,
-  maxAirflow: number,
-): number | null {
-  if (flow === null || flow === undefined || !Number.isFinite(flow) || flow <= 0) {
-    return null;
-  }
-  const cap = Number.isFinite(maxAirflow) && maxAirflow > 0 ? maxAirflow : 100;
-  const ratio = Math.min(1, flow / cap);
-  if (ratio <= 0.2) return 6.0;
-  if (ratio <= 0.4) return 4.4;
-  if (ratio <= 0.65) return 3.2;
-  if (ratio <= 0.85) return 2.3;
-  return 1.6;
-}
-
-/**
- * Compute the room card fan icon, quantized spin duration, and continuous WAAPI
- * playback rate.
+ * Compute the room card fan icon and continuous WAAPI playback rate.
  *
  * Uses the symmetric `mdi:fan` rotor whenever air is actively moving across any
  * normal or sensor-controlled mode (while the mode pill conveys mode identity),
@@ -464,38 +440,32 @@ export function computeRoomFanVisual(
   layout: RoomCardLayout = "full",
 ): RoomFanVisual {
   if (isRoomInitializing(data)) {
-    return { icon: "mdi:progress-clock", spinDurationS: null, playbackRate: 0 };
+    return { icon: "mdi:progress-clock", playbackRate: 0 };
   }
   if (_isQuietGatewayOffline(data, layout)) {
-    return { icon: "mdi:lan-disconnect", spinDurationS: null, playbackRate: 0 };
+    return { icon: "mdi:lan-disconnect", playbackRate: 0 };
   }
   if (_hasRoomErrorState(data)) {
-    return { icon: "mdi:fan-alert", spinDurationS: null, playbackRate: 0 };
+    return { icon: "mdi:fan-alert", playbackRate: 0 };
   }
   if (data.frost_protection_active === true) {
-    return { icon: "mdi:snowflake-alert", spinDurationS: null, playbackRate: 0 };
+    return { icon: "mdi:snowflake-alert", playbackRate: 0 };
   }
   if (isRoomStopped(data)) {
-    return { icon: "mdi:fan-off", spinDurationS: null, playbackRate: 0 };
+    return { icon: "mdi:fan-off", playbackRate: 0 };
   }
   const flow = effectiveFanAirflow(data, hasCommittedTarget);
-  const spinDurationS = fanSpinDurationSeconds(flow, data.max_airflow);
   const playbackRate = fanPlaybackRate(flow, data.max_airflow);
-  if (spinDurationS !== null && playbackRate > 0) {
-    return { icon: "mdi:fan", spinDurationS, playbackRate };
+  if (playbackRate > 0) {
+    return { icon: "mdi:fan", playbackRate };
   }
   if (data.intensive_active) {
-    return { icon: "mdi:fan-plus", spinDurationS: null, playbackRate: 0 };
+    return { icon: "mdi:fan-plus", playbackRate: 0 };
   }
   if (isAutomatedOperationMode(data.operation_mode)) {
-    return { icon: "mdi:fan-auto", spinDurationS: null, playbackRate: 0 };
+    return { icon: "mdi:fan-auto", playbackRate: 0 };
   }
-  return { icon: "mdi:fan", spinDurationS: null, playbackRate: 0 };
-}
-
-/** Pick the dynamic MDI icon for the room card header. */
-export function computeRoomHeaderIcon(data: RoomOverviewPayload): string {
-  return computeRoomFanVisual(data).icon;
+  return { icon: "mdi:fan", playbackRate: 0 };
 }
 
 /** Derive the compact mode pill shown in the room card header. */
@@ -618,7 +588,7 @@ export function computeSideMeasuredDivergence(
     return null;
   }
   const measured = _finiteRoundedNonNegative(sideMeasured);
-  const target = _finiteNumber(sideTarget);
+  const target = finiteNumber(sideTarget);
   if (measured === null || target === null) return null;
   return Math.abs(measured - target) >= _MEASURED_MISMATCH_MIN_DELTA ? measured : null;
 }
@@ -644,8 +614,8 @@ export function computeActualMismatchText(
   }
   const measuredSupply = _finiteRoundedNonNegative(data.supply_measured);
   const measuredExtract = _finiteRoundedNonNegative(data.extract_measured);
-  const targetSupply = _finiteNumber(target.supply);
-  const targetExtract = _finiteNumber(target.extract);
+  const targetSupply = finiteNumber(target.supply);
+  const targetExtract = finiteNumber(target.extract);
 
   const asymmetricMeasured =
     measuredSupply !== null &&
@@ -722,8 +692,8 @@ export function computeAirflowHeadline(
     };
   }
   const target = effectiveTargetPair(data);
-  const rawPreviewSupply = _finiteNumber(preview.supply);
-  const rawPreviewExtract = _finiteNumber(preview.extract);
+  const rawPreviewSupply = finiteNumber(preview.supply);
+  const rawPreviewExtract = finiteNumber(preview.extract);
   const previewSupply =
     rawPreviewSupply !== null ? clampAirflow(rawPreviewSupply, data.max_airflow) : null;
   const previewExtract =
@@ -818,7 +788,7 @@ type FilterStatus =
 
 function _classifyFilterStatus(days: number | null, due: boolean | null): FilterStatus {
   if (due) return { kind: "error" };
-  const finite = _finiteNumber(days);
+  const finite = finiteNumber(days);
   if (finite !== null) {
     const rounded = Math.round(finite);
     if (rounded <= 0) return { kind: "error" };
@@ -912,16 +882,6 @@ export function operationModeOptionIcon(option: string): string {
   }
 }
 
-/** Localized sensor-control button label for an `operation_mode` option. */
-export function sensorOptionLabel(option: string, common: CommonLabels): string {
-  return operationModeOptionLabel(option, common);
-}
-
-/** MDI icon corresponding to a sensor-control `operation_mode` option. */
-export function sensorOptionIcon(option: string): string {
-  return operationModeOptionIcon(option);
-}
-
 /** Localized preset button label for `low` / `medium` / `high`. */
 export function presetOptionLabel(option: string, common: CommonLabels): string {
   switch (option) {
@@ -974,9 +934,7 @@ export function intensivePresetMeta(
   if (airflow === null) return null;
   const duration = _finiteRoundedNonNegative(data.preset_intensive_duration);
   if (duration !== null && duration > 0) {
-    return room.preset_intensive_meta
-      .replaceAll("{airflow}", String(airflow))
-      .replaceAll("{duration}", String(duration));
+    return interpolateTemplate(room.preset_intensive_meta, { airflow, duration });
   }
   return `${airflow}\u00a0${common.m3h_unit}`;
 }
@@ -1029,7 +987,7 @@ export function formatDewPointShort(
   lang: string,
   tempUnit: string | null | undefined = "°C",
 ): string | null {
-  const dewPoint = _finiteNumber(dewPointC);
+  const dewPoint = finiteNumber(dewPointC);
   if (dewPoint === null) return null;
   return room.dew_point_short.replaceAll("{value}", formatTemperature(dewPoint, 1, lang, tempUnit));
 }
@@ -1043,7 +1001,7 @@ export function formatHumidityKpiTooltip(
   existingTooltip?: string | null,
 ): string | null {
   const base = existingTooltip?.trim() || "";
-  const dewPoint = _finiteNumber(dewPointC);
+  const dewPoint = finiteNumber(dewPointC);
   const dewText =
     dewPoint !== null
       ? room.dew_point_label.replaceAll("{value}", formatTemperature(dewPoint, 1, lang, tempUnit))
@@ -1075,19 +1033,21 @@ export function computeMoldRiskChip(
     ? room.mold_risk_stopped_suffix.replaceAll("{label}", baseLabel)
     : baseLabel;
   const dewPointText = formatTemperature(data.dew_point_extract_air, 1, lang, tempUnit);
-  const surfaceRh = _finiteNumber(data.mold_risk_surface_rh);
-  const marginK = _finiteNumber(data.mold_risk_dew_point_margin_k);
+  const surfaceRh = finiteNumber(data.mold_risk_surface_rh);
+  const marginK = finiteNumber(data.mold_risk_dew_point_margin_k);
 
   let mainTip: string;
   if (data.mold_risk_basis === "surface_temperature" && surfaceRh !== null && marginK !== null) {
-    mainTip = room.mold_risk_tooltip_surface
-      .replaceAll("{surface_rh}", formatPercent(surfaceRh, 0, lang))
-      .replaceAll("{margin}", formatDecimal(marginK, 1, lang))
-      .replaceAll("{dew_point}", dewPointText);
+    mainTip = interpolateTemplate(room.mold_risk_tooltip_surface, {
+      surface_rh: formatPercent(surfaceRh, 0, lang),
+      margin: formatDecimal(marginK, 1, lang),
+      dew_point: dewPointText,
+    });
   } else {
-    mainTip = room.mold_risk_tooltip_extract
-      .replaceAll("{rh}", formatPercent(data.humidity_extract_air, 0, lang))
-      .replaceAll("{dew_point}", dewPointText);
+    mainTip = interpolateTemplate(room.mold_risk_tooltip_extract, {
+      rh: formatPercent(data.humidity_extract_air, 0, lang),
+      dew_point: dewPointText,
+    });
   }
 
   const tooltip = stopped ? `${mainTip} ${room.mold_risk_tooltip_stopped}` : mainTip;
@@ -1120,14 +1080,12 @@ export function computeAirChangeRateChip(
   const volume = _finiteNonNegative(data.room_volume_m3);
   const tooltip =
     volume !== null && volume > 0
-      ? room.air_change_rate_tooltip
-          .replaceAll("{rate}", rateText)
-          .replaceAll(
-            "{volume}",
-            Number.isInteger(volume)
-              ? formatDecimal(volume, 0, lang)
-              : formatDecimal(volume, 1, lang),
-          )
+      ? interpolateTemplate(room.air_change_rate_tooltip, {
+          rate: rateText,
+          volume: Number.isInteger(volume)
+            ? formatDecimal(volume, 0, lang)
+            : formatDecimal(volume, 1, lang),
+        })
       : null;
   return {
     heading: room.air_change_rate_heading,
@@ -1240,7 +1198,7 @@ export function buildTileKpis(
   const items: TileKpiItem[] = [];
   const includeClimate = kpiMode === "all" || kpiMode === "overview";
 
-  const roomTemp = _finiteNumber(data.extract_air_temperature);
+  const roomTemp = finiteNumber(data.extract_air_temperature);
   if (includeClimate && roomTemp !== null) {
     items.push({
       key: "room_temp",
@@ -1252,7 +1210,7 @@ export function buildTileKpis(
     });
   }
 
-  const humidity = _finiteNumber(data.humidity_extract_air);
+  const humidity = finiteNumber(data.humidity_extract_air);
   if (includeClimate && data.supports_humidity && humidity !== null) {
     const humTone = isRoomEffectivelyAvailable(data)
       ? humidityMoldTone(data.mold_risk, data.mold_risk_extract_air_moving)

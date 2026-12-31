@@ -5,8 +5,8 @@
 import type { ClimateMatrixCardI18nKey } from "../../generated/i18n/climate_matrix.ts";
 import type { CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import type { ClimateMatrixUnitPayload, MoldRiskLevel } from "../../generated/ws_types.ts";
-import { formatAirflow, formatTemperature } from "../../shared/format.ts";
-import { type CardTone, type ChipTone, co2ChipTone } from "../shared.ts";
+import { formatAirflow, formatTemperature, isFiniteNumber } from "../../shared/format.ts";
+import { type CardTone, type ChipTone, co2ChipTone, interpolateTemplate } from "../shared.ts";
 
 export interface ClimateMatrixCardConfig {
   readonly type?: string;
@@ -63,10 +63,6 @@ const _OPTIONAL_COLUMN_TRACKS: readonly (readonly [keyof MatrixColumns, string])
   ["hasDehum", "minmax(40px, 0.48fr)"],
 ];
 
-function _isFiniteNumber(value: number | null | undefined): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
 function _hasEntity(
   entities: Readonly<Record<string, string>> | null | undefined,
   key: string,
@@ -77,7 +73,7 @@ function _hasEntity(
 }
 
 function _normalizeAirflow(value: number | null | undefined): number | null {
-  if (!_isFiniteNumber(value)) return null;
+  if (!isFiniteNumber(value)) return null;
   return Math.round(value) || 0;
 }
 
@@ -98,19 +94,19 @@ export function detectMatrixColumns(units: readonly ClimateMatrixUnitPayload[]):
   for (const unit of units) {
     const entities = unit.entities;
     hasTemp ||=
-      _isFiniteNumber(unit.extract_air_temperature) ||
+      isFiniteNumber(unit.extract_air_temperature) ||
       _hasEntity(entities, "extract_air_temperature");
     hasHumidity ||=
-      _isFiniteNumber(unit.humidity_extract_air) || _hasEntity(entities, "humidity_extract_air");
-    hasCo2 ||= _isFiniteNumber(unit.co2_extract_air) || _hasEntity(entities, "co2_extract_air");
+      isFiniteNumber(unit.humidity_extract_air) || _hasEntity(entities, "humidity_extract_air");
+    hasCo2 ||= isFiniteNumber(unit.co2_extract_air) || _hasEntity(entities, "co2_extract_air");
     hasVoc ||=
-      _isFiniteNumber(unit.voc_supply_air) ||
-      _isFiniteNumber(unit.voc_extract_air) ||
+      isFiniteNumber(unit.voc_supply_air) ||
+      isFiniteNumber(unit.voc_extract_air) ||
       _hasEntity(entities, "voc_supply_air") ||
       _hasEntity(entities, "voc_extract_air");
     hasHrv ||=
-      _isFiniteNumber(unit.heat_recovery_efficiency) ||
-      _isFiniteNumber(unit.heat_recovery_power_w) ||
+      isFiniteNumber(unit.heat_recovery_efficiency) ||
+      isFiniteNumber(unit.heat_recovery_power_w) ||
       _hasEntity(entities, "heat_recovery_efficiency") ||
       _hasEntity(entities, "heat_recovery_power");
     hasDehum ||=
@@ -160,7 +156,7 @@ export function buildMatrixGridTemplate(cols: MatrixColumns): string {
 
 /** Calm traffic-light tone for VOC (`< 500`, `500–999`, `>= 1000 ppm`). */
 export function matrixVocTone(ppm: number | null | undefined): ChipTone {
-  if (!_isFiniteNumber(ppm)) return "neutral";
+  if (!isFiniteNumber(ppm)) return "neutral";
   if (ppm >= _VOC_ERROR_PPM) return "error";
   if (ppm >= _VOC_WARN_PPM) return "warn";
   return "ok";
@@ -171,7 +167,7 @@ export function matrixHumidityTone(
   rh: number | null | undefined,
   moldRisk?: MoldRiskLevel | null,
 ): ChipTone {
-  if (!_isFiniteNumber(rh)) return "neutral";
+  if (!isFiniteNumber(rh)) return "neutral";
   if (moldRisk === "high") return "error";
   if (moldRisk === "elevated" || rh < _HUMIDITY_LOW_WARN_PCT || rh >= _HUMIDITY_HIGH_WARN_PCT) {
     return "warn";
@@ -186,8 +182,8 @@ export function formatMatrixDewPointTooltip(
   lang: string,
   tempUnit: string | null | undefined = "°C",
 ): string | null {
-  if (!_isFiniteNumber(dewPointC)) return null;
-  return template.replaceAll("{value}", formatTemperature(dewPointC, 1, lang, tempUnit));
+  if (!isFiniteNumber(dewPointC)) return null;
+  return interpolateTemplate(template, { value: formatTemperature(dewPointC, 1, lang, tempUnit) });
 }
 
 /** Format live room supply/extract airflow compactly for matrix rows. */

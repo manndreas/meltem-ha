@@ -23,16 +23,12 @@ export interface HouseFlowSvgOptions {
   readonly variant: HouseFlowVariant;
   readonly crossVent: boolean;
   readonly unbalanced: boolean;
-  readonly supplyDur: number | null;
-  readonly extractDur: number | null;
-  readonly interiorDur: number | null;
+  readonly supplyActive: boolean;
+  readonly extractActive: boolean;
+  readonly interiorActive: boolean;
   readonly supplyWidth: number;
   readonly extractWidth: number;
   readonly paused: boolean;
-  /** Optional explicit stream activity flags (default from non-null durations). */
-  readonly supplyActive?: boolean;
-  readonly extractActive?: boolean;
-  readonly interiorActive?: boolean;
 }
 
 interface SvgLine {
@@ -227,9 +223,7 @@ export function renderHouseFlowSvg(opts: HouseFlowSvgOptions): TemplateResult {
         ? _GEOMETRY.overview_cross
         : _GEOMETRY.overview_normal;
   const showCrossStream = geom.interiorPath !== null && geom.chevronPath !== null;
-  const supplyActive = opts.supplyActive ?? opts.supplyDur !== null;
-  const extractActive = opts.extractActive ?? opts.extractDur !== null;
-  const interiorActive = opts.interiorActive ?? opts.interiorDur !== null;
+  const { supplyActive, extractActive, interiorActive } = opts;
   const gradId = `mv-hf-grad-${opts.uid}`;
   const washId = `mv-hf-wash-${opts.uid}`;
   const gradUrl = `url(#${gradId})`;

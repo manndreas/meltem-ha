@@ -9,7 +9,7 @@ import type {
   SwitchSettingFieldPayload,
   UnitSettingsPayload,
 } from "../../generated/ws_types.ts";
-import { ownGet, ownSet } from "../../shared/format.ts";
+import { finiteNumber, ownGet, ownSet } from "../../shared/format.ts";
 
 export type CurveKind = "humidity" | "co2";
 
@@ -122,15 +122,6 @@ const _VOC_PREFIX = "two_sensor_voc_";
 export const TEMPERATURE_MIN_KEY = "temperature_program_min_supply_temp";
 export const TEMPERATURE_MAX_KEY = "temperature_program_max_supply_temp";
 
-export const SECTION_ORDER: readonly UnitSettingsSectionId[] = [
-  "keypad",
-  "programs",
-  "cross_air",
-  "standby",
-  "sensors",
-  "external_input",
-];
-
 export const KEYPAD_PRESET_KEYS: readonly string[] = [
   "keypad_low_airflow",
   "keypad_medium_airflow",
@@ -227,8 +218,8 @@ function _normalizeZero(value: number): number {
 }
 
 function _finiteOrNull(value: unknown): number | null {
-  if (typeof value !== "number" || !Number.isFinite(value)) return null;
-  return _normalizeZero(value);
+  const num = finiteNumber(value);
+  return num === null ? null : _normalizeZero(num);
 }
 
 function _boolOrNull(value: unknown): boolean | null {

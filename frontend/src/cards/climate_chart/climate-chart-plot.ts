@@ -1230,7 +1230,7 @@ function _renderPlotSvg(opts: {
             x2=${x}
             y1="0"
             y2=${PLOT_H}
-            stroke="var(--secondary-text-color, #888)"
+            stroke="var(--secondary-text-color, #727272)"
             stroke-opacity="0.38"
             stroke-width="1"
             stroke-dasharray="3 3"
@@ -1304,7 +1304,7 @@ function _renderPlotSvg(opts: {
                 x2=${hoverXStr}
                 y1="0"
                 y2=${PLOT_H}
-                stroke="var(--secondary-text-color, #888)"
+                stroke="var(--secondary-text-color, #727272)"
                 stroke-width="1"
                 stroke-dasharray="3 3"
                 vector-effect="non-scaling-stroke"

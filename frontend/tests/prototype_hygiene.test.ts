@@ -8,7 +8,7 @@ import {
 import {
   buildDefaultFavoriteName,
   computeCrossVentPlan,
-  rolesFromActiveCrossVent,
+  draftFromActiveCrossVent,
   rolesMatchSuggestion,
   swapRoles,
 } from "../src/cards/cross_vent/cross-vent-logic.ts";
@@ -211,7 +211,13 @@ describe("prototype-pollution lookup hygiene", () => {
     expect(plan.supplyAssignments).toEqual([]);
     expect(plan.extractAssignments).toEqual([]);
 
-    const derived = rolesFromActiveCrossVent(units);
+    const derived = draftFromActiveCrossVent(units, {
+      active: false,
+      supply_units: [],
+      extract_units: [],
+      supply_flow: 0,
+      extract_flow: 0,
+    }).roles;
     expect(Object.getPrototypeOf(derived)).toBe(Object.prototype);
     expect(ownGet(derived, "__proto__")).toBe("neutral");
     const swapped = swapRoles(derived);

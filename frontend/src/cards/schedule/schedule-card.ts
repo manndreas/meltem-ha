@@ -22,6 +22,7 @@ import { live } from "lit/directives/live.js";
 
 import "../../components/airflow_slider.ts";
 import { ConfirmActionController } from "../../controllers/confirm_action.ts";
+import { DeviceConfigUnitSyncController } from "../../controllers/device_config_unit_sync.ts";
 import { EscapeController } from "../../controllers/escape.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
@@ -32,12 +33,8 @@ import type {
   UnitSchedulePayload,
 } from "../../generated/ws_types.ts";
 import { formatAirflow } from "../../shared/format.ts";
-import {
-  DEVICE_CONFIG_SELECT_UNIT_EVENT,
-  DEVICE_CONFIG_SIBLING_READY_EVENT,
-  type DeviceConfigSelectUnitDetail,
-  WS_COMMANDS,
-} from "../../shared/ws_commands.ts";
+import { WS_COMMANDS } from "../../shared/ws_commands.ts";
+import { MV_SWITCH_STYLES } from "../../styles/card_patterns.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -147,6 +144,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     MV_CONFIRM_BAR_STYLES,
     MV_DIVIDER_LIST_STYLES,
     MV_SELECT_STYLES,
+    MV_SWITCH_STYLES,
     SCHEDULE_STYLES,
   ];
 
@@ -170,12 +168,10 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
   private readonly _uid = `sc${++_scheduleInstanceCounter}`;
   private readonly _clearConfirm: ConfirmActionController<"clear">;
   private readonly _escape: EscapeController;
+  private readonly _unitSync: DeviceConfigUnitSyncController;
 
   private _dayInitialized = false;
   private _lastUnitKey: string | null = null;
-  private _syncedUnitKey: string | null = null;
-  private _syncedEntryId: string | null = null;
-  private _selectUnitWindow: Window | null = null;
   private _copyCancelled = false;
   private _opGen = 0;
 
@@ -219,15 +215,23 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
       isBusy: () => this._clearing,
     });
     this._escape = new EscapeController(this);
-  }
-
-  override connectedCallback(): void {
-    super.connectedCallback();
-    this._syncUnitSelectionListener();
+    this._unitSync = new DeviceConfigUnitSyncController(this, {
+      isEnabled: () => this._config.sync_selected_unit === true,
+      getConfigEntryId: () => this._config.entry_id,
+      getConfigUnitKey: () => this._config.unit,
+      getDataEntryId: () => this._widget.data?.entry_id,
+      getDataUnitKey: () => this._widget.data?.unit_key,
+      getDataUnitName: () => this._widget.data?.name,
+      isBlocked: () => this._draft !== null || this._isBusy(),
+      onUnitChanged: () => {
+        this._resetUnitTransientState();
+        this._lastUnitKey = null;
+        this._widget.resetForConfig(true);
+      },
+    });
   }
 
   override disconnectedCallback(): void {
-    this._detachUnitSelectionListener();
     this._opGen += 1;
     this._copyCancelled = true;
     this._clearConfirm.reset();
@@ -256,7 +260,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
       prevConfig.unit !== nextConfig.unit ||
       prevConfig.entity !== nextConfig.entity ||
       prevConfig.entry_id !== nextConfig.entry_id ||
-      (!nextConfig.sync_selected_unit && this._syncedUnitKey !== null)
+      (!nextConfig.sync_selected_unit && this._unitSync.unitKey !== null)
     );
   }
 
@@ -278,31 +282,22 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     hadConfig: boolean,
   ): void {
     if (hadConfig && this._isTargetConfigChanged(prevConfig, nextConfig)) {
-      this._syncedUnitKey = null;
-      this._syncedEntryId = null;
+      this._unitSync.clear();
       this._resetUnitTransientState();
     }
-    const prevWin = this._selectUnitWindow;
-    this._syncUnitSelectionListener();
-    if (
-      prevWin &&
-      this._selectUnitWindow === prevWin &&
-      prevConfig.entry_id !== nextConfig.entry_id
-    ) {
-      prevWin.dispatchEvent(new CustomEvent(DEVICE_CONFIG_SIBLING_READY_EVENT));
-    }
+    this._unitSync.sync({ notifyIfEntryChanged: prevConfig.entry_id !== nextConfig.entry_id });
   }
 
   protected override _wsParams(): Record<string, unknown> {
     const params: Record<string, unknown> = {
       language: resolveCardLang(this._widget.hass, this._config.language),
     };
-    const entryId = this._syncedEntryId ?? this._config.entry_id;
+    const entryId = this._unitSync.entryId ?? this._config.entry_id;
     if (entryId) {
       params.entry_id = entryId;
     }
-    if (this._config.sync_selected_unit === true && this._syncedUnitKey) {
-      params.unit = this._syncedUnitKey;
+    if (this._config.sync_selected_unit === true && this._unitSync.unitKey) {
+      params.unit = this._unitSync.unitKey;
       return params;
     }
     if (this._config.unit) {
@@ -395,73 +390,6 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     this._actionError = null;
     this._clearConfirm.close(false);
     this._syncEscape();
-  }
-
-  private readonly _onSelectUnitEvent = (ev: Event): void => {
-    if (this._config.sync_selected_unit !== true || !(ev instanceof CustomEvent)) return;
-    const detail = ev.detail as Partial<DeviceConfigSelectUnitDetail> | null | undefined;
-    const nextUnit = cleanConfigString(detail?.unitKey);
-    if (!nextUnit) return;
-    const nextEntryId = cleanConfigString(detail?.entryId) ?? null;
-    const ownEntryId =
-      this._config.entry_id ?? this._syncedEntryId ?? this._widget.data?.entry_id ?? null;
-    if (nextEntryId !== null && ownEntryId !== null && nextEntryId !== ownEntryId) {
-      return;
-    }
-    if (detail) {
-      detail.handled = true;
-    }
-
-    const currentUnit = this._syncedUnitKey ?? this._widget.data?.unit_key ?? this._config.unit;
-    const currentEntryId =
-      this._syncedEntryId ?? this._config.entry_id ?? this._widget.data?.entry_id ?? null;
-    if (nextUnit === currentUnit && (nextEntryId === null || nextEntryId === currentEntryId)) {
-      return;
-    }
-
-    const isBlocked = this._draft !== null || this._isBusy();
-    if (isBlocked && detail?.force !== true) {
-      if (detail) {
-        detail.blockedByUnitName ??=
-          cleanConfigString(this._widget.data?.name) ?? cleanConfigString(currentUnit) ?? undefined;
-      }
-      ev.preventDefault();
-      return;
-    }
-    if (detail?.checkOnly === true) {
-      return;
-    }
-
-    this._resetUnitTransientState();
-    this._syncedUnitKey = nextUnit;
-    this._syncedEntryId = nextEntryId;
-    this._lastUnitKey = null;
-    this._widget.resetForConfig(true);
-  };
-
-  private _syncUnitSelectionListener(): void {
-    const win =
-      this.isConnected && this._config.sync_selected_unit === true
-        ? (this.ownerDocument?.defaultView ?? window)
-        : null;
-    if (!win) {
-      this._detachUnitSelectionListener();
-      return;
-    }
-    if (this._selectUnitWindow === win) return;
-    this._detachUnitSelectionListener();
-    win.addEventListener(DEVICE_CONFIG_SELECT_UNIT_EVENT, this._onSelectUnitEvent);
-    this._selectUnitWindow = win;
-    win.dispatchEvent(new CustomEvent(DEVICE_CONFIG_SIBLING_READY_EVENT));
-  }
-
-  private _detachUnitSelectionListener(): void {
-    const win = this._selectUnitWindow;
-    if (win) {
-      this._selectUnitWindow = null;
-      win.removeEventListener(DEVICE_CONFIG_SELECT_UNIT_EVENT, this._onSelectUnitEvent);
-      win.dispatchEvent(new CustomEvent(DEVICE_CONFIG_SIBLING_READY_EVENT));
-    }
   }
 
   private _syncEscape(): void {
@@ -973,14 +901,14 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
         <button
           type="button"
           role="switch"
-          class="sc-switch"
+          class="mv-switch"
           aria-checked=${active ? "true" : "false"}
           aria-label=${labels.toggle_aria}
           aria-busy=${this._togglingMaster ? "true" : nothing}
           ?disabled=${!canToggle}
           @click=${() => void this._onToggleMaster(payload)}
         >
-          <span class="sc-switch-thumb" aria-hidden="true"></span>
+          <span class="mv-switch-thumb" aria-hidden="true"></span>
         </button>
       </div>
     `;

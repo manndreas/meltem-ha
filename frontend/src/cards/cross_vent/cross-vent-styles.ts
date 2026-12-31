@@ -465,46 +465,6 @@ export const CROSS_VENT_CARD_STYLES = css`
     --mv-tip-color: var(--primary-text-color, #212121);
   }
 
-  .mv-cv-switch-track {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    width: 32px;
-    height: 18px;
-    padding: 1px;
-    box-sizing: border-box;
-    border-radius: var(--mv-radius-pill);
-    border: 1px solid color-mix(in srgb, var(--primary-text-color, #212121) 28%, transparent);
-    background: var(--mv-control-border);
-    flex-shrink: 0;
-    transition:
-      background-color var(--mv-dur-normal) var(--mv-ease-standard),
-      border-color var(--mv-dur-normal) var(--mv-ease-standard);
-  }
-
-  .mv-cv-switch-thumb {
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    background: #fff;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
-    transform: translateX(0);
-    transition: transform var(--mv-dur-normal) var(--mv-ease-standard);
-  }
-
-  .mv-cv-balance-btn.is-active .mv-cv-switch-track {
-    background: var(--mv-slider-fill-balanced);
-    border-color: var(--mv-primary-accent);
-  }
-
-  .mv-cv-balance-btn.is-active .mv-cv-switch-thumb {
-    transform: translateX(14px);
-  }
-
-  :host(:dir(rtl)) .mv-cv-balance-btn.is-active .mv-cv-switch-thumb {
-    transform: translateX(-14px);
-  }
-
   .mv-cv-preview {
     container-type: inline-size;
     container-name: mv-cv-preview;
@@ -995,24 +955,6 @@ export const CROSS_VENT_CARD_STYLES = css`
       border-inline-start-color: ButtonBorder;
     }
 
-    .mv-cv-switch-track {
-      border: 1px solid ButtonBorder;
-      background: Canvas;
-    }
-
-    .mv-cv-switch-thumb {
-      background: ButtonText;
-    }
-
-    .mv-cv-balance-btn.is-active .mv-cv-switch-track {
-      background: Highlight;
-      border-color: Highlight;
-    }
-
-    .mv-cv-balance-btn.is-active .mv-cv-switch-thumb {
-      background: HighlightText;
-    }
-
     .mv-cv-preview,
     .mv-cv-save-bar {
       border: 1px solid CanvasText;
@@ -1031,8 +973,6 @@ export const CROSS_VENT_CARD_STYLES = css`
 
   @media (prefers-reduced-motion: reduce) {
     .mv-cv-balance-wrap,
-    .mv-cv-switch-track,
-    .mv-cv-switch-thumb,
     .mv-cv-fav-pill,
     .mv-cv-fav-apply,
     .mv-cv-fav-delete {

@@ -924,7 +924,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           .map((rule) => rule.cssText)
           .join("\n");
         expect(forcedCss).toContain(".us-flat-section");
-        expect(forcedCss).toContain(".us-switch-btn");
+        expect(forcedCss).toContain(".mv-switch");
         expect(forcedCss).toContain(".us-temp-bar");
         expect(forcedCss).toContain(".us-temp-fill");
         expect(forcedCss).toContain(".us-copy-panel");
@@ -2128,18 +2128,22 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           );
           await pairingHost.updateComplete;
           expect(pRoot.activeElement).toBe(
-            requireEl(pRoot, ".mv-pd-actions .mv-btn-primary", themeLabel),
+            requireEl(pRoot, ".mv-dialog-actions .mv-btn-primary", themeLabel),
           );
           assertNoOverflow(pDlg, `pairing-step2-${themeLabel}@320`);
 
           // Step 3 (Live binding with <progress>) @ 320px: focuses Minimize, Escape blocked with notice, zero overflow.
-          requireEl<HTMLButtonElement>(pRoot, ".mv-pd-actions .mv-btn-primary", themeLabel).click();
+          requireEl<HTMLButtonElement>(
+            pRoot,
+            ".mv-dialog-actions .mv-btn-primary",
+            themeLabel,
+          ).click();
           await vi.waitFor(() => {
             expect(pRoot.querySelector("progress")).not.toBeNull();
           });
           await pairingHost.updateComplete;
           expect(pRoot.activeElement).toBe(
-            requireEl(pRoot, '.mv-pd-actions [data-action="minimize"]', themeLabel),
+            requireEl(pRoot, '.mv-dialog-actions [data-action="minimize"]', themeLabel),
           );
           const cancelEv = new Event("cancel", { cancelable: true });
           pDlg.dispatchEvent(cancelEv);
@@ -2167,7 +2171,7 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
           assertNoOverflow(pDlg, `pairing-step4-${themeLabel}@320`);
           const undoBtn = requireEl<HTMLButtonElement>(
             pRoot,
-            ".mv-pd-actions .mv-btn-secondary.is-danger",
+            ".mv-dialog-actions .mv-btn-secondary.is-danger",
             themeLabel,
           );
           const undoStyle = getComputedStyle(undoBtn);

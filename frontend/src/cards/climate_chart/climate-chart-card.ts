@@ -11,6 +11,7 @@ import { html, nothing, type TemplateResult } from "lit";
 import "../../components/tooltip.ts";
 import { CardWidthController } from "../../controllers/card_width.ts";
 import { formatDecimal } from "../../shared/format.ts";
+import { CLIMATE_CHART_SELECT_UNIT_EVENT, WS_COMMANDS } from "../../shared/ws_commands.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -35,7 +36,6 @@ import {
 } from "../chrome.ts";
 import { cardMeta } from "../meta.ts";
 import {
-  CLIMATE_CHART_SELECT_UNIT_EVENT,
   dispatchMoreInfo,
   focusShadowElement,
   handleRovingTabKeydown,
@@ -188,8 +188,8 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
 
   constructor() {
     super({
-      subscribeType: "meltem_ventilation/subscribe_climate_history_meta",
-      fallbackType: "meltem_ventilation/climate_history_meta",
+      subscribeType: WS_COMMANDS.subscribeClimateHistoryMeta,
+      fallbackType: WS_COMMANDS.climateHistoryMeta,
       initialConfig: {},
     });
     this._svgUid = ++_chartSvgSeq;

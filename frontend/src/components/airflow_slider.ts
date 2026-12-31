@@ -96,7 +96,6 @@ export class MeltemAirflowSlider extends LitElement {
         overflow: hidden;
         --mv-hatch-angle: -45deg;
         --mv-slider-fill: var(--mv-slider-fill-balanced);
-        --mv-slider-accent: var(--mv-primary-accent);
       }
 
       :host(:dir(rtl)) .mv-track-shell {
@@ -105,17 +104,14 @@ export class MeltemAirflowSlider extends LitElement {
 
       .mv-track-shell.tone-supply {
         --mv-slider-fill: var(--mv-slider-fill-supply);
-        --mv-slider-accent: var(--mv-supply-accent);
       }
 
       .mv-track-shell.tone-extract {
         --mv-slider-fill: var(--mv-slider-fill-extract);
-        --mv-slider-accent: var(--mv-extract-accent);
       }
 
       .mv-track-shell.tone-intensive {
         --mv-slider-fill: var(--mv-slider-fill-intensive);
-        --mv-slider-accent: var(--mv-intensive-accent);
       }
 
       .mv-track-shell.is-disabled {

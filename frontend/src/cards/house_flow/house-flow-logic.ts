@@ -4,24 +4,18 @@
  */
 
 import type { HouseUnitSummaryPayload } from "../../generated/ws_types.ts";
-import { flowAnimationDurationSeconds, flowPlaybackRate } from "../../shared/flow_motion.ts";
-import { resolveIntlLocale } from "../../shared/format.ts";
+import { flowPlaybackRate } from "../../shared/flow_motion.ts";
+import { isFiniteNumber, resolveIntlLocale } from "../../shared/format.ts";
 
 /** Seamless WAAPI `strokeDashoffset` cycle length matching `stroke-dasharray: 7 5` (`2 * 12`). */
 export const HOUSE_FLOW_DASH_PERIOD = 24;
 
-export interface HouseFlowAnimationDurationOptions {
+export interface HouseFlowAnimationRateOptions {
   readonly supplyFlow: number | null;
   readonly extractFlow: number | null;
   readonly supplyMax: number;
   readonly extractMax: number;
   readonly active: boolean;
-}
-
-export interface HouseFlowAnimationDurations {
-  readonly supplyDur: number | null;
-  readonly extractDur: number | null;
-  readonly interiorDur: number | null;
 }
 
 export interface HouseFlowAnimationRates {
@@ -50,12 +44,8 @@ const _MAX_VISIBLE_BREAKDOWN_ENTRIES = 2;
 
 const _DEFAULT_AIRFLOW_CAP = 100;
 
-function _isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
 function _positiveCap(value: number): number | null {
-  return _isFiniteNumber(value) && value > 0 ? value : null;
+  return isFiniteNumber(value) && value > 0 ? value : null;
 }
 
 function _resolveInteriorMax(supplyMax: number, extractMax: number): number {
@@ -67,34 +57,11 @@ function _resolveInteriorMax(supplyMax: number, extractMax: number): number {
 }
 
 /**
- * Compute quantized SVG flow animation durations for supply intake, extract
- * exhaust, and interior cross-flow streamlines.
- */
-export function computeHouseFlowAnimationDurations(
-  opts: HouseFlowAnimationDurationOptions,
-): HouseFlowAnimationDurations {
-  if (!opts.active) {
-    return { supplyDur: null, extractDur: null, interiorDur: null };
-  }
-  const supplyDur = flowAnimationDurationSeconds(opts.supplyFlow, opts.supplyMax);
-  const extractDur = flowAnimationDurationSeconds(opts.extractFlow, opts.extractMax);
-  const interiorMax = _resolveInteriorMax(opts.supplyMax, opts.extractMax);
-  const interiorDur =
-    supplyDur !== null && extractDur !== null
-      ? flowAnimationDurationSeconds(
-          Math.min(opts.supplyFlow as number, opts.extractFlow as number),
-          interiorMax,
-        )
-      : null;
-  return { supplyDur, extractDur, interiorDur };
-}
-
-/**
  * Compute continuous WAAPI `playbackRate` values for supply intake, extract
  * exhaust, and interior cross-flow dash streamlines (`0` when stopped/inactive).
  */
 export function computeHouseFlowAnimationRates(
-  opts: HouseFlowAnimationDurationOptions,
+  opts: HouseFlowAnimationRateOptions,
 ): HouseFlowAnimationRates {
   if (!opts.active) {
     return { supplyRate: 0, extractRate: 0, interiorRate: 0 };
@@ -121,7 +88,7 @@ export function computeImbalanceStrokeWidths(
   extractFlow: number | null,
   unbalanced: boolean,
 ): ImbalanceStrokeWidths {
-  if (!unbalanced || !_isFiniteNumber(supplyFlow) || !_isFiniteNumber(extractFlow)) {
+  if (!unbalanced || !isFiniteNumber(supplyFlow) || !isFiniteNumber(extractFlow)) {
     return { supplyWidth: _DEFAULT_STROKE_WIDTH, extractWidth: _DEFAULT_STROKE_WIDTH };
   }
   if (supplyFlow > extractFlow) {
@@ -150,10 +117,10 @@ export function formatCrossVentSideBreakdown(
   for (const unit of units) {
     const name = unit.name.trim();
     if (!name) continue;
-    const roundedSupply = _isFiniteNumber(unit.supply_air_flow)
+    const roundedSupply = isFiniteNumber(unit.supply_air_flow)
       ? Math.round(unit.supply_air_flow)
       : null;
-    const roundedExtract = _isFiniteNumber(unit.extract_air_flow)
+    const roundedExtract = isFiniteNumber(unit.extract_air_flow)
       ? Math.round(unit.extract_air_flow)
       : null;
     const isSupplyOnly = roundedSupply !== null && roundedSupply > 0 && unit.extract_air_flow === 0;
@@ -192,8 +159,8 @@ export function computeCrossVentPressureSummary(
   supplyTotal: number,
   extractTotal: number,
 ): CrossVentPressureSummary {
-  const safeSupply = _isFiniteNumber(supplyTotal) ? supplyTotal : 0;
-  const safeExtract = _isFiniteNumber(extractTotal) ? extractTotal : 0;
+  const safeSupply = isFiniteNumber(supplyTotal) ? supplyTotal : 0;
+  const safeExtract = isFiniteNumber(extractTotal) ? extractTotal : 0;
   const delta = Math.round(safeSupply - safeExtract);
   if (delta === 0) {
     return { delta: 0, deltaText: "0", kind: "balanced" };

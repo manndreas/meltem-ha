@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   computeCrossVentPressureSummary,
-  computeHouseFlowAnimationDurations,
   computeHouseFlowAnimationRates,
   computeImbalanceStrokeWidths,
   formatCrossVentSideBreakdown,
@@ -15,7 +14,6 @@ import {
   renderHouseFlowSvg,
   syncHouseFlowAnimations,
 } from "../src/cards/house_flow/house-flow-svg.ts";
-import { flowAnimationDurationSeconds } from "../src/shared/flow_motion.ts";
 import { makeHouseUnit } from "./helpers/fixtures.ts";
 
 function renderSvgToDom(opts: HouseFlowSvgOptions): SVGSVGElement {
@@ -29,120 +27,7 @@ function renderSvgToDom(opts: HouseFlowSvgOptions): SVGSVGElement {
 }
 
 describe("shared flow motion & house-flow pure helpers", () => {
-  it("quantizes flowAnimationDurationSeconds across buckets and guards non-positive/non-finite inputs", () => {
-    expect(flowAnimationDurationSeconds(0, 100)).toBeNull();
-    expect(flowAnimationDurationSeconds(-10, 100)).toBeNull();
-    expect(flowAnimationDurationSeconds(null, 100)).toBeNull();
-    expect(flowAnimationDurationSeconds(undefined, 100)).toBeNull();
-    expect(flowAnimationDurationSeconds(Number.NaN, 100)).toBeNull();
-    expect(flowAnimationDurationSeconds(Number.POSITIVE_INFINITY, 100)).toBeNull();
-
-    expect(flowAnimationDurationSeconds(5, 100)).toBe(2.8);
-    expect(flowAnimationDurationSeconds(25, 100)).toBe(2.3);
-    expect(flowAnimationDurationSeconds(50, 100)).toBe(1.8);
-    expect(flowAnimationDurationSeconds(75, 100)).toBe(1.3);
-    expect(flowAnimationDurationSeconds(100, 100)).toBe(0.8);
-    expect(flowAnimationDurationSeconds(140, 97)).toBe(0.8);
-
-    // Invalid maxAirflow falls back to 100 m³/h cap.
-    expect(flowAnimationDurationSeconds(50, 0)).toBe(1.8);
-    expect(flowAnimationDurationSeconds(50, -20)).toBe(1.8);
-    expect(flowAnimationDurationSeconds(50, Number.NaN)).toBe(1.8);
-    expect(flowAnimationDurationSeconds(100, Number.POSITIVE_INFINITY)).toBe(0.8);
-  });
-
-  it("computes supply, extract, and interior durations across active, inactive, one-sided, and stopped states", () => {
-    expect(
-      computeHouseFlowAnimationDurations({
-        supplyFlow: 100,
-        extractFlow: 100,
-        supplyMax: 200,
-        extractMax: 200,
-        active: false,
-      }),
-    ).toEqual({ supplyDur: null, extractDur: null, interiorDur: null });
-
-    expect(
-      computeHouseFlowAnimationDurations({
-        supplyFlow: 95,
-        extractFlow: 100,
-        supplyMax: 300,
-        extractMax: 300,
-        active: true,
-      }),
-    ).toEqual({ supplyDur: 2.3, extractDur: 2.3, interiorDur: 2.3 });
-
-    // Asymmetric supply vs extract uses min flow and min max for the interior streamline.
-    expect(
-      computeHouseFlowAnimationDurations({
-        supplyFlow: 200,
-        extractFlow: 50,
-        supplyMax: 200,
-        extractMax: 100,
-        active: true,
-      }),
-    ).toEqual({ supplyDur: 0.8, extractDur: 1.8, interiorDur: 1.8 });
-
-    // One-sided or zero/null flows suppress interior animation cleanly.
-    expect(
-      computeHouseFlowAnimationDurations({
-        supplyFlow: 60,
-        extractFlow: 0,
-        supplyMax: 100,
-        extractMax: 100,
-        active: true,
-      }),
-    ).toEqual({ supplyDur: 1.8, extractDur: null, interiorDur: null });
-    expect(
-      computeHouseFlowAnimationDurations({
-        supplyFlow: null,
-        extractFlow: 60,
-        supplyMax: 100,
-        extractMax: 100,
-        active: true,
-      }),
-    ).toEqual({ supplyDur: null, extractDur: 1.8, interiorDur: null });
-    expect(
-      computeHouseFlowAnimationDurations({
-        supplyFlow: 0,
-        extractFlow: 0,
-        supplyMax: 300,
-        extractMax: 300,
-        active: true,
-      }),
-    ).toEqual({ supplyDur: null, extractDur: null, interiorDur: null });
-
-    // One invalid max capacity falls back to the other valid side (or 100 when both invalid).
-    expect(
-      computeHouseFlowAnimationDurations({
-        supplyFlow: 100,
-        extractFlow: 100,
-        supplyMax: 0,
-        extractMax: 300,
-        active: true,
-      }),
-    ).toEqual({ supplyDur: 0.8, extractDur: 2.3, interiorDur: 2.3 });
-    expect(
-      computeHouseFlowAnimationDurations({
-        supplyFlow: 100,
-        extractFlow: 100,
-        supplyMax: 300,
-        extractMax: Number.NaN,
-        active: true,
-      }),
-    ).toEqual({ supplyDur: 2.3, extractDur: 0.8, interiorDur: 2.3 });
-    expect(
-      computeHouseFlowAnimationDurations({
-        supplyFlow: 50,
-        extractFlow: 50,
-        supplyMax: 0,
-        extractMax: Number.NaN,
-        active: true,
-      }),
-    ).toEqual({ supplyDur: 1.8, extractDur: 1.8, interiorDur: 1.8 });
-  });
-
-  it("computes continuous WAAPI playback rates for active, asymmetric, one-sided, and inactive flows", () => {
+  it("computes continuous WAAPI playback rates for active, asymmetric, one-sided, invalid-cap, and inactive flows", () => {
     expect(HOUSE_FLOW_DASH_PERIOD).toBe(24);
     expect(
       computeHouseFlowAnimationRates({
@@ -186,6 +71,38 @@ describe("shared flow motion & house-flow pure helpers", () => {
     expect(asym.supplyRate).toBeCloseTo(2.5, 3);
     expect(asym.extractRate).toBeCloseTo(1.425, 3);
     expect(asym.interiorRate).toBeCloseTo(1.425, 3);
+
+    // One invalid max capacity falls back to the other valid side (or 100 when both invalid).
+    const invalidSupplyCap = computeHouseFlowAnimationRates({
+      supplyFlow: 100,
+      extractFlow: 100,
+      supplyMax: 0,
+      extractMax: 300,
+      active: true,
+    });
+    expect(invalidSupplyCap.supplyRate).toBeCloseTo(2.5, 3);
+    expect(invalidSupplyCap.extractRate).toBeCloseTo(invalidSupplyCap.interiorRate, 3);
+
+    const invalidExtractCap = computeHouseFlowAnimationRates({
+      supplyFlow: 100,
+      extractFlow: 100,
+      supplyMax: 300,
+      extractMax: Number.NaN,
+      active: true,
+    });
+    expect(invalidExtractCap.extractRate).toBeCloseTo(2.5, 3);
+    expect(invalidExtractCap.supplyRate).toBeCloseTo(invalidExtractCap.interiorRate, 3);
+
+    const bothInvalidCap = computeHouseFlowAnimationRates({
+      supplyFlow: 50,
+      extractFlow: 50,
+      supplyMax: 0,
+      extractMax: Number.NaN,
+      active: true,
+    });
+    expect(bothInvalidCap.supplyRate).toBeCloseTo(1.425, 3);
+    expect(bothInvalidCap.extractRate).toBeCloseTo(1.425, 3);
+    expect(bothInvalidCap.interiorRate).toBeCloseTo(1.425, 3);
   });
 
   it("computes asymmetric stroke widths only when unbalanced with distinct finite flows", () => {
@@ -303,9 +220,9 @@ describe("architectural house airflow SVG renderer", () => {
       variant: "overview",
       crossVent: false,
       unbalanced: false,
-      supplyDur: 1.8,
-      extractDur: 1.3,
-      interiorDur: 1.8,
+      supplyActive: true,
+      extractActive: true,
+      interiorActive: true,
       supplyWidth: 2.4,
       extractWidth: 2.4,
       paused: false,
@@ -341,9 +258,9 @@ describe("architectural house airflow SVG renderer", () => {
       variant: "overview",
       crossVent: false,
       unbalanced: false,
-      supplyDur: null,
-      extractDur: null,
-      interiorDur: null,
+      supplyActive: false,
+      extractActive: false,
+      interiorActive: false,
       supplyWidth: 2.4,
       extractWidth: 2.4,
       paused: false,
@@ -363,9 +280,9 @@ describe("architectural house airflow SVG renderer", () => {
       variant: "overview",
       crossVent: true,
       unbalanced: false,
-      supplyDur: 2.3,
-      extractDur: 2.3,
-      interiorDur: 2.3,
+      supplyActive: true,
+      extractActive: true,
+      interiorActive: true,
       supplyWidth: 2.4,
       extractWidth: 2.4,
       paused: true,
@@ -375,9 +292,9 @@ describe("architectural house airflow SVG renderer", () => {
       variant: "overview",
       crossVent: true,
       unbalanced: false,
-      supplyDur: 1.8,
-      extractDur: 1.8,
-      interiorDur: 1.8,
+      supplyActive: true,
+      extractActive: true,
+      interiorActive: true,
       supplyWidth: 2.4,
       extractWidth: 2.4,
       paused: false,
@@ -410,9 +327,9 @@ describe("architectural house airflow SVG renderer", () => {
       variant: "overview",
       crossVent: true,
       unbalanced: true,
-      supplyDur: 1.8,
-      extractDur: null,
-      interiorDur: null,
+      supplyActive: true,
+      extractActive: false,
+      interiorActive: false,
       supplyWidth: 3.1,
       extractWidth: 2.0,
       paused: false,
@@ -430,9 +347,9 @@ describe("architectural house airflow SVG renderer", () => {
       variant: "cross_vent",
       crossVent: true,
       unbalanced: true,
-      supplyDur: 0.8,
-      extractDur: 1.8,
-      interiorDur: 1.8,
+      supplyActive: true,
+      extractActive: true,
+      interiorActive: true,
       supplyWidth: 3.1,
       extractWidth: 2.0,
       paused: false,
@@ -456,9 +373,9 @@ describe("architectural house airflow SVG renderer", () => {
       variant: "cross_vent",
       crossVent: true,
       unbalanced: false,
-      supplyDur: null,
-      extractDur: null,
-      interiorDur: null,
+      supplyActive: false,
+      extractActive: false,
+      interiorActive: false,
       supplyWidth: 2.4,
       extractWidth: 2.4,
       paused: false,
@@ -476,9 +393,9 @@ describe("architectural house airflow SVG renderer", () => {
       variant: "overview",
       crossVent: true,
       unbalanced: false,
-      supplyDur: 1.8,
-      extractDur: 1.3,
-      interiorDur: 1.8,
+      supplyActive: true,
+      extractActive: true,
+      interiorActive: true,
       supplyWidth: 2.4,
       extractWidth: 2.4,
       paused: false,

@@ -34,56 +34,6 @@ export const SCHEDULE_STYLES = css`
     white-space: nowrap;
   }
 
-  .sc-switch {
-    appearance: none;
-    box-sizing: border-box;
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    width: 44px;
-    height: 26px;
-    margin: 0;
-    padding: 3px;
-    border-radius: var(--mv-radius-pill);
-    border: 1.5px solid var(--mv-control-border);
-    background: var(--mv-surface-recessed);
-    cursor: pointer;
-    flex-shrink: 0;
-    transition:
-      background-color var(--mv-dur-normal) var(--mv-ease-standard),
-      border-color var(--mv-dur-normal) var(--mv-ease-standard);
-  }
-
-  .sc-switch[aria-checked="true"] {
-    background: var(--mv-primary-fill);
-    border-color: var(--mv-primary-fill);
-  }
-
-  .sc-switch:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-
-  .sc-switch-thumb {
-    display: block;
-    width: 18px;
-    height: 18px;
-    border-radius: 50%;
-    background: var(--primary-text-color, #212121);
-    transition:
-      transform var(--mv-dur-normal) var(--mv-ease-standard),
-      background-color var(--mv-dur-normal) var(--mv-ease-standard);
-  }
-
-  .sc-switch[aria-checked="true"] .sc-switch-thumb {
-    transform: translateX(18px);
-    background: #ffffff;
-  }
-
-  :host(:dir(rtl)) .sc-switch[aria-checked="true"] .sc-switch-thumb {
-    transform: translateX(-18px);
-  }
-
   .sc-actions {
     display: flex;
     align-items: center;
@@ -626,10 +576,6 @@ export const SCHEDULE_STYLES = css`
     .sc-day-row {
       min-height: 44px;
     }
-
-    .sc-switch {
-      min-height: 28px;
-    }
   }
 
   /* -------------------------------------------------------------------------
@@ -677,29 +623,6 @@ export const SCHEDULE_STYLES = css`
       background-image: none;
     }
 
-    .sc-switch {
-      border-color: ButtonBorder;
-      background: Canvas;
-    }
-
-    .sc-switch[aria-checked="true"] {
-      border-color: Highlight;
-      background: Highlight;
-    }
-
-    .sc-switch-thumb {
-      background: ButtonText;
-    }
-
-    .sc-switch[aria-checked="true"] .sc-switch-thumb {
-      background: HighlightText;
-    }
-
-    .sc-switch:disabled {
-      border-color: GrayText;
-      opacity: 1;
-    }
-
     .sc-legend-swatch,
     .sc-point-swatch {
       border: 1px solid CanvasText;
@@ -722,8 +645,6 @@ export const SCHEDULE_STYLES = css`
      Reduced Motion (matches or exceeds every animated/transitioned selector)
      ------------------------------------------------------------------------- */
   @media (prefers-reduced-motion: reduce) {
-    .sc-switch,
-    .sc-switch-thumb,
     .sc-day-row,
     .sc-time-input {
       transition: none;

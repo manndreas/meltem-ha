@@ -137,6 +137,75 @@ export function renderErrorBox(
   );
 }
 
+export interface ActionErrorBoxRetryOptions {
+  readonly label: string;
+  readonly onRetry: () => void;
+  readonly disabled?: boolean;
+  readonly busy?: boolean;
+  readonly extraClass?: string | null;
+  readonly dataAction?: string | null;
+}
+
+export interface ActionErrorBoxOptions {
+  readonly message: string | null | undefined;
+  readonly actionsClass?: string | null;
+  readonly role?: string | null;
+  readonly retry?: ActionErrorBoxRetryOptions | null;
+  readonly dismissLabel: string;
+  readonly onDismiss: () => void;
+  readonly dismissIconOnly?: boolean;
+  readonly dismissDataAction?: string | null;
+}
+
+/**
+ * Render an accessible `.mv-error-box` with optional retry action and a dismiss
+ * button (either icon-only with `aria-label` or labeled text button).
+ */
+export function renderActionErrorBox(opts: ActionErrorBoxOptions): TemplateResult | typeof nothing {
+  const cleanMessage = opts.message?.trim() || "";
+  if (!cleanMessage) return nothing;
+  const actionsCls = opts.actionsClass?.trim() || "";
+  const retry = opts.retry ?? null;
+  const retryExtra = retry?.extraClass?.trim() || "";
+  const retryClass = retryExtra ? `mv-retry-btn ${retryExtra}` : "mv-retry-btn";
+  const dismissLabel = opts.dismissLabel.trim() || COMMON_UI_I18N.en.close;
+  const actions = html`
+    <span class=${actionsCls || nothing}>
+      ${
+        retry
+          ? html`
+              <button
+                type="button"
+                class=${retryClass}
+                data-action=${retry.dataAction?.trim() || nothing}
+                aria-busy=${retry.busy ? "true" : nothing}
+                ?disabled=${Boolean(retry.disabled)}
+                @click=${retry.onRetry}
+              >
+                <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
+                <span>${retry.label.trim() || COMMON_UI_I18N.en.retry}</span>
+              </button>
+            `
+          : nothing
+      }
+      <button
+        type="button"
+        class="mv-retry-btn"
+        data-action=${opts.dismissDataAction?.trim() || nothing}
+        aria-label=${opts.dismissIconOnly ? dismissLabel : nothing}
+        @click=${opts.onDismiss}
+      >
+        ${
+          opts.dismissIconOnly
+            ? html`<ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>`
+            : html`<span>${dismissLabel}</span>`
+        }
+      </button>
+    </span>
+  `;
+  return _renderErrorBox(cleanMessage, opts.role === undefined ? null : opts.role, actions);
+}
+
 /**
  * Render an accessible action error box (`role="alert"` by default) with an
  * optional dismiss button. Pass `role = null` when mounted inside an outer
@@ -772,43 +841,6 @@ export function renderMenuPanel(opts: MenuPanelOptions): TemplateResult | typeof
       })}
       ${hasFooter ? html`<div class="mv-menu-footer">${opts.footer}</div>` : nothing}
     </div>
-  `;
-}
-
-export interface FanIconOptions {
-  readonly icon: string;
-  readonly spinDurationS: number | null;
-  readonly paused?: boolean;
-  readonly extraClass?: string | null;
-}
-
-/* 4-blade fan at 1.6s = 2.5 Hz blade-pass rate, keeping rotation safely under WCAG 2.3.1 (3 Hz). */
-const _MIN_SAFE_FAN_SPIN_S = 1.6;
-
-/**
- * Render a decorative fan `<ha-icon>` (`aria-hidden="true"`) with optional
- * quantized airflow-proportional spin paused when off-screen or tab-hidden.
- */
-export function renderFanIcon(opts: FanIconOptions): TemplateResult {
-  const spinning =
-    typeof opts.spinDurationS === "number" &&
-    Number.isFinite(opts.spinDurationS) &&
-    opts.spinDurationS > 0;
-  const safeDurationS = spinning ? Math.max(_MIN_SAFE_FAN_SPIN_S, opts.spinDurationS as number) : 0;
-  const parts = ["mv-fan-rotor"];
-  if (spinning) {
-    parts.push("is-spinning");
-    if (opts.paused) parts.push("is-paused");
-  }
-  const extraClass = opts.extraClass?.trim() || "";
-  if (extraClass) parts.push(extraClass);
-  return html`
-    <ha-icon
-      class=${parts.join(" ")}
-      icon=${opts.icon}
-      style=${spinning ? `--mv-fan-dur: ${safeDurationS}s;` : nothing}
-      aria-hidden="true"
-    ></ha-icon>
   `;
 }
 

@@ -1381,8 +1381,8 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
             ".mv-cv-balance-btn.is-active",
             `${mode} cross_vent switch ON btn`,
           );
-          const swTrack = queryRequired(swBtn, ".mv-cv-switch-track", `${mode} switch track`);
-          const swThumb = queryRequired(swBtn, ".mv-cv-switch-thumb", `${mode} switch thumb`);
+          const swTrack = queryRequired(swBtn, ".mv-switch.is-compact", `${mode} switch track`);
+          const swThumb = queryRequired(swBtn, ".mv-switch-thumb", `${mode} switch thumb`);
           const assertSwitchContrast = (stateLabel: string): void => {
             assertTextContrast(swBtn, cv.cardBg, `${mode} switch ${stateLabel} label`, cv.haCard);
             assertBoxContrastAgainstBackdrop(

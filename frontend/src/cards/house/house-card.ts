@@ -28,8 +28,10 @@ import {
   formatDecimal,
   formatPercent,
   formatTemperature,
+  isFiniteNumber,
   resolveTemperatureUnit,
 } from "../../shared/format.ts";
+import { WS_COMMANDS } from "../../shared/ws_commands.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -46,6 +48,7 @@ import type { HomeAssistant } from "../../types.ts";
 import { cleanConfigString, cleanOptionalBoolean, MeltemWidgetCard } from "../base_card.ts";
 import {
   type MenuItemOption,
+  renderActionErrorBox,
   renderAlertRow,
   renderCardChromeState,
   renderCardHeader,
@@ -56,7 +59,6 @@ import {
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
 import {
-  computeHouseFlowAnimationDurations,
   computeHouseFlowAnimationRates,
   computeImbalanceStrokeWidths,
   formatCrossVentSideBreakdown,
@@ -77,6 +79,7 @@ import {
   DEFAULT_BALANCED_RETURN_AIRFLOW,
   dispatchMoreInfo,
   focusShadowElement,
+  interpolateTemplate,
   navigateToLovelacePath,
   planSensorReturn,
   resolveCardLabels,
@@ -134,7 +137,6 @@ import { HOUSE_CARD_STYLES } from "./house-styles.ts";
 
 const _COLLAPSED_ALERT_LIMIT = 2;
 const _MAINTENANCE_VIEW_PATH = "maintenance";
-const _TEMPLATE_PARAM_RE = /\{([^{}]+)\}/g;
 const _DIN_STAGE_INDEX: Readonly<Record<DinStageKey, 0 | 1 | 2 | 3>> = {
   fl: 0,
   rl: 1,
@@ -148,16 +150,6 @@ interface PendingRetryBatch {
   readonly priorCompleted: number;
 }
 
-function _isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
-function _interpolate(template: string, params: Readonly<Record<string, string | number>>): string {
-  return template.replace(_TEMPLATE_PARAM_RE, (match, key: string) =>
-    Object.hasOwn(params, key) ? String(params[key]) : match,
-  );
-}
-
 function _formatTargetToast(
   fullTemplate: string,
   partialTemplate: string,
@@ -167,7 +159,7 @@ function _formatTargetToast(
 ): string {
   const safeTotal = Math.max(0, Math.round(totalCount));
   const template = targetCount < safeTotal ? partialTemplate : fullTemplate;
-  return _interpolate(template, {
+  return interpolateTemplate(template, {
     ...params,
     count: targetCount,
     total: safeTotal,
@@ -254,8 +246,8 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
 
   constructor() {
     super({
-      subscribeType: "meltem_ventilation/subscribe_house_overview",
-      fallbackType: "meltem_ventilation/house_overview",
+      subscribeType: WS_COMMANDS.subscribeHouseOverview,
+      fallbackType: WS_COMMANDS.houseOverview,
       initialConfig: {},
     });
     this._svgUid = nextHouseFlowSvgUid();
@@ -575,7 +567,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     ev: CustomEvent<{ value?: unknown }>,
   ): void {
     const val = ev.detail?.value;
-    if (!_isFiniteNumber(val)) return;
+    if (!isFiniteNumber(val)) return;
     if (this._customCoupled || stream === "supply") this._customSupplyPreview = val;
     if (this._customCoupled || stream === "extract") this._customExtractPreview = val;
   }
@@ -585,7 +577,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     ev: CustomEvent<{ value?: unknown }>,
   ): void {
     const val = ev.detail?.value;
-    if (!_isFiniteNumber(val)) return;
+    if (!isFiniteNumber(val)) return;
     if (this._customCoupled || stream === "supply") {
       this._customSupply = val;
       this._customSupplyPreview = null;
@@ -909,7 +901,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     const batchTargets = buildSensorReturnTargets(hass, plan);
     await this._runUnitWriteBatch(batchTargets, () => {
       if (sensorTargets.length > 0 && plainBalancedTargets.length > 0) {
-        return _interpolate(common.toast_sensor_mixed, {
+        return interpolateTemplate(common.toast_sensor_mixed, {
           sensor_count: sensorTargets.length,
           plain_count: plainBalancedTargets.length,
           value: returnFlow,
@@ -1026,8 +1018,8 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     const allowRoomNav = this._config.room_navigation_enabled === true;
     const outdoorTemp = data.outdoor_air_temperature;
     const outdoorEntity = data.outdoor_temperature_entity_id;
-    const outdoorLabel = _isFiniteNumber(outdoorTemp)
-      ? _interpolate(common.outdoor_temp_chip, {
+    const outdoorLabel = isFiniteNumber(outdoorTemp)
+      ? interpolateTemplate(common.outdoor_temp_chip, {
           temp: formatTemperature(
             outdoorTemp,
             1,
@@ -1111,7 +1103,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
           : topSeverity === "warning"
             ? "mdi:alert-outline"
             : "mdi:information-outline";
-      const summaryText = _interpolate(
+      const summaryText = interpolateTemplate(
         sorted.length === 1 ? house.alerts_summary_one : house.alerts_summary_many,
         { count: sorted.length, first: top.title },
       );
@@ -1204,7 +1196,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                   ${
                     this._alertsExpanded
                       ? house.alerts_less
-                      : _interpolate(house.alerts_more, { count: hiddenCount })
+                      : interpolateTemplate(house.alerts_more, { count: hiddenCount })
                   }
                 </button>
               `
@@ -1258,7 +1250,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
           )}
       >
         <ha-icon icon="mdi:scale-balance" aria-hidden="true"></ha-icon>
-        <span>${_interpolate(house.cross_vent_return, { value: returnFlow })}</span>
+        <span>${interpolateTemplate(house.cross_vent_return, { value: returnFlow })}</span>
       </button>
     `;
 
@@ -1314,11 +1306,11 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     house: HouseLabels;
     common: CommonLabels;
   }): TemplateResult {
-    const knownFlow = _isFiniteNumber(opts.flow) ? opts.flow : null;
+    const knownFlow = isFiniteNumber(opts.flow) ? opts.flow : null;
     const pctText = opts.pct !== null ? formatPercent(opts.pct, 0, opts.lang) : null;
     const capTip =
       pctText !== null && opts.maxTotalAirflow > 0
-        ? _interpolate(opts.house.capacity_tooltip, {
+        ? interpolateTemplate(opts.house.capacity_tooltip, {
             pct: pctText,
             max: opts.maxTotalAirflow,
           })
@@ -1415,8 +1407,6 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       extractMax: houseMax,
       active: canAnimate,
     };
-    const { supplyDur, extractDur, interiorDur } =
-      computeHouseFlowAnimationDurations(flowMotionOpts);
     this._lastFlowRates = computeHouseFlowAnimationRates(flowMotionOpts);
     const { supplyWidth, extractWidth } = computeImbalanceStrokeWidths(
       totals.supply,
@@ -1428,9 +1418,6 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       variant: "overview",
       crossVent: isCrossVent,
       unbalanced: isCrossVentUnbalanced,
-      supplyDur,
-      extractDur,
-      interiorDur,
       supplyActive: this._lastFlowRates.supplyRate > 0,
       extractActive: this._lastFlowRates.extractRate > 0,
       interiorActive: this._lastFlowRates.interiorRate > 0,
@@ -1455,7 +1442,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
         )
       : null;
     const partialCountText = totals.partial
-      ? _interpolate(house.partial_totals_count, {
+      ? interpolateTemplate(house.partial_totals_count, {
           online: totals.reportingCount,
           total: totals.totalCount,
         })
@@ -1498,7 +1485,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
         const pillBaseLabel = initOnlyIncomplete
           ? house.totals_initializing
           : house.totals_incomplete;
-        const incompleteTip = _interpolate(
+        const incompleteTip = interpolateTemplate(
           initOnlyIncomplete ? house.totals_initializing_tooltip : house.totals_incomplete_tooltip,
           {
             units: data.unknown_units.join(", "),
@@ -1647,8 +1634,8 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     ];
     const chips: TemplateResult[] = [];
     for (const pair of pairs) {
-      const powerVal = _isFiniteNumber(pair.powerW) ? pair.powerW : null;
-      const energyVal = _isFiniteNumber(pair.energyKwh) ? pair.energyKwh : null;
+      const powerVal = isFiniteNumber(pair.powerW) ? pair.powerW : null;
+      const energyVal = isFiniteNumber(pair.energyKwh) ? pair.energyKwh : null;
       if (powerVal === null && energyVal === null) continue;
       const parts: string[] = [];
       if (powerVal !== null) {
@@ -1697,7 +1684,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     const houseAchSummary = formatDinHouseAirChange(concept, house, lang);
     const entityId = resolveDinEntityId(concept);
     const allowRoomNav = this._config.room_navigation_enabled === true;
-    const hasCurrentFlow = _isFiniteNumber(concept.current_airflow_m3h);
+    const hasCurrentFlow = isFiniteNumber(concept.current_airflow_m3h);
 
     const levelChipToneCls =
       concept.level_reached === null
@@ -1712,7 +1699,9 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       displayedFills.length > 0
         ? Math.round(displayedFills.reduce((sum, v) => sum + v, 0) / displayedFills.length)
         : 0;
-    const progressAriaLabel = _interpolate(house.din_stage_progress_aria, { level: levelLabel });
+    const progressAriaLabel = interpolateTemplate(house.din_stage_progress_aria, {
+      level: levelLabel,
+    });
     const stageColsStyle = stages.length !== 4 ? `--hc-din-seg-cols:${stages.length}` : nothing;
 
     return html`
@@ -1958,46 +1947,23 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     common: CommonLabels,
     baseDisabled: boolean,
   ): TemplateResult {
-    const cleanMessage = this._actionError?.trim() || "";
-    const content = cleanMessage
-      ? html`
-          <div class="mv-error-box">
-            <span class="mv-error-msg">
-              <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
-              <span>${cleanMessage}</span>
-            </span>
-            <span class="mv-house-error-actions">
-              ${
-                this._retryBatch
-                  ? html`
-                      <button
-                        type="button"
-                        class="mv-retry-btn mv-house-retry-remaining"
-                        data-action="retry-remaining"
-                        ?disabled=${baseDisabled}
-                        @click=${() => void this._retryRemainingBatch(data)}
-                      >
-                        <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
-                        <span>${house.retry_remaining}</span>
-                      </button>
-                    `
-                  : nothing
-              }
-              <button
-                type="button"
-                class="mv-retry-btn"
-                data-action="dismiss-error"
-                @click=${() => this._dismissActionError()}
-              >
-                <span>${common.close}</span>
-              </button>
-            </span>
-          </div>
-        `
-      : nothing;
-
     return renderLiveRegion({
-      content,
+      content: renderActionErrorBox({
+        message: this._actionError,
+        actionsClass: "mv-house-error-actions",
+        retry: this._retryBatch
+          ? {
+              label: house.retry_remaining,
+              onRetry: () => void this._retryRemainingBatch(data),
+              disabled: baseDisabled,
+              extraClass: "mv-house-retry-remaining",
+              dataAction: "retry-remaining",
+            }
+          : null,
+        dismissLabel: common.close,
+        onDismiss: () => this._dismissActionError(),
+        dismissDataAction: "dismiss-error",
+      }),
       role: "alert",
       politeness: "assertive",
       extraClass: "mv-house-error-live",
@@ -2157,11 +2123,11 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
 
     const busyLabel =
       this._busyDoneCount > 0 && this._busyTargetCount > 1
-        ? _interpolate(house.batch_progress, {
+        ? interpolateTemplate(house.batch_progress, {
             done: this._busyDoneCount,
             total: this._busyTargetCount,
           })
-        : _interpolate(this._busyTargetCount === 1 ? house.applying_one : house.applying, {
+        : interpolateTemplate(this._busyTargetCount === 1 ? house.applying_one : house.applying, {
             count: this._busyTargetCount,
           });
 
@@ -2391,11 +2357,11 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
 
     const confirmText =
       airflowTargetCount < data.configured_unit_count
-        ? _interpolate(house.confirm_all_off_partial, {
+        ? interpolateTemplate(house.confirm_all_off_partial, {
             count: airflowTargetCount,
             total: data.configured_unit_count,
           })
-        : _interpolate(house.confirm_all_off, { count: airflowTargetCount });
+        : interpolateTemplate(house.confirm_all_off, { count: airflowTargetCount });
 
     const intensiveState = computeHouseIntensiveState(data);
     const intensiveStartTargets = collectIntensiveTargets(data, true);
@@ -2404,7 +2370,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       intensiveState.onlineCapableCount,
       intensiveState.configuredCapableCount,
     );
-    const intensiveConfirmTitle = _interpolate(house.intensive_partial_title, {
+    const intensiveConfirmTitle = interpolateTemplate(house.intensive_partial_title, {
       active: intensiveState.activeCount,
       total: intensiveDenom,
     });
@@ -2481,7 +2447,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                             ?disabled=${baseDisabled}
                             @click=${() => void this._toggleHouseIntensive(data, true, house)}
                           >
-                            ${_interpolate(house.intensive_stop_active, {
+                            ${interpolateTemplate(house.intensive_stop_active, {
                               count: intensiveStopTargets.length,
                             })}
                           </button>
@@ -2498,7 +2464,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                             ?disabled=${baseDisabled}
                             @click=${() => void this._toggleHouseIntensive(data, false, house)}
                           >
-                            ${_interpolate(house.intensive_start_remaining, {
+                            ${interpolateTemplate(house.intensive_start_remaining, {
                               count: intensiveStartTargets.length,
                             })}
                           </button>
@@ -2534,7 +2500,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                     ? renderAlertRow({
                         severity: "warning",
                         icon: "mdi:alert-outline",
-                        title: _interpolate(house.custom_imbalance_warning, {
+                        title: interpolateTemplate(house.custom_imbalance_warning, {
                           delta: _formatSignedDelta(displaySupply - displayExtract),
                         }),
                       })
@@ -2634,7 +2600,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                     >
                       <ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>
                       <span>
-                        ${_interpolate(house.custom_apply, { value: customApplyValue })}
+                        ${interpolateTemplate(house.custom_apply, { value: customApplyValue })}
                       </span>
                     </button>
                   </div>

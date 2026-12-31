@@ -14,14 +14,12 @@ import {
   computeRoomBadgeTone,
   computeRoomCardTone,
   computeRoomFanVisual,
-  computeRoomHeaderIcon,
   computeSideMeasuredDivergence,
   computeTileAlert,
   computeWriteBadge,
   coupledSliderValue,
   effectiveFanAirflow,
   effectiveTargetPair,
-  fanSpinDurationSeconds,
   filterChipTone,
   formatDehumidifyTooltip,
   formatDewPointShort,
@@ -46,8 +44,6 @@ import {
   resolveRoomLayout,
   resolveSplitMode,
   saveRememberedAirflow,
-  sensorOptionIcon,
-  sensorOptionLabel,
   stripUnitAlertPrefix,
 } from "../src/cards/room/room-logic.ts";
 import {
@@ -297,62 +293,35 @@ describe("room-logic pure helpers", () => {
       ),
     ).toBe(false);
 
-    expect(computeRoomHeaderIcon(balanced)).toBe("mdi:fan");
-    expect(computeRoomHeaderIcon(makeRoomPayload({ available: false }))).toBe("mdi:fan-alert");
-    expect(computeRoomHeaderIcon(makeRoomPayload({ write_status: "failed" }))).toBe(
+    expect(computeRoomFanVisual(balanced).icon).toBe("mdi:fan");
+    expect(computeRoomFanVisual(makeRoomPayload({ available: false })).icon).toBe("mdi:fan-alert");
+    expect(computeRoomFanVisual(makeRoomPayload({ write_status: "failed" })).icon).toBe(
       "mdi:fan-alert",
     );
-    expect(computeRoomHeaderIcon(makeRoomPayload({ frost_protection_active: true }))).toBe(
+    expect(computeRoomFanVisual(makeRoomPayload({ frost_protection_active: true })).icon).toBe(
       "mdi:snowflake-alert",
     );
     // Active flow uses the symmetric spinning rotor; idling/unknown flow falls back to static mode glyphs.
-    expect(computeRoomHeaderIcon(makeRoomPayload({ intensive_active: true }))).toBe("mdi:fan");
+    expect(computeRoomFanVisual(makeRoomPayload({ intensive_active: true })).icon).toBe("mdi:fan");
     expect(
-      computeRoomHeaderIcon(
+      computeRoomFanVisual(
         makeRoomPayload({ intensive_active: true, supply_measured: 0, extract_measured: 0 }),
-      ),
+      ).icon,
     ).toBe("mdi:fan-plus");
-    expect(computeRoomHeaderIcon(makeRoomPayload({ operation_mode: "automatic" }))).toBe("mdi:fan");
+    expect(computeRoomFanVisual(makeRoomPayload({ operation_mode: "automatic" })).icon).toBe(
+      "mdi:fan",
+    );
     expect(
-      computeRoomHeaderIcon(
+      computeRoomFanVisual(
         makeRoomPayload({ operation_mode: "automatic", supply_measured: 0, extract_measured: 0 }),
-      ),
+      ).icon,
     ).toBe("mdi:fan-auto");
-    expect(computeRoomHeaderIcon(makeRoomPayload({ supply_level: 0, extract_level: 0 }))).toBe(
+    expect(computeRoomFanVisual(makeRoomPayload({ supply_level: 0, extract_level: 0 })).icon).toBe(
       "mdi:fan-off",
     );
   });
 
-  it("quantizes fan spin duration across 5 buckets and derives honest room fan visuals", () => {
-    // Stopped, non-positive, non-finite, or missing flow produces null (no spin).
-    for (const flow of [null, undefined, 0, -5, Number.NaN, Number.POSITIVE_INFINITY] as const) {
-      expect(fanSpinDurationSeconds(flow, 100)).toBeNull();
-    }
-
-    // All 5 buckets for max_airflow = 100 (including over-cap clamping).
-    expect(fanSpinDurationSeconds(1, 100)).toBe(6.0);
-    expect(fanSpinDurationSeconds(20, 100)).toBe(6.0);
-    expect(fanSpinDurationSeconds(21, 100)).toBe(4.4);
-    expect(fanSpinDurationSeconds(40, 100)).toBe(4.4);
-    expect(fanSpinDurationSeconds(41, 100)).toBe(3.2);
-    expect(fanSpinDurationSeconds(65, 100)).toBe(3.2);
-    expect(fanSpinDurationSeconds(66, 100)).toBe(2.3);
-    expect(fanSpinDurationSeconds(85, 100)).toBe(2.3);
-    expect(fanSpinDurationSeconds(86, 100)).toBe(1.6);
-    expect(fanSpinDurationSeconds(100, 100)).toBe(1.6);
-    expect(fanSpinDurationSeconds(140, 100)).toBe(1.6);
-
-    // All 5 buckets for M-WRG-S (max_airflow = 97) and invalid max_airflow fallback (100).
-    expect(fanSpinDurationSeconds(19, 97)).toBe(6.0);
-    expect(fanSpinDurationSeconds(38, 97)).toBe(4.4);
-    expect(fanSpinDurationSeconds(63, 97)).toBe(3.2);
-    expect(fanSpinDurationSeconds(82, 97)).toBe(2.3);
-    expect(fanSpinDurationSeconds(83, 97)).toBe(1.6);
-    expect(fanSpinDurationSeconds(97, 97)).toBe(1.6);
-    expect(fanSpinDurationSeconds(40, 0)).toBe(4.4);
-    expect(fanSpinDurationSeconds(40, -10)).toBe(4.4);
-    expect(fanSpinDurationSeconds(40, Number.NaN)).toBe(4.4);
-
+  it("derives honest room fan visuals and continuous WAAPI playback rates", () => {
     // effectiveFanAirflow: blocks motion on error, frost, unavailable, or stopped rooms.
     expect(effectiveFanAirflow(makeRoomPayload({ available: false }))).toBeNull();
     expect(effectiveFanAirflow(makeRoomPayload({ write_status: "failed" }))).toBeNull();
@@ -455,50 +424,44 @@ describe("room-logic pure helpers", () => {
     // computeRoomFanVisual covers fault, frost, stopped, active flow, and static fallbacks.
     expect(computeRoomFanVisual(makeRoomPayload({ available: false }))).toEqual({
       icon: "mdi:fan-alert",
-      spinDurationS: null,
       playbackRate: 0,
     });
     expect(computeRoomFanVisual(makeRoomPayload({ write_status: "failed" }))).toEqual({
       icon: "mdi:fan-alert",
-      spinDurationS: null,
       playbackRate: 0,
     });
     expect(
       computeRoomFanVisual(
         makeRoomPayload({ alerts: [makeAlertItem({ severity: "error", title: "Fault" })] }),
       ),
-    ).toEqual({ icon: "mdi:fan-alert", spinDurationS: null, playbackRate: 0 });
+    ).toEqual({ icon: "mdi:fan-alert", playbackRate: 0 });
     expect(computeRoomFanVisual(makeRoomPayload({ frost_protection_active: true }))).toEqual({
       icon: "mdi:snowflake-alert",
-      spinDurationS: null,
       playbackRate: 0,
     });
     expect(computeRoomFanVisual(makeRoomPayload({ supply_level: 0, extract_level: 0 }))).toEqual({
       icon: "mdi:fan-off",
-      spinDurationS: null,
       playbackRate: 0,
     });
-    expect(
-      computeRoomFanVisual(makeRoomPayload({ supply_measured: 40, extract_measured: 40 })),
-    ).toMatchObject({ icon: "mdi:fan", spinDurationS: 4.4 });
-    expect(
-      computeRoomFanVisual(makeRoomPayload({ supply_measured: 40, extract_measured: 40 }))
-        .playbackRate,
-    ).toBeCloseTo(1.21, 2);
-    expect(
-      computeRoomFanVisual(
-        makeRoomPayload({
-          operation_mode: "co2_control",
-          supply_measured: 70,
-          extract_measured: 70,
-        }),
-      ),
-    ).toMatchObject({ icon: "mdi:fan", spinDurationS: 2.3 });
+    const fan40 = computeRoomFanVisual(
+      makeRoomPayload({ supply_measured: 40, extract_measured: 40 }),
+    );
+    expect(fan40.icon).toBe("mdi:fan");
+    expect(fan40.playbackRate).toBeCloseTo(1.21, 2);
+    const fanCo2 = computeRoomFanVisual(
+      makeRoomPayload({
+        operation_mode: "co2_control",
+        supply_measured: 70,
+        extract_measured: 70,
+      }),
+    );
+    expect(fanCo2.icon).toBe("mdi:fan");
+    expect(fanCo2.playbackRate).toBeGreaterThan(fan40.playbackRate);
     expect(
       computeRoomFanVisual(
         makeRoomPayload({ intensive_active: true, supply_measured: 100, extract_measured: 100 }),
       ),
-    ).toEqual({ icon: "mdi:fan", spinDurationS: 1.6, playbackRate: 2.5 });
+    ).toEqual({ icon: "mdi:fan", playbackRate: 2.5 });
     expect(
       computeRoomFanVisual(
         makeRoomPayload({
@@ -507,7 +470,7 @@ describe("room-logic pure helpers", () => {
           extract_measured: null,
         }),
       ),
-    ).toEqual({ icon: "mdi:fan-plus", spinDurationS: null, playbackRate: 0 });
+    ).toEqual({ icon: "mdi:fan-plus", playbackRate: 0 });
     expect(
       computeRoomFanVisual(
         makeRoomPayload({
@@ -516,7 +479,7 @@ describe("room-logic pure helpers", () => {
           extract_measured: 0,
         }),
       ),
-    ).toEqual({ icon: "mdi:fan-auto", spinDurationS: null, playbackRate: 0 });
+    ).toEqual({ icon: "mdi:fan-auto", playbackRate: 0 });
     expect(
       computeRoomFanVisual(
         makeRoomPayload({
@@ -527,7 +490,7 @@ describe("room-logic pure helpers", () => {
           extract_measured: null,
         }),
       ),
-    ).toEqual({ icon: "mdi:fan", spinDurationS: null, playbackRate: 0 });
+    ).toEqual({ icon: "mdi:fan", playbackRate: 0 });
   });
 
   it("computes mode badges and resolves layout and KPI modes", () => {
@@ -1085,15 +1048,15 @@ describe("room-logic pure helpers", () => {
     expect(hrvStatusTooltip("ok", enRoom, enCommon)).toBeNull();
     expect(hrvStatusTooltip(null, enRoom, enCommon)).toBeNull();
 
-    expect(sensorOptionIcon("humidity_control")).toBe("mdi:water-percent");
-    expect(sensorOptionIcon("co2_control")).toBe("mdi:molecule-co2");
-    expect(sensorOptionIcon("automatic")).toBe("mdi:fan-auto");
-    expect(sensorOptionIcon("custom")).toBe("mdi:tune-variant");
+    expect(operationModeOptionIcon("humidity_control")).toBe("mdi:water-percent");
+    expect(operationModeOptionIcon("co2_control")).toBe("mdi:molecule-co2");
+    expect(operationModeOptionIcon("automatic")).toBe("mdi:fan-auto");
+    expect(operationModeOptionIcon("custom")).toBe("mdi:tune-variant");
 
-    expect(sensorOptionLabel("humidity_control", enCommon)).toBe("Humidity");
-    expect(sensorOptionLabel("co2_control", enCommon)).toBe("CO₂");
-    expect(sensorOptionLabel("automatic", enCommon)).toBe("Auto");
-    expect(sensorOptionLabel("other", enCommon)).toBe("other");
+    expect(operationModeOptionLabel("humidity_control", enCommon)).toBe("Humidity");
+    expect(operationModeOptionLabel("co2_control", enCommon)).toBe("CO₂");
+    expect(operationModeOptionLabel("automatic", enCommon)).toBe("Auto");
+    expect(operationModeOptionLabel("other", enCommon)).toBe("other");
 
     expect(presetOptionIcon("low")).toBe("mdi:fan-speed-1");
     expect(presetOptionIcon("medium")).toBe("mdi:fan-speed-2");
@@ -1654,7 +1617,6 @@ describe("room-logic pure helpers", () => {
       expect(isRoomStopped(paused)).toBe(false);
       expect(computeRoomFanVisual(paused)).toEqual({
         icon: "mdi:fan-auto",
-        spinDurationS: null,
         playbackRate: 0,
       });
     }
@@ -1783,7 +1745,6 @@ describe("room-logic pure helpers", () => {
       expect(computeRoomBadgeTone(initRoom, layout)).toBe("off");
       expect(computeRoomFanVisual(initRoom, false, layout)).toEqual({
         icon: "mdi:progress-clock",
-        spinDurationS: null,
         playbackRate: 0,
       });
       expect(computeModeBadge(initRoom, enCommon, layout)).toEqual({
@@ -1792,7 +1753,6 @@ describe("room-logic pure helpers", () => {
         icon: "mdi:progress-clock",
       });
     }
-    expect(computeRoomHeaderIcon(initRoom)).toBe("mdi:progress-clock");
 
     // Gateway disconnect overrides initializing.
     const gwOffline = makeRoomPayload({
@@ -1818,7 +1778,6 @@ describe("room-logic pure helpers", () => {
     expect(computeRoomBadgeTone(offlineRoom, "full")).toBe("error");
     expect(computeRoomFanVisual(offlineRoom, false, "full")).toEqual({
       icon: "mdi:fan-alert",
-      spinDurationS: null,
       playbackRate: 0,
     });
     expect(computeModeBadge(offlineRoom, enCommon, "full")).toEqual({

@@ -20,6 +20,7 @@ import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { HRV_CARD_I18N } from "../../generated/i18n/hrv.ts";
 import type { RoomOverviewPayload } from "../../generated/ws_types.ts";
 import {
+  cleanEntityId,
   formatDashSep,
   formatDecimal,
   formatPercent,
@@ -27,6 +28,7 @@ import {
   ownGet,
   resolveTemperatureUnit,
 } from "../../shared/format.ts";
+import { CLIMATE_CHART_SELECT_UNIT_EVENT, WS_COMMANDS } from "../../shared/ws_commands.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -52,10 +54,10 @@ import {
 import { cardMeta } from "../meta.ts";
 import {
   buildEntityWatchKey,
-  CLIMATE_CHART_SELECT_UNIT_EVENT,
   canNavigateRoom,
   dispatchMoreInfo,
   formatDehumTooltip,
+  interpolateTemplate,
   navigateToLovelacePath,
   normalizeTargetRef,
   resolveCardLabels,
@@ -109,12 +111,6 @@ const _WATCH_ENTITY_KEYS = [
 ] as const;
 
 let _hrvSvgSeq = 0;
-
-function _cleanEntityId(id: string | null | undefined): string | undefined {
-  if (typeof id !== "string") return undefined;
-  const trimmed = id.trim();
-  return trimmed || undefined;
-}
 
 interface SvgLine {
   readonly x1: number;
@@ -225,8 +221,8 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
 
   constructor() {
     super({
-      subscribeType: "meltem_ventilation/subscribe_room_overview",
-      fallbackType: "meltem_ventilation/room_overview",
+      subscribeType: WS_COMMANDS.subscribeRoomOverview,
+      fallbackType: WS_COMMANDS.roomOverview,
       initialConfig: {},
     });
     this._svgUid = ++_hrvSvgSeq;
@@ -318,10 +314,10 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
   private _resolveTempUnit(entities: Readonly<Record<string, string>>): string {
     const states = this._widget.hass?.states;
     const candidates = [
-      _cleanEntityId(entities.extract_air_temperature),
-      _cleanEntityId(entities.supply_air_temperature),
-      _cleanEntityId(entities.outdoor_air_temperature),
-      _cleanEntityId(entities.exhaust_temperature),
+      cleanEntityId(entities.extract_air_temperature),
+      cleanEntityId(entities.supply_air_temperature),
+      cleanEntityId(entities.outdoor_air_temperature),
+      cleanEntityId(entities.exhaust_temperature),
     ];
     const unitEntity =
       candidates.find((id): id is string =>
@@ -358,7 +354,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
         ? data.navigation_path
         : null;
     const showChartSync = this._config.chart_sync_enabled === true && Boolean(unitKey);
-    const navLabel = navPath ? common.open_room.replaceAll("{unit}", unitName) : "";
+    const navLabel = navPath ? interpolateTemplate(common.open_room, { unit: unitName }) : "";
 
     const roomNavBtn = navPath
       ? html`
@@ -375,7 +371,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
       : nothing;
 
     const chartLabel = showChartSync
-      ? labels.show_in_chart.replaceAll("{unit}", unitName || unitKey)
+      ? interpolateTemplate(labels.show_in_chart, { unit: unitName || unitKey })
       : "";
 
     return renderCardHeader({
@@ -425,7 +421,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
     m3hUnit: string;
     tempUnit: string;
   }): TemplateResult {
-    const entityId = _cleanEntityId(opts.entityId);
+    const entityId = cleanEntityId(opts.entityId);
     const tempText = formatTemperature(opts.temp, 1, opts.lang, opts.tempUnit);
     const subParts: string[] = [];
     if (typeof opts.humidity === "number" && Number.isFinite(opts.humidity)) {
@@ -484,7 +480,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
     coreSub: string;
     hrvLabel: string;
   }): TemplateResult {
-    const hrvEntity = _cleanEntityId(opts.hrvEntity);
+    const hrvEntity = cleanEntityId(opts.hrvEntity);
     const badgeContent = html`
       <span class="mv-hrv-core-label">${opts.hrvLabel}</span>
       <span class="mv-hrv-core-val">${opts.hrvVal}</span>
@@ -524,7 +520,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
     extraClass?: string;
     content: TemplateResult;
   }): TemplateResult {
-    const entityId = _cleanEntityId(opts.entityId);
+    const entityId = cleanEntityId(opts.entityId);
     const cls = opts.extraClass ? `mv-kpi-tile ${opts.extraClass}` : "mv-kpi-tile";
     if (entityId) {
       return html`
@@ -562,8 +558,8 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
       return nothing;
     }
 
-    const powerEntity = _cleanEntityId(opts.powerEntity);
-    const energyEntity = _cleanEntityId(opts.energyEntity);
+    const powerEntity = cleanEntityId(opts.powerEntity);
+    const energyEntity = cleanEntityId(opts.energyEntity);
     const targetEntity =
       powerVal !== null ? (powerEntity ?? energyEntity) : (energyEntity ?? powerEntity);
 
@@ -624,11 +620,11 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
     const dehumDeltaLabel =
       dehumDelta !== null ? formatDehumidifyDeltaLabel(dehumDelta, labels, lang) : "";
 
-    const supplyTempEntity = _cleanEntityId(entities.supply_air_temperature);
-    const outdoorTempEntity = _cleanEntityId(entities.outdoor_air_temperature);
+    const supplyTempEntity = cleanEntityId(entities.supply_air_temperature);
+    const outdoorTempEntity = cleanEntityId(entities.outdoor_air_temperature);
     const tempEntity = supplyTempEntity ?? outdoorTempEntity;
     const tempEntityName = supplyTempEntity ? common.supply : common.outdoor_air;
-    const dehumEntity = _cleanEntityId(entities.dehumidification_possible);
+    const dehumEntity = cleanEntityId(entities.dehumidification_possible);
     const isDehumYes = dehumStatus === true;
     const dehumTileClasses = [isDehumYes ? "is-dehum-yes" : "", dehumTooltip ? "has-tip" : ""]
       .filter(Boolean)
@@ -654,10 +650,9 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
                 supplyRoomDelta !== null
                   ? html`
                       <span class="mv-hrv-kpi-sub">
-                        ${labels.kpi_vs_room.replaceAll(
-                          "{delta}",
-                          formatSignedTemp(supplyRoomDelta, lang, tempUnit),
-                        )}
+                        ${interpolateTemplate(labels.kpi_vs_room, {
+                          delta: formatSignedTemp(supplyRoomDelta, lang, tempUnit),
+                        })}
                       </span>
                     `
                   : nothing

@@ -20,8 +20,15 @@ import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { ROOM_CARD_I18N } from "../../generated/i18n/room.ts";
 import type { AlertItemPayload, RoomOverviewPayload } from "../../generated/ws_types.ts";
-import { formatPercent, formatTemperature, resolveTemperatureUnit } from "../../shared/format.ts";
+import {
+  cleanEntityId,
+  finiteNumber,
+  formatPercent,
+  formatTemperature,
+  resolveTemperatureUnit,
+} from "../../shared/format.ts";
 import { unrefTimer } from "../../shared/timer.ts";
+import { WS_COMMANDS } from "../../shared/ws_commands.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -63,6 +70,7 @@ import {
   dispatchMoreInfo,
   focusShadowElement,
   handleSpaLinkClick,
+  interpolateTemplate,
   isAutomatedOperationMode,
   isSensorControlledOperationMode as isSensorControlledMode,
   isTerminalWriteIssue,
@@ -132,18 +140,8 @@ import { ROOM_CARD_STYLES } from "./room-styles.ts";
 const _CONFIRMED_FLASH_MS = 4_000;
 const _COMMITTED_HOLD_MS = 3_000;
 
-function _cleanEntityId(id: string | null | undefined): string | undefined {
-  if (typeof id !== "string") return undefined;
-  const trimmed = id.trim();
-  return trimmed || undefined;
-}
-
-function _finiteNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
 function _finiteRoundedNonNegative(value: unknown): number | null {
-  const finite = _finiteNumber(value);
+  const finite = finiteNumber(value);
   return finite !== null ? Math.max(0, Math.round(finite)) : null;
 }
 
@@ -178,10 +176,10 @@ function _isAlreadyOnNavigationPath(
 
 function _firstMoreInfoEntity(data: RoomOverviewPayload): string | undefined {
   return (
-    _cleanEntityId(data.entities.supply_level) ??
-    _cleanEntityId(data.entities.extract_level) ??
-    _cleanEntityId(data.entities.operation_mode) ??
-    _cleanEntityId(data.entities.connectivity)
+    cleanEntityId(data.entities.supply_level) ??
+    cleanEntityId(data.entities.extract_level) ??
+    cleanEntityId(data.entities.operation_mode) ??
+    cleanEntityId(data.entities.connectivity)
   );
 }
 
@@ -305,8 +303,8 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
 
   constructor() {
     super({
-      subscribeType: "meltem_ventilation/subscribe_room_overview",
-      fallbackType: "meltem_ventilation/room_overview",
+      subscribeType: WS_COMMANDS.subscribeRoomOverview,
+      fallbackType: WS_COMMANDS.roomOverview,
       initialConfig: {},
     });
     this._splitOverride = null;
@@ -380,10 +378,10 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     if (!hass || !data?.found) return "";
     const entities = data.entities;
     return [
-      resolveTemperatureUnit(hass, _cleanEntityId(entities.extract_air_temperature)),
-      resolveTemperatureUnit(hass, _cleanEntityId(entities.supply_air_temperature)),
-      resolveTemperatureUnit(hass, _cleanEntityId(entities.outdoor_air_temperature)),
-      resolveTemperatureUnit(hass, _cleanEntityId(entities.dew_point_extract_air)),
+      resolveTemperatureUnit(hass, cleanEntityId(entities.extract_air_temperature)),
+      resolveTemperatureUnit(hass, cleanEntityId(entities.supply_air_temperature)),
+      resolveTemperatureUnit(hass, cleanEntityId(entities.outdoor_air_temperature)),
+      resolveTemperatureUnit(hass, cleanEntityId(entities.dew_point_extract_air)),
     ].join("|");
   }
 
@@ -787,10 +785,11 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       : clampedSupply === 0 && clampedExtract === 0
         ? roomLabels.toast_airflow_off
         : clampedSupply === clampedExtract
-          ? roomLabels.toast_airflow_sent_coupled.replaceAll("{value}", String(clampedSupply))
-          : roomLabels.toast_airflow_sent
-              .replaceAll("{supply}", String(clampedSupply))
-              .replaceAll("{extract}", String(clampedExtract));
+          ? interpolateTemplate(roomLabels.toast_airflow_sent_coupled, { value: clampedSupply })
+          : interpolateTemplate(roomLabels.toast_airflow_sent, {
+              supply: clampedSupply,
+              extract: clampedExtract,
+            });
 
     const prevTarget = effectiveTargetPair(data);
     this._previewSupply = clampedSupply;
@@ -799,7 +798,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     let ok = false;
     try {
       ok = await this._runAction(async () => {
-        const deviceId = _cleanEntityId(data.device_id);
+        const deviceId = cleanEntityId(data.device_id);
         if (deviceId) {
           await callHaService(
             hass,
@@ -810,13 +809,13 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
           );
           return;
         }
-        const supplyEntity = _cleanEntityId(data.entities.supply_level);
-        const extractEntity = _cleanEntityId(data.entities.extract_level);
+        const supplyEntity = cleanEntityId(data.entities.supply_level);
+        const extractEntity = cleanEntityId(data.entities.extract_level);
         if (!supplyEntity && !extractEntity) {
           throw new Error(roomLabels.error_no_target_entity);
         }
         const splitFallback = clampedExtract !== clampedSupply;
-        const linkEntity = _cleanEntityId(data.entities.link_airflow);
+        const linkEntity = cleanEntityId(data.entities.link_airflow);
         if (splitFallback && data.airflow_linked && linkEntity) {
           await callHaService(hass, "switch", "turn_off", {
             entity_id: linkEntity,
@@ -902,7 +901,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     this._splitOverride = nextSplit;
     this._previewSupply = null;
     this._previewExtract = null;
-    const linkEntity = _cleanEntityId(data.entities.link_airflow);
+    const linkEntity = cleanEntityId(data.entities.link_airflow);
     if (!linkEntity) return;
     const wantLinked = !nextSplit;
     if (!this._linkToggleInFlight && data.airflow_linked === wantLinked) return;
@@ -933,7 +932,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     forceWrite = false,
   ): Promise<void> {
     const hass = this._widget.hass;
-    const presetEntity = _cleanEntityId(data.entities.preset_mode);
+    const presetEntity = cleanEntityId(data.entities.preset_mode);
     if (!hass || this._busy || !isRoomEffectivelyAvailable(data) || !presetEntity) return;
     if (!forceWrite) {
       const stopped = isRoomStopped(this._effectiveData(data));
@@ -957,7 +956,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     desiredTurnOn?: boolean,
   ): Promise<void> {
     const hass = this._widget.hass;
-    const intensiveEntity = _cleanEntityId(data.entities.intensive);
+    const intensiveEntity = cleanEntityId(data.entities.intensive);
     if (!hass || this._busy || !isRoomEffectivelyAvailable(data) || !intensiveEntity) return;
     const turnOn = desiredTurnOn ?? !data.intensive_active;
     this._lastWriteIntent = { kind: "intensive", turnOn };
@@ -978,7 +977,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     forceWrite = false,
   ): Promise<void> {
     const hass = this._widget.hass;
-    const opEntity = _cleanEntityId(data.entities.operation_mode);
+    const opEntity = cleanEntityId(data.entities.operation_mode);
     if (!hass || this._busy || !isRoomEffectivelyAvailable(data) || !opEntity) return;
     if (!forceWrite) {
       if (targetOption === "inactive") {
@@ -1011,7 +1010,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
   ): Promise<void> {
     const hass = this._widget.hass;
     const timeProgramEntity =
-      _cleanEntityId(data.time_program_entity_id) ?? _cleanEntityId(data.entities.time_program);
+      cleanEntityId(data.time_program_entity_id) ?? cleanEntityId(data.entities.time_program);
     if (!hass || this._busy || !isRoomEffectivelyAvailable(data) || !timeProgramEntity) return;
     const turnOn = desiredTurnOn ?? data.time_program_active !== true;
     this._lastWriteIntent = { kind: "time_program", turnOn };
@@ -1171,7 +1170,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         .label=${_sliderLabel(data.name, common.airflow)}
         .unitLabel=${common.m3h_unit}
         @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
-          const next = _finiteNumber(ev.detail?.value);
+          const next = finiteNumber(ev.detail?.value);
           if (sliderDisabled || next === null) return;
           this._previewSupply = next;
           this._previewExtract = next;
@@ -1181,7 +1180,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
           this._previewExtract = null;
         }}
         @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
-          const next = _finiteNumber(ev.detail?.value);
+          const next = finiteNumber(ev.detail?.value);
           if (sliderDisabled || next === null) {
             ev.preventDefault();
             this._previewSupply = null;
@@ -1208,7 +1207,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     title?: string;
     ariaLabel?: string;
   }): TemplateResult {
-    const entityId = _cleanEntityId(opts.entityId);
+    const entityId = cleanEntityId(opts.entityId);
     const title = opts.title?.trim() || "";
     const ariaLabel = opts.ariaLabel?.trim() || "";
     const extraCls = opts.extraClass?.trim() ? ` ${opts.extraClass.trim()}` : "";
@@ -1267,7 +1266,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       });
     }
 
-    const opEntity = _cleanEntityId(data.entities.operation_mode);
+    const opEntity = cleanEntityId(data.entities.operation_mode);
     const triggerDisabled = controlsDisabled || !opEntity;
     const isManualActive =
       effectiveAvailable && !isAutomatedMode && !isStopped && !isIntensiveActive;
@@ -1462,7 +1461,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       !showBalanceApply &&
       headline.mode === "split" &&
       Boolean(headline.balanceDelta);
-    const balanceEntity = _cleanEntityId(data.entities.airflow_balance);
+    const balanceEntity = cleanEntityId(data.entities.airflow_balance);
     const balanceFullLabel = headline.balanceDelta
       ? headline.balanceDelta === common.balanced
         ? common.balanced
@@ -1707,13 +1706,13 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
           .label=${_sliderLabel(data.name, opts.label)}
           .unitLabel=${common.m3h_unit}
           @airflow-preview=${(ev: CustomEvent<{ value: number }>) => {
-            const next = _finiteNumber(ev.detail?.value);
+            const next = finiteNumber(ev.detail?.value);
             if (disabled || next === null) return;
             opts.onPreview(next);
           }}
           @airflow-cancel=${opts.onCancel}
           @airflow-commit=${(ev: CustomEvent<{ value: number }>) => {
-            const next = _finiteNumber(ev.detail?.value);
+            const next = finiteNumber(ev.detail?.value);
             if (disabled || next === null) {
               ev.preventDefault();
               opts.onCancel();
@@ -1854,8 +1853,8 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       view;
     const totalControls = data.preset_options.length + (data.supports_intensive ? 1 : 0);
     if (totalControls === 0) return nothing;
-    const presetEntity = _cleanEntityId(data.entities.preset_mode);
-    const intensiveEntity = _cleanEntityId(data.entities.intensive);
+    const presetEntity = cleanEntityId(data.entities.preset_mode);
+    const intensiveEntity = cleanEntityId(data.entities.intensive);
     const intensiveActive = isIntensiveActive;
     const presetMetas = data.preset_options.map((opt) => presetAirflowMeta(opt, data, common));
     const intensiveMeta = data.supports_intensive ? intensivePresetMeta(data, room, common) : null;
@@ -1947,7 +1946,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         aria-live="polite"
       >
         ${visibleAlerts.map((alert) => {
-          const entityId = _cleanEntityId(alert.entity_id);
+          const entityId = cleanEntityId(alert.entity_id);
           return renderAlertRow({
             severity: alert.severity,
             icon: alert.code === "unit_initializing" ? "mdi:progress-clock" : undefined,
@@ -2012,9 +2011,9 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     const metrics: TemplateResult[] = [];
     const callouts: TemplateResult[] = [];
 
-    const roomTemp = _finiteNumber(data.extract_air_temperature);
+    const roomTemp = finiteNumber(data.extract_air_temperature);
     if (showCoreClimate && roomTemp !== null) {
-      const roomTempEntity = _cleanEntityId(data.entities.extract_air_temperature);
+      const roomTempEntity = cleanEntityId(data.entities.extract_air_temperature);
       metrics.push(
         this._renderMetricItem(
           "mdi:home-thermometer-outline",
@@ -2030,9 +2029,9 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       );
     }
 
-    const supplyTemp = _finiteNumber(data.supply_air_temperature);
+    const supplyTemp = finiteNumber(data.supply_air_temperature);
     if (showHrvKpis && supplyTemp !== null) {
-      const supplyTempEntity = _cleanEntityId(data.entities.supply_air_temperature);
+      const supplyTempEntity = cleanEntityId(data.entities.supply_air_temperature);
       metrics.push(
         this._renderMetricItem(
           "mdi:thermometer-lines",
@@ -2048,9 +2047,9 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       );
     }
 
-    const outdoorTemp = _finiteNumber(data.outdoor_air_temperature);
+    const outdoorTemp = finiteNumber(data.outdoor_air_temperature);
     if (!compact && showHrvKpis && outdoorTemp !== null) {
-      const outdoorTempEntity = _cleanEntityId(data.entities.outdoor_air_temperature);
+      const outdoorTempEntity = cleanEntityId(data.entities.outdoor_air_temperature);
       metrics.push(
         this._renderMetricItem(
           "mdi:thermometer",
@@ -2066,9 +2065,9 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       );
     }
 
-    const dewPointEntity = _cleanEntityId(data.entities.dew_point_extract_air);
+    const dewPointEntity = cleanEntityId(data.entities.dew_point_extract_air);
     const dewPointUnit = resolveTemperatureUnit(this._widget.hass, dewPointEntity);
-    const humidity = _finiteNumber(data.humidity_extract_air);
+    const humidity = finiteNumber(data.humidity_extract_air);
     if (showCoreClimate && data.supports_humidity && humidity !== null) {
       const humidityTitle = formatHumidityKpiTooltip(
         data.dew_point_extract_air,
@@ -2119,7 +2118,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       );
     }
 
-    const hrvEff = _finiteNumber(data.heat_recovery_efficiency);
+    const hrvEff = finiteNumber(data.heat_recovery_efficiency);
     if (showHrvKpis && hrvEff !== null) {
       metrics.push(
         this._renderMetricItem(
@@ -2166,8 +2165,8 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     const achChip = showCoreClimate ? computeAirChangeRateChip(data, room, lang) : null;
     if (achChip) {
       const achEntity =
-        _cleanEntityId(data.entities.air_change_rate) ??
-        _cleanEntityId(data.entities.supply_air_flow);
+        cleanEntityId(data.entities.air_change_rate) ??
+        cleanEntityId(data.entities.supply_air_flow);
       metrics.push(
         this._renderEntityMetric({
           baseClass: "mv-metric-item mv-kpi-chip",
@@ -2188,9 +2187,9 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       kpiMode !== "none" ? computeMoldRiskChip(data, room, lang, dewPointUnit) : null;
     if (moldRisk) {
       const moldEntity =
-        _cleanEntityId(data.entities.mold_risk) ??
-        _cleanEntityId(data.entities.dew_point_extract_air) ??
-        _cleanEntityId(data.entities.humidity_extract_air);
+        cleanEntityId(data.entities.mold_risk) ??
+        cleanEntityId(data.entities.dew_point_extract_air) ??
+        cleanEntityId(data.entities.humidity_extract_air);
       const moldExtraClass = moldRisk.stopped
         ? "mv-kpi-chip mv-mold-risk-wrap mv-mold-risk-chip is-stopped"
         : "mv-kpi-chip mv-mold-risk-wrap mv-mold-risk-chip";
@@ -2208,7 +2207,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
 
     // Both full and compact layouts surface filter chips ONLY when <= 30 d or due (and not duplicated by an alert).
     const filterTone = filterChipTone(data.days_until_filter_change, data.filter_change_due);
-    const filterDays = _finiteNumber(data.days_until_filter_change);
+    const filterDays = finiteNumber(data.days_until_filter_change);
     const roundedFilterDays = filterDays !== null ? Math.round(filterDays) : null;
     const filterDue =
       data.filter_change_due === true || (roundedFilterDays !== null && roundedFilterDays <= 0);
@@ -2217,8 +2216,8 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       ? room.filter_due
       : common.filter_days.replaceAll("{days}", String(roundedFilterDays ?? 0));
     const filterEntity =
-      _cleanEntityId(data.entities.days_until_filter_change) ??
-      _cleanEntityId(data.entities.filter_change_due);
+      cleanEntityId(data.entities.days_until_filter_change) ??
+      cleanEntityId(data.entities.filter_change_due);
     const hasFilterAlert = data.alerts.some((a) => a.code === "unit_filter");
     const showFilterChip = hasFilter && filterTone !== "neutral" && !hasFilterAlert;
 
@@ -2271,7 +2270,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       lang,
       resolveTemperatureUnit(
         this._widget.hass,
-        _cleanEntityId(data.entities.extract_air_temperature),
+        cleanEntityId(data.entities.extract_air_temperature),
       ),
       room,
     );
@@ -2380,12 +2379,13 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       }
     `;
 
-    const alertEntityId = _cleanEntityId(tileAlert?.entityId);
+    const alertEntityId = cleanEntityId(tileAlert?.entityId);
     const alertAriaLabel = tileAlert
       ? tileAlert.count > 1
-        ? room.tile_alerts_aria
-            .replaceAll("{count}", String(tileAlert.count))
-            .replaceAll("{label}", tileAlert.label)
+        ? interpolateTemplate(room.tile_alerts_aria, {
+            count: tileAlert.count,
+            label: tileAlert.label,
+          })
         : tileAlert.label
       : "";
     const alertCanClick = Boolean(tileAlert && (alertEntityId || navPath));
@@ -2530,7 +2530,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     const isAutomatedMode = effectiveAvailable && isAutomatedOperationMode(data.operation_mode);
     const modeMenuOptions = resolveModeMenuOptions(data);
     const timeProgramEntity =
-      _cleanEntityId(data.time_program_entity_id) ?? _cleanEntityId(data.entities.time_program);
+      cleanEntityId(data.time_program_entity_id) ?? cleanEntityId(data.entities.time_program);
     const isTimeProgramActive = effectiveAvailable && data.time_program_active === true;
     const isTimeProgramPending = effectiveAvailable && data.time_program_write_status === "pending";
     const isFrostLocked = effectiveAvailable && data.frost_protection_active === true;
@@ -2590,11 +2590,11 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     );
     const hasDivergence = measuredSummaryValue !== null;
     const canControlAirflow = Boolean(
-      _cleanEntityId(data.device_id) ||
-        _cleanEntityId(data.entities.supply_level) ||
-        _cleanEntityId(data.entities.extract_level),
+      cleanEntityId(data.device_id) ||
+        cleanEntityId(data.entities.supply_level) ||
+        cleanEntityId(data.entities.extract_level),
     );
-    const canToggleLink = canControlAirflow || Boolean(_cleanEntityId(data.entities.link_airflow));
+    const canToggleLink = canControlAirflow || Boolean(cleanEntityId(data.entities.link_airflow));
     const canTogglePower =
       canControlAirflow &&
       (isStopped || target.known || isAutomatedMode || Boolean(data.intensive_active));

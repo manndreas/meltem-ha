@@ -13,7 +13,7 @@ import { live } from "lit/directives/live.js";
 import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
 import { AnimationVisibilityController } from "../../controllers/animation_visibility.ts";
-import { createDashFlowTrack, FlowAnimationController } from "../../controllers/flow_animation.ts";
+import { FlowAnimationController } from "../../controllers/flow_animation.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { CROSS_VENT_CARD_I18N } from "../../generated/i18n/cross_vent.ts";
@@ -21,16 +21,18 @@ import type {
   CrossVentilationPayload,
   CrossVentilationUnitPayload,
 } from "../../generated/ws_types.ts";
-import { flowPlaybackRate } from "../../shared/flow_motion.ts";
 import {
   formatDashSep,
   formatPercent,
   formatTemperature,
+  isFiniteNumber,
   isGermanLang,
   ownGet,
   ownSet,
   resolveTemperatureUnit,
 } from "../../shared/format.ts";
+import { WS_COMMANDS } from "../../shared/ws_commands.ts";
+import { MV_SWITCH_STYLES } from "../../styles/card_patterns.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -57,11 +59,16 @@ import {
 } from "../chrome.ts";
 import {
   computeCrossVentPressureSummary,
-  computeHouseFlowAnimationDurations,
+  computeHouseFlowAnimationRates,
   computeImbalanceStrokeWidths,
+  type HouseFlowAnimationRates,
 } from "../house_flow/house-flow-logic.ts";
 import { MV_HOUSE_FLOW_STYLES } from "../house_flow/house-flow-styles.ts";
-import { nextHouseFlowSvgUid, renderHouseFlowSvg } from "../house_flow/house-flow-svg.ts";
+import {
+  nextHouseFlowSvgUid,
+  renderHouseFlowSvg,
+  syncHouseFlowAnimations,
+} from "../house_flow/house-flow-svg.ts";
 import { cardMeta } from "../meta.ts";
 import {
   buildEntityWatchKey,
@@ -70,6 +77,7 @@ import {
   callHaService,
   DEFAULT_BALANCED_RETURN_AIRFLOW,
   focusShadowElement,
+  interpolateTemplate,
   isSensorCapableUnit,
   planSensorReturn,
   resolveCardLabels,
@@ -119,14 +127,6 @@ type VisibleCrossVentIssue = CrossVentIssue & {
   readonly kind: Exclude<CrossVentIssue["kind"], "need_both">;
 };
 
-interface CrossVentFlowRates {
-  readonly supply: number;
-  readonly extract: number;
-  readonly interior: number;
-}
-
-const _CROSS_VENT_FLOW_TRACK = createDashFlowTrack(24);
-
 function _cardToneToBadgeTone(tone: CardTone): IconBadgeTone {
   if (tone === "red") return "error";
   if (tone === "amber") return "warn";
@@ -135,14 +135,10 @@ function _cardToneToBadgeTone(tone: CardTone): IconBadgeTone {
   return "primary";
 }
 
-function _isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
 function _safeUnitMaxAirflow(units: readonly CrossVentilationUnitPayload[]): number {
   let maxCap = 0;
   for (const unit of units) {
-    if (_isFiniteNumber(unit.max_airflow) && unit.max_airflow > maxCap) {
+    if (isFiniteNumber(unit.max_airflow) && unit.max_airflow > maxCap) {
       maxCap = Math.floor(unit.max_airflow);
     }
   }
@@ -151,7 +147,7 @@ function _safeUnitMaxAirflow(units: readonly CrossVentilationUnitPayload[]): num
 
 function _resolveBalancedReturnFlow(maxCommonAirflow: number): number {
   const cap =
-    _isFiniteNumber(maxCommonAirflow) && maxCommonAirflow >= 1 ? Math.floor(maxCommonAirflow) : 100;
+    isFiniteNumber(maxCommonAirflow) && maxCommonAirflow >= 1 ? Math.floor(maxCommonAirflow) : 100;
   return Math.min(cap, DEFAULT_BALANCED_RETURN_AIRFLOW);
 }
 
@@ -238,6 +234,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     MV_SEGMENTED_STYLES,
     MV_CROSS_BANNER_STYLES,
     MV_HOUSE_FLOW_STYLES,
+    MV_SWITCH_STYLES,
     CROSS_VENT_CARD_STYLES,
   ];
 
@@ -263,7 +260,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
 
   private _lastEntryId: string | null | undefined = undefined;
   private _lastAction: CrossVentBusyAction | null = null;
-  private _flowRates: CrossVentFlowRates | null = null;
+  private _flowRates: HouseFlowAnimationRates | null = null;
   private _actionGen = 0;
   private readonly _svgUid: number;
   private readonly _animVis: AnimationVisibilityController;
@@ -272,8 +269,8 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
 
   constructor() {
     super({
-      subscribeType: "meltem_ventilation/subscribe_cross_ventilation",
-      fallbackType: "meltem_ventilation/cross_ventilation",
+      subscribeType: WS_COMMANDS.subscribeCrossVentilation,
+      fallbackType: WS_COMMANDS.crossVentilation,
       initialConfig: {},
     });
     this._svgUid = nextHouseFlowSvgUid();
@@ -371,7 +368,6 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
   }
 
   override disconnectedCallback(): void {
-    this._silenceFlowAnimationRejections();
     super.disconnectedCallback();
     this._actionGen += 1;
     this._busyAction = null;
@@ -383,45 +379,20 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     this._syncFlowAnimations();
   }
 
-  private _silenceFlowAnimationRejections(el?: Element): void {
-    const targets = el
-      ? [el]
-      : Array.from(this.shadowRoot?.querySelectorAll(".mv-cv-stage .mv-hf-flow-line") ?? []);
-    for (const node of targets) {
-      if (typeof node.getAnimations === "function") {
-        for (const anim of node.getAnimations()) {
-          anim.finished?.catch(() => {});
-        }
-      }
-    }
-  }
-
   private _syncFlowAnimations(): void {
     this._flowAnim.setPaused(this._animVis.paused);
-    const root = this.shadowRoot;
     const rates = this._flowRates;
-    if (!root || !rates) {
-      this._flowAnim.prune(new Set());
-      return;
-    }
-    const active = new Set<Element>();
-    const syncLine = (selector: string, rate: number): void => {
-      const el = root.querySelector(selector);
-      if (!el) return;
-      active.add(el);
-      this._flowAnim.sync(el, rate, _CROSS_VENT_FLOW_TRACK);
-      this._silenceFlowAnimationRejections(el);
-    };
-    syncLine(".mv-cv-stage .mv-hf-flow-line.is-supply", rates.supply);
-    syncLine(".mv-cv-stage .mv-hf-flow-line.is-extract", rates.extract);
-    syncLine(".mv-cv-stage .mv-hf-flow-line.is-interior", rates.interior);
-    this._flowAnim.prune(active);
+    syncHouseFlowAnimations(
+      rates ? this.shadowRoot : null,
+      this._flowAnim,
+      rates ?? { supplyRate: 0, extractRate: 0, interiorRate: 0 },
+    );
   }
 
   private readonly _onAirflowPreview = (ev: CustomEvent<{ value?: unknown }>): void => {
     if (this._busyAction !== null) return;
     const val = ev.detail?.value;
-    if (_isFiniteNumber(val)) {
+    if (isFiniteNumber(val)) {
       this._airflowPreview = Math.max(1, Math.round(val));
     }
   };
@@ -430,7 +401,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     this._airflowPreview = null;
     if (this._busyAction !== null) return;
     const val = ev.detail?.value;
-    if (_isFiniteNumber(val)) {
+    if (isFiniteNumber(val)) {
       this._setAirflow(val);
     }
   };
@@ -557,7 +528,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     const unitMax = _safeUnitMaxAirflow(units);
     this._mutateDraft({
       roles: rolesFromPreset(units, preset),
-      airflow: _isFiniteNumber(preset.airflow)
+      airflow: isFiniteNumber(preset.airflow)
         ? Math.min(unitMax, Math.max(1, Math.round(preset.airflow)))
         : undefined,
       balanceAirflow:
@@ -574,7 +545,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     const unitMax = _safeUnitMaxAirflow(units);
     this._mutateDraft({
       roles: rolesFromPreset(units, favorite),
-      airflow: _isFiniteNumber(favorite.airflow)
+      airflow: isFiniteNumber(favorite.airflow)
         ? Math.min(unitMax, Math.max(1, Math.round(favorite.airflow)))
         : Math.min(unitMax, DEFAULT_CROSS_VENT_AIRFLOW),
       balanceAirflow: favorite.balance_airflow,
@@ -589,9 +560,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
           ? labels.toast_favorite_missing_units_one
           : labels.toast_favorite_missing_units;
       showToast(
-        missingTemplate
-          .replaceAll("{name}", favorite.name)
-          .replaceAll("{count}", String(missingCount)),
+        interpolateTemplate(missingTemplate, { name: favorite.name, count: missingCount }),
         { host: this, kind: "warning" },
       );
     }
@@ -629,7 +598,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
   }
 
   private _setAirflow(value: number): void {
-    if (!_isFiniteNumber(value)) return;
+    if (!isFiniteNumber(value)) return;
     this._mutateDraft({ airflow: Math.max(1, Math.round(value)) });
   }
 
@@ -705,9 +674,10 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
       if (isActive()) {
         this._userDirty = false;
       }
-      return labels.toast_started
-        .replaceAll("{supply}", String(plan.totalSupply))
-        .replaceAll("{extract}", String(plan.totalExtract));
+      return interpolateTemplate(labels.toast_started, {
+        supply: plan.totalSupply,
+        extract: plan.totalExtract,
+      });
     });
   }
 
@@ -772,16 +742,18 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
       }
       this._userDirty = false;
       if (sensorTargets.length > 0 && plainBalancedTargets.length > 0) {
-        return common.toast_sensor_mixed
-          .replaceAll("{sensor_count}", String(sensorTargets.length))
-          .replaceAll("{plain_count}", String(plainBalancedTargets.length))
-          .replaceAll("{value}", String(returnFlow));
+        return interpolateTemplate(common.toast_sensor_mixed, {
+          sensor_count: sensorTargets.length,
+          plain_count: plainBalancedTargets.length,
+          value: returnFlow,
+        });
       }
       if (sensorTargets.length > 0) {
         return sensorTargets.length < data.units.length
-          ? common.toast_sensor_sent_partial
-              .replaceAll("{count}", String(sensorTargets.length))
-              .replaceAll("{total}", String(data.units.length))
+          ? interpolateTemplate(common.toast_sensor_sent_partial, {
+              count: sensorTargets.length,
+              total: data.units.length,
+            })
           : common.toast_sensor_sent;
       }
       return labels.toast_resumed.replaceAll("{value}", String(returnFlow));
@@ -818,7 +790,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
   ): TemplateResult | typeof nothing {
     const joinedUnits = issue.units.join(", ");
     const feasibleMax =
-      issue.kind === "capacity" && _isFiniteNumber(issue.suggestedMax) && issue.suggestedMax >= 1
+      issue.kind === "capacity" && isFiniteNumber(issue.suggestedMax) && issue.suggestedMax >= 1
         ? Math.floor(issue.suggestedMax)
         : null;
 
@@ -830,9 +802,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
       case "capacity":
         text =
           feasibleMax !== null
-            ? labels.issue_capacity
-                .replaceAll("{units}", joinedUnits)
-                .replaceAll("{max}", String(feasibleMax))
+            ? interpolateTemplate(labels.issue_capacity, { units: joinedUnits, max: feasibleMax })
             : labels.issue_capacity_impossible.replaceAll("{units}", joinedUnits);
         break;
       case "offline":
@@ -881,15 +851,13 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     const showUnitOffline = !unit.available && !showUnitInitializing && !gatewayOffline;
     const rowTone =
       showUnitOffline || hasWriteError ? "is-error" : frostLocked || hasWriteWarn ? "is-warn" : "";
-    const temp = _isFiniteNumber(unit.extract_air_temperature)
-      ? unit.extract_air_temperature
-      : null;
-    const humidity = _isFiniteNumber(unit.humidity_extract_air) ? unit.humidity_extract_air : null;
-    const co2 = _isFiniteNumber(unit.co2_extract_air) ? Math.round(unit.co2_extract_air) : null;
-    const supplyFlow = _isFiniteNumber(unit.supply_air_flow)
+    const temp = isFiniteNumber(unit.extract_air_temperature) ? unit.extract_air_temperature : null;
+    const humidity = isFiniteNumber(unit.humidity_extract_air) ? unit.humidity_extract_air : null;
+    const co2 = isFiniteNumber(unit.co2_extract_air) ? Math.round(unit.co2_extract_air) : null;
+    const supplyFlow = isFiniteNumber(unit.supply_air_flow)
       ? Math.round(unit.supply_air_flow)
       : null;
-    const extractFlow = _isFiniteNumber(unit.extract_air_flow)
+    const extractFlow = isFiniteNumber(unit.extract_air_flow)
       ? Math.round(unit.extract_air_flow)
       : null;
     const hasFlow = supplyFlow !== null && extractFlow !== null;
@@ -1002,9 +970,10 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
                                 ${supplyFlow} ↑ / ${extractFlow} ↓
                               </span>
                               <span class="mv-sr-only">
-                                ${labels.unit_live_flow_aria
-                                  .replaceAll("{supply}", String(supplyFlow))
-                                  .replaceAll("{extract}", String(extractFlow))}
+                                ${interpolateTemplate(labels.unit_live_flow_aria, {
+                                  supply: supplyFlow,
+                                  extract: extractFlow,
+                                })}
                               </span>
                             </span>
                           `
@@ -1061,7 +1030,7 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
   ): TemplateResult | typeof nothing {
     if (this._config.show_header === false) return nothing;
     const statusPill = computeCrossVentStatusPill(data, plan, labels, common);
-    const outdoorTemp = _isFiniteNumber(data.outdoor_air_temperature)
+    const outdoorTemp = isFiniteNumber(data.outdoor_air_temperature)
       ? data.outdoor_air_temperature
       : null;
     const outdoorEntity =
@@ -1188,10 +1157,10 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     controlsBusy: boolean,
   ): TemplateResult {
     const activeCv = data.active_cross_ventilation;
-    const supplyFlowText = _isFiniteNumber(activeCv.supply_flow)
+    const supplyFlowText = isFiniteNumber(activeCv.supply_flow)
       ? String(Math.round(activeCv.supply_flow))
       : "—";
-    const extractFlowText = _isFiniteNumber(activeCv.extract_flow)
+    const extractFlowText = isFiniteNumber(activeCv.extract_flow)
       ? String(Math.round(activeCv.extract_flow))
       : "—";
 
@@ -1275,11 +1244,12 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
                     }
                   </span>
                   <span class="mv-cross-banner-flow">
-                    ${common.cross_vent_flow
-                      .replaceAll("{supply_units}", activeCv.supply_units.join(", "))
-                      .replaceAll("{supply_flow}", supplyFlowText)
-                      .replaceAll("{extract_units}", activeCv.extract_units.join(", "))
-                      .replaceAll("{extract_flow}", extractFlowText)}
+                    ${interpolateTemplate(common.cross_vent_flow, {
+                      supply_units: activeCv.supply_units.join(", "),
+                      supply_flow: supplyFlowText,
+                      extract_units: activeCv.extract_units.join(", "),
+                      extract_flow: extractFlowText,
+                    })}
                   </span>
                 </div>
               </div>
@@ -1321,10 +1291,10 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
             if (suggestion.kind === "summer_cooling") {
               icon = "mdi:weather-windy";
               title = labels.suggestion_summer_cooling;
-              const warmestTemp = _isFiniteNumber(suggestion.warmestTemp)
+              const warmestTemp = isFiniteNumber(suggestion.warmestTemp)
                 ? suggestion.warmestTemp
                 : null;
-              const outdoorTemp = _isFiniteNumber(suggestion.outdoorTemp)
+              const outdoorTemp = isFiniteNumber(suggestion.outdoorTemp)
                 ? suggestion.outdoorTemp
                 : null;
               if (warmestTemp !== null && outdoorTemp !== null) {
@@ -1333,23 +1303,25 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
                   _firstUnitEntity(data.units, "extract_air_temperature") ??
                     _firstUnitEntity(data.units, "outdoor_air_temperature"),
                 );
-                detail = labels.suggestion_summer_detail
-                  .replaceAll("{warmest}", formatTemperature(warmestTemp, 1, lang, tempUnit))
-                  .replaceAll("{outdoor}", formatTemperature(outdoorTemp, 1, lang, tempUnit));
+                detail = interpolateTemplate(labels.suggestion_summer_detail, {
+                  warmest: formatTemperature(warmestTemp, 1, lang, tempUnit),
+                  outdoor: formatTemperature(outdoorTemp, 1, lang, tempUnit),
+                });
               }
             } else {
-              const peakCo2 = _isFiniteNumber(suggestion.peakCo2)
+              const peakCo2 = isFiniteNumber(suggestion.peakCo2)
                 ? Math.round(suggestion.peakCo2)
                 : null;
-              const peakHumidity = _isFiniteNumber(suggestion.peakHumidity)
+              const peakHumidity = isFiniteNumber(suggestion.peakHumidity)
                 ? suggestion.peakHumidity
                 : null;
               icon = peakCo2 !== null ? "mdi:molecule-co2" : "mdi:water-percent";
               title = labels.suggestion_air_quality;
               if (peakCo2 !== null && peakHumidity !== null) {
-                detail = labels.suggestion_air_quality_both
-                  .replaceAll("{co2}", String(peakCo2))
-                  .replaceAll("{humidity}", formatPercent(peakHumidity, 0, lang));
+                detail = interpolateTemplate(labels.suggestion_air_quality_both, {
+                  co2: peakCo2,
+                  humidity: formatPercent(peakHumidity, 0, lang),
+                });
               } else if (peakCo2 !== null) {
                 detail = labels.suggestion_air_quality_co2.replaceAll("{co2}", String(peakCo2));
               } else if (peakHumidity !== null) {
@@ -1580,8 +1552,11 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
               ?disabled=${controlsBusy}
               @click=${this._toggleBalance}
             >
-              <span class="mv-cv-switch-track" aria-hidden="true">
-                <span class="mv-cv-switch-thumb"></span>
+              <span
+                class="mv-switch is-compact ${this._balanceAirflow ? "is-checked" : ""}"
+                aria-hidden="true"
+              >
+                <span class="mv-switch-thumb"></span>
               </span>
               <span>${labels.balance_toggle}</span>
             </button>
@@ -1640,32 +1615,21 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
       assignments.reduce(
         (sum, entry) =>
           sum +
-          (_isFiniteNumber(entry.unit.max_airflow)
+          (isFiniteNumber(entry.unit.max_airflow)
             ? Math.max(0, Math.floor(entry.unit.max_airflow))
             : 0),
         0,
       );
     const supplyMax = sumSideCapacity(plan.supplyAssignments);
     const extractMax = sumSideCapacity(plan.extractAssignments);
-    const interiorMax =
-      supplyMax > 0 && extractMax > 0
-        ? Math.min(supplyMax, extractMax)
-        : supplyMax || extractMax || 100;
-    const flowActive = data.gateway_connected !== false;
-    this._flowRates = flowActive
-      ? {
-          supply: flowPlaybackRate(plan.totalSupply, supplyMax),
-          extract: flowPlaybackRate(plan.totalExtract, extractMax),
-          interior: flowPlaybackRate(Math.min(plan.totalSupply, plan.totalExtract), interiorMax),
-        }
-      : null;
-    const { supplyDur, extractDur, interiorDur } = computeHouseFlowAnimationDurations({
+    const flowRates = computeHouseFlowAnimationRates({
       supplyFlow: plan.totalSupply,
       extractFlow: plan.totalExtract,
       supplyMax,
       extractMax,
-      active: flowActive,
+      active: data.gateway_connected !== false,
     });
+    this._flowRates = flowRates;
     const { supplyWidth, extractWidth } = computeImbalanceStrokeWidths(
       plan.totalSupply,
       plan.totalExtract,
@@ -1678,12 +1642,16 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
       maxAirflow: number,
       exceedsMax: boolean,
     ): string => {
-      const safeMax = _isFiniteNumber(maxAirflow) ? Math.max(0, Math.floor(maxAirflow)) : 0;
-      return (exceedsMax ? labels.preview_pill_overloaded_aria : labels.preview_pill_aria)
-        .replaceAll("{unit}", unitName)
-        .replaceAll("{role}", roleLabel)
-        .replaceAll("{flow}", String(flow))
-        .replaceAll("{max}", String(safeMax));
+      const safeMax = isFiniteNumber(maxAirflow) ? Math.max(0, Math.floor(maxAirflow)) : 0;
+      return interpolateTemplate(
+        exceedsMax ? labels.preview_pill_overloaded_aria : labels.preview_pill_aria,
+        {
+          unit: unitName,
+          role: roleLabel,
+          flow,
+          max: safeMax,
+        },
+      );
     };
 
     return html`
@@ -1715,9 +1683,9 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
                 variant: "cross_vent",
                 crossVent: true,
                 unbalanced,
-                supplyDur,
-                extractDur,
-                interiorDur,
+                supplyActive: flowRates.supplyRate > 0,
+                extractActive: flowRates.extractRate > 0,
+                interiorActive: flowRates.interiorRate > 0,
                 supplyWidth,
                 extractWidth,
                 paused: this._animVis.paused,
@@ -2017,8 +1985,8 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
       .filter(
         (u) =>
           (ownGet(this._roles, u.key) ?? "neutral") === "neutral" &&
-          _isFiniteNumber(u.supply_air_flow) &&
-          _isFiniteNumber(u.extract_air_flow) &&
+          isFiniteNumber(u.supply_air_flow) &&
+          isFiniteNumber(u.extract_air_flow) &&
           u.supply_air_flow !== u.extract_air_flow,
       )
       .map((u) => u.name);

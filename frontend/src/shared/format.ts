@@ -5,6 +5,28 @@ import type { HomeAssistant } from "../types.ts";
 /** Canonical temperature display units supported by Meltem cards. */
 export type TemperatureUnit = "°C" | "°F" | "K";
 
+/** Narrow `value` to a finite JS number (`typeof value === "number" && Number.isFinite(value)`). */
+export function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+/** Return `value` when it is a finite JS number, otherwise `null`. */
+export function finiteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/** Trim an optional Home Assistant entity ID, returning `undefined` when blank or non-string. */
+export function cleanEntityId(id: string | null | undefined): string | undefined {
+  if (typeof id !== "string") return undefined;
+  const trimmed = id.trim();
+  return trimmed || undefined;
+}
+
+/** Convert an arbitrary unit/field key into a safe HTML `id` token (`[a-zA-Z0-9_-]`). */
+export function safeDomId(key: string): string {
+  return key.replace(/[^a-zA-Z0-9_-]/g, "_");
+}
+
 /**
  * Safely read an own property from a plain dictionary without falling through
  * to `Object.prototype` keys such as `"constructor"`, `"toString"`, or `"__proto__"`.

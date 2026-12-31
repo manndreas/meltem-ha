@@ -13,6 +13,8 @@ import {
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import type { ClimateMatrixPayload, ClimateMatrixUnitPayload } from "../../generated/ws_types.ts";
 import {
+  cleanEntityId,
+  finiteNumber,
   formatAirflow,
   formatDashSep,
   formatInteger,
@@ -21,6 +23,7 @@ import {
   ownGet,
   resolveTemperatureUnit,
 } from "../../shared/format.ts";
+import { WS_COMMANDS } from "../../shared/ws_commands.ts";
 import {
   MV_ALERT_STYLES,
   MV_CARD_CHROME_STYLES,
@@ -70,9 +73,6 @@ import {
 } from "./climate-matrix-logic.ts";
 import { CLIMATE_MATRIX_CARD_STYLES } from "./climate-matrix-styles.ts";
 
-const _WS_TYPE = "meltem_ventilation/climate_matrix";
-const _WS_SUB_TYPE = "meltem_ventilation/subscribe_climate_matrix";
-
 const _ONLINE_FALLBACK_ENTITY_KEYS = [
   "extract_air_temperature",
   "supply_air_flow",
@@ -89,16 +89,6 @@ const _OFFLINE_FALLBACK_ENTITY_KEYS = [
   "extract_air_flow",
 ] as const;
 
-function _finiteNumber(value: number | null | undefined): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function _cleanEntityId(id: string | null | undefined): string | undefined {
-  if (typeof id !== "string") return undefined;
-  const trimmed = id.trim();
-  return trimmed || undefined;
-}
-
 function _isAlertPillTone(tone: ChipTone): boolean {
   return tone === "warn" || tone === "error";
 }
@@ -109,7 +99,7 @@ function _resolveRoomFallbackEntity(
 ): string | undefined {
   const keys = isOnline ? _ONLINE_FALLBACK_ENTITY_KEYS : _OFFLINE_FALLBACK_ENTITY_KEYS;
   for (const key of keys) {
-    const entityId = _cleanEntityId(ownGet(entities, key));
+    const entityId = cleanEntityId(ownGet(entities, key));
     if (entityId) return entityId;
   }
   return undefined;
@@ -131,8 +121,8 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
 
   constructor() {
     super({
-      subscribeType: _WS_SUB_TYPE,
-      fallbackType: _WS_TYPE,
+      subscribeType: WS_COMMANDS.subscribeClimateMatrix,
+      fallbackType: WS_COMMANDS.climateMatrix,
       initialConfig: {},
     });
   }
@@ -159,12 +149,12 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
     const data = this._widget.data;
     if (!data?.found) return "";
     const parts: string[] = [
-      resolveTemperatureUnit(hass, _cleanEntityId(data.outdoor_temperature_entity_id)),
+      resolveTemperatureUnit(hass, cleanEntityId(data.outdoor_temperature_entity_id)),
     ];
     for (const unit of data.units) {
       parts.push(
-        resolveTemperatureUnit(hass, _cleanEntityId(unit.entities?.extract_air_temperature)),
-        resolveTemperatureUnit(hass, _cleanEntityId(unit.entities?.dew_point_extract_air)),
+        resolveTemperatureUnit(hass, cleanEntityId(unit.entities?.extract_air_temperature)),
+        resolveTemperatureUnit(hass, cleanEntityId(unit.entities?.dew_point_extract_air)),
       );
     }
     return parts.join("|");
@@ -189,8 +179,8 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
     common: CommonLabels,
   ): TemplateResult | typeof nothing {
     if (this._config.show_header === false) return nothing;
-    const outdoor = _finiteNumber(data.outdoor_air_temperature);
-    const outdoorEid = _cleanEntityId(data.outdoor_temperature_entity_id);
+    const outdoor = finiteNumber(data.outdoor_air_temperature);
+    const outdoorEid = cleanEntityId(data.outdoor_temperature_entity_id);
     const tempUnit = resolveTemperatureUnit(this._widget.hass, outdoorEid);
     const outdoorText =
       outdoor !== null
@@ -285,7 +275,7 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
     const riskSrText = !isMuted ? (opts?.riskSrText ?? null) : null;
     const toneCls = isMuted ? " is-muted" : chipToneClass(tone);
     const pillCls = opts?.pill && !isMuted ? " is-pill" : "";
-    const targetEntityId = !isMuted || subText ? _cleanEntityId(entityId) : undefined;
+    const targetEntityId = !isMuted || subText ? cleanEntityId(entityId) : undefined;
     const fullMetricLabel = opts?.srMetricLabel ?? metricLabel;
     const openDetailsSr = targetEntityId
       ? this._t("open_details", { unit: unitName, metric: fullMetricLabel })
@@ -456,13 +446,13 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
     const unitName = unit.name.trim() || unit.key;
     const mode = matrixModeBadge(unit, labels, common, gatewayOffline);
 
-    const supplyFlow = isOnline ? _finiteNumber(unit.supply_air_flow) : null;
-    const extractFlow = isOnline ? _finiteNumber(unit.extract_air_flow) : null;
+    const supplyFlow = isOnline ? finiteNumber(unit.supply_air_flow) : null;
+    const extractFlow = isOnline ? finiteNumber(unit.extract_air_flow) : null;
     const airflow = formatMatrixAirflow(supplyFlow, extractFlow);
     const airflowEntity =
       supplyFlow === null && extractFlow !== null
-        ? (_cleanEntityId(entities.extract_air_flow) ?? _cleanEntityId(entities.supply_air_flow))
-        : (_cleanEntityId(entities.supply_air_flow) ?? _cleanEntityId(entities.extract_air_flow));
+        ? (cleanEntityId(entities.extract_air_flow) ?? cleanEntityId(entities.supply_air_flow))
+        : (cleanEntityId(entities.supply_air_flow) ?? cleanEntityId(entities.extract_air_flow));
     const airflowSr = airflow.split
       ? this._t("airflow_aria", {
           supply: supplyFlow !== null ? formatAirflow(supplyFlow) : common.unknown,
@@ -473,8 +463,8 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
     const canNav = canNavigateRoom(unit.navigation_path, this._config.room_navigation_enabled);
     const fallbackEntity = canNav ? undefined : _resolveRoomFallbackEntity(entities, isOnline);
 
-    const roomTemp = isOnline ? _finiteNumber(unit.extract_air_temperature) : null;
-    const tempEntity = _cleanEntityId(entities.extract_air_temperature);
+    const roomTemp = isOnline ? finiteNumber(unit.extract_air_temperature) : null;
+    const tempEntity = cleanEntityId(entities.extract_air_temperature);
     const tempText =
       roomTemp !== null
         ? formatTemperature(
@@ -485,15 +475,15 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
           )
         : "—";
 
-    const humidity = isOnline ? _finiteNumber(unit.humidity_extract_air) : null;
+    const humidity = isOnline ? finiteNumber(unit.humidity_extract_air) : null;
     const moldRisk = isOnline ? unit.mold_risk : null;
     const humidityTone = matrixHumidityTone(humidity, moldRisk);
     const rhText = humidity !== null ? formatPercent(humidity, 0, lang) : "—";
     const dewPoint =
-      isOnline && humidity !== null ? _finiteNumber(unit.dew_point_extract_air) : null;
+      isOnline && humidity !== null ? finiteNumber(unit.dew_point_extract_air) : null;
     const dewPointUnit = resolveTemperatureUnit(
       this._widget.hass,
-      _cleanEntityId(entities.dew_point_extract_air),
+      cleanEntityId(entities.dew_point_extract_air),
     );
     const humidityTitle = formatMatrixDewPointTooltip(
       dewPoint,
@@ -516,30 +506,30 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
           ? labels.mold_risk_elevated_sr
           : null;
 
-    const co2 = isOnline ? _finiteNumber(unit.co2_extract_air) : null;
+    const co2 = isOnline ? finiteNumber(unit.co2_extract_air) : null;
     const co2Tone = co2ChipTone(co2);
     const co2Text = co2 !== null ? `${formatInteger(co2, lang)}\u00a0ppm` : "—";
 
-    const supplyVoc = isOnline ? _finiteNumber(unit.voc_supply_air) : null;
-    const extractVoc = isOnline ? _finiteNumber(unit.voc_extract_air) : null;
+    const supplyVoc = isOnline ? finiteNumber(unit.voc_supply_air) : null;
+    const extractVoc = isOnline ? finiteNumber(unit.voc_extract_air) : null;
     const vocValue = supplyVoc ?? extractVoc;
     const vocEntity =
       supplyVoc !== null
-        ? _cleanEntityId(entities.voc_supply_air)
+        ? cleanEntityId(entities.voc_supply_air)
         : extractVoc !== null
-          ? _cleanEntityId(entities.voc_extract_air)
+          ? cleanEntityId(entities.voc_extract_air)
           : undefined;
     const vocTone = matrixVocTone(vocValue);
     const vocText = vocValue !== null ? `${formatInteger(vocValue, lang)}\u00a0ppm` : "—";
 
-    const hrvEff = isOnline ? _finiteNumber(unit.heat_recovery_efficiency) : null;
-    const hrvPower = isOnline ? _finiteNumber(unit.heat_recovery_power_w) : null;
+    const hrvEff = isOnline ? finiteNumber(unit.heat_recovery_efficiency) : null;
+    const hrvPower = isOnline ? finiteNumber(unit.heat_recovery_power_w) : null;
     const hrvEntity =
       hrvEff !== null
-        ? (_cleanEntityId(entities.heat_recovery_efficiency) ??
-          _cleanEntityId(entities.heat_recovery_power))
+        ? (cleanEntityId(entities.heat_recovery_efficiency) ??
+          cleanEntityId(entities.heat_recovery_power))
         : hrvPower !== null
-          ? _cleanEntityId(entities.heat_recovery_power)
+          ? cleanEntityId(entities.heat_recovery_power)
           : undefined;
     const hrvText = hrvEff !== null ? formatPercent(hrvEff, 0, lang) : "—";
     const hrvPowerSub =

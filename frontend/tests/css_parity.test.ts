@@ -24,8 +24,8 @@ import type { CSSResult, CSSResultGroup } from "lit";
 import { describe, expect, it } from "vitest";
 
 import * as chromeHelpers from "../src/cards/chrome.ts";
-import { MV_SELECT_STYLES as CLIMATE_CHART_SELECT_STYLES } from "../src/cards/climate_chart/climate-chart-styles.ts";
 import { MV_HOUSE_FLOW_STYLES } from "../src/cards/house_flow/house-flow-styles.ts";
+import * as cardPatternStyles from "../src/styles/card_patterns.ts";
 import * as tokenStyles from "../src/styles/tokens.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
@@ -62,6 +62,7 @@ const DOM_TEST_HOOK_ALLOWLIST = new Set<string>([
 
 /** Object property names used by chrome/card render helpers to forward CSS classes. */
 const CLASS_PROP_NAMES = new Set<string>([
+  "actionsClass",
   "areaClass",
   "baseClass",
   "className",
@@ -1658,10 +1659,10 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
       renderCouplingBracket: ["MV_COUPLING_BRACKET_STYLES", tokenStyles.MV_COUPLING_BRACKET_STYLES],
       renderEntityChip: ["MV_CHIP_STYLES", tokenStyles.MV_CHIP_STYLES],
       renderExternalLink: ["MV_EXTERNAL_LINK_STYLES", tokenStyles.MV_EXTERNAL_LINK_STYLES],
-      renderFanIcon: ["MV_FAN_ICON_STYLES", tokenStyles.MV_FAN_ICON_STYLES],
       renderCardHeader: ["MV_CARD_CHROME_STYLES", tokenStyles.MV_CARD_CHROME_STYLES],
       renderCardChromeState: ["MV_CARD_CHROME_STYLES", tokenStyles.MV_CARD_CHROME_STYLES],
       renderErrorBox: ["MV_CARD_CHROME_STYLES", tokenStyles.MV_CARD_CHROME_STYLES],
+      renderActionErrorBox: ["MV_CARD_CHROME_STYLES", tokenStyles.MV_CARD_CHROME_STYLES],
       renderDismissibleErrorBox: ["MV_CARD_CHROME_STYLES", tokenStyles.MV_CARD_CHROME_STYLES],
       renderPostLoadErrorBanner: ["MV_CARD_CHROME_STYLES", tokenStyles.MV_CARD_CHROME_STYLES],
       renderLiveRegion: ["MV_CARD_CHROME_STYLES", tokenStyles.MV_CARD_CHROME_STYLES],
@@ -1712,6 +1713,9 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
 
     for (const [name, value] of Object.entries(tokenStyles)) {
       if (isCssResult(value)) checkedSheets.set(value, `tokens.ts:${name}`);
+    }
+    for (const [name, value] of Object.entries(cardPatternStyles)) {
+      if (isCssResult(value)) checkedSheets.set(value, `card_patterns.ts:${name}`);
     }
 
     const elements: ReadonlyArray<{
@@ -1775,9 +1779,6 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
   });
 
   it("centralizes MV_SELECT_STYLES, MV_DIVIDER_LIST_STYLES, and forced-colors fallbacks in tokens.ts", async () => {
-    // MV_SELECT_STYLES lives in tokens.ts and stays re-exported from climate-chart-styles.ts.
-    expect(CLIMATE_CHART_SELECT_STYLES).toBe(tokenStyles.MV_SELECT_STYLES);
-
     const cardByName = new Map(cardTargets.map((t) => [t.name, t]));
     const chartStyles = await loadElementStyleInfo(cardByName.get("climate_chart")!.elementFile);
     const healthStyles = await loadElementStyleInfo(cardByName.get("system_health")!.elementFile);
@@ -1816,6 +1817,8 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
         tokenStyles.MV_COUPLING_BRACKET_STYLES,
         [".mv-coupling-arm", ".mv-coupling-bracket-node"],
       ],
+      ["MV_SWITCH_STYLES", cardPatternStyles.MV_SWITCH_STYLES, [".mv-switch", ".mv-switch-thumb"]],
+      ["MV_DIALOG_STYLES", cardPatternStyles.MV_DIALOG_STYLES, [".mv-dialog-surface"]],
     ];
 
     const violations: string[] = [];

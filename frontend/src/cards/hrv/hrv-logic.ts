@@ -7,13 +7,14 @@ import type { HrvCardI18nKey } from "../../generated/i18n/hrv.ts";
 import type { HeatRecoveryStatusKind, RoomOverviewPayload } from "../../generated/ws_types.ts";
 import { flowPlaybackRate } from "../../shared/flow_motion.ts";
 import {
+  finiteNumber,
   formatDecimal,
   formatPercent,
   formatSignedTemperatureDelta,
   formatTemperature,
 } from "../../shared/format.ts";
 import type { IconBadgeTone } from "../chrome.ts";
-import type { CardTone, ChipTone } from "../shared.ts";
+import { type CardTone, type ChipTone, interpolateTemplate } from "../shared.ts";
 
 export { flowPlaybackRate };
 
@@ -44,10 +45,6 @@ export interface HrvFlowModeBadge {
 
 export type HrvLabels = Readonly<Record<HrvCardI18nKey, string>>;
 export type CommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
-
-function _finiteNumber(value: number | null | undefined): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
 
 function _finiteNonNegative(value: number | null | undefined): number | null {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
@@ -162,8 +159,8 @@ function _computeActiveSupplyTempDelta(
 ): number | null {
   const { supply } = schematicAirflows(data);
   if (supply === null || supply <= 0) return null;
-  const supplyTemp = _finiteNumber(data.supply_air_temperature);
-  const refTemp = _finiteNumber(referenceTemp);
+  const supplyTemp = finiteNumber(data.supply_air_temperature);
+  const refTemp = finiteNumber(referenceTemp);
   if (supplyTemp === null || refTemp === null) return null;
   return _roundTenth(supplyTemp - refTemp);
 }
@@ -269,10 +266,14 @@ export function formatDehumidifyDeltaLabel(
 ): string {
   if (typeof delta !== "number" || !Number.isFinite(delta)) return "";
   if (delta <= -0.05) {
-    return labels.dehumidify_drier.replaceAll("{delta}", formatDecimal(Math.abs(delta), 1, lang));
+    return interpolateTemplate(labels.dehumidify_drier, {
+      delta: formatDecimal(Math.abs(delta), 1, lang),
+    });
   }
   if (delta >= 0.05) {
-    return labels.dehumidify_moister.replaceAll("{delta}", formatDecimal(Math.abs(delta), 1, lang));
+    return interpolateTemplate(labels.dehumidify_moister, {
+      delta: formatDecimal(Math.abs(delta), 1, lang),
+    });
   }
   return labels.dehumidify_equal;
 }
@@ -286,10 +287,11 @@ export function buildSchematicAriaLabel(
 ): string {
   const fmtTemp = (val: number | null): string => formatTemperature(val, 1, lang, tempUnit);
   const hrv = formatPercent(data.heat_recovery_efficiency, 0, lang);
-  return labels.aria_schematic
-    .replaceAll("{outdoor}", fmtTemp(data.outdoor_air_temperature))
-    .replaceAll("{supply}", fmtTemp(data.supply_air_temperature))
-    .replaceAll("{extract}", fmtTemp(data.extract_air_temperature))
-    .replaceAll("{exhaust}", fmtTemp(data.exhaust_temperature))
-    .replaceAll("{hrv}", hrv);
+  return interpolateTemplate(labels.aria_schematic, {
+    outdoor: fmtTemp(data.outdoor_air_temperature),
+    supply: fmtTemp(data.supply_air_temperature),
+    extract: fmtTemp(data.extract_air_temperature),
+    exhaust: fmtTemp(data.exhaust_temperature),
+    hrv,
+  });
 }

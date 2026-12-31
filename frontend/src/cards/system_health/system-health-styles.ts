@@ -627,74 +627,6 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     margin-block-end: 10px;
   }
 
-  dialog.sh-confirm-dialog {
-    padding: 0;
-    border: none;
-    background: transparent;
-    color: var(--primary-text-color, #212121);
-    max-width: min(440px, calc(100vw - 24px));
-    max-height: calc(100dvh - 24px);
-    width: min(440px, calc(100vw - 24px));
-    overflow: auto;
-    border-radius: var(--mv-radius-l);
-    box-shadow: var(--mv-shadow-popover);
-  }
-
-  dialog.sh-confirm-dialog[open] {
-    display: flex;
-    flex-direction: column;
-  }
-
-  dialog.sh-confirm-dialog:modal {
-    overscroll-behavior: contain;
-  }
-
-  dialog.sh-confirm-dialog::backdrop {
-    background: rgba(0, 0, 0, 0.52);
-    backdrop-filter: blur(2px);
-    overflow: hidden;
-    overscroll-behavior: contain;
-  }
-
-  .sh-dialog-surface {
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding: 18px;
-    border-radius: var(--mv-radius-l);
-    background: var(--mv-surface-card);
-    color: var(--primary-text-color, #212121);
-    border: 1px solid var(--mv-border-strong);
-    min-width: 0;
-  }
-
-  .sh-dialog-title {
-    margin: 0;
-    font-size: var(--mv-font-l);
-    font-weight: 600;
-    line-height: var(--mv-lh-tight);
-    color: var(--primary-text-color, #212121);
-  }
-
-  .sh-dialog-body {
-    margin: 0;
-    font-size: var(--mv-font-s);
-    line-height: var(--mv-lh-normal);
-    color: var(--mv-subtle-muted);
-    overflow-wrap: anywhere;
-  }
-
-  .sh-dialog-actions {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding-block-start: 6px;
-    border-block-start: 1px solid var(--mv-divider);
-  }
-
   .sh-selftest-controls {
     display: flex;
     flex-direction: column;
@@ -1003,12 +935,6 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
     .sh-writes-list,
     .sh-write-row {
       border-color: CanvasText;
-    }
-
-    .sh-dialog-surface {
-      background: Canvas;
-      color: CanvasText;
-      border: 2px solid CanvasText;
     }
 
     .sh-dot,

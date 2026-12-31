@@ -1,12 +1,8 @@
 /**
  * Styles for `custom:meltem-climate-chart-card`.
- *
- * Re-exports `MV_SELECT_STYLES` from `tokens.ts` for existing imports.
  */
 
 import { css } from "lit";
-
-export { MV_SELECT_STYLES } from "../../styles/tokens.ts";
 
 export const CLIMATE_CHART_STYLES = css`
   :host {
@@ -28,11 +24,7 @@ export const CLIMATE_CHART_STYLES = css`
     --mc-room-3: var(--mc-color-co2);
     --mc-room-4: var(--mc-color-voc);
     --mc-room-5: var(--mc-color-outdoor);
-    --mc-room-6: color-mix(
-      in srgb,
-      var(--error-color, #dc2626) 80%,
-      var(--primary-text-color, #212121)
-    );
+    --mc-room-6: var(--mv-error-accent);
     --mc-room-7: var(--mc-color-exhaust);
     --mc-plot-height: 168px;
     --mc-control-height: 36px;

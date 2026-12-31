@@ -21,7 +21,6 @@ import {
   matchUnitReference,
   normalizeCrossVentConfig,
   removeLocalFavorite,
-  rolesFromActiveCrossVent,
   rolesFromPreset,
   rolesFromSuggestion,
   rolesMatchSuggestion,
@@ -180,22 +179,6 @@ describe("cross-vent-logic parity with Python services._distribute_airflow", () 
       makeUnit({ key: "slave_3", name: "Bedroom", supply_air_flow: 30, extract_air_flow: 0 }),
       makeUnit({ key: "slave_4", name: "Bath", supply_air_flow: 0, extract_air_flow: 60 }),
     ];
-    expect(rolesFromActiveCrossVent(activeUnits)).toEqual({
-      slave_2: "supply",
-      slave_3: "supply",
-      slave_4: "extract",
-    });
-    expect(
-      rolesFromActiveCrossVent([
-        makeUnit({ key: "a", name: "A", supply_air_flow: null, extract_air_flow: 30 }),
-        makeUnit({
-          key: "b",
-          name: "B",
-          supply_air_flow: Number.POSITIVE_INFINITY,
-          extract_air_flow: 0,
-        }),
-      ]),
-    ).toEqual({ a: "neutral", b: "neutral" });
     expect(swapRoles({ slave_2: "supply", slave_3: "neutral", slave_4: "extract" })).toEqual({
       slave_2: "extract",
       slave_3: "neutral",
