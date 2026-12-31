@@ -1040,7 +1040,8 @@ class TestLocalAndSshTransports:
         assert state1.installed is True
         assert state1.files == bp_files_v1
         if os.name == "posix":
-            assert stat.S_IMODE((local_cfg / bp_rel).stat().st_mode) == 0o755
+            expected_mode = 0o777 & ~transports._process_umask()
+            assert stat.S_IMODE((local_cfg / bp_rel).stat().st_mode) == expected_mode
 
         bp_backup = tmp_path / "local_bp_backup.tar.gz"
         assert local_t.backup_subdir(bp_rel, bp_backup) is True
@@ -1176,3 +1177,47 @@ class TestLocalAndSshTransports:
         dir_manifest = tmp_path / "dir_manifest"
         dir_manifest.mkdir()
         assert transports._read_optional_manifest_version(dir_manifest) is None
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission semantics")
+class TestDeployedDirMode:
+    """Staged deployment directories inherit the replaced mode or follow the umask."""
+
+    def test_process_umask_is_read_without_changing_it(self) -> None:
+        before = os.umask(0o027)
+        try:
+            assert transports._process_umask() == 0o027
+            assert transports._process_umask() == 0o027
+        finally:
+            os.umask(before)
+
+    def test_first_deploy_follows_umask_and_keeps_owner_access(self, tmp_path: Path) -> None:
+        before = os.umask(0o022)
+        try:
+            assert transports._deployed_dir_mode(tmp_path / "missing") == 0o755
+            os.umask(0o077)
+            assert transports._deployed_dir_mode(tmp_path / "missing") == 0o700
+            os.umask(0o777)
+            assert transports._deployed_dir_mode(tmp_path / "missing") == 0o700
+        finally:
+            os.umask(before)
+
+    def test_replacement_preserves_existing_directory_mode(self, tmp_path: Path) -> None:
+        existing = tmp_path / "existing"
+        existing.mkdir()
+        existing.chmod(0o750)
+        assert transports._deployed_dir_mode(existing) == 0o750
+        existing.chmod(0o500)
+        assert transports._deployed_dir_mode(existing) == 0o700
+
+    def test_symlink_target_is_ignored(self, tmp_path: Path) -> None:
+        real = tmp_path / "real"
+        real.mkdir()
+        real.chmod(0o770)
+        link = tmp_path / "link"
+        link.symlink_to(real, target_is_directory=True)
+        before = os.umask(0o022)
+        try:
+            assert transports._deployed_dir_mode(link) == 0o755
+        finally:
+            os.umask(before)
