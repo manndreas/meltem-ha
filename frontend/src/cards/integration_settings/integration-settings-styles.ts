@@ -182,7 +182,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     display: flex;
     flex-direction: column;
     gap: 14px;
-    padding: 4px 0 16px 30px;
+    padding: 4px 4px 16px 34px;
     min-width: 0;
     animation: mv-panel-in var(--mv-dur-enter) var(--mv-ease-out) backwards;
   }
@@ -340,7 +340,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding-top: 8px;
+    padding-top: 12px;
     border-top: 1px solid var(--mv-divider);
     min-width: 0;
   }
@@ -360,7 +360,6 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     padding: 0;
     display: flex;
     flex-direction: column;
-    border-top: 1px solid var(--mv-divider);
     min-width: 0;
   }
 
@@ -369,9 +368,12 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 7px 2px;
-    border-bottom: 1px solid var(--mv-divider);
+    padding: 6px 2px;
     min-width: 0;
+  }
+
+  .ig-room-order-item + .ig-room-order-item {
+    border-top: 1px solid color-mix(in srgb, var(--mv-divider) 60%, transparent);
   }
 
   .ig-room-order-info {
