@@ -433,48 +433,9 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
     color: var(--mv-subtle-muted);
   }
 
-  .dc-diff-chip {
-    font-variant-numeric: tabular-nums;
-    border: 1px solid var(--mv-warn-accent);
-    border-radius: var(--mv-radius-m);
-    padding: 5px 10px;
-    line-height: 1.35;
-    max-width: 100%;
-    white-space: normal;
-  }
-
   td.dc-cell .mv-chip.is-compact {
     padding: 4px 10px;
     line-height: 1.35;
-  }
-
-  .dc-diff-legend {
-    margin: 0;
-    display: flex;
-    align-items: flex-start;
-    gap: 6px;
-    font-size: var(--mv-font-xs);
-    line-height: var(--mv-lh-normal);
-    color: var(--mv-subtle-muted);
-  }
-
-  .dc-diff-legend ha-icon {
-    margin-top: 1px;
-    color: var(--mv-warn-accent);
-    --mdc-icon-size: 14px;
-    flex-shrink: 0;
-  }
-
-  .dc-diff-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 14px;
-    height: 14px;
-    --mdc-icon-size: 14px;
-    line-height: 1;
-    color: var(--mv-warn-accent);
-    flex-shrink: 0;
   }
 
   .dc-sync-cell {

@@ -748,10 +748,6 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     white-space: nowrap;
   }
 
-  .ig-ws-diff-chip {
-    flex-shrink: 0;
-  }
-
   .ig-ws-branch-btn {
     justify-content: flex-start;
     min-height: 32px;

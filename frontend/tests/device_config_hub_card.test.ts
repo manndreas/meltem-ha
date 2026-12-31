@@ -118,14 +118,12 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     expect(root.querySelector(".mv-card-header h2.mv-card-title")?.textContent?.trim()).toBe(
       "Device settings & schedules",
     );
-    expect(root.querySelector(".mv-card-header .mv-chip.is-warn")?.textContent).toContain(
-      "1 room differs",
-    );
+    expect(root.querySelector(".mv-card-header .mv-chip.is-warn")).toBeNull();
 
     const rows = Array.from(root.querySelectorAll("tbody tr.dc-row"));
     expect(rows[0].classList.contains("is-selected")).toBe(true);
     expect(rows[0].querySelector("button.dc-row-btn")?.getAttribute("aria-pressed")).toBe("true");
-    expect(rows[1].querySelectorAll(".dc-diff-chip")).toHaveLength(2);
+    expect(rows[1].querySelectorAll(".mv-chip.is-warn")).toHaveLength(0);
     expect(rows[2].classList.contains("is-offline")).toBe(true);
     expect(rows[2].textContent).toContain("Unavailable");
 
@@ -394,7 +392,7 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     wsCalls.length = 0;
     root.querySelector<HTMLButtonElement>('[data-align-target="slave_4"]')!.click();
     await card.updateComplete;
-    expect(root.querySelector(".dc-align-start")?.textContent).toContain("Align 1 room");
+    expect(root.querySelector(".dc-align-start")?.textContent).toContain("Copy to 1 room");
 
     root.querySelector<HTMLButtonElement>(".dc-align-start")!.click();
     await vi.waitFor(() => {
@@ -452,10 +450,8 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     });
     const root = card.shadowRoot!;
 
-    // Plural diffs chip, schedule diff chip, and partial sync icon.
-    expect(root.querySelector(".mv-card-header .mv-chip.is-warn")?.textContent).toContain(
-      "2 rooms differ",
-    );
+    // Calm header (no warning diff chip) and partial sync icon.
+    expect(root.querySelector(".mv-card-header .mv-chip.is-warn")).toBeNull();
     expect(root.querySelector(".dc-sync-icon.is-pending")).not.toBeNull();
 
     // Clicking a <td> cell directly (not the button) selects the row.
@@ -535,10 +531,10 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     root.querySelector<HTMLButtonElement>(".dc-align-start")!.click();
     await vi.waitFor(() => {
       expect(root.querySelector(".dc-align-panel")).toBeNull();
-      expect(root.querySelector(".dc-status-live")?.textContent).toContain("Aligned 2 rooms");
+      expect(root.querySelector(".dc-status-live")?.textContent).toContain("to 2 rooms");
     });
 
-    // Payload update with all aligned units shows All rooms aligned; single unit hides Align toggle; show_header: false hides header.
+    // Payload update keeps calm header without false warning/diff chips; single unit hides copy toggle.
     currentPayload = makeDeviceConfigHubPayload({
       units: [
         makeDeviceConfigHubUnit({ key: "slave_2", name: "Living room" }),
@@ -547,9 +543,7 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     });
     card.setConfig({ show_header: true, entry_id: "e2" });
     await vi.waitFor(() => {
-      expect(root.querySelector(".mv-card-header .mv-chip.is-ok")?.textContent).toContain(
-        "All rooms aligned",
-      );
+      expect(root.querySelector(".mv-card-header")?.textContent).toContain("2 configured units");
     });
 
     // Payload update dropping unit & revoking can_manage prunes state cleanly.
@@ -832,7 +826,7 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     await vi.waitFor(() => {
       expect(alignRoot.querySelector(".dc-align-panel")).toBeNull();
     });
-    expect(alignRoot.querySelector(".dc-status-live")?.textContent).toContain("Aligned 1 room");
+    expect(alignRoot.querySelector(".dc-status-live")?.textContent).toContain("to 1 room");
 
     // Settings+Schedule cancel during last target's in-flight schedule write also completes cleanly!
     gateSettings = false;
@@ -849,7 +843,7 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     await vi.waitFor(() => {
       expect(alignRoot.querySelector(".dc-align-panel")).toBeNull();
     });
-    expect(alignRoot.querySelector(".dc-status-live")?.textContent).toContain("Aligned 1 room");
+    expect(alignRoot.querySelector(".dc-status-live")?.textContent).toContain("to 1 room");
     alignCard.remove();
   });
 

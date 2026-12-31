@@ -71,7 +71,7 @@ describe("MeltemDeviceConfigHubCard & System Health device-config nav in Chromiu
       const thead = root.querySelector<HTMLElement>("table.dc-table thead")!;
       expect(getComputedStyle(thead).display).toBe("table-header-group");
       assertNoOverflow(desktop.haCard, "hub desktop 960px");
-      expect(root.querySelectorAll(".dc-diff-chip").length).toBeGreaterThanOrEqual(3);
+      expect(root.querySelectorAll("tbody tr.dc-row")).toHaveLength(3);
     } finally {
       desktop.cleanup();
     }
@@ -313,7 +313,7 @@ describe("MeltemDeviceConfigHubCard & System Health device-config nav in Chromiu
         const root = mounted.card.shadowRoot!;
         const title = root.querySelector<HTMLElement>(".mv-card-title")!;
         const rowBtn = root.querySelector<HTMLElement>("button.dc-row-btn")!;
-        const diffChip = root.querySelector<HTMLElement>(".dc-diff-chip")!;
+        const scheduleChip = root.querySelector<HTMLElement>("td.dc-cell .mv-chip")!;
 
         const titleFg = compositeOver(parseRgba(getComputedStyle(title).color), cardBg);
         expect(contrastRatio(titleFg, cardBg)).toBeGreaterThanOrEqual(4.5);
@@ -326,8 +326,11 @@ describe("MeltemDeviceConfigHubCard & System Health device-config nav in Chromiu
         const btnFg = compositeOver(parseRgba(getComputedStyle(rowBtn).color), selectedBg);
         expect(contrastRatio(btnFg, selectedBg)).toBeGreaterThanOrEqual(4.5);
 
-        const chipBg = compositeOver(parseRgba(getComputedStyle(diffChip).backgroundColor), cardBg);
-        const chipFg = compositeOver(parseRgba(getComputedStyle(diffChip).color), chipBg);
+        const chipBg = compositeOver(
+          parseRgba(getComputedStyle(scheduleChip).backgroundColor),
+          cardBg,
+        );
+        const chipFg = compositeOver(parseRgba(getComputedStyle(scheduleChip).color), chipBg);
         expect(contrastRatio(chipFg, chipBg)).toBeGreaterThanOrEqual(4.5);
 
         // Touch target >= 24x24px on all visible interactive controls.

@@ -75,7 +75,6 @@ import {
 import {
   buildAlignSchedulePayload,
   buildAlignSettingsPayload,
-  countDifferingUnits,
   type DeviceConfigHubCardConfig,
   findHubUnit,
   formatIntensiveCell,
@@ -84,7 +83,6 @@ import {
   formatStandbyCell,
   formatSyncStatusCell,
   type HubColumnKey,
-  isDifferingColumn,
   resolveAlignTargets,
   resolveSelectedUnitKey,
 } from "./device-config-hub-logic.ts";
@@ -634,7 +632,6 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     if (this._config.show_header === false) return nothing;
     const lang = this._lang();
     const unitCount = data.units.length;
-    const diffCount = countDifferingUnits(data.units);
     const hasOffline = data.units.some((u) => !u.available && u.initializing !== true);
     const gatewayOffline = data.gateway_connected === false;
     const allUnitsInitializing = this._allUnitsInitializing(data);
@@ -648,7 +645,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       ? "error"
       : allUnitsInitializing
         ? "off"
-        : hasOffline || diffCount > 0
+        : hasOffline
           ? "warn"
           : "primary";
 
@@ -666,27 +663,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
               <span>${this._common("initializing")}</span>
             </span>
           `
-        : unitCount >= 2
-          ? diffCount === 0
-            ? html`
-                <span class="mv-chip is-compact is-ok">
-                  <ha-icon icon="mdi:check-circle-outline" aria-hidden="true"></ha-icon>
-                  <span>${this._t("all_aligned")}</span>
-                </span>
-              `
-            : html`
-                <span class="mv-chip is-compact is-warn">
-                  <ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon>
-                  <span>
-                    ${
-                      diffCount === 1
-                        ? this._t("diffs_count_one")
-                        : this._t("diffs_count", { count: formatInteger(diffCount, lang) })
-                    }
-                  </span>
-                </span>
-              `
-          : nothing;
+        : nothing;
 
     return renderCardHeader({
       icon: "mdi:tune-variant",
@@ -967,35 +944,14 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     `;
   }
 
-  private _renderDataCellValue(
-    text: string,
-    synced: boolean,
-    differs: boolean,
-    diffTooltip: string,
-  ): TemplateResult {
-    if (differs) {
-      return html`
-        <span class="mv-chip is-compact is-warn dc-diff-chip" title=${diffTooltip}>
-          <ha-icon class="dc-diff-icon" icon="mdi:alert-outline" aria-hidden="true"></ha-icon>
-          <span>${text}</span>
-          <span class="mv-sr-only"> (${diffTooltip})</span>
-        </span>
-      `;
-    }
+  private _renderDataCellValue(text: string, synced: boolean): TemplateResult {
     return html`
       <span class="dc-cell-value ${synced ? "" : "is-muted"}">${text}</span>
     `;
   }
 
-  private _renderScheduleCellValue(
-    unit: DeviceConfigHubUnitPayload,
-    differs: boolean,
-    diffTooltip: string,
-  ): TemplateResult {
+  private _renderScheduleCellValue(unit: DeviceConfigHubUnitPayload): TemplateResult {
     const formatted = formatScheduleCell(unit, this._lang());
-    if (differs) {
-      return this._renderDataCellValue(formatted.text, formatted.synced, true, diffTooltip);
-    }
     const toneCls = chipToneClass(formatted.tone);
     return html`
       <span class="mv-chip is-compact${toneCls}">${formatted.text}</span>
@@ -1009,16 +965,10 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
   ): TemplateResult {
     const lang = this._lang();
     const selected = !this._isEmbedded() && unit.key === this._selectedUnitKey;
-    const diffTooltip = this._t("diff_tooltip");
     const presets = formatPresetsCell(unit, lang);
     const intensive = formatIntensiveCell(unit, lang);
     const standby = formatStandbyCell(unit, lang);
     const syncStatus = formatSyncStatusCell(unit, lang, data.gateway_connected === false);
-
-    const diffPresets = isDifferingColumn(unit, "presets");
-    const diffIntensive = isDifferingColumn(unit, "intensive");
-    const diffSchedule = isDifferingColumn(unit, "schedule");
-    const diffStandby = isDifferingColumn(unit, "standby");
 
     const busy = this._isBusy();
     const isInitializing =
@@ -1061,29 +1011,20 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
             </button>
             <div class="dc-room-meta">
               <span class="dc-profile-label">${unit.profile_label}</span>
-              ${
-                unit.differs_from_majority
-                  ? html`
-                      <span class="mv-chip is-compact is-warn" title=${diffTooltip}>
-                        <span>${this._t("diff_badge")}</span>
-                      </span>
-                    `
-                  : nothing
-              }
             </div>
           </div>
         </th>
         <td class="dc-cell" data-label=${colLabels.presets}>
-          ${this._renderDataCellValue(presets.text, presets.synced, diffPresets, diffTooltip)}
+          ${this._renderDataCellValue(presets.text, presets.synced)}
         </td>
         <td class="dc-cell" data-label=${colLabels.intensive}>
-          ${this._renderDataCellValue(intensive.text, intensive.synced, diffIntensive, diffTooltip)}
+          ${this._renderDataCellValue(intensive.text, intensive.synced)}
         </td>
         <td class="dc-cell" data-label=${colLabels.schedule}>
-          ${this._renderScheduleCellValue(unit, diffSchedule, diffTooltip)}
+          ${this._renderScheduleCellValue(unit)}
         </td>
         <td class="dc-cell" data-label=${colLabels.standby}>
-          ${this._renderDataCellValue(standby.text, standby.synced, diffStandby, diffTooltip)}
+          ${this._renderDataCellValue(standby.text, standby.synced)}
         </td>
         <td class="dc-cell" data-label=${colLabels.sync}>
           ${
@@ -1231,16 +1172,6 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
             }
           </div>
           ${this._renderAdminToolbar(data)}
-          ${
-            countDifferingUnits(data.units) > 0
-              ? html`
-                  <p class="dc-diff-legend">
-                    <ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon>
-                    <span>${this._t("diff_legend")}</span>
-                  </p>
-                `
-              : nothing
-          }
           ${this._renderDiscardConfirmBar()}
           ${
             data.units.length > 0

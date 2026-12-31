@@ -236,7 +236,6 @@ describe("MeltemIntegrationSettingsCard", () => {
     const root = card.shadowRoot!;
     // 4 integration buttons + 1 hub button + 2 room buttons = 7 nav buttons
     expect(root.querySelectorAll(".ig-ws-nav-btn").length).toBe(7);
-    expect(root.querySelector(".ig-ws-diff-chip")?.textContent).toContain("1 abw.");
 
     // Toggle sidebar switch on Dashboard -> dirty dot + sticky save bar
     root.querySelector<HTMLButtonElement>('button[role="switch"]')!.click();

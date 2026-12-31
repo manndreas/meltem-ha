@@ -261,7 +261,6 @@ function _renderTreeSidebar(
   ctx: SettingsWorkspaceRenderContext,
   rooms: readonly IntegrationSettingsRoomPayload[],
   hubByKey: ReadonlyMap<string, DeviceConfigHubUnitPayload>,
-  diffCount: number,
 ): TemplateResult {
   const { uid, activeNode, dirtySections, errors, devicesExpanded, lang, t } = ctx;
   const branchListId = `${uid}-ws-devices-list`;
@@ -330,15 +329,6 @@ function _renderTreeSidebar(
                       ></ha-icon>
                       <span class="ig-ws-nav-label">${t("workspace_hub_label")}</span>
                     </span>
-                    ${
-                      diffCount > 0
-                        ? html`<span class="mv-chip is-compact is-warn ig-ws-diff-chip"
-                            >${t("workspace_hub_diff_badge", {
-                              count: formatInteger(diffCount, lang),
-                            })}</span
-                          >`
-                        : nothing
-                    }
                   </button>
 
                   <button
@@ -647,10 +637,8 @@ export function renderSettingsWorkspace(ctx: SettingsWorkspaceRenderContext): Te
   const orderedRooms = orderedDraftRooms(ctx.payload, ctx.draft);
   const resolvedNode = resolveWorkspaceNode(ctx.activeNode, orderedRooms);
   const hubByKey = new Map<string, DeviceConfigHubUnitPayload>();
-  let diffCount = 0;
   for (const unit of ctx.hubPayload?.units ?? []) {
     hubByKey.set(unit.key, unit);
-    if (unit.differs_from_majority) diffCount += 1;
   }
 
   let detailContent: TemplateResult;
@@ -672,7 +660,7 @@ export function renderSettingsWorkspace(ctx: SettingsWorkspaceRenderContext): Te
       ${renderPostLoadErrorBanner(ctx.widgetError, ctx.tc("retry"), () => ctx.onRetryWidget())}
       ${_renderMobileNav(ctx, orderedRooms)}
       <div class="ig-ws-split">
-        ${_renderTreeSidebar(ctx, orderedRooms, hubByKey, diffCount)}
+        ${_renderTreeSidebar(ctx, orderedRooms, hubByKey)}
         <div class="ig-ws-main">${detailContent}</div>
       </div>
     </ha-card>
