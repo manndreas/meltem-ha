@@ -848,7 +848,9 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
             </select>
           </div>
 
-          <div class="dc-align-scopes" role="group" aria-label=${this._t("btn_align")}>
+          <div class="dc-align-group">
+            <span class="dc-align-label">${this._t("align_scope_label")}</span>
+            <div class="dc-align-scopes" role="group" aria-label=${this._t("align_scope_label")}>
             <button
               type="button"
               class="mv-chip dc-scope-chip"
@@ -882,9 +884,12 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
               <span>${this._t("align_include_schedule")}</span>
             </button>
           </div>
+          </div>
         </div>
 
-        <div class="dc-align-targets" role="group" aria-label=${this._t("col_room")}>
+        <div class="dc-align-group">
+          <span class="dc-align-label">${this._t("align_targets_label")}</span>
+          <div class="dc-align-targets" role="group" aria-label=${this._t("align_targets_label")}>
           ${targets.map((target) => {
             const selected = target.available && this._alignTargets.has(target.key);
             const showCompatWarn =
@@ -922,6 +927,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
               </button>
             `;
           })}
+          </div>
         </div>
 
         ${

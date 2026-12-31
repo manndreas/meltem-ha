@@ -12,6 +12,12 @@ import { css } from "lit";
 export const UNIT_SETTINGS_STYLES = css`
   ha-card {
     --mv-stack-gap: 10px;
+    container-name: us-settings-card;
+  }
+
+  :host(:has(.us-copy-panel)) {
+    position: relative;
+    z-index: 30;
   }
 
   .us-header-meta {
@@ -891,14 +897,28 @@ export const UNIT_SETTINGS_STYLES = css`
     color: var(--mv-error-accent);
   }
 
-  /* ── Inline Copy Settings Panel ─────────────────────────────────────────── */
+  /* ── Copy Settings Popout (Desktop) / Inline Drawer (Mobile) ────────────── */
+  .us-toolbar-actions:has(.us-copy-panel) {
+    flex: 1 0 100%;
+    width: 100%;
+  }
+
+  .us-copy-anchor {
+    display: contents;
+  }
+
   .us-copy-panel {
+    box-sizing: border-box;
+    order: 10;
+    flex: 1 0 100%;
+    width: 100%;
     display: flex;
     flex-direction: column;
     gap: 10px;
     padding: 12px 14px;
-    border-radius: var(--mv-radius-m);
+    border-radius: var(--mv-radius-l);
     background: var(--mv-surface-tonal);
+    box-shadow: inset 0 0 0 1px var(--mv-divider);
     min-width: 0;
     animation: mv-panel-in var(--mv-dur-enter) var(--mv-ease-out) backwards;
   }
@@ -948,6 +968,15 @@ export const UNIT_SETTINGS_STYLES = css`
 
   .us-copy-chip {
     min-height: 28px;
+  }
+
+  .us-copy-chip[data-copy-target].is-active {
+    background: var(--mv-tint-ok);
+    box-shadow: inset 0 0 0 1.5px var(--mv-recovery-accent);
+  }
+
+  .us-copy-chip[data-copy-target].is-active ha-icon {
+    color: var(--mv-recovery-accent);
   }
 
   .us-copy-foot {
@@ -1068,6 +1097,33 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   /* ── Container Breakpoints ──────────────────────────────────────────────── */
+  @container us-settings-card (min-width: 600px) {
+    .us-toolbar-actions:has(.us-copy-panel) {
+      flex: initial;
+      width: auto;
+    }
+
+    .us-copy-anchor {
+      display: inline-flex;
+      position: relative;
+      align-items: center;
+    }
+
+    .us-copy-panel {
+      position: absolute;
+      top: calc(100% + 8px);
+      inset-inline-end: 0;
+      z-index: 40;
+      order: 0;
+      flex: none;
+      width: min(440px, calc(100cqi - 32px));
+      max-width: min(440px, calc(100vw - 24px));
+      border: 1px solid var(--mv-divider);
+      background: var(--mv-surface-card);
+      box-shadow: var(--mv-shadow-popover);
+    }
+  }
+
   @container (min-width: 760px) {
     .us-curves-grid.has-two {
       display: grid;

@@ -706,6 +706,8 @@
     "sync_counts": "{synced}/{total}",
     "btn_align": "An Referenz angleichen",
     "align_panel_title": "Räume an {unit} angleichen",
+    "align_scope_label": "Umfang",
+    "align_targets_label": "Zielräume",
     "align_include_settings": "Geräteeinstellungen",
     "align_include_schedule": "Wochenzeitprogramm",
     "align_start_btn": "{count} Räume angleichen",

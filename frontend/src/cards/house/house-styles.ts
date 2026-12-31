@@ -1131,6 +1131,16 @@ export const HOUSE_CARD_STYLES = css`
     min-width: 0;
   }
 
+  .mv-custom-slider-row mv-airflow-slider {
+    --mv-slider-height: 30px;
+  }
+
+  @media (pointer: coarse) {
+    .mv-custom-slider-row mv-airflow-slider {
+      --mv-slider-height: 36px;
+    }
+  }
+
   .mv-custom-slider-label {
     display: inline-flex;
     align-items: center;

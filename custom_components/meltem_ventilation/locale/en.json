@@ -706,6 +706,8 @@
     "sync_counts": "{synced}/{total}",
     "btn_align": "Align to reference",
     "align_panel_title": "Align rooms to {unit}",
+    "align_scope_label": "Include",
+    "align_targets_label": "Target rooms",
     "align_include_settings": "Device settings",
     "align_include_schedule": "Weekly schedule",
     "align_start_btn": "Align {count} rooms",

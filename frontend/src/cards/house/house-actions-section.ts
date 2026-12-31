@@ -599,7 +599,7 @@ export function renderHouseCustomPanel(opts: {
               .value=${live(displaySupply)}
               .min=${0}
               .max=${cap}
-              .tone=${customCoupled ? "balanced" : "supply"}
+              .tone=${"supply"}
               .disabled=${controlsDisabled}
               .label=${common.supply}
               .unitLabel=${common.m3h_unit}
@@ -620,7 +620,7 @@ export function renderHouseCustomPanel(opts: {
               .value=${live(displayExtract)}
               .min=${0}
               .max=${cap}
-              .tone=${customCoupled ? "balanced" : "extract"}
+              .tone=${"extract"}
               .disabled=${controlsDisabled}
               .label=${common.extract}
               .unitLabel=${common.m3h_unit}

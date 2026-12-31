@@ -11,6 +11,15 @@
 import { css } from "lit";
 
 export const SCHEDULE_STYLES = css`
+  ha-card {
+    container-name: sc-schedule-card;
+  }
+
+  :host(:has(.sc-copy-panel, .sc-form-panel)) {
+    position: relative;
+    z-index: 30;
+  }
+
   .sc-subtitle {
     margin: -4px 0 0;
     font-size: var(--mv-font-xs);
@@ -39,6 +48,10 @@ export const SCHEDULE_STYLES = css`
     align-items: center;
     flex-wrap: wrap;
     gap: 6px;
+  }
+
+  .sc-popout-anchor {
+    display: contents;
   }
 
   .sc-readonly-note {
@@ -415,18 +428,31 @@ export const SCHEDULE_STYLES = css`
   }
 
   /* -------------------------------------------------------------------------
-     Inline Add / Edit Form & Sequential Copy Panel (Admin only)
+     Contextual Add / Edit Form & Copy Popout (Desktop) / Inline Drawer (Mobile)
      ------------------------------------------------------------------------- */
   .sc-form-panel,
   .sc-copy-panel {
+    box-sizing: border-box;
+    order: 10;
+    flex: 1 0 100%;
+    width: 100%;
     display: flex;
     flex-direction: column;
     gap: 12px;
-    padding: 12px;
-    border-radius: var(--mv-radius-m);
+    padding: 12px 14px;
+    border-radius: var(--mv-radius-l);
     background: var(--mv-surface-tonal);
-    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
+    box-shadow: inset 0 0 0 1px var(--mv-divider);
     animation: mv-panel-in var(--mv-dur-enter) var(--mv-ease-out) backwards;
+  }
+
+  .sc-copy-panel .mv-chip.is-active {
+    background: var(--mv-tint-ok);
+    box-shadow: inset 0 0 0 1.5px var(--mv-recovery-accent);
+  }
+
+  .sc-copy-panel .mv-chip.is-active ha-icon {
+    color: var(--mv-recovery-accent);
   }
 
   .sc-panel-head {
@@ -442,6 +468,9 @@ export const SCHEDULE_STYLES = css`
     min-width: 0;
     margin: 0;
     font-size: var(--mv-font-m);
+    font-weight: 700;
+    line-height: var(--mv-lh-tight);
+    color: var(--primary-text-color, #212121);
     overflow-wrap: anywhere;
   }
 
@@ -453,10 +482,6 @@ export const SCHEDULE_STYLES = css`
 
   .sc-panel-close:hover:where(:not(:disabled)) {
     background: var(--mv-surface-tonal-hover);
-  }
-    font-weight: 700;
-    line-height: var(--mv-lh-tight);
-    color: var(--primary-text-color, #212121);
   }
 
   .sc-fieldset {
@@ -571,8 +596,55 @@ export const SCHEDULE_STYLES = css`
   }
 
   /* -------------------------------------------------------------------------
-     Responsive Container Queries (320px Reflow)
+     Desktop Contextual Popouts & Responsive Container Queries (320px Reflow)
      ------------------------------------------------------------------------- */
+  @container sc-schedule-card (min-width: 600px) {
+    .sc-popout-anchor {
+      display: inline-flex;
+      position: relative;
+      align-items: center;
+    }
+
+    .sc-detail-head,
+    .sc-point-row {
+      position: relative;
+    }
+
+    .sc-popout-anchor > .sc-form-panel,
+    .sc-popout-anchor > .sc-copy-panel {
+      position: absolute;
+      top: calc(100% + 8px);
+      inset-inline-start: 0;
+      z-index: 40;
+      order: 0;
+      flex: none;
+      width: min(440px, calc(100cqi - 32px));
+      max-width: min(440px, calc(100vw - 24px));
+      border: 1px solid var(--mv-divider);
+      background: var(--mv-surface-card);
+      box-shadow: var(--mv-shadow-popover);
+    }
+
+    .sc-popout-anchor[data-menu="copy"] > .sc-copy-panel {
+      width: min(400px, calc(100cqi - 160px));
+    }
+
+    .sc-detail-head > .sc-form-panel,
+    .sc-point-row > .sc-form-panel {
+      position: absolute;
+      bottom: calc(100% + 8px);
+      inset-inline-end: 0;
+      z-index: 40;
+      order: 0;
+      flex: none;
+      width: min(440px, calc(100cqi - 32px));
+      max-width: min(440px, calc(100vw - 24px));
+      border: 1px solid var(--mv-divider);
+      background: var(--mv-surface-card);
+      box-shadow: var(--mv-shadow-popover);
+    }
+  }
+
   @container (max-width: 440px) {
     .sc-form-grid {
       grid-template-columns: 1fr;

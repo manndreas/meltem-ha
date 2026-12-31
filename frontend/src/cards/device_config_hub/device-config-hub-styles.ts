@@ -157,6 +157,13 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
     background-color: var(--mv-surface-card);
   }
 
+  .dc-align-group {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+  }
+
   .dc-align-scopes {
     display: flex;
     flex-wrap: wrap;
@@ -170,10 +177,18 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
     background: var(--mv-surface-card);
   }
 
-  .dc-scope-chip[aria-pressed="true"],
-  .dc-target-chip[aria-pressed="true"] {
+  .dc-scope-chip[aria-pressed="true"] {
     background: var(--mv-active-fill);
     box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
+  }
+
+  .dc-target-chip[aria-pressed="true"] {
+    background: var(--mv-tint-ok);
+    box-shadow: inset 0 0 0 1.5px var(--mv-recovery-accent);
+  }
+
+  .dc-target-chip[aria-pressed="true"] > ha-icon:not(.dc-compat-icon) {
+    color: var(--mv-recovery-accent);
   }
 
   .dc-target-chip:disabled {
@@ -514,9 +529,12 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
       background: var(--mv-surface-tonal);
     }
 
-    .dc-scope-chip[aria-pressed="true"],
-    .dc-target-chip[aria-pressed="true"] {
+    .dc-scope-chip[aria-pressed="true"] {
       background: var(--mv-active-fill);
+    }
+
+    .dc-target-chip[aria-pressed="true"] {
+      background: var(--mv-tint-ok);
     }
   }
 
@@ -642,9 +660,12 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
       background: var(--mv-surface-tonal);
     }
 
-    .dc-scope-chip[aria-pressed="true"],
-    .dc-target-chip[aria-pressed="true"] {
+    .dc-scope-chip[aria-pressed="true"] {
       background: var(--mv-active-fill);
+    }
+
+    .dc-target-chip[aria-pressed="true"] {
+      background: var(--mv-tint-ok);
     }
   }
 
