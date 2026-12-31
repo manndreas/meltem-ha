@@ -6,7 +6,7 @@ the Python tools also run on Linux/POSIX from the repository root with
 `.venv/bin/python` and a port such as `/dev/ttyACM0` or `/dev/serial/by-id/...`.
 Adapt only the shell-specific loops, paths, and process-control commands. The
 plan checks the hardware assumptions the integration relies on and works through
-the open items in [HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md) (HW-1 to HW-15),
+the open items in [HARDWARE_BACKLOG.md](HARDWARE_BACKLOG.md) (HW-1 to HW-17),
 [SETTING_RE_BACKLOG.md](SETTING_RE_BACKLOG.md), and
 [TECHNICAL_DEBT.md](TECHNICAL_DEBT.md). HW-7
 is the [post-release validation checklist](#hw-7--post-release-tmodbus-validation)
@@ -1665,6 +1665,32 @@ incomparable.
   `30002`: changes the bus settings; never written by this plan.
 - The gateway LAN interface and the cloud API.
 - A gateway factory reset: removes all radio pairings.
+
+### H-16 — Key 4 supply-only / extract-only modes
+
+- **Checks:** HW-17: whether a Modbus write can put the unit into the
+  supply-only / extract-only mode that the Meltem app and the `M-WRG-II` Key 4
+  show as a mode of its own, and whether the keypad lights a Key-4 LED.
+- **Type:** H and W; the person operates the app and watches the keypad. Writes
+  only on a unit released in [P-4](#p-4--ask-the-person-once) and its state is
+  restored afterwards ([Appendix A](#appendix-a--restoring-a-unit)).
+- **Run:** with `watch_register_changes --range 41100:6 --range 41113:1 --range 41020:2 --interval 2`
+  in a second session (or one after another when only USB is available), for
+  each path below record the registers and ask the person what the app shows
+  and whether a keypad LED lights within 10 s:
+  1. physical Key-4 press (`Abluft`, then `Zuluft`; `M-WRG-II` only);
+  2. app `Abluft` / `Zuluft` shortcut at 50 m³/h;
+  3. Modbus shortcut write `41120=4`, one side `205`, other `0`, `41132=0`
+     (as in [W-11](#w-11--shortcut-encoding-200--n-on-the-unit));
+  4. Modbus one-sided write through the integration path at `50` and at a
+     non-multiple such as `45` m³/h;
+  5. leave the mode via LOW, MANUAL, Intensive and the schedule switch.
+  Repeat 2-4 on an `M-WRG-S` and on a `-F` / `-FC` unit if available.
+- **Pass:** informational. Candidate A needs the app to show the mode and the
+  status registers to match a physical press for path 3; candidate B needs the
+  same for path 4 at the multiple of `10`; otherwise candidate C
+  ([HW-17](HARDWARE_BACKLOG.md#hw-17--can-home-assistant-set-a-real-key-4-supply-only--extract-only-mode)).
+  Record whether any Modbus path can ever light a keypad LED.
 
 ## Recording results
 

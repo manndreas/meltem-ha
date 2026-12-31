@@ -2554,3 +2554,86 @@ user's `20 → 18` report on another unit). Multiples of 10 are normalized into
 This confirms the card's `Ist` mismatch hint is honest hardware feedback rather
 than an integration write bug. Raw trace:
 [hw16-w11-hw12-slave4.txt](measurements/2026-12-29/hw16-w11-hw12-slave4.txt).
+
+---
+
+## HW-17 — Can Home Assistant set a real "Key 4" supply-only / extract-only mode?
+
+Priority: medium
+Status: open (added 2026-12-31; blocks [IDEAS #44](IDEAS.md#44-supply-only--extract-only-as-a-key-4-quick-mode-in-all-dropdowns))
+Affected code: none yet; `mode_codec` decodes the shortcuts, `select.py` and
+the write controller express one-sided operation by setting one fan to `0`
+
+### Observation (HW-17)
+
+The Meltem app and the physical `M-WRG-II` keypad ("Key 4") offer
+`Zuluftbetrieb` (supply-only) and `Abluftbetrieb` (extract-only) as modes of
+their own. The integration decodes them on read (`preset_mode`
+`supply_only` / `extract_only`) but never writes them as shortcuts; the
+dashboard can only reach one-sided operation by splitting the airflow and
+setting one fan to `0`.
+
+Known evidence (all from earlier runs, see
+[MELTEM.md](MELTEM.md#reverse-engineered-app-preset-behavior) and
+[HW-12](#hw-12--legacy-mode-word-41113)):
+
+- App-style shortcut writes `41120 = 4`, one side `200 + n`, other side `0`,
+  `41132 = 0` drive the airflow (`Abluft 50 → 50/0 m³/h`) and read back as
+  `41100..41102 = [4, 0, 203..207]` (extract-only) or `[4, 205, 0]`
+  (supply-only).
+- The unit **normalizes multiples of 10 into `200 + n`** in `41101`
+  ([HW-16 sweep](#low-airflow-sweep-on-2026-12-29)), so an ordinary one-sided
+  balanced-scale write at `10, 20, …, 100 m³/h` may already look identical to
+  the app shortcut on the status registers.
+- The legacy mode word `41113` reads `0x09A9` for balanced manual, unbalanced,
+  extract-only, supply-only, and the app programs alike
+  ([HW-12 mode map](#controlled-mode-map-measurement-on-2026-12-29)), so the
+  firmware's own mode nibble does **not** distinguish the directional modes.
+- Raw shortcut writes and the official app both leave the **keypad LEDs dark**;
+  the LEDs light only ~10 s after a physical key press
+  ([H-6](LIVE_GATEWAY_TESTS.md#h-6--keypad-leds-and-physical-state)).
+- The app stores the airflow of each shortcut on the phone and sends both sides
+  with every command; the unit's own Key-4 airflows are settings `44` / `45`
+  (`M-WRG-II`).
+
+### Why this needs a live check (HW-17)
+
+Whether the Meltem app shows "Abluft" / "Zuluft" as the active mode and whether
+the wall keypad lights a Key-4 LED depends on how the app derives its display
+(status registers vs. its own state) and on the keypad firmware. Neither is
+documented, and offering the modes in every dashboard dropdown would promise
+behavior the unit may not deliver.
+
+### What to measure (HW-17)
+
+1. **App display:** after (a) a Home Assistant one-sided write at a multiple of
+   `10 m³/h`, (b) a one-sided write at a non-multiple (e.g. `45`), and (c) the
+   explicit shortcut encoding, does the Meltem app show `Abluft` / `Zuluft`
+   as the active mode?
+2. **Status registers:** record `41100..41102`, `41113`, `41020..41021` for each
+   path above, for a physical Key-4 press, and for the app shortcut, and compare.
+3. **Keypad LED:** for all three origins (physical press, app, Modbus), whether
+   a Key-4 LED lights and for how long.
+4. **Profiles:** repeat on `M-WRG-S` (no physical Key 4) and on a `-F` / `-FC`
+   unit.
+5. **Leaving the mode:** return to Low/Medium/High, Manual, Auto, schedule, and
+   Intensive, and check which mode the unit and the app report afterwards.
+
+Tests: [H-16](LIVE_GATEWAY_TESTS.md#h-16--key-4-supply-only--extract-only-modes)
+(builds on [W-11](LIVE_GATEWAY_TESTS.md#w-11--shortcut-encoding-200--n-on-the-unit),
+[W-12](LIVE_GATEWAY_TESTS.md#w-12--single-direction-start-from-off), and
+[H-4](LIVE_GATEWAY_TESTS.md#h-4--app-shortcut-encoding)).
+
+### Candidate solutions (HW-17)
+
+- **A — real mode via the verified shortcut path:** if the app shows the mode
+  and the status registers match a physical press, add `supply_only` /
+  `extract_only` quick-mode options written with the shortcut encoding and the
+  synced Key-4 airflow, confirmed through the existing status decode.
+- **B — normalized one-sided write is enough:** if multiples of `10 m³/h`
+  already register as the app mode, add the dropdown options but write them
+  through the existing one-sided path restricted to multiples of `10`.
+- **C — emulated convenience buttons:** if the unit and app show only a plain
+  unbalanced mode, offer clearly labelled "emulated" *Supply only* / *Extract
+  only* actions (no separate app mode, no keypad LED), or keep **Split** as the
+  only route.
