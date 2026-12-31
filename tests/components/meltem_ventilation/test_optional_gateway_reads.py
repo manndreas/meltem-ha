@@ -1108,11 +1108,19 @@ async def test_room_diagnostic_values_are_isolated(hass: HomeAssistant) -> None:
     assert coordinator.room_connectivity("unit_2") is None
     assert coordinator.last_successful_room_update("unit_1") is None
 
-    # A failed startup attempt populates startup state for unit_1 while unit_2 stays unknown.
+    # A single failed startup attempt keeps unit_1 initializing (connectivity unknown).
     client.fail_rooms.add("unit_1")
     await coordinator.async_refresh()
+    assert coordinator.room_initializing("unit_1") is True
+    assert coordinator.room_connectivity("unit_1") is None
+    assert coordinator.room_connectivity("unit_2") is None
+
+    # Reaching the failure threshold ends initialization and flips connectivity to False.
+    coordinator.room_runtime("unit_1").read_failures = ROOM_UNAVAILABLE_AFTER_FAILURES
+    assert coordinator.room_initializing("unit_1") is False
     assert coordinator.room_connectivity("unit_1") is False
     assert coordinator.room_connectivity("unit_2") is None
+    coordinator.room_runtime("unit_1").read_failures = 0
 
     now = dt_util.utcnow()
     first = RoomState(target_level=30).with_read_health("flow", _read_ok(now))

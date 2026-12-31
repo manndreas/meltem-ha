@@ -38,6 +38,8 @@ __all__ = [
     "READ_GROUP_INTERVAL_SECONDS",
     "READ_GROUP_JOB_KEY",
     "SILENT_ROOM_POLL_SECONDS",
+    "STARTUP_UNREAD_RETRY_SECONDS",
+    "STARTUP_UNREAD_RETRY_WINDOW_SECONDS",
     "TRANSPORT_BACKOFF_AFTER_FAILURES",
     "TRANSPORT_BACKOFF_MAX_SECONDS",
     "TRANSPORT_BACKOFF_START_SECONDS",
@@ -67,8 +69,11 @@ _MIN_SCHEDULER_RATE: Final = 0.1
 # Every unanswered read costs several timeouts, so silent units are polled
 # rarely to keep the shared bus free for the units that still respond.
 SILENT_ROOM_POLL_SECONDS: Final = 60
-# First retry of a group that never answered; later retries wait as long as
-# the integration has been running, so the extra reads stay few.
+# Fast retry of an unread group during the initial cold-cache startup window.
+STARTUP_UNREAD_RETRY_SECONDS: Final = 15.0
+STARTUP_UNREAD_RETRY_WINDOW_SECONDS: Final = 120.0
+# First retry of a group that never answered after the startup window; later
+# retries wait as long as the integration has been running, so extra reads stay few.
 UNREAD_GROUP_RETRY_SECONDS: Final = 60.0
 # Fallback wake-up for the degenerate case of a gateway without any poll job.
 IDLE_TICK_SECONDS: Final = 60.0
@@ -188,7 +193,10 @@ class PollJob:
 
         interval = float(self.interval_seconds)
         if never_read:
-            interval = min(interval, max(UNREAD_GROUP_RETRY_SECONDS, elapsed_since_start))
+            if not room_silent and elapsed_since_start < STARTUP_UNREAD_RETRY_WINDOW_SECONDS:
+                interval = min(interval, STARTUP_UNREAD_RETRY_SECONDS)
+            else:
+                interval = min(interval, max(UNREAD_GROUP_RETRY_SECONDS, elapsed_since_start))
         if room_silent:
             return max(interval, SILENT_ROOM_POLL_SECONDS)
         return interval
