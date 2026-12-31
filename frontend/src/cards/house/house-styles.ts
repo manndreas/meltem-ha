@@ -1116,6 +1116,43 @@ export const HOUSE_CARD_STYLES = css`
     align-self: stretch;
   }
 
+  .mv-custom-bracket:hover:where(:not(:disabled):not(.is-locked)) {
+    background: transparent;
+  }
+
+  .mv-custom-bracket:hover:where(:not(:disabled):not(.is-locked)) .mv-coupling-arm {
+    stroke-opacity: 1;
+  }
+
+  .mv-custom-bracket .mv-coupling-bracket-node {
+    transition:
+      background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      border-color var(--mv-dur-normal) var(--mv-ease-standard),
+      box-shadow var(--mv-dur-normal) var(--mv-ease-standard),
+      color var(--mv-dur-normal) var(--mv-ease-standard),
+      transform var(--mv-dur-normal) var(--mv-ease-standard);
+  }
+
+  .mv-custom-bracket:hover:where(:not(:disabled):not(.is-locked)) .mv-coupling-bracket-node {
+    box-shadow: 0 0 0 4px var(--mv-state-hover);
+    transform: scale(1.08);
+  }
+
+  .mv-custom-bracket.is-linked:hover:where(:not(:disabled):not(.is-locked))
+    .mv-coupling-bracket-node {
+    box-shadow: 0 0 0 4px var(--mv-active-fill);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mv-custom-bracket .mv-coupling-bracket-node {
+      transition: none;
+    }
+
+    .mv-custom-bracket:hover:where(:not(:disabled):not(.is-locked)) .mv-coupling-bracket-node {
+      transform: none;
+    }
+  }
+
   .mv-custom-slider-rows {
     display: flex;
     flex-direction: column;
@@ -1133,6 +1170,7 @@ export const HOUSE_CARD_STYLES = css`
 
   .mv-custom-slider-row mv-airflow-slider {
     --mv-slider-height: 30px;
+    --mv-track-radius: var(--mv-radius-s);
   }
 
   @media (pointer: coarse) {

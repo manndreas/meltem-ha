@@ -523,6 +523,44 @@ export const ROOM_CARD_STYLES = css`
     --mv-track-radius: var(--mv-radius-s);
   }
 
+  /* Keep hover feedback focused on the circular link node and bracket arms instead of a rectangular box. */
+  .mv-coupling-bracket:hover:where(:not(:disabled):not(.is-locked)) {
+    background: transparent;
+  }
+
+  .mv-coupling-bracket:hover:where(:not(:disabled):not(.is-locked)) .mv-coupling-arm {
+    stroke-opacity: 1;
+  }
+
+  .mv-coupling-bracket-node {
+    transition:
+      background-color var(--mv-dur-normal) var(--mv-ease-standard),
+      border-color var(--mv-dur-normal) var(--mv-ease-standard),
+      box-shadow var(--mv-dur-normal) var(--mv-ease-standard),
+      color var(--mv-dur-normal) var(--mv-ease-standard),
+      transform var(--mv-dur-normal) var(--mv-ease-standard);
+  }
+
+  .mv-coupling-bracket:hover:where(:not(:disabled):not(.is-locked)) .mv-coupling-bracket-node {
+    box-shadow: 0 0 0 4px var(--mv-state-hover);
+    transform: scale(1.08);
+  }
+
+  .mv-coupling-bracket.is-linked:hover:where(:not(:disabled):not(.is-locked))
+    .mv-coupling-bracket-node {
+    box-shadow: 0 0 0 4px var(--mv-active-fill);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mv-coupling-bracket-node {
+      transition: none;
+    }
+
+    .mv-coupling-bracket:hover:where(:not(:disabled):not(.is-locked)) .mv-coupling-bracket-node {
+      transform: none;
+    }
+  }
+
   .mv-split-slider-label {
     box-sizing: border-box;
     display: inline-flex;
