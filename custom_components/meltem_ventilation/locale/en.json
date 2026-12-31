@@ -538,6 +538,7 @@
     "section_external_input": "External 230 V input",
     "subgroup_keypad_presets": "Keypad presets",
     "subgroup_intensive": "Intensive ventilation",
+    "subgroup_intensive_key5": "Intensive ventilation (Key 5)",
     "subgroup_keypad_key4": "Key 4 (directional)",
     "subgroup_interval": "Interval program",
     "subgroup_temperature": "Temperature program",

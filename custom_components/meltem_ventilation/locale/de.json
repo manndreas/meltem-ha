@@ -538,6 +538,7 @@
     "section_external_input": "Externer 230-V-Steuereingang",
     "subgroup_keypad_presets": "Tastenfeld-Stufen",
     "subgroup_intensive": "Intensivlüftung",
+    "subgroup_intensive_key5": "Intensivlüftung (Taste 5)",
     "subgroup_keypad_key4": "Taste 4 (gerichtet)",
     "subgroup_interval": "Intervallprogramm",
     "subgroup_temperature": "Temperaturprogramm",

@@ -590,24 +590,6 @@ function _renderKeypadBody(
         : nothing
     }
     ${
-      hasIntensive
-        ? html`
-            <div class="us-block">
-              <div class="us-block-head">
-                <span class="us-block-title">
-                  <ha-icon class="us-tone-intensive" icon="mdi:lightning-bolt" aria-hidden="true"></ha-icon>
-                  <span>${view.t("subgroup_intensive")}</span>
-                </span>
-              </div>
-              <div class="us-grid-2">
-                ${_optSlider(view, ctx, "intensive_airflow", { tone: "intensive" })}
-                ${_optStepper(view, ctx, "intensive_duration", { quickChips: [15, 30, 60] })}
-              </div>
-            </div>
-          `
-        : nothing
-    }
-    ${
       hasKey4
         ? html`
             <div class="us-block">
@@ -617,6 +599,24 @@ function _renderKeypadBody(
               <div class="us-grid-2">
                 ${_optSlider(view, ctx, "keypad_key4_supply_airflow", _SUPPLY_SLIDER_OPTS)}
                 ${_optSlider(view, ctx, "keypad_key4_extract_airflow", _EXTRACT_SLIDER_OPTS)}
+              </div>
+            </div>
+          `
+        : nothing
+    }
+    ${
+      hasIntensive
+        ? html`
+            <div class="us-block">
+              <div class="us-block-head">
+                <span class="us-block-title">
+                  <ha-icon class="us-tone-intensive" icon="mdi:lightning-bolt" aria-hidden="true"></ha-icon>
+                  <span>${view.t(hasKey4 ? "subgroup_intensive_key5" : "subgroup_intensive")}</span>
+                </span>
+              </div>
+              <div class="us-grid-2">
+                ${_optSlider(view, ctx, "intensive_airflow", { tone: "intensive" })}
+                ${_optStepper(view, ctx, "intensive_duration", { quickChips: [15, 30, 60] })}
               </div>
             </div>
           `
