@@ -79,6 +79,7 @@ import {
   coupledSliderValue,
   DEFAULT_RESTORE_AIRFLOW,
   effectiveTargetPair,
+  hasUnifiedModeMenu,
   isFrostSplitBlocked,
   isRoomEffectivelyAvailable,
   isRoomInitializing,
@@ -260,8 +261,6 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     } else if (resolveRoomLayout(nextConfig) !== resolveRoomLayout(prevConfig)) {
       this._previewSupply = null;
       this._previewExtract = null;
-      this._closeModeMenu(false);
-    } else if (nextConfig.show_header === false) {
       this._closeModeMenu(false);
     }
   }
@@ -518,7 +517,12 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       this._resetTransientState(true);
     }
     const effectiveAvailable = isRoomEffectivelyAvailable(payload);
-    if (!effectiveAvailable || resolveModeMenuOptions(payload).length === 0) {
+    const timeProgramEntity =
+      cleanEntityId(payload.time_program_entity_id) ?? cleanEntityId(payload.entities.time_program);
+    if (
+      !effectiveAvailable ||
+      !hasUnifiedModeMenu(payload, resolveModeMenuOptions(payload), timeProgramEntity)
+    ) {
       this._closeModeMenu(false);
     }
     if (this._lastAirflowLinked !== null && payload.airflow_linked !== this._lastAirflowLinked) {
@@ -1240,13 +1244,6 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
             ? renderRoomHeader(view, {
                 host: this,
                 busy: this._busy,
-                animPaused: this._animVis.paused,
-                modeMenuOpen: this._modeMenuOpen,
-                onToggleModeMenu: (ev) => this._onToggleModeMenu(ev),
-                onModeTriggerKeydown: (ev) => this._onModeTriggerKeydown(ev),
-                onCloseModeMenu: (restoreFocus) => this._closeModeMenu(restoreFocus),
-                onSelectMode: (d, opt) => void this._onSelectMode(d, opt),
-                onToggleTimeProgram: (d) => void this._onToggleTimeProgram(d),
                 onTogglePower: this._handleTogglePower,
               })
             : nothing
@@ -1261,12 +1258,12 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
               busy: this._busy,
               animPaused: this._animVis.paused,
               onTogglePower: this._handleTogglePower,
+              onBalanceApply: (d, coupledTarget) =>
+                void this._sendAirflow(d, coupledTarget, coupledTarget),
             })}
             ${renderRoomStatusStrip(view, {
               host: this,
               onRetryWrite: (d) => void this._onRetryWrite(d),
-              onBalanceApply: (d, coupledTarget) =>
-                void this._sendAirflow(d, coupledTarget, coupledTarget),
             })}
             ${renderRoomSliders(view, {
               host: this,
@@ -1284,9 +1281,17 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
             })}
           </div>
           ${renderRoomToolbar(view, {
+            host: this,
             busy: this._busy,
+            animPaused: this._animVis.paused,
+            modeMenuOpen: this._modeMenuOpen,
+            onToggleModeMenu: (ev) => this._onToggleModeMenu(ev),
+            onModeTriggerKeydown: (ev) => this._onModeTriggerKeydown(ev),
+            onCloseModeMenu: (restoreFocus) => this._closeModeMenu(restoreFocus),
+            onSelectMode: (d, opt) => void this._onSelectMode(d, opt),
             onSelectPreset: (d, opt) => void this._onSelectPreset(d, opt),
             onToggleIntensive: (d) => void this._onToggleIntensive(d),
+            onToggleTimeProgram: (d) => void this._onToggleTimeProgram(d),
           })}
           ${renderRoomKpisAndFooter(this, this._widget.hass, view)}
         </div>

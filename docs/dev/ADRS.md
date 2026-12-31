@@ -130,15 +130,17 @@ graduate any lasting architectural rationale here before retiring the plan.
   rotation phase whenever fan speeds changed, hardcoded dark hex colors in the
   house graphic, and allowed redundant or unsafe 868.3 MHz bulk writes.
 - **Decision:** Standardize the 11 cards around these durable interaction rules:
-  - **Unified room header & mode menu:** circular `36 px` fan icon badge
+  - **Clean room header & unified control bar:** circular `36 px` fan icon badge
     honoring `--state-fan-active-color` via WCAG-mixed tokens, clickable title
     and inline chevron (with `dispatchMoreInfo()` fallback on standalone
-    dashboards), top-right Power button, a compact header weekly-schedule
-    toggle chip (`full`/`compact` layouts), and an interactive accessible Mode
-    dropdown chip (`MV_MENU_STYLES`) across all profiles (adding local app
-    programs `Interval`, `Night ventilation`, and — on humidity profiles —
-    `Temperature program` alongside sensor modes, plus two-line quick-mode
-    preset pills showing live synced `m³/h` targets).
+    dashboards), and top-right Power button (with a single-signal status chip
+    only when offline or initializing). One-tap `Balance ({value})` renders
+    inline inside the hero row when linked on asymmetric airflow (zero extra
+    height jump), and a single-row toolbar combines a unified accessible
+    quick-mode / operating-mode / weekly-schedule dropdown (`MV_MENU_STYLES`,
+    with live synced `m³/h` preset targets, local app programs, sensor modes,
+    and an independent `menuitemcheckbox` schedule toggle with passive active
+    calendar indicator) alongside a one-tap **Intensive** button.
   - **Borderless M3 slider & explicit coupling:** `<mv-airflow-slider>` uses an
     inside-track `4 px` vertical indicator (`min-width: 16 px` fill floor for
     small non-zero values, muted `>= 3:1` indicator at `0`), `showTicks = false`

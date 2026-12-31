@@ -334,7 +334,9 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
       entity_id: "switch.living_link",
     });
 
-    const balanceApplyBtn = queryButton(card, ".mv-status-strip .mv-balance-apply-btn");
+    // Switching unbalanced split room to Coupled shows one-tap Balance (33) inline in the hero row (zero extra status-strip row).
+    expect(shadowOf(card).querySelector(".mv-status-strip")).toBeNull();
+    const balanceApplyBtn = queryButton(card, ".mv-hero-status-slot .mv-balance-apply-btn");
     expect(balanceApplyBtn.textContent).toContain("Balance (33)");
     // WCAG 2.5.3 Label in Name: no overriding aria-label; visible text starts the accessible name.
     expect(balanceApplyBtn.hasAttribute("aria-label")).toBe(false);
@@ -464,11 +466,9 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
 
     // While _busy is true, slider is disabled and any commit is prevented.
     pendingGate = createDeferred<void>();
-    const highPresetBtn = Array.from(
-      shadowOf(card).querySelectorAll<HTMLButtonElement>(".mv-preset-btn"),
-    ).find((b) => b.querySelector(".mv-preset-label")?.textContent?.trim() === "High");
-    expect(highPresetBtn).toBeDefined();
-    highPresetBtn!.click();
+    queryButton(card, ".mv-mode-trigger").click();
+    await card.updateComplete;
+    queryButtonByText(card, ".mv-mode-menu .mv-menu-item", "High").click();
     await card.updateComplete;
     expect(coupledSlider.disabled).toBe(true);
     dispatchSlider(coupledSlider, "airflow-preview", 80);
@@ -635,11 +635,9 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
       }),
     );
     await card.updateComplete;
-    const retryHighBtn = Array.from(
-      shadowOf(card).querySelectorAll<HTMLButtonElement>(".mv-preset-btn"),
-    ).find((b) => b.querySelector(".mv-preset-label")?.textContent?.trim() === "High");
-    expect(retryHighBtn).toBeDefined();
-    retryHighBtn!.click();
+    queryButton(card, ".mv-mode-trigger").click();
+    await card.updateComplete;
+    queryButtonByText(card, ".mv-mode-menu .mv-menu-item", "High").click();
     await settle(card);
     callService.mockClear();
     push(makeRoomPayload({ write_status: "failed", write_status_detail: "Preset bus timeout" }));

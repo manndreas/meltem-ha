@@ -358,14 +358,14 @@ describe("Meltem motion, touch clearance, and design-token WCAG AA contrast in r
                       const customPanel = queryRequired(houseRoot, ".mv-custom-panel", "house");
                       expect(getComputedStyle(customPanel).animationName).toBe("none");
 
-                      const presetBtn = queryRequired<HTMLButtonElement>(
+                      const intensiveBtn = queryRequired<HTMLButtonElement>(
                         roomRoot,
-                        ".mv-controls-row .mv-preset-btn",
+                        ".mv-controls-row .mv-intensive-btn",
                         "active room",
                       );
-                      presetBtn.click();
+                      intensiveBtn.click();
                       await vi.waitFor(() => {
-                        expect(presetBtn.disabled).toBe(false);
+                        expect(intensiveBtn.disabled).toBe(false);
                       });
                       pushActiveRoom(
                         makeBrowserRoomPayload({

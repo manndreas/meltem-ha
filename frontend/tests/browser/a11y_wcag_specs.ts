@@ -1082,7 +1082,9 @@ export function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
         expect(root.querySelector("ha-card.tone-grey")).not.toBeNull();
         expect(root.querySelector(".mv-room-icon-badge.is-off")).not.toBeNull();
         expect(root.querySelectorAll(".mv-alert-row")).toHaveLength(0);
-        expect(root.querySelector(".mv-mode-trigger")?.textContent).toContain("Gateway getrennt");
+        expect(root.querySelector(".mv-room-status-chip")?.textContent).toContain(
+          "Gateway getrennt",
+        );
       },
     },
     {
@@ -1105,7 +1107,7 @@ export function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
       afterMount: async (card) => {
         const root = requireShadowRoot(card, "room_full_gateway_offline");
         expect(root.querySelector("ha-card.tone-red")).not.toBeNull();
-        expect(root.querySelector(".mv-mode-trigger.is-error")?.textContent).toContain(
+        expect(root.querySelector(".mv-room-status-chip.is-error")?.textContent).toContain(
           "Gateway getrennt",
         );
         expect(root.querySelectorAll(".mv-alert-row")).toHaveLength(0);
@@ -1285,8 +1287,8 @@ export function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
       waitForSelector: "ha-card.tone-grey",
       afterMount: async (card) => {
         const root = requireShadowRoot(card, "room_full_initializing");
-        expect(root.querySelector(".mv-mode-trigger.is-error")).toBeNull();
-        expect(root.querySelector(".mv-mode-trigger")?.textContent).toContain("Initialisiert");
+        expect(root.querySelector(".mv-room-status-chip.is-error")).toBeNull();
+        expect(root.querySelector(".mv-room-status-chip")?.textContent).toContain("Initialisiert");
         expect(root.querySelector<HTMLButtonElement>(".mv-power-btn")?.disabled).toBe(true);
       },
     },

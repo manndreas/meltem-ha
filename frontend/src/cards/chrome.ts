@@ -739,6 +739,7 @@ export interface MenuItemOption {
   readonly label: string;
   readonly icon?: string | null;
   readonly meta?: string | null;
+  readonly title?: string | null;
   readonly active?: boolean;
   readonly disabled?: boolean;
   readonly role?: "menuitem" | "menuitemradio" | "menuitemcheckbox";
@@ -747,9 +748,15 @@ export interface MenuItemOption {
   readonly extraClass?: string | null;
 }
 
+export interface MenuHeadingOption {
+  readonly kind: "heading";
+  readonly label: string;
+  readonly className?: string | null;
+}
+
 export interface MenuPanelOptions {
   readonly open: boolean;
-  readonly items: readonly (MenuItemOption | "divider")[];
+  readonly items: readonly (MenuItemOption | MenuHeadingOption | "divider")[];
   readonly ariaLabel?: string | null;
   readonly labelledBy?: string | null;
   readonly align?: "start" | "end";
@@ -794,10 +801,17 @@ export function renderMenuPanel(opts: MenuPanelOptions): TemplateResult | typeof
         if (entry === "divider") {
           return html`<hr class="mv-menu-divider" aria-hidden="true" />`;
         }
+        if ("kind" in entry) {
+          const heading = entry.label.trim();
+          if (!heading) return nothing;
+          const cls = entry.className?.trim() || "";
+          return html`<div class=${cls || nothing} role="presentation">${heading}</div>`;
+        }
         const label = entry.label.trim();
         if (!label) return nothing;
         const icon = entry.icon?.trim() || "";
         const meta = entry.meta?.trim() || "";
+        const title = entry.title?.trim() || "";
         const itemRole = entry.role ?? (entry.active !== undefined ? "menuitemradio" : "menuitem");
         const isCheckable = itemRole === "menuitemradio" || itemRole === "menuitemcheckbox";
         const itemClasses = ["mv-menu-item"];
@@ -818,6 +832,7 @@ export function renderMenuPanel(opts: MenuPanelOptions): TemplateResult | typeof
               class=${itemClasses.join(" ")}
               role=${itemRole}
               href=${safeHref}
+              title=${title || nothing}
               rel=${isExternal ? "noopener noreferrer" : nothing}
               aria-checked=${isCheckable ? (entry.active ? "true" : "false") : nothing}
               @click=${entry.onSelect ?? nothing}
@@ -831,6 +846,7 @@ export function renderMenuPanel(opts: MenuPanelOptions): TemplateResult | typeof
             type="button"
             class=${itemClasses.join(" ")}
             role=${itemRole}
+            title=${title || nothing}
             aria-checked=${isCheckable ? (entry.active ? "true" : "false") : nothing}
             ?disabled=${Boolean(entry.disabled)}
             @click=${entry.onSelect ?? nothing}

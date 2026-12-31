@@ -43,6 +43,14 @@ export interface ModeBadgeInfo {
   readonly icon: string;
 }
 
+export interface UnifiedTriggerInfo {
+  readonly icon: string;
+  readonly label: string;
+  readonly meta: string | null;
+  readonly tone: ChipToneOption;
+  readonly isPresetActive: boolean;
+}
+
 export interface RoomFanVisual {
   readonly icon: string;
   readonly playbackRate: number;
@@ -951,6 +959,137 @@ export function presetOptionIcon(option: string): string {
     default:
       return "mdi:fan";
   }
+}
+
+/** Return true when the unified room mode/preset/schedule dropdown has at least one section. */
+export function hasUnifiedModeMenu(
+  data: Pick<RoomOverviewPayload, "preset_options">,
+  modeMenuOptions: readonly string[],
+  timeProgramEntity: string | undefined,
+): boolean {
+  return data.preset_options.length > 0 || modeMenuOptions.length > 0 || Boolean(timeProgramEntity);
+}
+
+/** Return the active quick-mode preset (`low` / `medium` / `high`) when balanced manual preset matches, else `null`. */
+export function resolveActivePreset(
+  data: Pick<
+    RoomOverviewPayload,
+    "preset_options" | "preset_mode" | "intensive_active" | "external_override_active"
+  >,
+  target: EffectiveTargetPair,
+  effectiveAvailable: boolean,
+  isStopped: boolean,
+  isAutomatedMode: boolean,
+): string | null {
+  if (
+    !effectiveAvailable ||
+    isStopped ||
+    isAutomatedMode ||
+    data.intensive_active ||
+    data.external_override_active === true
+  ) {
+    return null;
+  }
+  if (target.known && target.supply !== target.extract) {
+    return null;
+  }
+  const preset = data.preset_mode?.trim();
+  if (!preset || !data.preset_options.includes(preset)) {
+    return null;
+  }
+  return preset;
+}
+
+/** Compute the closed-state icon, label, metadata, and tone for the unified room mode/preset trigger. */
+export function computeUnifiedTriggerInfo(
+  data: RoomOverviewPayload,
+  target: EffectiveTargetPair,
+  effectiveAvailable: boolean,
+  isStopped: boolean,
+  isAutomatedMode: boolean,
+  modeBadge: ModeBadgeInfo,
+  common: CommonLabels,
+): UnifiedTriggerInfo {
+  if (!effectiveAvailable) {
+    return {
+      icon: "mdi:tune-variant",
+      label: common.operation_mode,
+      meta: null,
+      tone: "neutral",
+      isPresetActive: false,
+    };
+  }
+  if (data.external_override_active === true) {
+    return {
+      icon: "mdi:electric-switch-closed",
+      label: common.external_override,
+      meta: null,
+      tone: "warn",
+      isPresetActive: false,
+    };
+  }
+  if (isAutomatedMode) {
+    return {
+      icon: modeBadge.icon,
+      label: modeBadge.label,
+      meta: null,
+      tone: "info",
+      isPresetActive: false,
+    };
+  }
+  const activePreset = resolveActivePreset(
+    data,
+    target,
+    effectiveAvailable,
+    isStopped,
+    isAutomatedMode,
+  );
+  if (activePreset !== null) {
+    return {
+      icon: presetOptionIcon(activePreset),
+      label: presetOptionLabel(activePreset, common),
+      meta: presetAirflowMeta(activePreset, data, common),
+      tone: "neutral",
+      isPresetActive: true,
+    };
+  }
+  if (isStopped) {
+    return {
+      icon: "mdi:power-off",
+      label: common.mode_off,
+      meta: null,
+      tone: "neutral",
+      isPresetActive: false,
+    };
+  }
+  if (
+    (target.known && target.supply !== target.extract) ||
+    data.operation_mode?.trim() === "unbalanced"
+  ) {
+    return {
+      icon: "mdi:swap-horizontal",
+      label: common.mode_unbalanced,
+      meta: null,
+      tone: "info",
+      isPresetActive: false,
+    };
+  }
+  if (target.supply === null && target.extract === null && !data.intensive_active) {
+    return {
+      icon: "mdi:help-circle-outline",
+      label: common.unknown,
+      meta: null,
+      tone: "neutral",
+      isPresetActive: false,
+    };
+  }
+  return {
+    icon: "mdi:fan",
+    label: common.mode_manual,
+    meta: null,
+    tone: "neutral",
+    isPresetActive: false,
+  };
 }
 
 /** Build a localized dehumidification tooltip with absolute humidity numbers if available. */

@@ -38,7 +38,10 @@ export function queryButtonByText(
   text: string,
 ): HTMLButtonElement {
   const match = Array.from(shadowOf(card).querySelectorAll<HTMLButtonElement>(selector)).find(
-    (btn) => btn.textContent?.trim() === text,
+    (btn) =>
+      btn.textContent?.trim() === text ||
+      btn.querySelector("span:not(.mv-menu-item-meta):not(.mv-sr-only)")?.textContent?.trim() ===
+        text,
   );
   if (!match) {
     throw new Error(`Expected button "${selector}" with text "${text}"`);

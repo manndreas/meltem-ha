@@ -864,6 +864,7 @@ describe("Meltem house control card in real Chromium", () => {
           operation_mode: "manual",
           intensive_active: false,
           supply_level: 50,
+          extract_level: 50,
           preset_mode: "medium",
         }),
       ),
@@ -880,11 +881,11 @@ describe("Meltem house control card in real Chromium", () => {
     const titleLink = requireEl<HTMLAnchorElement>(room.card.shadowRoot, "h2 .mv-room-title-link");
     const activePreset = requireEl<HTMLButtonElement>(
       room.card.shadowRoot,
-      ".mv-controls-row .mv-preset-btn.is-active",
+      ".mv-controls-row .mv-mode-trigger.is-active",
     );
     const idlePreset = requireEl<HTMLButtonElement>(
       room.card.shadowRoot,
-      ".mv-controls-row .mv-preset-btn:not(.is-active):not(.mv-intensive-btn)",
+      ".mv-controls-row .mv-intensive-btn:not(.is-active)",
     );
 
     const powerBgRest = resolvedBg(powerOnBtn, room.cardBg);

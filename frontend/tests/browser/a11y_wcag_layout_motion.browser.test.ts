@@ -264,14 +264,14 @@ describe("WCAG 2.2 AA — Reduced Motion (2.3.3)", () => {
           expect(rotor.getAttribute("data-mv-rate")).toBe("0");
           assertNoRunningAnimationsInRoot("room(pending+fan)", root);
 
-          const presetBtn = queryRequired<HTMLButtonElement>(
+          const intensiveBtn = queryRequired<HTMLButtonElement>(
             root,
-            ".mv-controls-row .mv-preset-btn",
-            "room preset",
+            ".mv-controls-row .mv-intensive-btn",
+            "room intensive",
           );
-          presetBtn.click();
+          intensiveBtn.click();
           await vi.waitFor(() => {
-            expect(presetBtn.disabled).toBe(false);
+            expect(intensiveBtn.disabled).toBe(false);
           });
           pushRoom(
             makeBrowserRoomPayload({
