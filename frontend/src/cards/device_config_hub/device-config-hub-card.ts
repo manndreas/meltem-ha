@@ -1008,7 +1008,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     colLabels: Readonly<Record<HubColumnKey | "sync", string>>,
   ): TemplateResult {
     const lang = this._lang();
-    const selected = unit.key === this._selectedUnitKey;
+    const selected = !this._isEmbedded() && unit.key === this._selectedUnitKey;
     const diffTooltip = this._t("diff_tooltip");
     const presets = formatPresetsCell(unit, lang);
     const intensive = formatIntensiveCell(unit, lang);
@@ -1150,6 +1150,10 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     `;
   }
 
+  private _isEmbedded(): boolean {
+    return this.hasAttribute("data-mv-embedded");
+  }
+
   protected override render(): TemplateResult {
     const lang = this._lang();
     const { data, loading, error } = this._widget;
@@ -1227,6 +1231,16 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
             }
           </div>
           ${this._renderAdminToolbar(data)}
+          ${
+            countDifferingUnits(data.units) > 0
+              ? html`
+                  <p class="dc-diff-legend">
+                    <ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon>
+                    <span>${this._t("diff_legend")}</span>
+                  </p>
+                `
+              : nothing
+          }
           ${this._renderDiscardConfirmBar()}
           ${
             data.units.length > 0
@@ -1234,7 +1248,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
               : renderEmptyState(this._common("no_units"), "mdi:tune-variant")
           }
           ${
-            selectedUnit && this._hasSiblingListener
+            selectedUnit && this._hasSiblingListener && !this._isEmbedded()
               ? html`
                   <p class="dc-selected-hint">
                     <ha-icon icon="mdi:information-outline" aria-hidden="true"></ha-icon>

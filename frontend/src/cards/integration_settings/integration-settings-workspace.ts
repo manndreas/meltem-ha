@@ -152,11 +152,11 @@ function _navMetaForSection(
 function _roomDotTone(
   hubUnit: DeviceConfigHubUnitPayload | undefined,
   hubPayload: DeviceConfigHubPayload | null,
-): "ok" | "warn" | "error" | "muted" {
+): "ok" | "error" | "muted" {
   if (hubPayload?.gateway_connected === false) return "error";
   if (!hubUnit) return "muted";
   if (!hubUnit.available && hubUnit.initializing !== true) return "error";
-  if (hubUnit.differs_from_majority) return "warn";
+  if (!hubUnit.available) return "muted";
   return "ok";
 }
 

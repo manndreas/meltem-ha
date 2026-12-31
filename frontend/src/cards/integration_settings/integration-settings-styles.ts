@@ -266,11 +266,12 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     box-sizing: border-box;
     width: 100%;
     min-width: 0;
-    min-height: 36px;
+    height: 38px;
+    min-height: 38px;
     padding: 6px 10px;
     border-radius: var(--mv-radius-s);
     border: 1px solid var(--mv-control-border);
-    background: var(--mv-surface-card);
+    background-color: var(--mv-surface-card);
     color: var(--primary-text-color, #212121);
     font-family: inherit;
     font-size: var(--mv-font-s);
@@ -279,6 +280,27 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     transition:
       border-color var(--mv-dur-fast) var(--mv-ease-standard),
       background-color var(--mv-dur-fast) var(--mv-ease-standard);
+  }
+
+  .ig-select {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-inline: 10px 34px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2378828e' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+    background-size: 16px 16px;
+    cursor: pointer;
+  }
+
+  :host(:dir(rtl)) .ig-select,
+  .ig-select:dir(rtl) {
+    background-position: left 10px center;
+  }
+
+  .ig-select option {
+    background-color: var(--mv-surface-card, #fff);
+    color: var(--primary-text-color, #212121);
   }
 
   .ig-input:hover:not(:disabled),
@@ -774,10 +796,6 @@ export const INTEGRATION_SETTINGS_STYLES = css`
 
   .ig-ws-status-dot.tone-ok {
     background: var(--mv-recovery-accent);
-  }
-
-  .ig-ws-status-dot.tone-warn {
-    background: var(--mv-warn-accent);
   }
 
   .ig-ws-status-dot.tone-error {
