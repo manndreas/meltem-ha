@@ -15,7 +15,7 @@ and exploratory concepts.
 
 ## How to Use This Backlog
 
-- **IDs are permanent and monotonic** (`#1..#46`; *next free ID: `#47`*) so
+- **IDs are permanent and monotonic** (`#1..#47`; *next free ID: `#48`*) so
   cross-references in [TECHNICAL_DEBT.md](./TECHNICAL_DEBT.md),
   [HARDWARE_BACKLOG.md](./HARDWARE_BACKLOG.md), design plans, and git history
   stay valid. *(Items migrated from the retired `docs/dev/TODO.md` note their
@@ -52,6 +52,7 @@ and exploratory concepts.
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
 | **P3** | **#39** | Protocol / Diagnostics | Remaining Airios `BRDG-02EM23` telemetry: `51xxx` register-status shadow words, per-peer RF stats (`40120..40131`), fault history (`40300..40307`), and accessory-intercept binding (`0x0014`) | `M` | `Low`–`Medium` | Gateway/unit identity & build dates (`40002..40020`), timezone/DST sync & NTP clock diagnostics (`41015..41022`), and read-only `Tag 33` shipped in [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs) |
 | **P3** | **#42** | Climate / Base units | Optional read-only per-room external HA indoor climate sensors (temperature, humidity, CO₂) for base units without internal sensors | `S`–`M` | `Low` | builds on global `outdoor_temperature_entity`; read-only display/history only (zero Modbus writes, unlike `#3`) |
+| **P3** | **#47** | Settings / Device settings | **Restore default values** for device settings (per page such as keypad presets or app programs, possibly per room or all rooms) from the Settings workspace | `S`–`M` | `Low`–`Medium` | idea only, not designed yet; device setting specs already carry per-tag defaults (`DEVICE_SETTING_SPECS`) |
 | **P3** | **#46** | DIN 1946-6 / Presets | **Adopt DIN stages as device presets:** map `FL` / `RL` / `NL` / `IL` onto the keypad/app **Low / Medium / High / Intensive** airflows of every unit (one-shot, previewed, undoable apply from Settings) so the preset buttons deliver exactly the DIN volume flows | `M` | `Medium` | needs DIN living area configured; writes persistent keypad tags `13..15` + `11` on all units via existing `set_unit_settings` path; builds on the shipped DIN stage cards (temporary balanced writes) |
 | **P3** | **#45** | Climate / Outdoor | Optional **external outdoor humidity sensor** (next to the outdoor temperature entity): outdoor absolute humidity & dew point, true drying potential per room/house, summer-condensation and cross-ventilation guards, outdoor RH chip/curve | `S`–`M` | `Low` | builds on `outdoor_temperature_entity`; read-only, zero Modbus traffic; pairs with `#42` (indoor sensors) and feeds `#10` / `#11` / `#3` as a gating input |
 | **P3** | **#44** | Frontend / Controls | Key-4-style **Supply only** / **Extract only** (`Zuluftbetrieb` / `Abluftbetrieb`) next to Low / Medium / High in every Mode dropdown (room + house card), if the unit registers it as a real separate mode (app mode, wall-keypad LED) | `M` | `Medium` | blocked by `HW-17` live verification (`41120..41122` = `4 / 200+n/10`); keypad LEDs may stay dark (see `MELTEM.md`); frost + combustion-appliance guards; related `#10` |
@@ -1050,3 +1051,19 @@ and exploratory concepts.
   Settings workspace keypad pages, Device overview *Copy settings*, `#44`
   (Key 4 modes), `#10` / `#11` / `#3` (scenarios and controllers will benefit
   from presets that match the planned flows).
+
+### 47. Restore default values for device settings
+
+- **Priority:** `P3` · **Effort:** `S`–`M` · **Risk:** `Low`–`Medium` · **Status:** open, idea only (added 2026-12-31; not designed yet)
+- **Idea:** In **Settings**, let users restore the **default values** of
+  device settings, for example for the **keypad presets** (Low / Medium / High
+  / Key 4) or the **app programs** (Interval, Temperature, Summer-Night), so
+  experimenting with values can always be undone.
+- **Starting point (fact only):** the persistent device settings already carry
+  per-setting default values in their specifications
+  (`device_settings.py`, `DEVICE_SETTING_SPECS`).
+- **Open:** scope (single field, page, room, all rooms), confirmation and undo
+  behavior, and the write path are intentionally left open until this is
+  picked up.
+- **Related:** `#46` (DIN stages as presets), Settings workspace pages, Device
+  overview *Copy settings*.
