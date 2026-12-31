@@ -101,7 +101,7 @@ class TestDeviceConfigStorePersistence:
         assert reloaded.tag_value("unit_1", "temperature_program_min_supply_temp") == 12.5
         assert reloaded.tag_synced_at("unit_1", "intensive_airflow") == _NOW_ISO
         assert reloaded.room_tags("unit_1")["intensive_airflow"] == 80
-        assert reloaded.room_tags_synced_at("unit_1")["intensive_airflow"] == _NOW_ISO
+        assert reloaded.room_config("unit_1").tags_synced_at["intensive_airflow"] == _NOW_ISO
         assert reloaded.room_schedule_synced_at("unit_1") == _NOW_ISO
         assert len(reloaded.room_schedule("unit_1")) == 3
         assert reloaded.room_schedule("unit_1")[2] == _point(

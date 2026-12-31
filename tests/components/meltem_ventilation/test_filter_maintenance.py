@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.storage import Store
 
+from custom_components.meltem_ventilation.coercion import MAX_ROOM_KEY_LENGTH
 from custom_components.meltem_ventilation.const import DOMAIN
 from custom_components.meltem_ventilation.filter_maintenance import (
     CONF_FILTER_CHECK_DAYS,
@@ -27,7 +28,6 @@ from custom_components.meltem_ventilation.filter_maintenance import (
     MAX_FILTER_CHECK_DAYS,
     MAX_HISTORY_PER_UNIT,
     MAX_PLAUSIBLE_FILTER_DAYS,
-    MAX_ROOM_KEY_LENGTH,
     MAX_STORED_UNITS,
     MIN_FILTER_CHECK_DAYS,
     RESET_DETECT_MIN_JUMP_DAYS,
@@ -62,7 +62,7 @@ class _MonotonicClock:
 def monotonic_clock(monkeypatch: pytest.MonkeyPatch) -> _MonotonicClock:
     clock = _MonotonicClock()
     monkeypatch.setattr(
-        "custom_components.meltem_ventilation.filter_maintenance.time",
+        "custom_components.meltem_ventilation.debounced_store.time",
         clock,
     )
     return clock

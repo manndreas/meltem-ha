@@ -3,20 +3,24 @@
 from __future__ import annotations
 
 import logging
-import re
-import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Final, Literal
+from typing import Any, ClassVar, Final, Literal
 
-from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .coercion import ensure_utc, is_strict_int, normalize_iso_utc, parse_iso_utc
+from .coercion import (
+    is_strict_int,
+    normalize_datetime_utc,
+    normalize_iso_utc,
+    parse_iso_utc,
+    valid_room_key,
+)
 from .const import DOMAIN
+from .debounced_store import DebouncedJsonStore
 
 __all__ = [
     "CONF_FILTER_CHECK_DAYS",
@@ -31,7 +35,6 @@ __all__ = [
     "MAX_FILTER_CHECK_DAYS",
     "MAX_HISTORY_PER_UNIT",
     "MAX_PLAUSIBLE_FILTER_DAYS",
-    "MAX_ROOM_KEY_LENGTH",
     "MAX_STORED_UNITS",
     "MIN_FILTER_CHECK_DAYS",
     "RESET_DETECT_MIN_JUMP_DAYS",
@@ -71,7 +74,6 @@ RESET_DETECT_MIN_JUMP_DAYS: Final = 30
 RESET_DETECT_MIN_NEW_DAYS: Final = 200
 MAX_HISTORY_PER_UNIT: Final = 20
 MAX_STORED_UNITS: Final = 256
-MAX_ROOM_KEY_LENGTH: Final = 64
 
 STORAGE_VERSION: Final = 1
 STORAGE_KEY_PREFIX: Final = f"{DOMAIN}_filter_maintenance"
@@ -81,8 +83,6 @@ SAVE_INTERVAL_SECONDS: Final = 60.0
 HEATING_SEASON_HINT_MONTHS: Final[frozenset[int]] = frozenset({9, 10})
 WINTER_DUE_MONTHS: Final[frozenset[int]] = frozenset({11, 12, 1, 2, 3})
 HEATING_SEASON_MAX_REMAINING_DAYS: Final = 212
-
-_CONTROL_CHAR_RE: Final = re.compile(r"[\x00-\x1f\x7f]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,42 +208,20 @@ def is_heating_season_hint_active(
     return due_date.month in WINTER_DUE_MONTHS
 
 
-class FilterMaintenanceStore:
+class FilterMaintenanceStore(DebouncedJsonStore):
     """Persist per-unit filter lifecycle state and maintenance history in HA storage."""
 
+    _STORAGE_VERSION: ClassVar[int] = STORAGE_VERSION
+    _STORAGE_KEY_PREFIX: ClassVar[str] = STORAGE_KEY_PREFIX
+    _SAVE_DELAY_SECONDS: ClassVar[float] = SAVE_DELAY_SECONDS
+    _SAVE_INTERVAL_SECONDS: ClassVar[float] = SAVE_INTERVAL_SECONDS
+    _STORE_LOG_LABEL: ClassVar[str] = "Meltem filter maintenance data"
+    _STORE_LOGGER: ClassVar[logging.Logger] = _LOGGER
+
     def __init__(self, store: Store[dict[str, Any]], stored: Mapping[str, Any] | None) -> None:
-        self._store = store
-        self._last_save_scheduled_at: float | None = None
-        self._save_pending = False
-        self._dirty = False
-        self._closed = False
+        super().__init__(store)
         self._listeners: dict[object, Callable[[str | None], None]] = {}
         self._units: dict[str, UnitFilterLifecycle] = _load_units(stored)
-
-    @staticmethod
-    def _create_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
-        return Store(hass, STORAGE_VERSION, f"{STORAGE_KEY_PREFIX}_{entry_id}")
-
-    @classmethod
-    async def async_create(cls, hass: HomeAssistant, entry_id: str) -> FilterMaintenanceStore:
-        """Load persisted filter maintenance data, tolerating missing or malformed storage."""
-
-        store = cls._create_store(hass, entry_id)
-        try:
-            stored = await store.async_load()
-        except Exception:
-            _LOGGER.exception("Could not load Meltem filter maintenance data; starting fresh")
-            stored = None
-        if stored is not None and not isinstance(stored, Mapping):
-            _LOGGER.warning("Ignoring malformed Meltem filter maintenance data")
-            stored = None
-        return cls(store, stored)
-
-    @classmethod
-    async def async_remove(cls, hass: HomeAssistant, entry_id: str) -> None:
-        """Remove persisted filter maintenance data when the config entry is deleted."""
-
-        await cls._create_store(hass, entry_id).async_remove()
 
     def add_listener(self, listener: Callable[[str | None], None]) -> Callable[[], None]:
         """Call ``listener(room_key)`` when filter lifecycle state changes."""
@@ -265,19 +243,6 @@ class FilterMaintenanceStore:
         self._closed = True
         self._listeners.clear()
 
-    async def async_flush(self) -> None:
-        """Persist pending filter maintenance changes immediately."""
-
-        if not self._dirty:
-            return
-        self._last_save_scheduled_at = time.monotonic()
-        data = self._stored_data()
-        try:
-            await self._store.async_save(data)
-        except BaseException:
-            self._dirty = True
-            raise
-
     def observe_days(
         self,
         room_key: str,
@@ -295,7 +260,7 @@ class FilterMaintenanceStore:
 
         if detect_filter_reset(previous_days, days):
             record = FilterChangeRecord(
-                changed_at=_normalize_datetime_utc(now),
+                changed_at=normalize_datetime_utc(now, now_factory=dt_util.utcnow),
                 previous_remaining_days=previous_days,
                 new_remaining_days=days,
             )
@@ -352,7 +317,7 @@ class FilterMaintenanceStore:
             if ack_days is None or unit.check_acknowledged_days is not None:
                 return unit.check_acknowledged_at
 
-        now_iso = _normalize_datetime_utc(now)
+        now_iso = normalize_datetime_utc(now, now_factory=dt_util.utcnow)
         self._units[room_key] = UnitFilterLifecycle(
             last_observed_days=unit.last_observed_days,
             check_acknowledged_at=now_iso,
@@ -454,29 +419,7 @@ class FilterMaintenanceStore:
             except Exception:
                 _LOGGER.exception("Failed to notify filter maintenance listener")
 
-    def _schedule_save(self) -> None:
-        if self._closed:
-            return
-        now = time.monotonic()
-        if (
-            self._save_pending
-            and self._last_save_scheduled_at is not None
-            and now - self._last_save_scheduled_at < SAVE_INTERVAL_SECONDS
-        ):
-            return
-        delay = SAVE_DELAY_SECONDS
-        if self._last_save_scheduled_at is not None:
-            delay = max(
-                SAVE_DELAY_SECONDS,
-                SAVE_INTERVAL_SECONDS - (now - self._last_save_scheduled_at),
-            )
-        self._last_save_scheduled_at = now + delay - SAVE_DELAY_SECONDS
-        self._save_pending = True
-        self._store.async_delay_save(self._stored_data, delay)
-
-    def _stored_data(self) -> dict[str, Any]:
-        self._save_pending = False
-        self._dirty = False
+    def _serialize_data(self) -> dict[str, Any]:
         return {
             "units": {
                 room_key: {
@@ -507,20 +450,6 @@ def _parse_filter_check_mode(value: object) -> FilterCheckMode:
 
 def _opt_plausible_days(value: object) -> int | None:
     return value if is_strict_int(value) and 0 <= value <= MAX_PLAUSIBLE_FILTER_DAYS else None
-
-
-def _valid_room_key(value: object) -> str | None:
-    if (
-        isinstance(value, str)
-        and 0 < len(value) <= MAX_ROOM_KEY_LENGTH
-        and not _CONTROL_CHAR_RE.search(value)
-    ):
-        return value
-    return None
-
-
-def _normalize_datetime_utc(value: datetime | None) -> str:
-    return ensure_utc(value if value is not None else dt_util.utcnow()).isoformat()
 
 
 def _load_record(value: object) -> FilterChangeRecord | None:
@@ -579,7 +508,7 @@ def _load_units(stored: Mapping[str, Any] | None) -> dict[str, UnitFilterLifecyc
         if len(units) >= MAX_STORED_UNITS or inspected >= max_inspected:
             break
         inspected += 1
-        room_key = _valid_room_key(raw_key)
+        room_key = valid_room_key(raw_key)
         if room_key is None:
             continue
         loaded = _load_unit(raw_unit)

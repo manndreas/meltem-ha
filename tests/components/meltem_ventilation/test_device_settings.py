@@ -22,8 +22,6 @@ from custom_components.meltem_ventilation.device_settings import (
     DEVICE_SETTINGS_BY_TAG_ID,
     TEMPERATURE_PROGRAM_MAX_KEY,
     TEMPERATURE_PROGRAM_MIN_KEY,
-    TIER1_DEVICE_SETTING_KEYS,
-    TIER1_DEVICE_SETTING_TAG_IDS,
     decode_device_setting_raw,
     device_setting_step,
     device_setting_write_key,
@@ -31,7 +29,6 @@ from custom_components.meltem_ventilation.device_settings import (
     encode_device_setting_value,
     get_device_setting_by_key,
     get_device_setting_by_tag_id,
-    validate_temperature_program_bounds,
 )
 from custom_components.meltem_ventilation.modbus_helpers import MeltemModbusError
 
@@ -42,8 +39,9 @@ class TestCatalogIntegrity:
         assert len(DEVICE_SETTINGS_BY_KEY) == 33
         assert len(DEVICE_SETTINGS_BY_TAG_ID) == 33
         assert frozenset(DEVICE_SETTINGS_BY_TAG_ID) == ALLOWED_USER_TAG_IDS
-        assert TIER1_DEVICE_SETTING_TAG_IDS == frozenset({11, 12, 13, 14, 15})
-        assert TIER1_DEVICE_SETTING_KEYS == (
+        tier1_specs = tuple(spec for spec in DEVICE_SETTING_SPECS if spec.tier == 1)
+        assert frozenset(spec.tag_id for spec in tier1_specs) == frozenset({11, 12, 13, 14, 15})
+        assert tuple(spec.key for spec in tier1_specs) == (
             "intensive_airflow",
             "intensive_duration",
             "keypad_low_airflow",
@@ -295,12 +293,3 @@ class TestEncodingAndDecoding:
             assert decode_device_setting_raw(spec, 180) == 180
             with pytest.raises(MeltemModbusError, match="Implausible raw value"):
                 decode_device_setting_raw(spec, 181)
-
-    def test_temperature_program_bounds_validation(self) -> None:
-        validate_temperature_program_bounds(None, None)
-        validate_temperature_program_bounds(3.0, None)
-        validate_temperature_program_bounds(None, 30.0)
-        validate_temperature_program_bounds(15.0, 15.0)
-        validate_temperature_program_bounds(3.0, 30.0)
-        with pytest.raises(MeltemModbusError, match="minimum supply temperature"):
-            validate_temperature_program_bounds(30.5, 30.0)

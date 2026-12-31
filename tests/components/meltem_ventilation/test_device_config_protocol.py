@@ -1058,7 +1058,16 @@ class TestScheduleProtocolClient:
         monkeypatch.setattr(unit, "write_register", _write)
         monkeypatch.setattr(unit, "read_holding_registers", _read)
 
-        points = await client.read_schedule(_II_PLAIN)
+        async def _read_all_schedule(room: RoomConfig) -> list[ScheduleSwitchPoint]:
+            result: list[ScheduleSwitchPoint] = []
+            for slot in range(42):
+                point = await client.read_schedule_slot(room, slot)
+                if point is None:
+                    break
+                result.append(point)
+            return result
+
+        points = await _read_all_schedule(_II_PLAIN)
         assert points == [
             ScheduleSwitchPoint(0, 0, 7, 0, "low"),
             ScheduleSwitchPoint(1, 2, 18, 0, "high"),
@@ -1067,7 +1076,7 @@ class TestScheduleProtocolClient:
 
         # Full 42-slot schedule completes cleanly without needing a 43rd slot read.
         slots = {slot: [slot, slot // 6, 6 + (slot % 6), 0, 3, 228, 0] for slot in range(42)}
-        full_points = await client.read_schedule(_II_PLAIN)
+        full_points = await _read_all_schedule(_II_PLAIN)
         assert len(full_points) == 42
         assert full_points[-1] == ScheduleSwitchPoint(41, 6, 11, 0, "low")
 

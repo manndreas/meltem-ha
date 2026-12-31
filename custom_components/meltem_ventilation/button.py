@@ -12,7 +12,7 @@ from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import MeltemDataUpdateCoordinator
-from .entity import MeltemGatewayBaseEntity
+from .entity import MeltemGatewayBaseEntity, async_require_admin_user
 from .models import MeltemIntegrationConfigEntry
 
 __all__ = [
@@ -121,13 +121,7 @@ class _MeltemAdminGatewayButton(MeltemGatewayBaseEntity, ButtonEntity):
     async def _async_require_admin_if_user(self) -> None:
         """Require an admin user for interactive calls while allowing automations/system calls."""
 
-        context = self._context
-        if context is None or context.user_id is None:
-            return
-        auth = getattr(self.hass, "auth", None)
-        user = await auth.async_get_user(context.user_id) if auth is not None else None
-        if user is None or getattr(user, "is_admin", False) is not True:
-            raise Unauthorized(context=context, entity_id=self.entity_id)
+        await async_require_admin_user(self.hass, self._context, entity_id=self.entity_id)
 
     async def _async_press_admin_action(self) -> None:  # pragma: no cover
         """Execute the authorized gateway action."""

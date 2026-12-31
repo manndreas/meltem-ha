@@ -26,10 +26,10 @@ from custom_components.meltem_ventilation.coordinator.device_config import (
     DEVICE_SETTING_BUSY_BACKOFF_MAX_SECONDS,
     FLOW_OVERDUE_FLOOR_SECONDS,
     MANUAL_SYNC_MULTI_ROOM_GAP_SECONDS,
+    _SyncTarget,
 )
 from custom_components.meltem_ventilation.device_config_store import DeviceConfigStore
 from custom_components.meltem_ventilation.device_settings import (
-    TIER1_DEVICE_SETTING_TAG_IDS,
     device_settings_for_profile,
 )
 from custom_components.meltem_ventilation.modbus_helpers import (
@@ -164,7 +164,8 @@ class TestBackgroundTwoTierTrickle:
             allow_next_read(coordinator)
             await run_tick(coordinator)
             seen_tags.append(client.device_setting_read_calls[-1][1])
-        assert set(seen_tags) == TIER1_DEVICE_SETTING_TAG_IDS
+        tier1_tag_ids = frozenset({11, 12, 13, 14, 15})
+        assert set(seen_tags) == tier1_tag_ids
 
         # Tier-2 respects DEVICE_CONFIG_TRICKLE_GAP_SECONDS (2.0 s).
         clock.now += 1.0
@@ -177,7 +178,7 @@ class TestBackgroundTwoTierTrickle:
         allow_next_read(coordinator)
         await run_tick(coordinator)
         assert len(client.device_setting_read_calls) == reads_before + 1
-        assert client.device_setting_read_calls[-1][1] not in TIER1_DEVICE_SETTING_TAG_IDS
+        assert client.device_setting_read_calls[-1][1] not in tier1_tag_ids
         await coordinator.async_shutdown()
 
     async def test_partial_schedule_buffers_across_ticks_until_empty_or_slot_41(
@@ -432,11 +433,10 @@ class TestBackgroundTwoTierTrickle:
         assert client.device_setting_read_calls[-1] != ("unit_1", 66)
         assert client.device_setting_read_calls.count(("unit_1", 66)) == 1
 
-        # Priority sync deduplicates queued items.
-        first_count = coordinator._device_config.enqueue_priority_sync("unit_1")
-        second_count = coordinator._device_config.enqueue_priority_sync("unit_1")
-        assert first_count > 0
-        assert second_count == 0
+        # Priority queue deduplicates queued items.
+        target = _SyncTarget("unit_1", "intensive_airflow")
+        assert coordinator._device_config._enqueue_target(target) is True
+        assert coordinator._device_config._enqueue_target(target) is False
         await coordinator.async_shutdown()
 
     async def test_earliest_due_monotonic_not_masked_by_busy_priority_item(
@@ -447,8 +447,8 @@ class TestBackgroundTwoTierTrickle:
         set_jobs_due(coordinator, clock.now + 99_999.0)
 
         # Enqueue a priority item on unit_1 and put it under 30 s busy backoff.
-        coordinator._device_config.enqueue_priority_sync("unit_1", include_schedule=False)
         for spec in device_settings_for_profile(_ROOM_1.profile):
+            coordinator._device_config._enqueue_target(_SyncTarget("unit_1", spec.key))
             coordinator._device_config._record_busy(_ROOM_1.slave, spec.key)
 
         # unit_2 has unblocked Tier-1 items due at clock.now + DEVICE_CONFIG_TIER1_GAP_SECONDS.
@@ -1155,7 +1155,7 @@ class TestScheduleCrudAndBulkCopy:
             await coordinator.async_probe_schedule_non_empty("unit_2")
 
         # 4) Schedule lock held blocks schedule target eligibility and earliest_due calculation.
-        coordinator._device_config.enqueue_priority_sync("unit_2", include_schedule=True)
+        coordinator._device_config._enqueue_target(_SyncTarget("unit_2", None))
         async with coordinator._device_config._schedule_locks["unit_2"]:
             assert coordinator._device_config._earliest_due_monotonic(clock.now) is not None
             # When all rooms unavailable, earliest_due returns None and next_due_seconds unchanged.

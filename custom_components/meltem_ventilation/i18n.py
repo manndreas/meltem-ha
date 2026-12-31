@@ -14,22 +14,17 @@ import math
 from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
-from typing import Final, TypeIs
+from typing import Final
 
 __all__ = [
     "DEFAULT_LOCALE",
     "SUPPORTED_LOCALES",
     "available_locales",
-    "format_band",
     "format_int",
     "format_number",
     "format_percent",
-    "format_unit",
     "normalize_language",
     "t",
-    "t_list",
-    "t_or",
-    "t_section",
 ]
 
 DEFAULT_LOCALE: Final = "en"
@@ -50,16 +45,6 @@ _JS_ONLY_CARD_SECTIONS: Final[frozenset[str]] = frozenset(
         "device_config_hub_card",
         "filter_maintenance_card",
         "system_health_card",
-    }
-)
-_UNIT_I18N_KEYS: Final[Mapping[str, str]] = MappingProxyType(
-    {
-        "h": "format.unit_h",
-        "min": "format.unit_min",
-        "d": "format.unit_d",
-        "s": "format.unit_s",
-        "min/d": "format.unit_min_per_day",
-        "s/d": "format.unit_s_per_day",
     }
 )
 
@@ -128,14 +113,6 @@ def _lookup_node(code: str, key: str) -> object:
     return node
 
 
-def _is_str_tuple(value: object) -> TypeIs[tuple[str, ...]]:
-    return isinstance(value, tuple) and all(isinstance(item, str) for item in value)
-
-
-def _is_str_mapping(value: object) -> TypeIs[Mapping[str, object]]:
-    return isinstance(value, Mapping) and all(isinstance(k, str) for k in value)
-
-
 def t(language: str | None, key: str, /, **params: object) -> str:
     """Return localized string for dotted ``key`` with optional ``str.format`` parameters."""
 
@@ -144,36 +121,6 @@ def t(language: str | None, key: str, /, **params: object) -> str:
         if isinstance(value, str):
             return value.format(**params) if params else value
     raise KeyError(f"Missing i18n string key: {key}")
-
-
-def t_or(language: str | None, key: str, default: str, /, **params: object) -> str:
-    """Return localized string for dotted ``key``, or ``default`` if key does not exist."""
-
-    for code in _candidate_locales(language):
-        value = _lookup_node(code, key)
-        if isinstance(value, str):
-            return value.format(**params) if params else value
-    return default.format(**params) if params else default
-
-
-def t_list(language: str | None, key: str) -> tuple[str, ...]:
-    """Return a localized tuple of strings for dotted ``key``."""
-
-    for code in _candidate_locales(language):
-        value = _lookup_node(code, key)
-        if _is_str_tuple(value):
-            return value
-    raise KeyError(f"Missing i18n string list key: {key}")
-
-
-def t_section(language: str | None, key: str) -> Mapping[str, object]:
-    """Return an immutable read-only localized mapping section for dotted ``key`` in O(1)."""
-
-    for code in _candidate_locales(language):
-        value = _lookup_node(code, key)
-        if _is_str_mapping(value):
-            return value
-    raise KeyError(f"Missing i18n section key: {key}")
 
 
 def _normalize_minus(text: str) -> str:
@@ -212,50 +159,7 @@ def format_int(value: float | int, language: str | None) -> str:
     return grouped.replace(",", sep) if sep != "," else grouped
 
 
-def format_band(
-    low: float,
-    high: float,
-    language: str | None,
-    *,
-    decimals: int | None = None,
-) -> str:
-    """Format a localized ``low–high`` numeric corridor."""
-
-    if not (math.isfinite(low) and math.isfinite(high)):
-        return _NON_FINITE_FALLBACK
-    lang = normalize_language(language)
-    return (
-        f"{format_number(low, lang, decimals=decimals)}–"
-        f"{format_number(high, lang, decimals=decimals)}"
-    )
-
-
 def format_percent(language: str | None, value: int | float) -> str:
     """Format a percentage value using the locale's spacing convention."""
 
     return t(language, "format.percent", value=value)
-
-
-def format_unit(
-    value: float,
-    unit: str | None,
-    language: str | None,
-    *,
-    decimals: int | None = None,
-) -> str:
-    """Format ``value`` with an optional localized unit suffix."""
-
-    if not math.isfinite(value):
-        return _NON_FINITE_FALLBACK
-    lang = normalize_language(language)
-    if not unit:
-        return format_number(value, lang, decimals=decimals)
-    if unit == "%":
-        return f"{format_number(value, lang, decimals=decimals)}{t(lang, 'format.percent_space')}%"
-    num_str = (
-        format_int(value, lang) if decimals == 0 else format_number(value, lang, decimals=decimals)
-    )
-    unit_key = _UNIT_I18N_KEYS.get(unit)
-    localized_unit = t(lang, unit_key) if unit_key is not None else unit
-    sep = t(lang, "format.percent_space") or " "
-    return f"{num_str}{sep}{localized_unit}"

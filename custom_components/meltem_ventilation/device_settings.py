@@ -28,15 +28,12 @@ from .modbus_helpers import MeltemModbusError
 from .models import DeviceSettingValue
 
 __all__ = [
-    "ALLOWED_USER_TAG_IDS",
     "DEVICE_SETTINGS_BY_KEY",
     "DEVICE_SETTINGS_BY_TAG_ID",
     "DEVICE_SETTING_RANGE_PAIRS",
     "DEVICE_SETTING_SPECS",
     "TEMPERATURE_PROGRAM_MAX_KEY",
     "TEMPERATURE_PROGRAM_MIN_KEY",
-    "TIER1_DEVICE_SETTING_KEYS",
-    "TIER1_DEVICE_SETTING_TAG_IDS",
     "DeviceSettingDomain",
     "DeviceSettingGroup",
     "DeviceSettingSpec",
@@ -47,7 +44,6 @@ __all__ = [
     "encode_device_setting_value",
     "get_device_setting_by_key",
     "get_device_setting_by_tag_id",
-    "validate_temperature_program_bounds",
 ]
 
 type DeviceSettingDomain = Literal["number", "switch"]
@@ -581,12 +577,6 @@ DEVICE_SETTINGS_BY_KEY: Final[Mapping[str, DeviceSettingSpec]] = MappingProxyTyp
 DEVICE_SETTINGS_BY_TAG_ID: Final[Mapping[int, DeviceSettingSpec]] = MappingProxyType(
     {spec.tag_id: spec for spec in DEVICE_SETTING_SPECS}
 )
-TIER1_DEVICE_SETTING_KEYS: Final[tuple[str, ...]] = tuple(
-    spec.key for spec in DEVICE_SETTING_SPECS if spec.tier == 1
-)
-TIER1_DEVICE_SETTING_TAG_IDS: Final[frozenset[int]] = frozenset(
-    spec.tag_id for spec in DEVICE_SETTING_SPECS if spec.tier == 1
-)
 
 
 def get_device_setting_by_tag_id(
@@ -696,16 +686,3 @@ def encode_device_setting_value(
     raw = min_val + math.floor((clamped - min_val) / step + 0.5) * step
     raw = max(min_val, min(max_val, raw))
     return raw, raw
-
-
-def validate_temperature_program_bounds(
-    min_temp: float | None,
-    max_temp: float | None,
-) -> None:
-    """Reject inverted temperature-program supply-temperature bounds."""
-
-    if min_temp is not None and max_temp is not None and min_temp > max_temp:
-        raise MeltemModbusError(
-            "Temperature program minimum supply temperature must not exceed maximum supply "
-            "temperature"
-        )

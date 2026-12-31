@@ -23,6 +23,7 @@ from homeassistant.helpers import system_info
 from homeassistant.util import dt as dt_util
 
 from .coercion import (
+    CONTROL_CHAR_RE,
     coerce_non_negative_float,
     is_finite_number,
     opt_finite_round,
@@ -99,8 +100,6 @@ _COMPACT_AFFECTED_UNIT_LIMIT: Final = 6
 # Matches generic anonymized unit labels so they are not treated as private room names.
 _GENERIC_UNIT_NAME_RE: Final = re.compile(r"^Unit \d+$", re.IGNORECASE)
 _GENERIC_ENTRY_TITLES: Final[frozenset[str]] = frozenset({"meltem", INTEGRATION_NAME.casefold()})
-# Control characters (including CR/LF/TAB and C0/DEL) collapsed before URL embedding.
-_CONTROL_CHAR_RE: Final = re.compile(r"[\x00-\x1f\x7f]+")
 # Defensive fallback to scrub serial device paths even when no config entry is available.
 _SERIAL_PATH_RE: Final = re.compile(
     r"/dev/(?:serial/by-[A-Za-z0-9_-]+/[^\s,;'\"\)\]}]+|(?:tty|cu\.)[A-Za-z0-9._-]+)"
@@ -127,7 +126,7 @@ class _UnitSnapshot:
 def _normalize_issue_new_url(raw_url: object) -> str:
     """Validate and normalize a GitHub issue tracker URL to ``.../issues/new``."""
 
-    if not isinstance(raw_url, str) or _CONTROL_CHAR_RE.search(raw_url) is not None:
+    if not isinstance(raw_url, str) or CONTROL_CHAR_RE.search(raw_url) is not None:
         return _DEFAULT_ISSUE_NEW_URL
     cleaned = raw_url.strip()
     if not cleaned:
@@ -267,7 +266,7 @@ def _sanitize_single_line(
 
     redacted = redact_error(text, secrets)
     redacted = _SERIAL_PATH_RE.sub(REDACTED, redacted)
-    collapsed = " ".join(_CONTROL_CHAR_RE.sub(" ", redacted).split())
+    collapsed = " ".join(CONTROL_CHAR_RE.sub(" ", redacted).split())
     if max_length is not None and len(collapsed) > max_length:
         return f"{collapsed[: max_length - 3].rstrip()}..."
     return collapsed
@@ -614,6 +613,30 @@ def _binary_search_prefix(text: str, fits: Callable[[str], bool]) -> int:
     return lo
 
 
+def _format_trimmed_prefix(prefix: str, suffix: str) -> str:
+    trimmed = prefix.rstrip()
+    return f"{trimmed}\n{suffix}" if trimmed else suffix
+
+
+def _fit_trimmed_field(
+    text: str,
+    *,
+    suffix: str,
+    encode: Callable[[str], str],
+) -> str | None:
+    """Binary-search the longest prefix of ``text`` + ``suffix`` that fits the URL limit."""
+
+    if len(encode(suffix)) > MAX_ISSUE_URL_LENGTH:
+        return None
+    best_len = _binary_search_prefix(
+        text,
+        lambda prefix: (
+            len(encode(f"{prefix}\n{suffix}" if prefix else suffix)) <= MAX_ISSUE_URL_LENGTH
+        ),
+    )
+    return encode(_format_trimmed_prefix(text[:best_len], suffix))
+
+
 def _hard_trim_to_limit(
     base_url: str,
     *,
@@ -623,35 +646,16 @@ def _hard_trim_to_limit(
 ) -> str:
     """Trim diagnostics (then unit/environment if needed) so the URL never exceeds the limit."""
 
-    def _diag_with_prefix(prefix: str) -> str:
-        trimmed = prefix.rstrip()
-        if trimmed:
-            return f"{trimmed}\n{_TRUNCATED_MARKER}\n{_ATTACH_DIAGNOSTICS_REMINDER}"
-        return f"{_TRUNCATED_MARKER}\n{_ATTACH_DIAGNOSTICS_REMINDER}"
-
-    def _fits_diag_body(prefix: str) -> bool:
-        candidate = (
-            f"{prefix}\n{_TRUNCATED_MARKER}\n{_ATTACH_DIAGNOSTICS_REMINDER}"
-            if prefix
-            else f"{_TRUNCATED_MARKER}\n{_ATTACH_DIAGNOSTICS_REMINDER}"
-        )
-        return (
-            len(
-                _encode_issue_url(
-                    base_url, environment=environment, unit=unit, diagnostics=candidate
-                )
-            )
-            <= MAX_ISSUE_URL_LENGTH
-        )
-
-    if _fits_diag_body(""):
-        best_len = _binary_search_prefix(diagnostics_body, _fits_diag_body)
-        return _encode_issue_url(
-            base_url,
-            environment=environment,
-            unit=unit,
-            diagnostics=_diag_with_prefix(diagnostics_body[:best_len]),
-        )
+    diag_suffix = f"{_TRUNCATED_MARKER}\n{_ATTACH_DIAGNOSTICS_REMINDER}"
+    trimmed_diag_url = _fit_trimmed_field(
+        diagnostics_body,
+        suffix=diag_suffix,
+        encode=lambda candidate: _encode_issue_url(
+            base_url, environment=environment, unit=unit, diagnostics=candidate
+        ),
+    )
+    if trimmed_diag_url is not None:
+        return trimmed_diag_url
 
     reminder_only = _encode_issue_url(
         base_url,
@@ -663,32 +667,18 @@ def _hard_trim_to_limit(
         return reminder_only
 
     # If the unit block alone pushes the URL past the ceiling, trim it while keeping the reminder.
-    def _unit_with_prefix(prefix: str) -> str:
-        trimmed = prefix.rstrip()
-        return f"{trimmed}\n{_TRUNCATED_MARKER}" if trimmed else _TRUNCATED_MARKER
-
-    def _fits_unit(prefix: str) -> bool:
-        candidate = f"{prefix}\n{_TRUNCATED_MARKER}" if prefix else _TRUNCATED_MARKER
-        return (
-            len(
-                _encode_issue_url(
-                    base_url,
-                    environment=environment,
-                    unit=candidate,
-                    diagnostics=_ATTACH_DIAGNOSTICS_REMINDER,
-                )
-            )
-            <= MAX_ISSUE_URL_LENGTH
-        )
-
-    if _fits_unit(""):
-        best_unit_len = _binary_search_prefix(unit, _fits_unit)
-        return _encode_issue_url(
+    trimmed_unit_url = _fit_trimmed_field(
+        unit,
+        suffix=_TRUNCATED_MARKER,
+        encode=lambda candidate: _encode_issue_url(
             base_url,
             environment=environment,
-            unit=_unit_with_prefix(unit[:best_unit_len]),
+            unit=candidate,
             diagnostics=_ATTACH_DIAGNOSTICS_REMINDER,
-        )
+        ),
+    )
+    if trimmed_unit_url is not None:
+        return trimmed_unit_url
 
     # Last-resort safeguard if environment metadata itself is unexpectedly huge.
     best_env_len = _binary_search_prefix(
@@ -711,6 +701,90 @@ def _hard_trim_to_limit(
         unit=_TRUNCATED_MARKER,
         diagnostics=_ATTACH_DIAGNOSTICS_REMINDER,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _CompactionPlan:
+    """Progressive compaction level tried before falling back to hard URL trimming."""
+
+    collapse_healthy: bool
+    job_error_limit: int
+    unit_error_limit: int
+    max_affected_units: int | None
+    compact_self_test: bool
+
+
+_COMPACTION_PLANS: Final[tuple[_CompactionPlan, ...]] = (
+    _CompactionPlan(False, _FULL_JOB_ERROR_LIMIT, _FULL_UNIT_ERROR_LIMIT, None, False),
+    _CompactionPlan(
+        False,
+        _COMPACT_JOB_ERROR_LIMIT,
+        _COMPACT_UNIT_ERROR_LIMIT,
+        _COMPACT_AFFECTED_UNIT_LIMIT,
+        False,
+    ),
+    _CompactionPlan(
+        True,
+        _COMPACT_JOB_ERROR_LIMIT,
+        _COMPACT_UNIT_ERROR_LIMIT,
+        _COMPACT_AFFECTED_UNIT_LIMIT,
+        False,
+    ),
+    _CompactionPlan(
+        True,
+        _COMPACT_JOB_ERROR_LIMIT,
+        _COMPACT_UNIT_ERROR_LIMIT,
+        _COMPACT_AFFECTED_UNIT_LIMIT,
+        True,
+    ),
+)
+
+
+def _format_job_error_line(
+    raw_job_error: str | None,
+    secrets: tuple[str, ...],
+    *,
+    limit: int,
+) -> str | None:
+    if raw_job_error is None:
+        return None
+    snippet = _sanitize_single_line(raw_job_error, secrets, max_length=limit)
+    return f"Last scheduler error: {snippet}" if snippet else None
+
+
+def _render_compacted_report(
+    base_url: str,
+    *,
+    environment: str,
+    snapshots: Sequence[_UnitSnapshot],
+    gateway_line: str,
+    repairs_line: str | None,
+    raw_job_error: str | None,
+    cleaned_self_test: Sequence[str],
+    secrets: tuple[str, ...],
+    plan: _CompactionPlan,
+) -> tuple[str, str, str]:
+    unit_text = _render_unit_section(snapshots, collapse_healthy=plan.collapse_healthy)
+    diag_body = _render_diagnostics_body(
+        gateway_line,
+        _format_job_error_line(raw_job_error, secrets, limit=plan.job_error_limit),
+        repairs_line,
+        _render_unit_issue_lines(
+            snapshots,
+            secrets,
+            error_limit=plan.unit_error_limit,
+            max_units=plan.max_affected_units,
+        ),
+        _render_self_test_lines(cleaned_self_test, compact_pass=plan.compact_self_test),
+    )
+    diag_text = f"{diag_body}\n{_ATTACH_DIAGNOSTICS_REMINDER}"
+    url = _encode_issue_url(
+        base_url,
+        environment=environment,
+        unit=unit_text,
+        diagnostics=diag_text,
+    )
+    return url, unit_text, diag_body
 
 
 def build_issue_report_url(
@@ -745,76 +819,19 @@ def build_issue_report_url(
         if (cleaned := _sanitize_single_line(line, secrets))
     ]
 
-    def _job_error_line(limit: int) -> str | None:
-        if raw_job_error is None:
-            return None
-        snippet = _sanitize_single_line(raw_job_error, secrets, max_length=limit)
-        return f"Last scheduler error: {snippet}" if snippet else None
-
-    def _attempt(
-        *,
-        collapse_healthy: bool,
-        job_error_limit: int,
-        unit_error_limit: int,
-        max_affected_units: int | None,
-        compact_self_test: bool,
-    ) -> tuple[str, str, str]:
-        unit_text = _render_unit_section(snapshots, collapse_healthy=collapse_healthy)
-        diag_body = _render_diagnostics_body(
-            gateway_line,
-            _job_error_line(job_error_limit),
-            repairs_line,
-            _render_unit_issue_lines(
-                snapshots,
-                secrets,
-                error_limit=unit_error_limit,
-                max_units=max_affected_units,
-            ),
-            _render_self_test_lines(cleaned_self_test, compact_pass=compact_self_test),
-        )
-        diag_text = f"{diag_body}\n{_ATTACH_DIAGNOSTICS_REMINDER}"
-        url = _encode_issue_url(
-            base_url,
-            environment=environment,
-            unit=unit_text,
-            diagnostics=diag_text,
-        )
-        return url, unit_text, diag_body
-
-    # Try full detail first, then progressively compact before falling back to hard trimming.
-    compaction_plans = (
-        (False, _FULL_JOB_ERROR_LIMIT, _FULL_UNIT_ERROR_LIMIT, None, False),
-        (
-            False,
-            _COMPACT_JOB_ERROR_LIMIT,
-            _COMPACT_UNIT_ERROR_LIMIT,
-            _COMPACT_AFFECTED_UNIT_LIMIT,
-            False,
-        ),
-        (
-            True,
-            _COMPACT_JOB_ERROR_LIMIT,
-            _COMPACT_UNIT_ERROR_LIMIT,
-            _COMPACT_AFFECTED_UNIT_LIMIT,
-            False,
-        ),
-        (
-            True,
-            _COMPACT_JOB_ERROR_LIMIT,
-            _COMPACT_UNIT_ERROR_LIMIT,
-            _COMPACT_AFFECTED_UNIT_LIMIT,
-            True,
-        ),
-    )
     unit_text = ""
     diag_body = ""
-    for collapse_healthy, job_limit, unit_limit, max_units, compact_self_test in compaction_plans:
-        url, unit_text, diag_body = _attempt(
-            collapse_healthy=collapse_healthy,
-            job_error_limit=job_limit,
-            unit_error_limit=unit_limit,
-            max_affected_units=max_units,
-            compact_self_test=compact_self_test,
+    for plan in _COMPACTION_PLANS:
+        url, unit_text, diag_body = _render_compacted_report(
+            base_url,
+            environment=environment,
+            snapshots=snapshots,
+            gateway_line=gateway_line,
+            repairs_line=repairs_line,
+            raw_job_error=raw_job_error,
+            cleaned_self_test=cleaned_self_test,
+            secrets=secrets,
+            plan=plan,
         )
         if len(url) <= MAX_ISSUE_URL_LENGTH:
             return url

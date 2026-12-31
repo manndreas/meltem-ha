@@ -26,7 +26,7 @@ from .const import (
     WRITE_HEALTH_RETENTION_SECONDS,
     WRITE_KEY_TIME_PROGRAM,
 )
-from .device_settings import DEVICE_SETTING_RANGE_PAIRS
+from .device_settings import DEVICE_SETTING_RANGE_PAIRS, device_setting_write_key
 from .levels import levels_reached, target_levels
 from .modbus_helpers import normalize_control_setting
 from .models import (
@@ -44,7 +44,6 @@ from .read_health import group_fresh
 __all__ = [
     "BASE_MODE_WRITES",
     "CONTROL_SETTING_WRITE_PREFIX",
-    "DEVICE_SETTING_WRITE_PREFIX",
     "EXTERNAL_INPUT_WRITE_PREFIX",
     "WriteConfirmations",
     "confirmation_status",
@@ -199,7 +198,7 @@ class WriteConfirmations:
     def unconfirmed_device_setting(self, room_key: str, setting_key: str) -> int | float | None:
         """Return an accepted numeric device setting awaiting readback, supporting floats."""
 
-        confirmation = self.get(room_key, f"{DEVICE_SETTING_WRITE_PREFIX}{setting_key}")
+        confirmation = self.get(room_key, device_setting_write_key(setting_key))
         if (
             confirmation is not None
             and confirmation.status in (WriteStatus.PENDING, WriteStatus.UNCONFIRMED)
@@ -387,7 +386,7 @@ class WriteConfirmations:
     ) -> bool:
         """Judge a device-setting write by its readback value; return whether it changed."""
 
-        write_key = f"{DEVICE_SETTING_WRITE_PREFIX}{setting_key}"
+        write_key = device_setting_write_key(setting_key)
         confirmation = self.get(room_key, write_key)
         if confirmation is None or confirmation.status in _FINAL_STATUSES:
             return False

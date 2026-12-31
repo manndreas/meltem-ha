@@ -19,9 +19,7 @@ from ..const import (
     EXTERNAL_INPUT_REGISTERS,
     GATEWAY_SOFT_RESET_CODE,
     MAX_GATEWAY_TZ_OFFSET_MINUTES,
-    MAX_UNIT_SLAVE,
     MIN_GATEWAY_TZ_OFFSET_MINUTES,
-    MIN_UNIT_SLAVE,
     READ_ONLY_DIAGNOSTIC_TAG_IDS,
     REGISTER_APP_SETUP_CODE,
     REGISTER_CO2_EXTRACT_AIR,
@@ -75,6 +73,7 @@ from .components import (
     Temperatures,
     Uint32Register,
     WritableRegister,
+    validate_unit_slave,
 )
 
 __all__ = [
@@ -132,15 +131,6 @@ def _validate_uint32(value: int, *, label: str, redact: bool = False) -> int:
             raise ValueError(f"{label} must be an unsigned 32-bit integer")
         raise ValueError(f"{label} must be an unsigned 32-bit integer, got {value!r}")
     return value
-
-
-def _validate_unit_slave(slave: int) -> int:
-    if not is_strict_int(slave) or not MIN_UNIT_SLAVE <= slave <= MAX_UNIT_SLAVE:
-        raise ValueError(
-            f"Unit Modbus address must be between {MIN_UNIT_SLAVE} and {MAX_UNIT_SLAVE}, "
-            f"got {slave!r}"
-        )
-    return slave
 
 
 async def _async_read_app_setup_code(register: Uint32Register) -> str | None:
@@ -434,12 +424,12 @@ class MeltemGateway(Device):
     async def async_create_node(self, slave: int) -> None:
         """Allocate an unbound virtual node at ``slave`` (``2..16``) via ``43005``."""
 
-        await self.binding.write("create_node", _validate_unit_slave(slave))
+        await self.binding.write("create_node", validate_unit_slave(slave))
 
     async def async_start_binding(self, slave: int, *, mode: Literal["p2p", "broadcast"]) -> None:
         """Start P2P or broadcast RF binding on ``slave`` via ``43004``."""
 
-        validated = _validate_unit_slave(slave)
+        validated = validate_unit_slave(slave)
         if mode == "p2p":
             base = BINDING_COMMAND_P2P_BASE
         elif mode == "broadcast":
@@ -451,7 +441,7 @@ class MeltemGateway(Device):
     async def async_remove_node(self, slave: int) -> None:
         """Remove a virtual RF node at ``slave`` (``2..16``) via ``43399``."""
 
-        await self.binding.write("remove_node", _validate_unit_slave(slave))
+        await self.binding.write("remove_node", validate_unit_slave(slave))
 
     async def async_read_binding_status(self) -> int:
         """Read the gateway's current RF binding state from ``43900``."""

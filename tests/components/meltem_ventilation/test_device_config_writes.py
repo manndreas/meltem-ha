@@ -115,7 +115,7 @@ class TestWriteConfirmationsDeviceSettings:
         # Matching True confirms it; subsequent call on final status returns False.
         assert conf.confirm_device_setting("unit_1", "standby_close_flaps", True) is True
         assert conf.confirm_device_setting("unit_1", "standby_close_flaps", True) is False
-        assert conf.confirm_device_setting("unit_1", "missing_key", 1) is False
+        assert conf.confirm_device_setting("unit_1", "intensive_airflow", 50) is False
 
         # Float pending cross-field check for temperature min/max.
         conf.record_pending(

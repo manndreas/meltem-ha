@@ -48,7 +48,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "BULK_COPY_STEP_YIELD_SECONDS",
-    "DEFAULT_EXIT_PROGRAM_AIRFLOW",
     "DEVICE_CONFIG_TIER1_GAP_SECONDS",
     "DEVICE_CONFIG_TRICKLE_GAP_SECONDS",
     "DEVICE_SETTINGS_REFRESH_SECONDS",
@@ -69,7 +68,6 @@ DEVICE_SETTING_BUSY_BACKOFF_MAX_SECONDS: Final = 300.0
 BULK_COPY_STEP_YIELD_SECONDS: Final = 0.25
 MANUAL_SYNC_MULTI_ROOM_GAP_SECONDS: Final = 0.5
 FLOW_OVERDUE_FLOOR_SECONDS: Final = 2.0
-DEFAULT_EXIT_PROGRAM_AIRFLOW: Final = 30
 
 _SCHEDULE_BACKOFF_KEY: Final = "__schedule__"
 _DIAG_TAG33_KEY: Final = "__diag_available_sensors__"
@@ -549,17 +547,17 @@ class DeviceConfigManager:
                 return target
         return None
 
-    def _select_next_target(self, now: float, *, ignore_gap: bool) -> _SyncTarget | None:
-        anchor = self._trickle_anchor(now)
-        tier1_ok = ignore_gap or (now - anchor >= DEVICE_CONFIG_TIER1_GAP_SECONDS)
-        if tier1_ok:
-            for target in self._priority_queue:
-                if self._target_eligible(target, now):
-                    return target
+    def _select_priority_target(self, now: float) -> _SyncTarget | None:
+        for target in self._priority_queue:
+            if self._target_eligible(target, now):
+                return target
+        return None
 
+    def _select_due_trickle_target(
+        self, now: float, *, tier1_ok: bool, tier2_ok: bool
+    ) -> _SyncTarget | None:
         best_tier1: tuple[float, _SyncTarget] | None = None
         best_tier2: tuple[float, _SyncTarget] | None = None
-        tier2_ok = ignore_gap or (now - anchor >= DEVICE_CONFIG_TRICKLE_GAP_SECONDS)
         for target, due_at in self._next_due.items():
             if due_at > now or not self._target_eligible(target, now):
                 continue
@@ -579,8 +577,19 @@ class DeviceConfigManager:
 
         if best_tier1 is not None:
             return best_tier1[1]
-        if best_tier2 is not None:
-            return best_tier2[1]
+        return best_tier2[1] if best_tier2 is not None else None
+
+    def _select_next_target(self, now: float, *, ignore_gap: bool) -> _SyncTarget | None:
+        anchor = self._trickle_anchor(now)
+        tier1_ok = ignore_gap or (now - anchor >= DEVICE_CONFIG_TIER1_GAP_SECONDS)
+        if tier1_ok and (priority := self._select_priority_target(now)) is not None:
+            return priority
+
+        tier2_ok = ignore_gap or (now - anchor >= DEVICE_CONFIG_TRICKLE_GAP_SECONDS)
+        if (
+            due := self._select_due_trickle_target(now, tier1_ok=tier1_ok, tier2_ok=tier2_ok)
+        ) is not None:
+            return due
         return self._select_due_diagnostic_target(now) if tier2_ok else None
 
     async def async_run_background_step(self, now: float) -> str | None:
@@ -769,26 +778,6 @@ class DeviceConfigManager:
         self._busy_until.pop(pair, None)
 
     # --- Manual sync ---
-
-    def enqueue_priority_sync(
-        self,
-        unit: str | None = None,
-        *,
-        include_schedule: bool = True,
-    ) -> int:
-        """Deduplicate target tags (and optionally schedules) into Tier-1 priority."""
-
-        rooms = [self._require_room(unit)] if unit is not None else list(self._coordinator.rooms)
-        added = 0
-        for room in rooms:
-            for spec in device_settings_for_profile(room.profile):
-                if self._enqueue_target(_SyncTarget(room.key, spec.key)):
-                    added += 1
-            if include_schedule and self._enqueue_target(_SyncTarget(room.key, None)):
-                added += 1
-        if added:
-            self._coordinator._schedule_next_tick()
-        return added
 
     def _collect_sync_targets(
         self, rooms: Sequence[RoomConfig], *, include_schedule: bool
@@ -1194,7 +1183,7 @@ class DeviceConfigManager:
         target_room: RoomConfig,
         source_values: Mapping[str, DeviceSettingValue],
     ) -> CopyDeviceSettingsUnitResult:
-        from . import async_sleep as _sleep
+        from . import async_sleep
 
         copied: list[str] = []
         skipped: list[str] = []
@@ -1249,7 +1238,7 @@ class DeviceConfigManager:
                     continue
                 raise
             copied.append(key)
-            await _sleep(BULK_COPY_STEP_YIELD_SECONDS)
+            await async_sleep(BULK_COPY_STEP_YIELD_SECONDS)
 
         return CopyDeviceSettingsUnitResult(
             room_key=target_room.key,
@@ -1285,6 +1274,37 @@ class DeviceConfigManager:
                 break
         return results
 
+    async def _async_replace_locked_schedule_points(
+        self,
+        target_room: RoomConfig,
+        compatible: Sequence[ScheduleSwitchPoint],
+    ) -> bool:
+        """Clear and rewrite compatible schedule switchpoints while holding the room lock.
+
+        Returns ``True`` if aborted mid-copy, ``False`` if all points were written.
+        """
+        from . import async_sleep
+
+        try:
+            async with self._coordinator._gateway_lock:
+                await self._coordinator.client.clear_schedule(target_room)
+        except MeltemModbusError as err:
+            self._invalidate_schedule_sync(target_room.key)
+            self._raise_write_failed(target_room, err)
+        await async_sleep(BULK_COPY_STEP_YIELD_SECONDS)
+
+        for point in compatible:
+            if self._should_abort():
+                return True
+            try:
+                async with self._coordinator._gateway_lock:
+                    await self._coordinator.client.add_schedule_point(target_room, point)
+            except MeltemModbusError as err:
+                await self._async_best_effort_resync_schedule(target_room)
+                self._raise_write_failed(target_room, err)
+            await async_sleep(BULK_COPY_STEP_YIELD_SECONDS)
+        return self._should_abort()
+
     async def _async_copy_schedule_to_target(
         self,
         target_room: RoomConfig,
@@ -1292,16 +1312,7 @@ class DeviceConfigManager:
     ) -> CopyScheduleUnitResult:
         from . import async_sleep
 
-        compatible: list[ScheduleSwitchPoint] = []
-        warnings: list[str] = []
-        for point in source_points:
-            if target_room.profile in SCHEDULE_MODE_PROFILES.get(point.mode, ()):
-                compatible.append(point)
-            else:
-                warnings.append(
-                    f"Skipped {point.mode} at day {point.day_of_week} "
-                    f"{point.hour:02d}:{point.minute:02d} (unsupported on {target_room.profile})"
-                )
+        compatible, warnings = _filter_compatible_schedule_points(target_room, source_points)
 
         async with self._schedule_locks[target_room.key]:
             self._partial_schedule.pop(target_room.key, None)
@@ -1311,7 +1322,7 @@ class DeviceConfigManager:
                     room_key=target_room.key,
                     copied_count=0,
                     skipped=True,
-                    warnings=tuple(warnings),
+                    warnings=warnings,
                 )
 
             was_active = self._is_time_program_active(target_room.key)
@@ -1322,37 +1333,16 @@ class DeviceConfigManager:
             if self._should_abort():
                 return CopyScheduleUnitResult(
                     room_key=target_room.key,
-                    warnings=tuple(warnings),
+                    warnings=warnings,
                     aborted=True,
                 )
 
             try:
-                try:
-                    async with self._coordinator._gateway_lock:
-                        await self._coordinator.client.clear_schedule(target_room)
-                except MeltemModbusError as err:
-                    self._invalidate_schedule_sync(target_room.key)
-                    self._raise_write_failed(target_room, err)
-                await async_sleep(BULK_COPY_STEP_YIELD_SECONDS)
-
-                aborted = False
-                for point in compatible:
-                    if self._should_abort():
-                        aborted = True
-                        break
-                    try:
-                        async with self._coordinator._gateway_lock:
-                            await self._coordinator.client.add_schedule_point(target_room, point)
-                    except MeltemModbusError as err:
-                        await self._async_best_effort_resync_schedule(target_room)
-                        self._raise_write_failed(target_room, err)
-                    await async_sleep(BULK_COPY_STEP_YIELD_SECONDS)
-
-                if aborted or self._should_abort():
+                if await self._async_replace_locked_schedule_points(target_room, compatible):
                     self._invalidate_schedule_sync(target_room.key)
                     return CopyScheduleUnitResult(
                         room_key=target_room.key,
-                        warnings=tuple(warnings),
+                        warnings=warnings,
                         aborted=True,
                     )
 
@@ -1373,7 +1363,7 @@ class DeviceConfigManager:
                 room_key=target_room.key,
                 copied_count=len(refreshed),
                 skipped=False,
-                warnings=tuple(warnings),
+                warnings=warnings,
                 rearmed=rearmed,
                 aborted=False,
             )
@@ -1440,6 +1430,25 @@ def _initial_due_monotonic(
     if 0.0 <= age < DEVICE_SETTINGS_REFRESH_SECONDS:
         return now_mono + (DEVICE_SETTINGS_REFRESH_SECONDS - age) + stagger
     return now_mono
+
+
+def _filter_compatible_schedule_points(
+    target_room: RoomConfig,
+    source_points: Sequence[ScheduleSwitchPoint],
+) -> tuple[list[ScheduleSwitchPoint], tuple[str, ...]]:
+    """Split ``source_points`` into profile-compatible points and skipped-point warnings."""
+
+    compatible: list[ScheduleSwitchPoint] = []
+    warnings: list[str] = []
+    for point in source_points:
+        if target_room.profile in SCHEDULE_MODE_PROFILES.get(point.mode, ()):
+            compatible.append(point)
+        else:
+            warnings.append(
+                f"Skipped {point.mode} at day {point.day_of_week} "
+                f"{point.hour:02d}:{point.minute:02d} (unsupported on {target_room.profile})"
+            )
+    return compatible, tuple(warnings)
 
 
 def _values_equal(left: DeviceSettingValue, right: DeviceSettingValue) -> bool:

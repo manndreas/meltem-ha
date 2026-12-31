@@ -7,16 +7,17 @@ polls it schedules small refresh jobs per room and per data group.
 Coordinator responsibilities are decomposed across focused submodules inside
 this package: poll execution and readback recovery in ``coordinator/polling.py``,
 availability and data health in ``coordinator/availability.py``, building
-physics and DIN 1946-6 tracking in ``coordinator/building_physics.py``, filter
-maintenance reminders in ``coordinator/filter_maintenance.py``, optional room
-entity gating in ``coordinator/optional_entities.py``, and shared internal
-types/timers in ``coordinator/_types.py``.
+physics and DIN 1946-6 tracking in ``coordinator/building_physics.py``, device
+settings and weekly schedule sync in ``coordinator/device_config.py``, filter
+maintenance reminders in ``coordinator/filter_maintenance.py``, gateway clock,
+reboot, pairing, and unbinding in ``coordinator/gateway_management.py``,
+optional room entity gating in ``coordinator/optional_entities.py``, and shared
+internal types/timers in ``coordinator/_types.py``.
 """
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import time as time
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping, Sequence
@@ -26,7 +27,6 @@ from typing import Any, Final, NoReturn
 
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import CALLBACK_TYPE, Event, HassJob, HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
@@ -39,31 +39,19 @@ from homeassistant.helpers.event import (
     async_track_time_interval as async_track_time_interval,
 )
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
-from homeassistant.util import dt as dt_util
 
-from ..coercion import is_strict_int
 from ..const import (
-    CONF_SLAVE,
-    CONF_UNIT_KEY,
     DEFAULT_SCAN_SLAVE_END,
     DEFAULT_SCAN_SLAVE_START,
     DOMAIN,
     GATEWAY_CLOCK_REFRESH_SECONDS,
-    GATEWAY_CLOCK_RETRY_SECONDS,
-    II_PROFILES,
-    MAX_UNIT_SLAVE,
-    MIN_UNIT_SLAVE,
-    MODEL_PROFILE_LABELS,
-    S_PROFILES,
     Direction,
     LevelSource,
     LevelWriteFallback,
-    profile_label,
 )
 from ..cumulative_diagnostics import CumulativeDiagnostics
 from ..device_config_store import DeviceConfigStore
 from ..filter_maintenance import FilterCheckConfig, FilterMaintenanceStore
-from ..flow_helpers import new_unit, schedule_reload_if_unmanaged
 from ..frontend.subscriptions import (
     FRONTEND_TOPIC_DIAGNOSTICS,
     FRONTEND_TOPIC_ROOM,
@@ -73,16 +61,12 @@ from ..frontend.subscriptions import (
 )
 from ..gateway_pairing import (
     GatewayPairingRunner,
-    PairingCodeError,
     PairingMode,
     PairingSeriesChoice,
     PairingSnapshot,
-    PairingStateError,
-    parse_pairing_code,
-    resolve_gateway_time_settings,
 )
 from ..gateway_reads import OnDemandReads, OptionalGatewayRead, OptionalReadResult
-from ..identifiers import gateway_identifier, room_identifier, room_identifiers
+from ..identifiers import gateway_identifier
 from ..levels import LevelPair
 from ..missing_sensors import MissingSensorIssues
 from ..modbus_helpers import MeltemConnectionError, MeltemModbusError
@@ -108,16 +92,8 @@ from ..models import (
 from ..new_units import NewUnitIssue
 from ..polling import AIRFLOW_REFRESH_PLAN, PollJob, PollScheduler
 from ..self_test import SelfTestRunner
-from ..units import (
-    resolve_unit_display_name,
-    room_config,
-    unit_rooms,
-    unit_subentries,
-    unit_subentry,
-)
+from ..units import resolve_unit_display_name
 from ..ventilation_concept import (
-    CONF_ROOM_VOLUMES,
-    CONF_SURFACE_TEMPERATURE_ENTITIES,
     UnderVentilationTracker,
     VentilationConceptConfig,
     VentilationConceptEvaluation,
@@ -126,11 +102,9 @@ from ..write_controller import WriteController
 from . import availability as _availability
 from . import building_physics as _building_physics
 from . import filter_maintenance as _filter_maintenance
+from . import gateway_management as _gateway_management
 from . import optional_entities as _optional_entities
 from . import polling as _polling
-from ._types import (
-    _BRIDGE_LOCAL_READ_GROUPS as _BRIDGE_LOCAL_READ_GROUPS,
-)
 from ._types import (
     CUMULATIVE_DIAGNOSTIC_REFRESH_INTERVAL,
     LOCAL_DIAGNOSTIC_REFRESH_INTERVAL,
@@ -712,13 +686,10 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         return self._gateway_clock_read_at_utc
 
     def _schedule_gateway_clock_refresh(self, *, retry: bool) -> None:
-        delay = GATEWAY_CLOCK_RETRY_SECONDS if retry else GATEWAY_CLOCK_REFRESH_SECONDS
-        self._next_gateway_clock_refresh_at = self._monotonic_now() + delay
+        _gateway_management.schedule_gateway_clock_refresh(self, retry=retry)
 
     def _store_gateway_clock_status(self, status: GatewayClockStatus) -> None:
-        self._gateway_clock_status = status
-        self._gateway_clock_read_at_utc = dt_util.utcnow()
-        self._schedule_gateway_clock_refresh(retry=status.utc_timestamp is None)
+        _gateway_management.store_gateway_clock_status(self, status)
 
     def is_slave_unbound(self, slave: int) -> bool:
         """Return whether ``slave`` was unbound on the gateway while kept in HA."""
@@ -726,130 +697,21 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
 
     async def async_read_gateway_identity(self) -> GatewayIdentityInfo:
         """Read and cache the gateway's identity registers under the shared gateway lock."""
-        async with self._gateway_lock:
-            identity = await self.client.async_read_gateway_identity()
-        self._gateway_identity = identity
-        self._notify_frontend_diagnostics()
-        return identity
+        return await _gateway_management.async_read_gateway_identity(self)
 
     async def async_read_gateway_clock_status(self) -> GatewayClockStatus:
         """Read and cache the gateway's clock/timezone block under the shared gateway lock."""
-        try:
-            async with self._gateway_lock:
-                status = await self.client.async_read_gateway_clock_status()
-        except MeltemModbusError:
-            self._schedule_gateway_clock_refresh(retry=True)
-            self._schedule_next_tick()
-            raise
-        self._store_gateway_clock_status(status)
-        self._schedule_next_tick()
-        self._notify_frontend_diagnostics()
-        return status
-
-    def _ensure_no_exclusive_operation(self) -> None:
-        if self.self_test.is_running:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="self_test_already_running",
-            )
-        if self.pairing.is_running:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="pairing_already_running",
-            )
+        return await _gateway_management.async_read_gateway_clock_status(self)
 
     async def async_sync_gateway_time_settings(self) -> GatewayClockStatus:
         """Write Home Assistant's timezone and EU DST rule to the gateway and re-read clock."""
-        self._ensure_no_exclusive_operation()
-        tz_name = str(self.hass.config.time_zone or "UTC")
-        try:
-            resolved = resolve_gateway_time_settings(tz_name, now=dt_util.utcnow())
-        except ValueError as err:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="invalid_gateway_timezone",
-                translation_placeholders={"timezone": tz_name},
-            ) from err
-
-        async with self._gateway_lock:
-            await self.client.async_write_gateway_time_settings(
-                resolved.dst_type, resolved.tz_offset_minutes
-            )
-            status = await self.client.async_read_gateway_clock_status()
-            self._store_gateway_clock_status(status)
-            if status.uptime_seconds is not None:
-                uptime_read = self.optional_gateway_reads.get("uptime")
-                if uptime_read is not None and uptime_read.enabled:
-                    uptime_read.store_value(status.uptime_seconds)
-            if status.utc_timestamp is not None:
-                utc_read = self.optional_gateway_reads.get("utc_clock")
-                if utc_read is not None and utc_read.enabled:
-                    utc_read.store_value(dt_util.utc_from_timestamp(status.utc_timestamp))
-        self._notify_frontend_diagnostics()
-        return status
+        return await _gateway_management.async_sync_gateway_time_settings(self)
 
     async def async_soft_reboot_gateway(self) -> None:
         """Perform a locked, non-destructive gateway soft-reboot and wait for readiness."""
-        self._ensure_no_exclusive_operation()
-        ready = False
-        async with self._gateway_lock:
-            try:
-                await self.client.async_soft_reboot_gateway()
-            except MeltemModbusError as err:
-                _LOGGER.debug(
-                    "Gateway soft-reboot write returned %s (expected if USB reset immediately)",
-                    err,
-                )
-            with contextlib.suppress(MeltemModbusError):
-                await self.client.async_disconnect_gateway()
-
-            await self._async_sleep(GATEWAY_REBOOT_WAIT_SECONDS)
-            if self._unloading or self._polling_stopped:
-                return
-
-            for attempt in range(GATEWAY_REBOOT_PROBE_ATTEMPTS):
-                if self._unloading or self._polling_stopped:
-                    return
-                try:
-                    uptime = await self.client.async_read_gateway_uptime()
-                except MeltemModbusError:
-                    with contextlib.suppress(MeltemModbusError):
-                        await self.client.async_disconnect_gateway()
-                    if attempt + 1 < GATEWAY_REBOOT_PROBE_ATTEMPTS:
-                        await self._async_sleep(GATEWAY_REBOOT_PROBE_INTERVAL_SECONDS)
-                else:
-                    ready = True
-                    uptime_read = self.optional_gateway_reads.get("uptime")
-                    if uptime_read is not None and uptime_read.enabled:
-                        uptime_read.store_value(uptime)
-                    break
-
-            self.client.clear_after_gateway_reboot()
-            if ready:
-                self._on_transport_success()
-                try:
-                    self._store_gateway_clock_status(
-                        await self.client.async_read_gateway_clock_status()
-                    )
-                except MeltemModbusError:
-                    self._schedule_gateway_clock_refresh(retry=True)
-                for read in self.optional_gateway_reads.values():
-                    read.schedule_retry(0.0)
-                await self._async_read_optional_gateway_values_due()
-
-        self._notify_frontend_diagnostics()
-        if not ready:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="gateway_reboot_timeout",
-            )
-        self._schedule_next_tick()
+        await _gateway_management.async_soft_reboot_gateway(self)
 
     # --- Offline unit pairing & unbinding ---
-
-    def pairing_snapshot(self) -> PairingSnapshot:
-        """Return the current secret-free gateway pairing snapshot."""
-        return self.pairing.snapshot
 
     def update_new_unit_issue(
         self,
@@ -857,12 +719,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         configured: Iterable[int] | None = None,
     ) -> tuple[int, ...]:
         """Update ``new_unit_issue`` while excluding any active or uncommitted pairing slave."""
-        known: set[int] = (
-            {room.slave for room in self.rooms} if configured is None else set(configured)
-        )
-        if (reserved := self.pairing.active_or_pending_slave) is not None:
-            known.add(reserved)
-        return self.new_unit_issue.update(reported, known)
+        return _gateway_management.update_new_unit_issue(self, reported, configured)
 
     async def async_start_unit_pairing(
         self,
@@ -874,116 +731,18 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         owner_flow_id: str | None = None,
     ) -> PairingSnapshot:
         """Validate inputs and launch a background RF pairing session."""
-        if self.self_test.is_running:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="self_test_already_running",
-            )
-        if self.pairing.is_running or self.pairing.snapshot.status == "awaiting_completion":
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="pairing_already_running",
-            )
-
-        effective_series: PairingSeriesChoice = series
-        serial_int: int | None = None
-        if mode == "p2p":
-            try:
-                parsed = parse_pairing_code(pairing_code or "")
-            except PairingCodeError as err:
-                if err.code == "empty":
-                    raise ServiceValidationError(
-                        translation_domain=DOMAIN,
-                        translation_key="pairing_code_empty",
-                    ) from err
-                if err.code == "gateway_code_scanned":
-                    raise ServiceValidationError(
-                        translation_domain=DOMAIN,
-                        translation_key="pairing_code_gateway_code_scanned",
-                    ) from err
-                if err.code == "invalid_zero_serial":
-                    raise ServiceValidationError(
-                        translation_domain=DOMAIN,
-                        translation_key="pairing_code_invalid_zero_serial",
-                    ) from err
-                raise ServiceValidationError(
-                    translation_domain=DOMAIN,
-                    translation_key="pairing_code_invalid_format",
-                ) from err
-            serial_int = parsed.serial_int
-            if effective_series == "auto" and parsed.detected_series is not None:
-                effective_series = parsed.detected_series
-
-        try:
-            return await self.pairing.start(
-                mode=mode,
-                series=effective_series,
-                serial_int=serial_int,
-                target_slave=target_slave,
-                owner_flow_id=owner_flow_id,
-            )
-        except PairingStateError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="pairing_already_running",
-            ) from err
-        except ValueError as err:
-            raise ServiceValidationError(str(err)) from err
+        return await _gateway_management.async_start_unit_pairing(
+            self,
+            mode=mode,
+            series=series,
+            pairing_code=pairing_code,
+            target_slave=target_slave,
+            owner_flow_id=owner_flow_id,
+        )
 
     async def async_cancel_unit_pairing(self) -> PairingSnapshot:
         """Cancel an active pairing session or undo an uncommitted paired node."""
-        was_active_or_pending = (
-            self.pairing.is_running or self.pairing.snapshot.status == "awaiting_completion"
-        )
-        slave = self.pairing.active_or_pending_slave
-        snapshot = await self.pairing.cancel()
-        if was_active_or_pending:
-            target_slave = slave if slave is not None else snapshot.slave
-            if target_slave is not None:
-                self.client.clear_slave_state(target_slave)
-        return snapshot
-
-    def _build_paired_unit_room(
-        self, *, name: str | None, profile: str
-    ) -> tuple[dict[str, Any], int]:
-        if (
-            self.pairing.snapshot.status != "awaiting_completion"
-            or self.pairing.pending_completion is None
-        ):
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="pairing_not_awaiting_completion",
-            )
-        if profile not in MODEL_PROFILE_LABELS:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="invalid_unit_profile",
-            )
-        info = self.pairing.pending_completion
-        if info.detected_series is not None:
-            allowed_profiles = II_PROFILES if info.detected_series == "m_wrg_ii" else S_PROFILES
-            if profile not in allowed_profiles:
-                raise ServiceValidationError(
-                    translation_domain=DOMAIN,
-                    translation_key="invalid_unit_profile",
-                )
-        existing = unit_rooms(self._entry)
-        if info.slave in existing:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="unit_slot_already_configured",
-                translation_placeholders={"slave": str(info.slave)},
-            )
-        probe = UnitProbeResult(
-            profile=profile.split("_", 1)[1] if "_" in profile else "plain",
-            preview=None,
-            product_id=info.product_id,
-            app_setup_code=info.app_setup_code,
-        )
-        room = new_unit(info.slave, profile, probe, existing.values())
-        if name is not None and (cleaned_name := name.strip()):
-            room["name"] = cleaned_name
-        return room, info.slave
+        return await _gateway_management.async_cancel_unit_pairing(self)
 
     def prepare_unit_pairing_completion(
         self,
@@ -992,16 +751,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         profile: str,
     ) -> dict[str, Any]:
         """Consume an awaiting-completion pairing session for ``ConfigSubentryFlow`` creation."""
-        room, slave = self._build_paired_unit_room(name=name, profile=profile)
-        existing = unit_rooms(self._entry)
-        self.new_unit_issue.restore((*existing, slave))
-        self._unbound_slaves.discard(slave)
-        pending_resets: set[tuple[str, str]] = self.hass.data.setdefault(
-            PENDING_DEVICE_NAME_RESET_KEY, set()
-        )
-        pending_resets.add((self._entry_id, str(room[CONF_UNIT_KEY])))
-        self.pairing.mark_completed()
-        return room
+        return _gateway_management.prepare_unit_pairing_completion(self, name=name, profile=profile)
 
     async def async_complete_unit_pairing(
         self,
@@ -1010,117 +760,13 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         profile: str,
     ) -> ConfigSubentry:
         """Commit an awaiting-completion paired unit as a config subentry and clear stale names."""
-        room, slave = self._build_paired_unit_room(name=name, profile=profile)
-        existing = unit_rooms(self._entry)
-        subentry = unit_subentry(room)
-        self.new_unit_issue.restore((*existing, slave))
-        self._unbound_slaves.discard(slave)
-        self.hass.config_entries.async_add_subentry(self._entry, subentry)
-        cfg = room_config(subentry)
-        dev_reg = dr.async_get(self.hass)
-        device = dev_reg.async_get_or_create(
-            config_entry_id=self._entry_id,
-            config_subentry_id=subentry.subentry_id,
-            identifiers=room_identifiers(cfg),
-            manufacturer="Meltem",
-            model=profile_label(cfg.profile),
-            name=cfg.name,
+        return await _gateway_management.async_complete_unit_pairing(
+            self, name=name, profile=profile
         )
-        if device.name_by_user is not None:
-            dev_reg.async_update_device(device.id, name_by_user=None)
-        schedule_reload_if_unmanaged(self.hass, self._entry)
-        self.pairing.mark_completed()
-        return subentry
-
-    def _remove_unbound_subentry(self, slave: int) -> bool:
-        matching_subentry = next(
-            (sub for sub in unit_subentries(self._entry) if int(sub.data[CONF_SLAVE]) == slave),
-            None,
-        )
-        removed = False
-        if matching_subentry is not None:
-            room_key = str(matching_subentry.data[CONF_UNIT_KEY])
-            dev_reg = dr.async_get(self.hass)
-            device = dev_reg.async_get_device_by_identifier(
-                room_identifier(room_key), self._entry_id
-            )
-            if device is not None and device.name_by_user is not None:
-                dev_reg.async_update_device(device.id, name_by_user=None)
-
-            self._prune_room_options(room_key)
-            if self.filter_maintenance is not None:
-                remaining_keys = [
-                    str(sub.data[CONF_UNIT_KEY])
-                    for sub in unit_subentries(self._entry)
-                    if sub.subentry_id != matching_subentry.subentry_id
-                ]
-                self.filter_maintenance.prune_unknown_rooms(remaining_keys)
-
-            self.hass.config_entries.async_remove_subentry(
-                self._entry, matching_subentry.subentry_id
-            )
-            schedule_reload_if_unmanaged(self.hass, self._entry)
-            removed = True
-        remaining_slaves = {int(sub.data[CONF_SLAVE]) for sub in unit_subentries(self._entry)}
-        self.new_unit_issue.restore((*remaining_slaves, slave))
-        self._unbound_slaves.discard(slave)
-        return removed
-
-    def _prune_room_options(self, room_key: str) -> None:
-        options = dict(self._entry.options)
-        options_changed = False
-        for opt_key in (CONF_ROOM_VOLUMES, CONF_SURFACE_TEMPERATURE_ENTITIES):
-            raw_map = options.get(opt_key)
-            if isinstance(raw_map, Mapping) and room_key in raw_map:
-                updated_map = {k: v for k, v in raw_map.items() if k != room_key}
-                if updated_map:
-                    options[opt_key] = updated_map
-                else:
-                    options.pop(opt_key, None)
-                options_changed = True
-        if options_changed:
-            self.hass.config_entries.async_update_entry(self._entry, options=options)
 
     async def async_unbind_unit(self, slave: int, *, remove_from_ha: bool = True) -> None:
         """Remove a unit RF node from the gateway and optionally remove its HA subentry."""
-        if not is_strict_int(slave) or not MIN_UNIT_SLAVE <= slave <= MAX_UNIT_SLAVE:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="invalid_slave_address",
-                translation_placeholders={"slave": str(slave)},
-            )
-        self._ensure_no_exclusive_operation()
-        if self.pairing.snapshot.status == "awaiting_completion":
-            if self.pairing.active_or_pending_slave == slave:
-                await self.pairing.cancel()
-                self.client.clear_slave_state(slave)
-                self.new_unit_issue.restore((*{r.slave for r in self.rooms}, slave))
-                self._notify_frontend_diagnostics()
-                return
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="pairing_already_running",
-            )
-
-        async with self._gateway_lock:
-            await self.client.async_remove_gateway_node(slave)
-            self.client.clear_slave_state(slave)
-
-        if remove_from_ha:
-            if not self._remove_unbound_subentry(slave):
-                self._notify_frontend_diagnostics()
-            return
-
-        self.new_unit_issue.restore((*{r.slave for r in self.rooms}, slave))
-        matching_rooms = [room for room in self.rooms if room.slave == slave]
-        if matching_rooms:
-            self._unbound_slaves.add(slave)
-            for room in matching_rooms:
-                self._scheduler.remove_room_jobs(room.key)
-            self._limit_next_update_to(room.key for room in matching_rooms)
-            self.async_update_listeners()
-        self._schedule_next_tick()
-        self._notify_frontend_diagnostics()
+        await _gateway_management.async_unbind_unit(self, slave, remove_from_ha=remove_from_ha)
 
     async def async_validate_replacement(self, validate: Callable[[], Awaitable[None]]) -> None:
         """Validate a replacement while polling cannot reopen the old link."""

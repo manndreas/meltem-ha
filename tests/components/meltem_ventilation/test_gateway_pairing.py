@@ -61,7 +61,6 @@ from custom_components.meltem_ventilation.device import (
 from custom_components.meltem_ventilation.device.components import (
     GatewaySoftReset,
     GatewayTimeSettings,
-    WritableSignedRegister,
 )
 from custom_components.meltem_ventilation.gateway_pairing import (
     BINDING_STATUS_COMPLETED,
@@ -138,7 +137,6 @@ class TestGatewayAndUnitComponents:
             software_build_date="2023-10-18",
             product_name="BRDG-02EM23",
         )
-        assert info.is_meltem_gateway is True
 
     async def test_gateway_identity_handles_unset_and_invalid_values(self) -> None:
         link = MockModbusConnection()
@@ -161,7 +159,6 @@ class TestGatewayAndUnitComponents:
             software_build_date=None,
             product_name=None,
         )
-        assert info.is_meltem_gateway is False
 
         # Invalid calendar dates (e.g. Feb 30 or year 1900) also decode to None.
         gw_unit.holding[REGISTER_GATEWAY_SOFTWARE_BUILD_DATE] = _encode_build_date(2023, 2, 30)
@@ -224,12 +221,6 @@ class TestGatewayAndUnitComponents:
             (REGISTER_GATEWAY_DST_TYPE, [0]),
             (REGISTER_GATEWAY_TZ_OFFSET, [_to_u16_signed(-300)]),
         ]
-
-        # WritableSignedRegister round-trips negative values cleanly.
-        signed_reg = WritableSignedRegister(link.for_unit(2), base_offset=41022)
-        await signed_reg.write("value", -720)
-        await signed_reg.async_update()
-        assert signed_reg.value == -720
 
     async def test_gateway_time_settings_and_soft_reset_validation(self) -> None:
         link = MockModbusConnection()

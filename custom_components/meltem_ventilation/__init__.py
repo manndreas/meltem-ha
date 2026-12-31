@@ -75,7 +75,7 @@ from .models import (
 )
 from .platforms import PLATFORMS
 from .services import async_register_services
-from .units import room_config, unit_subentries
+from .units import coordinator_stopping, room_config, unit_subentries
 
 __all__ = [
     "CONFIG_SCHEMA",
@@ -253,15 +253,6 @@ def _async_sync_devices(
                 registry.async_update_device(restored.id, name_by_user=None)
 
 
-def _coordinator_stopping(coordinator: MeltemDataUpdateCoordinator) -> bool:
-    """Return whether ``coordinator`` is unloading or has stopped polling."""
-
-    return (
-        getattr(coordinator, "is_unloading", False) is True
-        or getattr(coordinator, "polling_stopped", False) is True
-    )
-
-
 async def _async_initial_refresh_and_gateway_mac(
     hass: HomeAssistant,
     entry: MeltemIntegrationConfigEntry,
@@ -270,7 +261,7 @@ async def _async_initial_refresh_and_gateway_mac(
     """Run the first poll tick, which starts polling, then enrich gateway metadata."""
 
     await coordinator.async_poll()
-    if _coordinator_stopping(coordinator) or hass.is_stopping:
+    if coordinator_stopping(coordinator) or hass.is_stopping:
         return
     gateway_mac: str | None = None
     try:
@@ -282,7 +273,7 @@ async def _async_initial_refresh_and_gateway_mac(
             gateway_mac = raw_mac
 
     identity: GatewayIdentityInfo | None = None
-    if not _coordinator_stopping(coordinator) and not hass.is_stopping:
+    if not coordinator_stopping(coordinator) and not hass.is_stopping:
         try:
             raw_identity = await coordinator.async_read_gateway_identity()
         except MeltemModbusError as err:
@@ -291,7 +282,7 @@ async def _async_initial_refresh_and_gateway_mac(
             if isinstance(raw_identity, GatewayIdentityInfo):
                 identity = raw_identity
 
-    if not _coordinator_stopping(coordinator) and not hass.is_stopping:
+    if not coordinator_stopping(coordinator) and not hass.is_stopping:
         try:
             await coordinator.async_read_gateway_clock_status()
         except MeltemModbusError as err:
@@ -299,7 +290,7 @@ async def _async_initial_refresh_and_gateway_mac(
 
     if (
         (gateway_mac or identity is not None)
-        and not _coordinator_stopping(coordinator)
+        and not coordinator_stopping(coordinator)
         and not hass.is_stopping
         and hass.config_entries.async_get_entry(entry.entry_id) is not None
     ):
@@ -524,7 +515,7 @@ async def _async_reload_on_change(hass: HomeAssistant, entry: MeltemIntegrationC
     if (
         runtime_data is None
         or runtime_data.reload_scheduled
-        or _coordinator_stopping(runtime_data.coordinator)
+        or coordinator_stopping(runtime_data.coordinator)
     ):
         return
     if _setup_snapshot(entry) == runtime_data.setup_snapshot:

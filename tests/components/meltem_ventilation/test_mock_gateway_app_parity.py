@@ -27,6 +27,7 @@ from custom_components.meltem_ventilation.const import (
     SCHEDULE_COMMAND_DELETE,
     SCHEDULE_COMMAND_DELETE_ALL,
     SCHEDULE_COMMAND_EDIT,
+    SCHEDULE_MAX_SLOTS,
     PresetMode,
 )
 from custom_components.meltem_ventilation.device import TransportPolicy
@@ -41,6 +42,19 @@ from tools.mock_gateway import RtuTcpMockGateway
 
 # Deterministic Wednesday 2026-12-30 04:00 UTC (weekday == 2).
 _WEDNESDAY_UTC = datetime(2026, 12, 30, 4, 0, tzinfo=UTC).timestamp()
+
+
+async def _read_schedule_slots(
+    client: MeltemModbusClient, room: RoomConfig
+) -> list[ScheduleSwitchPoint]:
+    """Read all compacted weekly schedule slots via ``read_schedule_slot``."""
+    points: list[ScheduleSwitchPoint] = []
+    for slot in range(SCHEDULE_MAX_SLOTS):
+        point = await client.read_schedule_slot(room, slot)
+        if point is None:
+            break
+        points.append(point)
+    return points
 
 
 @pytest.fixture(autouse=True)
@@ -173,7 +187,7 @@ async def test_loopback_schedule_crud_autosort_edit_delete_and_clear(
     room = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
 
     async with _loopback_client(hass, {2: "ii_fc"}) as (gateway, client):
-        assert await client.read_schedule(room) == []
+        assert await _read_schedule_slots(client, room) == []
 
         # ADD 3 unsorted switchpoints; firmware auto-sorts chronologically.
         await client.add_schedule_point(
@@ -196,7 +210,7 @@ async def test_loopback_schedule_crud_autosort_edit_delete_and_clear(
             ),
         )
 
-        points = await client.read_schedule(room)
+        points = await _read_schedule_slots(client, room)
         assert points == [
             ScheduleSwitchPoint(slot=0, day_of_week=0, hour=8, minute=0, mode=PresetMode.MEDIUM),
             ScheduleSwitchPoint(slot=1, day_of_week=2, hour=14, minute=0, mode=PresetMode.LOW),
@@ -225,7 +239,7 @@ async def test_loopback_schedule_crud_autosort_edit_delete_and_clear(
         ]
         assert SCHEDULE_COMMAND_EDIT in schedule_cmds
         assert SCHEDULE_COMMAND_DELETE not in schedule_cmds
-        assert (await client.read_schedule(room))[1].mode == PresetMode.HIGH
+        assert (await _read_schedule_slots(client, room))[1].mode == PresetMode.HIGH
 
         # Timestamp-change EDIT (Wed 14:00 -> Sun 22:30 unbalanced) uses DELETE + ADD and re-sorts.
         gateway.model.clear_write_history()
@@ -250,7 +264,7 @@ async def test_loopback_schedule_crud_autosort_edit_delete_and_clear(
         ]
         assert SCHEDULE_COMMAND_DELETE in schedule_cmds
         assert SCHEDULE_COMMAND_ADD in schedule_cmds
-        points = await client.read_schedule(room)
+        points = await _read_schedule_slots(client, room)
         assert points == [
             ScheduleSwitchPoint(slot=0, day_of_week=0, hour=8, minute=0, mode=PresetMode.MEDIUM),
             ScheduleSwitchPoint(
@@ -274,7 +288,7 @@ async def test_loopback_schedule_crud_autosort_edit_delete_and_clear(
 
         # Middle DELETE auto-compacts slot 2 into slot 1.
         await client.delete_schedule_point(room, 1, expected_timestamp=(4, 20, 0))
-        points = await client.read_schedule(room)
+        points = await _read_schedule_slots(client, room)
         assert [(p.slot, p.day_of_week, p.hour, p.minute, p.mode) for p in points] == [
             (0, 0, 8, 0, PresetMode.MEDIUM),
             (1, 6, 22, 30, OPERATION_MODE_UNBALANCED),
@@ -286,7 +300,7 @@ async def test_loopback_schedule_crud_autosort_edit_delete_and_clear(
         assert (REGISTER_SCHEDULE_COMMAND, SCHEDULE_COMMAND_DELETE_ALL) in gateway.model.writes_for(
             2
         )
-        assert await client.read_schedule(room) == []
+        assert await _read_schedule_slots(client, room) == []
 
 
 async def test_loopback_scheduler_sticky_latch_and_restore(

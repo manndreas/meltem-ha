@@ -69,6 +69,7 @@ from custom_components.meltem_ventilation.identifiers import gateway_identifier,
 from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
 from custom_components.meltem_ventilation.modbus_helpers import (
     MeltemConnectionError,
+    MeltemModbusError,
     MeltemSettingBusyError,
     MeltemUnsupportedSettingError,
 )
@@ -1044,7 +1045,7 @@ class TestCoordinatorGatewayManagement:
         room = RoomConfig(key="slave_2", name="Living", profile="ii_plain", slave=2)
         entry, coordinator, client = _make_loaded_entry(hass, [room])
         try:
-            assert coordinator.pairing_snapshot().status == "idle"
+            assert coordinator.pairing.snapshot.status == "idle"
             assert coordinator.unit_software_build_date("unknown_room") is None
             assert coordinator.diagnostic_available_sensors("unknown_room") is None
 
@@ -1113,13 +1114,42 @@ class TestCoordinatorGatewayManagement:
             cancelled = await coordinator.async_cancel_unit_pairing()
             assert cancelled.status == "cancelled"
 
-            # Soft-reboot returns early when unloading during sleep or probe.
+            # Soft-reboot returns early when unloading during initial wait or during probe loop.
             async def _mark_unloading(_delay: float) -> None:
                 coordinator._unloading = True
 
             with patch.object(coordinator, "_async_sleep", side_effect=_mark_unloading):
                 await coordinator.async_soft_reboot_gateway()
             coordinator._unloading = False
+
+            sleep_calls = 0
+
+            async def _mark_unloading_on_probe_sleep(_delay: float) -> None:
+                nonlocal sleep_calls
+                sleep_calls += 1
+                if sleep_calls >= 2:
+                    coordinator._unloading = True
+
+            with (
+                patch.object(
+                    coordinator, "_async_sleep", side_effect=_mark_unloading_on_probe_sleep
+                ),
+                patch.object(
+                    client,
+                    "async_read_gateway_uptime",
+                    AsyncMock(side_effect=MeltemModbusError("still booting")),
+                ),
+            ):
+                await coordinator.async_soft_reboot_gateway()
+            coordinator._unloading = False
+
+            # Post-reboot clock read error schedules a clock retry without failing reboot.
+            with patch.object(
+                client,
+                "async_read_gateway_clock_status",
+                AsyncMock(side_effect=MeltemModbusError("clock busy")),
+            ):
+                await coordinator.async_soft_reboot_gateway()
 
             # async_shutdown cancels active pairing session.
             coordinator.pairing._snapshot = PairingSnapshot(status="running", slave=3)

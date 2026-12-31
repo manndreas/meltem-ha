@@ -122,7 +122,7 @@ __all__ = [
     "Temperatures",
     "Uint32Register",
     "WritableRegister",
-    "WritableSignedRegister",
+    "validate_unit_slave",
 ]
 
 # The gateway sends 32-bit values low word first.
@@ -153,7 +153,8 @@ def _validate_soft_reset_code(value: object) -> int:
     return value
 
 
-def _validate_unit_slave(value: object) -> int:
+def validate_unit_slave(value: object) -> int:
+    """Validate that ``value`` is a strict integer in the unit slave range ``2..16``."""
     if not is_strict_int(value) or not MIN_UNIT_SLAVE <= value <= MAX_UNIT_SLAVE:
         raise ValueError(
             f"Gateway unit address must be between {MIN_UNIT_SLAVE} and {MAX_UNIT_SLAVE}, "
@@ -192,14 +193,6 @@ class WritableRegister(Component):
     register_ranges = ((0, 0),)
 
     value = raw_register(0, writable=True)
-
-
-class WritableSignedRegister(Component):
-    """One signed 16-bit holding register supporting single-register reads and writes."""
-
-    register_ranges = ((0, 0),)
-
-    value = integer(0, signed=True, writable=True)
 
 
 class GatewayIdentity(Component):
@@ -263,8 +256,8 @@ class GatewayBinding(Component):
     serial_low = raw_register(REGISTER_GATEWAY_BINDING_SERIAL, writable=True)
     serial_high = raw_register(REGISTER_GATEWAY_BINDING_SERIAL + 1, writable=True)
     binding_command = raw_register(REGISTER_GATEWAY_BINDING_COMMAND, writable=True)
-    create_node = raw_register(REGISTER_GATEWAY_CREATE_NODE, writable=_validate_unit_slave)
-    remove_node = raw_register(REGISTER_GATEWAY_REMOVE_NODE, writable=_validate_unit_slave)
+    create_node = raw_register(REGISTER_GATEWAY_CREATE_NODE, writable=validate_unit_slave)
+    remove_node = raw_register(REGISTER_GATEWAY_REMOVE_NODE, writable=validate_unit_slave)
 
 
 class GatewaySoftReset(Component):

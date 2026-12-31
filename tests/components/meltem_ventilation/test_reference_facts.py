@@ -8,29 +8,20 @@ import pytest
 
 from custom_components.meltem_ventilation.const import MODEL_PROFILES
 from custom_components.meltem_ventilation.reference_facts import (
-    FILTER_CHANGE_INTERVAL_DIN_DAYS,
-    FILTER_CHANGE_MAX_DAYS,
     MELTEM_SHOP_BASE_URL,
-    REFERENCE_FILTERS_BY_ARTICLE,
     SERIES_MAINTENANCE_GUIDES,
     SERIES_ORDER,
     ReferenceFilterSpec,
     SeriesMaintenanceGuide,
     UnitSeries,
-    filter_by_article_number,
     filter_shop_search_url,
-    filters_for_profile,
-    filters_for_series,
-    maintenance_guide_for_series,
     maintenance_guides_for_profiles,
     unit_series_for_profile,
 )
 
 
 class TestReferenceConstantsAndImmutability:
-    def test_change_interval_constants(self) -> None:
-        assert FILTER_CHANGE_INTERVAL_DIN_DAYS == 182
-        assert FILTER_CHANGE_MAX_DAYS == 365
+    def test_shop_urls(self) -> None:
         assert MELTEM_SHOP_BASE_URL == "https://shop.meltem.com"
         assert filter_shop_search_url("200335") == "https://shop.meltem.com/search?q=200335"
 
@@ -38,7 +29,7 @@ class TestReferenceConstantsAndImmutability:
         assert SERIES_ORDER == ("m_wrg_ii", "m_wrg_s")
         assert tuple(SERIES_MAINTENANCE_GUIDES) == SERIES_ORDER
 
-        guide = maintenance_guide_for_series("m_wrg_ii")
+        guide = SERIES_MAINTENANCE_GUIDES["m_wrg_ii"]
         spec = guide.filters[0]
 
         with pytest.raises(FrozenInstanceError):
@@ -50,19 +41,15 @@ class TestReferenceConstantsAndImmutability:
         with pytest.raises(TypeError):
             SERIES_MAINTENANCE_GUIDES["m_wrg_ii"] = guide  # type: ignore[index]
 
-        with pytest.raises(TypeError):
-            REFERENCE_FILTERS_BY_ARTICLE["999999"] = spec  # type: ignore[index]
-
 
 class TestProfileMapping:
     @pytest.mark.parametrize("profile", MODEL_PROFILES)
-    def test_every_model_profile_maps_to_expected_series_and_filters(self, profile: str) -> None:
+    def test_every_model_profile_maps_to_expected_series_and_guide(self, profile: str) -> None:
         expected_series: UnitSeries = "m_wrg_s" if profile.startswith("s_") else "m_wrg_ii"
 
         assert unit_series_for_profile(profile) == expected_series
-        assert filters_for_profile(profile) == filters_for_series(expected_series)
         assert maintenance_guides_for_profiles([profile]) == (
-            maintenance_guide_for_series(expected_series),
+            SERIES_MAINTENANCE_GUIDES[expected_series],
         )
 
     @pytest.mark.parametrize(
@@ -88,7 +75,7 @@ class TestProfileMapping:
 
 class TestFilterCatalogAndMaintenanceGuides:
     def test_m_wrg_ii_maintenance_guide_and_filters(self) -> None:
-        guide = maintenance_guide_for_series("m_wrg_ii")
+        guide = SERIES_MAINTENANCE_GUIDES["m_wrg_ii"]
 
         assert guide == SeriesMaintenanceGuide(
             series="m_wrg_ii",
@@ -131,10 +118,9 @@ class TestFilterCatalogAndMaintenanceGuides:
             legacy_soiling_monitor_possible=False,
             shop_url="https://shop.meltem.com/m-wrg-ii-ersatzfilter",
         )
-        assert filters_for_series("m_wrg_ii") == guide.filters
 
     def test_m_wrg_s_maintenance_guide_and_filters(self) -> None:
-        guide = maintenance_guide_for_series("m_wrg_s")
+        guide = SERIES_MAINTENANCE_GUIDES["m_wrg_s"]
 
         assert guide == SeriesMaintenanceGuide(
             series="m_wrg_s",
@@ -177,7 +163,6 @@ class TestFilterCatalogAndMaintenanceGuides:
             legacy_soiling_monitor_possible=True,
             shop_url="https://shop.meltem.com/m-wrg-ersatzfilter",
         )
-        assert filters_for_series("m_wrg_s") == guide.filters
 
     def test_all_shop_urls_use_official_meltem_shop_origin(self) -> None:
         for guide in SERIES_MAINTENANCE_GUIDES.values():
@@ -187,9 +172,11 @@ class TestFilterCatalogAndMaintenanceGuides:
                 assert spec.shop_url.startswith("https://shop.meltem.com/")
 
     def test_catalog_contains_all_six_unique_article_numbers(self) -> None:
-        all_specs = filters_for_series("m_wrg_ii") + filters_for_series("m_wrg_s")
+        all_specs = (
+            SERIES_MAINTENANCE_GUIDES["m_wrg_ii"].filters
+            + SERIES_MAINTENANCE_GUIDES["m_wrg_s"].filters
+        )
         assert len(all_specs) == 6
-        assert len(REFERENCE_FILTERS_BY_ARTICLE) == 6
         assert {spec.article_number for spec in all_specs} == {
             "200335",
             "200191",
@@ -200,103 +187,6 @@ class TestFilterCatalogAndMaintenanceGuides:
         }
         assert len({spec.note_key for spec in all_specs}) == 6
 
-    @pytest.mark.parametrize(
-        (
-            "article_number",
-            "expected_type",
-            "expected_position",
-            "expected_class",
-            "expected_standard",
-            "expected_color",
-            "expected_note_key",
-        ),
-        [
-            (
-                "200335",
-                "M-WRG-II FA",
-                "outdoor",
-                "ISO ePM1 60% (F7)",
-                True,
-                "turquoise",
-                "outdoor_standard",
-            ),
-            (
-                "200191",
-                "M-WRG-II FK",
-                "outdoor",
-                "ISO ePM2.5 55% (F7)",
-                False,
-                "turquoise",
-                "outdoor_carbon",
-            ),
-            (
-                "200267",
-                "M-WRG-II FS",
-                "extract",
-                "ISO Coarse 60% (G4)",
-                True,
-                "yellow",
-                "extract_standard",
-            ),
-            (
-                "200095",
-                "M-WRG-FS",
-                "both",
-                "ISO ePM10 65% (G4)",
-                True,
-                None,
-                "s_standard_both",
-            ),
-            (
-                "200350",
-                "M-WRG-FA",
-                "outdoor",
-                "ISO ePM1 60% (F7)",
-                False,
-                None,
-                "s_outdoor_allergy",
-            ),
-            (
-                "200106",
-                "M-WRG-FK",
-                "outdoor",
-                "ISO ePM10 60% (M6)",
-                False,
-                None,
-                "s_outdoor_carbon",
-            ),
-        ],
-    )
-    def test_filter_by_article_number_returns_exact_spec(
-        self,
-        article_number: str,
-        expected_type: str,
-        expected_position: str,
-        expected_class: str,
-        expected_standard: bool,
-        expected_color: str | None,
-        expected_note_key: str,
-    ) -> None:
-        spec = filter_by_article_number(article_number)
-
-        assert spec is not None
-        assert spec.article_number == article_number
-        assert spec.filter_type == expected_type
-        assert spec.position == expected_position
-        assert spec.filter_class == expected_class
-        assert spec.standard is expected_standard
-        assert spec.end_disc_color == expected_color
-        assert spec.note_key == expected_note_key
-
-    @pytest.mark.parametrize(
-        "article_number",
-        ["", " ", "200335 ", " 200335", "999999", "M-WRG-II FA"],
-    )
-    def test_filter_by_article_number_returns_none_for_unknown_values(
-        self, article_number: str
-    ) -> None:
-        assert filter_by_article_number(article_number) is None
-
 
 class TestMaintenanceGuidesForProfiles:
     def test_empty_profiles_returns_empty_tuple(self) -> None:
@@ -305,16 +195,16 @@ class TestMaintenanceGuidesForProfiles:
 
     def test_single_series_deduplicates_profiles(self) -> None:
         assert maintenance_guides_for_profiles(["ii_plain", "ii_f", "ii_fc", "ii_fc_voc"]) == (
-            maintenance_guide_for_series("m_wrg_ii"),
+            SERIES_MAINTENANCE_GUIDES["m_wrg_ii"],
         )
         assert maintenance_guides_for_profiles(["s_plain", "s_f", "s_fc", "s_plain"]) == (
-            maintenance_guide_for_series("m_wrg_s"),
+            SERIES_MAINTENANCE_GUIDES["m_wrg_s"],
         )
 
     def test_mixed_series_orders_m_wrg_ii_before_m_wrg_s(self) -> None:
         expected = (
-            maintenance_guide_for_series("m_wrg_ii"),
-            maintenance_guide_for_series("m_wrg_s"),
+            SERIES_MAINTENANCE_GUIDES["m_wrg_ii"],
+            SERIES_MAINTENANCE_GUIDES["m_wrg_s"],
         )
 
         assert maintenance_guides_for_profiles(["s_fc", "ii_plain"]) == expected

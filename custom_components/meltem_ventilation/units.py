@@ -37,6 +37,7 @@ __all__ = [
     "UNIT_DATA_KEYS",
     "GatewayAggregate",
     "GatewayAggregateKey",
+    "coordinator_stopping",
     "device_area_name",
     "device_display_name",
     "gateway_aggregate",
@@ -103,6 +104,17 @@ def unit_subentry(room: Mapping[str, Any], *, clear_unique_id: bool = False) -> 
     )
 
 
+def coordinator_stopping(coordinator: object) -> bool:
+    """Return whether ``coordinator`` is unloading or has stopped polling."""
+
+    # Compare with ``is True`` so mock doubles with auto-created attributes are not
+    # mistaken for shutting-down coordinators.
+    return (
+        getattr(coordinator, "is_unloading", False) is True
+        or getattr(coordinator, "polling_stopped", False) is True
+    )
+
+
 def loaded_coordinator(entry: ConfigEntry[Any] | None) -> MeltemDataUpdateCoordinator | None:
     """Return the running coordinator of a loaded config entry, else ``None``."""
 
@@ -112,12 +124,7 @@ def loaded_coordinator(entry: ConfigEntry[Any] | None) -> MeltemDataUpdateCoordi
     if runtime_data is None:
         return None
     coordinator = runtime_data.coordinator
-    # Compare with ``is True`` so mock doubles with auto-created attributes are not
-    # mistaken for shutting-down coordinators.
-    if (
-        getattr(coordinator, "is_unloading", False) is True
-        or getattr(coordinator, "polling_stopped", False) is True
-    ):
+    if coordinator_stopping(coordinator):
         return None
     return coordinator
 
