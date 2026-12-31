@@ -18,19 +18,19 @@ import type {
   HomeAssistant,
 } from "../../src/types.ts";
 
-export type CallWSImpl = (msg: Readonly<HassWebSocketMessage>) => unknown;
+type CallWSImpl = (msg: Readonly<HassWebSocketMessage>) => unknown;
 
-export type CallServiceImpl = (
+type CallServiceImpl = (
   domain: string,
   service: string,
   serviceData?: Readonly<Record<string, unknown>>,
   target?: HassServiceTarget,
 ) => unknown;
 
-export type MockCallWS = HomeAssistant["callWS"] &
+type MockCallWS = HomeAssistant["callWS"] &
   Mock<(msg: Readonly<HassWebSocketMessage>) => Promise<unknown>>;
 
-export type MockCallService = Mock<NonNullable<HomeAssistant["callService"]>>;
+type MockCallService = Mock<NonNullable<HomeAssistant["callService"]>>;
 
 export type MockSubscribeMessage = NonNullable<HassConnection["subscribeMessage"]> &
   Mock<
@@ -40,19 +40,19 @@ export type MockSubscribeMessage = NonNullable<HassConnection["subscribeMessage"
     ) => Promise<HassUnsubscribeFunc>
   >;
 
-export type MockUnsubscribe = Mock<HassUnsubscribeFunc>;
+type MockUnsubscribe = Mock<HassUnsubscribeFunc>;
 
 export interface MockHomeAssistant extends HomeAssistant {
   readonly callWS: MockCallWS;
   readonly callService?: MockCallService;
 }
 
-export interface SubHomeAssistant extends MockHomeAssistant {
+interface SubHomeAssistant extends MockHomeAssistant {
   readonly connection: HassConnection;
   readonly callService: MockCallService;
 }
 
-export interface MockConnectionHandle {
+interface MockConnectionHandle {
   connection: HassConnection;
   addEventListener: Mock<NonNullable<HassConnection["addEventListener"]>>;
   removeEventListener: Mock<NonNullable<HassConnection["removeEventListener"]>>;
@@ -150,77 +150,9 @@ export function makeMockConnection(overrides: Partial<HassConnection> = {}): Moc
   };
 }
 
-export interface MockHassOptions extends Omit<Partial<HomeAssistant>, "callWS" | "callService"> {
+interface MockHassOptions extends Omit<Partial<HomeAssistant>, "callWS" | "callService"> {
   callWS?: CallWSImpl | MockCallWS;
   callService?: CallServiceImpl | MockCallService;
-}
-
-export interface RecordedServiceCall {
-  readonly domain: string;
-  readonly service: string;
-  readonly serviceData?: Readonly<Record<string, unknown>>;
-  readonly target?: HassServiceTarget;
-}
-
-export interface CreateMockHassOptions<TPayload = unknown>
-  extends Omit<MockHassOptions, "callWS" | "callService"> {
-  /** Static payload or per-message callback returned by `callWS` (when `callWS` is omitted). */
-  payload?: TPayload | ((msg: Readonly<HassWebSocketMessage>) => TPayload | Promise<TPayload>);
-  /** Explicit `callWS` handler or mock (takes precedence over `payload`). */
-  callWS?: CallWSImpl | MockCallWS;
-  /** Optional `callService` handler (`null` omits `hass.callService`). */
-  callService?: CallServiceImpl | MockCallService | null;
-}
-
-export interface CreateMockHassResult {
-  readonly hass: MockHomeAssistant;
-  readonly callWS: MockCallWS;
-  readonly callService?: MockCallService;
-  readonly wsCalls: Array<Readonly<HassWebSocketMessage>>;
-  readonly serviceCalls: RecordedServiceCall[];
-}
-
-/**
- * Browser-safe `HomeAssistant` mock factory that records every `callWS` and
- * `callService` invocation while preserving Vitest mock spy capabilities.
- */
-export function createMockHass<TPayload = unknown>(
-  options: CreateMockHassOptions<TPayload> = {},
-): CreateMockHassResult {
-  const { payload, callWS: wsOpt, callService: svcOpt, ...rest } = options;
-  const wsCalls: Array<Readonly<HassWebSocketMessage>> = [];
-  const serviceCalls: RecordedServiceCall[] = [];
-
-  const innerWS = wsOpt
-    ? _resolveMockCallWS(wsOpt, async () => ({}))
-    : mockCallWS((msg) =>
-        typeof payload === "function"
-          ? (payload as (m: Readonly<HassWebSocketMessage>) => TPayload | Promise<TPayload>)(msg)
-          : (payload ?? {}),
-      );
-  const callWS = mockCallWS((msg) => {
-    wsCalls.push(msg);
-    return innerWS(msg);
-  });
-
-  const innerService =
-    svcOpt === null ? undefined : _resolveMockCallService(svcOpt ?? (async () => ({})));
-  const callService = innerService
-    ? mockCallService((domain, service, serviceData, target) => {
-        serviceCalls.push({ domain, service, serviceData, target });
-        return innerService(domain, service, serviceData, target);
-      })
-    : undefined;
-
-  const hass: MockHomeAssistant = {
-    language: "en",
-    states: {},
-    ...rest,
-    callWS,
-    ...(callService ? { callService } : {}),
-  };
-
-  return { hass, callWS, callService, wsCalls, serviceCalls };
 }
 
 /** Build a strongly typed `HomeAssistant` stub with optional WS/service overrides. */
@@ -349,7 +281,7 @@ export function makeSubHass<T>(initialPayload: T, options: SubHassOptions = {}):
   };
 }
 
-export interface EventCapture<T = unknown> {
+interface EventCapture<T = unknown> {
   events: T[];
   rawEvents: CustomEvent<T>[];
   /** Clear both `events` and `rawEvents` buffers together. */
@@ -449,7 +381,7 @@ export async function settle(
   await flush();
 }
 
-export interface MountableCard extends HTMLElement {
+interface MountableCard extends HTMLElement {
   setConfig(config: never): void;
   hass?: HomeAssistant | null;
 }

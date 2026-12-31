@@ -230,6 +230,16 @@ export async function mountCard<T extends BrowserCardElement>(
   }
 }
 
+/** Return an element's ShadowRoot or fail the test with a contextual assertion error. */
+export function requireShadowRoot(el: Element, context: string): ShadowRoot {
+  const root = el.shadowRoot;
+  expect(root, `${context}: shadowRoot must exist`).not.toBeNull();
+  if (!root) {
+    throw new Error(`${context}: missing shadowRoot`);
+  }
+  return root;
+}
+
 /** Assert zero horizontal overflow on an element (1px subpixel tolerance). */
 export function assertNoOverflow(el: HTMLElement, label?: string): void {
   expect(el.scrollWidth, label ? `${label} horizontal overflow` : undefined).toBeLessThanOrEqual(

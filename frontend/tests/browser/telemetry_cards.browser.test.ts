@@ -31,19 +31,12 @@ import {
   mountCard,
   parseRgba,
   type RgbColor,
+  requireShadowRoot,
   setupBrowserSuite,
   TEST_NOW_MS,
 } from "./browser_helpers.ts";
 
 setupBrowserSuite();
-
-function requireShadowRoot(host: Element, label: string): ShadowRoot {
-  const root = host.shadowRoot;
-  if (!root) {
-    throw new Error(`Expected shadowRoot on ${label}`);
-  }
-  return root;
-}
 
 function requireEl<T extends Element = HTMLElement>(
   root: ParentNode,
