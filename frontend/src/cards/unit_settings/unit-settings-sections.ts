@@ -1019,11 +1019,21 @@ function _renderExternalInputBody(
 ): TemplateResult {
   const { data, applied } = ctx;
   const enabledFields = data.external_input_settings.filter((f) => f.enabled);
+  const deviceUrl = canNavigateRoom(data.device_url, false) ? data.device_url.trim() : null;
+  if (!data.external_input_enabled || enabledFields.length === 0) {
+    return html`
+      <div class="us-block">
+        <div class="us-optin-box">
+          <span class="us-optin-text">${view.t("external_input_disabled_hint")}</span>
+          ${deviceUrl ? _renderDeviceLink(deviceUrl, view.t) : nothing}
+        </div>
+      </div>
+    `;
+  }
   const hasDisabledSome = enabledFields.length < data.external_input_settings.length;
   const allWaiting =
     view.effectiveAvailable &&
     enabledFields.every((f) => effectiveSettingValue(f, {}, applied) === null);
-  const deviceUrl = canNavigateRoom(data.device_url, false) ? data.device_url.trim() : null;
   const enabledKeys = new Set(enabledFields.map((f) => f.key));
 
   return html`

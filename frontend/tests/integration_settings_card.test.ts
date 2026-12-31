@@ -266,19 +266,20 @@ describe("MeltemIntegrationSettingsCard", () => {
     expect(detail.handled).toBe(true);
     await card.updateComplete;
 
-    // Auto-Collapse tree expands ONLY Badezimmer with its 6 subpages (no tabs, no accordions)
+    // Auto-Collapse tree expands ONLY Badezimmer with its 7 subpages (no tabs, no accordions)
     expect(root.querySelector(".ig-ws-crumb-room")?.textContent).toBe("Badezimmer");
     expect(root.querySelector(".ig-ws-detail-title")?.textContent).toBe("Tastenfeld & Intensiv");
     const subpages = Array.from(root.querySelectorAll<HTMLButtonElement>(".ig-ws-subpage-btn"));
-    expect(subpages.length).toBe(6);
+    expect(subpages.length).toBe(7);
     expect(subpages[0].classList.contains("is-active")).toBe(true);
-    expect(subpages[5].textContent).toContain("Wochenzeitprogramm");
-    expect(subpages[5].textContent).toContain("2");
+    expect(subpages[5].textContent).toContain("Externer 230-V-Eingang");
+    expect(subpages[6].textContent).toContain("Wochenzeitprogramm");
+    expect(subpages[6].textContent).toContain("2");
 
     // Click Weekly schedule subpage
-    subpages[5].click();
+    subpages[6].click();
     await card.updateComplete;
-    expect(subpages[5].classList.contains("is-active")).toBe(true);
+    expect(subpages[6].classList.contains("is-active")).toBe(true);
     expect(root.querySelector(".ig-ws-detail-title")?.textContent).toBe("Wochenzeitprogramm");
 
     // Clicking Wohnzimmer auto-collapses Badezimmer and preserves the selected subpage

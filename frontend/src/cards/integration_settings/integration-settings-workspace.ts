@@ -40,7 +40,7 @@ import {
 
 export type WorkspaceNodeId = IntegrationSettingsSectionId | "hub" | `room:${string}`;
 export type WorkspaceRoomSubpage =
-  "keypad" | "programs" | "cross_air" | "standby" | "sensors" | "schedule";
+  "keypad" | "programs" | "cross_air" | "standby" | "sensors" | "external_input" | "schedule";
 
 export const WORKSPACE_ROOM_SUBPAGES: readonly WorkspaceRoomSubpage[] = [
   "keypad",
@@ -48,6 +48,7 @@ export const WORKSPACE_ROOM_SUBPAGES: readonly WorkspaceRoomSubpage[] = [
   "cross_air",
   "standby",
   "sensors",
+  "external_input",
   "schedule",
 ];
 
@@ -92,6 +93,7 @@ const _SUBPAGE_LABEL_KEYS: Readonly<Record<WorkspaceRoomSubpage, IntegrationSett
     cross_air: "workspace_page_cross_air",
     standby: "workspace_page_standby",
     sensors: "workspace_page_sensors",
+    external_input: "workspace_page_external_input",
     schedule: "workspace_page_schedule",
   };
 
@@ -109,7 +111,7 @@ export function roomSubpagesFor(
   if (room.has_humidity_sensor) {
     pages.push("sensors");
   }
-  pages.push("schedule");
+  pages.push("external_input", "schedule");
   return pages;
 }
 

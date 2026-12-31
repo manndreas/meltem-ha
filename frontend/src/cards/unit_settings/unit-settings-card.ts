@@ -1743,11 +1743,13 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const sections = visibleSectionIds(resolvedData);
     const requestedSection = this._config.active_section;
     const activeSection: UnitSettingsSectionId | null =
-      requestedSection && sections.length > 0
-        ? sections.includes(requestedSection)
-          ? requestedSection
-          : sections[0]
-        : null;
+      requestedSection === "external_input"
+        ? "external_input"
+        : requestedSection && sections.length > 0
+          ? sections.includes(requestedSection)
+            ? requestedSection
+            : sections[0]
+          : null;
     const hasCurves = resolvedData.supports_humidity_control || resolvedData.supports_co2_control;
     const sensorsExpanded = activeSection
       ? activeSection === "sensors"
@@ -1873,7 +1875,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
           }
 
           ${
-            activeSection === null || activeSection === "standby"
+            activeSection === null
               ? renderDisabledExternalFootnote(resolvedData, (key, vars) => this._t(key, vars))
               : nothing
           }
