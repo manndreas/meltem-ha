@@ -7,6 +7,9 @@
 [![Local Polling](https://img.shields.io/badge/IoT%20Class-Local%20Polling-2EA44F.svg)](https://www.home-assistant.io/blog/2016/02/12/classifying-the-internet-of-things/#local-polling)
 [![License](https://img.shields.io/github/license/manndreas/meltem-ha)](https://github.com/manndreas/meltem-ha/blob/main/LICENSE)
 
+> [!CAUTION]
+> **Unofficial integration — use at your own risk.** This project is not affiliated with or endorsed by Meltem and comes with no warranty. The authors are not liable for damage to Meltem devices, gateways, Home Assistant hosts, or other connected equipment.
+
 Meltem Modbus (`meltem_ventilation`) is an unofficial Home Assistant integration for decentralized Meltem `M-WRG-S` and `M-WRG-II` ventilation units connected through the Meltem `M-WRG-GW` gateway.
 
 It communicates 100% locally over USB serial, raw RTU over TCP, or experimental Modbus TCP (MBAP) with no cloud dependency — including Day-1 empty-gateway setup and local RF unit pairing/unbinding without the Meltem app. A rate-limited coordinator serializes gateway access to avoid overloading the gateway's internal radio bus, exposes native-`m³/h` airflow, sensor-curve, and persistent device-setting controls, calculates psychrometric, building-physics, and heat-recovery values locally, and registers an optional bilingual (EN / DE) sidebar dashboard without requiring third-party frontend packages.
@@ -193,8 +196,5 @@ Readings populate progressively after startup through the rate-limited scheduler
 ## Contributing, License, and Disclaimer
 
 Bug reports, hardware observations, and pull requests are welcome. See [Contributing](./CONTRIBUTING.md), [Support](./SUPPORT.md) (include Home Assistant logs, a redacted diagnostics download, and your unit/gateway setup), [Security Policy](./SECURITY.md), and the [Changelog](./CHANGELOG.md).
-
-> [!CAUTION]
-> **Unofficial integration — use at your own risk.** This project is not affiliated with or endorsed by Meltem and comes with no warranty. The authors are not liable for damage to Meltem devices, gateways, Home Assistant hosts, or other connected equipment.
 
 Meltem Modbus is free open-source software released under the [MIT License](./LICENSE). Optional development support: [GitHub Sponsors](https://github.com/sponsors/manndreas) · [Ko-fi](https://ko-fi.com/manndreas).
