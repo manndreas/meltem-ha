@@ -876,4 +876,259 @@ describe("MeltemClimateChartCard house, multi-room & humidity views", () => {
     expect(el.shadowRoot?.querySelectorAll(".mc-temp-mode .mv-seg-btn")).toHaveLength(2);
     el.remove();
   });
+
+  it("handles balanced house cross-ventilation, instant Total/Rooms toggle with 0 extra WS calls, dynamic config refetch, stacked status lanes, DIN imperial tooltip + collision separation, and exact 365d stats", async () => {
+    const nowMs = Date.parse("2026-12-22T20:00:00Z");
+    const t0 = nowMs - 6 * 3_600_000;
+    const t1 = nowMs - 4 * 3_600_000;
+    const t2 = nowMs - 1_000; // right near window end to test right-edge clamping
+    const wsCalls: Array<Record<string, unknown>> = [];
+
+    const houseMeta = makeHouseClimateHistoryMeta({
+      din_moisture_protection_m3h: 48,
+      din_nominal_m3h: 52, // close to FL -> tests vertical collision avoidance
+      entities: {
+        supply_air_flow: "sensor.gw_supply",
+        extract_air_flow: "sensor.gw_extract",
+      },
+      live: {
+        supply_air_flow: 60,
+        extract_air_flow: 60,
+      },
+      status_entities: {
+        intensive: ["binary_sensor.living_intensive"],
+        frost_protection_active: ["binary_sensor.living_frost"],
+      },
+      compare_units: [
+        makeClimateCompareUnit({
+          key: "slave_2",
+          name: "Living",
+          entities: {
+            supply_air_flow: "sensor.living_sup",
+            extract_air_flow: "sensor.living_ext",
+          },
+          live: { supply_air_flow: 60, extract_air_flow: 0 },
+        }),
+        makeClimateCompareUnit({
+          key: "slave_3",
+          name: "Bath",
+          entities: {
+            supply_air_flow: "sensor.bath_sup",
+            extract_air_flow: "sensor.bath_ext",
+          },
+          live: { supply_air_flow: 0, extract_air_flow: 60 },
+        }),
+      ],
+    });
+
+    const el = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { scope: "house", default_metric: "airflow", default_range: "24h", language: "en" },
+      makeMockHass({
+        states: {
+          "sensor.gw_supply": { state: "35", attributes: { unit_of_measurement: "ft³/min" } },
+          "sensor.gw_extract": { state: "35", attributes: { unit_of_measurement: "ft³/min" } },
+          "sensor.living_sup": { state: "35", attributes: { unit_of_measurement: "ft³/min" } },
+          "sensor.living_ext": { state: "0", attributes: { unit_of_measurement: "ft³/min" } },
+          "sensor.bath_sup": { state: "0", attributes: { unit_of_measurement: "ft³/min" } },
+          "sensor.bath_ext": { state: "35", attributes: { unit_of_measurement: "ft³/min" } },
+        },
+        callWS: async (msg) => {
+          wsCalls.push(msg as Record<string, unknown>);
+          if (msg.type === "meltem_ventilation/climate_history_meta") return houseMeta;
+          if (msg.type === "history/history_during_period") {
+            // Balanced house cross-ventilation: gateway total is 35/35 while Living is 35/0 and Bath is 0/35.
+            // Also inject > 220 dense points to verify pre-downsampling cross-vent detection.
+            const denseSup: Array<{ s: string; lu: number }> = [];
+            const denseExt: Array<{ s: string; lu: number }> = [];
+            for (let i = 0; i < 240; i += 1) {
+              const ts = (t0 + i * 60_000) / 1000;
+              denseSup.push({ s: i >= 120 ? "35" : "20", lu: ts });
+              denseExt.push({ s: i >= 120 ? "0" : "20", lu: ts });
+            }
+            return {
+              "sensor.gw_supply": [
+                { s: "40", lu: t0 / 1000 },
+                { s: "35", lu: t1 / 1000 },
+              ],
+              "sensor.gw_extract": [
+                { s: "40", lu: t0 / 1000 },
+                { s: "35", lu: t1 / 1000 },
+              ],
+              "sensor.living_sup": denseSup,
+              "sensor.living_ext": denseExt,
+              "sensor.bath_sup": [
+                { s: "20", lu: t0 / 1000 },
+                { s: "0", lu: t1 / 1000 },
+              ],
+              "sensor.bath_ext": [
+                { s: "20", lu: t0 / 1000 },
+                { s: "35", lu: t1 / 1000 },
+              ],
+              "binary_sensor.living_intensive": [
+                { s: "off", lu: t0 / 1000 },
+                { s: "on", lu: t1 / 1000 },
+              ],
+              "binary_sensor.living_frost": [
+                { s: "off", lu: t0 / 1000 },
+                { s: "on", lu: t2 / 1000 },
+              ],
+            };
+          }
+          if (msg.type === "recorder/statistics_during_period") {
+            const out: Record<string, unknown[]> = {};
+            for (const id of (msg.statistic_ids as string[]) ?? []) {
+              out[id] = Array.from({ length: 365 }, (_, day) => ({
+                start: nowMs - (365 - day) * 86_400_000,
+                mean: 30 + (day % 10),
+                min: 20,
+                max: 50,
+              }));
+            }
+            return out;
+          }
+          return {};
+        },
+      }),
+      { clientWidth: 760 },
+    );
+
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mc-plot-svg")).not.toBeNull();
+    });
+
+    // 1. Balanced house cross-ventilation detected alongside intensive + frost in 3 distinct stacked y-lanes!
+    const bands = queryAll<SVGRectElement>(el.shadowRoot, ".mc-status-band");
+    expect(bands).toHaveLength(3);
+    const bandYs = new Set(bands.map((b) => b.getAttribute("y")));
+    expect(bandYs.size).toBe(3);
+    // Right-edge clamping: every status band stays within [0, 400].
+    for (const band of bands) {
+      const x = Number(band.getAttribute("x"));
+      const w = Number(band.getAttribute("width"));
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x + w).toBeLessThanOrEqual(400.01);
+    }
+
+    // 2. DIN legend tooltips use imperial ft³/min (NO hardcoded m³/h!).
+    const dinLegendTitles = queryAll<HTMLElement>(el.shadowRoot, ".mc-legend .mc-leg-item[title]")
+      .map((item) => item.getAttribute("title") ?? "")
+      .filter((t) => t.includes("DIN 1946-6"));
+    expect(dinLegendTitles).toHaveLength(2);
+    for (const title of dinLegendTitles) {
+      expect(title).toContain("ft³/min");
+      expect(title).not.toContain("m³/h");
+    }
+
+    // 3. Close DIN FL & NL badges are separated vertically (>= 14%) and clamped within 8%..84%.
+    const dinBadges = queryAll<HTMLElement>(el.shadowRoot, ".mc-din-badge");
+    expect(dinBadges).toHaveLength(2);
+    const badgeTops = dinBadges.map((b) => Number.parseFloat(b.style.top)).sort((a, b) => a - b);
+    expect(badgeTops[0]).toBeGreaterThanOrEqual(8);
+    expect(badgeTops[1]).toBeLessThanOrEqual(84);
+    expect(badgeTops[1] - badgeTops[0]).toBeGreaterThanOrEqual(13.9);
+
+    // 4. Switching Total -> Rooms is instant with ZERO extra history WS fetch, and Bath shows 35 ft³/min (max of 0/35)!
+    const historyCallsBefore = wsCalls.filter(
+      (c) => c.type === "history/history_during_period",
+    ).length;
+    const modeBtns = queryAll<HTMLButtonElement>(el.shadowRoot, ".mc-airflow-mode .mv-seg-btn");
+    modeBtns[1].click();
+    await el.updateComplete;
+    const historyCallsAfter = wsCalls.filter(
+      (c) => c.type === "history/history_during_period",
+    ).length;
+    expect(historyCallsAfter).toBe(historyCallsBefore);
+    const roomsLegend = el.shadowRoot?.querySelector(".mc-legend")?.textContent ?? "";
+    expect(roomsLegend).toContain("Living");
+    expect(roomsLegend).toContain("Bath");
+    expect(roomsLegend).toContain("35\u00a0ft³/min");
+
+    // 5. Dynamic setConfig({ default_house_airflow_mode: "total" }) switches back cleanly and triggers refetch when unit differs.
+    el.setConfig({
+      scope: "house",
+      default_metric: "airflow",
+      default_range: "24h",
+      default_house_airflow_mode: "total",
+      language: "en",
+    });
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelectorAll(".mc-din-badge")).toHaveLength(2);
+
+    // When room sensors use a different display unit (L/s) than gateway total (ft³/min),
+    // dynamic setConfig({ default_house_airflow_mode: "rooms" }) triggers a fresh WS fetch!
+    el.hass = makeMockHass({
+      states: {
+        "sensor.gw_supply": { state: "35", attributes: { unit_of_measurement: "ft³/min" } },
+        "sensor.gw_extract": { state: "35", attributes: { unit_of_measurement: "ft³/min" } },
+        "sensor.living_sup": { state: "16.7", attributes: { unit_of_measurement: "L/s" } },
+        "sensor.living_ext": { state: "0", attributes: { unit_of_measurement: "L/s" } },
+        "sensor.bath_sup": { state: "0", attributes: { unit_of_measurement: "L/s" } },
+        "sensor.bath_ext": { state: "16.7", attributes: { unit_of_measurement: "L/s" } },
+      },
+      callWS: async (msg) => {
+        wsCalls.push(msg as Record<string, unknown>);
+        if (msg.type === "meltem_ventilation/climate_history_meta") return houseMeta;
+        if (msg.type === "recorder/statistics_during_period") {
+          const out: Record<string, unknown[]> = {};
+          for (const id of (msg.statistic_ids as string[]) ?? []) {
+            out[id] = Array.from({ length: 365 }, (_, day) => ({
+              start: nowMs - (365 - day) * 86_400_000,
+              mean: 30 + (day % 10),
+              min: 20,
+              max: 50,
+            }));
+          }
+          return out;
+        }
+        return {
+          "sensor.gw_supply": [{ s: "35", lu: t1 / 1000 }],
+          "sensor.gw_extract": [{ s: "35", lu: t1 / 1000 }],
+          "sensor.living_sup": [{ s: "16.7", lu: t1 / 1000 }],
+          "sensor.living_ext": [{ s: "0", lu: t1 / 1000 }],
+          "sensor.bath_sup": [{ s: "0", lu: t1 / 1000 }],
+          "sensor.bath_ext": [{ s: "16.7", lu: t1 / 1000 }],
+        };
+      },
+    });
+    const callsBeforeDynamicCfg = wsCalls.filter(
+      (c) => c.type === "history/history_during_period",
+    ).length;
+    el.setConfig({
+      scope: "house",
+      default_metric: "airflow",
+      default_range: "24h",
+      default_house_airflow_mode: "rooms",
+      language: "en",
+    });
+    await vi.waitFor(() => {
+      expect(
+        wsCalls.filter((c) => c.type === "history/history_during_period").length,
+      ).toBeGreaterThan(callsBeforeDynamicCfg);
+      expect(el.shadowRoot?.querySelector(".mc-y-unit")?.textContent?.trim()).toBe("L/s");
+    });
+
+    // 6. Switching to 1y (365d) keeps all 365 exact daily statistics points without downsampling!
+    const rangeBtns = queryAll<HTMLButtonElement>(el.shadowRoot, ".mc-ranges .mv-seg-btn");
+    rangeBtns[4].click();
+    await vi.waitFor(() => {
+      expect(
+        wsCalls.some((c) => c.type === "recorder/statistics_during_period" && c.period === "day"),
+      ).toBe(true);
+    });
+    // Switch back to Total to check exact 365 daily points preserved in seriesMap.
+    el.setConfig({
+      scope: "house",
+      default_metric: "airflow",
+      default_range: "365d",
+      default_house_airflow_mode: "total",
+      language: "en",
+    });
+    await vi.waitFor(() => {
+      const seriesCtrl = (el as unknown as { _series: { seriesMap: Record<string, unknown[]> } })
+        ._series;
+      expect(seriesCtrl.seriesMap.supply_air_flow).toHaveLength(365);
+    });
+    el.remove();
+  });
 });

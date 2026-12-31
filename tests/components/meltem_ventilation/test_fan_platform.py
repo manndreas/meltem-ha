@@ -485,6 +485,21 @@ class TestTurnOn:
         await fan.async_turn_on()
         _assert_written(coordinator, DIRECTION_SUPPLY, 40)
 
+    async def test_optimistic_preset_intensive_keeps_pre_intensive_speed(self) -> None:
+        coordinator = _coordinator((35, 35), level_source=LEVEL_SOURCE_TARGET)
+        fan = _fan(coordinator)
+        _dispatch_update(fan)
+
+        coordinator.optimistic_preset_mode.return_value = "intensive"
+        coordinator.effective_levels.return_value = (80, 80)
+        _dispatch_update(fan)
+
+        coordinator.optimistic_preset_mode.return_value = None
+        coordinator.effective_levels.return_value = (0, 0)
+        _dispatch_update(fan)
+        await fan.async_turn_on()
+        _assert_written(coordinator, DIRECTION_SUPPLY, 35)
+
     async def test_live_update_during_restore_is_not_overwritten_by_stale_extra_data(
         self,
     ) -> None:

@@ -775,7 +775,17 @@ describe("<meltem-house-control-card> whole-house actions", () => {
     supplySlider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 55 } }));
     extractSlider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 30 } }));
     await card.updateComplete;
-    expect(requireEl(card, ".mv-custom-headline").textContent?.trim()).toBe("55↑/30↓m³/h");
+    const customHeadline = requireEl(card, ".mv-custom-headline");
+    expect(customHeadline.querySelector(".mv-sr-only")?.textContent?.trim()).toBe(
+      "Supply 55 m³/h, Extract 30 m³/h",
+    );
+    const splitVisual = customHeadline.querySelector<HTMLElement>("bdi.mv-custom-split-nums");
+    expect(splitVisual?.getAttribute("dir")).toBe("ltr");
+    expect(splitVisual?.getAttribute("aria-hidden")).toBe("true");
+    expect(splitVisual?.textContent?.trim()).toBe("55↑/30↓");
+    expect(customHeadline.querySelector(".mv-custom-hero-unit")?.getAttribute("aria-hidden")).toBe(
+      "true",
+    );
     const warnLive = requireEl(card, '.mv-custom-warn-live[role="alert"]');
     expect(warnLive.classList.contains("is-empty")).toBe(false);
     expect(warnLive.textContent).toContain("+25 m³/h");
@@ -1378,5 +1388,33 @@ describe("<meltem-house-control-card> whole-house actions", () => {
     expect(trigger.textContent).toContain("Mode");
     expect(trigger.classList.contains("is-active")).toBe(false);
     expect(trigger.classList.contains("is-partial")).toBe(false);
+
+    // Disjoint capability subsets simultaneously "all" (sensor unit on Auto + plain unit on Interval)
+    // must never check two menuitemradio entries at once.
+    push(
+      makeHouseWithUnits([
+        makeHouseUnit({
+          key: "slave_2",
+          name: "Living",
+          operation_mode: "automatic",
+          default_sensor_mode: "automatic",
+          operation_mode_options: ["inactive", "automatic"],
+        }),
+        makeHouseUnit({
+          key: "slave_3",
+          name: "Hall",
+          operation_mode: "interval",
+          default_sensor_mode: null,
+          operation_mode_options: ["inactive", "interval"],
+        }),
+      ]),
+    );
+    await card.updateComplete;
+    trigger.click();
+    await card.updateComplete;
+    const checkedRadios = card.shadowRoot?.querySelectorAll(
+      '.mv-house-mode-menu .mv-menu-item[role="menuitemradio"][aria-checked="true"]',
+    );
+    expect(checkedRadios?.length ?? 0).toBe(0);
   });
 });

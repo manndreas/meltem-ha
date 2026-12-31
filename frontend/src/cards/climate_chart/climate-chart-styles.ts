@@ -870,38 +870,41 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-swatch-status.is-intensive {
-    background: var(--mv-intensive-color, #ef6c00);
+    background: var(--mv-intensive-accent, #ef6c00);
   }
 
   .mc-swatch-status.is-frost {
-    background: var(--mv-supply-color, #0288d1);
+    background: var(--mv-supply-accent, #0288d1);
   }
 
   .mc-swatch-status.is-cross-vent {
-    background: var(--mv-outdoor-color, #26a69a);
+    background: var(--mv-outdoor-accent, #26a69a);
   }
 
   .mc-din-badge {
     position: absolute;
-    right: 6px;
+    inset-inline-end: 6px;
     transform: translateY(-50%);
     padding: 1px 5px;
     border-radius: 4px;
-    font-size: 10px;
-    font-weight: 700;
-    line-height: 1.3;
+    background: color-mix(in srgb, var(--card-background-color, #fff) 92%, transparent);
+    border: 1px solid var(--mv-warn-accent);
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    line-height: 1.15;
+    color: var(--primary-text-color, #212121);
     font-variant-numeric: tabular-nums;
-    background: color-mix(in srgb, var(--mv-surface-card, #1c1c1c) 88%, transparent);
-    pointer-events: none;
     white-space: nowrap;
+    pointer-events: none;
+    z-index: 2;
   }
 
   .mc-din-badge.is-fl {
-    color: var(--mv-warn-accent, #f59e0b);
+    border-color: var(--mv-warn-accent);
   }
 
   .mc-din-badge.is-nl {
-    color: var(--mv-recovery-accent, #10b981);
+    border-color: var(--mv-recovery-accent);
   }
 
   .mc-empty-plot {
@@ -1114,6 +1117,8 @@ export const CLIMATE_CHART_STYLES = css`
     .mc-tooltip,
     .mc-midnight-lbl,
     .mc-threshold-badge,
+    .mc-din-badge,
+    .mc-swatch-status,
     .mc-empty-plot {
       border: 1px solid CanvasText;
     }

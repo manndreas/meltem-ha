@@ -848,17 +848,13 @@ def optional_room_value[T](
 def unit_sensor_mode_target(
     room: RoomConfig,
     room_entities: Mapping[str, str],
-) -> tuple[str | None, str | None]:
-    """Return ``(operation_mode_entity_id, default_sensor_mode)`` for sensor-capable units."""
+) -> str | None:
+    """Return the default sensor-control mode for sensor-capable units with an enabled select."""
 
     options = sensor_control_options(room)
-    if not options:
-        return None, None
-    entity_id = room_entities.get("operation_mode")
-    if not entity_id:
-        return None, None
-    default_mode = OPERATION_MODE_AUTOMATIC if OPERATION_MODE_AUTOMATIC in options else options[0]
-    return entity_id, default_mode
+    if not options or not room_entities.get("operation_mode"):
+        return None
+    return OPERATION_MODE_AUTOMATIC if OPERATION_MODE_AUTOMATIC in options else options[0]
 
 
 def unit_live_flows(

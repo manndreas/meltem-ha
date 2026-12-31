@@ -242,7 +242,7 @@
       },
       "building_physics": {
         "title": "Building physics & ventilation concept",
-        "description": "Configure dwelling-level DIN 1946-6 ventilation targets or per-room volume and cold-surface temperature sensors. Changes apply immediately without restarting the Modbus connection.",
+        "description": "Configure dwelling-level DIN 1946-6 ventilation targets, an optional external outdoor temperature sensor, or per-room volumes and cold-surface temperature sensors. Changes apply immediately without restarting the Modbus connection.",
         "menu_options": {
           "dwelling_concept": "Dwelling ventilation concept (DIN 1946-6)",
           "room_physics": "Room volumes & external temperature sensors"

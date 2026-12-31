@@ -17,6 +17,7 @@
 import { html, nothing, type PropertyValues, type TemplateResult } from "lit";
 
 import { EscapeController } from "../../controllers/escape.ts";
+import { OutsidePointerController } from "../../controllers/outside_pointer.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import {
@@ -62,6 +63,7 @@ import {
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
 import { cardMeta } from "../meta.ts";
+import { PopoutPositionController } from "../popout_position.ts";
 import {
   canNavigateRoom,
   dispatchMoreInfo,
@@ -133,10 +135,11 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
 
   private readonly _uid = `dc${++_hubInstanceCounter}`;
   private readonly _escape: EscapeController;
+  private readonly _outsidePointer: OutsidePointerController;
+  private readonly _popoutPosition: PopoutPositionController;
   private _opGen = 0;
   private _alignCancelled = false;
   private _siblingReadyWindow: Window | null = null;
-  private _outsidePointerDoc: Document | null = null;
 
   declare private _selectedUnitKey: string | null;
   declare private _hasSiblingListener: boolean;
@@ -172,38 +175,26 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     this._actionError = null;
     this._statusAnnouncement = "";
     this._escape = new EscapeController(this);
-  }
-
-  private readonly _onOutsidePointerDown = (ev: PointerEvent): void => {
-    if (!this._alignOpen || this._alignRunning) return;
-    const path = typeof ev.composedPath === "function" ? ev.composedPath() : [];
-    const anchor = this.shadowRoot?.querySelector('.dc-align-anchor[data-menu="align"]');
-    if (anchor && path.includes(anchor)) return;
-    this._closeAlignPanel(false);
-  };
-
-  private _attachOutsidePointerListener(): void {
-    const doc = this.ownerDocument ?? (typeof document !== "undefined" ? document : null);
-    if (!doc || this._outsidePointerDoc === doc) return;
-    this._detachOutsidePointerListener();
-    doc.addEventListener("pointerdown", this._onOutsidePointerDown);
-    this._outsidePointerDoc = doc;
-  }
-
-  private _detachOutsidePointerListener(): void {
-    const doc = this._outsidePointerDoc;
-    if (!doc) return;
-    this._outsidePointerDoc = null;
-    doc.removeEventListener("pointerdown", this._onOutsidePointerDown);
+    this._outsidePointer = new OutsidePointerController(this);
+    this._popoutPosition = new PopoutPositionController(this);
   }
 
   protected override updated(changed: PropertyValues): void {
     super.updated(changed);
-    if (this._alignOpen && !this._alignRunning) {
-      this._attachOutsidePointerListener();
-    } else {
-      this._detachOutsidePointerListener();
-    }
+    this._outsidePointer.sync(
+      this._alignOpen && !this._alignRunning,
+      () => this._closeAlignPanel(false),
+      (path) => {
+        const anchor = this.shadowRoot?.querySelector('.dc-align-anchor[data-menu="align"]');
+        return Boolean(anchor && path.includes(anchor));
+      },
+    );
+    this._popoutPosition.sync(this._alignOpen, () => [
+      {
+        panel: this.shadowRoot?.querySelector<HTMLElement>(".dc-align-panel"),
+        preferredPlacement: "below",
+      },
+    ]);
   }
 
   private readonly _onSiblingReady = (): void => {
@@ -230,10 +221,13 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       this._onSiblingReady,
     );
     this._siblingReadyWindow = null;
-    this._detachOutsidePointerListener();
     this._opGen += 1;
     this._alignCancelled = true;
     this._alignRunning = false;
+    this._alignOpen = false;
+    this._pendingSwitch = null;
+    this._outsidePointer.stop();
+    this._popoutPosition.stop();
     this._escape.stop();
     super.disconnectedCallback();
   }
@@ -288,7 +282,10 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       this._pendingSwitch = null;
     }
 
-    if (!payload.can_manage || (!this._alignRunning && payload.gateway_connected === false)) {
+    if (
+      !payload.can_manage ||
+      (!this._alignRunning && (payload.gateway_connected === false || payload.units.length < 2))
+    ) {
       this._alignOpen = false;
     }
 

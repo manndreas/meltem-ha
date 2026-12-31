@@ -8,7 +8,7 @@ import type { ReactiveController } from "lit";
 
 import { IntervalController, type IntervalHost } from "../../controllers/interval.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
-import { ownSet } from "../../shared/format.ts";
+import { ownGet, ownSet } from "../../shared/format.ts";
 import type {
   ClimateHistoryMetaPayload,
   HassWebSocketMessage,
@@ -23,6 +23,7 @@ import {
   type HouseAirflowMode,
   type HumidityChartMode,
   historyFetchSourcesForMetric,
+  houseAirflowRoomUnits,
   isRecorderUnavailableError,
   isStatisticsRange,
   MAX_DOWNSAMPLE_BUCKETS,
@@ -97,7 +98,6 @@ function _buildSeriesKey(
   unitKey: string,
   metric: MeltemChartMetric,
   humidityMode: HumidityChartMode,
-  houseAirflowMode: HouseAirflowMode,
   range: MeltemChartRange,
   activeSources: readonly HistoryFetchSource[],
   statusEntityIds: readonly string[],
@@ -108,7 +108,6 @@ function _buildSeriesKey(
     unitKey,
     metric,
     humidityMode,
-    houseAirflowMode,
     range,
     activeSources.map((src) => [src.key, src.entityId]),
     statusEntityIds,
@@ -117,6 +116,7 @@ function _buildSeriesKey(
 }
 
 function _prepareSeriesRequest(
+  meta: ClimateHistoryMetaPayload,
   reqMetric: MeltemChartMetric,
   reqRange: MeltemChartRange,
   startMs: number,
@@ -149,12 +149,7 @@ function _prepareSeriesRequest(
       parse: (res) => {
         const nextMap: Record<string, ChartPoint[]> = {};
         for (const { key, entityId } of activeSources) {
-          const parsed = parseStatisticsSeries(res, entityId, gapMs);
-          ownSet(
-            nextMap,
-            key,
-            reqRange === "365d" ? downsampleSeries(parsed, MAX_DOWNSAMPLE_BUCKETS) : parsed,
-          );
+          ownSet(nextMap, key, parseStatisticsSeries(res, entityId, gapMs));
         }
         return { map: nextMap, statusBands: [] };
       },
@@ -180,12 +175,11 @@ function _prepareSeriesRequest(
     },
     parse: (res) => {
       const nextMap: Record<string, ChartPoint[]> = {};
+      const rawMap: Record<string, ChartPoint[]> = {};
       for (const { key, entityId } of activeSources) {
-        ownSet(
-          nextMap,
-          key,
-          downsampleSeries(parseHistorySeries(res, entityId, startMs), MAX_DOWNSAMPLE_BUCKETS),
-        );
+        const raw = parseHistorySeries(res, entityId, startMs);
+        ownSet(rawMap, key, raw);
+        ownSet(nextMap, key, downsampleSeries(raw, MAX_DOWNSAMPLE_BUCKETS));
       }
       const statusBands: StatusBandInterval[] = [];
       if (reqMetric === "airflow") {
@@ -195,15 +189,31 @@ function _prepareSeriesRequest(
         const frostRaw = frostIds.flatMap((eid) =>
           parseBinaryOnIntervals(res, eid, startMs, endMs),
         );
-        statusBands.push(
-          ...mergeStatusIntervals("intensive", intRaw),
-          ...mergeStatusIntervals("frost", frostRaw),
+        const crossRaw: Array<{ readonly startMs: number; readonly endMs: number }> = [
           ...deriveCrossVentIntervals(
-            nextMap.supply_air_flow,
-            nextMap.extract_air_flow,
+            ownGet(rawMap, "supply_air_flow"),
+            ownGet(rawMap, "extract_air_flow"),
             startMs,
             endMs,
           ),
+        ];
+        if (meta.scope === "house") {
+          for (const unit of houseAirflowRoomUnits(meta)) {
+            if (!unit.entities.supply_air_flow || !unit.entities.extract_air_flow) continue;
+            crossRaw.push(
+              ...deriveCrossVentIntervals(
+                ownGet(rawMap, `room_supply_${unit.key}`),
+                ownGet(rawMap, `room_extract_${unit.key}`),
+                startMs,
+                endMs,
+              ),
+            );
+          }
+        }
+        statusBands.push(
+          ...mergeStatusIntervals("intensive", intRaw),
+          ...mergeStatusIntervals("frost", frostRaw),
+          ...mergeStatusIntervals("cross_vent", crossRaw),
         );
       }
       return { map: nextMap, statusBands };
@@ -317,6 +327,7 @@ export class ChartSeriesController implements ReactiveController {
     meta: ClimateHistoryMetaPayload,
     hass: HomeAssistant,
     humidityMode: HumidityChartMode,
+    houseAirflowMode: HouseAirflowMode,
   ): DisplayUnitInfo {
     const displayUnit = resolveMetricDisplayUnit(
       metric,
@@ -324,9 +335,10 @@ export class ChartSeriesController implements ReactiveController {
       hass.states,
       humidityMode,
       hass.config?.unit_system?.temperature,
+      houseAirflowMode,
     );
     const statUnits = isStatisticsRange(range)
-      ? statisticsUnitsForMetric(metric, meta, hass.states, humidityMode)
+      ? statisticsUnitsForMetric(metric, meta, hass.states, humidityMode, houseAirflowMode)
       : undefined;
     return {
       statUnits,
@@ -429,8 +441,16 @@ export class ChartSeriesController implements ReactiveController {
     const metric = this._cb.getMetric();
     const range = this._cb.getRange();
     const effHum = this._cb.getEffectiveHumidityMode(meta);
-    const unitContext = `${metric}|${effHum}|${range}`;
-    const { signature } = this._resolveDisplayUnitInfo(metric, range, meta, hass, effHum);
+    const effAirflow: HouseAirflowMode = this._cb.getEffectiveHouseAirflowMode?.(meta) ?? "total";
+    const unitContext = `${metric}|${effHum}|${effAirflow}|${range}`;
+    const { signature } = this._resolveDisplayUnitInfo(
+      metric,
+      range,
+      meta,
+      hass,
+      effHum,
+      effAirflow,
+    );
     const unitChanged =
       this._lastDisplayUnitContext === unitContext && signature !== this._lastDisplayUnitSig;
     this._lastDisplayUnitContext = unitContext;
@@ -473,8 +493,9 @@ export class ChartSeriesController implements ReactiveController {
       meta,
       hass,
       reqHumidityMode,
+      reqHouseAirflowMode,
     );
-    this._lastDisplayUnitContext = `${reqMetric}|${reqHumidityMode}|${reqRange}`;
+    this._lastDisplayUnitContext = `${reqMetric}|${reqHumidityMode}|${reqHouseAirflowMode}|${reqRange}`;
     this._lastDisplayUnitSig = signature;
 
     const seriesKey = _buildSeriesKey(
@@ -482,7 +503,6 @@ export class ChartSeriesController implements ReactiveController {
       unitKey,
       reqMetric,
       reqHumidityMode,
-      reqHouseAirflowMode,
       reqRange,
       activeSources,
       statusEntityIds,
@@ -491,6 +511,7 @@ export class ChartSeriesController implements ReactiveController {
 
     if (activeSources.length === 0) {
       if (!force && seriesKey === this._fetchedSeriesKey && !this.loadingSeries) {
+        this._seriesHouseAirflowMode = reqHouseAirflowMode;
         return;
       }
       const endMs = this._resolvedNowMs();
@@ -515,6 +536,7 @@ export class ChartSeriesController implements ReactiveController {
     }
 
     if (!force && seriesKey === this._fetchedSeriesKey) {
+      this._seriesHouseAirflowMode = reqHouseAirflowMode;
       if (this._inFlightSeriesKey === seriesKey) {
         return;
       }
@@ -547,6 +569,7 @@ export class ChartSeriesController implements ReactiveController {
     this._host.requestUpdate();
 
     const prepared = _prepareSeriesRequest(
+      meta,
       reqMetric,
       reqRange,
       startMs,

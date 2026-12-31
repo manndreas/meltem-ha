@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Final
 
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import UnitOfTemperature
-from homeassistant.core import CALLBACK_TYPE, Event, callback
+from homeassistant.core import CALLBACK_TYPE, Event, State, callback
 from homeassistant.helpers.event import EventStateChangedData
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import TemperatureConverter
@@ -120,11 +120,26 @@ def room_surface_temperature(
     return _read_external_temperature_c(coordinator, entity_id)
 
 
+def _is_valid_external_temperature_state(state: State) -> bool:
+    """Return False when a live HA state explicitly describes a non-temperature entity."""
+    raw_unit = state.attributes.get("unit_of_measurement")
+    if raw_unit is not None:
+        return isinstance(raw_unit, str) and raw_unit in TemperatureConverter.VALID_UNITS
+    device_class = state.attributes.get("device_class")
+    return device_class is None or device_class == SensorDeviceClass.TEMPERATURE
+
+
 def external_outdoor_temperature_entity(
     coordinator: MeltemDataUpdateCoordinator,
 ) -> str | None:
     """Return the optional configured external outdoor temperature sensor entity ID."""
-    return coordinator.ventilation_concept_config().outdoor_temperature_entity
+    entity_id = coordinator.ventilation_concept_config().outdoor_temperature_entity
+    if entity_id is None:
+        return None
+    state = coordinator.hass.states.get(entity_id)
+    if state is not None and not _is_valid_external_temperature_state(state):
+        return None
+    return entity_id
 
 
 def external_outdoor_temperature(
@@ -276,20 +291,22 @@ def refresh_building_physics_options(coordinator: MeltemDataUpdateCoordinator) -
             ):
                 return
             entity_id = event.data["entity_id"]
-            coordinator._notify_building_physics_listeners()
+            if entity_id in frozen_rooms_by_entity:
+                coordinator._notify_building_physics_listeners()
             if outdoor_entity is not None and entity_id == outdoor_entity:
                 async_notify_frontend_update(
                     coordinator.hass,
                     entry_id=coordinator._entry_id,
                     topic=FRONTEND_TOPIC_ALL,
                 )
-            for affected_room_key in frozen_rooms_by_entity.get(entity_id, ()):
-                async_notify_frontend_update(
-                    coordinator.hass,
-                    entry_id=coordinator._entry_id,
-                    room_key=affected_room_key,
-                    topic=FRONTEND_TOPIC_ROOM,
-                )
+            else:
+                for affected_room_key in frozen_rooms_by_entity.get(entity_id, ()):
+                    async_notify_frontend_update(
+                        coordinator.hass,
+                        entry_id=coordinator._entry_id,
+                        room_key=affected_room_key,
+                        topic=FRONTEND_TOPIC_ROOM,
+                    )
 
         coordinator._unsub_surface_sensors = async_track_state_change_event(
             coordinator.hass,

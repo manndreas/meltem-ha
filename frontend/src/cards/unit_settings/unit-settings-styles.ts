@@ -1133,6 +1133,15 @@ export const UNIT_SETTINGS_STYLES = css`
       background: var(--mv-surface-card);
       box-shadow: var(--mv-shadow-popover);
     }
+
+    .us-copy-panel[data-popout-shifted] {
+      translate: var(--mv-popout-shift-x, 0px) 0;
+    }
+
+    .us-copy-panel[data-popout-placement="above"] {
+      top: auto;
+      bottom: calc(100% + 8px);
+    }
   }
 
   @container (min-width: 760px) {

@@ -242,7 +242,7 @@
       },
       "building_physics": {
         "title": "Bauphysik & Lüftungskonzept",
-        "description": "Lüftungsziele nach DIN 1946-6 für die Wohneinheit sowie Raumvolumen und Oberflächentemperatur-Sensoren je Raum festlegen. Änderungen wirken sofort ohne Neustart der Modbus-Verbindung.",
+        "description": "Lüftungsziele nach DIN 1946-6 für die Wohneinheit, einen optionalen externen Außentemperatur-Sensor sowie Raumvolumen und Oberflächentemperatur-Sensoren je Raum festlegen. Änderungen wirken sofort ohne Neustart der Modbus-Verbindung.",
         "menu_options": {
           "dwelling_concept": "Wohnungs-Lüftungskonzept (DIN 1946-6)",
           "room_physics": "Raumvolumen & externe Temperatursensoren"

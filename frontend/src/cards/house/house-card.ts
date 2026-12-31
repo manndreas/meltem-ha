@@ -17,6 +17,7 @@ import { AnimationVisibilityController } from "../../controllers/animation_visib
 import { ConfirmActionController } from "../../controllers/confirm_action.ts";
 import { EscapeController } from "../../controllers/escape.ts";
 import { FlowAnimationController } from "../../controllers/flow_animation.ts";
+import { OutsidePointerController } from "../../controllers/outside_pointer.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { HOUSE_CARD_I18N } from "../../generated/i18n/house.ts";
@@ -42,6 +43,7 @@ import type { HouseFlowAnimationRates } from "../house_flow/house-flow-logic.ts"
 import { MV_HOUSE_FLOW_STYLES } from "../house_flow/house-flow-styles.ts";
 import { nextHouseFlowSvgUid, syncHouseFlowAnimations } from "../house_flow/house-flow-svg.ts";
 import { cardMeta } from "../meta.ts";
+import { PopoutPositionController } from "../popout_position.ts";
 import {
   buildEntityWatchKey,
   buildSensorReturnTargets,
@@ -180,6 +182,8 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
   private readonly _flowAnim: FlowAnimationController;
   private readonly _confirm: ConfirmActionController<"all_off" | "intensive_partial">;
   private readonly _escape: EscapeController;
+  private readonly _outsidePointer: OutsidePointerController;
+  private readonly _popoutPosition: PopoutPositionController;
   private _lastFlowRates: HouseFlowAnimationRates = {
     supplyRate: 0,
     extractRate: 0,
@@ -187,7 +191,6 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
   };
   private _favoritesEntryId: string | null | undefined = undefined;
   private _storageWindow: Window | null = null;
-  private _outsidePointerDoc: Document | null = null;
 
   constructor() {
     super({
@@ -202,6 +205,8 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       isBusy: () => this._busy,
     });
     this._escape = new EscapeController(this);
+    this._outsidePointer = new OutsidePointerController(this);
+    this._popoutPosition = new PopoutPositionController(this);
     this._alertsExpanded = false;
     this._presetMenuOpen = false;
     this._cvMenuOpen = false;
@@ -257,7 +262,8 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     this._retryBatch = null;
     this._closeDrawers();
     this._escape.stop();
-    this._detachOutsidePointerListener();
+    this._outsidePointer.stop();
+    this._popoutPosition.stop();
     this._detachStorageListener();
   }
 
@@ -267,11 +273,25 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     const hasOpenOverlay = this._customOpen || this._presetMenuOpen || this._cvMenuOpen;
     const hasOutsideDismissible = hasOpenOverlay || (this._confirm.isOpen && !this._busy);
     this._escape.sync(this.isConnected && hasBody && hasOpenOverlay, this._onActionsKeyDown);
-    if (this.isConnected && hasBody && hasOutsideDismissible) {
-      this._attachOutsidePointerListener();
-    } else {
-      this._detachOutsidePointerListener();
-    }
+    this._outsidePointer.sync(
+      this.isConnected && hasBody && hasOutsideDismissible,
+      this._onOutsidePointerDown,
+      (path) => {
+        const anchor = this._activeOutsideAnchor();
+        return Boolean(anchor && path.includes(anchor));
+      },
+    );
+    const hasFloatingPopout = hasBody && (this._customOpen || this._confirm.isOpen);
+    this._popoutPosition.sync(this.isConnected && hasFloatingPopout, () => [
+      {
+        panel: this.shadowRoot?.querySelector<HTMLElement>(".mv-custom-panel"),
+        preferredPlacement: "below",
+      },
+      {
+        panel: this.shadowRoot?.querySelector<HTMLElement>(".mv-house-confirm-popout"),
+        preferredPlacement: "below",
+      },
+    ]);
     this._flowAnim.setPaused(this._animVis.paused);
     syncHouseFlowAnimations(
       hasBody ? this.shadowRoot : null,
@@ -369,21 +389,28 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     win.removeEventListener("storage", this._onStorage);
   }
 
-  private readonly _onOutsidePointerDown = (ev: PointerEvent): void => {
+  private _activeOutsideAnchor(): Element | null {
+    if (this._presetMenuOpen) {
+      return this.shadowRoot?.querySelector('.mv-menu-anchor[data-menu="preset"]') ?? null;
+    }
+    if (this._cvMenuOpen) {
+      return this.shadowRoot?.querySelector('.mv-menu-anchor[data-menu="cv"]') ?? null;
+    }
+    if (this._customOpen) {
+      return this.shadowRoot?.querySelector('.mv-menu-anchor[data-menu="custom"]') ?? null;
+    }
+    if (this._confirm.is("all_off")) {
+      return this.shadowRoot?.querySelector('.mv-confirm-anchor[data-menu="confirm-off"]') ?? null;
+    }
+    return (
+      this.shadowRoot?.querySelector('.mv-confirm-anchor[data-menu="confirm-intensive"]') ?? null
+    );
+  }
+
+  private readonly _onOutsidePointerDown = (): void => {
     if (!this._presetMenuOpen && !this._cvMenuOpen && !this._customOpen && !this._confirm.isOpen) {
       return;
     }
-    const path = typeof ev.composedPath === "function" ? ev.composedPath() : [];
-    const anchor = this._presetMenuOpen
-      ? this.shadowRoot?.querySelector('.mv-menu-anchor[data-menu="preset"]')
-      : this._cvMenuOpen
-        ? this.shadowRoot?.querySelector('.mv-menu-anchor[data-menu="cv"]')
-        : this._customOpen
-          ? this.shadowRoot?.querySelector('.mv-menu-anchor[data-menu="custom"]')
-          : this._confirm.is("all_off")
-            ? this.shadowRoot?.querySelector('.mv-confirm-anchor[data-menu="confirm-off"]')
-            : this.shadowRoot?.querySelector('.mv-confirm-anchor[data-menu="confirm-intensive"]');
-    if (anchor && path.includes(anchor)) return;
     this._presetMenuOpen = false;
     this._cvMenuOpen = false;
     if (this._customOpen && !this._busy) {
@@ -395,21 +422,6 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
       this._confirm.close(false);
     }
   };
-
-  private _attachOutsidePointerListener(): void {
-    const doc = this.ownerDocument ?? (typeof document !== "undefined" ? document : null);
-    if (!doc || this._outsidePointerDoc === doc) return;
-    this._detachOutsidePointerListener();
-    doc.addEventListener("pointerdown", this._onOutsidePointerDown);
-    this._outsidePointerDoc = doc;
-  }
-
-  private _detachOutsidePointerListener(): void {
-    const doc = this._outsidePointerDoc;
-    if (!doc) return;
-    this._outsidePointerDoc = null;
-    doc.removeEventListener("pointerdown", this._onOutsidePointerDown);
-  }
 
   private _readyHass(data: HouseOverviewPayload): HomeAssistant | null {
     const hass = this._widget.hass;

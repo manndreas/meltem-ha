@@ -914,6 +914,8 @@ function _renderUnifiedModeDropdown(
       !isAutomatedMode &&
       !isStopped &&
       !isIntensiveActive &&
+      data.external_override_active !== true &&
+      !(target.supply === null && target.extract === null) &&
       activePreset === null;
     const sensorOpts = modeMenuOptions.filter((opt) => isSensorControlledMode(opt));
     const programOpts = modeMenuOptions.filter((opt) => !isSensorControlledMode(opt));
@@ -973,21 +975,20 @@ function _renderUnifiedModeDropdown(
     ? ` mv-pending-pulse${animPaused ? " is-paused" : ""}`
     : "";
   const scheduleNavPath = hasSchedule && view.canNavigateTitle ? view.navPath : undefined;
-  const scheduleFooter = scheduleNavPath
-    ? html`
-        <a
-          class="mv-room-menu-footer-link"
-          href=${resolveRoomHref(scheduleNavPath, host)}
-          @click=${(ev: MouseEvent) => {
-            onCloseModeMenu(false);
-            handleSpaLinkClick(ev, scheduleNavPath);
-          }}
-        >
-          <span>${room.schedule_configure}</span>
-          <ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon>
-        </a>
-      `
-    : null;
+  if (scheduleNavPath) {
+    if (items.length > 0) items.push("divider");
+    items.push({
+      label: room.schedule_configure,
+      trailingIcon: "mdi:chevron-right",
+      role: "menuitem",
+      href: resolveRoomHref(scheduleNavPath, host),
+      extraClass: "mv-room-menu-footer-link",
+      onSelect: (ev: Event) => {
+        onCloseModeMenu(false);
+        handleSpaLinkClick(ev as MouseEvent, scheduleNavPath);
+      },
+    });
+  }
 
   return html`
     <div class="mv-menu-anchor mv-mode-menu-anchor">
@@ -1041,7 +1042,6 @@ function _renderUnifiedModeDropdown(
         items,
         ariaLabel: room.mode_select_aria,
         align: "start",
-        footer: scheduleFooter,
         extraClass: "mv-mode-menu",
         onClose: () => onCloseModeMenu(false),
         restoreFocusTo: triggerEl,

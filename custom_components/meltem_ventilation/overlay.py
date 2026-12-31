@@ -64,7 +64,7 @@ class OptimisticOverlay[T, C = T]:
     def __contains__(self, room_key: str) -> bool:
         return room_key in self._entries
 
-    def set(self, room_key: str, value: T) -> None:
+    def set(self, room_key: str, value: T, *, notify: bool = True) -> None:
         """Record a pending value for ``room_key`` and schedule its expiry timer."""
 
         self._drop_entry(room_key)
@@ -89,7 +89,8 @@ class OptimisticOverlay[T, C = T]:
             cancel_expiry=cancel_expiry,
             token=token,
         )
-        self._on_change(room_key)
+        if notify:
+            self._on_change(room_key)
 
     def clear(self, room_key: str, *, notify: bool = True) -> None:
         """Drop any pending value for ``room_key`` and optionally notify listeners."""

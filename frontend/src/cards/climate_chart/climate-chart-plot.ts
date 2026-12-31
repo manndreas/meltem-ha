@@ -21,6 +21,7 @@ import {
   type ChartPoint,
   type ChartSeriesDescriptor,
   type ChartStepMode,
+  combineUnitAirflowSeries,
   computeMidnightMarkers,
   computeMultiSeriesBounds,
   computeMultiSeriesYDomain,
@@ -37,9 +38,12 @@ import {
   HOUSE_TEMP_AVG_KEY,
   type HouseAirflowMode,
   type HumidityChartMode,
+  hasHouseClimateCompareSensors,
+  houseAirflowRoomUnits,
   houseExhaustTempUnits,
   houseTempRoomUnits,
   interpolateSeriesAtTimestamp,
+  isHouseAirflowRoomsView,
   isHouseExhaustOnlyTempView,
   isHouseTemperatureView,
   isMultiRoomComparison,
@@ -404,6 +408,54 @@ function _buildEffectiveSeriesMap(input: PlotGeometryInput): Record<string, Char
     return out;
   }
 
+  if (isHouseAirflowRoomsView(renderMetric, meta, renderAirflowMode)) {
+    const stepMode = seriesStepMode(renderMetric, input.seriesRange);
+    for (const unit of houseAirflowRoomUnits(meta)) {
+      const roomKey = `room_${unit.key}`;
+      const rawSup = ownGet(input.seriesMap, `room_supply_${unit.key}`);
+      const rawExt = ownGet(input.seriesMap, `room_extract_${unit.key}`);
+      if (rawSup !== undefined || rawExt !== undefined) {
+        const supPts = rawSup ? [...rawSup] : [];
+        const extPts = rawExt ? [...rawExt] : [];
+        if (nowMs !== null) {
+          if (unit.entities.supply_air_flow) {
+            _appendLiveTail(
+              supPts,
+              resolveCompareUnitLiveValue(unit, "supply_air_flow", states, "airflow", displayUnit),
+              nowMs,
+              input.seriesRange,
+              statsGapMs,
+            );
+          }
+          if (unit.entities.extract_air_flow) {
+            _appendLiveTail(
+              extPts,
+              resolveCompareUnitLiveValue(unit, "extract_air_flow", states, "airflow", displayUnit),
+              nowMs,
+              input.seriesRange,
+              statsGapMs,
+            );
+          }
+        }
+        ownSet(out, roomKey, combineUnitAirflowSeries(supPts, extPts, stepMode));
+      } else {
+        const pts = [...(ownGet(input.seriesMap, roomKey) ?? [])];
+        const desc = input.activeSeries.find((s) => s.key === roomKey);
+        if (nowMs !== null && desc) {
+          _appendLiveTail(
+            pts,
+            resolveSeriesLiveValue(desc, states, meta, renderMetric, displayUnit),
+            nowMs,
+            input.seriesRange,
+            statsGapMs,
+          );
+        }
+        ownSet(out, roomKey, pts);
+      }
+    }
+    return out;
+  }
+
   for (const s of input.activeSeries) {
     const pts = [...(ownGet(input.seriesMap, s.key) ?? [])];
     if (nowMs !== null) {
@@ -630,11 +682,11 @@ function _statusBandLabel(kind: StatusBandKind, text: ChartTextHelper): string {
 function _statusBandColor(kind: StatusBandKind): string {
   switch (kind) {
     case "intensive":
-      return "var(--mv-intensive-color, #ef6c00)";
+      return "var(--mv-intensive-accent, #ef6c00)";
     case "frost":
-      return "var(--mv-supply-color, #0288d1)";
+      return "var(--mv-supply-accent, #0288d1)";
     case "cross_vent":
-      return "var(--mv-outdoor-color, #26a69a)";
+      return "var(--mv-outdoor-accent, #26a69a)";
   }
 }
 
@@ -1240,7 +1292,7 @@ function _renderLegend(opts: {
           <span
             class="mc-leg-item"
             title=${text.t(line.key === "fl" ? "din_ref_fl_aria" : "din_ref_nl_aria", {
-              value: formatDecimal(line.value, 0, lang),
+              value: valText,
             })}
           >
             ${_renderLegendSwatch(swatchColor, "4 4")}
@@ -1340,6 +1392,14 @@ function _renderPlotSvg(opts: {
     Boolean(tempDelta.coolingPath) ||
     areaGradIds.some((id) => id.length > 0);
   const hoverXStr = hoverX !== null ? hoverX.toFixed(2) : null;
+  const presentBandKinds = (["intensive", "frost", "cross_vent"] as const).filter((kind) =>
+    statusBands.some((b) => b.kind === kind),
+  );
+  const bandLaneByKind = new Map<StatusBandKind, number>(
+    presentBandKinds.map((kind, idx) => [kind, idx]),
+  );
+  const bandHeight = 3.5;
+  const bandGap = 1.5;
 
   return html`
     <svg
@@ -1489,19 +1549,22 @@ function _renderPlotSvg(opts: {
       )}
 
       ${statusBands.map((band) => {
-        const x0 = xForTime(band.startMs, startMs, endMs);
-        const x1 = xForTime(band.endMs, startMs, endMs);
-        const width = Math.max(2, x1 - x0);
+        const rawX0 = xForTime(band.startMs, startMs, endMs);
+        const rawX1 = xForTime(band.endMs, startMs, endMs);
+        const width = Math.min(PLOT_W, Math.max(2, rawX1 - rawX0));
+        const x0 = Math.max(0, Math.min(rawX0, PLOT_W - width));
+        const lane = bandLaneByKind.get(band.kind) ?? 0;
+        const y = PLOT_H - 4.5 - lane * (bandHeight + bandGap);
         return svg`
           <rect
             class="mc-status-band is-${band.kind === "cross_vent" ? "cross-vent" : band.kind}"
             x=${x0.toFixed(2)}
-            y=${(PLOT_H - 6).toFixed(2)}
+            y=${y.toFixed(2)}
             width=${width.toFixed(2)}
-            height="5"
+            height=${bandHeight.toFixed(1)}
             rx="1.5"
             fill=${_statusBandColor(band.kind)}
-            fill-opacity="0.78"
+            fill-opacity="0.95"
           />
         `;
       })}
@@ -1549,6 +1612,38 @@ function _renderPlotSvg(opts: {
   `;
 }
 
+function _computeDinBadgeTopPcts(
+  dinRefLines: readonly DinRefLineRenderItem[],
+): ReadonlyArray<{ readonly line: DinRefLineRenderItem; readonly topPct: number }> {
+  const MIN_TOP_PCT = 8;
+  const MAX_TOP_PCT = 84;
+  const MIN_GAP_PCT = 14;
+  const items = dinRefLines
+    .map((line) => ({
+      line,
+      topPct: Math.max(MIN_TOP_PCT, Math.min(MAX_TOP_PCT, (line.y / PLOT_H) * 100)),
+    }))
+    .sort((a, b) => a.topPct - b.topPct || (a.line.key === "nl" ? -1 : 1));
+  if (items.length === 2) {
+    const gap = items[1].topPct - items[0].topPct;
+    if (gap < MIN_GAP_PCT) {
+      const mid = (items[0].topPct + items[1].topPct) / 2;
+      let upper = mid - MIN_GAP_PCT / 2;
+      let lower = mid + MIN_GAP_PCT / 2;
+      if (upper < MIN_TOP_PCT) {
+        upper = MIN_TOP_PCT;
+        lower = Math.min(MAX_TOP_PCT, upper + MIN_GAP_PCT);
+      } else if (lower > MAX_TOP_PCT) {
+        lower = MAX_TOP_PCT;
+        upper = Math.max(MIN_TOP_PCT, lower - MIN_GAP_PCT);
+      }
+      items[0] = { line: items[0].line, topPct: upper };
+      items[1] = { line: items[1].line, topPct: lower };
+    }
+  }
+  return items;
+}
+
 function _renderPlotOverlays(opts: {
   readonly finiteMidnights: readonly DayBoundaryMarker[];
   readonly thresholdY: number | null;
@@ -1580,6 +1675,7 @@ function _renderPlotOverlays(opts: {
     isNarrowPlot,
   } = opts;
   const isHovering = crosshair !== null && hoverXPct !== null;
+  const positionedDinBadges = !isHovering ? _computeDinBadgeTopPcts(dinRefLines) : [];
 
   return html`
     ${
@@ -1595,39 +1691,6 @@ function _renderPlotOverlays(opts: {
               </span>
             `,
           )
-        : nothing
-    }
-
-    ${
-      !isHovering && thresholdY !== null && thresholdBadgeText
-        ? html`
-            <span
-              class="mc-threshold-badge ${thresholdActive === false ? "is-inactive" : ""}"
-              style="top:${_clampPct((thresholdY / PLOT_H) * 100).toFixed(2)}%"
-              aria-hidden="true"
-            >
-              <bdi dir="ltr">${thresholdBadgeText}</bdi>
-            </span>
-          `
-        : nothing
-    }
-
-    ${
-      !isHovering
-        ? dinRefLines.map((line) => {
-            const valText = formatChartValue("airflow", line.value, text.lang, displayUnit);
-            return html`
-              <span
-                class="mc-din-badge is-${line.key}"
-                style="top:${_clampPct((line.y / PLOT_H) * 100).toFixed(2)}%"
-                aria-hidden="true"
-              >
-                <bdi dir="ltr">
-                  ${text.t(line.key === "fl" ? "din_ref_fl" : "din_ref_nl", { value: valText })}
-                </bdi>
-              </span>
-            `;
-          })
         : nothing
     }
 
@@ -1651,6 +1714,35 @@ function _renderPlotOverlays(opts: {
           })
         : nothing
     }
+
+    ${
+      !isHovering && thresholdY !== null && thresholdBadgeText
+        ? html`
+            <span
+              class="mc-threshold-badge ${thresholdActive === false ? "is-inactive" : ""}"
+              style="top:${_clampPct((thresholdY / PLOT_H) * 100).toFixed(2)}%"
+              aria-hidden="true"
+            >
+              <bdi dir="ltr">${thresholdBadgeText}</bdi>
+            </span>
+          `
+        : nothing
+    }
+
+    ${positionedDinBadges.map(({ line, topPct }) => {
+      const valText = formatChartValue("airflow", line.value, text.lang, displayUnit);
+      return html`
+        <span
+          class="mc-din-badge is-${line.key}"
+          style="top:${topPct.toFixed(2)}%"
+          aria-hidden="true"
+        >
+          <bdi dir="ltr">
+            ${text.t(line.key === "fl" ? "din_ref_fl" : "din_ref_nl", { value: valText })}
+          </bdi>
+        </span>
+      `;
+    })}
 
     ${
       isHovering
@@ -1811,8 +1903,9 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
         })
       : null;
 
-  const houseFallbackTitle =
-    meta.compare_units.length > 0 ? text.t("title_house_compare") : text.t("title_house");
+  const houseFallbackTitle = hasHouseClimateCompareSensors(meta)
+    ? text.t("title_house_compare")
+    : text.t("title_house");
   const targetName =
     meta.name.trim() || (meta.scope === "house" ? houseFallbackTitle : text.t("title"));
   const hasFiniteBounds =

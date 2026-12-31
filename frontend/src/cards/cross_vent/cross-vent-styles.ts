@@ -269,6 +269,15 @@ export const CROSS_VENT_CARD_STYLES = css`
       border-radius: var(--mv-radius-l);
       box-shadow: var(--mv-shadow-popover);
     }
+
+    .mv-cv-fav-confirm[data-popout-shifted] {
+      translate: var(--mv-popout-shift-x, 0px) 0;
+    }
+
+    .mv-cv-fav-confirm[data-popout-placement="above"] {
+      top: auto;
+      bottom: calc(100% + 8px);
+    }
   }
 
   .mv-cv-fav-delete-cancel,

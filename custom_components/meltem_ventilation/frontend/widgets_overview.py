@@ -270,7 +270,7 @@ def _room_control_snapshot(
     write_status, write_status_detail, _write_at = latest_write_status(
         hass, coordinator, room.key, lang=lang, include_errors=is_admin, secret=secret
     )
-    _sensor_entity_id, default_sensor_mode = unit_sensor_mode_target(room, room_entities)
+    default_sensor_mode = unit_sensor_mode_target(room, room_entities)
     operation_mode_entity_id = room_entities.get("operation_mode")
     return _RoomControlSnapshot(
         available=available,
@@ -575,7 +575,9 @@ def _build_house_unit_contribution(
         "operation_mode_entity_id": ctrl.operation_mode_entity_id,
         "default_sensor_mode": ctrl.default_sensor_mode,
         "operation_mode_options": (
-            operation_mode_options(room) if room_has_entity(room, "operation_mode") else []
+            operation_mode_options(room)
+            if ctrl.operation_mode_entity_id is not None and room_has_entity(room, "operation_mode")
+            else []
         ),
         "preset_mode": ctrl.preset_mode,
         "preset_mode_entity_id": room_entities.get("preset_mode"),
@@ -834,7 +836,11 @@ def _build_room_overview_payload(
         "write_status": write_status,
         "write_status_detail": write_status_detail,
         "write_status_at": write_status_at,
-        "operation_mode_options": operation_mode_options(room),
+        "operation_mode_options": (
+            operation_mode_options(room)
+            if "operation_mode" in entities and room_has_entity(room, "operation_mode")
+            else []
+        ),
         "sensor_control_options": sensor_control_options(room),
         "preset_options": (
             list(_ACTIVE_PRESET_OPTIONS) if room_has_entity(room, "preset_mode") else []

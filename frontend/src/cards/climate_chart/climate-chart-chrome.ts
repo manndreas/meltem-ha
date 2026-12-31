@@ -34,6 +34,7 @@ import {
   HOUSE_TEMP_AVG_KEY,
   type HouseAirflowMode,
   type HumidityChartMode,
+  hasHouseClimateCompareSensors,
   houseExhaustTempUnits,
   houseTempRoomUnits,
   isExhaustOnlyTempMeta,
@@ -523,8 +524,9 @@ export function renderChartHeader(opts: ChartHeaderOptions): TemplateResult | ty
   const showSelector = config.show_unit_selector === true && meta.available_units.length >= 2;
   const showProfileBadge = config.show_profile_badge === true;
   const profileLabel = meta.profile_label.trim();
-  const houseTitle =
-    meta.compare_units.length > 0 ? text.t("title_house_compare") : text.t("title_house");
+  const houseTitle = hasHouseClimateCompareSensors(meta)
+    ? text.t("title_house_compare")
+    : text.t("title_house");
   // Keep the title stable when the unit switcher is visible so selecting Whole house never causes a header jump.
   const title = showSelector
     ? text.t("title")
@@ -665,10 +667,12 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
       excluded.length > 0
         ? html`
             <mv-tooltip
-              text=${text.t("no_temp_sensor_hint", {
+              text=${text.t(exhaustOnly ? "no_exhaust_sensor_hint" : "no_temp_sensor_hint", {
                 units: excluded.map((u) => u.name.trim() || u.key).join(", "),
               })}
-              label=${text.t("no_temp_sensor_tooltip_aria")}
+              label=${text.t(
+                exhaustOnly ? "no_exhaust_sensor_tooltip_aria" : "no_temp_sensor_tooltip_aria",
+              )}
             ></mv-tooltip>
           `
         : nothing;
@@ -697,7 +701,7 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
       );
       const meanText = formatPrimaryMean(avgKey);
       if (meanText) {
-        parts.push(html`<span class="mc-span-text"><bdi dir="ltr">${meanText}</bdi></span>`);
+        parts.push(html`<span class="mc-span-text"><bdi>${meanText}</bdi></span>`);
       }
     } else if (visibleRoomSeries.length > 0) {
       const roomMap: Record<string, readonly (typeof geom.effectiveMap)[string][number][]> = {};
@@ -705,6 +709,12 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
         ownSet(roomMap, s.key, ownGet(geom.effectiveMap, s.key) ?? []);
       }
       indoorBounds = computeMultiSeriesBounds(roomMap, false);
+      if (visibleRoomSeries.length === 1) {
+        const meanText = formatPrimaryMean(visibleRoomSeries[0].key);
+        if (meanText) {
+          parts.push(html`<span class="mc-span-text"><bdi>${meanText}</bdi></span>`);
+        }
+      }
     }
     if (indoorBounds) {
       parts.push(html`
@@ -804,6 +814,10 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
         ? computeMultiSeriesBounds({ e: geom.effectiveMap.exhaust_temperature ?? [] }, false)
         : null;
     if (roomBounds) {
+      const meanText = formatPrimaryMean("extract_air_temperature");
+      if (meanText) {
+        parts.push(html`<span class="mc-span-text"><bdi>${meanText}</bdi></span>`);
+      }
       parts.push(html`
         <span class="mc-span-text">
           ${text.t("summary_room_span", {
@@ -815,7 +829,7 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
     } else if (exhaustBounds) {
       const meanText = formatPrimaryMean("exhaust_temperature");
       if (meanText) {
-        parts.push(html`<span class="mc-span-text"><bdi dir="ltr">${meanText}</bdi></span>`);
+        parts.push(html`<span class="mc-span-text"><bdi>${meanText}</bdi></span>`);
       }
       parts.push(html`
         <span class="mc-span-text">
@@ -872,7 +886,7 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
     const showInlineBalance = availableMetricsForMeta(meta).length > 1;
     return html`
       <div class="mc-summary-row">
-        ${meanText ? html`<span class="mc-span-text mc-span-strong"><bdi dir="ltr">${meanText}</bdi></span>${_renderSummaryDot()}` : nothing}
+        ${meanText ? html`<span class="mc-span-text mc-span-strong"><bdi>${meanText}</bdi></span>${_renderSummaryDot()}` : nothing}
         <span class="mc-span-text">${spanText}${avgSuffix}</span>
         ${
           showInlineBalance
@@ -921,7 +935,7 @@ export function renderSummaryText(opts: SummaryTextOptions): TemplateResult {
 
   return html`
     <div class="mc-summary-row">
-      ${meanText ? html`<span class="mc-span-text mc-span-strong"><bdi dir="ltr">${meanText}</bdi></span>${_renderSummaryDot()}` : nothing}
+      ${meanText ? html`<span class="mc-span-text mc-span-strong"><bdi>${meanText}</bdi></span>${_renderSummaryDot()}` : nothing}
       <span class="mc-span-text">${baseSpan}${avgSuffix}</span>
       ${peakStr ? html`${_renderSummaryDot()}<span class="mc-span-text">${peakStr}</span>` : nothing}
     </div>

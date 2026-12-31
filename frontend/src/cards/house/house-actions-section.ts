@@ -276,7 +276,7 @@ export function renderHouseActions(opts: {
         label: common.mode_automatic,
         icon: "mdi:fan-auto",
         meta: formatModeMeta(sensorState),
-        active: sensorState.state === "all",
+        active: activeAutoModes.length === 1 && sensorState.state === "all",
         disabled: sensorDisabled,
         role: "menuitemradio",
         onSelect: () => {
@@ -290,7 +290,7 @@ export function renderHouseActions(opts: {
         label: entry.label,
         icon: entry.spec.icon,
         meta: formatModeMeta(entry.state),
-        active: entry.state.state === "all",
+        active: activeAutoModes.length === 1 && entry.state.state === "all",
         disabled: baseDisabled || entry.state.onlineCapableCount === 0,
         role: "menuitemradio",
         onSelect: () => {
@@ -635,7 +635,7 @@ export function renderHouseCustomPanel(opts: {
           ${
             displaySupply === displayExtract
               ? html`<span class="mv-custom-hero-val">${displaySupply}</span><span class="mv-custom-hero-unit">${common.m3h_unit}</span>`
-              : html`<span class="mv-custom-split-nums" dir="ltr"><span class="mv-custom-split-val">${displaySupply}<span class="mv-custom-arrow is-supply" aria-hidden="true">↑</span></span><span class="mv-custom-hero-sep" aria-hidden="true">/</span><span class="mv-custom-split-val">${displayExtract}<span class="mv-custom-arrow is-extract" aria-hidden="true">↓</span></span></span><span class="mv-custom-hero-unit">${common.m3h_unit}</span>`
+              : html`<span class="mv-sr-only">${`${common.supply} ${displaySupply} ${common.m3h_unit}, ${common.extract} ${displayExtract} ${common.m3h_unit}`}</span><bdi dir="ltr" class="mv-custom-split-nums" aria-hidden="true"><span class="mv-custom-split-val">${displaySupply}<span class="mv-custom-arrow is-supply">↑</span></span><span class="mv-custom-hero-sep">/</span><span class="mv-custom-split-val">${displayExtract}<span class="mv-custom-arrow is-extract">↓</span></span></bdi><span class="mv-custom-hero-unit" aria-hidden="true">${common.m3h_unit}</span>`
           }
         </span>
       </div>

@@ -856,6 +856,7 @@ class TestHouseAndCrossVentilationWidgets:
         assert "night_ventilation" in house_by_key["slave_2"]["operation_mode_options"]
         assert house_by_key["slave_3"]["default_sensor_mode"] is None
         assert house_by_key["slave_3"]["operation_mode_entity_id"] is None
+        assert house_by_key["slave_3"]["operation_mode_options"] == []
         assert house_by_key["slave_4"]["default_sensor_mode"] == "humidity_control"
         assert "temperature_program" in house_by_key["slave_4"]["operation_mode_options"]
         assert house_by_key["slave_5"]["default_sensor_mode"] is None
@@ -1180,6 +1181,7 @@ class TestRoomOverviewWidget:
 
         # Plain profile without operation_mode / preset_mode / HRV sensors.
         plain_payload = build_room_overview_response(hass, unit="slave_6", language="en")
+        assert plain_payload["operation_mode_options"] == []
         assert plain_payload["sensor_control_options"] == []
         assert plain_payload["preset_options"] == []
         assert plain_payload["heat_recovery_status"] is None

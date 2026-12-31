@@ -946,6 +946,30 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     expect(offlineAlert?.querySelector(".mv-alert-row-detail")?.textContent).toContain(
       "Meltem gateway is disconnected",
     );
+
+    // Auto-closes _alignOpen when payload drops below 2 units and clears open state on disconnect.
+    push(
+      makeDeviceConfigHubPayload({
+        gateway_connected: true,
+        units: [
+          makeDeviceConfigHubUnit({ key: "slave_2", name: "Living room", available: true }),
+          makeDeviceConfigHubUnit({ key: "slave_3", name: "Bedroom", available: true }),
+        ],
+      }),
+    );
+    await el.updateComplete;
+    root.querySelector<HTMLButtonElement>(".dc-align-toggle")!.click();
+    await el.updateComplete;
+    expect(root.querySelector(".dc-align-panel")).not.toBeNull();
+
+    push(
+      makeDeviceConfigHubPayload({
+        gateway_connected: true,
+        units: [makeDeviceConfigHubUnit({ key: "slave_2", name: "Living room", available: true })],
+      }),
+    );
+    await el.updateComplete;
+    expect(root.querySelector(".dc-align-panel")).toBeNull();
   });
 
   it("renders calm Initializing header, muted row badges, and disabled bulk action hints while keeping mixed-online actions enabled and prioritizing gateway disconnect", async () => {

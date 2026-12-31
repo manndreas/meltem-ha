@@ -93,7 +93,7 @@ export function renderScheduleCopyPanel(
         });
 
   return html`
-    <div class="sc-copy-panel" role="region" aria-labelledby="${uid}-copy-title">
+    <div id="${uid}-copy-panel" class="sc-copy-panel" role="region" aria-labelledby="${uid}-copy-title">
       <div class="sc-panel-head">
         <h3 id="${uid}-copy-title" class="sc-panel-title">${labels.copy_panel_title}</h3>
         <button
@@ -339,6 +339,7 @@ export function renderScheduleForm(opts: ScheduleFormOptions): TemplateResult | 
 
   return html`
     <form
+      id="${uid}-form-panel"
       class="sc-form-panel"
       aria-labelledby="${uid}-form-title"
       novalidate

@@ -90,6 +90,11 @@ def target_levels(state: RoomState, *, airflow_is_fresh: bool) -> LevelPair:
     With ``airflow_is_fresh`` a missing target falls back to the measured airflow.
     """
 
+    if state.intensive_active:
+        if airflow_is_fresh:
+            return state.supply_air_flow, state.extract_air_flow
+        return None, None
+
     if state.operation_mode == OPERATION_MODE_OFF:
         return 0, 0
 

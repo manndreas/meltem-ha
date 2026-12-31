@@ -524,6 +524,15 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
       box-shadow: var(--mv-shadow-popover);
     }
 
+    .dc-align-panel[data-popout-shifted] {
+      translate: var(--mv-popout-shift-x, 0px) 0;
+    }
+
+    .dc-align-panel[data-popout-placement="above"] {
+      top: auto;
+      bottom: calc(100% + 8px);
+    }
+
     .dc-scope-chip,
     .dc-target-chip {
       background: var(--mv-surface-tonal);
@@ -634,42 +643,7 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
       border-inline-start: 3px solid Highlight;
     }
 
-    @container dc-hub-card (min-width: 600px) {
-    .dc-align-anchor {
-      display: inline-flex;
-      position: relative;
-      align-items: center;
-    }
-
-    .dc-align-panel {
-      position: absolute;
-      top: calc(100% + 8px);
-      inset-inline-start: 0;
-      z-index: 40;
-      order: 0;
-      flex: none;
-      width: min(460px, calc(100cqi - 32px));
-      max-width: min(460px, calc(100vw - 24px));
-      border: 1px solid var(--mv-divider);
-      background: var(--mv-surface-card);
-      box-shadow: var(--mv-shadow-popover);
-    }
-
-    .dc-scope-chip,
-    .dc-target-chip {
-      background: var(--mv-surface-tonal);
-    }
-
-    .dc-scope-chip[aria-pressed="true"] {
-      background: var(--mv-active-fill);
-    }
-
-    .dc-target-chip[aria-pressed="true"] {
-      background: var(--mv-tint-ok);
-    }
-  }
-
-  @container (max-width: 579px) {
+    @container (max-width: 579px) {
       tr.dc-row {
         border: 1px solid CanvasText;
       }

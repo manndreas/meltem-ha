@@ -1471,5 +1471,22 @@ describe("MeltemUnitSettingsCard editing, WS batch save, refresh, copy & sibling
       syncCallsBefore,
     );
     expect(wsCalls.filter((c) => c.type === WS_COMMANDS.copyDeviceSettings)).toHaveLength(1);
+
+    // 4) Copy trigger wires aria-controls, focuses inside the popout on open, and auto-closes when copy_targets becomes empty.
+    push(makeRichSettings({ can_manage: true }));
+    await el.updateComplete;
+    const copyTrigger = requireEl<HTMLButtonElement>(el, '[data-action="copy"]');
+    copyTrigger.click();
+    await el.updateComplete;
+    const copyPanel = requireEl<HTMLElement>(el, ".us-copy-panel");
+    expect(copyPanel.id).toMatch(/^us\d+-copy-panel$/);
+    expect(copyTrigger.getAttribute("aria-controls")).toBe(copyPanel.id);
+    await vi.waitFor(() => {
+      expect(copyPanel.contains(el.shadowRoot?.activeElement ?? null)).toBe(true);
+    });
+
+    push(makeRichSettings({ can_manage: true, copy_targets: [] }));
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".us-copy-panel")).toBeNull();
   });
 });

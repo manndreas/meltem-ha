@@ -219,6 +219,7 @@
         'configured': False,
         'insulation_level': 'high',
         'living_area_m2': None,
+        'outdoor_sensor_configured': False,
         'planner_targets_m3h': dict({
           'intensive': None,
           'moisture_protection': None,

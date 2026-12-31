@@ -1329,24 +1329,8 @@ export const HOUSE_CARD_STYLES = css`
     margin-inline-start: auto;
   }
 
-  /* ── Desktop 2-Zone Command Bar Split (Label Grouped Directly Above Row) ── */
-  @container mv-house-card (min-width: 860px) {
-    .mv-house-main {
-      display: grid;
-      grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
-      gap: 16px;
-      align-items: center;
-    }
-
-    .mv-actions-block {
-      border-top: none;
-      padding-top: 4px;
-      padding-bottom: 4px;
-      padding-inline-start: 16px;
-      border-inline-start: 1px solid var(--mv-divider);
-      justify-content: center;
-    }
-
+  /* ── Desktop Contextual Popouts (>= 600px) ──────────────────────────────── */
+  @container mv-house-card (min-width: 600px) {
     .mv-custom-anchor,
     .mv-confirm-anchor {
       display: inline-flex;
@@ -1398,6 +1382,36 @@ export const HOUSE_CARD_STYLES = css`
       border: 1px solid var(--mv-divider);
       background: var(--mv-surface-card);
       box-shadow: var(--mv-shadow-popover);
+    }
+
+    .mv-house-confirm-popout[data-popout-shifted],
+    .mv-custom-panel[data-popout-shifted] {
+      translate: var(--mv-popout-shift-x, 0px) 0;
+    }
+
+    .mv-house-confirm-popout[data-popout-placement="above"],
+    .mv-custom-panel[data-popout-placement="above"] {
+      top: auto;
+      bottom: calc(100% + 8px);
+    }
+  }
+
+  /* ── Desktop 2-Zone Command Bar Split (Label Grouped Directly Above Row) ── */
+  @container mv-house-card (min-width: 860px) {
+    .mv-house-main {
+      display: grid;
+      grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+      gap: 16px;
+      align-items: center;
+    }
+
+    .mv-actions-block {
+      border-top: none;
+      padding-top: 4px;
+      padding-bottom: 4px;
+      padding-inline-start: 16px;
+      border-inline-start: 1px solid var(--mv-divider);
+      justify-content: center;
     }
   }
 

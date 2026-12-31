@@ -705,6 +705,26 @@ export function handleMenuKeydown(ev: KeyboardEvent, opts: MenuKeydownOptions = 
     return true;
   }
 
+  if ((ev.key === "Enter" || ev.key === " ") && !ev.defaultPrevented && !ev.shiftKey) {
+    const container =
+      opts.container ??
+      (ev.currentTarget && "querySelectorAll" in ev.currentTarget
+        ? (ev.currentTarget as ParentNode)
+        : null);
+    const activeEl = container ? _resolveActiveElement(container) : null;
+    if (
+      activeEl instanceof HTMLAnchorElement &&
+      activeEl.classList.contains("mv-menu-item") &&
+      _isEnabledMenuItem(activeEl)
+    ) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      activeEl.click();
+      return true;
+    }
+    return false;
+  }
+
   if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp" && ev.key !== "Home" && ev.key !== "End") {
     return false;
   }
@@ -745,6 +765,7 @@ export function handleMenuKeydown(ev: KeyboardEvent, opts: MenuKeydownOptions = 
 export interface MenuItemOption {
   readonly label: string;
   readonly icon?: string | null;
+  readonly trailingIcon?: string | null;
   readonly meta?: string | null;
   readonly title?: string | null;
   readonly active?: boolean;
@@ -817,6 +838,7 @@ export function renderMenuPanel(opts: MenuPanelOptions): TemplateResult | typeof
         const label = entry.label.trim();
         if (!label) return nothing;
         const icon = entry.icon?.trim() || "";
+        const trailingIcon = entry.trailingIcon?.trim() || "";
         const meta = entry.meta?.trim() || "";
         const title = entry.title?.trim() || "";
         const itemRole = entry.role ?? (entry.active !== undefined ? "menuitemradio" : "menuitem");
@@ -830,6 +852,7 @@ export function renderMenuPanel(opts: MenuPanelOptions): TemplateResult | typeof
           ${icon ? html`<ha-icon icon=${icon} aria-hidden="true"></ha-icon>` : nothing}
           <span>${label}</span>
           ${meta ? html`<span class="mv-menu-item-meta">${meta}</span>` : nothing}
+          ${trailingIcon ? html`<ha-icon icon=${trailingIcon} aria-hidden="true"></ha-icon>` : nothing}
         `;
         const safeHref = _normalizeSafeMenuHref(entry.href);
         if (safeHref && !entry.disabled) {
@@ -862,7 +885,7 @@ export function renderMenuPanel(opts: MenuPanelOptions): TemplateResult | typeof
           </button>
         `;
       })}
-      ${hasFooter ? html`<div class="mv-menu-footer">${opts.footer}</div>` : nothing}
+      ${hasFooter ? html`<div class="mv-menu-footer" role="presentation">${opts.footer}</div>` : nothing}
     </div>
   `;
 }

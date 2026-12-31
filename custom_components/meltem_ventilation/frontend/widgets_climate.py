@@ -277,7 +277,10 @@ def _build_house_climate_history_meta(
             extract_complete = False
         unit_entities = entity_index.units[house_room.key]
         for status_key in _STATUS_BAND_ENTITY_KEYS:
-            if (status_eid := unit_entities.get(status_key)) is not None:
+            if (
+                room_has_entity(house_room, status_key)
+                and (status_eid := unit_entities.get(status_key)) is not None
+            ):
                 status_entities.setdefault(status_key, []).append(status_eid)
         if (
             compare_item := _build_compare_unit(
@@ -420,7 +423,10 @@ def _build_room_climate_history_meta(
             live_map["outdoor_air_temperature"] = ext_outdoor_temp
     status_entities: dict[str, list[str]] = {}
     for status_key in _STATUS_BAND_ENTITY_KEYS:
-        if (status_eid := all_entities.get(status_key)) is not None:
+        if (
+            room_has_entity(room, status_key)
+            and (status_eid := all_entities.get(status_key)) is not None
+        ):
             status_entities[status_key] = [status_eid]
 
     return {

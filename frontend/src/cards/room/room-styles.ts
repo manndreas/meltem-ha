@@ -9,6 +9,11 @@
 import { css } from "lit";
 
 export const ROOM_CARD_STYLES = css`
+  :host(:has(.mv-menu-panel)) {
+    position: relative;
+    z-index: 30;
+  }
+
   .mv-room-card > .mv-card-header {
     flex-wrap: nowrap;
     gap: 8px;
@@ -268,38 +273,20 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-room-menu-footer-link {
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
     justify-content: space-between;
-    gap: 6px;
-    flex: 1 1 auto;
-    min-width: 0;
-    min-height: 28px;
-    padding: 4px 6px;
-    margin: -2px -6px;
-    border-radius: var(--mv-radius-s);
     color: var(--mv-primary-ink);
     font-size: var(--mv-font-xs);
     font-weight: 600;
-    line-height: var(--mv-lh-tight);
     text-decoration: none;
     --mdc-icon-size: 16px;
-    transition: background-color var(--mv-dur-fast) var(--mv-ease-standard);
-  }
-
-  .mv-room-menu-footer-link:hover {
-    background: var(--mv-state-hover);
   }
 
   .mv-room-menu-footer-link ha-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 16px;
-    height: 16px;
-    line-height: 1;
-    flex-shrink: 0;
+    color: var(--mv-primary-ink);
+  }
+
+  :host(:dir(rtl)) .mv-room-menu-footer-link ha-icon {
+    transform: scaleX(-1);
   }
 
   .mv-airflow-block {
@@ -1222,7 +1209,6 @@ export const ROOM_CARD_STYLES = css`
     .mv-room-title-btn,
     .mv-room-title-link,
     .mv-room-title-chevron,
-    .mv-room-menu-footer-link,
     .mv-mode-chevron,
     .mv-tile-main-btn,
     .mv-tile-alert,

@@ -2,7 +2,7 @@
  * Interactive Ventilation & Climate History Card (`custom:meltem-climate-chart-card`).
  *
  * Displays capability-gated 6h / 24h (`history/history_during_period`) and
- * 7d / 30d (`recorder/statistics_during_period`) SVG trend charts for Meltem M-WRG
+ * 7d / 30d / 365d (`recorder/statistics_during_period`) SVG trend charts for Meltem M-WRG
  * units or whole-house totals.
  */
 
@@ -328,6 +328,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
   ): void {
     const prevMetric = this._metric;
     const prevRange = this._range;
+    const prevHouseAirflowMode = this._houseAirflowMode;
     const targetChanged = this._isTargetConfigChange(prevConfig, nextConfig);
 
     if (!hadConfig || targetChanged) {
@@ -387,7 +388,11 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
           this._effectiveHouseTempMode(this._widget.data),
         );
       }
-      if (this._metric !== prevMetric || this._range !== prevRange) {
+      if (
+        this._metric !== prevMetric ||
+        this._range !== prevRange ||
+        (this._metric === "airflow" && this._houseAirflowMode !== prevHouseAirflowMode)
+      ) {
         this._plotCache = null;
         this._scrub.clear();
         void this._series.fetchSeries(false);
@@ -1223,6 +1228,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
       states,
       renderHumidityMode,
       fallbackTempUnit,
+      renderHouseAirflowMode,
     );
 
     const geom = computePlotGeometry({

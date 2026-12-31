@@ -9,6 +9,7 @@ import { html, nothing, type TemplateResult } from "lit";
 import type { PairingCompletedEventDetail } from "../../components/pairing_dialog.ts";
 import { ConfirmActionController } from "../../controllers/confirm_action.ts";
 import { IntervalController } from "../../controllers/interval.ts";
+import { OutsidePointerController } from "../../controllers/outside_pointer.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import {
@@ -49,6 +50,7 @@ import {
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
 import { cardMeta } from "../meta.ts";
+import { PopoutPositionController } from "../popout_position.ts";
 import {
   buildEntityWatchKey,
   type ChipTone,
@@ -250,11 +252,12 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
 
   private readonly _clock: IntervalController;
   private readonly _resetConfirm: ConfirmActionController<"reset_counters">;
+  private readonly _outsidePointer: OutsidePointerController;
+  private readonly _popoutPosition: PopoutPositionController;
   private readonly _toggledUnits = new Set<string>();
   private _cumulativeUserToggled = false;
   private _lastDefaultExpandDiag: boolean | undefined;
   private _lastEntryId: string | null = null;
-  private _outsidePointerDoc: Document | null = null;
   private _resetGen = 0;
   private _selfTestGen = 0;
   private _gatewayActionGen = 0;
@@ -305,6 +308,8 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
         this._resetError = null;
       },
     });
+    this._outsidePointer = new OutsidePointerController(this);
+    this._popoutPosition = new PopoutPositionController(this);
   }
 
   public override connectedCallback(): void {
@@ -316,31 +321,9 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     this._refreshClock();
   }
 
-  private readonly _onOutsidePointerDown = (ev: PointerEvent): void => {
-    if (!this._resetConfirm.isOpen || this._resetting) return;
-    const path = typeof ev.composedPath === "function" ? ev.composedPath() : [];
-    const anchor = this.shadowRoot?.querySelector('.sh-confirm-anchor[data-menu="reset"]');
-    if (anchor && path.includes(anchor)) return;
-    this._resetConfirm.close(false);
-  };
-
-  private _attachOutsidePointerListener(): void {
-    const doc = this.ownerDocument ?? (typeof document !== "undefined" ? document : null);
-    if (!doc || this._outsidePointerDoc === doc) return;
-    this._detachOutsidePointerListener();
-    doc.addEventListener("pointerdown", this._onOutsidePointerDown);
-    this._outsidePointerDoc = doc;
-  }
-
-  private _detachOutsidePointerListener(): void {
-    const doc = this._outsidePointerDoc;
-    if (!doc) return;
-    this._outsidePointerDoc = null;
-    doc.removeEventListener("pointerdown", this._onOutsidePointerDown);
-  }
-
   public override disconnectedCallback(): void {
-    this._detachOutsidePointerListener();
+    this._outsidePointer.stop();
+    this._popoutPosition.stop();
     super.disconnectedCallback();
     this._resetTransientResetState();
     this._resetTransientSelfTestState(false);
@@ -351,11 +334,20 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
 
   protected override updated(changed: Map<PropertyKey, unknown>): void {
     super.updated(changed);
-    if (this._resetConfirm.isOpen && !this._resetting) {
-      this._attachOutsidePointerListener();
-    } else {
-      this._detachOutsidePointerListener();
-    }
+    this._outsidePointer.sync(
+      this._resetConfirm.isOpen && !this._resetting,
+      () => this._resetConfirm.close(false),
+      (path) => {
+        const anchor = this.shadowRoot?.querySelector('.sh-confirm-anchor[data-menu="reset"]');
+        return Boolean(anchor && path.includes(anchor));
+      },
+    );
+    this._popoutPosition.sync(this._resetConfirm.isOpen, () => [
+      {
+        panel: this.shadowRoot?.querySelector<HTMLElement>(".sh-reset-confirm-popout"),
+        preferredPlacement: "above",
+      },
+    ]);
     if (changed.has("_gatewayConfirmModal")) {
       const dialog = this.shadowRoot?.querySelector<HTMLDialogElement>("dialog.sh-confirm-dialog");
       if (dialog) {

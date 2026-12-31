@@ -1112,5 +1112,60 @@ describe("Meltem house control card in real Chromium", () => {
       }
       pop.cleanup();
     }
+
+    // 5. House Custom Value popout at 720px stays strictly inside card & viewport bounds
+    // across 1-unit, DE wrapped toolbar, and RTL configurations with zero clipping.
+    const singleUnitPayload = makeBrowserHousePayload({
+      configured_unit_count: 1,
+      available_unit_count: 1,
+      units: [makeBrowserHousePayload().units[0]],
+    });
+    for (const scenario of [
+      { label: "720px:1-unit:en", payload: singleUnitPayload, lang: "en", rtl: false },
+      { label: "720px:de-wrapped", payload: makeBrowserHousePayload(), lang: "de", rtl: false },
+      { label: "720px:1-unit:rtl", payload: singleUnitPayload, lang: "en", rtl: true },
+    ] as const) {
+      const mounted = await mountCard<MeltemHouseControlCard>({
+        tag: "mv-browser-house-card",
+        width: 720,
+        height: 900,
+        rtl: scenario.rtl,
+        config: {
+          show_header: true,
+          cross_ventilation_path: "cross-ventilation",
+          language: scenario.lang,
+        },
+        hass: makeBrowserHass(scenario.payload, scenario.lang),
+        waitForSelector: ".mv-preset-custom",
+      });
+      try {
+        const customBtn = requireEl<HTMLButtonElement>(
+          mounted.card.shadowRoot,
+          ".mv-preset-custom",
+        );
+        customBtn.click();
+        await mounted.card.updateComplete;
+        const panel = requireEl<HTMLElement>(mounted.card.shadowRoot, ".mv-custom-panel");
+        expect(getComputedStyle(panel).position, `${scenario.label} position`).toBe("absolute");
+        const cardRect = mounted.haCard.getBoundingClientRect();
+        const panelRect = panel.getBoundingClientRect();
+        expect(panelRect.left, `${scenario.label} left >= card`).toBeGreaterThanOrEqual(
+          cardRect.left - 0.5,
+        );
+        expect(panelRect.right, `${scenario.label} right <= card`).toBeLessThanOrEqual(
+          cardRect.right + 0.5,
+        );
+        expect(
+          panelRect.left,
+          `${scenario.label} left >= 8px viewport margin`,
+        ).toBeGreaterThanOrEqual(7.5);
+        expect(panelRect.right, `${scenario.label} right <= viewport - 8px`).toBeLessThanOrEqual(
+          window.innerWidth - 7.5,
+        );
+        assertNoOverflow(mounted.haCard, scenario.label);
+      } finally {
+        mounted.cleanup();
+      }
+    }
   });
 });

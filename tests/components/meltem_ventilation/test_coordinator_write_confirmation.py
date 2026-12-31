@@ -1426,3 +1426,407 @@ class TestPresetOptimisticLevelsOverlay:
         ):
             await coordinator.async_set_preset_mode("unit_1", "medium")
         assert "unit_1" not in coordinator._writes.preset_levels_overlay
+
+    @pytest.mark.parametrize("via_preset", [False, True], ids=["switch", "preset_mode"])
+    async def test_atomic_overlay_notification_preserves_fan_last_on_percentage(
+        self, hass: HomeAssistant, via_preset: bool
+    ) -> None:
+        from custom_components.meltem_ventilation.fan import MeltemDirectionalFanEntity
+
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator._writes._device_setting_value = lambda _key, setting: (
+            80 if setting == "intensive_airflow" else None
+        )
+        coordinator.data = _fresh(
+            RoomState(
+                operation_mode="manual",
+                target_level=30,
+                balanced_target_readback=30,
+                intensive_active=False,
+                supply_air_flow=30,
+                extract_air_flow=30,
+            )
+        )
+        fan = MeltemDirectionalFanEntity(coordinator, _UNIT_1, DIRECTION_SUPPLY)
+        with patch.object(fan, "async_write_ha_state"):
+            fan._handle_coordinator_update()
+            assert fan._last_on_percentage == 30
+
+            # Capture every intermediate notification observed by listeners during the write.
+            observed: list[tuple[tuple[int | None, int | None], bool | None, str | None]] = []
+
+            def _record() -> None:
+                fan._handle_coordinator_update()
+                observed.append(
+                    (
+                        coordinator.effective_levels("unit_1"),
+                        coordinator.optimistic_intensive("unit_1"),
+                        coordinator.optimistic_preset_mode("unit_1"),
+                    )
+                )
+
+            unsub = coordinator.async_add_listener(_record)
+            client.next_read_state = RoomState(
+                operation_mode="manual",
+                target_level=30,
+                balanced_target_readback=30,
+                intensive_active=True,
+                supply_air_flow=30,
+                extract_air_flow=30,
+            )
+            try:
+                if via_preset:
+                    await coordinator.async_set_preset_mode("unit_1", "intensive")
+                else:
+                    await coordinator.async_activate_intensive("unit_1")
+            finally:
+                unsub()
+
+        # First notification after write must never expose torn state (80 target without overlay).
+        assert observed
+        first_levels, first_opt_int, first_opt_preset = observed[0]
+        assert first_levels == (80, 80)
+        if via_preset:
+            assert first_opt_preset == "intensive"
+        else:
+            assert first_opt_int is True
+        assert fan._last_on_percentage == 30
+
+    @pytest.mark.parametrize(
+        "base_state",
+        [
+            pytest.param(
+                RoomState(
+                    operation_mode="manual",
+                    target_level=30,
+                    balanced_target_readback=30,
+                    intensive_active=False,
+                    supply_air_flow=30,
+                    extract_air_flow=30,
+                ),
+                id="manual",
+            ),
+            pytest.param(
+                RoomState(
+                    operation_mode="unbalanced",
+                    target_level=60,
+                    extract_target_level=20,
+                    intensive_active=False,
+                    supply_air_flow=60,
+                    extract_air_flow=20,
+                ),
+                id="unbalanced",
+            ),
+            pytest.param(
+                RoomState(
+                    operation_mode="off",
+                    target_level=0,
+                    intensive_active=False,
+                    supply_air_flow=0,
+                    extract_air_flow=0,
+                ),
+                id="off",
+            ),
+        ],
+    )
+    async def test_intensive_from_manual_unbalanced_off_hands_off_seamlessly_to_measured(
+        self, hass: HomeAssistant, base_state: RoomState
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator._writes._device_setting_value = lambda _key, setting: (
+            80 if setting == "intensive_airflow" else None
+        )
+        coordinator.data = _fresh(base_state)
+        client.next_read_state = replace(base_state, intensive_active=True)
+
+        await coordinator.async_activate_intensive("unit_1")
+        assert coordinator.effective_levels("unit_1") == (80, 80)
+        assert coordinator.level_source("unit_1") == "target"
+
+        # Once physical airflow reaches 80/80, preset_levels_overlay settles seamlessly into
+        # measured 80/80 without ever snapping back to 30/30, 60/20, or 0/0.
+        ramped = _with_fresh_read_groups(
+            replace(base_state, intensive_active=True, supply_air_flow=80, extract_air_flow=80),
+            "flow",
+            "flow_control",
+            "intensive",
+        )
+        coordinator.data = {"unit_1": ramped}
+        assert coordinator._writes.confirm_pending_writes(coordinator.safe_data) is True
+        assert "unit_1" not in coordinator._writes.preset_levels_overlay
+        assert coordinator.effective_levels("unit_1") == (80, 80)
+        assert coordinator.level_source("unit_1") == "measured"
+
+    async def test_contradicting_fresh_reads_invalidate_preset_levels_overlay(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        synced = {"keypad_medium_airflow": 30, "intensive_airflow": 80}
+        coordinator._writes._device_setting_value = lambda _key, setting: synced.get(setting)
+
+        # 1) Keypad/app switches unit off after preset_mode="medium" -> cleared via confirm_pending_writes.
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(
+                    operation_mode="manual",
+                    preset_mode="low",
+                    intensive_active=False,
+                    supply_air_flow=10,
+                    extract_air_flow=10,
+                ),
+                "flow",
+                "flow_control",
+                "intensive",
+            )
+        }
+        client.next_read_state = RoomState(
+            operation_mode="manual",
+            preset_mode="medium",
+            intensive_active=False,
+            supply_air_flow=10,
+            extract_air_flow=10,
+        )
+        await coordinator.async_set_preset_mode("unit_1", "medium")
+        assert coordinator.effective_levels("unit_1") == (30, 30)
+
+        turned_off = _with_fresh_read_groups(
+            RoomState(
+                operation_mode="off",
+                preset_mode=None,
+                target_level=0,
+                intensive_active=False,
+                supply_air_flow=10,
+                extract_air_flow=10,
+            ),
+            "flow",
+            "flow_control",
+            "intensive",
+        )
+        coordinator.data = {"unit_1": turned_off}
+        assert coordinator._writes.confirm_pending_writes(coordinator.safe_data) is True
+        assert "unit_1" not in coordinator._writes.preset_levels_overlay
+        assert coordinator.effective_levels("unit_1") == (0, 0)
+
+        # 2) Write mismatch on preset_mode="medium" (readback reports "low") -> cleared immediately.
+        client.next_read_state = RoomState(
+            operation_mode="manual",
+            preset_mode="low",
+            intensive_active=False,
+            supply_air_flow=10,
+            extract_air_flow=10,
+        )
+        await coordinator.async_set_preset_mode("unit_1", "medium")
+        assert "unit_1" not in coordinator._writes.preset_levels_overlay
+        assert coordinator.effective_levels("unit_1") == (10, 10)
+
+        # 3) External keypad cancels intensive before flow reaches 80 -> resolve_levels clears overlay.
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(
+                    operation_mode="manual",
+                    target_level=30,
+                    balanced_target_readback=30,
+                    intensive_active=False,
+                    supply_air_flow=30,
+                    extract_air_flow=30,
+                ),
+                "flow",
+                "flow_control",
+                "intensive",
+            )
+        }
+        client.next_read_state = RoomState(
+            operation_mode="manual",
+            target_level=30,
+            balanced_target_readback=30,
+            intensive_active=True,
+            supply_air_flow=30,
+            extract_air_flow=30,
+        )
+        await coordinator.async_activate_intensive("unit_1")
+        assert coordinator.effective_levels("unit_1") == (80, 80)
+
+        cancelled_on_keypad = _with_fresh_read_groups(
+            RoomState(
+                operation_mode="manual",
+                target_level=30,
+                balanced_target_readback=30,
+                intensive_active=False,
+                supply_air_flow=45,
+                extract_air_flow=45,
+            ),
+            "flow",
+            "flow_control",
+            "intensive",
+        )
+        coordinator.data = {"unit_1": cancelled_on_keypad}
+        # resolve_levels clears without requiring confirm_pending_writes first.
+        assert coordinator.effective_levels("unit_1") == (30, 30)
+        assert "unit_1" not in coordinator._writes.preset_levels_overlay
+
+    @pytest.mark.parametrize(
+        ("preset_mode", "fresh_fc", "expect_overlay", "expected_levels"),
+        [
+            pytest.param("low", True, True, (20, 20), id="low-fresh"),
+            pytest.param("medium", True, True, (40, 40), id="medium-fresh"),
+            pytest.param("high", True, True, (65, 65), id="high-fresh"),
+            pytest.param("supply_only", True, False, (50, 0), id="supply-only-no-overlay"),
+            pytest.param("extract_only", True, False, (0, 50), id="extract-only-no-overlay"),
+            pytest.param("intensive", True, False, (80, 80), id="intensive-preset-no-overlay"),
+            pytest.param("medium", False, False, (80, 80), id="stale-flow-control-no-overlay"),
+        ],
+    )
+    async def test_deactivate_intensive_overlay_rules(
+        self,
+        hass: HomeAssistant,
+        preset_mode: str,
+        fresh_fc: bool,
+        expect_overlay: bool,
+        expected_levels: tuple[int, int],
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        synced = {
+            "keypad_low_airflow": 20,
+            "keypad_medium_airflow": 40,
+            "keypad_high_airflow": 65,
+            "intensive_airflow": 80,
+            "cross_air_supply_mode_supply_airflow": 70,
+            "cross_air_supply_mode_extract_airflow": 0,
+            "cross_air_extract_mode_supply_airflow": 0,
+            "cross_air_extract_mode_extract_airflow": 70,
+        }
+        coordinator._writes._device_setting_value = lambda _key, setting: synced.get(setting)
+
+        op_mode = "unbalanced" if preset_mode in ("supply_only", "extract_only") else "manual"
+        target_sup = (
+            50 if preset_mode == "supply_only" else (0 if preset_mode == "extract_only" else None)
+        )
+        target_ext = (
+            50 if preset_mode == "extract_only" else (0 if preset_mode == "supply_only" else None)
+        )
+        base = RoomState(
+            operation_mode=op_mode,
+            preset_mode=preset_mode,
+            target_level=target_sup,
+            extract_target_level=target_ext,
+            intensive_active=True,
+            supply_air_flow=80,
+            extract_air_flow=80,
+        )
+        groups = ("flow", "flow_control", "intensive") if fresh_fc else ("flow", "intensive")
+        coordinator.data = {"unit_1": _with_fresh_read_groups(base, *groups)}
+        client.next_read_state = replace(base, intensive_active=False)
+
+        await coordinator.async_deactivate_intensive("unit_1")
+
+        assert ("unit_1" in coordinator._writes.preset_levels_overlay) is expect_overlay
+        assert coordinator.effective_levels("unit_1") == expected_levels
+
+    async def test_series_s_clamping_ttl_expiry_and_base_write_clearing(
+        self, hass: HomeAssistant
+    ) -> None:
+        from pytest_homeassistant.common import async_fire_time_changed
+
+        from custom_components.meltem_ventilation.const import TARGET_OPTIMISTIC_SECONDS
+
+        room_s = replace(_UNIT_1, profile="s_plain")
+        coordinator, client = _build_coordinator(hass, [room_s])
+        coordinator._writes._device_setting_value = lambda _key, setting: (
+            100
+            if setting == "intensive_airflow"
+            else (30 if setting == "keypad_medium_airflow" else None)
+        )
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(
+                    operation_mode="manual",
+                    preset_mode="low",
+                    intensive_active=False,
+                    supply_air_flow=20,
+                    extract_air_flow=20,
+                ),
+                "flow",
+                "flow_control",
+                "intensive",
+            )
+        }
+        client.next_read_state = RoomState(
+            operation_mode="manual",
+            preset_mode="low",
+            intensive_active=True,
+            supply_air_flow=20,
+            extract_air_flow=20,
+        )
+
+        # Series S clamps 100 m³/h to its 97 m³/h profile max.
+        await coordinator.async_activate_intensive("unit_1")
+        assert coordinator.effective_levels("unit_1") == (97, 97)
+
+        # TTL expiry drops both preset_levels_overlay and its stored expectation.
+        async_fire_time_changed(
+            hass, dt_util.utcnow() + timedelta(seconds=TARGET_OPTIMISTIC_SECONDS + 1)
+        )
+        await hass.async_block_till_done()
+        assert "unit_1" not in coordinator._writes.preset_levels_overlay
+        assert "unit_1" not in coordinator._writes._preset_levels_expectation
+
+        # BASE_MODE_WRITES (airflow_levels / operation_mode), WRITE_KEY_TIME_PROGRAM, and
+        # _mark_flow_write_uncertain all clear an active preset_levels_overlay.
+        client.next_read_state = RoomState(
+            operation_mode="manual",
+            preset_mode="medium",
+            intensive_active=False,
+            supply_air_flow=20,
+            extract_air_flow=20,
+        )
+        await coordinator.async_set_preset_mode("unit_1", "medium")
+        assert "unit_1" in coordinator._writes.preset_levels_overlay
+        await coordinator.async_set_airflow("unit_1", 45, 45)
+        assert "unit_1" not in coordinator._writes.preset_levels_overlay
+
+        await coordinator.async_set_preset_mode("unit_1", "medium")
+        assert "unit_1" in coordinator._writes.preset_levels_overlay
+        client.next_read_state = RoomState(
+            operation_mode="off",
+            target_level=0,
+            intensive_active=False,
+            supply_air_flow=20,
+            extract_air_flow=20,
+        )
+        await coordinator.async_set_operation_mode("unit_1", "off")
+        assert "unit_1" not in coordinator._writes.preset_levels_overlay
+
+        client.next_read_state = RoomState(
+            operation_mode="manual",
+            preset_mode="medium",
+            intensive_active=False,
+            supply_air_flow=20,
+            extract_air_flow=20,
+        )
+        await coordinator.async_set_preset_mode("unit_1", "medium")
+        assert "unit_1" in coordinator._writes.preset_levels_overlay
+        client.next_read_state = RoomState(
+            operation_mode="manual",
+            preset_mode="medium",
+            time_program_active=True,
+            intensive_active=False,
+            supply_air_flow=20,
+            extract_air_flow=20,
+        )
+        await coordinator.async_set_time_program("unit_1", True, verify_non_empty=False)
+        assert "unit_1" not in coordinator._writes.preset_levels_overlay
+
+        client.next_read_state = RoomState(
+            operation_mode="manual",
+            preset_mode="medium",
+            intensive_active=False,
+            supply_air_flow=20,
+            extract_air_flow=20,
+        )
+        await coordinator.async_set_preset_mode("unit_1", "medium")
+        assert "unit_1" in coordinator._writes.preset_levels_overlay
+        coordinator._writes._mark_flow_write_uncertain(
+            "unit_1", coordinator.safe_data["unit_1"].read_health_for("flow_control")
+        )
+        assert "unit_1" not in coordinator._writes.preset_levels_overlay
+        assert "unit_1" not in coordinator._writes._preset_levels_expectation

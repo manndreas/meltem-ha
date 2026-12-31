@@ -634,7 +634,7 @@ export const SCHEDULE_STYLES = css`
     }
 
     .sc-popout-anchor[data-menu="copy"] > .sc-copy-panel {
-      width: min(400px, calc(100cqi - 160px));
+      width: min(400px, calc(100cqi - 32px));
     }
 
     .sc-popout-anchor[data-menu="clear"] > .mv-confirm-bar {
@@ -668,6 +668,26 @@ export const SCHEDULE_STYLES = css`
       border: 1px solid var(--mv-divider);
       background: var(--mv-surface-card);
       box-shadow: var(--mv-shadow-popover);
+    }
+
+    .sc-form-panel[data-popout-shifted],
+    .sc-copy-panel[data-popout-shifted],
+    .sc-popout-anchor[data-menu="clear"] > .mv-confirm-bar[data-popout-shifted] {
+      translate: var(--mv-popout-shift-x, 0px) 0;
+    }
+
+    .sc-form-panel[data-popout-placement="below"],
+    .sc-copy-panel[data-popout-placement="below"],
+    .sc-popout-anchor[data-menu="clear"] > .mv-confirm-bar[data-popout-placement="below"] {
+      top: calc(100% + 8px);
+      bottom: auto;
+    }
+
+    .sc-form-panel[data-popout-placement="above"],
+    .sc-copy-panel[data-popout-placement="above"],
+    .sc-popout-anchor[data-menu="clear"] > .mv-confirm-bar[data-popout-placement="above"] {
+      top: auto;
+      bottom: calc(100% + 8px);
     }
   }
 

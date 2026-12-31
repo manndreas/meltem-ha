@@ -1629,4 +1629,115 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
       card as unknown as { _sendAirflow: (d: unknown, s: number, e: number) => Promise<void> }
     )._sendAirflow(makeRoomPayload(), 50, 50);
   });
+
+  it("exposes Configure schedule as keyboard-reachable menuitem, re-selects presets under unbalanced/external-override, and unchecks Manual during external override or unknown targets", async () => {
+    const { card, push, callService } = await mountSubscribedRoomCard(
+      {
+        preset_mode: "medium",
+        supply_level: 30,
+        extract_level: 30,
+        operation_mode: "manual",
+        time_program_entity_id: "switch.living_time_program",
+        time_program_active: true,
+      },
+      { unit: "slave_2", layout: "full", navigation_path: "room-slave-2" },
+    );
+
+    // 1) "Configure schedule" is a proper role="menuitem" reachable via End/ArrowDown and activatable with Enter.
+    const trigger = queryButton(card, ".mv-mode-trigger");
+    trigger.click();
+    await card.updateComplete;
+
+    const menu = queryRequired(card, '.mv-mode-menu[role="menu"]');
+    const configLink = queryRequired<HTMLAnchorElement>(
+      card,
+      ".mv-mode-menu .mv-room-menu-footer-link",
+    );
+    expect(configLink.getAttribute("role")).toBe("menuitem");
+    expect(configLink.classList.contains("mv-menu-item")).toBe(true);
+    expect(menu.querySelector(".mv-menu-footer")).toBeNull();
+
+    menu.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }),
+    );
+    expect(shadowOf(card).activeElement).toBe(configLink);
+
+    const navEvents = captureEvents(window, "location-changed");
+    menu.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    await card.updateComplete;
+    expect(navEvents.events).toHaveLength(1);
+    expect(shadowOf(card).querySelector(".mv-mode-menu")).toBeNull();
+
+    // 2) While unbalanced (supply != extract), clicking the unchecked preset_mode still calls select.select_option.
+    callService.mockReset();
+    push(
+      makeRoomPayload({
+        preset_mode: "medium",
+        operation_mode: "unbalanced",
+        airflow_linked: false,
+        supply_level: 60,
+        extract_level: 30,
+        supply_measured: 60,
+        extract_measured: 30,
+      }),
+    );
+    await card.updateComplete;
+    trigger.click();
+    await card.updateComplete;
+    const unbalancedMed = queryButtonByText(card, ".mv-mode-menu .mv-menu-item", "Medium");
+    expect(unbalancedMed.getAttribute("aria-checked")).toBe("false");
+    unbalancedMed.click();
+    await settle(card);
+    expect(callService).toHaveBeenCalledWith("select", "select_option", {
+      entity_id: "select.living_preset",
+      option: "medium",
+    });
+
+    // 3) Under external_override_active, Manual is unchecked AND clicking the unchecked preset re-sends select.select_option.
+    callService.mockReset();
+    push(
+      makeRoomPayload({
+        preset_mode: "medium",
+        operation_mode: "manual",
+        external_override_active: true,
+        supply_level: 80,
+        extract_level: 80,
+      }),
+    );
+    await card.updateComplete;
+    trigger.click();
+    await card.updateComplete;
+    expect(
+      queryButtonByText(card, ".mv-mode-menu .mv-menu-item", "Manual").getAttribute("aria-checked"),
+    ).toBe("false");
+    const overrideMed = queryButtonByText(card, ".mv-mode-menu .mv-menu-item", "Medium");
+    expect(overrideMed.getAttribute("aria-checked")).toBe("false");
+    overrideMed.click();
+    await settle(card);
+    expect(callService).toHaveBeenCalledWith("select", "select_option", {
+      entity_id: "select.living_preset",
+      option: "medium",
+    });
+
+    // 4) With unknown supply/extract targets (both null), Manual is unchecked.
+    push(
+      makeRoomPayload({
+        preset_mode: null,
+        operation_mode: "manual",
+        external_override_active: false,
+        supply_level: null,
+        extract_level: null,
+        supply_measured: null,
+        extract_measured: null,
+      }),
+    );
+    await card.updateComplete;
+    trigger.click();
+    await card.updateComplete;
+    expect(
+      queryButtonByText(card, ".mv-mode-menu .mv-menu-item", "Manual").getAttribute("aria-checked"),
+    ).toBe("false");
+  });
 });

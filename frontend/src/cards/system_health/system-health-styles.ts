@@ -53,6 +53,15 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
       border-radius: var(--mv-radius-l);
       box-shadow: var(--mv-shadow-popover);
     }
+
+    .sh-reset-confirm-popout[data-popout-shifted] {
+      translate: var(--mv-popout-shift-x, 0px) 0;
+    }
+
+    .sh-reset-confirm-popout[data-popout-placement="below"] {
+      top: calc(100% + 8px);
+      bottom: auto;
+    }
   }
 
   .sh-wrap {

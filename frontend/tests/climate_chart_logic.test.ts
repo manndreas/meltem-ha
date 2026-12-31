@@ -8,6 +8,7 @@ import {
   buildMinMaxBandPath,
   buildTempDeltaPolygons,
   type ChartPoint,
+  combineUnitAirflowSeries,
   computeMidnightMarkers,
   computeMultiSeriesBounds,
   computeMultiSeriesYDomain,
@@ -29,6 +30,7 @@ import {
   HOUSE_OUTDOOR_TEMP_KEY,
   HOUSE_SUPPLY_AVG_KEY,
   HOUSE_TEMP_AVG_KEY,
+  hasHouseClimateCompareSensors,
   historyFetchSourcesForMetric,
   houseAirflowRoomUnits,
   houseExhaustTempUnits,
@@ -1383,8 +1385,25 @@ describe("climate chart pure logic", () => {
       seriesForMetric("airflow", plainHouseMeta, "rh", "summary", "rooms").map((s) => s.key),
     ).toEqual(["room_slave_2", "room_slave_3"]);
     expect(
+      historyFetchSourcesForMetric("airflow", plainHouseMeta, "rh", "total").map((s) => s.entityId),
+    ).toEqual([
+      "sensor.gw_supply",
+      "sensor.gw_extract",
+      "sensor.living_sup_flow",
+      "sensor.living_ext_flow",
+      "sensor.bath_sup_flow",
+      "sensor.bath_ext_flow",
+    ]);
+    expect(
       historyFetchSourcesForMetric("airflow", plainHouseMeta, "rh", "rooms").map((s) => s.entityId),
-    ).toEqual(["sensor.living_sup_flow", "sensor.bath_sup_flow"]);
+    ).toEqual([
+      "sensor.gw_supply",
+      "sensor.gw_extract",
+      "sensor.living_sup_flow",
+      "sensor.living_ext_flow",
+      "sensor.bath_sup_flow",
+      "sensor.bath_ext_flow",
+    ]);
 
     // DIN 1946-6 reference lines (Total only, unit-aware).
     const dinMetric = dinReferenceLinesForMeta("airflow", plainHouseMeta, "total", "m³/h");
@@ -1457,5 +1476,193 @@ describe("climate chart pure logic", () => {
       "cross_vent",
     ]);
     expect(activeStatusBandsAt([...merged, ...crossIntervals], t0 + 55_000)).toEqual([]);
+  });
+
+  it("avoids pre-outage double-counting in computeSeriesMean and holds active cross-vent tails without bridging gaps", () => {
+    const t0 = 1_000_000;
+    // Segment 1: [t0, t0+10] at v=100 (weight 10, sum 1000).
+    // Outage: [t0+10, t0+50].
+    // Segment 2: [t0+50, t0+60] at v=20, held to windowEndMs=t0+100 (weight 50, sum 1000).
+    // Exact mean = (1000 + 1000) / (10 + 50) = 2000 / 60 = 33.333...
+    // (Buggy pre-outage tail extension would extend segment 1 across 90s and yield > 70!)
+    const ptsWithOutage: ChartPoint[] = [
+      { t: t0, v: 100 },
+      { t: t0 + 10, v: 100 },
+      { t: t0 + 50, v: 20, gapBefore: true },
+      { t: t0 + 60, v: 20 },
+    ];
+    expect(computeSeriesMean(ptsWithOutage, "step-after", t0 + 100)).toBeCloseTo(2000 / 60, 5);
+
+    // Trailing outage (`gapAfter: true`) does not extend past the last valid point.
+    const trailingGapPts: ChartPoint[] = [
+      { t: t0, v: 80 },
+      { t: t0 + 20, v: 40, gapAfter: true },
+    ];
+    expect(computeSeriesMean(trailingGapPts, "step-after", t0 + 100)).toBeCloseTo(80, 5);
+
+    // Ongoing active cross-ventilation tail (no final change at windowEndMs) is held to windowEndMs.
+    const activeTail = deriveCrossVentIntervals(
+      [
+        { t: t0, v: 30 },
+        { t: t0 + 10_000, v: 60 },
+      ],
+      [
+        { t: t0, v: 30 },
+        { t: t0 + 10_000, v: 0 },
+      ],
+      t0,
+      t0 + 60_000,
+    );
+    expect(activeTail).toEqual([{ kind: "cross_vent", startMs: t0 + 10_000, endMs: t0 + 60_000 }]);
+
+    // Leading missing data (probe < first.t), internal outage (`gapBefore`), and trailing outage (`gapAfter`) stay null.
+    const gappedCross = deriveCrossVentIntervals(
+      [
+        { t: t0 + 5_000, v: 60 },
+        { t: t0 + 15_000, v: 60 },
+        { t: t0 + 30_000, v: 60, gapBefore: true, gapAfter: true },
+      ],
+      [
+        { t: t0 + 5_000, v: 0 },
+        { t: t0 + 15_000, v: 0 },
+        { t: t0 + 30_000, v: 0, gapBefore: true, gapAfter: true },
+      ],
+      t0,
+      t0 + 60_000,
+    );
+    expect(gappedCross).toEqual([{ kind: "cross_vent", startMs: t0 + 5_000, endMs: t0 + 15_000 }]);
+
+    // combineUnitAirflowSeries uses max(supply, extract) so extract-only cross-vent rooms stay active.
+    const combined = combineUnitAirflowSeries(
+      [
+        { t: t0, v: 40 },
+        { t: t0 + 10_000, v: 0 },
+      ],
+      [
+        { t: t0, v: 40 },
+        { t: t0 + 10_000, v: 60 },
+      ],
+      "step-after",
+    );
+    expect(combined).toEqual([
+      { t: t0, v: 40 },
+      { t: t0 + 10_000, v: 60 },
+    ]);
+  });
+
+  it("aligns 365d X-axis ticks to January parity, keeps January primary, deduplicates short spans, and handles house airflow/exhaust helpers", () => {
+    // Mar–Mar window: January sits at an odd month-start index -> stride aligns to include Jan with year and isSecondary: false.
+    const marEnd = Date.parse("2026-03-15T12:00:00Z");
+    const marStart = marEnd - RANGE_HOURS["365d"] * 3_600_000;
+    const marTicks = computeXAxisTicks(marStart, marEnd, "365d", "en");
+    const marJanTick = marTicks.find((t) => t.label.includes("26"));
+    expect(marJanTick).toBeDefined();
+    expect(marJanTick?.isSecondary).toBe(false);
+
+    // Dec–Dec window (Dec 1 – Dec 1): January is early in bounds -> included with year and isSecondary: false.
+    const decEnd = Date.parse("2026-12-01T12:00:00Z");
+    const decStart = decEnd - RANGE_HOURS["365d"] * 3_600_000;
+    const decTicks = computeXAxisTicks(decStart, decEnd, "365d", "en");
+    const decJanTick = decTicks.find((t) => t.label.includes("26"));
+    expect(decJanTick).toBeDefined();
+    expect(decJanTick?.isSecondary).toBe(false);
+
+    // Short span (< 3 months) inside one month deduplicates identical month labels.
+    const shortStart = Date.parse("2026-06-05T00:00:00Z");
+    const shortEnd = Date.parse("2026-06-20T00:00:00Z");
+    const shortTicks = computeXAxisTicks(shortStart, shortEnd, "365d", "en");
+    expect(new Set(shortTicks.map((t) => t.label)).size).toBe(shortTicks.length);
+    expect(shortTicks).toHaveLength(1);
+
+    // Plain-unit house Rooms mode hides outdoor temp by default just like climate houses.
+    const plainExhaustHouse = makeHouseClimateHistoryMeta({
+      entities: { outdoor_air_temperature: "sensor.weather_out" },
+      compare_units: [
+        makeClimateCompareUnit({
+          key: "slave_2",
+          name: "Living",
+          entities: { exhaust_temperature: "sensor.living_exh" },
+        }),
+        makeClimateCompareUnit({
+          key: "slave_3",
+          name: "Bath",
+          entities: { exhaust_temperature: "sensor.bath_exh" },
+        }),
+      ],
+    });
+    expect(defaultHiddenSeries("temp", plainExhaustHouse, "rooms")).toEqual([
+      HOUSE_OUTDOOR_TEMP_KEY,
+    ]);
+    expect(hasHouseClimateCompareSensors(plainExhaustHouse)).toBe(true);
+
+    // Airflow-only house compare_units do NOT count as climate compare sensors.
+    const airflowOnlyHouse = makeHouseClimateHistoryMeta({
+      entities: {
+        supply_air_flow: "sensor.gw_sup",
+        extract_air_flow: "sensor.gw_ext",
+      },
+      compare_units: [
+        makeClimateCompareUnit({
+          key: "slave_2",
+          name: "Living",
+          entities: {
+            supply_air_flow: "sensor.living_sup",
+            extract_air_flow: "sensor.living_ext",
+          },
+          live: { supply_air_flow: 0, extract_air_flow: 60 },
+        }),
+      ],
+    });
+    expect(hasHouseClimateCompareSensors(airflowOnlyHouse)).toBe(false);
+
+    // resolveSeriesLiveValue picks max(supply, extract) for one-sided rooms in house airflow Rooms mode.
+    const roomAirflowDesc = seriesForMetric(
+      "airflow",
+      airflowOnlyHouse,
+      "rh",
+      "summary",
+      "rooms",
+    )[0];
+    expect(
+      resolveSeriesLiveValue(
+        roomAirflowDesc,
+        {
+          "sensor.living_sup": { state: "0" },
+          "sensor.living_ext": { state: "60" },
+        },
+        airflowOnlyHouse,
+        "airflow",
+        "m³/h",
+      ),
+    ).toEqual({ value: 60, unavailable: false });
+
+    // resolveMetricDisplayUnit & statisticsUnitsForMetric honor room-sensor unit overrides in Rooms mode.
+    const mixedUnitStates = {
+      "sensor.gw_sup": { state: "80", attributes: { unit_of_measurement: "m³/h" } },
+      "sensor.living_sup": { state: "35", attributes: { unit_of_measurement: "ft³/min" } },
+    };
+    expect(
+      resolveMetricDisplayUnit(
+        "airflow",
+        airflowOnlyHouse,
+        mixedUnitStates,
+        "rh",
+        undefined,
+        "total",
+      ),
+    ).toBe("m³/h");
+    expect(
+      resolveMetricDisplayUnit(
+        "airflow",
+        airflowOnlyHouse,
+        mixedUnitStates,
+        "rh",
+        undefined,
+        "rooms",
+      ),
+    ).toBe("ft³/min");
+    expect(
+      statisticsUnitsForMetric("airflow", airflowOnlyHouse, mixedUnitStates, "rh", "rooms"),
+    ).toEqual({ volume_flow_rate: "ft³/min" });
   });
 });

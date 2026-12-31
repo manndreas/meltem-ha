@@ -1228,4 +1228,62 @@ describe("MeltemScheduleCard rendering, permissions & interactions", () => {
       true,
     );
   });
+
+  it("wires deterministic aria-controls/panel IDs on all 5 popout triggers and clears open popout state on disconnect without leaking pointerdown listeners", async () => {
+    const { hass } = makeSubHass(makeUnitSchedulePayload());
+    const el = mountScheduleCard({ unit: "slave_2", language: "en" }, hass);
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".sc-add-btn")).not.toBeNull();
+    });
+    const root = el.shadowRoot!;
+
+    // 1) Toolbar Add -> form panel ID
+    const addBtn = root.querySelector<HTMLButtonElement>(".sc-add-btn")!;
+    addBtn.click();
+    await el.updateComplete;
+    const formPanel = root.querySelector<HTMLElement>("form.sc-form-panel")!;
+    expect(formPanel.id).toMatch(/^sc\d+-form-panel$/);
+    expect(addBtn.getAttribute("aria-controls")).toBe(formPanel.id);
+
+    // 2) Toolbar Copy -> copy panel ID
+    const copyBtn = root.querySelector<HTMLButtonElement>(".sc-copy-btn")!;
+    copyBtn.click();
+    await el.updateComplete;
+    const copyPanel = root.querySelector<HTMLElement>(".sc-copy-panel")!;
+    expect(copyPanel.id).toMatch(/^sc\d+-copy-panel$/);
+    expect(copyBtn.getAttribute("aria-controls")).toBe(copyPanel.id);
+
+    // 3) Toolbar Clear all -> clear confirm ID
+    const clearBtn = root.querySelector<HTMLButtonElement>(".sc-clear-btn")!;
+    clearBtn.click();
+    await el.updateComplete;
+    const clearBar = root.querySelector<HTMLElement>(".mv-confirm-bar")!;
+    expect(clearBar.id).toMatch(/^sc\d+-clear-confirm$/);
+    expect(clearBtn.getAttribute("aria-controls")).toBe(clearBar.id);
+
+    // 4) Day Add -> form panel ID
+    const dayAddBtn = root.querySelector<HTMLButtonElement>(".sc-day-add-btn")!;
+    dayAddBtn.click();
+    await el.updateComplete;
+    expect(dayAddBtn.getAttribute("aria-controls")).toBe(
+      root.querySelector<HTMLElement>("form.sc-form-panel")!.id,
+    );
+
+    // 5) Row Edit -> form panel ID
+    const rowEditBtn = root.querySelector<HTMLButtonElement>(".sc-point-edit")!;
+    rowEditBtn.click();
+    await el.updateComplete;
+    expect(rowEditBtn.getAttribute("aria-controls")).toBe(
+      root.querySelector<HTMLElement>("form.sc-form-panel")!.id,
+    );
+
+    // Disconnecting clears open popout state and leaves no leaked pointerdown listener.
+    const removeSpy = vi.spyOn(document, "removeEventListener");
+    el.remove();
+    expect(removeSpy).toHaveBeenCalledWith("pointerdown", expect.any(Function));
+    document.body.appendChild(el);
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector("form.sc-form-panel")).toBeNull();
+    removeSpy.mockRestore();
+  });
 });

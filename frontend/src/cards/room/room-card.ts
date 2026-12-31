@@ -90,6 +90,7 @@ import {
   type RoomCardConfig,
   type RoomCardLayout,
   type RoomLabels,
+  resolveActivePreset,
   resolveModeMenuOptions,
   resolveRoomKpiMode,
   resolveRoomLayout,
@@ -442,8 +443,13 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       void this.updateComplete.then(() => {
         if (!this.isConnected || !this._modeMenuOpen) return;
         const items = Array.from(
-          this.shadowRoot?.querySelectorAll<HTMLButtonElement>(".mv-mode-menu .mv-menu-item") ?? [],
-        ).filter((el) => !el.disabled && !el.hidden);
+          this.shadowRoot?.querySelectorAll<HTMLElement>(".mv-mode-menu .mv-menu-item") ?? [],
+        ).filter(
+          (el) =>
+            !el.hidden &&
+            !(el as HTMLButtonElement).disabled &&
+            el.getAttribute("aria-disabled") !== "true",
+        );
         items[items.length - 1]?.focus();
       });
     }
@@ -840,9 +846,11 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     const presetEntity = cleanEntityId(data.entities.preset_mode);
     if (!hass || this._busy || !isRoomEffectivelyAvailable(data) || !presetEntity) return;
     if (!forceWrite) {
-      const stopped = isRoomStopped(this._effectiveData(data));
+      const effective = this._effectiveData(data);
+      const target = effectiveTargetPair(effective);
+      const stopped = isRoomStopped(effective);
       const automatedActive = isAutomatedOperationMode(data.operation_mode);
-      if (data.preset_mode === preset && !stopped && !data.intensive_active && !automatedActive) {
+      if (resolveActivePreset(effective, target, true, stopped, automatedActive) === preset) {
         return;
       }
     }

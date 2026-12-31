@@ -9,6 +9,7 @@ import type { MeltemTooltip } from "../../src/components/tooltip.ts";
 import type { RoomOverviewPayload } from "../../src/generated/ws_types.ts";
 import type { HassWebSocketMessage, HomeAssistant } from "../../src/types.ts";
 import {
+  makeClimateCompareUnit,
   makeClimateMatrixUnit,
   makeFilterHistoryEntry,
   makeFilterMaintenanceItem,
@@ -1420,6 +1421,239 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
         requireEl(root, ".mc-scrub-dock", `headerless-long-name@${width} ${lang} scrub-dock`);
         assertNoOverflow(haCard, `headerless-long-name@${width} ${lang} scrub-dock`);
       }
+      cleanup();
+    }
+  });
+
+  it("meltem-climate-chart-card renders whole-house airflow with close DIN FL/NL badges, stacked status bands, Total|Rooms toggle, and 1y range at 360px across Light, Dark, and RTL", async () => {
+    const t0 = TEST_NOW_MS - 12 * 3_600_000;
+    const t1 = TEST_NOW_MS - 6 * 3_600_000;
+    const t2 = TEST_NOW_MS - 2 * 3_600_000;
+    const houseAirflowMeta = makeHouseClimateHistoryMeta({
+      language: "de",
+      din_moisture_protection_m3h: 48,
+      din_nominal_m3h: 52,
+      entities: {
+        supply_air_flow: "sensor.gw_supply",
+        extract_air_flow: "sensor.gw_extract",
+      },
+      live: { supply_air_flow: 80, extract_air_flow: 80 },
+      status_entities: {
+        intensive: ["binary_sensor.living_intensive"],
+        frost_protection_active: ["binary_sensor.living_frost"],
+      },
+      available_units: [
+        { key: "slave_2", name: "Wohnzimmer", available: true },
+        { key: "slave_3", name: "Bad", available: true },
+      ],
+      compare_units: [
+        makeClimateCompareUnit({
+          key: "slave_2",
+          name: "Wohnzimmer",
+          entities: {
+            supply_air_flow: "sensor.living_sup",
+            extract_air_flow: "sensor.living_ext",
+          },
+          live: { supply_air_flow: 80, extract_air_flow: 0 },
+        }),
+        makeClimateCompareUnit({
+          key: "slave_3",
+          name: "Bad",
+          entities: {
+            supply_air_flow: "sensor.bath_sup",
+            extract_air_flow: "sensor.bath_ext",
+          },
+          live: { supply_air_flow: 0, extract_air_flow: 80 },
+        }),
+      ],
+    });
+
+    for (const [dark, rtl] of [
+      [false, false],
+      [true, false],
+      [false, true],
+    ] as const) {
+      const mode = rtl ? "RTL" : dark ? "Dark" : "Light";
+      let historyCalls = 0;
+      const { card, haCard, cardBg, cleanup } = await mountCard<MeltemClimateChartCard>({
+        tag: "mv-browser-climate-chart-card",
+        width: 360,
+        dark,
+        rtl,
+        config: {
+          scope: "house",
+          default_metric: "airflow",
+          default_range: "24h",
+          show_header: true,
+        },
+        hass: makeBrowserHass(async (msg) => {
+          if (msg.type === "meltem_ventilation/climate_history_meta") return houseAirflowMeta;
+          if (msg.type === "history/history_during_period") {
+            historyCalls += 1;
+            return {
+              "sensor.gw_supply": [
+                { s: "60", lu: t0 / 1000 },
+                { s: "140", lu: t1 / 1000 },
+                { s: "80", lu: t2 / 1000 },
+              ],
+              "sensor.gw_extract": [
+                { s: "60", lu: t0 / 1000 },
+                { s: "140", lu: t1 / 1000 },
+                { s: "80", lu: t2 / 1000 },
+              ],
+              "sensor.living_sup": [
+                { s: "30", lu: t0 / 1000 },
+                { s: "80", lu: t1 / 1000 },
+              ],
+              "sensor.living_ext": [
+                { s: "30", lu: t0 / 1000 },
+                { s: "0", lu: t1 / 1000 },
+              ],
+              "sensor.bath_sup": [
+                { s: "30", lu: t0 / 1000 },
+                { s: "0", lu: t1 / 1000 },
+              ],
+              "sensor.bath_ext": [
+                { s: "30", lu: t0 / 1000 },
+                { s: "80", lu: t1 / 1000 },
+              ],
+              "binary_sensor.living_intensive": [
+                { s: "off", lu: t0 / 1000 },
+                { s: "on", lu: t1 / 1000 },
+                { s: "off", lu: t2 / 1000 },
+              ],
+              "binary_sensor.living_frost": [
+                { s: "off", lu: t0 / 1000 },
+                { s: "on", lu: t1 / 1000 },
+              ],
+            };
+          }
+          if (msg.type === "recorder/statistics_during_period") {
+            const out: Record<string, unknown[]> = {};
+            for (const id of readStringList(msg.statistic_ids)) {
+              out[id] = Array.from({ length: 12 }, (_, idx) => ({
+                start: TEST_NOW_MS - (12 - idx) * 30 * 86_400_000,
+                mean: 65 + (idx % 4) * 8,
+                min: 40,
+                max: 110,
+              }));
+            }
+            return out;
+          }
+          return {};
+        }, "de"),
+        waitForSelector: ".mc-din-badge",
+      });
+
+      const root = requireShadowRoot(card, `house-airflow@360 ${mode}`);
+      assertNoOverflow(haCard, `house-airflow@360 ${mode}`);
+
+      // Close DIN FL & NL badges: >= 12px font, WCAG AA text & border contrast, RTL-aware inset, zero vertical overlap!
+      const dinBadges = Array.from(root.querySelectorAll<HTMLElement>(".mc-din-badge"));
+      expect(dinBadges, `${mode} DIN badges`).toHaveLength(2);
+      const badgeRects = dinBadges.map((b) => b.getBoundingClientRect());
+      for (const badge of dinBadges) {
+        const st = getComputedStyle(badge);
+        expect(Number.parseFloat(st.fontSize), `${mode} DIN badge >= 12px`).toBeGreaterThanOrEqual(
+          12,
+        );
+        const badgeBg = compositeCssOver(st.backgroundColor, cardBg);
+        expectContrastAtLeast(st.color, badgeBg, 4.5, `${mode} .mc-din-badge text`);
+        expectContrastAtLeast(st.borderTopColor, cardBg, 3.0, `${mode} .mc-din-badge border`);
+      }
+      const sortedBadgeRects = [...badgeRects].sort((a, b) => a.top - b.top);
+      expect(
+        sortedBadgeRects[0].bottom,
+        `${mode} close FL & NL badges must not overlap vertically`,
+      ).toBeLessThanOrEqual(sortedBadgeRects[1].top + 0.5);
+
+      const plotRect = requireEl(root, ".mc-plot-wrap").getBoundingClientRect();
+      if (rtl) {
+        expect(badgeRects[0].left, "RTL DIN badge sits near inline-end (left)").toBeLessThan(
+          plotRect.left + plotRect.width * 0.4,
+        );
+      } else {
+        expect(badgeRects[0].right, "LTR DIN badge sits near inline-end (right)").toBeGreaterThan(
+          plotRect.left + plotRect.width * 0.6,
+        );
+      }
+
+      // Stacked status bands: 3 distinct non-overlapping horizontal lanes with WCAG 1.4.11 >= 3.0:1 contrast!
+      const bandEls = Array.from(root.querySelectorAll<SVGRectElement>(".mc-status-band"));
+      expect(bandEls, `${mode} stacked status bands`).toHaveLength(3);
+      const bandRects = bandEls
+        .map((el) => el.getBoundingClientRect())
+        .sort((a, b) => a.top - b.top);
+      for (let i = 0; i < bandRects.length - 1; i += 1) {
+        expect(
+          bandRects[i].bottom,
+          `${mode} status band lanes ${i} and ${i + 1} must not overlap`,
+        ).toBeLessThanOrEqual(bandRects[i + 1].top + 0.5);
+      }
+      for (const band of bandEls) {
+        const st = getComputedStyle(band);
+        expectContrastAtLeast(
+          st.fill,
+          cardBg,
+          3.0,
+          `${mode} ${band.className.baseVal} fill`,
+          parseComputedOpacity(st.fillOpacity),
+        );
+      }
+      const statusSwatches = Array.from(root.querySelectorAll<HTMLElement>(".mc-swatch-status"));
+      expect(statusSwatches, `${mode} status swatches`).toHaveLength(3);
+      for (const sw of statusSwatches) {
+        expectContrastAtLeast(
+          getComputedStyle(sw).backgroundColor,
+          cardBg,
+          3.0,
+          `${mode} .mc-swatch-status`,
+        );
+      }
+
+      // Instant Total -> Rooms toggle with 0 extra WS calls and zero overflow
+      const callsBeforeRooms = historyCalls;
+      const airflowModeBtns = Array.from(
+        root.querySelectorAll<HTMLButtonElement>(".mc-airflow-mode .mv-seg-btn"),
+      );
+      expect(airflowModeBtns, `${mode} Total|Rooms buttons`).toHaveLength(2);
+      airflowModeBtns[1].click();
+      await card.updateComplete;
+      expect(historyCalls, `${mode} Total->Rooms must not refetch`).toBe(callsBeforeRooms);
+      expect(root.querySelectorAll(".mc-din-badge")).toHaveLength(0);
+      assertNoOverflow(haCard, `house-airflow@360 ${mode} rooms`);
+
+      // Switch to 1y ("1J") range at 360px -> single-row range toolbar with zero overflow and non-overlapping X labels
+      const rangeBtns = Array.from(
+        root.querySelectorAll<HTMLButtonElement>(".mc-ranges .mv-seg-btn"),
+      );
+      expect(rangeBtns, `${mode} 5 range buttons`).toHaveLength(5);
+      const firstRangeTop = rangeBtns[0].getBoundingClientRect().top;
+      for (const btn of rangeBtns) {
+        expect(
+          Math.abs(btn.getBoundingClientRect().top - firstRangeTop),
+          `${mode} 5 range buttons stay on 1 row at 360px`,
+        ).toBeLessThanOrEqual(1);
+      }
+      rangeBtns[4].click();
+      await vi.waitFor(() => {
+        expect(root.querySelector(".mc-chart-stage.is-stale")).toBeNull();
+        expect(rangeBtns[4].getAttribute("aria-pressed")).toBe("true");
+      });
+      await card.updateComplete;
+      assertNoOverflow(haCard, `house-airflow@360 ${mode} 1y`);
+
+      const visibleXLbls = Array.from(root.querySelectorAll<HTMLElement>(".mc-x-lbl")).filter(
+        (lbl) => getComputedStyle(lbl).display !== "none",
+      );
+      expect(visibleXLbls.length).toBeGreaterThanOrEqual(2);
+      for (let i = 0; i < visibleXLbls.length - 1; i += 1) {
+        expect(
+          visibleXLbls[i].getBoundingClientRect().right,
+          `${mode} 1y X-axis labels must not overlap`,
+        ).toBeLessThanOrEqual(visibleXLbls[i + 1].getBoundingClientRect().left + 1);
+      }
+
       cleanup();
     }
   });

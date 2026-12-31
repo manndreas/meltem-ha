@@ -126,6 +126,11 @@ def test_clear_notifies_only_when_present_and_requested(
     assert "unit_1" not in overlay
     assert changes == ["unit_1", "unit_1", "unit_1"]
 
+    overlay.set("unit_1", True, notify=False)
+    assert "unit_1" in overlay
+    assert changes == ["unit_1", "unit_1", "unit_1"]
+    overlay.shutdown()
+
 
 async def test_timer_expiry_drops_entry_and_notifies(hass: HomeAssistant) -> None:
     changes: list[str] = []

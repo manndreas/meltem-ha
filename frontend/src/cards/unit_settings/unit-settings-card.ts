@@ -24,6 +24,7 @@ import "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
 import { DeviceConfigUnitSyncController } from "../../controllers/device_config_unit_sync.ts";
 import { EscapeController } from "../../controllers/escape.ts";
+import { OutsidePointerController } from "../../controllers/outside_pointer.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import {
@@ -73,6 +74,7 @@ import {
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
 import { cardMeta } from "../meta.ts";
+import { PopoutPositionController } from "../popout_position.ts";
 import {
   buildEntityWatchKey,
   callHaService,
@@ -219,8 +221,9 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
 
   private readonly _uid = `us${++_cardInstanceCounter}`;
   private readonly _escape: EscapeController;
+  private readonly _outsidePointer: OutsidePointerController;
+  private readonly _popoutPosition: PopoutPositionController;
   private readonly _unitSync: DeviceConfigUnitSyncController;
-  private _outsidePointerDoc: Document | null = null;
   private _sectionsUserToggled = false;
   private _lastDefaultExpandCurves: boolean | undefined;
   private _lastUnitKey: string | null = null;
@@ -270,6 +273,8 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     this._copyTotal = 0;
     this._actionError = null;
     this._escape = new EscapeController(this);
+    this._outsidePointer = new OutsidePointerController(this);
+    this._popoutPosition = new PopoutPositionController(this);
     this._unitSync = new DeviceConfigUnitSyncController(this, {
       isEnabled: () => this._config.sync_selected_unit === true,
       getConfigEntryId: () => this._config.entry_id,
@@ -330,6 +335,11 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       this._actionError = null;
     }
     this._pruneAppliedFromPayload(payload);
+
+    // Auto-close copy panel when no copy targets remain (unless a copy run is in progress).
+    if (payload.copy_targets.length === 0 && !this._copying && this._copyOpen) {
+      this._copyOpen = false;
+    }
 
     // Prune copy target selections that disappeared from copy_targets.
     if (this._copyTargets.size > 0) {
@@ -481,29 +491,6 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     }
   }
 
-  private readonly _onOutsidePointerDown = (ev: PointerEvent): void => {
-    if (!this._copyOpen || this._copying) return;
-    const path = typeof ev.composedPath === "function" ? ev.composedPath() : [];
-    const anchor = this.shadowRoot?.querySelector('.us-copy-anchor[data-menu="copy"]');
-    if (anchor && path.includes(anchor)) return;
-    this._closeCopyPanel(false);
-  };
-
-  private _attachOutsidePointerListener(): void {
-    const doc = this.ownerDocument ?? (typeof document !== "undefined" ? document : null);
-    if (!doc || this._outsidePointerDoc === doc) return;
-    this._detachOutsidePointerListener();
-    doc.addEventListener("pointerdown", this._onOutsidePointerDown);
-    this._outsidePointerDoc = doc;
-  }
-
-  private _detachOutsidePointerListener(): void {
-    const doc = this._outsidePointerDoc;
-    if (!doc) return;
-    this._outsidePointerDoc = null;
-    doc.removeEventListener("pointerdown", this._onOutsidePointerDown);
-  }
-
   private _syncCopyEscape(): void {
     const canEsc = this._copyOpen && !this._copying;
     if (!canEsc) {
@@ -528,11 +515,20 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
 
   protected override updated(changed: PropertyValues): void {
     super.updated(changed);
-    if (this._copyOpen && !this._copying) {
-      this._attachOutsidePointerListener();
-    } else {
-      this._detachOutsidePointerListener();
-    }
+    this._outsidePointer.sync(
+      this._copyOpen && !this._copying,
+      () => this._closeCopyPanel(false),
+      (path) => {
+        const anchor = this.shadowRoot?.querySelector('.us-copy-anchor[data-menu="copy"]');
+        return Boolean(anchor && path.includes(anchor));
+      },
+    );
+    this._popoutPosition.sync(this._copyOpen, () => [
+      {
+        panel: this.shadowRoot?.querySelector<HTMLElement>(".us-copy-panel"),
+        preferredPlacement: "below",
+      },
+    ]);
     this._syncCopyEscape();
   }
 
@@ -542,7 +538,9 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   }
 
   override disconnectedCallback(): void {
-    this._detachOutsidePointerListener();
+    this._copyOpen = false;
+    this._outsidePointer.stop();
+    this._popoutPosition.stop();
     this._escape.stop();
     super.disconnectedCallback();
     this._cancelTransientState(false);
@@ -1221,8 +1219,15 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const nextOpen = !this._copyOpen;
     if (nextOpen && !this._isEffectiveAvailable(data)) return;
     this._copyOpen = nextOpen;
-    if (nextOpen && this._copyGroupIds.size === 0) {
-      this._copyGroupIds = new Set(availableCopyGroupOptions(data).map((opt) => opt.id));
+    if (nextOpen) {
+      if (this._copyGroupIds.size === 0) {
+        this._copyGroupIds = new Set(availableCopyGroupOptions(data).map((opt) => opt.id));
+      }
+      focusShadowElement(this, [
+        ".us-copy-panel button[data-copy-target]:not(:disabled)",
+        ".us-copy-panel button:not(:disabled)",
+        ".us-copy-close",
+      ]);
     }
   }
 
@@ -1562,6 +1567,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
                       class="mv-chip us-toolbar-btn ${this._copyOpen ? "is-active" : ""}"
                       data-action="copy"
                       aria-expanded=${this._copyOpen ? "true" : "false"}
+                      aria-controls=${this._copyOpen ? `${this._uid}-copy-panel` : nothing}
                       ?disabled=${!effectiveAvailable || this._copying}
                       @click=${() => this._toggleCopyPanel(data)}
                     >
@@ -1569,6 +1575,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
                       <span>${this._t("copy_btn")}</span>
                     </button>
                     ${renderUnitSettingsCopyPanel({
+                      panelId: `${this._uid}-copy-panel`,
                       data,
                       copyOpen: this._copyOpen,
                       copying: this._copying,
@@ -1612,7 +1619,6 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
         : null,
       dismissLabel: this._common("close"),
       onDismiss: this._dismissActionError,
-      dismissIconOnly: true,
     });
   }
 

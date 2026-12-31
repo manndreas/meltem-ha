@@ -513,6 +513,7 @@ def _building_physics_diagnostics(
         },
         "room_volume_count": len(config.room_volumes_m3),
         "surface_sensor_count": len(config.surface_temperature_entities),
+        "outdoor_sensor_configured": config.outdoor_temperature_entity is not None,
         "under_ventilation": under_ventilation,
     }
 

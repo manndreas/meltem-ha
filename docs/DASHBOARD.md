@@ -247,26 +247,33 @@ chart_sync_enabled: false # set true automatically on multi-unit Climate tabs
 
 ### `custom:meltem-climate-chart-card`
 
-Renders interactive `6h`, `24h` (detailed history), `7d` (hourly), and `30d`
-(daily long-term statistics) trend charts with an interactive legend for a
-single unit or the whole house (`scope: room | house`):
+Renders interactive `6h`, `24h` (detailed history), `7d` (hourly), `30d`, and
+`365d` (`1y` / `1J`, daily long-term statistics) trend charts with an
+interactive legend for a single unit or the whole house (`scope: room | house`):
 
-- **Airflow (`m³/h`):** honest `step-after` plateaus (`6h`/`24h`) for supply
-  and extract airflow together with live balance `Δ`
+- **Airflow (`m³/h`):** honest step plateaus (`6h`/`24h`) for supply and
+  extract airflow together with live balance `Δ`, time-weighted average (`Avg`
+  / `Ø`), and stacked bottom status bands highlighting **Intensive**,
+  **Frost protection**, and **Cross-vent / 1-way** periods. In `scope: house`,
+  shows whole-house totals alongside configured DIN 1946-6 moisture protection
+  (`FL`) and nominal ventilation (`NL`) reference lines, with an instant
+  **`Total` ↔ `Rooms`** toggle (`>= 2` units; or preset via
+  `default_house_airflow_mode: "rooms"`) to compare per-room airflow curves
 - **Temps (`°C`) / Exhaust (`°C`):** in `scope: room`, shows room (extract),
   supply, outdoor, and exhaust temperatures with shaded `ΔT` heating-gain /
   summer-cooling bands and average `ΔT` summary — automatically labeling the tab
-  **Exhaust** on plain units that expose only `exhaust_temperature`; in
+  **Exhaust** on plain units that expose only exhaust air temperature; in
   `scope: house`, defaults to a calm **Summary** view (`default_house_temp_mode:
   "summary"`) combining the house-wide room mean, a shaded min–max room spread
   corridor (naming the coolest and warmest rooms on hover), average supply air
-  temperature, and dashed outdoor reference curve — with an instant
-  **`Summary` ↔ `Rooms`** toggle (`>= 2` climate rooms; or preset via
+  temperature, and dashed outdoor reference curve (falling back automatically to
+  an external outdoor temperature sensor when configured on plain-unit houses) —
+  with an instant **`Summary` ↔ `Rooms`** toggle (`>= 2` units; or preset via
   `default_house_temp_mode: "rooms"`, used automatically on the
   Cross-ventilation subview) to switch to zoomed per-room comparison curves plus
-  a one-click outdoor overlay, full support for single-climate mixed
-  installations, and an inline note whenever units without room temperature
-  sensors are omitted
+  a one-click outdoor overlay, full support for plain-unit **Exhaust** houses
+  and single-climate mixed installations, and an inline note whenever units
+  without room or exhaust temperature sensors are omitted
 - **CO₂ (`ppm`), VOC (`ppm`) & Humidity (`% RH` / `g/m³`):** capability-gated
   single-room curves with inline dashed reference lines at the unit's
   configured sensor-control starting points (reflecting active vs. manual
@@ -276,15 +283,16 @@ single unit or the whole house (`scope: room | house`):
 - **HRV (`%`):** sensible heat recovery efficiency (single-room or multi-room
   comparison in `scope: house`)
 - **Thermal (`W`, strictly opt-in):** appears automatically when a unit's (or
-  the gateway's) optional `heat_recovery_power` / `heat_loss_power` sensors are
-  enabled in Home Assistant, comparing recovered heat against ventilation loss
+  the gateway's) optional heat recovery power / ventilation heat loss sensors
+  are enabled in Home Assistant, comparing recovered heat against ventilation
+  loss
 
 Includes a color-blind-friendly 8-color multi-room palette with dash patterns
-for `> 4` rooms, peak-preserving downsampling, clean visual breaks across
-`unavailable`/`unknown` outages, Home Assistant display-unit adaptation,
+for `> 4` rooms, peak-preserving downsampling for dense short-term histories,
+clean visual breaks across outages, Home Assistant display-unit adaptation,
 interactive series and room legend items with live readings and auto-rescaling,
-day-aligned `7d`/`30d` ticks and `24h` midnight boundaries, docked mobile
-scrubbing + desktop crosshair tooltips (sorted descending in multi-room
+calendar-aligned `7d`/`30d`/`365d` ticks and `24h` midnight boundaries, docked
+mobile scrubbing + desktop crosshair tooltips (sorted descending in multi-room
 comparison mode), keyboard scrubbing, Home Assistant `more-info` drill-down,
 and an adaptive unit switcher (quick-select buttons on wide cards with `≤ 4`
 units, dropdown otherwise when `show_unit_selector: true`). Automatically
@@ -297,7 +305,8 @@ scope: house # room | house
 unit: slave_2 # used when scope: room (ignored when scope: house)
 default_metric: temp # airflow | temp | co2 | voc | humidity | hrv | thermal
 default_house_temp_mode: summary # summary | rooms (used when scope: house and metric is temp)
-default_range: 24h # 6h | 24h | 7d | 30d
+default_house_airflow_mode: total # total | rooms (used when scope: house and metric is airflow)
+default_range: 24h # 6h | 24h | 7d | 30d | 365d
 show_unit_selector: true
 show_profile_badge: false # optional: true to display model/profile badge (default: false)
 show_header: true

@@ -2336,6 +2336,13 @@ async def test_all_ws_commands_unloaded_fallback_and_full_schema_coverage(
                 a["code"] == "din_under_ventilation" and a["severity"] == "warning"
                 for a in house_din["alerts"]
             )
+            climate_din = ws_call(hass, WS_TYPE_CLIMATE_HISTORY_META, scope="house", language="en")
+            assert_matches_typeddict(
+                climate_din,
+                ClimateHistoryMetaPayload,
+                path=f"live.ws.climate_history_meta.{label}",
+                coverage=coverage,
+            )
 
     for conn_type, port in ((CONNECTION_RTU_OVER_TCP, 5020), (CONNECTION_MODBUS_TCP, 502)):
         hass.config_entries.async_update_entry(

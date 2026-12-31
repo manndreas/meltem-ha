@@ -826,9 +826,12 @@ describe("Meltem room control card in real Chromium", () => {
       );
       assertNoOverflow(haCard, `${scLabel} mode menu open`);
 
-      const modeItems = Array.from(modeMenu.querySelectorAll<HTMLButtonElement>(".mv-menu-item"));
-      expect(modeItems).toHaveLength(11);
-      expect(modeMenu.querySelectorAll("hr.mv-menu-divider")).toHaveLength(2);
+      const modeItems = Array.from(modeMenu.querySelectorAll<HTMLElement>(".mv-menu-item"));
+      expect(modeItems).toHaveLength(12);
+      expect(modeMenu.querySelectorAll("hr.mv-menu-divider")).toHaveLength(3);
+      expect(modeItems[11].tagName).toBe("A");
+      expect(modeItems[11].getAttribute("role")).toBe("menuitem");
+      expect(modeItems[11].classList.contains("mv-room-menu-footer-link")).toBe(true);
       expect(modeItems[1].getAttribute("aria-checked")).toBe("true");
       const co2Item = modeItems.find((el) => el.textContent?.includes("CO₂"));
       expect(co2Item, `${scLabel} CO₂ menu item`).toBeDefined();

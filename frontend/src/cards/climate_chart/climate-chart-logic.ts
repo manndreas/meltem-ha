@@ -130,7 +130,7 @@ export const MAX_DOWNSAMPLE_BUCKETS = 90;
 export const HISTORY_REFRESH_MS = 5 * 60 * 1000;
 /** Gap threshold for hourly `7d` statistics (`1.5 h`, DST-safe in UTC epoch ms). */
 export const STATS_GAP_MS = 1.5 * 3_600_000;
-/** Gap threshold for daily `30d` statistics (`36 h`, DST-safe in UTC epoch ms). */
+/** Gap threshold for daily `30d` / `365d` statistics (`36 h`, DST-safe in UTC epoch ms). */
 export const STATS_GAP_MS_DAY = 36 * 3_600_000;
 
 const _MAX_DATE_MS = 8_640_000_000_000_000;
@@ -791,6 +791,25 @@ export function isMultiRoomComparison(
   );
 }
 
+/** Return true when `meta.compare_units` carries any climate comparison sensor beyond airflow. */
+export function hasHouseClimateCompareSensors(meta: ClimateHistoryMetaPayload | null): boolean {
+  if (!meta?.found || meta.scope !== "house") return false;
+  return meta.compare_units.some((u) =>
+    Boolean(
+      u.entities.extract_air_temperature ||
+        u.entities.supply_air_temperature ||
+        u.entities.outdoor_air_temperature ||
+        u.entities.exhaust_temperature ||
+        u.entities.humidity_extract_air ||
+        u.entities.absolute_humidity_extract_air ||
+        u.entities.co2_extract_air ||
+        u.entities.voc_supply_air ||
+        u.entities.voc_extract_air ||
+        u.entities.heat_recovery_efficiency,
+    ),
+  );
+}
+
 /** Return series keys that should start hidden for a clean initial Y-axis scale. */
 export function defaultHiddenSeries(
   metric: MeltemChartMetric,
@@ -799,11 +818,13 @@ export function defaultHiddenSeries(
 ): readonly string[] {
   if (!isHouseTemperatureView(metric, meta) || houseTempMode !== "rooms") return [];
   if (!meta) return [];
-  const hasRoomTemp = meta.compare_units.some((u) => Boolean(u.entities.extract_air_temperature));
+  const hasIndoorTemp =
+    meta.compare_units.some((u) => Boolean(u.entities.extract_air_temperature)) ||
+    isHouseExhaustOnlyTempView(meta);
   const hasOutdoor =
     meta.compare_units.some((u) => Boolean(u.entities.outdoor_air_temperature)) ||
     Boolean(meta.entities.outdoor_air_temperature);
-  return hasRoomTemp && hasOutdoor ? [HOUSE_OUTDOOR_TEMP_KEY] : [];
+  return hasIndoorTemp && hasOutdoor ? [HOUSE_OUTDOOR_TEMP_KEY] : [];
 }
 
 /** Resolve the underlying Home Assistant entity ID for a series descriptor. */
@@ -1005,6 +1026,19 @@ export function seriesForMetric(
     const flowUnits = houseAirflowRoomUnits(meta);
     return flowUnits.map((unit, idx) => {
       const entityKey = unit.entities.supply_air_flow ? "supply_air_flow" : "extract_air_flow";
+      const supLive = ownGet(unit.live, "supply_air_flow");
+      const extLive = ownGet(unit.live, "extract_air_flow");
+      const liveFallback =
+        typeof supLive === "number" &&
+        Number.isFinite(supLive) &&
+        typeof extLive === "number" &&
+        Number.isFinite(extLive)
+          ? Math.max(supLive, extLive)
+          : typeof supLive === "number" && Number.isFinite(supLive)
+            ? supLive
+            : typeof extLive === "number" && Number.isFinite(extLive)
+              ? extLive
+              : null;
       const pal = _MULTI_ROOM_PALETTE[idx % _MULTI_ROOM_PALETTE.length];
       const dash = idx >= _MULTI_ROOM_PALETTE.length ? (pal.dash ? "2 2 6 2" : "5 3") : pal.dash;
       return {
@@ -1012,7 +1046,7 @@ export function seriesForMetric(
         labelText: unit.name,
         entityId: ownGet(unit.entities, entityKey),
         unitKey: unit.key,
-        liveFallback: ownGet(unit.live, entityKey) ?? null,
+        liveFallback,
         color: pal.color,
         dash,
         strokeWidth: 2.2,
@@ -1054,9 +1088,9 @@ export function seriesForMetric(
 
 /**
  * Return the raw Recorder fetch sources `{ key, entityId }` for `metric`.
- * In whole-house temperature mode this fetches all per-unit extract, supply,
- * exhaust (plain houses), and outdoor sensors in one batch so switching between
- * Summary and Rooms is instant.
+ * In whole-house temperature and airflow modes this fetches all relevant house
+ * and per-unit sensors in one batch so switching between Summary/Total and Rooms
+ * is instant and cross-ventilation detection sees balanced per-unit flows.
  */
 export function historyFetchSourcesForMetric(
   metric: MeltemChartMetric,
@@ -1065,6 +1099,30 @@ export function historyFetchSourcesForMetric(
   houseAirflowMode: HouseAirflowMode = "total",
 ): HistoryFetchSource[] {
   if (!meta?.found) return [];
+  if (metric === "airflow" && meta.scope === "house") {
+    const sources: HistoryFetchSource[] = [];
+    if (meta.entities.supply_air_flow) {
+      sources.push({ key: "supply_air_flow", entityId: meta.entities.supply_air_flow });
+    }
+    if (meta.entities.extract_air_flow) {
+      sources.push({ key: "extract_air_flow", entityId: meta.entities.extract_air_flow });
+    }
+    for (const unit of houseAirflowRoomUnits(meta)) {
+      if (unit.entities.supply_air_flow) {
+        sources.push({
+          key: `room_supply_${unit.key}`,
+          entityId: unit.entities.supply_air_flow,
+        });
+      }
+      if (unit.entities.extract_air_flow) {
+        sources.push({
+          key: `room_extract_${unit.key}`,
+          entityId: unit.entities.extract_air_flow,
+        });
+      }
+    }
+    return sources;
+  }
   if (isHouseTemperatureView(metric, meta)) {
     const sources: HistoryFetchSource[] = [];
     const exhaustOnly = isHouseExhaustOnlyTempView(meta);
@@ -1186,20 +1244,24 @@ function _firstEntityDisplayUnit(
   meta: ClimateHistoryMetaPayload | null,
   states: HassEntities | undefined,
   humidityMode: HumidityChartMode,
+  houseAirflowMode: HouseAirflowMode = "total",
 ): string | null {
   if (!meta || !states) return null;
-  for (const src of historyFetchSourcesForMetric(metric, meta, humidityMode)) {
+  if (metric === "airflow" && meta.scope === "house" && houseAirflowMode === "rooms") {
+    for (const unit of houseAirflowRoomUnits(meta)) {
+      for (const eid of [unit.entities.supply_air_flow, unit.entities.extract_air_flow]) {
+        if (!eid) continue;
+        const rawUnit = ownGet(states, eid)?.attributes?.unit_of_measurement;
+        if (typeof rawUnit === "string" && rawUnit.trim()) {
+          return rawUnit.trim();
+        }
+      }
+    }
+  }
+  for (const src of historyFetchSourcesForMetric(metric, meta, humidityMode, houseAirflowMode)) {
     const rawUnit = ownGet(states, src.entityId)?.attributes?.unit_of_measurement;
     if (typeof rawUnit === "string" && rawUnit.trim()) {
       return rawUnit.trim();
-    }
-  }
-  if (metric === "airflow" && meta.scope === "house") {
-    for (const src of historyFetchSourcesForMetric(metric, meta, humidityMode, "rooms")) {
-      const rawUnit = ownGet(states, src.entityId)?.attributes?.unit_of_measurement;
-      if (typeof rawUnit === "string" && rawUnit.trim()) {
-        return rawUnit.trim();
-      }
     }
   }
   return null;
@@ -1212,8 +1274,9 @@ export function resolveMetricDisplayUnit(
   states: HassEntities | undefined,
   humidityMode: HumidityChartMode = "rh",
   fallbackTempUnit?: string | null,
+  houseAirflowMode: HouseAirflowMode = "total",
 ): string {
-  const attrUnit = _firstEntityDisplayUnit(metric, meta, states, humidityMode);
+  const attrUnit = _firstEntityDisplayUnit(metric, meta, states, humidityMode, houseAirflowMode);
   if (attrUnit) return attrUnit;
   if (metric === "temp" && typeof fallbackTempUnit === "string" && fallbackTempUnit.trim()) {
     return fallbackTempUnit.trim();
@@ -1251,8 +1314,9 @@ export function statisticsUnitsForMetric(
   meta: ClimateHistoryMetaPayload | null,
   states: HassEntities | undefined,
   humidityMode: HumidityChartMode = "rh",
+  houseAirflowMode: HouseAirflowMode = "total",
 ): Record<string, string> | undefined {
-  const attrUnit = _firstEntityDisplayUnit(metric, meta, states, humidityMode);
+  const attrUnit = _firstEntityDisplayUnit(metric, meta, states, humidityMode, houseAirflowMode);
   if (!attrUnit) return undefined;
   if (metric === "temp") return { temperature: attrUnit };
   if (metric === "airflow") return { volume_flow_rate: attrUnit };
@@ -1372,13 +1436,44 @@ export function resolveSeriesLiveValue(
     }
     return { value: null, unavailable: anyUnavailable || meta.available === false };
   }
+  const unit = descriptor.unitKey
+    ? meta?.compare_units?.find((u) => u.key === descriptor.unitKey)
+    : undefined;
+  if (metric === "airflow" && unit && meta?.scope === "house") {
+    const hasSup = Boolean(unit.entities.supply_air_flow);
+    const hasExt = Boolean(unit.entities.extract_air_flow);
+    if (hasSup && hasExt) {
+      const supRes = resolveCompareUnitLiveValue(
+        unit,
+        "supply_air_flow",
+        states,
+        "airflow",
+        displayUnit,
+      );
+      const extRes = resolveCompareUnitLiveValue(
+        unit,
+        "extract_air_flow",
+        states,
+        "airflow",
+        displayUnit,
+      );
+      const supVal = !supRes.unavailable && supRes.value !== null ? supRes.value : null;
+      const extVal = !extRes.unavailable && extRes.value !== null ? extRes.value : null;
+      if (supVal !== null && extVal !== null) {
+        return { value: Math.max(supVal, extVal), unavailable: false };
+      }
+      if (supVal !== null) return { value: supVal, unavailable: false };
+      if (extVal !== null) return { value: extVal, unavailable: false };
+      return {
+        value: null,
+        unavailable: supRes.unavailable || extRes.unavailable || !unit.available,
+      };
+    }
+  }
   const fallback =
     descriptor.liveFallback !== undefined
       ? descriptor.liveFallback
       : ownGet(meta?.live, descriptor.key);
-  const unit = descriptor.unitKey
-    ? meta?.compare_units?.find((u) => u.key === descriptor.unitKey)
-    : undefined;
   const unavailableFallback = unit ? !unit.available : meta?.available === false;
   return _resolveEntityLive(
     seriesEntityId(descriptor, meta),
@@ -2283,8 +2378,18 @@ export function computeXAxisTicks(
 
   if (range === "365d") {
     const months = _collectLocalMonthStarts(startMs, endMs);
+    const stride = months.length <= 3 ? 1 : 2;
+    const inBoundsJanIdx = months.findIndex((ts) => {
+      const f = (ts - startMs) / span;
+      return f >= 0.05 && f <= 0.95 && new Date(ts).getMonth() === 0;
+    });
+    const janIdx =
+      inBoundsJanIdx >= 0
+        ? inBoundsJanIdx
+        : months.findIndex((ts) => new Date(ts).getMonth() === 0);
+    const startIdx = stride === 2 && janIdx >= 0 ? janIdx % 2 : 0;
     const chosen: number[] = [];
-    for (let i = 0; i < months.length; i += 2) {
+    for (let i = startIdx; i < months.length; i += stride) {
       const f = (months[i] - startMs) / span;
       if (f >= 0.05 && f <= 0.95) {
         chosen.push(months[i]);
@@ -2295,10 +2400,20 @@ export function computeXAxisTicks(
         frac: (ts - startMs) / span,
         label: formatAxisTime(ts, range, lang),
         align: "mid",
-        isSecondary: chosen.length >= 3 && idx % 2 === 1,
+        isSecondary: new Date(ts).getMonth() !== 0 && chosen.length >= 3 && idx % 2 === 1,
       }));
     }
-    return _evenlySpacedTicks(startMs, span, range, lang);
+    const seen = new Set<string>();
+    const deduped: XAxisTick[] = [];
+    for (const tick of _evenlySpacedTicks(startMs, span, range, lang)) {
+      if (seen.has(tick.label)) continue;
+      seen.add(tick.label);
+      deduped.push(tick);
+    }
+    return deduped.map((tick) => ({
+      ...tick,
+      isSecondary: deduped.length >= 3 && tick.isSecondary,
+    }));
   }
 
   const midnights = _collectLocalMidnights(startMs, endMs);
@@ -2497,6 +2612,110 @@ export function mergeAnchorTimeline(
   return Array.from(byTs.values()).sort((a, b) => a.t - b.t);
 }
 
+function _sampleStepForward(
+  points: readonly ChartPoint[],
+  probeMs: number,
+  stepMode: ChartStepMode = "step-after",
+): number | null {
+  if (points.length === 0 || !Number.isFinite(probeMs)) return null;
+  if (probeMs < points[0].t) return null;
+  const last = points[points.length - 1];
+  if (probeMs > last.t) {
+    return stepMode === "step-after" && !last.gapAfter ? last.v : null;
+  }
+  return interpolateSeriesAtTimestamp(points, probeMs, false, stepMode);
+}
+
+/**
+ * Combine one unit's supply and extract airflow series into its active airflow curve
+ * (`max(supply, extract)` so one-sided cross-ventilation rooms never appear stopped at `0`).
+ */
+export function combineUnitAirflowSeries(
+  supplyPts: readonly ChartPoint[] | undefined,
+  extractPts: readonly ChartPoint[] | undefined,
+  stepMode: ChartStepMode = "step-after",
+): ChartPoint[] {
+  const hasSup = Boolean(supplyPts && supplyPts.length > 0);
+  const hasExt = Boolean(extractPts && extractPts.length > 0);
+  if (!hasSup && !hasExt) return [];
+  if (hasSup && !hasExt) return [...(supplyPts as readonly ChartPoint[])];
+  if (!hasSup && hasExt) return [...(extractPts as readonly ChartPoint[])];
+
+  const sup = supplyPts as readonly ChartPoint[];
+  const ext = extractPts as readonly ChartPoint[];
+  const supByTs = new Map<number, ChartPoint>();
+  const extByTs = new Map<number, ChartPoint>();
+  const tsSet = new Set<number>();
+  for (const pt of sup) {
+    if (Number.isFinite(pt.t)) {
+      tsSet.add(pt.t);
+      supByTs.set(pt.t, pt);
+    }
+  }
+  for (const pt of ext) {
+    if (Number.isFinite(pt.t)) {
+      tsSet.add(pt.t);
+      extByTs.set(pt.t, pt);
+    }
+  }
+  const timestamps = Array.from(tsSet).sort((a, b) => a - b);
+  const out: ChartPoint[] = [];
+  let sawGap = false;
+
+  for (const ts of timestamps) {
+    const supVal = _sampleStepForward(sup, ts, stepMode);
+    const extVal = _sampleStepForward(ext, ts, stepMode);
+    if (supVal === null && extVal === null) {
+      sawGap = true;
+      continue;
+    }
+    if (out.length > 0 && !sawGap) {
+      const midTs = (out[out.length - 1].t + ts) / 2;
+      if (
+        _sampleStepForward(sup, midTs, stepMode) === null &&
+        _sampleStepForward(ext, midTs, stepMode) === null
+      ) {
+        sawGap = true;
+      }
+    }
+    const val =
+      supVal !== null && extVal !== null
+        ? Math.max(supVal, extVal)
+        : ((supVal ?? extVal) as number);
+    const supExact = supByTs.get(ts);
+    const extExact = extByTs.get(ts);
+    const supEnv = supExact && _hasFiniteEnvelope(supExact) ? supExact : null;
+    const extEnv = extExact && _hasFiniteEnvelope(extExact) ? extExact : null;
+    let envFields: { readonly min?: number; readonly max?: number } = {};
+    if (supEnv && extEnv) {
+      envFields = {
+        min: Math.min(val, Math.max(supEnv.min, extEnv.min)),
+        max: Math.max(val, Math.max(supEnv.max, extEnv.max)),
+      };
+    } else if (supEnv && extVal === null) {
+      envFields = { min: supEnv.min, max: supEnv.max };
+    } else if (extEnv && supVal === null) {
+      envFields = { min: extEnv.min, max: extEnv.max };
+    }
+    out.push({
+      t: ts,
+      v: val,
+      ...envFields,
+      ...(out.length > 0 && sawGap ? { gapBefore: true } : {}),
+    });
+    sawGap = false;
+  }
+
+  if (
+    out.length > 0 &&
+    (sawGap || (Boolean(sup[sup.length - 1].gapAfter) && Boolean(ext[ext.length - 1].gapAfter)))
+  ) {
+    const lastIdx = out.length - 1;
+    out[lastIdx] = { ...out[lastIdx], gapAfter: true };
+  }
+  return out;
+}
+
 /**
  * Compute time-weighted mean across contiguous segments (exact step integral for
  * `step-after` airflow curves, trapezoidal integral for `linear` curves, with
@@ -2514,7 +2733,8 @@ export function computeSeriesMean(
   let weightedSum = 0;
   let totalWeight = 0;
   const segments = splitSeriesSegments(valid);
-  for (const seg of segments) {
+  for (let segIdx = 0; segIdx < segments.length; segIdx += 1) {
+    const seg = segments[segIdx];
     for (let i = 0; i < seg.length - 1; i += 1) {
       const dt = Math.max(0, seg[i + 1].t - seg[i].t);
       if (dt <= 0) continue;
@@ -2523,6 +2743,7 @@ export function computeSeriesMean(
       totalWeight += dt;
     }
     if (
+      segIdx === segments.length - 1 &&
       stepMode === "step-after" &&
       typeof windowEndMs === "number" &&
       Number.isFinite(windowEndMs)
@@ -2645,14 +2866,13 @@ export function deriveCrossVentIntervals(
   ) {
     return [];
   }
-  const tsSet = new Set<number>();
+  const tsSet = new Set<number>([windowStartMs, windowEndMs]);
   for (const pt of supplyPts) {
     if (Number.isFinite(pt.t) && pt.t >= windowStartMs && pt.t <= windowEndMs) tsSet.add(pt.t);
   }
   for (const pt of extractPts) {
     if (Number.isFinite(pt.t) && pt.t >= windowStartMs && pt.t <= windowEndMs) tsSet.add(pt.t);
   }
-  tsSet.add(windowEndMs);
   const timestamps = Array.from(tsSet).sort((a, b) => a - b);
   if (timestamps.length < 2) return [];
 
@@ -2662,8 +2882,8 @@ export function deriveCrossVentIntervals(
     const t1 = timestamps[i + 1];
     if (t1 <= t0) continue;
     const probe = t0 + (t1 - t0) * 0.5;
-    const sup = interpolateSeriesAtTimestamp(supplyPts, probe, false, "step-after");
-    const ext = interpolateSeriesAtTimestamp(extractPts, probe, false, "step-after");
+    const sup = _sampleStepForward(supplyPts, probe, "step-after");
+    const ext = _sampleStepForward(extractPts, probe, "step-after");
     if (sup === null || ext === null) continue;
     const oneSided = (sup > 0 && ext === 0) || (ext > 0 && sup === 0);
     if (oneSided) {
