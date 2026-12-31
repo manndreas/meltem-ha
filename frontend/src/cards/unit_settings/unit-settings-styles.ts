@@ -907,14 +907,27 @@ export const UNIT_SETTINGS_STYLES = css`
     display: flex;
     align-items: center;
     justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 6px 10px;
+    gap: 8px;
+    min-width: 0;
   }
 
   .us-copy-title {
+    flex: 1 1 auto;
+    min-width: 0;
     font-size: var(--mv-font-s);
     font-weight: 700;
     color: var(--primary-text-color, #212121);
+    overflow-wrap: anywhere;
+  }
+
+  .us-copy-close {
+    width: 30px;
+    height: 30px;
+    background: transparent;
+  }
+
+  .us-copy-close:hover:where(:not(:disabled)) {
+    background: var(--mv-surface-tonal-hover);
   }
 
   .us-copy-subhead {
@@ -1180,6 +1193,11 @@ export const UNIT_SETTINGS_STYLES = css`
     .us-prog-start-btn,
     .us-copy-chip {
       min-height: 36px;
+    }
+
+    .us-copy-close {
+      width: 36px;
+      height: 36px;
     }
   }
 

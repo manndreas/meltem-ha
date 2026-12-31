@@ -704,8 +704,6 @@
     "buzzer_on": "Summer ein",
     "buzzer_off": "Summer aus",
     "sync_counts": "{synced}/{total}",
-    "btn_sync_all": "Alle synchronisieren",
-    "syncing_all": "Alle Geräte werden synchronisiert…",
     "btn_align": "An Referenz angleichen",
     "align_panel_title": "Räume an {unit} angleichen",
     "align_include_settings": "Geräteeinstellungen",
@@ -713,7 +711,6 @@
     "align_start_btn": "{count} Räume angleichen",
     "align_start_btn_one": "1 Raum angleichen",
     "align_progress": "Gerät {done} von {total} wird angeglichen…",
-    "toast_synced_all": "{tags} Einstellungen in {rooms} Räumen synchronisiert",
     "toast_aligned": "{count} Räume an {unit} angeglichen",
     "toast_aligned_one": "1 Raum an {unit} angeglichen",
     "toast_align_cancelled": "Angleichung nach {done} von {total} Räumen abgebrochen",
@@ -721,8 +718,8 @@
     "discard_unsaved_confirm": "Verwerfen & wechseln",
     "selected_unit_hint": "Unten angezeigt: Einstellungen und Zeitprogramm für {unit}",
     "row_select_aria": "{unit} auswählen, um Einstellungen und Zeitprogramm anzuzeigen",
-    "gateway_offline_hint": "Meltem-Gateway ist getrennt – Synchronisieren und Angleichen erfordern eine Verbindung.",
-    "initializing_hint": "Erst-Initialisierung läuft noch – vor dem Synchronisieren oder Angleichen kurz warten."
+    "gateway_offline_hint": "Meltem-Gateway ist getrennt – zum Angleichen ist eine Verbindung erforderlich.",
+    "initializing_hint": "Erst-Initialisierung läuft noch – vor dem Angleichen kurz warten."
   },
   "filter_maintenance_card": {
     "title": "Filterwartung",

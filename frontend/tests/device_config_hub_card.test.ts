@@ -304,10 +304,9 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     ).toBe("true");
   });
 
-  it("executes Sync all, handles WS errors, and runs sequential Align to reference with Cancel", async () => {
+  it("runs sequential Align to reference popout with outside-dismiss guard and Cancel", async () => {
     const wsCalls: Array<Record<string, unknown>> = [];
     const firstAlignGate = createDeferred<unknown>();
-    let failSync = false;
     let alignSettingsCallCount = 0;
 
     const payload = makeDeviceConfigHubPayload({
@@ -337,10 +336,6 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
       callWS: async (msg) => {
         wsCalls.push({ ...msg });
         if (msg.type === WS_COMMANDS.deviceConfigHub) return payload;
-        if (msg.type === WS_COMMANDS.syncDeviceSettings) {
-          if (failSync) throw new Error("Gateway busy");
-          return { synced_tags: 78, synced_rooms: ["slave_2", "slave_3", "slave_4"] };
-        }
         if (msg.type === WS_COMMANDS.copyDeviceSettings) {
           alignSettingsCallCount += 1;
           if (alignSettingsCallCount === 1) {
@@ -357,40 +352,34 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
 
     const card = mountHubCard({ show_header: true }, hass);
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.querySelector(".dc-sync-btn")).not.toBeNull();
+      expect(card.shadowRoot?.querySelector(".dc-align-toggle")).not.toBeNull();
     });
     const root = card.shadowRoot!;
+    expect(root.querySelector(".dc-sync-btn")).toBeNull();
 
-    // 1. Sync all success.
-    root.querySelector<HTMLButtonElement>(".dc-sync-btn")!.click();
-    await vi.waitFor(() => {
-      expect(wsCalls.some((c) => c.type === WS_COMMANDS.syncDeviceSettings)).toBe(true);
-      expect(root.querySelector(".dc-status-live")?.textContent).toContain("78");
-    });
-
-    // 2. Sync all error shows dismissible alert banner.
-    failSync = true;
-    root.querySelector<HTMLButtonElement>(".dc-sync-btn")!.click();
-    await vi.waitFor(() => {
-      expect(root.querySelector(".dc-action-error")?.textContent).toContain("Gateway busy");
-    });
-    root.querySelector<HTMLButtonElement>(".dc-action-error .mv-retry-btn")!.click();
-    await card.updateComplete;
-    expect(root.querySelector(".dc-action-error")?.classList.contains("is-empty")).toBe(true);
-    failSync = false;
-
-    // 3. Open Align panel -> profile incompatibility warning shown for -F and plain targets.
+    // 1. Open Align popout -> profile incompatibility warning shown for -F and plain targets.
     root.querySelector<HTMLButtonElement>(".dc-align-toggle")!.click();
     await card.updateComplete;
     expect(root.querySelector(".dc-align-panel")).not.toBeNull();
     expect(root.querySelectorAll(".dc-align-panel .dc-compat-icon")).toHaveLength(2);
+    expect(root.querySelector(".dc-align-close ha-icon")?.getAttribute("icon")).toBe("mdi:close");
 
-    // 4. Start sequential align (settings + schedule) and click Cancel mid-run.
+    // Outside click dismisses the idle Align popout; re-open for sequential align.
+    document.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(root.querySelector(".dc-align-panel")).toBeNull();
+    root.querySelector<HTMLButtonElement>(".dc-align-toggle")!.click();
+    await card.updateComplete;
+
+    // 2. Start sequential align (settings + schedule), confirm outside click is ignored while running, and click Cancel mid-run.
     wsCalls.length = 0;
     root.querySelector<HTMLButtonElement>(".dc-align-start")!.click();
     await vi.waitFor(() => {
       expect(root.querySelector(".dc-align-cancel")).not.toBeNull();
     });
+    document.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(root.querySelector(".dc-align-panel")).not.toBeNull();
     root.querySelector<HTMLButtonElement>(".dc-align-cancel")!.click();
     firstAlignGate.resolve({});
     await vi.waitFor(() => {
@@ -513,10 +502,12 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     await card.updateComplete;
     expect(root.querySelector(".dc-align-panel")).toBeNull();
 
-    // Open Align -> close via header Close chip -> open -> close via Align toggle button.
+    // Open Align -> close via header X icon button -> open -> close via Align toggle button.
     root.querySelector<HTMLButtonElement>(".dc-align-toggle")!.click();
     await card.updateComplete;
-    root.querySelector<HTMLButtonElement>(".dc-align-head .mv-chip")!.click();
+    const alignCloseBtn = root.querySelector<HTMLButtonElement>(".dc-align-close")!;
+    expect(alignCloseBtn.getAttribute("aria-label")).toBe("Close");
+    alignCloseBtn.click();
     await card.updateComplete;
     expect(root.querySelector(".dc-align-panel")).toBeNull();
 
@@ -577,51 +568,6 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     card.setConfig({ show_header: false, entry_id: "e3" });
     await card.updateComplete;
     expect(root.querySelector(".mv-card-header")).toBeNull();
-
-    // Disconnect mid-sync on both resolve and reject paths aborts cleanly.
-    const slowSyncResolve = createDeferred<unknown>();
-    const syncResolveCard = mountHubCard(
-      { show_header: true },
-      makeMockHass({
-        callWS: async (msg) => {
-          if (msg.type === WS_COMMANDS.deviceConfigHub) {
-            return makeDeviceConfigHubPayload();
-          }
-          return slowSyncResolve.promise;
-        },
-      }),
-    );
-    await vi.waitFor(() => {
-      expect(syncResolveCard.shadowRoot?.querySelector(".dc-sync-btn")).not.toBeNull();
-    });
-    syncResolveCard.shadowRoot!.querySelector<HTMLButtonElement>(".dc-sync-btn")!.click();
-    syncResolveCard.remove();
-    slowSyncResolve.resolve({ synced_tags: 1, synced_rooms: ["slave_2"] });
-    await Promise.resolve();
-
-    const slowSync = createDeferred<unknown>();
-    const syncCard = mountHubCard(
-      { show_header: true },
-      makeMockHass({
-        callWS: async (msg) => {
-          if (msg.type === WS_COMMANDS.deviceConfigHub) {
-            return makeDeviceConfigHubPayload();
-          }
-          return slowSync.promise;
-        },
-      }),
-    );
-    await vi.waitFor(() => {
-      expect(syncCard.shadowRoot?.querySelector(".dc-sync-btn")).not.toBeNull();
-    });
-    syncCard.shadowRoot!.querySelector<HTMLButtonElement>(".dc-sync-btn")!.click();
-    await syncCard.updateComplete;
-    expect(syncCard.shadowRoot?.querySelector(".dc-sync-btn")?.getAttribute("aria-busy")).toBe(
-      "true",
-    );
-    syncCard.remove();
-    slowSync.reject(new Error("late sync failure"));
-    await Promise.resolve();
   });
 
   it("handles live subscription pushes, document Escape on discard bar, settings-only align, and disconnect mid-align", async () => {
@@ -711,12 +657,6 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     root.querySelector<HTMLButtonElement>(".dc-align-start")!.click();
     await vi.waitFor(() => {
       expect(root.querySelector(".dc-align-panel")).toBeNull();
-    });
-
-    // Sync all while subscribed (skips manual refresh when subscription is active).
-    root.querySelector<HTMLButtonElement>(".dc-sync-btn")!.click();
-    await vi.waitFor(() => {
-      expect(root.querySelector(".dc-status-live")?.textContent).toContain("Synced");
     });
 
     // Disconnect mid-align aborts cleanly without throwing (both resolve & reject paths).
@@ -834,10 +774,9 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     hubCardB.remove();
 
     // 3. Cancel race on Align: Settings-only last target & Settings+Schedule last target must not show false Cancelled toast,
-    // and row selection buttons stay disabled while Align or Sync all runs.
+    // and row selection buttons stay disabled while Align runs.
     let settingsGate = createDeferred<unknown>();
     let scheduleGate = createDeferred<unknown>();
-    const syncGate = createDeferred<unknown>();
     let gateSettings = false;
     let gateSchedule = false;
 
@@ -850,10 +789,6 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     const alignHass = makeMockHass({
       callWS: async (msg) => {
         if (msg.type === WS_COMMANDS.deviceConfigHub) return alignPayload;
-        if (msg.type === WS_COMMANDS.syncDeviceSettings) {
-          await syncGate.promise;
-          return { synced_tags: 20, synced_rooms: ["slave_2", "slave_3"] };
-        }
         if (msg.type === WS_COMMANDS.copyDeviceSettings) {
           if (gateSettings) await settingsGate.promise;
           return { source_unit: "slave_2", results: [] };
@@ -871,22 +806,6 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     });
     const alignRoot = alignCard.shadowRoot!;
 
-    // Row buttons disabled and row cell clicks ignored during Sync all.
-    alignRoot.querySelector<HTMLButtonElement>(".dc-sync-btn")!.click();
-    await alignCard.updateComplete;
-    expect(alignRoot.querySelector<HTMLButtonElement>("button.dc-row-btn")?.disabled).toBe(true);
-    alignRoot.querySelector<HTMLElement>('tr.dc-row[data-unit-key="slave_3"] td.dc-cell')!.click();
-    await alignCard.updateComplete;
-    expect(
-      alignRoot
-        .querySelectorAll<HTMLButtonElement>("button.dc-row-btn")[0]
-        .getAttribute("aria-pressed"),
-    ).toBe("true");
-    syncGate.resolve({});
-    await vi.waitFor(() => {
-      expect(alignRoot.querySelector<HTMLButtonElement>("button.dc-row-btn")?.disabled).toBe(false);
-    });
-
     // Settings-only cancel during last target's in-flight write completes cleanly as success!
     gateSettings = true;
     settingsGate = createDeferred<unknown>();
@@ -900,6 +819,14 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
       expect(alignRoot.querySelector(".dc-align-cancel")).not.toBeNull();
     });
     expect(alignRoot.querySelector<HTMLButtonElement>("button.dc-row-btn")?.disabled).toBe(true);
+    // Row cell clicks are ignored while Align is running.
+    alignRoot.querySelector<HTMLElement>('tr.dc-row[data-unit-key="slave_3"] td.dc-cell')!.click();
+    await alignCard.updateComplete;
+    expect(
+      alignRoot
+        .querySelectorAll<HTMLButtonElement>("button.dc-row-btn")[0]
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
     alignRoot.querySelector<HTMLButtonElement>(".dc-align-cancel")!.click();
     settingsGate.resolve({});
     await vi.waitFor(() => {
@@ -956,11 +883,8 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
     expect(root.querySelector(".mv-card-header .mv-chip.is-error")?.textContent).toContain(
       "Gateway offline",
     );
-    const syncBtn = root.querySelector<HTMLButtonElement>(".dc-sync-btn")!;
     const alignBtn = root.querySelector<HTMLButtonElement>(".dc-align-toggle")!;
-    expect(syncBtn.disabled).toBe(true);
     expect(alignBtn.disabled).toBe(true);
-    expect(syncBtn.getAttribute("title")).toContain("Meltem gateway is disconnected");
     expect(alignBtn.getAttribute("title")).toContain("Meltem gateway is disconnected");
     // No repeated red Unavailable chips per row; muted cached count or em-dash instead.
     expect(root.querySelectorAll("tbody .mv-chip.is-error")).toHaveLength(0);
@@ -979,7 +903,7 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
       }),
     );
     await el.updateComplete;
-    expect(root.querySelector<HTMLButtonElement>(".dc-sync-btn")?.disabled).toBe(false);
+    expect(root.querySelector<HTMLButtonElement>(".dc-align-toggle")?.disabled).toBe(false);
     expect(root.querySelectorAll("tbody .mv-chip.is-error")).toHaveLength(1);
     expect(root.querySelector("tbody .mv-chip.is-error")?.textContent).toBe("Unavailable");
     expect(root.querySelector(".dc-offline-alert")?.classList.contains("is-empty")).toBe(true);
@@ -1058,12 +982,9 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
       "mdi:progress-clock",
     );
 
-    // Bulk actions are disabled with initializing_hint tooltip while all units initialize.
-    const syncBtn = root.querySelector<HTMLButtonElement>(".dc-sync-btn");
+    // Align action is disabled with initializing_hint tooltip while all units initialize.
     const alignBtn = root.querySelector<HTMLButtonElement>(".dc-align-toggle");
-    expect(syncBtn?.disabled).toBe(true);
     expect(alignBtn?.disabled).toBe(true);
-    expect(syncBtn?.getAttribute("title")).toContain("Initial startup warmup is still running");
     expect(alignBtn?.getAttribute("title")).toContain("Initial startup warmup is still running");
 
     // Rows omit red .is-offline tint and render calm muted Initializing chips instead of Unavailable.
@@ -1106,7 +1027,6 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
       }),
     );
     await el.updateComplete;
-    expect(root.querySelector<HTMLButtonElement>(".dc-sync-btn")?.disabled).toBe(false);
     expect(root.querySelector<HTMLButtonElement>(".dc-align-toggle")?.disabled).toBe(false);
     expect(root.querySelectorAll("tbody .mv-chip.is-muted")).toHaveLength(1);
 

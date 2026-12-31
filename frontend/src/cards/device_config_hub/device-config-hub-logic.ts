@@ -328,22 +328,6 @@ export function resolveAlignTargets(
   return targets;
 }
 
-/** Build the WebSocket request for syncing all units' device settings and schedules. */
-export function buildSyncAllPayload(
-  entryId: string | null | undefined,
-  lang: string,
-): HassWebSocketMessage {
-  const msg: HassWebSocketMessage = {
-    type: WS_COMMANDS.syncDeviceSettings,
-    include_schedule: true,
-    language: lang,
-  };
-  if (entryId) {
-    msg.entry_id = entryId;
-  }
-  return msg;
-}
-
 /** Build a single-target WebSocket request to copy persistent device settings. */
 export function buildAlignSettingsPayload(
   sourceUnit: string,
@@ -380,24 +364,4 @@ export function buildAlignSchedulePayload(
     msg.entry_id = entryId;
   }
   return msg;
-}
-
-/** Format a localized toast summary for `meltem_ventilation/sync_device_settings` results. */
-export function formatSyncAllSummary(
-  result: unknown,
-  fallbackRooms: number,
-  lang: string | null | undefined,
-): string {
-  const record =
-    result !== null && typeof result === "object" && !Array.isArray(result)
-      ? (result as Record<string, unknown>)
-      : null;
-  const rawTags = record ? ownGet(record, "synced_tags") : undefined;
-  const rawRooms = record ? ownGet(record, "synced_rooms") : undefined;
-  const tags = typeof rawTags === "number" && Number.isFinite(rawTags) ? Math.max(0, rawTags) : 0;
-  const rooms = Array.isArray(rawRooms) ? rawRooms.length : Math.max(0, fallbackRooms);
-  return tCard(DEVICE_CONFIG_HUB_CARD_I18N, lang, "toast_synced_all", {
-    tags: formatInteger(tags, lang),
-    rooms: formatInteger(rooms, lang),
-  });
 }

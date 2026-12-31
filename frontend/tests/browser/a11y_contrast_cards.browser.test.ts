@@ -1672,7 +1672,6 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
             "tr.dc-row.is-selected button.dc-row-btn",
             "tr.dc-row:not(.is-selected) button.dc-row-btn",
             ".dc-diff-chip",
-            ".dc-sync-btn",
             ".dc-align-toggle",
           ] as const) {
             assertTextContrast(

@@ -411,8 +411,8 @@ standalone in the Card Picker):
   prompting with an inline *"Discard unsaved changes?"* bar if either editor
   has unsaved edits, or falling back to room navigation / `more-info` when
   placed standalone.
-- **House-wide admin actions:** One-tap **Sync all** plus sequential per-target
-  **Align to reference unit** (copying settings and/or schedules with live
+- **House-wide admin actions:** Sequential per-target
+  **Align to reference** (copying settings and/or schedules with live
   progress and **Cancel**).
 
 ```yaml

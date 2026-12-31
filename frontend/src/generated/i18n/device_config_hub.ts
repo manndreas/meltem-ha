@@ -28,8 +28,6 @@ export const DEVICE_CONFIG_HUB_CARD_I18N = {
     "buzzer_on": "Buzzer on",
     "buzzer_off": "Buzzer off",
     "sync_counts": "{synced}/{total}",
-    "btn_sync_all": "Sync all",
-    "syncing_all": "Syncing all units…",
     "btn_align": "Align to reference",
     "align_panel_title": "Align rooms to {unit}",
     "align_include_settings": "Device settings",
@@ -37,7 +35,6 @@ export const DEVICE_CONFIG_HUB_CARD_I18N = {
     "align_start_btn": "Align {count} rooms",
     "align_start_btn_one": "Align 1 room",
     "align_progress": "Aligning unit {done} of {total}…",
-    "toast_synced_all": "Synced {tags} settings across {rooms} rooms",
     "toast_aligned": "Aligned {count} rooms to {unit}",
     "toast_aligned_one": "Aligned 1 room to {unit}",
     "toast_align_cancelled": "Alignment cancelled after {done} of {total} rooms",
@@ -45,8 +42,8 @@ export const DEVICE_CONFIG_HUB_CARD_I18N = {
     "discard_unsaved_confirm": "Discard & switch",
     "selected_unit_hint": "Showing settings and schedule below for {unit}",
     "row_select_aria": "Select {unit} to view settings and schedule",
-    "gateway_offline_hint": "Meltem gateway is disconnected — sync and align actions require a connection.",
-    "initializing_hint": "Initial startup warmup is still running — wait briefly before syncing or aligning settings."
+    "gateway_offline_hint": "Meltem gateway is disconnected — aligning rooms requires a connection.",
+    "initializing_hint": "Initial startup warmup is still running — wait briefly before aligning settings."
   },
   "de": {
     "title": "Geräteeinstellungen & Zeitprogramme",
@@ -71,8 +68,6 @@ export const DEVICE_CONFIG_HUB_CARD_I18N = {
     "buzzer_on": "Summer ein",
     "buzzer_off": "Summer aus",
     "sync_counts": "{synced}/{total}",
-    "btn_sync_all": "Alle synchronisieren",
-    "syncing_all": "Alle Geräte werden synchronisiert…",
     "btn_align": "An Referenz angleichen",
     "align_panel_title": "Räume an {unit} angleichen",
     "align_include_settings": "Geräteeinstellungen",
@@ -80,7 +75,6 @@ export const DEVICE_CONFIG_HUB_CARD_I18N = {
     "align_start_btn": "{count} Räume angleichen",
     "align_start_btn_one": "1 Raum angleichen",
     "align_progress": "Gerät {done} von {total} wird angeglichen…",
-    "toast_synced_all": "{tags} Einstellungen in {rooms} Räumen synchronisiert",
     "toast_aligned": "{count} Räume an {unit} angeglichen",
     "toast_aligned_one": "1 Raum an {unit} angeglichen",
     "toast_align_cancelled": "Angleichung nach {done} von {total} Räumen abgebrochen",
@@ -88,8 +82,8 @@ export const DEVICE_CONFIG_HUB_CARD_I18N = {
     "discard_unsaved_confirm": "Verwerfen & wechseln",
     "selected_unit_hint": "Unten angezeigt: Einstellungen und Zeitprogramm für {unit}",
     "row_select_aria": "{unit} auswählen, um Einstellungen und Zeitprogramm anzuzeigen",
-    "gateway_offline_hint": "Meltem-Gateway ist getrennt – Synchronisieren und Angleichen erfordern eine Verbindung.",
-    "initializing_hint": "Erst-Initialisierung läuft noch – vor dem Synchronisieren oder Angleichen kurz warten."
+    "gateway_offline_hint": "Meltem-Gateway ist getrennt – zum Angleichen ist eine Verbindung erforderlich.",
+    "initializing_hint": "Erst-Initialisierung läuft noch – vor dem Angleichen kurz warten."
   }
 } as const;
 export type DeviceConfigHubCardI18nKey = keyof typeof DEVICE_CONFIG_HUB_CARD_I18N.en;

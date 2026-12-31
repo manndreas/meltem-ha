@@ -169,6 +169,7 @@ export function renderActionErrorBox(opts: ActionErrorBoxOptions): TemplateResul
   const retryExtra = retry?.extraClass?.trim() || "";
   const retryClass = retryExtra ? `mv-retry-btn ${retryExtra}` : "mv-retry-btn";
   const dismissLabel = opts.dismissLabel.trim() || COMMON_UI_I18N.en.close;
+  const dismissIconOnly = opts.dismissIconOnly ?? true;
   const actions = html`
     <span class=${actionsCls || nothing}>
       ${
@@ -192,11 +193,12 @@ export function renderActionErrorBox(opts: ActionErrorBoxOptions): TemplateResul
         type="button"
         class="mv-retry-btn"
         data-action=${opts.dismissDataAction?.trim() || nothing}
-        aria-label=${opts.dismissIconOnly ? dismissLabel : nothing}
+        aria-label=${dismissIconOnly ? dismissLabel : nothing}
+        title=${dismissIconOnly ? dismissLabel : nothing}
         @click=${opts.onDismiss}
       >
         ${
-          opts.dismissIconOnly
+          dismissIconOnly
             ? html`<ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>`
             : html`<span>${dismissLabel}</span>`
         }
@@ -217,10 +219,15 @@ export function renderDismissibleErrorBox(
   onDismiss?: (() => void) | null,
   role: string | null = "alert",
 ): TemplateResult | typeof nothing {
+  const dismissLabel = closeLabel?.trim() || COMMON_UI_I18N.en.close;
   const action = onDismiss
-    ? html`<button type="button" class="mv-retry-btn" @click=${onDismiss}><span>${
-        closeLabel?.trim() || COMMON_UI_I18N.en.close
-      }</span></button>`
+    ? html`<button
+        type="button"
+        class="mv-retry-btn"
+        aria-label=${dismissLabel}
+        title=${dismissLabel}
+        @click=${onDismiss}
+      ><ha-icon icon="mdi:close" aria-hidden="true"></ha-icon></button>`
     : nothing;
   return _renderErrorBox(message, role, action);
 }

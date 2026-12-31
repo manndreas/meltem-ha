@@ -112,7 +112,8 @@ describe("MeltemSystemHealthCard cumulative counter reset", () => {
 
     // Dismissing inline reset error closes it cleanly and restores focus onto confirm bar when focused inside error box.
     const dismissBtn = mustQuery<HTMLButtonElement>(inlineErrorBox, ".mv-retry-btn");
-    expect(dismissBtn.textContent?.trim()).toBe("Close");
+    expect(dismissBtn.getAttribute("aria-label")).toBe("Close");
+    expect(dismissBtn.querySelector('ha-icon[icon="mdi:close"]')).not.toBeNull();
     dismissBtn.focus();
     dismissBtn.click();
     await card.updateComplete;
@@ -237,7 +238,9 @@ describe("MeltemSystemHealthCard cumulative counter reset", () => {
         "Unbekannter Fehler",
       );
     });
-    expect(mustQuery(card, ".sh-reset-error .mv-retry-btn").textContent?.trim()).toBe("Schließen");
+    const deDismissBtn = mustQuery(card, ".sh-reset-error .mv-retry-btn");
+    expect(deDismissBtn.getAttribute("aria-label")).toBe("Schließen");
+    expect(deDismissBtn.querySelector('ha-icon[icon="mdi:close"]')).not.toBeNull();
 
     // Disconnecting mid-flight suppresses late rejection toast cleanly.
     toasts.clear();

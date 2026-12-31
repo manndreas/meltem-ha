@@ -10,6 +10,15 @@
 import { css } from "lit";
 
 export const DEVICE_CONFIG_HUB_STYLES = css`
+  ha-card {
+    container-name: dc-hub-card;
+  }
+
+  :host(:has(.dc-align-panel)) {
+    position: relative;
+    z-index: 30;
+  }
+
   .dc-wrap {
     display: flex;
     flex-direction: column;
@@ -42,11 +51,16 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
+    width: 100%;
     min-width: 0;
   }
 
   .dc-toolbar-btn {
     min-height: 36px;
+  }
+
+  .dc-align-anchor {
+    display: contents;
   }
 
   .dc-discard-bar {
@@ -69,6 +83,10 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
   }
 
   .dc-align-panel {
+    box-sizing: border-box;
+    order: 10;
+    flex: 1 0 100%;
+    width: 100%;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -85,11 +103,12 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    flex-wrap: wrap;
     min-width: 0;
   }
 
   .dc-align-title {
+    flex: 1 1 auto;
+    min-width: 0;
     margin: 0;
     font-size: var(--mv-font-s);
     font-weight: 600;
@@ -98,11 +117,21 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
     overflow-wrap: anywhere;
   }
 
+  .dc-align-close {
+    width: 30px;
+    height: 30px;
+    background: transparent;
+  }
+
+  .dc-align-close:hover:where(:not(:disabled)) {
+    background: var(--mv-surface-tonal-hover);
+  }
+
   .dc-align-controls {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 12px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
     min-width: 0;
   }
 
@@ -110,7 +139,6 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
     display: flex;
     flex-direction: column;
     gap: 4px;
-    flex: 1 1 180px;
     min-width: 0;
     max-width: 100%;
   }
@@ -460,6 +488,38 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
     flex-shrink: 0;
   }
 
+  @container dc-hub-card (min-width: 600px) {
+    .dc-align-anchor {
+      display: inline-flex;
+      position: relative;
+      align-items: center;
+    }
+
+    .dc-align-panel {
+      position: absolute;
+      top: calc(100% + 8px);
+      inset-inline-start: 0;
+      z-index: 40;
+      order: 0;
+      flex: none;
+      width: min(460px, calc(100cqi - 32px));
+      max-width: min(460px, calc(100vw - 24px));
+      border: 1px solid var(--mv-divider);
+      background: var(--mv-surface-card);
+      box-shadow: var(--mv-shadow-popover);
+    }
+
+    .dc-scope-chip,
+    .dc-target-chip {
+      background: var(--mv-surface-tonal);
+    }
+
+    .dc-scope-chip[aria-pressed="true"],
+    .dc-target-chip[aria-pressed="true"] {
+      background: var(--mv-active-fill);
+    }
+  }
+
   @container (max-width: 579px) {
     table.dc-table,
     table.dc-table thead,
@@ -532,6 +592,11 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
     .dc-row-btn {
       min-height: 40px;
     }
+
+    .dc-align-close {
+      width: 36px;
+      height: 36px;
+    }
   }
 
   @media (forced-colors: active) {
@@ -551,7 +616,39 @@ export const DEVICE_CONFIG_HUB_STYLES = css`
       border-inline-start: 3px solid Highlight;
     }
 
-    @container (max-width: 579px) {
+    @container dc-hub-card (min-width: 600px) {
+    .dc-align-anchor {
+      display: inline-flex;
+      position: relative;
+      align-items: center;
+    }
+
+    .dc-align-panel {
+      position: absolute;
+      top: calc(100% + 8px);
+      inset-inline-start: 0;
+      z-index: 40;
+      order: 0;
+      flex: none;
+      width: min(460px, calc(100cqi - 32px));
+      max-width: min(460px, calc(100vw - 24px));
+      border: 1px solid var(--mv-divider);
+      background: var(--mv-surface-card);
+      box-shadow: var(--mv-shadow-popover);
+    }
+
+    .dc-scope-chip,
+    .dc-target-chip {
+      background: var(--mv-surface-tonal);
+    }
+
+    .dc-scope-chip[aria-pressed="true"],
+    .dc-target-chip[aria-pressed="true"] {
+      background: var(--mv-active-fill);
+    }
+  }
+
+  @container (max-width: 579px) {
       tr.dc-row {
         border: 1px solid CanvasText;
       }

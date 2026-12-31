@@ -1004,7 +1004,7 @@ describe("MeltemScheduleCard rendering, permissions & interactions", () => {
 
     // Close form, start Copy to the single target, verify busy state blocks same-entry switching,
     // and verify cancelling during the last target's in-flight write resolves with success (no false Cancelled toast).
-    root.querySelector<HTMLButtonElement>(".sc-panel-head button.mv-chip")!.click();
+    root.querySelector<HTMLButtonElement>(".sc-panel-head button.sc-panel-close")!.click();
     await el.updateComplete;
     root.querySelector<HTMLButtonElement>(".sc-copy-btn")!.click();
     await el.updateComplete;

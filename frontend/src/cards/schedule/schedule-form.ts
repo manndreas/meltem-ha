@@ -98,11 +98,13 @@ export function renderScheduleCopyPanel(
         <h3 id="${uid}-copy-title" class="sc-panel-title">${labels.copy_panel_title}</h3>
         <button
           type="button"
-          class="mv-chip"
+          class="mv-icon-btn sc-panel-close"
+          aria-label=${common.close}
+          title=${common.close}
           ?disabled=${copyRunning}
           @click=${opts.onClose}
         >
-          <span>${common.close}</span>
+          <ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>
         </button>
       </div>
 
@@ -348,11 +350,13 @@ export function renderScheduleForm(opts: ScheduleFormOptions): TemplateResult | 
         </h3>
         <button
           type="button"
-          class="mv-chip"
+          class="mv-icon-btn sc-panel-close"
+          aria-label=${common.close}
+          title=${common.close}
           ?disabled=${saving}
           @click=${opts.onClose}
         >
-          <span>${common.cancel}</span>
+          <ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>
         </button>
       </div>
 

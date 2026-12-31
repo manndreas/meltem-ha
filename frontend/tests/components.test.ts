@@ -1529,7 +1529,7 @@ describe("shared card chrome templates", () => {
     expect(offRegion.hasAttribute("role")).toBe(false);
     expect(offRegion.getAttribute("aria-live")).toBe("off");
 
-    // Dismissible error box supports custom/fallback labels, optional handler, and optional role.
+    // Dismissible error box renders an accessible X icon with custom/fallback label, optional handler, and optional role.
     const onDismiss = vi.fn();
     render(renderDismissibleErrorBox("Write failed", "Close", onDismiss), host);
     expect(host.querySelector(".mv-error-box[role='alert']")?.textContent).toContain(
@@ -1537,13 +1537,14 @@ describe("shared card chrome templates", () => {
     );
     const dismissBtn = queryRequired<HTMLButtonElement>(host, ".mv-retry-btn");
     expect(dismissBtn.type).toBe("button");
-    expect(dismissBtn.textContent).toBe("Close");
+    expect(dismissBtn.getAttribute("aria-label")).toBe("Close");
+    expect(dismissBtn.querySelector('ha-icon[icon="mdi:close"]')).not.toBeNull();
     dismissBtn.click();
     expect(onDismiss).toHaveBeenCalledOnce();
 
     render(renderDismissibleErrorBox("Nested alert", "   ", onDismiss, null), host);
     expect(host.querySelector(".mv-error-box")?.hasAttribute("role")).toBe(false);
-    expect(host.querySelector(".mv-retry-btn")?.textContent).toBe("Close");
+    expect(host.querySelector(".mv-retry-btn")?.getAttribute("aria-label")).toBe("Close");
 
     render(renderDismissibleErrorBox("Whitespace role", "Close", undefined, "   "), host);
     expect(host.querySelector(".mv-error-box")?.hasAttribute("role")).toBe(false);
@@ -2384,7 +2385,7 @@ describe("shared card chrome templates", () => {
     dismissBtn.click();
     expect(onDismiss).toHaveBeenCalledTimes(1);
 
-    // Text-button variant without retry and with explicit role="alert".
+    // Default (omitted dismissIconOnly) renders X icon; explicit dismissIconOnly: false renders labeled text button.
     render(
       renderActionErrorBox({
         message: "Partial failure",
@@ -2396,6 +2397,20 @@ describe("shared card chrome templates", () => {
     );
     expect(queryRequired<HTMLElement>(host, ".mv-error-box").getAttribute("role")).toBe("alert");
     expect(host.querySelectorAll("button.mv-retry-btn")).toHaveLength(1);
+    const defaultDismissBtn = queryRequired<HTMLButtonElement>(host, "button.mv-retry-btn");
+    expect(defaultDismissBtn.getAttribute("aria-label")).toBe("Dismiss");
+    expect(defaultDismissBtn.querySelector('ha-icon[icon="mdi:close"]')).not.toBeNull();
+
+    render(
+      renderActionErrorBox({
+        message: "Partial failure",
+        role: "alert",
+        dismissLabel: "Dismiss",
+        dismissIconOnly: false,
+        onDismiss,
+      }),
+      host,
+    );
     expect(queryRequired<HTMLButtonElement>(host, "button.mv-retry-btn").textContent).toContain(
       "Dismiss",
     );

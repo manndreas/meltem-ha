@@ -79,11 +79,13 @@ export function renderUnitSettingsCopyPanel(
         <span class="us-copy-title">${t("copy_panel_title")}</span>
         <button
           type="button"
-          class="mv-chip us-copy-chip"
+          class="mv-icon-btn us-copy-close"
+          aria-label=${common("close")}
+          title=${common("close")}
           ?disabled=${copying}
           @click=${opts.onClose}
         >
-          ${common("close")}
+          <ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>
         </button>
       </div>
 

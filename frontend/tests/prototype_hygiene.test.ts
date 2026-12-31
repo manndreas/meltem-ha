@@ -13,7 +13,6 @@ import {
   swapRoles,
 } from "../src/cards/cross_vent/cross-vent-logic.ts";
 import {
-  formatSyncAllSummary,
   hasScheduleProfileCompatibilityWarning,
   isDifferingColumn,
   profileScheduleRank,
@@ -326,8 +325,5 @@ describe("prototype-pollution lookup hygiene", () => {
       expect(resolveSelectedUnitKey(hubUnits, key)).toBe("slave_2");
       expect(resolveAlignTargets(hubUnits, key)).toEqual([]);
     }
-
-    expect(formatSyncAllSummary({}, 2, "en")).toContain("0");
-    expect(formatSyncAllSummary(null, 2, "en")).toContain("2");
   });
 });

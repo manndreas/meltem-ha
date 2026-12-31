@@ -219,7 +219,7 @@
 
 | Feature | Usefulness | Usability Today | Potential | Action | Segment | Maturity | Maint. Cost | Risk | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Whole-house settings & schedule comparison matrix + reference alignment | S | S | S | Keep | Admin | Verified | Low | Low | Highlights cross-room differences, transforms to stacked unit cards `< 580 px`, atomic two-phase `DEVICE_CONFIG_SELECT_UNIT_EVENT` sibling selection w/ dirty-draft prompt, `Sync all`, sequential per-target `Align to reference unit` w/ Cancel. |
+| Whole-house settings & schedule comparison matrix + reference alignment | S | S | S | Keep | Admin | Verified | Low | Low | Highlights cross-room differences, transforms to stacked unit cards `< 580 px`, atomic two-phase `DEVICE_CONFIG_SELECT_UNIT_EVENT` sibling selection w/ dirty-draft prompt, sequential per-target `Align to reference unit` popout w/ Cancel. |
 
 #### `custom:meltem-filter-maintenance-card` (~2,358 TS LOC · 44.7 KB chunk)
 

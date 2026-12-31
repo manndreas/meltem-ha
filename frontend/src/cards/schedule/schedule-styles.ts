@@ -433,13 +433,27 @@ export const SCHEDULE_STYLES = css`
     display: flex;
     align-items: center;
     justify-content: space-between;
-    flex-wrap: wrap;
     gap: 8px;
+    min-width: 0;
   }
 
   .sc-panel-title {
+    flex: 1 1 auto;
+    min-width: 0;
     margin: 0;
     font-size: var(--mv-font-m);
+    overflow-wrap: anywhere;
+  }
+
+  .sc-panel-close {
+    width: 30px;
+    height: 30px;
+    background: transparent;
+  }
+
+  .sc-panel-close:hover:where(:not(:disabled)) {
+    background: var(--mv-surface-tonal-hover);
+  }
     font-weight: 700;
     line-height: var(--mv-lh-tight);
     color: var(--primary-text-color, #212121);
@@ -575,6 +589,11 @@ export const SCHEDULE_STYLES = css`
   @media (pointer: coarse) {
     .sc-day-row {
       min-height: 44px;
+    }
+
+    .sc-panel-close {
+      width: 36px;
+      height: 36px;
     }
   }
 

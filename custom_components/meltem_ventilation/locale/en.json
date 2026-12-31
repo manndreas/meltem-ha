@@ -704,8 +704,6 @@
     "buzzer_on": "Buzzer on",
     "buzzer_off": "Buzzer off",
     "sync_counts": "{synced}/{total}",
-    "btn_sync_all": "Sync all",
-    "syncing_all": "Syncing all units…",
     "btn_align": "Align to reference",
     "align_panel_title": "Align rooms to {unit}",
     "align_include_settings": "Device settings",
@@ -713,7 +711,6 @@
     "align_start_btn": "Align {count} rooms",
     "align_start_btn_one": "Align 1 room",
     "align_progress": "Aligning unit {done} of {total}…",
-    "toast_synced_all": "Synced {tags} settings across {rooms} rooms",
     "toast_aligned": "Aligned {count} rooms to {unit}",
     "toast_aligned_one": "Aligned 1 room to {unit}",
     "toast_align_cancelled": "Alignment cancelled after {done} of {total} rooms",
@@ -721,8 +718,8 @@
     "discard_unsaved_confirm": "Discard & switch",
     "selected_unit_hint": "Showing settings and schedule below for {unit}",
     "row_select_aria": "Select {unit} to view settings and schedule",
-    "gateway_offline_hint": "Meltem gateway is disconnected — sync and align actions require a connection.",
-    "initializing_hint": "Initial startup warmup is still running — wait briefly before syncing or aligning settings."
+    "gateway_offline_hint": "Meltem gateway is disconnected — aligning rooms requires a connection.",
+    "initializing_hint": "Initial startup warmup is still running — wait briefly before aligning settings."
   },
   "filter_maintenance_card": {
     "title": "Filter maintenance",

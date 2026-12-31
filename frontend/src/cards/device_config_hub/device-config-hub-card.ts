@@ -10,11 +10,11 @@
  * - Event-coordinated sibling synchronization (`DEVICE_CONFIG_SELECT_UNIT_EVENT`)
  *   with two-phase dirty-draft detection, inline *"Discard unsaved changes?"*
  *   confirmation bar, and standalone room-navigation fallback.
- * - Admin-only `Sync all` and sequential per-target `Align to reference unit`
+ * - Admin-only sequential per-target `Align to reference unit` popout
  *   (device settings, weekly schedule, or both) with live progress & `Cancel`.
  */
 
-import { html, nothing, type TemplateResult } from "lit";
+import { html, nothing, type PropertyValues, type TemplateResult } from "lit";
 
 import { EscapeController } from "../../controllers/escape.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
@@ -73,7 +73,6 @@ import {
 import {
   buildAlignSchedulePayload,
   buildAlignSettingsPayload,
-  buildSyncAllPayload,
   countDifferingUnits,
   type DeviceConfigHubCardConfig,
   findHubUnit,
@@ -81,7 +80,6 @@ import {
   formatPresetsCell,
   formatScheduleCell,
   formatStandbyCell,
-  formatSyncAllSummary,
   formatSyncStatusCell,
   type HubColumnKey,
   isDifferingColumn,
@@ -121,7 +119,6 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     _selectedUnitKey: { state: true },
     _hasSiblingListener: { state: true },
     _pendingSwitch: { state: true },
-    _syncingAll: { state: true },
     _alignOpen: { state: true },
     _alignRefKey: { state: true },
     _alignIncludeSettings: { state: true },
@@ -139,11 +136,11 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
   private _opGen = 0;
   private _alignCancelled = false;
   private _siblingReadyWindow: Window | null = null;
+  private _outsidePointerDoc: Document | null = null;
 
   declare private _selectedUnitKey: string | null;
   declare private _hasSiblingListener: boolean;
   declare private _pendingSwitch: PendingUnitSwitch | null;
-  declare private _syncingAll: boolean;
   declare private _alignOpen: boolean;
   declare private _alignRefKey: string | null;
   declare private _alignIncludeSettings: boolean;
@@ -164,7 +161,6 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     this._selectedUnitKey = null;
     this._hasSiblingListener = false;
     this._pendingSwitch = null;
-    this._syncingAll = false;
     this._alignOpen = false;
     this._alignRefKey = null;
     this._alignIncludeSettings = true;
@@ -176,6 +172,38 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     this._actionError = null;
     this._statusAnnouncement = "";
     this._escape = new EscapeController(this);
+  }
+
+  private readonly _onOutsidePointerDown = (ev: PointerEvent): void => {
+    if (!this._alignOpen || this._alignRunning) return;
+    const path = typeof ev.composedPath === "function" ? ev.composedPath() : [];
+    const anchor = this.shadowRoot?.querySelector('.dc-align-anchor[data-menu="align"]');
+    if (anchor && path.includes(anchor)) return;
+    this._closeAlignPanel(false);
+  };
+
+  private _attachOutsidePointerListener(): void {
+    const doc = this.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+    if (!doc || this._outsidePointerDoc === doc) return;
+    this._detachOutsidePointerListener();
+    doc.addEventListener("pointerdown", this._onOutsidePointerDown);
+    this._outsidePointerDoc = doc;
+  }
+
+  private _detachOutsidePointerListener(): void {
+    const doc = this._outsidePointerDoc;
+    if (!doc) return;
+    this._outsidePointerDoc = null;
+    doc.removeEventListener("pointerdown", this._onOutsidePointerDown);
+  }
+
+  protected override updated(changed: PropertyValues): void {
+    super.updated(changed);
+    if (this._alignOpen && !this._alignRunning) {
+      this._attachOutsidePointerListener();
+    } else {
+      this._detachOutsidePointerListener();
+    }
   }
 
   private readonly _onSiblingReady = (): void => {
@@ -202,9 +230,9 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       this._onSiblingReady,
     );
     this._siblingReadyWindow = null;
+    this._detachOutsidePointerListener();
     this._opGen += 1;
     this._alignCancelled = true;
-    this._syncingAll = false;
     this._alignRunning = false;
     this._escape.stop();
     super.disconnectedCallback();
@@ -295,7 +323,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
   }
 
   private _isBusy(): boolean {
-    return this._syncingAll || this._alignRunning;
+    return this._alignRunning;
   }
 
   private _syncEscape(): void {
@@ -444,7 +472,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     const restoreFocus = Boolean(this.shadowRoot?.activeElement?.closest(".dc-action-error"));
     this._actionError = null;
     if (restoreFocus) {
-      focusShadowElement(this, [".dc-sync-btn", ".dc-align-toggle", "button.dc-row-btn"]);
+      focusShadowElement(this, [".dc-align-toggle", "button.dc-row-btn"]);
     }
   }
 
@@ -455,43 +483,6 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       data.units.length > 0 &&
       data.units.every((u) => !u.available && u.initializing === true)
     );
-  }
-
-  private async _onSyncAll(data: DeviceConfigHubPayload): Promise<void> {
-    const hass = this._widget.hass;
-    if (
-      !hass ||
-      !data.can_manage ||
-      data.gateway_connected === false ||
-      this._allUnitsInitializing(data) ||
-      this._isBusy()
-    ) {
-      return;
-    }
-    const lang = this._lang();
-    const gen = ++this._opGen;
-    this._syncingAll = true;
-    this._actionError = null;
-    this._statusAnnouncement = this._t("syncing_all");
-    try {
-      const result = await hass.callWS(buildSyncAllPayload(data.entry_id, lang));
-      if (gen !== this._opGen || !this.isConnected) return;
-      const summary = formatSyncAllSummary(result, data.units.length, lang);
-      this._statusAnnouncement = summary;
-      showToast(summary, { kind: "success", host: this, lang });
-      if (!this._widget.isSubscribed) {
-        void this._widget.refresh();
-      }
-    } catch (err: unknown) {
-      if (gen !== this._opGen || !this.isConnected) return;
-      const errMsg = extractHaErrorMessage(err, undefined, lang);
-      this._actionError = errMsg;
-      showToast(errMsg, { kind: "error", host: this, lang });
-    } finally {
-      if (gen === this._opGen) {
-        this._syncingAll = false;
-      }
-    }
   }
 
   private _toggleAlignPanel(data: DeviceConfigHubPayload): void {
@@ -711,7 +702,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
   }
 
   private _renderAdminToolbar(data: DeviceConfigHubPayload): TemplateResult | typeof nothing {
-    if (!data.can_manage || data.units.length === 0) return nothing;
+    if (!data.can_manage || data.units.length < 2) return nothing;
     const busy = this._isBusy();
     const gatewayOffline = data.gateway_connected === false;
     const allUnitsInitializing = this._allUnitsInitializing(data);
@@ -721,40 +712,25 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       : allUnitsInitializing
         ? this._t("initializing_hint")
         : nothing;
-    const canAlign = data.units.length >= 2;
     const alignPanelId = `${this._uid}-align-panel`;
     return html`
       <div class="dc-toolbar">
         <div class="dc-toolbar-actions">
-          <button
-            type="button"
-            class="mv-btn-tonal dc-toolbar-btn dc-sync-btn"
-            ?disabled=${busy || bulkBlocked}
-            title=${bulkHint}
-            aria-busy=${this._syncingAll ? "true" : "false"}
-            @click=${() => void this._onSyncAll(data)}
-          >
-            <ha-icon icon="mdi:sync" aria-hidden="true"></ha-icon>
-            <span>${this._syncingAll ? this._t("syncing_all") : this._t("btn_sync_all")}</span>
-          </button>
-          ${
-            canAlign
-              ? html`
-                  <button
-                    type="button"
-                    class="mv-btn-tonal dc-toolbar-btn dc-align-toggle"
-                    ?disabled=${busy || bulkBlocked}
-                    title=${bulkHint}
-                    aria-expanded=${this._alignOpen ? "true" : "false"}
-                    aria-controls=${this._alignOpen ? alignPanelId : nothing}
-                    @click=${() => this._toggleAlignPanel(data)}
-                  >
-                    <ha-icon icon="mdi:content-copy" aria-hidden="true"></ha-icon>
-                    <span>${this._t("btn_align")}</span>
-                  </button>
-                `
-              : nothing
-          }
+          <div class="dc-align-anchor" data-menu="align">
+            <button
+              type="button"
+              class="mv-btn-tonal dc-toolbar-btn dc-align-toggle ${this._alignOpen ? "is-active" : ""}"
+              ?disabled=${busy || bulkBlocked}
+              title=${bulkHint}
+              aria-expanded=${this._alignOpen ? "true" : "false"}
+              aria-controls=${this._alignOpen ? alignPanelId : nothing}
+              @click=${() => this._toggleAlignPanel(data)}
+            >
+              <ha-icon icon="mdi:content-copy" aria-hidden="true"></ha-icon>
+              <span>${this._t("btn_align")}</span>
+            </button>
+            ${this._renderAlignPanel(data)}
+          </div>
         </div>
       </div>
     `;
@@ -839,11 +815,13 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
           </h3>
           <button
             type="button"
-            class="mv-chip"
+            class="mv-icon-btn dc-align-close"
+            aria-label=${this._common("close")}
+            title=${this._common("close")}
             ?disabled=${this._alignRunning}
             @click=${() => this._closeAlignPanel(true)}
           >
-            <span>${this._common("close")}</span>
+            <ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>
           </button>
         </div>
 
@@ -1247,7 +1225,6 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
           </div>
           ${this._renderAdminToolbar(data)}
           ${this._renderDiscardConfirmBar()}
-          ${this._renderAlignPanel(data)}
           ${
             data.units.length > 0
               ? this._renderMatrix(data)
