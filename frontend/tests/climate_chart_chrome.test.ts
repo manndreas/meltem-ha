@@ -55,6 +55,8 @@ describe("climate-chart-chrome helpers", () => {
       xTicks: [],
       midnightMarkers: [],
       bounds: { min: 20, max: 40 },
+      dinRefLines: [],
+      statusBands: [],
       ...overrides,
     };
   }
@@ -947,8 +949,9 @@ describe("climate-chart-chrome helpers", () => {
         text: en,
       }),
     );
+    expect(realPeakHost.textContent).toContain("Avg 850\u00a0ppm");
     expect(realPeakHost.textContent).toContain("Peak 1050\u00a0ppm");
-    expect(realPeakHost.querySelectorAll('.mc-span-text[aria-hidden="true"]')).toHaveLength(1);
+    expect(realPeakHost.querySelectorAll('.mc-span-text[aria-hidden="true"]')).toHaveLength(2);
 
     // Non-finite peak timestamp and empty effectiveMap entry are guarded cleanly without showing "(—)".
     const badPeakTsHost = mountTemplate(

@@ -699,4 +699,181 @@ describe("MeltemClimateChartCard house, multi-room & humidity views", () => {
     });
     plainEl.remove();
   });
+
+  it("renders plain-unit house Exhaust tab, house Airflow Total|Rooms, DIN ref lines, status bands, and 1y statistics", async () => {
+    const wsCalls: Record<string, unknown>[] = [];
+    const nowMs = TEST_NOW_MS;
+    const t0 = nowMs - 4 * 3_600_000;
+    const t1 = nowMs - 2 * 3_600_000;
+    const t2 = nowMs - 1 * 3_600_000;
+
+    const plainHouseMeta = makeHouseClimateHistoryMeta({
+      din_moisture_protection_m3h: 45,
+      din_nominal_m3h: 120,
+      status_entities: {
+        intensive: ["binary_sensor.living_intensive"],
+        frost_protection_active: ["binary_sensor.living_frost"],
+      },
+      entities: {
+        supply_air_flow: "sensor.gw_supply",
+        extract_air_flow: "sensor.gw_extract",
+        airflow_balance: "sensor.gw_delta",
+        outdoor_air_temperature: "sensor.weather_outdoor",
+      },
+      live: {
+        supply_air_flow: 80,
+        extract_air_flow: 80,
+        airflow_balance: 0,
+        outdoor_air_temperature: 4.8,
+      },
+      compare_units: [
+        makeClimateCompareUnit({
+          key: "slave_2",
+          name: "Living",
+          entities: {
+            supply_air_flow: "sensor.living_sup_flow",
+            extract_air_flow: "sensor.living_ext_flow",
+            exhaust_temperature: "sensor.living_exhaust",
+          },
+          live: { supply_air_flow: 50, extract_air_flow: 50, exhaust_temperature: 9.5 },
+        }),
+        makeClimateCompareUnit({
+          key: "slave_3",
+          name: "Bath",
+          entities: {
+            supply_air_flow: "sensor.bath_sup_flow",
+            extract_air_flow: "sensor.bath_ext_flow",
+            exhaust_temperature: "sensor.bath_exhaust",
+          },
+          live: { supply_air_flow: 30, extract_air_flow: 30, exhaust_temperature: 11.2 },
+        }),
+      ],
+    });
+
+    const el = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      { scope: "house", default_metric: "airflow", default_range: "24h", language: "en" },
+      makeMockHass({
+        callWS: async (msg) => {
+          wsCalls.push(msg as Record<string, unknown>);
+          if (msg.type === "meltem_ventilation/climate_history_meta") return plainHouseMeta;
+          if (msg.type === "history/history_during_period") {
+            const out: Record<string, unknown[]> = {};
+            for (const id of (msg.entity_ids as string[]) ?? []) {
+              if (id === "binary_sensor.living_intensive") {
+                out[id] = [
+                  { s: "off", lu: t0 / 1000 },
+                  { s: "on", lu: t1 / 1000 },
+                  { s: "off", lu: t2 / 1000 },
+                ];
+              } else if (id === "binary_sensor.living_frost") {
+                out[id] = [{ s: "off", lu: t0 / 1000 }];
+              } else if (id === "sensor.gw_supply") {
+                out[id] = [
+                  { s: "60", lu: t0 / 1000 },
+                  { s: "100", lu: t1 / 1000 },
+                  { s: "80", lu: t2 / 1000 },
+                ];
+              } else if (id === "sensor.gw_extract") {
+                out[id] = [
+                  { s: "60", lu: t0 / 1000 },
+                  { s: "0", lu: t1 / 1000 },
+                  { s: "80", lu: t2 / 1000 },
+                ];
+              } else if (id.includes("exhaust")) {
+                const v = id.includes("living") ? 9.5 : 11.2;
+                out[id] = [
+                  { s: String(v - 0.5), lu: t0 / 1000 },
+                  { s: String(v), lu: t2 / 1000 },
+                ];
+              } else if (id === "sensor.weather_outdoor") {
+                out[id] = [
+                  { s: "4.2", lu: t0 / 1000 },
+                  { s: "4.8", lu: t2 / 1000 },
+                ];
+              } else {
+                out[id] = [
+                  { s: "40", lu: t0 / 1000 },
+                  { s: "50", lu: t2 / 1000 },
+                ];
+              }
+            }
+            return out;
+          }
+          if (msg.type === "recorder/statistics_during_period") {
+            const out: Record<string, unknown[]> = {};
+            for (const id of (msg.statistic_ids as string[]) ?? []) {
+              out[id] = [
+                {
+                  start: nowMs - 60 * 86_400_000,
+                  mean: 70,
+                  min: 40,
+                  max: 110,
+                },
+                {
+                  start: nowMs - 30 * 86_400_000,
+                  mean: 85,
+                  min: 50,
+                  max: 130,
+                },
+              ];
+            }
+            return out;
+          }
+          return {};
+        },
+      }),
+      { clientWidth: 760 },
+    );
+
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mc-plot-svg")).not.toBeNull();
+    });
+
+    // House Total airflow shows DIN FL & NL reference lines + badges, status bands (intensive + cross_vent, NOT frost), and Avg summary.
+    expect(el.shadowRoot?.querySelectorAll(".mc-din-badge")).toHaveLength(2);
+    expect(el.shadowRoot?.querySelectorAll(".mc-status-band").length).toBeGreaterThanOrEqual(2);
+    const legendText = el.shadowRoot?.querySelector(".mc-legend")?.textContent ?? "";
+    expect(legendText).toContain("FL");
+    expect(legendText).toContain("NL");
+    expect(legendText).toContain("Intensive");
+    expect(legendText).toContain("Cross-vent / 1-way");
+    expect(legendText).not.toContain("Frost protection");
+    expect(el.shadowRoot?.querySelector(".mc-summary-row")?.textContent).toContain("Avg");
+
+    // Switch Airflow to Rooms mode -> hides DIN ref lines and displays per-room legend curves.
+    const airflowModeBtns = queryAll<HTMLButtonElement>(
+      el.shadowRoot,
+      ".mc-airflow-mode .mv-seg-btn",
+    );
+    expect(airflowModeBtns).toHaveLength(2);
+    airflowModeBtns[1].click();
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelectorAll(".mc-din-badge")).toHaveLength(0);
+    });
+    expect(el.shadowRoot?.querySelector(".mc-legend")?.textContent).toContain("Living");
+    expect(el.shadowRoot?.querySelector(".mc-legend")?.textContent).toContain("Bath");
+
+    // Switch to 1y (365d) range -> requests daily statistics and renders daily-average summary.
+    const rangeBtns = queryAll<HTMLButtonElement>(el.shadowRoot, ".mc-ranges .mv-seg-btn");
+    expect(rangeBtns).toHaveLength(5);
+    rangeBtns[4].click();
+    await vi.waitFor(() => {
+      expect(
+        wsCalls.some((c) => c.type === "recorder/statistics_during_period" && c.period === "day"),
+      ).toBe(true);
+      expect(el.shadowRoot?.querySelector(".mc-summary-row")?.textContent).toContain("1y range");
+      expect(el.shadowRoot?.querySelector(".mc-summary-row")?.textContent).toContain("Daily avg");
+    });
+
+    // Switch to Exhaust tab (plain-unit house) -> shows Summary|Rooms toggle and external Outdoor series.
+    mustQuery<HTMLButtonElement>(el.shadowRoot, "#mc-tab-temp").click();
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.getElementById("mc-tab-temp")?.textContent).toContain("Exhaust");
+      expect(el.shadowRoot?.querySelector(".mc-legend")?.textContent).toContain("Exhaust avg");
+      expect(el.shadowRoot?.querySelector(".mc-legend")?.textContent).toContain("Outdoor");
+    });
+    expect(el.shadowRoot?.querySelectorAll(".mc-temp-mode .mv-seg-btn")).toHaveLength(2);
+    el.remove();
+  });
 });

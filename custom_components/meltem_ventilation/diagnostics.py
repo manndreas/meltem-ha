@@ -33,7 +33,11 @@ from .models import (
 )
 from .self_test import SelfTestRunner
 from .units import coordinator_stopping, unit_subentries
-from .ventilation_concept import CONF_SURFACE_TEMPERATURE_ENTITIES, VentilationConceptConfig
+from .ventilation_concept import (
+    CONF_OUTDOOR_TEMPERATURE_ENTITY,
+    CONF_SURFACE_TEMPERATURE_ENTITIES,
+    VentilationConceptConfig,
+)
 from .write_confirmation import WriteConfirmations
 
 if TYPE_CHECKING:
@@ -51,7 +55,7 @@ __all__ = [
 ]
 
 TO_REDACT: Final[frozenset[str]] = frozenset(
-    {CONF_PORT, CONF_HOST, CONF_SURFACE_TEMPERATURE_ENTITIES}
+    {CONF_PORT, CONF_HOST, CONF_SURFACE_TEMPERATURE_ENTITIES, CONF_OUTDOOR_TEMPERATURE_ENTITY}
 )
 _ROOM_TEXT_FIELDS: Final[frozenset[str]] = frozenset({"name", "preview"})
 _CYCLE_MARKER: Final = "<cycle>"

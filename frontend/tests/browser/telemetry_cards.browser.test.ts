@@ -987,7 +987,7 @@ describe("Meltem telemetry & analytics cards in real Chromium", () => {
       const rangeBtns = Array.from(
         root.querySelectorAll<HTMLButtonElement>(".mc-ranges .mv-seg-btn"),
       );
-      expect(rangeBtns, `chart@${width} range buttons`).toHaveLength(4);
+      expect(rangeBtns, `chart@${width} range buttons`).toHaveLength(5);
       rangeBtns[2].click();
       await vi.waitFor(() => {
         expect(root.querySelector(".mc-chart-stage.is-stale")).toBeNull();

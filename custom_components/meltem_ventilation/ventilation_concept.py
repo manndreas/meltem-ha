@@ -15,6 +15,7 @@ from .coercion import is_finite_number, is_strict_int, opt_str
 __all__ = [
     "CONF_DIN_INSULATION_LEVEL",
     "CONF_LIVING_AREA_M2",
+    "CONF_OUTDOOR_TEMPERATURE_ENTITY",
     "CONF_PLANNER_INTENSIVE",
     "CONF_PLANNER_MOISTURE_PROTECTION",
     "CONF_PLANNER_NOMINAL",
@@ -58,6 +59,7 @@ CONF_PLANNER_NOMINAL: Final = "planner_nominal_m3h"
 CONF_PLANNER_INTENSIVE: Final = "planner_intensive_m3h"
 CONF_ROOM_VOLUMES: Final = "room_volumes_m3"
 CONF_SURFACE_TEMPERATURE_ENTITIES: Final = "surface_temperature_entities"
+CONF_OUTDOOR_TEMPERATURE_ENTITY: Final = "outdoor_temperature_entity"
 
 type DinInsulationLevel = Literal["high", "low"]
 type VentilationConceptSource = Literal["din_formula", "planner", "mixed"]
@@ -204,6 +206,7 @@ class VentilationConceptConfig:
     planner_intensive_m3h: float | None = None
     room_volumes_m3: Mapping[str, float] = _EMPTY_FLOAT_MAP
     surface_temperature_entities: Mapping[str, str] = _EMPTY_STR_MAP
+    outdoor_temperature_entity: str | None = None
 
     @property
     def is_configured(self) -> bool:
@@ -263,6 +266,9 @@ class VentilationConceptConfig:
             room_volumes_m3=_parse_room_volumes(options.get(CONF_ROOM_VOLUMES)),
             surface_temperature_entities=_parse_surface_temperature_entities(
                 options.get(CONF_SURFACE_TEMPERATURE_ENTITIES)
+            ),
+            outdoor_temperature_entity=_parse_sensor_entity_id(
+                options.get(CONF_OUTDOOR_TEMPERATURE_ENTITY)
             ),
         )
 

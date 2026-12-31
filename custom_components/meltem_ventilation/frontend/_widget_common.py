@@ -337,6 +337,21 @@ def coordinator_room_surface_temp(
     return float(raw) + 0.0
 
 
+def coordinator_external_outdoor_temperature(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> tuple[float | None, str | None]:
+    """Safely return ``(temp_c_rounded, entity_id)`` for the optional external outdoor sensor."""
+
+    entity_fn = getattr(coordinator, "external_outdoor_temperature_entity", None)
+    entity_id = opt_str(entity_fn()) if callable(entity_fn) else None
+    if entity_id is None:
+        return None, None
+    temp_fn = getattr(coordinator, "external_outdoor_temperature", None)
+    raw = temp_fn() if callable(temp_fn) else None
+    temp = opt_finite_round(raw, 1) if is_finite_number(raw) else None
+    return temp, entity_id
+
+
 def coordinator_ventilation_concept_config(
     coordinator: MeltemDataUpdateCoordinator,
 ) -> VentilationConceptConfig | None:

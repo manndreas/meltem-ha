@@ -453,6 +453,9 @@ export function makeClimateHistoryMeta(
     operation_mode: "automatic",
     humidity_starting_point: 60,
     co2_starting_point: 800,
+    din_moisture_protection_m3h: null,
+    din_nominal_m3h: null,
+    status_entities: {},
     entities: {
       supply_air_flow: "sensor.living_supply_flow",
       extract_air_flow: "sensor.living_extract_flow",

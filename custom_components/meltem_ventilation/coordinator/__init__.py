@@ -513,6 +513,14 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         """Return the bound external surface temperature in °C for ``room_key``, if valid."""
         return _building_physics.room_surface_temperature(self, room_key)
 
+    def external_outdoor_temperature_entity(self) -> str | None:
+        """Return the optional configured external outdoor temperature sensor entity ID."""
+        return _building_physics.external_outdoor_temperature_entity(self)
+
+    def external_outdoor_temperature(self) -> float | None:
+        """Return the live external outdoor temperature in °C when configured and valid."""
+        return _building_physics.external_outdoor_temperature(self)
+
     def _whole_home_airflow_totals(self) -> tuple[int | None, int | None, bool]:
         return _building_physics.whole_home_airflow_totals(self)
 

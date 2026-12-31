@@ -34,6 +34,7 @@ from ._widget_common import (
     EntryEntityIndex,
     avg_outdoor_temp,
     cached_int_setting,
+    coordinator_external_outdoor_temperature,
     coordinator_room_volume,
     coordinator_ventilation_concept_config,
     coordinator_ventilation_concept_evaluation,
@@ -684,6 +685,11 @@ def build_house_overview_response(
     totals_complete = bool(units) and not unknown_units
     max_common = min((unit["max_airflow"] for unit in units), default=100)
     avg_outdoor = avg_outdoor_temp(outdoor_temps)
+    if avg_outdoor is None:
+        ext_outdoor, ext_outdoor_eid = coordinator_external_outdoor_temperature(coordinator)
+        if ext_outdoor is not None:
+            avg_outdoor = ext_outdoor
+            outdoor_temp_entity_id = ext_outdoor_eid
     energy_available = coordinator.last_update_success
     return {
         "found": True,
@@ -1009,6 +1015,9 @@ def build_cross_ventilation_response(
         )
 
     max_common = min((unit["max_airflow"] for unit in units), default=100)
+    cv_outdoor = avg_outdoor_temp(outdoor_temps)
+    if cv_outdoor is None:
+        cv_outdoor = coordinator_external_outdoor_temperature(coordinator)[0]
     return {
         "found": True,
         "language": lang,
@@ -1018,7 +1027,7 @@ def build_cross_ventilation_response(
         "gateway_connected": gateway_connected(coordinator.client.transport_diagnostics()),
         "initializing": coordinator.startup_in_progress,
         "max_common_airflow": max_common,
-        "outdoor_air_temperature": avg_outdoor_temp(outdoor_temps),
+        "outdoor_air_temperature": cv_outdoor,
         "active_cross_ventilation": detect_active_cross_ventilation(
             (unit["name"], unit["supply_air_flow"], unit["extract_air_flow"]) for unit in units
         ),

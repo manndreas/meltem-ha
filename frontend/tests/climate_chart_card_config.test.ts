@@ -188,11 +188,12 @@ describe("MeltemClimateChartCard config, units & lifecycle", () => {
     });
     const statCall = wsCalls.find((c) => c.type === "recorder/statistics_during_period");
     expect(statCall?.units).toEqual({ volume_flow_rate: "ft³/min" });
-    // Toolbar span reflects rendered means (23–26 ft³/min), NOT hidden 0–60 extremes.
-    const span = el.shadowRoot?.querySelector(".mc-span-text")?.textContent ?? "";
-    expect(span).toContain("23\u00a0ft³/min");
-    expect(span).toContain("26\u00a0ft³/min");
-    expect(span).not.toContain("60\u00a0ft³/min");
+    // Toolbar summary reflects rendered means (Avg + 23–26 ft³/min), NOT hidden 0–60 extremes.
+    const summaryText = el.shadowRoot?.querySelector(".mc-summary-row")?.textContent ?? "";
+    expect(summaryText).toContain("Avg 25\u00a0ft³/min");
+    expect(summaryText).toContain("23\u00a0ft³/min");
+    expect(summaryText).toContain("26\u00a0ft³/min");
+    expect(summaryText).not.toContain("60\u00a0ft³/min");
 
     // Visibility refresh ignores < 60s returns and fires when returning visible after >= 60s.
     const beforeShortVisCalls = wsCalls.length;

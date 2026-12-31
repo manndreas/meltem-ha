@@ -300,7 +300,8 @@ export const CLIMATE_CHART_STYLES = css`
 
   .mc-ranges .mv-seg-btn,
   .mc-hum-mode .mv-seg-btn,
-  .mc-temp-mode .mv-seg-btn {
+  .mc-temp-mode .mv-seg-btn,
+  .mc-airflow-mode .mv-seg-btn {
     min-width: 40px;
     padding-inline: 10px;
   }
@@ -855,6 +856,54 @@ export const CLIMATE_CHART_STYLES = css`
     flex-shrink: 0;
   }
 
+  .mc-status-band {
+    pointer-events: none;
+    shape-rendering: crispEdges;
+  }
+
+  .mc-swatch-status {
+    box-sizing: border-box;
+    width: 14px;
+    height: 5px;
+    border-radius: 2px;
+    flex-shrink: 0;
+  }
+
+  .mc-swatch-status.is-intensive {
+    background: var(--mv-intensive-color, #ef6c00);
+  }
+
+  .mc-swatch-status.is-frost {
+    background: var(--mv-supply-color, #0288d1);
+  }
+
+  .mc-swatch-status.is-cross-vent {
+    background: var(--mv-outdoor-color, #26a69a);
+  }
+
+  .mc-din-badge {
+    position: absolute;
+    right: 6px;
+    transform: translateY(-50%);
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+    background: color-mix(in srgb, var(--mv-surface-card, #1c1c1c) 88%, transparent);
+    pointer-events: none;
+    white-space: nowrap;
+  }
+
+  .mc-din-badge.is-fl {
+    color: var(--mv-warn-accent, #f59e0b);
+  }
+
+  .mc-din-badge.is-nl {
+    color: var(--mv-recovery-accent, #10b981);
+  }
+
   .mc-empty-plot {
     min-height: calc(var(--mc-plot-height) + 46px);
     display: flex;
@@ -984,6 +1033,23 @@ export const CLIMATE_CHART_STYLES = css`
     }
     .mc-tabs[data-count="4"] {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @container (max-width: 480px) {
+    .mc-meta-summary {
+      justify-content: flex-start;
+    }
+    .mc-summary-row {
+      min-height: 46px;
+      align-content: flex-start;
+    }
+  }
+
+  @container (max-width: 420px) {
+    .mc-ranges .mv-seg-btn {
+      min-width: 30px;
+      padding-inline: 6px;
     }
   }
 

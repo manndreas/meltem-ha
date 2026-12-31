@@ -413,6 +413,9 @@ class ClimateHistoryMetaPayload(TypedDict):
     operation_mode: str | None
     humidity_starting_point: int | None
     co2_starting_point: int | None
+    din_moisture_protection_m3h: float | None
+    din_nominal_m3h: float | None
+    status_entities: dict[str, list[str]]
     entities: dict[str, str]
     live: dict[str, float | None]
     available_units: list[ClimateHistoryUnitOptionPayload]

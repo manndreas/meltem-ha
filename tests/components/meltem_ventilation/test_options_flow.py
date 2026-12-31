@@ -74,6 +74,7 @@ from custom_components.meltem_ventilation.units import (
 from custom_components.meltem_ventilation.ventilation_concept import (
     CONF_DIN_INSULATION_LEVEL,
     CONF_LIVING_AREA_M2,
+    CONF_OUTDOOR_TEMPERATURE_ENTITY,
     CONF_PLANNER_INTENSIVE,
     CONF_PLANNER_MOISTURE_PROTECTION,
     CONF_PLANNER_NOMINAL,
@@ -1543,13 +1544,19 @@ class TestOptionsFlow:
             probatio.to_field_list(_flow_schema(form), custom_serializer=cv.custom_serializer),
         )
         field_names = [field["name"] for field in room_fields]
-        # Plain profile gets volume only; humidity profile gets both volume and surface sensor.
-        assert field_names == ["volume_slave_2", "volume_slave_4", "surface_slave_4"]
+        # External outdoor sensor appears first; plain profile gets volume only; humidity profile gets both volume and surface sensor.
+        assert field_names == [
+            CONF_OUTDOOR_TEMPERATURE_ENTITY,
+            "volume_slave_2",
+            "volume_slave_4",
+            "surface_slave_4",
+        ]
 
         saved = await _async_configure(
             hass,
             form["flow_id"],
             {
+                CONF_OUTDOOR_TEMPERATURE_ENTITY: "sensor.weather_outdoor_temp",
                 "volume_slave_2": 32.5,
                 "volume_slave_4": 18.0,
                 "surface_slave_4": "sensor.bath_wall_temperature",
@@ -1557,6 +1564,7 @@ class TestOptionsFlow:
         )
         assert saved.get("type") == FlowResultType.CREATE_ENTRY
         assert entry.options[CONF_LIVING_AREA_M2] == 95.0
+        assert entry.options[CONF_OUTDOOR_TEMPERATURE_ENTITY] == "sensor.weather_outdoor_temp"
         assert entry.options[CONF_ROOM_VOLUMES] == {"unit_1": 32.5, "bath": 18.0}
         assert entry.options[CONF_SURFACE_TEMPERATURE_ENTITIES] == {
             "bath": "sensor.bath_wall_temperature"
@@ -1567,18 +1575,20 @@ class TestOptionsFlow:
         rate_result = await _async_submit_request_rate(hass, entry, rate=6.0)
         assert rate_result.get("type") == FlowResultType.CREATE_ENTRY
         assert entry.options[CONF_LIVING_AREA_M2] == 95.0
+        assert entry.options[CONF_OUTDOOR_TEMPERATURE_ENTITY] == "sensor.weather_outdoor_temp"
         assert entry.options[CONF_ROOM_VOLUMES] == {"unit_1": 32.5, "bath": 18.0}
         assert entry.options[CONF_SURFACE_TEMPERATURE_ENTITIES] == {
             "bath": "sensor.bath_wall_temperature"
         }
 
-        # Reopen room_physics and clear all values -> removes empty dicts from options.
+        # Reopen room_physics and clear all values -> removes empty dicts/keys from options.
         submenu_2 = await _async_open_option(hass, entry, "building_physics")
         reopened = await _async_configure(
             hass, submenu_2["flow_id"], {"next_step_id": "room_physics"}
         )
         cleared = await _async_configure(hass, reopened["flow_id"], {})
         assert cleared.get("type") == FlowResultType.CREATE_ENTRY
+        assert CONF_OUTDOOR_TEMPERATURE_ENTITY not in entry.options
         assert CONF_ROOM_VOLUMES not in entry.options
         assert CONF_SURFACE_TEMPERATURE_ENTITIES not in entry.options
         assert entry.options[CONF_LIVING_AREA_M2] == 95.0

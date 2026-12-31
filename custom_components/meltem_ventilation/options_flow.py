@@ -72,6 +72,7 @@ from .units import loaded_coordinator, unit_data, unit_rooms, unit_subentries, u
 from .ventilation_concept import (
     CONF_DIN_INSULATION_LEVEL,
     CONF_LIVING_AREA_M2,
+    CONF_OUTDOOR_TEMPERATURE_ENTITY,
     CONF_PLANNER_INTENSIVE,
     CONF_PLANNER_MOISTURE_PROTECTION,
     CONF_PLANNER_NOMINAL,
@@ -374,6 +375,11 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
             return self.async_abort(reason="no_units_configured")
         if user_input is not None:
             options = self._options_payload()
+            raw_outdoor = user_input.get(CONF_OUTDOOR_TEMPERATURE_ENTITY)
+            if isinstance(raw_outdoor, str) and raw_outdoor.strip():
+                options[CONF_OUTDOOR_TEMPERATURE_ENTITY] = raw_outdoor.strip()
+            else:
+                options.pop(CONF_OUTDOOR_TEMPERATURE_ENTITY, None)
             room_volumes: dict[str, float] = {}
             surface_entities: dict[str, str] = {}
             for slave, room in rooms_sorted:
@@ -401,7 +407,12 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
             self.config_entry.entry_id,
             (room for _, room in rooms_sorted),
         )
-        schema_fields: dict[Any, Any] = {}
+        schema_fields: dict[Any, Any] = {
+            _optional_suggested(
+                CONF_OUTDOOR_TEMPERATURE_ENTITY,
+                concept.outdoor_temperature_entity,
+            ): _SURFACE_TEMPERATURE_SELECTOR,
+        }
         placeholders: dict[str, str] = {}
         for slave, room in rooms_sorted:
             room_key = str(room[CONF_UNIT_KEY])

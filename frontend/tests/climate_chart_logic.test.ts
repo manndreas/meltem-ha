@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  activeStatusBandsAt,
   aggregateTimeSeries,
   availableMetricsForMeta,
   buildAreaPath,
@@ -10,9 +11,12 @@ import {
   computeMidnightMarkers,
   computeMultiSeriesBounds,
   computeMultiSeriesYDomain,
+  computeSeriesMean,
   computeXAxisTicks,
   convertNativeToDisplayUnit,
   defaultHiddenSeries,
+  deriveCrossVentIntervals,
+  dinReferenceLinesForMeta,
   downsampleSeries,
   excludedHouseTempUnits,
   findNearestPointIndex,
@@ -21,25 +25,34 @@ import {
   formatChartValue,
   formatSignedChartDelta,
   formatTooltipTime,
+  HOUSE_EXHAUST_AVG_KEY,
   HOUSE_OUTDOOR_TEMP_KEY,
   HOUSE_SUPPLY_AVG_KEY,
   HOUSE_TEMP_AVG_KEY,
   historyFetchSourcesForMetric,
+  houseAirflowRoomUnits,
+  houseExhaustTempUnits,
   houseTempRoomUnits,
   interpolateSeriesAtTimestamp,
   isExhaustOnlyTempMeta,
+  isHouseAirflowRoomsView,
+  isHouseExhaustOnlyTempView,
   isHouseTemperatureView,
   isMultiRoomComparison,
   isRecorderUnavailableError,
+  isStatisticsRange,
   isThresholdControlActive,
   liveHouseRoomTempSpread,
   mergeAnchorTimeline,
+  mergeStatusIntervals,
   metricYAxisUnit,
   PLOT_H,
   PLOT_PAD_Y,
+  parseBinaryOnIntervals,
   parseFiniteState,
   parseHistorySeries,
   parseStatisticsSeries,
+  RANGE_HOURS,
   resolveLiveEntityValue,
   resolveMetricDisplayUnit,
   resolveSeriesLiveValue,
@@ -51,6 +64,7 @@ import {
   splitSeriesSegments,
   statisticsUnitsForMetric,
   supportsAbsoluteHumidity,
+  supportsHouseAirflowViewSwitch,
   supportsHouseTempViewSwitch,
   supportsRelativeHumidity,
   thresholdForMetric,
@@ -1281,5 +1295,167 @@ describe("climate chart pure logic", () => {
         }),
       ),
     ).toBe(false);
+  });
+
+  it("supports 365d range, plain-unit house exhaust, house airflow rooms, means, DIN lines, and status bands", () => {
+    // 365d range metadata, month X-ticks, and tooltip year formatting.
+    expect(RANGE_HOURS["365d"]).toBe(365 * 24);
+    expect(isStatisticsRange("365d")).toBe(true);
+    const endMs = Date.parse("2026-12-22T20:00:00Z");
+    const start365 = endMs - RANGE_HOURS["365d"] * 3_600_000;
+    const yearTicks = computeXAxisTicks(start365, endMs, "365d", "en");
+    expect(yearTicks.length).toBeGreaterThanOrEqual(4);
+    expect(yearTicks.length).toBeLessThanOrEqual(7);
+    expect(formatTooltipTime(Date.parse("2026-06-15T12:00:00Z"), "365d", "en", endMs)).toContain(
+      "2026",
+    );
+
+    // Plain-unit house: exhaust_temperature + airflow compare units + external outdoor temperature fallback.
+    const plainHouseMeta = makeHouseClimateHistoryMeta({
+      din_moisture_protection_m3h: 45,
+      din_nominal_m3h: 120,
+      entities: {
+        supply_air_flow: "sensor.gw_supply",
+        extract_air_flow: "sensor.gw_extract",
+        airflow_balance: "sensor.gw_delta",
+        outdoor_air_temperature: "sensor.weather_outdoor_temp",
+      },
+      live: {
+        supply_air_flow: 70,
+        extract_air_flow: 70,
+        airflow_balance: 0,
+        outdoor_air_temperature: 5.4,
+      },
+      compare_units: [
+        makeClimateCompareUnit({
+          key: "slave_2",
+          name: "Living",
+          entities: {
+            supply_air_flow: "sensor.living_sup_flow",
+            extract_air_flow: "sensor.living_ext_flow",
+            exhaust_temperature: "sensor.living_exhaust",
+          },
+          live: { supply_air_flow: 40, extract_air_flow: 40, exhaust_temperature: 9.2 },
+        }),
+        makeClimateCompareUnit({
+          key: "slave_3",
+          name: "Bath",
+          entities: {
+            supply_air_flow: "sensor.bath_sup_flow",
+            extract_air_flow: "sensor.bath_ext_flow",
+            exhaust_temperature: "sensor.bath_exhaust",
+          },
+          live: { supply_air_flow: 30, extract_air_flow: 30, exhaust_temperature: 11.4 },
+        }),
+      ],
+    });
+    expect(isHouseExhaustOnlyTempView(plainHouseMeta)).toBe(true);
+    expect(isExhaustOnlyTempMeta(plainHouseMeta)).toBe(true);
+    expect(houseExhaustTempUnits(plainHouseMeta)).toHaveLength(2);
+    expect(supportsHouseTempViewSwitch(plainHouseMeta)).toBe(true);
+    expect(availableMetricsForMeta(plainHouseMeta)).toEqual(["airflow", "temp"]);
+
+    const summaryTempSeries = seriesForMetric("temp", plainHouseMeta, "rh", "summary");
+    expect(summaryTempSeries.map((s) => s.key)).toEqual([
+      HOUSE_EXHAUST_AVG_KEY,
+      HOUSE_OUTDOOR_TEMP_KEY,
+    ]);
+    const roomsTempSeries = seriesForMetric("temp", plainHouseMeta, "rh", "rooms");
+    expect(roomsTempSeries.map((s) => s.key)).toEqual([
+      "room_slave_2",
+      "room_slave_3",
+      HOUSE_OUTDOOR_TEMP_KEY,
+    ]);
+    const tempSources = historyFetchSourcesForMetric("temp", plainHouseMeta, "rh");
+    expect(tempSources.map((s) => s.entityId)).toEqual([
+      "sensor.living_exhaust",
+      "sensor.bath_exhaust",
+      "sensor.weather_outdoor_temp",
+    ]);
+
+    // Whole-house airflow Total | Rooms helpers.
+    expect(houseAirflowRoomUnits(plainHouseMeta)).toHaveLength(2);
+    expect(supportsHouseAirflowViewSwitch(plainHouseMeta)).toBe(true);
+    expect(isHouseAirflowRoomsView("airflow", plainHouseMeta, "total")).toBe(false);
+    expect(isHouseAirflowRoomsView("airflow", plainHouseMeta, "rooms")).toBe(true);
+    expect(isMultiRoomComparison("airflow", plainHouseMeta, "rooms")).toBe(true);
+    expect(
+      seriesForMetric("airflow", plainHouseMeta, "rh", "summary", "rooms").map((s) => s.key),
+    ).toEqual(["room_slave_2", "room_slave_3"]);
+    expect(
+      historyFetchSourcesForMetric("airflow", plainHouseMeta, "rh", "rooms").map((s) => s.entityId),
+    ).toEqual(["sensor.living_sup_flow", "sensor.bath_sup_flow"]);
+
+    // DIN 1946-6 reference lines (Total only, unit-aware).
+    const dinMetric = dinReferenceLinesForMeta("airflow", plainHouseMeta, "total", "m³/h");
+    expect(dinMetric).toEqual([
+      { key: "fl", value: 45 },
+      { key: "nl", value: 120 },
+    ]);
+    const dinCfm = dinReferenceLinesForMeta("airflow", plainHouseMeta, "total", "ft³/min");
+    expect(dinCfm[0].value).toBeCloseTo(45 * 0.588577779, 2);
+    expect(dinReferenceLinesForMeta("airflow", plainHouseMeta, "rooms", "m³/h")).toEqual([]);
+    expect(dinReferenceLinesForMeta("temp", plainHouseMeta, "total", "°C")).toEqual([]);
+
+    // Time-weighted series mean (step-after vs linear).
+    const t0 = 1_000_000;
+    const pts: ChartPoint[] = [
+      { t: t0, v: 20 },
+      { t: t0 + 3_000, v: 60 },
+      { t: t0 + 4_000, v: 60 },
+    ];
+    // Step-after: 20 for 3s, 60 for 1s => (60 + 60) / 4 = 30.
+    expect(computeSeriesMean(pts, "step-after")).toBeCloseTo(30, 5);
+    // Linear: avg(20,60)*3 + 60*1 = 180 / 4 = 45.
+    expect(computeSeriesMean(pts, "linear")).toBeCloseTo(45, 5);
+    expect(computeSeriesMean([{ t: t0, v: 42 }], "linear")).toBe(42);
+    expect(computeSeriesMean([], "linear")).toBeNull();
+
+    // Status band interval parsing, merging, cross-vent derivation, and point lookup.
+    const rawOn = parseBinaryOnIntervals(
+      {
+        "binary_sensor.living_intensive": [
+          { s: "off", lu: t0 / 1000 },
+          { s: "on", lu: (t0 + 10_000) / 1000 },
+          { s: "off", lu: (t0 + 30_000) / 1000 },
+          { s: "on", lu: (t0 + 50_000) / 1000 },
+        ],
+      },
+      "binary_sensor.living_intensive",
+      t0,
+      t0 + 60_000,
+    );
+    expect(rawOn).toEqual([
+      { startMs: t0 + 10_000, endMs: t0 + 30_000 },
+      { startMs: t0 + 50_000, endMs: t0 + 60_000 },
+    ]);
+    const merged = mergeStatusIntervals("intensive", [
+      { startMs: t0 + 10_000, endMs: t0 + 25_000 },
+      { startMs: t0 + 20_000, endMs: t0 + 40_000 },
+    ]);
+    expect(merged).toEqual([{ kind: "intensive", startMs: t0 + 10_000, endMs: t0 + 40_000 }]);
+
+    const crossIntervals = deriveCrossVentIntervals(
+      [
+        { t: t0, v: 30 },
+        { t: t0 + 10_000, v: 60 },
+        { t: t0 + 40_000, v: 30 },
+      ],
+      [
+        { t: t0, v: 30 },
+        { t: t0 + 10_000, v: 0 },
+        { t: t0 + 40_000, v: 30 },
+      ],
+      t0,
+      t0 + 60_000,
+    );
+    expect(crossIntervals).toEqual([
+      { kind: "cross_vent", startMs: t0 + 10_000, endMs: t0 + 40_000 },
+    ]);
+    expect(activeStatusBandsAt([...merged, ...crossIntervals], t0 + 20_000)).toEqual([
+      "intensive",
+      "cross_vent",
+    ]);
+    expect(activeStatusBandsAt([...merged, ...crossIntervals], t0 + 55_000)).toEqual([]);
   });
 });

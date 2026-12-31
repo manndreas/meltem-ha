@@ -15,7 +15,7 @@ and exploratory concepts.
 
 ## How to Use This Backlog
 
-- **IDs are permanent and monotonic** (`#1..#41`; *next free ID: `#42`*) so
+- **IDs are permanent and monotonic** (`#1..#42`; *next free ID: `#43`*) so
   cross-references in [TECHNICAL_DEBT.md](./TECHNICAL_DEBT.md),
   [HARDWARE_BACKLOG.md](./HARDWARE_BACKLOG.md), design plans, and git history
   stay valid. *(Items migrated from the retired `docs/dev/TODO.md` note their
@@ -51,6 +51,7 @@ and exploratory concepts.
 | **P3** | **#32** | Energy / Reports | Heating cost savings in € (recovered heat × heating price, heat pump COP, minus fan power from `#12`) plus a monthly/annual ventilation report | `S`–`M` | `Low` | builds on `heat_recovery_energy`; net savings need `#12` |
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
 | **P3** | **#39** | Protocol / Diagnostics | Remaining Airios `BRDG-02EM23` telemetry: `51xxx` register-status shadow words, per-peer RF stats (`40120..40131`), fault history (`40300..40307`), and accessory-intercept binding (`0x0014`) | `M` | `Low`–`Medium` | Gateway/unit identity & build dates (`40002..40020`), timezone/DST sync & NTP clock diagnostics (`41015..41022`), and read-only `Tag 33` shipped in [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs) |
+| **P3** | **#42** | Climate / Base units | Optional read-only per-room external HA indoor climate sensors (temperature, humidity, CO₂) for base units without internal sensors | `S`–`M` | `Low` | builds on global `outdoor_temperature_entity`; read-only display/history only (zero Modbus writes, unlike `#3`) |
 | **P4** | **#41** | Gateway / Diagnostics | Read-only gateway cloud-binding & credential inspection (`41030..41098` on slave `1`) | `S` | `Medium`–`High` | currently hard-blocked in `PolicyUnit` ([ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs)); evaluate opt-in admin-only read-only status or backup with strict zero-leak guardrails |
 | **P4** | **#1** | Diagnostics | Raw register diagnostics (`async_read_raw()`) | `S`–`M` | `Medium` | ex `TODO-5`; must exclude gateway `41030..41098` |
 | **P4** | **#2** | Discovery | Discover RTU-over-TCP bridges via mDNS (`_modbus._tcp`) | `S`–`M` | `Low`–`Medium` | ex `TODO-7`; verify HA mDNS reliability |
@@ -760,3 +761,30 @@ and exploratory concepts.
        entity states, never logged, never included in `diagnostics.py` exports,
        strictly gated behind `@require_admin` + explicit user opt-in).
   - Never allow writing `41030..41098` from normal integration flows.
+
+### 42. Optional read-only external per-room indoor climate sensors for base units
+
+- **Priority:** `P3` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open (added 2026-12-31)
+- **Background:**
+  - Base `M-WRG-S` and `M-WRG-II` units only measure exhaust air temperature for
+    frost protection and lack internal room temperature, relative humidity, and
+    CO₂ sensors.
+  - Many homes already have Zigbee/Matter/BLE room sensors in Home Assistant.
+    Unlike `#3` (closed-loop demand control with continuous Modbus writes),
+    linking optional read-only per-room HA `sensor` entities (`temperature`,
+    `humidity`, `carbon_dioxide`) requires **zero Modbus writes** and carries
+    no control-loop risk.
+- **Scope:**
+  - Optional per-room entity pickers under **Options → Building Physics**
+    (alongside the existing global `outdoor_temperature_entity` and per-room
+    `surface_temp` sensors).
+  - Surface linked room readings read-only in the Room Card, Climate Matrix,
+    and Climate History Chart (including whole-house room temperature /
+    humidity / CO₂ comparisons and dew-point / mold-risk calculations where
+    temperature + humidity are both linked).
+  - Redact configured external entity IDs in `diagnostics.py` and handle
+    unavailable/non-numeric states gracefully without blocking Modbus polling.
+- **Next step:**
+  - Keep read-only display/history strictly separate from `#3` autonomous
+    demand control; consider implementing once users validate the global
+    `outdoor_temperature_entity` UX in v7.0.0.

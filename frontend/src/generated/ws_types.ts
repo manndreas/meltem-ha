@@ -290,6 +290,9 @@ export interface ClimateHistoryMetaPayload {
   operation_mode: string | null;
   humidity_starting_point: number | null;
   co2_starting_point: number | null;
+  din_moisture_protection_m3h: number | null;
+  din_nominal_m3h: number | null;
+  status_entities: Record<string, string[]>;
   entities: Record<string, string>;
   live: Record<string, number | null>;
   available_units: ClimateHistoryUnitOptionPayload[];

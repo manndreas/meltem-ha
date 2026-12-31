@@ -245,7 +245,7 @@
         "description": "Configure dwelling-level DIN 1946-6 ventilation targets or per-room volume and cold-surface temperature sensors. Changes apply immediately without restarting the Modbus connection.",
         "menu_options": {
           "dwelling_concept": "Dwelling ventilation concept (DIN 1946-6)",
-          "room_physics": "Room volumes & surface temperature sensors"
+          "room_physics": "Room volumes & external temperature sensors"
         }
       },
       "dwelling_concept": {
@@ -279,9 +279,10 @@
         }
       },
       "room_physics": {
-        "title": "Room volumes & surface temperature sensors",
-        "description": "Configure room volumes (for air change rate estimation, e.g. area × ceiling height, 20 m² × 2.5 m = 50 m³) and optional cold-surface temperature sensors (for refined mold risk estimation). Leave a field empty to disable it for that room.",
+        "title": "Room volumes & external temperature sensors",
+        "description": "Configure an optional external outdoor temperature sensor (shown in the outdoor chip and history temperature curves when no Meltem outdoor sensor is present), room volumes (for air change rate estimation, e.g. 20 m² × 2.5 m = 50 m³), and optional cold-surface temperature sensors (for refined mold risk estimation). Leave a field empty to disable it.",
         "data": {
+          "outdoor_temperature_entity": "External outdoor temperature sensor",
           "volume_slave_2": "{slave_2_name} — Room volume",
           "surface_slave_2": "{slave_2_name} — Cold surface temperature sensor",
           "volume_slave_3": "{slave_3_name} — Room volume",
@@ -314,6 +315,7 @@
           "surface_slave_16": "{slave_16_name} — Cold surface temperature sensor"
         },
         "data_description": {
+          "outdoor_temperature_entity": "Optional external Home Assistant temperature sensor (sensor.* with device_class temperature) used as fallback for outdoor temperature chips and history charts. Sensor entities (unlike weather.*) support 7d/30d/1y long-term statistics.",
           "volume_slave_2": "Room volume of {slave_2_name} in m³ for estimating the air change rate (h⁻¹).",
           "surface_slave_2": "Optional external temperature sensor on an exterior wall or cold surface in {slave_2_name}.",
           "volume_slave_3": "Room volume of {slave_3_name} in m³ for estimating the air change rate (h⁻¹).",

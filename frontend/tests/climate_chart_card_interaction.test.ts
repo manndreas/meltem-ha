@@ -363,7 +363,7 @@ describe("MeltemClimateChartCard interaction & accessibility", () => {
       );
     });
     const rangeBtns = queryAll<HTMLButtonElement>(el.shadowRoot, ".mc-ranges .mv-seg-btn");
-    expect(rangeBtns).toHaveLength(4);
+    expect(rangeBtns).toHaveLength(5);
     rangeBtns[3].click(); // 30d
     await vi.waitFor(() => {
       expect(
