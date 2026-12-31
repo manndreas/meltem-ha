@@ -171,7 +171,8 @@ describe("Meltem house control card in real Chromium", () => {
           card.shadowRoot,
           '.mv-menu-anchor[data-menu="preset"] .mv-menu-panel[role="menu"]',
         );
-        expect(presetMenu.querySelectorAll(".mv-menu-item")).toHaveLength(4);
+        expect(presetMenu.querySelectorAll(".mv-house-menu-heading")).toHaveLength(2);
+        expect(presetMenu.querySelectorAll(".mv-menu-item")).toHaveLength(7);
         assertNoOverflow(haCard, `${scLabel} preset dropdown`);
         presetMenuTrigger.click();
         await card.updateComplete;

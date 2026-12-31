@@ -105,6 +105,7 @@ export interface HouseUnitSummaryPayload {
   operation_mode: string | null;
   operation_mode_entity_id: string | null;
   default_sensor_mode: string | null;
+  operation_mode_options: string[];
   preset_mode: string | null;
   preset_mode_entity_id: string | null;
   intensive_active: boolean | null;

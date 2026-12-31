@@ -77,16 +77,19 @@ import {
   type CommonLabels,
   collectIntensiveTargets,
   collectPresetModeTargets,
+  collectProgramModeTargets,
   collectSensorModeTargets,
   computeActiveHousePreset,
   computeHouseCardTone,
   computeHouseIntensiveState,
+  computeHouseProgramModeState,
   computeHouseSensorState,
   defaultHouseCustomAirflow,
   type HouseCardConfig,
   type HouseCrossVentFavorite,
   type HouseCrossVentFavoriteResolution,
   type HouseLabels,
+  type HouseProgramModeId,
   type HouseQuickPresetSpec,
   houseCrossVentFavoritesStorageKey,
   loadHouseCrossVentFavorites,
@@ -843,6 +846,45 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     );
   }
 
+  private async _applyHouseProgramMode(
+    data: HouseOverviewPayload,
+    mode: HouseProgramModeId,
+    modeLabel: string,
+    house: HouseLabels,
+  ): Promise<void> {
+    const hass = this._readyHass(data);
+    if (!hass || computeHouseProgramModeState(data, mode).onlineCapableCount === 0) return;
+    const targets = collectProgramModeTargets(data, mode);
+    if (targets.length === 0) {
+      this._actionError = null;
+      this._retryBatch = null;
+      this._closeDrawers();
+      showToast(interpolateTemplate(house.toast_house_mode_already_active, { mode: modeLabel }), {
+        host: this,
+        kind: "info",
+      });
+      return;
+    }
+    await this._runUnitWriteBatch(
+      targets.map((target) => ({
+        unitName: target.unitName,
+        run: () =>
+          callHaService(hass, "select", "select_option", {
+            entity_id: target.entityId,
+            option: mode,
+          }),
+      })),
+      (completedCount) =>
+        _formatTargetToast(
+          house.toast_house_preset_sent,
+          house.toast_house_preset_sent_partial,
+          completedCount,
+          data.configured_unit_count,
+          { preset: modeLabel },
+        ),
+    );
+  }
+
   private async _returnCrossVentToSensor(
     data: HouseOverviewPayload,
     returnFlow: number,
@@ -1167,6 +1209,8 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                 onApplyPreset: (preset, title) =>
                   void this._applyHousePreset(resolvedData, preset, title, house),
                 onApplySensorMode: () => void this._applyHouseSensorMode(resolvedData, common),
+                onApplyProgramMode: (mode, title) =>
+                  void this._applyHouseProgramMode(resolvedData, mode, title, house),
                 onIntensiveClick: () => this._onIntensiveClick(resolvedData, house),
                 onApplyCvFavorite: (fav, resolved) =>
                   void this._applyCrossVentFavorite(resolvedData, fav, resolved, house),

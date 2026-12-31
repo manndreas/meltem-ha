@@ -5,6 +5,7 @@ import {
   buildDinTargetStages,
   collectIntensiveTargets,
   collectPresetModeTargets,
+  collectProgramModeTargets,
   collectRoomAirChangeRates,
   collectSensorModeTargets,
   computeActiveHousePreset,
@@ -16,6 +17,7 @@ import {
   computeHouseFilterSoon,
   computeHouseIconBadgeTone,
   computeHouseIntensiveState,
+  computeHouseProgramModeState,
   computeHouseSensorState,
   computeHouseStatusPill,
   computeHouseWriteStatus,
@@ -28,13 +30,16 @@ import {
   formatDinSourceLabel,
   formatDinTargetRatio,
   formatDinUnderVentBanner,
+  HOUSE_PROGRAM_MODES,
   HOUSE_QUICK_PRESETS,
   hasAnyHouseIntensive,
   hasGenuinelyOfflineHouseUnit,
   hasIntensiveCapableUnits,
+  hasProgramModeCapableUnits,
   hasSensorCapableUnits,
   houseCrossVentFavoritesStorageKey,
   housePresetLabel,
+  houseProgramModeLabel,
   isHouseInitializingCalmly,
   loadHouseCrossVentFavorites,
   resolveDinEntityId,
@@ -2352,5 +2357,58 @@ describe("house-logic pure helpers", () => {
     expect(areMissingTotalsInitializingOnly(availableFlowWarming)).toBe(true);
     expect(computeHouseCardTone(availableFlowWarming)).toBe("grey");
     expect(computeHouseIconBadgeTone(availableFlowWarming)).toBe("off");
+  });
+
+  it("computes whole-house local program mode capability, state, labels, and deduplicated targets", () => {
+    expect(HOUSE_PROGRAM_MODES.map((m) => m.id)).toEqual([
+      "interval",
+      "temperature_program",
+      "night_ventilation",
+    ]);
+    expect(houseProgramModeLabel("interval", enCommon)).toBe("Interval");
+    expect(houseProgramModeLabel("temperature_program", enCommon)).toBe("Temp. program");
+    expect(houseProgramModeLabel("night_ventilation", enCommon)).toBe("Night ventilation");
+
+    const mixedHouse = makeHousePayload({
+      configured_unit_count: 3,
+      available_unit_count: 2,
+      units: [
+        makeHouseUnit({
+          key: "slave_2",
+          name: "Living",
+          operation_mode: "temperature_program",
+        }),
+        makeHouseUnit({
+          key: "slave_3",
+          name: "Bath",
+          operation_mode: "manual",
+          default_sensor_mode: null,
+          operation_mode_options: ["inactive", "interval", "night_ventilation"],
+        }),
+        makeHouseUnit({
+          key: "slave_4",
+          name: "Office",
+          available: false,
+          operation_mode: "manual",
+        }),
+      ],
+    });
+    expect(hasProgramModeCapableUnits(mixedHouse, "temperature_program")).toBe(true);
+    expect(computeHouseProgramModeState(mixedHouse, "temperature_program")).toEqual({
+      state: "partial",
+      activeCount: 1,
+      onlineCapableCount: 1,
+      configuredCapableCount: 2,
+      allOnlineActive: true,
+      allUnitsCapable: false,
+    });
+    expect(collectProgramModeTargets(mixedHouse, "temperature_program")).toEqual([]);
+    expect(collectProgramModeTargets(mixedHouse, "night_ventilation")).toEqual([
+      { entityId: "select.slave_2_operation_mode", unitName: "Living" },
+      { entityId: "select.slave_3_operation_mode", unitName: "Bath" },
+    ]);
+    expect(
+      collectProgramModeTargets({ ...mixedHouse, gateway_connected: false }, "night_ventilation"),
+    ).toEqual([]);
   });
 });

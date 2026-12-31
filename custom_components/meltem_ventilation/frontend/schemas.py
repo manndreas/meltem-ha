@@ -214,6 +214,7 @@ class HouseUnitSummaryPayload(TypedDict):
     operation_mode: str | None
     operation_mode_entity_id: str | None
     default_sensor_mode: str | None
+    operation_mode_options: list[str]
     preset_mode: str | None
     preset_mode_entity_id: str | None
     intensive_active: bool | None

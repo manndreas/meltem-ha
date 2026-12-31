@@ -44,11 +44,17 @@ export interface HouseCardConfig {
 
 export type HouseQuickPresetId = "low" | "medium" | "high";
 export type HousePresetId = HouseQuickPresetId | "off";
+export type HouseProgramModeId = "interval" | "temperature_program" | "night_ventilation";
 export type HouseToggleState = "all" | "partial" | "none";
 
 export interface HouseQuickPresetSpec {
   readonly id: HouseQuickPresetId;
   readonly option: HouseQuickPresetId;
+  readonly icon: string;
+}
+
+export interface HouseProgramModeSpec {
+  readonly id: HouseProgramModeId;
   readonly icon: string;
 }
 
@@ -131,6 +137,16 @@ export const HOUSE_QUICK_PRESETS: readonly [
   { id: "low", option: "low", icon: "mdi:fan-speed-1" },
   { id: "medium", option: "medium", icon: "mdi:fan-speed-2" },
   { id: "high", option: "high", icon: "mdi:fan-speed-3" },
+] as const;
+
+export const HOUSE_PROGRAM_MODES: readonly [
+  HouseProgramModeSpec,
+  HouseProgramModeSpec,
+  HouseProgramModeSpec,
+] = [
+  { id: "interval", icon: "mdi:timer-sync-outline" },
+  { id: "temperature_program", icon: "mdi:thermometer-auto" },
+  { id: "night_ventilation", icon: "mdi:weather-night" },
 ] as const;
 
 export interface BalanceGaugeGeometry {
@@ -241,6 +257,17 @@ function _isIntensiveCapableUnit(
   return _cleanId(unit.intensive_entity_id) !== null;
 }
 
+function _isUnitCapableOfProgramMode(
+  unit: Readonly<HouseUnitSummaryPayload>,
+  mode: HouseProgramModeId,
+): boolean {
+  return (
+    _cleanId(unit.operation_mode_entity_id) !== null &&
+    Array.isArray(unit.operation_mode_options) &&
+    unit.operation_mode_options.includes(mode)
+  );
+}
+
 function _isHouseQuickPresetId(value: string | null | undefined): value is HouseQuickPresetId {
   return value === "low" || value === "medium" || value === "high";
 }
@@ -312,6 +339,18 @@ export function housePresetLabel(
   }
 }
 
+/** Return the localized label for a whole-house local program mode. */
+export function houseProgramModeLabel(id: HouseProgramModeId, common: CommonLabels): string {
+  switch (id) {
+    case "interval":
+      return common.mode_interval;
+    case "temperature_program":
+      return common.mode_temperature_program;
+    case "night_ventilation":
+      return common.mode_night_ventilation;
+  }
+}
+
 /** Return true when at least one configured unit exposes an `intensive` switch entity. */
 export function hasIntensiveCapableUnits(data: Readonly<HouseOverviewPayload>): boolean {
   return data.units.some(_isIntensiveCapableUnit);
@@ -320,6 +359,14 @@ export function hasIntensiveCapableUnits(data: Readonly<HouseOverviewPayload>): 
 /** Return true when at least one configured unit supports automatic sensor control. */
 export function hasSensorCapableUnits(data: Readonly<HouseOverviewPayload>): boolean {
   return data.units.some((u) => isSensorCapableUnit(u));
+}
+
+/** Return true when at least one configured unit supports the given local program mode. */
+export function hasProgramModeCapableUnits(
+  data: Readonly<HouseOverviewPayload>,
+  mode: HouseProgramModeId,
+): boolean {
+  return data.units.some((u) => _isUnitCapableOfProgramMode(u, mode));
 }
 
 interface CapabilityToggleSummary {
@@ -384,6 +431,45 @@ export function computeHouseSensorState(data: Readonly<HouseOverviewPayload>): H
     ...summary,
     allUnitsCapable: configuredCount > 0 && summary.configuredCapableCount === configuredCount,
   };
+}
+
+/** Compute whole-house state (`all`, `partial`, `none`) for one local program mode across capable units. */
+export function computeHouseProgramModeState(
+  data: Readonly<HouseOverviewPayload>,
+  mode: HouseProgramModeId,
+): HouseSensorState {
+  const summary = _computeCapabilityToggleState(
+    data.units,
+    (u) => _isUnitCapableOfProgramMode(u, mode),
+    (u) => u.operation_mode === mode,
+  );
+  const configuredCount = _sanitizeCount(data.configured_unit_count);
+  return {
+    ...summary,
+    allUnitsCapable: configuredCount > 0 && summary.configuredCapableCount === configuredCount,
+  };
+}
+
+/**
+ * Collect online capable unit `operation_mode` targets for a local program mode,
+ * skipping units already running that mode to protect the 868.3 MHz RF / Modbus bus.
+ */
+export function collectProgramModeTargets(
+  data: Readonly<HouseOverviewPayload>,
+  mode: HouseProgramModeId,
+): HouseEntityTarget[] {
+  if (data.gateway_connected === false) {
+    return [];
+  }
+  const targets: HouseEntityTarget[] = [];
+  for (const unit of data.units) {
+    if (!unit.available || !_isUnitCapableOfProgramMode(unit, mode)) continue;
+    if (unit.operation_mode === mode) continue;
+    const entityId = _cleanId(unit.operation_mode_entity_id);
+    if (!entityId) continue;
+    targets.push({ entityId, unitName: unit.name });
+  }
+  return targets;
 }
 
 /**

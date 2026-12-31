@@ -10,6 +10,7 @@ import type { ConfirmActionController } from "../../controllers/confirm_action.t
 import { ROOM_CARD_I18N } from "../../generated/i18n/room.ts";
 import type { HouseOverviewPayload } from "../../generated/ws_types.ts";
 import {
+  type MenuHeadingOption,
   type MenuItemOption,
   renderActionErrorBox,
   renderAlertRow,
@@ -25,16 +26,20 @@ import {
   collectPresetModeTargets,
   computeActiveHousePreset,
   computeHouseIntensiveState,
+  computeHouseProgramModeState,
   computeHouseSensorState,
   computeHouseWriteStatus,
+  HOUSE_PROGRAM_MODES,
   HOUSE_QUICK_PRESETS,
   type HouseCrossVentFavorite,
   type HouseCrossVentFavoriteResolution,
   type HouseLabels,
+  type HouseProgramModeId,
   type HouseQuickPresetSpec,
   hasIntensiveCapableUnits,
   hasSensorCapableUnits,
   housePresetLabel,
+  houseProgramModeLabel,
   resolveHouseAirflowCap,
   resolveHouseCrossVentFavorite,
 } from "./house-logic.ts";
@@ -109,6 +114,7 @@ export function renderHouseActions(opts: {
   readonly onMenuTriggerKeyDown: (ev: KeyboardEvent, menu: "preset" | "cv") => void;
   readonly onApplyPreset: (preset: HouseQuickPresetSpec, title: string) => void;
   readonly onApplySensorMode: () => void;
+  readonly onApplyProgramMode: (mode: HouseProgramModeId, title: string) => void;
   readonly onIntensiveClick: () => void;
   readonly onApplyCvFavorite: (
     fav: HouseCrossVentFavorite,
@@ -144,6 +150,7 @@ export function renderHouseActions(opts: {
     onMenuTriggerKeyDown,
     onApplyPreset,
     onApplySensorMode,
+    onApplyProgramMode,
     onIntensiveClick,
     onApplyCvFavorite,
     onToggleCustomSlider,
@@ -154,13 +161,22 @@ export function renderHouseActions(opts: {
   const anyPresetTargets = collectPresetModeTargets(data);
   const showSensor = hasSensorCapableUnits(data);
   const sensorState = computeHouseSensorState(data);
+  const visibleProgramModes = HOUSE_PROGRAM_MODES.map((spec) => ({
+    spec,
+    label: houseProgramModeLabel(spec.id, common),
+    state: computeHouseProgramModeState(data, spec.id),
+  })).filter((entry) => entry.state.configuredCapableCount > 0);
   const showIntensive = hasIntensiveCapableUnits(data);
   const intensiveState = computeHouseIntensiveState(data);
   const intensiveStartTargets = collectIntensiveTargets(data, true);
   const intensiveStopTargets = collectIntensiveTargets(data, false);
   const presetsDisabled = baseDisabled || anyPresetTargets.length === 0;
   const sensorDisabled = baseDisabled || sensorState.onlineCapableCount === 0;
-  const presetTriggerDisabled = presetsDisabled && (!showSensor || sensorDisabled);
+  const anyProgramEnabled = visibleProgramModes.some(
+    (entry) => !baseDisabled && entry.state.onlineCapableCount > 0,
+  );
+  const presetTriggerDisabled =
+    presetsDisabled && (!showSensor || sensorDisabled) && !anyProgramEnabled;
   const intensiveDisabled =
     baseDisabled ||
     (intensiveState.state === "partial"
@@ -182,8 +198,30 @@ export function renderHouseActions(opts: {
   }
   const actionsHint = hintParts.join(" ");
 
-  // Compute Preset ▾ trigger label, icon, and active/partial state.
+  // Compute Mode ▾ trigger label, icon, and active/partial state.
   const totalConfigured = Math.max(data.configured_unit_count, data.units.length);
+  const activeAutoModes: Array<{
+    readonly label: string;
+    readonly icon: string;
+    readonly state: typeof sensorState;
+  }> = [];
+  if (showSensor && sensorState.activeCount > 0) {
+    activeAutoModes.push({
+      label: common.mode_automatic,
+      icon: "mdi:fan-auto",
+      state: sensorState,
+    });
+  }
+  for (const entry of visibleProgramModes) {
+    if (entry.state.activeCount > 0) {
+      activeAutoModes.push({
+        label: entry.label,
+        icon: entry.spec.icon,
+        state: entry.state,
+      });
+    }
+  }
+
   let presetTriggerLabel = house.preset_menu_label;
   let presetTriggerIcon = "mdi:fan";
   let presetTriggerStateCls = "";
@@ -192,50 +230,75 @@ export function renderHouseActions(opts: {
     presetTriggerLabel = housePresetLabel(activePreset, house, common);
     presetTriggerIcon = spec?.icon ?? "mdi:fan";
     presetTriggerStateCls = "is-active";
-  } else if (showSensor && sensorState.activeCount > 0) {
-    presetTriggerIcon = "mdi:fan-auto";
-    if (sensorState.state === "all" && sensorState.allUnitsCapable) {
-      presetTriggerLabel = common.mode_automatic;
+  } else if (activeAutoModes.length === 1) {
+    const activeAuto = activeAutoModes[0];
+    presetTriggerIcon = activeAuto.icon;
+    if (activeAuto.state.state === "all" && activeAuto.state.allUnitsCapable) {
+      presetTriggerLabel = activeAuto.label;
       presetTriggerStateCls = "is-active";
     } else {
-      const autoDenom = totalConfigured > 0 ? totalConfigured : sensorState.onlineCapableCount;
-      presetTriggerLabel = `${common.mode_automatic} (${sensorState.activeCount}/${autoDenom})`;
+      const autoDenom = totalConfigured > 0 ? totalConfigured : activeAuto.state.onlineCapableCount;
+      presetTriggerLabel = `${activeAuto.label} (${activeAuto.state.activeCount}/${autoDenom})`;
       presetTriggerStateCls = "is-partial";
     }
   }
 
-  const sensorMenuMeta =
-    sensorState.activeCount > 0 && (sensorState.state === "partial" || !sensorState.allUnitsCapable)
-      ? `${sensorState.activeCount}/${totalConfigured > 0 ? totalConfigured : sensorState.onlineCapableCount}`
+  const formatModeMeta = (state: typeof sensorState): string | null =>
+    state.activeCount > 0 && (state.state === "partial" || !state.allUnitsCapable)
+      ? `${state.activeCount}/${totalConfigured > 0 ? totalConfigured : state.onlineCapableCount}`
       : null;
 
-  const presetMenuItems: Array<MenuItemOption | "divider"> = HOUSE_QUICK_PRESETS.map((preset) => {
-    const title = housePresetLabel(preset.id, house, common);
-    return {
-      label: title,
-      icon: preset.icon,
-      active: activePreset === preset.id,
-      disabled: presetsDisabled,
-      role: "menuitemradio",
-      onSelect: () => {
-        onClosePresetMenu();
-        onApplyPreset(preset, title);
-      },
-    };
-  });
-  if (showSensor) {
+  const presetMenuItems: Array<MenuItemOption | MenuHeadingOption | "divider"> = [
+    { kind: "heading", label: common.quick_mode, className: "mv-house-menu-heading" },
+    ...HOUSE_QUICK_PRESETS.map((preset): MenuItemOption => {
+      const title = housePresetLabel(preset.id, house, common);
+      return {
+        label: title,
+        icon: preset.icon,
+        active: activePreset === preset.id,
+        disabled: presetsDisabled,
+        role: "menuitemradio",
+        onSelect: () => {
+          onClosePresetMenu();
+          onApplyPreset(preset, title);
+        },
+      };
+    }),
+  ];
+  if (showSensor || visibleProgramModes.length > 0) {
     presetMenuItems.push("divider", {
-      label: common.mode_automatic,
-      icon: "mdi:fan-auto",
-      meta: sensorMenuMeta,
-      active: sensorState.state === "all",
-      disabled: sensorDisabled,
-      role: "menuitemradio",
-      onSelect: () => {
-        onClosePresetMenu();
-        onApplySensorMode();
-      },
+      kind: "heading",
+      label: common.operation_mode,
+      className: "mv-house-menu-heading",
     });
+    if (showSensor) {
+      presetMenuItems.push({
+        label: common.mode_automatic,
+        icon: "mdi:fan-auto",
+        meta: formatModeMeta(sensorState),
+        active: sensorState.state === "all",
+        disabled: sensorDisabled,
+        role: "menuitemradio",
+        onSelect: () => {
+          onClosePresetMenu();
+          onApplySensorMode();
+        },
+      });
+    }
+    for (const entry of visibleProgramModes) {
+      presetMenuItems.push({
+        label: entry.label,
+        icon: entry.spec.icon,
+        meta: formatModeMeta(entry.state),
+        active: entry.state.state === "all",
+        disabled: baseDisabled || entry.state.onlineCapableCount === 0,
+        role: "menuitemradio",
+        onSelect: () => {
+          onClosePresetMenu();
+          onApplyProgramMode(entry.spec.id, entry.label);
+        },
+      });
+    }
   }
 
   // Intensive inline label with partial count e.g. `Intensive (1/6)`.
@@ -357,6 +420,7 @@ export function renderHouseActions(opts: {
             items: presetMenuItems,
             ariaLabel: house.preset_menu_label,
             align: "start",
+            extraClass: "mv-house-mode-menu",
             onClose: () => onClosePresetMenu(true),
             restoreFocusTo: host.shadowRoot?.querySelector<HTMLElement>(".mv-preset-menu-trigger"),
           })}

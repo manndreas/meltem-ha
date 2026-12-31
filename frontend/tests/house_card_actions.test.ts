@@ -259,13 +259,13 @@ describe("<meltem-house-control-card> whole-house actions", () => {
     await card.updateComplete;
     expect(presetTrigger.getAttribute("aria-expanded")).toBe("false");
 
-    // ArrowUp opens menu and focuses last enabled item (Auto).
+    // ArrowUp opens menu and focuses last enabled item (Night ventilation).
     presetTrigger.dispatchEvent(
       new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }),
     );
     await card.updateComplete;
     await vi.waitFor(() => {
-      expect(card.shadowRoot?.activeElement?.textContent).toContain("Auto");
+      expect(card.shadowRoot?.activeElement?.textContent).toContain("Night ventilation");
     });
     // Escape closes preset menu and restores focus to trigger.
     document.dispatchEvent(
@@ -325,7 +325,7 @@ describe("<meltem-house-control-card> whole-house actions", () => {
       ]),
     );
     await card.updateComplete;
-    expect(presetTrigger.textContent).toContain("Preset");
+    expect(presetTrigger.textContent).toContain("Mode");
     expect(presetTrigger.classList.contains("is-active")).toBe(false);
 
     await clickPresetMenuOption(card, "High");
@@ -1247,5 +1247,136 @@ describe("<meltem-house-control-card> whole-house actions", () => {
     await card.updateComplete;
     expect(customEsc.defaultPrevented).toBe(true);
     expect(queryEl(card, ".mv-custom-panel")).toBeNull();
+  });
+
+  it("renders sectioned Mode dropdown with local program modes, partial states, and already-active toast", async () => {
+    const callService = mockCallService();
+    const toasts = captureEvents<{ message: string }>(window, "hass-notification");
+    const { hass, push } = makeSubHass(
+      makeHouseWithUnits([
+        makeHouseUnit({
+          key: "slave_2",
+          name: "Living",
+          operation_mode: "night_ventilation",
+          preset_mode: null,
+        }),
+        makeHouseUnit({
+          key: "slave_3",
+          name: "Bedroom",
+          operation_mode: "manual",
+          preset_mode: "low",
+        }),
+        makeHouseUnit({
+          key: "slave_4",
+          name: "Hall",
+          operation_mode: "manual",
+          default_sensor_mode: null,
+          operation_mode_options: ["inactive", "interval", "night_ventilation"],
+        }),
+      ]),
+      { callService },
+    );
+    const card = mountHouse({ show_header: true, language: "en" }, hass);
+    await vi.waitFor(() => {
+      expect(queryEl(card, ".mv-preset-menu-trigger")).not.toBeNull();
+    });
+
+    const trigger = requireButton(card, ".mv-preset-menu-trigger");
+    expect(trigger.textContent).toContain("Night ventilation (1/3)");
+    expect(trigger.classList.contains("is-partial")).toBe(true);
+
+    // Open menu: verify Quick mode + Operating mode headings and all expected options.
+    await openPresetMenu(card);
+    const headings = Array.from(
+      card.shadowRoot?.querySelectorAll(".mv-house-menu-heading") ?? [],
+    ).map((el) => el.textContent?.trim());
+    expect(headings).toEqual(["Quick mode", "Operating mode"]);
+    const itemLabels = Array.from(
+      card.shadowRoot?.querySelectorAll('[data-menu="preset"] .mv-menu-item') ?? [],
+    ).map((el) => el.textContent?.replace(/\s+/g, " ").trim());
+    expect(itemLabels).toEqual([
+      "Low",
+      "Medium",
+      "High",
+      "Auto",
+      "Interval",
+      "Temp. program",
+      "Night ventilation 1/3",
+    ]);
+
+    // Selecting Night ventilation skips Living (already active) and updates Bedroom + Hall.
+    requireButton(card, '[data-menu="preset"] .mv-menu-item:last-of-type').click();
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledTimes(2);
+    });
+    expect(callService.mock.calls).toEqual([
+      [
+        "select",
+        "select_option",
+        { entity_id: "select.slave_3_operation_mode", option: "night_ventilation" },
+      ],
+      [
+        "select",
+        "select_option",
+        { entity_id: "select.slave_4_operation_mode", option: "night_ventilation" },
+      ],
+    ]);
+    await settle(card);
+
+    // Temp. program targets only capable units (Living + Bedroom, skipping plain Hall).
+    callService.mockReset();
+    await clickPresetMenuOption(card, "Temp. program");
+    await vi.waitFor(() => {
+      expect(callService).toHaveBeenCalledTimes(2);
+    });
+    expect(callService.mock.calls).toEqual([
+      [
+        "select",
+        "select_option",
+        { entity_id: "select.slave_2_operation_mode", option: "temperature_program" },
+      ],
+      [
+        "select",
+        "select_option",
+        { entity_id: "select.slave_3_operation_mode", option: "temperature_program" },
+      ],
+    ]);
+    await settle(card);
+
+    // Unanimous Night ventilation shows active trigger and toasts when clicked again.
+    callService.mockReset();
+    toasts.clear();
+    push(
+      makeHouseWithUnits([
+        makeHouseUnit({ key: "slave_2", name: "Living", operation_mode: "night_ventilation" }),
+        makeHouseUnit({ key: "slave_3", name: "Bedroom", operation_mode: "night_ventilation" }),
+        makeHouseUnit({
+          key: "slave_4",
+          name: "Hall",
+          operation_mode: "night_ventilation",
+          default_sensor_mode: null,
+          operation_mode_options: ["inactive", "interval", "night_ventilation"],
+        }),
+      ]),
+    );
+    await card.updateComplete;
+    expect(trigger.textContent).toContain("Night ventilation");
+    expect(trigger.textContent).not.toContain("(");
+    expect(trigger.classList.contains("is-active")).toBe(true);
+    await clickPresetMenuOption(card, "Night ventilation");
+    expect(callService).not.toHaveBeenCalled();
+    expect(toasts.events.map((e) => e.message)).toContain("“Night ventilation” is already active");
+
+    // Mixed active automated modes (Auto + Night ventilation) show neutral "Mode" trigger honestly.
+    push(
+      makeHouseWithUnits([
+        makeHouseUnit({ key: "slave_2", name: "Living", operation_mode: "automatic" }),
+        makeHouseUnit({ key: "slave_3", name: "Bedroom", operation_mode: "night_ventilation" }),
+      ]),
+    );
+    await card.updateComplete;
+    expect(trigger.textContent).toContain("Mode");
+    expect(trigger.classList.contains("is-active")).toBe(false);
+    expect(trigger.classList.contains("is-partial")).toBe(false);
   });
 });

@@ -993,6 +993,36 @@ export const HOUSE_CARD_STYLES = css`
     transform: rotate(180deg);
   }
 
+  .mv-house-mode-menu {
+    min-width: min(236px, 100%);
+  }
+
+  .mv-house-menu-heading {
+    padding: 5px 10px 3px;
+    font-size: var(--mv-font-xs);
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--mv-subtle-muted);
+    user-select: none;
+  }
+
+  .mv-house-mode-menu .mv-menu-item[aria-checked="true"]::after {
+    content: "✓";
+    content: "✓" / "";
+    margin-inline-start: auto;
+    padding-inline-start: 8px;
+    color: var(--mv-primary-accent);
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .mv-house-mode-menu .mv-menu-item:has(.mv-menu-item-meta)[aria-checked="true"]::after {
+    margin-inline-start: 6px;
+    padding-inline-start: 0;
+  }
+
   .mv-preset-intensive ha-icon,
   .mv-preset-intensive.is-active ha-icon,
   .mv-preset-intensive.is-partial ha-icon {

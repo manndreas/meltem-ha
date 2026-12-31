@@ -269,7 +269,8 @@ def _room_control_snapshot(
     write_status, write_status_detail, _write_at = latest_write_status(
         hass, coordinator, room.key, lang=lang, include_errors=is_admin, secret=secret
     )
-    operation_mode_entity_id, default_sensor_mode = unit_sensor_mode_target(room, room_entities)
+    _sensor_entity_id, default_sensor_mode = unit_sensor_mode_target(room, room_entities)
+    operation_mode_entity_id = room_entities.get("operation_mode")
     return _RoomControlSnapshot(
         available=available,
         level_source=level_source,
@@ -572,6 +573,9 @@ def _build_house_unit_contribution(
         "operation_mode": ctrl.operation_mode,
         "operation_mode_entity_id": ctrl.operation_mode_entity_id,
         "default_sensor_mode": ctrl.default_sensor_mode,
+        "operation_mode_options": (
+            operation_mode_options(room) if room_has_entity(room, "operation_mode") else []
+        ),
         "preset_mode": ctrl.preset_mode,
         "preset_mode_entity_id": room_entities.get("preset_mode"),
         "intensive_active": ctrl.intensive_active,

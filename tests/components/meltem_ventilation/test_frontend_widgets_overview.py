@@ -846,13 +846,25 @@ class TestHouseAndCrossVentilationWidgets:
 
         house = build_house_overview_response(hass, language="en")
         house_by_key = {u["key"]: u for u in house["units"]}
+        plain_mode_eid = ent_reg.async_get_entity_id(
+            "select", DOMAIN, room_entity_unique_id(entry.entry_id, "slave_5", "operation_mode")
+        )
+        assert plain_mode_eid is not None
         assert house_by_key["slave_2"]["default_sensor_mode"] == "automatic"
         assert house_by_key["slave_2"]["operation_mode_entity_id"] == living_mode_eid
+        assert "temperature_program" in house_by_key["slave_2"]["operation_mode_options"]
+        assert "night_ventilation" in house_by_key["slave_2"]["operation_mode_options"]
         assert house_by_key["slave_3"]["default_sensor_mode"] is None
         assert house_by_key["slave_3"]["operation_mode_entity_id"] is None
         assert house_by_key["slave_4"]["default_sensor_mode"] == "humidity_control"
+        assert "temperature_program" in house_by_key["slave_4"]["operation_mode_options"]
         assert house_by_key["slave_5"]["default_sensor_mode"] is None
-        assert house_by_key["slave_5"]["operation_mode_entity_id"] is None
+        assert house_by_key["slave_5"]["operation_mode_entity_id"] == plain_mode_eid
+        assert house_by_key["slave_5"]["operation_mode_options"] == [
+            "inactive",
+            "interval",
+            "night_ventilation",
+        ]
 
         # Re-enable office operation_mode -> ii_fc_voc maps to automatic; verify CV payload + entity watch keys.
         ent_reg.async_update_entity(office_mode_eid, disabled_by=None)
