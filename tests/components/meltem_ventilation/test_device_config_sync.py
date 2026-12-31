@@ -19,6 +19,8 @@ from pytest_homeassistant.common import MockConfigEntry
 from custom_components.meltem_ventilation.const import DOMAIN, SCHEDULE_MAX_SLOTS
 from custom_components.meltem_ventilation.coordinator import MeltemDataUpdateCoordinator
 from custom_components.meltem_ventilation.coordinator.device_config import (
+    _DIAG_BUILD_DATE_KEY,
+    _DIAG_TAG33_KEY,
     BULK_COPY_STEP_YIELD_SECONDS,
     DEVICE_CONFIG_TIER1_GAP_SECONDS,
     DEVICE_CONFIG_TRICKLE_GAP_SECONDS,
@@ -26,6 +28,7 @@ from custom_components.meltem_ventilation.coordinator.device_config import (
     DEVICE_SETTING_BUSY_BACKOFF_MAX_SECONDS,
     FLOW_OVERDUE_FLOOR_SECONDS,
     MANUAL_SYNC_MULTI_ROOM_GAP_SECONDS,
+    _initial_due_monotonic,
     _SyncTarget,
 )
 from custom_components.meltem_ventilation.device_config_store import DeviceConfigStore
@@ -1353,4 +1356,141 @@ class TestScheduleCrudAndBulkCopy:
             after = await coordinator.async_delete_schedule_point("unit_1", 0)
         assert after == []
         assert client.write_time_program_calls == [("unit_1", False, False)]
+        await coordinator.async_shutdown()
+
+    async def test_device_config_edge_branches_locking_diagnostics_and_aborts(
+        self, hass: HomeAssistant, clock: SimpleNamespace
+    ) -> None:
+        coordinator, client, store = _make_sync_coordinator(hass, _ROOM_1, _ROOM_2)
+        skip_startup(coordinator)
+        dc = coordinator._device_config
+
+        # 1) async_record_written_tag tolerates unknown room keys without failing.
+        await dc.async_record_written_tag("missing_room", "intensive_airflow", 70)
+        assert store.tag_value("missing_room", "intensive_airflow") == 70
+
+        # 2) async_probe_schedule_non_empty re-checks synced store after acquiring _schedule_locks.
+        store.invalidate_schedule_sync("unit_1")
+        async with dc._schedule_locks["unit_1"]:
+            probe_task = asyncio.create_task(dc.async_probe_schedule_non_empty("unit_1"))
+            await asyncio.sleep(0)
+            store.set_schedule("unit_1", [_point(0, 0, 8, 0, "low")], debounce=False)
+        assert await probe_task is True
+
+        # 3) _enqueue_staged_tags ignores unknown/incompatible tag IDs, and _enqueue_target rejects unsupported.
+        client.staged_tag_ids[_ROOM_1.slave] = 9999  # unknown tag ID
+        dc._enqueue_staged_tags()
+        client.staged_tag_ids[_ROOM_1.slave] = 151  # VOC tag unsupported on ii_plain
+        dc._enqueue_staged_tags()
+        dc.mark_tag_unsupported("unit_1", "keypad_low_airflow")
+        assert dc._enqueue_target(_SyncTarget("unit_1", "keypad_low_airflow")) is False
+
+        # 4) _room_eligible_for_trickle & _target_eligible edge guards.
+        assert dc._room_eligible_for_trickle("missing_room") is False
+        assert dc._target_eligible(_SyncTarget("unit_1", "keypad_low_airflow"), clock.now) is False
+        async with dc._schedule_locks["unit_1"]:
+            assert dc._target_eligible(_SyncTarget("unit_1", None), clock.now) is False
+
+        # 5) should_preempt_for_fairness returns False before starvation floor elapses.
+        dc._starvation_since = clock.now
+        dc._consecutive_regular_jobs = 10
+        assert dc.should_preempt_for_fairness(clock.now + 1.0, tick_seconds=2.0) is False
+
+        # 6) _select_due_diagnostic_target skips future-due and busy-backed-off targets.
+        dc._unit_software_build_date_due[(_ROOM_1.slave, None)] = clock.now + 60.0
+        dc._diagnostic_available_sensors_due["unit_1"] = clock.now + 60.0
+        dc._record_busy(_ROOM_2.slave, _DIAG_BUILD_DATE_KEY)
+        dc._record_busy(_ROOM_2.slave, _DIAG_TAG33_KEY)
+        assert dc._select_due_diagnostic_target(clock.now) is None
+
+        # 7) _collect_sync_targets skips unsupported tags and multi-room sync aborts right after sleep.
+        targets = dc._collect_sync_targets([_ROOM_1], include_schedule=False)
+        assert all(t.key != "keypad_low_airflow" for t in targets)
+
+        async def _abort_on_multi_sleep(_seconds: float) -> None:
+            coordinator._unloading = True
+
+        with patch(
+            "custom_components.meltem_ventilation.coordinator.async_sleep",
+            new=_abort_on_multi_sleep,
+        ):
+            sync_res = await coordinator.async_sync_device_settings(None, include_schedule=False)
+        assert sync_res["synced_tags"] == 1
+        coordinator._unloading = False
+
+        # 8) Reading a completely full 28-slot schedule completes without breaking early.
+        full_schedule = [_point(i, i % 7, i % 24, 0, "low") for i in range(SCHEDULE_MAX_SLOTS)]
+        client.schedule_slots["unit_1"] = full_schedule
+        with patch("custom_components.meltem_ventilation.coordinator.async_sleep", new=AsyncMock()):
+            read_full = await coordinator.async_refresh_schedule("unit_1")
+        assert len(read_full) == SCHEDULE_MAX_SLOTS
+
+        # 9) Copy device settings: abort at outer target loop, skip unsupported source tag, abort mid-target loop.
+        dc.mark_tag_unsupported("unit_2", "keypad_low_airflow")
+        store.set_tag("unit_2", "intensive_airflow", 70, debounce=False)
+        store.set_tag("unit_2", "keypad_medium_airflow", 50, debounce=False)
+        coordinator._unloading = True
+        outer_abort = await coordinator.async_copy_device_settings(
+            "unit_2", ["unit_1"], setting_keys=["keypad_low_airflow", "intensive_airflow"]
+        )
+        assert outer_abort[0].aborted is True
+        coordinator._unloading = False
+
+        orig_set_device = coordinator.async_set_device_setting
+        writes_seen = 0
+
+        async def _abort_after_first_write(room_key: str, key: str, value: Any) -> Any:
+            nonlocal writes_seen
+            res = await orig_set_device(room_key, key, value)
+            writes_seen += 1
+            if writes_seen == 1:
+                coordinator._unloading = True
+            return res
+
+        with (
+            patch("custom_components.meltem_ventilation.coordinator.async_sleep", new=AsyncMock()),
+            patch.object(
+                coordinator, "async_set_device_setting", side_effect=_abort_after_first_write
+            ),
+        ):
+            mid_key_abort = await coordinator.async_copy_device_settings(
+                "unit_2",
+                ["unit_1"],
+                setting_keys=["keypad_low_airflow", "intensive_airflow", "keypad_medium_airflow"],
+            )
+        assert mid_key_abort[0].aborted is True
+        coordinator._unloading = False
+
+        # 10) Copy schedule: when all source points are incompatible with target, disarms without rearming.
+        client.schedule_slots["unit_2"] = [_point(0, 0, 12, 0, "automatic")]
+        store.set_schedule("unit_2", client.schedule_slots["unit_2"], debounce=False)
+        client.schedule_slots["unit_1"] = [_point(0, 1, 8, 0, "low")]
+        store.set_schedule("unit_1", client.schedule_slots["unit_1"], debounce=False)
+        coordinator.data["unit_1"] = with_fresh_read_groups(
+            RoomState(
+                supply_air_flow=30,
+                extract_air_flow=30,
+                operation_mode="manual",
+                time_program_active=True,
+            ),
+            "flow",
+            "flow_control",
+        )
+        client.write_time_program_calls.clear()
+        with patch("custom_components.meltem_ventilation.coordinator.async_sleep", new=AsyncMock()):
+            empty_copy = await coordinator.async_copy_schedule("unit_2", ["unit_1"])
+        assert empty_copy[0].copied_count == 0
+        assert empty_copy[0].rearmed is False
+        assert client.write_time_program_calls == [("unit_1", False, False)]
+
+        # 11) _initial_due_monotonic falls back to now_mono when stored timestamp is invalid.
+        assert (
+            _initial_due_monotonic(
+                "not-a-timestamp",
+                now_mono=500.0,
+                now_utc=dt_util.utcnow(),
+                stagger=5.0,
+            )
+            == 500.0
+        )
         await coordinator.async_shutdown()

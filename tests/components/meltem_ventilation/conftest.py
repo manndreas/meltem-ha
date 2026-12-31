@@ -18,7 +18,7 @@ from custom_components.meltem_ventilation.const import CONF_PORT, DOMAIN
 from custom_components.meltem_ventilation.modbus_client import MeltemModbusClient
 from custom_components.meltem_ventilation.units import unit_subentry_data
 
-from .common import TEST_PORT, TEST_STABLE_PORT
+from .common import TEST_PORT, TEST_STABLE_PORT, MonotonicClock
 
 
 @pytest.fixture
@@ -52,7 +52,9 @@ def clock_fixture(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         "device.transport",
         "frontend._widget_common",
         "frontend.widgets_maintenance",
+        "gateway_pairing",
         "gateway_reads",
+        "issue_report",
         "modbus_client",
         "overlay",
         "read_health",
@@ -60,6 +62,15 @@ def clock_fixture(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         "write_confirmation",
     ):
         monkeypatch.setattr(f"custom_components.meltem_ventilation.{module}.time", fake_time)
+    return clock
+
+
+@pytest.fixture(name="monotonic_clock")
+def monotonic_clock_fixture(monkeypatch: pytest.MonkeyPatch) -> MonotonicClock:
+    """Provide a controllable monotonic clock for debounced-store tests."""
+
+    clock = MonotonicClock()
+    monkeypatch.setattr("custom_components.meltem_ventilation.debounced_store.time", clock)
     return clock
 
 
@@ -128,6 +139,20 @@ def link_fixture(sleeps: list[float]) -> MockModbusConnection:
     """Return an in-memory Modbus link with transport pauses stubbed."""
 
     return MockModbusConnection()
+
+
+@pytest.fixture(name="unit")
+def unit_fixture(link: MockModbusConnection) -> MockModbusUnit:
+    """Return a mock Modbus unit bound to slave 2 on ``link``."""
+
+    return link.for_unit(2)
+
+
+@pytest.fixture(name="async_unit")
+def async_unit_fixture() -> AsyncMock:
+    """Return an ``AsyncMock`` stand-in for low-level transport unit tests."""
+
+    return AsyncMock()
 
 
 @pytest.fixture(name="client")

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 from unittest.mock import AsyncMock, MagicMock, NonCallableMock, create_autospec
@@ -88,6 +88,42 @@ _DEFAULT_EXTERNAL_INPUT_SETTING: Final = 60
 
 def _noop() -> None:
     """No-op callback for mocked listener unsubscribes and cancelled overlay timers."""
+
+
+@dataclass(slots=True)
+class MonotonicClock:
+    """Controllable monotonic clock for deterministic backoff, store, and timing tests."""
+
+    now: float = 100.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def install_monotonic_clock(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    start: float = 100.0,
+    advance_sleeps: bool = False,
+    modules: Iterable[str] = ("device.transport", "modbus_client", "read_health"),
+) -> MonotonicClock:
+    """Stub ``time.monotonic`` across selected modules, optionally advancing on transport sleeps."""
+
+    clock = MonotonicClock(start)
+    for module in modules:
+        monkeypatch.setattr(f"custom_components.meltem_ventilation.{module}.time", clock)
+    if advance_sleeps:
+
+        async def _advance(seconds: float) -> None:
+            clock.advance(seconds)
+
+        monkeypatch.setattr(
+            "custom_components.meltem_ventilation.device.transport.async_sleep", _advance
+        )
+    return clock
 
 
 def read_events(unit: MockModbusUnit, *, register_type: str | None = None) -> list[tuple[int, int]]:

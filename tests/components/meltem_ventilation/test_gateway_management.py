@@ -1790,3 +1790,110 @@ class TestCoordinatorGatewayManagement:
         finally:
             await coord1.async_shutdown()
             await coord2.async_shutdown()
+
+    async def test_gateway_management_and_clock_refresh_branch_coverage(
+        self, hass: HomeAssistant, clock: SimpleNamespace
+    ) -> None:
+        from custom_components.meltem_ventilation.coordinator.gateway_management import (
+            build_paired_unit_room,
+            prune_room_options,
+            remove_unbound_subentry,
+        )
+
+        room = RoomConfig(key="slave_2", name="Living", profile="ii_plain", slave=2)
+        entry, coordinator, client = _make_loaded_entry(hass, [room])
+        try:
+            # 1) async_sync_gateway_time_settings handles None uptime/utc_timestamp cleanly.
+            hass.config.time_zone = "UTC"
+            coordinator.set_optional_gateway_read_enabled("uptime", "sensor.uptime", True)
+            coordinator.set_optional_gateway_read_enabled("utc_clock", "sensor.utc_clock", True)
+            empty_clock = GatewayClockStatus(None, None, None, 0, 0)
+            with patch.object(
+                client, "async_read_gateway_clock_status", AsyncMock(return_value=empty_clock)
+            ):
+                status = await coordinator.async_sync_gateway_time_settings()
+            assert status is empty_clock
+
+            # 2) Background clock refresh updates enabled optional uptime and utc_clock reads,
+            #    and tolerates missing uptime_seconds.
+            skip_startup(coordinator)
+            set_jobs_due(coordinator, clock.now + 99_999.0)
+            populated_clock = GatewayClockStatus(
+                utc_timestamp=1_792_580_112,
+                local_timestamp=1_792_580_112,
+                uptime_seconds=4321,
+                dst_type=0,
+                tz_offset_minutes=0,
+            )
+            clock.now += GATEWAY_CLOCK_REFRESH_SECONDS + 10.0
+            with patch.object(
+                client, "async_read_gateway_clock_status", AsyncMock(return_value=populated_clock)
+            ):
+                await run_tick(coordinator)
+            assert coordinator.optional_gateway_reads["uptime"].value == 4321
+            assert coordinator.optional_gateway_reads["utc_clock"].value is not None
+
+            clock.now += GATEWAY_CLOCK_REFRESH_SECONDS + 10.0
+            with patch.object(
+                client, "async_read_gateway_clock_status", AsyncMock(return_value=empty_clock)
+            ):
+                await run_tick(coordinator)
+
+            # 3) P2P pairing with series="auto" adopts parsed.detected_series.
+            with patch.object(
+                coordinator.pairing,
+                "start",
+                AsyncMock(return_value=PairingSnapshot(status="running", mode="p2p", slave=3)),
+            ) as mock_start:
+                await coordinator.async_start_unit_pairing(
+                    mode="p2p",
+                    series="auto",
+                    pairing_code="VMD-22RPS44?R0A1B2C?S12345",
+                )
+            assert mock_start.await_args is not None
+            assert mock_start.await_args.kwargs["series"] == "m_wrg_ii"
+
+            # 4) Cancel when idle (not active/pending) and when active with slave=None.
+            idle_snap = await coordinator.async_cancel_unit_pairing()
+            assert idle_snap.status == "idle"
+
+            coordinator.pairing._snapshot = PairingSnapshot(status="running", slave=None)
+            with patch.object(
+                coordinator.pairing,
+                "cancel",
+                AsyncMock(return_value=PairingSnapshot(status="cancelled", slave=None)),
+            ):
+                no_slave_snap = await coordinator.async_cancel_unit_pairing()
+            assert no_slave_snap.status == "cancelled"
+
+            # 5) build_paired_unit_room with detected_series=None and blank name, plus
+            #    async_complete_unit_pairing on a fresh device (name_by_user is None).
+            coordinator.pairing._snapshot = PairingSnapshot(status="awaiting_completion", slave=4)
+            coordinator.pairing._pending_completion = PairingCompletionInfo(
+                slave=4,
+                detected_series=None,
+                product_id=PRODUCT_ID_M_WRG_II,
+                sw_version=2584,
+                sw_build_date=None,
+                app_setup_code="R000004",
+            )
+            built_room, built_slave = build_paired_unit_room(
+                coordinator, name="   ", profile="ii_plain"
+            )
+            assert built_slave == 4
+            assert built_room["name"]
+            subentry = await coordinator.async_complete_unit_pairing(name="   ", profile="ii_plain")
+            assert subentry.data["slave"] == 4
+
+            # 6) prune_room_options no-op when key absent, and remove_unbound_subentry with
+            #    no custom device name and filter_maintenance=None.
+            hass.config_entries.async_update_entry(
+                entry, options={"room_volumes": {"other_room": 25.0}}
+            )
+            prune_room_options(coordinator, "slave_2")
+            assert entry.options["room_volumes"] == {"other_room": 25.0}
+
+            coordinator.filter_maintenance = None
+            assert remove_unbound_subentry(coordinator, 2) is True
+        finally:
+            await coordinator.async_shutdown()

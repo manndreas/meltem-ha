@@ -18,7 +18,7 @@ from modbus_connection import (
     ModbusTimeoutError,
     ModbusUnit,
 )
-from modbus_connection.mock import MockModbusConnection, MockModbusUnit, WriteEvent
+from modbus_connection.mock import MockModbusUnit, WriteEvent
 
 from custom_components.meltem_ventilation.const import (
     MODE_MANUAL,
@@ -116,11 +116,6 @@ _II_F = replace(_II_PLAIN, profile="ii_f")
 _S_F = replace(_II_PLAIN, profile="s_f")
 _II_FC = replace(_II_PLAIN, profile="ii_fc")
 _II_FC_VOC = replace(_II_PLAIN, profile="ii_fc_voc")
-
-
-@pytest.fixture(name="unit")
-def unit_fixture(link: MockModbusConnection) -> MockModbusUnit:
-    return link.for_unit(2)
 
 
 @pytest.fixture(name="writes")

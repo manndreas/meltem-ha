@@ -46,26 +46,10 @@ from custom_components.meltem_ventilation.filter_maintenance import (
     is_heating_season_hint_active,
 )
 
+from .common import MonotonicClock
+
 _FIXED_UTC_NOW = datetime(2026, 9, 15, 10, 30, tzinfo=UTC)
 _CET_PLUS_2 = timezone(timedelta(hours=2))
-
-
-class _MonotonicClock:
-    def __init__(self, now: float = 100.0) -> None:
-        self.now = now
-
-    def monotonic(self) -> float:
-        return self.now
-
-
-@pytest.fixture
-def monotonic_clock(monkeypatch: pytest.MonkeyPatch) -> _MonotonicClock:
-    clock = _MonotonicClock()
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.debounced_store.time",
-        clock,
-    )
-    return clock
 
 
 def _make_store() -> MagicMock:
@@ -617,7 +601,7 @@ def test_defensive_loading_caps_stored_units_and_history_inspection() -> None:
 
 
 def test_observe_days_debouncing_glitch_rejection_reset_trimming_and_closed_guard(
-    monotonic_clock: _MonotonicClock,
+    monotonic_clock: MonotonicClock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     expected_now = _freeze_utcnow(monkeypatch)
@@ -685,7 +669,7 @@ def test_observe_days_debouncing_glitch_rejection_reset_trimming_and_closed_guar
     mock_store.async_delay_save.assert_not_called()
 
 
-def test_delayed_save_rate_limiting_and_coalescing(monotonic_clock: _MonotonicClock) -> None:
+def test_delayed_save_rate_limiting_and_coalescing(monotonic_clock: MonotonicClock) -> None:
     mock_store = _make_store()
     store = FilterMaintenanceStore(mock_store, None)
 
@@ -712,7 +696,7 @@ def test_delayed_save_rate_limiting_and_coalescing(monotonic_clock: _MonotonicCl
 
 
 async def test_flush_short_circuits_when_clean_and_preserves_dirty_on_error(
-    monotonic_clock: _MonotonicClock,
+    monotonic_clock: MonotonicClock,
 ) -> None:
     mock_store = _make_store()
     store = FilterMaintenanceStore(mock_store, None)
@@ -739,7 +723,7 @@ async def test_flush_short_circuits_when_clean_and_preserves_dirty_on_error(
 
 
 async def test_flush_preserves_concurrent_schedule_save_timestamp(
-    monotonic_clock: _MonotonicClock,
+    monotonic_clock: MonotonicClock,
 ) -> None:
     mock_store = _make_store()
     store = FilterMaintenanceStore(mock_store, None)

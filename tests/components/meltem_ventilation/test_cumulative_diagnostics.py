@@ -22,25 +22,9 @@ from custom_components.meltem_ventilation.cumulative_diagnostics import (
 )
 from custom_components.meltem_ventilation.device.transport import RequestOutcome, TransportPolicy
 
+from .common import MonotonicClock
+
 _FIXED_UTC_NOW = datetime(2026, 12, 1, 8, 30, tzinfo=UTC)
-
-
-class _MonotonicClock:
-    def __init__(self, now: float = 100.0) -> None:
-        self.now = now
-
-    def monotonic(self) -> float:
-        return self.now
-
-
-@pytest.fixture
-def monotonic_clock(monkeypatch: pytest.MonkeyPatch) -> _MonotonicClock:
-    clock = _MonotonicClock()
-    monkeypatch.setattr(
-        "custom_components.meltem_ventilation.debounced_store.time",
-        clock,
-    )
-    return clock
 
 
 def _make_store() -> MagicMock:
@@ -148,7 +132,7 @@ def test_snapshot_has_nested_breakdowns() -> None:
     assert snapshot["write_issues"] == {"room": {"unconfirmed": {"operation_mode": 1}}}
 
 
-def test_save_requests_are_rate_limited(monotonic_clock: _MonotonicClock) -> None:
+def test_save_requests_are_rate_limited(monotonic_clock: MonotonicClock) -> None:
     store = _make_store()
     diagnostics = CumulativeDiagnostics(store, None)
 
@@ -168,7 +152,7 @@ def test_save_requests_are_rate_limited(monotonic_clock: _MonotonicClock) -> Non
 
 
 def test_save_after_initial_delay_schedules_remaining_interval(
-    monotonic_clock: _MonotonicClock,
+    monotonic_clock: MonotonicClock,
 ) -> None:
     store = _make_store()
     diagnostics = CumulativeDiagnostics(store, None)
@@ -473,7 +457,7 @@ async def test_reset_notifies_listeners_even_if_flush_raises() -> None:
 
 
 async def test_flush_preserves_concurrent_schedule_save_timestamp(
-    monotonic_clock: _MonotonicClock,
+    monotonic_clock: MonotonicClock,
 ) -> None:
     store = _make_store()
     diagnostics = CumulativeDiagnostics(store, None)
