@@ -591,6 +591,26 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
               2,
               `${ctxLabel} cross-air`,
             );
+            // Subgrid keeps Intensive Airflow slider row and Intensive Duration stepper row level
+            // despite the duration quick-select chips in the right-hand header.
+            const airflowCtrl = requireEl(
+              root,
+              '[data-field-key="intensive_airflow"] .us-slider-row',
+              ctxLabel,
+            ).getBoundingClientRect();
+            const durationCtrl = requireEl(
+              root,
+              '[data-field-key="intensive_duration"] .us-stepper',
+              ctxLabel,
+            ).getBoundingClientRect();
+            expect(
+              Math.abs(airflowCtrl.top - durationCtrl.top),
+              `${ctxLabel} intensive controls must align horizontally`,
+            ).toBeLessThanOrEqual(1);
+            expect(
+              Math.abs(airflowCtrl.height - durationCtrl.height),
+              `${ctxLabel} intensive control rows must share height`,
+            ).toBeLessThanOrEqual(1);
           }
 
           // Touch target floor >= 24px on steppers, quick chips, switches, and inputs.

@@ -327,15 +327,32 @@ export const UNIT_SETTINGS_STYLES = css`
   .us-grid-3 {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 14px 16px;
+    grid-template-rows: auto auto auto;
+    gap: 0 16px;
     min-width: 0;
   }
 
   .us-grid-2 {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px 20px;
+    grid-template-rows: auto auto auto;
+    gap: 0 20px;
     min-width: 0;
+  }
+
+  /* Align sibling field headers, controls, and footers across columns via CSS Subgrid
+     (e.g. slider next to stepper with quick-select chips). */
+  :is(.us-grid-2, .us-grid-3) > .us-field {
+    display: grid;
+    /* Same-cascade fallback: ignored when subgrid is supported. */
+    grid-template-rows: auto auto auto;
+    grid-template-rows: subgrid;
+    grid-row: span 3;
+    gap: 0;
+  }
+
+  :is(.us-grid-2, .us-grid-3) > .us-field > :is(.us-slider-row, .us-stepper, .us-field-foot) {
+    margin-block-start: 6px;
   }
 
   .us-split-cols {
@@ -1060,7 +1077,19 @@ export const UNIT_SETTINGS_STYLES = css`
   @container us-section (max-width: 580px) {
     .us-grid-3 {
       grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto;
       gap: 12px;
+    }
+
+    .us-grid-3 > .us-field {
+      display: flex;
+      flex-direction: column;
+      grid-row: auto;
+      gap: 6px;
+    }
+
+    .us-grid-3 > .us-field > :is(.us-slider-row, .us-stepper, .us-field-foot) {
+      margin-block-start: 0;
     }
   }
 
@@ -1089,14 +1118,38 @@ export const UNIT_SETTINGS_STYLES = css`
 
     .us-grid-2 {
       grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto;
       gap: 12px;
+    }
+
+    .us-grid-2 > .us-field {
+      display: flex;
+      flex-direction: column;
+      grid-row: auto;
+      gap: 6px;
+    }
+
+    .us-grid-2 > .us-field > :is(.us-slider-row, .us-stepper, .us-field-foot) {
+      margin-block-start: 0;
     }
   }
 
   @container us-curve (max-width: 400px) {
     .us-grid-2 {
       grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto;
       gap: 12px;
+    }
+
+    .us-grid-2 > .us-field {
+      display: flex;
+      flex-direction: column;
+      grid-row: auto;
+      gap: 6px;
+    }
+
+    .us-grid-2 > .us-field > :is(.us-slider-row, .us-stepper, .us-field-foot) {
+      margin-block-start: 0;
     }
   }
 
