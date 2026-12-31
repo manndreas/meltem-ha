@@ -317,6 +317,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         self._updated_rooms: frozenset[str] | None = None
         self._pending_gateway_diagnostics_push = False
         self._last_gateway_connected: bool | None = None
+        self._last_startup_in_progress: bool | None = None
         self._diagnostic_timers = _SharedTimerListeners(
             hass,
             LOCAL_DIAGNOSTIC_REFRESH_INTERVAL,
@@ -383,13 +384,21 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         current_gateway_connected = gateway_connected(self.client.transport_diagnostics())
         gateway_connected_changed = current_gateway_connected != self._last_gateway_connected
         self._last_gateway_connected = current_gateway_connected
-        gateway_diag_updated = self._pending_gateway_diagnostics_push or gateway_connected_changed
+        current_startup = self.startup_in_progress
+        startup_changed = (
+            self._last_startup_in_progress is not None
+            and current_startup != self._last_startup_in_progress
+        )
+        self._last_startup_in_progress = current_startup
+        gateway_diag_updated = (
+            self._pending_gateway_diagnostics_push or gateway_connected_changed or startup_changed
+        )
         self._pending_gateway_diagnostics_push = False
         try:
             super().async_update_listeners()
         finally:
             self._updated_rooms = None
-        if updated_rooms is None:
+        if updated_rooms is None or startup_changed:
             async_notify_frontend_update(
                 self.hass, entry_id=self._entry_id, room_key=None, topic=FRONTEND_TOPIC_ROOM
             )
@@ -1227,9 +1236,28 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
 
     # --- Room availability & data health ---
 
+    @property
+    def startup_in_progress(self) -> bool:
+        """Return whether initial post-startup warmup polling is still running."""
+        if not self.rooms:
+            return False
+        if gateway_connected(self.client.transport_diagnostics()) is False:
+            return False
+        if self._scheduler.backoff_seconds is not None:
+            return False
+        if self._scheduler.elapsed_since_start() > ROOM_SILENT_AFTER_SECONDS:
+            return False
+        return bool(self._scheduler.startup_jobs) or any(
+            self.room_initializing(room.key) for room in self.rooms
+        )
+
     def room_available(self, room_key: str) -> bool:
         """Return whether one room still delivers usable data."""
         return _availability.room_available(self, room_key)
+
+    def room_initializing(self, room_key: str) -> bool:
+        """Return whether one unit is still waiting for its initial data after startup."""
+        return _availability.room_initializing(self, room_key)
 
     def _room_unavailable_reason(
         self, room_key: str, *, state: RoomState | None = None

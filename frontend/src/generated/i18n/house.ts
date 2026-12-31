@@ -8,6 +8,7 @@ export const HOUSE_CARD_I18N = {
   "en": {
     "title": "Whole-house ventilation",
     "units_online": "{available}/{total} online",
+    "units_ready": "{available}/{total} ready",
     "filter_soon_multi": "{count} filters due soon",
     "filter_soon_tooltip": "Filter replacement due soon: {details}",
     "capacity_tooltip": "{pct} of {max} m³/h total installed capacity",
@@ -18,6 +19,8 @@ export const HOUSE_CARD_I18N = {
     "balance_positive": "Positive",
     "totals_incomplete": "Incomplete",
     "totals_incomplete_tooltip": "Missing live airflow readings from: {units}",
+    "totals_initializing": "Initializing…",
+    "totals_initializing_tooltip": "Waiting for initial airflow readings from: {units}",
     "quick_actions": "All units",
     "preset_all_off": "All off",
     "preset_sensor_tooltip": "Auto enables sensor-based control on all sensor-equipped units.",
@@ -104,6 +107,7 @@ export const HOUSE_CARD_I18N = {
   "de": {
     "title": "Gesamtlüftung",
     "units_online": "{available}/{total} online",
+    "units_ready": "{available}/{total} bereit",
     "filter_soon_multi": "{count} Filter bald fällig",
     "filter_soon_tooltip": "Filterwechsel bald fällig: {details}",
     "capacity_tooltip": "{pct} von {max} m³/h installierter Gesamtkapazität",
@@ -114,6 +118,8 @@ export const HOUSE_CARD_I18N = {
     "balance_positive": "Überdruck",
     "totals_incomplete": "Unvollständig",
     "totals_incomplete_tooltip": "Aktuelle Luftstromwerte fehlen für: {units}",
+    "totals_initializing": "Initialisiert…",
+    "totals_initializing_tooltip": "Warten auf erste Luftstromwerte für: {units}",
     "quick_actions": "Alle Geräte",
     "preset_all_off": "Alle aus",
     "preset_sensor_tooltip": "Auto aktiviert die Sensorregelung bei allen Geräten mit Sensoren.",
