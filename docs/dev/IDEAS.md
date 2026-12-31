@@ -15,7 +15,7 @@ and exploratory concepts.
 
 ## How to Use This Backlog
 
-- **IDs are permanent and monotonic** (`#1..#43`; *next free ID: `#44`*) so
+- **IDs are permanent and monotonic** (`#1..#44`; *next free ID: `#45`*) so
   cross-references in [TECHNICAL_DEBT.md](./TECHNICAL_DEBT.md),
   [HARDWARE_BACKLOG.md](./HARDWARE_BACKLOG.md), design plans, and git history
   stay valid. *(Items migrated from the retired `docs/dev/TODO.md` note their
@@ -52,6 +52,7 @@ and exploratory concepts.
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
 | **P3** | **#39** | Protocol / Diagnostics | Remaining Airios `BRDG-02EM23` telemetry: `51xxx` register-status shadow words, per-peer RF stats (`40120..40131`), fault history (`40300..40307`), and accessory-intercept binding (`0x0014`) | `M` | `Low`–`Medium` | Gateway/unit identity & build dates (`40002..40020`), timezone/DST sync & NTP clock diagnostics (`41015..41022`), and read-only `Tag 33` shipped in [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs) |
 | **P3** | **#42** | Climate / Base units | Optional read-only per-room external HA indoor climate sensors (temperature, humidity, CO₂) for base units without internal sensors | `S`–`M` | `Low` | builds on global `outdoor_temperature_entity`; read-only display/history only (zero Modbus writes, unlike `#3`) |
+| **P3** | **#44** | Frontend / Controls | Key-4-style **Supply only** / **Extract only** (`Zuluftbetrieb` / `Abluftbetrieb`) next to Low / Medium / High in every Mode dropdown (room + house card), if the unit registers it as a real separate mode (app mode, wall-keypad LED) | `M` | `Medium` | needs live-gateway verification first (`41120..41122` = `4 / 200+n/10`); keypad LEDs may stay dark (see `MELTEM.md`); frost + combustion-appliance guards; related `#10` |
 | **P4** | **#41** | Gateway / Diagnostics | Read-only gateway cloud-binding & credential inspection (`41030..41098` on slave `1`) | `S` | `Medium`–`High` | currently hard-blocked in `PolicyUnit` ([ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs)); evaluate opt-in admin-only read-only status or backup with strict zero-leak guardrails |
 | **P4** | **#1** | Diagnostics | Raw register diagnostics (`async_read_raw()`) | `S`–`M` | `Medium` | ex `TODO-5`; must exclude gateway `41030..41098` |
 | **P4** | **#2** | Discovery | Discover RTU-over-TCP bridges via mDNS (`_modbus._tcp`) | `S`–`M` | `Low`–`Medium` | ex `TODO-7`; verify HA mDNS reliability |
@@ -822,3 +823,72 @@ and exploratory concepts.
   - Re-evaluate after `v7.0.0` if users request a countdown indicator despite
     the hardware limitations, or if future gateway firmware exposes a timer
     register.
+
+### 44. Supply-only / Extract-only as a "Key 4" quick mode in all dropdowns
+
+- **Priority:** `P3` · **Effort:** `M` · **Risk:** `Medium` · **Status:** open (added 2026-12-31)
+- **Idea:** Offer **Supply only** (`Zuluftbetrieb`) and **Extract only**
+  (`Abluftbetrieb`) next to **Low / Medium / High** in every quick-mode dropdown
+  of the dashboard (room card, whole-house **Mode** menu, and tile/compact
+  variants), i.e. the equivalent of pressing "Key 4" on the wall keypad or the
+  `Abluft` / `Zuluft` buttons in the Meltem app.
+- **Core question (must be answered on live hardware first):** can the
+  integration set this mode so that the **unit itself registers it as a
+  separate operating mode** — visible as its own mode in the Meltem app and
+  lighting its own LED on the Meltem wall keypad — instead of merely emulating
+  it by driving one fan to `0`?
+- **What is already known** (see [MELTEM.md](MELTEM.md#reverse-engineered-app-preset-behavior),
+  [APK_ANALYSIS.md](APK_ANALYSIS.md#extract-only-and-supply-only-airflows),
+  [reference/device-parameters.md](reference/device-parameters.md)):
+  - Today the integration expresses one-sided operation by setting one fan to
+    zero (balanced/unbalanced writes); it **decodes** the app shortcuts on read
+    but never writes them.
+  - The app's `Abluft` / `Zuluft` shortcuts encode the airflow as
+    `200 + m³/h / 10` on the active side (`41120 = 4`, `41121`/`41122` = the two
+    sides, then `41132` apply); raw writes with this encoding were observed to
+    drive the airflow (e.g. `Abluft 50 → 50/0 m³/h`) and read back unchanged.
+  - Those raw writes **did not light the keypad LEDs**, and the official app also
+    leaves the keypad LEDs dark for `Abluft` / `Zuluft` (the keypad LEDs only
+    light for ~10 s after a physical key press). A separate Key-4 LED on the
+    wall keypad may therefore be impossible to trigger remotely.
+  - The airflow of each shortcut is kept by the **app on the phone** (both sides
+    sent with every command), not read from the unit; the unit's own Key-4
+    airflows are device settings `44` / `45` (`M-WRG-II` only), already exposed
+    in the Settings workspace as `keypad_key4_supply_airflow` /
+    `keypad_key4_extract_airflow`.
+  - Mode codes `7` (supply-only) and `10` (extract-only) exist in the device
+    mode table and the "Key 4 program" parameter (`119`), which suggests a
+    first-class device mode — but no local runtime register mapping for it is
+    verified.
+- **Proposed verification plan (new `HW-n` item before any implementation):**
+  1. Write the app-style shortcut (`41120 = 4` + `200 + n/10` on one side +
+     apply) from a scratch script on one released test unit and check in the
+     **Meltem app** whether it shows `Abluft` / `Zuluft` as the active mode
+     (rather than a plain manual airflow).
+  2. Check `41100..41102` after the write and compare with a physical Key-4
+     press and an app press (status decode already knows `4/0/203..207` and
+     `4/205/0`).
+  3. Check the wall-keypad LED for all three paths (physical press, app,
+     Modbus) and record whether a Modbus-set mode can ever light it.
+  4. Verify behavior on `M-WRG-S` (no physical Key 4) and on `-F`/`-FC` units.
+  5. Confirm leaving the mode (back to Low/Medium/High, Auto, Manual) and
+     interaction with Intensive, schedules, and sensor control.
+- **If verification succeeds — implementation sketch:**
+  - Add `supply_only` / `extract_only` quick-mode options (backend preset
+    select + `RoomOverviewPayload.preset_options`), written via the verified
+    shortcut path with the synced Key-4 airflow (fallback: current or default
+    airflow).
+  - Show them in the unified room-card Mode dropdown and the house-card Mode
+    menu (house: skip units already in the requested mode, skip `M-WRG-S`
+    without support), with the same imbalance / combustion-appliance warning as
+    **Split**, and disable them while frost protection is active (like split
+    writes).
+  - Write confirmation via the existing status decode (`41100..41102`), not
+    `41121` balanced readback; update README / CONTROLS / DASHBOARD docs.
+- **If the unit cannot register it as a real mode:** keep the current behavior
+  (one fan at `0` via **Split**), but consider exposing explicit
+  *Supply only* / *Extract only* convenience buttons that simply apply the Key-4
+  airflows through the normal one-sided write path, clearly labelled as
+  emulated (no separate app mode, no keypad LED).
+- **Related:** `#10` (cross-ventilation scenarios and guards), `#23` (away mode
+  snapshot/restore must cover this mode), Settings keypad page (Key 4 airflows).
