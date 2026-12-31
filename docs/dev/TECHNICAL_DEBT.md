@@ -20,7 +20,7 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
   - `TD-xx` — Architecture, tooling, CI, protocol decoding, reverse-engineering
     status, and review tasks *(next free: `TD-48`)*
   - `UX-xx` — Verified user-facing UI/UX defects and layout polish *(next free:
-    `UX-13`)*
+    `UX-14`)*
   - *(Items migrated from the retired `docs/dev/TODO.md` note their former
     `TODO-n` ID so git history and cross-repo references stay searchable.)*
 - **Workflow:**
@@ -81,7 +81,11 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 
 ### UX Defects (`UX`)
 
-*UX-01–UX-12 resolved. No open UX defects.*
+| ID | Area | Item | Effort | Risk | Notes |
+| --- | --- | --- | --- | --- | --- |
+| [`UX-13`](#ux-13--write-confirmation-check-under-settings-controls-looks-detached) | Frontend / Unit settings | Rework the lone green ✓ write-confirmation mark that floats under settings sliders/steppers after saving | `S` | Low | reported 2026-12-31; also check `meltem-schedule-card` and room-card write indicators for consistency |
+
+*UX-01–UX-12 resolved.*
 
 ---
 
@@ -305,6 +309,23 @@ Next step:
   the remaining sensor-mode and `42000..42005` curve comparison from
   [H-15](LIVE_GATEWAY_TESTS.md#h-15--side-by-side-app-parity-review-and-intensive-override-diagnosis)
   and record findings under `docs/dev/measurements/<date>/` and in `MELTEM.md`.
+
+---
+
+## Open UX Defects (`UX`)
+
+### UX-13 — Write-confirmation check under settings controls looks detached
+
+- **Priority:** low · **Effort:** `S` · **Risk:** Low · **Status:** open (user report 2026-12-31, screenshot of **Settings → Keypad & intensive**, `Low (Key 1)` after saving)
+- **Evidence:** `frontend/src/cards/unit_settings/unit-settings-sections.ts` (`_renderWriteTag()`, `.us-field-foot` rows in `_renderSliderField()` / `_renderStepperField()`), `frontend/src/cards/unit_settings/unit-settings-styles.ts` (`.us-field-foot`, `.us-write-tag`, `.us-write-tip`)
+- **Observation:** After a save, a `confirmed` write status renders a single small green check (`mdi:check-circle-outline`, `13 px`) in the *field footer* row. The footer is a three-column grid (`1fr auto 1fr`) with the hint text centered in column 2 and the status icon pushed to column 3 (`justify-self: end`). On sliders without a hint (no `≈ m³/h` text) the row therefore contains **only the lone check**, floating below the right-hand `+` button with a reserved `20 px` row and empty space to its left. It reads as an orphaned glyph rather than a status of the control above it, adds vertical height (layout shift on confirm/clear), and has no text, so its meaning is only discoverable via `title` / `aria-label`.
+- **Why it matters:** The confirmation is useful but visually awkward and easy to miss or misread; the same row also carries pending / warning / error states, which are more important and should stay prominent.
+- **Possible directions (pick one, then test in Light/Dark and at `360 px`):**
+  - **Inline with the value:** show the status next to the value readout in the field header (e.g. `70 m³/h ✓`), which is where the eye already is, and keep the footer only for hints.
+  - **Transient confirmation:** show the green check for a few seconds after the write is confirmed, then fade it out (reduced-motion: swap instantly); keep `pending`, `mismatch`, `unconfirmed`, and `failed` persistent in the footer or header.
+  - **No reserved empty row:** collapse `.us-field-foot` when it has neither hint text nor a non-confirmed status, so confirmed fields do not change layout.
+  - Keep accessibility: announce confirmation via the existing polite live region (not color alone), retain `>= 3:1` icon contrast, and preserve the `mv-tooltip` for warnings/errors.
+- **Acceptance:** one calm, aligned confirmation affordance; no layout shift between confirmed and idle; pending/warn/error states unchanged and still reachable by keyboard and screen reader; vitest and Chromium a11y/contrast suites updated; consider applying the same treatment to schedule and room-card write indicators for consistency.
 
 ---
 
