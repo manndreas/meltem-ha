@@ -24,6 +24,7 @@ from custom_components.meltem_ventilation.frontend.const import (
     DEVICE_CONFIG_VIEW_PATH,
     MAINTENANCE_VIEW_PATH,
     OVERVIEW_VIEW_PATH,
+    SETTINGS_VIEW_PATH,
 )
 from custom_components.meltem_ventilation.frontend.widgets import (
     EntryEntityIndex,
@@ -66,6 +67,7 @@ _ALLOWED_CARD_KEYS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
         | {"unit", "entry_id", "show_profile_badge", "show_unit_badge", "sync_selected_unit"},
         "custom:meltem-device-config-hub-card": _COMMON_CARD_KEYS
         | {"entry_id", "room_navigation_enabled"},
+        "custom:meltem-integration-settings-card": _COMMON_CARD_KEYS | {"entry_id"},
         "custom:meltem-filter-maintenance-card": _COMMON_CARD_KEYS | {"room_navigation_enabled"},
         "custom:meltem-system-health-card": _COMMON_CARD_KEYS
         | {"room_navigation_enabled", "device_config_path"},
@@ -305,13 +307,14 @@ class TestDashboardLayouts:
             _assert_valid_section(sec)
             assert sec["cards"][0]["type"] == "markdown"
 
-        # Loaded coordinator with 0 configured units mounts house-control + system health.
+        # Loaded coordinator with 0 configured units mounts house-control + system health + settings.
         empty_entry, _empty_coord = _attach_rooms(hass, [])
         empty_dash = build_dashboard_config(hass, language="en")
         _assert_valid_dashboard(empty_dash)
         assert [v["path"] for v in empty_dash["views"]] == [
             OVERVIEW_VIEW_PATH,
             MAINTENANCE_VIEW_PATH,
+            SETTINGS_VIEW_PATH,
         ]
         assert empty_dash["views"][0]["sections"][0]["column_span"] == 2
         assert empty_dash["views"][0]["sections"][0]["cards"] == [
@@ -331,15 +334,34 @@ class TestDashboardLayouts:
                 "gateway_connectivity"
             ]
         ]
+        empty_settings = empty_dash["views"][2]
+        assert "subview" not in empty_settings
+        assert len(empty_settings["sections"]) == 1
+        assert empty_settings["sections"][0]["column_span"] == 2
+        assert empty_settings["sections"][0]["cards"] == [
+            _expected_card("meltem-integration-settings-card")
+        ]
 
-        for view_name in (CLIMATE_VIEW_PATH, CROSS_VENTILATION_VIEW_PATH, DEVICE_CONFIG_VIEW_PATH):
+        for view_name in (CLIMATE_VIEW_PATH, CROSS_VENTILATION_VIEW_PATH):
             empty_view = build_view_config(hass, view=view_name, language="en")
             _assert_valid_view(empty_view)
             assert empty_view["sections"][0]["cards"][0]["type"] == "markdown"
 
+        for settings_alias in (SETTINGS_VIEW_PATH, DEVICE_CONFIG_VIEW_PATH):
+            empty_settings_view = build_view_config(hass, view=settings_alias, language="en")
+            _assert_valid_view(empty_settings_view)
+            assert empty_settings_view["path"] == settings_alias
+            assert empty_settings_view["sections"][0]["cards"] == [
+                _expected_card("meltem-integration-settings-card")
+            ]
+
         health_sec = build_section_config(hass, section="system_health", language="en")
         _assert_valid_section(health_sec)
         assert health_sec["cards"] == [_expected_card("meltem-system-health-card")]
+
+        int_settings_sec = build_section_config(hass, section="integration_settings", language="en")
+        _assert_valid_section(int_settings_sec)
+        assert int_settings_sec["cards"] == [_expected_card("meltem-integration-settings-card")]
 
         for sec_name in ("filters", "house", "climate_chart", "room"):
             empty_sec = build_section_config(hass, section=sec_name, language="en")
@@ -376,7 +398,7 @@ class TestDashboardLayouts:
         assert [v["path"] for v in single_dash["views"]] == [
             OVERVIEW_VIEW_PATH,
             MAINTENANCE_VIEW_PATH,
-            DEVICE_CONFIG_VIEW_PATH,
+            SETTINGS_VIEW_PATH,
         ]
         overview = single_dash["views"][0]
         assert overview["max_columns"] == 2
@@ -414,25 +436,27 @@ class TestDashboardLayouts:
         maint = single_dash["views"][1]
         assert len(maint["sections"]) == 3
         assert maint["sections"][0]["cards"] == [_expected_card("meltem-filter-maintenance-card")]
-        assert maint["sections"][1]["cards"] == [
-            _expected_card(
-                "meltem-system-health-card",
-                device_config_path=DEVICE_CONFIG_VIEW_PATH,
-            )
-        ]
+        assert maint["sections"][1]["cards"] == [_expected_card("meltem-system-health-card")]
         assert maint["sections"][2]["column_span"] == 2
         assert maint["sections"][2]["cards"][0]["type"] == "logbook"
 
-        dev_cfg = single_dash["views"][2]
-        assert dev_cfg["subview"] is True
-        assert dev_cfg["back_path"] == MAINTENANCE_VIEW_PATH
-        assert dev_cfg["max_columns"] == 2
-        assert dev_cfg["sections"][0]["column_span"] == 2
-        assert dev_cfg["sections"][0]["cards"] == [_expected_card("meltem-device-config-hub-card")]
-        assert dev_cfg["sections"][1]["cards"] == [
+        settings_view = single_dash["views"][2]
+        assert "subview" not in settings_view
+        assert "back_path" not in settings_view
+        assert settings_view["icon"] == "mdi:cog-outline"
+        assert settings_view["max_columns"] == 2
+        assert settings_view["sections"][0]["column_span"] == 2
+        assert settings_view["sections"][0]["cards"] == [
+            _expected_card("meltem-integration-settings-card")
+        ]
+        assert settings_view["sections"][1]["column_span"] == 2
+        assert settings_view["sections"][1]["cards"] == [
+            _expected_card("meltem-device-config-hub-card")
+        ]
+        assert settings_view["sections"][2]["cards"] == [
             _expected_card("meltem-unit-settings-card", unit="slave_5", sync_selected_unit=True)
         ]
-        assert dev_cfg["sections"][2]["cards"] == [
+        assert settings_view["sections"][3]["cards"] == [
             _expected_card("meltem-schedule-card", unit="slave_5", sync_selected_unit=True)
         ]
 
@@ -471,14 +495,14 @@ class TestDashboardLayouts:
         living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
         _attach_rooms(hass, [living])
 
-        # Single HRV unit: 2-column room layout directly on Overview, plus Device Config subview.
+        # Single HRV unit: 2-column room layout directly on Overview, plus Settings tab.
         single_hrv_dash = build_dashboard_config(hass, language="de")
         _assert_valid_dashboard(single_hrv_dash)
         assert single_hrv_dash["title"] == "Meltem Lüftung"
         assert [v["path"] for v in single_hrv_dash["views"]] == [
             OVERVIEW_VIEW_PATH,
             MAINTENANCE_VIEW_PATH,
-            DEVICE_CONFIG_VIEW_PATH,
+            SETTINGS_VIEW_PATH,
         ]
         ov_sections = single_hrv_dash["views"][0]["sections"]
         assert len(ov_sections) == 5
@@ -523,12 +547,7 @@ class TestDashboardLayouts:
         assert maint_single["sections"][0]["cards"] == [
             _expected_card("meltem-filter-maintenance-card")
         ]
-        assert maint_single["sections"][1]["cards"] == [
-            _expected_card(
-                "meltem-system-health-card",
-                device_config_path=DEVICE_CONFIG_VIEW_PATH,
-            )
-        ]
+        assert maint_single["sections"][1]["cards"] == [_expected_card("meltem-system-health-card")]
         assert maint_single["sections"][2]["column_span"] == 2
         assert maint_single["sections"][2]["cards"][0]["type"] == "logbook"
 
@@ -588,21 +607,21 @@ class TestDashboardLayouts:
             )
         ]
 
-        # Room cards preserve configured coordinator order (not alphabetical).
+        # Default room sorting (floor_and_name) sorts alphabetically when no floors are set.
         assert [s["cards"][0] for s in ov_two["sections"][1:]] == [
-            _expected_card(
-                "meltem-room-card",
-                unit="slave_2",
-                layout="compact",
-                kpi_mode="overview",
-                navigation_path="room-slave-2",
-            ),
             _expected_card(
                 "meltem-room-card",
                 unit="slave_3",
                 layout="compact",
                 kpi_mode="overview",
                 navigation_path="room-slave-3",
+            ),
+            _expected_card(
+                "meltem-room-card",
+                unit="slave_2",
+                layout="compact",
+                kpi_mode="overview",
+                navigation_path="room-slave-2",
             ),
         ]
 
@@ -640,10 +659,10 @@ class TestDashboardLayouts:
             OVERVIEW_VIEW_PATH,
             CLIMATE_VIEW_PATH,
             MAINTENANCE_VIEW_PATH,
+            SETTINGS_VIEW_PATH,
             CROSS_VENTILATION_VIEW_PATH,
-            DEVICE_CONFIG_VIEW_PATH,
-            "room-slave-5",
             "room-slave-6",
+            "room-slave-5",
         ]
         history_view = plain_multi_de["views"][1]
         assert history_view["title"] == "Verlauf"
@@ -659,7 +678,7 @@ class TestDashboardLayouts:
             )
         ]
 
-        plain_cv = plain_multi_de["views"][3]
+        plain_cv = plain_multi_de["views"][4]
         assert plain_cv["subview"] is True
         assert plain_cv["back_path"] == OVERVIEW_VIEW_PATH
         assert plain_cv["sections"][1]["cards"] == [
@@ -683,19 +702,19 @@ class TestDashboardLayouts:
         full_dash = build_dashboard_config(hass, language="de")
         _assert_valid_dashboard(full_dash)
         assert full_dash["title"] == "Meltem Lüftung"
-        # overview + climate + maintenance + cross-vent + device-config + 3 room subviews
+        # overview + climate + maintenance + settings + cross-vent + 3 room subviews (sorted A-Z)
         assert [v["path"] for v in full_dash["views"]] == [
             OVERVIEW_VIEW_PATH,
             CLIMATE_VIEW_PATH,
             MAINTENANCE_VIEW_PATH,
+            SETTINGS_VIEW_PATH,
             CROSS_VENTILATION_VIEW_PATH,
-            DEVICE_CONFIG_VIEW_PATH,
-            "room-slave-2",
-            "room-slave-3",
             "room-slave-4",
+            "room-slave-3",
+            "room-slave-2",
         ]
 
-        overview, climate, maintenance, cross_vent = full_dash["views"][:4]
+        overview, climate, maintenance, settings_view, cross_vent = full_dash["views"][:5]
         assert overview["title"] == "Übersicht"
         assert overview["icon"] == "mdi:home-outline"
         assert overview["max_columns"] == 3
@@ -709,7 +728,7 @@ class TestDashboardLayouts:
             )
         ]
         room_cards = [s["cards"][0] for s in overview["sections"][1:]]
-        assert [c["unit"] for c in room_cards] == ["slave_2", "slave_3", "slave_4"]
+        assert [c["unit"] for c in room_cards] == ["slave_4", "slave_3", "slave_2"]
         assert all(c["layout"] == "compact" and c["kpi_mode"] == "overview" for c in room_cards)
 
         assert climate["title"] == "Klima"
@@ -729,10 +748,30 @@ class TestDashboardLayouts:
         assert climate["sections"][1]["cards"] == [
             _expected_card("meltem-climate-matrix-card", room_navigation_enabled=True)
         ]
-        assert [s["cards"][0]["unit"] for s in climate["sections"][2:]] == ["slave_2", "slave_3"]
+        assert [s["cards"][0]["unit"] for s in climate["sections"][2:]] == ["slave_3", "slave_2"]
 
         assert maintenance["title"] == "Wartung"
         assert maintenance["icon"] == "mdi:wrench-cog"
+
+        assert settings_view["title"] == "Einstellungen"
+        assert settings_view["icon"] == "mdi:cog-outline"
+        assert "subview" not in settings_view
+        assert "back_path" not in settings_view
+        assert settings_view["max_columns"] == 2
+        assert settings_view["sections"][0]["column_span"] == 2
+        assert settings_view["sections"][0]["cards"] == [
+            _expected_card("meltem-integration-settings-card")
+        ]
+        assert settings_view["sections"][1]["column_span"] == 2
+        assert settings_view["sections"][1]["cards"] == [
+            _expected_card("meltem-device-config-hub-card", room_navigation_enabled=True)
+        ]
+        assert settings_view["sections"][2]["cards"] == [
+            _expected_card("meltem-unit-settings-card", unit="slave_4", sync_selected_unit=True)
+        ]
+        assert settings_view["sections"][3]["cards"] == [
+            _expected_card("meltem-schedule-card", unit="slave_4", sync_selected_unit=True)
+        ]
 
         assert cross_vent["title"] == "Querlüftung"
         assert cross_vent["icon"] == "mdi:swap-horizontal-bold"
@@ -750,25 +789,8 @@ class TestDashboardLayouts:
             ),
         ]
 
-        device_config = full_dash["views"][4]
-        assert device_config["title"] == "Geräteeinstellungen & Zeitprogramme"
-        assert device_config["icon"] == "mdi:tune-variant"
-        assert device_config["subview"] is True
-        assert device_config["back_path"] == MAINTENANCE_VIEW_PATH
-        assert device_config["max_columns"] == 2
-        assert device_config["sections"][0]["column_span"] == 2
-        assert device_config["sections"][0]["cards"] == [
-            _expected_card("meltem-device-config-hub-card", room_navigation_enabled=True)
-        ]
-        assert device_config["sections"][1]["cards"] == [
-            _expected_card("meltem-unit-settings-card", unit="slave_2", sync_selected_unit=True)
-        ]
-        assert device_config["sections"][2]["cards"] == [
-            _expected_card("meltem-schedule-card", unit="slave_2", sync_selected_unit=True)
-        ]
-
         room_subviews = full_dash["views"][5:]
-        assert [v["title"] for v in room_subviews] == ["Living Room", "Bedroom", "Bath"]
+        assert [v["title"] for v in room_subviews] == ["Bath", "Bedroom", "Living Room"]
         assert all(
             v["subview"] is True and "back_path" not in v and v["icon"] == DASHBOARD_ICON
             for v in room_subviews
@@ -894,13 +916,13 @@ class TestDashboardLayouts:
         entity_index = resolve_entry_entity_index(hass, entry.entry_id, ("slave_2", "slave_4"))
         expected_logbook_entities = [
             entity_index.gateway["gateway_connectivity"],
+            entity_index.units["slave_4"]["connectivity"],
+            entity_index.units["slave_4"]["error_status"],
+            entity_index.units["slave_4"]["filter_change_due"],
             entity_index.units["slave_2"]["connectivity"],
             entity_index.units["slave_2"]["error_status"],
             entity_index.units["slave_2"]["filter_change_due"],
             entity_index.units["slave_2"]["data_health"],
-            entity_index.units["slave_4"]["connectivity"],
-            entity_index.units["slave_4"]["error_status"],
-            entity_index.units["slave_4"]["filter_change_due"],
         ]
 
         full_dash_en = build_dashboard_config(hass, language="en")
@@ -914,7 +936,6 @@ class TestDashboardLayouts:
             _expected_card(
                 "meltem-system-health-card",
                 room_navigation_enabled=True,
-                device_config_path=DEVICE_CONFIG_VIEW_PATH,
             )
         ]
         assert dash_maint["sections"][2]["column_span"] == 2
@@ -1426,13 +1447,14 @@ class TestDashboardLayouts:
         assert [v["path"] for v in gw2_dash["views"]] == [
             OVERVIEW_VIEW_PATH,
             MAINTENANCE_VIEW_PATH,
-            DEVICE_CONFIG_VIEW_PATH,
+            SETTINGS_VIEW_PATH,
         ]
         assert gw2_dash["views"][0]["sections"][0]["cards"][0]["unit"] == "gw2_office"
-        # Multi-entry setups pin entry_id on Hub, Unit Settings, and Schedule cards so all 3 stay scoped.
+        # Multi-entry setups pin entry_id on Integration Settings, Hub, Unit Settings, and Schedule cards.
         assert gw2_dash["views"][2]["sections"][0]["cards"][0]["entry_id"] == entry2.entry_id
         assert gw2_dash["views"][2]["sections"][1]["cards"][0]["entry_id"] == entry2.entry_id
         assert gw2_dash["views"][2]["sections"][2]["cards"][0]["entry_id"] == entry2.entry_id
+        assert gw2_dash["views"][2]["sections"][3]["cards"][0]["entry_id"] == entry2.entry_id
 
         # Unknown entry_id falls back cleanly to empty responses without leaking entry 1.
         missing_dash = build_dashboard_config(hass, entry_id="missing-entry", language="en")

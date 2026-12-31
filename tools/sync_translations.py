@@ -110,6 +110,12 @@ CARD_I18N_SECTIONS: Final[tuple[CardI18nSection, ...]] = (
         "DeviceConfigHubCardI18nKey",
     ),
     CardI18nSection(
+        "integration_settings_card",
+        "integration_settings",
+        "INTEGRATION_SETTINGS_CARD_I18N",
+        "IntegrationSettingsCardI18nKey",
+    ),
+    CardI18nSection(
         "filter_maintenance_card",
         "filter_maintenance",
         "FILTER_MAINTENANCE_CARD_I18N",

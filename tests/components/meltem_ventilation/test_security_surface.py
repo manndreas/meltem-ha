@@ -411,7 +411,7 @@ class TestWebSocketSecuritySurface:
         register_ws_commands(hass)
         ws_handlers = hass.data[WS_DOMAIN]
         meltem_cmds = {cmd for cmd in ws_handlers if cmd.startswith(f"{DOMAIN}/")}
-        assert len(meltem_cmds) == 38
+        assert len(meltem_cmds) == 41
 
         # Every command rejects oversized strings and ASCII control characters in all string fields.
         for cmd in meltem_cmds:

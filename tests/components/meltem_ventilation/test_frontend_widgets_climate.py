@@ -308,14 +308,15 @@ class TestClimateChartAndMatrixWidgets:
     ) -> None:
         entry, _ = self._setup_multi_room_climate_entry(hass)
 
-        # House compare_units includes only climate rooms (skips s_plain) and hides opt-in thermal power.
+        # House compare_units includes only climate rooms (skips s_plain) in default alphabetical order.
         house_meta = build_climate_history_meta_response(hass, scope="house", language="en")
         assert [u["key"] for u in house_meta["compare_units"]] == [
-            "slave_2",
             "slave_3",
-            "slave_4",
             "slave_5",
+            "slave_2",
+            "slave_4",
         ]
+        compare_by_key = {u["key"]: u for u in house_meta["compare_units"]}
         compare_keys = {key for u in house_meta["compare_units"] for key in u["entities"]}
         assert {
             "extract_air_temperature",
@@ -328,11 +329,11 @@ class TestClimateChartAndMatrixWidgets:
         } <= compare_keys
         assert "heat_recovery_power" not in house_meta["entities"]
         assert "heat_loss_power" not in house_meta["entities"]
-        assert house_meta["compare_units"][0]["live"]["extract_air_temperature"] == 21.6
-        assert house_meta["compare_units"][0]["live"]["supply_air_temperature"] == 19.4
-        assert house_meta["compare_units"][0]["live"]["outdoor_air_temperature"] == 4.0
-        assert house_meta["compare_units"][0]["live"]["co2_extract_air"] == 840.0
-        assert house_meta["compare_units"][2]["live"]["voc_extract_air"] == 390.0
+        assert compare_by_key["slave_2"]["live"]["extract_air_temperature"] == 21.6
+        assert compare_by_key["slave_2"]["live"]["supply_air_temperature"] == 19.4
+        assert compare_by_key["slave_2"]["live"]["outdoor_air_temperature"] == 4.0
+        assert compare_by_key["slave_2"]["live"]["co2_extract_air"] == 840.0
+        assert compare_by_key["slave_4"]["live"]["voc_extract_air"] == 390.0
 
         # Disabling all compare entities on kids omits kids from compare_units.
         ent_reg = er.async_get(hass)
@@ -345,7 +346,7 @@ class TestClimateChartAndMatrixWidgets:
         assert [
             u["key"]
             for u in build_climate_history_meta_response(hass, scope="house")["compare_units"]
-        ] == ["slave_2", "slave_3", "slave_4"]
+        ] == ["slave_3", "slave_2", "slave_4"]
 
     async def test_room_and_house_history_meta_surface_opt_in_thermal_power(
         self, hass: HomeAssistant
@@ -401,13 +402,13 @@ class TestClimateChartAndMatrixWidgets:
         assert matrix["outdoor_air_temperature"] == 4.1
         assert matrix["outdoor_temperature_entity_id"] == living_outdoor
         assert [u["key"] for u in matrix["units"]] == [
-            "slave_2",
-            "slave_3",
-            "slave_4",
-            "slave_5",
             "slave_6",
+            "slave_3",
+            "slave_5",
+            "slave_2",
+            "slave_4",
         ]
-        m_living, _, m_office, _, m_bath = matrix["units"]
+        m_bath, _, _, m_living, m_office = matrix["units"]
         assert m_living["extract_air_temperature"] == 21.6
         assert m_living["humidity_extract_air"] == 55
         assert m_living["dehumidification_possible"] is True

@@ -20,6 +20,7 @@ from .widgets_climate import (
 )
 from .widgets_config import (
     build_device_config_hub_response,
+    build_integration_settings_response,
     build_unit_schedule_response,
     build_unit_settings_response,
 )
@@ -41,6 +42,7 @@ __all__ = [
     "build_device_config_hub_response",
     "build_filter_maintenance_response",
     "build_house_overview_response",
+    "build_integration_settings_response",
     "build_room_overview_response",
     "build_system_health_response",
     "build_unit_schedule_response",

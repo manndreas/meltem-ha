@@ -307,6 +307,19 @@ class RoomClimateSnapshot:
     heat_recovery_status: HeatRecoveryStatusKind | None
 
 
+def coordinator_ordered_rooms(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> list[RoomConfig]:
+    """Return rooms in the user's configured display order, falling back to ``coordinator.rooms``."""
+
+    ordered_fn = getattr(coordinator, "ordered_rooms", None)
+    if callable(ordered_fn):
+        result = ordered_fn()
+        if isinstance(result, list):
+            return result
+    return list(coordinator.rooms)
+
+
 def coordinator_room_volume(
     coordinator: MeltemDataUpdateCoordinator,
     room_key: str,

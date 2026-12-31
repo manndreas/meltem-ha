@@ -13,7 +13,7 @@ from ..const import DOMAIN, HUMIDITY_PROFILES
 from ..i18n import t
 from ..models import RoomConfig
 from ..units import loaded_coordinator
-from ._widget_common import resolve_language
+from ._widget_common import coordinator_ordered_rooms, resolve_language
 from .const import (
     CARD_TYPE_CLIMATE_CHART,
     CARD_TYPE_CLIMATE_MATRIX,
@@ -22,6 +22,7 @@ from .const import (
     CARD_TYPE_FILTER_MAINTENANCE,
     CARD_TYPE_HEAT_RECOVERY,
     CARD_TYPE_HOUSE_CONTROL,
+    CARD_TYPE_INTEGRATION_SETTINGS,
     CARD_TYPE_ROOM,
     CARD_TYPE_SCHEDULE,
     CARD_TYPE_SYSTEM_HEALTH,
@@ -32,6 +33,7 @@ from .const import (
     DEVICE_CONFIG_VIEW_PATH,
     MAINTENANCE_VIEW_PATH,
     OVERVIEW_VIEW_PATH,
+    SETTINGS_VIEW_PATH,
 )
 from .widgets import (
     resolve_entry_entity_index,
@@ -71,6 +73,7 @@ _MAINTENANCE_LOGBOOK_ROOM_KEYS: Final[tuple[str, ...]] = (
 _SIMPLE_SECTIONS: Final[Mapping[str, str]] = MappingProxyType(
     {
         "system_health": CARD_TYPE_SYSTEM_HEALTH,
+        "integration_settings": CARD_TYPE_INTEGRATION_SETTINGS,
         "cross_ventilation": CARD_TYPE_CROSS_VENTILATION,
         "climate_matrix": CARD_TYPE_CLIMATE_MATRIX,
         "filters": CARD_TYPE_FILTER_MAINTENANCE,
@@ -259,16 +262,17 @@ def _maintenance_logbook_card_config(
     entity_index: EntryEntityIndex | None = None,
 ) -> dict[str, Any] | None:
     tracked: list[str] = []
+    ordered_rooms = coordinator_ordered_rooms(coordinator)
     resolved_index = (
         entity_index
         if entity_index is not None
         else resolve_entry_entity_index(
-            hass, coordinator.entry_id, (room.key for room in coordinator.rooms)
+            hass, coordinator.entry_id, (room.key for room in ordered_rooms)
         )
     )
     if (gw_conn := resolved_index.gateway.get("gateway_connectivity")) is not None:
         tracked.append(gw_conn)
-    for room in coordinator.rooms:
+    for room in ordered_rooms:
         room_entities = resolved_index.units.get(room.key, _EMPTY_ENTITIES)
         for key in _MAINTENANCE_LOGBOOK_ROOM_KEYS:
             if (entity_id := room_entities.get(key)) is not None:
@@ -334,9 +338,10 @@ def _overview_view(
     include_subview_links: bool = False,
 ) -> dict[str, Any]:
     max_columns = 2
+    ordered_rooms = coordinator_ordered_rooms(coordinator) if coordinator is not None else []
     if coordinator is None:
         sections = [_empty_section(lang)]
-    elif not coordinator.rooms:
+    elif not ordered_rooms:
         sections = [
             _grid_section(
                 _custom_card(
@@ -346,12 +351,12 @@ def _overview_view(
                 column_span=max_columns,
             )
         ]
-    elif len(coordinator.rooms) == 1:
-        sections = _room_detail_sections(coordinator.rooms[0])
+    elif len(ordered_rooms) == 1:
+        sections = _room_detail_sections(ordered_rooms[0])
     else:
-        max_columns = _grid_columns(len(coordinator.rooms))
+        max_columns = _grid_columns(len(ordered_rooms))
         room_layout: _RoomCardLayout = (
-            "tile" if len(coordinator.rooms) >= _OVERVIEW_TILE_THRESHOLD else "compact"
+            "tile" if len(ordered_rooms) >= _OVERVIEW_TILE_THRESHOLD else "compact"
         )
         sections = [
             _grid_section(
@@ -369,13 +374,13 @@ def _overview_view(
                 _grid_section(
                     _room_card_config(
                         room,
-                        rooms=coordinator.rooms,
+                        rooms=ordered_rooms,
                         layout=room_layout,
                         include_navigation=include_subview_links,
                         kpi_mode="overview",
                     )
                 )
-                for room in coordinator.rooms
+                for room in ordered_rooms
             ),
         ]
     return _sections_view(
@@ -473,19 +478,20 @@ def _climate_view(
 ) -> dict[str, Any]:
     title = t(lang, "dashboard.view_climate")
     max_columns = 2
-    if coordinator is None or not coordinator.rooms:
+    ordered_rooms = coordinator_ordered_rooms(coordinator) if coordinator is not None else []
+    if coordinator is None or not ordered_rooms:
         sections = [_empty_section(lang)]
     else:
-        has_multi_rooms = len(coordinator.rooms) >= 2
+        has_multi_rooms = len(ordered_rooms) >= 2
         allow_room_nav = include_subview_links and has_multi_rooms
-        climate_rooms = [room for room in coordinator.rooms if _is_climate_room(room)]
+        climate_rooms = [room for room in ordered_rooms if _is_climate_room(room)]
         if not climate_rooms:
             title = t(lang, "dashboard.view_history")
             sections = [
                 _grid_section(
                     _climate_chart_card_config(
                         scope="house" if has_multi_rooms else "room",
-                        unit=None if has_multi_rooms else coordinator.rooms[0].key,
+                        unit=None if has_multi_rooms else ordered_rooms[0].key,
                         default_metric="airflow",
                         show_unit_selector=has_multi_rooms,
                     ),
@@ -572,11 +578,6 @@ def _maintenance_view(
                 _custom_card(
                     CARD_TYPE_SYSTEM_HEALTH,
                     room_navigation_enabled=True if allow_room_nav else None,
-                    device_config_path=(
-                        DEVICE_CONFIG_VIEW_PATH
-                        if include_subview_links and coordinator.rooms
-                        else None
-                    ),
                 )
             ),
         ]
@@ -594,53 +595,67 @@ def _maintenance_view(
     )
 
 
-def _device_config_view(
+def _settings_view(
     hass: HomeAssistant,
     coordinator: MeltemDataUpdateCoordinator | None,
     lang: str,
     *,
-    subview: bool = True,
+    path: str = SETTINGS_VIEW_PATH,
+    subview: bool = False,
     include_subview_links: bool = False,
 ) -> dict[str, Any]:
-    if coordinator is not None and coordinator.rooms:
+    if coordinator is None:
+        sections = [_empty_section(lang)]
+    else:
         loaded_count = sum(
             1
             for entry in hass.config_entries.async_entries(DOMAIN)
             if loaded_coordinator(entry) is not None
         )
         hub_entry_id = coordinator.entry_id if loaded_count > 1 else None
-        allow_room_nav = include_subview_links and len(coordinator.rooms) >= 2
-        first_room = coordinator.rooms[0]
+        ordered_rooms = coordinator_ordered_rooms(coordinator)
         sections = [
             _grid_section(
                 _custom_card(
-                    CARD_TYPE_DEVICE_CONFIG_HUB,
+                    CARD_TYPE_INTEGRATION_SETTINGS,
                     entry_id=hub_entry_id,
-                    room_navigation_enabled=True if allow_room_nav else None,
                 ),
                 column_span=2,
             ),
-            _grid_section(
-                _unit_settings_card_config(
-                    first_room,
-                    entry_id=hub_entry_id,
-                    sync_selected_unit=True,
-                )
-            ),
-            _grid_section(
-                _schedule_card_config(
-                    first_room,
-                    entry_id=hub_entry_id,
-                    sync_selected_unit=True,
-                )
-            ),
         ]
-    else:
-        sections = [_empty_section(lang)]
+        if ordered_rooms:
+            allow_room_nav = include_subview_links and len(ordered_rooms) >= 2
+            first_room = ordered_rooms[0]
+            sections.extend(
+                [
+                    _grid_section(
+                        _custom_card(
+                            CARD_TYPE_DEVICE_CONFIG_HUB,
+                            entry_id=hub_entry_id,
+                            room_navigation_enabled=True if allow_room_nav else None,
+                        ),
+                        column_span=2,
+                    ),
+                    _grid_section(
+                        _unit_settings_card_config(
+                            first_room,
+                            entry_id=hub_entry_id,
+                            sync_selected_unit=True,
+                        )
+                    ),
+                    _grid_section(
+                        _schedule_card_config(
+                            first_room,
+                            entry_id=hub_entry_id,
+                            sync_selected_unit=True,
+                        )
+                    ),
+                ]
+            )
     return _sections_view(
-        title=t(lang, "dashboard.view_device_config"),
-        path=DEVICE_CONFIG_VIEW_PATH,
-        icon="mdi:tune-variant",
+        title=t(lang, "dashboard.view_settings"),
+        path=path,
+        icon="mdi:cog-outline",
         max_columns=2,
         sections=sections,
         subview=subview,
@@ -680,10 +695,11 @@ def build_dashboard_config(
         }
 
     # Resolve gateway and all room entities once across overview and maintenance views.
+    ordered_rooms = coordinator_ordered_rooms(coordinator)
     entity_index = resolve_entry_entity_index(
-        hass, coordinator.entry_id, (room.key for room in coordinator.rooms)
+        hass, coordinator.entry_id, (room.key for room in ordered_rooms)
     )
-    has_multi_rooms = len(coordinator.rooms) >= 2
+    has_multi_rooms = len(ordered_rooms) >= 2
     views: list[dict[str, Any]] = [
         _overview_view(
             coordinator,
@@ -702,20 +718,19 @@ def build_dashboard_config(
             entity_index=entity_index,
         )
     )
+    views.append(
+        _settings_view(
+            hass,
+            coordinator,
+            lang,
+            subview=False,
+            include_subview_links=True,
+        )
+    )
     if has_multi_rooms:
         views.append(_cross_ventilation_view(coordinator, lang, subview=True))
-    if coordinator.rooms:
-        views.append(
-            _device_config_view(
-                hass,
-                coordinator,
-                lang,
-                subview=True,
-                include_subview_links=True,
-            )
-        )
     if has_multi_rooms:
-        views.extend(_room_subview(coordinator, room) for room in coordinator.rooms)
+        views.extend(_room_subview(coordinator, room) for room in ordered_rooms)
     return {
         "title": t(lang, "dashboard.title"),
         "views": views,
@@ -741,9 +756,14 @@ def build_view_config(
         return _climate_view(coordinator, lang, include_subview_links=False)
     if view == MAINTENANCE_VIEW_PATH:
         return _maintenance_view(hass, coordinator, lang, include_subview_links=False)
-    if view == DEVICE_CONFIG_VIEW_PATH:
-        return _device_config_view(
-            hass, coordinator, lang, subview=False, include_subview_links=False
+    if view in (SETTINGS_VIEW_PATH, DEVICE_CONFIG_VIEW_PATH):
+        return _settings_view(
+            hass,
+            coordinator,
+            lang,
+            path=view,
+            subview=False,
+            include_subview_links=False,
         )
     if view == "room" and coordinator is not None:
         room = resolve_room(hass, coordinator, unit=cleaned_unit)
@@ -798,7 +818,7 @@ def build_section_config(
     coordinator = resolve_loaded_coordinator(hass, unit=cleaned_unit, entry_id=entry_id)
     if coordinator is None:
         return _empty_section(lang)
-    if section == "system_health":
+    if section in ("system_health", "integration_settings"):
         return _grid_section(_custom_card(_SIMPLE_SECTIONS[section]))
     if not coordinator.rooms:
         return _empty_section(lang)

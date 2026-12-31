@@ -35,6 +35,7 @@ from ._widget_common import (
     avg_outdoor_temp,
     cached_int_setting,
     coordinator_external_outdoor_temperature,
+    coordinator_ordered_rooms,
     coordinator_room_volume,
     coordinator_ventilation_concept_config,
     coordinator_ventilation_concept_evaluation,
@@ -618,7 +619,7 @@ def build_house_overview_response(
     if coordinator is None:
         return _empty_house_overview(lang, now_iso)
 
-    rooms = coordinator.rooms
+    rooms = coordinator_ordered_rooms(coordinator)
     gw_connected = gateway_connected(coordinator.client.transport_diagnostics())
     entity_index = resolve_entry_entity_index(
         hass, coordinator.entry_id, (room.key for room in rooms)
@@ -965,7 +966,7 @@ def build_cross_ventilation_response(
     if coordinator is None:
         return _empty_cross_ventilation_payload(lang, now_iso)
 
-    rooms = coordinator.rooms
+    rooms = coordinator_ordered_rooms(coordinator)
     entity_index = resolve_entry_entity_index(
         hass, coordinator.entry_id, (room.key for room in rooms)
     )

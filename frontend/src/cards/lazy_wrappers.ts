@@ -311,6 +311,9 @@ const _LOADERS: Readonly<Record<CardTagName, () => Promise<CustomElementConstruc
     (await import("./schedule/schedule-card.ts")).MeltemScheduleCard,
   "meltem-device-config-hub-card": async () =>
     (await import("./device_config_hub/device-config-hub-card.ts")).MeltemDeviceConfigHubCard,
+  "meltem-integration-settings-card": async () =>
+    (await import("./integration_settings/integration-settings-card.ts"))
+      .MeltemIntegrationSettingsCard,
   "meltem-filter-maintenance-card": async () =>
     (await import("./filters/filter-maintenance-card.ts")).MeltemFilterMaintenanceCard,
   "meltem-system-health-card": async () =>

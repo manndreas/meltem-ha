@@ -8,14 +8,25 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.util import dt as dt_util
 
-from ..coercion import is_finite_number, opt_int_or_none
+from ..coercion import is_finite_number, opt_finite_round, opt_int_or_none
 from ..const import (
     APP_PROGRAM_OPERATION_MODES,
+    CONF_MAX_REQUESTS_PER_SECOND,
+    CONF_ROOM_ORDER,
+    CONF_ROOM_SORT_MODE,
+    CONF_SHOW_SIDEBAR_DASHBOARD,
     CONTROL_SETTING_LIMITS,
+    DEFAULT_MAX_REQUESTS_PER_SECOND,
+    DEFAULT_ROOM_SORT_MODE,
+    DEFAULT_SHOW_SIDEBAR_DASHBOARD,
+    DOMAIN,
     EXTERNAL_INPUT_LIMITS,
     HUMIDITY_PROFILES,
+    MAX_MAX_REQUESTS_PER_SECOND,
+    MIN_MAX_REQUESTS_PER_SECOND,
     OPERATION_MODE_TEMPERATURE_PROGRAM,
     SCHEDULE_MAX_PER_DAY,
     SCHEDULE_MAX_SLOTS,
@@ -28,6 +39,13 @@ from ..device_settings import (
     device_settings_for_profile,
 )
 from ..diagnostics import SecretTarget
+from ..filter_maintenance import (
+    DEFAULT_FILTER_CHECK_DAYS,
+    DEFAULT_FILTER_CHECK_MODE,
+    DEFAULT_FILTER_HEATING_SEASON_HINT,
+    FilterCheckConfig,
+)
+from ..identifiers import room_identifier
 from ..models import (
     EMPTY_ROOM_STATE,
     RoomConfig,
@@ -36,6 +54,12 @@ from ..models import (
     room_has_entity,
 )
 from ..schedule import schedule_modes_for_profile, schedule_point_signature
+from ..units import device_floor_info, parse_room_order, parse_room_sort_mode
+from ..ventilation_concept import (
+    DEFAULT_DIN_INSULATION_LEVEL,
+    VentilationConceptConfig,
+    resolve_ventilation_targets,
+)
 from ..write_confirmation import CONTROL_SETTING_WRITE_PREFIX, EXTERNAL_INPUT_WRITE_PREFIX
 from ._widget_common import (
     CO2_CONTROL_FIELDS,
@@ -43,6 +67,7 @@ from ._widget_common import (
     HUMIDITY_CONTROL_FIELDS,
     SCHEDULE_MODE_WIRE,
     cached_int_setting,
+    coordinator_ordered_rooms,
     device_url,
     entry_secret,
     resolve_entry_entity_index,
@@ -57,6 +82,8 @@ from ._widget_common import (
 from .schemas import (
     DeviceConfigHubPayload,
     DeviceConfigHubUnitPayload,
+    IntegrationSettingsPayload,
+    IntegrationSettingsRoomPayload,
     PresetAirflowsPayload,
     ScheduleCopyTargetPayload,
     SettingFieldPayload,
@@ -72,9 +99,12 @@ if TYPE_CHECKING:
 
 __all__ = [
     "build_device_config_hub_response",
+    "build_integration_settings_response",
     "build_unit_schedule_response",
     "build_unit_settings_response",
 ]
+
+_INTEGRATION_URL: Final = f"/config/integrations/integration/{DOMAIN}"
 
 _UNIT_SETTINGS_ENTITY_KEYS: Final[tuple[str, ...]] = (
     "connectivity",
@@ -252,7 +282,7 @@ def _copy_targets_for_room(
             "profile_label": profile_label(other.profile),
             "available": coordinator.last_update_success and coordinator.room_available(other.key),
         }
-        for other in coordinator.rooms
+        for other in coordinator_ordered_rooms(coordinator)
         if other.key != room_key
     ]
 
@@ -578,7 +608,7 @@ def build_unit_schedule_response(
     used_modes = tuple(dict.fromkeys(point.mode for point in raw_points))
 
     copy_targets: list[ScheduleCopyTargetPayload] = []
-    for other in coordinator.rooms:
+    for other in coordinator_ordered_rooms(coordinator):
         if other.key == room.key:
             continue
         other_allowed = frozenset(schedule_modes_for_profile(other.profile))
@@ -757,12 +787,13 @@ def build_device_config_hub_response(
             "units": [],
         }
 
+    ordered_rooms = coordinator_ordered_rooms(coordinator)
     entity_index = resolve_entry_entity_index(
-        hass, coordinator.entry_id, (room.key for room in coordinator.rooms)
+        hass, coordinator.entry_id, (room.key for room in ordered_rooms)
     )
     rows_with_sigs = [
         _build_device_config_hub_unit(coordinator, room, entity_index.units.get(room.key, {}))
-        for room in coordinator.rooms
+        for room in ordered_rooms
     ]
     _compute_majority_differences(rows_with_sigs)
 
@@ -775,4 +806,124 @@ def build_device_config_hub_response(
         "initializing": coordinator.startup_in_progress,
         "can_manage": is_admin,
         "units": [row for row, _ in rows_with_sigs],
+    }
+
+
+def _empty_integration_settings(
+    lang: str,
+    now_iso: str,
+    *,
+    is_admin: bool,
+) -> IntegrationSettingsPayload:
+    return {
+        "found": False,
+        "language": lang,
+        "server_now_utc": now_iso,
+        "entry_id": None,
+        "can_manage": False,
+        "integration_url": _INTEGRATION_URL if is_admin else None,
+        "show_sidebar_dashboard": DEFAULT_SHOW_SIDEBAR_DASHBOARD,
+        "room_sort_mode": DEFAULT_ROOM_SORT_MODE,
+        "room_order": [],
+        "living_area_m2": None,
+        "din_insulation_level": DEFAULT_DIN_INSULATION_LEVEL,
+        "planner_moisture_protection_m3h": None,
+        "planner_reduced_m3h": None,
+        "planner_nominal_m3h": None,
+        "planner_intensive_m3h": None,
+        "resolved_nominal_m3h": None,
+        "outdoor_temperature_entity": None,
+        "filter_check_mode": DEFAULT_FILTER_CHECK_MODE,
+        "filter_check_days": DEFAULT_FILTER_CHECK_DAYS,
+        "filter_heating_season_hint": DEFAULT_FILTER_HEATING_SEASON_HINT,
+        "max_requests_per_second": DEFAULT_MAX_REQUESTS_PER_SECOND,
+        "min_requests_per_second": MIN_MAX_REQUESTS_PER_SECOND,
+        "max_requests_per_second_limit": MAX_MAX_REQUESTS_PER_SECOND,
+        "rooms": [],
+    }
+
+
+def build_integration_settings_response(
+    hass: HomeAssistant,
+    *,
+    entry_id: str | None = None,
+    language: str | None = None,
+    is_admin: bool = False,
+) -> IntegrationSettingsPayload:
+    """Build runtime integration and dashboard options payload without performing I/O."""
+
+    lang = resolve_language(hass, language)
+    now_iso = dt_util.utcnow().isoformat()
+    coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id)
+    if coordinator is None:
+        return _empty_integration_settings(lang, now_iso, is_admin=is_admin)
+
+    entry = hass.config_entries.async_get_entry(coordinator.entry_id)
+    options: Mapping[str, object] = entry.options if entry is not None else {}
+    concept = VentilationConceptConfig.from_options(options)
+    targets = resolve_ventilation_targets(concept)
+    filter_cfg = FilterCheckConfig.from_options(options)
+    sort_mode = parse_room_sort_mode(options.get(CONF_ROOM_SORT_MODE))
+    ordered_rooms = coordinator_ordered_rooms(coordinator)
+    known_keys = {room.key for room in ordered_rooms}
+    room_order = [
+        key for key in parse_room_order(options.get(CONF_ROOM_ORDER)) if key in known_keys
+    ]
+
+    raw_rate = options.get(CONF_MAX_REQUESTS_PER_SECOND, DEFAULT_MAX_REQUESTS_PER_SECOND)
+    request_rate = (
+        float(raw_rate)
+        if is_finite_number(raw_rate)
+        and MIN_MAX_REQUESTS_PER_SECOND <= float(raw_rate) <= MAX_MAX_REQUESTS_PER_SECOND
+        else DEFAULT_MAX_REQUESTS_PER_SECOND
+    )
+    raw_sidebar = options.get(CONF_SHOW_SIDEBAR_DASHBOARD, DEFAULT_SHOW_SIDEBAR_DASHBOARD)
+    show_sidebar = raw_sidebar if isinstance(raw_sidebar, bool) else DEFAULT_SHOW_SIDEBAR_DASHBOARD
+
+    dev_reg = dr.async_get(hass)
+    rooms_payload: list[IntegrationSettingsRoomPayload] = []
+    for room in ordered_rooms:
+        device = dev_reg.async_get_device_by_identifier(
+            room_identifier(room.key), coordinator.entry_id
+        )
+        _level, floor_name = device_floor_info(hass, device)
+        rooms_payload.append(
+            {
+                "key": room.key,
+                "name": coordinator.unit_display_name(room),
+                "slave": room.slave,
+                "floor_name": floor_name,
+                "has_humidity_sensor": room.profile in HUMIDITY_PROFILES,
+                "volume_m3": concept.room_volume(room.key),
+                "surface_temperature_entity": concept.surface_temperature_entity(room.key),
+            }
+        )
+
+    return {
+        "found": True,
+        "language": lang,
+        "server_now_utc": now_iso,
+        "entry_id": coordinator.entry_id,
+        "can_manage": is_admin,
+        "integration_url": _INTEGRATION_URL if is_admin else None,
+        "show_sidebar_dashboard": show_sidebar,
+        "room_sort_mode": sort_mode,
+        "room_order": room_order,
+        "living_area_m2": concept.living_area_m2,
+        "din_insulation_level": concept.insulation_level,
+        "planner_moisture_protection_m3h": concept.planner_moisture_protection_m3h,
+        "planner_reduced_m3h": concept.planner_reduced_m3h,
+        "planner_nominal_m3h": concept.planner_nominal_m3h,
+        "planner_intensive_m3h": concept.planner_intensive_m3h,
+        "resolved_nominal_m3h": (
+            opt_finite_round(targets.nominal_m3h, 1) if targets is not None else None
+        ),
+        "outdoor_temperature_entity": concept.outdoor_temperature_entity,
+        "filter_check_mode": filter_cfg.mode,
+        "filter_check_days": filter_cfg.threshold_days,
+        "filter_heating_season_hint": filter_cfg.heating_season_hint,
+        "max_requests_per_second": request_rate,
+        "min_requests_per_second": MIN_MAX_REQUESTS_PER_SECOND,
+        "max_requests_per_second_limit": MAX_MAX_REQUESTS_PER_SECOND,
+        "rooms": rooms_payload,
     }

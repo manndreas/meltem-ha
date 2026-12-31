@@ -18,7 +18,14 @@ from homeassistant.util import dt as dt_util
 
 from . import read_health
 from .coercion import is_strict_int, opt_finite_round, opt_str
-from .const import CONF_CONNECTION_TYPE, CONF_HOST, CONF_PORT, CONNECTION_SERIAL
+from .const import (
+    CONF_CONNECTION_TYPE,
+    CONF_HOST,
+    CONF_PORT,
+    CONF_ROOM_ORDER,
+    CONF_ROOM_SORT_MODE,
+    CONNECTION_SERIAL,
+)
 from .cumulative_diagnostics import CumulativeDiagnostics
 from .filter_maintenance import FilterMaintenanceStore
 from .gateway_connection import SerialGatewayConnection, gateway_connection_from_data
@@ -32,7 +39,7 @@ from .models import (
     RoomState,
 )
 from .self_test import SelfTestRunner
-from .units import coordinator_stopping, unit_subentries
+from .units import coordinator_stopping, parse_room_order, parse_room_sort_mode, unit_subentries
 from .ventilation_concept import (
     CONF_OUTDOOR_TEMPERATURE_ENTITY,
     CONF_SURFACE_TEMPERATURE_ENTITIES,
@@ -434,6 +441,8 @@ def _serialize_entry(entry: MeltemIntegrationConfigEntry, secrets: SecretTarget)
         "state": str(entry.state),
         "data": async_redact_data(dict(entry.data), TO_REDACT),
         "options": async_redact_data(dict(entry.options), TO_REDACT),
+        "room_sort_mode": parse_room_sort_mode(entry.options.get(CONF_ROOM_SORT_MODE)),
+        "custom_room_order_count": len(parse_room_order(entry.options.get(CONF_ROOM_ORDER))),
         "units": [
             {
                 "subentry_id": subentry.subentry_id,

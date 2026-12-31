@@ -41,6 +41,8 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from ..const import (
+    CONF_ROOM_ORDER,
+    CONF_ROOM_SORT_MODE,
     DEFAULT_SCAN_SLAVE_END,
     DEFAULT_SCAN_SLAVE_START,
     DOMAIN,
@@ -92,7 +94,7 @@ from ..models import (
 from ..new_units import NewUnitIssue
 from ..polling import AIRFLOW_REFRESH_PLAN, PollJob, PollScheduler
 from ..self_test import SelfTestRunner
-from ..units import resolve_unit_display_name
+from ..units import parse_room_order, resolve_unit_display_name, sort_rooms
 from ..ventilation_concept import (
     UnderVentilationTracker,
     VentilationConceptConfig,
@@ -655,6 +657,17 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
     def unit_display_name(self, room: RoomConfig) -> str:
         """Return the name the user sees for a unit's device, disambiguated by HA area."""
         return resolve_unit_display_name(self.hass, self._entry_id, self.rooms, room)
+
+    def ordered_rooms(self) -> list[RoomConfig]:
+        """Return configured rooms in the user's configured UI display order."""
+        options = self._entry.options
+        return sort_rooms(
+            self.hass,
+            self._entry_id,
+            self.rooms,
+            sort_mode=options.get(CONF_ROOM_SORT_MODE),
+            custom_order=parse_room_order(options.get(CONF_ROOM_ORDER)),
+        )
 
     def airflow_linked(self, room_key: str) -> bool:
         """Return whether directional fan controls write balanced airflow."""

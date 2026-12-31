@@ -347,7 +347,8 @@ class TestOptionsFlow:
         assert form.get("type") == FlowResultType.FORM
         assert form.get("step_id") == "dashboard_settings"
         assert _flow_schema(form)({}) == {
-            CONF_SHOW_SIDEBAR_DASHBOARD: DEFAULT_SHOW_SIDEBAR_DASHBOARD
+            CONF_SHOW_SIDEBAR_DASHBOARD: DEFAULT_SHOW_SIDEBAR_DASHBOARD,
+            "room_sort_mode": "floor_and_name",
         }
         assert _field_selector(form, CONF_SHOW_SIDEBAR_DASHBOARD) == {"boolean": {}}
 
@@ -366,6 +367,7 @@ class TestOptionsFlow:
         expected = {
             CONF_MAX_REQUESTS_PER_SECOND: 2.0,
             CONF_SHOW_SIDEBAR_DASHBOARD: False,
+            "room_sort_mode": "floor_and_name",
         }
         assert result.get("type") == FlowResultType.CREATE_ENTRY
         assert _flow_data(result) == expected
@@ -377,7 +379,10 @@ class TestOptionsFlow:
             assert seen_during_sync == [expected]
 
         reopened = await _async_open_option(hass, entry, "dashboard_settings")
-        assert _flow_schema(reopened)({}) == {CONF_SHOW_SIDEBAR_DASHBOARD: False}
+        assert _flow_schema(reopened)({}) == {
+            CONF_SHOW_SIDEBAR_DASHBOARD: False,
+            "room_sort_mode": "floor_and_name",
+        }
 
     # ------------------------------------------------------------------
     # Rescan discovery, error handling, connection normalization, reload
@@ -1545,12 +1550,13 @@ class TestOptionsFlow:
             probatio.to_field_list(_flow_schema(form), custom_serializer=cv.custom_serializer),
         )
         field_names = [field["name"] for field in room_fields]
-        # External outdoor sensor appears first; plain profile gets volume only; humidity profile gets both volume and surface sensor.
+        # External outdoor sensor appears first; rooms follow default alphabetical order
+        # (Bathroom before Hallway); humidity profile gets volume + surface, plain gets volume only.
         assert field_names == [
             CONF_OUTDOOR_TEMPERATURE_ENTITY,
-            "volume_slave_2",
             "volume_slave_4",
             "surface_slave_4",
+            "volume_slave_2",
         ]
 
         saved = await _async_configure(

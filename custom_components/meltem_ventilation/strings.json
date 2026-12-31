@@ -38,6 +38,7 @@
         "cross-ventilation": "Cross-ventilation",
         "climate": "Climate & HRV",
         "maintenance": "Maintenance & system",
+        "settings": "Settings",
         "device-config": "Device settings & schedules",
         "room": "Single room detail"
       }
@@ -53,6 +54,14 @@
         "off": "Off (unit countdown only)",
         "half_year": "Half-yearly (182 days remaining, DIN 1946-6)",
         "custom": "Custom threshold"
+      }
+    },
+    "room_sort_mode": {
+      "options": {
+        "floor_and_name": "Floor & name (default)",
+        "name": "Alphabetical (A–Z)",
+        "slave": "Modbus address (#2–#16)",
+        "custom": "Custom order (set in dashboard)"
       }
     },
     "device_setting_group": {
@@ -352,10 +361,12 @@
         "title": "Dashboard settings",
         "description": "Configure the built-in Meltem ventilation dashboard in Home Assistant.",
         "data": {
-          "show_sidebar_dashboard": "Show Meltem dashboard in sidebar"
+          "show_sidebar_dashboard": "Show Meltem dashboard in sidebar",
+          "room_sort_mode": "Room order"
         },
         "data_description": {
-          "show_sidebar_dashboard": "Automatically add the built-in Meltem ventilation dashboard to the Home Assistant sidebar. Changes apply immediately without restarting the Modbus connection."
+          "show_sidebar_dashboard": "Automatically add the built-in Meltem ventilation dashboard to the Home Assistant sidebar. Changes apply immediately without restarting the Modbus connection.",
+          "room_sort_mode": "Choose how rooms are ordered across all Meltem dashboard views and cards. Custom order can be arranged directly in the dashboard’s Settings tab."
         }
       },
       "edit_request_rate": {
@@ -1197,6 +1208,12 @@
     },
     "incomplete_expected_timestamp": {
       "message": "Provide expected_day, expected_hour, and expected_minute together when verifying a schedule slot."
+    },
+    "invalid_integration_settings": {
+      "message": "One or more integration settings are invalid."
+    },
+    "invalid_planner_order": {
+      "message": "Planner airflow targets must be in non-decreasing order (FL ≤ RL ≤ NL ≤ IL)."
     },
     "gateway_not_loaded": {
       "message": "No loaded Meltem gateway was found."

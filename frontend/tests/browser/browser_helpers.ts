@@ -14,6 +14,7 @@ import { MeltemDeviceConfigHubCard } from "../../src/cards/device_config_hub/dev
 import { MeltemFilterMaintenanceCard } from "../../src/cards/filters/filter-maintenance-card.ts";
 import { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
 import { MeltemHeatRecoveryCard } from "../../src/cards/hrv/hrv-card.ts";
+import { MeltemIntegrationSettingsCard } from "../../src/cards/integration_settings/integration-settings-card.ts";
 import { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
 import { MeltemScheduleCard } from "../../src/cards/schedule/schedule-card.ts";
 import { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
@@ -25,6 +26,7 @@ import type {
   DeviceConfigHubPayload,
   FilterMaintenancePayload,
   HouseOverviewPayload,
+  IntegrationSettingsPayload,
   RoomOverviewPayload,
   SystemHealthPayload,
   UnitSchedulePayload,
@@ -73,6 +75,7 @@ const BROWSER_CARD_REGISTRY = {
   "mv-browser-unit-settings-card": MeltemUnitSettingsCard,
   "mv-browser-schedule-card": MeltemScheduleCard,
   "mv-browser-device-config-hub-card": MeltemDeviceConfigHubCard,
+  "mv-browser-integration-settings-card": MeltemIntegrationSettingsCard,
   "mv-browser-filter-maintenance-card": MeltemFilterMaintenanceCard,
   "mv-browser-system-health-card": MeltemSystemHealthCard,
 } as const;
@@ -1297,4 +1300,64 @@ export function makeBrowserDeviceConfigHubPayload(
     ],
     ...overrides,
   });
+}
+
+export function makeBrowserIntegrationSettingsPayload(
+  overrides: Partial<IntegrationSettingsPayload> = {},
+): IntegrationSettingsPayload {
+  return {
+    found: true,
+    language: "de",
+    server_now_utc: new Date(TEST_NOW_MS).toISOString(),
+    entry_id: "entry_1",
+    can_manage: true,
+    integration_url: "/config/integrations/integration/meltem_ventilation",
+    show_sidebar_dashboard: true,
+    room_sort_mode: "floor_and_name",
+    room_order: ["slave_2", "slave_3", "slave_4"],
+    living_area_m2: 140,
+    din_insulation_level: "high",
+    planner_moisture_protection_m3h: null,
+    planner_reduced_m3h: null,
+    planner_nominal_m3h: null,
+    planner_intensive_m3h: null,
+    resolved_nominal_m3h: 132.8,
+    outdoor_temperature_entity: "sensor.outdoor_temp",
+    filter_check_mode: "half_year",
+    filter_check_days: 180,
+    filter_heating_season_hint: true,
+    max_requests_per_second: 4.0,
+    min_requests_per_second: 0.5,
+    max_requests_per_second_limit: 10.0,
+    rooms: [
+      {
+        key: "slave_2",
+        name: "Wohnzimmer",
+        slave: 2,
+        floor_name: "EG",
+        has_humidity_sensor: true,
+        volume_m3: 55,
+        surface_temperature_entity: "sensor.wall_living",
+      },
+      {
+        key: "slave_3",
+        name: "Schlafzimmer",
+        slave: 3,
+        floor_name: "OG",
+        has_humidity_sensor: true,
+        volume_m3: 42,
+        surface_temperature_entity: null,
+      },
+      {
+        key: "slave_4",
+        name: "Badezimmer",
+        slave: 4,
+        floor_name: "OG",
+        has_humidity_sensor: false,
+        volume_m3: 18,
+        surface_temperature_entity: null,
+      },
+    ],
+    ...overrides,
+  };
 }

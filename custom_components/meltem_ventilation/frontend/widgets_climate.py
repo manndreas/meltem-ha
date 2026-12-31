@@ -16,6 +16,7 @@ from ._widget_common import (
     RoomClimateSnapshot,
     avg_outdoor_temp,
     coordinator_external_outdoor_temperature,
+    coordinator_ordered_rooms,
     coordinator_ventilation_concept_evaluation,
     float_opt,
     level_source_wire,
@@ -192,7 +193,7 @@ def _available_chart_units(
             "name": coordinator.unit_display_name(room),
             "available": update_ok and coordinator.room_available(room.key),
         }
-        for room in coordinator.rooms
+        for room in coordinator_ordered_rooms(coordinator)
     ]
 
 
@@ -244,8 +245,9 @@ def _build_house_climate_history_meta(
 ) -> ClimateHistoryMetaPayload:
     """Build whole-house airflow, opt-in thermal, and per-room comparison chart metadata."""
 
+    ordered_rooms = coordinator_ordered_rooms(coordinator)
     entity_index = resolve_entry_entity_index(
-        hass, coordinator.entry_id, (room.key for room in coordinator.rooms)
+        hass, coordinator.entry_id, (room.key for room in ordered_rooms)
     )
     gw_entities = entity_index.gateway
     chart_entities = {
@@ -260,7 +262,7 @@ def _build_house_climate_history_meta(
     any_available = False
     compare_units: list[ClimateCompareUnitPayload] = []
     status_entities: dict[str, list[str]] = {}
-    for house_room, unit_option in zip(coordinator.rooms, unit_options, strict=True):
+    for house_room, unit_option in zip(ordered_rooms, unit_options, strict=True):
         available = unit_option["available"]
         any_available = any_available or available
         flow_ok = available and coordinator.read_group_available(house_room.key, "flow")
@@ -554,15 +556,16 @@ def build_climate_matrix_response(
             "units": [],
         }
 
+    ordered_rooms = coordinator_ordered_rooms(coordinator)
     entity_index = resolve_entry_entity_index(
-        hass, coordinator.entry_id, (room.key for room in coordinator.rooms)
+        hass, coordinator.entry_id, (room.key for room in ordered_rooms)
     )
     update_ok = coordinator.last_update_success
     units: list[ClimateMatrixUnitPayload] = []
     outdoor_temps: list[float] = []
     outdoor_temp_entity_id: str | None = None
 
-    for room in coordinator.rooms:
+    for room in ordered_rooms:
         state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
         matrix_entities = _filter_room_entities(
             room, entity_index.units[room.key], _MATRIX_ENTITY_KEYS

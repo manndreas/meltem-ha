@@ -27,6 +27,8 @@ __all__ = [
     "CrossVentilationUnitPayload",
     "DeviceConfigHubPayload",
     "DeviceConfigHubUnitPayload",
+    "DinInsulationLevelKind",
+    "FilterCheckModeKind",
     "FilterEndDiscColorKind",
     "FilterHistoryEntryPayload",
     "FilterMaintenanceItemPayload",
@@ -40,6 +42,8 @@ __all__ = [
     "HeatRecoveryStatusKind",
     "HouseOverviewPayload",
     "HouseUnitSummaryPayload",
+    "IntegrationSettingsPayload",
+    "IntegrationSettingsRoomPayload",
     "LevelSourceKind",
     "MoldRiskBasis",
     "MoldRiskLevel",
@@ -48,6 +52,7 @@ __all__ = [
     "PairingStatusKind",
     "PresetAirflowsPayload",
     "RoomOverviewPayload",
+    "RoomSortModeKind",
     "ScheduleCopyTargetPayload",
     "ScheduleModeKind",
     "ScheduleSwitchPointPayload",
@@ -55,6 +60,7 @@ __all__ = [
     "SelfTestStepKey",
     "SelfTestStepVerdict",
     "SelfTestUnitVerdict",
+    "SetIntegrationSettingsResponsePayload",
     "SettingFieldPayload",
     "SettingUnitKind",
     "SwitchSettingFieldPayload",
@@ -81,6 +87,8 @@ __all__ = [
 type AlertSeverity = Literal["error", "warning", "info"]
 type ClimateChartScope = Literal["room", "house"]
 type ConnectionKind = Literal["serial", "rtu_over_tcp", "modbus_tcp"]
+type DinInsulationLevelKind = Literal["high", "low"]
+type FilterCheckModeKind = Literal["off", "half_year", "custom"]
 type FilterEndDiscColorKind = Literal["turquoise", "yellow"]
 type FilterNoteKeyKind = Literal[
     "outdoor_standard",
@@ -111,6 +119,7 @@ type PairingStatusKind = Literal[
     "cancelled",
     "failed",
 ]
+type RoomSortModeKind = Literal["floor_and_name", "name", "slave", "custom"]
 type ScheduleModeKind = Literal[
     "off",
     "low",
@@ -632,6 +641,55 @@ class DeviceConfigHubPayload(TypedDict):
     initializing: bool
     can_manage: bool
     units: list[DeviceConfigHubUnitPayload]
+
+
+class IntegrationSettingsRoomPayload(TypedDict):
+    """Per-room metadata and building-physics settings in configured UI order."""
+
+    key: str
+    name: str
+    slave: int
+    floor_name: str | None
+    has_humidity_sensor: bool
+    volume_m3: float | None
+    surface_temperature_entity: str | None
+
+
+class IntegrationSettingsPayload(TypedDict):
+    """Live integration and dashboard runtime options for the Settings tab."""
+
+    found: bool
+    language: str
+    server_now_utc: str
+    entry_id: str | None
+    can_manage: bool
+    integration_url: str | None
+    show_sidebar_dashboard: bool
+    room_sort_mode: RoomSortModeKind
+    room_order: list[str]
+    living_area_m2: float | None
+    din_insulation_level: DinInsulationLevelKind
+    planner_moisture_protection_m3h: float | None
+    planner_reduced_m3h: float | None
+    planner_nominal_m3h: float | None
+    planner_intensive_m3h: float | None
+    resolved_nominal_m3h: float | None
+    outdoor_temperature_entity: str | None
+    filter_check_mode: FilterCheckModeKind
+    filter_check_days: int
+    filter_heating_season_hint: bool
+    max_requests_per_second: float
+    min_requests_per_second: float
+    max_requests_per_second_limit: float
+    rooms: list[IntegrationSettingsRoomPayload]
+
+
+class SetIntegrationSettingsResponsePayload(TypedDict):
+    """Response returned after updating integration settings via WebSocket."""
+
+    settings: IntegrationSettingsPayload
+    changed: bool
+    dashboard_reload_recommended: bool
 
 
 class FilterHistoryEntryPayload(TypedDict):

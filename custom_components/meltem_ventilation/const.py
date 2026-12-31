@@ -109,6 +109,8 @@ class WriteStatus(StrEnum):
 
 CONF_MAX_REQUESTS_PER_SECOND: Final = "max_requests_per_second"
 CONF_SHOW_SIDEBAR_DASHBOARD: Final = "show_sidebar_dashboard"
+CONF_ROOM_SORT_MODE: Final = "room_sort_mode"
+CONF_ROOM_ORDER: Final = "room_order"
 CONF_PORT: Final = "port"
 CONF_CONNECTION_TYPE: Final = "connection_type"
 CONF_HOST: Final = "host"
@@ -139,6 +141,14 @@ MAX_UNIT_SLAVE: Final = DEFAULT_SCAN_SLAVE_END
 MAX_GATEWAY_UNITS: Final = MAX_UNIT_SLAVE - MIN_UNIT_SLAVE + 1
 DEFAULT_MAX_REQUESTS_PER_SECOND: Final = 4.0
 DEFAULT_SHOW_SIDEBAR_DASHBOARD: Final = True
+type RoomSortMode = Literal["floor_and_name", "name", "slave", "custom"]
+ROOM_SORT_MODES: Final[tuple[RoomSortMode, ...]] = (
+    "floor_and_name",
+    "name",
+    "slave",
+    "custom",
+)
+DEFAULT_ROOM_SORT_MODE: Final[RoomSortMode] = "floor_and_name"
 MIN_MAX_REQUESTS_PER_SECOND: Final = 0.5
 MAX_MAX_REQUESTS_PER_SECOND: Final = 10.0
 

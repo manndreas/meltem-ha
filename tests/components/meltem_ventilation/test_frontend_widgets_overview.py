@@ -1050,12 +1050,12 @@ class TestHouseAndCrossVentilationWidgets:
             states=states,
             transport_diag=transport_diag,
         )
-        living_outdoor = register_unit_entities(
+        register_unit_entities(
             hass,
             entry,
             "slave_2",
             [("sensor", "outdoor_air_temperature")],
-        )["outdoor_air_temperature"].entity_id
+        )
         bedroom_outdoor = register_unit_entities(
             hass,
             entry,
@@ -1078,12 +1078,12 @@ class TestHouseAndCrossVentilationWidgets:
         assert house["outdoor_temperature_entity_id"] == bedroom_outdoor
         assert build_cross_ventilation_response(hass)["outdoor_air_temperature"] == 6.4
 
-        # Offline Room 2 + two finite rooms: keeps first valid entity ID and canonicalizes -0.0.
+        # Offline Room 2 + two finite rooms: keeps first valid entity ID (Bedroom sorts before Living) and canonicalizes -0.0.
         coord.data["slave_2"] = replace(coord.data["slave_2"], outdoor_air_temperature=-0.02)
         coord.data["slave_3"] = replace(coord.data["slave_3"], outdoor_air_temperature=-0.01)
         house_zero = build_house_overview_response(hass, language="en")
         _assert_positive_zero(house_zero["outdoor_air_temperature"])
-        assert house_zero["outdoor_temperature_entity_id"] == living_outdoor
+        assert house_zero["outdoor_temperature_entity_id"] == bedroom_outdoor
 
         # Whitespace-only language override falls back to hass.config.language across all 3 builders.
         hass.config.language = "de"

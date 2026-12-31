@@ -69,6 +69,7 @@ from ._widget_common import (
     CO2_CONTROL_FIELDS,
     EXTERNAL_INPUT_FIELDS,
     HUMIDITY_CONTROL_FIELDS,
+    coordinator_ordered_rooms,
     device_url,
     entry_secret,
     has_actionable_stale_group,
@@ -220,16 +221,16 @@ def _setting_unit_for_write_key(write_key: str) -> str:
 
 
 def _filter_sort_key(
+    order_index: int,
     room_key: str,
     item: FilterMaintenanceItemPayload,
-) -> tuple[int, int, str, str]:
+) -> tuple[int, int, int, str]:
     days = item["days_until_filter_change"]
-    folded_name = item["name"].casefold()
     if item["filter_change_due"] is True or (days is not None and days <= 0):
-        return (0, 0, folded_name, room_key)
+        return (0, 0, order_index, room_key)
     if days is not None:
-        return (1, days, folded_name, room_key)
-    return (2, 0, folded_name, room_key)
+        return (1, days, order_index, room_key)
+    return (2, 0, order_index, room_key)
 
 
 def _coordinator_filter_store(
@@ -426,15 +427,16 @@ def build_filter_maintenance_response(
 
     store = _coordinator_filter_store(coordinator)
     cfg = _coordinator_filter_check_config(coordinator)
+    ordered_rooms = coordinator_ordered_rooms(coordinator)
     entity_index = resolve_entry_entity_index(
-        hass, coordinator.entry_id, (room.key for room in coordinator.rooms)
+        hass, coordinator.entry_id, (room.key for room in ordered_rooms)
     )
     sortable_filters = [
         (
-            _filter_sort_key(room.key, item),
+            _filter_sort_key(order_index, room.key, item),
             item,
         )
-        for room in coordinator.rooms
+        for order_index, room in enumerate(ordered_rooms)
         for item in (
             _build_filter_maintenance_item(
                 coordinator,
@@ -1129,15 +1131,16 @@ def build_system_health_response(
     gw_connected = gateway_connected(transport)
     gw_disconnected = gw_connected is False
     now_monotonic = time.monotonic()
+    ordered_rooms = coordinator_ordered_rooms(coordinator)
     entity_index = resolve_entry_entity_index(
-        hass, coordinator.entry_id, (room.key for room in coordinator.rooms)
+        hass, coordinator.entry_id, (room.key for room in ordered_rooms)
     )
     gw_entities = entity_index.gateway
     last_room_errors = coordinator.last_room_errors
     units: list[SystemHealthUnitPayload] = []
     available_count = 0
 
-    for room in coordinator.rooms:
+    for room in ordered_rooms:
         available = coordinator.last_update_success and coordinator.room_available(room.key)
         if available:
             available_count += 1

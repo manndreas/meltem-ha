@@ -38,6 +38,7 @@
         "cross-ventilation": "Querlüftung",
         "climate": "Klima & WRG",
         "maintenance": "Wartung & System",
+        "settings": "Einstellungen",
         "device-config": "Geräteeinstellungen & Zeitprogramme",
         "room": "Einzelraum-Detailansicht"
       }
@@ -53,6 +54,14 @@
         "off": "Aus (nur Geräte-Countdown)",
         "half_year": "Halbjährlich (182 Tage verbleibend, DIN 1946-6)",
         "custom": "Benutzerdefinierter Schwellenwert"
+      }
+    },
+    "room_sort_mode": {
+      "options": {
+        "floor_and_name": "Etage & Name (Standard)",
+        "name": "Alphabetisch (A–Z)",
+        "slave": "Modbus-Adresse (#2–#16)",
+        "custom": "Benutzerdefiniert (im Dashboard festlegbar)"
       }
     },
     "device_setting_group": {
@@ -352,10 +361,12 @@
         "title": "Dashboard-Einstellungen",
         "description": "Das integrierte Meltem-Lüftungsdashboard in Home Assistant konfigurieren.",
         "data": {
-          "show_sidebar_dashboard": "Meltem-Dashboard in der Seitenleiste anzeigen"
+          "show_sidebar_dashboard": "Meltem-Dashboard in der Seitenleiste anzeigen",
+          "room_sort_mode": "Raumreihenfolge"
         },
         "data_description": {
-          "show_sidebar_dashboard": "Fügt das integrierte Meltem-Lüftungsdashboard automatisch zur Home-Assistant-Seitenleiste hinzu. Änderungen wirken sofort ohne Neustart der Modbus-Verbindung."
+          "show_sidebar_dashboard": "Fügt das integrierte Meltem-Lüftungsdashboard automatisch zur Home-Assistant-Seitenleiste hinzu. Änderungen wirken sofort ohne Neustart der Modbus-Verbindung.",
+          "room_sort_mode": "Legt die einheitliche Reihenfolge der Räume in allen Ansichten und Karten des Meltem-Dashboards fest. Eine benutzerdefinierte Reihenfolge lässt sich direkt im Tab „Einstellungen“ des Dashboards ordnen."
         }
       },
       "edit_request_rate": {
@@ -1197,6 +1208,12 @@
     },
     "incomplete_expected_timestamp": {
       "message": "Für die Prüfung eines Schaltpunkts müssen erwarteter Wochentag, Stunde und Minute gemeinsam angegeben werden."
+    },
+    "invalid_integration_settings": {
+      "message": "Mindestens eine Integrationseinstellung ist ungültig."
+    },
+    "invalid_planner_order": {
+      "message": "Die Planer-Zielvolumenströme müssen aufsteigend sortiert sein (FL ≤ RL ≤ NL ≤ IL)."
     },
     "gateway_not_loaded": {
       "message": "Es wurde kein geladenes Meltem-Gateway gefunden."

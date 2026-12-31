@@ -58,6 +58,7 @@ from .const import (
     PRODUCT_ID_M_WRG,
     PRODUCT_ID_M_WRG_II,
     PRODUCT_METADATA,
+    ROOM_SORT_MODES,
     S_PROFILES,
     product_metadata,
     profile_label,
@@ -100,6 +101,7 @@ __all__ = [
     "PROFILE_MISMATCH_SCHEMA",
     "PROFILE_MISMATCH_SELECTOR",
     "PROFILE_SELECTOR",
+    "ROOM_SORT_MODE_SELECTOR",
     "PortInUseError",
     "async_confirm_profile_mismatch_step",
     "async_discover_units",
@@ -239,6 +241,14 @@ FILTER_CHECK_MODE_SELECTOR: Final = selector.SelectSelector(
     selector.SelectSelectorConfig(
         options=list(FILTER_CHECK_MODES),
         translation_key="filter_check_mode",
+        mode=selector.SelectSelectorMode.DROPDOWN,
+    )
+)
+
+ROOM_SORT_MODE_SELECTOR: Final = selector.SelectSelector(
+    selector.SelectSelectorConfig(
+        options=list(ROOM_SORT_MODES),
+        translation_key="room_sort_mode",
         mode=selector.SelectSelectorMode.DROPDOWN,
     )
 )

@@ -10,6 +10,10 @@ export type ClimateChartScope = "room" | "house";
 
 export type ConnectionKind = "serial" | "rtu_over_tcp" | "modbus_tcp";
 
+export type DinInsulationLevelKind = "high" | "low";
+
+export type FilterCheckModeKind = "off" | "half_year" | "custom";
+
 export type FilterEndDiscColorKind = "turquoise" | "yellow";
 
 export type FilterNoteKeyKind = "outdoor_standard" | "outdoor_carbon" | "extract_standard" | "s_standard_both" | "s_outdoor_allergy" | "s_outdoor_carbon";
@@ -31,6 +35,8 @@ export type PairingModeKind = "p2p" | "broadcast";
 export type PairingSeriesKind = "auto" | "m_wrg_ii" | "m_wrg_s";
 
 export type PairingStatusKind = "idle" | "running" | "verifying" | "awaiting_completion" | "cancelled" | "failed";
+
+export type RoomSortModeKind = "floor_and_name" | "name" | "slave" | "custom";
 
 export type ScheduleModeKind = "off" | "low" | "medium" | "high" | "manual" | "unbalanced" | "humidity_control" | "co2_control" | "automatic";
 
@@ -485,6 +491,49 @@ export interface DeviceConfigHubPayload {
   initializing: boolean;
   can_manage: boolean;
   units: DeviceConfigHubUnitPayload[];
+}
+
+export interface IntegrationSettingsRoomPayload {
+  key: string;
+  name: string;
+  slave: number;
+  floor_name: string | null;
+  has_humidity_sensor: boolean;
+  volume_m3: number | null;
+  surface_temperature_entity: string | null;
+}
+
+export interface IntegrationSettingsPayload {
+  found: boolean;
+  language: string;
+  server_now_utc: string;
+  entry_id: string | null;
+  can_manage: boolean;
+  integration_url: string | null;
+  show_sidebar_dashboard: boolean;
+  room_sort_mode: RoomSortModeKind;
+  room_order: string[];
+  living_area_m2: number | null;
+  din_insulation_level: DinInsulationLevelKind;
+  planner_moisture_protection_m3h: number | null;
+  planner_reduced_m3h: number | null;
+  planner_nominal_m3h: number | null;
+  planner_intensive_m3h: number | null;
+  resolved_nominal_m3h: number | null;
+  outdoor_temperature_entity: string | null;
+  filter_check_mode: FilterCheckModeKind;
+  filter_check_days: number;
+  filter_heating_season_hint: boolean;
+  max_requests_per_second: number;
+  min_requests_per_second: number;
+  max_requests_per_second_limit: number;
+  rooms: IntegrationSettingsRoomPayload[];
+}
+
+export interface SetIntegrationSettingsResponsePayload {
+  settings: IntegrationSettingsPayload;
+  changed: boolean;
+  dashboard_reload_recommended: boolean;
 }
 
 export interface FilterHistoryEntryPayload {

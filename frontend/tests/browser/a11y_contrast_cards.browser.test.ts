@@ -11,6 +11,7 @@ import type { MeltemCrossVentilationCard } from "../../src/cards/cross_vent/cros
 import type { MeltemDeviceConfigHubCard } from "../../src/cards/device_config_hub/device-config-hub-card.ts";
 import type { MeltemFilterMaintenanceCard } from "../../src/cards/filters/filter-maintenance-card.ts";
 import type { MeltemHouseControlCard } from "../../src/cards/house/house-card.ts";
+import type { MeltemIntegrationSettingsCard } from "../../src/cards/integration_settings/integration-settings-card.ts";
 import type { MeltemRoomCard } from "../../src/cards/room/room-card.ts";
 import type { MeltemScheduleCard } from "../../src/cards/schedule/schedule-card.ts";
 import type { MeltemSystemHealthCard } from "../../src/cards/system_health/system-health-card.ts";
@@ -56,6 +57,7 @@ import {
   makeBrowserDeviceConfigHubPayload,
   makeBrowserHass,
   makeBrowserHousePayload,
+  makeBrowserIntegrationSettingsPayload,
   makeBrowserRoomPayload,
   makeBrowserUnitSchedulePayload,
   makeBrowserUnitSettingsPayload,
@@ -1707,6 +1709,71 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
             hub.cardBg,
             `${mode} device_config_hub .dc-align-start`,
             hub.haCard,
+          );
+        },
+      );
+
+      // 7. Integration settings card: header, disclosure titles/subtitles, inputs, selects, switch, and save bar in Light & Dark
+      await withMountedCard<MeltemIntegrationSettingsCard>(
+        {
+          tag: "mv-browser-integration-settings-card",
+          width: 1280,
+          hostWidth: 960,
+          dark,
+          config: { show_header: true },
+          hass: makeBrowserHass(makeBrowserIntegrationSettingsPayload({ language: "en" }), "en"),
+          waitForSelector: ".ig-disclosure-btn",
+        },
+        async (ig) => {
+          const root = requireShadowRoot(ig.card, `${mode} integration_settings`);
+          const expandAll = queryRequired<HTMLButtonElement>(
+            root,
+            ".ig-header-actions .ig-toolbar-btn",
+            `${mode} integration_settings expand all`,
+          );
+          if (expandAll.getAttribute("aria-expanded") !== "true") {
+            expandAll.click();
+            await ig.card.updateComplete;
+          }
+          for (const anim of ig.haCard.getAnimations({ subtree: true })) {
+            anim.finish();
+          }
+          for (const sel of [
+            "h2.mv-card-title",
+            ".ig-header-actions .ig-toolbar-btn",
+            ".ig-disclosure-title",
+            ".ig-disclosure-sub",
+            ".ig-seg-btn",
+            ".ig-select",
+            ".ig-input",
+            ".ig-label",
+          ] as const) {
+            assertTextContrast(
+              queryRequired(root, sel, `${mode} integration_settings`),
+              ig.cardBg,
+              `${mode} integration_settings ${sel}`,
+              ig.haCard,
+            );
+          }
+
+          // Toggle sidebar switch to reveal the Save/Discard bar and verify CTA contrast.
+          const sw = queryRequired<HTMLButtonElement>(
+            root,
+            'button[role="switch"]',
+            `${mode} integration_settings sidebar switch`,
+          );
+          sw.click();
+          await ig.card.updateComplete;
+          const saveBtn = queryRequired<HTMLButtonElement>(
+            root,
+            '.ig-save-bar button[type="submit"]',
+            `${mode} integration_settings save button`,
+          );
+          assertTextContrast(
+            saveBtn,
+            ig.cardBg,
+            `${mode} integration_settings save button`,
+            ig.haCard,
           );
         },
       );

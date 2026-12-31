@@ -30,6 +30,7 @@ import {
   makeBrowserHass,
   makeBrowserHealthPayload,
   makeBrowserHousePayload,
+  makeBrowserIntegrationSettingsPayload,
   makeBrowserMatrixPayload,
   makeBrowserMultiRoomMeta,
   makeBrowserRoomPayload,
@@ -597,6 +598,26 @@ export function buildAllElevenCardSpecs(): readonly CardAuditSpec[] {
       },
       makeHass: () => makeBrowserHass(makeBrowserDeviceConfigHubPayload()),
       waitForSelector: "table.dc-table",
+    },
+    {
+      id: "integration_settings",
+      tag: "mv-browser-integration-settings-card",
+      config: {
+        show_header: true,
+      },
+      makeHass: () => makeBrowserHass(makeBrowserIntegrationSettingsPayload()),
+      waitForSelector: ".ig-disclosure-btn",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "integration_settings");
+        const expandAll = root.querySelector<HTMLButtonElement>(
+          ".ig-header-actions .ig-toolbar-btn",
+        );
+        if (expandAll && expandAll.getAttribute("aria-expanded") !== "true") {
+          expandAll.click();
+          await card.updateComplete;
+        }
+        expect(root.querySelectorAll(".ig-disclosure-body").length).toBe(4);
+      },
     },
   ];
 }

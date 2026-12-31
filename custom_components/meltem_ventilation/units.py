@@ -16,6 +16,7 @@ from homeassistant.config_entries import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import floor_registry as fr
 
 from .coercion import coerce_optional_int, opt_int_or_none, opt_str
 from .const import (
@@ -23,7 +24,10 @@ from .const import (
     CONF_PROFILE,
     CONF_SLAVE,
     CONF_UNIT_KEY,
+    DEFAULT_ROOM_SORT_MODE,
+    ROOM_SORT_MODES,
     SUBENTRY_TYPE_UNIT,
+    RoomSortMode,
 )
 from .environment import room_heat_loss_power, room_heat_recovery_power
 from .identifiers import room_identifier
@@ -40,10 +44,14 @@ __all__ = [
     "coordinator_stopping",
     "device_area_name",
     "device_display_name",
+    "device_floor_info",
     "gateway_aggregate",
     "loaded_coordinator",
+    "parse_room_order",
+    "parse_room_sort_mode",
     "resolve_unit_display_name",
     "room_config",
+    "sort_rooms",
     "unit_data",
     "unit_rooms",
     "unit_subentries",
@@ -191,6 +199,98 @@ def device_area_name(
         return None
     area = ar.async_get(hass).async_get_area(device.area_id)
     return opt_str(area.name) if area is not None else None
+
+
+def device_floor_info(
+    hass: HomeAssistant,
+    device: dr.DeviceEntry | dr.ChildDeviceEntry | None,
+) -> tuple[int | None, str | None]:
+    """Return ``(floor_level, floor_name)`` for ``device``'s assigned HA area, if any."""
+
+    if device is None or not device.area_id:
+        return None, None
+    area = ar.async_get(hass).async_get_area(device.area_id)
+    if area is None or not area.floor_id:
+        return None, None
+    floor = fr.async_get(hass).async_get_floor(area.floor_id)
+    if floor is None:
+        return None, None
+    return floor.level, opt_str(floor.name)
+
+
+def parse_room_sort_mode(raw: object) -> RoomSortMode:
+    """Return a valid room sort mode, defaulting to ``DEFAULT_ROOM_SORT_MODE``."""
+
+    if isinstance(raw, str):
+        for mode in ROOM_SORT_MODES:
+            if raw == mode:
+                return mode
+    return DEFAULT_ROOM_SORT_MODE
+
+
+def parse_room_order(raw: object) -> tuple[str, ...]:
+    """Return deduplicated non-empty room keys from a raw custom-order sequence."""
+
+    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes, bytearray)):
+        return ()
+    cleaned = [key for item in raw if (key := opt_str(item)) is not None]
+    return tuple(dict.fromkeys(cleaned))
+
+
+def sort_rooms(
+    hass: HomeAssistant,
+    entry_id: str,
+    rooms: Sequence[RoomConfig],
+    *,
+    sort_mode: RoomSortMode | str | None = None,
+    custom_order: Sequence[str] | None = None,
+) -> list[RoomConfig]:
+    """Return ``rooms`` sorted in deterministic UI display order."""
+
+    if not rooms:
+        return []
+    mode = parse_room_sort_mode(sort_mode)
+    if mode == "slave":
+        return sorted(rooms, key=lambda room: (room.slave, room.key))
+
+    display_names = {
+        room.key: resolve_unit_display_name(hass, entry_id, rooms, room).casefold()
+        for room in rooms
+    }
+    if mode == "name":
+        return sorted(rooms, key=lambda room: (display_names[room.key], room.slave, room.key))
+
+    dev_reg = dr.async_get(hass)
+
+    def _floor_sort_key(room: RoomConfig) -> tuple[int, int, str, str, int, str]:
+        device = dev_reg.async_get_device_by_identifier(room_identifier(room.key), entry_id)
+        level, floor_name = device_floor_info(hass, device)
+        if level is not None:
+            return (
+                0,
+                level,
+                (floor_name or "").casefold(),
+                display_names[room.key],
+                room.slave,
+                room.key,
+            )
+        if floor_name is not None:
+            return (1, 0, floor_name.casefold(), display_names[room.key], room.slave, room.key)
+        return (2, 0, "", display_names[room.key], room.slave, room.key)
+
+    if mode == "floor_and_name":
+        return sorted(rooms, key=_floor_sort_key)
+
+    order_index = {key: idx for idx, key in enumerate(parse_room_order(custom_order))}
+
+    def _custom_sort_key(
+        room: RoomConfig,
+    ) -> tuple[int, int, tuple[int, int, str, str, int, str]]:
+        if (idx := order_index.get(room.key)) is not None:
+            return (0, idx, (0, 0, "", "", 0, ""))
+        return (1, 0, _floor_sort_key(room))
+
+    return sorted(rooms, key=_custom_sort_key)
 
 
 def resolve_unit_display_name(

@@ -450,9 +450,11 @@ class TestDeviceConfigAndScheduleWidgets:
         sched = build_unit_schedule_response(hass, unit="slave_2", language="en", is_admin=True)
         assert sched["time_program_active"] is True
         hub = build_device_config_hub_response(hass, language="en", is_admin=True)
-        assert hub["units"][0]["time_program_active"] is True
-        assert hub["units"][0]["entity_id"] == "fan.living"
-        assert hub["units"][1]["entity_id"] == "fan.bath"
+        hub_by_key = {u["key"]: u for u in hub["units"]}
+        assert hub_by_key["slave_2"]["time_program_active"] is True
+        assert hub_by_key["slave_2"]["entity_id"] == "fan.living"
+        assert hub_by_key["slave_3"]["entity_id"] == "fan.bath"
+        assert [u["key"] for u in hub["units"]] == ["slave_3", "slave_2"]
 
         # RoomOverviewPayload exposes preset values without tags_synced_at (Blake2b hygiene).
         room_payload = build_room_overview_response(hass, unit="slave_2", language="en")

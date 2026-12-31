@@ -116,7 +116,6 @@
           dict({
             'cards': list([
               dict({
-                'device_config_path': 'device-config',
                 'grid_options': dict({
                   'columns': 'full',
                   'rows': 'auto',
@@ -155,11 +154,24 @@
         'type': 'sections',
       }),
       dict({
-        'back_path': 'maintenance',
-        'icon': 'mdi:tune-variant',
+        'icon': 'mdi:cog-outline',
         'max_columns': 2,
-        'path': 'device-config',
+        'path': 'settings',
         'sections': list([
+          dict({
+            'cards': list([
+              dict({
+                'grid_options': dict({
+                  'columns': 'full',
+                  'rows': 'auto',
+                }),
+                'show_header': True,
+                'type': 'custom:meltem-integration-settings-card',
+              }),
+            ]),
+            'column_span': 2,
+            'type': 'grid',
+          }),
           dict({
             'cards': list([
               dict({
@@ -205,8 +217,8 @@
             'type': 'grid',
           }),
         ]),
-        'subview': True,
-        'title': 'Device settings & schedules',
+        'show_icon_and_title': True,
+        'title': 'Settings',
         'type': 'sections',
       }),
     ]),
@@ -634,6 +646,7 @@
       }),
     }),
     'entry': dict({
+      'custom_room_order_count': 0,
       'data': dict({
         'port': '**REDACTED**',
       }),
@@ -641,6 +654,7 @@
       'minor_version': 2,
       'options': dict({
       }),
+      'room_sort_mode': 'floor_and_name',
       'state': 'ConfigEntryState.LOADED',
       'title': 'Meltem Gateway M-WRG-GW',
       'units': list([
