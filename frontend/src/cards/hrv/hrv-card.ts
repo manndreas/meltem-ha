@@ -826,6 +826,207 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
     `;
   }
 
+  private _renderAlerts(opts: {
+    showOfflineAlert: boolean;
+    showFrostAlert: boolean;
+    gatewayOffline: boolean;
+    unitInitializing: boolean;
+    common: CommonLabels;
+    labels: HrvLabels;
+  }): TemplateResult {
+    const { showOfflineAlert, showFrostAlert, gatewayOffline, unitInitializing, common, labels } =
+      opts;
+    const hasAlerts = showOfflineAlert || showFrostAlert;
+
+    return html`
+      <div
+        class="mv-alert-stack${hasAlerts ? "" : " is-empty"}"
+        role="status"
+        aria-live="polite"
+      >
+        ${
+          showOfflineAlert
+            ? renderAlertRow({
+                severity: unitInitializing ? "info" : "error",
+                icon: unitInitializing ? "mdi:progress-clock" : "mdi:lan-disconnect",
+                title: gatewayOffline
+                  ? common.gateway_offline
+                  : unitInitializing
+                    ? common.initializing
+                    : common.unavailable,
+                detail: gatewayOffline
+                  ? labels.status_gateway_offline
+                  : unitInitializing
+                    ? common.initializing_detail
+                    : labels.status_unavailable,
+              })
+            : nothing
+        }
+        ${
+          showFrostAlert
+            ? renderAlertRow({
+                severity: "warning",
+                icon: "mdi:snowflake-alert",
+                title: labels.frost_active,
+              })
+            : nothing
+        }
+      </div>
+    `;
+  }
+
+  private _renderSchematic(opts: {
+    data: Readonly<RoomOverviewPayload>;
+    entities: Readonly<Record<string, string>>;
+    supply: number | null;
+    extract: number | null;
+    showNodeFlow: boolean;
+    supplyRate: number;
+    extractRate: number;
+    effectiveAvailable: boolean;
+    gatewayOffline: boolean;
+    unitInitializing: boolean;
+    lang: string;
+    tempUnit: string;
+    common: CommonLabels;
+    labels: HrvLabels;
+  }): TemplateResult {
+    const {
+      data,
+      entities,
+      supply,
+      extract,
+      showNodeFlow,
+      supplyRate,
+      extractRate,
+      effectiveAvailable,
+      gatewayOffline,
+      unitInitializing,
+      lang,
+      tempUnit,
+      common,
+      labels,
+    } = opts;
+    const supplyIdle = supplyRate <= 0;
+    const extractIdle = extractRate <= 0;
+    const gradSupplyId = `mv-hrv-sup-${this._svgUid}`;
+    const gradExtractId = `mv-hrv-ext-${this._svgUid}`;
+    const eff =
+      effectiveAvailable &&
+      typeof data.heat_recovery_efficiency === "number" &&
+      Number.isFinite(data.heat_recovery_efficiency)
+        ? data.heat_recovery_efficiency
+        : null;
+    const hrvVal = eff !== null ? formatPercent(eff, 0, lang) : "—";
+    const coreSub =
+      eff === null ? hrvCoreSubLabel(data.heat_recovery_status, labels, effectiveAvailable) : "";
+    const isGoodHrv = eff !== null && Math.round(eff) >= 70;
+    const hrvTip =
+      eff === null
+        ? hrvExplanationText(
+            data.heat_recovery_status,
+            labels,
+            common,
+            effectiveAvailable,
+            gatewayOffline,
+            unitInitializing,
+          )
+        : "";
+    const ariaSchematic = buildSchematicAriaLabel(data, labels, lang, tempUnit);
+
+    return html`
+      <div class="mv-hrv-schematic" role="group" aria-label=${common.heat_recovery}>
+        <span class="mv-hrv-side-label mv-hrv-side-outside" aria-hidden="true">
+          <ha-icon icon="mdi:tree-outline" aria-hidden="true"></ha-icon>
+          <span>${labels.side_outside}</span>
+        </span>
+        <span class="mv-hrv-side-label mv-hrv-side-room" aria-hidden="true">
+          <ha-icon icon="mdi:home-outline" aria-hidden="true"></ha-icon>
+          <span>${common.room}</span>
+        </span>
+
+        ${this._renderStreamNode({
+          areaClass: "mv-hrv-node-outdoor",
+          icon: "mdi:weather-windy",
+          label: common.outdoor_air,
+          temp: data.outdoor_air_temperature,
+          flow: supply,
+          showFlow: showNodeFlow,
+          idle: supplyIdle,
+          entityId: entities.outdoor_air_temperature,
+          lang,
+          m3hUnit: common.m3h_unit,
+          tempUnit,
+        })}
+
+        ${this._renderStreamNode({
+          areaClass: "mv-hrv-node-extract",
+          icon: "mdi:home-thermometer-outline",
+          label: common.extract,
+          temp: data.extract_air_temperature,
+          humidity: data.humidity_extract_air,
+          flow: extract,
+          showFlow: showNodeFlow,
+          idle: extractIdle,
+          entityId: entities.extract_air_temperature,
+          lang,
+          m3hUnit: common.m3h_unit,
+          tempUnit,
+        })}
+
+        <div class="mv-hrv-core">
+          ${this._renderExchangerSvg({
+            narrow: this._isNarrow,
+            paused: this._animVis.paused,
+            ariaSchematic,
+            gradSupplyId,
+            gradExtractId,
+            supplyRate,
+            extractRate,
+          })}
+
+          ${this._renderCoreBadge({
+            hrvEntity: entities.heat_recovery_efficiency,
+            isGoodHrv,
+            hrvTip,
+            hrvVal,
+            coreSub,
+            hrvLabel: common.hrv,
+          })}
+        </div>
+
+        ${this._renderStreamNode({
+          areaClass: "mv-hrv-node-exhaust",
+          icon: "mdi:arrow-left-circle-outline",
+          label: common.exhaust,
+          temp: data.exhaust_temperature,
+          flow: extract,
+          showFlow: showNodeFlow,
+          idle: extractIdle,
+          entityId: entities.exhaust_temperature,
+          lang,
+          m3hUnit: common.m3h_unit,
+          tempUnit,
+        })}
+
+        ${this._renderStreamNode({
+          areaClass: "mv-hrv-node-supply",
+          icon: "mdi:fan",
+          label: common.supply,
+          temp: data.supply_air_temperature,
+          humidity: data.humidity_supply_air,
+          flow: supply,
+          showFlow: showNodeFlow,
+          idle: supplyIdle,
+          entityId: entities.supply_air_temperature,
+          lang,
+          m3hUnit: common.m3h_unit,
+          tempUnit,
+        })}
+      </div>
+    `;
+  }
+
   protected override render(): TemplateResult {
     const lang = this._lang();
     const common = resolveCardLabels(COMMON_UI_I18N, lang);
@@ -874,41 +1075,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
       gatewayOffline,
       flowInitializing,
     );
-    const showNodeFlow = flowMode !== "balanced";
-    const supplyRate = flowPlaybackRate(supply, data.max_airflow);
-    const extractRate = flowPlaybackRate(extract, data.max_airflow);
-    const supplyIdle = supplyRate <= 0;
-    const extractIdle = extractRate <= 0;
-
-    const gradSupplyId = `mv-hrv-sup-${this._svgUid}`;
-    const gradExtractId = `mv-hrv-ext-${this._svgUid}`;
-    const eff =
-      effectiveAvailable &&
-      typeof data.heat_recovery_efficiency === "number" &&
-      Number.isFinite(data.heat_recovery_efficiency)
-        ? data.heat_recovery_efficiency
-        : null;
-    const hrvVal = eff !== null ? formatPercent(eff, 0, lang) : "—";
-    const coreSub =
-      eff === null ? hrvCoreSubLabel(data.heat_recovery_status, labels, effectiveAvailable) : "";
-    const isGoodHrv = eff !== null && Math.round(eff) >= 70;
-    const hrvTip =
-      eff === null
-        ? hrvExplanationText(
-            data.heat_recovery_status,
-            labels,
-            common,
-            effectiveAvailable,
-            gatewayOffline,
-            unitInitializing,
-          )
-        : "";
     const tempUnit = this._resolveTempUnit(entities);
-    const ariaSchematic = buildSchematicAriaLabel(data, labels, lang, tempUnit);
-
-    const showOfflineAlert = !effectiveAvailable && !showHeader;
-    const showFrostAlert = effectiveAvailable && data.frost_protection_active === true;
-    const hasAlerts = showOfflineAlert || showFrostAlert;
 
     return html`
       <ha-card>
@@ -928,130 +1095,32 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
         <div class="mv-stack">
           ${renderPostLoadErrorBanner(this._widget.error, common.retry, this._widget.retry)}
 
-          <div
-            class="mv-alert-stack${hasAlerts ? "" : " is-empty"}"
-            role="status"
-            aria-live="polite"
-          >
-            ${
-              showOfflineAlert
-                ? renderAlertRow({
-                    severity: unitInitializing ? "info" : "error",
-                    icon: unitInitializing ? "mdi:progress-clock" : "mdi:lan-disconnect",
-                    title: gatewayOffline
-                      ? common.gateway_offline
-                      : unitInitializing
-                        ? common.initializing
-                        : common.unavailable,
-                    detail: gatewayOffline
-                      ? labels.status_gateway_offline
-                      : unitInitializing
-                        ? common.initializing_detail
-                        : labels.status_unavailable,
-                  })
-                : nothing
-            }
-            ${
-              showFrostAlert
-                ? renderAlertRow({
-                    severity: "warning",
-                    icon: "mdi:snowflake-alert",
-                    title: labels.frost_active,
-                  })
-                : nothing
-            }
-          </div>
+          ${this._renderAlerts({
+            showOfflineAlert: !effectiveAvailable && !showHeader,
+            showFrostAlert: effectiveAvailable && data.frost_protection_active === true,
+            gatewayOffline,
+            unitInitializing,
+            common,
+            labels,
+          })}
 
           <div class="mv-hrv-body">
-            <div class="mv-hrv-schematic" role="group" aria-label=${common.heat_recovery}>
-              <span class="mv-hrv-side-label mv-hrv-side-outside" aria-hidden="true">
-                <ha-icon icon="mdi:tree-outline" aria-hidden="true"></ha-icon>
-                <span>${labels.side_outside}</span>
-              </span>
-              <span class="mv-hrv-side-label mv-hrv-side-room" aria-hidden="true">
-                <ha-icon icon="mdi:home-outline" aria-hidden="true"></ha-icon>
-                <span>${common.room}</span>
-              </span>
-
-              ${this._renderStreamNode({
-                areaClass: "mv-hrv-node-outdoor",
-                icon: "mdi:weather-windy",
-                label: common.outdoor_air,
-                temp: data.outdoor_air_temperature,
-                flow: supply,
-                showFlow: showNodeFlow,
-                idle: supplyIdle,
-                entityId: entities.outdoor_air_temperature,
-                lang,
-                m3hUnit: common.m3h_unit,
-                tempUnit,
-              })}
-
-              ${this._renderStreamNode({
-                areaClass: "mv-hrv-node-extract",
-                icon: "mdi:home-thermometer-outline",
-                label: common.extract,
-                temp: data.extract_air_temperature,
-                humidity: data.humidity_extract_air,
-                flow: extract,
-                showFlow: showNodeFlow,
-                idle: extractIdle,
-                entityId: entities.extract_air_temperature,
-                lang,
-                m3hUnit: common.m3h_unit,
-                tempUnit,
-              })}
-
-              <div class="mv-hrv-core">
-                ${this._renderExchangerSvg({
-                  narrow: this._isNarrow,
-                  paused: this._animVis.paused,
-                  ariaSchematic,
-                  gradSupplyId,
-                  gradExtractId,
-                  supplyRate,
-                  extractRate,
-                })}
-
-                ${this._renderCoreBadge({
-                  hrvEntity: entities.heat_recovery_efficiency,
-                  isGoodHrv,
-                  hrvTip,
-                  hrvVal,
-                  coreSub,
-                  hrvLabel: common.hrv,
-                })}
-              </div>
-
-              ${this._renderStreamNode({
-                areaClass: "mv-hrv-node-exhaust",
-                icon: "mdi:arrow-left-circle-outline",
-                label: common.exhaust,
-                temp: data.exhaust_temperature,
-                flow: extract,
-                showFlow: showNodeFlow,
-                idle: extractIdle,
-                entityId: entities.exhaust_temperature,
-                lang,
-                m3hUnit: common.m3h_unit,
-                tempUnit,
-              })}
-
-              ${this._renderStreamNode({
-                areaClass: "mv-hrv-node-supply",
-                icon: "mdi:fan",
-                label: common.supply,
-                temp: data.supply_air_temperature,
-                humidity: data.humidity_supply_air,
-                flow: supply,
-                showFlow: showNodeFlow,
-                idle: supplyIdle,
-                entityId: entities.supply_air_temperature,
-                lang,
-                m3hUnit: common.m3h_unit,
-                tempUnit,
-              })}
-            </div>
+            ${this._renderSchematic({
+              data,
+              entities,
+              supply,
+              extract,
+              showNodeFlow: flowMode !== "balanced",
+              supplyRate: flowPlaybackRate(supply, data.max_airflow),
+              extractRate: flowPlaybackRate(extract, data.max_airflow),
+              effectiveAvailable,
+              gatewayOffline,
+              unitInitializing,
+              lang,
+              tempUnit,
+              common,
+              labels,
+            })}
 
             ${this._renderKpis(data, entities, tempUnit, lang, common, labels)}
           </div>

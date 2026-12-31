@@ -415,4 +415,59 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     const keyAfter = (card as unknown as { _watchKey(): string })._watchKey();
     expect(keyBefore).not.toBe(keyAfter);
   });
+
+  it("handles zero-stage planner concept, house ACH without volume tooltip, and room ACH without house ACH", async () => {
+    const { hass, push } = makeSubHass(
+      makeHousePayload({
+        units: [makeHouseUnit({ key: "slave_2", name: "Living", air_change_rate: null })],
+        ventilation_concept: makeVentilationConcept({
+          source: "planner",
+          living_area_m2: null,
+          moisture_protection_m3h: null,
+          reduced_m3h: null,
+          nominal_m3h: null,
+          intensive_m3h: null,
+          current_airflow_m3h: null,
+          moisture_protection_coverage_pct: null,
+          nominal_coverage_pct: null,
+          level_reached: null,
+          entity_id: null,
+          house_air_change_rate: 0.42,
+          total_room_volume_m3: 280,
+        }),
+      }),
+    );
+    const card = mountHouse({ show_header: true }, hass);
+    await vi.waitFor(() => {
+      expect(queryEl(card, ".hc-din-disclosure")).not.toBeNull();
+    });
+
+    expect(queryEl(card, ".hc-din-progress-block")).toBeNull();
+    expect(queryEl(card, ".hc-din-stages")).toBeNull();
+    expect(queryEl(card, ".hc-din-ach-chips")).toBeNull();
+    expect(requireEl(card, ".hc-din-house-ach-text").textContent).toContain("0.42");
+    expect(queryEl(card, ".hc-din-house-ach mv-tooltip")).toBeNull();
+
+    // Room ACH present while house ACH is null, with non-navigable static chip (no entityId).
+    push(
+      makeHousePayload({
+        units: [
+          makeHouseUnit({
+            key: "slave_2",
+            name: "Living",
+            air_change_rate: 0.5,
+            air_change_rate_entity_id: null,
+            navigation_path: undefined,
+          }),
+        ],
+        ventilation_concept: makeVentilationConcept({
+          house_air_change_rate: null,
+          total_room_volume_m3: null,
+        }),
+      }),
+    );
+    await card.updateComplete;
+    expect(queryEl(card, ".hc-din-house-ach")).toBeNull();
+    expect(requireEl(card, ".hc-din-ach-chip.is-static").textContent).toContain("Living");
+  });
 });

@@ -495,4 +495,179 @@ describe("<meltem-house-control-card> outages, lifecycle & data refresh", () => 
       expect(callWS.mock.calls.length).toBeGreaterThan(callsBeforePartial);
     });
   });
+
+  it("handles outside pointer clicks, ArrowUp menu trigger navigation, storage filtering, and custom slider cancel", async () => {
+    seedCrossVentFavorites("entry_1", [
+      {
+        id: "fav_nav",
+        name: "Evening Flush",
+        supply_units: ["slave_2"],
+        extract_units: ["slave_4"],
+        airflow: 35,
+        balance_airflow: true,
+      },
+    ]);
+    const { hass } = makeSubHass(makeHousePayload({ entry_id: "entry_1" }));
+    const card = mountHouse(
+      { show_header: true, cross_ventilation_path: "cross-ventilation" },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(queryEl(card, ".mv-preset-menu-trigger")).not.toBeNull();
+    });
+
+    // Storage event for unrelated key is ignored; null key triggers sync.
+    window.dispatchEvent(new StorageEvent("storage", { key: "unrelated_key" }));
+    await card.updateComplete;
+    expect(queryEl(card, ".mv-preset-cv")).not.toBeNull();
+
+    // ArrowUp on preset trigger opens preset menu and focuses last item; pointerdown outside closes it.
+    const presetTrigger = requireButton(card, ".mv-preset-menu-trigger");
+    presetTrigger.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }),
+    );
+    await card.updateComplete;
+    expect(presetTrigger.getAttribute("aria-expanded")).toBe("true");
+    document.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(presetTrigger.getAttribute("aria-expanded")).toBe("false");
+
+    // ArrowUp on CV trigger opens CV menu; Escape closes it; pointerdown inside anchor keeps it open.
+    const cvTrigger = requireButton(card, ".mv-preset-cv");
+    cvTrigger.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }),
+    );
+    await card.updateComplete;
+    expect(cvTrigger.getAttribute("aria-expanded")).toBe("true");
+    cvTrigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(cvTrigger.getAttribute("aria-expanded")).toBe("true");
+    document.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(cvTrigger.getAttribute("aria-expanded")).toBe("false");
+
+    // Custom drawer slider preview + cancel restores committed display value cleanly.
+    requireButton(card, ".mv-preset-custom").click();
+    await card.updateComplete;
+    const supplySlider = requireEl(card, 'mv-airflow-slider[data-stream="supply"]');
+    supplySlider.dispatchEvent(
+      new CustomEvent("airflow-preview", { detail: { value: 75 }, bubbles: true, composed: true }),
+    );
+    await card.updateComplete;
+    expect(requireEl(card, ".mv-custom-headline").textContent).toContain("75");
+    supplySlider.dispatchEvent(
+      new CustomEvent("airflow-cancel", { bubbles: true, composed: true }),
+    );
+    await card.updateComplete;
+    expect(requireEl(card, ".mv-custom-headline").textContent).not.toContain("75");
+
+    // Non-finite slider preview/commit values are ignored, and toggling custom button again closes drawer.
+    supplySlider.dispatchEvent(
+      new CustomEvent("airflow-preview", {
+        detail: { value: Number.NaN },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+    supplySlider.dispatchEvent(
+      new CustomEvent("airflow-commit", {
+        detail: { value: Number.NaN },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+    requireButton(card, ".mv-preset-custom").click();
+    await card.updateComplete;
+    expect(queryEl(card, "#mv-house-custom-panel")).toBeNull();
+
+    // Non-arrow / modified keys on menu trigger are ignored; Escape closes open CV menu.
+    presetTrigger.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    presetTrigger.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", ctrlKey: true, bubbles: true }),
+    );
+    expect(presetTrigger.getAttribute("aria-expanded")).toBe("false");
+
+    cvTrigger.click();
+    await card.updateComplete;
+    expect(cvTrigger.getAttribute("aria-expanded")).toBe("true");
+    cvTrigger.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
+    requireEl(card, ".mv-house-body").dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    await card.updateComplete;
+    expect(cvTrigger.getAttribute("aria-expanded")).toBe("false");
+
+    // StorageEvent before payload loads and foreign storageArea are ignored; storage errors return null safely.
+    const uninitCard = mountHouse({ show_header: true }, makeMockHass());
+    window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    uninitCard.remove();
+
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: null, storageArea: window.sessionStorage }),
+    );
+    const storageSpy = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+      throw new Error("storage blocked");
+    });
+    try {
+      window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    } finally {
+      storageSpy.mockRestore();
+    }
+
+    // Busy guards prevent drawer toggles and forbid-all-zero airflow calls cleanly.
+    const deferred = createDeferred<void>();
+    const busyCard = mountHouse(
+      { show_header: true, cross_ventilation_path: "cross-ventilation" },
+      makeSubHass(makeRichHousePayload(), {
+        callService: mockCallService(() => deferred.promise),
+      }).hass,
+    );
+    await vi.waitFor(() => {
+      expect(queryEl(busyCard, '[data-action="return-balanced"]')).not.toBeNull();
+    });
+    const priv = busyCard as unknown as {
+      _togglePresetMenu(): void;
+      _toggleCvMenu(): void;
+      _toggleCustomSlider(d: unknown): void;
+      _toggleConfirmAllOff(): void;
+      _toggleCustomCoupled(cap: number): void;
+      _cancelCustomPanel(): void;
+      _onIntensiveClick(d: unknown, h: unknown): void;
+      _applyHouseAirflow(
+        d: unknown,
+        s: number,
+        e: number,
+        t: { full: string; partial: string },
+        o?: { forbidAllZero?: boolean },
+      ): Promise<boolean>;
+    };
+    const richPayload = makeRichHousePayload();
+    expect(
+      await priv._applyHouseAirflow(
+        richPayload,
+        0,
+        0,
+        { full: "", partial: "" },
+        { forbidAllZero: true },
+      ),
+    ).toBe(false);
+    requireButton(busyCard, '[data-action="return-balanced"]').click();
+    await busyCard.updateComplete;
+    priv._togglePresetMenu();
+    priv._toggleCvMenu();
+    priv._toggleCustomSlider(richPayload);
+    priv._toggleConfirmAllOff();
+    priv._toggleCustomCoupled(100);
+    priv._cancelCustomPanel();
+    priv._onIntensiveClick(richPayload, {});
+    expect(await priv._applyHouseAirflow(richPayload, 40, 40, { full: "", partial: "" })).toBe(
+      false,
+    );
+    deferred.resolve();
+    await settle(busyCard);
+  });
 });

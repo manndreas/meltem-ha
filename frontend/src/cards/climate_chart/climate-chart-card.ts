@@ -989,90 +989,123 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     `;
   }
 
-  override render(): TemplateResult {
-    void this._liveTick;
-    const meta = this._widget.data;
-    const loading = this._widget.loading;
-    const err = this._widget.error;
-    const text = createChartTextHelper(this._lang());
-    const states = this._widget.hass?.states;
-    const fallbackTempUnit = this._widget.hass?.config?.unit_system?.temperature;
-
-    if (loading && !meta) {
-      return this._renderLoadingSkeleton(text);
-    }
-
-    if (err && !meta) {
-      return html`
-        <ha-card class="is-chrome-state">
-          ${renderErrorBox(err, text.common("retry"), () => this._onMetaRetryClick())}
-        </ha-card>
-      `;
-    }
-
-    if (!meta?.found) {
-      const recoveryMeta =
-        meta && this._config.show_unit_selector === true && meta.available_units.length >= 2
-          ? meta
-          : null;
-      return html`
-        <ha-card class="is-chrome-state">
+  private _renderNotFoundState(
+    meta: ClimateHistoryMetaPayload | null,
+    err: string | null,
+    text: ChartTextHelper,
+  ): TemplateResult {
+    const recoveryMeta =
+      meta && this._config.show_unit_selector === true && meta.available_units.length >= 2
+        ? meta
+        : null;
+    return html`
+      <ha-card class="is-chrome-state">
+        ${
+          recoveryMeta
+            ? renderChartHeader({
+                meta: recoveryMeta,
+                config: this._config,
+                selectedTarget: this._selectedTarget,
+                isWideHeader: this._isWideHeader,
+                text,
+                onSelectTarget: (val) => this._selectTarget(val),
+              })
+            : nothing
+        }
+        <div class="mv-stack">
           ${
-            recoveryMeta
-              ? renderChartHeader({
-                  meta: recoveryMeta,
-                  config: this._config,
-                  selectedTarget: this._selectedTarget,
-                  isWideHeader: this._isWideHeader,
-                  text,
-                  onSelectTarget: (val) => this._selectTarget(val),
-                })
+            recoveryMeta && this._config.show_header === false
+              ? this._renderRecoveryToolbar(recoveryMeta, text)
               : nothing
           }
-          <div class="mv-stack">
-            ${
-              recoveryMeta && this._config.show_header === false
-                ? this._renderRecoveryToolbar(recoveryMeta, text)
-                : nothing
-            }
-            ${renderPostLoadErrorBanner(err, text.common("retry"), () => this._onMetaRetryClick())}
-            ${renderEmptyState(text.common("unit_not_found"), "mdi:chart-areaspline")}
-          </div>
-        </ha-card>
-      `;
-    }
+          ${renderPostLoadErrorBanner(err, text.common("retry"), () => this._onMetaRetryClick())}
+          ${renderEmptyState(text.common("unit_not_found"), "mdi:chart-areaspline")}
+        </div>
+      </ha-card>
+    `;
+  }
 
-    const availMetrics = availableMetricsForMeta(meta);
-    const headerTpl = renderChartHeader({
+  private _renderNoMetricsState(opts: {
+    readonly meta: ClimateHistoryMetaPayload;
+    readonly err: string | null;
+    readonly headerTpl: TemplateResult | typeof nothing;
+    readonly showToolbarSelector: boolean;
+    readonly text: ChartTextHelper;
+  }): TemplateResult {
+    const { meta, err, headerTpl, showToolbarSelector, text } = opts;
+    return html`
+      <ha-card class="is-chrome-state">
+        ${headerTpl}
+        <div class="mv-stack">
+          ${showToolbarSelector ? this._renderRecoveryToolbar(meta, text) : nothing}
+          ${renderPostLoadErrorBanner(err, text.common("retry"), () => this._onMetaRetryClick())}
+          ${renderEmptyState(text.t("no_metrics"), "mdi:chart-line-variant")}
+        </div>
+      </ha-card>
+    `;
+  }
+
+  private _renderOfflineAlert(
+    meta: ClimateHistoryMetaPayload,
+    text: ChartTextHelper,
+  ): TemplateResult {
+    const gatewayOffline = meta.gateway_connected === false;
+    const effectiveAvailable = meta.available && !gatewayOffline;
+    const isInitializing = !meta.available && meta.initializing === true && !gatewayOffline;
+    const showOfflineAlert = !effectiveAvailable && this._config.show_header === false;
+
+    return html`
+      <div
+        class="mv-alert-stack ${showOfflineAlert ? "" : "is-empty"}"
+        role="status"
+        aria-live="polite"
+      >
+        ${
+          showOfflineAlert
+            ? renderAlertRow({
+                severity: isInitializing ? "info" : "warning",
+                icon: isInitializing ? "mdi:progress-clock" : "mdi:lan-disconnect",
+                title: text.t(
+                  gatewayOffline
+                    ? "alert_gateway_offline"
+                    : isInitializing
+                      ? "alert_initializing"
+                      : meta.scope === "house"
+                        ? "alert_house_unavailable"
+                        : "alert_unit_unavailable",
+                ),
+              })
+            : nothing
+        }
+      </div>
+    `;
+  }
+
+  private _renderChartPanel(opts: {
+    readonly meta: ClimateHistoryMetaPayload;
+    readonly states: HassEntities | undefined;
+    readonly fallbackTempUnit: string | undefined;
+    readonly availMetrics: readonly MeltemChartMetric[];
+    readonly selectedMetric: MeltemChartMetric;
+    readonly effHumMode: HumidityChartMode;
+    readonly effTempMode: HouseTempMode;
+    readonly showToolbarSelector: boolean;
+    readonly err: string | null;
+    readonly text: ChartTextHelper;
+  }): TemplateResult {
+    const {
       meta,
-      config: this._config,
-      selectedTarget: this._selectedTarget,
-      isWideHeader: this._isWideHeader,
+      states,
+      fallbackTempUnit,
+      availMetrics,
+      selectedMetric,
+      effHumMode,
+      effTempMode,
+      showToolbarSelector,
+      err,
       text,
-      onSelectTarget: (val) => this._selectTarget(val),
-    });
-    const showToolbarSelector =
-      this._config.show_header === false &&
-      this._config.show_unit_selector === true &&
-      meta.available_units.length >= 2;
-
-    if (availMetrics.length === 0) {
-      return html`
-        <ha-card class="is-chrome-state">
-          ${headerTpl}
-          <div class="mv-stack">
-            ${showToolbarSelector ? this._renderRecoveryToolbar(meta, text) : nothing}
-            ${renderPostLoadErrorBanner(err, text.common("retry"), () => this._onMetaRetryClick())}
-            ${renderEmptyState(text.t("no_metrics"), "mdi:chart-line-variant")}
-          </div>
-        </ha-card>
-      `;
-    }
-
-    const selectedMetric = availMetrics.includes(this._metric) ? this._metric : availMetrics[0];
+    } = opts;
     const currentTargetKey = `${meta.scope}|${meta.unit_key ?? ""}`;
-    const effHumMode = this._effectiveHumidityMode(meta);
-    const effTempMode = this._effectiveHouseTempMode(meta);
     const hasStaleSeriesData =
       this._series.seriesTargetKey === currentTargetKey &&
       Object.values(this._series.seriesMap).some((pts) => pts.length > 0);
@@ -1129,7 +1162,7 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     const isStale = (this._series.loadingSeries || isSwitching) && !seriesMatches;
     const hasTabs = availMetrics.length > 1;
 
-    const panelContent = html`
+    return html`
       ${this._renderToolbar({
         meta,
         states,
@@ -1175,41 +1208,80 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
         },
       })}
     `;
+  }
 
-    const gatewayOffline = meta.gateway_connected === false;
-    const effectiveAvailable = meta.available && !gatewayOffline;
-    const isInitializing = !meta.available && meta.initializing === true && !gatewayOffline;
-    const showOfflineAlert = !effectiveAvailable && this._config.show_header === false;
+  override render(): TemplateResult {
+    void this._liveTick;
+    const meta = this._widget.data;
+    const loading = this._widget.loading;
+    const err = this._widget.error;
+    const text = createChartTextHelper(this._lang());
+    const states = this._widget.hass?.states;
+    const fallbackTempUnit = this._widget.hass?.config?.unit_system?.temperature;
+
+    if (loading && !meta) {
+      return this._renderLoadingSkeleton(text);
+    }
+
+    if (err && !meta) {
+      return html`
+        <ha-card class="is-chrome-state">
+          ${renderErrorBox(err, text.common("retry"), () => this._onMetaRetryClick())}
+        </ha-card>
+      `;
+    }
+
+    if (!meta?.found) {
+      return this._renderNotFoundState(meta ?? null, err, text);
+    }
+
+    const availMetrics = availableMetricsForMeta(meta);
+    const headerTpl = renderChartHeader({
+      meta,
+      config: this._config,
+      selectedTarget: this._selectedTarget,
+      isWideHeader: this._isWideHeader,
+      text,
+      onSelectTarget: (val) => this._selectTarget(val),
+    });
+    const showToolbarSelector =
+      this._config.show_header === false &&
+      this._config.show_unit_selector === true &&
+      meta.available_units.length >= 2;
+
+    if (availMetrics.length === 0) {
+      return this._renderNoMetricsState({
+        meta,
+        err,
+        headerTpl,
+        showToolbarSelector,
+        text,
+      });
+    }
+
+    const selectedMetric = availMetrics.includes(this._metric) ? this._metric : availMetrics[0];
+    const effHumMode = this._effectiveHumidityMode(meta);
+    const effTempMode = this._effectiveHouseTempMode(meta);
+    const hasTabs = availMetrics.length > 1;
+    const panelContent = this._renderChartPanel({
+      meta,
+      states,
+      fallbackTempUnit,
+      availMetrics,
+      selectedMetric,
+      effHumMode,
+      effTempMode,
+      showToolbarSelector,
+      err,
+      text,
+    });
 
     return html`
       <ha-card>
         ${headerTpl}
         <div class="mv-stack">
           ${renderPostLoadErrorBanner(err, text.common("retry"), () => this._onMetaRetryClick())}
-
-          <div
-            class="mv-alert-stack ${showOfflineAlert ? "" : "is-empty"}"
-            role="status"
-            aria-live="polite"
-          >
-            ${
-              showOfflineAlert
-                ? renderAlertRow({
-                    severity: isInitializing ? "info" : "warning",
-                    icon: isInitializing ? "mdi:progress-clock" : "mdi:lan-disconnect",
-                    title: text.t(
-                      gatewayOffline
-                        ? "alert_gateway_offline"
-                        : isInitializing
-                          ? "alert_initializing"
-                          : meta.scope === "house"
-                            ? "alert_house_unavailable"
-                            : "alert_unit_unavailable",
-                    ),
-                  })
-                : nothing
-            }
-          </div>
+          ${this._renderOfflineAlert(meta, text)}
 
           ${
             hasTabs

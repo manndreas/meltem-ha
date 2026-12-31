@@ -634,4 +634,61 @@ describe("<meltem-room-card> tile layout & accessibility", () => {
     card.remove();
     expect(ioDisconnect).toHaveBeenCalledOnce();
   });
+
+  it("handles tile main more-info fallback, alert navigation fallback, and offline/initializing inline write announcements", async () => {
+    const { card, push } = await mountSubscribedRoomCard(
+      {
+        alerts: [
+          makeAlertItem({
+            code: "unit_frost",
+            severity: "warning",
+            title: "Living Room: Frost protection active",
+            entity_id: null,
+          }),
+        ],
+      },
+      { unit: "slave_2", layout: "tile" },
+    );
+
+    // Without navigation_path, clicking tile main dispatches hass-more-info for primary entity.
+    const moreInfo = captureEvents<{ entityId: string }>(card, "hass-more-info");
+    queryButton(card, ".mv-tile-main-btn").click();
+    expect(moreInfo.events.map((e) => e.entityId)).toEqual(["fan.living_supply"]);
+
+    // With navigation_path and alert having no entity_id, clicking tile alert navigates via navPath.
+    card.setConfig({ unit: "slave_2", layout: "tile", navigation_path: "room-slave-2" });
+    await card.updateComplete;
+    const nav = captureEvents(window, "location-changed");
+    queryButton(card, "button.mv-tile-alert").click();
+    expect(nav.events).toHaveLength(1);
+
+    // Offline + initializing with inline write badge keeps accessible sr-only status text.
+    push(
+      makeRoomPayload({
+        available: false,
+        initializing: true,
+        gateway_connected: true,
+        write_status: "pending",
+        alerts: [],
+      }),
+    );
+    await card.updateComplete;
+    expect(queryRequired(card, ".mv-tile-flow .mv-sr-only").textContent?.trim()).toBe(
+      "Initializing…",
+    );
+
+    push(
+      makeRoomPayload({
+        available: false,
+        initializing: false,
+        gateway_connected: true,
+        write_status: "pending",
+        alerts: [],
+      }),
+    );
+    await card.updateComplete;
+    expect(queryRequired(card, ".mv-tile-flow .mv-sr-only").textContent?.trim()).toBe(
+      "Unavailable",
+    );
+  });
 });
