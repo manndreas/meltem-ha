@@ -643,7 +643,15 @@ export const SYSTEM_HEALTH_CARD_STYLES = css`
   .sh-gw-mgmt-actions {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 8px;
+  }
+
+  .sh-gw-mgmt-actions .mv-btn-secondary {
+    min-height: 36px;
+    padding: 7px 14px;
+    font-size: var(--mv-font-s);
+    --mdc-icon-size: 17px;
   }
 
   .sh-empty-onboarding {
