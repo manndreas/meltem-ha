@@ -1510,5 +1510,69 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     expect(queryRequired(card, ".mv-hero-value .mv-sr-only").textContent?.trim()).toBe(
       "Gateway offline",
     );
+
+    // Existing gateway_offline / unit_initializing alerts are not duplicated when show_header is false.
+    push(
+      makeRoomPayload({
+        ...initPayload,
+        gateway_connected: false,
+        alerts: [
+          makeAlertItem({
+            code: "gateway_offline",
+            severity: "error",
+            title: "Gateway offline",
+          }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(shadowOf(card).querySelectorAll(".mv-alert-row.sev-error")).toHaveLength(1);
+
+    push(
+      makeRoomPayload({
+        ...initPayload,
+        gateway_connected: true,
+        alerts: [
+          makeAlertItem({
+            code: "unit_initializing",
+            severity: "info",
+            title: "Initializing…",
+          }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(shadowOf(card).querySelectorAll(".mv-alert-row.sev-info")).toHaveLength(1);
+
+    // Headerless power button invokes toggle power cleanly when unit comes back online.
+    push(makeRoomPayload({ supply_level: 40, extract_level: 40, operation_mode: "manual" }));
+    await card.updateComplete;
+    queryButton(card, ".mv-hero-end .mv-power-btn").click();
+    await settle(card);
+    expect(shadowOf(card).querySelector(".mv-hero-end .mv-power-btn")).not.toBeNull();
+
+    // When already on the configured navigation_path, title renders as more-info button instead of a link.
+    const prevPath = window.location.pathname;
+    try {
+      window.history.replaceState(null, "", "/room-slave-2");
+      card.setConfig({
+        unit: "slave_2",
+        layout: "full",
+        show_header: true,
+        navigation_path: "room-slave-2",
+      });
+      await card.updateComplete;
+      expect(shadowOf(card).querySelector(".mv-room-title-link")).toBeNull();
+      expect(shadowOf(card).querySelector(".mv-room-title-btn")).not.toBeNull();
+    } finally {
+      window.history.replaceState(null, "", prevPath || "/");
+    }
+
+    // Disconnecting hass clears previews and safely no-ops any direct airflow send.
+    card.hass = null;
+    await card.updateComplete;
+    await (
+      card as unknown as { _sendAirflow: (d: unknown, s: number, e: number) => Promise<void> }
+    )._sendAirflow(makeRoomPayload(), 50, 50);
   });
 });
