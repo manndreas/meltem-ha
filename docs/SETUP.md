@@ -46,7 +46,7 @@ factory-reset `M-WRG-GW` gateway:
   **Meltem** dashboard with an empty-gateway onboarding prompt while a
   lightweight `20 s` liveness heartbeat keeps **Modbus connection** online.
 - Pair your first unit right away from the dashboard (**System → Gateway
-  management & unit pairing → + Pair first unit**) or from **Settings → Devices
+  management & unit pairing → Pair first unit**) or from **Settings → Devices
   & services → Meltem Modbus → Add unit → Pair new ventilation unit**.
 
 ## Local unit pairing and unbinding (100% cloud-free)
@@ -61,7 +61,7 @@ Start pairing from either of two equivalent entry points (Home Assistant
 administrator rights required):
 
 1. **Meltem Dashboard:** open **Meltem → System → Gateway management & unit
-   pairing → + Pair unit** (or **+ Pair first unit** on an empty gateway) to
+   pairing → Pair unit** (or **Pair first unit** on an empty gateway) to
    launch the 4-step Pairing Wizard (*1. Identify → 2. Power cycle →
    3. Pairing → 4. Save unit*).
 2. **Home Assistant Settings:** open **Settings → Devices & services → Meltem

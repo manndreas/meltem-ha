@@ -10,7 +10,7 @@
     "view_device_config": "Geräteeinstellungen & Zeitprogramme",
     "logbook_maintenance_title": "System- & Störungsprotokoll",
     "empty_title": "Keine Meltem-Geräte eingerichtet",
-    "empty_body": "Lüftungsgeräte lokal unter Wartung → Gateway-Verwaltung & Geräte koppeln → + Gerät koppeln einrichten oder unter Einstellungen → Geräte & Dienste → Meltem Modbus hinzufügen."
+    "empty_body": "Lüftungsgeräte lokal unter Wartung → Gateway-Verwaltung & Geräte koppeln → Gerät koppeln einrichten oder unter Einstellungen → Geräte & Dienste → Meltem Modbus hinzufügen."
   },
   "alerts": {
     "gateway_offline_title": "Gateway getrennt",
@@ -986,8 +986,8 @@
     "gateway_mgmt_slots": "{free} von {max} Plätzen frei",
     "gateway_mgmt_hint": "Neue Lüftungsgeräte lokal ohne Cloud-Konto per Funk koppeln, die Home-Assistant-Zeitzone an das Gateway übertragen oder das Gateway verlustfrei neu starten.",
     "gateway_mgmt_selftest_blocked": "Gateway-Aktionen pausieren, solange ein Geräte-Selbsttest läuft.",
-    "gateway_mgmt_pair_btn": "+ Gerät koppeln",
-    "gateway_mgmt_pair_first_btn": "+ Erstes Gerät koppeln",
+    "gateway_mgmt_pair_btn": "Gerät koppeln",
+    "gateway_mgmt_pair_first_btn": "Erstes Gerät koppeln",
     "gateway_mgmt_resume_pairing": "Kopplung fortsetzen ({status})",
     "gateway_mgmt_sync_tz_btn": "Zeitzone synchronisieren",
     "gateway_mgmt_syncing_tz": "Zeitzone wird synchronisiert…",

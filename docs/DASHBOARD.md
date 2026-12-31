@@ -491,7 +491,7 @@ administrators and troubleshooting:
   enabled.
 - **Gateway management & unit pairing (admin-only, collapsed by default):**
   collapsible section showing free gateway slots (`X of 15 slots free`),
-  **+ Pair unit** (or an onboarding card with **+ Pair first unit** when `0`
+  **Pair unit** (or an onboarding card with **Pair first unit** when `0`
   units are paired; resumes an in-progress session across tabs), **Sync
   timezone** (syncing Home Assistant's timezone and EU DST rules locally to the
   gateway, with a non-EU DST seasonal re-sync note when applicable), and

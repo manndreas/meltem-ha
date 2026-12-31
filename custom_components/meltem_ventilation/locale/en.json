@@ -10,7 +10,7 @@
     "view_device_config": "Device settings & schedules",
     "logbook_maintenance_title": "System & fault log",
     "empty_title": "No Meltem units configured",
-    "empty_body": "Pair ventilation units locally under System → Gateway management & unit pairing → + Pair unit, or add units under Settings → Devices & services → Meltem Modbus."
+    "empty_body": "Pair ventilation units locally under System → Gateway management & unit pairing → Pair unit, or add units under Settings → Devices & services → Meltem Modbus."
   },
   "alerts": {
     "gateway_offline_title": "Gateway disconnected",
@@ -986,8 +986,8 @@
     "gateway_mgmt_slots": "{free} of {max} slots free",
     "gateway_mgmt_hint": "Pair new ventilation units directly over radio without cloud setup, sync Home Assistant’s timezone to the gateway, or perform a non-destructive soft-reboot.",
     "gateway_mgmt_selftest_blocked": "Gateway management actions are paused while a unit self-test is running.",
-    "gateway_mgmt_pair_btn": "+ Pair unit",
-    "gateway_mgmt_pair_first_btn": "+ Pair first unit",
+    "gateway_mgmt_pair_btn": "Pair unit",
+    "gateway_mgmt_pair_first_btn": "Pair first unit",
     "gateway_mgmt_resume_pairing": "Resume pairing ({status})",
     "gateway_mgmt_sync_tz_btn": "Sync timezone",
     "gateway_mgmt_syncing_tz": "Syncing timezone…",
