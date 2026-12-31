@@ -426,7 +426,8 @@ graduate any lasting architectural rationale here before retiring the plan.
     (`<= 5 × 1.0 s`) → clearing component/mode backoffs and staged registers →
     refreshing gateway clock and uptime.
   - **EU-DST winter-standard-offset sync & non-raising clock status:** Model
-    `41022` as `WritableSignedRegister` (`-720..840` min) and allowlist `41021`
+    `41022` in `GatewayTimeSettings` (`integer(..., signed=True)`,
+    `-720..840` min) and allowlist `41021`
     strictly to `{0, 4}`. Test `ZoneInfo(tz_name)` against March/October
     last-Sunday `01:00 UTC` transitions: verified EU DST zones write
     `dst_type = 4` plus the **winter standard offset** (`+60` year-round for

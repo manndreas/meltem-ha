@@ -111,7 +111,7 @@ profile-gated sensor-driven modes:
   `Humidity control` (`humidity_control`) and `Temperature program`
   (`temperature_program`, gated to profiles with a supply-air temperature
   sensor).
-- **CO₂-capable profiles (`-FC`, `O/VOC-AUL`):** additionally `CO2 control`
+- **CO₂-capable profiles (`-FC`, `O/VOC-AUL`):** additionally `CO₂ control`
   (`co2_control`) and `Automatic` (`automatic`).
 
 Selecting `Off` (`inactive`) ends a running sensor mode or app program and
@@ -133,9 +133,9 @@ or dashboard-free use; refreshed approximately once per hour):
 - On `-F`, `-FC`, and `O/VOC-AUL` units: **Humidity starting point**
   (`40..80 %`, step `1 %`), **Humidity minimum level** (`0..100 %`, step
   `10 %`), and **Humidity maximum level** (`10..100 %`, step `10 %`).
-- Additionally on `-FC` and `O/VOC-AUL` units: **CO2 starting point**
-  (`500..1200 ppm`, step `1 ppm`), **CO2 minimum level** (`0..100 %`, step
-  `10 %`), and **CO2 maximum level** (`10..100 %`, step `10 %`).
+- Additionally on `-FC` and `O/VOC-AUL` units: **CO₂ starting point**
+  (`500..1200 ppm`, step `1 ppm`), **CO₂ minimum level** (`0..100 %`, step
+  `10 %`), and **CO₂ maximum level** (`10..100 %`, step `10 %`).
 
 A minimum level cannot be set above the corresponding maximum level (or vice
 versa). Each write normalizes to the manufacturer step and reads back the

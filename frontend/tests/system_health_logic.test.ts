@@ -24,6 +24,7 @@ import {
   parsePairingCode,
   partitionReadGroups,
   readGroupLabel,
+  sanitizePairingCodeInput,
   selfTestHasIssues,
   selfTestOverallTone,
   selfTestProgress,
@@ -946,6 +947,10 @@ describe("system-health-logic pure helpers", () => {
     for (const [raw, expected] of validVectors) {
       expect(parsePairingCode(raw)).toEqual(expected);
     }
+
+    expect(sanitizePairingCodeInput("VMD-22RES22?R00FF11\x1d\t")).toBe("VMD-22RES22?R00FF11");
+    expect(sanitizePairingCodeInput("  vmd-22res22?r00ff11\x1d\r\n ")).toBe("vmd-22res22?r00ff11");
+    expect(sanitizePairingCodeInput("  \x00\x1d\x7f\t\n  ")).toBe("");
 
     const invalidVectors = [
       ["", "empty"],

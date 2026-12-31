@@ -15,6 +15,7 @@ import {
   pairingFailureKey,
   pairingProfileOptions,
   parsePairingCode,
+  sanitizePairingCodeInput,
 } from "../cards/system_health/system-health-logic.ts";
 import { IntervalController } from "../controllers/interval.ts";
 import { extractHaErrorMessage } from "../errors.ts";
@@ -823,7 +824,12 @@ export class MeltemPairingDialog extends LitElement {
       language: this.lang,
     };
     if (this.entryId) msg.entry_id = this.entryId;
-    if (this._mode === "p2p") msg.pairing_code = this._codeInput;
+    if (this._mode === "p2p") {
+      const sanitizedCode = sanitizePairingCodeInput(this._codeInput);
+      if (sanitizedCode) {
+        msg.pairing_code = sanitizedCode;
+      }
+    }
     if (this._targetSlave) {
       const parsedSlave = Number.parseInt(this._targetSlave, 10);
       if (Number.isInteger(parsedSlave)) {

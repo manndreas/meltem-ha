@@ -510,8 +510,10 @@ modules:
 | `gateway_pairing.py` | HA-free offline RF pairing state machine (`GatewayPairingRunner`), DataMatrix/R-code parser, EU-DST winter-offset resolver, `GatewayClockEvaluation`, and shielded rollback ([ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs)) |
 | `schedule.py` | weekly schedule `49011..49017` codec, profile/capacity/duplicate validators ([ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save)) |
 | `modbus_device_config.py` | wire-level tag read/write (`40911`/`40901..40902`/`40949..40952`/`40954`), read-only diagnostic `Tag 33` (`READ_ONLY_DIAGNOSTIC_TAG_IDS`), and split-block schedule CRUD (`49000..49002`, `49011..49017`) |
+| `debounced_store.py` | shared `DebouncedJsonStore` base class unifying debounced HA `Store` persistence, dirty-flag rollback, and tolerant loading across `filter_maintenance.py`, `cumulative_diagnostics.py`, and `device_config_store.py` |
 | `device_config_store.py` | persistent HA `Store` cache (`meltem_ventilation_device_config_<entry_id>`) kept strictly outside `RoomState` and `READ_GROUP_ENTITY_KEYS` |
 | `coordinator/device_config.py` | 2-tier low-priority background sync (chained into `coordinator/polling.py:schedule_next_tick` with 16-unit fairness floor, `6 h` restart preservation, and lazy Tier-2 `Tag 33` caching), per-room `schedule_lock`, and bus-safe bulk copy |
+| `coordinator/gateway_management.py` | locked gateway clock/DST sync, non-destructive soft-reboot orchestration (`41107 = 12345`), local RF pairing lifecycle (`start`/`cancel`/`complete`), and atomic unbind with HA subentry/metadata cleanup ([ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs)) |
 
 Current design:
 

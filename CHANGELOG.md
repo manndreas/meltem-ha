@@ -58,8 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     synchronized room selection across `meltem-unit-settings-card` and
     `meltem-schedule-card` with unsaved-changes protection.
   - **Filter maintenance & system health (`custom:meltem-filter-maintenance-card`,
-    `custom:meltem-system-health-card`):** Remaining filter life bars sorted by
-    urgency (with clean empty-gateway onboarding), gateway hardware identity
+    `custom:meltem-system-health-card`):** Filter wear bars and remaining-day
+    countdowns sorted by urgency (with clean empty-gateway onboarding), gateway
+    hardware identity
     and clock/NTP status badge, gateway connection metrics, per-unit
     communication health, collapsible admin **Gateway management & unit
     pairing** controls (4-step Pairing Wizard, timezone sync, confirmed unbind
@@ -171,7 +172,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   disabled-by-default **Last filter change** sensor and expandable per-unit
   history on units with multiple detected changes), paired with a compact
   series-aware Meltem filter & maintenance reference guide (`M-WRG-II` and/or
-  `M-WRG-S / M-WRG-K`, with series tabs on mixed setups, end-disc colour
+  `M-WRG-S / M-WRG-K`, with series tabs on mixed setups, end-disc color
   coding, recommended standard kits, safety rules, and direct links to the
   official Meltem Online Shop) in `custom:meltem-filter-maintenance-card`.
 - **Unit self-test (`meltem_ventilation.run_self_test` & System Health card):**

@@ -225,7 +225,7 @@
 
 | Feature | Usefulness | Usability Today | Potential | Action | Segment | Maturity | Maint. Cost | Risk | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Urgency-sorted remaining-life bars, DIN 1946-6 check strip, auto history & Meltem shop guide | S | S | S | Keep | All | Verified | Low | Low | Fixed remaining-life bar polarity (`100%` fresh → `0%` due), hides uniform profile badges, admin **Mark checked**, autumn pre-heating-season tip, expandable change history (`>= 2` changes), tabbed series-aware Meltem filter guide (`https://shop.meltem.com/`). |
+| Urgency-sorted filter wear bars (1% fresh → 100% due), DIN 1946-6 check strip, auto history & Meltem shop guide | S | S | S | Keep | All | Verified | Low | Low | Filter wear bar polarity (`1%` fresh → `100%` due), hides uniform profile badges, admin **Mark checked**, autumn pre-heating-season tip, expandable change history (`>= 2` changes), tabbed series-aware Meltem filter guide (`https://shop.meltem.com/`). |
 
 #### `custom:meltem-system-health-card` (~3,530 TS LOC · 65.2 KB chunk)
 
