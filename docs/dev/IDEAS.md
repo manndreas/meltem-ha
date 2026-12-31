@@ -52,7 +52,7 @@ and exploratory concepts.
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
 | **P3** | **#39** | Protocol / Diagnostics | Remaining Airios `BRDG-02EM23` telemetry: `51xxx` register-status shadow words, per-peer RF stats (`40120..40131`), fault history (`40300..40307`), and accessory-intercept binding (`0x0014`) | `M` | `Low`–`Medium` | Gateway/unit identity & build dates (`40002..40020`), timezone/DST sync & NTP clock diagnostics (`41015..41022`), and read-only `Tag 33` shipped in [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs) |
 | **P3** | **#42** | Climate / Base units | Optional read-only per-room external HA indoor climate sensors (temperature, humidity, CO₂) for base units without internal sensors | `S`–`M` | `Low` | builds on global `outdoor_temperature_entity`; read-only display/history only (zero Modbus writes, unlike `#3`) |
-| **P3** | **#44** | Frontend / Controls | Key-4-style **Supply only** / **Extract only** (`Zuluftbetrieb` / `Abluftbetrieb`) next to Low / Medium / High in every Mode dropdown (room + house card), if the unit registers it as a real separate mode (app mode, wall-keypad LED) | `M` | `Medium` | needs live-gateway verification first (`41120..41122` = `4 / 200+n/10`); keypad LEDs may stay dark (see `MELTEM.md`); frost + combustion-appliance guards; related `#10` |
+| **P3** | **#44** | Frontend / Controls | Key-4-style **Supply only** / **Extract only** (`Zuluftbetrieb` / `Abluftbetrieb`) next to Low / Medium / High in every Mode dropdown (room + house card), if the unit registers it as a real separate mode (app mode, wall-keypad LED) | `M` | `Medium` | blocked by `HW-17` live verification (`41120..41122` = `4 / 200+n/10`); keypad LEDs may stay dark (see `MELTEM.md`); frost + combustion-appliance guards; related `#10` |
 | **P4** | **#41** | Gateway / Diagnostics | Read-only gateway cloud-binding & credential inspection (`41030..41098` on slave `1`) | `S` | `Medium`–`High` | currently hard-blocked in `PolicyUnit` ([ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs)); evaluate opt-in admin-only read-only status or backup with strict zero-leak guardrails |
 | **P4** | **#1** | Diagnostics | Raw register diagnostics (`async_read_raw()`) | `S`–`M` | `Medium` | ex `TODO-5`; must exclude gateway `41030..41098` |
 | **P4** | **#2** | Discovery | Discover RTU-over-TCP bridges via mDNS (`_modbus._tcp`) | `S`–`M` | `Low`–`Medium` | ex `TODO-7`; verify HA mDNS reliability |
@@ -860,7 +860,15 @@ and exploratory concepts.
     mode table and the "Key 4 program" parameter (`119`), which suggests a
     first-class device mode — but no local runtime register mapping for it is
     verified.
-- **Proposed verification plan (new `HW-n` item before any implementation):**
+  - The unit normalizes multiples of `10 m³/h` into `200 + n` in `41101`
+    (`HW-16` sweep), and the legacy mode word `41113` reads `0x09A9` for
+    balanced manual, unbalanced, extract-only, and supply-only alike
+    (`HW-12`), so the firmware does not expose a distinct directional mode
+    nibble; an ordinary one-sided write may already look like the shortcut.
+- **Verification plan** (tracked as
+  [HW-17](HARDWARE_BACKLOG.md#hw-17--can-home-assistant-set-a-real-key-4-supply-only--extract-only-mode),
+  test [H-16](LIVE_GATEWAY_TESTS.md#h-16--key-4-supply-only--extract-only-modes);
+  required before any implementation):
   1. Write the app-style shortcut (`41120 = 4` + `200 + n/10` on one side +
      apply) from a scratch script on one released test unit and check in the
      **Meltem app** whether it shows `Abluft` / `Zuluft` as the active mode
