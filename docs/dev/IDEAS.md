@@ -15,7 +15,7 @@ and exploratory concepts.
 
 ## How to Use This Backlog
 
-- **IDs are permanent and monotonic** (`#1..#45`; *next free ID: `#46`*) so
+- **IDs are permanent and monotonic** (`#1..#46`; *next free ID: `#47`*) so
   cross-references in [TECHNICAL_DEBT.md](./TECHNICAL_DEBT.md),
   [HARDWARE_BACKLOG.md](./HARDWARE_BACKLOG.md), design plans, and git history
   stay valid. *(Items migrated from the retired `docs/dev/TODO.md` note their
@@ -52,6 +52,7 @@ and exploratory concepts.
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
 | **P3** | **#39** | Protocol / Diagnostics | Remaining Airios `BRDG-02EM23` telemetry: `51xxx` register-status shadow words, per-peer RF stats (`40120..40131`), fault history (`40300..40307`), and accessory-intercept binding (`0x0014`) | `M` | `Low`–`Medium` | Gateway/unit identity & build dates (`40002..40020`), timezone/DST sync & NTP clock diagnostics (`41015..41022`), and read-only `Tag 33` shipped in [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs) |
 | **P3** | **#42** | Climate / Base units | Optional read-only per-room external HA indoor climate sensors (temperature, humidity, CO₂) for base units without internal sensors | `S`–`M` | `Low` | builds on global `outdoor_temperature_entity`; read-only display/history only (zero Modbus writes, unlike `#3`) |
+| **P3** | **#46** | DIN 1946-6 / Presets | **Adopt DIN stages as device presets:** map `FL` / `RL` / `NL` / `IL` onto the keypad/app **Low / Medium / High / Intensive** airflows of every unit (one-shot, previewed, undoable apply from Settings) so the preset buttons deliver exactly the DIN volume flows | `M` | `Medium` | needs DIN living area configured; writes persistent keypad tags `13..15` + `11` on all units via existing `set_unit_settings` path; builds on the shipped DIN stage cards (temporary balanced writes) |
 | **P3** | **#45** | Climate / Outdoor | Optional **external outdoor humidity sensor** (next to the outdoor temperature entity): outdoor absolute humidity & dew point, true drying potential per room/house, summer-condensation and cross-ventilation guards, outdoor RH chip/curve | `S`–`M` | `Low` | builds on `outdoor_temperature_entity`; read-only, zero Modbus traffic; pairs with `#42` (indoor sensors) and feeds `#10` / `#11` / `#3` as a gating input |
 | **P3** | **#44** | Frontend / Controls | Key-4-style **Supply only** / **Extract only** (`Zuluftbetrieb` / `Abluftbetrieb`) next to Low / Medium / High in every Mode dropdown (room + house card), if the unit registers it as a real separate mode (app mode, wall-keypad LED) | `M` | `Medium` | blocked by `HW-17` live verification (`41120..41122` = `4 / 200+n/10`); keypad LEDs may stay dark (see `MELTEM.md`); frost + combustion-appliance guards; related `#10` |
 | **P4** | **#41** | Gateway / Diagnostics | Read-only gateway cloud-binding & credential inspection (`41030..41098` on slave `1`) | `S` | `Medium`–`High` | currently hard-blocked in `PolicyUnit` ([ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs)); evaluate opt-in admin-only read-only status or backup with strict zero-leak guardrails |
@@ -981,3 +982,69 @@ and exploratory concepts.
 - **Related:** `#42` (indoor room sensors, needed for base-unit drying
   potential), `#10` / `#11` / `#3` (consumers), existing
   `outdoor_temperature_entity` and per-room `surface_temperature_entities`.
+
+### 46. Adopt DIN 1946-6 stages as the Low / Medium / High / Intensive presets
+
+- **Priority:** `P3` · **Effort:** `M` · **Risk:** `Medium` · **Status:** open (added 2026-12-31)
+- **Idea:** Map the four DIN 1946-6 ventilation stages onto the four quick
+  levels of every unit so that the preset buttons deliver *exactly* the
+  planned volume flows:
+  | DIN stage | Meltem preset | Device tag |
+  | --- | --- | --- |
+  | `FL` moisture protection | **Low** (Key 1) | `13` `keypad_low_airflow` |
+  | `RL` reduced ventilation | **Medium** (Key 2) | `14` `keypad_medium_airflow` |
+  | `NL` nominal ventilation | **High** (Key 3) | `15` `keypad_high_airflow` |
+  | `IL` intensive ventilation | **Intensive** (Key 5 / intensive) | `11` `intensive_airflow` |
+  Surfaced as an explicit action such as **"Use DIN stages as presets"**
+  (name tbd), most naturally in **Settings → DIN 1946-6 & building physics**
+  (and/or the Device overview), with the house card's DIN section linking to
+  it.
+- **How it differs from what exists:** the interactive DIN stage cards on the
+  house card (shipped) *temporarily* write a balanced per-room airflow once.
+  This idea changes the **persistent presets stored in the units** (and shown
+  in the Meltem app and on the wall keypad), so Low/Medium/High/Intensive
+  everywhere — dashboard, app, keypad, schedules, automations — mean the DIN
+  stages from then on.
+- **Per-room split (design decision):** DIN `FL/RL/NL/IL` are *dwelling
+  totals* in m³/h, while presets are *per unit*.
+  - Today's stage cards split equally (`perUnitM3h`).
+  - Better default when all room volumes are configured: split
+    **proportionally to room volume**, falling back to equal split.
+  - Possible later refinement: per-room weights / pinned values (e.g. bath
+    gets a fixed minimum), but keep the first version simple.
+  - Round to each profile's step (`M-WRG-II` 1 m³/h, `M-WRG-S` 10 m³/h) and clamp
+    to the tag range `0..100`; always show the resulting **achieved total vs.
+    DIN target** (e.g. `NL 133 m³/h → 130 m³/h`) so rounding or clamping is
+    transparent. Use planner overrides when configured, formula values
+    otherwise; unavailable until a living area (or planner values) exists.
+- **Safety / UX guardrails:**
+  - **Explicit, previewed, one-shot apply** — never silent sync. Show a table
+    `Room | Low | Medium | High | Intensive` with `old → new` values and the
+    achieved totals; admin-only; confirmation popout on desktop.
+  - **Undo:** keep the previous preset values (e.g. HA `Store`) and offer
+    *Restore previous presets*.
+  - **Write path:** reuse the existing ordered, paced `set_unit_settings`
+    machinery (Tier-1 tags, sequential per unit, bus-safe, with readback and
+    per-unit result reporting); skip units that are offline/unsynced and report
+    them, never block on one failing unit. Persistent NVM writes happen only on
+    this explicit action (endurance of the unit's NVM is not documented, so no
+    automatic re-sync loop).
+  - Intensive **duration** (tag `12`) stays untouched; only the airflow is
+    mapped. Key 4 / supply- and extract-only values (`#44`) are out of scope.
+  - A mapping whose stages are not strictly ascending after rounding (for
+    example `RL == NL` on tiny dwellings or `M-WRG-S` steps) must be flagged
+    before applying.
+- **Open questions:**
+  - Is the 4:4 mapping above (`FL→Low, RL→Medium, NL→High, IL→Intensive`)
+    what users expect? Alternative: `FL→Low, NL→Medium, IL→High` and keep a
+    free Intensive. Make the mapping a documented default, possibly selectable.
+  - After applying, should the dashboard show a **"Presets match DIN"** chip
+    and warn when presets drift (manual edits, new unit, changed living area)?
+    A drift hint is cheap; automatic re-application is **not** proposed.
+  - Should units with different profiles or sensor-controlled automatic modes
+    follow the same split? (Automatic/humidity/CO₂ curves keep their own
+    min/max levels and are unaffected.)
+- **Related:** shipped DIN stage cards and DIN settings (*Building physics*),
+  Settings workspace keypad pages, Device overview *Copy settings*, `#44`
+  (Key 4 modes), `#10` / `#11` / `#3` (scenarios and controllers will benefit
+  from presets that match the planned flows).
