@@ -1763,6 +1763,185 @@ function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
       },
     },
     {
+      id: "house_initializing",
+      tag: "mv-browser-house-card",
+      config: {
+        show_header: true,
+        room_navigation_enabled: true,
+        cross_ventilation_path: "cross-ventilation",
+      },
+      makeHass: () => {
+        const base = makeBrowserHousePayload();
+        return makeBrowserHass({
+          ...base,
+          gateway_connected: true,
+          initializing: true,
+          configured_unit_count: 3,
+          available_unit_count: 1,
+          totals_complete: false,
+          unknown_units: ["Schlafzimmer", "Bad"],
+          alerts: [],
+          units: base.units.map((u, idx) =>
+            idx === 0
+              ? { ...u, available: true, initializing: false }
+              : {
+                  ...u,
+                  available: false,
+                  initializing: true,
+                  supply_air_flow: null,
+                  extract_air_flow: null,
+                },
+          ),
+        });
+      },
+      waitForSelector: ".mv-incomplete-wrap.is-muted",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "house_initializing");
+        expect(root.querySelector(".mv-house-header-end .mv-chip.is-muted")?.textContent).toContain(
+          "1/3 bereit",
+        );
+        expect(root.querySelector(".mv-incomplete-wrap.is-warn")).toBeNull();
+        expect(root.querySelector(".mv-incomplete-wrap.is-muted")?.textContent).toContain(
+          "Initialisiert",
+        );
+      },
+    },
+    {
+      id: "room_full_initializing",
+      tag: "mv-browser-room-card",
+      config: { unit: "slave_2", layout: "full", show_header: true },
+      makeHass: () =>
+        makeBrowserHass(
+          makeBrowserRoomPayload({
+            available: false,
+            initializing: true,
+            gateway_connected: true,
+            supply_level: null,
+            extract_level: null,
+            supply_measured: null,
+            extract_measured: null,
+            alerts: [],
+          }),
+        ),
+      waitForSelector: "ha-card.tone-grey",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "room_full_initializing");
+        expect(root.querySelector(".mv-mode-trigger.is-error")).toBeNull();
+        expect(root.querySelector(".mv-mode-trigger")?.textContent).toContain("Initialisiert");
+        expect(root.querySelector<HTMLButtonElement>(".mv-power-btn")?.disabled).toBe(true);
+      },
+    },
+    {
+      id: "system_health_initializing",
+      tag: "mv-browser-system-health-card",
+      config: {
+        show_header: true,
+        room_navigation_enabled: true,
+        show_support_links: true,
+      },
+      makeHass: () => {
+        const base = makeBrowserHealthPayload();
+        const waitingGroups = ["flow", "flow_control", "status", "temperature"].map((group) =>
+          makeSystemHealthReadGroup({
+            group,
+            stale: null,
+            consecutive_failures: 0,
+            last_successful_read: null,
+            last_attempt: null,
+            last_error: null,
+          }),
+        );
+        return makeBrowserHass({
+          ...base,
+          gateway: makeSystemHealthGateway({
+            ...base.gateway,
+            connected: true,
+            initializing: true,
+            configured_unit_count: 2,
+            available_unit_count: 1,
+            reported_device_count: 2,
+            request_success_rate: 100,
+            consecutive_timeouts: 0,
+            backoff_seconds: null,
+            last_job_error: null,
+            last_job_error_kind: null,
+          }),
+          units: [
+            makeSystemHealthUnit({
+              key: "slave_2",
+              name: "Wohnzimmer",
+              available: true,
+              initializing: false,
+              connectivity: true,
+              data_health_stale: false,
+            }),
+            makeSystemHealthUnit({
+              key: "slave_3",
+              name: "Schlafzimmer",
+              slave: 3,
+              available: false,
+              initializing: true,
+              connectivity: null,
+              data_health_stale: null,
+              last_successful_update: null,
+              last_room_error: null,
+              last_room_error_kind: null,
+              read_groups: waitingGroups,
+            }),
+          ],
+          self_test: {
+            status: "idle",
+            can_run: false,
+            started_at: null,
+            finished_at: null,
+            current_room_key: null,
+            current_step: null,
+            completed_units: 0,
+            total_units: 0,
+            units: [],
+          },
+        });
+      },
+      waitForSelector: ".sh-dot.initializing",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "system_health_initializing");
+        expect(root.querySelector(".mv-card-header .mv-chip")?.textContent).toContain(
+          "Initialisiert",
+        );
+        expect(root.querySelector(".sh-dot.offline")).toBeNull();
+        const selfTestToggle = root.querySelector<HTMLButtonElement>(".sh-selftest-toggle");
+        expect(selfTestToggle).not.toBeNull();
+        selfTestToggle?.click();
+        await card.updateComplete;
+        const startBtn = root.querySelector<HTMLButtonElement>(".sh-selftest-start");
+        expect(startBtn?.disabled).toBe(true);
+        expect(root.querySelector("#sh-selftest-panel .mv-alert-row")?.textContent).toContain(
+          "Erst-Initialisierung",
+        );
+      },
+    },
+    {
+      id: "climate_matrix_initializing",
+      tag: "mv-browser-climate-matrix-card",
+      config: { show_header: true, room_navigation_enabled: true },
+      makeHass: () => {
+        const base = makeBrowserMatrixPayload();
+        return makeBrowserHass({
+          ...base,
+          gateway_connected: true,
+          initializing: true,
+          units: base.units.map((u) => ({ ...u, available: false, initializing: true })),
+        });
+      },
+      waitForSelector: ".cm-header-meta .mv-chip.is-muted",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "climate_matrix_initializing");
+        expect(root.querySelector(".cm-header-meta .mv-chip.is-error")).toBeNull();
+        expect(root.querySelector(".cm-header-meta")?.textContent).toContain("Initialisiert");
+        expect(root.querySelectorAll(".cm-row.is-offline")).toHaveLength(0);
+      },
+    },
+    {
       id: "house_din_expanded",
       tag: "mv-browser-house-card",
       config: {

@@ -1238,4 +1238,56 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
       "Meltem gateway is disconnected",
     );
   });
+
+  it("renders calm Initializing chip and headerless info notice during startup while disabling writes and prioritizing gateway disconnect", async () => {
+    const initPayload = sampleSettings({
+      available: false,
+      initializing: true,
+      gateway_connected: true,
+      can_manage: true,
+      language: "en",
+    });
+    const el = mountSettingsCard(
+      { unit: "slave_2", show_header: true, language: "en" },
+      makeMockHass({ callWS: async () => initPayload }),
+    );
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    });
+    const chip = el.shadowRoot?.querySelector(".us-header-meta .mv-chip.is-muted");
+    expect(chip?.textContent).toContain("Initializing…");
+    expect(chip?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
+    expect(requireEl<HTMLButtonElement>(el, '[data-action="refresh"]').disabled).toBe(true);
+    expect(requireEl<HTMLButtonElement>(el, '[data-action="copy"]').disabled).toBe(true);
+    expect(el.shadowRoot?.querySelector(".mv-alert-row")).toBeNull();
+
+    // Headerless fallback shows calm info alert instead of error.
+    el.setConfig({ unit: "slave_2", show_header: false, language: "en" });
+    await el.updateComplete;
+    const infoAlert = el.shadowRoot?.querySelector(".mv-alert-row.sev-info");
+    expect(infoAlert).not.toBeNull();
+    expect(infoAlert?.textContent).toContain("Initializing…");
+    expect(infoAlert?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
+
+    // Gateway disconnect takes priority over initializing.
+    const gwEl = mountSettingsCard(
+      { unit: "slave_2", show_header: true, language: "en" },
+      makeMockHass({
+        callWS: async () =>
+          sampleSettings({
+            available: false,
+            initializing: true,
+            gateway_connected: false,
+            can_manage: true,
+            language: "en",
+          }),
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(gwEl.shadowRoot?.querySelector(".us-header-meta .mv-chip.is-muted")).not.toBeNull();
+    });
+    expect(
+      gwEl.shadowRoot?.querySelector(".us-header-meta .mv-chip.is-muted")?.textContent,
+    ).toContain("Gateway offline");
+  });
 });

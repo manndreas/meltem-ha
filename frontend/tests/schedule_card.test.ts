@@ -1096,4 +1096,41 @@ describe("MeltemScheduleCard rendering, permissions & interactions", () => {
       "Meltem gateway is disconnected",
     );
   });
+
+  it("renders calm Initializing chip and headerless info notice during startup while disabling writes and prioritizing gateway disconnect", async () => {
+    const { hass, push } = makeSubHass(
+      makeUnitSchedulePayload({ available: false, initializing: true, gateway_connected: true }),
+    );
+    const el = mountScheduleCard({ unit: "slave_2", show_header: true, language: "en" }, hass);
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    });
+    const root = el.shadowRoot!;
+    const chip = root.querySelector(".sc-header-trailing .mv-chip.is-muted");
+    expect(chip?.textContent).toContain("Initializing…");
+    expect(chip?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
+    expect(root.querySelector<HTMLButtonElement>(".sc-switch")?.disabled).toBe(true);
+    expect(root.querySelector<HTMLButtonElement>(".sc-add-btn")?.disabled).toBe(true);
+    expect(root.querySelector<HTMLButtonElement>(".sc-copy-btn")?.disabled).toBe(true);
+    expect(root.querySelector<HTMLButtonElement>(".sc-clear-btn")?.disabled).toBe(true);
+    expect(root.querySelector(".mv-alert-row")).toBeNull();
+
+    // Headerless mode shows calm info alert.
+    el.setConfig({ unit: "slave_2", show_header: false, language: "en" });
+    await el.updateComplete;
+    const infoAlert = root.querySelector(".mv-alert-row.sev-info");
+    expect(infoAlert).not.toBeNull();
+    expect(infoAlert?.textContent).toContain("Initializing…");
+    expect(infoAlert?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
+
+    // Gateway disconnect takes priority over initializing.
+    el.setConfig({ unit: "slave_2", show_header: true, language: "en" });
+    push(
+      makeUnitSchedulePayload({ available: false, initializing: true, gateway_connected: false }),
+    );
+    await el.updateComplete;
+    expect(root.querySelector(".sc-header-trailing .mv-chip.is-muted")?.textContent).toContain(
+      "Gateway offline",
+    );
+  });
 });

@@ -30,6 +30,7 @@ import {
   humidityMoldTone,
   intensivePresetMeta,
   isFrostSplitBlocked,
+  isRoomInitializing,
   isRoomStopped,
   isTransientWriteStatus,
   loadRememberedAirflow,
@@ -1764,5 +1765,71 @@ describe("room-logic pure helpers", () => {
         enCommon,
       ),
     ).toBeNull();
+  });
+
+  it("classifies startup initializing rooms calmly across all layouts while preserving gateway-offline and unit-offline precedence", () => {
+    const initRoom = makeRoomPayload({
+      available: false,
+      initializing: true,
+      gateway_connected: true,
+      supply_level: null,
+      extract_level: null,
+      supply_measured: null,
+      extract_measured: null,
+    });
+    expect(isRoomInitializing(initRoom)).toBe(true);
+    for (const layout of ["full", "compact", "tile"] as const) {
+      expect(computeRoomCardTone(initRoom, layout)).toBe("grey");
+      expect(computeRoomBadgeTone(initRoom, layout)).toBe("off");
+      expect(computeRoomFanVisual(initRoom, false, layout)).toEqual({
+        icon: "mdi:progress-clock",
+        spinDurationS: null,
+        playbackRate: 0,
+      });
+      expect(computeModeBadge(initRoom, enCommon, layout)).toEqual({
+        label: "Initializing…",
+        tone: "neutral",
+        icon: "mdi:progress-clock",
+      });
+    }
+    expect(computeRoomHeaderIcon(initRoom)).toBe("mdi:progress-clock");
+
+    // Gateway disconnect overrides initializing.
+    const gwOffline = makeRoomPayload({
+      ...initRoom,
+      gateway_connected: false,
+    });
+    expect(isRoomInitializing(gwOffline)).toBe(false);
+    expect(computeRoomCardTone(gwOffline, "full")).toBe("red");
+    expect(computeRoomBadgeTone(gwOffline, "full")).toBe("error");
+    expect(computeModeBadge(gwOffline, enCommon, "full")).toEqual({
+      label: "Gateway offline",
+      tone: "error",
+      icon: "mdi:lan-disconnect",
+    });
+
+    // Genuine offline unit (initializing=false) keeps full red/error/unavailable behavior.
+    const offlineRoom = makeRoomPayload({
+      ...initRoom,
+      initializing: false,
+    });
+    expect(isRoomInitializing(offlineRoom)).toBe(false);
+    expect(computeRoomCardTone(offlineRoom, "full")).toBe("red");
+    expect(computeRoomBadgeTone(offlineRoom, "full")).toBe("error");
+    expect(computeRoomFanVisual(offlineRoom, false, "full")).toEqual({
+      icon: "mdi:fan-alert",
+      spinDurationS: null,
+      playbackRate: 0,
+    });
+    expect(computeModeBadge(offlineRoom, enCommon, "full")).toEqual({
+      label: "Unavailable",
+      tone: "error",
+      icon: "mdi:lan-disconnect",
+    });
+
+    // Available unit is never initializing even if flag lags briefly.
+    expect(isRoomInitializing(makeRoomPayload({ available: true, initializing: true }))).toBe(
+      false,
+    );
   });
 });

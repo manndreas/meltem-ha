@@ -2629,7 +2629,9 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   }
 
   private _headerBadgeTone(data: UnitSettingsPayload): IconBadgeTone {
-    if (!this._isEffectiveAvailable(data)) return data.gateway_connected === false ? "off" : "warn";
+    if (!this._isEffectiveAvailable(data)) {
+      return data.gateway_connected === false || data.initializing === true ? "off" : "warn";
+    }
     const hasCurves = data.supports_humidity_control || data.supports_co2_control;
     if (hasCurves && !data.control_settings_available) return "warn";
     const anyCurveActive =
@@ -2647,6 +2649,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const showProfileBadge = this._config.show_profile_badge === true;
     const gatewayOffline = data.gateway_connected === false;
     const effectiveAvailable = this._isEffectiveAvailable(data);
+    const isInitializing = !data.available && data.initializing === true && !gatewayOffline;
     const offlineChip = !effectiveAvailable
       ? gatewayOffline
         ? html`
@@ -2655,12 +2658,19 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
               <span>${this._common("gateway_offline")}</span>
             </span>
           `
-        : html`
-            <span class="mv-chip is-compact is-warn" title=${this._t("unit_offline")}>
-              <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
-              <span>${this._common("unavailable")}</span>
-            </span>
-          `
+        : isInitializing
+          ? html`
+              <span class="mv-chip is-compact is-muted" title=${this._common("initializing_detail")}>
+                <ha-icon icon="mdi:progress-clock" aria-hidden="true"></ha-icon>
+                <span>${this._common("initializing")}</span>
+              </span>
+            `
+          : html`
+              <span class="mv-chip is-compact is-warn" title=${this._t("unit_offline")}>
+                <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
+                <span>${this._common("unavailable")}</span>
+              </span>
+            `
       : nothing;
     const hasHeaderMeta = Boolean(
       !effectiveAvailable ||
@@ -2948,16 +2958,27 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
         : null;
 
     const showHeader = this._config.show_header !== false;
+    const isInitializing =
+      !resolvedData.available &&
+      resolvedData.initializing === true &&
+      resolvedData.gateway_connected !== false;
     const statusAlertContent = !effectiveAvailable
       ? showHeader
         ? nothing
-        : renderAlertRow({
-            severity: "error",
-            icon: "mdi:lan-disconnect",
-            title: this._t(
-              resolvedData.gateway_connected === false ? "gateway_offline" : "unit_offline",
-            ),
-          })
+        : isInitializing
+          ? renderAlertRow({
+              severity: "info",
+              icon: "mdi:progress-clock",
+              title: this._common("initializing"),
+              detail: this._common("initializing_detail"),
+            })
+          : renderAlertRow({
+              severity: "error",
+              icon: "mdi:lan-disconnect",
+              title: this._t(
+                resolvedData.gateway_connected === false ? "gateway_offline" : "unit_offline",
+              ),
+            })
       : !resolvedData.can_manage
         ? renderAlertRow({
             severity: "info",

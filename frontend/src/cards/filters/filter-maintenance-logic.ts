@@ -31,13 +31,14 @@ const _CROSS_YEAR_DATE_OPTS: Readonly<Intl.DateTimeFormatOptions> = {
 
 export const HOURS_PER_YEAR = 8_760;
 
-export type FilterUrgencyKind = "due" | "soon" | "ok" | "unavailable" | "unknown";
+export type FilterUrgencyKind = "due" | "soon" | "ok" | "initializing" | "unavailable" | "unknown";
 
 export interface FilterSummaryCounts {
   readonly due: number;
   readonly soon: number;
   readonly check: number;
   readonly ok: number;
+  readonly initializing: number;
   readonly unavailable: number;
   readonly unknown: number;
   readonly total: number;
@@ -48,8 +49,11 @@ function _finiteDays(days: number | null | undefined): number | null {
   return Math.round(days) || 0;
 }
 
-/** Classify one unit's filter urgency (`due` / `soon` / `ok` / `unavailable` / `unknown`). */
-export function filterUrgency(item: Readonly<FilterMaintenanceItemPayload>): FilterUrgencyKind {
+/** Classify one unit's filter urgency (`due` / `soon` / `ok` / `initializing` / `unavailable` / `unknown`). */
+export function filterUrgency(
+  item: Readonly<FilterMaintenanceItemPayload>,
+  gatewayOffline = false,
+): FilterUrgencyKind {
   if (item.filter_change_due === true) return "due";
   const days = _finiteDays(item.days_until_filter_change);
   if (days !== null) {
@@ -57,7 +61,9 @@ export function filterUrgency(item: Readonly<FilterMaintenanceItemPayload>): Fil
     if (days <= _FILTER_WARN_DAYS) return "soon";
     return "ok";
   }
-  return item.available ? "unknown" : "unavailable";
+  if (item.available) return "unknown";
+  if (!gatewayOffline && item.initializing === true) return "initializing";
+  return "unavailable";
 }
 
 /**
@@ -85,15 +91,17 @@ export function filterBarPercent(item: Readonly<FilterMaintenanceItemPayload>): 
 export function summarizeFilters(
   filters: readonly Readonly<FilterMaintenanceItemPayload>[],
   optimisticAckUnits?: ReadonlySet<string>,
+  gatewayOffline = false,
 ): FilterSummaryCounts {
   let due = 0;
   let soon = 0;
   let check = 0;
   let ok = 0;
+  let initializing = 0;
   let unavailable = 0;
   let unknown = 0;
   for (const item of filters) {
-    const urgency = filterUrgency(item);
+    const urgency = filterUrgency(item, gatewayOffline);
     const acknowledgedOptimistically = Boolean(optimisticAckUnits?.has(item.unit_key));
     if (item.check_recommended === true && !acknowledgedOptimistically && urgency !== "due") {
       check += 1;
@@ -108,6 +116,9 @@ export function summarizeFilters(
       case "ok":
         ok += 1;
         break;
+      case "initializing":
+        initializing += 1;
+        break;
       case "unavailable":
         unavailable += 1;
         break;
@@ -116,7 +127,7 @@ export function summarizeFilters(
         break;
     }
   }
-  return { due, soon, check, ok, unavailable, unknown, total: filters.length };
+  return { due, soon, check, ok, initializing, unavailable, unknown, total: filters.length };
 }
 
 /** Map aggregate filter urgency counts to the circular header icon badge tone. */
@@ -128,8 +139,10 @@ export function filterBadgeTone(
   if (summary.soon > 0) return "warn";
   if (summary.check > 0) return "info";
   if (gatewayOffline && summary.total > 0) return "off";
-  if (summary.total > 0 && summary.unavailable === summary.total) return "off";
-  if (summary.unavailable > 0 || summary.unknown > 0) return "info";
+  if (summary.total > 0 && summary.unavailable + summary.initializing === summary.total) {
+    return "off";
+  }
+  if (summary.unavailable > 0 || summary.unknown > 0 || summary.initializing > 0) return "info";
   if (summary.ok > 0) return "primary";
   return "off";
 }

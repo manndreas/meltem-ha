@@ -1359,4 +1359,94 @@ describe("system-health-logic pure helpers", () => {
       ),
     ).toBe(true);
   });
+
+  it("classifies startup initializing units and gateway health calmly without masking offline, fault, or stale states", () => {
+    const initUnit = makeUnit({
+      key: "slave_2",
+      available: false,
+      initializing: true,
+      connectivity: null,
+      data_health_stale: null,
+    });
+    const okUnit = makeUnit({ key: "slave_3", available: true, initializing: false });
+    const offlineUnit = makeUnit({
+      key: "slave_4",
+      available: false,
+      initializing: false,
+      connectivity: false,
+    });
+    const disconnectedInitUnit = makeUnit({
+      key: "slave_5",
+      available: false,
+      initializing: true,
+      connectivity: false,
+    });
+
+    expect(unitHealthStatus(initUnit)).toBe("initializing");
+    expect(unitHealthStatus(disconnectedInitUnit)).toBe("offline");
+    expect(unitNeedsAttention(initUnit)).toBe(false);
+    expect(unitUrgencyRank(initUnit)).toBe(4);
+    expect(systemHealthBadgeTone("initializing")).toBe("info");
+
+    // Suppresses per-group raw errors while a unit is initializing.
+    expect(
+      shouldShowReadGroupError(
+        makeReadGroup({ last_error: "Initial timeout" }),
+        initUnit,
+        makeSystemHealthGateway({ connected: true, initializing: true }),
+      ),
+    ).toBe(false);
+
+    // Overall health is "initializing" during calm startup warmup.
+    expect(
+      overallSystemHealth(
+        makePayload({
+          gateway: makeSystemHealthGateway({
+            connected: true,
+            initializing: true,
+            configured_unit_count: 2,
+            available_unit_count: 1,
+            reported_device_count: null,
+          }),
+          units: [okUnit, initUnit],
+        }),
+      ),
+    ).toBe("initializing");
+
+    // Any genuinely offline, faulted, or stale unit escalates to "attention".
+    expect(
+      overallSystemHealth(
+        makePayload({
+          gateway: makeSystemHealthGateway({ connected: true, initializing: true }),
+          units: [initUnit, offlineUnit],
+        }),
+      ),
+    ).toBe("attention");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          gateway: makeSystemHealthGateway({ connected: true, initializing: true }),
+          units: [makeUnit({ ...initUnit, device_fault: true })],
+        }),
+      ),
+    ).toBe("attention");
+    expect(
+      overallSystemHealth(
+        makePayload({
+          gateway: makeSystemHealthGateway({ connected: true, initializing: true }),
+          units: [makeUnit({ ...initUnit, data_health_stale: true })],
+        }),
+      ),
+    ).toBe("attention");
+
+    // Gateway disconnect always takes priority over initializing.
+    expect(
+      overallSystemHealth(
+        makePayload({
+          gateway: makeSystemHealthGateway({ connected: false, initializing: true }),
+          units: [initUnit],
+        }),
+      ),
+    ).toBe("offline");
+  });
 });

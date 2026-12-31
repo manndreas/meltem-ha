@@ -563,22 +563,73 @@ export function computeActiveHousePreset(
   return null;
 }
 
+/** Return true when at least one configured unit is genuinely offline (unavailable and not initializing). */
+export function hasGenuinelyOfflineHouseUnit(data: Readonly<HouseOverviewPayload>): boolean {
+  return data.units.some((u) => !u.available && !u.initializing);
+}
+
+/**
+ * Return true when the house is in calm startup warmup: gateway is not
+ * disconnected, `data.initializing` is true, and zero units are genuinely offline.
+ */
+export function isHouseInitializingCalmly(data: Readonly<HouseOverviewPayload>): boolean {
+  return (
+    data.gateway_connected !== false &&
+    data.initializing === true &&
+    !hasGenuinelyOfflineHouseUnit(data)
+  );
+}
+
+/**
+ * Return true when incomplete airflow totals are solely caused by units still
+ * initializing (never masking a gateway disconnect or a non-initializing unit
+ * missing airflow readings).
+ */
+export function areMissingTotalsInitializingOnly(data: Readonly<HouseOverviewPayload>): boolean {
+  if (!isHouseInitializingCalmly(data)) return false;
+  const initializingUnits = data.units.filter((u) => u.initializing);
+  if (initializingUnits.length === 0) return false;
+  for (const unit of data.units) {
+    const missingFlow =
+      !unit.available ||
+      !_isFiniteNumber(unit.supply_air_flow) ||
+      !_isFiniteNumber(unit.extract_air_flow);
+    if (missingFlow && !unit.initializing) {
+      return false;
+    }
+  }
+  if (data.unknown_units.length > 0) {
+    const initIds = new Set<string>();
+    for (const unit of initializingUnits) {
+      initIds.add(unit.name);
+      initIds.add(unit.key);
+    }
+    if (!data.unknown_units.every((name) => initIds.has(name))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** Compute the semantic card state tone for `<ha-card>`. */
 export function computeHouseCardTone(data: Readonly<HouseOverviewPayload>): CardTone {
   const configuredCount = _sanitizeCount(data.configured_unit_count);
   const availableCount = Math.min(configuredCount, _sanitizeCount(data.available_unit_count));
+  const calmInit = isHouseInitializingCalmly(data);
   if (
     data.gateway_connected === false ||
-    (configuredCount > 0 && availableCount === 0) ||
+    (!calmInit && configuredCount > 0 && availableCount === 0) ||
     data.alerts.some((a) => a.severity === "error")
   ) {
     return "red";
   }
+  const incompleteNeedsWarn =
+    !_hasCompleteFlowTotals(data) && !areMissingTotalsInitializingOnly(data);
   if (
     data.alerts.some((a) => a.severity === "warning") ||
-    availableCount < configuredCount ||
+    (!calmInit && availableCount < configuredCount) ||
     _sanitizeCount(data.write_issue_unit_count) > 0 ||
-    !_hasCompleteFlowTotals(data) ||
+    incompleteNeedsWarn ||
     hasAnyHouseIntensive(data)
   ) {
     return "amber";
@@ -587,9 +638,10 @@ export function computeHouseCardTone(data: Readonly<HouseOverviewPayload>): Card
     return "blue";
   }
   if (
-    data.total_supply_air_flow === 0 &&
-    data.total_extract_air_flow === 0 &&
-    !data.units.some((u) => u.available && isAutomatedOperationMode(u.operation_mode))
+    (calmInit && (availableCount < configuredCount || !_hasCompleteFlowTotals(data))) ||
+    (data.total_supply_air_flow === 0 &&
+      data.total_extract_air_flow === 0 &&
+      !data.units.some((u) => u.available && isAutomatedOperationMode(u.operation_mode)))
   ) {
     return "grey";
   }
@@ -600,18 +652,21 @@ export function computeHouseCardTone(data: Readonly<HouseOverviewPayload>): Card
 export function computeHouseIconBadgeTone(data: Readonly<HouseOverviewPayload>): IconBadgeTone {
   const configuredCount = _sanitizeCount(data.configured_unit_count);
   const availableCount = Math.min(configuredCount, _sanitizeCount(data.available_unit_count));
+  const calmInit = isHouseInitializingCalmly(data);
   if (
     data.gateway_connected === false ||
-    (configuredCount > 0 && availableCount === 0) ||
+    (!calmInit && configuredCount > 0 && availableCount === 0) ||
     data.alerts.some((a) => a.severity === "error")
   ) {
     return "error";
   }
+  const incompleteNeedsWarn =
+    !_hasCompleteFlowTotals(data) && !areMissingTotalsInitializingOnly(data);
   if (
     data.alerts.some((a) => a.severity === "warning") ||
-    availableCount < configuredCount ||
+    (!calmInit && availableCount < configuredCount) ||
     _sanitizeCount(data.write_issue_unit_count) > 0 ||
-    !_hasCompleteFlowTotals(data)
+    incompleteNeedsWarn
   ) {
     return "warn";
   }
@@ -622,9 +677,10 @@ export function computeHouseIconBadgeTone(data: Readonly<HouseOverviewPayload>):
     return "info";
   }
   if (
-    data.total_supply_air_flow === 0 &&
-    data.total_extract_air_flow === 0 &&
-    !data.units.some((u) => u.available && isAutomatedOperationMode(u.operation_mode))
+    (calmInit && (availableCount < configuredCount || !_hasCompleteFlowTotals(data))) ||
+    (data.total_supply_air_flow === 0 &&
+      data.total_extract_air_flow === 0 &&
+      !data.units.some((u) => u.available && isAutomatedOperationMode(u.operation_mode)))
   ) {
     return "off";
   }
@@ -642,6 +698,12 @@ export function computeHouseStatusPill(
   }
   const total = _sanitizeCount(data.configured_unit_count);
   const available = Math.min(total, _sanitizeCount(data.available_unit_count));
+  if (isHouseInitializingCalmly(data) && available < total) {
+    const readyLabel = labels.units_ready
+      .replaceAll("{available}", String(available))
+      .replaceAll("{total}", String(total));
+    return { label: readyLabel, tone: "muted", icon: "mdi:progress-clock" };
+  }
   const label = labels.units_online
     .replaceAll("{available}", String(available))
     .replaceAll("{total}", String(total));
@@ -872,13 +934,16 @@ export function computeBalanceGauge(
 ): BalanceGaugeGeometry {
   const totals = computeEffectiveHouseTotals(data);
   if (totals.balance === null) {
+    const unknownLabel = areMissingTotalsInitializingOnly(data)
+      ? labels.totals_initializing
+      : labels.totals_incomplete;
     return {
       known: false,
       direction: "balanced",
       fillStartPct: 50,
       fillWidthPct: 0,
-      deltaValue: labels.totals_incomplete,
-      directionLabel: labels.totals_incomplete,
+      deltaValue: unknownLabel,
+      directionLabel: unknownLabel,
     };
   }
   const delta = Math.round(totals.balance);

@@ -1023,6 +1023,17 @@ unavailable rather than showing frozen values:
 
 - before the first successful state read, room entities are unavailable rather
   than accepting commands built from unknown fallback values
+- **Bounded startup-initializing state:** right after setup or reload, the
+  coordinator tracks a bounded startup warmup (`room_initializing` per room and
+  `startup_in_progress` across the entry) capped at the `120 s` startup window
+  and cleared per unit as soon as its first valid reading arrives (or
+  immediately whenever the gateway is disconnected or the unit fails out).
+  During that `120 s` startup window, cold-cache retries run on a `15 s`
+  cadence so freshly restarted units recover promptly. Read-only widget
+  WebSocket payloads expose this contract via the boolean `initializing` field
+  so frontend cards render a calm neutral state instead of error panic while
+  preserving `gateway_connected === false` precedence and gating the self-test
+  start action until startup completes.
 - a unit is considered unavailable after `ROOM_UNAVAILABLE_AFTER_FAILURES`
   consecutive failures, after `ROOM_SILENT_AFTER_SECONDS` without any
   successful read, or when the gateway sets `40101 = 1` (`rf_comm_status = True`,

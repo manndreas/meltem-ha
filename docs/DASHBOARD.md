@@ -25,6 +25,13 @@ The dashboard adapts automatically to your configured units and profiles:
 
 ### Disconnected gateway vs. single offline unit
 
+Right after a Home Assistant restart or integration reload, dashboard cards
+calmly display an **Initializing…** status while initial readings are collected
+from the gateway and units, rather than flagging false offline errors. Once a
+unit responds, its card switches straight to live readings; if a unit or the
+gateway still does not respond after the brief startup phase, the card switches
+to the offline status below.
+
 When the Meltem gateway loses its connection, the dashboard highlights the
 gateway outage once at the top of the view instead of repeating error banners
 for every individual room. Each card shows a single calm **Gateway offline**

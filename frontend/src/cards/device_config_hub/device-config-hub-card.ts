@@ -448,9 +448,26 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     }
   }
 
+  private _allUnitsInitializing(data: DeviceConfigHubPayload): boolean {
+    return (
+      data.gateway_connected !== false &&
+      data.initializing === true &&
+      data.units.length > 0 &&
+      data.units.every((u) => !u.available && u.initializing === true)
+    );
+  }
+
   private async _onSyncAll(data: DeviceConfigHubPayload): Promise<void> {
     const hass = this._widget.hass;
-    if (!hass || !data.can_manage || data.gateway_connected === false || this._isBusy()) return;
+    if (
+      !hass ||
+      !data.can_manage ||
+      data.gateway_connected === false ||
+      this._allUnitsInitializing(data) ||
+      this._isBusy()
+    ) {
+      return;
+    }
     const lang = this._lang();
     const gen = ++this._opGen;
     this._syncingAll = true;
@@ -482,7 +499,7 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
       this._closeAlignPanel(false);
       return;
     }
-    if (data.gateway_connected === false) return;
+    if (data.gateway_connected === false || this._allUnitsInitializing(data)) return;
     const refKey = resolveSelectedUnitKey(data.units, this._selectedUnitKey);
     this._alignRefKey = refKey;
     this._alignIncludeSettings = true;
@@ -630,8 +647,9 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     const lang = this._lang();
     const unitCount = data.units.length;
     const diffCount = countDifferingUnits(data.units);
-    const hasOffline = data.units.some((u) => !u.available);
+    const hasOffline = data.units.some((u) => !u.available && u.initializing !== true);
     const gatewayOffline = data.gateway_connected === false;
+    const allUnitsInitializing = this._allUnitsInitializing(data);
 
     const subtitle =
       unitCount === 1
@@ -640,9 +658,11 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
 
     const badgeTone: IconBadgeTone = gatewayOffline
       ? "error"
-      : hasOffline || diffCount > 0
-        ? "warn"
-        : "primary";
+      : allUnitsInitializing
+        ? "off"
+        : hasOffline || diffCount > 0
+          ? "warn"
+          : "primary";
 
     const statusChip = gatewayOffline
       ? html`
@@ -651,27 +671,34 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
             <span>${this._common("gateway_offline")}</span>
           </span>
         `
-      : unitCount >= 2
-        ? diffCount === 0
-          ? html`
-              <span class="mv-chip is-compact is-ok">
-                <ha-icon icon="mdi:check-circle-outline" aria-hidden="true"></ha-icon>
-                <span>${this._t("all_aligned")}</span>
-              </span>
-            `
-          : html`
-              <span class="mv-chip is-compact is-warn">
-                <ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon>
-                <span>
-                  ${
-                    diffCount === 1
-                      ? this._t("diffs_count_one")
-                      : this._t("diffs_count", { count: formatInteger(diffCount, lang) })
-                  }
+      : allUnitsInitializing
+        ? html`
+            <span class="mv-chip is-compact is-muted" title=${this._t("initializing_hint")}>
+              <ha-icon icon="mdi:progress-clock" aria-hidden="true"></ha-icon>
+              <span>${this._common("initializing")}</span>
+            </span>
+          `
+        : unitCount >= 2
+          ? diffCount === 0
+            ? html`
+                <span class="mv-chip is-compact is-ok">
+                  <ha-icon icon="mdi:check-circle-outline" aria-hidden="true"></ha-icon>
+                  <span>${this._t("all_aligned")}</span>
                 </span>
-              </span>
-            `
-        : nothing;
+              `
+            : html`
+                <span class="mv-chip is-compact is-warn">
+                  <ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon>
+                  <span>
+                    ${
+                      diffCount === 1
+                        ? this._t("diffs_count_one")
+                        : this._t("diffs_count", { count: formatInteger(diffCount, lang) })
+                    }
+                  </span>
+                </span>
+              `
+          : nothing;
 
     return renderCardHeader({
       icon: "mdi:tune-variant",
@@ -687,7 +714,13 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     if (!data.can_manage || data.units.length === 0) return nothing;
     const busy = this._isBusy();
     const gatewayOffline = data.gateway_connected === false;
-    const offlineHint = gatewayOffline ? this._t("gateway_offline_hint") : nothing;
+    const allUnitsInitializing = this._allUnitsInitializing(data);
+    const bulkBlocked = gatewayOffline || allUnitsInitializing;
+    const bulkHint = gatewayOffline
+      ? this._t("gateway_offline_hint")
+      : allUnitsInitializing
+        ? this._t("initializing_hint")
+        : nothing;
     const canAlign = data.units.length >= 2;
     const alignPanelId = `${this._uid}-align-panel`;
     return html`
@@ -696,8 +729,8 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
           <button
             type="button"
             class="mv-btn-tonal dc-toolbar-btn dc-sync-btn"
-            ?disabled=${busy || gatewayOffline}
-            title=${offlineHint}
+            ?disabled=${busy || bulkBlocked}
+            title=${bulkHint}
             aria-busy=${this._syncingAll ? "true" : "false"}
             @click=${() => void this._onSyncAll(data)}
           >
@@ -710,8 +743,8 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
                   <button
                     type="button"
                     class="mv-btn-tonal dc-toolbar-btn dc-align-toggle"
-                    ?disabled=${busy || gatewayOffline}
-                    title=${offlineHint}
+                    ?disabled=${busy || bulkBlocked}
+                    title=${bulkHint}
                     aria-expanded=${this._alignOpen ? "true" : "false"}
                     aria-controls=${this._alignOpen ? alignPanelId : nothing}
                     @click=${() => this._toggleAlignPanel(data)}
@@ -1007,9 +1040,11 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     const diffStandby = isDifferingColumn(unit, "standby");
 
     const busy = this._isBusy();
+    const isInitializing =
+      !unit.available && unit.initializing === true && data.gateway_connected !== false;
     const rowClasses = ["dc-row"];
     if (selected) rowClasses.push("is-selected");
-    if (!unit.available) rowClasses.push("is-offline");
+    if (!unit.available && !isInitializing) rowClasses.push("is-offline");
     if (busy) rowClasses.push("is-busy");
 
     const onRowClick = (ev: MouseEvent): void => {
@@ -1073,18 +1108,25 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
           ${
             syncStatus.isOffline
               ? html`<span class="mv-chip is-compact is-error">${syncStatus.text}</span>`
-              : syncStatus.isMuted
-                ? html`<span class="dc-cell-value is-muted">${syncStatus.text}</span>`
-                : html`
-                    <span class="dc-sync-cell">
-                      <ha-icon
-                        class="dc-sync-icon ${syncStatus.isComplete ? "is-complete" : "is-pending"}"
-                        icon=${syncStatus.isComplete ? "mdi:check-circle-outline" : "mdi:progress-clock"}
-                        aria-hidden="true"
-                      ></ha-icon>
+              : syncStatus.isInitializing
+                ? html`
+                    <span class="mv-chip is-compact is-muted">
+                      <ha-icon icon="mdi:progress-clock" aria-hidden="true"></ha-icon>
                       <span>${syncStatus.text}</span>
                     </span>
                   `
+                : syncStatus.isMuted
+                  ? html`<span class="dc-cell-value is-muted">${syncStatus.text}</span>`
+                  : html`
+                      <span class="dc-sync-cell">
+                        <ha-icon
+                          class="dc-sync-icon ${syncStatus.isComplete ? "is-complete" : "is-pending"}"
+                          icon=${syncStatus.isComplete ? "mdi:check-circle-outline" : "mdi:progress-clock"}
+                          aria-hidden="true"
+                        ></ha-icon>
+                        <span>${syncStatus.text}</span>
+                      </span>
+                    `
           }
         </td>
       </tr>
@@ -1144,8 +1186,10 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
     }
 
     const selectedUnit = findHubUnit(data.units, this._selectedUnitKey);
+    const gatewayOffline = data.gateway_connected === false;
+    const allUnitsInitializing = this._allUnitsInitializing(data);
     const showHeaderlessAlert =
-      this._config.show_header === false && data.gateway_connected === false;
+      this._config.show_header === false && (gatewayOffline || allUnitsInitializing);
 
     return html`
       <ha-card>
@@ -1185,12 +1229,19 @@ export class MeltemDeviceConfigHubCard extends MeltemWidgetCard<
           >
             ${
               showHeaderlessAlert
-                ? renderAlertRow({
-                    severity: "error",
-                    icon: "mdi:lan-disconnect",
-                    title: this._common("gateway_offline"),
-                    detail: this._t("gateway_offline_hint"),
-                  })
+                ? gatewayOffline
+                  ? renderAlertRow({
+                      severity: "error",
+                      icon: "mdi:lan-disconnect",
+                      title: this._common("gateway_offline"),
+                      detail: this._t("gateway_offline_hint"),
+                    })
+                  : renderAlertRow({
+                      severity: "info",
+                      icon: "mdi:progress-clock",
+                      title: this._common("initializing"),
+                      detail: this._t("initializing_hint"),
+                    })
                 : nothing
             }
           </div>

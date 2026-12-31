@@ -155,6 +155,7 @@ const _OVERALL_PILL_SPEC: Readonly<
 > = {
   offline: { tone: "error", icon: "mdi:lan-disconnect", commonKey: "gateway_offline" },
   attention: { tone: "warn", icon: "mdi:alert-outline", cardKey: "status_attention" },
+  initializing: { tone: "info", icon: "mdi:progress-clock", cardKey: "overall_initializing" },
   waiting: { tone: "info", icon: "mdi:clock-outline", cardKey: "status_waiting" },
   healthy: { tone: "ok", icon: "mdi:check-circle-outline", cardKey: "status_healthy" },
 };
@@ -165,6 +166,7 @@ const _UNIT_HEALTH_SPEC: Readonly<
   offline: { tone: "error", cardKey: "unit_status_offline" },
   fault: { tone: "error", cardKey: "unit_fault_badge" },
   stale: { tone: "warn", cardKey: "status_stale" },
+  initializing: { tone: "muted", cardKey: "unit_initializing" },
   ok: { tone: "ok", cardKey: "unit_status_ok" },
   unknown: { tone: "muted", commonKey: "waiting" },
 };
@@ -723,7 +725,9 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       const { issueGroups } = partitionReadGroups(unit.read_groups);
       const staleCount = _countStaleReadGroups(issueGroups);
       const allStale = staleCount === unit.read_groups.length;
-      const collapseAll = gwOffline || unitHealthStatus(unit) === "offline" || allStale;
+      const unitStatus = unitHealthStatus(unit);
+      const collapseAll =
+        gwOffline || unitStatus === "offline" || unitStatus === "initializing" || allStale;
       if (collapseAll && !this._expandedReadGroups.has(unit.key)) continue;
       const showAll =
         collapseAll ||
@@ -1338,6 +1342,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   private _renderGatewaySection(
     gw: SystemHealthGatewayPayload,
     overallHealthy: boolean,
+    units: readonly SystemHealthUnitPayload[],
   ): TemplateResult {
     const lang = this._lang();
     const gwOffline = gw.connected === false;
@@ -1349,11 +1354,18 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     const hasUnitCounts =
       _isNonNegativeFinite(gw.configured_unit_count) &&
       _isNonNegativeFinite(gw.available_unit_count);
+    const hasOfflineOrFaultUnit = units.some((unit) => {
+      const status = unitHealthStatus(unit);
+      return status === "offline" || status === "fault";
+    });
+    const calmInitUnitsKpi = !gwOffline && gw.initializing === true && !hasOfflineOrFaultUnit;
     const unitsTone: BadgeTone =
       gwOffline || !hasUnitCounts || gw.configured_unit_count === 0
         ? "muted"
         : gw.available_unit_count < gw.configured_unit_count
-          ? "warn"
+          ? calmInitUnitsKpi
+            ? "muted"
+            : "warn"
           : "ok";
     const unitsValue = hasUnitCounts
       ? `${formatInteger(gw.available_unit_count, lang)}/${formatInteger(gw.configured_unit_count, lang)}`
@@ -1734,10 +1746,12 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     const { issueGroups, waitingGroups, healthyGroups } = partitionReadGroups(unit.read_groups);
     const total = unit.read_groups.length;
     const gwOffline = gw?.connected === false;
-    const unitOffline = unitHealthStatus(unit) === "offline";
+    const unitStatus = unitHealthStatus(unit);
+    const unitOffline = unitStatus === "offline";
+    const unitInitializing = unitStatus === "initializing";
     const staleCount = _countStaleReadGroups(issueGroups);
     const allStale = total > 0 && staleCount === total;
-    const collapseAll = gwOffline || unitOffline || allStale;
+    const collapseAll = gwOffline || unitOffline || unitInitializing || allStale;
     const isExpanded = this._expandedReadGroups.has(unit.key);
     const gridId = `sh-unit-groups-${_safeDomId(unit.key)}`;
 
@@ -1751,30 +1765,47 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     if (collapseAll) {
       toggleExpanded = isExpanded;
       visibleGroups = isExpanded ? [...issueGroups, ...waitingGroups, ...healthyGroups] : [];
-      if (allStale) {
-        const summaryKey: SystemHealthCardI18nKey = gwOffline
-          ? total === 1
-            ? "read_groups_all_stale_gateway_one"
-            : "read_groups_all_stale_gateway"
-          : total === 1
-            ? "read_groups_all_stale_one"
-            : "read_groups_all_stale";
-        summaryText = this._t(summaryKey, {
-          total: formatInteger(total, lang),
-        });
-      } else if (gwOffline) {
+      if (gwOffline) {
+        if (allStale) {
+          summaryText = this._t(
+            total === 1 ? "read_groups_all_stale_gateway_one" : "read_groups_all_stale_gateway",
+            {
+              total: formatInteger(total, lang),
+            },
+          );
+        } else {
+          summaryText =
+            staleCount > 0
+              ? this._t(
+                  staleCount === 1
+                    ? "read_groups_gateway_offline_stale_one"
+                    : "read_groups_gateway_offline_stale",
+                  { stale: formatInteger(staleCount, lang) },
+                )
+              : this._t("read_groups_gateway_offline_fresh", {
+                  fresh: formatInteger(healthyGroups.length, lang),
+                  total: formatInteger(total, lang),
+                });
+        }
+        summaryTone = "muted";
+      } else if (unitInitializing) {
+        const waitingCount = total - healthyGroups.length;
         summaryText =
-          staleCount > 0
+          waitingCount > 0
             ? this._t(
-                staleCount === 1
-                  ? "read_groups_gateway_offline_stale_one"
-                  : "read_groups_gateway_offline_stale",
-                { stale: formatInteger(staleCount, lang) },
+                waitingCount === 1 ? "read_groups_initializing_one" : "read_groups_initializing",
+                { waiting: formatInteger(waitingCount, lang) },
               )
-            : this._t("read_groups_gateway_offline_fresh", {
+            : this._t("read_groups_summary_ok", {
                 fresh: formatInteger(healthyGroups.length, lang),
                 total: formatInteger(total, lang),
               });
+        summaryTone = "muted";
+      } else if (allStale) {
+        summaryText = this._t(total === 1 ? "read_groups_all_stale_one" : "read_groups_all_stale", {
+          total: formatInteger(total, lang),
+        });
+        summaryTone = "warn";
       } else {
         summaryText =
           staleCount > 0
@@ -1788,8 +1819,8 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
                 fresh: formatInteger(healthyGroups.length, lang),
                 total: formatInteger(total, lang),
               });
+        summaryTone = "warn";
       }
-      summaryTone = gwOffline ? "muted" : "warn";
       showToggle = true;
       toggleLabel = isExpanded
         ? this._t("read_groups_hide_details")
@@ -2517,6 +2548,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     const isRunning = st.status === "running";
     const pairingActive = isPairingActive(data.pairing);
     const gatewayOffline = data.gateway?.connected === false;
+    const gatewayInitializing = !gatewayOffline && data.gateway?.initializing === true;
     const summaryKey = selfTestSummaryBadgeKey(st);
     const summaryTone = selfTestOverallTone(st);
     const unitsBySlave = [...data.units].sort(
@@ -2569,7 +2601,13 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
                   ${
                     gatewayOffline && !isRunning
                       ? html`<p class="sh-hint">${this._t("selftest_offline_hint")}</p>`
-                      : nothing
+                      : gatewayInitializing && !isRunning
+                        ? renderAlertRow({
+                            severity: "info",
+                            icon: "mdi:progress-clock",
+                            title: this._t("selftest_initializing_hint"),
+                          })
+                        : nothing
                   }
                   <div class="sh-selftest-controls">
                     <label class="sh-selftest-label" for="sh-selftest-target">
@@ -2632,7 +2670,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
                               <button
                                 type="button"
                                 class="mv-btn-secondary sh-selftest-start"
-                                ?disabled=${!st.can_run || this._selfTestSubmitting || gatewayOffline || pairingActive}
+                                ?disabled=${!st.can_run || this._selfTestSubmitting || gatewayOffline || gatewayInitializing || pairingActive}
                                 aria-busy=${this._selfTestSubmitting ? "true" : nothing}
                                 @click=${() => void this._startSelfTest(data.entry_id)}
                               >
@@ -2995,7 +3033,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
         )}
         <div class="sh-wrap">
           <div class="sh-col-gateway">
-            ${this._renderGatewaySection(gateway, overallHealthy)}
+            ${this._renderGatewaySection(gateway, overallHealthy, activeData.units)}
             ${this._renderGatewayManagementSection(activeData, gateway, holdingOver)}
           </div>
           <div class="sh-col-units">
