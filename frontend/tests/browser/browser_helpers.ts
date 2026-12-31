@@ -222,6 +222,12 @@ export async function mountCard<T extends BrowserCardElement>(
       cardBg,
       cleanup: () => {
         wrap.remove();
+        for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
+          const key = window.localStorage.key(i);
+          if (key?.startsWith("meltem_disclosure_v1:")) {
+            window.localStorage.removeItem(key);
+          }
+        }
       },
     };
   } catch (err) {

@@ -85,7 +85,9 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     expect(stages[0].classList.contains("is-current")).toBe(false);
     expect(stages[0].classList.contains("tone-info")).toBe(true);
     expect(stages[0].querySelector(".hc-din-stage-check")?.getAttribute("icon")).toBe("mdi:check");
-    expect(stages[0].querySelector(".hc-din-stage-desc")?.textContent).toContain("moisture damage");
+    expect(stages[0].querySelector(".hc-din-stage-desc")?.textContent).toContain(
+      "Moisture protection",
+    );
     expect(stages[1].classList.contains("is-current")).toBe(true);
     expect(stages[1].classList.contains("tone-info")).toBe(true);
     expect(stages[1].getAttribute("aria-current")).toBe("step");

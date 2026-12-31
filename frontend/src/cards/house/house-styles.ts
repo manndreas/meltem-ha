@@ -325,7 +325,7 @@ export const HOUSE_CARD_STYLES = css`
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: 2px;
+    gap: 4px;
     width: 100%;
     min-width: 0;
   }
@@ -701,7 +701,7 @@ export const HOUSE_CARD_STYLES = css`
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: 2px;
+    gap: 4px;
     width: 100%;
     min-width: 0;
     margin: 0;
@@ -805,9 +805,19 @@ export const HOUSE_CARD_STYLES = css`
 
   .hc-din-stage-head {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    min-width: 0;
+  }
+
+  .hc-din-stage-title {
+    display: inline-flex;
+    align-items: baseline;
     gap: 4px;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .hc-din-stage-code {
@@ -815,11 +825,26 @@ export const HOUSE_CARD_STYLES = css`
     font-weight: 700;
     letter-spacing: 0.02em;
     color: var(--mv-subtle-muted);
+    flex-shrink: 0;
+  }
+
+  .hc-din-stage-sep {
+    font-size: var(--mv-font-xs);
+    color: var(--mv-subtle-muted);
+    flex-shrink: 0;
   }
 
   .hc-din-stage.is-current .hc-din-stage-code,
   .hc-din-stage.is-reached .hc-din-stage-code {
     color: var(--primary-text-color);
+  }
+
+  .hc-din-stage-metric {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-inline-start: auto;
+    flex-shrink: 0;
   }
 
   .hc-din-stage-check {
@@ -854,6 +879,7 @@ export const HOUSE_CARD_STYLES = css`
     line-height: 1.2;
     font-variant-numeric: tabular-nums;
     color: var(--primary-text-color);
+    white-space: nowrap;
   }
 
   .hc-din-stage-name {
@@ -865,7 +891,6 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .hc-din-stage-desc {
-    margin-block-start: 2px;
     font-size: var(--mv-font-xs);
     line-height: 1.3;
     color: var(--mv-subtle-muted);

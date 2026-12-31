@@ -303,30 +303,35 @@ export function renderHouseVentilationConcept(opts: {
                           @click=${() => onSelectDinStage(stage.key)}
                         >
                           <span class="hc-din-stage-head">
-                            <span class="hc-din-stage-code">${stage.code}</span>
-                            ${
-                              stage.isCurrent
-                                ? html`
-                                    <ha-icon
-                                      class="hc-din-stage-check"
-                                      icon="mdi:check-circle"
-                                      aria-hidden="true"
-                                    ></ha-icon>
-                                  `
-                                : stage.isReached
+                            <span class="hc-din-stage-title">
+                              <span class="hc-din-stage-code">${stage.code}</span>
+                              <span class="hc-din-stage-sep" aria-hidden="true">·</span>
+                              <span class="hc-din-stage-name">${stage.label}</span>
+                            </span>
+                            <span class="hc-din-stage-metric">
+                              <span class="hc-din-stage-val">${stage.formattedAirflow}</span>
+                              ${
+                                stage.isCurrent
                                   ? html`
                                       <ha-icon
                                         class="hc-din-stage-check"
-                                        icon="mdi:check"
+                                        icon="mdi:check-circle"
                                         aria-hidden="true"
                                       ></ha-icon>
-                                      <span class="mv-sr-only"> (${house.din_stage_reached_sr})</span>
                                     `
-                                  : nothing
-                            }
+                                  : stage.isReached
+                                    ? html`
+                                        <ha-icon
+                                          class="hc-din-stage-check"
+                                          icon="mdi:check"
+                                          aria-hidden="true"
+                                        ></ha-icon>
+                                        <span class="mv-sr-only"> (${house.din_stage_reached_sr})</span>
+                                      `
+                                    : nothing
+                              }
+                            </span>
                           </span>
-                          <span class="hc-din-stage-val">${stage.formattedAirflow}</span>
-                          <span class="hc-din-stage-name">${stage.label}</span>
                           <span class="hc-din-stage-desc">${stage.description}</span>
                         </button>
 
