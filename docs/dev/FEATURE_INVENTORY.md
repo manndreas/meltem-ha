@@ -1,8 +1,8 @@
 # Low-Level Feature Inventory (`TD-08`)
 
-**Review date:** 2026-12-30 *(refreshed post-Offline Commissioning & Gateway Management release: 100% cloud-free Day-1 empty gateway, local RF pairing/unbinding, EU-DST/timezone sync, admin soft-reboot, 33 persistent tags + read-only `Tag 33`, and lazy `<mv-pairing-dialog>`)*
+**Review date:** 2026-12-31 *(refreshed post-Wave 3 refactoring: 81 Python modules, 85 non-generated TS modules, 9 ReactiveControllers, 99.85% Python branch coverage, 538 Vitest unit tests, and 35 Linux visual regression baselines)*
 
-**Scope:** Complete `meltem-ha` stack — **Backend** (`custom_components/meltem_ventilation/`, **79** Python modules: 66 core + 13 `frontend/`; **27** gateway + **91** distinct per-room entity keys across **7** platforms, **14** services, **2** triggers, **2** conditions, **4** flows, **2** repair types, **4** automation blueprints) and **Frontend & Dashboard** (`custom_components/meltem_ventilation/frontend/` + `frontend/src/`, **69** non-generated TypeScript modules across **11** lazy-loaded Lit cards + lazy `<mv-pairing-dialog>`, shared primitives, ReactiveControllers, and M3 design tokens; Lit-free entrypoint + **11** card chunks + lazy dialog & shared chunks; **38** WebSocket commands across 6 views and 11 section keys).
+**Scope:** Complete `meltem-ha` stack — **Backend** (`custom_components/meltem_ventilation/`, **81** Python modules: 68 core + 13 `frontend/`; **27** gateway + **91** distinct per-room entity keys across **7** platforms, **14** services, **2** triggers, **2** conditions, **4** flows, **2** repair types, **4** automation blueprints) and **Frontend & Dashboard** (`custom_components/meltem_ventilation/frontend/` + `frontend/src/`, **85** non-generated TypeScript modules across **11** lazy-loaded Lit cards + lazy `<mv-pairing-dialog>`, shared primitives, **9** ReactiveControllers, and M3 design tokens; Lit-free entrypoint + **11** card chunks + lazy dialog & shared chunks; **38** WebSocket commands across 6 views and 11 section keys).
 
 ## Rating Legend
 
@@ -29,7 +29,7 @@
 | Group-based staggered `PollScheduler`, opt-in room diagnostic gating, Day-1 empty-gateway `20 s` heartbeat (`EMPTY_GATEWAY_LIVENESS_SECONDS`), gateway backoff (5–60 s), non-blocking background first refresh (`polling.py`) | S | A | S | Keep | All | Verified | High | Med | `HW-9` resolved; skips disabled-by-default room RF/hours entities until enabled; keeps `gateway_connectivity` live at `0` units (`ADR-12`). |
 | Component/mode exception backoff & silent-unit throttling (60 s interval, 120 s / 3-failure unavailable) | A | A | A | Keep | All | Verified | Med | Med | Prevents offline units or `0x05`-refusing blocks from starving the shared bus. |
 | On-demand optional read scheduler (`gateway_reads.py`: `OptionalGatewayRead` / `OnDemandReads`) | A | A | A | Keep | Power | Verified | Med | Low | Polls optional gateway telemetry & external-input registers only while `>= 1` consumer/entity is enabled, with exponential retry backoff. |
-| Pure & HA-free module boundaries (`coercion.py` + 18 HA-free modules, `test_module_purity.py`) | A | S | S | Keep | Admin | Verified | Low | Low | Transitive AST guard enforces 14 pure domain modules (9 stdlib-only) and 5 HA-free I/O/clock modules with zero `homeassistant` runtime imports. |
+| Pure & HA-free module boundaries (`coercion.py` + 23 HA-free modules, `test_module_purity.py`) | A | S | S | Keep | Admin | Verified | Low | Low | Transitive AST guard enforces 16 pure domain modules (9 stdlib-only) and 7 HA-free I/O/clock modules with zero `homeassistant` runtime imports. |
 
 ### 1.2 Discovery & Profiles
 
@@ -181,7 +181,7 @@
 | 3-way room role matrix (`Supply`/`Unchanged`/`Extract`) & offline/frost guards | S | S | S | Keep | Standard | Verified | Med | Low | Offline & frost-protected units disable toggles and block start cleanly before dispatching Modbus writes. |
 | Target airflow, soft capacity limit, `Auto-balance`, `Swap`, `house_flow` preview & smart suggestions | S | S | S | Keep | Standard | Verified | Med | Low | Exact TS port of Python `_distribute_airflow`; fireplace imbalance warning when auto-balance is off; read-only summer cooling / air-quality draft suggestions. |
 | YAML scene `presets` vs browser-local `localStorage` favorites (max 5) | A | B | S | Merge | Standard | Verified | High | Low | 2-step inline delete confirmation & clamped flow landed; unifying into server-side HA `Store` remains tracked in `IDEAS.md #16`. |
-| Tier-1 active banner & Return to balanced / Sensor control | S | S | S | Keep | Standard | Verified | Low | Low | Return controls live inside active banner (hidden when idle) with automatic draft reset; `ConfirmActionController` cleanup tracked in `TD-39`. |
+| Tier-1 active banner & Return to balanced / Sensor control | S | S | S | Keep | Standard | Verified | Low | Low | Return controls live inside active banner (hidden when idle) with automatic draft reset and shared `ConfirmActionController`. |
 
 #### `custom:meltem-heat-recovery-card` (~1,924 TS LOC · 30.8 KB chunk)
 
@@ -194,7 +194,7 @@
 | Feature | Usefulness | Usability Today | Potential | Action | Segment | Maturity | Maint. Cost | Risk | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Dual Recorder (`6h`/`24h`) & Statistics (`7d`/`30d`) borderless M3 SVG plot engine | S | S | S | Keep | All | Verified | High | Med | Peak-preserving downsampling, `step-after` airflow plateaus, min–max bands, outage gaps, live-tail stitching; tonal legend chips without divider (`UX-10` layout resolved). Largest card chunk (115.7 KB). |
-| 7 capability-gated metric tabs, whole-house `Summary ↔ Rooms` comparison & WCAG 2.2 AA scrubbing | S | S | S | Keep | All | Verified | High | Low | `Airflow`, `Temps`/`Exhaust`, `CO₂`, `VOC`, `Humidity` (`% RH`/`g/m³`), `HRV`, opt-in `Thermal`; 8-color palette + dashes; roving tabindex & RTL support (`TD-39` shares `handleRovingTabKeydown()`). |
+| 7 capability-gated metric tabs, whole-house `Summary ↔ Rooms` comparison & WCAG 2.2 AA scrubbing | S | S | S | Keep | All | Verified | High | Low | `Airflow`, `Temps`/`Exhaust`, `CO₂`, `VOC`, `Humidity` (`% RH`/`g/m³`), `HRV`, opt-in `Thermal`; 8-color palette + dashes; shared `RovingTabController` & RTL support. |
 
 #### `custom:meltem-climate-matrix-card` (~1,392 TS LOC · 20.7 KB chunk)
 
@@ -240,8 +240,8 @@
 | `<mv-airflow-slider>` (`components/airflow_slider.ts`, 861 LOC) | S | S | S | Keep | All | Verified | High | Med | Borderless M3 recessed track, inside-track indicator, floating drag preview, commit-on-release, `softMax`, auto hatch, RTL, WCAG 2.2 AA targets (`UX-09` resolved). |
 | `<mv-pairing-dialog>` (`components/pairing_dialog.ts`, lazy code-split chunk) | S | S | S | Keep | Admin | Verified | Med | Low | Native Shadow-DOM `<dialog>` (`showModal()`, `dialog[open]`, `overscroll-behavior: contain`) 4-step offline RF pairing wizard (`Identify` → `Power cycle` → `Pairing` → `Save unit` / `Undo`), multi-tab rehydration, `320 px` stepper, RTL `dir="ltr"` code input (`ADR-12`). |
 | `<mv-tooltip>` (`components/tooltip.ts`, 752 LOC) | S | S | S | Keep | All | Verified | Med | Low | Native **Top-Layer Popover API** (`popover="manual"`, Wave 3 `#142`) with `happy-dom` fallback, rich-slot mode, WCAG 1.4.13 hover bridge, `>= 24×24 px` hitbox, capture-phase scroll dismiss, RTL-first `visualViewport` clamping. |
-| M3 Design Tokens & Shared Chrome (`tokens.ts` 2,394 LOC, `chrome.ts` 862 LOC, `shared.ts` 643 LOC, `toast.ts`, `errors.ts`) | S | A | S | Improve | All | Verified | High | Med | Centralized M3 tonal surfaces, `@media (forced-colors: active)`, `MV_SELECT_STYLES`, `MV_DIVIDER_LIST_STYLES` (Wave 1 `#133`), semantic `<h2>` landmarks; error localization & `toast.ts` hardening tracked in `TD-39`. |
-| Shared ReactiveControllers (`controllers/`, 6 files, 1,430 LOC) | A | A | S | Improve | All | Verified | Low | Low | `AnimationVisibility`, `CardWidth`, `Escape`, `FlowAnimation`, `Interval`, `WidgetData`; `ConfirmActionController` & `WidgetData`/`Interval` guards tracked in `TD-39`. |
+| M3 Design Tokens & Shared Chrome (`tokens.ts`, `chrome.ts`, `shared.ts`, `toast.ts`, `errors.ts`) | S | S | S | Keep | All | Verified | High | Med | Centralized M3 tonal surfaces, `@media (forced-colors: active)`, `MV_SELECT_STYLES`, `MV_DIVIDER_LIST_STYLES`, semantic `<h2>` landmarks, localized error helpers, and hardened toast notifications. |
+| Shared ReactiveControllers (`controllers/`, 9 files) | A | S | S | Keep | All | Verified | Low | Low | `AnimationVisibility`, `CardWidth`, `ConfirmAction`, `DeviceConfigUnitSync`, `Escape`, `FlowAnimation`, `Interval`, `RovingTab`, `WidgetData` (5 pure headless controllers kept byte-identical across repos via `ADR-9`). |
 
 ### 2.5 Real-Time Subscriptions, WebSocket API, Codegen & i18n
 
@@ -249,9 +249,9 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Declarative WS Command Layer (`ws_api.py`, 38 commands) & In-Memory Builders (`widgets*.py`, `widgets_config.py`) | S | S | S | Keep | All | Verified | Med | Med | 21 strictly read-only commands (zero Modbus I/O: 1 dashboard config + 10 queries + 10 push subscriptions) + 17 admin-only commands (6 commissioning/gateway: `start_unit_pairing`, `cancel_unit_pairing`, `complete_unit_pairing`, `unbind_unit`, `sync_gateway_time_settings`, `reboot_gateway` + 11 config/maintenance); fail-closed per-push `is_admin` evaluation; `test_security_surface.py`. |
 | Coalesced, Digest-Deduplicated Push Subscriptions (`subscriptions.py`) | S | S | S | Keep | All | Verified | Low | Low | 50 ms debounce, 64-sub/connection cap, duplicate `msg_id` teardown, `blake2b` semantic diff ignoring `server_now_utc`. |
-| `WidgetDataController` (`controllers/widget_data.ts`, 488 LOC) | S | A | S | Improve | All | Partial | Med | Med | `subscribeMessage` primary + `callWS` watch-key fallback + clock offset sync; race/boundary guards in `TD-39`; HA `2027.1` `set hass()` check in `TD-12`. |
+| `WidgetDataController` (`controllers/widget_data.ts`) | S | A | S | Keep | All | Partial | Med | Med | `subscribeMessage` primary + `callWS` watch-key fallback + clock offset sync + race/boundary guards; HA `2027.1` `set hass()` check in `TD-12`. |
 | Python → TS WS Type Codegen (`schemas.py` → `ws_types.ts`) | S | S | S | Keep | All | Verified | Low | Low | Stdlib AST parser (`tools/generate_ws_types.py`), zero HA runtime import, CI-verified contract parity. |
-| Unified i18n Pipeline (`locale/*.json` → `i18n.py` & per-card `generated/i18n/*.ts`) + `shared/format.ts` | S | A | S | Improve | All | Verified | Med | Low | Per-chunk string splitting + DIN 5008 / HA unit formatting. Remaining gap: `meta.ts` (735 LOC), `lazy_wrappers.ts`, and `errors.ts` still carry inline EN/DE strings (`SUPPORTED_CARD_LOCALES` emit tracked in `TD-39`). |
+| Unified i18n Pipeline (`locale/*.json` → `i18n.py` & per-card `generated/i18n/*.ts`) + `shared/format.ts` | S | A | S | Improve | All | Verified | Med | Low | Per-chunk string splitting + DIN 5008 / HA unit formatting. Remaining gap: `meta.ts`, `lazy_wrappers.ts`, and `errors.ts` still carry inline EN/DE strings. |
 
 ---
 

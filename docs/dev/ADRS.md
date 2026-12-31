@@ -22,7 +22,7 @@ graduate any lasting architectural rationale here before retiring the plan.
 | [ADR-7](#adr-7-top-layer-popover-api-for-inter-card-tooltips) | Top-Layer Popover Tooltips | Render `<mv-tooltip>` via `popover="manual"` to prevent Sections-grid inter-card clipping |
 | [ADR-8](#adr-8-repo-local-pure-stdlib-tooling-core-with-deterministic-drift-check) | Repo-Local Pure-Stdlib Tooling Core | Converged `Spec`-driven stdlib `tools/` + drift check instead of external package/Copier/reusable release |
 | [ADR-9](#adr-9-scoped-frontend-custom-elements-and-three-tier-cross-repo-parity) | Scoped Frontend Elements & 3-Tier Parity | `<mv-*>`/`--mv-*` scoping, byte-identical headless controllers, prefix-normalized M3 `tokens.ts` |
-| [ADR-10](#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync) | Persistent Tag Allowlist & 2-Tier Sync | Compile-time 30-tag allowlist, separate `DeviceConfigStore`, zero Recorder attrs, Tier-1/Tier-2 paced trickle |
+| [ADR-10](#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync) | Persistent Tag Allowlist & 2-Tier Sync | Compile-time 30-tag allowlist (expanded to 33 in `ADR-12`), separate `DeviceConfigStore`, zero Recorder attrs, Tier-1/Tier-2 paced trickle |
 | [ADR-11](#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save) | Schedule CRUD, `41126` Latch & Native Save | `490xx` split CRUD + `DELETE+ADD`, `41126` sticky-latch clearing, `41106` states `0/1/2/3`, imperial-safe WS save |
 | [ADR-12](#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs) | Offline Commissioning, Slave-1 Guardrails & Native Dialogs | Slave-1 choke point (`56789`/`41030..41098` blocked), locked soft-reboot, EU-DST winter offset, HA-free pairing, `<mv-pairing-dialog>`, 33 tags + RO `Tag 33` |
 | [ADR-13](#adr-13-streamlined-default-entity-set-with-coordinator-backed-dashboard-and-opt-in-automation-entities) | Streamlined Default Entities & Opt-In Config | 43 secondary config/derived/diagnostic entities default disabled (`15–23`/unit + `4` gateway); dashboard reads coordinator directly; opt-in entities work immediately |
@@ -303,7 +303,9 @@ graduate any lasting architectural rationale here before retiring the plan.
 - **Decision:**
   - **Strict compile-time allowlist & profile gate:** Enforce
     `is_strict_int(tag_id)` (rejecting `bool`), `tag_id in ALLOWED_USER_TAG_IDS`
-    (the 30 verified user tags only), and `room.profile in spec.profiles` on
+    (initially the 30 verified user tags; later expanded to 33 user tags in
+    [ADR-12](#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs)),
+    and `room.profile in spec.profiles` on
     every read and write in both `device_settings.py` and `modbus_client.py`,
     keeping raw `40911`/`40949..40952` components private inside
     `MeltemRoomDevice`. Use the nominal `0..100` airflow scale across all

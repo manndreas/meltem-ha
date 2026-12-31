@@ -67,7 +67,7 @@ they never disagree:
 
 3. Run the full local CI mirror, including real-Chromium Vitest Browser Mode
    tests (Ruff, hygiene, strict `mypy`, `i18n-check`, `js-check`, `docs-lint`,
-   parallel `pytest` with `>= 98%` branch coverage, and Chromium layout checks):
+   parallel `pytest` with `>= 99.5%` branch coverage, and Chromium layout checks):
 
    ```bash
    make check-full
@@ -293,11 +293,12 @@ from the verified `main` commit using either option:
   in progress).
 - Checks that if `refs/tags/vX.Y.Z` already exists on GitHub, it resolves
   (unwrapping annotated tags) to the same commit SHA.
-- Builds a reproducible `dist/meltem-ha-vX.Y.Z.zip` (UTC commit timestamp,
-  `0o644` permissions, deflate level 9, sorted entries for `custom_components/`
-  minus caches/OS junk plus `CHANGELOG.md`, `LICENSE`, `README.md`, and
-  `hacs.json`; refuses symlinks and non-regular files; verifies `testzip()` and
-  manifest presence).
+- Builds a reproducible `dist/meltem-ha-vX.Y.Z.zip` directly from the verified
+  commit via `git archive` (UTC commit timestamp, `0o644` permissions, deflate
+  level 9, sorted entries for `blueprints/` and `custom_components/` minus
+  caches/OS junk plus `CHANGELOG.md`, `LICENSE`, `README.md`, and `hacs.json`;
+  refuses symlinks and non-regular files; verifies `testzip()`, blueprints
+  presence, and manifest presence).
 - Extracts the `## [X.Y.Z]` section from `CHANGELOG.md` into release notes
   (falling back to `--generate-notes` only if the section is missing or empty).
 - Creates the GitHub Release targeting the verified commit SHA and uploads

@@ -111,14 +111,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     settings) directly in the built-in dashboard and as opt-in configuration
     entities on each unit's device page, loading keypad presets and intensive
     settings first, syncing the remaining settings gently in the background
-    during idle bus intervals, and caching them across restarts with zero extra
-    Recorder attribute bloat.
-  - **Local app programs & writable weekly schedule toggle:** Promoted
-    `select.<unit>_sensor_control` to **all** unit profiles with writable
-    **Interval**, **Night ventilation**, and (on humidity profiles)
-    **Temperature program** modes, and added a primary household
-    `switch.<unit>_weekly_schedule` entity to arm and disarm on-device weekly
-    schedules directly.
+    during idle bus intervals, and caching them across restarts without extra
+    history database attributes.
+  - **Local app programs, external override badges & writable weekly schedule
+    toggle:** Promoted `select.<unit>_sensor_control` to **all** unit profiles
+    with writable **Interval**, **Night ventilation**, and (on humidity
+    profiles) **Temperature program** modes, displayed active app programs and
+    **External override** badges in the room card with no extra Modbus
+    requests, and added a primary household `switch.<unit>_weekly_schedule`
+    entity to arm and disarm on-device weekly schedules directly.
   - **Full on-device weekly schedule editing & 7 new service actions:** Added
     `meltem_ventilation.sync_device_settings`,
     `meltem_ventilation.copy_device_settings`,
@@ -126,15 +127,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `meltem_ventilation.set_schedule_point`,
     `meltem_ventilation.delete_schedule_point`,
     `meltem_ventilation.clear_schedule`, and `meltem_ventilation.copy_schedule`
-    with pre-mutation slot verification, auto-sort/compaction handling,
+    with pre-mutation slot verification (including advanced
+    `expected_day`/`expected_hour`/`expected_minute` concurrency-guard options
+    in the Home Assistant service UI), auto-sort/compaction handling,
     auto-disarm on clearing an armed schedule, and bus-safe per-step lock
     yielding with diff/skip bulk copy.
-  - **Local mock gateway app-parity & commissioning emulation:** Extended
-    `tools/mock_gateway.py` to emulate empty gateways (`--units none`), local
-    unit pairing and unbinding, gateway identity/clock/DST/soft-reboot,
-    persistent device settings, and on-device weekly schedules (see
-    [docs/dev/MOCK_GATEWAY.md](./docs/dev/MOCK_GATEWAY.md) for CLI flags and
-    protocol details).
 - **DIN 1946-6 ventilation concept check & air change rate:** Configure living
   area, thermal insulation level, optional specialist planner targets (with
   monotonic `FL ≤ RL ≤ NL ≤ IL` validation across formula and planner values),
@@ -187,11 +184,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Link supply and extract air switch:** Added a per-unit switch (off by
   default) that keeps supply and extract airflow balanced in one command when
   adjusting either fan.
-- **App program decoding & weekly time-program control:** Display and control
-  Meltem app programs (**Interval**, **Temperature program**, **Night
-  ventilation**) and **External override** badges in the room card with no
-  extra Modbus requests, and expose a writable per-unit **Weekly schedule**
-  (`switch.<unit>_weekly_schedule`) control entity.
 - **One-step repair flow for new units:** Newly paired units on the gateway now
   appear under **Settings** → **System** → **Repairs** so you can add them in
   one step.
@@ -206,11 +198,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and **Filter, fault, and offline notifications** (native
   `meltem_ventilation.filter_change_due` trigger, optional half-year filter
   check, device/data-health faults, and offline alerts).
-- **Dashboard guide & local deploy helper:** Added
-  [docs/DASHBOARD.md](./docs/DASHBOARD.md), updated [README.md](./README.md)
-  with light/dark diagrams and screenshots, and added `tools/deploy_ha.py`
-  (`make deploy`) for local Home Assistant installs, optional `--blueprints`
-  syncing, and rollbacks.
+- **Dashboard guide & documentation:** Added
+  [docs/DASHBOARD.md](./docs/DASHBOARD.md) and updated
+  [README.md](./README.md) with light/dark diagrams and screenshots.
 
 ### Changed
 
@@ -271,20 +261,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   administrator rights to change unit configuration settings, reset gateway
   diagnostic counters, run unit self-tests, or export dashboard configuration
   while keeping everyday ventilation controls and automations available to
-  non-admin users, tightened WebSocket and service input validation, and
-  broadened privacy redaction in diagnostics downloads (documented in
+  non-admin users, tightened dashboard and service input validation, applied
+  consistent connection-secret redaction across all dashboard action errors
+  (including self-test and filter-check actions), and broadened privacy
+  redaction in diagnostics downloads (documented in
   [SECURITY.md](./SECURITY.md)).
 - **Windows High Contrast / Forced Colors accessibility:** Added native
   high-contrast styling and unified form-control and divider-list styles across
   all Meltem Lovelace cards so borders, selection states, dropdowns, and
   dividers remain clearly legible when Windows High Contrast Mode (Forced
   Colors) is enabled.
-- **Localized errors, resilient dashboard loading & keyboard navigation:**
-  Localized WebSocket, service, and dashboard strategy error messages in
-  German and English, added safe fallback dashboard views with
-  Jinja2/Markdown escaping, and hardened confirmation flows, RTL tab
-  keyboard navigation, lazy card placeholders, and live subscription
-  controllers.
+- **Localized errors, terminology polish & resilient dashboard loading:**
+  Localized dashboard and service error messages in German and English,
+  polished English and German terminology, typography, and room, filter, and
+  system-health card layouts, added safe fallback dashboard views, and hardened
+  confirmation prompts, RTL keyboard navigation, card loading placeholders, and
+  live dashboard updates.
+- **More resilient per-unit self-tests:** Increased the per-step self-test
+  timeout from 30 seconds to 45 seconds and added a single automatic midpoint
+  command retry when a unit has not yet responded, improving reliability over
+  busy wireless links.
 
 ### Removed
 
@@ -296,13 +292,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Partial missing temperature readings (`M-WRG-S (-F)`):** Fixed a single
-  missing/`NaN` temperature register (for example `outdoor_air_temperature` on
-  an `M-WRG-S` with humidity sensor) causing the entire `temperature` read
-  group to fail, making all temperature sensors and derived dew-point,
-  mold-risk, and absolute-humidity sensors unavailable and flagging **Data
-  health** (`#113`). An individual missing temperature reading now reports
-  `unknown` while keeping the unit's remaining valid temperatures available;
-  all-`NaN` temperature reads and `±Inf` values still fail the group.
+  missing temperature reading (for example `outdoor_air_temperature` on an
+  `M-WRG-S` with humidity sensor) causing the entire temperature group to fail,
+  making all temperature sensors and derived dew-point, mold-risk, and
+  absolute-humidity sensors unavailable and flagging **Data health** (`#113`).
+  An individual missing temperature reading now reports `unknown` while keeping
+  the unit's remaining valid temperatures available; units reporting no valid
+  or out-of-range temperatures still flag the temperature group as failed.
+- **Transient room airflow divergence flicker:** Suppressed brief
+  measured-airflow divergence notices in the room card right after sending an
+  airflow command while the unit's fans ramp to the new target.
 - **Detecting powered-off or RF-silent units:** Polled gateway RF link health
   once per minute per unit so a powered-off or out-of-range unit no longer
   appears healthy with frozen cached readings: **Data health** warns after 10
@@ -334,12 +333,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Release archive blueprints:** Included automation `blueprints/` in GitHub
   Release ZIP archives so manual ZIP installations ship all blueprints
   alongside the integration.
-- **Lifecycle, diagnostics, panel & WebSocket reliability:** Preserved unit
+- **Lifecycle, diagnostics & dashboard reliability:** Preserved unit
   self-test airflow restoration during config-entry unload, cleaned up partial
   platform setups and minor-version downgrades safely, eliminated blocking
-  event-loop manifest reads and duplicate WebSocket subscription or sidebar
-  listener leaks, made diagnostics serialization cycle-safe during shutdown,
-  and hardened automation entity-registry filtering.
+  startup reads and duplicate live-update or sidebar listener leaks, made
+  diagnostics serialization cycle-safe during shutdown, and hardened automation
+  entity-registry filtering.
 - **Dashboard tooltips above neighboring cards:** Rendered card tooltips above
   neighboring cards and clipped sections so open tooltips never get cut off,
   with automatic scroll dismissal and RTL support.

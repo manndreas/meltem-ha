@@ -40,12 +40,16 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 ## Recommended Next Steps
 
 1. **HA Core compatibility & remaining `M-WRG-S` / sensor-unit verification (`S`–`M`):**
-   Cloud-free local app parity (`40911`/`40949` 30-tag allowlist, local app
-   programs, `490xx`/`41126` weekly schedule CRUD, and `System` →
-   `device-config` subview) has shipped and passed live `M-WRG-II` acceptance
+   Cloud-free local app parity (`40911`/`40949` 33-tag allowlist + read-only
+   `Tag 33`, local app programs, `490xx`/`41126` weekly schedule CRUD,
+   `System` → `device-config` subview, offline RF pairing/unbinding, EU-DST
+   sync, soft-reboot, and streamlined default entities) has shipped and passed
+   live `M-WRG-II` acceptance
    ([ADR-6](ADRS.md#adr-6-three-tab-dashboard-architecture-and-system-device-config-subview),
    [ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync),
-   [ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save)).
+   [ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save),
+   [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs),
+   [ADR-13](ADRS.md#adr-13-streamlined-default-entity-set-with-coordinator-backed-dashboard-and-opt-in-automation-entities)).
    Remaining open work focuses on `TD-12` (Home Assistant `2027.1`
    compatibility review, proactively monitored by `.github/workflows/ha-compat.yml`),
    `TD-05` (startup timings when user measurements are available), and
@@ -122,9 +126,11 @@ Finding:
 - The gateway is sensitive to pacing and the rate limit is deliberate
   (`HW-6`, `HW-7`), so a longer startup is partly the price of a stable bus.
 
-Assessment (score `B`): mostly expected behavior, but it cannot be judged
-without numbers from the user's installation, and there is no in-product
-indication of "still loading" per unit beyond entities being unknown.
+Assessment (score `B`): mostly expected behavior, and dashboard cards now
+show a calm **Initializing…** state with faster cold-cache recovery while
+initial startup readings populate (PRs `#195`–`#197`). Remaining open work is
+collecting real timing numbers from user installations to judge whether any
+setup-specific bottleneck exists.
 
 Open questions:
 
@@ -145,91 +151,31 @@ per growbox would delay setup of that entry.
 
 ### TD-07 — Learn more about the gateway and unit settings (schedules etc.) — reverse-engineering status
 
-- **Priority:** low · **Effort:** `L` · **Risk:** Medium · **Status:** open (user question 2026-12-27; hardware available: one gateway and `M-WRG-II` units; Android app can be decompiled; documents are in the repository) *(formerly `TODO-32`)*
+- **Priority:** low · **Effort:** `S` (remaining: `M-WRG-S` / other firmware verification only) · **Risk:** Low · **Status:** `M-WRG-II` local `409xx` settings (33 allowlisted user tags + read-only `Tag 33`) and `490xx`/`41126` weekly schedule CRUD shipped and live-verified ([ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync), [ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save), [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs)); only `M-WRG-S` / sensor-variant verification remains *(formerly `TODO-32`)*
 - **Evidence:** `docs/dev/SETTING_RE_BACKLOG.md`, `docs/dev/APK_ANALYSIS.md`, `docs/dev/MELTEM.md`, `docs/dev/HARDWARE_BACKLOG.md`, `docs/dev/LIVE_GATEWAY_TESTS.md`, `docs/dev/reference/`
 
-Finding (status as documented in the repository, no new measurements made):
+Completed (`M-WRG-II`, `fw 2326` and `fw 2584`):
 
-- Existing documents: `SETTING_RE_BACKLOG.md` (local Modbus reverse-engineering
-  backlog with measurement log, priority families, stop criteria),
-  `APK_ANALYSIS.md` (static app analysis, cloud API and tag protocol,
-  weekly schedule editor), `MELTEM.md` and `HARDWARE_BACKLOG.md` (`HW-1`..`HW-16`),
-  `LIVE_GATEWAY_TESTS.md` (safety rules for tests), `reference/` (manufacturer
-  documents). So the topic is **not new**; most obvious avenues were already
-  used, with raw captures partly kept only as results.
-- Schedules (state known): the app edits a weekly schedule through the cloud
-  `timeprogram` calls and, locally, the registers `49000..49002` (action/state)
-  and `49011..49017` (indexed switch point: day, hour, minute and the mode
-  registers `49015..49017`) plus `41106` (scheduler state) and `41120` (a
-  13-element write with an element set to `1`/`3` activates/deactivates). A
-  passive test on 2026-11-03 confirmed on one unit that two stored switch points
-  were executed (MED at 12:05, HIGH at 12:10) and that `41106` changes with the
-  schedule state; weekday behavior and other firmware are not covered. The
-  integration itself uses only `REGISTER_MODE = 41120` and has **no schedule
-  feature** today (no read, enable, or edit; no entities).
-- Settings still without a confirmed local write path (`SETTING_RE_BACKLOG.md`):
-  intensive ventilation airflow/duration, keypad LOW/MED/HIGH defaults,
-  cross-ventilation/one-sided airflow defaults, humidity and CO2 families,
-  standby, acoustic signal, VOC/CO2 special configuration, interval/temperature
-  pages. The 2026-11-03 A-B-A tests found no direct per-setting register (only
-  shadow/meta words, RF readings, temperatures); the vendor Modbus table does not
-  document them; the log states that further progress needs a documented local
-  write sequence or a reviewed change to the live-test safety rules.
-- Hardware limits for new findings: only one gateway and `M-WRG-II` units are
-  available, so `M-WRG-S`, sensor-equipped variants, other firmware, and other
-  gateway generations stay unverified (many register meanings and the weekday
-  mapping come from one unit/one firmware).
+- Local persistent device settings (`40911` → `40901..40902` read,
+  `40949..40952` → `40954` write) are implemented and live-verified for all 33
+  user-facing allowlisted tags plus read-only diagnostic `Tag 33` (`ADR-10`,
+  `ADR-12`), while service/calibration/factory-reset tags remain permanently
+  excluded.
+- Local on-device weekly schedule CRUD (`49000..49002`, `49011..49017`,
+  `41126` sticky-latch handling, `41106` state decoding) is implemented and
+  live-verified (`ADR-11`).
+- Offline RF unit pairing/unbinding, gateway identity/clock/EU-DST sync, and
+  locked non-destructive soft-reboot (`41107 = 12345`, blocking `56789`) are
+  implemented (`ADR-12`).
 
-Which directions might still yield information (assessment, not a plan; each has
-open risk):
+Remaining open scope:
 
-- App-side, static: the APK analysis does not cover everything equally; open
-  items are the "legacy `490xx` helper" (alternate workflow found but with no
-  caller in the bundle), the cloud tag protocol behind keypad/intensive
-  settings, and the pages not yet captured. This costs no hardware risk. Limit:
-  the app talks to the unit through the vendor cloud/radio path, so local
-  register meaning cannot always be derived.
-- Dynamic observation of the app with the gateway (passive monitoring while
-  the app changes a setting): was the method for most results; remaining pages
-  (standby, buzzer, VOC/CO2, interval/temperature) were not captured because
-  opening a page already writes selector tags, so a baseline must be taken before.
-- Schedule-specific: read the schedule registers for several stored points,
-  all weekdays, and the maximum count (6 per day, 42 per unit per manual) to
-  understand index order and limits; observe the activate/deactivate sequence via
-  `41120`; test what happens at the day boundary and after power loss/clock
-  change. Writing schedule points locally would be a **write path to unit
-  memory** and falls under the live-test safety rules (`HW-1`/`HW-8`: interrupted
-  writes can leave staged registers).
-- Other: official Meltem documentation/support request for the Modbus table
-  of the missing parameters; comparing with other sources (OpenHAB/ioBroker
-  Meltem projects, other gateway integrations) for register hints.
-
-Assessment (score `C+`):
-
-- Pros: schedules are a user-visible feature (and a natural input for the
-  automation ideas [IDEAS.md #10](IDEAS.md#10-cross-ventilation-scenarios-guards-and-recommendations-idea-collection),
-  [IDEAS.md #11](IDEAS.md#11-cooling-and-heat-retention-automation-kühl-automatik--wärme-automatik));
-  a big part of the groundwork (register layout, execution evidence) already
-  exists; hardware and the APK are on hand.
-- Cons / risks: repeated A-B-A tests have produced little for settings so
-  far (stop criteria already apply); writing settings or schedules to unit memory
-  may have side effects (staged registers, `HW-8`); the gateway is slow and
-  sensitive (`HW-2`); results depend on firmware and a single hardware
-  configuration; the vendor can change firmware; legal/ToS aspects of
-  decompilation are limited to interoperability analysis already documented in
-  the repo.
-- Effort is open-ended unless narrowed to one family (schedules first).
-
-Open questions:
-
-- Which of the unresolved items matters most for the user: schedules, keypad
-  and intensive defaults, or sensor-related settings?
-- Is a reviewed relaxation of the live-test safety rules for schedule writes
-  acceptable, or only passive/read-only work?
-- Should the next step be a read-only schedule inventory on the user's hardware
-  (all weekdays, several points) before anything else?
-- Is contact with the manufacturer for the Modbus table of the missing
-  parameters an option?
+- Verify `409xx` tag read/write behavior, `490xx` weekly schedule CRUD, and
+  weekday/step semantics on `M-WRG-S` units, sensor-equipped variants (`-F`,
+  `-FC`, `O/VOC-AUL`), and other firmware generations when hardware or community
+  captures become available.
+- Keep service, calibration, frost-tuning, boot, and factory-reset tags
+  strictly outside `ALLOWED_USER_TAG_IDS`.
 
 ### TD-09 — Shortcut configuration in the shadow ranges `511xx` / `520xx`
 
@@ -301,13 +247,13 @@ Finding:
   kraut-control `TD-40` that also affect `meltem-ha`'s custom cards:
   1. **State-update model (`frontend#57067`):** HA stops rebuilding the root
      `hass` object on every state change while keeping a compatibility boundary
-     through the public `set hass()` setter for custom cards. All 9 Meltem
+     through the public `set hass()` setter for custom cards. All 11 Meltem
      cards (via `MeltemWidgetCard` in `base_card.ts`) plus `lazy_wrappers.ts`
-     use `set hass()` and read `hass.states` in `_watchKey()` / render paths,
-     which should remain compatible on standard dashboards, but needs
-     verification against real `2027.1` (especially `WidgetDataController`
-     watch keys, unit/locale reactivity, and cards mounted in dialogs or
-     popups).
+     and `<mv-pairing-dialog>` use `set hass()` and read `hass.states` in
+     `_watchKey()` / render paths, which should remain compatible on standard
+     dashboards, but needs verification against real `2027.1` (especially
+     `WidgetDataController` watch keys, unit/locale reactivity, and cards
+     mounted in dialogs or popups).
   2. **Card skeleton overlay (`#56106`):** HA wraps cards in
      `ha-skeleton-overlay`, remembering previous dimensions. Interaction with
      our lazy-loaded custom-element wrappers (`lazy_wrappers.ts`), our own
@@ -342,38 +288,23 @@ Completed on 2026-12-29 / 2026-12-30 (`M-WRG-II`, `ii_plain` units):
    (`2/224`), Summer-Night (`3/226`), `41106` scheduler state, local `41126`
    toggle & sticky-latch clearing, and full local `490xx` schedule CRUD
    (`READ/ADD/EDIT/DELETE/DELETEALL`) verified and shipped ([ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save)).
-4. **Device settings:** all 27/27 user-facing app tags plus 3 Summer-Night tags
+4. **Device settings:** all 27/27 user-facing app tags, 3 Summer-Night tags,
+   and 3 extra comfort tags (`19`, `122`, `132`) plus read-only `Tag 33`
    verified locally via `40911`/`40901..40902`/`40949..40952`/`40954` and
-   shipped ([ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync)).
+   shipped ([ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync),
+   [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs)).
    No filter-reset button exists in the app.
 5. **Link failure (`H-14` / `HW-14`):** exact 30-min (`1800 s`) `40101`
    threshold confirmed matching the app's offline error to the second.
 6. **Remaining open matrix cell:** sensor-equipped units (`AUTO`/`CO2`/`RH`
    modes and `42000..42005` control curves) — greyed out on `ii_plain` hardware.
 
-Assessment (score `A-`):
-
-- Worth it, if scoped and recorded systematically. The app is the only
-  reference for the manufacturer's intended semantics; the open bug `TD-16` and
-  the hypotheses in `HW-13`/`TD-11` can only be settled with such a comparison,
-  and it surfaces concrete parity gaps for `IDEAS.md` as a side effect. The
-  largest benefit is in states the integration does not model yet (override
-  sources, programs, parallel use), not in re-checking the basics already
-  covered by tests.
-- Costs: needs the user's time at the device and app; the exclusive serial
-  port forces two passes; app and cloud latency make the timing fuzzy; every
-  persistent setting needs a careful restore.
-
 Next step:
 
-1. Checklist prepared as
-   [H-15](LIVE_GATEWAY_TESTS.md#h-15--side-by-side-app-parity-review-and-intensive-override-diagnosis)
-   in `LIVE_GATEWAY_TESTS.md`; choose the released unit in `P-4`.
-2. Session 1 (priority): items 1, 2, and 5 (also covers `TD-16`). Session 2:
-   items 3, 4, 6, and 7.
-3. Record the results under `docs/dev/measurements/<date>/` and in `MELTEM.md`,
-   turn findings into `TD`/`UX`/`HW` entries, and record parity gaps in
-   `IDEAS.md`.
+- When a sensor-equipped (`-F`, `-FC`, or `O/VOC-AUL`) unit is available, run
+  the remaining sensor-mode and `42000..42005` curve comparison from
+  [H-15](LIVE_GATEWAY_TESTS.md#h-15--side-by-side-app-parity-review-and-intensive-override-diagnosis)
+  and record findings under `docs/dev/measurements/<date>/` and in `MELTEM.md`.
 
 ---
 

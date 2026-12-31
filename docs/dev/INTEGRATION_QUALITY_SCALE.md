@@ -1,6 +1,6 @@
 # Home Assistant Integration Quality Scale
 
-Repository review date: **December 29, 2026**.
+Repository review date: **December 31, 2026**.
 
 This document records an internal assessment against the official
 [Quality Scale](https://developers.home-assistant.io/docs/core/integration-quality-scale/),
@@ -39,7 +39,7 @@ applicable rules for that tier and every lower tier are met.
 
 In addition to the Python backend (`custom_components/meltem_ventilation/`),
 the integration ships a self-contained **Thin-JS / Fat-Python** Lovelace
-dashboard and 9 custom cards (`frontend/` +
+dashboard and 11 custom cards (`frontend/` +
 `custom_components/meltem_ventilation/frontend/`), verified by TypeScript
 `strict` (`tsc --noEmit`), Biome lint/format (`noExplicitAny`,
 `noNonNullAssertion` outside tests, `noSkippedTests`), code-generated
@@ -63,14 +63,14 @@ reviewed locations in the repository.
 
 | Status | Rule | Assessment and evidence |
 | --- | --- | --- |
-| ✅ | [`action-setup`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/action-setup) | All 5 service actions (`set_airflow`, `set_cross_ventilation`, `export_dashboard_config`, `run_self_test`, and `acknowledge_filter_check`) are registered in `async_setup`, with 3-way parity verified across `services.yaml`, `strings.json`, and registered schemas. [`__init__.py`](../../custom_components/meltem_ventilation/__init__.py), [services.py](../../custom_components/meltem_ventilation/services.py), [test_metadata_and_translations.py](../../tests/components/meltem_ventilation/test_metadata_and_translations.py) |
+| ✅ | [`action-setup`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/action-setup) | All 14 service actions (`set_airflow`, `set_cross_ventilation`, `export_dashboard_config`, `run_self_test`, `acknowledge_filter_check`, `sync_device_settings`, `copy_device_settings`, `get_schedule`, `set_schedule_point`, `delete_schedule_point`, `clear_schedule`, `copy_schedule`, `sync_gateway_time_settings`, and `reboot_gateway`) are registered in `async_setup`, with 3-way parity verified across `services.yaml`, `strings.json`, and registered schemas. [`__init__.py`](../../custom_components/meltem_ventilation/__init__.py), [services.py](../../custom_components/meltem_ventilation/services.py), [test_metadata_and_translations.py](../../tests/components/meltem_ventilation/test_metadata_and_translations.py) |
 | ✅ | [`appropriate-polling`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/appropriate-polling) | The coordinator limits the request rate, staggers read jobs, skips disabled-by-default room diagnostic and operating-hours entities until enabled (`test_optional_room_polling.py`), and uses backoff on transport failures; WebSocket dashboard subscriptions coalesce updates over 50 ms from in-memory state without adding Modbus reads. [coordinator/](../../custom_components/meltem_ventilation/coordinator), [polling.py](../../custom_components/meltem_ventilation/polling.py), [subscriptions.py](../../custom_components/meltem_ventilation/frontend/subscriptions.py) |
 | ❌ | [`brands`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/brands) | The custom integration ships verified `256×256` PNG (and `512×512` `@2x`) [icon](../../custom_components/meltem_ventilation/brand/icon.png) and [logo](../../custom_components/meltem_ventilation/brand/logo.png) assets locally; no central brands pull request is needed for that. For a Core candidacy, an entry under [`core_integrations/meltem_ventilation`](https://github.com/home-assistant/brands/tree/master/core_integrations) is still required. |
-| ✅ | [`common-modules`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/common-modules) | Shared responsibilities are split across 66 focused modules including [coordinator/](../../custom_components/meltem_ventilation/coordinator), [polling.py](../../custom_components/meltem_ventilation/polling.py), [read_health.py](../../custom_components/meltem_ventilation/read_health.py), [write_controller.py](../../custom_components/meltem_ventilation/write_controller.py), [ventilation_concept.py](../../custom_components/meltem_ventilation/ventilation_concept.py), [filter_maintenance.py](../../custom_components/meltem_ventilation/filter_maintenance.py), [self_test.py](../../custom_components/meltem_ventilation/self_test.py), [issue_report.py](../../custom_components/meltem_ventilation/issue_report.py), [coercion.py](../../custom_components/meltem_ventilation/coercion.py), [device/](../../custom_components/meltem_ventilation/device), and [frontend/](../../custom_components/meltem_ventilation/frontend), with AST purity boundaries enforced by [test_module_purity.py](../../tests/components/meltem_ventilation/test_module_purity.py). |
+| ✅ | [`common-modules`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/common-modules) | Shared responsibilities are split across 81 focused modules (68 core + 13 `frontend/`) including [coordinator/](../../custom_components/meltem_ventilation/coordinator), [polling.py](../../custom_components/meltem_ventilation/polling.py), [read_health.py](../../custom_components/meltem_ventilation/read_health.py), [write_controller.py](../../custom_components/meltem_ventilation/write_controller.py), [device_settings.py](../../custom_components/meltem_ventilation/device_settings.py), [schedule.py](../../custom_components/meltem_ventilation/schedule.py), [gateway_pairing.py](../../custom_components/meltem_ventilation/gateway_pairing.py), [ventilation_concept.py](../../custom_components/meltem_ventilation/ventilation_concept.py), [filter_maintenance.py](../../custom_components/meltem_ventilation/filter_maintenance.py), [self_test.py](../../custom_components/meltem_ventilation/self_test.py), [issue_report.py](../../custom_components/meltem_ventilation/issue_report.py), [coercion.py](../../custom_components/meltem_ventilation/coercion.py), [device/](../../custom_components/meltem_ventilation/device), and [frontend/](../../custom_components/meltem_ventilation/frontend), with AST purity boundaries (23 HA-free modules: 16 pure domain + 7 I/O/clock) enforced by [test_module_purity.py](../../tests/components/meltem_ventilation/test_module_purity.py). |
 | ✅ | [`config-flow-test-coverage`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/config-flow-test-coverage) | [test_config_flow.py](../../tests/components/meltem_ventilation/test_config_flow.py), [test_options_flow.py](../../tests/components/meltem_ventilation/test_options_flow.py), and [test_subentry_flow.py](../../tests/components/meltem_ventilation/test_subentry_flow.py) test recovery from errors in the user, USB, options (all 5 menu paths), subentry, and reconfigure flows, as well as duplicate-gateway guards, under the CI `>= 99.5%` branch coverage gate. |
 | ✅ | [`config-flow`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/config-flow) | UI setup, field-level `data_description` text for every config, options, subentry, and repair flow field, and English and German (`en`, `de`) translations are provided. The gateway connection (serial path, or transport, host, and TCP port) is stored in `ConfigEntry.data`, each unit with its profile in a config subentry, and runtime options (request rate, sidebar dashboard toggle, building physics / DIN 1946-6, and filter maintenance reminders) in `ConfigEntry.options`. [strings.json](../../custom_components/meltem_ventilation/strings.json), [config_flow.py](../../custom_components/meltem_ventilation/config_flow.py), [options_flow.py](../../custom_components/meltem_ventilation/options_flow.py), [migration.py](../../custom_components/meltem_ventilation/migration.py) |
 | ✅ | [`dependency-transparency`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/dependency-transparency) | Dependencies are declared in [manifest.json](../../custom_components/meltem_ventilation/manifest.json). The reviewed runtime dependency `modbus-connection` is available on PyPI and in a public repository with an OSI license, release tag, and CI. |
-| ✅ | [`docs-actions`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/docs-actions) | The [control guide](../CONTROLS.md#service-actions), [dashboard guide](../DASHBOARD.md), [diagnostics guide](../DIAGNOSTICS.md#per-unit-self-test), and [automation examples](../AUTOMATION_EXAMPLES.md) document all 5 service actions (`set_airflow`, `set_cross_ventilation`, `export_dashboard_config`, `run_self_test`, and `acknowledge_filter_check`) and their parameters and permissions. |
+| ✅ | [`docs-actions`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/docs-actions) | The [control guide](../CONTROLS.md#service-actions), [dashboard guide](../DASHBOARD.md), [diagnostics guide](../DIAGNOSTICS.md#per-unit-self-test), and [automation examples](../AUTOMATION_EXAMPLES.md) document all 14 service actions (`set_airflow`, `set_cross_ventilation`, `export_dashboard_config`, `run_self_test`, `acknowledge_filter_check`, `sync_device_settings`, `copy_device_settings`, `get_schedule`, `set_schedule_point`, `delete_schedule_point`, `clear_schedule`, `copy_schedule`, `sync_gateway_time_settings`, and `reboot_gateway`) and their parameters and permissions. |
 | ✅ | [`docs-triggers`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/docs-triggers) | The [trigger guide](../TRIGGER_FILTER_CHANGE_DUE.md) explains `filter_change_due` target selection, `behavior`, and `for` with UI steps and YAML; `filter_check_recommended` is documented in [CONTROLS.md](../CONTROLS.md#filter-maintenance-and-reminders) and [AUTOMATION_EXAMPLES.md](../AUTOMATION_EXAMPLES.md), and [README.md](../../README.md) links to both. [automation.py](../../custom_components/meltem_ventilation/automation.py), [trigger.py](../../custom_components/meltem_ventilation/trigger.py) |
 | ✅ | [`docs-conditions`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/docs-conditions) | The [condition guide](../CONDITION_FILTER_CHANGE_DUE.md) explains `filter_change_due` parameters (`behavior`, `for`) with UI steps and YAML; `filter_check_recommended` is documented in [CONTROLS.md](../CONTROLS.md#filter-maintenance-and-reminders) and [AUTOMATION_EXAMPLES.md](../AUTOMATION_EXAMPLES.md), and [README.md](../../README.md) links to both. [automation.py](../../custom_components/meltem_ventilation/automation.py), [condition.py](../../custom_components/meltem_ventilation/condition.py) |
 | ✅ | [`docs-high-level-description`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/docs-high-level-description) | The [README.md](../../README.md) explains the integration's purpose, manufacturer, gateway, product families, building physics, maintenance features, blueprints, and built-in dashboard. |
@@ -104,14 +104,14 @@ field.
 | ✅ | [`log-when-unavailable`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/log-when-unavailable) | Each room is logged once at Info level when it reaches the failure threshold or has been silent too long, and once when it recovers. The check runs after every read job of the room, so availability queries from entities, diagnostics, and system health have no side effects. Single failed read jobs and gateway backoff changes are logged at Debug level. [coordinator/](../../custom_components/meltem_ventilation/coordinator), [polling.py](../../custom_components/meltem_ventilation/polling.py), [test_coordinator_resilience.py](../../tests/components/meltem_ventilation/test_coordinator_resilience.py) |
 | ✅ | [`parallel-updates`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/parallel-updates) | Entity platforms set `PARALLEL_UPDATES = 0`; serialization is handled centrally by the coordinator. Examples: [fan.py](../../custom_components/meltem_ventilation/fan.py), [sensor.py](../../custom_components/meltem_ventilation/sensor.py). |
 | ➖ | [`reauthentication-flow`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/reauthentication-flow) | There are no credentials or authentication to renew. |
-| ✅ | [`test-coverage`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/test-coverage) | CI enforces `>= 99.5%` Python branch coverage (`precision = 2`; `99.94%` measured on `custom_components/meltem_ventilation`, with `make coverage-tools` tracking `tools/` separately; [pyproject.toml](../../pyproject.toml)), Vitest V8 frontend coverage floors (`>= 98%` statements/functions/lines and `>= 96%` branches aggregate, plus `perFile` floors of `>= 96%` statements/functions/lines and `>= 90%` branches — up to `>= 98%` on `shared/`, `styles/`, and `*-styles.ts` in [vitest.config.ts](../../vitest.config.ts)), and real-Chromium Playwright Vitest Browser Mode Lit component tests ([vitest.browser.config.ts](../../vitest.browser.config.ts)) in [ci.yml](../../.github/workflows/ci.yml). |
+| ✅ | [`test-coverage`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/test-coverage) | CI enforces `>= 99.5%` Python branch coverage (`precision = 2`; `99.85%` measured on `custom_components/meltem_ventilation`, with `make coverage-tools` tracking `tools/` separately; [pyproject.toml](../../pyproject.toml)), Vitest V8 frontend coverage floors (`>= 98%` statements/functions/lines and `>= 96%` branches aggregate, plus `perFile` floors of `>= 96%` statements/functions/lines and `>= 90%` branches — up to `>= 98%` on `shared/`, `styles/`, and `*-styles.ts` in [vitest.config.ts](../../vitest.config.ts)), and real-Chromium Playwright Vitest Browser Mode Lit component tests ([vitest.browser.config.ts](../../vitest.browser.config.ts)) in [ci.yml](../../.github/workflows/ci.yml). |
 
 ## Gold
 
 | Status | Rule | Assessment and evidence |
 | --- | --- | --- |
 | ✅ | [`devices`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/devices) | The gateway and configured ventilation units are registered as devices. [entity.py](../../custom_components/meltem_ventilation/entity.py) |
-| ✅ | [`diagnostics`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/diagnostics) | Cycle-safe diagnostics download with fail-closed recursive redaction of serial device paths, network hostnames/IPs (including link-local scoped IPv6 zone IDs and resolved socket endpoints in transport errors), `surface_temperature_entities`, and unit app setup codes; snapshots coordinator state (including `self_test`, `building_physics`, and `filter_maintenance`) and bounds the live gateway probe to 10 s (skipping it on unload/shutdown), complemented by the admin-only redacted GitHub **Report a problem** builder. [diagnostics.py](../../custom_components/meltem_ventilation/diagnostics.py), [issue_report.py](../../custom_components/meltem_ventilation/issue_report.py) |
+| ✅ | [`diagnostics`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/diagnostics) | Cycle-safe diagnostics download with fail-closed recursive redaction of serial device paths, network hostnames/IPs (including link-local scoped IPv6 zone IDs and resolved socket endpoints in transport errors), `surface_temperature_entities`, and unit app setup codes; snapshots coordinator state (including `gateway_identity`, `gateway_clock`, `unit_diagnostics`, `self_test`, `building_physics`, and `filter_maintenance`) and bounds the live gateway probe to 10 s (skipping it on unload/shutdown), complemented by the admin-only redacted GitHub **Report a problem** builder. [diagnostics.py](../../custom_components/meltem_ventilation/diagnostics.py), [issue_report.py](../../custom_components/meltem_ventilation/issue_report.py) |
 | ➖ | [`discovery-update-info`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/discovery-update-info) | Network bridges have no network discovery protocol (entered manually and updated through Reconfigure). USB discovery passes `updates={CONF_PORT: connection.port}` (for non-ignored entries) to `_abort_if_unique_id_configured` when matched, while the M-WRG-GW USB bridge exposes no path-independent hardware serial ID across USB adapters. [config_flow.py](../../custom_components/meltem_ventilation/config_flow.py) |
 | ✅ | [`discovery`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/discovery) | USB discovery and gateway-based unit scanning are implemented. [manifest.json](../../custom_components/meltem_ventilation/manifest.json), [config_flow.py](../../custom_components/meltem_ventilation/config_flow.py), [flow_helpers.py](../../custom_components/meltem_ventilation/flow_helpers.py) |
 | ✅ | [`docs-data-update`](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/docs-data-update) | [DIAGNOSTICS.md](../DIAGNOSTICS.md) (linked from [README.md](../../README.md)) specifies the default rate of 4 requests/s and its range, documents the normal intervals for each data group, opt-in room/gateway polling, and the staggered scheduler, and explains the effects of more units, a lower rate, and transport backoff. [const.py](../../custom_components/meltem_ventilation/const.py), [polling.py](../../custom_components/meltem_ventilation/polling.py), [coordinator/](../../custom_components/meltem_ventilation/coordinator) |
@@ -142,37 +142,41 @@ field.
 
 ## Verification
 
-Repository checks reflect the **December 29, 2026** baseline pinned to Home
+Repository checks reflect the **December 31, 2026** baseline pinned to Home
 Assistant `2026.12.3` and Python `3.14` (`uv.lock` + `package-lock.json`):
 
-- **Python test suite:** `4,125` automated pytest cases across `66` Python
-  modules under `custom_components/meltem_ventilation/` (including POSIX
-  pseudo-terminal RTU protocol tests in `test_serial_protocol.py`,
-  `/dev/serial/by-id` symlink tests, `168` Syrupy snapshots in
-  `test_snapshots.py` covering every entity, diagnostics export, and generated
-  dashboard, AST import-boundary & purity guards in `test_module_purity.py`,
-  consolidated authorization/redaction/panel security tests in
-  `test_security_surface.py`, schema- and runtime-validated blueprint tests in
-  `test_blueprints.py`, WebSocket contract tests, frontend bundle-size budget
-  checks, and repo-wide hygiene/metadata parity checks).
+- **Python test suite:** `4,594` automated pytest cases across `81` Python
+  modules under `custom_components/meltem_ventilation/` (`68` core + `13`
+  `frontend/`, including POSIX pseudo-terminal RTU protocol tests in
+  `test_serial_protocol.py`, `/dev/serial/by-id` symlink tests, `238` Syrupy
+  snapshots in `test_snapshots.py` covering every entity, diagnostics export,
+  and generated dashboard, AST import-boundary & purity guards across `23`
+  HA-free modules (`16` pure domain + `7` I/O/clock) in
+  `test_module_purity.py`, consolidated authorization/redaction/panel/Slave-1
+  guardrail security tests in `test_security_surface.py`, schema- and
+  runtime-validated blueprint tests in `test_blueprints.py`, WebSocket contract
+  tests, frontend bundle-size budget checks, and repo-wide hygiene/metadata
+  parity checks).
 - **Python coverage gate:** CI enforces `>= 99.5%` branch coverage
-  (`fail_under = 99.5`, `precision = 2`; `99.94%` measured on
+  (`fail_under = 99.5`, `precision = 2`; `99.85%` measured on
   `custom_components/meltem_ventilation`) via `pytest --cov --cov-report=term`
   ([pyproject.toml](../../pyproject.toml)), with `make coverage-tools`
   measuring `tools/` branch coverage separately.
-- **Frontend unit & coverage suite:** `420` Vitest unit tests (`happy-dom`)
-  across `59` non-generated TypeScript modules under `frontend/src/`, enforcing
-  V8 aggregate (`>= 98%` statements/functions/lines, `>= 96%` branches) and
-  per-file coverage floors (`>= 96%` statements/functions/lines and `>= 90%`
-  branches overall; up to `>= 98%` across `shared/`, `styles/`, and
-  `*-styles.ts`), plus CSS/DOM parity and Lit-free code-split build pipeline
-  checks.
-- **Frontend browser suite:** `7` real-Chromium Playwright Vitest Browser Mode
-  test suites (`vitest.browser.config.ts`, `80` runtime test cases including
-  `29` visual regression baselines) verifying all 9 Lit custom cards and
-  Top-Layer Popover `<mv-tooltip>` rendering across mobile (`320px`/`360px`)
-  and desktop viewports, Light/Dark themes, RTL layout, WCAG 2.2 AA
-  semantics/targets/contrast, `prefers-reduced-motion`,
+- **Frontend unit & coverage suite:** `538` Vitest unit tests (`happy-dom`,
+  across `63` test files) covering `85` non-generated TypeScript modules under
+  `frontend/src/` (including `9` ReactiveControllers), enforcing V8 aggregate
+  (`>= 98%` statements/functions/lines, `>= 96%` branches) and per-file
+  coverage floors (`>= 96%` statements/functions/lines and `>= 90%` branches
+  overall; up to `>= 98%` across `shared/`, `styles/`, and `*-styles.ts`), plus
+  CSS/DOM parity and Lit-free code-split build pipeline checks.
+- **Frontend browser suite:** `15` real-Chromium Playwright Vitest Browser Mode
+  test suites (`vitest.browser.config.ts`: `14` behavioral and WCAG
+  accessibility suites on macOS/Linux plus `visual_regression.browser.test.ts`
+  enforcing all `35` canonical `*-chromium-linux.png` visual regression
+  baselines on Linux CI) verifying all `11` Lit custom cards, lazy
+  `<mv-pairing-dialog>`, and Top-Layer Popover `<mv-tooltip>` rendering across
+  mobile (`320px`/`360px`) and desktop viewports, Light/Dark themes, RTL
+  layout, WCAG 2.2 AA semantics/targets/contrast, `prefers-reduced-motion`,
   `@media (forced-colors: active)`, and hover/focus interactions.
 - **Static analysis & hygiene:** `ruff format --check`, `ruff check` (strict
   rule sets including `C4`, `PLE`, `PLW`, `RUF006`, `RUF022`, `SLOT`, `W`),

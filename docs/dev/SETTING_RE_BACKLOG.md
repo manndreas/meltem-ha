@@ -1,92 +1,38 @@
 # Meltem Setting Reverse-Engineering Backlog
 
-This document is the local Modbus-side working backlog for device settings that
-exist in the Meltem app but are not yet mapped to a confirmed local register
-write path in this repository.
+Historical reverse-engineering record and remaining hardware-verification
+backlog for persistent Meltem device settings and weekly schedules.
 
-Purpose:
+- **Status (`M-WRG-II` — resolved & shipped):** Local Modbus RTU read/write
+  support for all **33** user-facing allowlisted tags (`40911` → `40901..40902`
+  read, `40949..40952` → `40954` write), read-only diagnostic `Tag 33`, local
+  app programs (`interval`, `temperature_program`, `night_ventilation`), and
+  full weekly schedule CRUD (`49000..49017` + `41126`/`41106`) has shipped and
+  passed live hardware acceptance across 6 `M-WRG-II` units
+  ([ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync),
+  [ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save),
+  [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs)).
+- **Remaining open scope:** Verify `409xx` tag read/write behavior, `490xx`
+  weekly schedule CRUD, and `M-WRG-S` step/profile behavior on real `M-WRG-S`
+  and sensor-equipped (`-F`, `-FC`, `O/VOC-AUL`) hardware when available, while
+  keeping service, calibration, frost-tuning, boot, and factory-reset tags
+  permanently excluded from `ALLOWED_USER_TAG_IDS`.
 
-- keep the work scoped to concrete setting families
-- separate confirmed local facts from plausible hypotheses
-- avoid broad blind scans across the full register space
-- make before/after captures reproducible
-
-This document is intentionally about local Modbus-facing reverse engineering.
 The static APK analysis, including the cloud API calls found in the app, is
-summarized in [APK_ANALYSIS.md](APK_ANALYSIS.md); cloud API register names do
-not imply corresponding local Modbus registers.
-
-The original raw captures for the March/April 2026 experiments were local
-working files and are not archived in this repository. Their recorded
-measurements and interpretations are retained below. Selected October and
-November 2026 evidence is preserved under [`measurements/`](measurements/).
+summarized in [APK_ANALYSIS.md](APK_ANALYSIS.md). Selected October, November,
+and December 2026 evidence is preserved under [`measurements/`](measurements/).
 
 ## Current local conclusion
 
-What is already clear:
+Project decision as of `2026-12-30`:
 
-- runtime control over Modbus RTU via USB serial works; RTU over TCP is
-  implemented but not yet tested with a real bridge
-  ([HW-11](HARDWARE_BACKLOG.md#hw-11--rtu-over-tcp-through-a-real-bridge)),
-  and Modbus TCP/MBAP is implemented with sustained operation and writes still
-  unverified
-  ([HW-15](HARDWARE_BACKLOG.md#hw-15--verify-reliable-modbus-tcpmbap-operation))
-- app-side settings such as keypad airflow defaults and intensive ventilation
-  parameters appear to remain effective offline later on the physical device
-- therefore the effective configuration is very likely persisted locally
-- however, the concrete local register write path for many app settings is not
-  yet identified in the tested holding-register ranges
-- APK 1.17 confirms that tags `11..15` (intensive airflow/duration and keypad
-  LOW/MED/HIGH) use the app's cloud tag protocol, not direct writes to their
-  tag numbers. No equivalent local Modbus mapping or safe write sequence was
-  found; see [APK_ANALYSIS.md](APK_ANALYSIS.md#what-the-app-settings-screen-does).
-  The airflows behind the app's own extract/supply buttons are not read from
-  the unit: the app stores them on the phone and sends them with every
-  command. The unit's supply-only/extract-only settings (tags `42..47`) are
-  separate. Night-ventilation tags `58..61` have no reachable page in the app.
-- New app-only A-B-A tests for LOW, MED, intensive airflow, intensive
-  duration, and both extract/supply shortcuts on slave `4` made local `40901`
-  follow each newly saved value and its restore. Before tests after LOW it held
-  the preceding setting's restored value. Expanded snapshots of known
-  readable islands exposed no direct per-setting value; only undecoded `520xx`
-  shadow/meta words, RF fields, and temperature readings varied. See the
-  [LOW](MELTEM.md#app-saved-low-setting-a-b-a-on-2026-11-03),
-  [MED](MELTEM.md#app-saved-med-setting-a-b-a-on-2026-11-03),
-  [intensive airflow](MELTEM.md#app-saved-intensive-airflow-a-b-a-on-2026-11-03),
-  [intensive duration](MELTEM.md#app-saved-intensive-duration-a-b-a-on-2026-11-03),
-  [extract shortcut](MELTEM.md#app-saved-extract-shortcut-a-b-a-on-2026-11-03),
-  and [supply shortcut](MELTEM.md#app-saved-supply-shortcut-a-b-a-on-2026-11-03)
-  measurements.
-- A complete FC03 scan of `0..65535` on slave `4` initially made `59001`
-  look MED-dependent (`4482 -> 4484 -> 4482`), but a targeted MED-40 repeat
-  did not reproduce it: isolated reads stayed at `4482`. Treat `59001` as an
-  unconfirmed scan-context lead, not a local setting register. The three
-  exhaustive snapshots are archived under
-  [measurements/2026-11-03/med-full-range](measurements/2026-11-03/med-full-range/).
-- A read-only H-12 watch while loading Settings, Interval and Temperature
-  Program pages saw `40901` step through sampled values; the last samples
-  matched tags `76`, `68`, and `82`, respectively. The one-second sampling
-  missed intermediates, so this supports the app's page-load selector path
-  but does not map local Modbus setting registers. See
-  [MELTEM.md](MELTEM.md#read-only-app-settings-page-selector-watch-on-2026-11-03)
-  and the archived
-  [trace](measurements/2026-11-03/app-settings-selector-watch.txt).
-
-What is not yet justified:
-
-- claiming direct Modbus support for app configuration pages such as intensive
-  ventilation runtime or keypad preset airflow targets
-- assuming that app-visible settings map cleanly onto one flat range of simple
-  holding registers
-
-Current project decision as of `2026-12-30`:
-
-- **IMPLEMENTED & LIVE-VERIFIED — Full local Modbus RTU support for all 27
-  official user-facing app tags, the 3 hardware-verified Summer-Night
-  ventilation tags (`58`, `60`, `61`), local app programs (`interval`,
-  `temperature_program`, `night_ventilation`), and full weekly schedule CRUD
-  (`49000..49017` + `41126`/`41106`) has shipped and passed live hardware
-  acceptance across all 6 `M-WRG-II` units!**
+- **IMPLEMENTED & LIVE-VERIFIED — Full local Modbus RTU support for all 33
+  allowlisted user-facing tags (27 official app tags, 3 Summer-Night tags
+  `58`/`60`/`61`, and 3 extra comfort tags `19`/`122`/`132`), read-only
+  diagnostic `Tag 33`, local app programs (`interval`, `temperature_program`,
+  `night_ventilation`), and full weekly schedule CRUD (`49000..49017` +
+  `41126`/`41106`) has shipped and passed live hardware acceptance across all 6
+  `M-WRG-II` units!**
 - With explicit user authorization for a scoped exception to the `40xxx` rule
   on slave `3`, live tests on `2026-12-29` established:
   - **Tag read (`40911` → `40901..40902`):** writing a tag number to `40911`
@@ -415,207 +361,31 @@ Interpretation:
 - No `40xxx` register was written. The local live-test safety rules prohibit
   such writes; a local write path remains unverified.
 
-## Confirmed local evidence
+## Confirmed local evidence & resolved setting families
 
-- documented configuration writes exist for `42000..42009`
-  - humidity control thresholds and airflow bounds
-  - CO2 control thresholds and airflow bounds
-  - external control input airflow and delays
-- on slave `4`, `40901` tracked app-saved LOW, MED, intensive airflow/duration,
-  and extract/supply shortcut values in A-B-A tests, but at each test after LOW
-  began with the previous setting's restored value; it is a shared/readback
-  lead, not an established persistent per-setting register or local write target
-- runtime preset writes exist in `41120..41124` plus commit register `41132`
-- additional local shadow/meta ranges exist and do move when settings or panel
-  actions change:
-  - `51100..51113`
-  - `51120..51133`
-  - `51150..51151`
-  - `52000..52010`
-- those shadow changes do not currently decode like direct plain-text setting
-  values; they look more like meta words, counters, family payloads, or commit
-  state
+- **Documented configuration writes (`42000..42009`):** humidity and CO2
+  control thresholds/bounds plus 230 V external control input level and delays.
+- **Persistent tag protocol (`40911` → `40901..40902`, `40949..40952` → `40954`):**
+  all 33 user-facing allowlisted tags (intensive `11..12`, keypad & lock
+  `13..15, 19, 44..45`, cross-air `42..43, 46..47`, standby/buzzer/LEDs
+  `7..10, 76, 122, 132`, interval `66..69`, temperature program `65, 81, 82`,
+  summer-night `58, 60, 61`, 2-sensor VOC `151..154`) plus read-only diagnostic
+  `Tag 33` are implemented and verified on `M-WRG-II` (`ADR-10`, `ADR-12`).
+- **On-device weekly schedule CRUD (`49000..49002`, `49011..49017`, `41126`,
+  `41106`):** all five `49000` operations plus sticky-latch handling are
+  implemented and verified on `M-WRG-II` (`ADR-11`).
+- **Runtime preset writes:** `41120..41124` plus commit register `41132`.
+- **Shadow/meta ranges (`51100..51113`, `51120..51133`, `51150..51151`,
+  `52000..52010`):** move as commit/status counters with background poll drift
+  rather than plain setting values (see `IDEAS.md #39` for future shadow-word
+  diagnostics).
 
-## Working assumptions
-
-- the Meltem app likely writes setting families, not isolated one-off values
-- one app screen may trigger a structured local payload or a write sequence
-- some values may only become visible through shadow/meta ranges rather than a
-  directly readable holding register with the same semantic meaning
-- a complete implementation should wait for either a new register family or a
-  payload-level decoding hint before more time is spent on the intensive
-  family specifically
-
-## Priority families
-
-### 1. Intensive ventilation
-
-Manufacturer documentation: device parameters 11 (airflow, default 100 m3/h)
-and 12 (duration, 0-240 min, default 15 min), stored permanently in the unit;
-no Modbus mapping documented. See `docs/dev/reference/device-parameters.md`.
-
-Target settings:
-
-- intensive ventilation airflow
-- intensive ventilation run-on time
-
-Why this family matters:
-
-- it is clearly user-visible
-- it is already partially represented in the integration through the runtime
-  intensive start path
-- the configured defaults appear to persist offline
-
-Known local ranges worth capturing:
-
-- `41120..41124`
-- `41132`
-- `51100..51113`
-- `51120..51133`
-- `51150..51151`
-- `52000..52010`
-
-Recommended experiment:
-
-1. capture baseline snapshot
-2. change only the intensive airflow in the app
-3. capture again and diff
-4. repeat with a second distinct airflow value
-5. reset to original value and capture once more
-6. repeat the same sequence for intensive runtime
-
-Success condition:
-
-- one stable address or payload position changes in line with the chosen values
-- or one stable family-level sequence can be observed repeatedly
-
-Current status:
-
-- the first A-B-A airflow experiment is complete
-- result: local persistence looks real, but no directly usable setting register
-  has been identified
-- recommendation: pause this family and move effort to a better control group
-  or a different setting family
-
-### 2. Keypad and preset defaults
-
-Manufacturer documentation: LOW / MEDIUM / HIGH are device parameters 13 / 14 /
-15, key 4 (`HIGH I`) is 44 / 45. See `docs/dev/reference/device-parameters.md`.
-
-Target settings:
-
-- LOW airflow target
-- MEDIUM airflow target
-- HIGH airflow target
-- extract-only default airflow
-- supply-only default airflow
-
-Why this family matters:
-
-- these shortcuts are exposed in the UI already
-- they are the clearest user-facing gap between runtime shortcuts and persisted
-  app configuration
-
-Known local ranges worth capturing:
-
-- `41120..41124`
-- `41132`
-- `51100..51113`
-- `51120..51133`
-- `51150..51151`
-- `52000..52010`
-
-Recommended experiment:
-
-1. pick one shortcut only, for example LOW airflow
-2. baseline capture
-3. change LOW to one distinct value
-4. capture and diff
-5. change LOW to a second distinct value
-6. capture and diff
-7. only after one setting is stable, repeat for MEDIUM and HIGH
-
-Important caution:
-
-- do not change several shortcut defaults in one run
-- otherwise it becomes hard to separate payload slots inside one family
-
-Current status:
-
-- two LOW runs are done, see
-  [2026-04-01 — keypad LOW on slave 2](#2026-04-01--keypad-low-on-slave-2)
-- result: the compact `51120..` / `51150..` / `52010` block reacts, but behaves
-  like sequence metadata, not like the LOW airflow; parked
-
-### 3. Cross-ventilation and one-sided airflow defaults
-
-Manufacturer documentation: device parameters 42 / 43 (supply-only) and
-46 / 47 (extract-only), plus 196 (cross-ventilation runtime, default 120 min).
-See `docs/dev/reference/device-parameters.md`.
-
-Target settings:
-
-- supply-air mode airflow supply
-- supply-air mode airflow extract
-- extract-air mode airflow supply
-- extract-air mode airflow extract
-
-Why this family matters:
-
-- it is a plausible source for the app-side `Abluft` and `Zuluft` shortcut
-  defaults
-- it may explain why runtime shortcut writes work but the stored defaults are
-  still unreadable
-
-Static app evidence (2026-11-03): the app's `Abluft` / `Zuluft` buttons do not
-use these unit parameters. They keep both airflows on the phone per device and
-send them with each `41120` mode-`4` command. The unit parameters 42..47 are
-edited only on the app's Settings page through the tag protocol (German labels
-`Zuluftbetrieb Zuluft/Abluft` and `Abluftbetrieb Zuluft/Abluft`), and the
-manufacturer says they apply to InControl and the remote control. See
-[APK_ANALYSIS.md](APK_ANALYSIS.md#extract-only-and-supply-only-airflows).
-
-Status:
-
-- lower priority than intensive ventilation and keypad defaults
-- likely worth pursuing only after one of the two higher-priority families has
-  produced a reproducible pattern
-
-### 4. Humidity and CO2 families
-
-Target settings:
-
-- humidity start/min/max
-- CO2 start/min/max
-
-Why this family matters:
-
-- these already have documented writes in `42000..42005`
-- they are useful as a control group for validating that the new capture tool
-  sees known local configuration changes correctly
-
-Recommended use:
-
-- use one humidity or CO2 setting first as a sanity check capture
-- then compare the shape of known documented changes against unknown families
-
-Control result: see
-[2026-04-01 — control write on `42000`](#2026-04-01--control-write-on-42000).
-
-### Other unresolved app pages
-
-Not yet captured at all:
-
-- standby settings
-- acoustic signals
-- VOC / CO2 special configuration pages
-
-The app's Settings page shows standby (`7..10`), buzzer (`76`) and, on
-M-WRG-II, the two-sensor VOC/CO2 control (`151..154`); the Interval and
-Temperature pages show `66..69` and `65`, `81`, `82`. Opening any of these
-pages already performs one selector write per tag
-([APK_ANALYSIS.md](APK_ANALYSIS.md#reads-triggered-by-opening-a-page)), so a
-capture baseline must be taken before the page is opened, not after.
+All originally tracked priority families (Intensive ventilation, Keypad and
+preset defaults, Cross-ventilation defaults, Humidity/CO2 families, Standby,
+Acoustics/LEDs, Interval, Temperature, Summer-Night, and 2-sensor VOC) are now
+resolved on `M-WRG-II`. Remaining RE scope is limited to `M-WRG-S` /
+sensor-variant verification using the capture tool below if hardware becomes
+available.
 
 ## Capture workflow
 
@@ -680,14 +450,16 @@ on speculative search.
 
 Current status after the 2026-12-30 implementation and live hardware acceptance:
 
-- All 27 official user-facing app tags plus the 3 Summer-Night tags
-  (`58`/`60`/`61`) and full weekly schedule CRUD
+- All 33 allowlisted user-facing tags (27 official app tags, 3 Summer-Night
+  tags `58`/`60`/`61`, and 3 extra comfort tags `19`/`122`/`132`), read-only
+  diagnostic `Tag 33`, and full weekly schedule CRUD
   (`49000..49002`/`49011..49017`/`41126`/`41106`) are implemented and
   live-verified on all 6 `M-WRG-II` units (`fw 2326` and `fw 2584`) using
   standard `FC 0x06` + `FC 0x03`.
-- Remaining open RE scope is limited to `M-WRG-S` verification (hardware not on
-  hand) and keeping service/calibration tags strictly excluded. Architectural
-  decisions are documented in
-  [ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync)
+- Remaining open RE scope is limited to `M-WRG-S` / sensor-variant verification
+  (hardware not on hand) and keeping service/calibration tags strictly excluded.
+  Architectural decisions are documented in
+  [ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync),
+  [ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save),
   and
-  [ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save).
+  [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs).

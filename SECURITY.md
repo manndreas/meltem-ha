@@ -46,19 +46,38 @@ security issues.
   day-to-day ventilation. Static asset registration exposes only the compiled
   frontend bundle (`bundle/meltem-ventilation-strategy.js` and `bundle/chunks/`)
   and never overwrites foreign Lovelace dashboards or panels.
-- All 20 `meltem_ventilation/*` WebSocket commands (`frontend/ws_api.py`)
-  comprise 17 strictly read-only commands (1 dashboard configuration command,
-  8 one-shot card queries, and 8 push subscriptions) that perform zero Modbus
-  I/O, plus 3 admin-only control and maintenance commands
-  (`meltem_ventilation/start_self_test`, `meltem_ventilation/cancel_self_test`,
-  and `meltem_ventilation/acknowledge_filter_check`, all guarded by
-  `@websocket_api.require_admin` and fail-closed `_connection_is_admin`
-  (`connection.user.is_admin is True`) checks with bounded string schemas). All
-  inputs are validated against bounded schemas that reject oversized strings,
-  control characters, and unknown view/section/scope values. Active push
-  subscriptions (`frontend/subscriptions.py`) are capped at `64` per WebSocket
-  connection (`too_many_subscriptions`) to bound listener fan-out, and
-  duplicate message IDs tear down prior subscriptions before re-registering.
+- All 38 `meltem_ventilation/*` WebSocket commands (`frontend/ws_api.py`)
+  comprise **21** strictly read-only commands (1 dashboard configuration
+  command, 10 one-shot card queries, and 10 push subscriptions) that perform
+  zero Modbus I/O, plus **17** admin-only control, configuration,
+  commissioning, and maintenance commands:
+  - Self-test: `meltem_ventilation/start_self_test`,
+    `meltem_ventilation/cancel_self_test`
+  - Filter maintenance: `meltem_ventilation/acknowledge_filter_check`
+  - Persistent unit settings: `meltem_ventilation/set_unit_settings`,
+    `meltem_ventilation/sync_device_settings`,
+    `meltem_ventilation/copy_device_settings`
+  - On-device weekly schedules: `meltem_ventilation/refresh_schedule`,
+    `meltem_ventilation/save_schedule_point`,
+    `meltem_ventilation/delete_schedule_point`,
+    `meltem_ventilation/clear_schedule`, `meltem_ventilation/copy_schedule`
+  - Offline commissioning & gateway management:
+    `meltem_ventilation/start_unit_pairing`,
+    `meltem_ventilation/cancel_unit_pairing`,
+    `meltem_ventilation/complete_unit_pairing`,
+    `meltem_ventilation/unbind_unit`,
+    `meltem_ventilation/sync_gateway_time_settings`,
+    `meltem_ventilation/reboot_gateway`
+
+  Every admin-only command is guarded by `@websocket_api.require_admin`,
+  fail-closed `_connection_is_admin` (`connection.user.is_admin is True`)
+  checks, bounded input schemas that reject oversized strings, control
+  characters, and unknown view/section/scope/group values, and uniform
+  `entry_id`-scoped secret redaction on all WebSocket action error responses.
+  Active push subscriptions (`frontend/subscriptions.py`) are capped at `64`
+  per WebSocket connection (`too_many_subscriptions`) to bound listener
+  fan-out, and duplicate message IDs tear down prior subscriptions before
+  re-registering.
 - Curated filter replacement reference guides (`reference_facts.py`) expose
   read-only manufacturer links strictly under `https://shop.meltem.com/`
   (series catalog pages and article search URLs derived from curated numeric
@@ -89,18 +108,26 @@ security issues.
   whenever `user is None` or `user.is_admin is not True` on admin-only actions.
 - **Intentionally non-admin allowed (day-to-day ventilation control):**
   - Viewing the built-in sidebar dashboard (`/meltem-ventilation`)
-  - Directional fan airflow/presets (`fan.py`), quick mode and sensor control
-    selects (`select.py`), intensive and link-airflow switches (`switch.py`)
-  - `meltem_ventilation.set_airflow` and
-    `meltem_ventilation.set_cross_ventilation` (`services.py`)
+  - Directional fan airflow/presets (`fan.py`), quick mode and operating/sensor
+    mode selects (`select.py`), intensive (`MeltemIntensiveSwitch`),
+    link-airflow (`MeltemLinkAirflowSwitch`), and weekly schedule
+    (`switch.<unit>_weekly_schedule` / `MeltemTimeProgramSwitch`) switches
+    (`switch.py`)
+  - `meltem_ventilation.set_airflow`,
+    `meltem_ventilation.set_cross_ventilation`, and read-only cached
+    `meltem_ventilation.get_schedule` (`refresh: false`, default)
+    (`services.py`)
 - **Admin-only entities (`Unauthorized` for non-admin interactive users):**
-  - Writing unit configuration settings (`MeltemControlSettingNumber` and
-    `MeltemExternalInputNumber` in `number.py`)
+  - Writing unit configuration settings (`MeltemControlSettingNumber`,
+    `MeltemExternalInputNumber`, and `MeltemDeviceSettingNumber` in
+    `number.py`, plus `MeltemDeviceSettingSwitch` in `switch.py`)
   - Resetting cumulative gateway diagnostic counters
     (`button.<gateway>_reset_diagnostics` /
-    `MeltemGatewayResetDiagnosticsButton` in `button.py`), which blocks both
-    the counter reset and pre-auth `ButtonEntity` press-timestamp mutation
-    until admin verification succeeds
+    `MeltemGatewayResetDiagnosticsButton` in `button.py`) and triggering a
+    non-destructive gateway soft-reboot (`button.<gateway>_soft_reboot` /
+    `MeltemGatewaySoftRebootButton` in `button.py`); both share
+    `_MeltemAdminGatewayButton` to block both the gateway action and pre-auth
+    `ButtonEntity` press-timestamp mutation until admin verification succeeds
 - **Admin-only service actions & WebSocket commands (`Unauthorized` for
   non-admin interactive users):**
   - Exporting Lovelace dashboard YAML/JSON configuration
@@ -112,6 +139,33 @@ security issues.
   - Acknowledging intermediate filter check reminders
     (`meltem_ventilation.acknowledge_filter_check` in `services.py`, and
     `meltem_ventilation/acknowledge_filter_check` in `frontend/ws_api.py`)
+  - Synchronizing, editing, or copying persistent device settings
+    (`meltem_ventilation.sync_device_settings` and
+    `meltem_ventilation.copy_device_settings` in `services.py`, and
+    `meltem_ventilation/set_unit_settings`,
+    `meltem_ventilation/sync_device_settings`, and
+    `meltem_ventilation/copy_device_settings` in `frontend/ws_api.py`)
+  - Refreshing or modifying on-device weekly schedules
+    (`meltem_ventilation.get_schedule` with `refresh: true`,
+    `meltem_ventilation.set_schedule_point`,
+    `meltem_ventilation.delete_schedule_point`,
+    `meltem_ventilation.clear_schedule`, and
+    `meltem_ventilation.copy_schedule` in `services.py`, and
+    `meltem_ventilation/refresh_schedule`,
+    `meltem_ventilation/save_schedule_point`,
+    `meltem_ventilation/delete_schedule_point`,
+    `meltem_ventilation/clear_schedule`, and
+    `meltem_ventilation/copy_schedule` in `frontend/ws_api.py`)
+  - Synchronizing gateway timezone/DST rules, soft-rebooting the gateway, and
+    locally pairing or unbinding RF units
+    (`meltem_ventilation.sync_gateway_time_settings` and
+    `meltem_ventilation.reboot_gateway` in `services.py`, and
+    `meltem_ventilation/sync_gateway_time_settings`,
+    `meltem_ventilation/reboot_gateway`,
+    `meltem_ventilation/start_unit_pairing`,
+    `meltem_ventilation/cancel_unit_pairing`,
+    `meltem_ventilation/complete_unit_pairing`, and
+    `meltem_ventilation/unbind_unit` in `frontend/ws_api.py`)
 
 ### Diagnostics & Hardware Register Safety
 
@@ -132,9 +186,25 @@ security issues.
   `binary_sensor.<unit>_data_health`) to authenticated users, whereas Meltem's
   custom WebSocket payloads omit raw error details entirely for non-admin
   connections.
-- Gateway cloud/credential registers `41030..41098` on Modbus unit ID `1` are
-  never read or written anywhere in the integration, diagnostics probes, or
-  developer tools.
+- **Slave-1 transport allowlist & permanent factory-reset block
+  ([ADR-12](./docs/dev/ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs)):**
+  The shared `PolicyUnit` choke point in `device/transport.py` permanently
+  rejects any read or write on Modbus unit ID `1` overlapping gateway
+  cloud/credential registers `41030..41098`, restricts slave-1 writes strictly
+  to `{41021, 41022, 41107, 43000..43005, 43399}`, forbids `FC 0x10` writes
+  overlapping `41107`, and requires `FC 0x06` with exact integer `12345`
+  (`no_retry=True`) on `41107`. Destructive gateway factory reset (`56789`) is
+  permanently blocked across transport, component, client, and mock layers.
+  Persistent per-unit settings are likewise restricted to the compile-time
+  33-tag `ALLOWED_USER_TAG_IDS` allowlist (`device_settings.py`, keeping
+  service, calibration, and factory-reset tags unreachable) plus the disjoint
+  read-only diagnostic `Tag 33` (`READ_ONLY_DIAGNOSTIC_TAG_IDS`).
+- **Pairing-code input scrubbing:** `meltem_ventilation/start_unit_pairing`
+  (`frontend/ws_api.py`) and `gateway_pairing.py` reject non-string, oversized
+  (`> 256` characters), or control-character-containing inputs
+  (`[\x00-\x1f\x7f]`), reject `R000000` and gateway QR codes, and return
+  localized validation errors without ever echoing or logging raw user pairing
+  strings.
 - The admin-only prefilled **Report a problem** GitHub issue link
   (`issue_report.py`) uses the same recursive redaction rules, anonymizes unit
   names (`Unit 1`, `Unit 2`, ...), omits hosts, ports, serial device paths, app
