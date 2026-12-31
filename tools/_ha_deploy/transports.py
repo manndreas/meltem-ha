@@ -219,6 +219,28 @@ def _build_posix_ancestor_checks(config_dir: str, parts: tuple[str, ...]) -> str
     return "\n".join(checks)
 
 
+def _process_umask() -> int:
+    """Return the current process umask without altering it (single-threaded CLI use)."""
+    current = os.umask(0)
+    os.umask(current)
+    return current
+
+
+def _deployed_dir_mode(target: Path) -> int:
+    """Return the permission bits for a freshly staged deployment directory.
+
+    Staging directories are created owner-only (``0o700``) while files are extracted. Once the
+    content is verified, the directory takes the mode of the deployment it replaces so a swap
+    never widens or narrows access chosen by the operator; first-time deployments follow the
+    process umask, exactly like a plain ``mkdir``. The owner always keeps full access.
+    """
+    if target.is_dir() and not target.is_symlink():
+        base = stat.S_IMODE(target.stat().st_mode)
+    else:
+        base = 0o777 & ~_process_umask()
+    return base | stat.S_IRWXU
+
+
 class LocalTransport:
     """Deploy directly to a mounted or local Home Assistant config directory."""
 
@@ -358,7 +380,7 @@ class LocalTransport:
                 )
             if staged_files.get(check_file) != check_sha256:
                 raise DeployRuntimeError(f"Staged {check_file} SHA-256 verification failed.")
-            os.chmod(staging, 0o755)
+            os.chmod(staging, _deployed_dir_mode(target))
             # Re-verify parent and target right before swap to narrow TOCTOU symlink swaps.
             target = self._resolve_required_target(parts)
             self._atomic_swap_dirs(target, staging, prev)
