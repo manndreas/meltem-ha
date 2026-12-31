@@ -2072,3 +2072,176 @@ class TestStartupInitializingState:
                 )
         finally:
             await coordinator.async_shutdown()
+
+    async def test_room_group_initializing_and_last_job_error_room_key_tracking(
+        self,
+        hass: HomeAssistant,
+        clock: SimpleNamespace,
+    ) -> None:
+        coordinator, client = build_polling_coordinator(hass, ROOM_1, ROOM_2)
+        try:
+            assert coordinator.startup_in_progress is True
+            assert coordinator.room_group_initializing("unit_1", "flow") is True
+            assert coordinator.last_job_error_room_key is None
+
+            # Failed room read (outcome=None / exception) sets last_job_error_room_key.
+            with patch.object(
+                client,
+                "read_room",
+                side_effect=MeltemConnectionError("Gateway timeout"),
+            ):
+                await coordinator.async_refresh()
+            assert coordinator.last_job_error is not None
+            assert coordinator.last_job_error_room_key == "unit_1"
+            assert coordinator.room_group_initializing("unit_1", "flow") is True
+
+            # Outcome-level group failure sets last_job_error_room_key; 3 failures clears group initializing.
+            at = dt_util.utcnow()
+            fail_three = ReadHealth(
+                last_attempt=at,
+                consecutive_failures=3,
+                last_error="Acknowledge 0x05",
+                last_error_timed_out=False,
+            )
+            coordinator._startup_states["unit_1"] = with_health(
+                RoomState(), ("filter",), fail_three
+            )
+            assert coordinator.room_group_initializing("unit_1", "filter") is False
+
+            # Unavailable room clears room_group_initializing immediately.
+            coordinator.room_runtime("unit_1").read_failures = ROOM_UNAVAILABLE_AFTER_FAILURES
+            assert coordinator.room_group_initializing("unit_1", "flow") is False
+            coordinator.room_runtime("unit_1").read_failures = 0
+
+            # Successful read on the next queued room (unit_2) clears last_job_error_room_key
+            # and marks unit_2's flow group initialized while slower groups stay initializing.
+            async def _read_ok_room(
+                room: RoomConfig,
+                previous: RoomState,
+                plan: RefreshPlan,
+                *,
+                disabled_entities: frozenset[str] = frozenset(),
+            ) -> RoomRead:
+                del room, disabled_entities
+                return make_read_result(
+                    replace(
+                        with_health(previous, plan.read_groups(), read_ok(at)), target_level=30
+                    ),
+                    plan.read_groups(),
+                )
+
+            with patch.object(client, "read_room", side_effect=_read_ok_room):
+                clock.now += coordinator.next_poll_delay
+                await coordinator.async_refresh()
+            assert coordinator.last_job_error is None
+            assert coordinator.last_job_error_room_key is None
+            assert coordinator.room_group_initializing("unit_2", "flow") is False
+            assert coordinator.room_group_initializing("unit_2", "filter") is True
+
+            # Once startup_in_progress becomes False, room_group_initializing is always False.
+            skip_startup(coordinator)
+            coordinator.data = {
+                "unit_1": coordinator.safe_data["unit_2"],
+                "unit_2": coordinator.safe_data["unit_2"],
+            }
+            assert coordinator.startup_in_progress is False
+            assert coordinator.room_group_initializing("unit_2", "filter") is False
+        finally:
+            await coordinator.async_shutdown()
+
+        # Empty-gateway liveness error keeps last_job_error_room_key as None.
+        empty_coord, empty_client = build_polling_coordinator(hass)
+        try:
+            empty_coord.rooms = []
+            empty_coord.poll_jobs = []
+            empty_coord._scheduler.startup_jobs = []
+            with patch.object(
+                empty_client,
+                "async_read_gateway_node_count",
+                side_effect=MeltemConnectionError("Gateway down"),
+            ):
+                await empty_coord.async_refresh()
+            assert empty_coord.last_job_error is not None
+            assert empty_coord.last_job_error_room_key is None
+
+            clock.now += 60.0
+            with patch.object(empty_client, "async_read_gateway_node_count", return_value=0):
+                await empty_coord.async_refresh()
+            assert empty_coord.last_job_error is None
+            assert empty_coord.last_job_error_room_key is None
+        finally:
+            await empty_coord.async_shutdown()
+
+    async def test_fail_startup_update_broadcasts_on_repeated_update_failed_transitions(
+        self,
+        hass: HomeAssistant,
+        clock: SimpleNamespace,
+    ) -> None:
+        coordinator, client = build_polling_coordinator(hass, ROOM_1)
+        try:
+            with (
+                patch.object(
+                    client,
+                    "read_room",
+                    side_effect=MeltemConnectionError("Gateway unreachable"),
+                ),
+                patch(
+                    "custom_components.meltem_ventilation.coordinator.async_notify_frontend_update"
+                ) as notify_fe,
+            ):
+                # First startup failure transitions last_update_success True -> False while
+                # startup_in_progress stays True (sub-backoff).
+                await coordinator.async_refresh()
+                assert coordinator.last_update_success is False
+                assert coordinator.backoff_seconds is None
+                assert coordinator.startup_in_progress is True
+                notify_fe.reset_mock()
+
+                # Repeated failure still sub-backoff with unchanged startup/gateway state does not spam.
+                clock.now += coordinator.next_poll_delay
+                await coordinator.async_refresh()
+                assert coordinator.last_update_success is False
+                assert coordinator.backoff_seconds is None
+                assert coordinator.startup_in_progress is True
+                assert notify_fe.call_count == 0
+
+                # Third consecutive failure activates backoff -> startup_in_progress flips True -> False
+                # while last_update_success is ALREADY False; listeners MUST broadcast immediately.
+                clock.now += coordinator.next_poll_delay
+                await coordinator.async_refresh()
+                assert coordinator.last_update_success is False
+                assert coordinator.backoff_seconds is not None
+                assert coordinator.startup_in_progress is False
+                calls = [call.kwargs for call in notify_fe.call_args_list]
+                assert {
+                    "entry_id": coordinator.entry_id,
+                    "room_key": None,
+                    "topic": "room",
+                } in calls
+                assert {
+                    "entry_id": coordinator.entry_id,
+                    "topic": "diagnostics",
+                } in calls
+
+                # A subsequent repeated failure with no further transition does not re-broadcast.
+                notify_fe.reset_mock()
+                clock.now += coordinator.next_poll_delay
+                await coordinator.async_refresh()
+                assert notify_fe.call_count == 0
+
+                # If gateway_connected transitions None -> False during a repeated UpdateFailed,
+                # listeners broadcast immediately again.
+                with patch.object(
+                    client,
+                    "transport_diagnostics",
+                    return_value={"seconds_since_any_answer": 999.0},
+                ):
+                    clock.now += coordinator.next_poll_delay
+                    await coordinator.async_refresh()
+                gw_calls = [call.kwargs for call in notify_fe.call_args_list]
+                assert {
+                    "entry_id": coordinator.entry_id,
+                    "topic": "diagnostics",
+                } in gw_calls
+        finally:
+            await coordinator.async_shutdown()

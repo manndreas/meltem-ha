@@ -2628,12 +2628,23 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     `;
   }
 
+  private _isControlSettingsWarming(data: UnitSettingsPayload): boolean {
+    return (
+      data.available &&
+      data.initializing === true &&
+      data.gateway_connected !== false &&
+      !data.control_settings_available
+    );
+  }
+
   private _headerBadgeTone(data: UnitSettingsPayload): IconBadgeTone {
     if (!this._isEffectiveAvailable(data)) {
       return data.gateway_connected === false || data.initializing === true ? "off" : "warn";
     }
     const hasCurves = data.supports_humidity_control || data.supports_co2_control;
-    if (hasCurves && !data.control_settings_available) return "warn";
+    if (hasCurves && !data.control_settings_available && !this._isControlSettingsWarming(data)) {
+      return "warn";
+    }
     const anyCurveActive =
       (data.supports_humidity_control && isCurveModeActive("humidity", data.operation_mode)) ||
       (data.supports_co2_control && isCurveModeActive("co2", data.operation_mode));
@@ -2958,14 +2969,15 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
         : null;
 
     const showHeader = this._config.show_header !== false;
-    const isInitializing =
+    const unitInitializing =
       !resolvedData.available &&
       resolvedData.initializing === true &&
       resolvedData.gateway_connected !== false;
+    const controlSettingsWarming = this._isControlSettingsWarming(resolvedData);
     const statusAlertContent = !effectiveAvailable
       ? showHeader
         ? nothing
-        : isInitializing
+        : unitInitializing
           ? renderAlertRow({
               severity: "info",
               icon: "mdi:progress-clock",
@@ -2986,7 +2998,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
             title: this._t("readonly_admin_hint"),
             titleClass: "us-mode-hint-text",
           })
-        : hasCurves && !resolvedData.control_settings_available
+        : hasCurves && !resolvedData.control_settings_available && !controlSettingsWarming
           ? renderAlertRow({
               severity: "warning",
               icon: "mdi:clock-alert-outline",

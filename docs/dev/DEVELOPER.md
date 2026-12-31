@@ -541,10 +541,13 @@ Current design:
   and retries after `TRANSPORT_BACKOFF_START_SECONDS`; failed group health is
   retained internally and published alongside subsequent successful reads
 - a job whose group has never been read successfully is retried after
-  `UNREAD_GROUP_RETRY_SECONDS` or the current uptime, whichever is longer,
-  capped at its normal interval; units can refuse every read for minutes after
-  a gateway restart (H-3), and the hourly groups would otherwise stay unknown
-  for an hour. The growing delay bounds the extra reads per group to a few.
+  `STARTUP_UNREAD_RETRY_SECONDS` (`15 s`) while within
+  `STARTUP_UNREAD_RETRY_WINDOW_SECONDS` (`120 s`) for non-silent rooms, before
+  falling back to `UNREAD_GROUP_RETRY_SECONDS` (`60 s`) or the current uptime,
+  whichever is longer, capped at its normal interval; units can refuse every
+  read for minutes after a gateway restart (H-3), and the hourly groups would
+  otherwise stay unknown for an hour. The growing delay bounds the extra reads
+  per group to a few.
 - shutdown rejects reads still waiting for a rate slot; cancellation releases
   the policy lock without sending the waiting request
 - the coordinator plans its own poll ticks: it passes no `update_interval` to
@@ -1025,9 +1028,11 @@ unavailable rather than showing frozen values:
   than accepting commands built from unknown fallback values
 - **Bounded startup-initializing state:** right after setup or reload, the
   coordinator tracks a bounded startup warmup (`room_initializing` per room and
-  `startup_in_progress` across the entry) capped at the `120 s` startup window
-  and cleared per unit as soon as its first valid reading arrives (or
-  immediately whenever the gateway is disconnected or the unit fails out).
+  `startup_in_progress` across the entry) capped at the `120 s` startup window.
+  `room_initializing` clears per unit as soon as its first valid reading arrives
+  (or when the unit fails out), while `startup_in_progress` stays `True` while
+  `startup_jobs` drains first-pass groups (up to `120 s`) and clears immediately
+  when the gateway is disconnected or transport `backoff_seconds` activates.
   During that `120 s` startup window, cold-cache retries run on a `15 s`
   cadence so freshly restarted units recover promptly. Read-only widget
   WebSocket payloads expose this contract via the boolean `initializing` field

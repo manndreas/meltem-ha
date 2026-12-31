@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from .. import read_health
-from ..const import READ_GROUP_ENTITY_KEYS
+from ..const import READ_FAILURE_THRESHOLD, READ_GROUP_ENTITY_KEYS
 from ..diagnostics import connection_secrets, redact_error
 from ..modbus_helpers import MeltemModbusError
 from ..models import EMPTY_ROOM_STATE, ReadHealth, RoomState, gateway_connected
@@ -30,6 +30,7 @@ __all__ = [
     "read_group_fresh",
     "room_available",
     "room_connectivity",
+    "room_group_initializing",
     "room_initializing",
     "room_silent",
     "room_unavailable_reason",
@@ -89,6 +90,23 @@ def room_initializing(coordinator: MeltemDataUpdateCoordinator, room_key: str) -
     if coordinator._scheduler.backoff_seconds is not None:
         return False
     return coordinator._scheduler.elapsed_since_start() <= ROOM_SILENT_AFTER_SECONDS
+
+
+def room_group_initializing(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+    group_key: str,
+) -> bool:
+    """Return whether one read group is still waiting for its initial startup read."""
+    if not coordinator.startup_in_progress:
+        return False
+    if coordinator._room_unavailable_reason(room_key) is not None:
+        return False
+    state = coordinator.safe_data.get(room_key) or coordinator._startup_states.get(room_key)
+    health = (state or EMPTY_ROOM_STATE).read_health_for(group_key)
+    return (
+        health.last_successful_read is None and health.consecutive_failures < READ_FAILURE_THRESHOLD
+    )
 
 
 def room_connectivity(coordinator: MeltemDataUpdateCoordinator, room_key: str) -> bool | None:

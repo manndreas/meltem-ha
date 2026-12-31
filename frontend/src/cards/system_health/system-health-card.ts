@@ -679,9 +679,10 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       const prunedUnits = _pruneKeySet(this._expandedUnits, validKeys);
       let nextExpanded: Set<string> | null =
         prunedUnits !== this._expandedUnits ? new Set(prunedUnits) : null;
+      const gwOffline = payload.gateway.connected === false;
       for (const unit of payload.units) {
         if (
-          unitNeedsAttention(unit) &&
+          unitNeedsAttention(unit, gwOffline) &&
           !this._toggledUnits.has(unit.key) &&
           !prunedUnits.has(unit.key)
         ) {
@@ -725,7 +726,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       const { issueGroups } = partitionReadGroups(unit.read_groups);
       const staleCount = _countStaleReadGroups(issueGroups);
       const allStale = staleCount === unit.read_groups.length;
-      const unitStatus = unitHealthStatus(unit);
+      const unitStatus = unitHealthStatus(unit, gwOffline);
       const collapseAll =
         gwOffline || unitStatus === "offline" || unitStatus === "initializing" || allStale;
       if (collapseAll && !this._expandedReadGroups.has(unit.key)) continue;
@@ -1355,7 +1356,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
       _isNonNegativeFinite(gw.configured_unit_count) &&
       _isNonNegativeFinite(gw.available_unit_count);
     const hasOfflineOrFaultUnit = units.some((unit) => {
-      const status = unitHealthStatus(unit);
+      const status = unitHealthStatus(unit, gwOffline);
       return status === "offline" || status === "fault";
     });
     const calmInitUnitsKpi = !gwOffline && gw.initializing === true && !hasOfflineOrFaultUnit;
@@ -1508,7 +1509,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     units: readonly SystemHealthUnitPayload[],
     holdingOver: boolean,
   ): TemplateResult {
-    const sortedUnits = sortUnitsByUrgency(units);
+    const sortedUnits = sortUnitsByUrgency(units, data.gateway?.connected === false);
     return html`
       <section class="sh-section" aria-labelledby="sh-units-heading">
         <div class="sh-section-head">
@@ -1527,13 +1528,14 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     holdingOver: boolean,
   ): TemplateResult {
     const lang = this._lang();
-    const health = unitHealthStatus(unit);
+    const gatewayOffline = data.gateway?.connected === false;
+    const health = unitHealthStatus(unit, gatewayOffline);
     const healthSpec = _UNIT_HEALTH_SPEC[health];
     const writeIssueTone = unitWriteIssueTone(unit);
     const hasWriteIssue = writeIssueTone !== null;
     const hasFaultFlag = unitHasFault(unit);
     const calmGatewayCascade =
-      data.gateway?.connected === false && health === "offline" && !hasFaultFlag && !hasWriteIssue;
+      gatewayOffline && health === "offline" && !hasFaultFlag && !hasWriteIssue;
     const dotTone = calmGatewayCascade
       ? "muted"
       : health === "ok" && hasWriteIssue
@@ -1746,7 +1748,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
     const { issueGroups, waitingGroups, healthyGroups } = partitionReadGroups(unit.read_groups);
     const total = unit.read_groups.length;
     const gwOffline = gw?.connected === false;
-    const unitStatus = unitHealthStatus(unit);
+    const unitStatus = unitHealthStatus(unit, gwOffline);
     const unitOffline = unitStatus === "offline";
     const unitInitializing = unitStatus === "initializing";
     const staleCount = _countStaleReadGroups(issueGroups);
@@ -1908,8 +1910,8 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   ): TemplateResult {
     const lang = this._lang();
     const nowMs = this._serverNow();
-    const health = unitHealthStatus(unit);
     const gatewayOffline = data.gateway?.connected === false;
+    const health = unitHealthStatus(unit, gatewayOffline);
     const canNav = canNavigateRoom(unit.navigation_path, this._config.room_navigation_enabled);
     const deviceUrl = _safeInternalUrl(unit.device_url);
     const suppressCallout = shouldSuppressUnitErrorCallout(unit, data.gateway);

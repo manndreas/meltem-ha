@@ -19,7 +19,14 @@ from ..const import (
 )
 from ..gateway_reads import EMPTY_OPTIONAL_READ_RESULT
 from ..modbus_helpers import MeltemConnectionError, MeltemModbusError
-from ..models import EMPTY_ROOM_STATE, RefreshPlan, RoomConfig, RoomReadError, RoomState
+from ..models import (
+    EMPTY_ROOM_STATE,
+    RefreshPlan,
+    RoomConfig,
+    RoomReadError,
+    RoomState,
+    gateway_connected,
+)
 from ..polling import AIRFLOW_REFRESH_PLAN, TRANSPORT_BACKOFF_START_SECONDS, PollJob
 from ._types import ROOM_UNAVAILABLE_AFTER_FAILURES, _JobRunResult, _RoomReadResult
 
@@ -57,6 +64,13 @@ def fail_startup_update(
             else TRANSPORT_BACKOFF_START_SECONDS
         )
         coordinator._async_set_next_poll_delay(delay)
+    if not coordinator.last_update_success and (
+        coordinator.startup_in_progress != coordinator._last_startup_in_progress
+        or gateway_connected(coordinator.client.transport_diagnostics())
+        != coordinator._last_gateway_connected
+    ):
+        coordinator._pending_gateway_diagnostics_push = True
+        coordinator.async_update_listeners()
     raise UpdateFailed(
         translation_domain=DOMAIN,
         translation_key="gateway_communication_failed",
@@ -85,11 +99,13 @@ async def _async_poll_empty_gateway_liveness(
         node_count = await coordinator.client.async_read_gateway_node_count()
     except MeltemModbusError as err:
         coordinator._last_job_error = err
+        coordinator._last_job_error_room_key = None
         coordinator._last_empty_liveness_at = now
         coordinator._on_transport_failure()
         return False
 
     coordinator._last_job_error = None
+    coordinator._last_job_error_room_key = None
     coordinator._last_empty_liveness_at = time.monotonic()
     coordinator._scheduler.mark_read_started(now)
     coordinator._on_transport_success()
@@ -213,6 +229,7 @@ async def async_update_data(coordinator: MeltemDataUpdateCoordinator) -> dict[st
         was_silent = coordinator._room_silent(job.room_key)
         previous_read_started = coordinator._scheduler.start_job(job, now, room_silent=was_silent)
         coordinator._last_job_error = None
+        coordinator._last_job_error_room_key = None
         job_result = await coordinator._async_execute_job(
             coordinator.safe_data or coordinator._startup_states, job
         )
@@ -537,6 +554,7 @@ async def async_execute_job(
 
     if read.outcome is None:
         error = coordinator._last_job_error = read.error
+        coordinator._last_job_error_room_key = job.room_key
         link_failure = True
         runtime.read_failures += 1
         failed_groups: Iterable[str] = plan.read_groups_for(room, disabled_entities=disabled)
@@ -545,6 +563,7 @@ async def async_execute_job(
         coordinator.missing_sensors.record(room, outcome)
         failure = read_health.job_read_failure(room, outcome, plan)
         error = coordinator._last_job_error = None if failure is None else failure.error
+        coordinator._last_job_error_room_key = None if failure is None else job.room_key
         link_failure = read_health.job_read_unanswered(room, outcome, plan)
         if failure is not None:
             _LOGGER.debug("Failed to read room %s for job %s: %s", room.key, job.key, error)

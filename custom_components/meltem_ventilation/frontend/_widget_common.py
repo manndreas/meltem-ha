@@ -69,7 +69,7 @@ from ..models import (
     room_has_entity,
     sensor_control_options,
 )
-from ..read_health import any_group_stale
+from ..read_health import any_group_stale, group_stale, rf_last_seen_stale
 from ..units import GatewayAggregateKey, gateway_aggregate, loaded_coordinator
 from ..ventilation_concept import VentilationConceptConfig, VentilationConceptEvaluation
 from ..write_confirmation import confirmation_status, is_recent
@@ -1019,6 +1019,24 @@ def setting_write_status(
     return status, detail
 
 
+def has_actionable_stale_group(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+    state: RoomState,
+) -> bool:
+    """Return whether ``state`` has any stale group not still in startup warmup."""
+
+    if not coordinator.startup_in_progress:
+        return any_group_stale(state)
+    if rf_last_seen_stale(state):
+        return True
+    return any(
+        group_stale(state, group_key) is True
+        and not coordinator.room_group_initializing(room_key, group_key)
+        for group_key, _ in state.group_read_health
+    )
+
+
 def unit_alerts(
     hass: HomeAssistant,
     coordinator: MeltemDataUpdateCoordinator,
@@ -1093,7 +1111,12 @@ def unit_alerts(
         is True
     ):
         _add("unit_value_error", "warning", "value_error_status")
-    if not offline and not gateway_offline and any_group_stale(state):
+    if (
+        not offline
+        and not gateway_offline
+        and not coordinator.room_initializing(room.key)
+        and has_actionable_stale_group(coordinator, room.key, state)
+    ):
         _add("unit_data_health", "warning", "data_health")
     if status_ok and state.frost_protection_active is True:
         _add("unit_frost", "warning", "frost_protection_active")

@@ -2325,5 +2325,32 @@ describe("house-logic pure helpers", () => {
       icon: "mdi:check-circle-outline",
     });
     expect(areMissingTotalsInitializingOnly(allReadyStillFlagged)).toBe(false);
+
+    // 8. Available unit still warming its flow group (supply/extract null, initializing=true) stays calm.
+    const availableFlowWarming = makeHousePayload({
+      gateway_connected: true,
+      initializing: true,
+      configured_unit_count: 2,
+      available_unit_count: 2,
+      totals_complete: false,
+      total_supply_air_flow: null,
+      total_extract_air_flow: null,
+      total_airflow_balance: null,
+      unknown_units: ["Bath"],
+      units: [
+        readyUnit,
+        makeHouseUnit({
+          key: "slave_3",
+          name: "Bath",
+          available: true,
+          initializing: true,
+          supply_air_flow: null,
+          extract_air_flow: null,
+        }),
+      ],
+    });
+    expect(areMissingTotalsInitializingOnly(availableFlowWarming)).toBe(true);
+    expect(computeHouseCardTone(availableFlowWarming)).toBe("grey");
+    expect(computeHouseIconBadgeTone(availableFlowWarming)).toBe("off");
   });
 });

@@ -77,6 +77,7 @@ import {
   hrvCoreSubLabel,
   hrvExplanationText,
   hrvFlowModeBadge,
+  isHrvFlowInitializing,
   schematicAirflows,
 } from "./hrv-logic.ts";
 import { HRV_CARD_STYLES } from "./hrv-styles.ts";
@@ -864,6 +865,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
     const gatewayOffline = data.gateway_connected === false;
     const effectiveAvailable = data.available && !gatewayOffline;
     const unitInitializing = !data.available && data.initializing === true && !gatewayOffline;
+    const flowInitializing = isHrvFlowInitializing(data);
     const badgeTone = computeHrvBadgeTone(data);
     const flowMode = computeHrvFlowMode(data);
     const { supply, extract } = schematicAirflows(data);
@@ -875,7 +877,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
       balancedFlow,
       common.m3h_unit,
       gatewayOffline,
-      unitInitializing,
+      flowInitializing,
     );
     const showNodeFlow = flowMode !== "balanced";
     const supplyRate = flowPlaybackRate(supply, data.max_airflow);

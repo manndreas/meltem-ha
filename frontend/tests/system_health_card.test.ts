@@ -2323,6 +2323,55 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
     expect(
       mustQuery(card, "#sh-unit-panel-slave_2 .sh-groups-head-right .mv-chip").textContent?.trim(),
     ).toContain("Gateway offline");
+
+    // Sub-backoff startup timeouts & early low success rate stay calmly "Initializing…".
+    push(
+      makePayload({
+        language: "en",
+        gateway: makeSystemHealthGateway({
+          connected: true,
+          initializing: true,
+          backoff_seconds: null,
+          consecutive_timeouts: 1,
+          request_success_rate: 50,
+          configured_unit_count: 2,
+          available_unit_count: 1,
+          reported_device_count: null,
+        }),
+        units: [
+          makeUnit({ key: "slave_2", name: "Living", available: true, initializing: false }),
+          initUnitB,
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(mustQuery(card, ".mv-card-header .mv-chip.is-info").textContent).toContain(
+      "Initializing…",
+    );
+
+    // Gateway disconnect forces unit row out of "Initializing…" even with initializing=true.
+    push(
+      makePayload({
+        language: "en",
+        gateway: makeSystemHealthGateway({
+          connected: false,
+          initializing: true,
+          configured_unit_count: 1,
+          available_unit_count: 0,
+        }),
+        units: [
+          makeUnit({
+            key: "slave_2",
+            name: "Living",
+            available: false,
+            initializing: true,
+            connectivity: true,
+          }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(mustQuery(card, ".sh-unit-right .mv-chip").textContent?.trim()).toBe("Offline");
     card.remove();
   });
 });

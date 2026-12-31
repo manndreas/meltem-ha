@@ -16,6 +16,7 @@ import {
   hrvCoreSubLabel,
   hrvExplanationText,
   hrvFlowModeBadge,
+  isHrvFlowInitializing,
   schematicAirflows,
 } from "../src/cards/hrv/hrv-logic.ts";
 import { CLIMATE_CHART_SELECT_UNIT_EVENT } from "../src/cards/shared.ts";
@@ -1563,5 +1564,31 @@ describe("MeltemHeatRecoveryCard DOM rendering & interactions", () => {
     expect(
       card.shadowRoot?.querySelector(".mv-hrv-header-actions .mv-chip")?.textContent?.trim(),
     ).toBe("Gateway offline");
+
+    // Available unit whose flow group is still warming renders calm neutral Initializing… chip (not red Unavailable).
+    const warmingFlowData = makeHrvRoomPayload({
+      available: true,
+      initializing: true,
+      gateway_connected: true,
+      heat_recovery_efficiency: null,
+      heat_recovery_status: "missing_readings",
+      supply_measured: null,
+      extract_measured: null,
+    });
+    expect(isHrvFlowInitializing(warmingFlowData)).toBe(true);
+    expect(isHrvFlowInitializing({ ...warmingFlowData, gateway_connected: false })).toBe(false);
+    expect(
+      isHrvFlowInitializing({ ...warmingFlowData, supply_measured: 40, extract_measured: 40 }),
+    ).toBe(false);
+    expect(computeHrvCardTone(warmingFlowData)).toBe("grey");
+    expect(computeHrvBadgeTone(warmingFlowData)).toBe("off");
+
+    push(warmingFlowData);
+    await card.updateComplete;
+    const warmingChip = card.shadowRoot?.querySelector(".mv-hrv-header-actions .mv-chip");
+    expect(card.shadowRoot?.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    expect(warmingChip?.textContent?.trim()).toBe("Initializing…");
+    expect(warmingChip?.classList.contains("is-error")).toBe(false);
+    expect(warmingChip?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
   });
 });

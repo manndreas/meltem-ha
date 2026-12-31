@@ -98,6 +98,15 @@ export function computeHrvFlowMode(data: Readonly<RoomOverviewPayload>): HrvFlow
   return "unbalanced";
 }
 
+/** Return true when HRV airflow is missing only because the unit or its flow group is still initializing. */
+export function isHrvFlowInitializing(data: Readonly<RoomOverviewPayload>): boolean {
+  return (
+    data.initializing === true &&
+    data.gateway_connected !== false &&
+    computeHrvFlowMode(data) === "unavailable"
+  );
+}
+
 /** Map flow mode to localized pill label, icon, and semantic tone. */
 export function hrvFlowModeBadge(
   mode: HrvFlowMode,
