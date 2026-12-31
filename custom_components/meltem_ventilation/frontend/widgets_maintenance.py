@@ -67,6 +67,7 @@ from ..write_confirmation import (
     confirmation_status,
 )
 from ._widget_common import (
+    has_actionable_stale_group,
     optional_room_value,
     resolve_entry_entity_index,
     resolve_loaded_coordinator,
@@ -386,7 +387,12 @@ def build_filter_maintenance_response(
             "profile_label": profile_label(room.profile),
             "series": unit_series_for_profile(room.profile),
             "available": available,
-            "initializing": coordinator.room_initializing(room.key),
+            "initializing": coordinator.room_initializing(room.key)
+            or (
+                available
+                and not filter_ok
+                and coordinator.room_group_initializing(room.key, "filter")
+            ),
             "filter_change_due": filter_due,
             "days_until_filter_change": days_left,
             "check_recommended": check_recommended,
@@ -731,6 +737,26 @@ def _build_system_health_gateway(
     ]
 
     last_job_err = coordinator.last_job_error
+    if (
+        last_job_err is not None
+        and coordinator.startup_in_progress
+        and coordinator.backoff_seconds is None
+        and (err_room := coordinator.last_job_error_room_key) is not None
+    ):
+        if coordinator.room_initializing(err_room):
+            last_job_err = None
+        else:
+            err_state = coordinator.safe_data.get(err_room, EMPTY_ROOM_STATE)
+            failing_groups = [
+                group_key
+                for group_key, health in err_state.group_read_health
+                if health.consecutive_failures > 0 or health.last_error is not None
+            ]
+            if failing_groups and all(
+                coordinator.room_group_initializing(err_room, group_key)
+                for group_key in failing_groups
+            ):
+                last_job_err = None
     return {
         "connected": gw_connected,
         "initializing": coordinator.startup_in_progress,
@@ -798,6 +824,13 @@ def _build_system_health_unit(
     status_ok = available and coordinator.read_group_available(room.key, "status")
     last_update_dt = coordinator.last_successful_room_update(room.key)
     data_health_stale = coordinator.data_health_stale(room.key)
+    if (
+        data_health_stale is True
+        and coordinator.startup_in_progress
+        and not coordinator.write_confirmations.unhealthy(room.key)
+        and not has_actionable_stale_group(coordinator, room.key, state)
+    ):
+        data_health_stale = None if initializing else False
     # Suppress transient startup errors and historical room errors once recovered;
     # RoomRuntime.last_read_error remains intact for HA Diagnostics downloads.
     room_err_msg: str | None = None
@@ -933,8 +966,9 @@ def _build_self_test_payload(
         not runner.is_running
         and not pairing_running
         and not coordinator.startup_in_progress
+        and coordinator.backoff_seconds is None
         and len(coordinator.rooms) > 0
-        and gateway_is_connected is not False
+        and gateway_is_connected is True
     )
     units: list[SystemHealthSelfTestUnitPayload] = []
     for unit in snapshot.units:

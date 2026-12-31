@@ -61,8 +61,8 @@ export function filterUrgency(
     if (days <= _FILTER_WARN_DAYS) return "soon";
     return "ok";
   }
-  if (item.available) return "unknown";
   if (!gatewayOffline && item.initializing === true) return "initializing";
+  if (item.available) return "unknown";
   return "unavailable";
 }
 

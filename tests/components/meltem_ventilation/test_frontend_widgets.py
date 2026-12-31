@@ -4306,6 +4306,7 @@ class TestDeviceConfigAndScheduleWidgets:
             "flow_control",
             "status",
             "filter",
+            "control_settings",
         )
         transient_boot_fail = RoomState().with_read_health(
             "flow",
@@ -4424,3 +4425,153 @@ class TestDeviceConfigAndScheduleWidgets:
         assert build_unit_schedule_response(hass, unit="missing")["initializing"] is False
         assert build_device_config_hub_response(hass, entry_id="missing")["initializing"] is False
         assert build_filter_maintenance_response(hass, entry_id="missing")["initializing"] is False
+
+    async def test_startup_group_warming_suppresses_boot_warnings_and_gates_self_test(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Suppress premature boot data-health/job errors, mid-startup flicker, and unsafe self-test."""
+        now = dt_util.utcnow()
+        rooms = [
+            RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2),
+            RoomConfig(key="slave_3", name="Bath", profile="ii_f", slave=3),
+        ]
+        # slave_2 has status fresh (available=True), flow/filter/control_settings not yet read,
+        # and a single boot 0x05 on filter; slave_3 is still room_initializing with a single boot 0x05.
+        boot_0x05 = ReadHealth(
+            last_attempt=now,
+            consecutive_failures=1,
+            last_error="Acknowledge 0x05",
+            last_error_timed_out=False,
+        )
+        warming_living = with_fresh_read_groups(
+            RoomState(error_status=False),
+            "status",
+        ).with_read_health("filter", boot_0x05)
+        init_bath = RoomState().with_read_health("flow", boot_0x05)
+        transport_diag: dict[str, float | int | None] = {"seconds_since_any_answer": 2.0}
+        _entry, coord = attach_loaded_entry(
+            hass,
+            rooms=rooms,
+            states={"slave_2": warming_living, "slave_3": init_bath},
+            transport_diag=transport_diag,
+        )
+        coord._last_job_error = MeltemModbusError("Acknowledge 0x05")
+        coord._last_job_error_room_key = "slave_3"
+        coord.room_runtime("slave_3").read_failures = 1
+
+        assert coord.startup_in_progress is True
+        assert coord.room_initializing("slave_2") is False
+        assert coord.room_initializing("slave_3") is True
+        assert coord.room_group_initializing("slave_2", "filter") is True
+        assert coord.room_group_initializing("slave_2", "control_settings") is True
+        assert coord.room_group_initializing("slave_2", "flow") is True
+
+        # Neither unit emits unit_data_health during startup group warmup.
+        house = build_house_overview_response(hass, language="en")
+        assert "unit_data_health" not in {a["code"] for a in house["alerts"]}
+        # Available unit still waiting for flow reports initializing=True on house & room overview.
+        living_house = _by_key(house["units"], "slave_2")
+        assert living_house["available"] is True
+        assert living_house["supply_air_flow"] is None
+        assert living_house["initializing"] is True
+        room_ov = build_room_overview_response(hass, unit="slave_2", language="en")
+        assert room_ov["available"] is True
+        assert room_ov["supply_measured"] is None
+        assert room_ov["initializing"] is True
+
+        # unit_settings reports initializing=True while control_settings is still warming.
+        settings = build_unit_settings_response(hass, unit="slave_2", language="en")
+        assert settings["available"] is True
+        assert settings["control_settings_available"] is False
+        assert settings["initializing"] is True
+
+        # filter_maintenance reports initializing=True while filter group is still warming.
+        filters = build_filter_maintenance_response(hass, language="en")
+        by_unit = {item["unit_key"]: item for item in filters["filters"]}
+        assert by_unit["slave_2"]["available"] is True
+        assert by_unit["slave_2"]["initializing"] is True
+
+        # System Health suppresses data_health_stale and transient boot last_job_error
+        # (both when error room is room_initializing and when only warming groups failed).
+        health = build_system_health_response(hass, language="en", is_admin=True)
+        assert health["gateway"] is not None
+        assert health["gateway"]["last_job_error"] is None
+        assert health["gateway"]["last_job_error_kind"] is None
+        assert coord.last_job_error is not None  # preserved for HA Diagnostics
+        assert _by_key(health["units"], "slave_2")["data_health_stale"] is False
+        assert _by_key(health["units"], "slave_3")["data_health_stale"] is None
+
+        # Switching last_job_error_room_key to available slave_2 with only warming failing group still suppresses.
+        coord._last_job_error_room_key = "slave_2"
+        health_avail_err = build_system_health_response(hass, language="en", is_admin=True)
+        assert health_avail_err["gateway"] is not None
+        assert health_avail_err["gateway"]["last_job_error"] is None
+        assert health_avail_err["gateway"]["last_job_error_kind"] is None
+
+        # Reaching READ_FAILURE_THRESHOLD failures on filter triggers unit_data_health,
+        # data_health_stale=True, and unsuppressed last_job_error even during startup.
+        hard_fail = ReadHealth(
+            last_attempt=now,
+            consecutive_failures=3,
+            last_error="Acknowledge 0x05",
+            last_error_timed_out=False,
+        )
+        coord.data = {
+            "slave_2": warming_living.with_read_health("filter", hard_fail),
+            "slave_3": init_bath,
+        }
+        house_hard = build_house_overview_response(hass, language="en")
+        assert "unit_data_health" in {a["code"] for a in house_hard["alerts"]}
+        health_hard = build_system_health_response(hass, language="en", is_admin=True)
+        assert health_hard["gateway"] is not None
+        assert health_hard["gateway"]["last_job_error"] is not None
+        assert _by_key(health_hard["units"], "slave_2")["data_health_stale"] is True
+
+        # Stale rf_last_seen_age_seconds during startup also triggers unit_data_health.
+        coord.data = {
+            "slave_2": replace(warming_living, rf_last_seen_age_seconds=900),
+            "slave_3": init_bath,
+        }
+        house_rf = build_house_overview_response(hass, language="en")
+        assert "unit_data_health" in {a["code"] for a in house_rf["alerts"]}
+
+        # self_test.can_run requires connected gateway (True, not None) and no transport backoff.
+        ready_state = with_fresh_read_groups(
+            RoomState(
+                supply_air_flow=35,
+                extract_air_flow=35,
+                operation_mode="manual",
+                days_until_filter_change=200,
+                filter_change_due=False,
+            ),
+            "flow",
+            "flow_control",
+            "status",
+            "filter",
+            "control_settings",
+        )
+        coord.data = {"slave_2": ready_state, "slave_3": ready_state}
+        coord.room_runtime("slave_3").read_failures = 0
+        coord._scheduler.startup_jobs = []
+        assert coord.startup_in_progress is False
+
+        # Unknown gateway state (seconds_since_any_answer=None) -> can_run is False.
+        transport_diag["seconds_since_any_answer"] = None
+        health_unknown_gw = build_system_health_response(hass, language="en", is_admin=True)
+        assert health_unknown_gw["gateway"] is not None
+        assert health_unknown_gw["gateway"]["connected"] is None
+        assert health_unknown_gw["self_test"] is not None
+        assert health_unknown_gw["self_test"]["can_run"] is False
+
+        # Connected gateway with active transport backoff -> can_run is False.
+        transport_diag["seconds_since_any_answer"] = 2.0
+        coord._scheduler.backoff_seconds = 15.0
+        health_backoff = build_system_health_response(hass, language="en", is_admin=True)
+        assert health_backoff["self_test"] is not None
+        assert health_backoff["self_test"]["can_run"] is False
+
+        # Connected gateway with no backoff and startup finished -> can_run is True.
+        coord._scheduler.backoff_seconds = None
+        health_ok = build_system_health_response(hass, language="en", is_admin=True)
+        assert health_ok["self_test"] is not None
+        assert health_ok["self_test"]["can_run"] is True

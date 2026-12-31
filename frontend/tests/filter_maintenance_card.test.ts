@@ -1694,5 +1694,29 @@ describe("MeltemFilterMaintenanceCard DOM & interactions", () => {
     expect(root.querySelector(".mv-card-header .mv-chip")?.textContent).toContain(
       "Gateway offline",
     );
+
+    // Available unit whose filter group is still warming stays calmly "Initializing…".
+    push(
+      makePayload({
+        gateway_connected: true,
+        initializing: true,
+        filters: [
+          makeFilter({
+            unit_key: "slave_2",
+            name: "Living Room",
+            available: true,
+            initializing: true,
+            filter_change_due: null,
+            days_until_filter_change: null,
+          }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(root.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    expect(root.querySelector(".mv-card-header .mv-chip")?.textContent).toContain("Initializing…");
+    const warmingStatus = root.querySelector(".fm-filter-status");
+    expect(warmingStatus?.getAttribute("data-urgency")).toBe("initializing");
+    expect(warmingStatus?.textContent).toContain("Initializing…");
   });
 });

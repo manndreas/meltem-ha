@@ -280,4 +280,22 @@ describe("filter-maintenance-logic", () => {
     expect(isSafeMeltemShopUrl("https://shop.meltem.com/search\\foo")).toBe(false);
     expect(isSafeMeltemShopUrl("https://[invalid")).toBe(false);
   });
+
+  it("classifies available units waiting for initial filter group reads as initializing unless gateway offline or due", () => {
+    const warmingItem = makeFilter({
+      available: true,
+      initializing: true,
+      filter_change_due: null,
+      days_until_filter_change: null,
+    });
+
+    expect(filterUrgency(warmingItem, false)).toBe("initializing");
+    expect(filterUrgency(warmingItem, true)).toBe("unknown");
+    expect(filterUrgency({ ...warmingItem, filter_change_due: true }, false)).toBe("due");
+    expect(filterUrgency({ ...warmingItem, days_until_filter_change: 180 }, false)).toBe("ok");
+    const summary = summarizeFilters([warmingItem], undefined, false);
+    expect(summary.initializing).toBe(1);
+    expect(summary.unknown).toBe(0);
+    expect(filterBadgeTone(summary, false)).toBe("off");
+  });
 });

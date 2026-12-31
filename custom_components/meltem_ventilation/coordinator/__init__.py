@@ -202,6 +202,7 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         self._runtimes = {room.key: RoomRuntime(room) for room in rooms}
         self._gateway_lock = asyncio.Lock()
         self._last_job_error: MeltemModbusError | None = None
+        self._last_job_error_room_key: str | None = None
         self._startup_states: dict[str, RoomState] = {}
         self._gateway_identity: GatewayIdentityInfo | None = None
         self._gateway_clock_status: GatewayClockStatus | None = None
@@ -626,6 +627,11 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
     def last_job_error(self) -> MeltemModbusError | None:
         """Return the last scheduler job error, if any."""
         return self._last_job_error
+
+    @property
+    def last_job_error_room_key(self) -> str | None:
+        """Return the room key associated with ``last_job_error``, if room-scoped."""
+        return self._last_job_error_room_key
 
     @property
     def backoff_seconds(self) -> float | None:
@@ -1258,6 +1264,10 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
     def room_initializing(self, room_key: str) -> bool:
         """Return whether one unit is still waiting for its initial data after startup."""
         return _availability.room_initializing(self, room_key)
+
+    def room_group_initializing(self, room_key: str, group_key: str) -> bool:
+        """Return whether one read group is still waiting for its initial startup read."""
+        return _availability.room_group_initializing(self, room_key, group_key)
 
     def _room_unavailable_reason(
         self, room_key: str, *, state: RoomState | None = None

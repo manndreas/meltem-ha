@@ -483,6 +483,13 @@ def build_unit_settings_response(
         is_admin=is_admin,
     )
     active_mode = state.operation_mode if flow_ctrl_fresh else None
+    room_init = coordinator.room_initializing(room.key)
+    unit_initializing = room_init or (
+        available
+        and (supports_humidity or supports_co2)
+        and not ctrl_ok
+        and coordinator.room_group_initializing(room.key, "control_settings")
+    )
 
     return {
         "found": True,
@@ -496,7 +503,7 @@ def build_unit_settings_response(
         "profile_label": profile_label(room.profile),
         "max_airflow": profile_max_airflow(room.profile),
         "available": available,
-        "initializing": coordinator.room_initializing(room.key),
+        "initializing": unit_initializing,
         "gateway_connected": gateway_connected(coordinator.client.transport_diagnostics()),
         "can_manage": is_admin,
         "operation_mode": active_mode,

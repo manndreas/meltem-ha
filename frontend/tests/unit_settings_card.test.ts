@@ -1290,4 +1290,32 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
       gwEl.shadowRoot?.querySelector(".us-header-meta .mv-chip.is-muted")?.textContent,
     ).toContain("Gateway offline");
   });
+
+  it("keeps header tone calm and suppresses control-settings waiting alert while control_settings warms up on an available unit", async () => {
+    const warmingPayload = sampleSettings({
+      available: true,
+      initializing: true,
+      gateway_connected: true,
+      control_settings_available: false,
+      supports_humidity_control: true,
+      can_manage: true,
+      language: "en",
+    });
+    const { hass, push } = makeSubHass(warmingPayload);
+    const el = mountSettingsCard({ unit: "slave_2", show_header: true, language: "en" }, hass);
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mv-card-header")).not.toBeNull();
+    });
+    // Calm header badge (not warn), no amber control_unavailable alert, controls stay enabled.
+    expect(el.shadowRoot?.querySelector(".mv-icon-badge.is-warn")).toBeNull();
+    expect(el.shadowRoot?.querySelector(".mv-alert-row.sev-warning")).toBeNull();
+    expect(el.shadowRoot?.querySelector(".us-header-meta .mv-chip.is-muted")).toBeNull();
+    expect(requireEl<HTMLButtonElement>(el, '[data-action="refresh"]').disabled).toBe(false);
+
+    // Once startup warming clears and control_settings is still unavailable, warn tone & banner appear.
+    push({ ...warmingPayload, initializing: false });
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".mv-icon-badge.is-warn")).not.toBeNull();
+    expect(el.shadowRoot?.querySelector(".mv-alert-row.sev-warning")).not.toBeNull();
+  });
 });
