@@ -1425,6 +1425,9 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       showBalanceApply,
       compact,
       showHeader,
+      splitMode,
+      effectiveAvailable,
+      isStopped,
     } = view;
     const showBalanceDelta =
       !inlineWriteBadge &&
@@ -1437,9 +1440,45 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         ? common.balanced
         : common.balance_delta.replaceAll("{delta}", headline.balanceDelta)
       : "";
+    const writeChip = this._renderInlineWriteChip(view, "hero");
+    const hasLeftChip =
+      Boolean(inlineWriteBadge) || (showBalanceDelta && Boolean(headline.balanceDelta));
+    const quietHeroLabel =
+      !splitMode &&
+      effectiveAvailable &&
+      !isStopped &&
+      (headline.mode === "balanced" || headline.mode === "pending_balanced")
+        ? `${common.airflow} · ${common.balanced}`
+        : common.airflow;
 
     return html`
       <div class="mv-hero-row">
+        <div class="mv-hero-status-slot ${headline.mode === "split" ? "is-split" : ""}">
+          ${writeChip}
+          ${
+            showBalanceDelta && headline.balanceDelta
+              ? renderEntityChip(this, {
+                  icon: "mdi:scale-balance",
+                  label:
+                    compact && !balanceEntity
+                      ? html`
+                          <span aria-hidden="true">${headline.balanceDelta}</span>
+                          <span class="mv-sr-only">${balanceFullLabel}</span>
+                        `
+                      : compact
+                        ? headline.balanceDelta
+                        : balanceFullLabel,
+                  compact: true,
+                  extraClass: isPreviewing ? "mv-balance-chip is-dragging" : "mv-balance-chip",
+                  entityId: balanceEntity,
+                  ariaLabel: balanceEntity ? balanceFullLabel : undefined,
+                })
+              : !hasLeftChip
+                ? html`<span class="mv-hero-label">${quietHeroLabel}</span>`
+                : nothing
+          }
+        </div>
+
         <div class="mv-hero-readout ${headline.mode === "split" ? "is-split" : ""}">
           ${
             headline.mode === "split"
@@ -1493,30 +1532,6 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
                     }
                   </span>
                 `
-          }
-        </div>
-
-        <div class="mv-hero-status-slot ${headline.mode === "split" ? "is-split" : ""}">
-          ${this._renderInlineWriteChip(view, "hero")}
-          ${
-            showBalanceDelta && headline.balanceDelta
-              ? renderEntityChip(this, {
-                  icon: "mdi:scale-balance",
-                  label:
-                    compact && !balanceEntity
-                      ? html`
-                          <span aria-hidden="true">${headline.balanceDelta}</span>
-                          <span class="mv-sr-only">${balanceFullLabel}</span>
-                        `
-                      : compact
-                        ? headline.balanceDelta
-                        : balanceFullLabel,
-                  compact: true,
-                  extraClass: isPreviewing ? "mv-balance-chip is-dragging" : "mv-balance-chip",
-                  entityId: balanceEntity,
-                  ariaLabel: balanceEntity ? balanceFullLabel : undefined,
-                })
-              : nothing
           }
         </div>
 
@@ -2699,9 +2714,11 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         <div class="mv-stack">
           ${renderPostLoadErrorBanner(err, common.retry, this._widget.retry)}
           ${this._renderAlerts(displayedAlerts, resolvedData.name)}
-          ${this._renderHero(view)}
-          ${this._renderStatusStrip(view)}
-          ${this._renderSliders(view)}
+          <div class="mv-airflow-block">
+            ${this._renderHero(view)}
+            ${this._renderStatusStrip(view)}
+            ${this._renderSliders(view)}
+          </div>
           ${this._renderToolbar(view)}
           ${this._renderKpisAndFooter(view)}
         </div>

@@ -554,7 +554,7 @@ describe("Meltem control cards in real Chromium", () => {
     const balanceChipRect = balanceChipEl.getBoundingClientRect();
     expect(balanceChipRect.top).toBeGreaterThanOrEqual(divHeroRect.top - 1);
     expect(balanceChipRect.bottom).toBeLessThanOrEqual(divHeroRect.bottom + 1);
-    expect(balanceChipRect.left).toBeGreaterThanOrEqual(divReadoutRect.right - 0.5);
+    expect(divReadoutRect.left).toBeGreaterThanOrEqual(balanceChipRect.right - 0.5);
     expect(divergence.card.shadowRoot?.querySelector(".mv-hero-actual")).toBeNull();
     expect(divergence.card.shadowRoot?.querySelector(".mv-split-slider-val")).toBeNull();
     expect(divergence.card.shadowRoot?.querySelector(".mv-slider-measured-val")).toBeNull();
@@ -749,13 +749,13 @@ describe("Meltem control cards in real Chromium", () => {
         ).toBeLessThanOrEqual(0.5);
         if (rtl) {
           expect(
-            Math.abs(cur.right - anchorRect.right),
-            `${scLabel} ${step} inline-start (right)`,
+            Math.abs(cur.left - anchorRect.left),
+            `${scLabel} ${step} inline-end (left)`,
           ).toBeLessThanOrEqual(0.5);
         } else {
           expect(
-            Math.abs(cur.left - anchorRect.left),
-            `${scLabel} ${step} inline-start (left)`,
+            Math.abs(cur.right - anchorRect.right),
+            `${scLabel} ${step} inline-end (right)`,
           ).toBeLessThanOrEqual(0.5);
         }
         if (checkFullBox) {
@@ -845,7 +845,7 @@ describe("Meltem control cards in real Chromium", () => {
       });
       await card.updateComplete;
       expect(card.shadowRoot?.querySelector(".mv-balance-chip")).not.toBeNull();
-      assertReadoutSteady(baseRect, "coupled->split inline-start anchor", false);
+      assertReadoutSteady(baseRect, "coupled->split inline-end anchor", false);
       const splitBaseRect = readoutEl.getBoundingClientRect();
 
       push({

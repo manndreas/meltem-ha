@@ -209,18 +209,28 @@ export const ROOM_CARD_STYLES = css`
     white-space: nowrap;
   }
 
+  .mv-airflow-block {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
   .mv-hero-row {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 8px;
-    height: 36px;
+    min-height: 28px;
+    min-width: 0;
   }
 
   .mv-hero-readout {
     display: inline-flex;
     align-items: baseline;
+    margin-inline-start: auto;
     min-width: 0;
+    flex-shrink: 0;
     white-space: nowrap;
   }
 
@@ -229,10 +239,22 @@ export const ROOM_CARD_STYLES = css`
     display: flex;
     align-items: center;
     gap: 6px;
+    flex: 1 1 auto;
     min-width: 0;
     padding: 3px;
     margin: -3px;
     overflow: hidden;
+  }
+
+  .mv-hero-label {
+    font-size: var(--mv-font-xs);
+    font-weight: 600;
+    line-height: 1.25;
+    color: var(--mv-subtle-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
   }
 
   .mv-hero-end {
@@ -522,7 +544,9 @@ export const ROOM_CARD_STYLES = css`
     flex-direction: column;
     justify-content: center;
     min-height: 48px;
-    padding: 6px 6px;
+    /* Optical +1.5px downward offset balances the full-height top icon against
+       descender-free bottom sub-labels (e.g. "20 m³/h"). */
+    padding: 8px 6px 5px;
     gap: 2px;
   }
 
@@ -1057,6 +1081,7 @@ export const ROOM_CARD_STYLES = css`
     }
 
     .mv-controls-row.has-grid-wrap .mv-preset-btn.is-two-line {
+      padding: 8px 5px 5px;
       gap: 2px;
     }
   }

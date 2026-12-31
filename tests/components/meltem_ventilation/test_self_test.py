@@ -1406,3 +1406,78 @@ async def test_apply_saved_state_noops_when_levels_and_modes_are_missing() -> No
     assert coord.airflow_writes == []
     assert coord.mode_writes == []
     assert coord.preset_writes == []
+
+
+async def test_midpoint_write_retry_recovers_from_dropped_rf_command() -> None:
+    """Resend the airflow target once at half-timeout if a step is still stuck."""
+    room = _room()
+    coord = FakeCoordinator([room])
+    coord.refresh_queues[room.key] = [
+        _healthy_state(preset_mode="medium"),
+        _healthy_state(supply=20, extract=20),
+        _healthy_state(supply=50, extract=50),
+        # Step 3 (80): stuck at 50/50 through 5s, 10s, 15s -> triggers retry at 15s (timeout=30s)
+        _healthy_state(supply=50, extract=50),
+        _healthy_state(supply=50, extract=50),
+        _healthy_state(supply=50, extract=50),
+        # After retry at 15s, next poll reads 80/80 -> pass!
+        _healthy_state(supply=80, extract=80),
+    ]
+    runner = _make_runner(
+        coord,
+        FakeClock(),
+        initial_settle_seconds=5.0,
+        poll_interval_seconds=5.0,
+        step_timeout_seconds=30.0,
+    )
+    snapshot = await runner.async_run()
+
+    report = snapshot.units[0]
+    assert report.verdict == "pass"
+    assert report.restored is True
+    assert [step.verdict for step in report.steps] == ["pass", "pass", "pass"]
+    assert coord.airflow_writes == [
+        (room.key, 20, 20),
+        (room.key, 50, 50),
+        (room.key, 80, 80),
+        (room.key, 80, 80),
+    ]
+
+
+async def test_midpoint_write_retry_failure_aborts_and_restores() -> None:
+    """If the midpoint RF-write retry itself fails, abort with write_failed and restore."""
+    room = _room()
+    coord = FakeCoordinator([room])
+    coord.refresh_queues[room.key] = [
+        _healthy_state(preset_mode="low"),
+        _healthy_state(supply=20, extract=20),
+        _healthy_state(supply=50, extract=50),
+        _healthy_state(supply=50, extract=50),
+        _healthy_state(supply=50, extract=50),
+        _healthy_state(supply=50, extract=50),
+    ]
+    high_writes = 0
+
+    async def _fail_second_high(_room_key: str, supply: int, _extract: int) -> None:
+        nonlocal high_writes
+        if supply == 80:
+            high_writes += 1
+            if high_writes == 2:
+                raise MeltemModbusError("busy")
+
+    coord.write_airflow_hook = _fail_second_high
+    runner = _make_runner(
+        coord,
+        FakeClock(),
+        initial_settle_seconds=5.0,
+        poll_interval_seconds=5.0,
+        step_timeout_seconds=30.0,
+    )
+    snapshot = await runner.async_run()
+
+    report = snapshot.units[0]
+    assert report.verdict == "fail"
+    assert report.abort_reason == "write_failed"
+    assert report.steps[-1].detail == "write_failed"
+    assert report.restored is True
+    assert coord.preset_writes == [(room.key, "low")]
