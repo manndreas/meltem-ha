@@ -160,7 +160,7 @@ describe("<meltem-room-card> building physics indicators", () => {
     expect(elevatedTip?.text).toContain("69%");
     expect(elevatedTip?.text).toContain("15.6\u00a0°C");
     expect(elevatedTip?.text).toContain("orientation only");
-    expect(elevatedTip?.text).not.toContain(ROOM_CARD_I18N.en.mold_risk_disclaimer);
+    expect(elevatedTip?.text).not.toContain("actual risk depends");
     expect(elevatedTip?.text).not.toContain(ROOM_CARD_I18N.en.mold_risk_tooltip_stopped);
     expect((elevatedTip?.text ?? "").length).toBeLessThan(160);
 
@@ -197,7 +197,7 @@ describe("<meltem-room-card> building physics indicators", () => {
     expect(highTip?.text).toContain("~85% RH");
     expect(highTip?.text).toContain("1.9 °C above dew point");
     expect(highTip?.text).toContain("13.8\u00a0°C");
-    expect(highTip?.text).not.toContain(ROOM_CARD_I18N.en.mold_risk_disclaimer);
+    expect(highTip?.text).not.toContain("actual risk depends");
     highBtn?.click();
     expect(moreInfo.events.map((e) => e.entityId)).toEqual(["sensor.living_dew_point"]);
 
@@ -381,7 +381,7 @@ describe("<meltem-room-card> building physics indicators", () => {
     expect(moldTip?.text).toContain("~86\u00a0% rF");
     expect(moldTip?.text).toContain("1,7\u00a0°C über Taupunkt");
     expect(moldTip?.text).toContain("15,8\u00a0°C");
-    expect(moldTip?.text).not.toContain(ROOM_CARD_I18N.de.mold_risk_disclaimer);
+    expect(moldTip?.text).not.toContain("reale Risiko hängt");
     expect(moldTip?.text).toContain(ROOM_CARD_I18N.de.mold_risk_tooltip_stopped);
 
     const achDe = findMetricByText(card, "0,85\u00a0h⁻¹");

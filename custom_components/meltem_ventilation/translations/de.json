@@ -94,7 +94,7 @@
         "manual": "Manueller Volumenstrom",
         "unbalanced": "Unbalancierter Volumenstrom",
         "humidity_control": "Feuchtegesteuert",
-        "co2_control": "CO2-gesteuert",
+        "co2_control": "CO₂-gesteuert",
         "automatic": "Automatik"
       }
     }
@@ -204,7 +204,6 @@
       "cannot_connect": "Verbindung zum Meltem-Gateway fehlgeschlagen.",
       "invalid_host": "Bitte einen gültigen Hostnamen oder eine IP-Adresse eingeben.",
       "invalid_serial_port": "Bitte einen gültigen seriellen Gerätepfad eingeben.",
-      "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Das leere Gateway kann hinzugefügt und Lüftungsgeräte können direkt in Home Assistant gekoppelt werden, oder es kann geprüft werden, ob vorhandene Geräte bereits am Gateway gekoppelt sind.",
       "port_in_use": "Eine andere Integration verwendet diese Verbindung bereits mit anderen Einstellungen.",
       "unknown": "Unerwarteter Fehler. Details stehen im Home-Assistant-Protokoll."
     },
@@ -432,8 +431,7 @@
     },
     "error": {
       "cannot_connect": "Verbindung zum Meltem-Gateway fehlgeschlagen.",
-      "invalid_planner_order": "Die Planer-Zielvolumenströme müssen aufsteigend sortiert sein (FL ≤ RL ≤ NL ≤ IL).",
-      "no_devices_found": "Es wurden keine unterstützten Meltem-M-WRG-Geräte am Gateway gefunden. Zuerst ein Lüftungsgerät direkt in Home Assistant koppeln oder prüfen, ob vorhandene Geräte am Gateway gekoppelt sind, bevor erneut gescannt wird."
+      "invalid_planner_order": "Die Planer-Zielvolumenströme müssen aufsteigend sortiert sein (FL ≤ RL ≤ NL ≤ IL)."
     },
     "abort": {
       "no_units_on_gateway": "Auf dem Gateway wurden keine gekoppelten Meltem-M-WRG-Geräte gefunden.",
@@ -551,10 +549,10 @@
         "name": "Abluft-VOC"
       },
       "co2_supply_air": {
-        "name": "Zuluft-CO2"
+        "name": "Zuluft-CO₂"
       },
       "co2_extract_air": {
-        "name": "Abluft-CO2"
+        "name": "Abluft-CO₂"
       },
       "voc_supply_air": {
         "name": "Zuluft-VOC"
@@ -745,13 +743,13 @@
         "name": "Feuchte-Maximalstufe"
       },
       "co2_starting_point": {
-        "name": "CO2-Startpunkt"
+        "name": "CO₂-Startpunkt"
       },
       "co2_min_level": {
-        "name": "CO2-Minimalstufe"
+        "name": "CO₂-Minimalstufe"
       },
       "co2_max_level": {
-        "name": "CO2-Maximalstufe"
+        "name": "CO₂-Maximalstufe"
       },
       "external_input_level": {
         "name": "Externer Steuereingang – Lüftungsstufe"
@@ -864,7 +862,7 @@
         "state": {
           "inactive": "Aus",
           "humidity_control": "Feuchtegesteuert",
-          "co2_control": "CO2-gesteuert",
+          "co2_control": "CO₂-gesteuert",
           "automatic": "Automatik",
           "interval": "Intervall",
           "temperature_program": "Temperaturprogramm",
@@ -1306,12 +1304,12 @@
       }
     },
     "missing_co2_extract_air": {
-      "title": "{unit}: Abluft-CO2 wird nicht gemeldet",
+      "title": "{unit}: Abluft-CO₂ wird nicht gemeldet",
       "fix_flow": {
         "step": {
           "profile": {
             "title": "Profil von {unit} ändern",
-            "description": "Das Profil {profile} von {unit} enthält einen Abluft-CO2-Sensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nTypenschild des Geräts prüfen und unten das passende Profil auswählen; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, diesen Dialog schließen und den Hinweis ignorieren. Der Sensor ist möglicherweise defekt; der Hinweis verschwindet, sobald das Gerät wieder einen Wert meldet.",
+            "description": "Das Profil {profile} von {unit} enthält einen Abluft-CO₂-Sensor, das Gerät meldet aber weiterhin keinen Messwert. Der Sensor zeigt deshalb „Unbekannt“.\n\nTypenschild des Geräts prüfen und unten das passende Profil auswählen; die Integration wird danach neu geladen. Passt {profile} bereits zum Typenschild, diesen Dialog schließen und den Hinweis ignorieren. Der Sensor ist möglicherweise defekt; der Hinweis verschwindet, sobald das Gerät wieder einen Wert meldet.",
             "data": {
               "profile": "Profil"
             },
@@ -1587,7 +1585,7 @@
         }
       },
       "progress": {
-        "binding_unit": "Warte auf Antwort des Lüftungsgeräts, um die Funkkopplung abzuschließen. Das Gerät im Kopplungsmodus belassen."
+        "binding_unit": "Warten auf Antwort des Lüftungsgeräts, um die Funkkopplung abzuschließen. Das Gerät im Kopplungsmodus belassen."
       },
       "error": {
         "empty": "Bitte einen gültigen Geräte-DataMatrix-Code oder 6-stelligen R-Code eingeben.",

@@ -1478,7 +1478,7 @@ describe("room-logic pure helpers", () => {
     expect(elevated?.tooltip).toContain("68%");
     expect(elevated?.tooltip).toContain("15.4\u00a0°C");
     expect(elevated?.tooltip).toContain("orientation only");
-    expect(elevated?.tooltip).not.toContain(enRoom.mold_risk_disclaimer);
+    expect(elevated?.tooltip).not.toContain("actual risk depends");
     expect(elevated?.tooltip).not.toContain(enRoom.mold_risk_tooltip_stopped);
     expect((elevated?.tooltip ?? "").length).toBeLessThan(160);
 
@@ -1505,7 +1505,7 @@ describe("room-logic pure helpers", () => {
     expect(highSurface?.tooltip).toContain("~84% RH");
     expect(highSurface?.tooltip).toContain("2.1 °C above dew point");
     expect(highSurface?.tooltip).toContain("56.1\u00a0°F");
-    expect(highSurface?.tooltip).not.toContain(enRoom.mold_risk_disclaimer);
+    expect(highSurface?.tooltip).not.toContain("actual risk depends");
     expect((highSurface?.tooltip ?? "").length).toBeLessThan(160);
 
     // Surface basis with missing surface RH/margin falls back cleanly to extract-air template.
@@ -1545,7 +1545,7 @@ describe("room-logic pure helpers", () => {
     });
     expect(stoppedDe?.tooltip).toContain("74\u00a0%");
     expect(stoppedDe?.tooltip).toContain("16,2\u00a0°C");
-    expect(stoppedDe?.tooltip).not.toContain(deRoom.mold_risk_disclaimer);
+    expect(stoppedDe?.tooltip).not.toContain("reale Risiko hängt");
     expect(stoppedDe?.tooltip).toContain(deRoom.mold_risk_tooltip_stopped);
     expect((stoppedDe?.tooltip ?? "").length).toBeLessThan(160);
 

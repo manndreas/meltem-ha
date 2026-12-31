@@ -121,8 +121,8 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
       new Event("submit", { cancelable: true }),
     );
     await dlg.updateComplete;
-    expect(mustQuery(dlg, ".mv-pd-instructions").textContent).toContain("5\u00a0s");
-    expect(mustQuery(dlg, ".mv-pd-instructions").textContent).toContain("5\u00a0min");
+    expect(mustQuery(dlg, ".mv-pd-instructions").textContent).toContain("5 s");
+    expect(mustQuery(dlg, ".mv-pd-instructions").textContent).toContain("5 min");
 
     // Back returns to Step 1 preserving inputs; Continue returns to Step 2.
     mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-secondary").click();
@@ -213,7 +213,7 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
     failNext = false;
     mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-primary").click();
     await vi.waitFor(() => {
-      expect(mustQuery(dlg, ".mv-pd-countdown").textContent).toContain("35\u00a0s remaining");
+      expect(mustQuery(dlg, ".mv-pd-countdown").textContent).toContain("35 s remaining");
     });
     expect(mustQuery(dlg, ".mv-pd-body .mv-pd-hint").textContent).toContain("Pass 1 of 2");
     expect(mustQuery<HTMLProgressElement>(dlg, "progress").max).toBe(45);
@@ -222,7 +222,7 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
     // Advance 5 seconds -> live countdown updates.
     vi.advanceTimersByTime(5_000);
     await dlg.updateComplete;
-    expect(mustQuery(dlg, ".mv-pd-countdown").textContent).toContain("30\u00a0s remaining");
+    expect(mustQuery(dlg, ".mv-pd-countdown").textContent).toContain("30 s remaining");
 
     // Pass 2 auto label and verifying indeterminate progress.
     dlg.pairing = makeGatewayPairingPayload({

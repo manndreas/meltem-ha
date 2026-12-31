@@ -3412,7 +3412,7 @@ describe("Meltem control cards in real Chromium", () => {
       const dotEl = requireEl(compactSched, ".mv-schedule-dot");
       expect(getComputedStyle(dotEl).display).not.toBe("none");
       expect(dotEl.getBoundingClientRect().width).toBeGreaterThanOrEqual(5);
-      expect(compactSched.getAttribute("aria-label")).toBe("Wochenzeitplan");
+      expect(compactSched.getAttribute("aria-label")).toBe("Wochenzeitprogramm");
 
       const reflowPresets = Array.from(
         reflow.card.shadowRoot?.querySelectorAll<HTMLButtonElement>(

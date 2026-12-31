@@ -7,8 +7,6 @@
 export const CROSS_VENT_CARD_I18N = {
   "en": {
     "title": "Cross-ventilation studio",
-    "status_ready": "Ready",
-    "status_idle": "Select rooms",
     "status_blocked": "Check setup",
     "need_two_units": "Cross-ventilation requires at least two configured Meltem ventilation units.",
     "suggestions_label": "Suggestions",
@@ -45,8 +43,6 @@ export const CROSS_VENT_CARD_I18N = {
     "swap_direction": "Swap direction",
     "preview_heading": "Distribution preview",
     "preview_empty": "Assign at least one supply unit and one extract unit to preview airflow distribution.",
-    "preview_balanced": "Total {total} m³/h · Balanced",
-    "preview_unbalanced": "{delta} m³/h · {pressure}",
     "preview_overpressure": "Overpressure",
     "preview_underpressure": "Underpressure",
     "preview_auto_balance_off": "Auto-balance off",
@@ -79,8 +75,6 @@ export const CROSS_VENT_CARD_I18N = {
   },
   "de": {
     "title": "Querlüftungs-Studio",
-    "status_ready": "Bereit",
-    "status_idle": "Räume wählen",
     "status_blocked": "Auswahl prüfen",
     "need_two_units": "Für Querlüftung werden mindestens zwei eingerichtete Meltem-Lüftungsgeräte benötigt.",
     "suggestions_label": "Vorschläge",
@@ -117,8 +111,6 @@ export const CROSS_VENT_CARD_I18N = {
     "swap_direction": "Richtung umkehren",
     "preview_heading": "Verteilungsvorschau",
     "preview_empty": "Mindestens ein Zuluft- und ein Abluftgerät zuweisen, um die Verteilung zu berechnen.",
-    "preview_balanced": "Gesamt {total} m³/h · Ausgeglichen",
-    "preview_unbalanced": "{delta} m³/h · {pressure}",
     "preview_overpressure": "Überdruck",
     "preview_underpressure": "Unterdruck",
     "preview_auto_balance_off": "Ausgleich aus",

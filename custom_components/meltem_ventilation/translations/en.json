@@ -94,7 +94,7 @@
         "manual": "Manual airflow",
         "unbalanced": "Unbalanced airflow",
         "humidity_control": "Humidity control",
-        "co2_control": "CO2 control",
+        "co2_control": "CO₂ control",
         "automatic": "Automatic"
       }
     }
@@ -204,7 +204,6 @@
       "cannot_connect": "Failed to connect to the Meltem gateway.",
       "invalid_host": "Enter a valid hostname or IP address.",
       "invalid_serial_port": "Enter a valid serial device path.",
-      "no_devices_found": "No supported Meltem M-WRG units were found on the gateway. You can add the empty gateway and pair your ventilation units directly in Home Assistant, or check that existing units are paired on the gateway.",
       "port_in_use": "Another integration already uses this connection with different settings.",
       "unknown": "Unexpected error. Check the Home Assistant log for details."
     },
@@ -432,8 +431,7 @@
     },
     "error": {
       "cannot_connect": "Failed to connect to the Meltem gateway.",
-      "invalid_planner_order": "Planner airflow targets must be in non-decreasing order (FL ≤ RL ≤ NL ≤ IL).",
-      "no_devices_found": "No supported Meltem M-WRG units were found on the gateway. Pair a ventilation unit directly in Home Assistant or check that your units are paired on the gateway before rescanning."
+      "invalid_planner_order": "Planner airflow targets must be in non-decreasing order (FL ≤ RL ≤ NL ≤ IL)."
     },
     "abort": {
       "no_units_on_gateway": "No paired Meltem M-WRG units were found on the gateway.",
@@ -551,10 +549,10 @@
         "name": "Extract air VOC"
       },
       "co2_supply_air": {
-        "name": "Supply air CO2"
+        "name": "Supply air CO₂"
       },
       "co2_extract_air": {
-        "name": "Extract air CO2"
+        "name": "Extract air CO₂"
       },
       "voc_supply_air": {
         "name": "Supply air VOC"
@@ -745,13 +743,13 @@
         "name": "Humidity maximum level"
       },
       "co2_starting_point": {
-        "name": "CO2 starting point"
+        "name": "CO₂ starting point"
       },
       "co2_min_level": {
-        "name": "CO2 minimum level"
+        "name": "CO₂ minimum level"
       },
       "co2_max_level": {
-        "name": "CO2 maximum level"
+        "name": "CO₂ maximum level"
       },
       "external_input_level": {
         "name": "External control input level"
@@ -864,7 +862,7 @@
         "state": {
           "inactive": "Off",
           "humidity_control": "Humidity control",
-          "co2_control": "CO2 control",
+          "co2_control": "CO₂ control",
           "automatic": "Automatic",
           "interval": "Interval",
           "temperature_program": "Temperature program",
@@ -941,7 +939,7 @@
         },
         "language": {
           "name": "Language",
-          "description": "Optional dashboard heading language (defaults to Home Assistant's configured language)."
+          "description": "Optional dashboard heading language (defaults to Home Assistant’s configured language)."
         },
         "view": {
           "name": "View",
@@ -983,7 +981,7 @@
         },
         "include_schedule": {
           "name": "Include weekly schedule",
-          "description": "Also read the unit's weekly schedule switchpoints during the sync."
+          "description": "Also read the unit’s weekly schedule switchpoints during the sync."
         }
       }
     },
@@ -1131,7 +1129,7 @@
     },
     "sync_gateway_time_settings": {
       "name": "Sync gateway time settings",
-      "description": "Writes Home Assistant's timezone offset and EU daylight saving rule to the Meltem M-WRG-GW gateway and returns the updated clock status (requires administrator permissions).",
+      "description": "Writes Home Assistant’s timezone offset and EU daylight saving rule to the Meltem M-WRG-GW gateway and returns the updated clock status (requires administrator permissions).",
       "fields": {
         "entry_id": {
           "name": "Gateway",
@@ -1245,7 +1243,7 @@
         "step": {
           "profile": {
             "title": "Change the profile of {unit}",
-            "description": "The profile {profile} of {unit} includes an extract air humidity sensor, but the unit keeps reporting that no reading is available, so the sensor shows “Unknown”.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog and ignore the issue. The sensor may be faulty; the issue disappears once the unit reports a value again.",
+            "description": "The profile {profile} of {unit} includes an extract air humidity sensor, but the unit keeps reporting that no reading is available, so the sensor shows “Unknown”.\n\nCheck the unit’s type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog and ignore the issue. The sensor may be faulty; the issue disappears once the unit reports a value again.",
             "data": {
               "profile": "Profile"
             },
@@ -1278,7 +1276,7 @@
         "step": {
           "profile": {
             "title": "Change the profile of {unit}",
-            "description": "The profile {profile} of {unit} includes a supply air humidity sensor, but the unit keeps reporting that no reading is available, so the sensor shows “Unknown”.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog and ignore the issue. The sensor may be faulty; the issue disappears once the unit reports a value again.",
+            "description": "The profile {profile} of {unit} includes a supply air humidity sensor, but the unit keeps reporting that no reading is available, so the sensor shows “Unknown”.\n\nCheck the unit’s type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog and ignore the issue. The sensor may be faulty; the issue disappears once the unit reports a value again.",
             "data": {
               "profile": "Profile"
             },
@@ -1306,12 +1304,12 @@
       }
     },
     "missing_co2_extract_air": {
-      "title": "{unit}: extract air CO2 is not reported",
+      "title": "{unit}: extract air CO₂ is not reported",
       "fix_flow": {
         "step": {
           "profile": {
             "title": "Change the profile of {unit}",
-            "description": "The profile {profile} of {unit} includes an extract air CO2 sensor, but the unit keeps reporting that no reading is available, so the sensor shows “Unknown”.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog and ignore the issue. The sensor may be faulty; the issue disappears once the unit reports a value again.",
+            "description": "The profile {profile} of {unit} includes an extract air CO₂ sensor, but the unit keeps reporting that no reading is available, so the sensor shows “Unknown”.\n\nCheck the unit’s type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog and ignore the issue. The sensor may be faulty; the issue disappears once the unit reports a value again.",
             "data": {
               "profile": "Profile"
             },
@@ -1344,7 +1342,7 @@
         "step": {
           "profile": {
             "title": "Change the profile of {unit}",
-            "description": "The profile {profile} of {unit} includes a supply air VOC sensor, but the unit keeps reporting that no reading is available, so the sensor shows “Unknown”.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog and ignore the issue. The sensor may be faulty; the issue disappears once the unit reports a value again.",
+            "description": "The profile {profile} of {unit} includes a supply air VOC sensor, but the unit keeps reporting that no reading is available, so the sensor shows “Unknown”.\n\nCheck the unit’s type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog and ignore the issue. The sensor may be faulty; the issue disappears once the unit reports a value again.",
             "data": {
               "profile": "Profile"
             },
@@ -1437,7 +1435,7 @@
         "step": {
           "profile": {
             "title": "Change the profile of {unit}",
-            "description": "The profile {profile} of {unit} includes sensors for which the unit keeps reporting that no reading is available, so they show “Unknown”.\n\nCheck the unit's type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog and ignore the issue. The sensors may be faulty; the issue disappears once the unit reports values again.",
+            "description": "The profile {profile} of {unit} includes sensors for which the unit keeps reporting that no reading is available, so they show “Unknown”.\n\nCheck the unit’s type plate and select the matching profile below; the integration reloads afterwards. If {profile} already matches the type plate, close this dialog and ignore the issue. The sensors may be faulty; the issue disappears once the unit reports values again.",
             "data": {
               "profile": "Profile"
             },
