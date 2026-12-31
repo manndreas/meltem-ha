@@ -611,6 +611,25 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
               Math.abs(airflowCtrl.height - durationCtrl.height),
               `${ctxLabel} intensive control rows must share height`,
             ).toBeLessThanOrEqual(1);
+            // Range/hint caption in `.us-field-foot` sits centered under the stepper value box.
+            const durationBox = requireEl(
+              root,
+              '[data-field-key="intensive_duration"] .us-num-wrap',
+              ctxLabel,
+            ).getBoundingClientRect();
+            const durationFootText = requireEl(
+              root,
+              '[data-field-key="intensive_duration"] .us-field-foot > span:first-child',
+              ctxLabel,
+            ).getBoundingClientRect();
+            expect(
+              Math.abs(
+                durationFootText.left +
+                  durationFootText.width / 2 -
+                  (durationBox.left + durationBox.width / 2),
+              ),
+              `${ctxLabel} stepper range hint must be centered under value`,
+            ).toBeLessThanOrEqual(1);
           }
 
           // Touch target floor >= 24px on steppers, quick chips, switches, and inputs.

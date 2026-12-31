@@ -651,9 +651,9 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-field-foot {
-    display: flex;
+    display: grid;
+    grid-template-columns: 1fr minmax(0, auto) 1fr;
     align-items: center;
-    justify-content: space-between;
     gap: 6px;
     min-width: 0;
     min-height: 20px;
@@ -664,8 +664,15 @@ export const UNIT_SETTINGS_STYLES = css`
   }
 
   .us-field-foot > span:first-child {
+    grid-column: 2;
     min-width: 0;
+    text-align: center;
     overflow-wrap: anywhere;
+  }
+
+  .us-field-foot > :is(.us-write-tag, .us-write-tip) {
+    grid-column: 3;
+    justify-self: end;
   }
 
   .us-m3h-hint {
