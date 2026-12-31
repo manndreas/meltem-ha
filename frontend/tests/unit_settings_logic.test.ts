@@ -39,7 +39,6 @@ import {
 
 function makeFullVocPayload() {
   return sampleSettings({
-    profile: "ii_fc_voc",
     profile_label: "M-WRG-II (-FC VOC)",
     device_settings: {
       intensive_airflow: makeSettingField({
@@ -359,7 +358,6 @@ describe("unit settings pure logic", () => {
 
     // Plain unit (no curves, no VOC) still exposes device settings sections and never returns empty.
     const plainPayload = sampleSettings({
-      profile: "ii_plain",
       supports_humidity_control: false,
       supports_co2_control: false,
       humidity_settings: [],
@@ -822,7 +820,6 @@ describe("unit settings pure logic", () => {
     expect(STANDBY_LED_KEYS).toEqual(["mode_led_on_time", "status_led_on_time"]);
 
     const iiPayload = sampleSettings({
-      profile: "ii_plain",
       supports_humidity_control: false,
       supports_co2_control: false,
       humidity_settings: [],
@@ -893,7 +890,6 @@ describe("unit settings pure logic", () => {
 
     // M-WRG-S payload omits LED keys (hasLedSettings === false) while keeping keypad_enabled.
     const sPayload = sampleSettings({
-      profile: "s_plain",
       supports_humidity_control: false,
       supports_co2_control: false,
       humidity_settings: [],

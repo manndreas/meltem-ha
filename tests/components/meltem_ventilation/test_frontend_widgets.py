@@ -81,7 +81,6 @@ from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_START_SELF_TEST,
 )
 from custom_components.meltem_ventilation.frontend.widgets import (
-    has_enabled_external_input_entities,
     resolve_entry_entity_index,
     resolve_room,
     resolve_unit_entity_ids,
@@ -2762,7 +2761,6 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
         room_dis = build_room_overview_response(hass, unit="slave_2")
         assert room_dis["heat_recovery_power_w"] is None
         assert "heat_recovery_power" not in room_dis["entities"]
-        assert has_enabled_external_input_entities(hass, entry.entry_id, "slave_2") is False
         assert build_unit_settings_response(hass, unit="slave_2")["external_input_enabled"] is False
         assert all(
             "humidity_extract_air" not in u["entities"]
@@ -2798,7 +2796,6 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
         assert living_filter_en["operating_hours"] == 1234
         assert living_filter_en["fan_motor_hours"] == 456
         assert build_room_overview_response(hass, unit="slave_2")["heat_recovery_power_w"] == 204.0
-        assert has_enabled_external_input_entities(hass, entry.entry_id, "slave_2") is True
         assert build_unit_settings_response(hass, unit="slave_2")["external_input_enabled"] is True
         assert any(
             "absolute_humidity_extract_air" in u["entities"]
@@ -3205,7 +3202,6 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
         # Sorting remains days ascending (120 before 250).
         assert [item["unit_key"] for item in payload_admin["filters"]] == ["slave_2", "slave_3"]
         living_item, bath_item = payload_admin["filters"]
-        assert living_item["series"] == "m_wrg_ii"
         assert living_item["check_recommended"] is True
         assert living_item["check_acknowledged"] is False
         assert living_item["heating_season_hint"] is True
@@ -3220,7 +3216,6 @@ class TestFilterMaintenanceSystemHealthAndOptInGating:
             }
         ]
 
-        assert bath_item["series"] == "m_wrg_s"
         assert bath_item["check_recommended"] is False
         assert bath_item["heating_season_hint"] is False
         assert bath_item["last_changed_at"] == ts.isoformat()
@@ -3340,8 +3335,6 @@ class TestVentilationConceptAndMoldRiskWidgets:
         assert vc["area_outside_standard_range"] is False
         assert vc["current_airflow_m3h"] == 25
         assert vc["level_reached"] == "below_moisture_protection"
-        assert vc["covers_moisture_protection"] is False
-        assert vc["covers_nominal"] is False
         assert vc["below_moisture_protection_hours"] == 6.4
         assert vc["under_ventilation_hint"] is True
         assert vc["total_room_volume_m3"] == 100.0
@@ -3568,7 +3561,6 @@ class TestDeviceConfigAndScheduleWidgets:
         )
         from custom_components.meltem_ventilation.frontend.widgets_config import (
             _cached_numeric_setting,
-            _latest_iso_timestamp,
         )
 
         living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
@@ -3597,11 +3589,8 @@ class TestDeviceConfigAndScheduleWidgets:
             "slave_2", "standby_close_flaps", True, synced_at=ts, debounce=False
         )
 
-        # Bool tags are rejected by _cached_numeric_setting; invalid timestamps are ignored.
+        # Bool tags are rejected by _cached_numeric_setting.
         assert _cached_numeric_setting(coord, "slave_2", "standby_close_flaps") is None
-        assert _latest_iso_timestamp(["not-a-timestamp", "2026-01-01T00:00:00+00:00"]) == (
-            "2026-01-01T00:00:00+00:00"
-        )
 
         # Optimistic time_program takes precedence over polled flow_control state.
         monkeypatch.setattr(coord, "optimistic_time_program", lambda _k: True)
@@ -3805,10 +3794,6 @@ class TestDeviceConfigAndScheduleWidgets:
         assert gw["sw_version"] == "65332"
         assert gw["sw_build_date"] == "2023-10-18"
         assert gw["clock_status"] == "synced"
-        assert gw["clock_drift_seconds"] == 0
-        assert gw["dst_type"] == 4
-        assert gw["tz_offset_minutes"] == 60
-        assert gw["dst_rule_supported"] is True
         assert gw["free_slot_count"] == 14
         assert gw["free_slaves"] == list(range(3, 17))
         assert gw["max_units"] == 15
@@ -3858,7 +3843,31 @@ class TestDeviceConfigAndScheduleWidgets:
         bad_tz_payload = build_system_health_response(hass, language="en", is_admin=True)
         assert bad_tz_payload["gateway"] is not None
         assert bad_tz_payload["gateway"]["clock_status"] == "unknown"
-        assert bad_tz_payload["gateway"]["dst_rule_supported"] is False
+
+    async def test_whitespace_language_falls_back_to_hass_config_language(
+        self, hass: HomeAssistant
+    ) -> None:
+        from custom_components.meltem_ventilation.frontend import (
+            build_dashboard_config,
+            build_device_config_hub_response,
+            build_unit_schedule_response,
+        )
+
+        hass.config.language = "de"
+        living = RoomConfig(key="slave_2", name="Living", profile="ii_fc", slave=2)
+        attach_loaded_entry(hass, rooms=[living], states={"slave_2": RoomState()})
+
+        assert build_house_overview_response(hass, language="  ")["language"] == "de"
+        assert build_room_overview_response(hass, unit="slave_2", language="  ")["language"] == "de"
+        assert build_cross_ventilation_response(hass, language="  ")["language"] == "de"
+        assert build_climate_history_meta_response(hass, language="  ")["language"] == "de"
+        assert build_climate_matrix_response(hass, language="  ")["language"] == "de"
+        assert build_unit_settings_response(hass, unit="slave_2", language="  ")["language"] == "de"
+        assert build_unit_schedule_response(hass, unit="slave_2", language="  ")["language"] == "de"
+        assert build_device_config_hub_response(hass, language="  ")["language"] == "de"
+        assert build_filter_maintenance_response(hass, language="  ")["language"] == "de"
+        assert build_system_health_response(hass, language="  ")["language"] == "de"
+        assert build_dashboard_config(hass, language="  ")["title"] == "Meltem Lüftung"
 
     async def test_transport_error_classification_and_non_admin_visibility(
         self, hass: HomeAssistant

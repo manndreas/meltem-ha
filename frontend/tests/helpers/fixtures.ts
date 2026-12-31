@@ -255,7 +255,6 @@ export function makeHouseUnit(
     preset_mode: "medium",
     preset_mode_entity_id: `select.${overrides.key}_preset_mode`,
     intensive_active: false,
-    external_override_active: false,
     intensive_entity_id: `switch.${overrides.key}_intensive`,
     filter_change_due: false,
     days_until_filter_change: 90,
@@ -284,8 +283,6 @@ export function makeVentilationConcept(
     moisture_protection_coverage_pct: 290.9,
     nominal_coverage_pct: 87.4,
     level_reached: "reduced",
-    covers_moisture_protection: true,
-    covers_nominal: false,
     below_moisture_protection_hours: null,
     under_ventilation_hint: false,
     total_room_volume_m3: null,
@@ -692,7 +689,6 @@ export function makeUnitTarget(
   overrides: Partial<UnitTargetPayload> & { key: string; name: string },
 ): UnitTargetPayload {
   return {
-    profile: "ii_fc",
     profile_label: "M-WRG-II (-FC)",
     available: true,
     ...overrides,
@@ -712,7 +708,6 @@ export function makeUnitSettingsPayload(
     unit_key: "slave_2",
     device_url: "/config/devices/device/dev_living",
     name: "Living room",
-    profile: "ii_fc",
     profile_label: "M-WRG-II (-FC)",
     max_airflow: 100,
     available: true,
@@ -720,7 +715,6 @@ export function makeUnitSettingsPayload(
     gateway_connected: true,
     can_manage: true,
     operation_mode: operationMode,
-    active_operation_mode: operationMode,
     available_programs: ["interval", "temperature_program", "night_ventilation"],
     control_settings_available: true,
     supports_humidity_control: true,
@@ -874,14 +868,12 @@ export function makeUnitSettingsPayload(
         value: true,
       }),
     },
-    device_settings_synced_at: TEST_RECENT_ISO,
     device_settings_synced_count: 7,
     device_settings_total_count: 29,
     copy_targets: [
       makeUnitTarget({
         key: "slave_3",
         name: "Bedroom",
-        profile: "ii_f",
         profile_label: "M-WRG-II (-F)",
       }),
     ],
@@ -913,7 +905,6 @@ export function makeScheduleCopyTarget(
   overrides: Partial<ScheduleCopyTargetPayload> & { key: string; name: string },
 ): ScheduleCopyTargetPayload {
   return {
-    profile: "ii_f",
     profile_label: "M-WRG-II (-F)",
     available: true,
     incompatible_modes: [],
@@ -931,9 +922,7 @@ export function makeUnitSchedulePayload(
     server_now_utc: TEST_NOW_ISO,
     entry_id: "e1",
     unit_key: unitKey,
-    unit: overrides.unit === undefined ? unitKey : overrides.unit,
     name: "Living room",
-    profile: "ii_fc",
     profile_label: "M-WRG-II (-FC)",
     available: true,
     initializing: false,
@@ -973,7 +962,6 @@ export function makeUnitSchedulePayload(
       makeScheduleCopyTarget({
         key: "slave_3",
         name: "Bedroom",
-        profile: "ii_f",
         profile_label: "M-WRG-II (-F)",
         incompatible_modes: ["automatic"],
       }),
@@ -1005,7 +993,6 @@ export function makeDeviceConfigHubUnit(
     filter_buzzer_enabled: true,
     synced_tag_count: 29,
     total_tag_count: 29,
-    tags_synced_at: TEST_RECENT_ISO,
     differs_from_majority: false,
     differing_columns: [],
     ...overrides,
@@ -1114,7 +1101,6 @@ export function makeFilterMaintenanceItem(
     unit_key: "slave_2",
     name: "Living Room",
     profile_label: "M-WRG-II (-FC)",
-    series: "m_wrg_ii",
     available: true,
     initializing: false,
     filter_change_due: false,
@@ -1264,10 +1250,6 @@ export function makeSystemHealthGateway(
     sw_version: null,
     sw_build_date: null,
     clock_status: "unknown",
-    dst_type: null,
-    tz_offset_minutes: null,
-    dst_rule_supported: null,
-    clock_drift_seconds: null,
     free_slot_count: 13,
     free_slaves: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
     max_units: 15,
@@ -1326,7 +1308,6 @@ export function makeSystemHealthSelfTestStep(
         : extractMeasured !== null
           ? extractMeasured - target
           : null,
-    settle_seconds: 5.0,
     verdict: "pass",
     detail: null,
     ...overrides,
@@ -1336,10 +1317,8 @@ export function makeSystemHealthSelfTestStep(
 export function makeSystemHealthSelfTestUnit(
   overrides: Partial<SystemHealthSelfTestUnitPayload> = {},
 ): SystemHealthSelfTestUnitPayload {
-  const roomKey = overrides.room_key ?? "slave_2";
-  const slave = overrides.slave ?? parseSlaveFromKey(roomKey) ?? 2;
+  const slave = overrides.slave ?? 2;
   return {
-    room_key: roomKey,
     name: "Living Room",
     slave,
     verdict: "pass",
@@ -1384,7 +1363,6 @@ export function makeGatewayPairingPayload(
     total_passes: 0,
     slave: null,
     detected_series: null,
-    product_id: null,
     sw_version: null,
     sw_build_date: null,
     error_code: null,

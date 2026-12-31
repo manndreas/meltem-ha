@@ -686,7 +686,6 @@ function makeSelfTestCompletedHealthPayload() {
       total_units: 3,
       units: [
         makeSystemHealthSelfTestUnit({
-          room_key: "slave_2",
           name: "Wohnzimmer",
           slave: 2,
           verdict: "pass",
@@ -716,7 +715,6 @@ function makeSelfTestCompletedHealthPayload() {
           ],
         }),
         makeSystemHealthSelfTestUnit({
-          room_key: "slave_4",
           name: "Badezimmer",
           slave: 4,
           verdict: "fail",
@@ -749,7 +747,6 @@ function makeSelfTestCompletedHealthPayload() {
           ],
         }),
         makeSystemHealthSelfTestUnit({
-          room_key: "slave_3",
           name: "Schlafzimmer",
           slave: 3,
           verdict: "skipped",
@@ -802,7 +799,6 @@ function makeExpandedFilterMaintenancePayload() {
         unit_key: "slave_2",
         name: "Wohnzimmer",
         profile_label: "M-WRG-II (-FC)",
-        series: "m_wrg_ii",
         filter_change_due: false,
         days_until_filter_change: 148,
         check_recommended: true,
@@ -832,7 +828,6 @@ function makeExpandedFilterMaintenancePayload() {
         unit_key: "slave_4",
         name: "Badezimmer",
         profile_label: "M-WRG-S (-F)",
-        series: "m_wrg_s",
         filter_change_due: false,
         days_until_filter_change: 215,
         check_recommended: false,
@@ -1958,8 +1953,6 @@ function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
               current_airflow_m3h: 96,
               nominal_coverage_pct: 79.9,
               moisture_protection_coverage_pct: 265.9,
-              covers_moisture_protection: true,
-              covers_nominal: false,
               below_moisture_protection_hours: 14.5,
               under_ventilation_hint: true,
               area_outside_standard_range: true,
@@ -2454,8 +2447,6 @@ describe("WCAG 2.2 AA — Accessible Names, Headings, Label in Name & ARIA Seman
         current_airflow_m3h: 96,
         nominal_coverage_pct: 79.9,
         moisture_protection_coverage_pct: 265.9,
-        covers_moisture_protection: true,
-        covers_nominal: false,
         below_moisture_protection_hours: 14.5,
         under_ventilation_hint: true,
         area_outside_standard_range: true,

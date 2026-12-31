@@ -477,7 +477,6 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
       total_units: 4,
       units: [
         makeSystemHealthSelfTestUnit({
-          room_key: "slave_2",
           name: "Living Room",
           slave: 2,
           verdict: "pass",
@@ -515,7 +514,6 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
           ],
         }),
         makeSystemHealthSelfTestUnit({
-          room_key: "slave_3",
           name: "Bathroom",
           slave: 3,
           verdict: "skipped",
@@ -524,7 +522,6 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
           steps: [],
         }),
         makeSystemHealthSelfTestUnit({
-          room_key: "slave_4",
           name: "Office",
           slave: 4,
           verdict: "aborted",
@@ -534,7 +531,6 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
           steps: [],
         }),
         makeSystemHealthSelfTestUnit({
-          room_key: "slave_5",
           name: "Attic",
           slave: Number.NaN,
           verdict: "fail",

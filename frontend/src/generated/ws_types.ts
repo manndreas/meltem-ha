@@ -84,8 +84,6 @@ export interface VentilationConceptPayload {
   moisture_protection_coverage_pct: number | null;
   nominal_coverage_pct: number | null;
   level_reached: VentilationLevelReached | null;
-  covers_moisture_protection: boolean | null;
-  covers_nominal: boolean | null;
   below_moisture_protection_hours: number | null;
   under_ventilation_hint: boolean;
   total_room_volume_m3: number | null;
@@ -111,7 +109,6 @@ export interface HouseUnitSummaryPayload {
   preset_mode_entity_id: string | null;
   intensive_active: boolean | null;
   intensive_entity_id: string | null;
-  external_override_active: boolean | null;
   filter_change_due: boolean | null;
   days_until_filter_change: number | null;
   write_status: WriteStatusKind | null;
@@ -363,7 +360,6 @@ export interface SwitchSettingFieldPayload {
 export interface UnitTargetPayload {
   key: string;
   name: string;
-  profile: string;
   profile_label: string;
   available: boolean;
 }
@@ -376,7 +372,6 @@ export interface UnitSettingsPayload {
   unit_key: string | null;
   device_url: string | null;
   name: string;
-  profile: string;
   profile_label: string;
   max_airflow: number;
   available: boolean;
@@ -384,7 +379,6 @@ export interface UnitSettingsPayload {
   gateway_connected: boolean | null;
   can_manage: boolean;
   operation_mode: string | null;
-  active_operation_mode: string | null;
   available_programs: string[];
   control_settings_available: boolean;
   supports_humidity_control: boolean;
@@ -397,7 +391,6 @@ export interface UnitSettingsPayload {
   external_input_settings: SettingFieldPayload[];
   device_settings: Record<string, SettingFieldPayload>;
   device_switches: Record<string, SwitchSettingFieldPayload>;
-  device_settings_synced_at: string | null;
   device_settings_synced_count: number;
   device_settings_total_count: number;
   copy_targets: UnitTargetPayload[];
@@ -423,7 +416,6 @@ export interface PresetAirflowsPayload {
 export interface ScheduleCopyTargetPayload {
   key: string;
   name: string;
-  profile: string;
   profile_label: string;
   available: boolean;
   incompatible_modes: ScheduleModeKind[];
@@ -435,9 +427,7 @@ export interface UnitSchedulePayload {
   server_now_utc: string;
   entry_id: string | null;
   unit_key: string | null;
-  unit: string | null;
   name: string;
-  profile: string;
   profile_label: string;
   available: boolean;
   initializing: boolean;
@@ -478,7 +468,6 @@ export interface DeviceConfigHubUnitPayload {
   filter_buzzer_enabled: boolean | null;
   synced_tag_count: number;
   total_tag_count: number;
-  tags_synced_at: string | null;
   differs_from_majority: boolean;
   differing_columns: string[];
 }
@@ -526,7 +515,6 @@ export interface FilterMaintenanceItemPayload {
   unit_key: string;
   name: string;
   profile_label: string;
-  series: UnitSeriesKind;
   available: boolean;
   initializing: boolean;
   filter_change_due: boolean | null;
@@ -621,10 +609,6 @@ export interface SystemHealthGatewayPayload {
   sw_version: string | null;
   sw_build_date: string | null;
   clock_status: GatewayClockStateKind;
-  dst_type: number | null;
-  tz_offset_minutes: number | null;
-  dst_rule_supported: boolean | null;
-  clock_drift_seconds: number | null;
   free_slot_count: number;
   free_slaves: number[];
   max_units: number;
@@ -651,13 +635,11 @@ export interface SystemHealthSelfTestStepPayload {
   extract_measured: number | null;
   supply_deviation: number | null;
   extract_deviation: number | null;
-  settle_seconds: number;
   verdict: SelfTestStepVerdict;
   detail: string | null;
 }
 
 export interface SystemHealthSelfTestUnitPayload {
-  room_key: string;
   name: string;
   slave: number;
   verdict: SelfTestUnitVerdict;
@@ -688,7 +670,6 @@ export interface GatewayPairingPayload {
   total_passes: number;
   slave: number | null;
   detected_series: UnitSeriesKind | null;
-  product_id: number | null;
   sw_version: number | null;
   sw_build_date: string | null;
   error_code: string | null;

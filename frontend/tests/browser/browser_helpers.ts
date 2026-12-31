@@ -1242,7 +1242,6 @@ export function makeBrowserUnitSchedulePayload(
       makeScheduleCopyTarget({
         key: "slave_3",
         name: "Schlafzimmer",
-        profile: "ii_f",
         profile_label: "M-WRG-II (-F)",
         incompatible_modes: ["automatic"],
       }),

@@ -1797,7 +1797,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     data: UnitSettingsPayload,
   ): TemplateResult | typeof nothing {
     const effectiveAvailable = this._isEffectiveAvailable(data);
-    const isActive = effectiveAvailable && data.active_operation_mode === program;
+    const isActive = effectiveAvailable && data.operation_mode === program;
     if (isActive) {
       return html`<span class="mv-chip is-compact is-ok">${this._t("program_active_badge")}</span>`;
     }

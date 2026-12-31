@@ -7,7 +7,7 @@ import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, Literal, overload
 
 import probatio as vol
 from homeassistant.components import websocket_api
@@ -28,12 +28,12 @@ from ..const import (
 from ..device_settings import DeviceSettingGroup, device_settings_for_profile
 from ..diagnostics import redact_error
 from ..gateway_pairing import PairingMode, PairingSeriesChoice
-from ..i18n import normalize_language, t
+from ..i18n import t
 from ..models import DeviceSettingValue, RoomConfig, ScheduleSwitchPoint
 from ..schedule import SCHEDULE_MODE_PROFILES
 from ..self_test import SelfTestRunner
 from ..units import loaded_coordinator, unit_subentries
-from ._widget_common import entry_secret
+from ._widget_common import entry_secret, resolve_language, serialize_schedule_point
 from .const import (
     CLIMATE_VIEW_PATH,
     CROSS_VENTILATION_VIEW_PATH,
@@ -611,9 +611,7 @@ def _connection_is_admin(connection: websocket_api.ActiveConnection) -> bool:
 
 
 def _resolve_ws_language(hass: HomeAssistant, msg: Mapping[str, Any]) -> str:
-    return normalize_language(
-        opt_str(msg.get("language")) or getattr(hass.config, "language", None)
-    )
+    return resolve_language(hass, opt_str(msg.get("language")))
 
 
 def _send_ws_action_error(
@@ -731,18 +729,6 @@ def _make_subscribe_handler(
     return _handler
 
 
-def _serialize_schedule_point(point: ScheduleSwitchPoint) -> dict[str, object]:
-    return {
-        "slot": point.slot,
-        "day_of_week": point.day_of_week,
-        "hour": point.hour,
-        "minute": point.minute,
-        "mode": point.mode,
-        "supply_airflow": point.supply_airflow,
-        "extract_airflow": point.extract_airflow,
-    }
-
-
 def _parse_expected_timestamp(msg: Mapping[str, Any]) -> tuple[int, int, int] | None:
     day = msg.get("expected_day")
     hour = msg.get("expected_hour")
@@ -793,6 +779,7 @@ def _resolve_strict_mutation_coordinator(
     return True, coordinator
 
 
+@overload
 def _resolve_admin_target(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
@@ -801,7 +788,33 @@ def _resolve_admin_target(
     command: str,
     unit_field: str | None = "unit",
     require_room: bool = True,
-) -> tuple[MeltemDataUpdateCoordinator, RoomConfig | None] | None:
+    allow_unloaded: Literal[False] = False,
+) -> tuple[MeltemDataUpdateCoordinator, RoomConfig | None] | None: ...
+
+
+@overload
+def _resolve_admin_target(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: Mapping[str, Any],
+    *,
+    command: str,
+    unit_field: str | None = "unit",
+    require_room: bool = True,
+    allow_unloaded: Literal[True],
+) -> tuple[MeltemDataUpdateCoordinator | None, RoomConfig | None] | None: ...
+
+
+def _resolve_admin_target(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: Mapping[str, Any],
+    *,
+    command: str,
+    unit_field: str | None = "unit",
+    require_room: bool = True,
+    allow_unloaded: bool = False,
+) -> tuple[MeltemDataUpdateCoordinator | None, RoomConfig | None] | None:
     """Validate admin auth and resolve the target coordinator and optional room."""
 
     if not _connection_is_admin(connection):
@@ -821,9 +834,12 @@ def _resolve_admin_target(
         msg,
         command=command,
         raw_unit=raw_unit,
+        allow_unloaded=allow_unloaded,
     )
-    if not ok or coordinator is None:
+    if not ok:
         return None
+    if coordinator is None:
+        return None, None
 
     if not require_room and raw_unit is None:
         return coordinator, None
@@ -881,6 +897,7 @@ async def _run_ws_mutation(
     command: str,
     action: Callable[[], Awaitable[Mapping[str, Any]]],
     entry_id: str | None = None,
+    ha_error_code: str = "action_failed",
 ) -> None:
     """Run an admin WS mutation and map validation/HA/unexpected errors uniformly."""
 
@@ -902,7 +919,7 @@ async def _run_ws_mutation(
             hass,
             connection,
             msg,
-            "action_failed",
+            ha_error_code,
             command=command,
             err=err,
             entry_id=entry_id,
@@ -954,26 +971,16 @@ def _ws_handle_start_self_test(
 ) -> None:
     """Start an admin-only sequential per-unit self-test in the background."""
 
-    if not _connection_is_admin(connection):
-        _send_ws_action_error(
-            hass,
-            connection,
-            msg,
-            websocket_api.ERR_UNAUTHORIZED,
-            command=WS_TYPE_START_SELF_TEST,
-        )
-        return
-
-    unit = opt_str(msg.get("unit"))
-    ok, coordinator = _resolve_strict_mutation_coordinator(
+    resolved = _resolve_admin_target(
         hass,
         connection,
         msg,
         command=WS_TYPE_START_SELF_TEST,
-        raw_unit=unit,
+        require_room=False,
     )
-    if not ok or coordinator is None:
+    if resolved is None:
         return
+    coordinator, room = resolved
     entry = hass.config_entries.async_get_entry(coordinator.entry_id)
     runner = getattr(coordinator, "self_test", None)
     if entry is None or not isinstance(runner, SelfTestRunner):
@@ -986,21 +993,7 @@ def _ws_handle_start_self_test(
         )
         return
 
-    room_keys: list[str] | None
-    if unit is not None:
-        room = resolve_room(hass, coordinator, unit=unit)
-        if room is None:
-            _send_ws_action_error(
-                hass,
-                connection,
-                msg,
-                "invalid_unit",
-                command=WS_TYPE_START_SELF_TEST,
-            )
-            return
-        room_keys = [room.key]
-    else:
-        room_keys = None
+    room_keys = [room.key] if room is not None else None
 
     try:
         target_keys = runner.start_background(hass, entry, room_keys=room_keys)
@@ -1012,6 +1005,7 @@ def _ws_handle_start_self_test(
             "invalid_unit",
             command=WS_TYPE_START_SELF_TEST,
             err=err,
+            entry_id=coordinator.entry_id,
         )
         return
     except HomeAssistantError as err:
@@ -1022,6 +1016,7 @@ def _ws_handle_start_self_test(
             "already_running",
             command=WS_TYPE_START_SELF_TEST,
             err=err,
+            entry_id=coordinator.entry_id,
         )
         return
     except Exception as err:  # noqa: BLE001 - mapped to redacted localized WS error
@@ -1032,6 +1027,7 @@ def _ws_handle_start_self_test(
             websocket_api.ERR_UNKNOWN_ERROR,
             command=WS_TYPE_START_SELF_TEST,
             err=err,
+            entry_id=coordinator.entry_id,
         )
         return
 
@@ -1054,25 +1050,18 @@ def _ws_handle_cancel_self_test(
 ) -> None:
     """Request cooperative cancellation of an active admin-only unit self-test."""
 
-    if not _connection_is_admin(connection):
-        _send_ws_action_error(
-            hass,
-            connection,
-            msg,
-            websocket_api.ERR_UNAUTHORIZED,
-            command=WS_TYPE_CANCEL_SELF_TEST,
-        )
-        return
-
-    ok, coordinator = _resolve_strict_mutation_coordinator(
+    resolved = _resolve_admin_target(
         hass,
         connection,
         msg,
         command=WS_TYPE_CANCEL_SELF_TEST,
+        unit_field=None,
+        require_room=False,
         allow_unloaded=True,
     )
-    if not ok:
+    if resolved is None:
         return
+    coordinator, _ = resolved
     runner = getattr(coordinator, "self_test", None) if coordinator is not None else None
     cancelled = runner.cancel() if isinstance(runner, SelfTestRunner) else False
     connection.send_result(msg["id"], {"cancelled": cancelled})
@@ -1087,26 +1076,17 @@ async def _ws_handle_acknowledge_filter_check(
 ) -> None:
     """Acknowledge an intermediate filter inspection reminder for one unit."""
 
-    if not _connection_is_admin(connection):
-        _send_ws_action_error(
-            hass,
-            connection,
-            msg,
-            websocket_api.ERR_UNAUTHORIZED,
-            command=WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
-        )
-        return
-
-    unit = opt_str(msg.get("unit"))
-    ok, coordinator = _resolve_strict_mutation_coordinator(
+    resolved = _resolve_admin_target(
         hass,
         connection,
         msg,
         command=WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
-        raw_unit=unit,
+        require_room=True,
     )
-    if not ok or coordinator is None:
+    if resolved is None:
         return
+    coordinator, room = resolved
+    assert room is not None
     ack_fn = getattr(coordinator, "async_acknowledge_filter_check", None)
     if not callable(ack_fn):
         _send_ws_action_error(
@@ -1118,57 +1098,22 @@ async def _ws_handle_acknowledge_filter_check(
         )
         return
 
-    room = resolve_room(hass, coordinator, unit=unit) if unit is not None else None
-    if room is None:
-        _send_ws_action_error(
-            hass,
-            connection,
-            msg,
-            "invalid_unit",
-            command=WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
-        )
-        return
-
-    try:
+    async def _action() -> dict[str, object]:
         ack_at = await ack_fn(room.key)
-    except ServiceValidationError as err:
-        _send_ws_action_error(
-            hass,
-            connection,
-            msg,
-            "invalid_input",
-            command=WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
-            err=err,
-        )
-        return
-    except HomeAssistantError as err:
-        _send_ws_action_error(
-            hass,
-            connection,
-            msg,
-            "store_unavailable",
-            command=WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
-            err=err,
-        )
-        return
-    except Exception as err:  # noqa: BLE001 - mapped to redacted localized WS error
-        _send_ws_action_error(
-            hass,
-            connection,
-            msg,
-            websocket_api.ERR_UNKNOWN_ERROR,
-            command=WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
-            err=err,
-        )
-        return
-
-    connection.send_result(
-        msg["id"],
-        {
+        return {
             "acknowledged": True,
             "unit_key": room.key,
             "acknowledged_at": ack_at if isinstance(ack_at, str) else "",
-        },
+        }
+
+    await _run_ws_mutation(
+        hass,
+        connection,
+        msg,
+        command=WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+        action=_action,
+        entry_id=coordinator.entry_id,
+        ha_error_code="store_unavailable",
     )
 
 
@@ -1345,7 +1290,7 @@ async def _ws_handle_refresh_schedule(
         return {
             "unit_key": room.key,
             "synced_at": coordinator.room_schedule_synced_at(room.key),
-            "points": [_serialize_schedule_point(point) for point in points],
+            "points": [serialize_schedule_point(point) for point in points],
         }
 
     await _run_ws_mutation(
@@ -1420,7 +1365,7 @@ async def _ws_handle_save_schedule_point(
         return {
             "unit_key": room.key,
             "synced_at": coordinator.room_schedule_synced_at(room.key),
-            "points": [_serialize_schedule_point(point) for point in points],
+            "points": [serialize_schedule_point(point) for point in points],
         }
 
     await _run_ws_mutation(
@@ -1459,7 +1404,7 @@ async def _ws_handle_delete_schedule_point(
         return {
             "unit_key": room.key,
             "synced_at": coordinator.room_schedule_synced_at(room.key),
-            "points": [_serialize_schedule_point(point) for point in points],
+            "points": [serialize_schedule_point(point) for point in points],
         }
 
     await _run_ws_mutation(
@@ -1494,7 +1439,7 @@ async def _ws_handle_clear_schedule(
         return {
             "unit_key": room.key,
             "synced_at": coordinator.room_schedule_synced_at(room.key),
-            "points": [_serialize_schedule_point(point) for point in points],
+            "points": [serialize_schedule_point(point) for point in points],
         }
 
     await _run_ws_mutation(
@@ -1591,6 +1536,7 @@ async def _ws_handle_start_unit_pairing(
         if (
             not isinstance(raw_pairing_code, str)
             or len(raw_pairing_code) > _MAX_PAIRING_CODE_LENGTH
+            or _CONTROL_CHAR_RE.search(raw_pairing_code) is not None
         ):
             _send_ws_action_error(
                 hass,
@@ -1602,6 +1548,7 @@ async def _ws_handle_start_unit_pairing(
                     translation_domain=DOMAIN,
                     translation_key="pairing_code_invalid_format",
                 ),
+                entry_id=coordinator.entry_id,
             )
             return
         pairing_code = raw_pairing_code

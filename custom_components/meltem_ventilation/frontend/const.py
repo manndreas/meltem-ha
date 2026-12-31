@@ -7,8 +7,17 @@ from typing import Final
 from ..const import DOMAIN
 
 __all__ = [
+    "CARD_TYPE_CLIMATE_CHART",
+    "CARD_TYPE_CLIMATE_MATRIX",
+    "CARD_TYPE_CROSS_VENTILATION",
     "CARD_TYPE_DEVICE_CONFIG_HUB",
+    "CARD_TYPE_FILTER_MAINTENANCE",
+    "CARD_TYPE_HEAT_RECOVERY",
+    "CARD_TYPE_HOUSE_CONTROL",
+    "CARD_TYPE_ROOM",
     "CARD_TYPE_SCHEDULE",
+    "CARD_TYPE_SYSTEM_HEALTH",
+    "CARD_TYPE_UNIT_SETTINGS",
     "CLIMATE_VIEW_PATH",
     "CROSS_VENTILATION_VIEW_PATH",
     "DASHBOARD_ICON",
@@ -112,5 +121,14 @@ CLIMATE_VIEW_PATH: Final = "climate"
 MAINTENANCE_VIEW_PATH: Final = "maintenance"
 DEVICE_CONFIG_VIEW_PATH: Final = "device-config"
 
-CARD_TYPE_SCHEDULE: Final = "custom:meltem-schedule-card"
+CARD_TYPE_CLIMATE_CHART: Final = "custom:meltem-climate-chart-card"
+CARD_TYPE_CLIMATE_MATRIX: Final = "custom:meltem-climate-matrix-card"
+CARD_TYPE_CROSS_VENTILATION: Final = "custom:meltem-cross-ventilation-card"
 CARD_TYPE_DEVICE_CONFIG_HUB: Final = "custom:meltem-device-config-hub-card"
+CARD_TYPE_FILTER_MAINTENANCE: Final = "custom:meltem-filter-maintenance-card"
+CARD_TYPE_HEAT_RECOVERY: Final = "custom:meltem-heat-recovery-card"
+CARD_TYPE_HOUSE_CONTROL: Final = "custom:meltem-house-control-card"
+CARD_TYPE_ROOM: Final = "custom:meltem-room-card"
+CARD_TYPE_SCHEDULE: Final = "custom:meltem-schedule-card"
+CARD_TYPE_SYSTEM_HEALTH: Final = "custom:meltem-system-health-card"
+CARD_TYPE_UNIT_SETTINGS: Final = "custom:meltem-unit-settings-card"

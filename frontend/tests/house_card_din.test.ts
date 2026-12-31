@@ -201,8 +201,6 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
           moisture_protection_coverage_pct: null,
           nominal_coverage_pct: null,
           level_reached: null,
-          covers_moisture_protection: null,
-          covers_nominal: null,
         }),
       }),
     );
