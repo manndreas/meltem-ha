@@ -866,12 +866,17 @@ export const INTEGRATION_SETTINGS_STYLES = css`
 
   .ig-ws-room-head {
     display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .ig-ws-room-top {
+    display: flex;
     align-items: flex-start;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 10px 14px;
-    padding-bottom: 12px;
-    border-bottom: 1px solid var(--mv-divider);
+    gap: 8px 12px;
     min-width: 0;
   }
 
@@ -883,17 +888,19 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     min-width: 0;
   }
 
+  .ig-ws-open-room-btn {
+    flex-shrink: 0;
+  }
+
   .ig-ws-room-tabs {
-    display: inline-flex;
+    display: flex;
     align-items: center;
     flex-wrap: nowrap;
     overflow-x: auto;
-    gap: 2px;
-    padding: 3px;
-    border-radius: var(--mv-radius-pill);
-    background: var(--mv-surface-recessed);
-    max-width: 100%;
-    flex-shrink: 0;
+    gap: 4px;
+    border-bottom: 1px solid var(--mv-divider);
+    width: 100%;
+    min-width: 0;
   }
 
   .ig-ws-tab-btn {
@@ -903,35 +910,41 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-height: 32px;
+    min-height: 38px;
     margin: 0;
-    padding: 5px 12px;
-    border: 1px solid transparent;
-    border-radius: var(--mv-radius-pill);
+    padding: 8px 14px;
+    border: none;
+    border-radius: var(--mv-radius-s) var(--mv-radius-s) 0 0;
     background: transparent;
     color: var(--mv-subtle-muted);
     font-family: inherit;
-    font-size: var(--mv-font-xs);
+    font-size: var(--mv-font-s);
     font-weight: 600;
     line-height: 1.2;
     white-space: nowrap;
     cursor: pointer;
     flex: none;
-    --mdc-icon-size: 15px;
+    --mdc-icon-size: 16px;
     transition:
       background-color var(--mv-dur-fast) var(--mv-ease-standard),
-      color var(--mv-dur-fast) var(--mv-ease-standard),
-      border-color var(--mv-dur-fast) var(--mv-ease-standard);
+      color var(--mv-dur-fast) var(--mv-ease-standard);
   }
 
   .ig-ws-tab-btn:hover {
+    background: var(--mv-state-hover);
     color: var(--primary-text-color, #212121);
   }
 
   .ig-ws-tab-btn[aria-selected="true"] {
-    background: var(--mv-surface-card);
-    border-color: var(--mv-primary-accent);
     color: var(--primary-text-color, #212121);
+  }
+
+  .ig-ws-tab-btn[aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: 0;
+    border-block-end: 2.5px solid var(--mv-primary-accent);
   }
 
   .ig-ws-tab-btn[aria-selected="true"] ha-icon {

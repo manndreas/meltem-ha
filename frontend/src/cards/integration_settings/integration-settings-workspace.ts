@@ -554,26 +554,28 @@ function _renderRoomDetailPane(
   return html`
     <div class="ig-ws-detail-body">
       <div class="ig-ws-room-head">
-        <div class="ig-ws-detail-head">
-          <div class="ig-ws-room-title-row">
-            <h3 class="ig-ws-detail-title">${room.name}</h3>
-            <span class="mv-chip is-compact is-muted">${metaParts.join(" · ")}</span>
-            ${
-              canOpenRoom && hubUnit?.room_path
-                ? html`
-                    <button
-                      type="button"
-                      class="mv-btn-secondary ig-toolbar-btn"
-                      @click=${() => navigateToLovelacePath(hubUnit.room_path, { host })}
-                    >
-                      <span>${t("workspace_open_room")}</span>
-                      <ha-icon icon="mdi:open-in-new" aria-hidden="true"></ha-icon>
-                    </button>
-                  `
-                : nothing
-            }
+        <div class="ig-ws-room-top">
+          <div class="ig-ws-detail-head">
+            <div class="ig-ws-room-title-row">
+              <h3 class="ig-ws-detail-title">${room.name}</h3>
+              <span class="mv-chip is-compact is-muted">${metaParts.join(" · ")}</span>
+            </div>
+            <p class="ig-ws-detail-desc">${t("workspace_room_subtitle")}</p>
           </div>
-          <p class="ig-ws-detail-desc">${t("workspace_room_subtitle")}</p>
+          ${
+            canOpenRoom && hubUnit?.room_path
+              ? html`
+                  <button
+                    type="button"
+                    class="mv-btn-secondary ig-toolbar-btn ig-ws-open-room-btn"
+                    @click=${() => navigateToLovelacePath(hubUnit.room_path, { host })}
+                  >
+                    <span>${t("workspace_open_room")}</span>
+                    <ha-icon icon="mdi:open-in-new" aria-hidden="true"></ha-icon>
+                  </button>
+                `
+              : nothing
+          }
         </div>
 
         <div
