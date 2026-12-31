@@ -397,17 +397,18 @@ export function renderRoomHero(
     isStopped,
   } = view;
   const coupledTarget = coupledSliderValue(target);
+  const isSplitBalanced = headline.mode === "split" && headline.balanceDelta === common.balanced;
   const showBalanceDelta =
     !inlineWriteBadge &&
     !showBalanceApply &&
     headline.mode === "split" &&
-    Boolean(headline.balanceDelta);
+    Boolean(headline.balanceDelta) &&
+    !isSplitBalanced;
   const balanceEntity = cleanEntityId(data.entities.airflow_balance);
-  const balanceFullLabel = headline.balanceDelta
-    ? headline.balanceDelta === common.balanced
-      ? common.balanced
-      : common.balance_delta.replaceAll("{delta}", headline.balanceDelta)
-    : "";
+  const balanceFullLabel =
+    headline.balanceDelta && !isSplitBalanced
+      ? common.balance_delta.replaceAll("{delta}", headline.balanceDelta)
+      : "";
   const writeChip = renderRoomInlineWriteChip(view, "hero", opts.animPaused);
   const hasLeftChip =
     Boolean(inlineWriteBadge) ||
@@ -415,10 +416,10 @@ export function renderRoomHero(
     (showBalanceDelta && Boolean(headline.balanceDelta));
   const quietHeroLabel = isIntensiveActive
     ? `${common.airflow} · ${common.intensive}`
-    : !splitMode &&
-        effectiveAvailable &&
+    : effectiveAvailable &&
         !isStopped &&
-        (headline.mode === "balanced" || headline.mode === "pending_balanced")
+        ((!splitMode && (headline.mode === "balanced" || headline.mode === "pending_balanced")) ||
+          isSplitBalanced)
       ? `${common.airflow} · ${common.balanced}`
       : common.airflow;
 

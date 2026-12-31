@@ -375,9 +375,10 @@ describe("<meltem-room-card> airflow controls & split mode", () => {
     expect(queryButton(deMount.card, ".mv-coupling-bracket").getAttribute("title")).toContain(
       "Getrennt",
     );
-    const balanceChip = queryRequired(deMount.card, ".mv-balance-chip");
-    expect(balanceChip.textContent?.trim()).toBe("Ausgeglichen");
-    expect(balanceChip.textContent).not.toContain("Bilanz Ausgeglichen");
+    expect(shadowOf(deMount.card).querySelector(".mv-balance-chip")).toBeNull();
+    expect(queryRequired(deMount.card, ".mv-hero-label").textContent?.trim()).toBe(
+      "Luftstrom · Ausgeglichen",
+    );
   });
 
   it("blocks commits safely on null opposite targets, busy state, and non-finite slider events", async () => {
