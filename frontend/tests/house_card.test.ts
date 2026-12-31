@@ -902,4 +902,152 @@ describe("<meltem-house-control-card> rendering & navigation", () => {
     expect(queryEl(card, ".mv-house-empty-gateway .mv-btn-primary")).toBeNull();
     expect(queryEl(card, ".mv-house-empty-gateway")).not.toBeNull();
   });
+
+  it("renders calm startup ready chip and initializing balance pill, escalating cleanly for offline units or gateway disconnect", async () => {
+    const readyUnit = makeHouseUnit({
+      key: "slave_2",
+      name: "Wohnzimmer",
+      available: true,
+      initializing: false,
+      supply_air_flow: 30,
+      extract_air_flow: 30,
+    });
+    const initUnitA = makeHouseUnit({
+      key: "slave_3",
+      name: "Bad",
+      available: false,
+      initializing: true,
+      supply_air_flow: null,
+      extract_air_flow: null,
+    });
+    const initUnitB = makeHouseUnit({
+      key: "slave_4",
+      name: "Büro",
+      available: false,
+      initializing: true,
+      supply_air_flow: null,
+      extract_air_flow: null,
+    });
+    const offlineUnit = makeHouseUnit({
+      key: "slave_5",
+      name: "Kinderzimmer",
+      available: false,
+      initializing: false,
+      supply_air_flow: null,
+      extract_air_flow: null,
+    });
+
+    const { hass, push } = makeSubHass(
+      makeHousePayload({
+        language: "de",
+        gateway_connected: true,
+        initializing: true,
+        configured_unit_count: 3,
+        available_unit_count: 1,
+        totals_complete: false,
+        total_supply_air_flow: null,
+        total_extract_air_flow: null,
+        total_airflow_balance: null,
+        unknown_units: ["Bad", "Büro"],
+        units: [readyUnit, initUnitA, initUnitB],
+      }),
+    );
+    const card = mountHouse({ show_header: true, language: "de" }, hass);
+    await vi.waitFor(() => {
+      expect(queryEl(card, ".mv-house-kpis")).not.toBeNull();
+    });
+
+    // Calm startup: tone-grey, muted progress-clock header chip ("1/3 bereit"), neutral balance pill.
+    expect(requireEl(card, "ha-card").classList.contains("tone-grey")).toBe(true);
+    expect(requireEl(card, ".mv-icon-badge").classList.contains("is-off")).toBe(true);
+    const headerChips = queryAll(card, ".mv-house-header-end .mv-chip");
+    const statusChip = headerChips[headerChips.length - 1];
+    expect(statusChip.classList.contains("is-muted")).toBe(true);
+    expect(statusChip.classList.contains("is-warn")).toBe(false);
+    expect(statusChip.classList.contains("is-error")).toBe(false);
+    expect(statusChip.textContent).toContain("1/3 bereit");
+    expect(statusChip.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
+
+    const balancePill = requireEl(card, ".mv-incomplete-wrap");
+    expect(balancePill.classList.contains("is-muted")).toBe(true);
+    expect(balancePill.classList.contains("is-warn")).toBe(false);
+    expect(balancePill.textContent).toContain("Initialisiert… (1/3)");
+    const tip = balancePill.querySelector<MeltemTooltip>("mv-tooltip");
+    expect(tip?.text).toBe("Warten auf erste Luftstromwerte für: Bad, Büro");
+
+    // 0/2 ready (all initializing): stays calm grey and announces Initializing… in sr-only flow cells.
+    push(
+      makeHousePayload({
+        language: "en",
+        gateway_connected: true,
+        initializing: true,
+        configured_unit_count: 2,
+        available_unit_count: 0,
+        totals_complete: false,
+        total_supply_air_flow: null,
+        total_extract_air_flow: null,
+        total_airflow_balance: null,
+        unknown_units: ["Bad", "Büro"],
+        units: [initUnitA, initUnitB],
+      }),
+    );
+    card.setConfig({ show_header: true, language: "en" });
+    await card.updateComplete;
+    expect(requireEl(card, "ha-card").classList.contains("tone-grey")).toBe(true);
+    expect(requireEl(card, ".mv-house-header-end .mv-chip.is-muted").textContent).toContain(
+      "0/2 ready",
+    );
+    expect(requireEl(card, ".mv-flow-cell.is-supply .mv-sr-only").textContent?.trim()).toBe(
+      "Initializing…",
+    );
+    expect(requireEl(card, ".mv-incomplete-wrap").textContent).toContain("Initializing…");
+
+    // Mixed initializing + 1 genuinely offline unit escalates back to amber warn + units_online.
+    push(
+      makeHousePayload({
+        language: "en",
+        gateway_connected: true,
+        initializing: true,
+        configured_unit_count: 3,
+        available_unit_count: 1,
+        totals_complete: false,
+        total_supply_air_flow: null,
+        total_extract_air_flow: null,
+        total_airflow_balance: null,
+        unknown_units: ["Bad", "Kinderzimmer"],
+        units: [readyUnit, initUnitA, offlineUnit],
+      }),
+    );
+    await card.updateComplete;
+    expect(requireEl(card, "ha-card").classList.contains("tone-amber")).toBe(true);
+    const warnStatus = requireEl(card, ".mv-house-header-end .mv-chip.is-warn");
+    expect(warnStatus.textContent).toContain("1/3 online");
+    const warnPill = requireEl(card, ".mv-incomplete-wrap.is-warn");
+    expect(warnPill.textContent).toContain("Incomplete (1/3)");
+    expect(warnPill.querySelector<MeltemTooltip>("mv-tooltip")?.text).toBe(
+      "Missing live airflow readings from: Bad, Kinderzimmer",
+    );
+
+    // Gateway disconnected overrides initializing completely.
+    push(
+      makeHousePayload({
+        language: "en",
+        gateway_connected: false,
+        initializing: true,
+        configured_unit_count: 2,
+        available_unit_count: 0,
+        totals_complete: false,
+        total_supply_air_flow: null,
+        total_extract_air_flow: null,
+        total_airflow_balance: null,
+        unknown_units: ["Bad", "Büro"],
+        units: [initUnitA, initUnitB],
+      }),
+    );
+    await card.updateComplete;
+    expect(requireEl(card, "ha-card").classList.contains("tone-red")).toBe(true);
+    expect(requireEl(card, ".mv-house-header-end .mv-chip.is-error").textContent).toContain(
+      "Gateway offline",
+    );
+  });
 });

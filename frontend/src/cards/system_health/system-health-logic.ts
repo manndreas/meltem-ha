@@ -112,8 +112,8 @@ const _OPTIONAL_DIAGNOSTIC_READ_GROUPS: ReadonlySet<string> = new Set([
   "fan_hours",
 ]);
 
-export type OverallHealthKind = "offline" | "attention" | "waiting" | "healthy";
-export type UnitHealthKind = "offline" | "fault" | "stale" | "ok" | "unknown";
+export type OverallHealthKind = "offline" | "attention" | "initializing" | "waiting" | "healthy";
+export type UnitHealthKind = "offline" | "fault" | "stale" | "initializing" | "ok" | "unknown";
 export type ReadGroupStateKind = "stale" | "retrying" | "unsupported" | "waiting" | "fresh";
 export type BadgeTone = "ok" | "warn" | "error" | "info" | "muted";
 
@@ -332,7 +332,8 @@ export function shouldShowReadGroupError(
   const grpErr = _hasNonEmptyText(grp.last_error) ? grp.last_error.trim() : "";
   if (!grpErr) return false;
   if (gw?.connected === false) return false;
-  if (unitHealthStatus(unit) === "offline") return false;
+  const unitStatus = unitHealthStatus(unit);
+  if (unitStatus === "offline" || unitStatus === "initializing") return false;
   const roomErr = _hasNonEmptyText(unit.last_room_error) ? unit.last_room_error.trim() : "";
   if (roomErr && grpErr === roomErr) return false;
   const jobErr = _hasNonEmptyText(gw?.last_job_error) ? gw.last_job_error.trim() : "";
@@ -395,7 +396,7 @@ export function unitUrgencyRank(unit: Readonly<SystemHealthUnitPayload>): number
   if (status === "fault" || unitHasFault(unit)) return 1;
   if (unitHasWriteIssue(unit)) return 2;
   if (status === "stale" || unit.data_health_stale === true) return 3;
-  if (status === "unknown") return 4;
+  if (status === "unknown" || status === "initializing") return 4;
   return 5;
 }
 
@@ -417,12 +418,17 @@ export function overallSystemHealth(data: Readonly<SystemHealthPayload>): Overal
   if (gw.connected === false) return "offline";
 
   let hasWaitingUnit = false;
+  let hasInitializingUnit = false;
   for (const unit of data.units) {
     if (unitHasWriteIssue(unit)) {
       return "attention";
     }
     const status = unitHealthStatus(unit);
     if (status === "ok") continue;
+    if (status === "initializing" && !unitHasFault(unit) && unit.data_health_stale !== true) {
+      hasInitializingUnit = true;
+      continue;
+    }
     if (status === "unknown" && !unitHasFault(unit) && unit.data_health_stale !== true) {
       hasWaitingUnit = true;
       continue;
@@ -446,6 +452,9 @@ export function overallSystemHealth(data: Readonly<SystemHealthPayload>): Overal
   ) {
     return "attention";
   }
+  if (gw.initializing === true || hasInitializingUnit) {
+    return "initializing";
+  }
   if (gw.connected === null || hasWaitingUnit) {
     return "waiting";
   }
@@ -459,6 +468,7 @@ export function systemHealthBadgeTone(overall: OverallHealthKind): IconBadgeTone
       return "error";
     case "attention":
       return "warn";
+    case "initializing":
     case "waiting":
       return "info";
     case "healthy":
@@ -478,6 +488,7 @@ export function successRateTone(rate: number | null | undefined): BadgeTone {
 export function unitHealthStatus(unit: Readonly<SystemHealthUnitPayload>): UnitHealthKind {
   if (unit.connectivity === false) return "offline";
   if (!unit.available) {
+    if (unit.initializing === true) return "initializing";
     return unit.connectivity === null ? "unknown" : "offline";
   }
   if (unitHasFault(unit)) {

@@ -315,7 +315,10 @@ respond to airflow commands and reach their target flow within tolerance.
 Administrators can start or cancel it from the **Unit self-test** panel in the
 System Health card, or run it via the
 [`meltem_ventilation.run_self_test`](./CONTROLS.md#meltem_ventilationrun_self_test)
-service action.
+service action. During the brief startup phase right after a Home Assistant
+restart or integration reload, **System & Modbus Status** shows an initializing
+state and temporarily disables the self-test start button until initial startup
+readings finish so test results stay reliable.
 
 Each selected unit is tested sequentially over the shared gateway link:
 

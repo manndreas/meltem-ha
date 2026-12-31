@@ -214,6 +214,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Calm post-restart initialization state & faster startup recovery:** Right
+  after a Home Assistant restart or integration reload, all dashboard cards now
+  show a calm **Initializing…** state while initial readings are collected
+  instead of flashing temporary offline errors, recover faster when a unit's
+  first readings arrive right after startup, and pause the System Health
+  self-test start button until initial startup readings finish so test results
+  remain reliable. A real gateway disconnect or unresponsive unit continues to
+  surface immediately once detected.
 - **Clearer gateway-offline & error states across all dashboard cards:**
   When the Meltem gateway disconnects, the **Overview** and **System** tabs now
   surface the gateway outage once instead of cascading duplicate offline and

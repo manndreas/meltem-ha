@@ -1176,7 +1176,9 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
       })}
     `;
 
-    const effectiveAvailable = meta.available && meta.gateway_connected !== false;
+    const gatewayOffline = meta.gateway_connected === false;
+    const effectiveAvailable = meta.available && !gatewayOffline;
+    const isInitializing = !meta.available && meta.initializing === true && !gatewayOffline;
     const showOfflineAlert = !effectiveAvailable && this._config.show_header === false;
 
     return html`
@@ -1193,14 +1195,16 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
             ${
               showOfflineAlert
                 ? renderAlertRow({
-                    severity: "warning",
-                    icon: "mdi:lan-disconnect",
+                    severity: isInitializing ? "info" : "warning",
+                    icon: isInitializing ? "mdi:progress-clock" : "mdi:lan-disconnect",
                     title: text.t(
-                      meta.gateway_connected === false
+                      gatewayOffline
                         ? "alert_gateway_offline"
-                        : meta.scope === "house"
-                          ? "alert_house_unavailable"
-                          : "alert_unit_unavailable",
+                        : isInitializing
+                          ? "alert_initializing"
+                          : meta.scope === "house"
+                            ? "alert_house_unavailable"
+                            : "alert_unit_unavailable",
                     ),
                   })
                 : nothing

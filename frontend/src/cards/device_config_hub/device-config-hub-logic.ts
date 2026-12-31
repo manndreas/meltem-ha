@@ -39,6 +39,7 @@ export interface FormattedSyncCell {
   readonly text: string;
   readonly isComplete: boolean;
   readonly isOffline: boolean;
+  readonly isInitializing?: boolean;
   readonly isMuted?: boolean;
 }
 
@@ -232,9 +233,11 @@ export function formatStandbyCell(
   return { text: parts.join(" · "), synced: true };
 }
 
-/** Format the `Sync status` count cell (`26/26` or `Unavailable`). */
+/** Format the `Sync status` count cell (`26/26`, `Initializing…`, or `Unavailable`). */
 export function formatSyncStatusCell(
-  unit: Pick<DeviceConfigHubUnitPayload, "synced_tag_count" | "total_tag_count" | "available">,
+  unit: Pick<DeviceConfigHubUnitPayload, "synced_tag_count" | "total_tag_count" | "available"> & {
+    readonly initializing?: boolean;
+  },
   lang: string | null | undefined,
   gatewayOffline = false,
 ): FormattedSyncCell {
@@ -253,6 +256,15 @@ export function formatSyncStatusCell(
             : "—",
         isComplete: false,
         isOffline: false,
+        isMuted: true,
+      };
+    }
+    if (unit.initializing === true) {
+      return {
+        text: tCard(COMMON_UI_I18N, lang, "initializing"),
+        isComplete: false,
+        isOffline: false,
+        isInitializing: true,
         isMuted: true,
       };
     }

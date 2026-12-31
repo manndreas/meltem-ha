@@ -42,6 +42,7 @@ export interface MatrixAirflowDisplay {
 export interface MatrixSummary {
   readonly total: number;
   readonly offline: number;
+  readonly initializing: number;
   readonly highCo2: number;
   readonly tone: CardTone;
 }
@@ -222,6 +223,9 @@ export function matrixModeBadge(
 ): MatrixModeBadge | null {
   if (!unit.available) {
     if (gatewayOffline) return null;
+    if (unit.initializing === true) {
+      return { label: common.initializing, tone: "neutral", icon: "mdi:progress-clock" };
+    }
     return { label: common.unavailable, tone: "error", icon: "mdi:lan-disconnect" };
   }
   if (unit.frost_protection_active === true) {
@@ -261,14 +265,19 @@ export function matrixModeBadge(
 /** Summarize unit availability and elevated CO₂ across the matrix for card status chrome. */
 export function summarizeMatrix(units: readonly ClimateMatrixUnitPayload[]): MatrixSummary {
   let offline = 0;
+  let initializing = 0;
   let highCo2 = 0;
   for (const unit of units) {
     if (!unit.available) {
-      offline += 1;
+      if (unit.initializing === true) {
+        initializing += 1;
+      } else {
+        offline += 1;
+      }
     } else if (co2ChipTone(unit.co2_extract_air) === "error") {
       highCo2 += 1;
     }
   }
   const tone: CardTone = offline > 0 ? "red" : highCo2 > 0 ? "amber" : "green";
-  return { total: units.length, offline, highCo2, tone };
+  return { total: units.length, offline, initializing, highCo2, tone };
 }

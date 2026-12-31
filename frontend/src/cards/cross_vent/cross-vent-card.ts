@@ -131,6 +131,7 @@ function _cardToneToBadgeTone(tone: CardTone): IconBadgeTone {
   if (tone === "red") return "error";
   if (tone === "amber") return "warn";
   if (tone === "blue") return "info";
+  if (tone === "grey") return "off";
   return "primary";
 }
 
@@ -876,7 +877,8 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
     const writeBadge = computeUnitWriteBadge(unit, common);
     const hasWriteError = writeBadge?.kind === "failed";
     const hasWriteWarn = writeBadge?.kind === "mismatch" || writeBadge?.kind === "unconfirmed";
-    const showUnitOffline = !unit.available && !gatewayOffline;
+    const showUnitInitializing = !unit.available && unit.initializing === true && !gatewayOffline;
+    const showUnitOffline = !unit.available && !showUnitInitializing && !gatewayOffline;
     const rowTone =
       showUnitOffline || hasWriteError ? "is-error" : frostLocked || hasWriteWarn ? "is-warn" : "";
     const temp = _isFiniteNumber(unit.extract_air_temperature)
@@ -904,6 +906,16 @@ export class MeltemCrossVentilationCard extends MeltemWidgetCard<
                     <span class="mv-chip is-warn">
                       <ha-icon icon="mdi:snowflake-alert" aria-hidden="true"></ha-icon>
                       <span>${labels.frost_badge}</span>
+                    </span>
+                  `
+                : nothing
+            }
+            ${
+              showUnitInitializing
+                ? html`
+                    <span class="mv-chip is-muted">
+                      <ha-icon icon="mdi:progress-clock" aria-hidden="true"></ha-icon>
+                      <span>${common.initializing}</span>
                     </span>
                   `
                 : nothing

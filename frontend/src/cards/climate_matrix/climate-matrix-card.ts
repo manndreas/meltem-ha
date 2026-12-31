@@ -182,6 +182,7 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
     data: ClimateMatrixPayload,
     unitCount: number,
     offlineCount: number,
+    initializingCount: number,
     badgeTone: IconBadgeTone,
     lang: string,
     labels: ClimateMatrixLabels,
@@ -197,6 +198,10 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
             temp: formatTemperature(outdoor, 1, lang, tempUnit),
           })
         : null;
+    const showInitializingChip =
+      data.gateway_connected !== false &&
+      offlineCount === 0 &&
+      (initializingCount > 0 || data.initializing === true);
 
     return renderCardHeader({
       icon: "mdi:thermometer-lines",
@@ -230,16 +235,23 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
                     tone: "error",
                     compact: true,
                   })
-                : renderEntityChip(this, {
-                    label:
-                      unitCount === 1
-                        ? common.rooms_count_one
-                        : this._common("rooms_count", {
-                            count: formatInteger(unitCount, lang),
-                          }),
-                    compact: true,
-                    muted: true,
-                  })
+                : showInitializingChip
+                  ? renderEntityChip(this, {
+                      icon: "mdi:progress-clock",
+                      label: common.initializing,
+                      compact: true,
+                      muted: true,
+                    })
+                  : renderEntityChip(this, {
+                      label:
+                        unitCount === 1
+                          ? common.rooms_count_one
+                          : this._common("rooms_count", {
+                              count: formatInteger(unitCount, lang),
+                            }),
+                      compact: true,
+                      muted: true,
+                    })
           }
         </div>
       `,
@@ -540,8 +552,11 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
         ? unit.dehumidification_possible
         : null;
 
+    const isInitializing = !isOnline && unit.initializing === true && !gatewayOffline;
+    const rowStateCls = isOnline ? "" : isInitializing ? "is-initializing" : "is-offline";
+
     return html`
-      <div class="cm-row ${isOnline ? "" : "is-offline"}" role="row">
+      <div class="cm-row ${rowStateCls}" role="row">
         ${this._renderRoomCell(unit, unitName, mode, canNav, fallbackEntity, common)}
 
         ${this._renderMetricCell(unitName, common.airflow, airflow.text, airflowEntity, lang, {
@@ -647,19 +662,23 @@ export class MeltemClimateMatrixCard extends MeltemWidgetCard<
     const colCount = countMatrixColumns(cols);
     const summary = summarizeMatrix(visibleUnits);
     const gatewayOffline = resolvedData.gateway_connected === false;
+    const allInitializing =
+      !gatewayOffline && summary.total > 0 && summary.initializing === summary.total;
     const badgeTone: IconBadgeTone =
       gatewayOffline || summary.tone === "red"
         ? "error"
         : summary.tone === "amber"
           ? "warn"
-          : "primary";
+          : allInitializing
+            ? "off"
+            : "primary";
     const gridTemplate = buildMatrixGridTemplate(cols);
 
     const showHeaderlessAlert = this._config.show_header === false && gatewayOffline;
 
     return html`
       <ha-card>
-        ${this._renderHeader(resolvedData, visibleUnits.length, summary.offline, badgeTone, lang, labels, common)}
+        ${this._renderHeader(resolvedData, visibleUnits.length, summary.offline, summary.initializing, badgeTone, lang, labels, common)}
         ${renderPostLoadErrorBanner(error, common.retry, this._widget.retry, "cm-post-error")}
         <div
           class="mv-alert-stack cm-offline-alert ${showHeaderlessAlert ? "" : "is-empty"}"

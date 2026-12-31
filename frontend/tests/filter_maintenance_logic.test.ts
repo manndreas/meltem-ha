@@ -102,10 +102,32 @@ describe("filter-maintenance-logic", () => {
       soon: 1,
       check: 2,
       ok: 2,
+      initializing: 0,
       unavailable: 1,
       unknown: 1,
       total: 6,
     });
+
+    // Initializing units are classified separately from unavailable unless gateway is offline.
+    const initItem = makeFilter({
+      unit_key: "slave_7",
+      available: false,
+      initializing: true,
+      days_until_filter_change: null,
+    });
+    expect(filterUrgency(initItem, false)).toBe("initializing");
+    expect(filterUrgency(initItem, true)).toBe("unavailable");
+    expect(summarizeFilters([initItem], undefined, false)).toEqual({
+      due: 0,
+      soon: 0,
+      check: 0,
+      ok: 0,
+      initializing: 1,
+      unavailable: 0,
+      unknown: 0,
+      total: 1,
+    });
+    expect(filterBadgeTone(summarizeFilters([initItem], undefined, false))).toBe("off");
 
     // Optimistically acknowledged unit is excluded from `check` count immediately.
     const withOptimistic = summarizeFilters(filters, new Set(["slave_3"]));

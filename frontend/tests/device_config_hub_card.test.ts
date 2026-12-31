@@ -1023,4 +1023,118 @@ describe("MeltemDeviceConfigHubCard rendering, sibling handshake & admin workflo
       "Meltem gateway is disconnected",
     );
   });
+
+  it("renders calm Initializing header, muted row badges, and disabled bulk action hints while keeping mixed-online actions enabled and prioritizing gateway disconnect", async () => {
+    const { hass, push } = makeSubHass(
+      makeDeviceConfigHubPayload({
+        gateway_connected: true,
+        initializing: true,
+        can_manage: true,
+        units: [
+          makeDeviceConfigHubUnit({
+            key: "slave_2",
+            name: "Living room",
+            available: false,
+            initializing: true,
+          }),
+          makeDeviceConfigHubUnit({
+            key: "slave_3",
+            name: "Bedroom",
+            available: false,
+            initializing: true,
+          }),
+        ],
+      }),
+    );
+    const el = mountHubCard({ show_header: true, language: "en" }, hass);
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    });
+    const root = el.shadowRoot!;
+    const headerChips = Array.from(root.querySelectorAll(".mv-card-header .mv-chip.is-muted"));
+    const initHeaderChip = headerChips.find((c) => c.textContent?.includes("Initializing…"));
+    expect(initHeaderChip).toBeDefined();
+    expect(initHeaderChip?.querySelector("ha-icon")?.getAttribute("icon")).toBe(
+      "mdi:progress-clock",
+    );
+
+    // Bulk actions are disabled with initializing_hint tooltip while all units initialize.
+    const syncBtn = root.querySelector<HTMLButtonElement>(".dc-sync-btn");
+    const alignBtn = root.querySelector<HTMLButtonElement>(".dc-align-toggle");
+    expect(syncBtn?.disabled).toBe(true);
+    expect(alignBtn?.disabled).toBe(true);
+    expect(syncBtn?.getAttribute("title")).toContain("Initial startup warmup is still running");
+    expect(alignBtn?.getAttribute("title")).toContain("Initial startup warmup is still running");
+
+    // Rows omit red .is-offline tint and render calm muted Initializing chips instead of Unavailable.
+    expect(root.querySelectorAll("tbody tr.is-offline")).toHaveLength(0);
+    expect(root.querySelectorAll("tbody .mv-chip.is-error")).toHaveLength(0);
+    const rowInitChips = Array.from(root.querySelectorAll("tbody .mv-chip.is-muted"));
+    expect(rowInitChips).toHaveLength(2);
+    for (const chip of rowInitChips) {
+      expect(chip.textContent).toContain("Initializing…");
+    }
+
+    // Headerless fallback shows calm info alert.
+    el.setConfig({ show_header: false, language: "en" });
+    await el.updateComplete;
+    const initAlert = root.querySelector(".dc-offline-alert .mv-alert-row.sev-info");
+    expect(initAlert).not.toBeNull();
+    expect(initAlert?.textContent).toContain("Initializing…");
+
+    // Once at least one unit is online, bulk actions re-enable even while another unit still initializes.
+    el.setConfig({ show_header: true, language: "en" });
+    push(
+      makeDeviceConfigHubPayload({
+        gateway_connected: true,
+        initializing: true,
+        can_manage: true,
+        units: [
+          makeDeviceConfigHubUnit({
+            key: "slave_2",
+            name: "Living room",
+            available: true,
+            initializing: false,
+          }),
+          makeDeviceConfigHubUnit({
+            key: "slave_3",
+            name: "Bedroom",
+            available: false,
+            initializing: true,
+          }),
+        ],
+      }),
+    );
+    await el.updateComplete;
+    expect(root.querySelector<HTMLButtonElement>(".dc-sync-btn")?.disabled).toBe(false);
+    expect(root.querySelector<HTMLButtonElement>(".dc-align-toggle")?.disabled).toBe(false);
+    expect(root.querySelectorAll("tbody .mv-chip.is-muted")).toHaveLength(1);
+
+    // Gateway disconnect still takes priority over initializing.
+    push(
+      makeDeviceConfigHubPayload({
+        gateway_connected: false,
+        initializing: true,
+        can_manage: true,
+        units: [
+          makeDeviceConfigHubUnit({
+            key: "slave_2",
+            name: "Living room",
+            available: false,
+            initializing: true,
+          }),
+          makeDeviceConfigHubUnit({
+            key: "slave_3",
+            name: "Bedroom",
+            available: false,
+            initializing: true,
+          }),
+        ],
+      }),
+    );
+    await el.updateComplete;
+    expect(root.querySelector(".mv-card-header .mv-chip.is-error")?.textContent).toContain(
+      "Gateway offline",
+    );
+  });
 });

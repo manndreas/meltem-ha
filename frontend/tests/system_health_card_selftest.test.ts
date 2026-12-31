@@ -669,4 +669,59 @@ describe("MeltemSystemHealthCard report-a-problem link and unit self-test", () =
     expect(query(passingCard, ".sh-selftest-issue-hint")).toBeNull();
     expect(mustQuery(passingCard, "#sh-selftest-panel").textContent).not.toContain("Last run:");
   });
+
+  it("shows calm startup initializing hint and disables self-test start during warmup while preserving gateway-offline precedence", async () => {
+    const { hass, push } = makeSubHass(
+      makePayload({
+        language: "en",
+        gateway: makeSystemHealthGateway({ connected: true, initializing: true }),
+        self_test: makeSystemHealthSelfTest({ status: "idle", can_run: true }),
+      }),
+    );
+    const card = mountHealthCard({ show_header: true, language: "en" }, hass);
+    await vi.waitFor(() => {
+      expect(query(card, ".sh-selftest-toggle")).not.toBeNull();
+    });
+
+    mustQuery<HTMLButtonElement>(card, ".sh-selftest-toggle").click();
+    await card.updateComplete;
+
+    // Calm info alert row with progress-clock icon and disabled Start button (even if can_run=true).
+    const hintAlert = mustQuery(card, "#sh-selftest-panel .mv-alert-row.sev-info");
+    expect(hintAlert.textContent).toContain(
+      "Initial startup warmup is still running — wait briefly before starting the self-test for reliable results.",
+    );
+    expect(mustQuery(hintAlert, ".mv-alert-row-icon").getAttribute("icon")).toBe(
+      "mdi:progress-clock",
+    );
+    expect(mustQuery<HTMLButtonElement>(card, ".sh-selftest-start").disabled).toBe(true);
+
+    // Gateway offline overrides initializing hint with offline hint and keeps Start disabled.
+    push(
+      makePayload({
+        language: "en",
+        gateway: makeSystemHealthGateway({ connected: false, initializing: true }),
+        self_test: makeSystemHealthSelfTest({ status: "idle", can_run: false }),
+      }),
+    );
+    await card.updateComplete;
+    expect(query(card, "#sh-selftest-panel .mv-alert-row.sev-info")).toBeNull();
+    expect(mustQuery(card, "#sh-selftest-panel").textContent).toContain(
+      "Connect the Meltem gateway to run a unit self-test.",
+    );
+    expect(mustQuery<HTMLButtonElement>(card, ".sh-selftest-start").disabled).toBe(true);
+
+    // Once warmup finishes, hint clears and Start becomes enabled.
+    push(
+      makePayload({
+        language: "en",
+        gateway: makeSystemHealthGateway({ connected: true, initializing: false }),
+        self_test: makeSystemHealthSelfTest({ status: "idle", can_run: true }),
+      }),
+    );
+    await card.updateComplete;
+    expect(query(card, "#sh-selftest-panel .mv-alert-row.sev-info")).toBeNull();
+    expect(mustQuery<HTMLButtonElement>(card, ".sh-selftest-start").disabled).toBe(false);
+    card.remove();
+  });
 });

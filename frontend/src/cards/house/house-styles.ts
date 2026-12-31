@@ -381,6 +381,10 @@ export const HOUSE_CARD_STYLES = css`
     max-width: 100%;
   }
 
+  .mv-incomplete-wrap.is-muted {
+    background: var(--mv-surface-card);
+  }
+
   .mv-thermal-row {
     display: flex;
     flex-wrap: wrap;

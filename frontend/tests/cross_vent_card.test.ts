@@ -1220,4 +1220,69 @@ describe("MeltemCrossVentilationCard states, assignment & writes", () => {
       "Unavailable",
     );
   });
+
+  it("renders calm neutral Initializing header and row badges during startup while keeping role controls disabled and prioritizing gateway disconnect", async () => {
+    const { card, push } = await mountSubCrossVentCard(
+      makePayload({
+        gateway_connected: true,
+        initializing: true,
+        units: [
+          makeUnit({
+            key: "slave_2",
+            name: "Living Room",
+            profile: "ii_fc",
+            available: false,
+            initializing: true,
+          }),
+          makeUnit({
+            key: "slave_3",
+            name: "Bedroom",
+            profile: "s_f",
+            available: false,
+            initializing: true,
+          }),
+        ],
+      }),
+      { show_header: true, language: "en" },
+    );
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".mv-icon-badge.is-off")).not.toBeNull();
+    });
+    const root = card.shadowRoot!;
+    const headerChips = Array.from(root.querySelectorAll(".mv-cv-header-right .mv-chip"));
+    const headerChip = headerChips.find((chip) => chip.textContent?.includes("Initializing…"));
+    expect(headerChip).toBeDefined();
+    expect(headerChip?.classList.contains("is-error")).toBe(false);
+    expect(headerChip?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
+
+    expect(root.querySelectorAll(".mv-cv-unit-row.is-error")).toHaveLength(0);
+    const rowChips = Array.from(root.querySelectorAll(".mv-cv-unit-row .mv-chip.is-muted"));
+    expect(rowChips).toHaveLength(2);
+    for (const chip of rowChips) {
+      expect(chip.textContent).toContain("Initializing…");
+      expect(chip.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
+    }
+    // Role assignment controls remain disabled until live data arrives.
+    const supplyBtns = Array.from(root.querySelectorAll<HTMLButtonElement>(".role-supply"));
+    const extractBtns = Array.from(root.querySelectorAll<HTMLButtonElement>(".role-extract"));
+    expect(supplyBtns.every((btn) => btn.disabled)).toBe(true);
+    expect(extractBtns.every((btn) => btn.disabled)).toBe(true);
+
+    // Real gateway disconnect takes priority over initializing.
+    push(
+      makePayload({
+        gateway_connected: false,
+        initializing: true,
+        units: [
+          makeUnit({ key: "slave_2", name: "Living Room", available: false, initializing: true }),
+          makeUnit({ key: "slave_3", name: "Bedroom", available: false, initializing: true }),
+        ],
+      }),
+    );
+    await card.updateComplete;
+    expect(root.querySelector(".mv-cv-header-right .mv-chip.is-error")?.textContent).toContain(
+      "Gateway offline",
+    );
+    expect(root.querySelectorAll(".mv-cv-unit-row .mv-chip.is-muted")).toHaveLength(0);
+  });
 });

@@ -906,6 +906,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     const active = payload.time_program_active === true;
     const gatewayOffline = payload.gateway_connected === false;
     const effectiveAvailable = this._isEffectiveAvailable(payload);
+    const isInitializing = !payload.available && payload.initializing === true && !gatewayOffline;
     const canToggle =
       effectiveAvailable && Boolean(payload.time_program_entity_id) && !this._togglingMaster;
     const writeBadge = computeWriteStatusBadge(payload.time_program_write_status, null, common);
@@ -938,12 +939,19 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
               <span>${common.gateway_offline}</span>
             </span>
           `
-        : html`
-            <span class="mv-chip is-compact is-warn" title=${labels.unit_offline}>
-              <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
-              <span>${common.unavailable}</span>
-            </span>
-          `
+        : isInitializing
+          ? html`
+              <span class="mv-chip is-compact is-muted" title=${common.initializing_detail}>
+                <ha-icon icon="mdi:progress-clock" aria-hidden="true"></ha-icon>
+                <span>${common.initializing}</span>
+              </span>
+            `
+          : html`
+              <span class="mv-chip is-compact is-warn" title=${labels.unit_offline}>
+                <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
+                <span>${common.unavailable}</span>
+              </span>
+            `
       : nothing;
 
     const trailing = html`
@@ -979,7 +987,13 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
 
     return renderCardHeader({
       icon: "mdi:calendar-clock",
-      badgeTone: !effectiveAvailable ? (gatewayOffline ? "off" : "warn") : active ? "ok" : "off",
+      badgeTone: !effectiveAvailable
+        ? gatewayOffline || isInitializing
+          ? "off"
+          : "warn"
+        : active
+          ? "ok"
+          : "off",
       title: labels.title,
       titleSuffix: suffixChips.length > 0 ? html`${suffixChips}` : nothing,
       trailing,
@@ -1819,11 +1833,20 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
 
           ${
             !this._isEffectiveAvailable(data) && this._config.show_header === false
-              ? renderAlertRow({
-                  severity: "warning",
-                  title:
-                    data.gateway_connected === false ? labels.gateway_offline : labels.unit_offline,
-                })
+              ? !data.available && data.initializing === true && data.gateway_connected !== false
+                ? renderAlertRow({
+                    severity: "info",
+                    icon: "mdi:progress-clock",
+                    title: common.initializing,
+                    detail: common.initializing_detail,
+                  })
+                : renderAlertRow({
+                    severity: "warning",
+                    title:
+                      data.gateway_connected === false
+                        ? labels.gateway_offline
+                        : labels.unit_offline,
+                  })
               : nothing
           }
 

@@ -84,6 +84,7 @@ import {
   type SequentialUnitWriteTarget,
 } from "../shared.ts";
 import {
+  areMissingTotalsInitializingOnly,
   buildDinTargetStages,
   type CommonLabels,
   collectIntensiveTargets,
@@ -1071,7 +1072,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
             icon: statusPill.icon,
             label: statusPill.label,
             tone: statusPill.tone,
-            muted: statusPill.tone === "subtle",
+            muted: statusPill.tone === "subtle" || statusPill.tone === "muted",
             onClick: canNavMaintenance
               ? () => navigateToLovelacePath(_MAINTENANCE_VIEW_PATH, { host: this })
               : undefined,
@@ -1308,6 +1309,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     maxTotalAirflow: number;
     sideBreakdown: string | null;
     entityId: string | undefined;
+    initializing?: boolean;
     lang: string;
     house: HouseLabels;
     common: CommonLabels;
@@ -1336,7 +1338,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                 `
               : html`
                   <span class="mv-flow-num is-muted" aria-hidden="true">—</span>
-                  <span class="mv-sr-only">${opts.common.unavailable}</span>
+                  <span class="mv-sr-only">${opts.initializing ? opts.common.initializing : opts.common.unavailable}</span>
                 `
           }
         </span>
@@ -1489,14 +1491,22 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
             ? "is-balanced"
             : "is-imbalance";
 
+    const initOnlyIncomplete = !totals.complete && areMissingTotalsInitializingOnly(data);
+
     const renderBalanceCell = (): TemplateResult => {
       if (!totals.complete) {
-        const incompleteTip = _interpolate(house.totals_incomplete_tooltip, {
-          units: data.unknown_units.join(", "),
-        });
-        const incompleteChipLabel = partialCountText
-          ? `${house.totals_incomplete} (${partialCountText})`
+        const pillBaseLabel = initOnlyIncomplete
+          ? house.totals_initializing
           : house.totals_incomplete;
+        const incompleteTip = _interpolate(
+          initOnlyIncomplete ? house.totals_initializing_tooltip : house.totals_incomplete_tooltip,
+          {
+            units: data.unknown_units.join(", "),
+          },
+        );
+        const incompleteChipLabel = partialCountText
+          ? `${pillBaseLabel} (${partialCountText})`
+          : pillBaseLabel;
         return html`
           <div class="mv-flow-cell mv-balance-cell mv-hf-center">
             <span class="mv-hf-stage">
@@ -1521,13 +1531,14 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
             ${gauge.known ? renderBalanceTrack() : nothing}
             ${renderEntityChip(this, {
               label: incompleteChipLabel,
-              tone: "warn",
+              tone: initOnlyIncomplete ? "" : "warn",
+              muted: initOnlyIncomplete,
               compact: true,
               entityId: balanceEntityId || undefined,
               extraClass: "mv-incomplete-wrap",
               tooltip:
                 data.unknown_units.length > 0
-                  ? { text: incompleteTip, label: house.totals_incomplete }
+                  ? { text: incompleteTip, label: pillBaseLabel }
                   : undefined,
             })}
           </div>
@@ -1574,6 +1585,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
             maxTotalAirflow: capacity.maxTotalAirflow,
             sideBreakdown: supplyBreakdown,
             entityId: gw.gateway_supply_air_flow,
+            initializing: initOnlyIncomplete,
             lang,
             house,
             common,
@@ -1589,6 +1601,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
             maxTotalAirflow: capacity.maxTotalAirflow,
             sideBreakdown: extractBreakdown,
             entityId: gw.gateway_extract_air_flow,
+            initializing: initOnlyIncomplete,
             lang,
             house,
             common,
