@@ -1058,6 +1058,14 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     const common = resolveCardLabels(COMMON_UI_I18N, lang);
 
     if (!payload.can_manage) {
+      if (this._config.show_header === false) {
+        return html`
+          <div class="sc-actions">
+            <p class="sc-readonly-note">${labels.readonly_admin_hint}</p>
+            <div class="sc-actions-trailing">${this._renderMasterControls(payload, lang, false)}</div>
+          </div>
+        `;
+      }
       return html`<p class="sc-readonly-note">${labels.readonly_admin_hint}</p>`;
     }
 
@@ -1144,6 +1152,11 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
                   ${this._renderClearConfirmBar(payload, pointCount, lang)}
                 </div>
               `
+            : nothing
+        }
+        ${
+          this._config.show_header === false
+            ? html`<div class="sc-actions-trailing">${this._renderMasterControls(payload, lang, false)}</div>`
             : nothing
         }
       </div>
@@ -1571,20 +1584,13 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
             max: data.max_slots,
           });
 
+    const headerHidden = this._config.show_header === false;
+
     return html`
       <ha-card>
         ${this._renderHeader(data, lang)}
         <div class="mv-stack">
-          ${
-            this._config.show_header === false
-              ? html`
-                  <div class="sc-subtitle-row">
-                    <p class="sc-subtitle">${subtitle}</p>
-                    ${this._renderMasterControls(data, lang, false)}
-                  </div>
-                `
-              : html`<p class="sc-subtitle">${subtitle}</p>`
-          }
+          ${headerHidden ? nothing : html`<p class="sc-subtitle">${subtitle}</p>`}
 
           ${renderPostLoadErrorBanner(this._widget.error, common.retry, () => {
             void this._widget.refresh();
@@ -1606,7 +1612,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
           })}
 
           ${
-            !this._isEffectiveAvailable(data) && this._config.show_header === false
+            !this._isEffectiveAvailable(data) && headerHidden
               ? !data.available && data.initializing === true && data.gateway_connected !== false
                 ? renderAlertRow({
                     severity: "info",
@@ -1627,6 +1633,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
           ${this._renderAdminActions(data, sortedPoints.length, lang)}
           ${this._renderTimeline(data, sortedPoints, today, lang)}
           ${this._renderDetailPane(data, sortedPoints, today, lang)}
+          ${headerHidden ? html`<p class="sc-subtitle sc-subtitle-footer">${subtitle}</p>` : nothing}
         </div>
       </ha-card>
     `;

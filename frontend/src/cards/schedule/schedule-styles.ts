@@ -20,16 +20,16 @@ export const SCHEDULE_STYLES = css`
     z-index: 30;
   }
 
-  .sc-subtitle-row {
-    display: flex;
+  .sc-actions-trailing {
+    display: inline-flex;
     align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 8px 12px;
+    margin-inline-start: auto;
   }
 
-  .sc-subtitle-row .sc-subtitle {
-    margin: 0;
+  .sc-subtitle-footer {
+    margin: 2px 0 0;
+    padding-top: 10px;
+    border-top: 1px solid var(--mv-divider);
   }
 
   .sc-subtitle {
