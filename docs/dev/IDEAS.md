@@ -15,7 +15,7 @@ and exploratory concepts.
 
 ## How to Use This Backlog
 
-- **IDs are permanent and monotonic** (`#1..#44`; *next free ID: `#45`*) so
+- **IDs are permanent and monotonic** (`#1..#45`; *next free ID: `#46`*) so
   cross-references in [TECHNICAL_DEBT.md](./TECHNICAL_DEBT.md),
   [HARDWARE_BACKLOG.md](./HARDWARE_BACKLOG.md), design plans, and git history
   stay valid. *(Items migrated from the retired `docs/dev/TODO.md` note their
@@ -52,6 +52,7 @@ and exploratory concepts.
 | **P3** | **#10** | Cross-vent | Cross-ventilation scenarios, guards, and recommendations (fireplace guard, timed scenes, entities, energy preview) | `M`–`L` | `Medium`–`High` | ex `TODO-23`; includes `#9` |
 | **P3** | **#39** | Protocol / Diagnostics | Remaining Airios `BRDG-02EM23` telemetry: `51xxx` register-status shadow words, per-peer RF stats (`40120..40131`), fault history (`40300..40307`), and accessory-intercept binding (`0x0014`) | `M` | `Low`–`Medium` | Gateway/unit identity & build dates (`40002..40020`), timezone/DST sync & NTP clock diagnostics (`41015..41022`), and read-only `Tag 33` shipped in [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs) |
 | **P3** | **#42** | Climate / Base units | Optional read-only per-room external HA indoor climate sensors (temperature, humidity, CO₂) for base units without internal sensors | `S`–`M` | `Low` | builds on global `outdoor_temperature_entity`; read-only display/history only (zero Modbus writes, unlike `#3`) |
+| **P3** | **#45** | Climate / Outdoor | Optional **external outdoor humidity sensor** (next to the outdoor temperature entity): outdoor absolute humidity & dew point, true drying potential per room/house, summer-condensation and cross-ventilation guards, outdoor RH chip/curve | `S`–`M` | `Low` | builds on `outdoor_temperature_entity`; read-only, zero Modbus traffic; pairs with `#42` (indoor sensors) and feeds `#10` / `#11` / `#3` as a gating input |
 | **P3** | **#44** | Frontend / Controls | Key-4-style **Supply only** / **Extract only** (`Zuluftbetrieb` / `Abluftbetrieb`) next to Low / Medium / High in every Mode dropdown (room + house card), if the unit registers it as a real separate mode (app mode, wall-keypad LED) | `M` | `Medium` | blocked by `HW-17` live verification (`41120..41122` = `4 / 200+n/10`); keypad LEDs may stay dark (see `MELTEM.md`); frost + combustion-appliance guards; related `#10` |
 | **P4** | **#41** | Gateway / Diagnostics | Read-only gateway cloud-binding & credential inspection (`41030..41098` on slave `1`) | `S` | `Medium`–`High` | currently hard-blocked in `PolicyUnit` ([ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs)); evaluate opt-in admin-only read-only status or backup with strict zero-leak guardrails |
 | **P4** | **#1** | Diagnostics | Raw register diagnostics (`async_read_raw()`) | `S`–`M` | `Medium` | ex `TODO-5`; must exclude gateway `41030..41098` |
@@ -900,3 +901,83 @@ and exploratory concepts.
   emulated (no separate app mode, no keypad LED).
 - **Related:** `#10` (cross-ventilation scenarios and guards), `#23` (away mode
   snapshot/restore must cover this mode), Settings keypad page (Key 4 airflows).
+
+### 45. Optional external outdoor humidity sensor (and what it unlocks beyond charts)
+
+- **Priority:** `P3` · **Effort:** `S`–`M` · **Risk:** `Low` · **Status:** open (added 2026-12-31)
+- **Idea:** Next to the global `outdoor_temperature_entity` (Settings →
+  *DIN 1946-6 & building physics*), allow an optional **outdoor humidity**
+  source: a `sensor` with `device_class: humidity`, or a `weather.*` entity
+  (its `humidity` attribute; ideally one `weather` pick can also supply the
+  temperature).
+- **Why Meltem cannot provide it:** units measure outdoor-air **temperature**
+  (`-F` and up) but only the humidity of the *supply air after the heat
+  exchanger*, which is not outdoor humidity (and on enthalpy `E` exchangers
+  it is additionally moisturized by the exchanger). Base units have no
+  humidity sensor at all. An external source is the only true outdoor value.
+- **What it unlocks (besides history curves and an `Outdoor 7.4 °C · 82 %` chip):**
+  1. **True drying potential.** Today `dehumidification_possible` compares
+     post-exchanger supply air with extract air. With outdoor temperature +
+     humidity we can compute **outdoor absolute humidity** (g/m³, already
+     available via `environment.absolute_humidity`) and compare it with the
+     room's absolute humidity: "ventilating dries this room" / "ventilating
+     adds moisture". This also works for **base units** once indoor humidity
+     is available (`#42`) and for enthalpy exchangers where the current check
+     is skewed.
+  2. **Summer-condensation / cellar warning.** Warm, humid outdoor air in a
+     cool room raises relative humidity on cold surfaces. With the existing
+     per-room *cold surface* temperature sensor (`surface_relative_humidity`)
+     we can warn "outdoor dew point is above this wall's temperature —
+     ventilating now risks condensation" (orientation only, like **Mold
+     risk**).
+  3. **Smarter suggestions and guards.** Gate the Cross-ventilation Studio's
+     *Summer night cooling* and *Purge stale air* suggestions (and `#10`
+     scenarios, `#11` cooling automation) on outdoor absolute humidity / dew
+     point, so cooling with very humid night air or "purging" a room with
+     moister outdoor air is not recommended.
+  4. **Whole-house hint.** A house-card chip / DIN-section hint such as
+     "Outdoor air is drier than indoors — good time to ventilate" or "Outdoor
+     air is more humid — keep ventilation low", derived from outdoor vs. mean
+     indoor absolute humidity.
+  5. **Optional derived entities for automations** (disabled by default per
+     `ADR-13`, zero Modbus load): `Outdoor absolute humidity`, `Outdoor dew
+     point`, and a gateway-level `Ventilation can dry rooms` binary sensor
+     (outdoor vs. mean indoor absolute humidity), usable in blueprints. The
+     *Bathroom humidity boost* blueprint could skip boosting when outdoor air
+     is more humid than the bathroom.
+  6. **Input for future control:** a gating signal for demand control (`#3`)
+     and cooling/heat-retention automation (`#11`), avoiding humidity-blind
+     decisions.
+  7. **Exploratory:** a rough latent/enthalpy recovery estimate for `E`
+     exchangers (outdoor RH vs. supply RH); low confidence, not a first-stage
+     goal.
+- **Suggested staging:**
+  - **Stage 1 (`S`):** option + validation + options-flow / WS / diagnostics
+    redaction parity with `outdoor_temperature_entity`; outdoor RH in the
+    outdoor chip (whole-house card, climate chart) and as an optional dashed
+    outdoor curve on the humidity tab (`% RH` / `g/m³` toggle already exists).
+  - **Stage 2 (`M`):** outdoor absolute humidity / dew point helpers in
+    `environment.py` (pure, unit-tested), improved drying-potential check,
+    summer-condensation hint, and humidity gating of the cross-ventilation
+    suggestions.
+  - **Stage 3 (`M`):** optional derived entities and blueprint updates; hand
+    the signals to `#3` / `#10` / `#11` when those are designed.
+- **Design notes and caveats:**
+  - Absolute humidity needs temperature **and** RH: use the Meltem outdoor
+    sensor or the external temperature entity; with RH only, show RH but skip
+    g/m³-based decisions.
+  - Ignore unavailable / non-numeric / out-of-range (`0..100 %`) or stale
+    readings; never block Modbus polling.
+  - Sun- or wall-exposed outdoor sensors read too warm / too dry; document
+    placement and keep every hint orientation-only (no automatic actions in
+    Stage 1-2).
+  - Keep it read-only and Modbus-free (unlike `#3`); redact the entity ID in
+    diagnostics like the other external sensors.
+- **Open questions:**
+  - Accept `weather.*` entities (single pick for temperature + humidity) in
+    addition to plain sensors? Likely yes: most users already have one.
+  - Which thresholds/margins for "dries" vs. "adds moisture" (e.g. `≥ 1 g/m³`
+    hysteresis) to avoid flapping hints?
+- **Related:** `#42` (indoor room sensors, needed for base-unit drying
+  potential), `#10` / `#11` / `#3` (consumers), existing
+  `outdoor_temperature_entity` and per-room `surface_temperature_entities`.
