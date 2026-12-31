@@ -35,6 +35,8 @@ import {
   loadRememberedAirflow,
   operationModeOptionIcon,
   operationModeOptionLabel,
+  POST_WRITE_RAMP_GRACE_MS,
+  postWriteRampGraceRemainingMs,
   presetAirflowMeta,
   presetOptionIcon,
   presetOptionLabel,
@@ -876,6 +878,69 @@ describe("room-logic pure helpers", () => {
     ).toBe("42/—");
     expect(computeMeasuredSummaryValue(makeRoomPayload(), "28", 28, 28)).toBe("28");
     expect(computeMeasuredSummaryValue(makeRoomPayload(), null, null, null)).toBeNull();
+  });
+
+  it("computes post-write ramp-up grace window for confirmed writes", () => {
+    const baseMs = Date.parse("2026-12-31T01:00:00.000Z");
+    const confirmedAt = new Date(baseMs).toISOString();
+
+    // Non-confirmed or missing/invalid timestamps return 0.
+    expect(
+      postWriteRampGraceRemainingMs(
+        makeRoomPayload({ write_status: null, write_status_at: confirmedAt }),
+        baseMs,
+      ),
+    ).toBe(0);
+    expect(
+      postWriteRampGraceRemainingMs(
+        makeRoomPayload({ write_status: "confirmed", write_status_at: null }),
+        baseMs,
+      ),
+    ).toBe(0);
+    expect(
+      postWriteRampGraceRemainingMs(
+        makeRoomPayload({ write_status: "confirmed", write_status_at: "not-a-date" }),
+        baseMs,
+      ),
+    ).toBe(0);
+    expect(
+      postWriteRampGraceRemainingMs(
+        makeRoomPayload({ write_status: "confirmed", write_status_at: confirmedAt }),
+        Number.NaN,
+      ),
+    ).toBe(0);
+
+    // Within grace window: returns exact remaining milliseconds.
+    expect(
+      postWriteRampGraceRemainingMs(
+        makeRoomPayload({ write_status: "confirmed", write_status_at: confirmedAt }),
+        baseMs + 10_000,
+      ),
+    ).toBe(POST_WRITE_RAMP_GRACE_MS - 10_000);
+
+    // Small negative clock skew (<= 60s ahead) clamps elapsed to 0 and keeps full grace.
+    expect(
+      postWriteRampGraceRemainingMs(
+        makeRoomPayload({ write_status: "confirmed", write_status_at: confirmedAt }),
+        baseMs - 500,
+      ),
+    ).toBe(POST_WRITE_RAMP_GRACE_MS);
+
+    // Wildly future write_status_at (> 60s ahead) is ignored.
+    expect(
+      postWriteRampGraceRemainingMs(
+        makeRoomPayload({ write_status: "confirmed", write_status_at: confirmedAt }),
+        baseMs - 120_000,
+      ),
+    ).toBe(0);
+
+    // At or past expiry: returns 0.
+    expect(
+      postWriteRampGraceRemainingMs(
+        makeRoomPayload({ write_status: "confirmed", write_status_at: confirmedAt }),
+        baseMs + POST_WRITE_RAMP_GRACE_MS,
+      ),
+    ).toBe(0);
   });
 
   it("formats airflow headlines across unavailable, unknown, split, pending, and preview states", () => {
