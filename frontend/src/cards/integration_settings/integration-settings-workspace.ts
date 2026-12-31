@@ -2,10 +2,10 @@
  * Split-pane Settings Workspace renderer for
  * `custom:meltem-integration-settings-card` (`layout: "workspace"`).
  *
- * Renders a tree navigation sidebar on wide containers (`>= 740px`) and a
- * compact `<select>` section switcher on narrow/mobile viewports, keeping all
- * integration settings panels and existing device/schedule cards under one
- * cohesive workspace.
+ * Renders an auto-collapsing tree navigation sidebar on wide containers
+ * (`>= 740px`) and a compact section/subpage `<select>` switcher on narrow
+ * viewports, giving every Integration & Dashboard group and every per-device
+ * settings category its own clean, accordion-free page.
  */
 
 import { html, nothing, type TemplateResult } from "lit";
@@ -25,7 +25,7 @@ import {
   renderLiveRegion,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
-import { focusShadowElement, handleRovingTabKeydown, navigateToLovelacePath } from "../shared.ts";
+import { navigateToLovelacePath } from "../shared.ts";
 import {
   INTEGRATION_SETTINGS_SECTIONS,
   type IntegrationSettingsSectionId,
@@ -39,7 +39,17 @@ import {
 } from "./integration-settings-sections.ts";
 
 export type WorkspaceNodeId = IntegrationSettingsSectionId | "hub" | `room:${string}`;
-export type WorkspaceRoomTab = "settings" | "schedule";
+export type WorkspaceRoomSubpage =
+  "keypad" | "programs" | "cross_air" | "standby" | "sensors" | "schedule";
+
+export const WORKSPACE_ROOM_SUBPAGES: readonly WorkspaceRoomSubpage[] = [
+  "keypad",
+  "programs",
+  "cross_air",
+  "standby",
+  "sensors",
+  "schedule",
+];
 
 export interface SettingsWorkspaceRenderContext extends IntegrationSettingsSectionContext {
   readonly host: HTMLElement & { readonly updateComplete: Promise<unknown> };
@@ -49,7 +59,7 @@ export interface SettingsWorkspaceRenderContext extends IntegrationSettingsSecti
   readonly roomNavigationEnabled: boolean;
   readonly hubPayload: DeviceConfigHubPayload | null;
   readonly activeNode: WorkspaceNodeId;
-  readonly roomTab: WorkspaceRoomTab;
+  readonly roomSubpage: WorkspaceRoomSubpage;
   readonly devicesExpanded: boolean;
   readonly dirtySections: ReadonlySet<IntegrationSettingsSectionId>;
   readonly dirtyCount: number;
@@ -57,7 +67,7 @@ export interface SettingsWorkspaceRenderContext extends IntegrationSettingsSecti
   readonly widgetError: string | null;
   readonly actionError: string | null;
   readonly onSelectNode: (node: WorkspaceNodeId) => void;
-  readonly onSelectRoomTab: (tab: WorkspaceRoomTab) => void;
+  readonly onSelectRoomSubpage: (page: WorkspaceRoomSubpage) => void;
   readonly onToggleDevicesBranch: () => void;
   readonly onRetryWidget: () => void;
   readonly onReloadPage: () => void;
@@ -74,6 +84,42 @@ const _SECTION_DESC_KEYS: Readonly<
   filters: "workspace_desc_filters",
   advanced: "workspace_desc_advanced",
 };
+
+const _SUBPAGE_LABEL_KEYS: Readonly<Record<WorkspaceRoomSubpage, IntegrationSettingsCardI18nKey>> =
+  {
+    keypad: "workspace_page_keypad",
+    programs: "workspace_page_programs",
+    cross_air: "workspace_page_cross_air",
+    standby: "workspace_page_standby",
+    sensors: "workspace_page_sensors",
+    schedule: "workspace_page_schedule",
+  };
+
+export function parseWorkspaceRoomSubpage(raw: string | null | undefined): WorkspaceRoomSubpage {
+  if (!raw) return "keypad";
+  // Migrate legacy "settings" tab storage cleanly to the primary subpage.
+  if (raw === "settings") return "keypad";
+  return WORKSPACE_ROOM_SUBPAGES.find((page) => page === raw) ?? "keypad";
+}
+
+export function roomSubpagesFor(
+  room: IntegrationSettingsRoomPayload,
+): readonly WorkspaceRoomSubpage[] {
+  const pages: WorkspaceRoomSubpage[] = ["keypad", "programs", "cross_air", "standby"];
+  if (room.has_humidity_sensor) {
+    pages.push("sensors");
+  }
+  pages.push("schedule");
+  return pages;
+}
+
+export function resolveRoomSubpage(
+  candidate: WorkspaceRoomSubpage,
+  room: IntegrationSettingsRoomPayload,
+): WorkspaceRoomSubpage {
+  const allowed = roomSubpagesFor(room);
+  return allowed.includes(candidate) ? candidate : "keypad";
+}
 
 export function isIntegrationSectionNode(
   node: WorkspaceNodeId,
@@ -208,51 +254,85 @@ function _renderWorkspaceHeader(
 function _renderMobileNav(
   ctx: SettingsWorkspaceRenderContext,
   rooms: readonly IntegrationSettingsRoomPayload[],
+  activeRoom: IntegrationSettingsRoomPayload | null,
 ): TemplateResult {
-  const { uid, activeNode, t } = ctx;
+  const { uid, activeNode, roomSubpage, t } = ctx;
+  const subpages = activeRoom ? roomSubpagesFor(activeRoom) : [];
+  const resolvedSubpage = activeRoom ? resolveRoomSubpage(roomSubpage, activeRoom) : "keypad";
+
   return html`
-    <div class="ig-ws-mobile-nav">
-      <label class="ig-label" for="${uid}-ws-mobile-sel">
-        ${t("workspace_mobile_section_label")}
-      </label>
-      <select
-        id="${uid}-ws-mobile-sel"
-        class="ig-select"
-        .value=${activeNode}
-        @change=${(ev: Event) => {
-          const val = (ev.target as HTMLSelectElement).value;
-          ctx.onSelectNode(resolveWorkspaceNode(val, rooms));
-        }}
-      >
-        <optgroup label=${t("workspace_group_integration")}>
-          ${INTEGRATION_SETTINGS_SECTIONS.map(
-            (sectionId) => html`
-              <option value=${sectionId} ?selected=${activeNode === sectionId}>
-                ${t(sectionTitleKey(sectionId))}
-              </option>
-            `,
-          )}
-        </optgroup>
-        ${
-          rooms.length > 0
-            ? html`
-                <optgroup label=${t("workspace_group_devices")}>
-                  <option value="hub" ?selected=${activeNode === "hub"}>
-                    ${t("workspace_hub_label")}
-                  </option>
-                  ${rooms.map((room) => {
-                    const nodeId = `room:${room.key}` as const;
-                    return html`
-                      <option value=${nodeId} ?selected=${activeNode === nodeId}>
-                        ${room.name} (#${room.slave})
+    <div class="ig-ws-mobile-nav ${activeRoom ? "has-subpage" : ""}">
+      <div class="ig-ws-mobile-field">
+        <label class="ig-label" for="${uid}-ws-mobile-sel">
+          ${t("workspace_mobile_section_label")}
+        </label>
+        <select
+          id="${uid}-ws-mobile-sel"
+          class="ig-select"
+          .value=${activeNode}
+          @change=${(ev: Event) => {
+            const val = (ev.target as HTMLSelectElement).value;
+            ctx.onSelectNode(resolveWorkspaceNode(val, rooms));
+          }}
+        >
+          <optgroup label=${t("workspace_group_integration")}>
+            ${INTEGRATION_SETTINGS_SECTIONS.map(
+              (sectionId) => html`
+                <option value=${sectionId} ?selected=${activeNode === sectionId}>
+                  ${t(sectionTitleKey(sectionId))}
+                </option>
+              `,
+            )}
+          </optgroup>
+          ${
+            rooms.length > 0
+              ? html`
+                  <optgroup label=${t("workspace_group_devices")}>
+                    <option value="hub" ?selected=${activeNode === "hub"}>
+                      ${t("workspace_hub_label")}
+                    </option>
+                    ${rooms.map((room) => {
+                      const nodeId = `room:${room.key}` as const;
+                      return html`
+                        <option value=${nodeId} ?selected=${activeNode === nodeId}>
+                          ${room.name} (#${room.slave})
+                        </option>
+                      `;
+                    })}
+                  </optgroup>
+                `
+              : nothing
+          }
+        </select>
+      </div>
+      ${
+        activeRoom
+          ? html`
+              <div class="ig-ws-mobile-field">
+                <label class="ig-label" for="${uid}-ws-mobile-subpage">
+                  ${t("workspace_mobile_subpage_label")}
+                </label>
+                <select
+                  id="${uid}-ws-mobile-subpage"
+                  class="ig-select"
+                  .value=${resolvedSubpage}
+                  @change=${(ev: Event) => {
+                    const val = (ev.target as HTMLSelectElement).value;
+                    ctx.onSelectRoomSubpage(parseWorkspaceRoomSubpage(val));
+                  }}
+                >
+                  ${subpages.map(
+                    (page) => html`
+                      <option value=${page} ?selected=${resolvedSubpage === page}>
+                        ${t(_SUBPAGE_LABEL_KEYS[page])}
                       </option>
-                    `;
-                  })}
-                </optgroup>
-              `
-            : nothing
-        }
-      </select>
+                    `,
+                  )}
+                </select>
+              </div>
+            `
+          : nothing
+      }
     </div>
   `;
 }
@@ -262,7 +342,7 @@ function _renderTreeSidebar(
   rooms: readonly IntegrationSettingsRoomPayload[],
   hubByKey: ReadonlyMap<string, DeviceConfigHubUnitPayload>,
 ): TemplateResult {
-  const { uid, activeNode, dirtySections, errors, devicesExpanded, lang, t } = ctx;
+  const { uid, activeNode, roomSubpage, dirtySections, errors, devicesExpanded, lang, t } = ctx;
   const branchListId = `${uid}-ws-devices-list`;
 
   return html`
@@ -356,24 +436,74 @@ function _renderTreeSidebar(
                           <div class="ig-ws-room-list" id=${branchListId}>
                             ${rooms.map((room) => {
                               const nodeId = `room:${room.key}` as const;
-                              const isActive = activeNode === nodeId;
-                              const dotTone = _roomDotTone(hubByKey.get(room.key), ctx.hubPayload);
+                              const isExpandedRoom = activeNode === nodeId;
+                              const hubUnit = hubByKey.get(room.key);
+                              const dotTone = _roomDotTone(hubUnit, ctx.hubPayload);
+                              const subpages = isExpandedRoom ? roomSubpagesFor(room) : [];
+                              const resolvedSubpage = isExpandedRoom
+                                ? resolveRoomSubpage(roomSubpage, room)
+                                : "keypad";
+                              const subListId = `${uid}-ws-sub-${room.key}`;
+                              const scheduleCount = hubUnit?.schedule_count ?? 0;
+
                               return html`
-                                <button
-                                  type="button"
-                                  class="ig-ws-nav-btn ig-ws-room-btn ${isActive ? "is-active" : ""}"
-                                  aria-current=${isActive ? "page" : nothing}
-                                  @click=${() => ctx.onSelectNode(nodeId)}
-                                >
-                                  <span class="ig-ws-nav-lead">
-                                    <span
-                                      class="ig-ws-status-dot tone-${dotTone}"
-                                      aria-hidden="true"
-                                    ></span>
-                                    <span class="ig-ws-nav-label">${room.name}</span>
-                                  </span>
-                                  <span class="ig-ws-nav-meta">#${room.slave}</span>
-                                </button>
+                                <div class="ig-ws-room-branch">
+                                  <button
+                                    type="button"
+                                    class="ig-ws-nav-btn ig-ws-room-btn ${isExpandedRoom ? "is-expanded" : ""}"
+                                    aria-expanded=${isExpandedRoom ? "true" : "false"}
+                                    aria-controls=${isExpandedRoom ? subListId : nothing}
+                                    @click=${() => ctx.onSelectNode(nodeId)}
+                                  >
+                                    <span class="ig-ws-nav-lead">
+                                      <ha-icon
+                                        class="ig-ws-room-chevron ${isExpandedRoom ? "is-open" : ""}"
+                                        icon="mdi:chevron-right"
+                                        aria-hidden="true"
+                                      ></ha-icon>
+                                      <span
+                                        class="ig-ws-status-dot tone-${dotTone}"
+                                        aria-hidden="true"
+                                      ></span>
+                                      <span class="ig-ws-nav-label">${room.name}</span>
+                                    </span>
+                                    <span class="ig-ws-nav-meta">#${room.slave}</span>
+                                  </button>
+
+                                  ${
+                                    isExpandedRoom
+                                      ? html`
+                                          <div class="ig-ws-subpage-list" id=${subListId}>
+                                            ${subpages.map((page) => {
+                                              const isPageActive = resolvedSubpage === page;
+                                              return html`
+                                                <button
+                                                  type="button"
+                                                  class="ig-ws-nav-btn ig-ws-subpage-btn ${isPageActive ? "is-active" : ""}"
+                                                  aria-current=${isPageActive ? "page" : nothing}
+                                                  @click=${() => ctx.onSelectRoomSubpage(page)}
+                                                >
+                                                  <span class="ig-ws-nav-label">
+                                                    ${t(_SUBPAGE_LABEL_KEYS[page])}
+                                                  </span>
+                                                  ${
+                                                    page === "schedule" && scheduleCount > 0
+                                                      ? html`<span class="ig-ws-nav-meta"
+                                                          >${formatInteger(
+                                                            scheduleCount,
+                                                            lang,
+                                                          )}</span
+                                                        >`
+                                                      : nothing
+                                                  }
+                                                </button>
+                                              `;
+                                            })}
+                                          </div>
+                                        `
+                                      : nothing
+                                  }
+                                </div>
                               `;
                             })}
                           </div>
@@ -514,17 +644,9 @@ function _renderRoomDetailPane(
   hubUnit: DeviceConfigHubUnitPayload | undefined,
   ctx: SettingsWorkspaceRenderContext,
 ): TemplateResult {
-  const { uid, entryId, roomTab, roomNavigationEnabled, hass, host, lang, t } = ctx;
-  const settingsTabId = `${uid}-room-tab-settings`;
-  const scheduleTabId = `${uid}-room-tab-schedule`;
-  const panelId = `${uid}-room-tabpanel`;
-  const activeTabId = roomTab === "settings" ? settingsTabId : scheduleTabId;
-
-  const scheduleCount = hubUnit?.schedule_count ?? 0;
-  const scheduleLabel =
-    scheduleCount > 0
-      ? `${t("workspace_tab_schedule")} (${formatInteger(scheduleCount, lang)})`
-      : t("workspace_tab_schedule");
+  const { entryId, roomSubpage, roomNavigationEnabled, hass, host, t } = ctx;
+  const resolvedSubpage = resolveRoomSubpage(roomSubpage, room);
+  const pageTitle = t(_SUBPAGE_LABEL_KEYS[resolvedSubpage]);
 
   const metaParts: string[] = [];
   if (hubUnit?.profile_label) metaParts.push(hubUnit.profile_label);
@@ -538,6 +660,7 @@ function _renderRoomDetailPane(
     show_header: false,
     show_unit_badge: false,
     show_profile_badge: false,
+    active_section: resolvedSubpage === "schedule" ? "keypad" : resolvedSubpage,
   };
   if (entryId) unitSettingsConfig.entry_id = entryId;
 
@@ -549,22 +672,15 @@ function _renderRoomDetailPane(
   };
   if (entryId) scheduleConfig.entry_id = entryId;
 
-  const roomTabs: readonly WorkspaceRoomTab[] = ["settings", "schedule"];
-  const onTabKeydown = (ev: KeyboardEvent): void => {
-    handleRovingTabKeydown(ev, roomTabs, roomTab, (nextTab) => {
-      if (nextTab === roomTab) return;
-      ctx.onSelectRoomTab(nextTab);
-      focusShadowElement(host, `#${nextTab === "settings" ? settingsTabId : scheduleTabId}`);
-    });
-  };
-
   return html`
     <div class="ig-ws-detail-body">
       <div class="ig-ws-room-head">
         <div class="ig-ws-room-top">
           <div class="ig-ws-detail-head">
             <div class="ig-ws-room-title-row">
-              <h3 class="ig-ws-detail-title">${room.name}</h3>
+              <span class="ig-ws-crumb-room">${room.name}</span>
+              <span class="ig-ws-crumb-sep" aria-hidden="true">›</span>
+              <h3 class="ig-ws-detail-title">${pageTitle}</h3>
               <span class="mv-chip is-compact is-muted">${metaParts.join(" · ")}</span>
             </div>
             <p class="ig-ws-detail-desc">${t("workspace_room_subtitle")}</p>
@@ -584,55 +700,22 @@ function _renderRoomDetailPane(
               : nothing
           }
         </div>
-
-        <div
-          class="ig-ws-room-tabs"
-          role="tablist"
-          aria-label=${t("workspace_room_tablist_aria", { room: room.name })}
-        >
-          <button
-            type="button"
-            role="tab"
-            id=${settingsTabId}
-            class="ig-ws-tab-btn"
-            aria-selected=${roomTab === "settings" ? "true" : "false"}
-            tabindex=${roomTab === "settings" ? "0" : "-1"}
-            @click=${() => ctx.onSelectRoomTab("settings")}
-            @keydown=${onTabKeydown}
-          >
-            <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
-            <span>${t("workspace_tab_device_settings")}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id=${scheduleTabId}
-            class="ig-ws-tab-btn"
-            aria-selected=${roomTab === "schedule" ? "true" : "false"}
-            tabindex=${roomTab === "schedule" ? "0" : "-1"}
-            @click=${() => ctx.onSelectRoomTab("schedule")}
-            @keydown=${onTabKeydown}
-          >
-            <ha-icon icon="mdi:calendar-clock" aria-hidden="true"></ha-icon>
-            <span>${scheduleLabel}</span>
-          </button>
-        </div>
       </div>
 
-      <div class="ig-ws-tabpanel" id=${panelId} role="tabpanel" aria-labelledby=${activeTabId}>
+      <div class="ig-ws-tabpanel">
         ${
-          roomTab === "settings"
+          resolvedSubpage === "schedule"
             ? html`
                 <mv-embedded-card-host
-                  .cardTag=${"meltem-unit-settings-card"}
-                  .cardConfig=${unitSettingsConfig}
+                  .cardTag=${"meltem-schedule-card"}
+                  .cardConfig=${scheduleConfig}
                   .hass=${hass}
                 ></mv-embedded-card-host>
               `
             : html`
                 <mv-embedded-card-host
-                  .cardTag=${"meltem-schedule-card"}
-                  .cardConfig=${scheduleConfig}
+                  .cardTag=${"meltem-unit-settings-card"}
+                  .cardConfig=${unitSettingsConfig}
                   .hass=${hass}
                 ></mv-embedded-card-host>
               `
@@ -650,6 +733,7 @@ export function renderSettingsWorkspace(ctx: SettingsWorkspaceRenderContext): Te
     hubByKey.set(unit.key, unit);
   }
 
+  let activeRoom: IntegrationSettingsRoomPayload | null = null;
   let detailContent: TemplateResult;
   if (isIntegrationSectionNode(resolvedNode)) {
     detailContent = _renderIntegrationDetailPane(resolvedNode, ctx);
@@ -657,9 +741,9 @@ export function renderSettingsWorkspace(ctx: SettingsWorkspaceRenderContext): Te
     detailContent = _renderHubDetailPane(ctx);
   } else {
     const roomKey = extractRoomKeyFromNode(resolvedNode);
-    const room = orderedRooms.find((r) => r.key === roomKey) ?? orderedRooms[0];
-    detailContent = room
-      ? _renderRoomDetailPane(room, hubByKey.get(room.key), ctx)
+    activeRoom = orderedRooms.find((r) => r.key === roomKey) ?? orderedRooms[0] ?? null;
+    detailContent = activeRoom
+      ? _renderRoomDetailPane(activeRoom, hubByKey.get(activeRoom.key), ctx)
       : _renderIntegrationDetailPane("dashboard", ctx);
   }
 
@@ -667,7 +751,7 @@ export function renderSettingsWorkspace(ctx: SettingsWorkspaceRenderContext): Te
     <ha-card class="ig-ws-card">
       ${_renderWorkspaceHeader(ctx, orderedRooms.length)}
       ${renderPostLoadErrorBanner(ctx.widgetError, ctx.tc("retry"), () => ctx.onRetryWidget())}
-      ${_renderMobileNav(ctx, orderedRooms)}
+      ${_renderMobileNav(ctx, orderedRooms, activeRoom)}
       <div class="ig-ws-split">
         ${_renderTreeSidebar(ctx, orderedRooms, hubByKey)}
         <div class="ig-ws-main">${detailContent}</div>

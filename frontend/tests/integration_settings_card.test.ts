@@ -266,15 +266,28 @@ describe("MeltemIntegrationSettingsCard", () => {
     expect(detail.handled).toBe(true);
     await card.updateComplete;
 
-    expect(root.querySelector(".ig-ws-detail-title")?.textContent).toBe("Badezimmer");
-    const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-    expect(tabs.length).toBe(2);
-    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
-    expect(tabs[1].textContent).toContain("2");
+    // Auto-Collapse tree expands ONLY Badezimmer with its 6 subpages (no tabs, no accordions)
+    expect(root.querySelector(".ig-ws-crumb-room")?.textContent).toBe("Badezimmer");
+    expect(root.querySelector(".ig-ws-detail-title")?.textContent).toBe("Tastenfeld & Intensiv");
+    const subpages = Array.from(root.querySelectorAll<HTMLButtonElement>(".ig-ws-subpage-btn"));
+    expect(subpages.length).toBe(6);
+    expect(subpages[0].classList.contains("is-active")).toBe(true);
+    expect(subpages[5].textContent).toContain("Wochenzeitprogramm");
+    expect(subpages[5].textContent).toContain("2");
 
-    // Click Weekly schedule tab
-    tabs[1].click();
+    // Click Weekly schedule subpage
+    subpages[5].click();
     await card.updateComplete;
-    expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+    expect(subpages[5].classList.contains("is-active")).toBe(true);
+    expect(root.querySelector(".ig-ws-detail-title")?.textContent).toBe("Wochenzeitprogramm");
+
+    // Clicking Wohnzimmer auto-collapses Badezimmer and preserves the selected subpage
+    const roomButtons = Array.from(root.querySelectorAll<HTMLButtonElement>(".ig-ws-room-btn"));
+    roomButtons[0].click();
+    await card.updateComplete;
+    expect(roomButtons[0].getAttribute("aria-expanded")).toBe("true");
+    expect(roomButtons[1].getAttribute("aria-expanded")).toBe("false");
+    expect(root.querySelector(".ig-ws-crumb-room")?.textContent).toBe("Wohnzimmer");
+    expect(root.querySelector(".ig-ws-detail-title")?.textContent).toBe("Wochenzeitprogramm");
   });
 });

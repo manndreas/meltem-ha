@@ -1813,7 +1813,7 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
             );
           }
 
-          // Click first room in tree to verify room header & WAI-ARIA tabs contrast
+          // Click first room in tree to expand its subpages and verify contrast
           const roomBtn = queryRequired<HTMLButtonElement>(
             root,
             ".ig-ws-room-btn",
@@ -1822,11 +1822,12 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
           roomBtn.click();
           await ws.card.updateComplete;
           for (const sel of [
-            '.ig-ws-tab-btn[aria-selected="true"]',
-            '.ig-ws-tab-btn[aria-selected="false"]',
+            ".ig-ws-crumb-room",
+            ".ig-ws-subpage-btn.is-active",
+            ".ig-ws-subpage-btn:not(.is-active)",
           ] as const) {
             assertTextContrast(
-              queryRequired(root, sel, `${mode} integration_settings_workspace tabs`),
+              queryRequired(root, sel, `${mode} integration_settings_workspace subpages`),
               ws.cardBg,
               `${mode} integration_settings_workspace ${sel}`,
               ws.haCard,

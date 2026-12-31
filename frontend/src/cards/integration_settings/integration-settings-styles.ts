@@ -612,12 +612,23 @@ export const INTEGRATION_SETTINGS_STYLES = css`
   }
 
   .ig-ws-mobile-nav {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 10px 12px;
     padding: 12px 16px;
     border-bottom: 1px solid var(--mv-divider);
     background: var(--mv-surface-recessed);
+  }
+
+  .ig-ws-mobile-nav.has-subpage {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ig-ws-mobile-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
   }
 
   .ig-ws-split {
@@ -779,9 +790,57 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     white-space: nowrap;
   }
 
+  .ig-ws-room-branch {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
   .ig-ws-room-btn {
-    padding-inline-start: 22px;
+    padding-inline-start: 10px;
     min-height: 34px;
+  }
+
+  .ig-ws-room-btn.is-expanded {
+    font-weight: 600;
+  }
+
+  .ig-ws-room-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 15px;
+    height: 15px;
+    --mdc-icon-size: 15px;
+    color: var(--mv-subtle-muted);
+    transition: transform var(--mv-dur-fast) var(--mv-ease-standard);
+    flex-shrink: 0;
+  }
+
+  .ig-ws-room-chevron.is-open {
+    transform: rotate(90deg);
+  }
+
+  .ig-ws-subpage-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding-inline-start: 22px;
+    padding-block: 2px 4px;
+    min-width: 0;
+  }
+
+  .ig-ws-subpage-btn {
+    min-height: 32px;
+    padding: 5px 10px;
+    font-size: var(--mv-font-xs);
+    color: var(--mv-subtle-muted);
+  }
+
+  .ig-ws-subpage-btn:hover,
+  .ig-ws-subpage-btn.is-active {
+    color: var(--primary-text-color, #212121);
   }
 
   .ig-ws-status-dot {
@@ -878,7 +937,9 @@ export const INTEGRATION_SETTINGS_STYLES = css`
   .ig-ws-room-head {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 6px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--mv-divider);
     min-width: 0;
   }
 
@@ -895,71 +956,19 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 6px 8px;
     min-width: 0;
+  }
+
+  .ig-ws-crumb-room,
+  .ig-ws-crumb-sep {
+    font-size: var(--mv-font-s);
+    font-weight: 500;
+    color: var(--mv-subtle-muted);
   }
 
   .ig-ws-open-room-btn {
     flex-shrink: 0;
-  }
-
-  .ig-ws-room-tabs {
-    display: flex;
-    align-items: center;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    gap: 4px;
-    border-bottom: 1px solid var(--mv-divider);
-    width: 100%;
-    min-width: 0;
-  }
-
-  .ig-ws-tab-btn {
-    appearance: none;
-    position: relative;
-    box-sizing: border-box;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 38px;
-    margin: 0;
-    padding: 8px 14px;
-    border: none;
-    border-radius: var(--mv-radius-s) var(--mv-radius-s) 0 0;
-    background: transparent;
-    color: var(--mv-subtle-muted);
-    font-family: inherit;
-    font-size: var(--mv-font-s);
-    font-weight: 600;
-    line-height: 1.2;
-    white-space: nowrap;
-    cursor: pointer;
-    flex: none;
-    --mdc-icon-size: 16px;
-    transition:
-      background-color var(--mv-dur-fast) var(--mv-ease-standard),
-      color var(--mv-dur-fast) var(--mv-ease-standard);
-  }
-
-  .ig-ws-tab-btn:hover {
-    background: var(--mv-state-hover);
-    color: var(--primary-text-color, #212121);
-  }
-
-  .ig-ws-tab-btn[aria-selected="true"] {
-    color: var(--primary-text-color, #212121);
-  }
-
-  .ig-ws-tab-btn[aria-selected="true"]::after {
-    content: "";
-    position: absolute;
-    inset-inline: 0;
-    inset-block-end: 0;
-    border-block-end: 2.5px solid var(--mv-primary-accent);
-  }
-
-  .ig-ws-tab-btn[aria-selected="true"] ha-icon {
-    color: var(--mv-primary-accent);
   }
 
   .ig-ws-tabpanel {
@@ -1019,8 +1028,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
       min-height: 40px;
     }
 
-    .ig-ws-nav-btn,
-    .ig-ws-tab-btn {
+    .ig-ws-nav-btn {
       min-height: 40px;
     }
   }
@@ -1037,15 +1045,13 @@ export const INTEGRATION_SETTINGS_STYLES = css`
       background: Highlight;
     }
 
-    .ig-ws-nav-btn.is-active,
-    .ig-ws-tab-btn[aria-selected="true"] {
+    .ig-ws-nav-btn.is-active {
       border: 2px solid Highlight;
       background: Highlight;
       color: HighlightText;
     }
 
-    .ig-ws-nav-btn.is-active .ig-ws-nav-icon,
-    .ig-ws-tab-btn[aria-selected="true"] ha-icon {
+    .ig-ws-nav-btn.is-active .ig-ws-nav-icon {
       color: HighlightText;
     }
   }
@@ -1059,7 +1065,7 @@ export const INTEGRATION_SETTINGS_STYLES = css`
     .ig-ws-nav-btn,
     .ig-ws-branch-btn,
     .ig-ws-branch-chevron,
-    .ig-ws-tab-btn {
+    .ig-ws-room-chevron {
       animation: none;
       transition: none;
     }

@@ -87,6 +87,14 @@ export const UNIT_SETTINGS_STYLES = css`
     min-width: 0;
   }
 
+  .us-single-section {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding-top: 4px;
+    min-width: 0;
+  }
+
   .us-flat-section {
     container-type: inline-size;
     container-name: us-section;

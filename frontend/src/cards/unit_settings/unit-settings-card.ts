@@ -106,6 +106,7 @@ import {
   NIGHT_PROGRAM_KEYS,
   normalizeSettingInput,
   parseLocalizedNumber,
+  parseUnitSettingsSection,
   type SettingDraftValue,
   type SettingValidationIssue,
   stepSettingValue,
@@ -121,6 +122,7 @@ import {
 import {
   renderDisabledExternalFootnote,
   renderUnitSettingsSection,
+  renderUnitSettingsSectionBody,
   type UnitSettingsSectionsView,
 } from "./unit-settings-sections.ts";
 import { UNIT_SETTINGS_STYLES } from "./unit-settings-styles.ts";
@@ -557,6 +559,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       show_profile_badge: cleanOptionalBoolean(raw.show_profile_badge),
       default_expand_curves: cleanOptionalBoolean(raw.default_expand_curves),
       sync_selected_unit: cleanOptionalBoolean(raw.sync_selected_unit),
+      active_section: parseUnitSettingsSection(raw.active_section),
       language: cleanConfigString(raw.language),
     };
   }
@@ -1501,6 +1504,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   private _renderToolbar(
     data: UnitSettingsPayload,
     sections: readonly UnitSettingsSectionId[],
+    singleSectionMode: boolean,
   ): TemplateResult | typeof nothing {
     const allOpen = sections.length > 0 && sections.every((id) => this._expandedSections.has(id));
     const showSync = data.device_settings_total_count > 0;
@@ -1517,17 +1521,18 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
             },
           )
         : "";
+    const showToggleAll = !singleSectionMode && sections.length > 0;
     const showRefresh = data.can_manage;
     const showCopy = data.can_manage && data.copy_targets.length > 0;
     const effectiveAvailable = this._isEffectiveAvailable(data);
-    if (!syncText && sections.length === 0 && !showRefresh && !showCopy) return nothing;
+    if (!syncText && !showToggleAll && !showRefresh && !showCopy) return nothing;
 
     return html`
       <div class="us-toolbar">
         ${syncText ? html`<span class="us-sync-status">${syncText}</span>` : nothing}
         <span class="us-toolbar-actions">
           ${
-            sections.length > 0
+            showToggleAll
               ? html`
                   <button
                     type="button"
@@ -1736,8 +1741,17 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       });
 
     const sections = visibleSectionIds(resolvedData);
+    const requestedSection = this._config.active_section;
+    const activeSection: UnitSettingsSectionId | null =
+      requestedSection && sections.length > 0
+        ? sections.includes(requestedSection)
+          ? requestedSection
+          : sections[0]
+        : null;
     const hasCurves = resolvedData.supports_humidity_control || resolvedData.supports_co2_control;
-    const sensorsExpanded = this._expandedSections.has("sensors");
+    const sensorsExpanded = activeSection
+      ? activeSection === "sensors"
+      : this._expandedSections.has("sensors");
     const alertId = `${this._uid}-validation-alert`;
     const opMode = cleanConfigString(resolvedData.operation_mode) ?? null;
     const isManualMode = opMode === "manual" || opMode === "unbalanced";
@@ -1805,7 +1819,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
 
         <div class="mv-stack">
           ${renderPostLoadErrorBanner(err, this._common("retry"), this._widget.retry)}
-          ${this._renderToolbar(resolvedData, sections)}
+          ${this._renderToolbar(resolvedData, sections, activeSection !== null)}
           ${renderLiveRegion({
             role: "status",
             politeness: "polite",
@@ -1843,16 +1857,26 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
           ${
             sections.length === 0
               ? renderEmptyState(this._t("unsupported_curves"))
-              : html`
-                  <div class="us-flat-list">
-                    ${sections.map((sectionId) =>
-                      renderUnitSettingsSection(sectionId, renderCtx, sectionsView),
-                    )}
-                  </div>
-                `
+              : activeSection !== null
+                ? html`
+                    <div class="us-single-section">
+                      ${renderUnitSettingsSectionBody(activeSection, renderCtx, sectionsView)}
+                    </div>
+                  `
+                : html`
+                    <div class="us-flat-list">
+                      ${sections.map((sectionId) =>
+                        renderUnitSettingsSection(sectionId, renderCtx, sectionsView),
+                      )}
+                    </div>
+                  `
           }
 
-          ${renderDisabledExternalFootnote(resolvedData, (key, vars) => this._t(key, vars))}
+          ${
+            activeSection === null || activeSection === "standby"
+              ? renderDisabledExternalFootnote(resolvedData, (key, vars) => this._t(key, vars))
+              : nothing
+          }
 
           ${renderLiveRegion({
             role: "alert",

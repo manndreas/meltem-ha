@@ -1163,6 +1163,14 @@ export function renderUnitSettingsSection(
   `;
 }
 
+export function renderUnitSettingsSectionBody(
+  sectionId: UnitSettingsSectionId,
+  ctx: UnitSettingsRenderCtx,
+  view: UnitSettingsSectionsView,
+): TemplateResult {
+  return _renderSectionBody(view, sectionId, ctx);
+}
+
 export function renderDisabledExternalFootnote(
   data: UnitSettingsPayload,
   t: UnitSettingsSectionsView["t"],

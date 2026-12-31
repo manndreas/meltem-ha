@@ -20,6 +20,20 @@ export type SettingDraftValue = number | boolean;
 export type UnitSettingsSectionId =
   "keypad" | "programs" | "cross_air" | "standby" | "sensors" | "external_input";
 
+export const UNIT_SETTINGS_SECTION_IDS: readonly UnitSettingsSectionId[] = [
+  "keypad",
+  "programs",
+  "cross_air",
+  "standby",
+  "sensors",
+  "external_input",
+];
+
+export function parseUnitSettingsSection(raw: unknown): UnitSettingsSectionId | undefined {
+  if (typeof raw !== "string") return undefined;
+  return UNIT_SETTINGS_SECTION_IDS.find((id) => id === raw);
+}
+
 export type DeviceSettingGroupName =
   | "intensive"
   | "keypad"
@@ -40,6 +54,7 @@ export interface UnitSettingsCardConfig {
   readonly show_profile_badge?: boolean;
   readonly default_expand_curves?: boolean;
   readonly sync_selected_unit?: boolean;
+  readonly active_section?: UnitSettingsSectionId;
   readonly language?: string;
 }
 

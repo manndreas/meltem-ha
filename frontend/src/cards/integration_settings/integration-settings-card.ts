@@ -83,10 +83,11 @@ import {
 } from "./integration-settings-sections.ts";
 import { INTEGRATION_SETTINGS_STYLES } from "./integration-settings-styles.ts";
 import {
+  parseWorkspaceRoomSubpage,
   renderSettingsWorkspace,
   resolveWorkspaceNode,
   type WorkspaceNodeId,
-  type WorkspaceRoomTab,
+  type WorkspaceRoomSubpage,
 } from "./integration-settings-workspace.ts";
 
 let _instanceCounter = 0;
@@ -156,7 +157,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     _actionError: { state: true },
     _reloadRecommended: { state: true },
     _activeNode: { state: true },
-    _roomTab: { state: true },
+    _roomSubpage: { state: true },
     _devicesExpanded: { state: true },
   };
 
@@ -173,7 +174,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
   declare private _actionError: string | null;
   declare private _reloadRecommended: boolean;
   declare private _activeNode: WorkspaceNodeId;
-  declare private _roomTab: WorkspaceRoomTab;
+  declare private _roomSubpage: WorkspaceRoomSubpage;
   declare private _devicesExpanded: boolean;
 
   constructor() {
@@ -194,7 +195,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     this._actionError = null;
     this._reloadRecommended = false;
     this._activeNode = "dashboard";
-    this._roomTab = "settings";
+    this._roomSubpage = "keypad";
     this._devicesExpanded = true;
   }
 
@@ -244,7 +245,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     const savedBranch = loadDisclosureOpen(_WS_DEVICES_BRANCH_KEY, this);
     this._devicesExpanded = savedBranch !== false;
     const savedTab = _readStorageString(_WS_ROOM_TAB_STORAGE_KEY, this);
-    this._roomTab = savedTab === "schedule" ? "schedule" : "settings";
+    this._roomSubpage = parseWorkspaceRoomSubpage(savedTab);
     const savedNav = _readStorageString(_WS_NAV_STORAGE_KEY, this);
     if (savedNav) {
       this._activeNode = savedNav as WorkspaceNodeId;
@@ -381,9 +382,9 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     _writeStorageString(_WS_NAV_STORAGE_KEY, node, this);
   }
 
-  private _selectRoomTab(tab: WorkspaceRoomTab): void {
-    this._roomTab = tab;
-    _writeStorageString(_WS_ROOM_TAB_STORAGE_KEY, tab, this);
+  private _selectRoomSubpage(page: WorkspaceRoomSubpage): void {
+    this._roomSubpage = page;
+    _writeStorageString(_WS_ROOM_TAB_STORAGE_KEY, page, this);
   }
 
   private _toggleDevicesBranch(): void {
@@ -549,7 +550,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
         roomNavigationEnabled: this._config.room_navigation_enabled === true,
         hubPayload: this._hubWidget.data?.found ? this._hubWidget.data : null,
         activeNode: resolveWorkspaceNode(this._activeNode, resolvedRooms),
-        roomTab: this._roomTab,
+        roomSubpage: this._roomSubpage,
         devicesExpanded: this._devicesExpanded,
         dirtySections,
         dirtyCount,
@@ -557,7 +558,7 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
         widgetError: this._widget.error,
         actionError: this._actionError,
         onSelectNode: (node) => this._selectWorkspaceNode(node),
-        onSelectRoomTab: (tab) => this._selectRoomTab(tab),
+        onSelectRoomSubpage: (page) => this._selectRoomSubpage(page),
         onToggleDevicesBranch: () => this._toggleDevicesBranch(),
         onRetryWidget: () => {
           void this._widget.refresh();
