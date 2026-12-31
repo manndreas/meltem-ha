@@ -23,7 +23,6 @@ from .const import (
     OPERATION_MODE_AUTOMATIC,
     OPERATION_MODE_CO2_CONTROL,
     OPERATION_MODE_HUMIDITY_CONTROL,
-    PRODUCT_ID_GATEWAY_BRDG,
     READ_FAILURE_THRESHOLD,
     READ_GROUP_ENTITY_KEYS,
     LevelWriteFallback,
@@ -85,6 +84,19 @@ class ScheduleSwitchPoint:
     supply_airflow: int | None = None
     extract_airflow: int | None = None
 
+    def to_dict(self) -> dict[str, int | str | None]:
+        """Serialize this switchpoint to a JSON-compatible dictionary."""
+
+        return {
+            "slot": self.slot,
+            "day_of_week": self.day_of_week,
+            "hour": self.hour,
+            "minute": self.minute,
+            "mode": self.mode,
+            "supply_airflow": self.supply_airflow,
+            "extract_airflow": self.extract_airflow,
+        }
+
 
 @dataclass(slots=True, frozen=True)
 class GatewayIdentityInfo:
@@ -95,12 +107,6 @@ class GatewayIdentityInfo:
     oem_number: int | None = None
     software_build_date: str | None = None
     product_name: str | None = None
-
-    @property
-    def is_meltem_gateway(self) -> bool:
-        """Return whether the reported product ID matches the Meltem M-WRG-GW bridge."""
-
-        return self.product_id == PRODUCT_ID_GATEWAY_BRDG
 
 
 @dataclass(slots=True, frozen=True)
@@ -707,8 +713,6 @@ class CoordinatorClient(Protocol):
     async def read_schedule_slot(
         self, room: RoomConfig, slot: int
     ) -> ScheduleSwitchPoint | None: ...
-
-    async def read_schedule(self, room: RoomConfig) -> list[ScheduleSwitchPoint]: ...
 
     async def add_schedule_point(self, room: RoomConfig, point: ScheduleSwitchPoint) -> None: ...
 

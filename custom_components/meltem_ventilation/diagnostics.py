@@ -32,7 +32,7 @@ from .models import (
     RoomState,
 )
 from .self_test import SelfTestRunner
-from .units import unit_subentries
+from .units import coordinator_stopping, unit_subentries
 from .ventilation_concept import CONF_SURFACE_TEMPERATURE_ENTITIES, VentilationConceptConfig
 from .write_confirmation import WriteConfirmations
 
@@ -686,15 +686,6 @@ def _snapshot_coordinator(
     }
 
 
-def _coordinator_stopping(coordinator: object) -> bool:
-    """Return whether ``coordinator`` is unloading or has stopped polling."""
-
-    return (
-        getattr(coordinator, "is_unloading", False) is True
-        or getattr(coordinator, "polling_stopped", False) is True
-    )
-
-
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant,
     entry: MeltemIntegrationConfigEntry,
@@ -710,7 +701,7 @@ async def async_get_config_entry_diagnostics(
     coordinator = runtime_data.coordinator
     coordinator_snapshot = _snapshot_coordinator(hass, coordinator, secrets)
 
-    if not _coordinator_stopping(coordinator):
+    if not coordinator_stopping(coordinator):
         try:
             async with asyncio.timeout(DIAGNOSTICS_PROBE_TIMEOUT_SECONDS):
                 coordinator_snapshot[

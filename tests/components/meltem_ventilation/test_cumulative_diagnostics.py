@@ -37,7 +37,7 @@ class _MonotonicClock:
 def monotonic_clock(monkeypatch: pytest.MonkeyPatch) -> _MonotonicClock:
     clock = _MonotonicClock()
     monkeypatch.setattr(
-        "custom_components.meltem_ventilation.cumulative_diagnostics.time",
+        "custom_components.meltem_ventilation.debounced_store.time",
         clock,
     )
     return clock

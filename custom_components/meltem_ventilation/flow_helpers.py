@@ -17,7 +17,7 @@ from collections.abc import (
 )
 from contextlib import AsyncExitStack, asynccontextmanager
 from types import MappingProxyType
-from typing import Any, Final, Protocol
+from typing import TYPE_CHECKING, Any, Final, Protocol
 
 import probatio as vol
 from homeassistant import data_entry_flow
@@ -86,6 +86,9 @@ from .modbus_helpers import (
 from .models import UnitProbeResult
 from .ventilation_concept import DIN_INSULATION_LEVELS
 
+if TYPE_CHECKING:
+    from .coordinator import MeltemDataUpdateCoordinator
+
 __all__ = [
     "CONFIRM_REMOVE_SCHEMA",
     "CONFIRM_REMOVE_SELECTOR",
@@ -127,6 +130,7 @@ __all__ = [
     "unit_detail_placeholders",
     "unit_details",
     "unit_detected_sensors",
+    "update_new_unit_issue",
 ]
 
 _LOGGER = logging.getLogger(__name__)
@@ -1047,3 +1051,18 @@ async def async_serial_port_options(hass: HomeAssistant) -> list[str]:
     """Discover local serial device paths off the event loop."""
 
     return await hass.async_add_executor_job(discover_serial_ports)
+
+
+def update_new_unit_issue(
+    coordinator: MeltemDataUpdateCoordinator,
+    reported: Sequence[int],
+    configured: Mapping[int, dict[str, Any]],
+) -> tuple[int, ...]:
+    """Update the coordinator's new-unit repair issue while tolerating test doubles."""
+
+    update_fn = getattr(coordinator, "update_new_unit_issue", None)
+    if callable(update_fn):
+        result = update_fn(reported, configured)
+        if isinstance(result, tuple):
+            return result
+    return coordinator.new_unit_issue.update(reported, configured)

@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from homeassistant.const import Platform
-from homeassistant.core import callback
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -45,6 +45,7 @@ __all__ = [
     "MeltemLocalDiagnosticEntity",
     "MeltemRoomDiagnosticEntity",
     "async_add_room_entities",
+    "async_require_admin_user",
     "gateway_device_info",
     "gateway_entity_platforms",
     "gateway_has_entity",
@@ -64,6 +65,22 @@ def async_add_room_entities(
     for room in coordinator.rooms:
         if entities := list(entities_of(room)):
             async_add_entities(entities, config_subentry_id=room.subentry_id)
+
+
+async def async_require_admin_user(
+    hass: HomeAssistant,
+    context: Context | None,
+    *,
+    entity_id: str | None = None,
+) -> None:
+    """Require an admin user for interactive calls while allowing automations/system calls."""
+
+    if context is None or context.user_id is None:
+        return
+    auth = getattr(hass, "auth", None)
+    user = await auth.async_get_user(context.user_id) if auth is not None else None
+    if user is None or getattr(user, "is_admin", False) is not True:
+        raise Unauthorized(context=context, entity_id=entity_id)
 
 
 def gateway_device_info(entry_id: str, gateway_mac: str | None = None) -> DeviceInfo:
@@ -271,13 +288,7 @@ class MeltemEntity(CoordinatorEntity[MeltemDataUpdateCoordinator]):
     async def _async_require_admin_if_user(self) -> None:
         """Require an admin user for interactive writes while allowing automations/system calls."""
 
-        context = self._context
-        if context is None or context.user_id is None:
-            return
-        auth = getattr(self.hass, "auth", None)
-        user = await auth.async_get_user(context.user_id) if auth is not None else None
-        if user is None or getattr(user, "is_admin", False) is not True:
-            raise Unauthorized(context=context, entity_id=self.entity_id)
+        await async_require_admin_user(self.hass, self._context, entity_id=self.entity_id)
 
 
 class MeltemRoomDiagnosticEntity(MeltemLocalDiagnosticEntity, MeltemEntity):

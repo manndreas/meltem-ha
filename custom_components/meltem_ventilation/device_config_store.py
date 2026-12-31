@@ -9,20 +9,24 @@ and schedule mutations persist immediately via :meth:`DeviceConfigStore.async_sa
 from __future__ import annotations
 
 import logging
-import re
-import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from types import MappingProxyType
-from typing import Any, Final
+from typing import Any, ClassVar, Final
 
-from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .coercion import ensure_utc, is_finite_number, is_strict_int, normalize_iso_utc
+from .coercion import (
+    is_finite_number,
+    is_strict_int,
+    normalize_datetime_utc,
+    normalize_iso_utc,
+    valid_room_key,
+)
 from .const import DOMAIN, SCHEDULE_MAX_SLOTS
+from .debounced_store import DebouncedJsonStore
 from .device_settings import DEVICE_SETTINGS_BY_KEY, DeviceSettingSpec
 from .diagnostics import SecretTarget, redact_error
 from .modbus_helpers import MeltemModbusError
@@ -30,7 +34,6 @@ from .models import DeviceSettingValue, RoomConfig, ScheduleSwitchPoint
 from .schedule import SCHEDULE_MODE_PROFILES, validate_schedule_point
 
 __all__ = [
-    "MAX_ROOM_KEY_LENGTH",
     "MAX_STORED_ROOMS",
     "SAVE_DELAY_SECONDS",
     "SAVE_INTERVAL_SECONDS",
@@ -47,9 +50,7 @@ STORAGE_KEY_PREFIX: Final = f"{DOMAIN}_device_config"
 SAVE_DELAY_SECONDS: Final = 5.0
 SAVE_INTERVAL_SECONDS: Final = 5.0
 MAX_STORED_ROOMS: Final = 256
-MAX_ROOM_KEY_LENGTH: Final = 64
 
-_CONTROL_CHAR_RE: Final = re.compile(r"[\x00-\x1f\x7f]")
 _EMPTY_TAGS: Final[Mapping[str, DeviceSettingValue]] = MappingProxyType({})
 _EMPTY_TIMESTAMPS: Final[Mapping[str, str]] = MappingProxyType({})
 # Profile that accepts all weekly schedule modes during profile-agnostic load validation.
@@ -85,39 +86,23 @@ def _make_room_config(
     )
 
 
-class DeviceConfigStore:
+class DeviceConfigStore(DebouncedJsonStore):
     """Persist per-room device setting tags and weekly schedules in HA storage."""
+
+    _STORAGE_VERSION: ClassVar[int] = STORAGE_VERSION
+    _STORAGE_KEY_PREFIX: ClassVar[str] = STORAGE_KEY_PREFIX
+    _SAVE_DELAY_SECONDS: ClassVar[float] = SAVE_DELAY_SECONDS
+    _SAVE_INTERVAL_SECONDS: ClassVar[float] = SAVE_INTERVAL_SECONDS
+    _STORE_LOG_LABEL: ClassVar[str] = "Meltem device configuration cache"
+    _STORE_LOGGER: ClassVar[logging.Logger] = _LOGGER
 
     def __init__(
         self,
         store: Store[dict[str, Any]] | None,
         stored: Mapping[str, Any] | None,
     ) -> None:
-        self._store = store
-        self._last_save_scheduled_at: float | None = None
-        self._save_pending = False
-        self._dirty = False
-        self._closed = False
+        super().__init__(store)
         self._rooms: dict[str, RoomDeviceConfig] = _load_rooms(stored)
-
-    @staticmethod
-    def _create_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
-        return Store(hass, STORAGE_VERSION, f"{STORAGE_KEY_PREFIX}_{entry_id}")
-
-    @classmethod
-    async def async_create(cls, hass: HomeAssistant, entry_id: str) -> DeviceConfigStore:
-        """Load persisted device configuration data, tolerating missing or corrupt storage."""
-
-        store = cls._create_store(hass, entry_id)
-        try:
-            stored = await store.async_load()
-        except Exception:
-            _LOGGER.exception("Could not load Meltem device configuration cache; starting fresh")
-            stored = None
-        if stored is not None and not isinstance(stored, Mapping):
-            _LOGGER.warning("Ignoring malformed Meltem device configuration cache")
-            stored = None
-        return cls(store, stored)
 
     @classmethod
     def in_memory(cls) -> DeviceConfigStore:
@@ -125,30 +110,10 @@ class DeviceConfigStore:
 
         return cls(None, None)
 
-    @classmethod
-    async def async_remove(cls, hass: HomeAssistant, entry_id: str) -> None:
-        """Remove persisted device configuration data when the config entry is deleted."""
-
-        await cls._create_store(hass, entry_id).async_remove()
-
     def close(self) -> None:
         """Stop accepting late updates or scheduling delayed saves after unload."""
 
         self._closed = True
-
-    async def async_flush(self) -> None:
-        """Persist pending device configuration changes immediately."""
-
-        if not self._dirty or self._store is None:
-            self._dirty = False
-            return
-        self._last_save_scheduled_at = time.monotonic()
-        data = self._stored_data()
-        try:
-            await self._store.async_save(data)
-        except BaseException:
-            self._dirty = True
-            raise
 
     async def async_save_now(self) -> None:
         """Flush any dirty or debounced changes immediately."""
@@ -213,11 +178,6 @@ class DeviceConfigStore:
 
         return self.room_config(room_key).tags
 
-    def room_tags_synced_at(self, room_key: str) -> Mapping[str, str]:
-        """Return a read-only view of per-tag UTC sync timestamps for one room."""
-
-        return self.room_config(room_key).tags_synced_at
-
     def room_schedule(self, room_key: str) -> list[ScheduleSwitchPoint]:
         """Return a detached list of cached weekly schedule switchpoints for one room."""
 
@@ -239,7 +199,7 @@ class DeviceConfigStore:
     ) -> str:
         """Cache one synced or written device setting value and its UTC timestamp."""
 
-        iso_ts = _normalize_datetime_utc(synced_at)
+        iso_ts = normalize_datetime_utc(synced_at, now_factory=dt_util.utcnow)
         if self._closed or key not in DEVICE_SETTINGS_BY_KEY:
             return iso_ts
         current = self._rooms.get(room_key, _EMPTY_ROOM_CONFIG)
@@ -294,7 +254,7 @@ class DeviceConfigStore:
     ) -> str:
         """Cache one room's full weekly schedule and its UTC sync timestamp."""
 
-        iso_ts = _normalize_datetime_utc(synced_at)
+        iso_ts = normalize_datetime_utc(synced_at, now_factory=dt_util.utcnow)
         if self._closed:
             return iso_ts
         current = self._rooms.get(room_key, _EMPTY_ROOM_CONFIG)
@@ -367,36 +327,14 @@ class DeviceConfigStore:
             }
         return summary
 
-    def _schedule_save(self) -> None:
-        if self._closed or self._store is None:
-            return
-        now = time.monotonic()
-        if (
-            self._save_pending
-            and self._last_save_scheduled_at is not None
-            and now - self._last_save_scheduled_at < SAVE_INTERVAL_SECONDS
-        ):
-            return
-        delay = SAVE_DELAY_SECONDS
-        if self._last_save_scheduled_at is not None:
-            delay = max(
-                SAVE_DELAY_SECONDS,
-                SAVE_INTERVAL_SECONDS - (now - self._last_save_scheduled_at),
-            )
-        self._last_save_scheduled_at = now + delay - SAVE_DELAY_SECONDS
-        self._save_pending = True
-        self._store.async_delay_save(self._stored_data, delay)
-
-    def _stored_data(self) -> dict[str, Any]:
-        self._save_pending = False
-        self._dirty = False
+    def _serialize_data(self) -> dict[str, Any]:
         return {
             "version": STORAGE_VERSION,
             "rooms": {
                 room_key: {
                     "tags": dict(cfg.tags),
                     "tags_synced_at": dict(cfg.tags_synced_at),
-                    "schedule": [_serialize_switchpoint(point) for point in cfg.schedule],
+                    "schedule": [point.to_dict() for point in cfg.schedule],
                     "schedule_synced_at": cfg.schedule_synced_at,
                 }
                 for room_key, cfg in self._rooms.items()
@@ -428,32 +366,6 @@ def _prune_room_for_profile(cfg: RoomDeviceConfig, profile: str) -> RoomDeviceCo
     ):
         return cfg
     return _make_room_config(kept_tags, kept_synced, kept_schedule, next_schedule_synced)
-
-
-def _normalize_datetime_utc(value: datetime | None) -> str:
-    return ensure_utc(value if value is not None else dt_util.utcnow()).isoformat()
-
-
-def _valid_room_key(value: object) -> str | None:
-    if (
-        isinstance(value, str)
-        and 0 < len(value) <= MAX_ROOM_KEY_LENGTH
-        and not _CONTROL_CHAR_RE.search(value)
-    ):
-        return value
-    return None
-
-
-def _serialize_switchpoint(point: ScheduleSwitchPoint) -> dict[str, object]:
-    return {
-        "slot": point.slot,
-        "day_of_week": point.day_of_week,
-        "hour": point.hour,
-        "minute": point.minute,
-        "mode": point.mode,
-        "supply_airflow": point.supply_airflow,
-        "extract_airflow": point.extract_airflow,
-    }
 
 
 def _validate_loaded_tag_value(
@@ -584,7 +496,7 @@ def _load_rooms(stored: Mapping[str, Any] | None) -> dict[str, RoomDeviceConfig]
         if len(rooms) >= MAX_STORED_ROOMS or inspected >= max_inspected:
             break
         inspected += 1
-        room_key = _valid_room_key(raw_key)
+        room_key = valid_room_key(raw_key)
         if room_key is None or not isinstance(raw_room, Mapping):
             corrupt_found = True
             continue

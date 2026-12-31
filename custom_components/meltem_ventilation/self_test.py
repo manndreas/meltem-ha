@@ -723,6 +723,116 @@ class SelfTestRunner:
 
         return await self._async_poll_step(room, step_key, target, step_start)
 
+    async def _async_fetch_step_sample(
+        self,
+        room: RoomConfig,
+        step_key: SelfTestStepKey,
+        target: int,
+        step_start: float,
+    ) -> RoomState | tuple[SelfTestStepResult, SelfTestAbortReason]:
+        """Poll fresh room state for one self-test tick or return an abort outcome."""
+
+        try:
+            refreshed = await self._coordinator.async_refresh_room_for_self_test(room.key)
+        except HomeAssistantError, MeltemModbusError:
+            return (
+                _make_step_result(
+                    step_key,
+                    target,
+                    None,
+                    None,
+                    self._elapsed(step_start),
+                    "aborted",
+                    "read_failed",
+                ),
+                "read_failed",
+            )
+
+        if refreshed is None or not self._coordinator.room_available(room.key):
+            return (
+                _make_step_result(
+                    step_key,
+                    target,
+                    None,
+                    None,
+                    self._elapsed(step_start),
+                    "aborted",
+                    "unit_unavailable",
+                ),
+                "unit_unavailable",
+            )
+
+        supply = refreshed.supply_air_flow
+        extract = refreshed.extract_air_flow
+
+        if refreshed.frost_protection_active is True:
+            return (
+                _make_step_result(
+                    step_key,
+                    target,
+                    supply,
+                    extract,
+                    self._elapsed(step_start),
+                    "aborted",
+                    "frost_protection_active",
+                ),
+                "frost_protection_active",
+            )
+
+        if refreshed.error_status is True or refreshed.device_fault is True:
+            return (
+                _make_step_result(
+                    step_key,
+                    target,
+                    supply,
+                    extract,
+                    self._elapsed(step_start),
+                    "aborted",
+                    "unit_fault_active",
+                ),
+                "unit_fault_active",
+            )
+
+        return refreshed
+
+    async def _async_retry_step_write(
+        self,
+        room: RoomConfig,
+        step_key: SelfTestStepKey,
+        target: int,
+        supply: int | None,
+        extract: int | None,
+        elapsed: float,
+        step_start: float,
+    ) -> tuple[SelfTestStepResult, SelfTestAbortReason] | None:
+        """Resend the airflow command once mid-step to recover from a lost RF frame."""
+
+        _LOGGER.debug(
+            "Meltem self-test step %s (%d m³/h) on %s still at %s/%s after %.1fs; resending target",
+            step_key,
+            target,
+            room.key,
+            supply,
+            extract,
+            elapsed,
+        )
+        try:
+            await self._coordinator.async_set_airflow(room.key, target, target)
+        except HomeAssistantError, MeltemModbusError:
+            return (
+                _make_step_result(
+                    step_key,
+                    target,
+                    supply,
+                    extract,
+                    self._elapsed(step_start),
+                    "fail",
+                    "write_failed",
+                ),
+                "write_failed",
+            )
+        return None
+
     async def _async_poll_step(
         self,
         room: RoomConfig,
@@ -732,67 +842,12 @@ class SelfTestRunner:
     ) -> tuple[SelfTestStepResult, SelfTestAbortReason | None]:
         write_retried = False
         while True:
-            try:
-                refreshed = await self._coordinator.async_refresh_room_for_self_test(room.key)
-            except HomeAssistantError, MeltemModbusError:
-                return (
-                    _make_step_result(
-                        step_key,
-                        target,
-                        None,
-                        None,
-                        self._elapsed(step_start),
-                        "aborted",
-                        "read_failed",
-                    ),
-                    "read_failed",
-                )
+            sample = await self._async_fetch_step_sample(room, step_key, target, step_start)
+            if not isinstance(sample, RoomState):
+                return sample
 
-            if refreshed is None or not self._coordinator.room_available(room.key):
-                return (
-                    _make_step_result(
-                        step_key,
-                        target,
-                        None,
-                        None,
-                        self._elapsed(step_start),
-                        "aborted",
-                        "unit_unavailable",
-                    ),
-                    "unit_unavailable",
-                )
-
-            supply = refreshed.supply_air_flow
-            extract = refreshed.extract_air_flow
-
-            if refreshed.frost_protection_active is True:
-                return (
-                    _make_step_result(
-                        step_key,
-                        target,
-                        supply,
-                        extract,
-                        self._elapsed(step_start),
-                        "aborted",
-                        "frost_protection_active",
-                    ),
-                    "frost_protection_active",
-                )
-
-            if refreshed.error_status is True or refreshed.device_fault is True:
-                return (
-                    _make_step_result(
-                        step_key,
-                        target,
-                        supply,
-                        extract,
-                        self._elapsed(step_start),
-                        "aborted",
-                        "unit_fault_active",
-                    ),
-                    "unit_fault_active",
-                )
-
+            supply = sample.supply_air_flow
+            extract = sample.extract_air_flow
             verdict, detail = _classify_measurement(supply, extract, target)
             if verdict == "pass":
                 return (
@@ -832,31 +887,11 @@ class SelfTestRunner:
                 # Recover from a single lost 868 MHz RF command frame without
                 # masking genuine motor/damper failures.
                 write_retried = True
-                _LOGGER.debug(
-                    "Meltem self-test step %s (%d m³/h) on %s still at %s/%s after %.1fs; "
-                    "resending target",
-                    step_key,
-                    target,
-                    room.key,
-                    supply,
-                    extract,
-                    elapsed,
+                retry_failure = await self._async_retry_step_write(
+                    room, step_key, target, supply, extract, elapsed, step_start
                 )
-                try:
-                    await self._coordinator.async_set_airflow(room.key, target, target)
-                except HomeAssistantError, MeltemModbusError:
-                    return (
-                        _make_step_result(
-                            step_key,
-                            target,
-                            supply,
-                            extract,
-                            self._elapsed(step_start),
-                            "fail",
-                            "write_failed",
-                        ),
-                        "write_failed",
-                    )
+                if retry_failure is not None:
+                    return retry_failure
 
             if await self._wait_or_cancel(min(self._poll_interval_seconds, remaining)):
                 return (

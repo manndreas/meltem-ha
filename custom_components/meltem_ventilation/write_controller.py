@@ -19,7 +19,6 @@ from .const import (
     CONTROL_LEVEL_RANGES,
     CONTROL_SETTING_REGISTERS,
     CONTROL_SETTING_SETTLE_SECONDS,
-    DEVICE_SETTING_WRITE_PREFIX,
     DIRECT_OPERATION_MODES,
     DOMAIN,
     EXTERNAL_INPUT_REGISTERS,
@@ -47,6 +46,7 @@ from .device_settings import (
     DEVICE_SETTINGS_BY_KEY,
     TEMPERATURE_PROGRAM_MAX_KEY,
     TEMPERATURE_PROGRAM_MIN_KEY,
+    device_setting_write_key,
     encode_device_setting_value,
     get_device_setting_by_key,
 )
@@ -752,7 +752,7 @@ class WriteController:
                 unit_name=self._unit_display_name(room),
             )
 
-        write_key = f"{DEVICE_SETTING_WRITE_PREFIX}{setting_key}"
+        write_key = device_setting_write_key(setting_key)
         async with self._gateway_lock:
             if sibling_key is not None:
                 cached_sibling = self._cached_device_setting_float(room_key, sibling_key)

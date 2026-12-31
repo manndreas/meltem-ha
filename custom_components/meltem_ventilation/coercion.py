@@ -3,23 +3,32 @@
 from __future__ import annotations
 
 import math
+import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import TypeIs
+from typing import Final, TypeIs
 
 __all__ = [
+    "CONTROL_CHAR_RE",
+    "MAX_ROOM_KEY_LENGTH",
     "coerce_non_negative_float",
     "coerce_optional_int",
     "ensure_utc",
     "is_finite_number",
     "is_strict_int",
+    "normalize_datetime_utc",
     "normalize_iso_utc",
     "opt_finite_round",
     "opt_int",
     "opt_int_or_none",
     "opt_str",
     "parse_iso_utc",
+    "valid_room_key",
 ]
+
+MAX_ROOM_KEY_LENGTH: Final = 64
+CONTROL_CHAR_RE: Final = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def is_strict_int(value: object) -> TypeIs[int]:
@@ -137,3 +146,25 @@ def normalize_iso_utc(value: object, *, require_tz: bool = True) -> str | None:
 
     parsed = parse_iso_utc(value, require_tz=require_tz)
     return parsed.isoformat() if parsed is not None else None
+
+
+def normalize_datetime_utc(
+    value: datetime | None,
+    *,
+    now_factory: Callable[[], datetime],
+) -> str:
+    """Return ``value`` (or ``now_factory()`` when ``None``) as a UTC ISO-8601 string."""
+
+    return ensure_utc(value if value is not None else now_factory()).isoformat()
+
+
+def valid_room_key(value: object) -> str | None:
+    """Return ``value`` if it is a safe non-empty room key without control chars, else ``None``."""
+
+    if (
+        isinstance(value, str)
+        and 0 < len(value) <= MAX_ROOM_KEY_LENGTH
+        and not CONTROL_CHAR_RE.search(value)
+    ):
+        return value
+    return None

@@ -62,6 +62,7 @@ from .flow_helpers import (
     stored_unit_probe,
     unit_detail,
     unit_details,
+    update_new_unit_issue,
 )
 from .frontend.panel import async_sync_sidebar_dashboard
 from .gateway_connection import gateway_connection_from_data
@@ -573,11 +574,7 @@ class MeltemVentilationOptionsFlow(config_entries.OptionsFlow):
             await async_probe_units(slaves, coordinator.async_probe_slave_details) if slaves else {}
         )
         real_slaves, real_probes = filter_real_units(slaves, probes)
-        update_issue = getattr(coordinator, "update_new_unit_issue", None)
-        if callable(update_issue):
-            update_issue(real_slaves, self._existing_rooms)
-        else:
-            coordinator.new_unit_issue.update(real_slaves, self._existing_rooms)
+        update_new_unit_issue(coordinator, real_slaves, self._existing_rooms)
         _LOGGER.info("Rescanned Meltem gateway on %s and found slaves: %s", endpoint, real_slaves)
         if not real_slaves:
             if self._existing_rooms:

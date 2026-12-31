@@ -603,9 +603,6 @@ class FakeCoordinatorClient:
         points = self.schedule_slots.get(room.key, [])
         return points[slot] if slot < len(points) else None
 
-    async def read_schedule(self, room: RoomConfig) -> list[ScheduleSwitchPoint]:
-        return list(self.schedule_slots.get(room.key, []))
-
     async def add_schedule_point(self, room: RoomConfig, point: ScheduleSwitchPoint) -> None:
         self._require_writes()
         self.schedule_add_calls.append((room.key, point))

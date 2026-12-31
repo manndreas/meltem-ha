@@ -48,9 +48,8 @@ def clock_fixture(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     fake_time = SimpleNamespace(monotonic=lambda: clock.now)
     for module in (
         "coordinator",
-        "cumulative_diagnostics",
+        "debounced_store",
         "device.transport",
-        "device_config_store",
         "frontend._widget_common",
         "frontend.widgets_maintenance",
         "gateway_reads",

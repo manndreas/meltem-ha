@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 import logging
-import time
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
-from typing import Any, Final, Literal
+from typing import Any, ClassVar, Final, Literal
 
-from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .coercion import is_strict_int, normalize_iso_utc
 from .const import DOMAIN
+from .debounced_store import DebouncedJsonStore
 from .device.transport import RequestOutcome
 
 __all__ = [
@@ -55,14 +54,19 @@ WRITE_ISSUE_CATEGORIES: Final[Mapping[str, WriteIssueCategory]] = MappingProxyTy
 )
 
 
-class CumulativeDiagnostics:
+class CumulativeDiagnostics(DebouncedJsonStore):
     """Track diagnostics for one config entry and persist them in HA storage."""
 
+    _STORAGE_VERSION: ClassVar[int] = STORAGE_VERSION
+    _STORAGE_KEY_PREFIX: ClassVar[str] = STORAGE_KEY_PREFIX
+    _SAVE_DELAY_SECONDS: ClassVar[float] = SAVE_DELAY_SECONDS
+    _SAVE_INTERVAL_SECONDS: ClassVar[float] = SAVE_INTERVAL_SECONDS
+    _STORE_LOG_LABEL: ClassVar[str] = "cumulative Meltem diagnostics"
+    _STORE_LOGGER: ClassVar[logging.Logger] = _LOGGER
+    _FLUSH_ONLY_IF_DIRTY: ClassVar[bool] = False
+
     def __init__(self, store: Store[dict[str, Any]], stored: Mapping[str, Any] | None) -> None:
-        self._store = store
-        self._last_save_scheduled_at: float | None = None
-        self._save_pending = False
-        self._closed = False
+        super().__init__(store)
         self._reset_listeners: dict[object, Callable[[], None]] = {}
         data = stored if isinstance(stored, Mapping) else {}
         self._period_started_at = self._valid_timestamp(data.get("period_started_at"))
@@ -86,31 +90,6 @@ class CumulativeDiagnostics:
         self._write_issues: WriteIssueCounters = _load_mapping(
             data.get("write_issues"), _load_counter_groups
         )
-
-    @staticmethod
-    def _create_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
-        return Store(hass, STORAGE_VERSION, f"{STORAGE_KEY_PREFIX}_{entry_id}")
-
-    @classmethod
-    async def async_create(cls, hass: HomeAssistant, entry_id: str) -> CumulativeDiagnostics:
-        """Load persisted counters, tolerating missing or malformed stored data."""
-
-        store = cls._create_store(hass, entry_id)
-        try:
-            stored = await store.async_load()
-        except Exception:
-            _LOGGER.exception("Could not load cumulative Meltem diagnostics; starting a new period")
-            stored = None
-        if stored is not None and not isinstance(stored, Mapping):
-            _LOGGER.warning("Ignoring malformed cumulative Meltem diagnostics")
-            stored = None
-        return cls(store, stored)
-
-    @classmethod
-    async def async_remove(cls, hass: HomeAssistant, entry_id: str) -> None:
-        """Remove the persisted counters when their config entry is deleted."""
-
-        await cls._create_store(hass, entry_id).async_remove()
 
     @property
     def period_started_at(self) -> str:
@@ -284,34 +263,7 @@ class CumulativeDiagnostics:
             except Exception:
                 _LOGGER.exception("Failed to notify cumulative diagnostics reset listener")
 
-    async def async_flush(self) -> None:
-        """Persist the latest snapshot immediately."""
-
-        self._last_save_scheduled_at = time.monotonic()
-        await self._store.async_save(self._stored_data())
-
-    def _schedule_save(self) -> None:
-        if self._closed:
-            return
-        now = time.monotonic()
-        if (
-            self._save_pending
-            and self._last_save_scheduled_at is not None
-            and now - self._last_save_scheduled_at < SAVE_INTERVAL_SECONDS
-        ):
-            return
-        delay = SAVE_DELAY_SECONDS
-        if self._last_save_scheduled_at is not None:
-            delay = max(
-                SAVE_DELAY_SECONDS,
-                SAVE_INTERVAL_SECONDS - (now - self._last_save_scheduled_at),
-            )
-        self._last_save_scheduled_at = now + delay - SAVE_DELAY_SECONDS
-        self._save_pending = True
-        self._store.async_delay_save(self._stored_data, delay)
-
-    def _stored_data(self) -> dict[str, Any]:
-        self._save_pending = False
+    def _serialize_data(self) -> dict[str, Any]:
         return {
             "period_started_at": self._period_started_at,
             "transport": {

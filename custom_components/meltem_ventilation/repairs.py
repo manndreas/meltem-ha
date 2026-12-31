@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 import probatio as vol
@@ -24,6 +23,7 @@ from .flow_helpers import (
     schedule_reload_if_unmanaged,
     selected_profiles_by_slave,
     stored_unit_probe,
+    update_new_unit_issue,
 )
 from .missing_sensors import (
     LEGACY_MISSING_SENSOR_ISSUE_PREFIX,
@@ -133,19 +133,6 @@ def _resolve_missing_sensor_target(
                 return candidate, subentry
         return None
     return None
-
-
-def _update_new_unit_issue(
-    coordinator: MeltemDataUpdateCoordinator,
-    reported: list[int],
-    configured: Mapping[int, dict[str, Any]],
-) -> tuple[int, ...]:
-    update_fn = getattr(coordinator, "update_new_unit_issue", None)
-    if callable(update_fn):
-        result = update_fn(reported, configured)
-        if isinstance(result, tuple):
-            return result
-    return coordinator.new_unit_issue.update(reported, configured)
 
 
 def _resolve_new_units_entry(
@@ -303,7 +290,7 @@ class NewUnitsRepairFlow(RepairsFlow):
             return resolved
         entry, coordinator = resolved
 
-        unconfigured = list(_update_new_unit_issue(coordinator, slaves, unit_rooms(entry)))
+        unconfigured = list(update_new_unit_issue(coordinator, slaves, unit_rooms(entry)))
         if not unconfigured:
             return _abort_and_delete_issue(self, "no_new_units")
 
@@ -320,7 +307,7 @@ class NewUnitsRepairFlow(RepairsFlow):
         non_ghost_reported = [
             slave for slave in slaves if slave in existing_rooms or slave in real_unconfigured
         ]
-        self._slaves = list(_update_new_unit_issue(coordinator, non_ghost_reported, existing_rooms))
+        self._slaves = list(update_new_unit_issue(coordinator, non_ghost_reported, existing_rooms))
         if not self._slaves:
             return _abort_and_delete_issue(self, "no_new_units")
 

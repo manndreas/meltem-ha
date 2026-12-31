@@ -56,7 +56,6 @@ from .modbus_device_config import (
     async_edit_schedule_point,
     async_read_device_setting,
     async_read_diagnostic_tag,
-    async_read_schedule,
     async_read_schedule_slot,
     async_write_device_setting,
 )
@@ -1055,14 +1054,6 @@ class MeltemModbusClient:
         self._ensure_open()
         return await async_read_schedule_slot(
             self._room_device(room), self._policy, self._unit(room.slave), room, slot
-        )
-
-    async def read_schedule(self, room: RoomConfig) -> list[ScheduleSwitchPoint]:
-        """Read all compacted weekly schedule switchpoints, stopping at the first empty slot."""
-
-        self._ensure_open()
-        return await async_read_schedule(
-            self._room_device(room), self._policy, self._unit(room.slave), room
         )
 
     async def add_schedule_point(self, room: RoomConfig, point: ScheduleSwitchPoint) -> None:

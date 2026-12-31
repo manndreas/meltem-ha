@@ -150,6 +150,143 @@ async def _async_refresh_gateway_clock_if_due(
     return True
 
 
+async def _async_run_fairness_preemption_tick(
+    coordinator: MeltemDataUpdateCoordinator,
+    now: float,
+) -> dict[str, RoomState]:
+    """Run one background device-config or optional-read step under fairness preemption."""
+
+    optional = await coordinator._async_read_optional_gateway_values_due()
+    if optional == EMPTY_OPTIONAL_READ_RESULT:
+        updated_room = await coordinator._device_config.async_run_background_step(now)
+        coordinator._schedule_next_tick()
+        coordinator._limit_next_update_to((updated_room,) if updated_room is not None else ())
+        return coordinator.safe_data
+    coordinator._schedule_next_tick()
+    coordinator._pending_gateway_diagnostics_push = optional.gateway_updated
+    coordinator._limit_next_update_to(optional.room_keys)
+    return coordinator.safe_data
+
+
+async def _async_run_idle_tick(
+    coordinator: MeltemDataUpdateCoordinator,
+    now: float,
+    *,
+    is_binding: bool,
+) -> dict[str, RoomState]:
+    """Handle a scheduler tick when no room poll job is currently due."""
+
+    liveness_gateway_updated = await _async_poll_empty_gateway_liveness(
+        coordinator, now, is_binding=is_binding
+    )
+    optional = (
+        EMPTY_OPTIONAL_READ_RESULT
+        if coordinator._scheduler.backoff_seconds is not None
+        else await coordinator._async_read_optional_gateway_values_due()
+    )
+    clock_gateway_updated = (
+        False
+        if coordinator._startup_states
+        else await _async_refresh_gateway_clock_if_due(coordinator, now, is_binding=is_binding)
+    )
+    device_config_room: str | None = None
+    if (
+        optional == EMPTY_OPTIONAL_READ_RESULT
+        and coordinator._device_config.can_run_background_step(now)
+    ):
+        device_config_room = await coordinator._device_config.async_run_background_step(now)
+    coordinator._schedule_next_tick()
+    if coordinator._startup_states:
+        coordinator._fail_startup_update(coordinator._last_job_error, preserve_delay=True)
+    coordinator._pending_gateway_diagnostics_push = (
+        optional.gateway_updated or liveness_gateway_updated or clock_gateway_updated
+    )
+    updated_rooms = (
+        optional.room_keys | {device_config_room}
+        if device_config_room is not None
+        else optional.room_keys
+    )
+    coordinator._limit_next_update_to(updated_rooms)
+    return coordinator.safe_data
+
+
+async def _async_run_poll_job_tick(
+    coordinator: MeltemDataUpdateCoordinator,
+    job: PollJob,
+    now: float,
+    *,
+    startup: bool,
+    is_binding: bool,
+) -> dict[str, RoomState]:
+    """Execute one scheduled room poll job and update scheduler, health, and readbacks."""
+
+    # Move the job forward before running it so a failing read
+    # cannot get stuck at the front of the queue forever.
+    if startup:
+        coordinator._device_config.note_startup_active()
+    else:
+        coordinator._device_config.note_regular_job_run(now)
+    was_silent = coordinator._room_silent(job.room_key)
+    previous_read_started = coordinator._scheduler.start_job(job, now, room_silent=was_silent)
+    coordinator._last_job_error = None
+    coordinator._last_job_error_room_key = None
+    job_result = await coordinator._async_execute_job(
+        coordinator.safe_data or coordinator._startup_states, job
+    )
+    if not job_result.attempted:
+        coordinator._scheduler.last_read_started = previous_read_started
+    updated_data = job_result.states
+    room = coordinator._rooms_by_key[job.room_key]
+    coordinator._scheduler.finish_job(
+        job,
+        attempted=job_result.attempted,
+        quarantined=(not job_result.attempted and coordinator.client.read_quarantined(room.slave)),
+        startup=startup,
+        never_read=job.never_read(
+            room,
+            updated_data,
+            disabled_entities=coordinator._disabled_optional_entities(room.key),
+        ),
+        was_silent=was_silent,
+        room_silent=coordinator._room_silent(job.room_key, state=updated_data.get(job.room_key)),
+    )
+
+    # _async_execute_job swallows transport errors to keep cached
+    # state, so success comes from the recorded job outcome.
+    if job_result.link_failure:
+        coordinator._on_transport_failure()
+    elif job_result.attempted:
+        coordinator._on_transport_success()
+
+    optional = (
+        EMPTY_OPTIONAL_READ_RESULT
+        if job_result.link_failure or coordinator._scheduler.backoff_seconds is not None
+        else await coordinator._async_read_optional_gateway_values_due()
+    )
+
+    if not any(state.has_data for state in updated_data.values()):
+        coordinator._startup_states = updated_data
+        cause = job_result.error or MeltemModbusError(
+            f"No state values received from room {job.room_key} for job {job.key} during startup"
+        )
+        coordinator._fail_startup_update(cause)
+
+    coordinator._startup_states = {}
+    clock_gateway_updated = (
+        False
+        if job_result.link_failure
+        else await _async_refresh_gateway_clock_if_due(coordinator, now, is_binding=is_binding)
+    )
+    # The coordinator notifies the listeners once the new data is set.
+    coordinator._confirm_pending_writes(updated_data, notify=False)
+    coordinator._schedule_next_tick()
+    coordinator._pending_gateway_diagnostics_push = (
+        optional.gateway_updated or clock_gateway_updated
+    )
+    coordinator._limit_next_update_to({job.room_key, *optional.room_keys})
+    return updated_data
+
+
 async def async_update_data(coordinator: MeltemDataUpdateCoordinator) -> dict[str, RoomState]:
     """Run one serialized scheduler tick under the shared gateway lock."""
     from . import time
@@ -171,125 +308,12 @@ async def async_update_data(coordinator: MeltemDataUpdateCoordinator) -> dict[st
                 now, tick_seconds=coordinator._scheduler.tick_seconds
             )
         ):
-            optional = await coordinator._async_read_optional_gateway_values_due()
-            if optional == EMPTY_OPTIONAL_READ_RESULT:
-                updated_room = await coordinator._device_config.async_run_background_step(now)
-                coordinator._schedule_next_tick()
-                coordinator._limit_next_update_to(
-                    (updated_room,) if updated_room is not None else ()
-                )
-                return coordinator.safe_data
-            coordinator._schedule_next_tick()
-            coordinator._pending_gateway_diagnostics_push = optional.gateway_updated
-            coordinator._limit_next_update_to(optional.room_keys)
-            return coordinator.safe_data
-
+            return await _async_run_fairness_preemption_tick(coordinator, now)
         if job is None:
-            liveness_gateway_updated = await _async_poll_empty_gateway_liveness(
-                coordinator, now, is_binding=is_binding
-            )
-            optional = (
-                EMPTY_OPTIONAL_READ_RESULT
-                if coordinator._scheduler.backoff_seconds is not None
-                else await coordinator._async_read_optional_gateway_values_due()
-            )
-            clock_gateway_updated = (
-                False
-                if coordinator._startup_states
-                else await _async_refresh_gateway_clock_if_due(
-                    coordinator, now, is_binding=is_binding
-                )
-            )
-            device_config_room: str | None = None
-            if (
-                optional == EMPTY_OPTIONAL_READ_RESULT
-                and coordinator._device_config.can_run_background_step(now)
-            ):
-                device_config_room = await coordinator._device_config.async_run_background_step(now)
-            coordinator._schedule_next_tick()
-            if coordinator._startup_states:
-                coordinator._fail_startup_update(coordinator._last_job_error, preserve_delay=True)
-            coordinator._pending_gateway_diagnostics_push = (
-                optional.gateway_updated or liveness_gateway_updated or clock_gateway_updated
-            )
-            updated_rooms = (
-                optional.room_keys | {device_config_room}
-                if device_config_room is not None
-                else optional.room_keys
-            )
-            coordinator._limit_next_update_to(updated_rooms)
-            return coordinator.safe_data
-
-        # Move the job forward before running it so a failing read
-        # cannot get stuck at the front of the queue forever.
-        if startup:
-            coordinator._device_config.note_startup_active()
-        else:
-            coordinator._device_config.note_regular_job_run(now)
-        was_silent = coordinator._room_silent(job.room_key)
-        previous_read_started = coordinator._scheduler.start_job(job, now, room_silent=was_silent)
-        coordinator._last_job_error = None
-        coordinator._last_job_error_room_key = None
-        job_result = await coordinator._async_execute_job(
-            coordinator.safe_data or coordinator._startup_states, job
+            return await _async_run_idle_tick(coordinator, now, is_binding=is_binding)
+        return await _async_run_poll_job_tick(
+            coordinator, job, now, startup=startup, is_binding=is_binding
         )
-        if not job_result.attempted:
-            coordinator._scheduler.last_read_started = previous_read_started
-        updated_data = job_result.states
-        room = coordinator._rooms_by_key[job.room_key]
-        coordinator._scheduler.finish_job(
-            job,
-            attempted=job_result.attempted,
-            quarantined=(
-                not job_result.attempted and coordinator.client.read_quarantined(room.slave)
-            ),
-            startup=startup,
-            never_read=job.never_read(
-                room,
-                updated_data,
-                disabled_entities=coordinator._disabled_optional_entities(room.key),
-            ),
-            was_silent=was_silent,
-            room_silent=coordinator._room_silent(
-                job.room_key, state=updated_data.get(job.room_key)
-            ),
-        )
-
-        # _async_execute_job swallows transport errors to keep cached
-        # state, so success comes from the recorded job outcome.
-        if job_result.link_failure:
-            coordinator._on_transport_failure()
-        elif job_result.attempted:
-            coordinator._on_transport_success()
-
-        optional = (
-            EMPTY_OPTIONAL_READ_RESULT
-            if job_result.link_failure or coordinator._scheduler.backoff_seconds is not None
-            else await coordinator._async_read_optional_gateway_values_due()
-        )
-
-        if not any(state.has_data for state in updated_data.values()):
-            coordinator._startup_states = updated_data
-            cause = job_result.error or MeltemModbusError(
-                f"No state values received from room {job.room_key} "
-                f"for job {job.key} during startup"
-            )
-            coordinator._fail_startup_update(cause)
-
-        coordinator._startup_states = {}
-        clock_gateway_updated = (
-            False
-            if job_result.link_failure
-            else await _async_refresh_gateway_clock_if_due(coordinator, now, is_binding=is_binding)
-        )
-        # The coordinator notifies the listeners once the new data is set.
-        coordinator._confirm_pending_writes(updated_data, notify=False)
-        coordinator._schedule_next_tick()
-        coordinator._pending_gateway_diagnostics_push = (
-            optional.gateway_updated or clock_gateway_updated
-        )
-        coordinator._limit_next_update_to({job.room_key, *optional.room_keys})
-        return updated_data
 
 
 def schedule_next_tick(coordinator: MeltemDataUpdateCoordinator) -> None:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
@@ -18,7 +17,7 @@ from homeassistant.core import (
     SupportsResponse,
     callback,
 )
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -31,11 +30,12 @@ from homeassistant.helpers.typing import VolDictType
 from homeassistant.util.json import JsonValueType
 from homeassistant.util.yaml import dump as dump_yaml
 
-from .coercion import is_finite_number, is_strict_int, opt_str
+from .coercion import CONTROL_CHAR_RE, is_finite_number, is_strict_int, opt_str
 from .const import DOMAIN, SCHEDULE_MAX_SLOTS, profile_max_airflow
 from .coordinator import MeltemDataUpdateCoordinator
 from .device_settings import DeviceSettingGroup, device_settings_for_profile
 from .diagnostics import connection_secrets, redact_error
+from .entity import async_require_admin_user
 from .frontend.const import (
     CLIMATE_VIEW_PATH,
     CROSS_VENTILATION_VIEW_PATH,
@@ -158,7 +158,6 @@ _EXPORT_VIEWS: Final = (
 )
 _MAX_CROSS_VENTILATION_DEVICES: Final = 128
 _MAX_IDENTIFIER_LENGTH: Final = 256
-_CONTROL_CHAR_RE: Final = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def _bounded_text(max_length: int) -> Callable[[Any], str]:
@@ -166,7 +165,7 @@ def _bounded_text(max_length: int) -> Callable[[Any], str]:
         text = cv.string(value)
         if len(text) > max_length:
             raise vol.Invalid(f"Value exceeds maximum length of {max_length} characters")
-        if _CONTROL_CHAR_RE.search(text):
+        if CONTROL_CHAR_RE.search(text):
             raise vol.Invalid("Value must not contain control characters")
         return text
 
@@ -657,12 +656,7 @@ async def _async_handle_set_cross_ventilation(hass: HomeAssistant, call: Service
 async def _async_require_admin_user(hass: HomeAssistant, context: Context) -> None:
     """Require an admin user when an authenticated user invokes an admin-only service."""
 
-    if context.user_id is None:
-        return
-    auth = getattr(hass, "auth", None)
-    user = await auth.async_get_user(context.user_id) if auth is not None else None
-    if user is None or getattr(user, "is_admin", False) is not True:
-        raise Unauthorized(context=context)
+    await async_require_admin_user(hass, context)
 
 
 async def _async_handle_export_dashboard_config(
@@ -831,15 +825,7 @@ def _resolve_unit_list(
 
 
 def _serialize_schedule_point(point: ScheduleSwitchPoint) -> dict[str, JsonValueType]:
-    return {
-        "slot": point.slot,
-        "day_of_week": point.day_of_week,
-        "hour": point.hour,
-        "minute": point.minute,
-        "mode": point.mode,
-        "supply_airflow": point.supply_airflow,
-        "extract_airflow": point.extract_airflow,
-    }
+    return {**point.to_dict()}
 
 
 def _parse_expected_timestamp(data: Mapping[str, Any]) -> tuple[int, int, int] | None:

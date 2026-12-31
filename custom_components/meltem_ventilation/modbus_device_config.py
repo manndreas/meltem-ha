@@ -64,7 +64,6 @@ __all__ = [
     "async_edit_schedule_point",
     "async_read_device_setting",
     "async_read_diagnostic_tag",
-    "async_read_schedule",
     "async_read_schedule_slot",
     "async_write_device_setting",
 ]
@@ -489,23 +488,6 @@ async def async_read_schedule_slot(
     if is_empty_schedule_payload(registers):
         return None
     return decode_schedule_registers(registers)
-
-
-async def async_read_schedule(
-    device: MeltemRoomDevice,
-    policy: TransportPolicy,
-    unit: ModbusUnit,
-    room: RoomConfig,
-) -> list[ScheduleSwitchPoint]:
-    """Read all densely compacted schedule switchpoints, stopping at the first empty slot."""
-
-    points: list[ScheduleSwitchPoint] = []
-    for slot in range(SCHEDULE_MAX_SLOTS):
-        point = await async_read_schedule_slot(device, policy, unit, room, slot)
-        if point is None:
-            break
-        points.append(point)
-    return points
 
 
 async def async_add_schedule_point(

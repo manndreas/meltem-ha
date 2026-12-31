@@ -13,10 +13,7 @@ from types import MappingProxyType
 from typing import Final, Literal
 
 __all__ = [
-    "FILTER_CHANGE_INTERVAL_DIN_DAYS",
-    "FILTER_CHANGE_MAX_DAYS",
     "MELTEM_SHOP_BASE_URL",
-    "REFERENCE_FILTERS_BY_ARTICLE",
     "SERIES_MAINTENANCE_GUIDES",
     "SERIES_ORDER",
     "FilterEndDiscColor",
@@ -25,11 +22,7 @@ __all__ = [
     "ReferenceFilterSpec",
     "SeriesMaintenanceGuide",
     "UnitSeries",
-    "filter_by_article_number",
     "filter_shop_search_url",
-    "filters_for_profile",
-    "filters_for_series",
-    "maintenance_guide_for_series",
     "maintenance_guides_for_profiles",
     "unit_series_for_profile",
 ]
@@ -45,11 +38,6 @@ type FilterNoteKey = Literal[
     "s_outdoor_allergy",
     "s_outdoor_carbon",
 ]
-
-# DIN 1946-6 recommends changing filters every six months; hygiene guidance
-# requires replacing both filters after one year at the latest.
-FILTER_CHANGE_INTERVAL_DIN_DAYS: Final = 182
-FILTER_CHANGE_MAX_DAYS: Final = 365
 
 MELTEM_SHOP_BASE_URL: Final = "https://shop.meltem.com"
 _M_WRG_II_SHOP_URL: Final = f"{MELTEM_SHOP_BASE_URL}/m-wrg-ii-ersatzfilter"
@@ -183,37 +171,11 @@ SERIES_MAINTENANCE_GUIDES: Final[Mapping[UnitSeries, SeriesMaintenanceGuide]] = 
     }
 )
 
-REFERENCE_FILTERS_BY_ARTICLE: Final[Mapping[str, ReferenceFilterSpec]] = MappingProxyType(
-    {
-        spec.article_number: spec
-        for guide in SERIES_MAINTENANCE_GUIDES.values()
-        for spec in guide.filters
-    }
-)
-
 
 def unit_series_for_profile(profile: str) -> UnitSeries:
     """Return the Meltem unit series corresponding to a model profile key."""
 
     return "m_wrg_s" if profile.startswith("s_") else "m_wrg_ii"
-
-
-def filters_for_series(series: UnitSeries) -> tuple[ReferenceFilterSpec, ...]:
-    """Return the permitted filter cartridges for one Meltem unit series."""
-
-    return SERIES_MAINTENANCE_GUIDES[series].filters
-
-
-def filters_for_profile(profile: str) -> tuple[ReferenceFilterSpec, ...]:
-    """Return the permitted filter cartridges for a unit model profile."""
-
-    return filters_for_series(unit_series_for_profile(profile))
-
-
-def maintenance_guide_for_series(series: UnitSeries) -> SeriesMaintenanceGuide:
-    """Return the curated maintenance guide for one Meltem unit series."""
-
-    return SERIES_MAINTENANCE_GUIDES[series]
 
 
 def maintenance_guides_for_profiles(
@@ -229,9 +191,3 @@ def maintenance_guides_for_profiles(
     return tuple(
         SERIES_MAINTENANCE_GUIDES[series] for series in SERIES_ORDER if series in present_series
     )
-
-
-def filter_by_article_number(article_number: str) -> ReferenceFilterSpec | None:
-    """Look up a permitted filter specification by Meltem article number."""
-
-    return REFERENCE_FILTERS_BY_ARTICLE.get(article_number)

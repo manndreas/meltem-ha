@@ -44,6 +44,7 @@ from .flow_helpers import (
     unit_detail_placeholders,
     unit_details,
     unit_detected_sensors,
+    update_new_unit_issue,
 )
 from .gateway_pairing import (
     PairingCodeError,
@@ -79,19 +80,6 @@ def _single_profile_schema(default: str) -> vol.Schema:
     """Build the profile selection form schema for one unit."""
 
     return vol.Schema({vol.Required(CONF_PROFILE, default=default): PROFILE_SELECTOR})
-
-
-def _update_new_unit_issue(
-    coordinator: MeltemDataUpdateCoordinator,
-    reported: list[int],
-    configured: Mapping[int, dict[str, Any]],
-) -> tuple[int, ...]:
-    update_fn = getattr(coordinator, "update_new_unit_issue", None)
-    if callable(update_fn):
-        result = update_fn(reported, configured)
-        if isinstance(result, tuple):
-            return result
-    return coordinator.new_unit_issue.update(reported, configured)
 
 
 class MeltemUnitSubentryFlow(ConfigSubentryFlow):
@@ -450,7 +438,7 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
         if (loaded := self._loaded_entry()) is None:
             return self.async_abort(reason="entry_not_loaded")
         entry, coordinator = loaded
-        unconfigured = list(_update_new_unit_issue(coordinator, slaves, unit_rooms(entry)))
+        unconfigured = list(update_new_unit_issue(coordinator, slaves, unit_rooms(entry)))
         if not unconfigured:
             return self.async_abort(reason="no_new_units")
         probed = await async_probe_units(unconfigured, coordinator.async_probe_slave_details)
@@ -464,7 +452,7 @@ class MeltemUnitSubentryFlow(ConfigSubentryFlow):
             slave for slave in slaves if slave in existing_rooms or slave in real_unconfigured
         ]
         self._slaves = list(
-            _update_new_unit_issue(active_coordinator, non_ghost_reported, existing_rooms)
+            update_new_unit_issue(active_coordinator, non_ghost_reported, existing_rooms)
         )
         if not self._slaves:
             return self.async_abort(reason="no_new_units")
