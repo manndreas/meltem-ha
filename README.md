@@ -168,7 +168,7 @@ Select the profile matching the unit series and sensor suffix (`-F`, `-FC`, or `
 
 ## Troubleshooting and Diagnostics
 
-Readings populate progressively after startup through the rate-limited scheduler. See [Polling, Read Health & Diagnostics](./docs/DIAGNOSTICS.md) for refresh intervals, read-group health, write confirmation outcomes, per-unit self-tests, the symptom troubleshooting table, and debug logging.
+Readings populate progressively after startup through the rate-limited scheduler, during which dashboard cards show a calm **Initializing…** state; if the gateway disconnects, cards display a single **Gateway offline** indicator rather than repeating per-room errors. See [Polling, Read Health & Diagnostics](./docs/DIAGNOSTICS.md) for refresh intervals, read-group health, write confirmation outcomes, per-unit self-tests, the symptom troubleshooting table, and debug logging.
 
 - **No units paired yet:** Empty gateways (`0` units) complete setup directly so you can pair units locally via **System → Gateway management & unit pairing → + Pair first unit** or **Add unit → Pair new ventilation unit**; if the gateway itself cannot be reached, verify power, a data-capable USB cable, or TCP bridge settings.
 - **Single unit unavailable:** Inspect the unit's read-group details in the **System** tab (or enable **Data health** on the unit's device page to inspect its attributes) and download diagnostics; see [Unit Availability Troubleshooting](./docs/DIAGNOSTICS.md#a-single-unit-is-unavailable).

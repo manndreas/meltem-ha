@@ -377,8 +377,10 @@ Structure cards consistently from highest to lowest urgency:
      `room_navigation_enabled: true` and falls back to `dispatchMoreInfo()` on
      standalone dashboards.
    - **End slot:** Compact mode/status chip (`V3 = b`: interactive Mode
-     dropdown chip on sensor-equipped rooms, plain display chip on base units)
-     and top-right circular power button on room cards.
+     dropdown chip on all profiles — offering Manual, Interval, and Night
+     ventilation on base units plus Humidity, CO₂, Auto, and Temperature
+     program on sensor-equipped rooms) and top-right circular power button on
+     room cards.
    - **Kept hairline header divider (`V8 = b`):** Separate `.mv-card-header`
      from the card body with `border-block-end: 1px solid var(--mv-divider)`.
 2. **Tier 1 — Active Alerts (`0px` when healthy):**

@@ -15,10 +15,10 @@ Home Assistant unloads the integration, stops any running per-unit self-test
 gateway, and removes its devices, entities, and repair notices. It also removes
 the built-in **Meltem** sidebar dashboard (`/meltem-ventilation`, if managed by
 this integration — foreign dashboards at that URL are never touched) and
-deletes the persisted `.storage` data owned by the config entry (both the
-cumulative communication counters and the per-unit filter maintenance history
-and check acknowledgements). You do not need to remove devices or entities
-individually.
+deletes the persisted `.storage` data owned by the config entry (cumulative
+communication counters, per-unit filter maintenance history and check
+acknowledgements, and cached persistent device settings and weekly schedules).
+You do not need to remove devices or entities individually.
 
 ## Remove a single unit
 
@@ -46,8 +46,8 @@ configuration directory, then restart Home Assistant.
 
 The integration registers its frontend assets dynamically without adding a
 Lovelace resource entry, so there is no separate dashboard resource to delete;
-restarting Home Assistant clears the integration's frontend assets, WebSocket
-commands, and service actions. Remove any remaining user-created items
+restarting Home Assistant clears the integration's frontend assets, dashboard
+endpoints, and service actions. Remove any remaining user-created items
 manually:
 
 - **Blueprints:** If you imported any Meltem automation blueprints (via My Home

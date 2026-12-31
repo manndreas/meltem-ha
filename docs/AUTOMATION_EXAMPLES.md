@@ -69,8 +69,10 @@ actions:
 mode: single
 ```
 
-The unit's intensive runtime configured in the Meltem app still applies, so it
-may end the override before the occupancy sensor has been clear for 10 minutes.
+The unit's configured intensive duration (editable locally under **Unit
+settings** → **Keypad & Intensive**, via `number.<unit>_intensive_duration`, or
+in the Meltem app) still applies, so it may end the override before the
+occupancy sensor has been clear for 10 minutes.
 
 ## Set quick mode on a schedule
 

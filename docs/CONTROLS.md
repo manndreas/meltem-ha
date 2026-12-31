@@ -197,7 +197,9 @@ entity becomes `unavailable` while all other settings continue working.
 
 **Intensive ventilation** is a separate switch because it is a temporary
 override that does not replace the active quick mode. It can be cancelled
-before the runtime configured in the Meltem app has elapsed; switching the unit
+before the configured intensive duration (editable locally under **Unit
+settings** → **Keypad & Intensive** or via `number.<unit>_intensive_duration`,
+as well as in the Meltem app) has elapsed; switching the unit
 off (`0/0`) or selecting a `Low`, `Medium` or `High` quick mode also ends an
 active intensive override. Other airflow and sensor-control commands leave a
 running override in place; once it has run out, the next such command also

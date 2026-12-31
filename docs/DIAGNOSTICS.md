@@ -65,7 +65,7 @@ sensors and control-threshold numbers become unavailable when their own read
 group is stale or has failed three times in a row. Temperatures and the
 air-quality sensors have separate read groups, so a unit that refuses its
 humidity readings still shows its temperatures. Likewise, if an individual
-temperature channel reports no reading (`NaN`) while at least one other
+temperature channel reports no valid reading while at least one other
 temperature sensor on the unit reports a valid value, only that missing sensor
 shows `unknown` and the remaining temperature readings stay available. Fans,
 mode selectors, and
@@ -238,7 +238,7 @@ previews and error messages; the diagnostics download also redacts
 `surface_temperature_entities` in `entry.options` so external room sensor
 entity IDs are never exported. Raw user pairing input strings, gateway MAC
 addresses, and gateway cloud credentials (permanently blocked from all Modbus
-reads and writes) are never exported in logs, WebSocket snapshots, or
+reads and writes) are never exported in logs, dashboard data, or
 diagnostics downloads. This does not change the saved configuration, device
 registry, or optional app setup code entity. Review any download before sharing
 it because other contextual data, such as unit names, may still be present.
@@ -331,9 +331,11 @@ Each selected unit is tested sequentially over the shared gateway link:
    `80 m³/h` (`low`, `medium`, and `high` steps — valid on both `M-WRG-S` and
    `M-WRG-II` and independent of customized app quick-mode presets). After an
    initial 5-second settle pause, the test polls airflow and status every
-   5 seconds for up to 30 seconds per step until both measured supply and
+   5 seconds for up to 45 seconds per step until both measured supply and
    extract airflows settle within tolerance (`±5 m³/h` = pass, `±12 m³/h` =
-   warning; larger deviations or missing readings fail).
+   warning; larger deviations or missing readings fail). If the unit has not
+   yet responded halfway through a step, the test automatically resends that
+   step's airflow command once to recover from a dropped radio frame.
 3. **Safety aborts & guaranteed restoration:** if frost protection, a unit
    fault, unavailability, or a read/write error occurs mid-test — or if you
    cancel the run — the test stops cooperatively between Modbus requests and
@@ -422,9 +424,10 @@ it is reachable. On an empty gateway with `0` configured units, a lightweight
 `20 s` liveness heartbeat (paused during active pairing) keeps **Modbus
 connection** steadily `on` while no room polls are scheduled. A valid
 Modbus error response also proves that the link answered. Behind a separate
-Modbus TCP/MBAP bridge, the bridge itself usually sends the error responses
-`0x0A` or `0x0B` when it cannot reach the gateway, so **Modbus connection** can
-stay on while all units are unavailable. Before the first response, this entity
+Modbus TCP/MBAP bridge, the bridge itself usually sends a gateway target or
+path error response when it cannot reach the gateway (see
+[hardware observations](dev/MELTEM.md) for raw Modbus exception details), so
+**Modbus connection** can stay on while all units are unavailable. Before the first response, this entity
 and **Last Modbus response** are unknown. Once a response has been received,
 **Modbus connection** turns off after more than 30 seconds without another
 response, with up to 10 seconds of local refresh delay.
@@ -576,9 +579,11 @@ same scheduled job succeeds, only the failed group is counted. **Write command
 issues** counts a command once if it fails to send, has a mismatching readback,
 or remains unconfirmed; later status changes for the same command do not count
 it again. Attributes identify affected rooms, groups, issue types, and command
-keys. A component skipped during its backoff (such as after `0x05` or a refused
-optional or mode block) keeps its previous read health and does not add another
-failed-group count until the next actual read attempt.
+keys. A data group skipped during its backoff (such as after a temporary unit-busy
+acknowledgement or a refused optional or mode group; see
+[hardware observations](dev/MELTEM.md) for raw Modbus exception details) keeps
+its previous read health and does not add another failed-group count until the
+next actual read attempt.
 
 Counters are stored per config entry and include `period_started_at`. They are
 saved periodically and flushed when the entry unloads or Home Assistant stops.
@@ -598,7 +603,7 @@ valid link response; it does not mean the physical gateway rebooted.
 | Gateway clock shows `No NTP`, `Timezone mismatch`, or `Clock drift` | Gateway lacks Ethernet/LAN NTP access (the gateway UTC clock is read-only over USB Modbus) or its timezone/DST settings do not match Home Assistant | Click **Sync timezone** under **System → Gateway management & unit pairing** (or call `meltem_ventilation.sync_gateway_time_settings`) for timezone/DST mismatches; for `No NTP` or `Clock drift` on air-gapped LANs, provide a local NTP server (e.g. via router DHCP Option 42). |
 | Entities populate gradually over 60–90 s after startup | Normal staggered polling under the shared request-rate cap (`4 req/s` default) protecting the 868.3 MHz radio bus | Wait for initial groups (airflow → status → temperatures → filter/settings) to complete; avoid raising `max_requests_per_second` if retries or timeouts appear. |
 | A single unit is unavailable / **Reachable** is `off` | Unit powered off, RF link dropout, or `>= 3` failed read jobs / `> 120 s` without a unit reply | Check unit power and radio range, inspect the unit's read-group details in the **System** tab (or enable **Data health** on the unit's device page to inspect its attributes), and check **Last read error per unit** in System Information; see [A single unit is unavailable](#a-single-unit-is-unavailable). |
-| **Modbus connection** stays `on` while all units are unavailable | Separate Modbus TCP (MBAP) bridge answers with gateway exceptions `0x0A` / `0x0B` while the gateway or RF bus is unreachable | Check the bridge-to-gateway serial link and set the bridge timeout to ~1 s; see [Modbus TCP through a separate bridge](#modbus-tcp-through-a-separate-bridge). |
+| **Modbus connection** stays `on` while all units are unavailable | Separate Modbus TCP (MBAP) bridge answers with gateway target or path error responses while the gateway or RF bus is unreachable | Check the bridge-to-gateway serial link and set the bridge timeout to ~1 s; see [Modbus TCP through a separate bridge](#modbus-tcp-through-a-separate-bridge). |
 | Setup reports port already in use or requests time out slowly | Another integration uses the same serial/TCP endpoint with different parameters or a longer timeout | Align link settings (`19200 8E1` for USB; `115200 8N1` for `rtuovertcp`) or isolate the port; see [Serial port shared with another integration](#serial-port-shared-with-another-integration). |
 | **Data health** is `on` or command shows `mismatch`, `unconfirmed`, or `unverifiable` | Read group stale (`>= 3` failures or past stale window), command readback did not match, or an intensive override / physical 230 V input took precedence | Expand the unit in `meltem-system-health-card` (or enable `binary_sensor.<unit>_data_health` on the unit device page to inspect its attributes) to see the exact failing group or write outcome; cancel intensive or wait for the next fresh mode read. |
 | Unit airflow does not follow target or measured flow diverges | Active physical 230 V external input, frost protection, intensive override, clogged filter, or fan/sensor fault | Run [Per-unit self-test](#per-unit-self-test) (`20 → 50 → 80 m³/h`) from the **System** tab or `meltem_ventilation.run_self_test` to verify measured flow tracking across all three steps. |
@@ -658,8 +663,9 @@ A separate MBAP-to-RTU bridge has its own response timeout for the gateway.
 Set it to about 1 second: longer than the 0.8 seconds the integration allows
 the gateway over USB, and well below the integration's 5-second network
 timeout, so that the bridge's error response arrives before the integration
-gives up on the request. Because the bridge itself sends these error
-responses (`0x0A` or `0x0B`), **Modbus connection** can stay on while units
+gives up on the request. Because the bridge itself sends these gateway target or path error
+responses (see [hardware observations](dev/MELTEM.md) for raw Modbus exception
+details), **Modbus connection** can stay on while units
 behind it are unavailable; see [Gateway diagnostics](#gateway-diagnostics).
 
 ## Recorder and database footprint

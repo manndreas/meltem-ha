@@ -58,7 +58,7 @@ and exploratory concepts.
 | **P4** | **#12** | Energy | Estimated electrical power per airflow level (datasheet or own measurements) | `M` | `Low` | ex `TODO-29`; clearly label as model; depends on `HW-16` |
 | **P4** | **#3** | Automation | External sensor coupling and demand control for base units | `L` | `High` | ex `TODO-9`; design plan in `plans/external-sensor-demand-control.md` |
 | **P4** | **#11** | Automation | Cooling and heat-retention automation ("Kühl-Automatik" / "Wärme-Automatik") | `L` | `High` | ex `TODO-28`; overlaps `#3`, `#10`; gateway write limits (`HW-16`) |
-| **P4** | **#14** | Automation | Own schedules and CO2/RH automations in the integration (independent of the app) | `L` | `High` | ex `TODO-34`; overlaps `#3`, `TD-07`; bridge vs. controller decision |
+| **P4** | **#14** | Automation | Built-in HA-side CO2/RH automations & schedules *(on-device weekly schedules shipped in `ADR-11`; overlaps `#3`)* | `L` | `High` | ex `TODO-34`; overlaps `#3`; bridge vs. controller decision |
 | **P4** | **#22** | Voice | Assist voice control for presets, intensive and cross-ventilation | `S`–`M` | `Low` | proposal 2026-12-28; built-in fan intents cover speed only |
 | **P4** | **#24** | Architecture | Support more than one gateway (drop `single_config_entry`) | `L` | `High` | proposal 2026-12-28; only for large installations; touches config flow, services, frontend panel |
 | **P4** | **#31** | Acoustics | Estimated sound level per airflow from datasheet values, shown at the custom-value slider and usable as a cap for quiet scenes (`#10`) | `S` | `Low` | datasheet range 11.6–48 dB(A) in `reference/models.md`; estimate only |
@@ -405,70 +405,30 @@ and exploratory concepts.
 
 ### 14. Own schedules and CO2/RH automations in the integration (independent of the app)
 
-- **Priority:** `P4` · **Effort:** `L` · **Risk:** `High` · **Status:** open, idea (user question 2026-12-27; nothing designed) *(formerly `TODO-34`)*
-- **Finding:**
-  - User question: does it make sense for the integration to offer **its own
-    schedules** and **CO2/RH automations**, independent of the Meltem app?
-  - Today the integration has no control logic of its own: it only writes what
-    the user or an external Home Assistant automation requests (`set_airflow`,
-    `set_cross_ventilation`, presets). It has no schedule feature (see
-    [TD-07](TECHNICAL_DEBT.md#td-07--learn-more-about-the-gateway-and-unit-settings-schedules-etc--reverse-engineering-status)
-    for the state of the device-side weekly schedule: registers known and
-    execution confirmed on one unit, but editing is not exposed).
-  - Related, already recorded: `#3` /
-    [plans/external-sensor-demand-control.md](plans/external-sensor-demand-control.md)
-    (CO2/RH/temperature-driven airflow for base units from external HA sensors,
-    absolute-humidity gating via `environment.py`), `#11` (cooling /
-    heat-retention automation), `#10` (cross-ventilation scenarios, no
-    duration/automatic return), `docs/AUTOMATION_EXAMPLES.md` (user-built
-    examples such as summer night cross-ventilation).
-  - Device side (`reference/models.md`): only `-F` / `-FC` variants have built-in
-    humidity / CO2 / automatic control; base `M-WRG-S` / `M-WRG-II` do not. The
-    data sheets list an adjustable time program only for some operating variants
-    (see the feature tables there). The sensor-control sub-modes are written
-    through `41120` and documented, but none of the test units was ever seen in
-    sensor control (`MELTEM.md`, "Status values without hardware evidence").
-  - Home Assistant itself already provides schedules (Schedule helper, time
-    triggers), automations, blueprints and PID/threshold helpers; the
-    integration's own contribution would be device knowledge (frost protection,
-    balance, unit capabilities) that a generic automation does not have.
-  - Gateway constraints that apply to any autonomous writer: `HW-2` (writes block
-    for seconds), `HW-8` (interrupted writes leave staged registers), `HW-16`
-    (airflow does not follow small targets, no write confirmation), 868.3 MHz
-    duty-cycle pacing. A control loop that writes periodically would load this
-    bus and can collide with app/user writes.
+- **Priority:** `P4` · **Effort:** `L` · **Risk:** `High` · **Status:** partially superseded — on-device weekly schedules shipped locally ([ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save)); HA-hosted schedules & external-sensor CO2/RH controllers remain open *(formerly `TODO-34`)*
+- **Shipped (2026-12-30):**
+  - Local, cloud-free management of the unit's own autonomous weekly schedule
+    (`switch.<unit>_weekly_schedule`, `meltem-schedule-card`, and
+    `get_schedule` / `set_schedule_point` / `delete_schedule_point` /
+    `clear_schedule` / `copy_schedule`) has shipped ([ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save)),
+    removing the Meltem app dependency for weekly time programs.
+  - Ready-to-import Home Assistant automation blueprints
+    (`bathroom_humidity_boost.yaml`, `window_open_pause.yaml`,
+    `away_mode.yaml`, `maintenance_and_fault_notifications.yaml`) cover common
+    humidity-boost and presence workflows on top of existing services.
+- **Remaining open question:**
+  - Whether the integration should also embed its own **HA-side** autonomous
+    CO2/RH demand controller or scheduler for base units (without built-in
+    sensors) rather than remaining a bridge backed by blueprints and HA
+    automations. This overlaps directly with `#3`
+    ([plans/external-sensor-demand-control.md](plans/external-sensor-demand-control.md))
+    and `#11`, and carries the same 868.3 MHz gateway write-pacing (`HW-2`,
+    `HW-8`, `HW-16`) and restart/outage responsibility trade-offs.
 - **Assessment (score `C`):**
-  - Pros: the main value is for base units without sensors (the majority of
-    installs), which cannot do demand control at all; schedules and sensor logic
-    without the cloud app match the integration's local-only positioning;
-    device-aware guards (frost protection, balance, rate limiting) are hard to
-    get right in user YAML; results are visible in the dashboard and diagnostics.
-  - Cons: HA already offers the generic building blocks, and a bespoke scheduler
-    or control loop duplicates them and brings its own UX (editor, time zones,
-    weekday semantics, conflicts with the device's own schedule and the app);
-    maintenance and safety burden (a bug writes to ventilation hardware
-    continuously); gateway writes are slow and unconfirmed; the control logic
-    could not be validated on sensor variants (`-F` / `-FC`); the integration
-    would change from "bridge" to "controller", with expectations about
-    reliability (what happens when HA restarts or the gateway is unreachable).
-  - Split by sub-topic: **own schedules** are the weaker case (HA Schedule helper
-    plus an automation covers it, and the device's own schedule is the more
-    robust option if it becomes writable,
-    [TD-07](TECHNICAL_DEBT.md#td-07--learn-more-about-the-gateway-and-unit-settings-schedules-etc--reverse-engineering-status));
-    **CO2/RH demand control** from external sensors is the stronger case, but
-    already recorded as `#3` and is only worth doing if it stays optional and
-    conservative.
-  - Effort is large (control loop, options flow, UI, tests, hardware validation);
-    risk medium to high (continuous hardware writes, user expectations).
-- **Open questions:**
-  - Is the target "convenience feature inside the integration" or "documented
-    blueprints/examples on top of the existing services"? (decision for the user)
-  - Should a controller exist at all inside the integration, or stay in HA
-    automations?
-  - Which persona is served: users with base units, or also `-F` / `-FC` owners
-    whose units already control themselves?
-  - If a controller exists: what is the behaviour on HA restart, gateway outage,
-    and parallel app use? (to be thought through before any design)
+  - On-device weekly schedules (`ADR-11`) plus HA Schedule helpers and
+    blueprints already solve scheduling robustly without adding a bespoke
+    HA-side scheduler. Any remaining demand-control work belongs under `#3` as
+    an optional, conservative external-sensor controller.
 
 ### 16. Start saved cross-ventilation favorites from the "Gesamtlüftung" card
 

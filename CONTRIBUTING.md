@@ -71,7 +71,7 @@ derived artifacts and auto-format with `make sync` (runs `ws-types`,
 CI (`.github/workflows/ci.yml`) runs the tests as
 `uv run --no-sync pytest -n auto --dist worksteal --cov --cov-report=term`,
 which fails below the branch coverage threshold configured in `pyproject.toml`
-(`>= 98%`). CI also runs Ruff, repository hygiene, strict `mypy`
+(`>= 99.5%`). CI also runs Ruff, repository hygiene, strict `mypy`
 (`uv run --no-sync mypy` across `custom_components/meltem_ventilation`, `tests`,
 and `tools`), `Frontend JS` (`ws-types-check`, `i18n-check`, Biome, TypeScript,
 non-mutating `build:check`, `check:js-syntax`, Vitest per-file coverage from
