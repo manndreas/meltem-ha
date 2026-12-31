@@ -191,8 +191,6 @@ class VentilationConceptPayload(TypedDict):
     moisture_protection_coverage_pct: float | None
     nominal_coverage_pct: float | None
     level_reached: VentilationLevelReached | None
-    covers_moisture_protection: bool | None
-    covers_nominal: bool | None
     below_moisture_protection_hours: float | None
     under_ventilation_hint: bool
     total_room_volume_m3: float | None
@@ -220,7 +218,6 @@ class HouseUnitSummaryPayload(TypedDict):
     preset_mode_entity_id: str | None
     intensive_active: bool | None
     intensive_entity_id: str | None
-    external_override_active: bool | None
     filter_change_due: bool | None
     days_until_filter_change: int | None
     write_status: WriteStatusKind | None
@@ -496,7 +493,6 @@ class UnitTargetPayload(TypedDict):
 
     key: str
     name: str
-    profile: str
     profile_label: str
     available: bool
 
@@ -511,7 +507,6 @@ class UnitSettingsPayload(TypedDict):
     unit_key: str | None
     device_url: str | None
     name: str
-    profile: str
     profile_label: str
     max_airflow: int
     available: bool
@@ -519,7 +514,6 @@ class UnitSettingsPayload(TypedDict):
     gateway_connected: bool | None
     can_manage: bool
     operation_mode: str | None
-    active_operation_mode: str | None
     available_programs: list[str]
     control_settings_available: bool
     supports_humidity_control: bool
@@ -532,7 +526,6 @@ class UnitSettingsPayload(TypedDict):
     external_input_settings: list[SettingFieldPayload]
     device_settings: dict[str, SettingFieldPayload]
     device_switches: dict[str, SwitchSettingFieldPayload]
-    device_settings_synced_at: str | None
     device_settings_synced_count: int
     device_settings_total_count: int
     copy_targets: list[UnitTargetPayload]
@@ -564,7 +557,6 @@ class ScheduleCopyTargetPayload(TypedDict):
 
     key: str
     name: str
-    profile: str
     profile_label: str
     available: bool
     incompatible_modes: list[ScheduleModeKind]
@@ -578,9 +570,7 @@ class UnitSchedulePayload(TypedDict):
     server_now_utc: str
     entry_id: str | None
     unit_key: str | None
-    unit: str | None
     name: str
-    profile: str
     profile_label: str
     available: bool
     initializing: bool
@@ -623,7 +613,6 @@ class DeviceConfigHubUnitPayload(TypedDict):
     filter_buzzer_enabled: bool | None
     synced_tag_count: int
     total_tag_count: int
-    tags_synced_at: str | None
     differs_from_majority: bool
     differing_columns: list[str]
 
@@ -681,7 +670,6 @@ class FilterMaintenanceItemPayload(TypedDict):
     unit_key: str
     name: str
     profile_label: str
-    series: UnitSeriesKind
     available: bool
     initializing: bool
     filter_change_due: bool | None
@@ -786,10 +774,6 @@ class SystemHealthGatewayPayload(TypedDict):
     sw_version: str | None
     sw_build_date: str | None
     clock_status: GatewayClockStateKind
-    dst_type: int | None
-    tz_offset_minutes: int | None
-    dst_rule_supported: bool | None
-    clock_drift_seconds: int | None
     free_slot_count: int
     free_slaves: list[int]
     max_units: int
@@ -820,7 +804,6 @@ class SystemHealthSelfTestStepPayload(TypedDict):
     extract_measured: int | None
     supply_deviation: int | None
     extract_deviation: int | None
-    settle_seconds: float
     verdict: SelfTestStepVerdict
     detail: str | None
 
@@ -828,7 +811,6 @@ class SystemHealthSelfTestStepPayload(TypedDict):
 class SystemHealthSelfTestUnitPayload(TypedDict):
     """Per-unit self-test verdict, step results, and restore status."""
 
-    room_key: str
     name: str
     slave: int
     verdict: SelfTestUnitVerdict
@@ -863,7 +845,6 @@ class GatewayPairingPayload(TypedDict):
     total_passes: int
     slave: int | None
     detected_series: UnitSeriesKind | None
-    product_id: int | None
     sw_version: int | None
     sw_build_date: str | None
     error_code: str | None

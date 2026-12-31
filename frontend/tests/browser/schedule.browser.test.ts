@@ -63,14 +63,12 @@ function makeRichSchedulePayload(
       makeScheduleCopyTarget({
         key: "slave_3",
         name: "Schlafzimmer",
-        profile: "ii_f",
         profile_label: "M-WRG-II (-F)",
         incompatible_modes: ["automatic"],
       }),
       makeScheduleCopyTarget({
         key: "slave_4",
         name: "Büro",
-        profile: "ii_plain",
         profile_label: "M-WRG-II",
         incompatible_modes: [],
       }),

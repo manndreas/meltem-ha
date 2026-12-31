@@ -1,9 +1,10 @@
-"""In-memory WebSocket builders for unit settings, filter maintenance, and system health cards."""
+"""In-memory WebSocket builders for filter maintenance and system health cards."""
 
 from __future__ import annotations
 
 import time
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from operator import itemgetter
 from types import MappingProxyType
@@ -28,7 +29,7 @@ from ..const import (
 )
 from ..cumulative_diagnostics import CumulativeDiagnostics
 from ..device_settings import DEVICE_SETTINGS_BY_KEY
-from ..diagnostics import SecretTarget, connection_secrets, redact_error
+from ..diagnostics import SecretTarget, redact_error
 from ..filter_maintenance import (
     FilterCheckConfig,
     FilterMaintenanceStore,
@@ -40,7 +41,6 @@ from ..gateway_pairing import (
     PairingSnapshot,
     evaluate_gateway_clock,
 )
-from ..i18n import normalize_language
 from ..issue_report import anonymized_unit_labels, build_issue_report_url
 from ..modbus_helpers import classify_transport_error
 from ..models import (
@@ -58,7 +58,6 @@ from ..read_health import group_stale
 from ..reference_facts import (
     SeriesMaintenanceGuide,
     maintenance_guides_for_profiles,
-    unit_series_for_profile,
 )
 from ..self_test import SelfTestRunner
 from ..write_confirmation import (
@@ -67,9 +66,15 @@ from ..write_confirmation import (
     confirmation_status,
 )
 from ._widget_common import (
+    CO2_CONTROL_FIELDS,
+    EXTERNAL_INPUT_FIELDS,
+    HUMIDITY_CONTROL_FIELDS,
+    device_url,
+    entry_secret,
     has_actionable_stale_group,
     optional_room_value,
     resolve_entry_entity_index,
+    resolve_language,
     resolve_loaded_coordinator,
     room_view_path,
     write_status_detail,
@@ -96,7 +101,6 @@ from .schemas import (
     SystemHealthWriteItemPayload,
     WriteStatusKind,
 )
-from .widgets_config import build_unit_settings_response
 
 if TYPE_CHECKING:
     from ..coordinator import MeltemDataUpdateCoordinator
@@ -105,35 +109,16 @@ __all__ = [
     "build_filter_maintenance_response",
     "build_gateway_clock_summary",
     "build_system_health_response",
-    "build_unit_settings_response",
     "serialize_pairing_snapshot",
 ]
 
 _SECONDS_PER_DAY: Final = 86_400
 
-_HUMIDITY_CONTROL_FIELDS: Final[tuple[tuple[str, SettingUnitKind], ...]] = (
-    ("humidity_starting_point", "%"),
-    ("humidity_min_level", "%"),
-    ("humidity_max_level", "%"),
-)
-
-_CO2_CONTROL_FIELDS: Final[tuple[tuple[str, SettingUnitKind], ...]] = (
-    ("co2_starting_point", "ppm"),
-    ("co2_min_level", "%"),
-    ("co2_max_level", "%"),
-)
-
-_EXTERNAL_INPUT_FIELDS: Final[tuple[tuple[str, SettingUnitKind], ...]] = (
-    ("external_input_level", "%"),
-    ("external_input_on_delay", "min"),
-    ("external_input_run_on", "min"),
-)
-
 _SETTING_UNIT_BY_KEY: Final[Mapping[str, SettingUnitKind]] = MappingProxyType(
     {
-        **dict(_HUMIDITY_CONTROL_FIELDS),
-        **dict(_CO2_CONTROL_FIELDS),
-        **dict(_EXTERNAL_INPUT_FIELDS),
+        **dict(HUMIDITY_CONTROL_FIELDS),
+        **dict(CO2_CONTROL_FIELDS),
+        **dict(EXTERNAL_INPUT_FIELDS),
     }
 )
 
@@ -184,8 +169,23 @@ _INTEGRATION_URL: Final = f"/config/integrations/integration/{DOMAIN}"
 _REPAIRS_URL: Final = "/config/repairs"
 
 
-def _device_url(device_id: str | None, *, is_admin: bool) -> str | None:
-    return f"/config/devices/device/{device_id}" if is_admin and device_id else None
+@dataclass(frozen=True, slots=True)
+class _GatewayOptionalTelemetry:
+    """Strictly opt-in cached gateway diagnostic values."""
+
+    reported_device_count: int | None
+    uptime_days: float | None
+    rf_load_current_hour: float | None
+    rf_messages_current_hour: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class _GatewayIdentityFields:
+    """Cached gateway product identity metadata."""
+
+    model_id: str | None
+    sw_version: str | None
+    sw_build_date: str | None
 
 
 def _redacted_error_or_none(
@@ -311,6 +311,93 @@ def _build_reference_guide(guide: SeriesMaintenanceGuide) -> FilterReferenceGuid
     }
 
 
+def _build_filter_maintenance_item(
+    coordinator: MeltemDataUpdateCoordinator,
+    room: RoomConfig,
+    room_entities: Mapping[str, str],
+    *,
+    store: FilterMaintenanceStore | None,
+    cfg: FilterCheckConfig,
+) -> FilterMaintenanceItemPayload:
+    """Build filter countdown, acknowledgement, history, and hour counters for one room."""
+
+    state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
+    available = coordinator.last_update_success and coordinator.room_available(room.key)
+    filter_ok = available and coordinator.read_group_available(room.key, "filter")
+    filter_due = state.filter_change_due if filter_ok else None
+    days_left = state.days_until_filter_change if filter_ok else None
+    check_acknowledged = (
+        store.is_check_acknowledged(
+            room.key,
+            threshold_days=cfg.effective_threshold_days,
+            current_days=days_left,
+        )
+        if store is not None
+        else False
+    )
+    check_recommended = _coordinator_filter_check_recommended(
+        coordinator,
+        room.key,
+        filter_ok=filter_ok,
+        days_until_filter_change=days_left,
+        filter_change_due=filter_due,
+        config=cfg,
+        acknowledged=check_acknowledged,
+    )
+    heating_season_hint = _coordinator_heating_season_hint(coordinator, room.key)
+    records = store.history(room.key) if store is not None else ()
+    latest = records[0] if records else None
+    history: list[FilterHistoryEntryPayload] = [
+        {
+            "changed_at": record.changed_at,
+            "previous_remaining_days": record.previous_remaining_days,
+            "new_remaining_days": record.new_remaining_days,
+        }
+        for record in records
+    ]
+
+    return {
+        "unit_key": room.key,
+        "name": coordinator.unit_display_name(room),
+        "profile_label": profile_label(room.profile),
+        "available": available,
+        "initializing": coordinator.room_initializing(room.key)
+        or (
+            available and not filter_ok and coordinator.room_group_initializing(room.key, "filter")
+        ),
+        "filter_change_due": filter_due,
+        "days_until_filter_change": days_left,
+        "check_recommended": check_recommended,
+        "check_acknowledged": check_acknowledged,
+        "heating_season_hint": heating_season_hint,
+        "last_changed_at": latest.changed_at if latest is not None else None,
+        "history": history,
+        "operating_hours": optional_room_value(
+            coordinator,
+            room.key,
+            room_entities,
+            "operating_hours",
+            state.operating_hours,
+            requires_room_available=True,
+        ),
+        "fan_motor_hours": optional_room_value(
+            coordinator,
+            room.key,
+            room_entities,
+            "fan_motor_hours",
+            state.fan_motor_hours,
+            requires_room_available=True,
+        ),
+        "filter_entity_id": room_entities.get("filter_change_due"),
+        "days_entity_id": room_entities.get("days_until_filter_change"),
+        "check_entity_id": room_entities.get("filter_check_recommended"),
+        "last_change_entity_id": room_entities.get("last_filter_change"),
+        "operating_hours_entity_id": room_entities.get("operating_hours"),
+        "fan_motor_hours_entity_id": room_entities.get("fan_motor_hours"),
+        "navigation_path": room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave),
+    }
+
+
 def build_filter_maintenance_response(
     hass: HomeAssistant,
     *,
@@ -320,7 +407,7 @@ def build_filter_maintenance_response(
 ) -> FilterMaintenancePayload:
     """Build urgency-sorted filter countdowns, lifecycle history, and reference guides."""
 
-    lang = normalize_language(language or hass.config.language)
+    lang = resolve_language(hass, language)
     now_iso = dt_util.utcnow().isoformat()
     coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id)
     if coordinator is None:
@@ -342,90 +429,22 @@ def build_filter_maintenance_response(
     entity_index = resolve_entry_entity_index(
         hass, coordinator.entry_id, (room.key for room in coordinator.rooms)
     )
-    sortable_filters: list[tuple[tuple[int, int, str, str], FilterMaintenanceItemPayload]] = []
-
-    for room in coordinator.rooms:
-        state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
-        room_entities = entity_index.units[room.key]
-        available = coordinator.last_update_success and coordinator.room_available(room.key)
-        filter_ok = available and coordinator.read_group_available(room.key, "filter")
-        filter_due = state.filter_change_due if filter_ok else None
-        days_left = state.days_until_filter_change if filter_ok else None
-        check_acknowledged = (
-            store.is_check_acknowledged(
-                room.key,
-                threshold_days=cfg.effective_threshold_days,
-                current_days=days_left,
-            )
-            if store is not None
-            else False
+    sortable_filters = [
+        (
+            _filter_sort_key(room.key, item),
+            item,
         )
-        check_recommended = _coordinator_filter_check_recommended(
-            coordinator,
-            room.key,
-            filter_ok=filter_ok,
-            days_until_filter_change=days_left,
-            filter_change_due=filter_due,
-            config=cfg,
-            acknowledged=check_acknowledged,
+        for room in coordinator.rooms
+        for item in (
+            _build_filter_maintenance_item(
+                coordinator,
+                room,
+                entity_index.units[room.key],
+                store=store,
+                cfg=cfg,
+            ),
         )
-        heating_season_hint = _coordinator_heating_season_hint(coordinator, room.key)
-        records = store.history(room.key) if store is not None else ()
-        latest = records[0] if records else None
-        history: list[FilterHistoryEntryPayload] = [
-            {
-                "changed_at": record.changed_at,
-                "previous_remaining_days": record.previous_remaining_days,
-                "new_remaining_days": record.new_remaining_days,
-            }
-            for record in records
-        ]
-
-        item: FilterMaintenanceItemPayload = {
-            "unit_key": room.key,
-            "name": coordinator.unit_display_name(room),
-            "profile_label": profile_label(room.profile),
-            "series": unit_series_for_profile(room.profile),
-            "available": available,
-            "initializing": coordinator.room_initializing(room.key)
-            or (
-                available
-                and not filter_ok
-                and coordinator.room_group_initializing(room.key, "filter")
-            ),
-            "filter_change_due": filter_due,
-            "days_until_filter_change": days_left,
-            "check_recommended": check_recommended,
-            "check_acknowledged": check_acknowledged,
-            "heating_season_hint": heating_season_hint,
-            "last_changed_at": latest.changed_at if latest is not None else None,
-            "history": history,
-            "operating_hours": optional_room_value(
-                coordinator,
-                room.key,
-                room_entities,
-                "operating_hours",
-                state.operating_hours,
-                requires_room_available=True,
-            ),
-            "fan_motor_hours": optional_room_value(
-                coordinator,
-                room.key,
-                room_entities,
-                "fan_motor_hours",
-                state.fan_motor_hours,
-                requires_room_available=True,
-            ),
-            "filter_entity_id": room_entities.get("filter_change_due"),
-            "days_entity_id": room_entities.get("days_until_filter_change"),
-            "check_entity_id": room_entities.get("filter_check_recommended"),
-            "last_change_entity_id": room_entities.get("last_filter_change"),
-            "operating_hours_entity_id": room_entities.get("operating_hours"),
-            "fan_motor_hours_entity_id": room_entities.get("fan_motor_hours"),
-            "navigation_path": room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave),
-        }
-        sortable_filters.append((_filter_sort_key(room.key, item), item))
-
+    ]
     sortable_filters.sort(key=itemgetter(0))
     reference_guides = [
         _build_reference_guide(guide)
@@ -603,7 +622,6 @@ def serialize_pairing_snapshot(snapshot: PairingSnapshot) -> GatewayPairingPaylo
         "total_passes": snapshot.total_passes,
         "slave": snapshot.slave,
         "detected_series": snapshot.detected_series,
-        "product_id": snapshot.product_id,
         "sw_version": snapshot.sw_version,
         "sw_build_date": snapshot.sw_build_date,
         "error_code": snapshot.error_code,
@@ -651,20 +669,12 @@ def build_gateway_clock_summary(
     )
 
 
-def _build_system_health_gateway(
-    hass: HomeAssistant,
+def _gateway_optional_telemetry(
     coordinator: MeltemDataUpdateCoordinator,
     gw_entities: Mapping[str, str],
-    *,
-    transport: Mapping[str, float | int | None],
-    gw_connected: bool | None,
-    connection_type: ConnectionKind,
-    available_count: int,
-    now_utc: datetime,
-    secret: SecretTarget,
-    is_admin: bool,
-) -> SystemHealthGatewayPayload:
-    # Strictly opt-in gateway observations: inspect cached values only if entity is enabled.
+) -> _GatewayOptionalTelemetry:
+    """Inspect strictly opt-in gateway telemetry only when its backing entity is enabled."""
+
     reported_devices = (
         opt_int_or_none(coordinator.optional_gateway_value("connected_devices"))
         if "gateway_connected_devices" in gw_entities
@@ -694,32 +704,34 @@ def _build_system_health_gateway(
         if want_rf_messages:
             rf_messages_current = opt_int_or_none(rf_stats.messages_current_hour)
 
+    return _GatewayOptionalTelemetry(
+        reported_device_count=reported_devices,
+        uptime_days=uptime_days,
+        rf_load_current_hour=rf_load_current,
+        rf_messages_current_hour=rf_messages_current,
+    )
+
+
+def _gateway_identity_fields(
+    coordinator: MeltemDataUpdateCoordinator,
+) -> _GatewayIdentityFields:
+    """Extract cached gateway model, firmware version, and build date metadata."""
+
     raw_identity = getattr(coordinator, "gateway_identity", None)
     identity = raw_identity if isinstance(raw_identity, GatewayIdentityInfo) else None
-    model_id = opt_str(identity.product_name) if identity is not None else None
-    sw_version = (
-        str(identity.software_version)
-        if identity is not None and identity.software_version is not None
-        else None
+    if identity is None:
+        return _GatewayIdentityFields(model_id=None, sw_version=None, sw_build_date=None)
+    return _GatewayIdentityFields(
+        model_id=opt_str(identity.product_name),
+        sw_version=(
+            str(identity.software_version) if identity.software_version is not None else None
+        ),
+        sw_build_date=opt_str(identity.software_build_date),
     )
-    sw_build_date = opt_str(identity.software_build_date) if identity is not None else None
 
-    raw_clock = getattr(coordinator, "gateway_clock_status", None)
-    cached_clock = raw_clock if isinstance(raw_clock, GatewayClockStatus) else None
-    raw_clock_sampled = getattr(coordinator, "gateway_clock_read_at_utc", None)
-    cached_clock_sampled = raw_clock_sampled if isinstance(raw_clock_sampled, datetime) else None
-    (
-        clock_state,
-        dst_type,
-        tz_offset_minutes,
-        dst_rule_supported,
-        clock_drift_seconds,
-    ) = build_gateway_clock_summary(
-        hass,
-        cached_clock,
-        now_utc=now_utc,
-        sampled_at_utc=cached_clock_sampled,
-    )
+
+def _gateway_free_slaves(coordinator: MeltemDataUpdateCoordinator) -> list[int]:
+    """Return available Modbus slave addresses excluding configured, discovered, and pairing slots."""
 
     occupied_slaves: set[int] = {room.slave for room in coordinator.rooms}
     new_unit_issue = getattr(coordinator, "new_unit_issue", None)
@@ -732,38 +744,71 @@ def _build_system_health_gateway(
         and (reserved_slave := raw_pairing.active_or_pending_slave) is not None
     ):
         occupied_slaves.add(reserved_slave)
-    free_slaves = [
+    return [
         slave for slave in range(MIN_UNIT_SLAVE, MAX_UNIT_SLAVE + 1) if slave not in occupied_slaves
     ]
 
+
+def _resolved_gateway_job_error(coordinator: MeltemDataUpdateCoordinator) -> Exception | None:
+    """Suppress transient startup-warmup room errors on the gateway health summary."""
+
     last_job_err = coordinator.last_job_error
     if (
-        last_job_err is not None
-        and coordinator.startup_in_progress
-        and coordinator.backoff_seconds is None
-        and (err_room := coordinator.last_job_error_room_key) is not None
+        last_job_err is None
+        or not coordinator.startup_in_progress
+        or coordinator.backoff_seconds is not None
+        or (err_room := coordinator.last_job_error_room_key) is None
     ):
-        if coordinator.room_initializing(err_room):
-            last_job_err = None
-        else:
-            err_state = coordinator.safe_data.get(err_room, EMPTY_ROOM_STATE)
-            failing_groups = [
-                group_key
-                for group_key, health in err_state.group_read_health
-                if health.consecutive_failures > 0 or health.last_error is not None
-            ]
-            if failing_groups and all(
-                coordinator.room_group_initializing(err_room, group_key)
-                for group_key in failing_groups
-            ):
-                last_job_err = None
+        return last_job_err
+    if coordinator.room_initializing(err_room):
+        return None
+    err_state = coordinator.safe_data.get(err_room, EMPTY_ROOM_STATE)
+    failing_groups = [
+        group_key
+        for group_key, health in err_state.group_read_health
+        if health.consecutive_failures > 0 or health.last_error is not None
+    ]
+    if failing_groups and all(
+        coordinator.room_group_initializing(err_room, group_key) for group_key in failing_groups
+    ):
+        return None
+    return last_job_err
+
+
+def _build_system_health_gateway(
+    hass: HomeAssistant,
+    coordinator: MeltemDataUpdateCoordinator,
+    gw_entities: Mapping[str, str],
+    *,
+    transport: Mapping[str, float | int | None],
+    gw_connected: bool | None,
+    connection_type: ConnectionKind,
+    available_count: int,
+    now_utc: datetime,
+    secret: SecretTarget,
+    is_admin: bool,
+) -> SystemHealthGatewayPayload:
+    telemetry = _gateway_optional_telemetry(coordinator, gw_entities)
+    identity = _gateway_identity_fields(coordinator)
+    raw_clock = getattr(coordinator, "gateway_clock_status", None)
+    cached_clock = raw_clock if isinstance(raw_clock, GatewayClockStatus) else None
+    raw_clock_sampled = getattr(coordinator, "gateway_clock_read_at_utc", None)
+    cached_clock_sampled = raw_clock_sampled if isinstance(raw_clock_sampled, datetime) else None
+    clock_state, *_ = build_gateway_clock_summary(
+        hass,
+        cached_clock,
+        now_utc=now_utc,
+        sampled_at_utc=cached_clock_sampled,
+    )
+    free_slaves = _gateway_free_slaves(coordinator)
+    last_job_err = _resolved_gateway_job_error(coordinator)
     return {
         "connected": gw_connected,
         "initializing": coordinator.startup_in_progress,
         "connection_type": connection_type,
         "configured_unit_count": len(coordinator.rooms),
         "available_unit_count": available_count,
-        "reported_device_count": reported_devices,
+        "reported_device_count": telemetry.reported_device_count,
         "mean_response_time_ms": opt_finite_round(transport.get("mean_response_time_ms")),
         "request_success_rate": opt_finite_round(transport.get("request_success_rate")),
         "last_answer_iso": _timestamp_to_iso(transport.get("last_answer_timestamp")),
@@ -780,27 +825,70 @@ def _build_system_health_gateway(
             is_unit_scope=gw_connected is True and bool(coordinator.rooms),
             gateway_disconnected=gw_connected is False,
         ),
-        "uptime_days": uptime_days,
-        "rf_load_current_hour": rf_load_current,
-        "rf_messages_current_hour": rf_messages_current,
-        "model_id": model_id,
-        "sw_version": sw_version,
-        "sw_build_date": sw_build_date,
+        "uptime_days": telemetry.uptime_days,
+        "rf_load_current_hour": telemetry.rf_load_current_hour,
+        "rf_messages_current_hour": telemetry.rf_messages_current_hour,
+        "model_id": identity.model_id,
+        "sw_version": identity.sw_version,
+        "sw_build_date": identity.sw_build_date,
         "clock_status": clock_state,
-        "dst_type": dst_type,
-        "tz_offset_minutes": tz_offset_minutes,
-        "dst_rule_supported": dst_rule_supported,
-        "clock_drift_seconds": clock_drift_seconds,
         "free_slot_count": len(free_slaves),
         "free_slaves": free_slaves,
         "max_units": MAX_GATEWAY_UNITS,
-        "device_url": _device_url(coordinator.gateway_device_id, is_admin=is_admin),
+        "device_url": device_url(coordinator.gateway_device_id, is_admin=is_admin),
         "entities": {
             key: gw_entities[key]
             for key in _SYSTEM_HEALTH_GATEWAY_ENTITY_KEYS
             if key in gw_entities
         },
     }
+
+
+def _resolved_unit_data_health_stale(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+    state: RoomState,
+    *,
+    initializing: bool,
+) -> bool | None:
+    """Resolve unit data-health staleness while suppressing startup-warmup false alarms."""
+
+    data_health_stale = coordinator.data_health_stale(room_key)
+    if (
+        data_health_stale is True
+        and coordinator.startup_in_progress
+        and not coordinator.write_confirmations.unhealthy(room_key)
+        and not has_actionable_stale_group(coordinator, room_key, state)
+    ):
+        return None if initializing else False
+    return data_health_stale
+
+
+def _resolved_unit_room_error(
+    state: RoomState,
+    room_err: RoomReadError | None,
+    *,
+    initializing: bool,
+    available: bool,
+    data_health_stale: bool | None,
+    last_update_dt: datetime | None,
+) -> str | None:
+    """Return an active room read error, suppressing startup and recovered historical errors."""
+
+    if initializing or room_err is None:
+        return None
+    if (
+        not available
+        or data_health_stale is True
+        or any(
+            health.consecutive_failures > 0 or health.last_error is not None
+            for _, health in state.group_read_health
+        )
+        or last_update_dt is None
+        or room_err.at >= last_update_dt
+    ):
+        return room_err.message
+    return None
 
 
 def _build_system_health_unit(
@@ -823,38 +911,25 @@ def _build_system_health_unit(
     initializing = coordinator.room_initializing(room.key)
     status_ok = available and coordinator.read_group_available(room.key, "status")
     last_update_dt = coordinator.last_successful_room_update(room.key)
-    data_health_stale = coordinator.data_health_stale(room.key)
-    if (
-        data_health_stale is True
-        and coordinator.startup_in_progress
-        and not coordinator.write_confirmations.unhealthy(room.key)
-        and not has_actionable_stale_group(coordinator, room.key, state)
-    ):
-        data_health_stale = None if initializing else False
+    data_health_stale = _resolved_unit_data_health_stale(
+        coordinator, room.key, state, initializing=initializing
+    )
     # Suppress transient startup errors and historical room errors once recovered;
     # RoomRuntime.last_read_error remains intact for HA Diagnostics downloads.
-    room_err_msg: str | None = None
-    if (
-        not initializing
-        and room_err is not None
-        and (
-            not available
-            or data_health_stale is True
-            or any(
-                health.consecutive_failures > 0 or health.last_error is not None
-                for _, health in state.group_read_health
-            )
-            or last_update_dt is None
-            or room_err.at >= last_update_dt
-        )
-    ):
-        room_err_msg = room_err.message
+    room_err_msg = _resolved_unit_room_error(
+        state,
+        room_err,
+        initializing=initializing,
+        available=available,
+        data_health_stale=data_health_stale,
+        last_update_dt=last_update_dt,
+    )
     return {
         "key": room.key,
         "name": coordinator.unit_display_name(room),
         "profile_label": profile_label(room.profile),
         "slave": room.slave,
-        "device_url": _device_url(device_id, is_admin=is_admin),
+        "device_url": device_url(device_id, is_admin=is_admin),
         "navigation_path": room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave),
         "available": available,
         "initializing": initializing,
@@ -974,25 +1049,21 @@ def _build_self_test_payload(
     for unit in snapshot.units:
         room = coordinator.room_config(unit.room_key)
         name = coordinator.unit_display_name(room) if room is not None else unit.room_key
-        steps: list[SystemHealthSelfTestStepPayload] = []
-        for step in unit.steps:
-            settle = opt_finite_round(step.settle_seconds, 1)
-            steps.append(
-                {
-                    "step": step.step,
-                    "target_airflow": step.target_airflow,
-                    "supply_measured": step.supply_measured,
-                    "extract_measured": step.extract_measured,
-                    "supply_deviation": step.supply_deviation,
-                    "extract_deviation": step.extract_deviation,
-                    "settle_seconds": settle if settle is not None and settle >= 0.0 else 0.0,
-                    "verdict": step.verdict,
-                    "detail": step.detail,
-                }
-            )
+        steps: list[SystemHealthSelfTestStepPayload] = [
+            {
+                "step": step.step,
+                "target_airflow": step.target_airflow,
+                "supply_measured": step.supply_measured,
+                "extract_measured": step.extract_measured,
+                "supply_deviation": step.supply_deviation,
+                "extract_deviation": step.extract_deviation,
+                "verdict": step.verdict,
+                "detail": step.detail,
+            }
+            for step in unit.steps
+        ]
         units.append(
             {
-                "room_key": unit.room_key,
                 "name": name,
                 "slave": unit.slave,
                 "verdict": unit.verdict,
@@ -1029,7 +1100,7 @@ def build_system_health_response(
 ) -> SystemHealthPayload:
     """Build gateway link telemetry, unit read/write health, and cumulative stats from memory."""
 
-    lang = normalize_language(language or hass.config.language)
+    lang = resolve_language(hass, language)
     now = dt_util.utcnow()
     now_iso = now.isoformat()
     coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id)
@@ -1052,7 +1123,7 @@ def build_system_health_response(
 
     entry = hass.config_entries.async_get_entry(coordinator.entry_id)
     entry_data = entry.data if entry is not None else None
-    secret = connection_secrets(entry_data) if entry_data is not None else ()
+    secret = entry_secret(hass, coordinator.entry_id)
     connection_type = _connection_kind(entry_data)
     transport = coordinator.client.transport_diagnostics()
     gw_connected = gateway_connected(transport)

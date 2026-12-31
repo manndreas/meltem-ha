@@ -20,7 +20,14 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import DATA_DISPATCHER, async_dispatcher_connect
 from homeassistant.util import dt as dt_util
 
-from custom_components.meltem_ventilation.const import DOMAIN, WriteStatus
+from custom_components.meltem_ventilation.const import (
+    CONF_CONNECTION_TYPE,
+    CONF_HOST,
+    CONF_NETWORK_PORT,
+    CONF_PORT,
+    DOMAIN,
+    WriteStatus,
+)
 from custom_components.meltem_ventilation.coordinator.device_config import (
     CopyDeviceSettingsUnitResult,
     CopyScheduleUnitResult,
@@ -1601,6 +1608,12 @@ class TestWsAdminGatingAndZeroModbus:
 
         # 2. Unloaded integration localizes not_loaded in German (via message language or hass.config.language).
         admin_conn = FakeWsConnection(is_admin=True)
+        cancel_handler(
+            hass,
+            admin_conn,
+            cancel_schema({"id": 30, "type": WS_TYPE_CANCEL_SELF_TEST, "language": "de"}),
+        )
+        assert admin_conn.results[-1] == (30, {"cancelled": False})
         start_handler(
             hass,
             admin_conn,
@@ -1774,6 +1787,129 @@ class TestWsAdminGatingAndZeroModbus:
         ]
         assert "internal-fs-path" not in admin_conn.errors[-1][2]
         assert WS_TYPE_ACKNOWLEDGE_FILTER_CHECK in caplog.text
+
+        # Connection secrets (serial path and TCP host:port) inside HomeAssistantError
+        # and unexpected Exception messages are redacted for both start_self_test and
+        # acknowledge_filter_check.
+        secret_serial = "/dev/serial/by-id/usb-meltem-secret-99"
+        secret_host = "192.168.77.88"
+        secret_entry, secret_coord = attach_loaded_entry(
+            hass,
+            rooms=[living],
+            states={"slave_2": RoomState()},
+            transport_diag={"seconds_since_any_answer": 2.0},
+            entry_id="secret-redaction-entry",
+            port=secret_serial,
+        )
+        hass.config_entries.async_update_entry(
+            secret_entry,
+            data={
+                CONF_CONNECTION_TYPE: "rtu_over_tcp",
+                CONF_HOST: secret_host,
+                CONF_NETWORK_PORT: 5025,
+                CONF_PORT: secret_serial,
+            },
+        )
+        redaction_conn = FakeWsConnection(is_admin=True)
+
+        def _raise_start_secret_ha(*_args: object, **_kwargs: object) -> list[str]:
+            raise HomeAssistantError(f"Gateway busy on {secret_host}:5025 ({secret_serial})")
+
+        def _raise_start_secret_val(*_args: object, **_kwargs: object) -> list[str]:
+            raise ServiceValidationError(f"Bad unit on {secret_host} via {secret_serial}")
+
+        def _raise_start_secret_exc(*_args: object, **_kwargs: object) -> list[str]:
+            raise RuntimeError(f"Crash on {secret_host}:5025 {secret_serial}")
+
+        async def _raise_ack_secret_ha(*_args: object, **_kwargs: object) -> object:
+            raise HomeAssistantError(f"Filter store error for {secret_host}:5025 ({secret_serial})")
+
+        async def _raise_ack_secret_exc(*_args: object, **_kwargs: object) -> object:
+            raise RuntimeError(f"Ack crash on {secret_host}:5025 {secret_serial}")
+
+        monkeypatch.setattr(secret_coord.self_test, "start_background", _raise_start_secret_ha)
+        start_handler(
+            hass,
+            redaction_conn,
+            start_schema(
+                {
+                    "id": 101,
+                    "type": WS_TYPE_START_SELF_TEST,
+                    "entry_id": secret_entry.entry_id,
+                    "language": "en",
+                }
+            ),
+        )
+        monkeypatch.setattr(secret_coord.self_test, "start_background", _raise_start_secret_val)
+        start_handler(
+            hass,
+            redaction_conn,
+            start_schema(
+                {
+                    "id": 102,
+                    "type": WS_TYPE_START_SELF_TEST,
+                    "entry_id": secret_entry.entry_id,
+                    "language": "en",
+                }
+            ),
+        )
+        monkeypatch.setattr(secret_coord.self_test, "start_background", _raise_start_secret_exc)
+        start_handler(
+            hass,
+            redaction_conn,
+            start_schema(
+                {
+                    "id": 103,
+                    "type": WS_TYPE_START_SELF_TEST,
+                    "entry_id": secret_entry.entry_id,
+                    "language": "en",
+                }
+            ),
+        )
+        monkeypatch.setattr(secret_coord, "async_acknowledge_filter_check", _raise_ack_secret_ha)
+        ack_handler(
+            hass,
+            redaction_conn,
+            ack_schema(
+                {
+                    "id": 104,
+                    "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+                    "unit": "slave_2",
+                    "entry_id": secret_entry.entry_id,
+                    "language": "en",
+                }
+            ),
+        )
+        await hass.async_block_till_done()
+        monkeypatch.setattr(secret_coord, "async_acknowledge_filter_check", _raise_ack_secret_exc)
+        ack_handler(
+            hass,
+            redaction_conn,
+            ack_schema(
+                {
+                    "id": 105,
+                    "type": WS_TYPE_ACKNOWLEDGE_FILTER_CHECK,
+                    "unit": "slave_2",
+                    "entry_id": secret_entry.entry_id,
+                    "language": "en",
+                }
+            ),
+        )
+        await hass.async_block_till_done()
+
+        assert [err[:2] for err in redaction_conn.errors] == [
+            (101, "already_running"),
+            (102, "invalid_unit"),
+            (103, "unknown_error"),
+            (104, "store_unavailable"),
+            (105, "unknown_error"),
+        ]
+        for _msg_id, _code, err_text in redaction_conn.errors:
+            assert secret_host not in err_text
+            assert secret_serial not in err_text
+        assert "REDACTED" in redaction_conn.errors[0][2]
+        assert "REDACTED" in redaction_conn.errors[1][2]
+        assert "REDACTED" in redaction_conn.errors[3][2]
 
         # 4. Per-connection subscription quota localizes in DE (message language and hass.config.language).
         monkeypatch.setattr(subscriptions, "MAX_SUBSCRIPTIONS_PER_CONNECTION", 1)
@@ -2342,6 +2478,26 @@ class TestWsAdminGatingAndZeroModbus:
         assert admin_conn.errors[-1][1] == "invalid_input"
         assert "RSECRET99" not in admin_conn.errors[-1][2]
         assert secret_oversized not in admin_conn.errors[-1][2]
+
+        # Control characters in pairing_code are rejected with localized format error without echoing.
+        from custom_components.meltem_ventilation.i18n import t
+
+        for msg_id, bad_ctrl_code in (
+            (92, "VMD-22RPS44?RCTRL01\x00"),
+            (93, "VMD-22RPS44?RCTRL02\n"),
+            (94, "VMD-22RPS44?RCTRL03\x7f"),
+        ):
+            await _call(
+                msg_id,
+                WS_TYPE_START_UNIT_PAIRING,
+                mode="p2p",
+                pairing_code=bad_ctrl_code,
+                entry_id=entry.entry_id,
+            )
+            assert admin_conn.errors[-1][0] == msg_id
+            assert admin_conn.errors[-1][1] == "invalid_input"
+            assert "RCTRL" not in admin_conn.errors[-1][2]
+            assert admin_conn.errors[-1][2] == t("en", "ws_errors.pairing_code_invalid_format")
 
         started_iso = datetime(2026, 12, 30, 12, 0, 0, tzinfo=UTC).isoformat()
         pass2_iso = datetime(2026, 12, 30, 12, 0, 45, tzinfo=UTC).isoformat()

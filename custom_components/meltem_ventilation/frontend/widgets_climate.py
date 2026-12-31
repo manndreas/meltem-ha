@@ -10,7 +10,7 @@ from homeassistant.util import dt as dt_util
 
 from ..coercion import is_finite_number, opt_int_or_none, opt_str
 from ..const import profile_label
-from ..i18n import normalize_language, t
+from ..i18n import t
 from ..models import EMPTY_ROOM_STATE, RoomConfig, RoomState, gateway_connected, room_has_entity
 from ._widget_common import (
     RoomClimateSnapshot,
@@ -20,6 +20,7 @@ from ._widget_common import (
     optional_house_thermal_power,
     optional_room_thermal_power,
     resolve_entry_entity_index,
+    resolve_language,
     resolve_loaded_coordinator,
     resolve_room,
     resolve_unit_entity_ids,
@@ -417,7 +418,7 @@ def build_climate_history_meta_response(
 ) -> ClimateHistoryMetaPayload:
     """Build in-memory chart entity IDs, thresholds, and live readings for Recorder charts."""
 
-    lang = normalize_language(language or hass.config.language)
+    lang = resolve_language(hass, language)
     now_iso = dt_util.utcnow().isoformat()
     cleaned_scope = opt_str(scope)
     cleaned_unit = opt_str(unit)
@@ -482,7 +483,7 @@ def build_climate_matrix_response(
 ) -> ClimateMatrixPayload:
     """Build compact multi-room live climate comparison rows strictly from memory."""
 
-    lang = normalize_language(language or hass.config.language)
+    lang = resolve_language(hass, language)
     now_iso = dt_util.utcnow().isoformat()
     coordinator = resolve_loaded_coordinator(hass, entry_id=opt_str(entry_id))
     if coordinator is None or not coordinator.rooms:

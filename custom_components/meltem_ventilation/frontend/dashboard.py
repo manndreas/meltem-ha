@@ -10,12 +10,22 @@ from homeassistant.core import HomeAssistant
 
 from ..coercion import opt_str
 from ..const import DOMAIN, HUMIDITY_PROFILES
-from ..i18n import normalize_language, t
+from ..i18n import t
 from ..models import RoomConfig
 from ..units import loaded_coordinator
+from ._widget_common import resolve_language
 from .const import (
+    CARD_TYPE_CLIMATE_CHART,
+    CARD_TYPE_CLIMATE_MATRIX,
+    CARD_TYPE_CROSS_VENTILATION,
     CARD_TYPE_DEVICE_CONFIG_HUB,
+    CARD_TYPE_FILTER_MAINTENANCE,
+    CARD_TYPE_HEAT_RECOVERY,
+    CARD_TYPE_HOUSE_CONTROL,
+    CARD_TYPE_ROOM,
     CARD_TYPE_SCHEDULE,
+    CARD_TYPE_SYSTEM_HEALTH,
+    CARD_TYPE_UNIT_SETTINGS,
     CLIMATE_VIEW_PATH,
     CROSS_VENTILATION_VIEW_PATH,
     DASHBOARD_ICON,
@@ -51,18 +61,6 @@ _CLIMATE_MATRIX_THRESHOLD: Final = 2
 _CLIMATE_HRV_GRID_MAX_ROOMS: Final = 3
 _OVERVIEW_VIEW_ICON: Final = "mdi:home-outline"
 
-_CARD_HOUSE_CONTROL: Final = "meltem-house-control-card"
-_CARD_ROOM: Final = "meltem-room-card"
-_CARD_CROSS_VENTILATION: Final = "meltem-cross-ventilation-card"
-_CARD_HEAT_RECOVERY: Final = "meltem-heat-recovery-card"
-_CARD_CLIMATE_CHART: Final = "meltem-climate-chart-card"
-_CARD_CLIMATE_MATRIX: Final = "meltem-climate-matrix-card"
-_CARD_UNIT_SETTINGS: Final = "meltem-unit-settings-card"
-_CARD_SCHEDULE: Final = CARD_TYPE_SCHEDULE.removeprefix("custom:")
-_CARD_DEVICE_CONFIG_HUB: Final = CARD_TYPE_DEVICE_CONFIG_HUB.removeprefix("custom:")
-_CARD_FILTER_MAINTENANCE: Final = "meltem-filter-maintenance-card"
-_CARD_SYSTEM_HEALTH: Final = "meltem-system-health-card"
-
 _MAINTENANCE_LOGBOOK_ROOM_KEYS: Final[tuple[str, ...]] = (
     "connectivity",
     "error_status",
@@ -72,11 +70,11 @@ _MAINTENANCE_LOGBOOK_ROOM_KEYS: Final[tuple[str, ...]] = (
 
 _SIMPLE_SECTIONS: Final[Mapping[str, str]] = MappingProxyType(
     {
-        "system_health": _CARD_SYSTEM_HEALTH,
-        "cross_ventilation": _CARD_CROSS_VENTILATION,
-        "climate_matrix": _CARD_CLIMATE_MATRIX,
-        "filters": _CARD_FILTER_MAINTENANCE,
-        "device_config_hub": _CARD_DEVICE_CONFIG_HUB,
+        "system_health": CARD_TYPE_SYSTEM_HEALTH,
+        "cross_ventilation": CARD_TYPE_CROSS_VENTILATION,
+        "climate_matrix": CARD_TYPE_CLIMATE_MATRIX,
+        "filters": CARD_TYPE_FILTER_MAINTENANCE,
+        "device_config_hub": CARD_TYPE_DEVICE_CONFIG_HUB,
     }
 )
 
@@ -85,12 +83,6 @@ _ROOM_SCOPED_SECTIONS: Final[frozenset[str]] = frozenset(
 )
 
 _EMPTY_ENTITIES: Final[Mapping[str, str]] = MappingProxyType({})
-
-
-def _resolve_language(hass: HomeAssistant, language: str | None) -> str:
-    """Normalize an explicit language override, falling back to Home Assistant's language."""
-
-    return normalize_language(opt_str(language) or hass.config.language)
 
 
 def _is_climate_room(room: RoomConfig) -> bool:
@@ -105,7 +97,7 @@ def _grid_columns(card_count: int) -> int:
 
 def _custom_card(card_type: str, **options: Any) -> dict[str, Any]:
     return {
-        "type": f"custom:{card_type}",
+        "type": card_type,
         "show_header": True,
         "grid_options": {"columns": "full", "rows": "auto"},
         **{key: value for key, value in options.items() if value is not None},
@@ -175,7 +167,7 @@ def _hrv_card_config(
     chart_sync_enabled: bool = False,
 ) -> dict[str, Any]:
     return _custom_card(
-        _CARD_HEAT_RECOVERY,
+        CARD_TYPE_HEAT_RECOVERY,
         unit=room.key,
         show_unit_badge=False if not show_unit_badge else None,
         room_navigation_enabled=True if room_navigation_enabled else None,
@@ -194,7 +186,7 @@ def _climate_chart_card_config(
     compact_title: bool = False,
 ) -> dict[str, Any]:
     return _custom_card(
-        _CARD_CLIMATE_CHART,
+        CARD_TYPE_CLIMATE_CHART,
         scope=scope,
         default_metric=default_metric,
         default_house_temp_mode=default_house_temp_mode,
@@ -215,7 +207,7 @@ def _unit_settings_card_config(
     sync_selected_unit: bool = False,
 ) -> dict[str, Any]:
     return _custom_card(
-        _CARD_UNIT_SETTINGS,
+        CARD_TYPE_UNIT_SETTINGS,
         unit=room.key,
         entry_id=entry_id,
         show_profile_badge=False if not show_profile_badge else None,
@@ -232,7 +224,7 @@ def _schedule_card_config(
     sync_selected_unit: bool = False,
 ) -> dict[str, Any]:
     return _custom_card(
-        _CARD_SCHEDULE,
+        CARD_TYPE_SCHEDULE,
         unit=room.key,
         entry_id=entry_id,
         show_unit_badge=False if not show_unit_badge else None,
@@ -249,7 +241,7 @@ def _room_card_config(
     kpi_mode: _RoomKpiMode | None = None,
 ) -> dict[str, Any]:
     return _custom_card(
-        _CARD_ROOM,
+        CARD_TYPE_ROOM,
         unit=room.key,
         layout=layout,
         kpi_mode=kpi_mode,
@@ -348,7 +340,7 @@ def _overview_view(
         sections = [
             _grid_section(
                 _custom_card(
-                    _CARD_HOUSE_CONTROL,
+                    CARD_TYPE_HOUSE_CONTROL,
                     compact_alerts=True,
                 ),
                 column_span=max_columns,
@@ -364,7 +356,7 @@ def _overview_view(
         sections = [
             _grid_section(
                 _custom_card(
-                    _CARD_HOUSE_CONTROL,
+                    CARD_TYPE_HOUSE_CONTROL,
                     cross_ventilation_path=(
                         CROSS_VENTILATION_VIEW_PATH if include_subview_links else None
                     ),
@@ -417,7 +409,7 @@ def _cross_ventilation_view(
                 show_unit_selector=True,
             )
         sections = [
-            _grid_section(_custom_card(_CARD_CROSS_VENTILATION)),
+            _grid_section(_custom_card(CARD_TYPE_CROSS_VENTILATION)),
             _grid_section(chart_card),
         ]
     else:
@@ -452,7 +444,7 @@ def _multi_climate_sections(
         sections.append(
             _grid_section(
                 _nav_card(
-                    _CARD_CLIMATE_MATRIX,
+                    CARD_TYPE_CLIMATE_MATRIX,
                     include_room_navigation=allow_room_nav,
                 ),
                 column_span=max_columns,
@@ -574,11 +566,11 @@ def _maintenance_view(
         # Keep Filters and System Health side-by-side on desktop and above Logbook on mobile.
         sections = [
             _grid_section(
-                _nav_card(_CARD_FILTER_MAINTENANCE, include_room_navigation=allow_room_nav)
+                _nav_card(CARD_TYPE_FILTER_MAINTENANCE, include_room_navigation=allow_room_nav)
             ),
             _grid_section(
                 _custom_card(
-                    _CARD_SYSTEM_HEALTH,
+                    CARD_TYPE_SYSTEM_HEALTH,
                     room_navigation_enabled=True if allow_room_nav else None,
                     device_config_path=(
                         DEVICE_CONFIG_VIEW_PATH
@@ -622,7 +614,7 @@ def _device_config_view(
         sections = [
             _grid_section(
                 _custom_card(
-                    _CARD_DEVICE_CONFIG_HUB,
+                    CARD_TYPE_DEVICE_CONFIG_HUB,
                     entry_id=hub_entry_id,
                     room_navigation_enabled=True if allow_room_nav else None,
                 ),
@@ -679,7 +671,7 @@ def build_dashboard_config(
 ) -> dict[str, Any]:
     """Build the complete Lovelace ``sections`` dashboard configuration."""
 
-    lang = _resolve_language(hass, language)
+    lang = resolve_language(hass, language)
     coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id)
     if coordinator is None:
         return {
@@ -740,7 +732,7 @@ def build_view_config(
 ) -> dict[str, Any]:
     """Build a single Lovelace view for the Meltem view strategy."""
 
-    lang = _resolve_language(hass, language)
+    lang = resolve_language(hass, language)
     cleaned_unit = opt_str(unit)
     coordinator = resolve_loaded_coordinator(hass, unit=cleaned_unit, entry_id=entry_id)
     if view == CROSS_VENTILATION_VIEW_PATH:
@@ -801,7 +793,7 @@ def build_section_config(
 ) -> dict[str, Any]:
     """Build a single Lovelace section for the Meltem section strategy."""
 
-    lang = _resolve_language(hass, language)
+    lang = resolve_language(hass, language)
     cleaned_unit = opt_str(unit)
     coordinator = resolve_loaded_coordinator(hass, unit=cleaned_unit, entry_id=entry_id)
     if coordinator is None:
@@ -816,4 +808,4 @@ def build_section_config(
         return _room_scoped_section_config(
             coordinator, section=section, unit=cleaned_unit, lang=lang
         )
-    return _grid_section(_custom_card(_CARD_HOUSE_CONTROL))
+    return _grid_section(_custom_card(CARD_TYPE_HOUSE_CONTROL))

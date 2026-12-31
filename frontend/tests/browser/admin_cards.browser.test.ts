@@ -227,7 +227,6 @@ function assertCurveSvgLayout(
 describe("Meltem admin & maintenance cards in real Chromium", () => {
   it("meltem-unit-settings-card renders 6 flat hairline sections, ii_fc_voc & ii_plain profiles, SVG floor, 320px reflow, RTL, and WCAG AA contrast cleanly", async () => {
     const fullVocPayload = makeBrowserUnitSettingsPayload({
-      profile: "ii_fc_voc",
       profile_label: "M-WRG-II (-FC VOC)",
       device_settings_synced_count: 33,
       device_settings_total_count: 33,
@@ -660,7 +659,6 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
 
     // Plain unit (ii_plain) renders cleanly without an empty state.
     const plainPayload = makeBrowserUnitSettingsPayload({
-      profile: "ii_plain",
       profile_label: "M-WRG-II",
       supports_humidity_control: false,
       supports_co2_control: false,
@@ -721,7 +719,6 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
     const wsCalls: Array<Record<string, unknown>> = [];
     const basePayload = makeBrowserUnitSettingsPayload({
       language: "en",
-      profile: "ii_fc_voc",
       copy_targets: [
         makeUnitTarget({ key: "slave_3", name: "Bedroom", available: true }),
         makeUnitTarget({ key: "slave_4", name: "Office", available: true }),
@@ -1866,7 +1863,6 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
                 total_units: 3,
                 units: [
                   makeSystemHealthSelfTestUnit({
-                    room_key: "slave_2",
                     name: "Wohnzimmer",
                     slave: 2,
                     verdict: "pass",
@@ -1896,7 +1892,6 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
                     ],
                   }),
                   makeSystemHealthSelfTestUnit({
-                    room_key: "slave_4",
                     name: "Badezimmer",
                     slave: 4,
                     verdict: "fail",
@@ -1929,7 +1924,6 @@ describe("Meltem admin & maintenance cards in real Chromium", () => {
                     ],
                   }),
                   makeSystemHealthSelfTestUnit({
-                    room_key: "slave_3",
                     name: "Schlafzimmer",
                     slave: 3,
                     verdict: "skipped",

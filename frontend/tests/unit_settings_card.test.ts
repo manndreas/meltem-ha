@@ -37,7 +37,6 @@ function getSectionBtn(host: HTMLElement, section: string): HTMLButtonElement {
 
 function makeFullProfilePayload(overrides: Partial<UnitSettingsPayload> = {}): UnitSettingsPayload {
   return sampleSettings({
-    profile: "ii_fc_voc",
     profile_label: "M-WRG-II (-FC VOC)",
     device_settings_synced_count: 33,
     device_settings_total_count: 33,
@@ -443,7 +442,6 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
 
   it("renders cleanly on plain profiles (ii_plain / s_plain) without showing an empty state", async () => {
     const plainPayload = sampleSettings({
-      profile: "ii_plain",
       profile_label: "M-WRG-II",
       supports_humidity_control: false,
       supports_co2_control: false,
@@ -582,7 +580,6 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
     // 1) Off-mode badge tone, manual/off hints when sensors expanded, and VOC switch disabling sub-controls.
     const vocOffPayload = makeFullProfilePayload({
       operation_mode: "off",
-      active_operation_mode: "interval",
       external_input_enabled: false,
       external_input_settings: [
         makeSettingField({ key: "external_input_level", enabled: false, value: null }),
@@ -619,15 +616,28 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
     devLink.click();
     expect(nav.events).toHaveLength(1);
 
-    // Expanding App programs shows Active badge for interval and Start buttons for others.
-    getSectionBtn(el, "programs").click();
-    await el.updateComplete;
-    expect(el.shadowRoot?.querySelector('[data-start-program="interval"]')).toBeNull();
-    expect(
-      el.shadowRoot?.querySelector('[data-start-program="temperature_program"]'),
-    ).not.toBeNull();
-    expect(el.shadowRoot?.querySelector('[data-start-program="night_ventilation"]')).not.toBeNull();
     el.remove();
+
+    // Expanding App programs when operation_mode is interval shows Active badge for interval and Start buttons for others.
+    const intervalEl = mountSettingsCard(
+      { unit: "slave_2", language: "en" },
+      makeMockHass({
+        callWS: async () => makeFullProfilePayload({ operation_mode: "interval" }),
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(intervalEl.shadowRoot?.querySelector(".us-flat-list")).not.toBeNull();
+    });
+    getSectionBtn(intervalEl, "programs").click();
+    await intervalEl.updateComplete;
+    expect(intervalEl.shadowRoot?.querySelector('[data-start-program="interval"]')).toBeNull();
+    expect(
+      intervalEl.shadowRoot?.querySelector('[data-start-program="temperature_program"]'),
+    ).not.toBeNull();
+    expect(
+      intervalEl.shadowRoot?.querySelector('[data-start-program="night_ventilation"]'),
+    ).not.toBeNull();
+    intervalEl.remove();
 
     // 2) Non-admin read-only payload (with enabled: true and entity_id: null) shows info banner, hides Refresh/Copy/footnote, and disables all controls.
     const nonAdminBase = makeFullProfilePayload({
@@ -974,7 +984,6 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
   it("renders single-curve profiles (-F and CO2-only), plain programs without temperature, unsynced steppers, and warn collapsed write indicators", async () => {
     // 1) Humidity-only (-F) with null live reading, warn write status, and no operation_mode entity.
     const humOnly = sampleSettings({
-      profile: "ii_f",
       supports_humidity_control: true,
       supports_co2_control: false,
       humidity_extract_air: null,
@@ -1149,7 +1158,6 @@ describe("MeltemUnitSettingsCard rendering & flat hairline layout", () => {
     // 3) M-WRG-S: renders keypad_enabled, keeps "Standby & acoustics" in section & Copy panel, and omits LED steppers.
     const sPayload = sampleSettings({
       language: "en",
-      profile: "s_plain",
       profile_label: "M-WRG-S",
       max_airflow: 97,
       supports_humidity_control: false,

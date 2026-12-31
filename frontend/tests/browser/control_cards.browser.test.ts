@@ -2686,8 +2686,6 @@ describe("Meltem control cards in real Chromium", () => {
         current_airflow_m3h: 96,
         nominal_coverage_pct: 79.9,
         moisture_protection_coverage_pct: 265.9,
-        covers_moisture_protection: true,
-        covers_nominal: false,
         below_moisture_protection_hours: 14.5,
         under_ventilation_hint: true,
         area_outside_standard_range: true,

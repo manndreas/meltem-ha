@@ -375,7 +375,6 @@ function makeProfileSettingsPayload(
 
   return makeUnitSettingsPayload({
     language: "en",
-    profile,
     profile_label: PROFILE_LABELS[profile],
     max_airflow: isII ? 100 : 97,
     available_programs: hasHumidity
@@ -529,7 +528,6 @@ function makeProfileSchedulePayload(
   return makeUnitSchedulePayload({
     language: "en",
     name: `Room ${profile}`,
-    profile,
     profile_label: PROFILE_LABELS[profile],
     today_day_of_week: 2,
     allowed_modes: allowedModes,
@@ -619,7 +617,6 @@ async function mountDeviceConfigSubview(opts: {
     slave_2: makeProfileSchedulePayload("ii_fc", {
       language: lang,
       unit_key: "slave_2",
-      unit: "slave_2",
       name: "Living Room",
       today_day_of_week: 2,
       points: [
@@ -638,7 +635,6 @@ async function mountDeviceConfigSubview(opts: {
     slave_3: makeProfileSchedulePayload("ii_f", {
       language: lang,
       unit_key: "slave_3",
-      unit: "slave_3",
       name: "Bedroom",
       today_day_of_week: 2,
       points: [
@@ -905,7 +901,6 @@ describe("Device-config subview sibling coordination (Hub + Unit Settings + Sche
         return makeProfileSchedulePayload("ii_fc", {
           entry_id: "entry_b",
           unit_key: isStudy ? "slave_3" : "slave_2",
-          unit: isStudy ? "slave_3" : "slave_2",
           name: isStudy ? "Study" : "Guest Room",
         });
       }

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Final
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from ..coercion import is_finite_number, is_strict_int, opt_finite_round, opt_int_or_none, opt_str
+from ..coercion import is_finite_number, opt_finite_round, opt_int_or_none
 from ..const import (
     PRESET_MODE_INACTIVE,
     PRESET_MODE_OPTIONS,
@@ -19,7 +19,7 @@ from ..const import (
 )
 from ..diagnostics import SecretTarget
 from ..environment import room_air_change_rate
-from ..i18n import normalize_language, t
+from ..i18n import t
 from ..mode_codec import operation_mode_options
 from ..models import (
     EMPTY_ROOM_STATE,
@@ -31,7 +31,9 @@ from ..models import (
 )
 from ._widget_common import (
     WRITE_ISSUE_STATUSES,
+    EntryEntityIndex,
     avg_outdoor_temp,
+    cached_int_setting,
     coordinator_room_volume,
     coordinator_ventilation_concept_config,
     coordinator_ventilation_concept_evaluation,
@@ -44,9 +46,11 @@ from ._widget_common import (
     optional_house_thermal_power,
     optional_room_thermal_power,
     resolve_entry_entity_index,
+    resolve_language,
     resolve_loaded_coordinator,
     resolve_room,
     resolved_live_mode,
+    resolved_time_program_active,
     room_climate_snapshot,
     room_view_path,
     setting_write_status,
@@ -176,10 +180,29 @@ class _RoomControlSnapshot:
     default_sensor_mode: str | None
 
 
-def _resolve_language(hass: HomeAssistant, language: str | None) -> str:
-    """Normalize an explicit language override, falling back to Home Assistant's language."""
+@dataclass(frozen=True, slots=True)
+class _HouseUnitContribution:
+    """Per-unit house summary payload plus aggregate contributions for house totals."""
 
-    return normalize_language(opt_str(language) or hass.config.language)
+    summary: HouseUnitSummaryPayload
+    available: bool
+    supply: int | None
+    extract: int | None
+    pending: bool
+    write_issue: bool
+    outdoor_temp: float | None
+    outdoor_temp_entity_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class _RoomPresetSettings:
+    """Cached keypad and intensive preset airflows for one room overview payload."""
+
+    low: int | None
+    medium: int | None
+    high: int | None
+    intensive_airflow: int | None
+    intensive_duration: int | None
 
 
 def _select_entities(entities: Mapping[str, str], keys: tuple[str, ...]) -> dict[str, str]:
@@ -303,8 +326,6 @@ def _ventilation_concept_payload(
         ),
         "nominal_coverage_pct": opt_finite_round(evaluation.nominal_coverage_pct, 1),
         "level_reached": evaluation.level_reached,
-        "covers_moisture_protection": evaluation.covers_moisture_protection,
-        "covers_nominal": evaluation.covers_nominal,
         "below_moisture_protection_hours": opt_finite_round(
             evaluation.below_moisture_protection_hours, 1
         ),
@@ -364,13 +385,37 @@ def _empty_house_overview(lang: str, now_iso: str) -> HouseOverviewPayload:
     }
 
 
-def _cached_int_setting(
-    coordinator: MeltemDataUpdateCoordinator, room_key: str, key: str
-) -> int | None:
-    """Return one cached integer device setting without touching Modbus or sync timestamps."""
+def _room_flow_initializing(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+    *,
+    available: bool,
+    supply: int | None,
+    extract: int | None,
+) -> bool:
+    """Return True while the room or its initial airflow read group is still warming up."""
 
-    val = coordinator.device_setting_value(room_key, key)
-    return val if is_strict_int(val) else None
+    return coordinator.room_initializing(room_key) or (
+        available
+        and supply is None
+        and extract is None
+        and coordinator.room_group_initializing(room_key, "flow")
+    )
+
+
+def _room_preset_settings(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+) -> _RoomPresetSettings:
+    """Read cached keypad and intensive preset airflows for one room."""
+
+    return _RoomPresetSettings(
+        low=cached_int_setting(coordinator, room_key, "keypad_low_airflow"),
+        medium=cached_int_setting(coordinator, room_key, "keypad_medium_airflow"),
+        high=cached_int_setting(coordinator, room_key, "keypad_high_airflow"),
+        intensive_airflow=cached_int_setting(coordinator, room_key, "intensive_airflow"),
+        intensive_duration=cached_int_setting(coordinator, room_key, "intensive_duration"),
+    )
 
 
 def _empty_room_overview(lang: str, now_iso: str, entry_id: str | None) -> RoomOverviewPayload:
@@ -472,6 +517,85 @@ def _empty_cross_ventilation_payload(lang: str, now_iso: str) -> CrossVentilatio
     }
 
 
+def _build_house_unit_contribution(
+    hass: HomeAssistant,
+    coordinator: MeltemDataUpdateCoordinator,
+    room: RoomConfig,
+    entity_index: EntryEntityIndex,
+    *,
+    lang: str,
+    is_admin: bool,
+    secret: SecretTarget,
+) -> _HouseUnitContribution:
+    """Build one house unit summary row and its aggregate metrics."""
+
+    state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
+    display_name = coordinator.unit_display_name(room)
+    room_entities = entity_index.units[room.key]
+    ctrl = _room_control_snapshot(
+        hass,
+        coordinator,
+        room,
+        state,
+        room_entities,
+        lang=lang,
+        is_admin=is_admin,
+        secret=secret,
+    )
+    filter_ok = ctrl.available and coordinator.read_group_available(room.key, "filter")
+    flow_ok = ctrl.available and coordinator.read_group_available(room.key, "flow")
+    temp_ok = ctrl.available and coordinator.read_group_available(room.key, "temperature")
+    outdoor_temp = _finite_outdoor_temperature(room, state, temp_ok=temp_ok)
+    room_vol = coordinator_room_volume(coordinator, room.key)
+    unit_ach = (
+        opt_finite_round(room_air_change_rate(state, room_vol), 2)
+        if flow_ok and room_vol is not None
+        else None
+    )
+    summary: HouseUnitSummaryPayload = {
+        "key": room.key,
+        "name": display_name,
+        "device_id": entity_index.unit_device_ids[room.key],
+        "max_airflow": profile_max_airflow(room.profile),
+        "available": ctrl.available,
+        "initializing": _room_flow_initializing(
+            coordinator,
+            room.key,
+            available=ctrl.available,
+            supply=ctrl.supply,
+            extract=ctrl.extract,
+        ),
+        "supply_air_flow": ctrl.supply,
+        "extract_air_flow": ctrl.extract,
+        "air_change_rate": unit_ach,
+        "air_change_rate_entity_id": room_entities.get("air_change_rate"),
+        "operation_mode": ctrl.operation_mode,
+        "operation_mode_entity_id": ctrl.operation_mode_entity_id,
+        "default_sensor_mode": ctrl.default_sensor_mode,
+        "preset_mode": ctrl.preset_mode,
+        "preset_mode_entity_id": room_entities.get("preset_mode"),
+        "intensive_active": ctrl.intensive_active,
+        "intensive_entity_id": room_entities.get("intensive"),
+        "filter_change_due": state.filter_change_due if filter_ok else None,
+        "days_until_filter_change": state.days_until_filter_change if filter_ok else None,
+        "write_status": ctrl.write_status,
+        "write_status_detail": ctrl.write_status_detail,
+        "navigation_path": room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave),
+    }
+    return _HouseUnitContribution(
+        summary=summary,
+        available=ctrl.available,
+        supply=ctrl.supply,
+        extract=ctrl.extract,
+        pending=ctrl.level_source == "pending" or ctrl.write_status == "pending",
+        write_issue=ctrl.write_status in WRITE_ISSUE_STATUSES,
+        outdoor_temp=outdoor_temp,
+        outdoor_temp_entity_id=(
+            room_entities.get("outdoor_air_temperature") if outdoor_temp is not None else None
+        ),
+    )
+
+
 def build_house_overview_response(
     hass: HomeAssistant,
     *,
@@ -481,7 +605,7 @@ def build_house_overview_response(
 ) -> HouseOverviewPayload:
     """Build the whole-house overview payload strictly from in-memory coordinator data."""
 
-    lang = _resolve_language(hass, language)
+    lang = resolve_language(hass, language)
     now_iso = dt_util.utcnow().isoformat()
     coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id)
     if coordinator is None:
@@ -509,90 +633,39 @@ def build_house_overview_response(
     secret = entry_secret(hass, coordinator.entry_id)
 
     for room in rooms:
-        state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
-        display_name = coordinator.unit_display_name(room)
-        room_entities = entity_index.units[room.key]
-        ctrl = _room_control_snapshot(
+        contrib = _build_house_unit_contribution(
             hass,
             coordinator,
             room,
-            state,
-            room_entities,
+            entity_index,
             lang=lang,
             is_admin=is_admin,
             secret=secret,
         )
-        if ctrl.available:
+        if contrib.available:
             available_count += 1
-        if ctrl.supply is not None and ctrl.extract is not None:
-            supply_total += ctrl.supply
-            extract_total += ctrl.extract
+        if contrib.supply is not None and contrib.extract is not None:
+            supply_total += contrib.supply
+            extract_total += contrib.extract
         else:
-            unknown_units.append(display_name)
-        if ctrl.level_source == "pending" or ctrl.write_status == "pending":
+            unknown_units.append(contrib.summary["name"])
+        if contrib.pending:
             pending_unit_count += 1
-        if ctrl.write_status in WRITE_ISSUE_STATUSES:
+        if contrib.write_issue:
             write_issue_unit_count += 1
-
-        filter_ok = ctrl.available and coordinator.read_group_available(room.key, "filter")
-        flow_ok = ctrl.available and coordinator.read_group_available(room.key, "flow")
-        temp_ok = ctrl.available and coordinator.read_group_available(room.key, "temperature")
-        if (outdoor_temp := _finite_outdoor_temperature(room, state, temp_ok=temp_ok)) is not None:
-            outdoor_temps.append(outdoor_temp)
+        if contrib.outdoor_temp is not None:
+            outdoor_temps.append(contrib.outdoor_temp)
             if outdoor_temp_entity_id is None:
-                outdoor_temp_entity_id = room_entities.get("outdoor_air_temperature")
+                outdoor_temp_entity_id = contrib.outdoor_temp_entity_id
 
-        room_vol = coordinator_room_volume(coordinator, room.key)
-        unit_ach = (
-            opt_finite_round(room_air_change_rate(state, room_vol), 2)
-            if flow_ok and room_vol is not None
-            else None
-        )
-
-        units.append(
-            {
-                "key": room.key,
-                "name": display_name,
-                "device_id": entity_index.unit_device_ids[room.key],
-                "max_airflow": profile_max_airflow(room.profile),
-                "available": ctrl.available,
-                "initializing": coordinator.room_initializing(room.key)
-                or (
-                    ctrl.available
-                    and ctrl.supply is None
-                    and ctrl.extract is None
-                    and coordinator.room_group_initializing(room.key, "flow")
-                ),
-                "supply_air_flow": ctrl.supply,
-                "extract_air_flow": ctrl.extract,
-                "air_change_rate": unit_ach,
-                "air_change_rate_entity_id": room_entities.get("air_change_rate"),
-                "operation_mode": ctrl.operation_mode,
-                "operation_mode_entity_id": ctrl.operation_mode_entity_id,
-                "default_sensor_mode": ctrl.default_sensor_mode,
-                "preset_mode": ctrl.preset_mode,
-                "preset_mode_entity_id": room_entities.get("preset_mode"),
-                "intensive_active": ctrl.intensive_active,
-                "intensive_entity_id": room_entities.get("intensive"),
-                "external_override_active": (
-                    state.external_override_active
-                    if ctrl.available and coordinator.read_group_fresh(room.key, "flow_control")
-                    else None
-                ),
-                "filter_change_due": state.filter_change_due if filter_ok else None,
-                "days_until_filter_change": state.days_until_filter_change if filter_ok else None,
-                "write_status": ctrl.write_status,
-                "write_status_detail": ctrl.write_status_detail,
-                "navigation_path": room_view_path(room.key, rooms=rooms, slave=room.slave),
-            }
-        )
+        units.append(contrib.summary)
         alerts.extend(
             unit_alerts(
                 hass,
                 coordinator,
                 room,
                 lang,
-                entities=room_entities,
+                entities=entity_index.units[room.key],
                 gateway_offline=gw_connected is False,
             )
         )
@@ -656,31 +729,16 @@ def build_house_overview_response(
     }
 
 
-def build_room_overview_response(
+def _build_room_overview_payload(
     hass: HomeAssistant,
+    coordinator: MeltemDataUpdateCoordinator,
+    room: RoomConfig,
     *,
-    unit: str | None = None,
-    entity_id: str | None = None,
-    entry_id: str | None = None,
-    language: str | None = None,
-    is_admin: bool = False,
+    lang: str,
+    now_iso: str,
+    is_admin: bool,
 ) -> RoomOverviewPayload:
-    """Build the single-room overview payload strictly from in-memory coordinator data."""
-
-    lang = _resolve_language(hass, language)
-    now_iso = dt_util.utcnow().isoformat()
-    coordinator = resolve_loaded_coordinator(
-        hass, entity_id=entity_id, unit=unit, entry_id=entry_id
-    )
-    room = (
-        None
-        if coordinator is None
-        else resolve_room(hass, coordinator, unit=unit, entity_id=entity_id)
-    )
-    if coordinator is None or room is None:
-        return _empty_room_overview(
-            lang, now_iso, coordinator.entry_id if coordinator is not None else None
-        )
+    """Assemble the resolved single-room overview payload from in-memory state."""
 
     state = coordinator.safe_data.get(room.key, EMPTY_ROOM_STATE)
     gw_connected = gateway_connected(coordinator.client.transport_diagnostics())
@@ -715,12 +773,6 @@ def build_room_overview_response(
         secret=secret,
         include_errors=is_admin,
     )
-    opt_time_program = coordinator.optimistic_time_program(room.key)
-    time_program_active = (
-        opt_time_program
-        if available and opt_time_program is not None
-        else (state.time_program_active if flow_ctrl_fresh else None)
-    )
     snap = room_climate_snapshot(coordinator, room, state, entities, available=available)
     thermal_ok = snap.temp_ok and snap.flow_ok
     room_vol = coordinator_room_volume(coordinator, room.key)
@@ -731,6 +783,7 @@ def build_room_overview_response(
     )
     supply_measured = state.supply_air_flow if snap.flow_ok else None
     extract_measured = state.extract_air_flow if snap.flow_ok else None
+    presets = _room_preset_settings(coordinator, room.key)
 
     return {
         "found": True,
@@ -744,12 +797,12 @@ def build_room_overview_response(
         "max_airflow": profile_max_airflow(room.profile),
         "navigation_path": room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave),
         "available": available,
-        "initializing": coordinator.room_initializing(room.key)
-        or (
-            available
-            and supply_measured is None
-            and extract_measured is None
-            and coordinator.room_group_initializing(room.key, "flow")
+        "initializing": _room_flow_initializing(
+            coordinator,
+            room.key,
+            available=available,
+            supply=supply_measured,
+            extract=extract_measured,
         ),
         "gateway_connected": gw_connected,
         "supply_level": supply_level,
@@ -762,7 +815,9 @@ def build_room_overview_response(
         "preset_mode": preset_mode,
         "intensive_active": intensive_active,
         "external_override_active": state.external_override_active if flow_ctrl_fresh else None,
-        "time_program_active": time_program_active,
+        "time_program_active": resolved_time_program_active(
+            coordinator, room.key, available=available
+        ),
         "time_program_entity_id": entities.get("time_program"),
         "time_program_write_status": tp_write_status,
         "frost_protection_active": state.frost_protection_active if status_ok else None,
@@ -774,15 +829,11 @@ def build_room_overview_response(
         "preset_options": (
             list(_ACTIVE_PRESET_OPTIONS) if room_has_entity(room, "preset_mode") else []
         ),
-        "preset_low_airflow": _cached_int_setting(coordinator, room.key, "keypad_low_airflow"),
-        "preset_medium_airflow": _cached_int_setting(
-            coordinator, room.key, "keypad_medium_airflow"
-        ),
-        "preset_high_airflow": _cached_int_setting(coordinator, room.key, "keypad_high_airflow"),
-        "preset_intensive_airflow": _cached_int_setting(coordinator, room.key, "intensive_airflow"),
-        "preset_intensive_duration": _cached_int_setting(
-            coordinator, room.key, "intensive_duration"
-        ),
+        "preset_low_airflow": presets.low,
+        "preset_medium_airflow": presets.medium,
+        "preset_high_airflow": presets.high,
+        "preset_intensive_airflow": presets.intensive_airflow,
+        "preset_intensive_duration": presets.intensive_duration,
         "supports_intensive": room_has_entity(room, "intensive"),
         "supports_humidity": snap.caps.humidity,
         "supports_co2": snap.caps.co2,
@@ -848,6 +899,41 @@ def build_room_overview_response(
     }
 
 
+def build_room_overview_response(
+    hass: HomeAssistant,
+    *,
+    unit: str | None = None,
+    entity_id: str | None = None,
+    entry_id: str | None = None,
+    language: str | None = None,
+    is_admin: bool = False,
+) -> RoomOverviewPayload:
+    """Build the single-room overview payload strictly from in-memory coordinator data."""
+
+    lang = resolve_language(hass, language)
+    now_iso = dt_util.utcnow().isoformat()
+    coordinator = resolve_loaded_coordinator(
+        hass, entity_id=entity_id, unit=unit, entry_id=entry_id
+    )
+    room = (
+        None
+        if coordinator is None
+        else resolve_room(hass, coordinator, unit=unit, entity_id=entity_id)
+    )
+    if coordinator is None or room is None:
+        return _empty_room_overview(
+            lang, now_iso, coordinator.entry_id if coordinator is not None else None
+        )
+    return _build_room_overview_payload(
+        hass,
+        coordinator,
+        room,
+        lang=lang,
+        now_iso=now_iso,
+        is_admin=is_admin,
+    )
+
+
 def build_cross_ventilation_response(
     hass: HomeAssistant,
     *,
@@ -857,7 +943,7 @@ def build_cross_ventilation_response(
 ) -> CrossVentilationPayload:
     """Build the cross-ventilation studio payload strictly from in-memory data."""
 
-    lang = _resolve_language(hass, language)
+    lang = resolve_language(hass, language)
     now_iso = dt_util.utcnow().isoformat()
     coordinator = resolve_loaded_coordinator(hass, entry_id=entry_id)
     if coordinator is None:

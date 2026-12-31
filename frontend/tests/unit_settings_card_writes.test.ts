@@ -61,7 +61,6 @@ async function typeInput(
 
 function makeRichSettings(overrides: Partial<UnitSettingsPayload> = {}): UnitSettingsPayload {
   return sampleSettings({
-    profile: "ii_fc_voc",
     profile_label: "M-WRG-II (-FC VOC)",
     copy_targets: [
       makeUnitTarget({ key: "slave_3", name: "Bedroom", available: true }),

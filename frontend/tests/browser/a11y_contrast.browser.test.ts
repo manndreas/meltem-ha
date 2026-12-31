@@ -1172,7 +1172,6 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
           unit_key: "slave_4",
           name: "Bathroom",
           profile_label: "M-WRG-S (-F)",
-          series: "m_wrg_s",
           filter_change_due: true,
           days_until_filter_change: 0,
           navigation_path: "room-slave-4",
@@ -1193,7 +1192,6 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
           unit_key: "slave_3",
           name: "Bedroom",
           profile_label: "M-WRG-II (-F)",
-          series: "m_wrg_ii",
           days_until_filter_change: 140,
           check_recommended: true,
           check_acknowledged: false,
@@ -1262,7 +1260,6 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
         total_units: 3,
         units: [
           makeSystemHealthSelfTestUnit({
-            room_key: "slave_2",
             name: "Living",
             slave: 2,
             verdict: "pass",
@@ -1278,7 +1275,6 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
             ],
           }),
           makeSystemHealthSelfTestUnit({
-            room_key: "slave_4",
             name: "Bathroom",
             slave: 4,
             verdict: "fail",
@@ -1304,7 +1300,6 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
             ],
           }),
           makeSystemHealthSelfTestUnit({
-            room_key: "slave_3",
             name: "Bedroom",
             slave: 3,
             verdict: "skipped",
@@ -1580,8 +1575,6 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
                 current_airflow_m3h: 96,
                 nominal_coverage_pct: 79.9,
                 moisture_protection_coverage_pct: 265.9,
-                covers_moisture_protection: true,
-                covers_nominal: false,
                 below_moisture_protection_hours: 14.5,
                 under_ventilation_hint: true,
                 area_outside_standard_range: true,
@@ -1724,8 +1717,6 @@ describe("Meltem accessibility, motion, touch clearance & WCAG 2.1 AA contrast i
                       : levelReached === "moisture_protection"
                         ? 125
                         : 66.5,
-                  covers_moisture_protection: levelReached !== "below_moisture_protection",
-                  covers_nominal: levelReached === "nominal",
                   below_moisture_protection_hours:
                     levelReached === "below_moisture_protection" ? 18 : null,
                   under_ventilation_hint: levelReached === "below_moisture_protection",

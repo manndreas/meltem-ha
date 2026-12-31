@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import lru_cache
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 
 from homeassistant.const import UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant
@@ -19,12 +19,11 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 from homeassistant.util.unit_conversion import EnergyConverter, PowerConverter
 
-from ..coercion import is_finite_number, opt_finite_round, opt_str
+from ..coercion import is_finite_number, is_strict_int, opt_finite_round, opt_str
 from ..const import (
     CO2_PROFILES,
     DOMAIN,
     ENTITY_DOMAIN_BY_KEY,
-    EXTERNAL_INPUT_REGISTERS,
     GATEWAY_ENTITY_DOMAIN_BY_KEY,
     HUMIDITY_PROFILES,
     LEVEL_SOURCE_PENDING,
@@ -65,6 +64,7 @@ from ..models import (
     EMPTY_ROOM_STATE,
     RoomConfig,
     RoomState,
+    ScheduleSwitchPoint,
     WriteConfirmation,
     room_has_entity,
     sensor_control_options,
@@ -81,6 +81,9 @@ from .schemas import (
     LevelSourceKind,
     MoldRiskBasis,
     MoldRiskLevel,
+    ScheduleModeKind,
+    ScheduleSwitchPointPayload,
+    SettingUnitKind,
     WriteStatusKind,
 )
 
@@ -106,6 +109,86 @@ _WRITE_STATUS_WIRE: Final[Mapping[WriteStatus, WriteStatusKind]] = MappingProxyT
         WriteStatus.SUPERSEDED: "superseded",
     }
 )
+
+
+HUMIDITY_CONTROL_FIELDS: Final[tuple[tuple[str, SettingUnitKind], ...]] = (
+    ("humidity_starting_point", "%"),
+    ("humidity_min_level", "%"),
+    ("humidity_max_level", "%"),
+)
+
+CO2_CONTROL_FIELDS: Final[tuple[tuple[str, SettingUnitKind], ...]] = (
+    ("co2_starting_point", "ppm"),
+    ("co2_min_level", "%"),
+    ("co2_max_level", "%"),
+)
+
+EXTERNAL_INPUT_FIELDS: Final[tuple[tuple[str, SettingUnitKind], ...]] = (
+    ("external_input_level", "%"),
+    ("external_input_on_delay", "min"),
+    ("external_input_run_on", "min"),
+)
+
+SCHEDULE_MODE_WIRE: Final[Mapping[str, ScheduleModeKind]] = MappingProxyType(
+    {
+        "off": "off",
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "manual": "manual",
+        "unbalanced": "unbalanced",
+        "humidity_control": "humidity_control",
+        "co2_control": "co2_control",
+        "automatic": "automatic",
+    }
+)
+
+
+def resolve_language(hass: HomeAssistant, language: str | None) -> str:
+    """Normalize an explicit language override, falling back to Home Assistant's language."""
+
+    return normalize_language(opt_str(language) or getattr(hass.config, "language", None))
+
+
+def device_url(device_id: str | None, *, is_admin: bool) -> str | None:
+    """Return the Home Assistant device config URL for admins when a device ID exists."""
+
+    return f"/config/devices/device/{device_id}" if is_admin and device_id else None
+
+
+def cached_int_setting(
+    coordinator: MeltemDataUpdateCoordinator, room_key: str, key: str
+) -> int | None:
+    """Return one cached integer device setting without touching Modbus or sync timestamps."""
+
+    val = coordinator.device_setting_value(room_key, key)
+    return val if is_strict_int(val) else None
+
+
+def resolved_time_program_active(
+    coordinator: MeltemDataUpdateCoordinator,
+    room_key: str,
+    *,
+    available: bool,
+) -> bool | None:
+    """Return the effective time-program active state with optimistic write precedence."""
+
+    if not available:
+        return None
+    opt = coordinator.optimistic_time_program(room_key)
+    if opt is not None:
+        return opt
+    if not coordinator.read_group_fresh(room_key, "flow_control"):
+        return None
+    return coordinator.safe_data.get(room_key, EMPTY_ROOM_STATE).time_program_active
+
+
+def serialize_schedule_point(point: ScheduleSwitchPoint) -> ScheduleSwitchPointPayload:
+    """Serialize a weekly schedule switchpoint into its WebSocket wire payload."""
+
+    raw = point.to_dict()
+    raw["mode"] = SCHEDULE_MODE_WIRE[point.mode]
+    return cast(ScheduleSwitchPointPayload, raw)
 
 
 def level_source_wire(source: LevelSource | None) -> LevelSourceKind | None:
@@ -484,17 +567,6 @@ def resolve_unit_entity_ids(
     """Return enabled ``{entity_key: entity_id}`` mappings for one room."""
 
     return resolve_entry_entity_index(hass, entry_id, (room_key,), entries=entries).units[room_key]
-
-
-def has_enabled_external_input_entities(
-    hass: HomeAssistant,
-    entry_id: str,
-    room_key: str,
-) -> bool:
-    """Return True if at least one optional external-input number entity is enabled for ``room_key``."""
-
-    entities = resolve_unit_entity_ids(hass, entry_id, room_key)
-    return any(key in entities for key in EXTERNAL_INPUT_REGISTERS)
 
 
 def resolve_room(
