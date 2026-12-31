@@ -911,4 +911,84 @@ describe("MeltemClimateChartCard interaction & accessibility", () => {
       expect(el.shadowRoot?.querySelector(".mv-empty-state")).not.toBeNull();
     });
   });
+
+  it("toggles DIN FL/NL reference lines via clickable legend buttons and rescales the Y axis", async () => {
+    const houseDinMeta = makeHouseClimateHistoryMeta({
+      din_moisture_protection_m3h: 40,
+      din_nominal_m3h: 160,
+      entities: {
+        supply_air_flow: "sensor.house_supply_flow",
+        extract_air_flow: "sensor.house_extract_flow",
+      },
+      live: {
+        supply_air_flow: 50,
+        extract_air_flow: 50,
+      },
+    });
+    const el = mountCard<MeltemClimateChartCard>(
+      "mv-test-climate-chart-card",
+      {
+        scope: "house",
+        default_metric: "airflow",
+        default_range: "24h",
+        language: "en",
+      },
+      makeMockHass({
+        callWS: async (msg) => {
+          if (msg.type === "meltem_ventilation/climate_history_meta") return houseDinMeta;
+          return {
+            "sensor.house_supply_flow": [
+              { s: "45", lu: (TEST_NOW_MS - 3_600_000) / 1000 },
+              { s: "50", lu: TEST_NOW_MS / 1000 },
+            ],
+            "sensor.house_extract_flow": [
+              { s: "45", lu: (TEST_NOW_MS - 3_600_000) / 1000 },
+              { s: "50", lu: TEST_NOW_MS / 1000 },
+            ],
+          };
+        },
+      }),
+    );
+
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelectorAll(".mc-din-badge")).toHaveLength(2);
+    });
+    const maxTickBefore = Math.max(
+      ...Array.from(el.shadowRoot!.querySelectorAll(".mc-y-tick")).map((n) =>
+        Number(n.textContent?.trim()),
+      ),
+    );
+    expect(maxTickBefore).toBeGreaterThanOrEqual(160);
+
+    // Click NL button in legend -> hides NL badge & rescales Y axis down below 160.
+    const findLegBtn = (substr: string): HTMLButtonElement => {
+      const btn = Array.from(
+        el.shadowRoot!.querySelectorAll<HTMLButtonElement>("button.mc-leg-btn"),
+      ).find((b) => b.textContent?.includes(substr));
+      expect(btn).toBeDefined();
+      return btn as HTMLButtonElement;
+    };
+    const nlBtn = findLegBtn("NL");
+    expect(nlBtn.getAttribute("aria-pressed")).toBe("true");
+    nlBtn.click();
+    await el.updateComplete;
+    expect(findLegBtn("NL").getAttribute("aria-pressed")).toBe("false");
+    expect(findLegBtn("NL").classList.contains("is-hidden")).toBe(true);
+    expect(el.shadowRoot?.querySelectorAll(".mc-din-badge")).toHaveLength(1);
+    const maxTickAfter = Math.max(
+      ...Array.from(el.shadowRoot!.querySelectorAll(".mc-y-tick")).map((n) =>
+        Number(n.textContent?.trim()),
+      ),
+    );
+    expect(maxTickAfter).toBeLessThan(160);
+
+    // Toggling a data series preserves hidden DIN ref state, and clicking NL again restores it.
+    findLegBtn("Extract").click();
+    await el.updateComplete;
+    expect(findLegBtn("NL").getAttribute("aria-pressed")).toBe("false");
+    findLegBtn("NL").click();
+    await el.updateComplete;
+    expect(findLegBtn("NL").getAttribute("aria-pressed")).toBe("true");
+    expect(el.shadowRoot?.querySelectorAll(".mc-din-badge")).toHaveLength(2);
+  });
 });

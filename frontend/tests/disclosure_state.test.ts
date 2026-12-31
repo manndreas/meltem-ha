@@ -4,6 +4,7 @@ import {
   disclosureStorageKey,
   loadDisclosureOpen,
   saveDisclosureOpen,
+  saveSettingsWorkspaceTarget,
 } from "../src/shared/disclosure_state.ts";
 
 describe("disclosure_state localStorage helpers", () => {
@@ -100,5 +101,43 @@ describe("disclosure_state localStorage helpers", () => {
         Object.defineProperty(window, "localStorage", winDesc);
       }
     }
+  });
+
+  it("pre-selects Settings Workspace room & subpage safely via saveSettingsWorkspaceTarget", () => {
+    window.localStorage.clear();
+    saveSettingsWorkspaceTarget("  slave_2 ", " schedule ");
+    expect(window.localStorage.getItem("meltem_disclosure_v1:settings_workspace_nav")).toBe(
+      "room:slave_2",
+    );
+    expect(
+      window.localStorage.getItem("meltem_disclosure_v1:settings_workspace:devices_branch"),
+    ).toBe("1");
+    expect(window.localStorage.getItem("meltem_disclosure_v1:settings_workspace_room_tab")).toBe(
+      "schedule",
+    );
+
+    // Omitting subpage leaves existing subpage untouched; blank roomKey and null/throwing storage are no-ops.
+    saveSettingsWorkspaceTarget("slave_3");
+    expect(window.localStorage.getItem("meltem_disclosure_v1:settings_workspace_nav")).toBe(
+      "room:slave_3",
+    );
+    expect(window.localStorage.getItem("meltem_disclosure_v1:settings_workspace_room_tab")).toBe(
+      "schedule",
+    );
+    saveSettingsWorkspaceTarget("   ", "keypad");
+    saveSettingsWorkspaceTarget(null, "keypad");
+    expect(window.localStorage.getItem("meltem_disclosure_v1:settings_workspace_nav")).toBe(
+      "room:slave_3",
+    );
+    expect(() => saveSettingsWorkspaceTarget("slave_2", "keypad", null, null)).not.toThrow();
+    const throwingStorage = {
+      getItem: vi.fn(() => null),
+      setItem: vi.fn(() => {
+        throw new Error("quota");
+      }),
+    };
+    expect(() =>
+      saveSettingsWorkspaceTarget("slave_2", "keypad", null, throwingStorage),
+    ).not.toThrow();
   });
 });

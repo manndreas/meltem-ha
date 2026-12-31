@@ -641,6 +641,13 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
     key: string,
     activeSeries: readonly ChartSeriesDescriptor[],
   ): void {
+    if (key === "din_fl" || key === "din_nl") {
+      this._hiddenSeries = this._hiddenSeries.includes(key)
+        ? this._hiddenSeries.filter((k) => k !== key)
+        : [...this._hiddenSeries, key];
+      this._plotCache = null;
+      return;
+    }
     if (activeSeries.length <= 1 || !activeSeries.some((s) => s.key === key)) return;
     const visibleKeys = new Set(
       visibleSeriesFor(activeSeries, this._hiddenSeries).map((s) => s.key),
@@ -651,7 +658,9 @@ export class MeltemClimateChartCard extends MeltemWidgetCard<
       if (visibleKeys.size <= 1) return;
       const activeKeys = new Set(activeSeries.map((s) => s.key));
       this._hiddenSeries = [
-        ...this._hiddenSeries.filter((k) => activeKeys.has(k) && k !== key),
+        ...this._hiddenSeries.filter(
+          (k) => (activeKeys.has(k) || k === "din_fl" || k === "din_nl") && k !== key,
+        ),
         key,
       ];
     }

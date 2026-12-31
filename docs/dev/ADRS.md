@@ -188,10 +188,12 @@ graduate any lasting architectural rationale here before retiring the plan.
   1. **Cross-ventilation** (`cross-ventilation`, `back_path: overview`,
      `>= 2` units).
   2. **Room detail** (`room-<unit-slug>`, `>= 2` units, or directly on
-     `Overview` for single-unit setups): emits `meltem-room-card`,
-     `meltem-heat-recovery-card` (climate profiles), `meltem-climate-chart-card`,
-     `meltem-unit-settings-card`, and `meltem-schedule-card` across **all
-     profiles** (live telemetry ahead of settings and schedule on mobile).
+     `Overview` for single-unit setups): focused live/telemetry view emitting
+     `meltem-room-card` (with a direct gear shortcut into that room in
+     **Settings**), `meltem-heat-recovery-card` (climate profiles), and
+     `meltem-climate-chart-card` across **all profiles**; device settings and
+     schedules live centrally in **Settings** (remaining standalone in the Card
+     Picker).
   3. **Settings workspace** (`settings`, `mdi:cog-outline`, with `device-config`
      alias): mounts one full-width `meltem-integration-settings-card`
      (`layout: "workspace"`) combining a shared-validator **Integration &

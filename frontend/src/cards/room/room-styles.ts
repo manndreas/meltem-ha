@@ -135,6 +135,10 @@ export const ROOM_CARD_STYLES = css`
     margin-inline-start: auto;
   }
 
+  .mv-room-settings-btn {
+    text-decoration: none;
+  }
+
   .mv-room-status-chip {
     min-height: 28px;
     max-width: 160px;

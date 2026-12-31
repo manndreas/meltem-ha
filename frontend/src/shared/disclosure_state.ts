@@ -59,3 +59,28 @@ export function saveDisclosureOpen(
     // Ignore storage quota or privacy-mode errors.
   }
 }
+
+/**
+ * Pre-select a room (and optional subpage) in the Settings Workspace before
+ * navigating to `/meltem-ventilation/settings`.
+ */
+export function saveSettingsWorkspaceTarget(
+  roomKey: string | null | undefined,
+  subpage?: string,
+  host?: Node | null,
+  storageOverride?: DisclosureStorageLike | null,
+): void {
+  const storage = storageOverride === undefined ? _resolveStorage(host) : storageOverride;
+  const trimmedRoom = roomKey?.trim() ?? "";
+  if (!storage || !trimmedRoom) return;
+  try {
+    storage.setItem(disclosureStorageKey("settings_workspace_nav"), `room:${trimmedRoom}`);
+    storage.setItem(disclosureStorageKey("settings_workspace:devices_branch"), "1");
+    const trimmedSubpage = subpage?.trim();
+    if (trimmedSubpage) {
+      storage.setItem(disclosureStorageKey("settings_workspace_room_tab"), trimmedSubpage);
+    }
+  } catch {
+    // Ignore storage quota or privacy-mode errors.
+  }
+}

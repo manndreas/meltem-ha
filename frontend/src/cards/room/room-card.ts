@@ -219,6 +219,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
 
   protected override _normalizeConfig(raw: Record<string, unknown>): RoomCardConfig {
     const rawNavPath = cleanConfigString(raw.navigation_path);
+    const rawSettingsPath = cleanConfigString(raw.settings_path);
     return {
       type: cleanConfigString(raw.type),
       unit: normalizeTargetRef(raw.unit),
@@ -238,6 +239,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
           ? raw.kpi_mode
           : undefined,
       navigation_path: canNavigateRoom(rawNavPath, true) ? rawNavPath : undefined,
+      settings_path: canNavigateRoom(rawSettingsPath, true) ? rawSettingsPath : undefined,
       language: cleanConfigString(raw.language),
     };
   }
@@ -1134,6 +1136,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       showProfileBadge:
         !compact && this._config.show_profile_badge === true && Boolean(data.profile_label.trim()),
       navPath,
+      settingsPath: this._config.settings_path,
       canNavigateTitle,
       moreInfoEntity,
       kpiMode: resolveRoomKpiMode(this._config),

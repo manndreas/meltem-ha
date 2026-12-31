@@ -56,6 +56,7 @@ describe("climate-chart-chrome helpers", () => {
       xTicks: [],
       midnightMarkers: [],
       bounds: { min: 20, max: 40 },
+      allDinRefLines: [],
       dinRefLines: [],
       statusBands: [],
       ...overrides,

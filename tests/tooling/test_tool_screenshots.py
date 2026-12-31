@@ -1034,8 +1034,6 @@ class TestCaptureScreenshots:
             "meltem-room-card",
             "meltem-heat-recovery-card",
             "meltem-climate-chart-card",
-            "meltem-unit-settings-card",
-            "meltem-schedule-card",
         )
         assert default_views[2].required_tags == (
             "meltem-cross-ventilation-card",
@@ -1053,7 +1051,7 @@ class TestCaptureScreenshots:
         assert default_views[5].required_tags == ("meltem-integration-settings-card",)
 
         # Single-unit minimal preset skips room, cross-vent, and climate cleanly,
-        # while still mounting unit-settings + schedule on overview and the settings workspace.
+        # mounting room + chart on overview and settings in the settings workspace.
         minimal_views = capture_screenshots._responsive_views_for_preset(
             fixtures.get_fixture_preset("minimal"), meta
         )
@@ -1061,8 +1059,6 @@ class TestCaptureScreenshots:
         assert minimal_views[0].required_tags == (
             "meltem-room-card",
             "meltem-climate-chart-card",
-            "meltem-unit-settings-card",
-            "meltem-schedule-card",
         )
         assert minimal_views[2].required_tags == ("meltem-integration-settings-card",)
 
@@ -1102,8 +1098,6 @@ class TestCaptureScreenshots:
         assert all_plain_views[1].required_tags == (
             "meltem-room-card",
             "meltem-climate-chart-card",
-            "meltem-unit-settings-card",
-            "meltem-schedule-card",
         )
         assert all_plain_views[3].required_tags == ("meltem-climate-chart-card",)
         assert all_plain_views[5].slug == "settings"

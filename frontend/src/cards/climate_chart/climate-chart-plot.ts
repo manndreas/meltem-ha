@@ -27,6 +27,7 @@ import {
   computeMultiSeriesYDomain,
   computeXAxisTicks,
   type DayBoundaryMarker,
+  type DinReferenceLineSpec,
   dinReferenceLinesForMeta,
   formatChartValue,
   formatCompactTempRange,
@@ -105,6 +106,7 @@ export interface PlotGeometry {
   readonly threshold: number | null;
   readonly thresholdY: number | null;
   readonly thresholdActive: boolean | null;
+  readonly allDinRefLines: readonly DinReferenceLineSpec[];
   readonly dinRefLines: readonly DinRefLineRenderItem[];
   readonly statusBands: readonly StatusBandInterval[];
   readonly showMinMaxEnv: boolean;
@@ -526,12 +528,20 @@ export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
   const stepMode = seriesStepMode(renderMetric, seriesRange);
   const threshold = thresholdForMetric(renderMetric, meta, renderHumidityMode);
   const thresholdActive = isThresholdControlActive(renderMetric, meta);
-  const dinSpecs = dinReferenceLinesForMeta(renderMetric, meta, renderAirflowMode, displayUnit);
+  const allDinRefLines = dinReferenceLinesForMeta(
+    renderMetric,
+    meta,
+    renderAirflowMode,
+    displayUnit,
+  );
+  const visibleDinSpecs = allDinRefLines.filter(
+    (spec) => !input.hiddenSeries.includes(`din_${spec.key}`),
+  );
   const domainRefValue =
     threshold !== null
       ? threshold
-      : dinSpecs.length > 0
-        ? Math.max(...dinSpecs.map((spec) => spec.value))
+      : visibleDinSpecs.length > 0
+        ? Math.max(...visibleDinSpecs.map((spec) => spec.value))
         : null;
   const houseAvgKey = isHouseExhaustOnlyTempView(meta) ? HOUSE_EXHAUST_AVG_KEY : HOUSE_TEMP_AVG_KEY;
   const houseAvgPts = isHouseTemperatureView(renderMetric, meta)
@@ -567,7 +577,7 @@ export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
     threshold !== null && threshold >= yDomain.min && threshold <= yDomain.max
       ? yForValue(threshold, yDomain)
       : null;
-  const dinRefLines: DinRefLineRenderItem[] = dinSpecs
+  const dinRefLines: DinRefLineRenderItem[] = visibleDinSpecs
     .filter((spec) => spec.value >= yDomain.min && spec.value <= yDomain.max)
     .map((spec) => ({
       key: spec.key,
@@ -624,6 +634,7 @@ export function computePlotGeometry(input: PlotGeometryInput): PlotGeometry {
     threshold,
     thresholdY,
     thresholdActive,
+    allDinRefLines,
     dinRefLines,
     statusBands,
     showMinMaxEnv,
@@ -1108,7 +1119,7 @@ function _renderLegend(opts: {
   readonly displayUnit: string;
   readonly threshold: number | null;
   readonly thresholdActive: boolean | null;
-  readonly dinRefLines: readonly DinRefLineRenderItem[];
+  readonly allDinRefLines: readonly DinReferenceLineSpec[];
   readonly statusBands: readonly StatusBandInterval[];
   readonly tempDelta: TempDeltaPolygons;
   readonly hasMinMax: boolean;
@@ -1127,7 +1138,7 @@ function _renderLegend(opts: {
     displayUnit,
     threshold,
     thresholdActive,
-    dinRefLines,
+    allDinRefLines,
     statusBands,
     tempDelta,
     hasMinMax,
@@ -1157,7 +1168,7 @@ function _renderLegend(opts: {
     !hasTempCooling &&
     !hasMinMax &&
     safeThreshold === null &&
-    dinRefLines.length === 0 &&
+    allDinRefLines.length === 0 &&
     presentStatusKinds.length === 0
   ) {
     return nothing;
@@ -1282,22 +1293,28 @@ function _renderLegend(opts: {
             `
           : nothing
       }
-      ${dinRefLines.map((line) => {
+      ${allDinRefLines.map((line) => {
+        const refKey = `din_${line.key}`;
+        const isHidden = hiddenSeries.includes(refKey);
         const valText = formatChartValue("airflow", line.value, lang, displayUnit);
         const swatchColor =
           line.key === "fl"
             ? "var(--mv-warn-accent, #f59e0b)"
             : "var(--mv-recovery-accent, #10b981)";
         return html`
-          <span
-            class="mc-leg-item"
+          <button
+            type="button"
+            class="mc-leg-btn ${isHidden ? "is-hidden" : ""}"
+            style="--mc-leg-color:${swatchColor}"
+            aria-pressed=${isHidden ? "false" : "true"}
             title=${text.t(line.key === "fl" ? "din_ref_fl_aria" : "din_ref_nl_aria", {
               value: valText,
             })}
+            @click=${() => onToggleSeries(refKey)}
           >
             ${_renderLegendSwatch(swatchColor, "4 4")}
             <span>${text.t(line.key === "fl" ? "din_ref_fl" : "din_ref_nl", { value: valText })}</span>
-          </span>
+          </button>
         `;
       })}
       ${presentStatusKinds.map(
@@ -2050,7 +2067,7 @@ export function renderChartPlot(opts: RenderChartPlotOptions): TemplateResult | 
         displayUnit,
         threshold: safeThreshold,
         thresholdActive,
-        dinRefLines: geom.dinRefLines,
+        allDinRefLines: geom.allDinRefLines,
         statusBands: geom.statusBands,
         tempDelta,
         hasMinMax: Boolean(minMaxPath),

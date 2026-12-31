@@ -45,7 +45,7 @@ _ALLOWED_CARD_KEYS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
         "custom:meltem-house-control-card": _COMMON_CARD_KEYS
         | {"cross_ventilation_path", "room_navigation_enabled", "compact_alerts"},
         "custom:meltem-room-card": _COMMON_CARD_KEYS
-        | {"unit", "layout", "kpi_mode", "navigation_path"},
+        | {"unit", "layout", "kpi_mode", "navigation_path", "settings_path"},
         "custom:meltem-cross-ventilation-card": _COMMON_CARD_KEYS,
         "custom:meltem-heat-recovery-card": _COMMON_CARD_KEYS
         | {"unit", "show_unit_badge", "room_navigation_enabled", "chart_sync_enabled"},
@@ -393,7 +393,7 @@ class TestDashboardLayouts:
             )
         ]
 
-        # Single-unit overview renders 2-column room + chart + unit settings + schedule layout.
+        # Single-unit overview renders 2-column room + chart layout (settings live in Settings tab).
         single_dash = build_dashboard_config(hass, language="en")
         _assert_valid_dashboard(single_dash)
         assert [v["path"] for v in single_dash["views"]] == [
@@ -403,9 +403,14 @@ class TestDashboardLayouts:
         ]
         overview = single_dash["views"][0]
         assert overview["max_columns"] == 2
-        assert len(overview["sections"]) == 4
+        assert len(overview["sections"]) == 2
         assert overview["sections"][0]["cards"] == [
-            _expected_card("meltem-room-card", unit="slave_5", layout="full")
+            _expected_card(
+                "meltem-room-card",
+                unit="slave_5",
+                layout="full",
+                settings_path=SETTINGS_VIEW_PATH,
+            )
         ]
         assert "column_span" not in overview["sections"][1]
         assert overview["sections"][1]["cards"] == [
@@ -417,21 +422,6 @@ class TestDashboardLayouts:
                 default_range="24h",
                 show_profile_badge=False,
                 compact_title=True,
-            )
-        ]
-        assert overview["sections"][2]["cards"] == [
-            _expected_card(
-                "meltem-unit-settings-card",
-                unit="slave_5",
-                show_profile_badge=False,
-                show_unit_badge=False,
-            )
-        ]
-        assert overview["sections"][3]["cards"] == [
-            _expected_card(
-                "meltem-schedule-card",
-                unit="slave_5",
-                show_unit_badge=False,
             )
         ]
         maint = single_dash["views"][1]
@@ -497,10 +487,14 @@ class TestDashboardLayouts:
             SETTINGS_VIEW_PATH,
         ]
         ov_sections = single_hrv_dash["views"][0]["sections"]
-        assert len(ov_sections) == 5
+        assert len(ov_sections) == 3
         assert ov_sections[0]["cards"] == [
             _expected_card(
-                "meltem-room-card", unit="slave_2", layout="full", kpi_mode="air_quality"
+                "meltem-room-card",
+                unit="slave_2",
+                layout="full",
+                kpi_mode="air_quality",
+                settings_path=SETTINGS_VIEW_PATH,
             )
         ]
         assert ov_sections[1]["cards"] == [
@@ -516,21 +510,6 @@ class TestDashboardLayouts:
                 default_range="24h",
                 show_profile_badge=False,
                 compact_title=True,
-            )
-        ]
-        assert ov_sections[3]["cards"] == [
-            _expected_card(
-                "meltem-unit-settings-card",
-                unit="slave_2",
-                show_profile_badge=False,
-                show_unit_badge=False,
-            )
-        ]
-        assert ov_sections[4]["cards"] == [
-            _expected_card(
-                "meltem-schedule-card",
-                unit="slave_2",
-                show_unit_badge=False,
             )
         ]
 
@@ -607,6 +586,7 @@ class TestDashboardLayouts:
                 layout="compact",
                 kpi_mode="overview",
                 navigation_path="room-slave-3",
+                settings_path=SETTINGS_VIEW_PATH,
             ),
             _expected_card(
                 "meltem-room-card",
@@ -614,6 +594,7 @@ class TestDashboardLayouts:
                 layout="compact",
                 kpi_mode="overview",
                 navigation_path="room-slave-2",
+                settings_path=SETTINGS_VIEW_PATH,
             ),
         ]
 
@@ -792,13 +773,13 @@ class TestDashboardLayouts:
         ]
         entry, coord = _attach_rooms(hass, rooms)
 
-        # Climate unit places telemetry (Room -> HRV -> History) ahead of Unit settings & Schedule.
+        # Climate unit renders focused live/telemetry layout (Room -> HRV -> History).
         climate_view = build_view_config(hass, view="room", unit="slave_2")
         _assert_valid_view(climate_view)
         assert "subview" not in climate_view
         assert climate_view["show_icon_and_title"] is True
         assert climate_view["path"] == "room-slave-2"
-        assert len(climate_view["sections"]) == 5
+        assert len(climate_view["sections"]) == 3
         assert climate_view["sections"][0]["cards"] == [
             _expected_card(
                 "meltem-room-card", unit="slave_2", layout="full", kpi_mode="air_quality"
@@ -819,26 +800,11 @@ class TestDashboardLayouts:
                 compact_title=True,
             )
         ]
-        assert climate_view["sections"][3]["cards"] == [
-            _expected_card(
-                "meltem-unit-settings-card",
-                unit="slave_2",
-                show_profile_badge=False,
-                show_unit_badge=False,
-            )
-        ]
-        assert climate_view["sections"][4]["cards"] == [
-            _expected_card(
-                "meltem-schedule-card",
-                unit="slave_2",
-                show_unit_badge=False,
-            )
-        ]
 
-        # Plain unit omits HRV but still exposes unit settings and weekly schedule.
+        # Plain unit omits HRV and renders a symmetric 2-section Room + History row.
         plain_view = build_view_config(hass, view="room", unit="slave_4")
         _assert_valid_view(plain_view)
-        assert len(plain_view["sections"]) == 4
+        assert len(plain_view["sections"]) == 2
         assert plain_view["sections"][0]["cards"] == [
             _expected_card("meltem-room-card", unit="slave_4", layout="full")
         ]
@@ -854,23 +820,8 @@ class TestDashboardLayouts:
                 compact_title=True,
             )
         ]
-        assert plain_view["sections"][2]["cards"] == [
-            _expected_card(
-                "meltem-unit-settings-card",
-                unit="slave_4",
-                show_profile_badge=False,
-                show_unit_badge=False,
-            )
-        ]
-        assert plain_view["sections"][3]["cards"] == [
-            _expected_card(
-                "meltem-schedule-card",
-                unit="slave_4",
-                show_unit_badge=False,
-            )
-        ]
 
-        # External-input entity registration leaves the 4-section plain room layout intact.
+        # External-input entity registration leaves the 2-section plain room layout intact.
         disabled_map = register_unit_entities(
             hass,
             entry,
@@ -880,7 +831,7 @@ class TestDashboardLayouts:
         )
         plain_disabled_ext = build_view_config(hass, view="room", unit="slave_4")
         _assert_valid_view(plain_disabled_ext)
-        assert len(plain_disabled_ext["sections"]) == 4
+        assert len(plain_disabled_ext["sections"]) == 2
         er.async_get(hass).async_update_entity(
             disabled_map["external_input_level"].entity_id,
             disabled_by=None,
@@ -888,7 +839,7 @@ class TestDashboardLayouts:
         coord.set_external_input_enabled("slave_4", "external_input_level", True)
         plain_enabled_ext = build_view_config(hass, view="room", unit="slave_4")
         _assert_valid_view(plain_enabled_ext)
-        assert len(plain_enabled_ext["sections"]) == 4
+        assert len(plain_enabled_ext["sections"]) == 2
 
     async def test_maintenance_view_logbook_entities_and_empty_entity_fallback(
         self, hass: HomeAssistant
@@ -1380,14 +1331,10 @@ class TestDashboardLayouts:
         assert [c["type"] for s in bath_view["sections"] for c in s["cards"]] == [
             "custom:meltem-room-card",
             "custom:meltem-climate-chart-card",
-            "custom:meltem-unit-settings-card",
-            "custom:meltem-schedule-card",
         ]
         assert [c["type"] for s in hall_view["sections"] for c in s["cards"]] == [
             "custom:meltem-room-card",
             "custom:meltem-climate-chart-card",
-            "custom:meltem-unit-settings-card",
-            "custom:meltem-schedule-card",
         ]
 
     async def test_dashboard_colliding_room_slugs_match_overview_links_and_subviews(

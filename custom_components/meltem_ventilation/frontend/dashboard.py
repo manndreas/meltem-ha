@@ -241,6 +241,7 @@ def _room_card_config(
     rooms: Sequence[RoomConfig] | None = None,
     layout: _RoomCardLayout = "compact",
     include_navigation: bool = True,
+    include_settings_link: bool = False,
     kpi_mode: _RoomKpiMode | None = None,
 ) -> dict[str, Any]:
     return _custom_card(
@@ -251,6 +252,7 @@ def _room_card_config(
         navigation_path=(
             room_view_path(room.key, rooms=rooms, slave=room.slave) if include_navigation else None
         ),
+        settings_path=SETTINGS_VIEW_PATH if include_settings_link else None,
     )
 
 
@@ -291,18 +293,20 @@ def _maintenance_logbook_card_config(
 
 def _room_detail_sections(
     room: RoomConfig,
+    *,
+    include_settings_link: bool = False,
 ) -> list[dict[str, Any]]:
     has_hrv = _is_climate_room(room)
-    # Keep live controls/HRV on row 1, a full-width history chart across row 2
-    # on climate units (forming a balanced 2 + 1(span 2) + 2 grid with settings
-    # and schedule side by side), and a symmetric 2x2 grid on plain units while
-    # mobile always stacks live controls and telemetry ahead of settings and schedule.
+    # Keep live controls and HRV on row 1 above a full-width history chart on
+    # climate units, or a symmetric 2-column Room + History row on plain units.
+    # Device settings and weekly schedules live centrally in the Settings tab.
     sections: list[dict[str, Any]] = [
         _grid_section(
             _room_card_config(
                 room,
                 layout="full",
                 include_navigation=False,
+                include_settings_link=include_settings_link,
                 kpi_mode="air_quality" if has_hrv else None,
             )
         )
@@ -321,12 +325,6 @@ def _room_detail_sections(
             column_span=2 if has_hrv else None,
         )
     )
-    sections.append(
-        _grid_section(
-            _unit_settings_card_config(room, show_profile_badge=False, show_unit_badge=False)
-        )
-    )
-    sections.append(_grid_section(_schedule_card_config(room, show_unit_badge=False)))
 
     return sections
 
@@ -352,7 +350,10 @@ def _overview_view(
             )
         ]
     elif len(ordered_rooms) == 1:
-        sections = _room_detail_sections(ordered_rooms[0])
+        sections = _room_detail_sections(
+            ordered_rooms[0],
+            include_settings_link=include_subview_links,
+        )
     else:
         max_columns = _grid_columns(len(ordered_rooms))
         room_layout: _RoomCardLayout = (
@@ -377,6 +378,7 @@ def _overview_view(
                         rooms=ordered_rooms,
                         layout=room_layout,
                         include_navigation=include_subview_links,
+                        include_settings_link=include_subview_links,
                         kpi_mode="overview",
                     )
                 )
@@ -642,12 +644,13 @@ def _room_subview(
     room: RoomConfig,
     *,
     subview: bool = True,
+    include_settings_link: bool = False,
 ) -> dict[str, Any]:
     return _sections_view(
         title=coordinator.unit_display_name(room),
         path=room_view_path(room.key, rooms=coordinator.rooms, slave=room.slave),
         icon=DASHBOARD_ICON,
-        sections=_room_detail_sections(room),
+        sections=_room_detail_sections(room, include_settings_link=include_settings_link),
         subview=subview,
     )
 
@@ -704,7 +707,9 @@ def build_dashboard_config(
     if has_multi_rooms:
         views.append(_cross_ventilation_view(coordinator, lang, subview=True))
     if has_multi_rooms:
-        views.extend(_room_subview(coordinator, room) for room in ordered_rooms)
+        views.extend(
+            _room_subview(coordinator, room, include_settings_link=True) for room in ordered_rooms
+        )
     return {
         "title": t(lang, "dashboard.title"),
         "views": views,

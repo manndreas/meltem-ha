@@ -217,6 +217,7 @@
     "air_change_rate_tooltip": "Air change rate ({rate} h⁻¹ for {volume} m³ room volume).",
     "schedule_chip_on": "Schedule on",
     "schedule_configure": "Configure schedule",
+    "open_room_settings": "Open room settings: {unit}",
     "schedule_state_on": "On",
     "schedule_state_off": "Off",
     "toast_schedule_on": "Weekly schedule enabled",

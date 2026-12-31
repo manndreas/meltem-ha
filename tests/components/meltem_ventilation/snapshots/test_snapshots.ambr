@@ -17,6 +17,7 @@
                 }),
                 'kpi_mode': 'air_quality',
                 'layout': 'full',
+                'settings_path': 'settings',
                 'show_header': True,
                 'type': 'custom:meltem-room-card',
                 'unit': 'slave_2',
@@ -57,37 +58,6 @@
               }),
             ]),
             'column_span': 2,
-            'type': 'grid',
-          }),
-          dict({
-            'cards': list([
-              dict({
-                'grid_options': dict({
-                  'columns': 'full',
-                  'rows': 'auto',
-                }),
-                'show_header': True,
-                'show_profile_badge': False,
-                'show_unit_badge': False,
-                'type': 'custom:meltem-unit-settings-card',
-                'unit': 'slave_2',
-              }),
-            ]),
-            'type': 'grid',
-          }),
-          dict({
-            'cards': list([
-              dict({
-                'grid_options': dict({
-                  'columns': 'full',
-                  'rows': 'auto',
-                }),
-                'show_header': True,
-                'show_unit_badge': False,
-                'type': 'custom:meltem-schedule-card',
-                'unit': 'slave_2',
-              }),
-            ]),
             'type': 'grid',
           }),
         ]),

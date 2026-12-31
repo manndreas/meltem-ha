@@ -8,6 +8,7 @@ import { live } from "lit/directives/live.js";
 
 import type { AirflowSliderTone } from "../../components/airflow_slider.ts";
 import type { AlertItemPayload, RoomOverviewPayload } from "../../generated/ws_types.ts";
+import { saveSettingsWorkspaceTarget } from "../../shared/disclosure_state.ts";
 import { cleanEntityId, finiteNumber } from "../../shared/format.ts";
 import { showToast } from "../../toast.ts";
 import {
@@ -102,6 +103,7 @@ export interface RoomRenderView {
   showHeader: boolean;
   showProfileBadge: boolean;
   navPath: string | undefined;
+  settingsPath: string | undefined;
   canNavigateTitle: boolean;
   moreInfoEntity: string | undefined;
   kpiMode: RoomKpiMode;
@@ -294,8 +296,10 @@ export function renderRoomHeader(
     modeBadge,
     showProfileBadge,
     navPath,
+    settingsPath,
     canNavigateTitle,
     moreInfoEntity,
+    room,
   } = view;
   const { host } = opts;
 
@@ -359,6 +363,24 @@ export function renderRoomHeader(
                 muted: isRoomInitializing(data),
                 extraClass: "mv-room-status-chip",
               })
+            : nothing
+        }
+        ${
+          settingsPath && !canNavigateTitle
+            ? html`
+                <a
+                  class="mv-icon-btn mv-room-settings-btn"
+                  href=${resolveRoomHref(settingsPath, host)}
+                  aria-label=${room.open_room_settings.replaceAll("{unit}", data.name)}
+                  title=${room.open_room_settings.replaceAll("{unit}", data.name)}
+                  @click=${(ev: MouseEvent) => {
+                    saveSettingsWorkspaceTarget(data.unit_key, "keypad", host);
+                    handleSpaLinkClick(ev, settingsPath);
+                  }}
+                >
+                  <ha-icon icon="mdi:cog-outline" aria-hidden="true"></ha-icon>
+                </a>
+              `
             : nothing
         }
         ${renderRoomPowerButton(view, {
@@ -975,7 +997,9 @@ function _renderUnifiedModeDropdown(
   const scheduleIndicatorPendingCls = isTimeProgramPending
     ? ` mv-pending-pulse${animPaused ? " is-paused" : ""}`
     : "";
-  const scheduleNavPath = hasSchedule && view.canNavigateTitle ? view.navPath : undefined;
+  const scheduleNavPath = hasSchedule
+    ? (view.settingsPath ?? (view.canNavigateTitle ? view.navPath : undefined))
+    : undefined;
   if (scheduleNavPath) {
     if (items.length > 0) items.push("divider");
     items.push({
@@ -986,6 +1010,9 @@ function _renderUnifiedModeDropdown(
       extraClass: "mv-room-menu-footer-link",
       onSelect: (ev: Event) => {
         onCloseModeMenu(false);
+        if (view.settingsPath) {
+          saveSettingsWorkspaceTarget(data.unit_key, "schedule", host);
+        }
         handleSpaLinkClick(ev as MouseEvent, scheduleNavPath);
       },
     });

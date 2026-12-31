@@ -47,12 +47,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Climate history & room overview (`custom:meltem-climate-chart-card`,
     `custom:meltem-climate-matrix-card`):** Interactive `6h` / `24h` / `7d` /
     `30d` / `1y` (`365d`) charts for airflow (whole-house totals + per-room
-    comparison, time-weighted mean, DIN 1946-6 `FL`/`NL` reference lines, and
-    `6h`/`24h` Intensive / Frost / Cross-vent status bands), temperatures /
-    exhaust (whole-house summary and room comparison, including plain-unit
-    exhaust houses and external outdoor temperature sensor fallback), humidity,
-    CO₂, VOC, and heat recovery efficiency, plus a compact room comparison
-    table.
+    comparison, time-weighted mean, clickable/toggleable DIN 1946-6 `FL`/`NL`
+    reference lines with automatic Y-axis rescaling, and `6h`/`24h` Intensive /
+    Frost / Cross-vent status bands), temperatures / exhaust (whole-house
+    summary and room comparison, including plain-unit exhaust houses and
+    external outdoor temperature sensor fallback), humidity, CO₂, VOC, and heat
+    recovery efficiency, plus a compact room comparison table.
   - **Settings workspace (`custom:meltem-integration-settings-card` & 4th
     top-level `Settings` tab):** Dedicated split-pane Settings workspace
     combining **Integration & dashboard** settings (Dashboard & room sorting,

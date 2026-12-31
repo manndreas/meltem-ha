@@ -399,13 +399,7 @@ def _room_detail_required_tags(unit: FixtureUnitSpec) -> tuple[str, ...]:
     tags: list[str] = ["meltem-room-card"]
     if unit.is_climate_unit:
         tags.append("meltem-heat-recovery-card")
-    tags.extend(
-        (
-            "meltem-climate-chart-card",
-            "meltem-unit-settings-card",
-            "meltem-schedule-card",
-        )
-    )
+    tags.append("meltem-climate-chart-card")
     return tuple(tags)
 
 

@@ -21,7 +21,7 @@ The dashboard adapts automatically to your configured units and profiles:
 | **System** *(DE: **Wartung**)* | `maintenance` | Always | 2-column desktop layout pairing urgency-sorted filter countdown & opt-in operating hours (`meltem-filter-maintenance-card`) alongside gateway Modbus link telemetry, urgency-sorted auto-expanded per-unit read-group & write health, admin **Gateway management & unit pairing**, opt-in cumulative counters, and admin quick links (`meltem-system-health-card`), with the 24 h native HA system `logbook` full-width underneath so Filters and System Health always stay ahead of the logbook on mobile. |
 | **Settings** *(DE: **Einstellungen**)* | `settings` *(icon `mdi:cog-outline`; legacy `device-config` alias preserved)* | Always | Full-width split-pane Settings workspace (`meltem-integration-settings-card`, `layout: "workspace"`) combining **Integration & dashboard** options (unified room sorting & sidebar toggle, DIN 1946-6 building physics & external outdoor sensor, filter maintenance reminders, Modbus request rate) with **Devices & schedules**: a house-wide **Device overview** table (`meltem-device-config-hub-card`) plus an auto-collapsing per-room tree opening each device category (**Keypad & intensive**, **App programs**, **Cross-ventilation**, **Standby & LEDs**, **Sensor curves**, **External 230 V input**, and **Weekly schedule**) as a flat, accordion-free page. |
 | **Cross-ventilation** *(subview)* | `cross-ventilation` *(`back_path: overview`)* | `>= 2` units *(via House card)* | Interactive Supply / Unchanged / Extract studio (`meltem-cross-ventilation-card`) with smart 1-click draft suggestions and saved browser favorites, paired beside a multi-room climate comparison chart (`meltem-climate-chart-card` with `default_house_temp_mode: "rooms"` on climate setups, or `scope: "house"` airflow on plain-unit setups). |
-| **Room detail** *(subview)* | `room-<unit-slug>` *(e.g. `room-slave-2`)* | Per configured unit *(when `>= 2` units)* | Balanced 2-column desktop grid across **all profiles**: on climate units, `meltem-room-card` and `meltem-heat-recovery-card` sit above a full-width `meltem-climate-chart-card` (`column_span: 2`) and side-by-side `meltem-unit-settings-card` and `meltem-schedule-card`; on plain units, the 4 cards form a symmetric 2×2 grid. Mobile always stacks live controls and telemetry ahead of settings and schedules. Also works as a normal visible view when embedded standalone via `view: room`. |
+| **Room detail** *(subview)* | `room-<unit-slug>` *(e.g. `room-slave-2`)* | Per configured unit *(when `>= 2` units)* | Focused 2-column live/telemetry cockpit across **all profiles**: on climate units, `meltem-room-card` (with a direct gear shortcut to that room in **Settings**) and `meltem-heat-recovery-card` sit above a full-width `meltem-climate-chart-card` (`column_span: 2`); on plain units, `meltem-room-card` and `meltem-climate-chart-card` sit side by side. Persistent device settings and weekly schedules live centrally in the **Settings** tab (and remain available standalone in the Card Picker). Also works as a normal visible view when embedded standalone via `view: room`. |
 
 ### Disconnected gateway vs. single offline unit
 
@@ -131,6 +131,7 @@ show_header: true
 show_profile_badge: false # optional: true to display model/profile badge (default: false)
 kpi_mode: all # all | overview | air_quality | none (legacy show_kpis: false still supported)
 navigation_path: room-slave-2 # optional link to a room detail subview
+settings_path: settings # optional link to the Settings workspace (pre-selects this room)
 ```
 
 ### `custom:meltem-house-control-card`
@@ -262,10 +263,11 @@ interactive legend for a single unit or the whole house (`scope: room | house`):
   extract airflow together with live balance `Δ`, time-weighted average (`Avg`
   / `Ø`), and stacked bottom status bands highlighting **Intensive**,
   **Frost protection**, and **Cross-vent / 1-way** periods. In `scope: house`,
-  shows whole-house totals alongside configured DIN 1946-6 moisture protection
-  (`FL`) and nominal ventilation (`NL`) reference lines, with an instant
-  **`Total` ↔ `Rooms`** toggle (`>= 2` units; or preset via
-  `default_house_airflow_mode: "rooms"`) to compare per-room airflow curves
+  shows whole-house totals alongside clickable/toggleable DIN 1946-6 moisture
+  protection (`FL`) and nominal ventilation (`NL`) reference lines (hiding a
+  line rescales the Y-axis dynamically), with an instant **`Total` ↔ `Rooms`**
+  toggle (`>= 2` units; or preset via `default_house_airflow_mode: "rooms"`) to
+  compare per-room airflow curves
 - **Temps (`°C`) / Exhaust (`°C`):** in `scope: room`, shows room (extract),
   supply, outdoor, and exhaust temperatures with shaded `ΔT` heating-gain /
   summer-cooling bands and average `ΔT` summary — automatically labeling the tab
@@ -732,14 +734,14 @@ Full size: [Light](./images/screenshots/dashboard-overview-light.webp) · [Dark]
   <img alt="Meltem built-in sidebar dashboard overview showing whole-house cockpit with Auto sensor control and room cards" src="./images/screenshots/dashboard-overview-dark.webp">
 </picture>
 
-### Room detail (`meltem-room-card`, `meltem-heat-recovery-card`, `meltem-climate-chart-card`, `meltem-unit-settings-card` & `meltem-schedule-card`)
+### Room detail (`meltem-room-card`, `meltem-heat-recovery-card` & `meltem-climate-chart-card`)
 
 Full size: [Light](./images/screenshots/dashboard-room-light.webp) · [Dark](./images/screenshots/dashboard-room-dark.webp)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./images/screenshots/dashboard-room-dark.webp">
   <source media="(prefers-color-scheme: light)" srcset="./images/screenshots/dashboard-room-light.webp">
-  <img alt="Meltem room detail subview showing full room card, heat recovery schematic, history chart, collapsible device settings sections, and 7-day weekly schedule" src="./images/screenshots/dashboard-room-dark.webp">
+  <img alt="Meltem room detail subview showing full room card with direct settings shortcut, heat recovery schematic, and 24h history chart" src="./images/screenshots/dashboard-room-dark.webp">
 </picture>
 
 ### Cross-ventilation Studio (`meltem-cross-ventilation-card` & `meltem-climate-chart-card`)

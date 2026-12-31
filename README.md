@@ -54,12 +54,12 @@ After configuration, Meltem Modbus registers a **Meltem** (`mdi:fan`) sidebar da
 
 ### Room Detail
 
-Per-unit native-`m³/h` airflow control with live-synced presets, operating-mode and weekly-schedule controls, 4-airstream heat-recovery schematic, 24h history chart, persistent device settings, and on-device weekly schedule.
+Per-unit native-`m³/h` airflow control with live-synced presets, operating-mode and weekly-schedule controls, a direct shortcut to that room's settings, 4-airstream heat-recovery schematic, and 24h history chart.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/images/screenshots/dashboard-room-dark.webp">
   <source media="(prefers-color-scheme: light)" srcset="./docs/images/screenshots/dashboard-room-light.webp">
-  <img alt="Meltem room detail view showing native m³/h controls, 4-airstream heat recovery schematic, 24h history chart, collapsible device settings sections, and 7-day weekly schedule" src="./docs/images/screenshots/dashboard-room-dark.webp">
+  <img alt="Meltem room detail view showing native m³/h controls with direct settings shortcut, 4-airstream heat recovery schematic, and 24h history chart" src="./docs/images/screenshots/dashboard-room-dark.webp">
 </picture>
 
 ### Cross-Ventilation

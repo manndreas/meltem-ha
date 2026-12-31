@@ -217,6 +217,7 @@
     "air_change_rate_tooltip": "Luftwechselrate ({rate} h⁻¹ bei {volume} m³ Raumvolumen).",
     "schedule_chip_on": "Zeitprogramm ein",
     "schedule_configure": "Zeitprogramm einrichten",
+    "open_room_settings": "Raumeinstellungen öffnen: {unit}",
     "schedule_state_on": "Ein",
     "schedule_state_off": "Aus",
     "toast_schedule_on": "Wochenzeitprogramm aktiviert",

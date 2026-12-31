@@ -145,13 +145,13 @@
 
 | Feature | Usefulness | Usability Today | Potential | Action | Segment | Maturity | Maint. Cost | Risk | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Overview — single-unit direct cockpit (`1` unit) | S | S | S | Keep | All | Verified | Low | Low | Renders balanced 2-col room detail (`[Room \| HRV]`, `[History \| Unit settings]`) directly on Overview with telemetry preceding settings on mobile. |
+| Overview — single-unit direct cockpit (`1` unit) | S | S | S | Keep | All | Verified | Low | Low | Renders focused 2-col live/telemetry cockpit (`[Room \| HRV]` above `History`, or `[Room \| History]` on plain units) with direct room-settings shortcut into **Settings**. |
 | Overview — multi-unit house + room grid (`>= 2` units, auto `tile` at `>= 7`) | S | S | S | Keep | All | Verified | Low | Low | Full-span `house-control-card` + balanced room grid (2×2 at 4 units, 3-col for 3 or `>= 5` units); concise 360 px tab labels (`Overview` / `Climate` / `System`). |
 | Climate tab (`climate`, `>= 2` units; `History` fallback on plain setups) | S | S | S | Keep | Standard | Verified | Low | Low | Full-width chart + Climate Matrix from `>= 2` climate units + HRV grid capped at `<= 3` climate units (omits HRV wall at `>= 4` where matrix drills into room views). |
 | System tab (`maintenance`) | S | S | S | Keep | All | Verified | Low | Low | 2-col desktop (`filters` + `system_health`) with 24 h native HA `logbook` full-width underneath so Filters and System Health stay ahead on mobile. |
 | Settings tab (`settings`, `device-config` alias) | S | S | S | Keep | All / Admin | Verified | Low | Low | 4th top-level tab (`mdi:cog-outline`): full-width split-pane `meltem-integration-settings-card` (`layout: "workspace"`) unifying Integration & Dashboard options, Device overview, and auto-collapsing per-room flat device-settings/schedule subpages (`ADR-6`). |
 | Cross-ventilation subview (`cross-ventilation`, `>= 2` units) | A | S | S | Keep | Standard | Verified | Low | Low | `back_path: overview`; pairs studio + chart (`default_house_temp_mode: "rooms"` on climate setups, `scope: "house"` airflow on plain setups). |
-| Room detail subviews (`room-<slug>`, per unit when `>= 2`, all profiles) | S | S | S | Keep | All | Verified | Low | Low | Collision-safe slugs; balanced 2-col desktop & telemetry-first mobile stacking (`Room → HRV → History → Unit settings → Weekly schedule`) across all profiles. |
+| Room detail subviews (`room-<slug>`, per unit when `>= 2`, all profiles) | S | S | S | Keep | All | Verified | Low | Low | Collision-safe slugs; focused live/telemetry layout (`Room → HRV → History`) with direct gear shortcut to that room in **Settings** across all profiles. |
 | Empty / unconfigured state fallback | A | A | A | Keep | All | Verified | Low | Low | Localized Markdown card pointing to Integration setup when no coordinator/units exist. |
 
 ### 2.3 Custom Cards (12 Cards — Post-App Parity, M3 & Settings Workspace)

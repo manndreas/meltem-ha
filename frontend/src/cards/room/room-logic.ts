@@ -122,6 +122,7 @@ export interface RoomCardConfig {
   readonly show_kpis?: boolean;
   readonly kpi_mode?: RoomKpiMode;
   readonly navigation_path?: string;
+  readonly settings_path?: string;
   readonly language?: string;
 }
 

@@ -1010,8 +1010,8 @@ describe("MeltemClimateChartCard house, multi-room & humidity views", () => {
       expect(x + w).toBeLessThanOrEqual(400.01);
     }
 
-    // 2. DIN legend tooltips use imperial ft³/min (NO hardcoded m³/h!).
-    const dinLegendTitles = queryAll<HTMLElement>(el.shadowRoot, ".mc-legend .mc-leg-item[title]")
+    // 2. DIN legend toggle buttons use imperial ft³/min tooltips (NO hardcoded m³/h!).
+    const dinLegendTitles = queryAll<HTMLElement>(el.shadowRoot, ".mc-legend .mc-leg-btn[title]")
       .map((item) => item.getAttribute("title") ?? "")
       .filter((t) => t.includes("DIN 1946-6"));
     expect(dinLegendTitles).toHaveLength(2);
