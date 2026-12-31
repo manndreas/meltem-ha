@@ -536,7 +536,7 @@ function _renderRoomDetailPane(
 
   const scheduleConfig: Record<string, unknown> = {
     unit: room.key,
-    show_header: true,
+    show_header: false,
     show_unit_badge: false,
     show_profile_badge: false,
   };

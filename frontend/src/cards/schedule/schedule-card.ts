@@ -910,12 +910,11 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
     }
   }
 
-  private _renderHeader(
+  private _renderMasterControls(
     payload: UnitSchedulePayload,
     lang: string,
-  ): TemplateResult | typeof nothing {
-    if (this._config.show_header === false) return nothing;
-
+    includeOfflineChip: boolean,
+  ): TemplateResult {
     const labels = resolveCardLabels(SCHEDULE_CARD_I18N, lang);
     const common = resolveCardLabels(COMMON_UI_I18N, lang);
     const active = payload.time_program_active === true;
@@ -926,50 +925,31 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
       effectiveAvailable && Boolean(payload.time_program_entity_id) && !this._togglingMaster;
     const writeBadge = computeWriteStatusBadge(payload.time_program_write_status, null, common);
 
-    const suffixChips: TemplateResult[] = [];
-    if (this._config.show_unit_badge !== false && payload.name) {
-      suffixChips.push(
-        renderEntityChip(this, {
-          label: payload.name,
-          compact: true,
-          muted: true,
-        }),
-      );
-    }
-    if (this._config.show_profile_badge === true && payload.profile_label) {
-      suffixChips.push(
-        renderEntityChip(this, {
-          label: payload.profile_label,
-          compact: true,
-          muted: true,
-        }),
-      );
-    }
-
-    const offlineChip = !effectiveAvailable
-      ? gatewayOffline
-        ? html`
-            <span class="mv-chip is-compact is-muted" title=${labels.gateway_offline}>
-              <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
-              <span>${common.gateway_offline}</span>
-            </span>
-          `
-        : isInitializing
+    const offlineChip =
+      includeOfflineChip && !effectiveAvailable
+        ? gatewayOffline
           ? html`
-              <span class="mv-chip is-compact is-muted" title=${common.initializing_detail}>
-                <ha-icon icon="mdi:progress-clock" aria-hidden="true"></ha-icon>
-                <span>${common.initializing}</span>
-              </span>
-            `
-          : html`
-              <span class="mv-chip is-compact is-warn" title=${labels.unit_offline}>
+              <span class="mv-chip is-compact is-muted" title=${labels.gateway_offline}>
                 <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
-                <span>${common.unavailable}</span>
+                <span>${common.gateway_offline}</span>
               </span>
             `
-      : nothing;
+          : isInitializing
+            ? html`
+                <span class="mv-chip is-compact is-muted" title=${common.initializing_detail}>
+                  <ha-icon icon="mdi:progress-clock" aria-hidden="true"></ha-icon>
+                  <span>${common.initializing}</span>
+                </span>
+              `
+            : html`
+                <span class="mv-chip is-compact is-warn" title=${labels.unit_offline}>
+                  <ha-icon icon="mdi:lan-disconnect" aria-hidden="true"></ha-icon>
+                  <span>${common.unavailable}</span>
+                </span>
+              `
+        : nothing;
 
-    const trailing = html`
+    return html`
       <div class="sc-header-trailing">
         ${offlineChip}
         ${
@@ -999,6 +979,39 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
         </button>
       </div>
     `;
+  }
+
+  private _renderHeader(
+    payload: UnitSchedulePayload,
+    lang: string,
+  ): TemplateResult | typeof nothing {
+    if (this._config.show_header === false) return nothing;
+
+    const labels = resolveCardLabels(SCHEDULE_CARD_I18N, lang);
+    const active = payload.time_program_active === true;
+    const gatewayOffline = payload.gateway_connected === false;
+    const effectiveAvailable = this._isEffectiveAvailable(payload);
+    const isInitializing = !payload.available && payload.initializing === true && !gatewayOffline;
+
+    const suffixChips: TemplateResult[] = [];
+    if (this._config.show_unit_badge !== false && payload.name) {
+      suffixChips.push(
+        renderEntityChip(this, {
+          label: payload.name,
+          compact: true,
+          muted: true,
+        }),
+      );
+    }
+    if (this._config.show_profile_badge === true && payload.profile_label) {
+      suffixChips.push(
+        renderEntityChip(this, {
+          label: payload.profile_label,
+          compact: true,
+          muted: true,
+        }),
+      );
+    }
 
     return renderCardHeader({
       icon: "mdi:calendar-clock",
@@ -1011,7 +1024,7 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
           : "off",
       title: labels.title,
       titleSuffix: suffixChips.length > 0 ? html`${suffixChips}` : nothing,
-      trailing,
+      trailing: this._renderMasterControls(payload, lang, true),
     });
   }
 
@@ -1562,7 +1575,16 @@ export class MeltemScheduleCard extends MeltemWidgetCard<ScheduleCardConfig, Uni
       <ha-card>
         ${this._renderHeader(data, lang)}
         <div class="mv-stack">
-          <p class="sc-subtitle">${subtitle}</p>
+          ${
+            this._config.show_header === false
+              ? html`
+                  <div class="sc-subtitle-row">
+                    <p class="sc-subtitle">${subtitle}</p>
+                    ${this._renderMasterControls(data, lang, false)}
+                  </div>
+                `
+              : html`<p class="sc-subtitle">${subtitle}</p>`
+          }
 
           ${renderPostLoadErrorBanner(this._widget.error, common.retry, () => {
             void this._widget.refresh();

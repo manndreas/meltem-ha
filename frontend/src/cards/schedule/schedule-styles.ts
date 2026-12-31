@@ -20,6 +20,18 @@ export const SCHEDULE_STYLES = css`
     z-index: 30;
   }
 
+  .sc-subtitle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+  }
+
+  .sc-subtitle-row .sc-subtitle {
+    margin: 0;
+  }
+
   .sc-subtitle {
     margin: -4px 0 0;
     font-size: var(--mv-font-xs);
