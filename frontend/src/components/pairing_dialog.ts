@@ -7,23 +7,13 @@
  */
 
 import { css, html, LitElement, nothing, type TemplateResult } from "lit";
-import {
-  chipToneClass,
-  renderAlertRow,
-  renderDismissibleErrorBox,
-  renderLiveRegion,
-} from "../cards/chrome.ts";
+import { renderDismissibleErrorBox, renderLiveRegion } from "../cards/chrome.ts";
 import { tCard } from "../cards/shared.ts";
 import {
   isPairingActive,
   type ParsedPairingCodeResult,
-  pairingCodeErrorLabelKey,
-  pairingCountdown,
-  pairingErrorMessage,
   pairingFailureKey,
   pairingProfileOptions,
-  pairingStatusLabelKey,
-  pairingStatusTone,
   parsePairingCode,
 } from "../cards/system_health/system-health-logic.ts";
 import { IntervalController } from "../controllers/interval.ts";
@@ -39,7 +29,6 @@ import type {
   PairingSeriesKind,
 } from "../generated/ws_types.ts";
 import { defineElementOnce } from "../registry.ts";
-import { formatInteger } from "../shared/format.ts";
 import { WS_COMMANDS } from "../shared/ws_commands.ts";
 import { MV_DIALOG_STYLES } from "../styles/card_patterns.ts";
 import {
@@ -53,17 +42,17 @@ import {
 } from "../styles/tokens.ts";
 import { showToast } from "../toast.ts";
 import type { HomeAssistant } from "../types.ts";
+import {
+  type PairingTextHelper,
+  renderPairingStep1,
+  renderPairingStep2,
+  renderPairingStep3,
+  renderPairingStep4,
+  renderPairingStepper,
+  type WizardStep,
+} from "./pairing-dialog-steps.ts";
 
 const _COUNTDOWN_TICK_MS = 1000;
-
-type WizardStep = 1 | 2 | 3 | 4;
-
-const _STEP_KEYS: readonly SystemHealthCardI18nKey[] = [
-  "pairing_step_1",
-  "pairing_step_2",
-  "pairing_step_3",
-  "pairing_step_4",
-];
 
 export interface PairingCompletedEventDetail {
   readonly unitKey: string;
@@ -1017,600 +1006,17 @@ export class MeltemPairingDialog extends LitElement {
     }
   }
 
-  private _renderStepper(): TemplateResult {
-    return html`
-      <div class="mv-pd-stepper-wrap">
-        <div class="mv-pd-step-compact" role="status" aria-live="polite">
-          <span class="mv-chip is-compact is-info">
-            ${this._t("pairing_step_badge", { current: this._step, total: 4 })}
-          </span>
-          <div class="mv-pd-step-bars" aria-hidden="true">
-            ${([1, 2, 3, 4] as const).map(
-              (idx) => html`
-                <span
-                  class="mv-pd-step-bar ${idx === this._step ? "is-active" : idx < this._step ? "is-done" : ""}"
-                ></span>
-              `,
-            )}
-          </div>
-        </div>
-        <ol class="mv-pd-stepper" aria-label=${this._t("pairing_dialog_title")}>
-          ${_STEP_KEYS.map((key, i) => {
-            const stepNum = (i + 1) as WizardStep;
-            const isDone = stepNum < this._step;
-            const cls =
-              stepNum === this._step
-                ? "mv-pd-step is-active"
-                : isDone
-                  ? "mv-pd-step is-done"
-                  : "mv-pd-step";
-            return html`
-              <li class=${cls} aria-current=${stepNum === this._step ? "step" : nothing}>
-                ${
-                  isDone
-                    ? html`<ha-icon class="mv-pd-step-check" icon="mdi:check" aria-hidden="true"></ha-icon>`
-                    : nothing
-                }
-                <span>${this._t(key)}</span>
-              </li>
-            `;
-          })}
-        </ol>
-      </div>
-    `;
-  }
-
-  private _renderStep1(): TemplateResult {
-    const parsed = this._parsedCode();
-    const hasError = parsed !== null && !parsed.ok;
-    const seriesLabel =
-      parsed?.ok && parsed.detectedSeries
-        ? parsed.detectedSeries === "m_wrg_ii"
-          ? this._t("pairing_series_ii")
-          : this._t("pairing_series_s")
-        : null;
-
-    return html`
-      <form class="mv-pd-body" @submit=${(ev: Event) => this._handleStep1Submit(ev)}>
-        ${
-          this._retryPowerCycleS
-            ? renderAlertRow({
-                severity: "warning",
-                icon: "mdi:power-cycle",
-                title: this._t("pairing_power_retry_s_title"),
-                detail: this._t("pairing_power_retry_s_body"),
-              })
-            : nothing
-        }
-        <div class="mv-pd-field">
-          <span class="mv-pd-label" id="mv-pd-mode-label">${this._t("pairing_mode_label")}</span>
-          <div
-            class="mv-segmented mv-pd-mode-group"
-            role="group"
-            aria-labelledby="mv-pd-mode-label"
-          >
-            <button
-              type="button"
-              class="mv-seg-btn ${this._mode === "p2p" ? "is-active" : ""}"
-              aria-pressed=${this._mode === "p2p" ? "true" : "false"}
-              @click=${() => {
-                this._mode = "p2p";
-                this._actionError = null;
-              }}
-            >
-              <ha-icon icon="mdi:qrcode-scan" aria-hidden="true"></ha-icon>
-              <span>${this._t("pairing_mode_p2p")}</span>
-            </button>
-            <button
-              type="button"
-              class="mv-seg-btn ${this._mode === "broadcast" ? "is-active" : ""}"
-              aria-pressed=${this._mode === "broadcast" ? "true" : "false"}
-              @click=${() => {
-                this._mode = "broadcast";
-                this._actionError = null;
-              }}
-            >
-              <ha-icon icon="mdi:broadcast" aria-hidden="true"></ha-icon>
-              <span>${this._t("pairing_mode_broadcast")}</span>
-            </button>
-          </div>
-          <p class="mv-pd-hint">
-            ${this._t(
-              this._mode === "p2p" ? "pairing_mode_p2p_hint" : "pairing_mode_broadcast_hint",
-            )}
-          </p>
-        </div>
-
-        ${
-          this._mode === "p2p"
-            ? html`
-                <div class="mv-pd-field">
-                  <label class="mv-pd-label" for="mv-pd-code">
-                    ${this._t("pairing_code_label")}
-                  </label>
-                  <input
-                    id="mv-pd-code"
-                    class="mv-pd-input is-code"
-                    type="text"
-                    dir="ltr"
-                    autocomplete="off"
-                    autocorrect="off"
-                    autocapitalize="off"
-                    spellcheck="false"
-                    enterkeyhint="next"
-                    placeholder=${this._t("pairing_code_placeholder")}
-                    .value=${this._codeInput}
-                    aria-invalid=${hasError ? "true" : "false"}
-                    aria-describedby=${parsed ? "mv-pd-code-feedback" : nothing}
-                    @input=${(ev: Event) => {
-                      this._codeInput = (ev.currentTarget as HTMLInputElement).value;
-                    }}
-                    @blur=${() => {
-                      this._codeTouched = true;
-                    }}
-                  />
-                  ${
-                    parsed
-                      ? html`
-                          <div id="mv-pd-code-feedback" class="mv-pd-chip-row" role="status" aria-live="polite">
-                            ${
-                              parsed.ok
-                                ? html`
-                                    <span class="mv-chip is-compact is-ok">
-                                      <ha-icon icon="mdi:check-circle-outline" aria-hidden="true"></ha-icon>
-                                      <span>
-                                        ${
-                                          seriesLabel
-                                            ? this._t("pairing_code_valid_series", {
-                                                series: seriesLabel,
-                                                code: parsed.appSetupCode,
-                                              })
-                                            : this._t("pairing_code_valid_generic", {
-                                                code: parsed.appSetupCode,
-                                              })
-                                        }
-                                      </span>
-                                    </span>
-                                  `
-                                : html`
-                                    <span class="mv-chip is-compact is-error">
-                                      <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
-                                      <span>${this._t(pairingCodeErrorLabelKey(parsed.errorCode))}</span>
-                                    </span>
-                                  `
-                            }
-                          </div>
-                        `
-                      : nothing
-                  }
-                </div>
-              `
-            : nothing
-        }
-
-        <button
-          type="button"
-          class="mv-btn-secondary mv-pd-advanced-btn"
-          aria-expanded=${this._advancedOpen ? "true" : "false"}
-          aria-controls="mv-pd-advanced-panel"
-          @click=${() => {
-            this._advancedOpen = !this._advancedOpen;
-          }}
-        >
-          <ha-icon icon="mdi:tune" aria-hidden="true"></ha-icon>
-          <span>${this._t("pairing_advanced_toggle")}</span>
-          <ha-icon
-            class="mv-pd-chevron ${this._advancedOpen ? "is-open" : ""}"
-            icon="mdi:chevron-down"
-            aria-hidden="true"
-          ></ha-icon>
-        </button>
-
-        ${
-          this._advancedOpen
-            ? html`
-                <div id="mv-pd-advanced-panel" class="mv-pd-advanced-panel">
-                  <div class="mv-pd-field">
-                    <label class="mv-pd-label" for="mv-pd-series">
-                      ${this._t("pairing_series_label")}
-                    </label>
-                    <select
-                      id="mv-pd-series"
-                      class="mv-select mv-pd-select"
-                      .value=${this._series}
-                      @change=${(ev: Event) => {
-                        this._series = (ev.currentTarget as HTMLSelectElement)
-                          .value as PairingSeriesKind;
-                      }}
-                    >
-                      <option value="auto" ?selected=${this._series === "auto"}>
-                        ${this._t("pairing_series_auto")}
-                      </option>
-                      <option value="m_wrg_ii" ?selected=${this._series === "m_wrg_ii"}>
-                        ${this._t("pairing_series_ii")}
-                      </option>
-                      <option value="m_wrg_s" ?selected=${this._series === "m_wrg_s"}>
-                        ${this._t("pairing_series_s")}
-                      </option>
-                    </select>
-                  </div>
-
-                  <div class="mv-pd-field">
-                    <label class="mv-pd-label" for="mv-pd-slave">
-                      ${this._t("pairing_slave_label")}
-                    </label>
-                    <select
-                      id="mv-pd-slave"
-                      class="mv-select mv-pd-select"
-                      .value=${this._targetSlave}
-                      @change=${(ev: Event) => {
-                        this._targetSlave = (ev.currentTarget as HTMLSelectElement).value;
-                      }}
-                    >
-                      <option value="" ?selected=${this._targetSlave === ""}>
-                        ${this._t("pairing_slave_auto")}
-                      </option>
-                      ${this.freeSlaves.map(
-                        (slave) => html`
-                          <option
-                            value=${String(slave)}
-                            ?selected=${this._targetSlave === String(slave)}
-                          >
-                            ${this._t("pairing_slave_option", {
-                              address: this._t("unit_address", {
-                                slave: formatInteger(slave, this.lang),
-                              }),
-                            })}
-                          </option>
-                        `,
-                      )}
-                    </select>
-                  </div>
-                </div>
-              `
-            : nothing
-        }
-
-        <div class="mv-dialog-actions">
-          <button
-            type="button"
-            class="mv-btn-secondary"
-            @click=${() => this._requestCloseDialog()}
-          >
-            ${this._common("cancel")}
-          </button>
-          <button type="submit" class="mv-btn-primary">
-            <span>${this._t("pairing_next_btn")}</span>
-            <ha-icon icon="mdi:arrow-right" aria-hidden="true"></ha-icon>
-          </button>
-        </div>
-      </form>
-    `;
-  }
-
-  private _renderStep2(): TemplateResult {
-    return html`
-      <div class="mv-pd-body">
-        ${
-          this._retryPowerCycleS
-            ? renderAlertRow({
-                severity: "warning",
-                icon: "mdi:power-cycle",
-                title: this._t("pairing_power_retry_s_title"),
-                detail: this._t("pairing_power_retry_s_body"),
-              })
-            : html`
-                <h2 class="mv-pd-subheading">${this._t("pairing_power_title")}</h2>
-                <ol class="mv-pd-instructions">
-                  <li>${this._t("pairing_power_step_1")}</li>
-                  <li>${this._t("pairing_power_step_2")}</li>
-                  <li>${this._t("pairing_power_step_3")}</li>
-                </ol>
-              `
-        }
-
-        <div class="mv-dialog-actions mv-pd-actions-split">
-          <button
-            type="button"
-            class="mv-btn-secondary"
-            ?disabled=${this._submitting}
-            @click=${() => {
-              this._step = 1;
-            }}
-          >
-            <ha-icon icon="mdi:arrow-left" aria-hidden="true"></ha-icon>
-            <span>${this._t("pairing_back_btn")}</span>
-          </button>
-          <button
-            type="button"
-            class="mv-btn-primary"
-            ?disabled=${this._submitting}
-            aria-busy=${this._submitting ? "true" : nothing}
-            @click=${() => void this._startPairing()}
-          >
-            <ha-icon icon="mdi:radio-tower" aria-hidden="true"></ha-icon>
-            <span>
-              ${this._t(this._submitting ? "pairing_starting" : "pairing_start_btn")}
-            </span>
-          </button>
-        </div>
-      </div>
-    `;
-  }
-
-  private _describeActivePass(p: GatewayPairingPayload): string {
-    if (p.status === "verifying") {
-      return this._t("pairing_verifying_detail");
-    }
-    if (p.series_choice === "auto" || p.total_passes > 1) {
-      return p.current_pass >= 2 ? this._t("pairing_pass_auto_s") : this._t("pairing_pass_auto_ii");
-    }
-    const seriesName =
-      p.series_choice === "m_wrg_s" ? this._t("pairing_series_s") : this._t("pairing_series_ii");
-    return this._t("pairing_pass_single", { series: seriesName });
-  }
-
-  private _renderStep3(): TemplateResult {
-    const p = this.pairing;
-    const status = p ? p.status : "running";
-    const active = isPairingActive(p);
-    const statusTone = pairingStatusTone(status);
-    const statusLabel = this._t(pairingStatusLabelKey(status));
-    const countdown = p ? pairingCountdown(p, this._serverNowMs()) : null;
-    const isRetryS = status === "failed" && p?.error_code === "power_cycle_retry_s";
-
-    return html`
-      <div class="mv-pd-body">
-        <div class="mv-pd-status-row">
-          <span class="mv-chip${chipToneClass(statusTone)}">
-            <ha-icon
-              icon=${active ? "mdi:radio-tower" : status === "failed" ? "mdi:alert-circle-outline" : "mdi:cancel"}
-              aria-hidden="true"
-            ></ha-icon>
-            <span>${statusLabel}</span>
-          </span>
-          ${
-            countdown?.remainingSeconds !== null && countdown?.remainingSeconds !== undefined
-              ? html`
-                  <span class="mv-pd-countdown">
-                    ${this._t("pairing_countdown", {
-                      seconds: formatInteger(countdown.remainingSeconds, this.lang),
-                    })}
-                  </span>
-                `
-              : nothing
-          }
-        </div>
-
-        ${
-          active && p
-            ? html`
-                <p class="mv-pd-hint" role="status" aria-live="polite">
-                  ${this._describeActivePass(p)}
-                </p>
-                ${
-                  countdown?.progressValue !== null && countdown?.progressValue !== undefined
-                    ? html`
-                        <progress
-                          max=${countdown.progressMax}
-                          value=${countdown.progressValue}
-                          aria-label=${this._describeActivePass(p)}
-                        ></progress>
-                      `
-                    : html`
-                        <progress aria-label=${this._describeActivePass(p)}></progress>
-                      `
-                }
-              `
-            : nothing
-        }
-
-        ${
-          status === "failed" && p
-            ? renderAlertRow({
-                severity: "error",
-                icon: "mdi:alert-circle-outline",
-                title: this._t("pairing_status_failed"),
-                detail: pairingErrorMessage(p.error_code, this.lang),
-                role: "alert",
-              })
-            : nothing
-        }
-
-        <div class="mv-dialog-actions mv-pd-actions-split">
-          ${
-            active
-              ? html`
-                  <button
-                    type="button"
-                    class="mv-btn-secondary is-danger"
-                    data-action="cancel-pairing"
-                    ?disabled=${this._submitting}
-                    aria-busy=${this._submitting ? "true" : nothing}
-                    aria-describedby=${this._activeCloseNotice ? "mv-pd-active-notice" : nothing}
-                    @click=${() => void this._cancelPairing()}
-                  >
-                    <ha-icon icon="mdi:stop-circle-outline" aria-hidden="true"></ha-icon>
-                    <span>
-                      ${this._t(this._submitting ? "pairing_cancelling" : "pairing_cancel_btn")}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    class="mv-btn-secondary"
-                    data-action="minimize"
-                    @click=${() => this._minimizeDialog()}
-                  >
-                    <ha-icon icon="mdi:window-minimize" aria-hidden="true"></ha-icon>
-                    <span>${this._t("pairing_minimize_btn")}</span>
-                  </button>
-                `
-              : html`
-                  <button
-                    type="button"
-                    class="mv-btn-secondary"
-                    data-action="start-over"
-                    @click=${() => this._handleStartOver()}
-                  >
-                    <ha-icon icon="mdi:restart" aria-hidden="true"></ha-icon>
-                    <span>${this._t("pairing_start_over_btn")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="mv-btn-primary"
-                    data-action="retry"
-                    @click=${() => this._handleRetry()}
-                  >
-                    <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
-                    <span>
-                      ${this._t(isRetryS ? "pairing_retry_s_btn" : "pairing_retry_btn")}
-                    </span>
-                  </button>
-                `
-          }
-        </div>
-      </div>
-    `;
-  }
-
-  private _renderStep4(): TemplateResult {
-    const p = this.pairing;
-    const slaveAddress =
-      typeof p?.slave === "number"
-        ? this._t("unit_address", { slave: formatInteger(p.slave, this.lang) })
-        : "";
-    const detectedSeriesLabel =
-      p?.detected_series === "m_wrg_ii"
-        ? this._t("pairing_series_ii")
-        : p?.detected_series === "m_wrg_s"
-          ? this._t("pairing_series_s")
-          : null;
-    const profiles = pairingProfileOptions(p?.detected_series);
-    const nameInvalid = this._nameTouched && !this._unitName.trim();
-
-    return html`
-      <form class="mv-pd-body" @submit=${(ev: Event) => void this._handleStep4Submit(ev)}>
-        <h2 class="mv-pd-subheading">
-          ${this._t("pairing_finish_title", { address: slaveAddress })}
-        </h2>
-
-        <div class="mv-pd-chip-row">
-          ${
-            detectedSeriesLabel
-              ? html`
-                  <span class="mv-chip is-compact is-ok">
-                    <ha-icon icon="mdi:check-circle-outline" aria-hidden="true"></ha-icon>
-                    <span>${this._t("pairing_finish_meta_series", { series: detectedSeriesLabel })}</span>
-                  </span>
-                `
-              : nothing
-          }
-          ${
-            typeof p?.sw_version === "number"
-              ? html`
-                  <span class="mv-chip is-compact">
-                    <ha-icon icon="mdi:chip" aria-hidden="true"></ha-icon>
-                    <span>
-                      ${this._t("pairing_finish_meta_fw", {
-                        version: p.sw_build_date
-                          ? `${p.sw_version} (${p.sw_build_date})`
-                          : String(p.sw_version),
-                      })}
-                    </span>
-                  </span>
-                `
-              : nothing
-          }
-        </div>
-
-        <div class="mv-pd-field">
-          <label class="mv-pd-label" for="mv-pd-name">
-            ${this._t("pairing_finish_name_label")}
-          </label>
-          <input
-            id="mv-pd-name"
-            class="mv-pd-input"
-            type="text"
-            required
-            maxlength="128"
-            enterkeyhint="done"
-            placeholder=${this._t("pairing_finish_name_placeholder")}
-            .value=${this._unitName}
-            aria-invalid=${nameInvalid ? "true" : "false"}
-            aria-describedby=${nameInvalid ? "mv-pd-name-err" : nothing}
-            @input=${(ev: Event) => {
-              this._unitName = (ev.currentTarget as HTMLInputElement).value;
-            }}
-            @blur=${() => {
-              this._nameTouched = true;
-            }}
-          />
-          ${
-            nameInvalid
-              ? html`
-                  <span id="mv-pd-name-err" class="mv-chip is-compact is-error" role="alert">
-                    <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
-                    <span>${this._t("pairing_finish_name_required")}</span>
-                  </span>
-                `
-              : nothing
-          }
-        </div>
-
-        <div class="mv-pd-field">
-          <label class="mv-pd-label" for="mv-pd-profile">
-            ${this._t("pairing_finish_profile_label")}
-          </label>
-          <select
-            id="mv-pd-profile"
-            class="mv-select mv-pd-select"
-            .value=${this._unitProfile}
-            ?disabled=${this._submitting}
-            @change=${(ev: Event) => {
-              this._unitProfile = (ev.currentTarget as HTMLSelectElement).value;
-            }}
-          >
-            ${profiles.map(
-              (opt) => html`
-                <option value=${opt.value} ?selected=${this._unitProfile === opt.value}>
-                  ${opt.label}
-                </option>
-              `,
-            )}
-          </select>
-        </div>
-
-        <div class="mv-dialog-actions mv-pd-actions-split">
-          <button
-            type="button"
-            class="mv-btn-secondary is-danger"
-            ?disabled=${this._submitting}
-            aria-busy=${this._submitting ? "true" : nothing}
-            @click=${() => void this._undoPairing()}
-          >
-            <ha-icon icon="mdi:undo-variant" aria-hidden="true"></ha-icon>
-            <span>
-              ${this._t(this._submitting ? "pairing_finish_undoing" : "pairing_finish_undo_btn")}
-            </span>
-          </button>
-          <button
-            type="submit"
-            class="mv-btn-primary"
-            ?disabled=${this._submitting}
-            aria-busy=${this._submitting ? "true" : nothing}
-          >
-            <ha-icon icon="mdi:plus-circle-outline" aria-hidden="true"></ha-icon>
-            <span>
-              ${this._t(this._submitting ? "pairing_finish_adding" : "pairing_finish_add_btn")}
-            </span>
-          </button>
-        </div>
-      </form>
-    `;
+  private _textHelper(): PairingTextHelper {
+    return {
+      lang: this.lang,
+      t: (key, vars) => this._t(key, vars),
+      common: (key, vars) => this._common(key, vars),
+    };
   }
 
   protected override render(): TemplateResult {
     const active = isPairingActive(this.pairing);
+    const text = this._textHelper();
 
     return html`
       <dialog
@@ -1640,7 +1046,7 @@ export class MeltemPairingDialog extends LitElement {
             </button>
           </div>
 
-          ${this._renderStepper()}
+          ${renderPairingStepper(this._step, text)}
 
           ${renderLiveRegion({
             content: this._actionError
@@ -1669,12 +1075,79 @@ export class MeltemPairingDialog extends LitElement {
 
           ${
             this._step === 1
-              ? this._renderStep1()
+              ? renderPairingStep1({
+                  mode: this._mode,
+                  codeInput: this._codeInput,
+                  parsedCode: this._parsedCode(),
+                  series: this._series,
+                  targetSlave: this._targetSlave,
+                  freeSlaves: this.freeSlaves,
+                  advancedOpen: this._advancedOpen,
+                  retryPowerCycleS: this._retryPowerCycleS,
+                  text,
+                  onSubmit: (ev) => this._handleStep1Submit(ev),
+                  onSelectMode: (mode) => {
+                    this._mode = mode;
+                    this._actionError = null;
+                  },
+                  onCodeInput: (value) => {
+                    this._codeInput = value;
+                  },
+                  onCodeBlur: () => {
+                    this._codeTouched = true;
+                  },
+                  onToggleAdvanced: () => {
+                    this._advancedOpen = !this._advancedOpen;
+                  },
+                  onSeriesChange: (series) => {
+                    this._series = series;
+                  },
+                  onTargetSlaveChange: (slave) => {
+                    this._targetSlave = slave;
+                  },
+                  onCancel: () => this._requestCloseDialog(),
+                })
               : this._step === 2
-                ? this._renderStep2()
+                ? renderPairingStep2({
+                    retryPowerCycleS: this._retryPowerCycleS,
+                    submitting: this._submitting,
+                    text,
+                    onBack: () => {
+                      this._step = 1;
+                    },
+                    onStart: () => void this._startPairing(),
+                  })
                 : this._step === 3
-                  ? this._renderStep3()
-                  : this._renderStep4()
+                  ? renderPairingStep3({
+                      pairing: this.pairing,
+                      serverNowMs: this._serverNowMs(),
+                      submitting: this._submitting,
+                      activeCloseNotice: this._activeCloseNotice,
+                      text,
+                      onCancelPairing: () => void this._cancelPairing(),
+                      onMinimize: () => this._minimizeDialog(),
+                      onStartOver: () => this._handleStartOver(),
+                      onRetry: () => this._handleRetry(),
+                    })
+                  : renderPairingStep4({
+                      pairing: this.pairing,
+                      unitName: this._unitName,
+                      nameTouched: this._nameTouched,
+                      unitProfile: this._unitProfile,
+                      submitting: this._submitting,
+                      text,
+                      onSubmit: (ev) => void this._handleStep4Submit(ev),
+                      onUnitNameInput: (value) => {
+                        this._unitName = value;
+                      },
+                      onUnitNameBlur: () => {
+                        this._nameTouched = true;
+                      },
+                      onUnitProfileChange: (value) => {
+                        this._unitProfile = value;
+                      },
+                      onUndo: () => void this._undoPairing(),
+                    })
           }
         </div>
       </dialog>

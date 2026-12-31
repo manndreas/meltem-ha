@@ -1340,9 +1340,39 @@ function discoverCardTargets(): CardTarget[] {
   return targets.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+function discoverComponentTargets(): CardTarget[] {
+  const allFiles = listTsFiles(COMPONENTS_DIR);
+  const elementFiles: string[] = [];
+  const helperFiles: string[] = [];
+  for (const file of allFiles) {
+    const src = stripJsComments(readSourceCached(file));
+    if (/\bdefineElementOnce\s*\(/.test(src)) {
+      elementFiles.push(file);
+    } else {
+      helperFiles.push(file);
+    }
+  }
+  const targets = elementFiles.map((elementFile) => {
+    const name = path.basename(elementFile, ".ts");
+    const normPrefix = `${name.replace(/_/g, "-")}-`;
+    const ownedHelpers = helperFiles.filter((f) =>
+      path.basename(f, ".ts").replace(/_/g, "-").startsWith(normPrefix),
+    );
+    return { name, elementFile, sourceFiles: [elementFile, ...ownedHelpers] };
+  });
+  const claimed = new Set(targets.flatMap((t) => t.sourceFiles));
+  const unclaimed = helperFiles.filter((f) => !claimed.has(f));
+  if (unclaimed.length > 0) {
+    throw new Error(
+      `Unclaimed component helper module(s) in ${COMPONENTS_DIR}: ${unclaimed.map((f) => path.basename(f)).join(", ")}`,
+    );
+  }
+  return targets.sort((a, b) => a.name.localeCompare(b.name));
+}
+
 describe("Static CSS-class parity across Meltem cards and components", () => {
   const cardTargets = discoverCardTargets();
-  const componentFiles = listTsFiles(COMPONENTS_DIR);
+  const componentTargets = discoverComponentTargets();
 
   it("discovers all Meltem card directories", () => {
     expect(cardTargets.map((t) => t.name)).toEqual([
@@ -1374,20 +1404,21 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
   }
 
   it("shared Lit components define CSS (or JS hooks) for all prefixed template classes", async () => {
-    expect(componentFiles.length).toBeGreaterThan(0);
+    expect(componentTargets.length).toBeGreaterThan(0);
     const missing: string[] = [];
 
-    for (const file of componentFiles) {
-      const { classes: loadedCss } = await loadElementStyleInfo(file);
+    for (const target of componentTargets) {
+      const { classes: loadedCss } = await loadElementStyleInfo(target.elementFile);
       expect(
         loadedCss.size,
-        `Expected runtime static styles in ${path.basename(file)}`,
+        `Expected runtime static styles in ${path.basename(target.elementFile)}`,
       ).toBeGreaterThan(0);
 
-      const { refs, jsHooks } = analyzeFileCached(file);
-      expect(refs.length, `Expected template class refs in ${path.basename(file)}`).toBeGreaterThan(
-        0,
-      );
+      const { refs, jsHooks } = collectFilesRefsAndHooks(target.sourceFiles);
+      expect(
+        refs.length,
+        `Expected template class refs in ${path.basename(target.elementFile)}`,
+      ).toBeGreaterThan(0);
       missing.push(...findMissingPrefixedClasses(refs, loadedCss, jsHooks));
     }
 
@@ -1619,10 +1650,7 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
     const allElements: ReadonlyArray<{
       readonly elementFile: string;
       readonly sourceFiles: readonly string[];
-    }> = [
-      ...cardTargets,
-      ...componentFiles.map((file) => ({ elementFile: file, sourceFiles: [file] })),
-    ];
+    }> = [...cardTargets, ...componentTargets];
     for (const el of allElements) {
       const { classes: loadedCss } = await loadElementStyleInfo(el.elementFile);
       const { refs, jsHooks } = collectFilesRefsAndHooks(el.sourceFiles);
@@ -1695,12 +1723,22 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
       }
     }
 
-    for (const compFile of componentFiles) {
-      const { sheets } = await loadElementStyleInfo(compFile);
+    for (const target of componentTargets) {
+      const { sheets } = await loadElementStyleInfo(target.elementFile);
       if (sheets[0] !== tokenStyles.MV_TOKENS) {
         violations.push(
-          `${path.relative(REPO_ROOT, compFile)}: MV_TOKENS must be the first entry in static styles`,
+          `${path.relative(REPO_ROOT, target.elementFile)}: MV_TOKENS must be the first entry in static styles`,
         );
+      }
+      const sheetSet = new Set(sheets);
+      const allSrc = target.sourceFiles.map((f) => stripJsComments(readSourceCached(f))).join("\n");
+      for (const [helper, [styleName, sheet]] of Object.entries(helperStyleMap)) {
+        if (!new RegExp(`\\b${helper}\\s*\\(`).test(allSrc)) continue;
+        if (!sheetSet.has(sheet)) {
+          violations.push(
+            `${path.relative(REPO_ROOT, target.elementFile)}: calls ${helper}() without loading ${styleName} in runtime static styles`,
+          );
+        }
       }
     }
 
@@ -1728,10 +1766,10 @@ describe("Static CSS-class parity across Meltem cards and components", () => {
         elementFile: t.elementFile,
         sourceFiles: t.sourceFiles,
       })),
-      ...componentFiles.map((file) => ({
-        label: `component:${path.basename(file)}`,
-        elementFile: file,
-        sourceFiles: [file],
+      ...componentTargets.map((t) => ({
+        label: `component:${path.basename(t.elementFile)}`,
+        elementFile: t.elementFile,
+        sourceFiles: t.sourceFiles,
       })),
     ];
 

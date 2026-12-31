@@ -19,10 +19,8 @@
  */
 
 import { html, nothing, type TemplateResult } from "lit";
-import { live } from "lit/directives/live.js";
 
 import "../../components/airflow_slider.ts";
-import type { AirflowSliderTone } from "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
 import { DeviceConfigUnitSyncController } from "../../controllers/device_config_unit_sync.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
@@ -32,15 +30,12 @@ import {
   type UnitSettingsCardI18nKey,
 } from "../../generated/i18n/unit_settings.ts";
 import {
-  finiteNumber,
-  formatDashSep,
   formatDecimal,
   formatInteger,
   formatPercent,
   isGermanLang,
   ownGet,
   ownSet,
-  safeDomId,
 } from "../../shared/format.ts";
 import { unrefTimer } from "../../shared/timer.ts";
 import { WS_COMMANDS } from "../../shared/ws_commands.ts";
@@ -59,7 +54,6 @@ import type {
   SettingFieldPayload,
   SwitchSettingFieldPayload,
   UnitSettingsPayload,
-  WriteStatusKind,
 } from "../../types.ts";
 import {
   type ConfigResetAction,
@@ -74,7 +68,6 @@ import {
   renderCardChromeState,
   renderCardHeader,
   renderEmptyState,
-  renderEntityChip,
   renderLiveRegion,
   renderPostLoadErrorBanner,
 } from "../chrome.ts";
@@ -82,23 +75,19 @@ import { cardMeta } from "../meta.ts";
 import {
   buildEntityWatchKey,
   callHaService,
-  canNavigateRoom,
   focusShadowElement,
-  handleSpaLinkClick,
   isTerminalWriteIssue,
   normalizeTargetRef,
   type TerminalWriteIssueKind,
   tCard,
 } from "../shared.ts";
-import { renderControlCurveSvg } from "./unit-settings-curve-svg.ts";
+import { renderUnitSettingsCopyPanel } from "./unit-settings-copy.ts";
 import {
   allSettingFields,
   allSwitchFields,
   availableCopyGroupOptions,
-  buildControlCurveGeometry,
   buildOrderedSettingWrites,
   buildSettingsBatchPayload,
-  type CurveKind,
   computeDirtyKeys,
   type DeviceSettingGroupName,
   effectiveSettingValue,
@@ -106,21 +95,16 @@ import {
   findField,
   findSwitchField,
   hasAnyDeviceKey,
-  hasLedSettings,
   INTERVAL_KEYS,
   isCurveModeActive,
   isDecimalSettingField,
   isSettingFieldWritable,
   isSwitchFieldWritable,
-  KEYPAD_PRESET_KEYS,
   NIGHT_PROGRAM_KEYS,
   normalizeSettingInput,
   parseLocalizedNumber,
-  percentToApproxAirflow,
   type SettingDraftValue,
   type SettingValidationIssue,
-  STANDBY_SWITCH_KEYS,
-  sectionSettingKeys,
   stepSettingValue,
   TEMPERATURE_MAX_KEY,
   TEMPERATURE_MIN_KEY,
@@ -131,10 +115,14 @@ import {
   validateSettingDrafts,
   visibleSectionIds,
 } from "./unit-settings-logic.ts";
+import {
+  renderDisabledExternalFootnote,
+  renderUnitSettingsSection,
+  type UnitSettingsSectionsView,
+} from "./unit-settings-sections.ts";
 import { UNIT_SETTINGS_STYLES } from "./unit-settings-styles.ts";
 
 const _APPLIED_EXPIRY_MS = 20_000;
-const _MAX_INPUT_CH = 8;
 
 let _cardInstanceCounter = 0;
 
@@ -143,79 +131,6 @@ interface AppliedSettingEntry {
   preValue: SettingDraftValue | null;
   at: number;
 }
-
-interface WriteTagSpec {
-  readonly icon: string;
-  readonly toneClass: "is-confirmed" | "is-pending" | "is-warn" | "is-error";
-}
-
-interface RenderCtx {
-  readonly data: UnitSettingsPayload;
-  readonly applied: Readonly<Record<string, SettingDraftValue>>;
-  readonly dirtyKeySet: ReadonlySet<string>;
-  readonly invalidKeys: ReadonlySet<string>;
-  readonly alertId: string;
-}
-
-interface SliderRenderOptions {
-  readonly tone?: AirflowSliderTone;
-  readonly icon?: string;
-  readonly iconToneClass?: string;
-  readonly showApproxAirflow?: boolean;
-  readonly extraDisabled?: boolean;
-}
-
-interface StepperRenderOptions {
-  readonly quickChips?: readonly number[];
-  readonly extraDisabled?: boolean;
-}
-
-const _SUPPLY_SLIDER_OPTS: SliderRenderOptions = {
-  tone: "supply",
-  icon: "mdi:arrow-right-circle-outline",
-  iconToneClass: "us-tone-supply",
-};
-
-const _EXTRACT_SLIDER_OPTS: SliderRenderOptions = {
-  tone: "extract",
-  icon: "mdi:arrow-left-circle-outline",
-  iconToneClass: "us-tone-extract",
-};
-
-const _WRITE_TAG_SPECS: Readonly<Record<Exclude<WriteStatusKind, "superseded">, WriteTagSpec>> = {
-  confirmed: { icon: "mdi:check-circle-outline", toneClass: "is-confirmed" },
-  pending: { icon: "mdi:progress-clock", toneClass: "is-pending" },
-  mismatch: { icon: "mdi:alert-outline", toneClass: "is-warn" },
-  unconfirmed: { icon: "mdi:clock-alert-outline", toneClass: "is-warn" },
-  unverifiable: { icon: "mdi:information-outline", toneClass: "is-pending" },
-  failed: { icon: "mdi:alert-circle-outline", toneClass: "is-error" },
-};
-
-const _SECTION_ICONS: Readonly<Record<UnitSettingsSectionId, string>> = {
-  keypad: "mdi:dialpad",
-  programs: "mdi:calendar-clock",
-  cross_air: "mdi:swap-horizontal",
-  standby: "mdi:volume-low",
-  sensors: "mdi:tune-vertical",
-  external_input: "mdi:electric-switch",
-};
-
-const _SECTION_TITLES: Readonly<Record<UnitSettingsSectionId, UnitSettingsCardI18nKey>> = {
-  keypad: "section_keypad_intensive",
-  programs: "section_app_programs",
-  cross_air: "section_cross_air",
-  standby: "section_standby",
-  sensors: "section_sensor_curves",
-  external_input: "section_external_input",
-};
-
-const _COPY_GROUP_TITLES: Readonly<Record<string, UnitSettingsCardI18nKey>> = {
-  keypad: "section_keypad_intensive",
-  programs: "section_app_programs",
-  cross_air: "section_cross_air",
-  standby: "section_standby",
-  two_sensor: "subgroup_two_sensor_voc",
-};
 
 const _FIELD_LABEL_MAP: Readonly<Record<string, UnitSettingsCardI18nKey>> = {
   humidity_starting_point: "field_starting_point",
@@ -259,26 +174,11 @@ const _FIELD_LABEL_MAP: Readonly<Record<string, UnitSettingsCardI18nKey>> = {
   two_sensor_voc_delay: "field_two_sensor_voc_delay",
 };
 
-const _SWITCH_DESC_MAP: Readonly<Record<string, UnitSettingsCardI18nKey>> = {
-  keypad_enabled: "field_keypad_enabled_desc",
-  standby_close_flaps: "field_standby_close_flaps_desc",
-  filter_buzzer_enabled: "field_filter_buzzer_enabled_desc",
-  two_sensor_voc_enabled: "field_two_sensor_voc_enabled_desc",
-};
-
 const _FIELD_COMMON_LABEL_MAP: Readonly<Record<string, CommonUiI18nKey>> = {
   external_input_level: "field_external_input_level",
   external_input_on_delay: "field_external_input_on_delay",
   external_input_run_on: "field_external_input_run_on",
 };
-
-const _PERCENT_AIRFLOW_KEYS = new Set([
-  "humidity_min_level",
-  "humidity_max_level",
-  "co2_min_level",
-  "co2_max_level",
-  "external_input_level",
-]);
 
 export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   UnitSettingsCardConfig,
@@ -1410,1154 +1310,39 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     });
   }
 
-  private _renderWriteTag(
-    status: WriteStatusKind | null,
-    detail: string | null,
-    scopedLabel: string,
-  ): TemplateResult | typeof nothing {
-    if (!status || status === "superseded") return nothing;
-    const spec = ownGet(_WRITE_TAG_SPECS, status);
-    if (!spec) return nothing;
-    const statusText = this._common(status);
-    const cleanDetail = cleanConfigString(detail);
-    if ((status === "confirmed" || status === "pending") && !cleanDetail) {
-      return html`
-        <span
-          class="us-write-tag ${spec.toneClass}"
-          role="img"
-          aria-label=${`${scopedLabel}: ${statusText}`}
-          title=${statusText}
-        >
-          <ha-icon icon=${spec.icon} aria-hidden="true"></ha-icon>
-        </span>
-      `;
-    }
-    const tipText = cleanDetail ? `${statusText}: ${cleanDetail}` : statusText;
-    return html`
-      <mv-tooltip
-        class="us-write-tip ${spec.toneClass}"
-        .text=${tipText}
-        .label=${`${scopedLabel}: ${statusText}`}
-      >
-        <ha-icon icon=${spec.icon} aria-hidden="true"></ha-icon>
-      </mv-tooltip>
-    `;
-  }
-
-  private _renderDeviceLink(deviceUrl: string): TemplateResult {
-    return html`
-      <a
-        class="mv-btn-secondary"
-        href=${deviceUrl}
-        @click=${(ev: MouseEvent) => handleSpaLinkClick(ev, deviceUrl)}
-      >
-        <ha-icon icon="mdi:open-in-new" aria-hidden="true"></ha-icon>
-        <span>${this._t("open_device_settings")}</span>
-      </a>
-    `;
-  }
-
-  private _renderSliderField(
-    field: SettingFieldPayload,
-    data: UnitSettingsPayload,
-    applied: Readonly<Record<string, SettingDraftValue>>,
-    dirtyKeySet: ReadonlySet<string>,
-    invalidKeys: ReadonlySet<string>,
-    opts: SliderRenderOptions = {},
-  ): TemplateResult {
-    const lang = this._lang();
-    const val = effectiveSettingValue(field, this._drafts, applied);
-    const dirty = dirtyKeySet.has(field.key);
-    const isInvalid = invalidKeys.has(field.key);
-    const label = this._fieldLabel(field.key);
-    const scopedLabel = this._scopedFieldLabel(field.key);
-    const writable = isSettingFieldWritable(data, field, this._drafts, applied);
-    const isDisabled = !writable || Boolean(opts.extraDisabled) || this._saving;
-    const approxM3h =
-      opts.showApproxAirflow || _PERCENT_AIRFLOW_KEYS.has(field.key)
-        ? percentToApproxAirflow(val, data.max_airflow)
-        : null;
-    const unitLabel = this._displayUnit(field.unit, lang);
-    const valueDisplay =
-      val !== null ? this._formatValueWithUnit(val, field.unit) : this._common("unsynced");
-
-    return html`
-      <div
-        class="us-field ${dirty ? "is-dirty" : ""} ${isInvalid ? "is-invalid" : ""} ${opts.extraDisabled ? "is-disabled" : ""}"
-        data-field-key=${field.key}
-      >
-        <div class="us-field-head">
-          <span class="us-field-label-wrap">
-            ${
-              opts.icon
-                ? html`<ha-icon
-                    class=${opts.iconToneClass ?? nothing}
-                    icon=${opts.icon}
-                    aria-hidden="true"
-                  ></ha-icon>`
-                : nothing
-            }
-            <span class="us-field-label" title=${label}>${label}</span>
-            ${dirty ? html`<span class="us-dirty-dot" aria-hidden="true"></span>` : nothing}
-          </span>
-          <span class="us-value-text ${isInvalid ? "is-invalid" : dirty ? "is-dirty" : ""}">
-            ${valueDisplay}
-          </span>
-        </div>
-
-        <div class="us-slider-row">
-          <button
-            type="button"
-            class="us-step-btn"
-            aria-label=${this._t("decrease_value", { field: scopedLabel })}
-            ?disabled=${isDisabled || (val !== null && val <= field.min_value)}
-            @click=${() => this._onStep(field, -1)}
-          >
-            <ha-icon icon="mdi:minus" aria-hidden="true"></ha-icon>
-          </button>
-          <mv-airflow-slider
-            class="us-slider"
-            .value=${val ?? field.min_value}
-            .min=${field.min_value}
-            .max=${field.max_value}
-            .step=${field.step}
-            .tone=${opts.tone ?? "balanced"}
-            .label=${scopedLabel}
-            .unitLabel=${unitLabel}
-            .language=${lang}
-            ?disabled=${isDisabled}
-            ?invalid=${isInvalid}
-            @airflow-preview=${(ev: CustomEvent<{ value: number }>) =>
-              this._onSliderPreview(field, ev)}
-            @airflow-commit=${(ev: CustomEvent<{ value: number }>) =>
-              this._onSliderCommit(field, ev)}
-            @airflow-cancel=${() => this._onSliderCancel(field)}
-          ></mv-airflow-slider>
-          <button
-            type="button"
-            class="us-step-btn"
-            aria-label=${this._t("increase_value", { field: scopedLabel })}
-            ?disabled=${isDisabled || (val !== null && val >= field.max_value)}
-            @click=${() => this._onStep(field, 1)}
-          >
-            <ha-icon icon="mdi:plus" aria-hidden="true"></ha-icon>
-          </button>
-        </div>
-
-        ${
-          approxM3h !== null || field.write_status
-            ? html`
-                <div class="us-field-foot">
-                  <span class=${approxM3h !== null ? "us-m3h-hint" : ""}>
-                    ${approxM3h !== null ? this._t("level_m3h_hint", { m3h: formatInteger(approxM3h, lang) }) : ""}
-                  </span>
-                  ${this._renderWriteTag(field.write_status, field.write_status_detail, scopedLabel)}
-                </div>
-              `
-            : nothing
-        }
-      </div>
-    `;
-  }
-
-  private _renderStepperField(
-    field: SettingFieldPayload,
-    data: UnitSettingsPayload,
-    applied: Readonly<Record<string, SettingDraftValue>>,
-    dirtyKeySet: ReadonlySet<string>,
-    invalidKeys: ReadonlySet<string>,
-    alertId: string,
-    opts: StepperRenderOptions = {},
-  ): TemplateResult {
-    const lang = this._lang();
-    const isDecimal = isDecimalSettingField(field);
-    const val = effectiveSettingValue(field, this._drafts, applied);
-    const displayValue = Object.hasOwn(this._editingRaw, field.key)
-      ? (ownGet(this._editingRaw, field.key) ?? "")
-      : this._formatInputValue(field, val);
-    const dirty = dirtyKeySet.has(field.key);
-    const isInvalid = invalidKeys.has(field.key);
-    const label = this._fieldLabel(field.key);
-    const scopedLabel = this._scopedFieldLabel(field.key);
-    const writable = isSettingFieldWritable(data, field, this._drafts, applied);
-    const isDisabled = !writable || Boolean(opts.extraDisabled) || this._saving;
-    const displayUnit = this._displayUnit(field.unit, lang);
-    const unitSep = displayUnit === "%" && !isGermanLang(lang) ? "" : "\u00a0";
-    const fmtMin = isDecimal
-      ? formatDecimal(field.min_value, 1, lang)
-      : formatInteger(field.min_value, lang);
-    const fmtMax = isDecimal
-      ? formatDecimal(field.max_value, 1, lang)
-      : formatInteger(field.max_value, lang);
-    const rangeText = `${fmtMin}–${fmtMax}${unitSep}${displayUnit}`;
-    const inputCh = Math.min(_MAX_INPUT_CH, Math.max(2, displayValue.length)) + 0.8;
-    const footId = `${this._uid}-foot-${safeDomId(field.key)}`;
-    const describedBy = isInvalid ? `${footId} ${alertId}` : footId;
-
-    return html`
-      <div
-        class="us-field ${dirty ? "is-dirty" : ""} ${isInvalid ? "is-invalid" : ""} ${opts.extraDisabled ? "is-disabled" : ""}"
-        role="group"
-        aria-label=${scopedLabel}
-        data-field-key=${field.key}
-      >
-        <div class="us-field-head">
-          <span class="us-field-label-wrap">
-            <span class="us-field-label" title=${label}>${label}</span>
-            ${dirty ? html`<span class="us-dirty-dot" aria-hidden="true"></span>` : nothing}
-          </span>
-          ${
-            opts.quickChips && opts.quickChips.length > 0
-              ? html`
-                  <span class="us-quick-chips">
-                    ${opts.quickChips.map(
-                      (chipVal) => html`
-                        <button
-                          type="button"
-                          class="mv-chip us-quick-chip ${val === chipVal ? "is-active" : ""}"
-                          ?disabled=${isDisabled}
-                          @click=${() => this._onQuickChip(field, chipVal)}
-                        >
-                          ${formatInteger(chipVal, lang)}
-                        </button>
-                      `,
-                    )}
-                  </span>
-                `
-              : nothing
-          }
-        </div>
-
-        <div class="us-stepper">
-          <button
-            type="button"
-            class="us-step-btn"
-            aria-label=${this._t("decrease_value", { field: scopedLabel })}
-            ?disabled=${isDisabled || (val !== null && val <= field.min_value)}
-            @click=${() => this._onStep(field, -1)}
-          >
-            <ha-icon icon="mdi:minus" aria-hidden="true"></ha-icon>
-          </button>
-          <label class="us-num-wrap" title=${rangeText}>
-            <span class="us-num-inner">
-              <input
-                type=${isDecimal ? "text" : "number"}
-                inputmode=${isDecimal ? "decimal" : "numeric"}
-                dir="ltr"
-                class="us-num-input"
-                aria-label=${scopedLabel}
-                aria-invalid=${isInvalid ? "true" : nothing}
-                aria-describedby=${describedBy}
-                min=${isDecimal ? nothing : field.min_value}
-                max=${isDecimal ? nothing : field.max_value}
-                step=${isDecimal ? nothing : field.step}
-                style=${`width: ${inputCh}ch`}
-                .value=${live(displayValue)}
-                placeholder="—"
-                ?disabled=${isDisabled}
-                @input=${(ev: Event) => this._onNumberTyping(field, ev)}
-                @keydown=${(ev: KeyboardEvent) => this._onNumberKeyDown(field, ev)}
-                @blur=${(ev: Event) => this._onNumberBlur(field, ev)}
-                @change=${(ev: Event) => this._onNumberInput(field, ev)}
-              />
-              <span class="us-num-unit" aria-hidden="true">${displayUnit}</span>
-            </span>
-          </label>
-          <button
-            type="button"
-            class="us-step-btn"
-            aria-label=${this._t("increase_value", { field: scopedLabel })}
-            ?disabled=${isDisabled || (val !== null && val >= field.max_value)}
-            @click=${() => this._onStep(field, 1)}
-          >
-            <ha-icon icon="mdi:plus" aria-hidden="true"></ha-icon>
-          </button>
-        </div>
-
-        <div class="us-field-foot">
-          <span id=${footId}>${val === null && !field.synced ? this._common("unsynced") : rangeText}</span>
-          ${this._renderWriteTag(field.write_status, field.write_status_detail, scopedLabel)}
-        </div>
-      </div>
-    `;
-  }
-
-  private _renderSwitchRow(
-    field: SwitchSettingFieldPayload,
-    data: UnitSettingsPayload,
-    applied: Readonly<Record<string, SettingDraftValue>>,
-    dirtyKeySet: ReadonlySet<string>,
-  ): TemplateResult {
-    const val = effectiveSwitchValue(field, this._drafts, applied);
-    const dirty = dirtyKeySet.has(field.key);
-    const label = this._fieldLabel(field.key);
-    const descKey = ownGet(_SWITCH_DESC_MAP, field.key);
-    const desc = descKey ? this._t(descKey) : "";
-    const writable = isSwitchFieldWritable(data, field, applied);
-    const isDisabled = !writable || this._saving;
-    const labelId = `${this._uid}-sw-lbl-${safeDomId(field.key)}`;
-    const descId = `${this._uid}-sw-desc-${safeDomId(field.key)}`;
-
-    return html`
-      <div class="us-switch-row" data-field-key=${field.key}>
-        <div class="us-switch-copy">
-          <span class="us-switch-label-row">
-            <span id=${labelId}>${label}</span>
-            ${dirty ? html`<span class="us-dirty-dot" aria-hidden="true"></span>` : nothing}
-            ${this._renderWriteTag(field.write_status, field.write_status_detail, label)}
-          </span>
-          ${desc ? html`<span id=${descId} class="us-switch-desc">${desc}</span>` : nothing}
-        </div>
-        <button
-          type="button"
-          role="switch"
-          class="mv-switch"
-          aria-checked=${val === true ? "true" : "false"}
-          aria-labelledby=${labelId}
-          aria-describedby=${desc ? descId : nothing}
-          ?disabled=${isDisabled}
-          @click=${() => this._onSwitchToggle(field)}
-        >
-          <span class="mv-switch-thumb" aria-hidden="true"></span>
-        </button>
-      </div>
-    `;
-  }
-
-  private _renderProgramAction(
-    program: string,
-    data: UnitSettingsPayload,
-  ): TemplateResult | typeof nothing {
-    const effectiveAvailable = this._isEffectiveAvailable(data);
-    const isActive = effectiveAvailable && data.operation_mode === program;
-    if (isActive) {
-      return html`<span class="mv-chip is-compact is-ok">${this._t("program_active_badge")}</span>`;
-    }
-    const entityId = cleanConfigString(ownGet(data.entities, "operation_mode"));
-    if (!entityId || !data.available_programs.includes(program)) return nothing;
-    const busy = this._startingProgram === program;
-    return html`
-      <button
-        type="button"
-        class="mv-chip us-prog-start-btn"
-        data-start-program=${program}
-        aria-busy=${busy ? "true" : nothing}
-        ?disabled=${!effectiveAvailable || Boolean(this._startingProgram)}
-        @click=${() => void this._startProgram(program)}
-      >
-        <ha-icon icon="mdi:play" aria-hidden="true"></ha-icon>
-        <span>${this._t("program_start_btn")}</span>
-      </button>
-    `;
-  }
-
-  private _optSlider(
-    ctx: RenderCtx,
-    key: string,
-    opts?: SliderRenderOptions,
-  ): TemplateResult | typeof nothing {
-    const field = findField(ctx.data, key);
-    return field
-      ? this._renderSliderField(
-          field,
-          ctx.data,
-          ctx.applied,
-          ctx.dirtyKeySet,
-          ctx.invalidKeys,
-          opts,
-        )
-      : nothing;
-  }
-
-  private _optStepper(
-    ctx: RenderCtx,
-    key: string,
-    opts?: StepperRenderOptions,
-  ): TemplateResult | typeof nothing {
-    const field = findField(ctx.data, key);
-    return field
-      ? this._renderStepperField(
-          field,
-          ctx.data,
-          ctx.applied,
-          ctx.dirtyKeySet,
-          ctx.invalidKeys,
-          ctx.alertId,
-          opts,
-        )
-      : nothing;
-  }
-
-  private _optSwitch(ctx: RenderCtx, key: string): TemplateResult | typeof nothing {
-    const field = findSwitchField(ctx.data, key);
-    return field ? this._renderSwitchRow(field, ctx.data, ctx.applied, ctx.dirtyKeySet) : nothing;
-  }
-
-  private _sectionTitleKey(
-    sectionId: UnitSettingsSectionId,
-    data: UnitSettingsPayload,
-  ): UnitSettingsCardI18nKey {
-    if (sectionId === "standby" && hasLedSettings(data)) {
-      return "section_standby_leds";
-    }
-    return _SECTION_TITLES[sectionId];
-  }
-
-  private _copyGroupTitleKey(groupId: string, data: UnitSettingsPayload): UnitSettingsCardI18nKey {
-    if (groupId === "standby" && hasLedSettings(data)) {
-      return "section_standby_leds";
-    }
-    return ownGet(_COPY_GROUP_TITLES, groupId) ?? "section_keypad_intensive";
-  }
-
-  private _renderKeypadBody(ctx: RenderCtx): TemplateResult {
-    const presetFields = KEYPAD_PRESET_KEYS.map((k) => findField(ctx.data, k)).filter(
-      (f): f is SettingFieldPayload => f !== undefined,
-    );
-    const hasIntensive =
-      findField(ctx.data, "intensive_airflow") || findField(ctx.data, "intensive_duration");
-    const hasKey4 =
-      findField(ctx.data, "keypad_key4_supply_airflow") ||
-      findField(ctx.data, "keypad_key4_extract_airflow");
-    const keypadSwitchRow = this._optSwitch(ctx, "keypad_enabled");
-
-    return html`
-      ${
-        presetFields.length > 0
-          ? html`
-              <div class="us-block">
-                <div class="us-block-head">
-                  <span class="us-block-title">${this._t("subgroup_keypad_presets")}</span>
-                </div>
-                <div class="us-grid-3">
-                  ${presetFields.map((f) =>
-                    this._renderSliderField(
-                      f,
-                      ctx.data,
-                      ctx.applied,
-                      ctx.dirtyKeySet,
-                      ctx.invalidKeys,
-                    ),
-                  )}
-                </div>
-              </div>
-            `
-          : nothing
-      }
-      ${
-        hasIntensive
-          ? html`
-              <div class="us-block">
-                <div class="us-block-head">
-                  <span class="us-block-title">
-                    <ha-icon class="us-tone-intensive" icon="mdi:lightning-bolt" aria-hidden="true"></ha-icon>
-                    <span>${this._t("subgroup_intensive")}</span>
-                  </span>
-                </div>
-                <div class="us-grid-2">
-                  ${this._optSlider(ctx, "intensive_airflow", { tone: "intensive" })}
-                  ${this._optStepper(ctx, "intensive_duration", { quickChips: [15, 30, 60] })}
-                </div>
-              </div>
-            `
-          : nothing
-      }
-      ${
-        hasKey4
-          ? html`
-              <div class="us-block">
-                <div class="us-block-head">
-                  <span class="us-block-title">${this._t("subgroup_keypad_key4")}</span>
-                </div>
-                <div class="us-grid-2">
-                  ${this._optSlider(ctx, "keypad_key4_supply_airflow", _SUPPLY_SLIDER_OPTS)}
-                  ${this._optSlider(ctx, "keypad_key4_extract_airflow", _EXTRACT_SLIDER_OPTS)}
-                </div>
-              </div>
-            `
-          : nothing
-      }
-      ${
-        keypadSwitchRow !== nothing
-          ? html`
-              <div class="us-block">
-                <div class="us-switch-list">${keypadSwitchRow}</div>
-              </div>
-            `
-          : nothing
-      }
-    `;
-  }
-
-  private _renderProgramsBody(ctx: RenderCtx): TemplateResult {
-    const lang = this._lang();
-    const { data, applied } = ctx;
-    const hasInterval = hasAnyDeviceKey(data, INTERVAL_KEYS);
-    const hasTemp = hasAnyDeviceKey(data, TEMPERATURE_PROGRAM_KEYS);
-    const hasNight = hasAnyDeviceKey(data, NIGHT_PROGRAM_KEYS);
-
-    const tempMin = findField(data, TEMPERATURE_MIN_KEY);
-    const tempMax = findField(data, TEMPERATURE_MAX_KEY);
-    const tempMinVal = tempMin ? effectiveSettingValue(tempMin, this._drafts, applied) : null;
-    const tempMaxVal = tempMax ? effectiveSettingValue(tempMax, this._drafts, applied) : null;
-    const tempValid = tempMinVal !== null && tempMaxVal !== null && tempMinVal <= tempMaxVal;
-    const leftPct = tempMinVal !== null ? Math.max(0, Math.min(100, (tempMinVal / 50) * 100)) : 0;
-    const widthPct = tempValid ? Math.max(2, ((tempMaxVal - tempMinVal) / 50) * 100) : 0;
-
-    return html`
-      ${
-        hasInterval
-          ? html`
-              <div class="us-block">
-                <div class="us-block-head">
-                  <span class="us-block-title">${this._t("subgroup_interval")}</span>
-                  ${this._renderProgramAction("interval", data)}
-                </div>
-                <div class="us-grid-2">
-                  ${this._optSlider(ctx, "interval_operating_airflow")}
-                  ${this._optSlider(ctx, "interval_pause_airflow")}
-                </div>
-                <div class="us-grid-2">
-                  ${this._optStepper(ctx, "interval_operating_time", { quickChips: [30, 60, 120] })}
-                  ${this._optStepper(ctx, "interval_pause_time", { quickChips: [30, 60, 120] })}
-                </div>
-              </div>
-            `
-          : nothing
-      }
-      ${
-        hasTemp
-          ? html`
-              <div class="us-block">
-                <div class="us-block-head">
-                  <span class="us-block-title">${this._t("subgroup_temperature")}</span>
-                  ${this._renderProgramAction("temperature_program", data)}
-                </div>
-                ${this._optSlider(ctx, "temperature_program_airflow")}
-                ${
-                  tempMin && tempMax
-                    ? html`
-                        <div
-                          class="us-temp-window"
-                          dir="ltr"
-                          role="img"
-                          aria-label=${this._t("temp_window_aria", {
-                            min: formatDecimal(tempMinVal, 1, lang),
-                            max: formatDecimal(tempMaxVal, 1, lang),
-                          })}
-                        >
-                          <div class="us-temp-scale" aria-hidden="true">
-                            <span>0&#160;°C</span>
-                            <span class="us-temp-range-label ${!tempValid ? "is-invalid" : ""}">
-                              ${`${formatDecimal(tempMinVal, 1, lang)}–${formatDecimal(tempMaxVal, 1, lang)}\u00a0°C`}
-                            </span>
-                            <span>50&#160;°C</span>
-                          </div>
-                          <div class="us-temp-bar" aria-hidden="true">
-                            ${
-                              tempValid
-                                ? html`<div
-                                    class="us-temp-fill"
-                                    style=${`left:${leftPct.toFixed(1)}%;width:${widthPct.toFixed(1)}%`}
-                                  ></div>`
-                                : nothing
-                            }
-                          </div>
-                        </div>
-                        <div class="us-grid-2">
-                          ${this._optStepper(ctx, TEMPERATURE_MIN_KEY)}
-                          ${this._optStepper(ctx, TEMPERATURE_MAX_KEY)}
-                        </div>
-                      `
-                    : nothing
-                }
-              </div>
-            `
-          : nothing
-      }
-      ${
-        hasNight
-          ? html`
-              <div class="us-block">
-                <div class="us-block-head">
-                  <span class="us-block-title">${this._t("subgroup_night")}</span>
-                  ${this._renderProgramAction("night_ventilation", data)}
-                </div>
-                <div class="us-grid-2">
-                  ${this._optSlider(ctx, "night_ventilation_supply_airflow", _SUPPLY_SLIDER_OPTS)}
-                  ${this._optSlider(ctx, "night_ventilation_extract_airflow", _EXTRACT_SLIDER_OPTS)}
-                </div>
-                ${this._optStepper(ctx, "night_ventilation_duration", { quickChips: [180, 360, 480] })}
-              </div>
-            `
-          : nothing
-      }
-    `;
-  }
-
-  private _renderCrossAirBody(ctx: RenderCtx): TemplateResult {
-    return html`
-      <div class="us-block">
-        <p class="us-note">${this._t("cross_air_hardware_note")}</p>
-        <div class="us-split-cols">
-          <div class="us-split-col">
-            <span class="us-block-title">
-              <ha-icon class="us-tone-supply" icon="mdi:arrow-right-circle-outline" aria-hidden="true"></ha-icon>
-              <span>${this._t("subgroup_cross_air_supply")}</span>
-            </span>
-            ${this._optSlider(ctx, "cross_air_supply_mode_supply_airflow", _SUPPLY_SLIDER_OPTS)}
-            ${this._optSlider(ctx, "cross_air_supply_mode_extract_airflow", _EXTRACT_SLIDER_OPTS)}
-          </div>
-          <div class="us-split-col">
-            <span class="us-block-title">
-              <ha-icon class="us-tone-extract" icon="mdi:arrow-left-circle-outline" aria-hidden="true"></ha-icon>
-              <span>${this._t("subgroup_cross_air_extract")}</span>
-            </span>
-            ${this._optSlider(ctx, "cross_air_extract_mode_supply_airflow", _SUPPLY_SLIDER_OPTS)}
-            ${this._optSlider(ctx, "cross_air_extract_mode_extract_airflow", _EXTRACT_SLIDER_OPTS)}
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
-  private _renderStandbyBody(ctx: RenderCtx): TemplateResult {
-    const hasTiming = Boolean(
-      findField(ctx.data, "standby_pause_time") ||
-        findField(ctx.data, "standby_sample_time") ||
-        findField(ctx.data, "standby_sample_airflow"),
-    );
-    const switches = STANDBY_SWITCH_KEYS.map((k) => findSwitchField(ctx.data, k)).filter(
-      (s): s is SwitchSettingFieldPayload => s !== undefined,
-    );
-    const hasLeds = hasLedSettings(ctx.data);
-
-    return html`
-      ${
-        hasTiming
-          ? html`
-              <div class="us-block">
-                <div class="us-block-head">
-                  <span class="us-block-title">${this._t("subgroup_standby_timing")}</span>
-                </div>
-                <div class="us-grid-2">
-                  ${this._optStepper(ctx, "standby_pause_time", { quickChips: [30, 60, 120] })}
-                  ${this._optStepper(ctx, "standby_sample_time", { quickChips: [5, 10, 15] })}
-                </div>
-                ${this._optSlider(ctx, "standby_sample_airflow")}
-              </div>
-            `
-          : nothing
-      }
-      ${
-        switches.length > 0
-          ? html`
-              <div class="us-block">
-                <div class="us-block-head">
-                  <span class="us-block-title">${this._t("subgroup_standby_switches")}</span>
-                </div>
-                <div class="us-switch-list">
-                  ${switches.map((sw) => this._renderSwitchRow(sw, ctx.data, ctx.applied, ctx.dirtyKeySet))}
-                </div>
-              </div>
-            `
-          : nothing
-      }
-      ${
-        hasLeds
-          ? html`
-              <div class="us-block">
-                <div class="us-block-head">
-                  <span class="us-block-title">${this._t("subgroup_standby_leds")}</span>
-                </div>
-                <div class="us-grid-2">
-                  ${this._optStepper(ctx, "mode_led_on_time", { quickChips: [0, 10, 30, 180] })}
-                  ${this._optStepper(ctx, "status_led_on_time", { quickChips: [0, 10, 30, 180] })}
-                </div>
-              </div>
-            `
-          : nothing
-      }
-    `;
-  }
-
-  private _renderCurveColumn(
-    kind: CurveKind,
-    fields: readonly SettingFieldPayload[],
-    liveValue: number | null,
-    ctx: RenderCtx,
-  ): TemplateResult {
-    const { data, applied } = ctx;
-    const lang = this._lang();
-    const isCo2 = kind === "co2";
-    const accent = isCo2 ? "var(--mv-co2-color, #8b5cf6)" : "var(--mv-supply-color, #0288d1)";
-    const gradId = `${this._uid}-${kind}-grad`;
-    const startKey = `${kind}_starting_point`;
-    const minKey = `${kind}_min_level`;
-    const maxKey = `${kind}_max_level`;
-    const startField = fields.find((f) => f.key === startKey);
-    const minField = fields.find((f) => f.key === minKey);
-    const maxField = fields.find((f) => f.key === maxKey);
-
-    const startVal = startField ? effectiveSettingValue(startField, this._drafts, applied) : null;
-    const minVal = minField ? effectiveSettingValue(minField, this._drafts, applied) : null;
-    const maxVal = maxField ? effectiveSettingValue(maxField, this._drafts, applied) : null;
-    const finiteLive = finiteNumber(liveValue);
-    const geom = buildControlCurveGeometry(kind, startVal, minVal, maxVal, finiteLive);
-    const curveActive =
-      this._isEffectiveAvailable(data) && isCurveModeActive(kind, data.operation_mode);
-    const liveShortText =
-      finiteLive !== null
-        ? isCo2
-          ? `${formatInteger(finiteLive, lang)}\u00a0ppm`
-          : formatPercent(finiteLive, 0, lang)
-        : "";
-    const liveBadgeText = liveShortText
-      ? this._t("curve_live_badge", { value: liveShortText })
-      : "";
-    const liveEntityId =
-      cleanConfigString(
-        ownGet(data.entities, isCo2 ? "co2_extract_air" : "humidity_extract_air"),
-      ) ?? null;
-    const ariaLabel = this._t(isCo2 ? "curve_aria_co2" : "curve_aria_humidity", {
-      start: formatInteger(startVal, lang),
-      min: formatInteger(minVal, lang),
-      max: formatInteger(maxVal, lang),
-    });
-    const liveStroke = geom.liveActive
-      ? "var(--warning-color, #ffa600)"
-      : "var(--mv-outdoor-color, #26a69a)";
-
-    return html`
-      <div class="us-curve-col" data-curve=${kind}>
-        <div class="us-block-head">
-          <span class="us-block-title">
-            <ha-icon
-              class=${isCo2 ? "us-tone-co2" : "us-tone-supply"}
-              icon=${isCo2 ? "mdi:molecule-co2" : "mdi:water-percent"}
-              aria-hidden="true"
-            ></ha-icon>
-            <span>${this._t(isCo2 ? "co2_curve_title" : "humidity_curve_title")}</span>
-          </span>
-          ${curveActive ? html`<span class="mv-chip is-compact is-ok">${this._common("active")}</span>` : nothing}
-        </div>
-
-        <div class="us-curve-wrap">
-          ${
-            liveBadgeText
-              ? html`
-                  <div class="us-curve-plot-head">
-                    ${renderEntityChip(this, {
-                      entityId: liveEntityId,
-                      label: html`
-                        <span
-                          class="us-live-dot${geom.liveActive ? " is-active" : ""}"
-                          aria-hidden="true"
-                        ></span>
-                        <span>${liveBadgeText}</span>
-                      `,
-                      tone: geom.liveActive ? "warn" : undefined,
-                      extraClass: liveEntityId ? "us-live-chip" : undefined,
-                      ariaLabel: liveEntityId
-                        ? `${liveBadgeText}${formatDashSep(lang)}${this._common("open_details")}`
-                        : undefined,
-                    })}
-                  </div>
-                `
-              : nothing
-          }
-          ${renderControlCurveSvg({
-            kind,
-            geom,
-            startVal,
-            accent,
-            gradId,
-            liveStroke,
-            ariaLabel,
-            lang,
-          })}
-        </div>
-
-        ${this._optStepper(ctx, startKey)}
-        <div class="us-grid-2">
-          ${this._optSlider(ctx, minKey, { showApproxAirflow: true })}
-          ${this._optSlider(ctx, maxKey, { showApproxAirflow: true })}
-        </div>
-      </div>
-    `;
-  }
-
-  private _renderSensorsBody(ctx: RenderCtx): TemplateResult {
-    const { data, applied, dirtyKeySet } = ctx;
-    const hasCurves = data.supports_humidity_control || data.supports_co2_control;
-    const vocSwitch = findSwitchField(data, "two_sensor_voc_enabled");
-    const vocEnabled = vocSwitch
-      ? effectiveSwitchValue(vocSwitch, this._drafts, applied) !== false
-      : true;
-    const hasVoc = Boolean(
-      vocSwitch ||
-        findField(data, "two_sensor_voc_threshold") ||
-        findField(data, "two_sensor_voc_min_supply_airflow") ||
-        findField(data, "two_sensor_voc_delay"),
-    );
-
-    return html`
-      ${
-        hasCurves
-          ? html`
-              <div class="us-block">
-                <div
-                  class="us-curves-grid ${
-                    data.supports_humidity_control && data.supports_co2_control ? "has-two" : ""
-                  }"
-                >
-                  ${
-                    data.supports_humidity_control
-                      ? this._renderCurveColumn(
-                          "humidity",
-                          data.humidity_settings,
-                          data.humidity_extract_air,
-                          ctx,
-                        )
-                      : nothing
-                  }
-                  ${
-                    data.supports_co2_control
-                      ? this._renderCurveColumn("co2", data.co2_settings, data.co2_extract_air, ctx)
-                      : nothing
-                  }
-                </div>
-              </div>
-            `
-          : nothing
-      }
-      ${
-        hasVoc
-          ? html`
-              <div class="us-block">
-                <div class="us-block-head">
-                  <span class="us-block-title">${this._t("subgroup_two_sensor_voc")}</span>
-                </div>
-                ${
-                  vocSwitch
-                    ? html`<div class="us-switch-list">${this._renderSwitchRow(vocSwitch, data, applied, dirtyKeySet)}</div>`
-                    : nothing
-                }
-                <div class="us-grid-3">
-                  ${this._optStepper(ctx, "two_sensor_voc_threshold", { extraDisabled: !vocEnabled })}
-                  ${this._optSlider(ctx, "two_sensor_voc_min_supply_airflow", {
-                    ..._SUPPLY_SLIDER_OPTS,
-                    extraDisabled: !vocEnabled,
-                  })}
-                  ${this._optStepper(ctx, "two_sensor_voc_delay", { extraDisabled: !vocEnabled })}
-                </div>
-              </div>
-            `
-          : nothing
-      }
-    `;
-  }
-
-  private _renderExternalInputBody(ctx: RenderCtx): TemplateResult {
-    const { data, applied } = ctx;
-    const enabledFields = data.external_input_settings.filter((f) => f.enabled);
-    const hasDisabledSome = enabledFields.length < data.external_input_settings.length;
-    const allWaiting =
-      this._isEffectiveAvailable(data) &&
-      enabledFields.every((f) => effectiveSettingValue(f, {}, applied) === null);
-    const deviceUrl = canNavigateRoom(data.device_url, false) ? data.device_url.trim() : null;
-    const enabledKeys = new Set(enabledFields.map((f) => f.key));
-
-    return html`
-      <div class="us-block">
-        ${allWaiting ? renderEmptyState(this._t("external_input_waiting"), "mdi:clock-outline") : nothing}
-        ${enabledKeys.has("external_input_level") ? this._optSlider(ctx, "external_input_level", { showApproxAirflow: true }) : nothing}
-        ${
-          enabledKeys.has("external_input_on_delay") || enabledKeys.has("external_input_run_on")
-            ? html`
-                <div class="us-grid-2">
-                  ${enabledKeys.has("external_input_on_delay") ? this._optStepper(ctx, "external_input_on_delay", { quickChips: [0, 1, 5] }) : nothing}
-                  ${enabledKeys.has("external_input_run_on") ? this._optStepper(ctx, "external_input_run_on", { quickChips: [10, 15, 30] }) : nothing}
-                </div>
-              `
-            : nothing
-        }
-        ${
-          hasDisabledSome && deviceUrl
-            ? html`
-                <div class="us-optin-box">
-                  <span class="us-optin-text">${this._t("external_input_partial_hint")}</span>
-                  ${this._renderDeviceLink(deviceUrl)}
-                </div>
-              `
-            : nothing
-        }
-      </div>
-    `;
-  }
-
-  private _renderSectionBody(sectionId: UnitSettingsSectionId, ctx: RenderCtx): TemplateResult {
-    switch (sectionId) {
-      case "keypad":
-        return this._renderKeypadBody(ctx);
-      case "programs":
-        return this._renderProgramsBody(ctx);
-      case "cross_air":
-        return this._renderCrossAirBody(ctx);
-      case "standby":
-        return this._renderStandbyBody(ctx);
-      case "sensors":
-        return this._renderSensorsBody(ctx);
-      case "external_input":
-        return this._renderExternalInputBody(ctx);
-    }
-  }
-
-  private _renderFlatSection(
-    sectionId: UnitSettingsSectionId,
-    data: UnitSettingsPayload,
-    applied: Readonly<Record<string, SettingDraftValue>>,
-    dirtyKeySet: ReadonlySet<string>,
-    invalidKeys: ReadonlySet<string>,
-    alertId: string,
-  ): TemplateResult {
-    const expanded = this._expandedSections.has(sectionId);
-    const bodyId =
-      sectionId === "external_input" ? `${this._uid}-ext-body` : `${this._uid}-${sectionId}-body`;
-    const keys = sectionSettingKeys(data, sectionId);
-    const dirtyCount = keys.filter((k) => dirtyKeySet.has(k)).length;
-    const hasInvalid = keys.some((k) => invalidKeys.has(k));
-    const worstWriteIssue = this._worstSectionWriteIssue(data, keys);
-    const summary = this._sectionSummary(sectionId, data, applied);
-
-    return html`
-      <div class="us-flat-section" data-section-wrap=${sectionId}>
-        <button
-          type="button"
-          class="us-disclosure-btn ${hasInvalid ? "is-invalid" : dirtyCount > 0 ? "is-dirty" : ""}"
-          data-section=${sectionId}
-          aria-expanded=${expanded ? "true" : "false"}
-          aria-controls=${expanded ? bodyId : nothing}
-          @click=${() => this._toggleSection(sectionId)}
-        >
-          <span class="us-disclosure-lead">
-            <ha-icon
-              class="us-section-icon"
-              icon=${_SECTION_ICONS[sectionId]}
-              aria-hidden="true"
-            ></ha-icon>
-            <span class="us-disclosure-text">
-              <span class="us-disclosure-title-row">
-                <span class="us-disclosure-title">${this._t(this._sectionTitleKey(sectionId, data))}</span>
-                ${
-                  hasInvalid
-                    ? html`
-                        <ha-icon
-                          class="us-row-issue-icon is-error"
-                          icon="mdi:alert-circle-outline"
-                          aria-hidden="true"
-                        ></ha-icon>
-                      `
-                    : !expanded && worstWriteIssue
-                      ? html`
-                          <ha-icon
-                            class="us-row-issue-icon ${worstWriteIssue === "failed" ? "is-error" : "is-warn"}"
-                            icon=${worstWriteIssue === "failed" ? "mdi:alert-circle-outline" : "mdi:alert-outline"}
-                            aria-hidden="true"
-                          ></ha-icon>
-                          <span class="mv-sr-only">${this._common(worstWriteIssue)}</span>
-                        `
-                      : nothing
-                }
-              </span>
-              ${summary ? html`<span class="us-disclosure-sub">${summary}</span>` : nothing}
-            </span>
-          </span>
-          <span class="us-disclosure-trail">
-            ${
-              dirtyCount > 0
-                ? html`
-                    <span class="mv-chip is-compact us-unsaved-chip">
-                      ${this._t("unsaved_count", { count: dirtyCount })}
-                    </span>
-                  `
-                : nothing
-            }
-            <ha-icon
-              class="us-chevron ${expanded ? "is-open" : ""}"
-              icon="mdi:chevron-down"
-              aria-hidden="true"
-            ></ha-icon>
-          </span>
-        </button>
-        ${
-          expanded
-            ? html`
-                <div id=${bodyId} class="us-disclosure-body">
-                  ${this._renderSectionBody(sectionId, {
-                    data,
-                    applied,
-                    dirtyKeySet,
-                    invalidKeys,
-                    alertId,
-                  })}
-                </div>
-              `
-            : nothing
-        }
-      </div>
-    `;
-  }
-
-  private _renderDisabledExternalFootnote(
-    data: UnitSettingsPayload,
-  ): TemplateResult | typeof nothing {
-    if (data.external_input_enabled && data.external_input_settings.some((f) => f.enabled)) {
-      return nothing;
-    }
-    const deviceUrl = canNavigateRoom(data.device_url, false) ? data.device_url.trim() : null;
-    if (!deviceUrl) return nothing;
-    return html`
-      <div class="us-ext-footnote" data-section="external_input">
-        <span class="us-ext-footnote-label">
-          <ha-icon icon="mdi:electric-switch" aria-hidden="true"></ha-icon>
-          <span>${this._t("external_input_title")}</span>
-        </span>
-        <a
-          class="us-ext-footnote-link"
-          href=${deviceUrl}
-          @click=${(ev: MouseEvent) => handleSpaLinkClick(ev, deviceUrl)}
-        >
-          <span>${this._t("open_device_settings")}</span>
-          <ha-icon icon="mdi:open-in-new" aria-hidden="true"></ha-icon>
-        </a>
-      </div>
-    `;
-  }
-
-  private _renderCopyPanel(data: UnitSettingsPayload): TemplateResult | typeof nothing {
-    if (!this._copyOpen || !data.can_manage || data.copy_targets.length === 0) return nothing;
-    const groupOpts = availableCopyGroupOptions(data);
-    const availableTargetKeys = data.copy_targets.filter((t) => t.available).map((t) => t.key);
-    const selectedTargetCount = availableTargetKeys.filter((k) => this._copyTargets.has(k)).length;
-    const canApply =
-      selectedTargetCount > 0 &&
-      (groupOpts.length === 0 || groupOpts.some((opt) => this._copyGroupIds.has(opt.id)));
-
-    return html`
-      <div class="us-copy-panel" role="region" aria-label=${this._t("copy_panel_title")}>
-        <div class="us-copy-head">
-          <span class="us-copy-title">${this._t("copy_panel_title")}</span>
-          <button
-            type="button"
-            class="mv-chip us-copy-chip"
-            ?disabled=${this._copying}
-            @click=${() => this._toggleCopyPanel(data)}
-          >
-            ${this._common("close")}
-          </button>
-        </div>
-
-        <div class="us-copy-subhead">
-          <span>${this._t("copy_select_targets")}</span>
-          <button
-            type="button"
-            class="mv-chip us-copy-chip"
-            ?disabled=${this._copying || availableTargetKeys.length === 0}
-            @click=${() => this._toggleSelectAllCopyTargets(data)}
-          >
-            ${this._t("copy_select_all")}
-          </button>
-        </div>
-
-        <div class="us-copy-chips">
-          ${data.copy_targets.map((target) => {
-            const selected = this._copyTargets.has(target.key);
-            return html`
-              <button
-                type="button"
-                class="mv-chip us-copy-chip ${selected ? "is-active" : ""}"
-                data-copy-target=${target.key}
-                aria-pressed=${selected ? "true" : "false"}
-                ?disabled=${this._copying || !target.available}
-                @click=${() => this._toggleCopyTarget(target.key)}
-              >
-                ${selected ? html`<ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>` : nothing}
-                <span>${target.name}</span>
-              </button>
-            `;
-          })}
-        </div>
-
-        ${
-          groupOpts.length > 0
-            ? html`
-                <div class="us-copy-chips">
-                  ${groupOpts.map((opt) => {
-                    const selected = this._copyGroupIds.has(opt.id);
-                    const titleKey = this._copyGroupTitleKey(opt.id, data);
-                    return html`
-                      <button
-                        type="button"
-                        class="mv-chip us-copy-chip ${selected ? "is-active" : ""}"
-                        data-copy-group=${opt.id}
-                        aria-pressed=${selected ? "true" : "false"}
-                        ?disabled=${this._copying}
-                        @click=${() => this._toggleCopyGroup(opt.id)}
-                      >
-                        ${selected ? html`<ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>` : nothing}
-                        <span>${this._t(titleKey)}</span>
-                      </button>
-                    `;
-                  })}
-                </div>
-              `
-            : nothing
-        }
-
-        <div class="us-copy-foot">
-          <span class="us-copy-progress" role="status" aria-live="polite">
-            ${
-              this._copying
-                ? this._t("copy_progress", { done: this._copyDone, total: this._copyTotal })
-                : ""
-            }
-          </span>
-          <span class="mv-confirm-actions">
-            ${
-              this._copying
-                ? html`
-                    <button
-                      type="button"
-                      class="mv-btn-secondary"
-                      data-copy-cancel
-                      @click=${this._cancelCopy}
-                    >
-                      ${this._t("copy_cancel_btn")}
-                    </button>
-                  `
-                : html`
-                    <button
-                      type="button"
-                      class="mv-btn-primary"
-                      data-copy-apply
-                      ?disabled=${!this._isEffectiveAvailable(data) || !canApply}
-                      @click=${() => void this._runSequentialCopy()}
-                    >
-                      <ha-icon icon="mdi:content-copy" aria-hidden="true"></ha-icon>
-                      <span>
-                        ${this._t(
-                          selectedTargetCount === 1 ? "copy_apply_btn_one" : "copy_apply_btn",
-                          { count: selectedTargetCount },
-                        )}
-                      </span>
-                    </button>
-                  `
-            }
-          </span>
-        </div>
-      </div>
-    `;
+  private _sectionsView(effectiveAvailable: boolean): UnitSettingsSectionsView {
+    return {
+      host: this,
+      uid: this._uid,
+      lang: this._lang(),
+      drafts: this._drafts,
+      editingRaw: this._editingRaw,
+      saving: this._saving,
+      startingProgram: this._startingProgram,
+      expandedSections: this._expandedSections,
+      effectiveAvailable,
+      t: (key, vars) => this._t(key, vars),
+      common: (key) => this._common(key),
+      fieldLabel: (key) => this._fieldLabel(key),
+      scopedFieldLabel: (key) => this._scopedFieldLabel(key),
+      displayUnit: (unit, lang) => this._displayUnit(unit, lang),
+      formatValueWithUnit: (value, unit) => this._formatValueWithUnit(value, unit),
+      formatInputValue: (field, value) => this._formatInputValue(field, value),
+      worstSectionWriteIssue: (data, keys) => this._worstSectionWriteIssue(data, keys),
+      sectionSummary: (sectionId, data, applied) => this._sectionSummary(sectionId, data, applied),
+      onStep: (field, direction) => this._onStep(field, direction),
+      onQuickChip: (field, value) => this._onQuickChip(field, value),
+      onSliderPreview: (field, ev) => this._onSliderPreview(field, ev),
+      onSliderCommit: (field, ev) => this._onSliderCommit(field, ev),
+      onSliderCancel: (field) => this._onSliderCancel(field),
+      onSwitchToggle: (field) => this._onSwitchToggle(field),
+      onNumberTyping: (field, ev) => this._onNumberTyping(field, ev),
+      onNumberKeyDown: (field, ev) => this._onNumberKeyDown(field, ev),
+      onNumberBlur: (field, ev) => this._onNumberBlur(field, ev),
+      onNumberInput: (field, ev) => this._onNumberInput(field, ev),
+      onStartProgram: (program) => void this._startProgram(program),
+      onToggleSection: (sectionId) => this._toggleSection(sectionId),
+    };
   }
 
   private _isControlSettingsWarming(data: UnitSettingsPayload): boolean {
@@ -2918,6 +1703,15 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
             })
           : nothing;
 
+    const sectionsView = this._sectionsView(effectiveAvailable);
+    const renderCtx = {
+      data: resolvedData,
+      applied,
+      dirtyKeySet,
+      invalidKeys,
+      alertId,
+    };
+
     return html`
       <ha-card>
         ${this._renderHeader(resolvedData)}
@@ -2965,21 +1759,31 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
               : html`
                   <div class="us-flat-list">
                     ${sections.map((sectionId) =>
-                      this._renderFlatSection(
-                        sectionId,
-                        resolvedData,
-                        applied,
-                        dirtyKeySet,
-                        invalidKeys,
-                        alertId,
-                      ),
+                      renderUnitSettingsSection(sectionId, renderCtx, sectionsView),
                     )}
                   </div>
                 `
           }
 
-          ${this._renderDisabledExternalFootnote(resolvedData)}
-          ${this._renderCopyPanel(resolvedData)}
+          ${renderDisabledExternalFootnote(resolvedData, (key, vars) => this._t(key, vars))}
+          ${renderUnitSettingsCopyPanel({
+            data: resolvedData,
+            copyOpen: this._copyOpen,
+            copying: this._copying,
+            copyTargets: this._copyTargets,
+            copyGroupIds: this._copyGroupIds,
+            copyDone: this._copyDone,
+            copyTotal: this._copyTotal,
+            effectiveAvailable,
+            t: (key, vars) => this._t(key, vars),
+            common: (key) => this._common(key),
+            onClose: () => this._toggleCopyPanel(resolvedData),
+            onToggleSelectAll: () => this._toggleSelectAllCopyTargets(resolvedData),
+            onToggleTarget: (key) => this._toggleCopyTarget(key),
+            onToggleGroup: (groupId) => this._toggleCopyGroup(groupId),
+            onCancelCopy: () => this._cancelCopy(),
+            onRunCopy: () => void this._runSequentialCopy(),
+          })}
 
           ${renderLiveRegion({
             role: "alert",
