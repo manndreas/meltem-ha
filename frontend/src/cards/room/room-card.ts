@@ -108,6 +108,7 @@ import {
   type ModeBadgeInfo,
   operationModeOptionIcon,
   operationModeOptionLabel,
+  postWriteRampGraceRemainingMs,
   presetAirflowMeta,
   presetOptionIcon,
   presetOptionLabel,
@@ -290,6 +291,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
   private _lastWriteIntent: RetryableWriteIntent | null = null;
   private _confirmedTimer: ReturnType<typeof setTimeout> | null = null;
   private _committedTargetTimer: ReturnType<typeof setTimeout> | null = null;
+  private _rampGraceTimer: ReturnType<typeof setTimeout> | null = null;
   private _awaitingConfirm = false;
   private _awaitingConfirmSince: string | null = null;
   private _actionGen = 0;
@@ -392,6 +394,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       this._previewSupply = null;
       this._previewExtract = null;
       this._clearCommittedTarget();
+      this._clearRampGraceTimer();
       this._closeModeMenu(false);
     }
   }
@@ -436,6 +439,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
     this._awaitingConfirm = false;
     this._awaitingConfirmSince = null;
     this._clearConfirmedState();
+    this._clearRampGraceTimer();
     if (resetUnitState) {
       this._splitOverride = null;
       this._lastAirflowLinked = null;
@@ -486,6 +490,26 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       this._confirmedTimer = null;
     }
     this._showConfirmed = false;
+  }
+
+  private _clearRampGraceTimer(): void {
+    if (this._rampGraceTimer !== null) {
+      clearTimeout(this._rampGraceTimer);
+      this._rampGraceTimer = null;
+    }
+  }
+
+  private _syncRampGraceTimer(payload: RoomOverviewPayload): void {
+    this._clearRampGraceTimer();
+    if (!this.isConnected || !isRoomEffectivelyAvailable(payload)) return;
+    const remaining = postWriteRampGraceRemainingMs(payload, this._widget.serverNowMs());
+    if (remaining <= 0) return;
+    this._rampGraceTimer = unrefTimer(
+      setTimeout(() => {
+        this._rampGraceTimer = null;
+        this.requestUpdate();
+      }, remaining + 50),
+    );
   }
 
   private _detachModeMenuListeners(): void {
@@ -615,6 +639,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       this._previewExtract = null;
       this._clearCommittedTarget();
       this._clearConfirmedState();
+      this._clearRampGraceTimer();
     } else if (this._committedTarget !== null) {
       const targetPair = effectiveTargetPair(payload);
       const serverTargetMoved =
@@ -665,6 +690,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       this._awaitingConfirm = false;
       this._awaitingConfirmSince = null;
     }
+    this._syncRampGraceTimer(payload);
   }
 
   private _armConfirmedTimer(): void {
@@ -2524,7 +2550,12 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
         : undefined;
     const isPreviewing = this._previewSupply !== null || this._previewExtract !== null;
     const hasInlineWrite = Boolean(inlineWriteBadge);
-    const actualMismatch = hasInlineWrite
+    const suppressMeasuredDivergence =
+      hasInlineWrite ||
+      this._busy ||
+      this._committedTarget !== null ||
+      postWriteRampGraceRemainingMs(data, this._widget.serverNowMs()) > 0;
+    const actualMismatch = suppressMeasuredDivergence
       ? null
       : computeActualMismatchText(data, target, splitMode, headline.mode, isPreviewing);
     const coupledTargetFallback = target.known ? coupledSliderValue(target) : null;
@@ -2534,7 +2565,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       data.supply_measured,
       headline.mode,
       isPreviewing,
-      hasInlineWrite,
+      suppressMeasuredDivergence,
     );
     const extractDivergence = computeSideMeasuredDivergence(
       data,
@@ -2542,7 +2573,7 @@ export class MeltemRoomCard extends MeltemWidgetCard<RoomCardConfig, RoomOvervie
       data.extract_measured,
       headline.mode,
       isPreviewing,
-      hasInlineWrite,
+      suppressMeasuredDivergence,
     );
     const measuredSummaryValue = computeMeasuredSummaryValue(
       data,

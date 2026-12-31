@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { MeltemRoomCard } from "../src/cards/room/room-card.ts";
 import type { RoomOverviewPayload } from "../src/generated/ws_types.ts";
@@ -1362,5 +1362,70 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     await card.updateComplete;
     expect(shadowOf(card).querySelector(".mv-hero-label")).toBeNull();
     expect(shadowOf(card).querySelector(".mv-balance-chip")).not.toBeNull();
+  });
+
+  it("suppresses transient measured-flow divergence during committed hold and post-write ramp grace", async () => {
+    vi.useFakeTimers();
+    try {
+      const startMs = Date.parse("2026-12-31T01:00:00.000Z");
+      vi.setSystemTime(startMs);
+
+      const { card, push } = await mountSubscribedRoomCard(
+        {
+          server_now_utc: new Date(startMs).toISOString(),
+          supply_level: 30,
+          extract_level: 30,
+          supply_measured: 30,
+          extract_measured: 30,
+          write_status: null,
+          write_status_at: null,
+        },
+        { unit: "slave_2", layout: "full", show_header: true },
+      );
+
+      // 1. Commit a slider change from 30 -> 50 before server pushes write_status="pending":
+      // _committedTarget holds 50 while measured is still 30 — .mv-measured-note must NOT flicker in.
+      const sliders = querySliders(card);
+      sliders[0].dispatchEvent(
+        new CustomEvent("airflow-commit", {
+          detail: { value: 50 },
+          bubbles: true,
+          composed: true,
+        }),
+      );
+      await settle(card);
+      expect(queryRequired(card, ".mv-hero-value").textContent?.trim()).toBe("50");
+      expect(shadowOf(card).querySelector(".mv-measured-note")).toBeNull();
+
+      // 2. Server confirms target 50 while measured airflow is still ramping at 30.
+      push(
+        makeRoomPayload({
+          server_now_utc: new Date(startMs).toISOString(),
+          supply_level: 50,
+          extract_level: 50,
+          supply_measured: 30,
+          extract_measured: 30,
+          write_status: "confirmed",
+          write_status_at: new Date(startMs).toISOString(),
+        }),
+      );
+      await card.updateComplete;
+      expect(shadowOf(card).querySelector(".mv-measured-note")).toBeNull();
+
+      // Even after the 4s confirmed chip clears (t = 10s), ramp grace keeps .mv-measured-note hidden.
+      vi.advanceTimersByTime(10_000);
+      await card.updateComplete;
+      expect(shadowOf(card).querySelector(".mv-hero-write-chip")).toBeNull();
+      expect(shadowOf(card).querySelector(".mv-measured-note")).toBeNull();
+
+      // 3. Once the 30s ramp grace expires and measured STILL diverges (e.g. frost/minimum clamp),
+      // .mv-measured-note calmly appears.
+      vi.advanceTimersByTime(21_000);
+      await card.updateComplete;
+      const note = queryRequired(card, ".mv-measured-note");
+      expect(note.textContent).toContain("30");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

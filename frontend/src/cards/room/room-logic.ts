@@ -549,6 +549,29 @@ export function isTransientWriteStatus(status: WriteStatusKind | null | undefine
 }
 
 /**
+ * Duration (ms) after a confirmed write during which transient divergence between
+ * the new target and lagging measured airflow (fan ramp-up + 868 MHz RF poll)
+ * is suppressed so the measured-flow note never flickers after slider/preset writes.
+ */
+export const POST_WRITE_RAMP_GRACE_MS = 30_000;
+
+const _MAX_FUTURE_WRITE_SKEW_MS = 60_000;
+
+/**
+ * Return remaining ramp-up grace time in ms after a confirmed write, or `0`
+ * when no recent confirmed write is within the grace window.
+ */
+export function postWriteRampGraceRemainingMs(data: RoomOverviewPayload, nowMs: number): number {
+  if (data.write_status !== "confirmed" || !data.write_status_at) return 0;
+  const writeAtMs = Date.parse(data.write_status_at);
+  if (!Number.isFinite(writeAtMs) || !Number.isFinite(nowMs)) return 0;
+  const elapsed = nowMs - writeAtMs;
+  if (elapsed < -_MAX_FUTURE_WRITE_SKEW_MS) return 0;
+  const remaining = POST_WRITE_RAMP_GRACE_MS - Math.max(0, elapsed);
+  return Math.max(0, remaining);
+}
+
+/**
  * Return the rounded measured airflow for a single direction when it diverges
  * from that direction's active target by >= 2 m³/h (ramp, frost, or lag).
  */
