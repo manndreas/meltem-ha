@@ -26,6 +26,7 @@ import type {
   FilterReferenceItemPayload,
   UnitSeriesKind,
 } from "../../generated/ws_types.ts";
+import { loadDisclosureOpen, saveDisclosureOpen } from "../../shared/disclosure_state.ts";
 import {
   cleanEntityId,
   formatInteger,
@@ -114,6 +115,7 @@ interface RowStatusSpec {
 }
 
 const _DEFAULT_CHECK_THRESHOLD_DAYS = 182;
+const _GUIDE_DISCLOSURE_ID = "filters:guide";
 
 const _POSITION_I18N: Readonly<Record<FilterPositionKind, FilterMaintenanceCardI18nKey>> = {
   outdoor: "guide_position_outdoor",
@@ -153,6 +155,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     _optimisticAckUnits: { state: true },
     _openHistoryUnits: { state: true },
     _rowErrors: { state: true },
+    _guideExpanded: { state: true },
     _selectedGuideSeries: { state: true },
     _statusAnnouncement: { state: true },
   };
@@ -171,6 +174,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
   declare private _optimisticAckUnits: ReadonlySet<string>;
   declare private _openHistoryUnits: ReadonlySet<string>;
   declare private _rowErrors: Readonly<Record<string, string>>;
+  declare private _guideExpanded: boolean;
   declare private _selectedGuideSeries: UnitSeriesKind | null;
   declare private _statusAnnouncement: string;
 
@@ -186,8 +190,20 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     this._optimisticAckUnits = new Set();
     this._openHistoryUnits = new Set();
     this._rowErrors = {};
+    this._guideExpanded = false;
     this._selectedGuideSeries = null;
     this._statusAnnouncement = "";
+  }
+
+  public override connectedCallback(): void {
+    super.connectedCallback();
+    this._guideExpanded = loadDisclosureOpen(_GUIDE_DISCLOSURE_ID, this) === true;
+  }
+
+  private _onToggleGuideExpanded(open: boolean): void {
+    if (open === this._guideExpanded) return;
+    this._guideExpanded = open;
+    saveDisclosureOpen(_GUIDE_DISCLOSURE_ID, open, this);
   }
 
   protected override _normalizeConfig(raw: Record<string, unknown>): FilterMaintenanceCardConfig {
@@ -1000,7 +1016,14 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
 
     return html`
       <div class="fm-guide-wrap">
-        <details class="fm-guide-disclosure">
+        <details
+          class="fm-guide-disclosure"
+          ?open=${this._guideExpanded}
+          @toggle=${(ev: Event) => {
+            const el = ev.currentTarget as HTMLDetailsElement | null;
+            if (el) this._onToggleGuideExpanded(el.open);
+          }}
+        >
           <summary class="fm-guide-summary">
             <span class="fm-guide-summary-start">
               <ha-icon

@@ -22,6 +22,7 @@ import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N } from "../../generated/i18n/common.ts";
 import { HOUSE_CARD_I18N } from "../../generated/i18n/house.ts";
 import type { AlertItemPayload, HouseOverviewPayload } from "../../generated/ws_types.ts";
+import { loadDisclosureOpen, saveDisclosureOpen } from "../../shared/disclosure_state.ts";
 import { isFiniteNumber } from "../../shared/format.ts";
 import { WS_COMMANDS } from "../../shared/ws_commands.ts";
 import {
@@ -106,6 +107,8 @@ import {
 } from "./house-logic.ts";
 import { HOUSE_CARD_STYLES } from "./house-styles.ts";
 
+const _DIN_DISCLOSURE_ID = "house:din";
+
 interface PendingRetryBatch {
   readonly targets: readonly SequentialUnitWriteTarget[];
   readonly buildSuccessToast: (completedCount: number) => string;
@@ -150,6 +153,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
 
   static override properties = {
     _alertsExpanded: { state: true },
+    _dinExpanded: { state: true },
     _presetMenuOpen: { state: true },
     _cvMenuOpen: { state: true },
     _cvFavorites: { state: true },
@@ -167,6 +171,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
   };
 
   declare private _alertsExpanded: boolean;
+  declare private _dinExpanded: boolean;
   declare private _presetMenuOpen: boolean;
   declare private _cvMenuOpen: boolean;
   declare private _cvFavorites: readonly HouseCrossVentFavorite[];
@@ -214,6 +219,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     this._outsidePointer = new OutsidePointerController(this);
     this._popoutPosition = new PopoutPositionController(this);
     this._alertsExpanded = false;
+    this._dinExpanded = false;
     this._presetMenuOpen = false;
     this._cvMenuOpen = false;
     this._cvFavorites = [];
@@ -253,6 +259,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
 
   override connectedCallback(): void {
     super.connectedCallback();
+    this._dinExpanded = loadDisclosureOpen(_DIN_DISCLOSURE_ID, this) === true;
     this._attachStorageListener();
     if (this._widget.data?.found) {
       this._syncCvFavorites(this._widget.data.entry_id);
@@ -1047,6 +1054,15 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     });
   }
 
+  private _onToggleDinExpanded(open: boolean): void {
+    if (open === this._dinExpanded) return;
+    this._dinExpanded = open;
+    saveDisclosureOpen(_DIN_DISCLOSURE_ID, open, this);
+    if (!open && dinStageKeyFromConfirmAction(this._confirm.pending) !== null) {
+      this._confirm.close(false);
+    }
+  }
+
   private _toggleConfirmDinStage(stageKey: DinStageKey): void {
     if (this._busy) return;
     this._closeNonConfirmDrawers();
@@ -1309,12 +1325,14 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
             host: this,
             data: resolvedData,
             allowRoomNav,
+            dinExpanded: this._dinExpanded,
             confirm: this._confirm,
             controlsDisabled,
             busy: this._busy,
             lang,
             house,
             common,
+            onToggleDinExpanded: (open) => this._onToggleDinExpanded(open),
             onSelectDinStage: (stageKey) => this._toggleConfirmDinStage(stageKey),
             onConfirmDinStage: (stage, plan) =>
               this._applyDinStage(resolvedData, stage, plan, house),

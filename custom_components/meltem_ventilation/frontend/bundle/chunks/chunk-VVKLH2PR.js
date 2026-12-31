@@ -1,0 +1,2 @@
+// Meltem Modbus Frontend Bundle (TypeScript + Lit + esbuild). Edit frontend/src/ and run `npm run build`.
+var s="meltem_disclosure_v1:";function o(e){try{return e?.ownerDocument?.defaultView?.localStorage??globalThis.localStorage??null}catch{return null}}function u(e){return`${s}${e}`}function i(e,l,r){let t=r===void 0?o(l):r;if(!t)return null;try{let n=t.getItem(u(e));return n==="1"?!0:n==="0"?!1:null}catch{return null}}function c(e,l,r,t){let n=t===void 0?o(r):t;if(n)try{n.setItem(u(e),l?"1":"0")}catch{}}export{i as a,c as b};

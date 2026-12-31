@@ -1447,6 +1447,7 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
           },
         },
       );
+      window.localStorage.clear();
       const attnCard = mountHealthCard({ show_header: true }, attnHass);
       await vi.waitFor(() => {
         expect(query(attnCard, ".sh-gw-mgmt-toggle")).not.toBeNull();
@@ -1484,6 +1485,7 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
       const rebootErrDef = createDeferred<unknown>();
       const unbindOkDef = createDeferred<{ reloading: boolean }>();
       let syncIdx = 0;
+      window.localStorage.clear();
       const midCard1 = mountHealthCard(
         { show_header: true },
         makeSubHass(basePayload, {
@@ -1507,6 +1509,7 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
       midCard1.remove();
       syncOkDef.resolve({ dst_rule_supported: true });
 
+      window.localStorage.clear();
       const midCard2 = mountHealthCard(
         { show_header: true },
         makeSubHass(basePayload, {
@@ -1522,6 +1525,7 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
       midCard2.remove();
       syncErrDef.reject(new Error("late sync"));
 
+      window.localStorage.clear();
       const midCard3 = mountHealthCard(
         { show_header: true },
         makeSubHass(basePayload, {
@@ -2540,6 +2544,7 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
         },
       });
       let failStart = true;
+      window.localStorage.clear();
       const card2 = mountHealthCard(
         { show_header: true },
         makeMockHass({
@@ -2626,6 +2631,7 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
       card.remove();
 
       // 3. Disconnecting mid-flight on startSelfTest and cancelSelfTest exits cleanly.
+      window.localStorage.clear();
       const card3 = mountHealthCard(
         { show_header: true },
         makeMockHass({
@@ -2643,6 +2649,7 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
       card3.remove();
       startGate.reject(new Error("late start"));
 
+      window.localStorage.clear();
       const card4 = mountHealthCard(
         { show_header: true },
         makeMockHass({

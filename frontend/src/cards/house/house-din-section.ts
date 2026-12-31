@@ -72,12 +72,14 @@ export function renderHouseVentilationConcept(opts: {
   readonly host: HTMLElement;
   readonly data: HouseOverviewPayload;
   readonly allowRoomNav: boolean;
+  readonly dinExpanded: boolean;
   readonly confirm: ConfirmActionController<HouseConfirmAction>;
   readonly controlsDisabled: boolean;
   readonly busy: boolean;
   readonly lang: string;
   readonly house: HouseLabels;
   readonly common: CommonLabels;
+  readonly onToggleDinExpanded: (open: boolean) => void;
   readonly onSelectDinStage: (stageKey: DinStageKey) => void;
   readonly onConfirmDinStage: (stage: DinTargetStage, plan: DinStageApplyPlan) => void;
 }): TemplateResult | typeof nothing {
@@ -85,12 +87,14 @@ export function renderHouseVentilationConcept(opts: {
     host,
     data,
     allowRoomNav,
+    dinExpanded,
     confirm,
     controlsDisabled,
     busy,
     lang,
     house,
     common,
+    onToggleDinExpanded,
     onSelectDinStage,
     onConfirmDinStage,
   } = opts;
@@ -139,7 +143,14 @@ export function renderHouseVentilationConcept(opts: {
   const showStandaloneAchGuide = roomAchItems.length > 0 && houseAchTooltip === null;
 
   return html`
-    <details class="hc-din-disclosure">
+    <details
+      class="hc-din-disclosure"
+      ?open=${dinExpanded}
+      @toggle=${(ev: Event) => {
+        const el = ev.currentTarget as HTMLDetailsElement | null;
+        if (el) onToggleDinExpanded(el.open);
+      }}
+    >
       <summary class="hc-din-summary">
         <span class="hc-din-summary-start">
           <ha-icon

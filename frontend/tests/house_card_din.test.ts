@@ -600,4 +600,45 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     expect(queryEl(card, "#mv-house-din-confirm-bar")).toBeNull();
     expect(requireButton(card, '.hc-din-stage[data-stage="il"]').disabled).toBe(true);
   });
+
+  it("persists expanded DIN disclosure state in localStorage across remounts", async () => {
+    const { hass } = makeSubHass(
+      makeHousePayload({
+        ventilation_concept: makeVentilationConcept(),
+      }),
+    );
+    const card1 = mountHouse({ show_header: true }, hass);
+    await vi.waitFor(() => {
+      expect(queryEl(card1, "details.hc-din-disclosure")).not.toBeNull();
+    });
+
+    const details1 = requireEl<HTMLDetailsElement>(card1, "details.hc-din-disclosure");
+    expect(details1.open).toBe(false);
+
+    // Opening DIN persists to localStorage.
+    details1.open = true;
+    details1.dispatchEvent(new Event("toggle"));
+    await card1.updateComplete;
+    expect(window.localStorage.getItem("meltem_disclosure_v1:house:din")).toBe("1");
+
+    // A fresh card mount (simulating browser reload) restores open=true.
+    card1.remove();
+    const card2 = mountHouse({ show_header: true }, hass);
+    await vi.waitFor(() => {
+      expect(queryEl(card2, "details.hc-din-disclosure")).not.toBeNull();
+    });
+    const details2 = requireEl<HTMLDetailsElement>(card2, "details.hc-din-disclosure");
+    expect(details2.open).toBe(true);
+
+    // Opening a stage confirm popout and collapsing DIN closes the popout and saves "0".
+    requireButton(card2, '.hc-din-stage[data-stage="nl"]').click();
+    await card2.updateComplete;
+    expect(queryEl(card2, "#mv-house-din-confirm-bar")).not.toBeNull();
+
+    details2.open = false;
+    details2.dispatchEvent(new Event("toggle"));
+    await card2.updateComplete;
+    expect(window.localStorage.getItem("meltem_disclosure_v1:house:din")).toBe("0");
+    expect(queryEl(card2, "#mv-house-din-confirm-bar")).toBeNull();
+  });
 });

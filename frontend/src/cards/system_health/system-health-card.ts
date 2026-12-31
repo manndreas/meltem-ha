@@ -21,6 +21,7 @@ import type {
   SystemHealthGatewayPayload,
   SystemHealthPayload,
 } from "../../generated/ws_types.ts";
+import { loadDisclosureOpen, saveDisclosureOpen } from "../../shared/disclosure_state.ts";
 import { cleanEntityId, formatDashSep, formatInteger, ownGet } from "../../shared/format.ts";
 import { WS_COMMANDS } from "../../shared/ws_commands.ts";
 import { MV_DIALOG_STYLES } from "../../styles/card_patterns.ts";
@@ -108,6 +109,9 @@ export interface SystemHealthCardConfig {
 }
 
 const _CLOCK_TICK_MS = 10_000;
+const _CUMULATIVE_DISCLOSURE_ID = "system_health:cumulative";
+const _GATEWAY_MGMT_DISCLOSURE_ID = "system_health:gateway_mgmt";
+const _SELFTEST_DISCLOSURE_ID = "system_health:selftest";
 const _RELOAD_HOLDOVER_MS = 10_000;
 const _SUPPORT_SPONSORS_URL = "https://github.com/sponsors/manndreas";
 const _SUPPORT_KOFI_URL = "https://ko-fi.com/manndreas";
@@ -314,6 +318,19 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
 
   public override connectedCallback(): void {
     super.connectedCallback();
+    const savedCumulative = loadDisclosureOpen(_CUMULATIVE_DISCLOSURE_ID, this);
+    if (savedCumulative !== null) {
+      this._cumulativeUserToggled = true;
+      this._cumulativeExpanded = savedCumulative;
+    }
+    const savedGatewayMgmt = loadDisclosureOpen(_GATEWAY_MGMT_DISCLOSURE_ID, this);
+    if (savedGatewayMgmt !== null) {
+      this._gatewayMgmtExpanded = savedGatewayMgmt;
+    }
+    const savedSelfTest = loadDisclosureOpen(_SELFTEST_DISCLOSURE_ID, this);
+    if (savedSelfTest !== null) {
+      this._selfTestExpanded = savedSelfTest;
+    }
     this._clock.ensure(this._refreshClock, _CLOCK_TICK_MS, {
       pauseWhenHidden: true,
       onVisible: this._refreshClock,
@@ -760,6 +777,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   private _toggleGatewayMgmt(): void {
     const next = !this._gatewayMgmtExpanded;
     this._gatewayMgmtExpanded = next;
+    saveDisclosureOpen(_GATEWAY_MGMT_DISCLOSURE_ID, next, this);
     if (isPairingResumable(this._widget.data?.pairing)) {
       this._pairingUserCollapsedWhileRunning = !next;
     }
@@ -935,6 +953,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
   private _toggleSelfTest(): void {
     const next = !this._selfTestExpanded;
     this._selfTestExpanded = next;
+    saveDisclosureOpen(_SELFTEST_DISCLOSURE_ID, next, this);
     if (this._widget.data?.self_test?.status === "running") {
       this._selfTestUserCollapsedWhileRunning = !next;
     }
@@ -1172,6 +1191,7 @@ export class MeltemSystemHealthCard extends MeltemWidgetCard<
           @click=${() => {
             this._cumulativeUserToggled = true;
             this._cumulativeExpanded = !this._cumulativeExpanded;
+            saveDisclosureOpen(_CUMULATIVE_DISCLOSURE_ID, this._cumulativeExpanded, this);
             if (!this._cumulativeExpanded) {
               this._resetConfirm.close(false);
               this._resetError = null;
