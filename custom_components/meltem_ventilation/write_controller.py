@@ -440,6 +440,30 @@ class WriteController:
             room_key, state, None if state is None else state.time_program_active
         )
 
+    def _synced_state_preset_levels(
+        self, room_key: str, state: RoomState | None
+    ) -> tuple[int, int] | None:
+        """Return synced NVM target levels for a confirmed quick preset or intensive state."""
+
+        if (
+            state is None
+            or state.external_override_active
+            or (room := self._rooms_by_key.get(room_key)) is None
+        ):
+            return None
+        if state.intensive_active and (
+            read_health.group_fresh(state, "intensive")
+            or read_health.group_fresh(state, "flow_control")
+        ):
+            return self._cached_preset_levels(room, PRESET_MODE_INTENSIVE)
+        if (
+            read_health.group_fresh(state, "flow_control")
+            and state.operation_mode == OPERATION_MODE_MANUAL
+            and state.preset_mode in _DEACTIVATE_INTENSIVE_PRESETS
+        ):
+            return self._cached_preset_levels(room, state.preset_mode)
+        return None
+
     def resolve_levels(self, room_key: str) -> tuple[LevelPair, LevelSource | None]:
         """Return the effective supply/extract pair and where it comes from."""
 
@@ -459,6 +483,8 @@ class WriteController:
                 )
             ) is not None:
                 return preset_levels, LEVEL_SOURCE_TARGET
+        if (synced_levels := self._synced_state_preset_levels(room_key, state)) is not None:
+            return synced_levels, LEVEL_SOURCE_TARGET
         return (reported if reported is not None else (None, None)), source
 
     def flow_write_uncertain(self, room_key: str) -> bool:

@@ -1628,7 +1628,8 @@ class TestPresetOptimisticLevelsOverlay:
         assert coordinator.level_source("unit_1") == "target"
 
         # Once physical airflow reaches 80/80, preset_levels_overlay settles seamlessly into
-        # measured 80/80 without ever snapping back to 30/30, 60/20, or 0/0.
+        # the synced intensive target (80/80) — and falls back to measured 80/80 when unsynced —
+        # without ever snapping back to 30/30, 60/20, or 0/0.
         ramped = _with_fresh_read_groups(
             replace(base_state, intensive_active=True, supply_air_flow=80, extract_air_flow=80),
             "flow",
@@ -1638,6 +1639,10 @@ class TestPresetOptimisticLevelsOverlay:
         coordinator.data = {"unit_1": ramped}
         assert coordinator._writes.confirm_pending_writes(coordinator.safe_data) is True
         assert "unit_1" not in coordinator._writes.preset_levels_overlay
+        assert coordinator.effective_levels("unit_1") == (80, 80)
+        assert coordinator.level_source("unit_1") == "target"
+
+        coordinator._writes._device_setting_value = lambda _key, _setting: None
         assert coordinator.effective_levels("unit_1") == (80, 80)
         assert coordinator.level_source("unit_1") == "measured"
 
@@ -1757,7 +1762,7 @@ class TestPresetOptimisticLevelsOverlay:
             pytest.param("supply_only", True, False, (50, 0), id="supply-only-no-overlay"),
             pytest.param("extract_only", True, False, (0, 50), id="extract-only-no-overlay"),
             pytest.param("intensive", True, False, (80, 80), id="intensive-preset-no-overlay"),
-            pytest.param("medium", False, False, (80, 80), id="stale-flow-control-no-overlay"),
+            pytest.param("medium", False, False, (40, 40), id="stale-flow-control-no-overlay"),
         ],
     )
     async def test_deactivate_intensive_overlay_rules(
@@ -1805,6 +1810,38 @@ class TestPresetOptimisticLevelsOverlay:
 
         assert ("unit_1" in coordinator._writes.preset_levels_overlay) is expect_overlay
         assert coordinator.effective_levels("unit_1") == expected_levels
+
+    async def test_synced_preset_target_persists_beyond_overlay_expiry_while_measured_lags(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Confirmed quick modes keep synced NVM targets even if 41020/41021 lags minutes."""
+        coordinator, _client = _build_coordinator(hass, [_UNIT_1])
+        synced = {"keypad_high_airflow": 50, "intensive_airflow": 80}
+        coordinator._writes._device_setting_value = lambda _key, setting: synced.get(setting)
+
+        # No active overlay (expired or external keypad/app switch): preset HIGH confirmed,
+        # while measured airflow 41020/41021 still lags at 80/80 from prior intensive.
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(
+                    operation_mode="manual",
+                    preset_mode="high",
+                    intensive_active=False,
+                    supply_air_flow=80,
+                    extract_air_flow=80,
+                ),
+                "flow",
+                "flow_control",
+                "intensive",
+            )
+        }
+        assert coordinator.effective_levels("unit_1") == (50, 50)
+        assert coordinator.level_source("unit_1") == "target"
+
+        # Without synced NVM tag, falls back cleanly to measured airflow.
+        synced.clear()
+        assert coordinator.effective_levels("unit_1") == (80, 80)
+        assert coordinator.level_source("unit_1") == "measured"
 
     async def test_series_s_clamping_ttl_expiry_and_base_write_clearing(
         self, hass: HomeAssistant
