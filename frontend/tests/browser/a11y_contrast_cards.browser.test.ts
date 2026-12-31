@@ -1777,6 +1777,64 @@ describe("Meltem card WCAG 2.1 AA contrast in Light and Dark Home Assistant them
           );
         },
       );
+
+      // 8. Integration settings workspace mode: tree sidebar nav items, active item, room tabs, and save bar in Light & Dark
+      await withMountedCard<MeltemIntegrationSettingsCard>(
+        {
+          tag: "mv-browser-integration-settings-card",
+          width: 1280,
+          hostWidth: 1080,
+          dark,
+          config: { show_header: true, layout: "workspace", room_navigation_enabled: true },
+          hass: makeBrowserHass(
+            (msg) =>
+              msg.type === "meltem_ventilation/device_config_hub"
+                ? makeBrowserDeviceConfigHubPayload({ language: "en" })
+                : makeBrowserIntegrationSettingsPayload({ language: "en" }),
+            "en",
+          ),
+          waitForSelector: ".ig-ws-sidebar",
+        },
+        async (ws) => {
+          const root = requireShadowRoot(ws.card, `${mode} integration_settings_workspace`);
+          for (const sel of [
+            "h2.mv-card-title",
+            ".ig-ws-header-sub",
+            ".ig-ws-group-title",
+            ".ig-ws-nav-btn.is-active",
+            ".ig-ws-nav-btn:not(.is-active)",
+            ".ig-ws-detail-title",
+            ".ig-ws-detail-desc",
+          ] as const) {
+            assertTextContrast(
+              queryRequired(root, sel, `${mode} integration_settings_workspace`),
+              ws.cardBg,
+              `${mode} integration_settings_workspace ${sel}`,
+              ws.haCard,
+            );
+          }
+
+          // Click first room in tree to verify room header & WAI-ARIA tabs contrast
+          const roomBtn = queryRequired<HTMLButtonElement>(
+            root,
+            ".ig-ws-room-btn",
+            `${mode} integration_settings_workspace room btn`,
+          );
+          roomBtn.click();
+          await ws.card.updateComplete;
+          for (const sel of [
+            '.ig-ws-tab-btn[aria-selected="true"]',
+            '.ig-ws-tab-btn[aria-selected="false"]',
+          ] as const) {
+            assertTextContrast(
+              queryRequired(root, sel, `${mode} integration_settings_workspace tabs`),
+              ws.cardBg,
+              `${mode} integration_settings_workspace ${sel}`,
+              ws.haCard,
+            );
+          }
+        },
+      );
     }
   });
 });

@@ -230,6 +230,9 @@ export function createLazyCardClass(spec: LazyCardSpec): LazyCardConstructor {
         const resolvedTag = await ensureImplRegistered();
         if (!this.isConnected || gen !== this._mountGen) return;
         const inner = document.createElement(resolvedTag) as LovelaceCardElement;
+        if (this.hasAttribute("data-mv-embedded")) {
+          inner.setAttribute("data-mv-embedded", "");
+        }
         if (this._hasConfig) {
           inner.setConfig(this._config as Record<string, unknown>);
         }

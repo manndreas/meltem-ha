@@ -1550,6 +1550,27 @@ export function buildSecondaryVariantSpecs(): readonly CardAuditSpec[] {
         expect(root.querySelector(".dc-align-panel")).not.toBeNull();
       },
     },
+    {
+      id: "integration_settings_workspace",
+      tag: "mv-browser-integration-settings-card",
+      config: {
+        show_header: true,
+        layout: "workspace",
+        room_navigation_enabled: true,
+      },
+      makeHass: () =>
+        makeBrowserHass((msg) => {
+          if (msg.type === "meltem_ventilation/device_config_hub") {
+            return makeBrowserDeviceConfigHubPayload();
+          }
+          return makeBrowserIntegrationSettingsPayload();
+        }),
+      waitForSelector: ".ig-ws-sidebar",
+      afterMount: async (card) => {
+        const root = requireShadowRoot(card, "integration_settings_workspace");
+        expect(root.querySelectorAll(".ig-ws-nav-btn").length).toBeGreaterThanOrEqual(5);
+      },
+    },
   ];
 }
 

@@ -403,6 +403,15 @@ export const MV_CARD_CHROME_STYLES = css`
     background: var(--mv-surface-card);
   }
 
+  :host([data-mv-embedded]) ha-card {
+    padding: 0;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    --ha-card-border-width: 0px;
+    --ha-card-box-shadow: none;
+  }
+
   .mv-live-region.is-empty {
     height: 0;
     overflow: hidden;

@@ -165,55 +165,12 @@
                   'columns': 'full',
                   'rows': 'auto',
                 }),
+                'layout': 'workspace',
                 'show_header': True,
                 'type': 'custom:meltem-integration-settings-card',
               }),
             ]),
             'column_span': 2,
-            'type': 'grid',
-          }),
-          dict({
-            'cards': list([
-              dict({
-                'grid_options': dict({
-                  'columns': 'full',
-                  'rows': 'auto',
-                }),
-                'show_header': True,
-                'type': 'custom:meltem-device-config-hub-card',
-              }),
-            ]),
-            'column_span': 2,
-            'type': 'grid',
-          }),
-          dict({
-            'cards': list([
-              dict({
-                'grid_options': dict({
-                  'columns': 'full',
-                  'rows': 'auto',
-                }),
-                'show_header': True,
-                'sync_selected_unit': True,
-                'type': 'custom:meltem-unit-settings-card',
-                'unit': 'slave_2',
-              }),
-            ]),
-            'type': 'grid',
-          }),
-          dict({
-            'cards': list([
-              dict({
-                'grid_options': dict({
-                  'columns': 'full',
-                  'rows': 'auto',
-                }),
-                'show_header': True,
-                'sync_selected_unit': True,
-                'type': 'custom:meltem-schedule-card',
-                'unit': 'slave_2',
-              }),
-            ]),
             'type': 'grid',
           }),
         ]),

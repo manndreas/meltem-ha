@@ -720,8 +720,12 @@ export const CARD_METAS = Object.freeze([
     stubDefaults: {
       show_header: true,
     },
-    schema: () => [_boolField("show_header")],
-    cardSize: 4,
+    schema: () => [_boolField("show_header"), _boolField("room_navigation_enabled")],
+    cardSize: (config) => (config?.layout === "workspace" ? 9 : 4),
+    gridOptions: (config) =>
+      config?.layout === "workspace"
+        ? { columns: "full", rows: "auto" }
+        : { columns: "full", min_columns: 6, rows: "auto" },
   }),
   _defineCardMeta({
     tagName: "meltem-filter-maintenance-card",

@@ -1,0 +1,680 @@
+/**
+ * Split-pane Settings Workspace renderer for
+ * `custom:meltem-integration-settings-card` (`layout: "workspace"`).
+ *
+ * Renders a tree navigation sidebar on wide containers (`>= 740px`) and a
+ * compact `<select>` section switcher on narrow/mobile viewports, keeping all
+ * integration settings panels and existing device/schedule cards under one
+ * cohesive workspace.
+ */
+
+import { html, nothing, type TemplateResult } from "lit";
+
+import "./embedded-card-host.ts";
+import type { IntegrationSettingsCardI18nKey } from "../../generated/i18n/integration_settings.ts";
+import { formatDecimal, formatInteger } from "../../shared/format.ts";
+import type {
+  DeviceConfigHubPayload,
+  DeviceConfigHubUnitPayload,
+  HomeAssistant,
+  IntegrationSettingsRoomPayload,
+} from "../../types.ts";
+import {
+  renderActionErrorBox,
+  renderAlertRow,
+  renderLiveRegion,
+  renderPostLoadErrorBanner,
+} from "../chrome.ts";
+import { focusShadowElement, handleRovingTabKeydown, navigateToLovelacePath } from "../shared.ts";
+import {
+  INTEGRATION_SETTINGS_SECTIONS,
+  type IntegrationSettingsSectionId,
+  orderedDraftRooms,
+} from "./integration-settings-logic.ts";
+import {
+  type IntegrationSettingsSectionContext,
+  renderIntegrationSettingsSectionBody,
+  sectionIcon,
+  sectionTitleKey,
+} from "./integration-settings-sections.ts";
+
+export type WorkspaceNodeId = IntegrationSettingsSectionId | "hub" | `room:${string}`;
+export type WorkspaceRoomTab = "settings" | "schedule";
+
+export interface SettingsWorkspaceRenderContext extends IntegrationSettingsSectionContext {
+  readonly host: HTMLElement & { readonly updateComplete: Promise<unknown> };
+  readonly hass: HomeAssistant | null;
+  readonly showHeader: boolean;
+  readonly entryId: string | null;
+  readonly roomNavigationEnabled: boolean;
+  readonly hubPayload: DeviceConfigHubPayload | null;
+  readonly activeNode: WorkspaceNodeId;
+  readonly roomTab: WorkspaceRoomTab;
+  readonly devicesExpanded: boolean;
+  readonly dirtySections: ReadonlySet<IntegrationSettingsSectionId>;
+  readonly dirtyCount: number;
+  readonly reloadRecommended: boolean;
+  readonly widgetError: string | null;
+  readonly actionError: string | null;
+  readonly onSelectNode: (node: WorkspaceNodeId) => void;
+  readonly onSelectRoomTab: (tab: WorkspaceRoomTab) => void;
+  readonly onToggleDevicesBranch: () => void;
+  readonly onRetryWidget: () => void;
+  readonly onReloadPage: () => void;
+  readonly onDismissActionError: () => void;
+  readonly onDiscard: () => void;
+  readonly onSubmit: (ev: Event) => void;
+}
+
+const _SECTION_DESC_KEYS: Readonly<
+  Record<IntegrationSettingsSectionId, IntegrationSettingsCardI18nKey>
+> = {
+  dashboard: "workspace_desc_dashboard",
+  physics: "workspace_desc_physics",
+  filters: "workspace_desc_filters",
+  advanced: "workspace_desc_advanced",
+};
+
+export function isIntegrationSectionNode(
+  node: WorkspaceNodeId,
+): node is IntegrationSettingsSectionId {
+  return node === "dashboard" || node === "physics" || node === "filters" || node === "advanced";
+}
+
+export function extractRoomKeyFromNode(node: WorkspaceNodeId): string | null {
+  return node.startsWith("room:") ? node.slice(5) : null;
+}
+
+export function resolveWorkspaceNode(
+  candidate: string | null | undefined,
+  rooms: readonly IntegrationSettingsRoomPayload[],
+): WorkspaceNodeId {
+  if (!candidate) return "dashboard";
+  if (
+    candidate === "dashboard" ||
+    candidate === "physics" ||
+    candidate === "filters" ||
+    candidate === "advanced"
+  ) {
+    return candidate;
+  }
+  if (candidate === "hub" && rooms.length > 0) {
+    return "hub";
+  }
+  if (candidate.startsWith("room:")) {
+    const key = candidate.slice(5);
+    if (rooms.some((room) => room.key === key)) {
+      return `room:${key}`;
+    }
+  }
+  return "dashboard";
+}
+
+function _navMetaForSection(
+  sectionId: IntegrationSettingsSectionId,
+  ctx: SettingsWorkspaceRenderContext,
+): string {
+  const { draft, payload, lang, t } = ctx;
+  switch (sectionId) {
+    case "dashboard": {
+      const count = payload.rooms.length;
+      return count === 1
+        ? t("workspace_nav_meta_dashboard_one")
+        : t("workspace_nav_meta_dashboard", { count: formatInteger(count, lang) });
+    }
+    case "physics": {
+      const areaTrim = draft.living_area_m2.trim();
+      if (!areaTrim) return "–";
+      const parsed = Number(areaTrim.replace(",", "."));
+      const areaStr = Number.isFinite(parsed)
+        ? formatDecimal(parsed, parsed % 1 === 0 ? 0 : 1, lang)
+        : areaTrim;
+      return `${areaStr} m²`;
+    }
+    case "filters":
+      if (draft.filter_check_mode === "off") return t("workspace_nav_meta_filters_off");
+      if (draft.filter_check_mode === "half_year") {
+        return t("workspace_nav_meta_filters_half_year");
+      }
+      return t("workspace_nav_meta_filters_custom", {
+        days: draft.filter_check_days.trim() || "182",
+      });
+    case "advanced": {
+      const parsed = Number(draft.max_requests_per_second.replace(",", "."));
+      const rateStr = Number.isFinite(parsed)
+        ? formatDecimal(parsed, 1, lang)
+        : draft.max_requests_per_second;
+      return `${rateStr} ${t("request_rate_unit")}`;
+    }
+  }
+}
+
+function _roomDotTone(
+  hubUnit: DeviceConfigHubUnitPayload | undefined,
+  hubPayload: DeviceConfigHubPayload | null,
+): "ok" | "warn" | "error" | "muted" {
+  if (hubPayload?.gateway_connected === false) return "error";
+  if (!hubUnit) return "muted";
+  if (!hubUnit.available && hubUnit.initializing !== true) return "error";
+  if (hubUnit.differs_from_majority) return "warn";
+  return "ok";
+}
+
+function _renderWorkspaceHeader(
+  ctx: SettingsWorkspaceRenderContext,
+  roomCount: number,
+): TemplateResult | typeof nothing {
+  if (!ctx.showHeader) return nothing;
+  const { payload, dirtyCount, lang, t } = ctx;
+  const subtitle =
+    roomCount === 0
+      ? t("workspace_subtitle_zero")
+      : roomCount === 1
+        ? t("workspace_subtitle_one")
+        : t("workspace_subtitle", { count: formatInteger(roomCount, lang) });
+
+  return html`
+    <div class="ig-ws-header">
+      <div class="ig-ws-header-lead">
+        <span class="mv-icon-badge is-primary" aria-hidden="true">
+          <ha-icon icon="mdi:cog-outline" aria-hidden="true"></ha-icon>
+        </span>
+        <div class="ig-ws-header-copy">
+          <h2 class="mv-card-title">${t("workspace_title")}</h2>
+          <p class="ig-ws-header-sub">${subtitle}</p>
+        </div>
+      </div>
+      <div class="ig-ws-header-actions">
+        ${
+          dirtyCount > 0
+            ? html`<span class="mv-chip is-compact is-primary">${t("workspace_unsaved_pill")}</span>`
+            : nothing
+        }
+        ${
+          payload.integration_url
+            ? html`
+                <a class="mv-btn-secondary ig-toolbar-btn" href=${payload.integration_url}>
+                  <span>${t("workspace_ha_integration_short")}</span>
+                  <ha-icon icon="mdi:open-in-new" aria-hidden="true"></ha-icon>
+                </a>
+              `
+            : nothing
+        }
+      </div>
+    </div>
+  `;
+}
+
+function _renderMobileNav(
+  ctx: SettingsWorkspaceRenderContext,
+  rooms: readonly IntegrationSettingsRoomPayload[],
+): TemplateResult {
+  const { uid, activeNode, t } = ctx;
+  return html`
+    <div class="ig-ws-mobile-nav">
+      <label class="ig-label" for="${uid}-ws-mobile-sel">
+        ${t("workspace_mobile_section_label")}
+      </label>
+      <select
+        id="${uid}-ws-mobile-sel"
+        class="ig-select"
+        .value=${activeNode}
+        @change=${(ev: Event) => {
+          const val = (ev.target as HTMLSelectElement).value;
+          ctx.onSelectNode(resolveWorkspaceNode(val, rooms));
+        }}
+      >
+        <optgroup label=${t("workspace_group_integration")}>
+          ${INTEGRATION_SETTINGS_SECTIONS.map(
+            (sectionId) => html`
+              <option value=${sectionId} ?selected=${activeNode === sectionId}>
+                ${t(sectionTitleKey(sectionId))}
+              </option>
+            `,
+          )}
+        </optgroup>
+        ${
+          rooms.length > 0
+            ? html`
+                <optgroup label=${t("workspace_group_devices")}>
+                  <option value="hub" ?selected=${activeNode === "hub"}>
+                    ${t("workspace_hub_label")}
+                  </option>
+                  ${rooms.map((room) => {
+                    const nodeId = `room:${room.key}` as const;
+                    return html`
+                      <option value=${nodeId} ?selected=${activeNode === nodeId}>
+                        ${room.name} (#${room.slave})
+                      </option>
+                    `;
+                  })}
+                </optgroup>
+              `
+            : nothing
+        }
+      </select>
+    </div>
+  `;
+}
+
+function _renderTreeSidebar(
+  ctx: SettingsWorkspaceRenderContext,
+  rooms: readonly IntegrationSettingsRoomPayload[],
+  hubByKey: ReadonlyMap<string, DeviceConfigHubUnitPayload>,
+  diffCount: number,
+): TemplateResult {
+  const { uid, activeNode, dirtySections, errors, devicesExpanded, lang, t } = ctx;
+  const branchListId = `${uid}-ws-devices-list`;
+
+  return html`
+    <nav class="ig-ws-sidebar" aria-label=${t("workspace_nav_aria")}>
+      <div class="ig-ws-nav-group">
+        <div class="ig-ws-group-title">${t("workspace_group_integration")}</div>
+        <div class="ig-ws-nav-list">
+          ${INTEGRATION_SETTINGS_SECTIONS.map((sectionId) => {
+            const isActive = activeNode === sectionId;
+            const isDirty = dirtySections.has(sectionId);
+            const hasError = errors.some((err) => err.section === sectionId);
+            return html`
+              <button
+                type="button"
+                class="ig-ws-nav-btn ${isActive ? "is-active" : ""}"
+                aria-current=${isActive ? "page" : nothing}
+                @click=${() => ctx.onSelectNode(sectionId)}
+              >
+                <span class="ig-ws-nav-lead">
+                  <ha-icon
+                    class="ig-ws-nav-icon"
+                    icon=${sectionIcon(sectionId)}
+                    aria-hidden="true"
+                  ></ha-icon>
+                  <span class="ig-ws-nav-label">${t(sectionTitleKey(sectionId))}</span>
+                </span>
+                <span class="ig-ws-nav-trail">
+                  ${
+                    hasError
+                      ? html`<ha-icon
+                          class="ig-issue-icon"
+                          icon="mdi:alert-circle-outline"
+                          aria-hidden="true"
+                        ></ha-icon>`
+                      : isDirty
+                        ? html`<span class="ig-dirty-dot" aria-hidden="true"></span>`
+                        : nothing
+                  }
+                  <span class="ig-ws-nav-meta">${_navMetaForSection(sectionId, ctx)}</span>
+                </span>
+              </button>
+            `;
+          })}
+        </div>
+      </div>
+
+      ${
+        rooms.length > 0
+          ? html`
+              <div class="ig-ws-nav-group ig-ws-nav-group-sep">
+                <div class="ig-ws-group-title">${t("workspace_group_devices")}</div>
+                <div class="ig-ws-nav-list">
+                  <button
+                    type="button"
+                    class="ig-ws-nav-btn ${activeNode === "hub" ? "is-active" : ""}"
+                    aria-current=${activeNode === "hub" ? "page" : nothing}
+                    @click=${() => ctx.onSelectNode("hub")}
+                  >
+                    <span class="ig-ws-nav-lead">
+                      <ha-icon
+                        class="ig-ws-nav-icon"
+                        icon="mdi:compare-horizontal"
+                        aria-hidden="true"
+                      ></ha-icon>
+                      <span class="ig-ws-nav-label">${t("workspace_hub_label")}</span>
+                    </span>
+                    ${
+                      diffCount > 0
+                        ? html`<span class="mv-chip is-compact is-warn ig-ws-diff-chip"
+                            >${t("workspace_hub_diff_badge", {
+                              count: formatInteger(diffCount, lang),
+                            })}</span
+                          >`
+                        : nothing
+                    }
+                  </button>
+
+                  <button
+                    type="button"
+                    class="ig-ws-branch-btn"
+                    aria-expanded=${devicesExpanded ? "true" : "false"}
+                    aria-controls=${branchListId}
+                    @click=${() => ctx.onToggleDevicesBranch()}
+                  >
+                    <ha-icon
+                      class="ig-ws-branch-chevron ${devicesExpanded ? "is-open" : ""}"
+                      icon="mdi:chevron-right"
+                      aria-hidden="true"
+                    ></ha-icon>
+                    <span class="ig-ws-branch-label">
+                      ${t("workspace_devices_branch", {
+                        count: formatInteger(rooms.length, lang),
+                      })}
+                    </span>
+                  </button>
+
+                  ${
+                    devicesExpanded
+                      ? html`
+                          <div class="ig-ws-room-list" id=${branchListId}>
+                            ${rooms.map((room) => {
+                              const nodeId = `room:${room.key}` as const;
+                              const isActive = activeNode === nodeId;
+                              const dotTone = _roomDotTone(hubByKey.get(room.key), ctx.hubPayload);
+                              return html`
+                                <button
+                                  type="button"
+                                  class="ig-ws-nav-btn ig-ws-room-btn ${isActive ? "is-active" : ""}"
+                                  aria-current=${isActive ? "page" : nothing}
+                                  @click=${() => ctx.onSelectNode(nodeId)}
+                                >
+                                  <span class="ig-ws-nav-lead">
+                                    <span
+                                      class="ig-ws-status-dot tone-${dotTone}"
+                                      aria-hidden="true"
+                                    ></span>
+                                    <span class="ig-ws-nav-label">${room.name}</span>
+                                  </span>
+                                  <span class="ig-ws-nav-meta">#${room.slave}</span>
+                                </button>
+                              `;
+                            })}
+                          </div>
+                        `
+                      : nothing
+                  }
+                </div>
+              </div>
+            `
+          : nothing
+      }
+    </nav>
+  `;
+}
+
+function _renderIntegrationDetailPane(
+  sectionId: IntegrationSettingsSectionId,
+  ctx: SettingsWorkspaceRenderContext,
+): TemplateResult {
+  const { payload, canManage, saving, dirtyCount, reloadRecommended, actionError, t, tc } = ctx;
+
+  return html`
+    <form class="ig-ws-form" novalidate @submit=${(ev: Event) => ctx.onSubmit(ev)}>
+      <div class="ig-ws-detail-body">
+        <div class="ig-ws-detail-head">
+          <h3 class="ig-ws-detail-title">${t(sectionTitleKey(sectionId))}</h3>
+          <p class="ig-ws-detail-desc">${t(_SECTION_DESC_KEYS[sectionId])}</p>
+        </div>
+
+        ${
+          !canManage
+            ? renderAlertRow({
+                severity: "info",
+                icon: "mdi:lock-outline",
+                title: t("readonly_admin_hint"),
+              })
+            : nothing
+        }
+
+        ${
+          reloadRecommended
+            ? renderAlertRow({
+                severity: "info",
+                icon: "mdi:refresh",
+                title: t("reload_hint"),
+                action: html`
+                  <button
+                    type="button"
+                    class="mv-btn-secondary ig-toolbar-btn"
+                    @click=${() => ctx.onReloadPage()}
+                  >
+                    ${t("reload_btn")}
+                  </button>
+                `,
+              })
+            : nothing
+        }
+
+        <div class="ig-ws-section-fields">
+          ${renderIntegrationSettingsSectionBody(sectionId, ctx)}
+        </div>
+
+        ${renderLiveRegion({
+          role: "alert",
+          politeness: "assertive",
+          content: renderActionErrorBox({
+            message: actionError,
+            dismissLabel: tc("close"),
+            onDismiss: () => ctx.onDismissActionError(),
+          }),
+        })}
+      </div>
+
+      ${
+        payload.can_manage && (dirtyCount > 0 || saving)
+          ? html`
+              <div class="ig-ws-save-bar">
+                <span class="ig-save-status">
+                  ${
+                    dirtyCount === 1
+                      ? t("unsaved_changes_one")
+                      : t("unsaved_changes", { count: dirtyCount })
+                  }
+                </span>
+                <div class="ig-save-actions">
+                  <button
+                    type="button"
+                    class="mv-btn-secondary"
+                    ?disabled=${saving}
+                    @click=${() => ctx.onDiscard()}
+                  >
+                    ${t("discard")}
+                  </button>
+                  <button type="submit" class="mv-btn-primary" ?disabled=${saving}>
+                    ${saving ? t("saving") : t("save_changes_count", { count: dirtyCount })}
+                  </button>
+                </div>
+              </div>
+            `
+          : nothing
+      }
+    </form>
+  `;
+}
+
+function _renderHubDetailPane(ctx: SettingsWorkspaceRenderContext): TemplateResult {
+  const { entryId, roomNavigationEnabled, hass, t } = ctx;
+  const hubConfig: Record<string, unknown> = {
+    show_header: false,
+    room_navigation_enabled: roomNavigationEnabled,
+  };
+  if (entryId) hubConfig.entry_id = entryId;
+
+  return html`
+    <div class="ig-ws-detail-body">
+      <div class="ig-ws-detail-head">
+        <h3 class="ig-ws-detail-title">${t("workspace_hub_label")}</h3>
+        <p class="ig-ws-detail-desc">${t("workspace_hub_desc")}</p>
+      </div>
+      <mv-embedded-card-host
+        .cardTag=${"meltem-device-config-hub-card"}
+        .cardConfig=${hubConfig}
+        .hass=${hass}
+      ></mv-embedded-card-host>
+    </div>
+  `;
+}
+
+function _renderRoomDetailPane(
+  room: IntegrationSettingsRoomPayload,
+  hubUnit: DeviceConfigHubUnitPayload | undefined,
+  ctx: SettingsWorkspaceRenderContext,
+): TemplateResult {
+  const { uid, entryId, roomTab, roomNavigationEnabled, hass, host, lang, t } = ctx;
+  const settingsTabId = `${uid}-room-tab-settings`;
+  const scheduleTabId = `${uid}-room-tab-schedule`;
+  const panelId = `${uid}-room-tabpanel`;
+  const activeTabId = roomTab === "settings" ? settingsTabId : scheduleTabId;
+
+  const scheduleCount = hubUnit?.schedule_count ?? 0;
+  const scheduleLabel =
+    scheduleCount > 0
+      ? `${t("workspace_tab_schedule")} (${formatInteger(scheduleCount, lang)})`
+      : t("workspace_tab_schedule");
+
+  const metaParts: string[] = [];
+  if (hubUnit?.profile_label) metaParts.push(hubUnit.profile_label);
+  if (room.floor_name) metaParts.push(room.floor_name);
+  metaParts.push(`#${room.slave}`);
+
+  const canOpenRoom = Boolean(roomNavigationEnabled && hubUnit?.room_path);
+
+  const unitSettingsConfig: Record<string, unknown> = {
+    unit: room.key,
+    show_header: false,
+    show_unit_badge: false,
+    show_profile_badge: false,
+  };
+  if (entryId) unitSettingsConfig.entry_id = entryId;
+
+  const scheduleConfig: Record<string, unknown> = {
+    unit: room.key,
+    show_header: true,
+    show_unit_badge: false,
+    show_profile_badge: false,
+  };
+  if (entryId) scheduleConfig.entry_id = entryId;
+
+  const roomTabs: readonly WorkspaceRoomTab[] = ["settings", "schedule"];
+  const onTabKeydown = (ev: KeyboardEvent): void => {
+    handleRovingTabKeydown(ev, roomTabs, roomTab, (nextTab) => {
+      if (nextTab === roomTab) return;
+      ctx.onSelectRoomTab(nextTab);
+      focusShadowElement(host, `#${nextTab === "settings" ? settingsTabId : scheduleTabId}`);
+    });
+  };
+
+  return html`
+    <div class="ig-ws-detail-body">
+      <div class="ig-ws-room-head">
+        <div class="ig-ws-detail-head">
+          <div class="ig-ws-room-title-row">
+            <h3 class="ig-ws-detail-title">${room.name}</h3>
+            <span class="mv-chip is-compact is-muted">${metaParts.join(" · ")}</span>
+            ${
+              canOpenRoom && hubUnit?.room_path
+                ? html`
+                    <button
+                      type="button"
+                      class="mv-btn-secondary ig-toolbar-btn"
+                      @click=${() => navigateToLovelacePath(hubUnit.room_path, { host })}
+                    >
+                      <span>${t("workspace_open_room")}</span>
+                      <ha-icon icon="mdi:open-in-new" aria-hidden="true"></ha-icon>
+                    </button>
+                  `
+                : nothing
+            }
+          </div>
+          <p class="ig-ws-detail-desc">${t("workspace_room_subtitle")}</p>
+        </div>
+
+        <div
+          class="ig-ws-room-tabs"
+          role="tablist"
+          aria-label=${t("workspace_room_tablist_aria", { room: room.name })}
+        >
+          <button
+            type="button"
+            role="tab"
+            id=${settingsTabId}
+            class="ig-ws-tab-btn"
+            aria-selected=${roomTab === "settings" ? "true" : "false"}
+            tabindex=${roomTab === "settings" ? "0" : "-1"}
+            @click=${() => ctx.onSelectRoomTab("settings")}
+            @keydown=${onTabKeydown}
+          >
+            <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
+            <span>${t("workspace_tab_device_settings")}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id=${scheduleTabId}
+            class="ig-ws-tab-btn"
+            aria-selected=${roomTab === "schedule" ? "true" : "false"}
+            tabindex=${roomTab === "schedule" ? "0" : "-1"}
+            @click=${() => ctx.onSelectRoomTab("schedule")}
+            @keydown=${onTabKeydown}
+          >
+            <ha-icon icon="mdi:calendar-clock" aria-hidden="true"></ha-icon>
+            <span>${scheduleLabel}</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="ig-ws-tabpanel" id=${panelId} role="tabpanel" aria-labelledby=${activeTabId}>
+        ${
+          roomTab === "settings"
+            ? html`
+                <mv-embedded-card-host
+                  .cardTag=${"meltem-unit-settings-card"}
+                  .cardConfig=${unitSettingsConfig}
+                  .hass=${hass}
+                ></mv-embedded-card-host>
+              `
+            : html`
+                <mv-embedded-card-host
+                  .cardTag=${"meltem-schedule-card"}
+                  .cardConfig=${scheduleConfig}
+                  .hass=${hass}
+                ></mv-embedded-card-host>
+              `
+        }
+      </div>
+    </div>
+  `;
+}
+
+export function renderSettingsWorkspace(ctx: SettingsWorkspaceRenderContext): TemplateResult {
+  const orderedRooms = orderedDraftRooms(ctx.payload, ctx.draft);
+  const resolvedNode = resolveWorkspaceNode(ctx.activeNode, orderedRooms);
+  const hubByKey = new Map<string, DeviceConfigHubUnitPayload>();
+  let diffCount = 0;
+  for (const unit of ctx.hubPayload?.units ?? []) {
+    hubByKey.set(unit.key, unit);
+    if (unit.differs_from_majority) diffCount += 1;
+  }
+
+  let detailContent: TemplateResult;
+  if (isIntegrationSectionNode(resolvedNode)) {
+    detailContent = _renderIntegrationDetailPane(resolvedNode, ctx);
+  } else if (resolvedNode === "hub") {
+    detailContent = _renderHubDetailPane(ctx);
+  } else {
+    const roomKey = extractRoomKeyFromNode(resolvedNode);
+    const room = orderedRooms.find((r) => r.key === roomKey) ?? orderedRooms[0];
+    detailContent = room
+      ? _renderRoomDetailPane(room, hubByKey.get(room.key), ctx)
+      : _renderIntegrationDetailPane("dashboard", ctx);
+  }
+
+  return html`
+    <ha-card class="ig-ws-card">
+      ${_renderWorkspaceHeader(ctx, orderedRooms.length)}
+      ${renderPostLoadErrorBanner(ctx.widgetError, ctx.tc("retry"), () => ctx.onRetryWidget())}
+      ${_renderMobileNav(ctx, orderedRooms)}
+      <div class="ig-ws-split">
+        ${_renderTreeSidebar(ctx, orderedRooms, hubByKey, diffCount)}
+        <div class="ig-ws-main">${detailContent}</div>
+      </div>
+    </ha-card>
+  `;
+}

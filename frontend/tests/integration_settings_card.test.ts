@@ -2,12 +2,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MeltemIntegrationSettingsCard } from "../src/cards/integration_settings/integration-settings-card.ts";
 import { defineElementOnce } from "../src/registry.ts";
-import { WS_COMMANDS } from "../src/shared/ws_commands.ts";
+import {
+  DEVICE_CONFIG_SELECT_UNIT_EVENT,
+  type DeviceConfigSelectUnitDetail,
+  WS_COMMANDS,
+} from "../src/shared/ws_commands.ts";
 import type {
+  DeviceConfigHubPayload,
   HomeAssistant,
   IntegrationSettingsPayload,
   SetIntegrationSettingsResponsePayload,
 } from "../src/types.ts";
+import { makeDeviceConfigHubPayload, makeDeviceConfigHubUnit } from "./helpers/fixtures.ts";
 import { makeMockHass } from "./helpers/hass.ts";
 
 const TAG = "meltem-integration-settings-card-test";
@@ -195,5 +201,81 @@ describe("MeltemIntegrationSettingsCard", () => {
       expect(btns?.[2]?.getAttribute("aria-expanded")).toBe("true");
       expect(btns?.[0]?.getAttribute("aria-expanded")).toBe("false");
     });
+  });
+
+  it("renders workspace tree navigation, preserves dirty state across sections, and switches room tabs", async () => {
+    const payload = makePayload();
+    const hubPayload: DeviceConfigHubPayload = makeDeviceConfigHubPayload({
+      language: "de",
+      units: [
+        makeDeviceConfigHubUnit({
+          key: "living",
+          name: "Wohnzimmer",
+          schedule_count: 4,
+          differs_from_majority: false,
+        }),
+        makeDeviceConfigHubUnit({
+          key: "bath",
+          name: "Badezimmer",
+          schedule_count: 2,
+          differs_from_majority: true,
+        }),
+      ],
+    });
+    const hass = makeMockHass({
+      callWS: async (msg) => {
+        if (msg.type === WS_COMMANDS.deviceConfigHub) return hubPayload;
+        return payload;
+      },
+    });
+    const card = mountCard(hass, { layout: "workspace", room_navigation_enabled: true });
+    await vi.waitFor(() => {
+      expect(card.shadowRoot?.querySelector(".ig-ws-sidebar")).not.toBeNull();
+    });
+
+    const root = card.shadowRoot!;
+    // 4 integration buttons + 1 hub button + 2 room buttons = 7 nav buttons
+    expect(root.querySelectorAll(".ig-ws-nav-btn").length).toBe(7);
+    expect(root.querySelector(".ig-ws-diff-chip")?.textContent).toContain("1 abw.");
+
+    // Toggle sidebar switch on Dashboard -> dirty dot + sticky save bar
+    root.querySelector<HTMLButtonElement>('button[role="switch"]')!.click();
+    await card.updateComplete;
+    expect(root.querySelector(".ig-ws-save-bar")).not.toBeNull();
+    expect(root.querySelector(".ig-dirty-dot")).not.toBeNull();
+
+    // Switch to Filters in tree -> draft & save bar stay intact
+    const navButtons = Array.from(root.querySelectorAll<HTMLButtonElement>(".ig-ws-nav-btn"));
+    navButtons[2].click();
+    await card.updateComplete;
+    expect(root.querySelector(".ig-ws-detail-title")?.textContent).toContain("Filterwartung");
+    expect(root.querySelector(".ig-ws-save-bar")).not.toBeNull();
+
+    // Switch to Hub via tree, then simulate hub row selection event -> opens room with tabs
+    navButtons[4].click();
+    await card.updateComplete;
+    expect(root.querySelector("mv-embedded-card-host")).not.toBeNull();
+
+    const detail: DeviceConfigSelectUnitDetail = {
+      unitKey: "bath",
+      entryId: "entry_1",
+      force: false,
+      checkOnly: false,
+      handled: false,
+    };
+    window.dispatchEvent(new CustomEvent(DEVICE_CONFIG_SELECT_UNIT_EVENT, { detail }));
+    expect(detail.handled).toBe(true);
+    await card.updateComplete;
+
+    expect(root.querySelector(".ig-ws-detail-title")?.textContent).toBe("Badezimmer");
+    const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    expect(tabs.length).toBe(2);
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    expect(tabs[1].textContent).toContain("2");
+
+    // Click Weekly schedule tab
+    tabs[1].click();
+    await card.updateComplete;
+    expect(tabs[1].getAttribute("aria-selected")).toBe("true");
   });
 });

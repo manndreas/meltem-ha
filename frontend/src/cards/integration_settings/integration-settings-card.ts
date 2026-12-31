@@ -1,17 +1,19 @@
 /**
  * Integration & Dashboard Settings Card (`custom:meltem-integration-settings-card`).
  *
- * Centralizes all runtime integration options inside the top-level Settings tab
- * using the same flat hairline Material 3 disclosure pattern as Unit Settings:
- * 1. Dashboard & Room Order (Floor & Name, Alphabetical, Modbus ID, Custom ▲/▼, Sidebar toggle)
- * 2. DIN 1946-6 & Building Physics (living area, insulation, planner overrides,
- *    external outdoor sensor, per-room volumes & cold-surface sensors)
- * 3. Filter Maintenance (half-year / custom reminder threshold, heating-season hint)
- * 4. Advanced & Gateway (Modbus request rate + HA integration options link for rescans)
+ * Supports two layouts:
+ * - `layout: "compact"` (default, standalone card): flat hairline Material 3
+ *   disclosures for all 4 integration settings groups (Dashboard & Room Order,
+ *   DIN 1946-6 & Building Physics, Filter Maintenance, Advanced & Gateway).
+ * - `layout: "workspace"` (built-in Settings dashboard tab): full split-pane
+ *   tree navigation combining Integration & Dashboard settings on the left with
+ *   Devices & Schedules (`meltem-device-config-hub-card`, per-room
+ *   `meltem-unit-settings-card` and `meltem-schedule-card` tabs) on the right.
  */
 
 import { html, nothing, type TemplateResult } from "lit";
 
+import { WidgetDataController } from "../../controllers/widget_data.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import {
@@ -19,7 +21,12 @@ import {
   type IntegrationSettingsCardI18nKey,
 } from "../../generated/i18n/integration_settings.ts";
 import { loadDisclosureOpen, saveDisclosureOpen } from "../../shared/disclosure_state.ts";
-import { WS_COMMANDS } from "../../shared/ws_commands.ts";
+import {
+  DEVICE_CONFIG_SELECT_UNIT_EVENT,
+  DEVICE_CONFIG_SIBLING_READY_EVENT,
+  type DeviceConfigSelectUnitDetail,
+  WS_COMMANDS,
+} from "../../shared/ws_commands.ts";
 import { MV_SWITCH_STYLES } from "../../styles/card_patterns.ts";
 import {
   MV_ALERT_STYLES,
@@ -31,7 +38,9 @@ import {
 } from "../../styles/tokens.ts";
 import { showToast } from "../../toast.ts";
 import type {
+  DeviceConfigHubPayload,
   HassWebSocketMessage,
+  HomeAssistant,
   IntegrationSettingsPayload,
   SetIntegrationSettingsResponsePayload,
 } from "../../types.ts";
@@ -58,6 +67,7 @@ import {
   INTEGRATION_SETTINGS_SECTIONS,
   type IntegrationSettingsCardConfig,
   type IntegrationSettingsDraft,
+  type IntegrationSettingsLayout,
   type IntegrationSettingsSectionId,
   listTemperatureSensors,
   moveRoomOrderItem,
@@ -72,8 +82,18 @@ import {
   sectionTitleKey,
 } from "./integration-settings-sections.ts";
 import { INTEGRATION_SETTINGS_STYLES } from "./integration-settings-styles.ts";
+import {
+  renderSettingsWorkspace,
+  resolveWorkspaceNode,
+  type WorkspaceNodeId,
+  type WorkspaceRoomTab,
+} from "./integration-settings-workspace.ts";
 
 let _instanceCounter = 0;
+
+const _WS_DEVICES_BRANCH_KEY = "settings_workspace:devices_branch";
+const _WS_NAV_STORAGE_KEY = "meltem_disclosure_v1:settings_workspace_nav";
+const _WS_ROOM_TAB_STORAGE_KEY = "meltem_disclosure_v1:settings_workspace_room_tab";
 
 function _disclosureKey(sectionId: IntegrationSettingsSectionId): string {
   return `integration_settings:${sectionId}`;
@@ -87,6 +107,29 @@ function _initialExpandedSections(host?: Node | null): ReadonlySet<IntegrationSe
     }
   }
   return expanded;
+}
+
+function _readStorageString(key: string, host?: Node | null): string | null {
+  try {
+    const win = host?.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : null);
+    const val = win?.localStorage?.getItem(key);
+    return val?.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function _writeStorageString(key: string, value: string, host?: Node | null): void {
+  try {
+    const win = host?.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : null);
+    win?.localStorage?.setItem(key, value);
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+}
+
+function _normalizeLayout(raw: unknown): IntegrationSettingsLayout {
+  return raw === "workspace" ? "workspace" : "compact";
 }
 
 export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
@@ -112,17 +155,25 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     _saving: { state: true },
     _actionError: { state: true },
     _reloadRecommended: { state: true },
+    _activeNode: { state: true },
+    _roomTab: { state: true },
+    _devicesExpanded: { state: true },
   };
 
   private readonly _uid = `ig${++_instanceCounter}`;
+  private readonly _hubWidget: WidgetDataController<DeviceConfigHubPayload>;
   private _saveGen = 0;
   private _lastPayload: IntegrationSettingsPayload | null = null;
+  private _unitSelectWindow: Window | null = null;
 
   declare private _draft: IntegrationSettingsDraft | null;
   declare private _expandedSections: ReadonlySet<IntegrationSettingsSectionId>;
   declare private _saving: boolean;
   declare private _actionError: string | null;
   declare private _reloadRecommended: boolean;
+  declare private _activeNode: WorkspaceNodeId;
+  declare private _roomTab: WorkspaceRoomTab;
+  declare private _devicesExpanded: boolean;
 
   constructor() {
     super({
@@ -130,16 +181,79 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
       fallbackType: WS_COMMANDS.integrationSettings,
       initialConfig: {},
     });
+    this._hubWidget = new WidgetDataController<DeviceConfigHubPayload>(this, {
+      subscribeType: WS_COMMANDS.subscribeDeviceConfigHub,
+      fallbackType: WS_COMMANDS.deviceConfigHub,
+      getParams: () => this._wsParams(),
+      getWatchKey: () => "",
+    });
     this._draft = null;
     this._expandedSections = new Set();
     this._saving = false;
     this._actionError = null;
     this._reloadRecommended = false;
+    this._activeNode = "dashboard";
+    this._roomTab = "settings";
+    this._devicesExpanded = true;
+  }
+
+  private _isWorkspace(): boolean {
+    return this._config.layout === "workspace";
+  }
+
+  private readonly _handleSelectUnitEvent = (ev: Event): void => {
+    if (!this._isWorkspace()) return;
+    const customEv = ev as CustomEvent<DeviceConfigSelectUnitDetail>;
+    const detail = customEv.detail;
+    if (!detail?.unitKey) return;
+    const expectedEntry = this._config.entry_id ?? this._widget.data?.entry_id ?? null;
+    if (expectedEntry && detail.entryId && detail.entryId !== expectedEntry) return;
+    detail.handled = true;
+    if (!detail.checkOnly) {
+      this._selectWorkspaceNode(`room:${detail.unitKey}`);
+    }
+  };
+
+  private _syncWorkspaceWindowListener(): void {
+    const win = this.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : null);
+    const shouldListen = this.isConnected && this._isWorkspace() && win !== null;
+    if (shouldListen && this._unitSelectWindow !== win) {
+      this._detachWorkspaceWindowListener();
+      win.addEventListener(DEVICE_CONFIG_SELECT_UNIT_EVENT, this._handleSelectUnitEvent);
+      this._unitSelectWindow = win;
+      win.dispatchEvent(new CustomEvent(DEVICE_CONFIG_SIBLING_READY_EVENT));
+    } else if (!shouldListen) {
+      this._detachWorkspaceWindowListener();
+    }
+  }
+
+  private _detachWorkspaceWindowListener(): void {
+    if (this._unitSelectWindow) {
+      this._unitSelectWindow.removeEventListener(
+        DEVICE_CONFIG_SELECT_UNIT_EVENT,
+        this._handleSelectUnitEvent,
+      );
+      this._unitSelectWindow = null;
+    }
   }
 
   override connectedCallback(): void {
     super.connectedCallback();
     this._expandedSections = _initialExpandedSections(this);
+    const savedBranch = loadDisclosureOpen(_WS_DEVICES_BRANCH_KEY, this);
+    this._devicesExpanded = savedBranch !== false;
+    const savedTab = _readStorageString(_WS_ROOM_TAB_STORAGE_KEY, this);
+    this._roomTab = savedTab === "schedule" ? "schedule" : "settings";
+    const savedNav = _readStorageString(_WS_NAV_STORAGE_KEY, this);
+    if (savedNav) {
+      this._activeNode = savedNav as WorkspaceNodeId;
+    }
+    this._syncWorkspaceWindowListener();
+  }
+
+  override disconnectedCallback(): void {
+    this._detachWorkspaceWindowListener();
+    super.disconnectedCallback();
   }
 
   protected override _normalizeConfig(raw: Record<string, unknown>): IntegrationSettingsCardConfig {
@@ -147,8 +261,14 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
       type: cleanConfigString(raw.type),
       entry_id: cleanConfigString(raw.entry_id),
       show_header: cleanOptionalBoolean(raw.show_header),
+      layout: _normalizeLayout(raw.layout),
+      room_navigation_enabled: cleanOptionalBoolean(raw.room_navigation_enabled),
       language: cleanConfigString(raw.language),
     };
+  }
+
+  protected override _cardSizeOptions(): object {
+    return { layout: this._config.layout ?? "compact" };
   }
 
   protected override _configResetAction(
@@ -171,7 +291,19 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
       this._lastPayload = null;
       this._actionError = null;
       this._reloadRecommended = false;
+      this._hubWidget.resetForConfig(true);
+    } else if (prevConfig.language !== nextConfig.language) {
+      this._hubWidget.resetForConfig(false);
     }
+    this._hubWidget.setHass(nextConfig.layout === "workspace" ? this._widget.hass : null);
+    this._syncWorkspaceWindowListener();
+  }
+
+  protected override _onHassChanged(
+    _prevHass: HomeAssistant | null | undefined,
+    nextHass: HomeAssistant | null | undefined,
+  ): void {
+    this._hubWidget.setHass(this._isWorkspace() ? nextHass : null);
   }
 
   protected override _wsParams(): Record<string, unknown> {
@@ -233,6 +365,22 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     this._expandedSections = next;
   }
 
+  private _selectWorkspaceNode(node: WorkspaceNodeId): void {
+    this._activeNode = node;
+    _writeStorageString(_WS_NAV_STORAGE_KEY, node, this);
+  }
+
+  private _selectRoomTab(tab: WorkspaceRoomTab): void {
+    this._roomTab = tab;
+    _writeStorageString(_WS_ROOM_TAB_STORAGE_KEY, tab, this);
+  }
+
+  private _toggleDevicesBranch(): void {
+    const next = !this._devicesExpanded;
+    this._devicesExpanded = next;
+    saveDisclosureOpen(_WS_DEVICES_BRANCH_KEY, next, this);
+  }
+
   private _updateDraft(
     updater: (prev: IntegrationSettingsDraft) => IntegrationSettingsDraft,
   ): void {
@@ -277,11 +425,15 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
     const draft = this._draft ?? draftFromPayload(data);
     const errors = validateIntegrationSettingsDraft(data, draft);
     if (errors.length > 0) {
-      const nextExpanded = new Set(this._expandedSections);
-      for (const err of errors) {
-        nextExpanded.add(err.section);
+      if (this._isWorkspace()) {
+        this._selectWorkspaceNode(errors[0].section);
+      } else {
+        const nextExpanded = new Set(this._expandedSections);
+        for (const err of errors) {
+          nextExpanded.add(err.section);
+        }
+        this._expandedSections = nextExpanded;
       }
-      this._expandedSections = nextExpanded;
       return;
     }
 
@@ -309,10 +461,15 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
         this._reloadRecommended = true;
       }
       showToast(this._t("toast_saved"), { host: this, kind: "success", lang: this._lang() });
-      this._widget.refresh();
-    } catch (err: unknown) {
+      void this._widget.refresh();
+      if (this._isWorkspace()) {
+        void this._hubWidget.refresh();
+      }
+    } catch (err) {
       if (!this.isConnected || gen !== this._saveGen) return;
-      this._actionError = extractHaErrorMessage(err, undefined, this._lang());
+      const message = extractHaErrorMessage(err, undefined, this._lang());
+      this._actionError = message;
+      showToast(message, { host: this, kind: "error", lang: this._lang() });
     } finally {
       if (gen === this._saveGen) {
         this._saving = false;
@@ -321,30 +478,34 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
   }
 
   private _reloadPage(): void {
-    globalThis.location?.reload?.();
+    const win = this.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : null);
+    win?.location?.reload();
   }
 
   protected override render(): TemplateResult {
     const lang = this._lang();
-    const showHeader = this._config.show_header !== false;
-    const data = this._widget.data;
-    const chrome = renderCardChromeState({
-      loading: this._widget.loading,
-      hasData: Boolean(data?.found),
-      error: this._widget.error,
-      lang,
-      skeletonHeights: [36, 52, 52, 52],
-      emptyMessage: data && !data.found ? this._tc("no_units") : null,
-      onRetry: () => this._widget.refresh(),
-    });
-    if (chrome) return chrome;
+    const { data, loading, error } = this._widget;
+    const resolvedData =
+      this._lastPayload?.found && (!data?.found || this._saving) ? this._lastPayload : data;
 
-    const resolvedData = data as IntegrationSettingsPayload;
+    if (!resolvedData?.found) {
+      return renderCardChromeState({
+        loading,
+        hasData: false,
+        error,
+        lang,
+        skeletonHeights: [28, 52, 52, 52, 52],
+        onRetry: () => this._widget.refresh(),
+        emptyIcon: "mdi:cog-outline",
+        errorFirst: true,
+      });
+    }
+
     const draft = this._draft ?? draftFromPayload(resolvedData);
+    const { count: dirtyCount, dirtySections } = computeDraftChanges(resolvedData, draft);
     const errors = validateIntegrationSettingsDraft(resolvedData, draft);
-    const { dirtySections, count: dirtyCount } = computeDraftChanges(resolvedData, draft);
     const sensors = listTemperatureSensors(this._widget.hass);
-    const allExpanded = INTEGRATION_SETTINGS_SECTIONS.every((id) => this._expandedSections.has(id));
+    const showHeader = this._config.show_header !== false;
 
     const ctx: IntegrationSettingsSectionContext = {
       uid: this._uid,
@@ -361,6 +522,43 @@ export class MeltemIntegrationSettingsCard extends MeltemWidgetCard<
       onMoveRoom: (idx, delta) => this._moveRoom(idx, delta),
     };
 
+    if (this._isWorkspace()) {
+      const resolvedRooms = orderedDraftRooms(resolvedData, draft);
+      return renderSettingsWorkspace({
+        ...ctx,
+        host: this,
+        hass: this._widget.hass,
+        showHeader,
+        entryId: this._config.entry_id ?? resolvedData.entry_id ?? null,
+        roomNavigationEnabled: this._config.room_navigation_enabled === true,
+        hubPayload: this._hubWidget.data?.found ? this._hubWidget.data : null,
+        activeNode: resolveWorkspaceNode(this._activeNode, resolvedRooms),
+        roomTab: this._roomTab,
+        devicesExpanded: this._devicesExpanded,
+        dirtySections,
+        dirtyCount,
+        reloadRecommended: this._reloadRecommended,
+        widgetError: this._widget.error,
+        actionError: this._actionError,
+        onSelectNode: (node) => this._selectWorkspaceNode(node),
+        onSelectRoomTab: (tab) => this._selectRoomTab(tab),
+        onToggleDevicesBranch: () => this._toggleDevicesBranch(),
+        onRetryWidget: () => {
+          void this._widget.refresh();
+          void this._hubWidget.refresh();
+        },
+        onReloadPage: () => this._reloadPage(),
+        onDismissActionError: () => {
+          this._actionError = null;
+        },
+        onDiscard: () => this._discardChanges(),
+        onSubmit: (ev) => {
+          void this._onSubmit(ev);
+        },
+      });
+    }
+
+    const allExpanded = INTEGRATION_SETTINGS_SECTIONS.every((id) => this._expandedSections.has(id));
     const headerActions = html`
       <div class="ig-header-actions">
         <button

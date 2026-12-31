@@ -67,7 +67,8 @@ _ALLOWED_CARD_KEYS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
         | {"unit", "entry_id", "show_profile_badge", "show_unit_badge", "sync_selected_unit"},
         "custom:meltem-device-config-hub-card": _COMMON_CARD_KEYS
         | {"entry_id", "room_navigation_enabled"},
-        "custom:meltem-integration-settings-card": _COMMON_CARD_KEYS | {"entry_id"},
+        "custom:meltem-integration-settings-card": _COMMON_CARD_KEYS
+        | {"entry_id", "layout", "room_navigation_enabled"},
         "custom:meltem-filter-maintenance-card": _COMMON_CARD_KEYS | {"room_navigation_enabled"},
         "custom:meltem-system-health-card": _COMMON_CARD_KEYS
         | {"room_navigation_enabled", "device_config_path"},
@@ -339,7 +340,7 @@ class TestDashboardLayouts:
         assert len(empty_settings["sections"]) == 1
         assert empty_settings["sections"][0]["column_span"] == 2
         assert empty_settings["sections"][0]["cards"] == [
-            _expected_card("meltem-integration-settings-card")
+            _expected_card("meltem-integration-settings-card", layout="workspace")
         ]
 
         for view_name in (CLIMATE_VIEW_PATH, CROSS_VENTILATION_VIEW_PATH):
@@ -352,7 +353,7 @@ class TestDashboardLayouts:
             _assert_valid_view(empty_settings_view)
             assert empty_settings_view["path"] == settings_alias
             assert empty_settings_view["sections"][0]["cards"] == [
-                _expected_card("meltem-integration-settings-card")
+                _expected_card("meltem-integration-settings-card", layout="workspace")
             ]
 
         health_sec = build_section_config(hass, section="system_health", language="en")
@@ -445,19 +446,10 @@ class TestDashboardLayouts:
         assert "back_path" not in settings_view
         assert settings_view["icon"] == "mdi:cog-outline"
         assert settings_view["max_columns"] == 2
+        assert len(settings_view["sections"]) == 1
         assert settings_view["sections"][0]["column_span"] == 2
         assert settings_view["sections"][0]["cards"] == [
-            _expected_card("meltem-integration-settings-card")
-        ]
-        assert settings_view["sections"][1]["column_span"] == 2
-        assert settings_view["sections"][1]["cards"] == [
-            _expected_card("meltem-device-config-hub-card")
-        ]
-        assert settings_view["sections"][2]["cards"] == [
-            _expected_card("meltem-unit-settings-card", unit="slave_5", sync_selected_unit=True)
-        ]
-        assert settings_view["sections"][3]["cards"] == [
-            _expected_card("meltem-schedule-card", unit="slave_5", sync_selected_unit=True)
+            _expected_card("meltem-integration-settings-card", layout="workspace")
         ]
 
         # Standalone History, Cross-Vent fallback, and implicit single-unit standalone room view.
@@ -758,19 +750,14 @@ class TestDashboardLayouts:
         assert "subview" not in settings_view
         assert "back_path" not in settings_view
         assert settings_view["max_columns"] == 2
+        assert len(settings_view["sections"]) == 1
         assert settings_view["sections"][0]["column_span"] == 2
         assert settings_view["sections"][0]["cards"] == [
-            _expected_card("meltem-integration-settings-card")
-        ]
-        assert settings_view["sections"][1]["column_span"] == 2
-        assert settings_view["sections"][1]["cards"] == [
-            _expected_card("meltem-device-config-hub-card", room_navigation_enabled=True)
-        ]
-        assert settings_view["sections"][2]["cards"] == [
-            _expected_card("meltem-unit-settings-card", unit="slave_4", sync_selected_unit=True)
-        ]
-        assert settings_view["sections"][3]["cards"] == [
-            _expected_card("meltem-schedule-card", unit="slave_4", sync_selected_unit=True)
+            _expected_card(
+                "meltem-integration-settings-card",
+                layout="workspace",
+                room_navigation_enabled=True,
+            )
         ]
 
         assert cross_vent["title"] == "Querlüftung"
@@ -1450,11 +1437,10 @@ class TestDashboardLayouts:
             SETTINGS_VIEW_PATH,
         ]
         assert gw2_dash["views"][0]["sections"][0]["cards"][0]["unit"] == "gw2_office"
-        # Multi-entry setups pin entry_id on Integration Settings, Hub, Unit Settings, and Schedule cards.
+        # Multi-entry setups pin entry_id on the unified Settings workspace card.
+        assert len(gw2_dash["views"][2]["sections"]) == 1
         assert gw2_dash["views"][2]["sections"][0]["cards"][0]["entry_id"] == entry2.entry_id
-        assert gw2_dash["views"][2]["sections"][1]["cards"][0]["entry_id"] == entry2.entry_id
-        assert gw2_dash["views"][2]["sections"][2]["cards"][0]["entry_id"] == entry2.entry_id
-        assert gw2_dash["views"][2]["sections"][3]["cards"][0]["entry_id"] == entry2.entry_id
+        assert gw2_dash["views"][2]["sections"][0]["cards"][0]["layout"] == "workspace"
 
         # Unknown entry_id falls back cleanly to empty responses without leaking entry 1.
         missing_dash = build_dashboard_config(hass, entry_id="missing-entry", language="en")

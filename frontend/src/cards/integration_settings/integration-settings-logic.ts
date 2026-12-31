@@ -13,10 +13,14 @@ import type {
   RoomSortModeKind,
 } from "../../types.ts";
 
+export type IntegrationSettingsLayout = "compact" | "workspace";
+
 export interface IntegrationSettingsCardConfig {
   readonly type?: string;
   readonly entry_id?: string;
   readonly show_header?: boolean;
+  readonly layout?: IntegrationSettingsLayout;
+  readonly room_navigation_enabled?: boolean;
   readonly language?: string;
 }
 

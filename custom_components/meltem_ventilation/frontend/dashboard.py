@@ -614,44 +614,18 @@ def _settings_view(
         )
         hub_entry_id = coordinator.entry_id if loaded_count > 1 else None
         ordered_rooms = coordinator_ordered_rooms(coordinator)
+        allow_room_nav = include_subview_links and len(ordered_rooms) >= 2
         sections = [
             _grid_section(
                 _custom_card(
                     CARD_TYPE_INTEGRATION_SETTINGS,
                     entry_id=hub_entry_id,
+                    layout="workspace",
+                    room_navigation_enabled=True if allow_room_nav else None,
                 ),
                 column_span=2,
             ),
         ]
-        if ordered_rooms:
-            allow_room_nav = include_subview_links and len(ordered_rooms) >= 2
-            first_room = ordered_rooms[0]
-            sections.extend(
-                [
-                    _grid_section(
-                        _custom_card(
-                            CARD_TYPE_DEVICE_CONFIG_HUB,
-                            entry_id=hub_entry_id,
-                            room_navigation_enabled=True if allow_room_nav else None,
-                        ),
-                        column_span=2,
-                    ),
-                    _grid_section(
-                        _unit_settings_card_config(
-                            first_room,
-                            entry_id=hub_entry_id,
-                            sync_selected_unit=True,
-                        )
-                    ),
-                    _grid_section(
-                        _schedule_card_config(
-                            first_room,
-                            entry_id=hub_entry_id,
-                            sync_selected_unit=True,
-                        )
-                    ),
-                ]
-            )
     return _sections_view(
         title=t(lang, "dashboard.view_settings"),
         path=path,
