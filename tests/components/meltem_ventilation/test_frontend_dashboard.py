@@ -185,7 +185,7 @@ def _assert_valid_card(card: object) -> None:
         entities = card["entities"]
         assert isinstance(entities, list) and entities
         assert all(isinstance(entity_id, str) and entity_id for entity_id in entities)
-        assert card["grid_options"] == {"columns": "full", "rows": "auto"}
+        assert card["grid_options"] == {"columns": "full", "rows": 8}
         return
     raise AssertionError(f"Unexpected card type: {card_type!r}")
 
@@ -884,7 +884,7 @@ class TestDashboardLayouts:
                 "hours_to_show": 24,
                 "name_detail": "auto",
                 "entities": expected_logbook_entities,
-                "grid_options": {"columns": "full", "rows": "auto"},
+                "grid_options": {"columns": "full", "rows": 8},
             }
         ]
 

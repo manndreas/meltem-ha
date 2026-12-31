@@ -107,7 +107,7 @@
                 ]),
                 'grid_options': dict({
                   'columns': 'full',
-                  'rows': 'auto',
+                  'rows': 8,
                 }),
                 'hours_to_show': 24,
                 'name_detail': 'auto',

@@ -63,6 +63,7 @@ _CLIMATE_MATRIX_THRESHOLD: Final = 2
 _CLIMATE_HRV_GRID_MAX_ROOMS: Final = 3
 _OVERVIEW_VIEW_ICON: Final = "mdi:home-outline"
 
+_MAINTENANCE_LOGBOOK_ROWS: Final = 8
 _MAINTENANCE_LOGBOOK_ROOM_KEYS: Final[tuple[str, ...]] = (
     "connectivity",
     "error_status",
@@ -287,7 +288,9 @@ def _maintenance_logbook_card_config(
         "hours_to_show": 24,
         "name_detail": "auto",
         "entities": tracked,
-        "grid_options": {"columns": "full", "rows": "auto"},
+        # A fixed row count gives the native logbook a usable scrolling height (about 8 entries);
+        # with ``rows: auto`` it collapses to roughly two visible entries.
+        "grid_options": {"columns": "full", "rows": _MAINTENANCE_LOGBOOK_ROWS},
     }
 
 
