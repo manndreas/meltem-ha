@@ -77,13 +77,13 @@ interface StepperRenderOptions {
 
 const _SUPPLY_SLIDER_OPTS: SliderRenderOptions = {
   tone: "supply",
-  icon: "mdi:arrow-right-circle-outline",
+  icon: "mdi:home-import-outline",
   iconToneClass: "us-tone-supply",
 };
 
 const _EXTRACT_SLIDER_OPTS: SliderRenderOptions = {
   tone: "extract",
-  icon: "mdi:arrow-left-circle-outline",
+  icon: "mdi:home-export-outline",
   iconToneClass: "us-tone-extract",
 };
 
@@ -753,7 +753,7 @@ function _renderCrossAirBody(
       <div class="us-split-cols">
         <div class="us-split-col">
           <span class="us-block-title">
-            <ha-icon class="us-tone-supply" icon="mdi:arrow-right-circle-outline" aria-hidden="true"></ha-icon>
+            <ha-icon class="us-tone-supply" icon="mdi:home-import-outline" aria-hidden="true"></ha-icon>
             <span>${view.t("subgroup_cross_air_supply")}</span>
           </span>
           ${_optSlider(view, ctx, "cross_air_supply_mode_supply_airflow", _SUPPLY_SLIDER_OPTS)}
@@ -761,7 +761,7 @@ function _renderCrossAirBody(
         </div>
         <div class="us-split-col">
           <span class="us-block-title">
-            <ha-icon class="us-tone-extract" icon="mdi:arrow-left-circle-outline" aria-hidden="true"></ha-icon>
+            <ha-icon class="us-tone-extract" icon="mdi:home-export-outline" aria-hidden="true"></ha-icon>
             <span>${view.t("subgroup_cross_air_extract")}</span>
           </span>
           ${_optSlider(view, ctx, "cross_air_extract_mode_supply_airflow", _SUPPLY_SLIDER_OPTS)}

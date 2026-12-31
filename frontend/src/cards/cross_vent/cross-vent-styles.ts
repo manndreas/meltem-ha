@@ -353,6 +353,10 @@ export const CROSS_VENT_CARD_STYLES = css`
     flex-shrink: 0;
   }
 
+  .mv-cv-role-btn ha-icon {
+    --mdc-icon-size: 17px;
+  }
+
   .mv-cv-role-btn.role-supply.is-active {
     background: var(--mv-tint-info);
     box-shadow: inset 0 0 0 1.5px var(--mv-supply-accent);
@@ -560,12 +564,12 @@ export const CROSS_VENT_CARD_STYLES = css`
   .mv-cv-stage-label {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     font-size: var(--mv-font-xs);
     font-weight: 600;
     line-height: 1.2;
     color: var(--mv-subtle-muted);
-    --mdc-icon-size: 14px;
+    --mdc-icon-size: 18px;
     min-width: 0;
     max-width: 100%;
   }
@@ -585,8 +589,8 @@ export const CROSS_VENT_CARD_STYLES = css`
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 14px;
-    height: 14px;
+    width: 18px;
+    height: 18px;
     line-height: 1;
     flex-shrink: 0;
   }
@@ -597,6 +601,11 @@ export const CROSS_VENT_CARD_STYLES = css`
 
   .mv-cv-stage-label.is-extract ha-icon {
     color: var(--mv-extract-accent);
+  }
+
+  :host(:dir(rtl))
+    ha-icon:is([icon="mdi:home-import-outline"], [icon="mdi:home-export-outline"]) {
+    transform: scaleX(-1);
   }
 
   .mv-cv-stage-val-row {

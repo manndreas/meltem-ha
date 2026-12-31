@@ -281,15 +281,15 @@ export const UNIT_SETTINGS_STYLES = css`
     line-height: var(--mv-lh-tight);
     color: var(--mv-subtle-muted);
     min-width: 0;
-    --mdc-icon-size: 15px;
+    --mdc-icon-size: 18px;
   }
 
   .us-block-title ha-icon {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 15px;
-    height: 15px;
+    width: 18px;
+    height: 18px;
     line-height: 1;
     flex-shrink: 0;
   }
@@ -421,6 +421,17 @@ export const UNIT_SETTINGS_STYLES = css`
     height: 14px;
     line-height: 1;
     flex-shrink: 0;
+  }
+
+  .us-field-label-wrap ha-icon:is(.us-tone-supply, .us-tone-extract) {
+    --mdc-icon-size: 17px;
+    width: 17px;
+    height: 17px;
+  }
+
+  :host(:dir(rtl))
+    ha-icon:is([icon="mdi:home-import-outline"], [icon="mdi:home-export-outline"]) {
+    transform: scaleX(-1);
   }
 
   .us-field-label {

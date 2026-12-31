@@ -681,7 +681,7 @@ export function renderHouseFlowKpis(opts: {
           ${_renderFlowStreamCell({
             host,
             stream: "supply",
-            icon: "mdi:arrow-right-circle-outline",
+            icon: "mdi:home-import-outline",
             label: house.total_supply,
             flow: totals.supply,
             partialCountText,
@@ -698,7 +698,7 @@ export function renderHouseFlowKpis(opts: {
           ${_renderFlowStreamCell({
             host,
             stream: "extract",
-            icon: "mdi:arrow-left-circle-outline",
+            icon: "mdi:home-export-outline",
             label: house.total_extract,
             flow: totals.extract,
             partialCountText,

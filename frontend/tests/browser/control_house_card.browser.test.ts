@@ -198,10 +198,11 @@ describe("Meltem house control card in real Chromium", () => {
       expect(negRect.width, `${scLabel} negative balance fill collapsed`).toBe(0);
       expect(posRect.left).toBeGreaterThanOrEqual(trackRect.left - 1);
       expect(posRect.right).toBeLessThanOrEqual(trackRect.right + 1);
+      // Positive (supply excess) grows toward Supply (inline-start: left in LTR, right in RTL).
       if (rtl) {
-        expect(posRect.right).toBeLessThanOrEqual(centerX + 1.5);
-      } else {
         expect(posRect.left).toBeGreaterThanOrEqual(centerX - 1.5);
+      } else {
+        expect(posRect.right).toBeLessThanOrEqual(centerX + 1.5);
       }
       expect(getComputedStyle(posFill).transitionDuration).toBe("0.22s");
 
@@ -468,10 +469,11 @@ describe("Meltem house control card in real Chromium", () => {
       expect(posFill.getBoundingClientRect().width, `${dirLabel} positive stays 0`).toBe(0);
       expect(negRect.left).toBeGreaterThanOrEqual(trackRect.left - 1);
       expect(negRect.right).toBeLessThanOrEqual(trackRect.right + 1);
+      // Negative (extract excess) grows toward Extract (inline-end: right in LTR, left in RTL).
       if (rtl) {
-        expect(negRect.left).toBeGreaterThanOrEqual(centerX - 1.5);
-      } else {
         expect(negRect.right).toBeLessThanOrEqual(centerX + 1.5);
+      } else {
+        expect(negRect.left).toBeGreaterThanOrEqual(centerX - 1.5);
       }
       bal.cleanup();
     }

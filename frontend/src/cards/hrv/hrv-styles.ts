@@ -108,9 +108,10 @@ export const HRV_CARD_STYLES = css`
     --mv-stream-accent: var(--mv-supply-accent);
   }
 
-  /* Mirror directional outside-port stream icons in RTL. */
+  /* Mirror directional airflow stream icons in RTL. */
   :host(:dir(rtl)) .mv-hrv-node-outdoor .mv-hrv-node-head-main ha-icon,
-  :host(:dir(rtl)) .mv-hrv-node-exhaust .mv-hrv-node-head-main ha-icon {
+  :host(:dir(rtl)) .mv-hrv-node-exhaust .mv-hrv-node-head-main ha-icon,
+  :host(:dir(rtl)) .mv-hrv-node-supply .mv-hrv-node-head-main ha-icon {
     transform: scaleX(-1);
   }
 
@@ -180,7 +181,7 @@ export const HRV_CARD_STYLES = css`
     font-size: var(--mv-font-xs);
     font-weight: 600;
     color: var(--mv-subtle-muted);
-    --mdc-icon-size: 14px;
+    --mdc-icon-size: 17px;
     min-width: 0;
   }
 

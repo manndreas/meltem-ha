@@ -667,7 +667,7 @@ export function renderHouseCustomPanel(opts: {
         <div class="mv-custom-slider-rows">
           <div class="mv-custom-slider-row">
             <span class="mv-custom-slider-label is-supply">
-              <ha-icon icon="mdi:arrow-right-circle-outline" aria-hidden="true"></ha-icon>
+              <ha-icon icon="mdi:home-import-outline" aria-hidden="true"></ha-icon>
               <span>${common.supply}</span>
             </span>
             <mv-airflow-slider
@@ -688,7 +688,7 @@ export function renderHouseCustomPanel(opts: {
           </div>
           <div class="mv-custom-slider-row">
             <span class="mv-custom-slider-label is-extract">
-              <ha-icon icon="mdi:arrow-left-circle-outline" aria-hidden="true"></ha-icon>
+              <ha-icon icon="mdi:home-export-outline" aria-hidden="true"></ha-icon>
               <span>${common.extract}</span>
             </span>
             <mv-airflow-slider

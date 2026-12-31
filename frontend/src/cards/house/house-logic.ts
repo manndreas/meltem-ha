@@ -1054,7 +1054,7 @@ export function computeBalanceGauge(
     return {
       known: true,
       direction: "positive",
-      fillStartPct: 50,
+      fillStartPct: 50 - widthPct,
       fillWidthPct: widthPct,
       deltaValue: `+${delta}`,
       directionLabel: labels.balance_positive,
@@ -1063,7 +1063,7 @@ export function computeBalanceGauge(
   return {
     known: true,
     direction: "negative",
-    fillStartPct: 50 - widthPct,
+    fillStartPct: 50,
     fillWidthPct: widthPct,
     deltaValue: `−${Math.abs(delta)}`,
     directionLabel: labels.balance_negative,

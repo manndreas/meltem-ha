@@ -734,7 +734,7 @@ export function renderRoomSliders(
           ${_renderSplitSliderRow(view, {
             side: "supply",
             tone: supplyTone,
-            icon: "mdi:arrow-right-circle-outline",
+            icon: "mdi:home-import-outline",
             label: common.supply,
             preview: opts.previewSupply,
             target: supplyTarget,
@@ -771,7 +771,7 @@ export function renderRoomSliders(
           ${_renderSplitSliderRow(view, {
             side: "extract",
             tone: extractTone,
-            icon: "mdi:arrow-left-circle-outline",
+            icon: "mdi:home-export-outline",
             label: common.extract,
             preview: opts.previewExtract,
             target: extractTarget,

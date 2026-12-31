@@ -190,9 +190,9 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .mv-hf-center .mv-balance-track {
-    width: min(84px, 76%);
-    height: 4px;
-    margin-top: 2px;
+    width: min(108px, 82%);
+    height: 5px;
+    margin-top: 4px;
   }
 
   .mv-flow-cell.is-extract {
@@ -233,22 +233,22 @@ export const HOUSE_CARD_STYLES = css`
   .mv-flow-head {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     min-width: 0;
     max-width: 100%;
     font-size: var(--mv-font-xs);
     font-weight: 600;
     line-height: 1.25;
     color: var(--mv-subtle-muted);
-    --mdc-icon-size: 15px;
+    --mdc-icon-size: 18px;
   }
 
   .mv-flow-head ha-icon {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 15px;
-    height: 15px;
+    width: 18px;
+    height: 18px;
     line-height: 1;
     flex-shrink: 0;
   }
@@ -266,6 +266,11 @@ export const HOUSE_CARD_STYLES = css`
 
   .mv-flow-head.is-extract ha-icon {
     color: var(--mv-extract-accent);
+  }
+
+  :host(:dir(rtl))
+    ha-icon:is([icon="mdi:home-import-outline"], [icon="mdi:home-export-outline"]) {
+    transform: scaleX(-1);
   }
 
   .mv-flow-val-row {
@@ -342,20 +347,22 @@ export const HOUSE_CARD_STYLES = css`
     display: block;
     position: relative;
     width: 100%;
-    height: 4px;
+    height: 5px;
     border-radius: var(--mv-radius-pill);
     background: var(--mv-surface-recessed);
-    overflow: hidden;
+    overflow: visible;
   }
 
   .mv-balance-center {
     display: block;
     position: absolute;
     inset-inline-start: calc(50% - 1px);
-    top: 0;
-    bottom: 0;
+    top: -3px;
+    bottom: -3px;
     width: 2px;
+    border-radius: 1px;
     background: var(--mv-subtle-muted);
+    box-shadow: 0 0 0 1.5px var(--mv-surface-tonal);
     z-index: 2;
   }
 
@@ -368,16 +375,16 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .mv-balance-fill.dir-positive {
-    inset-inline-start: 50%;
-    border-start-end-radius: var(--mv-radius-pill);
-    border-end-end-radius: var(--mv-radius-pill);
+    inset-inline-end: 50%;
+    border-start-start-radius: var(--mv-radius-pill);
+    border-end-start-radius: var(--mv-radius-pill);
     background: var(--mv-supply-accent);
   }
 
   .mv-balance-fill.dir-negative {
-    inset-inline-end: 50%;
-    border-start-start-radius: var(--mv-radius-pill);
-    border-end-start-radius: var(--mv-radius-pill);
+    inset-inline-start: 50%;
+    border-start-end-radius: var(--mv-radius-pill);
+    border-end-end-radius: var(--mv-radius-pill);
     background: var(--mv-extract-accent);
   }
 
@@ -1274,20 +1281,20 @@ export const HOUSE_CARD_STYLES = css`
   .mv-custom-slider-label {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     font-size: var(--mv-font-xs);
     font-weight: 600;
     color: var(--mv-subtle-muted);
     white-space: nowrap;
-    --mdc-icon-size: 15px;
+    --mdc-icon-size: 18px;
   }
 
   .mv-custom-slider-label ha-icon {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 15px;
-    height: 15px;
+    width: 18px;
+    height: 18px;
     line-height: 1;
     flex-shrink: 0;
   }

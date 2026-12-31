@@ -997,7 +997,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
 
         ${this._renderStreamNode({
           areaClass: "mv-hrv-node-exhaust",
-          icon: "mdi:arrow-left-circle-outline",
+          icon: "mdi:home-export-outline",
           label: common.exhaust,
           temp: data.exhaust_temperature,
           flow: extract,
@@ -1011,7 +1011,7 @@ export class MeltemHeatRecoveryCard extends MeltemWidgetCard<HrvCardConfig, Room
 
         ${this._renderStreamNode({
           areaClass: "mv-hrv-node-supply",
-          icon: "mdi:fan",
+          icon: "mdi:home-import-outline",
           label: common.supply,
           temp: data.supply_air_temperature,
           humidity: data.humidity_supply_air,

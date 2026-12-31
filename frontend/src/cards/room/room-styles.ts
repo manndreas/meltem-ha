@@ -565,22 +565,22 @@ export const ROOM_CARD_STYLES = css`
     box-sizing: border-box;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     height: 30px;
     font-size: var(--mv-font-xs);
     font-weight: 600;
     line-height: 1.2;
     color: var(--primary-text-color, #212121);
     white-space: nowrap;
-    --mdc-icon-size: 15px;
+    --mdc-icon-size: 18px;
   }
 
   .mv-split-slider-label ha-icon {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 15px;
-    height: 15px;
+    width: 18px;
+    height: 18px;
     line-height: 1;
     flex-shrink: 0;
   }
@@ -591,6 +591,11 @@ export const ROOM_CARD_STYLES = css`
 
   .mv-split-slider-label.is-extract ha-icon {
     color: var(--mv-extract-accent);
+  }
+
+  :host(:dir(rtl))
+    ha-icon:is([icon="mdi:home-import-outline"], [icon="mdi:home-export-outline"]) {
+    transform: scaleX(-1);
   }
 
   .mv-measured-note {

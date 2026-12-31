@@ -1179,7 +1179,7 @@ describe("house-logic pure helpers", () => {
       ),
     ).toMatchObject({
       direction: "positive",
-      fillStartPct: 50,
+      fillStartPct: 36,
       deltaValue: "+30",
       directionLabel: "Positive",
     });
@@ -1193,7 +1193,12 @@ describe("house-logic pure helpers", () => {
         enHouse,
         enCommon,
       ),
-    ).toMatchObject({ direction: "negative", deltaValue: "−30", directionLabel: "Negative" });
+    ).toMatchObject({
+      direction: "negative",
+      fillStartPct: 50,
+      deltaValue: "−30",
+      directionLabel: "Negative",
+    });
     expect(computeBalanceGauge(allUnknown, enHouse, enCommon)).toMatchObject({
       known: false,
       deltaValue: "Incomplete",
@@ -1230,7 +1235,7 @@ describe("house-logic pure helpers", () => {
     ).toMatchObject({
       known: true,
       direction: "positive",
-      fillStartPct: 50,
+      fillStartPct: 12,
       fillWidthPct: 38,
       deltaValue: "+30",
     });
