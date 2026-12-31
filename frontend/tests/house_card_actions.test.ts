@@ -715,7 +715,7 @@ describe("<meltem-house-control-card> whole-house actions", () => {
 
     const linkSwitch = requireButton(card, '.mv-custom-bracket[role="switch"]');
     expect(linkSwitch.getAttribute("aria-checked")).toBe("true");
-    expect(requireEl(card, ".mv-custom-link-status").textContent?.trim()).toBe("Linked");
+    expect(requireEl(card, ".mv-custom-link-status").textContent?.trim()).toBe("Airflow · Linked");
 
     const supplySlider = requireEl<MeltemAirflowSlider>(
       card,
@@ -729,7 +729,7 @@ describe("<meltem-house-control-card> whole-house actions", () => {
     expect(supplySlider.max).toBe(97);
     expect(supplySlider.value).toBe(35);
     expect(extractSlider.value).toBe(35);
-    expect(requireEl(card, ".mv-custom-headline").textContent).toBe("35\u00a0m³/h");
+    expect(requireEl(card, ".mv-custom-headline").textContent?.trim()).toBe("35m³/h");
 
     // Coupled preview & commit synchronize both sliders together; non-finite values are ignored.
     const applyBtn = requireButton(card, ".mv-custom-actions .mv-btn-tonal");
@@ -744,7 +744,7 @@ describe("<meltem-house-control-card> whole-house actions", () => {
 
     extractSlider.dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 60 } }));
     await card.updateComplete;
-    expect(requireEl(card, ".mv-custom-headline").textContent).toBe("60\u00a0m³/h");
+    expect(requireEl(card, ".mv-custom-headline").textContent?.trim()).toBe("60m³/h");
     expect(applyBtn.textContent).toContain("60 m³/h");
 
     supplySlider.dispatchEvent(new CustomEvent("airflow-preview", { detail: { value: 48 } }));
@@ -769,13 +769,13 @@ describe("<meltem-house-control-card> whole-house actions", () => {
     linkSwitch.click();
     await card.updateComplete;
     expect(linkSwitch.getAttribute("aria-checked")).toBe("false");
-    expect(requireEl(card, ".mv-custom-link-status").textContent?.trim()).toBe("Split");
+    expect(requireEl(card, ".mv-custom-link-status").textContent?.trim()).toBe("Airflow · Split");
     expect(queryEl(card, ".mv-custom-bracket.is-split")).not.toBeNull();
 
     supplySlider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 55 } }));
     extractSlider.dispatchEvent(new CustomEvent("airflow-commit", { detail: { value: 30 } }));
     await card.updateComplete;
-    expect(requireEl(card, ".mv-custom-headline").textContent).toBe("↑ 55 · ↓ 30\u00a0m³/h");
+    expect(requireEl(card, ".mv-custom-headline").textContent?.trim()).toBe("55↑/30↓m³/h");
     const warnLive = requireEl(card, '.mv-custom-warn-live[role="alert"]');
     expect(warnLive.classList.contains("is-empty")).toBe(false);
     expect(warnLive.textContent).toContain("+25 m³/h");
@@ -852,7 +852,7 @@ describe("<meltem-house-control-card> whole-house actions", () => {
     await card.updateComplete;
     linkAgain.click();
     await card.updateComplete;
-    expect(requireEl(card, ".mv-custom-headline").textContent).toBe("55\u00a0m³/h");
+    expect(requireEl(card, ".mv-custom-headline").textContent?.trim()).toBe("55m³/h");
 
     linkAgain.click();
     await card.updateComplete;
@@ -867,7 +867,7 @@ describe("<meltem-house-control-card> whole-house actions", () => {
     await card.updateComplete;
     linkAgain.click();
     await card.updateComplete;
-    expect(requireEl(card, ".mv-custom-headline").textContent).toBe("45\u00a0m³/h");
+    expect(requireEl(card, ".mv-custom-headline").textContent?.trim()).toBe("45m³/h");
 
     // Inside pointerdown keeps Custom popout open; outside pointerdown closes it cleanly.
     const customPanelEl = requireEl(card, ".mv-custom-panel");

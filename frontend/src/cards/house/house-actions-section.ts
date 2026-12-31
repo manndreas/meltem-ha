@@ -543,10 +543,6 @@ export function renderHouseCustomPanel(opts: {
   );
   const isZeroCustom = displaySupply === 0 && displayExtract === 0;
   const isCustomImbalanced = displaySupply !== displayExtract;
-  const customHeadline =
-    displaySupply === displayExtract
-      ? `${displaySupply}\u00a0${common.m3h_unit}`
-      : `↑ ${displaySupply} · ↓ ${displayExtract}\u00a0${common.m3h_unit}`;
   const customApplyValue =
     displaySupply === displayExtract ? displaySupply : `${displaySupply}/${displayExtract}`;
 
@@ -558,9 +554,15 @@ export function renderHouseCustomPanel(opts: {
       aria-label=${house.custom_panel_label}
     >
       <div class="mv-custom-head">
-        <span class="mv-custom-headline">${customHeadline}</span>
         <span class="mv-custom-link-status">
-          ${customCoupled ? roomLabels.coupled_label : roomLabels.uncoupled_label}
+          ${common.airflow} · ${customCoupled ? roomLabels.coupled_label : roomLabels.uncoupled_label}
+        </span>
+        <span class="mv-custom-headline">
+          ${
+            displaySupply === displayExtract
+              ? html`<span class="mv-custom-hero-val">${displaySupply}</span><span class="mv-custom-hero-unit">${common.m3h_unit}</span>`
+              : html`<span class="mv-custom-split-nums" dir="ltr"><span class="mv-custom-split-val">${displaySupply}<span class="mv-custom-arrow is-supply" aria-hidden="true">↑</span></span><span class="mv-custom-hero-sep" aria-hidden="true">/</span><span class="mv-custom-split-val">${displayExtract}<span class="mv-custom-arrow is-extract" aria-hidden="true">↓</span></span></span><span class="mv-custom-hero-unit">${common.m3h_unit}</span>`
+          }
         </span>
       </div>
 
