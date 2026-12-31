@@ -1463,7 +1463,12 @@ describe("Meltem room control card in real Chromium", () => {
         width: 560,
         height: 900,
         dark,
-        config: { unit: "slave_2", layout: "full", show_header: true },
+        config: {
+          unit: "slave_2",
+          layout: "full",
+          show_header: true,
+          navigation_path: "room-slave-2",
+        },
         hass,
         waitForSelector: ".mv-mode-schedule-badge",
       });
@@ -1512,6 +1517,21 @@ describe("Meltem room control card in real Chromium", () => {
         contrastRatio(resolvedFg(requireEl(schedMenuItem, "ha-icon"), schedItemBg), schedItemBg),
         `${modeLabel} active schedule menu item icon`,
       ).toBeGreaterThanOrEqual(3.0);
+      const schedStatePill = requireEl(schedMenuItem, ".mv-menu-item-meta");
+      expect(
+        schedStatePill.getBoundingClientRect().height,
+        `${modeLabel} schedule state pill vertical padding`,
+      ).toBeGreaterThanOrEqual(21.5);
+      const footerConfigureLink = requireEl<HTMLAnchorElement>(
+        wide.card.shadowRoot,
+        ".mv-mode-menu .mv-room-menu-footer-link",
+      );
+      expectTouchTarget(footerConfigureLink, 24, `${modeLabel} schedule configure footer link`);
+      const footerBg = resolvedBg(footerConfigureLink, wide.cardBg);
+      expect(
+        contrastRatio(resolvedFg(footerConfigureLink, footerBg), footerBg),
+        `${modeLabel} schedule configure footer link contrast`,
+      ).toBeGreaterThanOrEqual(4.5);
 
       schedMenuItem.click();
       await vi.waitFor(() => {

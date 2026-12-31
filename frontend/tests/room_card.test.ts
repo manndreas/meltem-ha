@@ -660,6 +660,35 @@ describe("<meltem-room-card> modes, power, KPIs & drill-down", () => {
     expect(document.getElementById("mv-fallback-toast")?.textContent).toBe(
       "Weekly schedule disabled",
     );
+
+    // Dropdown footer shows "Configure schedule" link when navigation_path points to room view,
+    // closes menu + navigates on click, and hides automatically once already on the room view.
+    card.setConfig({ unit: "slave_2", layout: "full", navigation_path: "room-slave-2" });
+    await card.updateComplete;
+    queryButton(card, ".mv-mode-trigger").click();
+    await card.updateComplete;
+    const footerLink = queryRequired<HTMLAnchorElement>(
+      card,
+      ".mv-mode-menu .mv-room-menu-footer-link",
+    );
+    expect(footerLink.textContent).toContain("Configure schedule");
+    const navEvents = captureEvents(window, "location-changed");
+    footerLink.click();
+    await card.updateComplete;
+    expect(navEvents.events).toHaveLength(1);
+    expect(shadowOf(card).querySelector(".mv-mode-menu")).toBeNull();
+
+    const prevPath = window.location.pathname;
+    try {
+      window.history.replaceState(null, "", "/room-slave-2");
+      card.setConfig({ unit: "slave_2", layout: "full", navigation_path: "room-slave-2" });
+      await card.updateComplete;
+      queryButton(card, ".mv-mode-trigger").click();
+      await card.updateComplete;
+      expect(shadowOf(card).querySelector(".mv-room-menu-footer-link")).toBeNull();
+    } finally {
+      window.history.replaceState(null, "", prevPath || "/");
+    }
   });
 
   it("handles power off/restore, sensor-0 and intensive-null power off, and localStorage airflow persistence", async () => {

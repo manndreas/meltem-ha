@@ -9,6 +9,11 @@ export const HOUSE_CARD_STYLES = css`
     container-name: mv-house-card;
   }
 
+  :host(:has(.mv-custom-panel, .mv-menu-panel)) {
+    position: relative;
+    z-index: 30;
+  }
+
   .mv-house-header-end {
     display: inline-flex;
     align-items: center;
@@ -1051,11 +1056,18 @@ export const HOUSE_CARD_STYLES = css`
     color: var(--mv-error-accent);
   }
 
-  /* ── Inline Tonal Custom Value Panel (max-width: 480px) ─────────────────── */
+  /* ── Custom Value Popout (Desktop) / Inline Drawer (Tablet & Mobile) ─────── */
+  .mv-custom-anchor {
+    display: contents;
+  }
+
   .mv-custom-panel {
     box-sizing: border-box;
+    order: 10;
+    flex: 1 0 100%;
     width: 100%;
     max-width: 480px;
+    margin-top: 4px;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -1186,6 +1198,27 @@ export const HOUSE_CARD_STYLES = css`
       padding-inline-start: 16px;
       border-inline-start: 1px solid var(--mv-divider);
       justify-content: center;
+    }
+
+    .mv-custom-anchor {
+      display: inline-flex;
+      position: relative;
+      align-items: center;
+    }
+
+    .mv-custom-panel {
+      position: absolute;
+      top: calc(100% + 8px);
+      inset-inline-end: 0;
+      z-index: 40;
+      order: 0;
+      flex: none;
+      width: min(392px, calc(100cqi - 32px));
+      max-width: min(392px, calc(100vw - 24px));
+      margin-top: 0;
+      border: 1px solid var(--mv-divider);
+      background: var(--mv-surface-card);
+      box-shadow: var(--mv-shadow-popover);
     }
   }
 
@@ -1323,6 +1356,12 @@ export const HOUSE_CARD_STYLES = css`
     line-height: var(--mv-lh-normal);
     color: var(--mv-subtle-muted);
     overflow-wrap: anywhere;
+  }
+
+  @media (forced-colors: active) {
+    .mv-custom-panel {
+      border: 1px solid CanvasText;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {

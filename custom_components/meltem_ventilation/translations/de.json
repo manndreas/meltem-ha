@@ -1185,7 +1185,7 @@
       "message": "Auf {unit} ist eine externe Übersteuerung aktiv und kann nicht über Modbus beendet werden."
     },
     "empty_schedule_cannot_enable": {
-      "message": "Das Wochenzeitprogramm auf {unit} kann nicht aktiviert werden, da keine Schaltpunkte konfiguriert sind. Zuerst mindestens einen Schaltpunkt hinzufügen."
+      "message": "Das Wochenzeitprogramm auf {unit} kann nicht aktiviert werden, da keine Schaltpunkte konfiguriert sind. Zuerst in der Raumansicht oder unter Wartung → Geräteeinstellungen & Zeitprogramme mindestens einen Schaltpunkt hinzufügen."
     },
     "source_equals_target_unit": {
       "message": "{unit} kann nicht gleichzeitig Quell- und Zielgerät sein."

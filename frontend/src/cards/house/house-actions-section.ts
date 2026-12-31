@@ -94,6 +94,7 @@ export function renderHouseActions(opts: {
   readonly presetMenuOpen: boolean;
   readonly cvMenuOpen: boolean;
   readonly customOpen: boolean;
+  readonly customPanel: TemplateResult | typeof nothing;
   readonly confirm: ConfirmActionController<"all_off" | "intensive_partial">;
   readonly house: HouseLabels;
   readonly common: CommonLabels;
@@ -126,6 +127,7 @@ export function renderHouseActions(opts: {
     presetMenuOpen,
     cvMenuOpen,
     customOpen,
+    customPanel,
     confirm,
     house,
     common,
@@ -445,22 +447,25 @@ export function renderHouseActions(opts: {
             : nothing
         }
 
-        <button
-          type="button"
-          class="mv-btn-secondary mv-preset-btn mv-preset-custom ${customOpen ? "is-active" : ""}"
-          aria-expanded=${customOpen ? "true" : "false"}
-          aria-controls=${customOpen ? "mv-house-custom-panel" : nothing}
-          ?disabled=${controlsDisabled}
-          @click=${onToggleCustomSlider}
-        >
-          <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
-          <span>${house.preset_custom}</span>
-          <ha-icon
-            class="mv-house-chevron ${customOpen ? "is-open" : ""}"
-            icon="mdi:chevron-down"
-            aria-hidden="true"
-          ></ha-icon>
-        </button>
+        <div class="mv-menu-anchor mv-custom-anchor" data-menu="custom">
+          <button
+            type="button"
+            class="mv-btn-secondary mv-preset-btn mv-preset-custom ${customOpen ? "is-active" : ""}"
+            aria-expanded=${customOpen ? "true" : "false"}
+            aria-controls=${customOpen ? "mv-house-custom-panel" : nothing}
+            ?disabled=${controlsDisabled}
+            @click=${onToggleCustomSlider}
+          >
+            <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
+            <span>${house.preset_custom}</span>
+            <ha-icon
+              class="mv-house-chevron ${customOpen ? "is-open" : ""}"
+              icon="mdi:chevron-down"
+              aria-hidden="true"
+            ></ha-icon>
+          </button>
+          ${customPanel}
+        </div>
 
         <button
           type="button"
@@ -478,9 +483,8 @@ export function renderHouseActions(opts: {
   `;
 }
 
-export function renderHouseActionDrawers(opts: {
+export function renderHouseCustomPanel(opts: {
   readonly data: HouseOverviewPayload;
-  readonly confirm: ConfirmActionController<"all_off" | "intensive_partial">;
   readonly customOpen: boolean;
   readonly customCoupled: boolean;
   readonly customSupply: number;
@@ -492,10 +496,6 @@ export function renderHouseActionDrawers(opts: {
   readonly common: CommonLabels;
   readonly lang: string;
   readonly controlsDisabled: boolean;
-  readonly baseDisabled: boolean;
-  readonly airflowTargetCount: number;
-  readonly onConfirmAllOff: () => void;
-  readonly onToggleIntensive: (turnOff: boolean) => void;
   readonly onToggleCustomCoupled: (cap: number) => void;
   readonly onCustomPreview: (
     stream: "supply" | "extract",
@@ -511,7 +511,6 @@ export function renderHouseActionDrawers(opts: {
 }): TemplateResult | typeof nothing {
   const {
     data,
-    confirm,
     customOpen,
     customCoupled,
     customSupply,
@@ -523,10 +522,6 @@ export function renderHouseActionDrawers(opts: {
     common,
     lang,
     controlsDisabled,
-    baseDisabled,
-    airflowTargetCount,
-    onConfirmAllOff,
-    onToggleIntensive,
     onToggleCustomCoupled,
     onCustomPreview,
     onCustomCommit,
@@ -534,9 +529,7 @@ export function renderHouseActionDrawers(opts: {
     onCancelCustomPanel,
     onApplyCustom,
   } = opts;
-  if (!confirm.isOpen && !customOpen) {
-    return nothing;
-  }
+  if (!customOpen) return nothing;
   const roomLabels = resolveCardLabels(ROOM_CARD_I18N, lang);
   const cap = resolveHouseAirflowCap(data);
   const committedSupply = clampHouseAirflow(customSupply, cap);
@@ -556,6 +549,149 @@ export function renderHouseActionDrawers(opts: {
       : `↑ ${displaySupply} · ↓ ${displayExtract}\u00a0${common.m3h_unit}`;
   const customApplyValue =
     displaySupply === displayExtract ? displaySupply : `${displaySupply}/${displayExtract}`;
+
+  return html`
+    <div
+      id="mv-house-custom-panel"
+      class="mv-custom-panel"
+      role="region"
+      aria-label=${house.custom_panel_label}
+    >
+      <div class="mv-custom-head">
+        <span class="mv-custom-headline">${customHeadline}</span>
+        <span class="mv-custom-link-status">
+          ${customCoupled ? roomLabels.coupled_label : roomLabels.uncoupled_label}
+        </span>
+      </div>
+
+      ${renderLiveRegion({
+        role: "alert",
+        politeness: "assertive",
+        extraClass: "mv-custom-warn-live",
+        content: isCustomImbalanced
+          ? renderAlertRow({
+              severity: "warning",
+              icon: "mdi:alert-outline",
+              title: interpolateTemplate(house.custom_imbalance_warning, {
+                delta: _formatSignedDelta(displaySupply - displayExtract),
+              }),
+            })
+          : nothing,
+      })}
+
+      <div class="mv-custom-sliders">
+        ${renderCouplingBracket({
+          linked: customCoupled,
+          disabled: controlsDisabled,
+          ariaLabel: roomLabels.link_toggle_aria,
+          title: `${customCoupled ? roomLabels.coupled_label : roomLabels.uncoupled_label} — ${roomLabels.link_toggle_aria}`,
+          extraClass: "mv-custom-bracket",
+          onClick: () => onToggleCustomCoupled(cap),
+        })}
+        <div class="mv-custom-slider-rows">
+          <div class="mv-custom-slider-row">
+            <span class="mv-custom-slider-label is-supply">
+              <ha-icon icon="mdi:arrow-right-circle-outline" aria-hidden="true"></ha-icon>
+              <span>${common.supply}</span>
+            </span>
+            <mv-airflow-slider
+              data-stream="supply"
+              .value=${live(displaySupply)}
+              .min=${0}
+              .max=${cap}
+              .tone=${customCoupled ? "balanced" : "supply"}
+              .disabled=${controlsDisabled}
+              .label=${common.supply}
+              .unitLabel=${common.m3h_unit}
+              @airflow-preview=${(ev: CustomEvent<{ value?: unknown }>) =>
+                onCustomPreview("supply", ev)}
+              @airflow-commit=${(ev: CustomEvent<{ value?: unknown }>) =>
+                onCustomCommit("supply", ev)}
+              @airflow-cancel=${() => onCustomCancel("supply")}
+            ></mv-airflow-slider>
+          </div>
+          <div class="mv-custom-slider-row">
+            <span class="mv-custom-slider-label is-extract">
+              <ha-icon icon="mdi:arrow-left-circle-outline" aria-hidden="true"></ha-icon>
+              <span>${common.extract}</span>
+            </span>
+            <mv-airflow-slider
+              data-stream="extract"
+              .value=${live(displayExtract)}
+              .min=${0}
+              .max=${cap}
+              .tone=${customCoupled ? "balanced" : "extract"}
+              .disabled=${controlsDisabled}
+              .label=${common.extract}
+              .unitLabel=${common.m3h_unit}
+              @airflow-preview=${(ev: CustomEvent<{ value?: unknown }>) =>
+                onCustomPreview("extract", ev)}
+              @airflow-commit=${(ev: CustomEvent<{ value?: unknown }>) =>
+                onCustomCommit("extract", ev)}
+              @airflow-cancel=${() => onCustomCancel("extract")}
+            ></mv-airflow-slider>
+          </div>
+        </div>
+      </div>
+
+      <div class="mv-custom-foot">
+        ${
+          isZeroCustom
+            ? html`<span class="mv-custom-guard-hint">${house.custom_use_all_off}</span>`
+            : nothing
+        }
+        <div class="mv-custom-actions">
+          <button
+            type="button"
+            class="mv-btn-secondary"
+            ?disabled=${busy}
+            @click=${onCancelCustomPanel}
+          >
+            ${common.cancel}
+          </button>
+          <button
+            type="button"
+            class="mv-btn-tonal"
+            ?disabled=${controlsDisabled || isZeroCustom}
+            aria-busy=${busy ? "true" : nothing}
+            @click=${() => onApplyCustom(displaySupply, displayExtract)}
+          >
+            <ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>
+            <span>
+              ${interpolateTemplate(house.custom_apply, { value: customApplyValue })}
+            </span>
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+export function renderHouseActionDrawers(opts: {
+  readonly data: HouseOverviewPayload;
+  readonly confirm: ConfirmActionController<"all_off" | "intensive_partial">;
+  readonly house: HouseLabels;
+  readonly common: CommonLabels;
+  readonly controlsDisabled: boolean;
+  readonly baseDisabled: boolean;
+  readonly airflowTargetCount: number;
+  readonly onConfirmAllOff: () => void;
+  readonly onToggleIntensive: (turnOff: boolean) => void;
+}): TemplateResult | typeof nothing {
+  const {
+    data,
+    confirm,
+    house,
+    common,
+    controlsDisabled,
+    baseDisabled,
+    airflowTargetCount,
+    onConfirmAllOff,
+    onToggleIntensive,
+  } = opts;
+  if (!confirm.isOpen) {
+    return nothing;
+  }
 
   const confirmText =
     airflowTargetCount < data.configured_unit_count
@@ -663,125 +799,6 @@ export function renderHouseActionDrawers(opts: {
                       `
                     : nothing
                 }
-              </div>
-            </div>
-          `
-        : nothing
-    }
-    ${
-      customOpen
-        ? html`
-            <div
-              id="mv-house-custom-panel"
-              class="mv-custom-panel"
-              role="region"
-              aria-label=${house.custom_panel_label}
-            >
-              <div class="mv-custom-head">
-                <span class="mv-custom-headline">${customHeadline}</span>
-                <span class="mv-custom-link-status">
-                  ${customCoupled ? roomLabels.coupled_label : roomLabels.uncoupled_label}
-                </span>
-              </div>
-
-              ${renderLiveRegion({
-                role: "alert",
-                politeness: "assertive",
-                extraClass: "mv-custom-warn-live",
-                content: isCustomImbalanced
-                  ? renderAlertRow({
-                      severity: "warning",
-                      icon: "mdi:alert-outline",
-                      title: interpolateTemplate(house.custom_imbalance_warning, {
-                        delta: _formatSignedDelta(displaySupply - displayExtract),
-                      }),
-                    })
-                  : nothing,
-              })}
-
-              <div class="mv-custom-sliders">
-                ${renderCouplingBracket({
-                  linked: customCoupled,
-                  disabled: controlsDisabled,
-                  ariaLabel: roomLabels.link_toggle_aria,
-                  title: `${customCoupled ? roomLabels.coupled_label : roomLabels.uncoupled_label} — ${roomLabels.link_toggle_aria}`,
-                  extraClass: "mv-custom-bracket",
-                  onClick: () => onToggleCustomCoupled(cap),
-                })}
-                <div class="mv-custom-slider-rows">
-                  <div class="mv-custom-slider-row">
-                    <span class="mv-custom-slider-label is-supply">
-                      <ha-icon icon="mdi:arrow-right-circle-outline" aria-hidden="true"></ha-icon>
-                      <span>${common.supply}</span>
-                    </span>
-                    <mv-airflow-slider
-                      data-stream="supply"
-                      .value=${live(displaySupply)}
-                      .min=${0}
-                      .max=${cap}
-                      .tone=${customCoupled ? "balanced" : "supply"}
-                      .disabled=${controlsDisabled}
-                      .label=${common.supply}
-                      .unitLabel=${common.m3h_unit}
-                      @airflow-preview=${(ev: CustomEvent<{ value?: unknown }>) =>
-                        onCustomPreview("supply", ev)}
-                      @airflow-commit=${(ev: CustomEvent<{ value?: unknown }>) =>
-                        onCustomCommit("supply", ev)}
-                      @airflow-cancel=${() => onCustomCancel("supply")}
-                    ></mv-airflow-slider>
-                  </div>
-                  <div class="mv-custom-slider-row">
-                    <span class="mv-custom-slider-label is-extract">
-                      <ha-icon icon="mdi:arrow-left-circle-outline" aria-hidden="true"></ha-icon>
-                      <span>${common.extract}</span>
-                    </span>
-                    <mv-airflow-slider
-                      data-stream="extract"
-                      .value=${live(displayExtract)}
-                      .min=${0}
-                      .max=${cap}
-                      .tone=${customCoupled ? "balanced" : "extract"}
-                      .disabled=${controlsDisabled}
-                      .label=${common.extract}
-                      .unitLabel=${common.m3h_unit}
-                      @airflow-preview=${(ev: CustomEvent<{ value?: unknown }>) =>
-                        onCustomPreview("extract", ev)}
-                      @airflow-commit=${(ev: CustomEvent<{ value?: unknown }>) =>
-                        onCustomCommit("extract", ev)}
-                      @airflow-cancel=${() => onCustomCancel("extract")}
-                    ></mv-airflow-slider>
-                  </div>
-                </div>
-              </div>
-
-              <div class="mv-custom-foot">
-                ${
-                  isZeroCustom
-                    ? html`<span class="mv-custom-guard-hint">${house.custom_use_all_off}</span>`
-                    : nothing
-                }
-                <div class="mv-custom-actions">
-                  <button
-                    type="button"
-                    class="mv-btn-secondary"
-                    ?disabled=${busy}
-                    @click=${onCancelCustomPanel}
-                  >
-                    ${common.cancel}
-                  </button>
-                  <button
-                    type="button"
-                    class="mv-btn-tonal"
-                    ?disabled=${controlsDisabled || isZeroCustom}
-                    aria-busy=${busy ? "true" : nothing}
-                    @click=${() => onApplyCustom(displaySupply, displayExtract)}
-                  >
-                    <ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>
-                    <span>
-                      ${interpolateTemplate(house.custom_apply, { value: customApplyValue })}
-                    </span>
-                  </button>
-                </div>
               </div>
             </div>
           `

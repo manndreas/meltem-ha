@@ -1185,7 +1185,7 @@
       "message": "An external override is active on {unit} and cannot be stopped over Modbus."
     },
     "empty_schedule_cannot_enable": {
-      "message": "Cannot enable the weekly schedule on {unit} because no switchpoints are configured. Add at least one switchpoint first."
+      "message": "Cannot enable the weekly schedule on {unit} because no switchpoints are configured. Add at least one switchpoint in the room view or under System → Device settings & schedules first."
     },
     "source_equals_target_unit": {
       "message": "{unit} cannot be both the source and a target unit."

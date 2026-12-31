@@ -1061,5 +1061,45 @@ describe("Meltem house control card in real Chromium", () => {
       "system health neutral tile",
     );
     health.cleanup();
+
+    // 4. House Custom Value panel opens as an anchored floating popout below "Custom" on desktop
+    // (0px vertical card shift, 0px horizontal overflow) and as an inline drawer on mobile.
+    for (const [width, expectPopout] of [
+      [1280, true],
+      [360, false],
+    ] as const) {
+      const pop = await mountCard<MeltemHouseControlCard>({
+        tag: "mv-browser-house-card",
+        width,
+        height: 900,
+        dark: true,
+        config: { show_header: true, cross_ventilation_path: "cross-ventilation" },
+        hass: makeBrowserHass(makeBrowserHousePayload()),
+        waitForSelector: ".mv-preset-custom",
+      });
+      const baseHeight = pop.haCard.getBoundingClientRect().height;
+      const customBtn = requireEl<HTMLButtonElement>(pop.card.shadowRoot, ".mv-preset-custom");
+      customBtn.click();
+      await pop.card.updateComplete;
+      const panel = requireEl(pop.card.shadowRoot, ".mv-custom-panel");
+      const panelStyle = getComputedStyle(panel);
+      const btnRect = customBtn.getBoundingClientRect();
+      const panelRect = panel.getBoundingClientRect();
+      assertNoOverflow(pop.haCard, `house-custom-panel@${width}`);
+
+      if (expectPopout) {
+        expect(panelStyle.position).toBe("absolute");
+        expect(
+          Math.abs(pop.haCard.getBoundingClientRect().height - baseHeight),
+        ).toBeLessThanOrEqual(1);
+        expect(panelRect.top).toBeGreaterThanOrEqual(btnRect.bottom - 1);
+        expect(Math.abs(panelRect.right - btnRect.right)).toBeLessThanOrEqual(2);
+        expect(panelRect.left).toBeGreaterThanOrEqual(pop.haCard.getBoundingClientRect().left - 1);
+      } else {
+        expect(panelStyle.position).toBe("static");
+        expect(pop.haCard.getBoundingClientRect().height).toBeGreaterThan(baseHeight + 80);
+      }
+      pop.cleanup();
+    }
   });
 });

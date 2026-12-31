@@ -972,6 +972,22 @@ function _renderUnifiedModeDropdown(
   const scheduleIndicatorPendingCls = isTimeProgramPending
     ? ` mv-pending-pulse${animPaused ? " is-paused" : ""}`
     : "";
+  const scheduleNavPath = hasSchedule && view.canNavigateTitle ? view.navPath : undefined;
+  const scheduleFooter = scheduleNavPath
+    ? html`
+        <a
+          class="mv-room-menu-footer-link"
+          href=${resolveRoomHref(scheduleNavPath, host)}
+          @click=${(ev: MouseEvent) => {
+            onCloseModeMenu(false);
+            handleSpaLinkClick(ev, scheduleNavPath);
+          }}
+        >
+          <span>${room.schedule_configure}</span>
+          <ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon>
+        </a>
+      `
+    : null;
 
   return html`
     <div class="mv-menu-anchor mv-mode-menu-anchor">
@@ -1025,6 +1041,7 @@ function _renderUnifiedModeDropdown(
         items,
         ariaLabel: room.mode_select_aria,
         align: "start",
+        footer: scheduleFooter,
         extraClass: "mv-mode-menu",
         onClose: () => onCloseModeMenu(false),
         restoreFocusTo: triggerEl,

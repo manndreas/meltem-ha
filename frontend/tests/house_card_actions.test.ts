@@ -869,7 +869,18 @@ describe("<meltem-house-control-card> whole-house actions", () => {
     await card.updateComplete;
     expect(requireEl(card, ".mv-custom-headline").textContent).toBe("45\u00a0m³/h");
 
-    // Cancel closes Custom panel and restores focus.
+    // Inside pointerdown keeps Custom popout open; outside pointerdown closes it cleanly.
+    const customPanelEl = requireEl(card, ".mv-custom-panel");
+    customPanelEl.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(queryEl(card, ".mv-custom-panel")).not.toBeNull();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(queryEl(card, ".mv-custom-panel")).toBeNull();
+
+    // Re-open and verify Cancel closes Custom panel and restores focus.
+    customBtn.click();
+    await card.updateComplete;
     requireButton(card, ".mv-custom-actions .mv-btn-secondary").click();
     await card.updateComplete;
     expect(queryEl(card, ".mv-custom-panel")).toBeNull();

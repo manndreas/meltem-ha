@@ -60,6 +60,7 @@ import {
   renderHouseActionDrawers,
   renderHouseActionErrorBox,
   renderHouseActions,
+  renderHouseCustomPanel,
 } from "./house-actions-section.ts";
 import { renderHouseVentilationConcept } from "./house-din-section.ts";
 import {
@@ -261,7 +262,7 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
     const hasBody = Boolean(data?.found && data.configured_unit_count > 0);
     const hasOpenOverlay = this._customOpen || this._presetMenuOpen || this._cvMenuOpen;
     this._escape.sync(this.isConnected && hasBody && hasOpenOverlay, this._onActionsKeyDown);
-    if (this.isConnected && hasBody && (this._presetMenuOpen || this._cvMenuOpen)) {
+    if (this.isConnected && hasBody && hasOpenOverlay) {
       this._attachOutsidePointerListener();
     } else {
       this._detachOutsidePointerListener();
@@ -364,14 +365,21 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
   }
 
   private readonly _onOutsidePointerDown = (ev: PointerEvent): void => {
-    if (!this._presetMenuOpen && !this._cvMenuOpen) return;
+    if (!this._presetMenuOpen && !this._cvMenuOpen && !this._customOpen) return;
     const path = typeof ev.composedPath === "function" ? ev.composedPath() : [];
     const anchor = this._presetMenuOpen
       ? this.shadowRoot?.querySelector('.mv-menu-anchor[data-menu="preset"]')
-      : this.shadowRoot?.querySelector('.mv-menu-anchor[data-menu="cv"]');
+      : this._cvMenuOpen
+        ? this.shadowRoot?.querySelector('.mv-menu-anchor[data-menu="cv"]')
+        : this.shadowRoot?.querySelector('.mv-menu-anchor[data-menu="custom"]');
     if (anchor && path.includes(anchor)) return;
     this._presetMenuOpen = false;
     this._cvMenuOpen = false;
+    if (this._customOpen && !this._busy) {
+      this._customOpen = false;
+      this._customSupplyPreview = null;
+      this._customExtractPreview = null;
+    }
   };
 
   private _attachOutsidePointerListener(): void {
@@ -1072,6 +1080,40 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                 presetMenuOpen: this._presetMenuOpen,
                 cvMenuOpen: this._cvMenuOpen,
                 customOpen: this._customOpen,
+                customPanel: renderHouseCustomPanel({
+                  data: resolvedData,
+                  customOpen: this._customOpen,
+                  customCoupled: this._customCoupled,
+                  customSupply: this._customSupply,
+                  customExtract: this._customExtract,
+                  customSupplyPreview: this._customSupplyPreview,
+                  customExtractPreview: this._customExtractPreview,
+                  busy: this._busy,
+                  house,
+                  common,
+                  lang,
+                  controlsDisabled,
+                  onToggleCustomCoupled: (cap) => this._toggleCustomCoupled(cap),
+                  onCustomPreview: (stream, ev) => this._onCustomSliderPreview(stream, ev),
+                  onCustomCommit: (stream, ev) => this._onCustomSliderCommit(stream, ev),
+                  onCustomCancel: (stream) => this._onCustomSliderCancel(stream),
+                  onCancelCustomPanel: () => this._cancelCustomPanel(),
+                  onApplyCustom: (supply, extract) =>
+                    void this._applyHouseAirflow(
+                      resolvedData,
+                      supply,
+                      extract,
+                      {
+                        full: house.toast_house_sent,
+                        partial: house.toast_house_sent_partial,
+                      },
+                      {
+                        closeCustomOnSuccess: true,
+                        forbidAllZero: true,
+                        restoreFocusSelector: ".mv-preset-custom",
+                      },
+                    ),
+                }),
                 confirm: this._confirm,
                 house,
                 common,
@@ -1106,16 +1148,8 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
             ${renderHouseActionDrawers({
               data: resolvedData,
               confirm: this._confirm,
-              customOpen: this._customOpen,
-              customCoupled: this._customCoupled,
-              customSupply: this._customSupply,
-              customExtract: this._customExtract,
-              customSupplyPreview: this._customSupplyPreview,
-              customExtractPreview: this._customExtractPreview,
-              busy: this._busy,
               house,
               common,
-              lang,
               controlsDisabled,
               baseDisabled,
               airflowTargetCount: airflowTarget?.targetCount ?? resolvedData.available_unit_count,
@@ -1132,26 +1166,6 @@ export class MeltemHouseControlCard extends MeltemWidgetCard<
                 ),
               onToggleIntensive: (turnOff) =>
                 void this._toggleHouseIntensive(resolvedData, turnOff, house),
-              onToggleCustomCoupled: (cap) => this._toggleCustomCoupled(cap),
-              onCustomPreview: (stream, ev) => this._onCustomSliderPreview(stream, ev),
-              onCustomCommit: (stream, ev) => this._onCustomSliderCommit(stream, ev),
-              onCustomCancel: (stream) => this._onCustomSliderCancel(stream),
-              onCancelCustomPanel: () => this._cancelCustomPanel(),
-              onApplyCustom: (supply, extract) =>
-                void this._applyHouseAirflow(
-                  resolvedData,
-                  supply,
-                  extract,
-                  {
-                    full: house.toast_house_sent,
-                    partial: house.toast_house_sent_partial,
-                  },
-                  {
-                    closeCustomOnSuccess: true,
-                    forbidAllZero: true,
-                    restoreFocusSelector: ".mv-preset-custom",
-                  },
-                ),
             })}
           </div>
 
