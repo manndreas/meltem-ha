@@ -1589,15 +1589,15 @@ export function classifyRoomAirChangeRate(rate: number): RoomAirChangeBand {
 export function roomAirChangeBandIcon(band: RoomAirChangeBand): string {
   switch (band) {
     case "off":
-      return "mdi:fan-off";
+      return "mdi:minus-circle-outline";
     case "low":
-      return "mdi:alert-outline";
+      return "mdi:arrow-down-circle-outline";
     case "reduced":
-      return "mdi:weather-windy";
+      return "mdi:chevron-down-circle-outline";
     case "nominal":
       return "mdi:check-circle-outline";
     case "high":
-      return "mdi:fan-plus";
+      return "mdi:arrow-up-circle-outline";
   }
 }
 

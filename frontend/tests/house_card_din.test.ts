@@ -340,7 +340,9 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     expect(staticChips).toHaveLength(1);
     expect(staticChips[0].textContent).toContain("Bath: 1.20\u00a0h⁻¹");
     expect(staticChips[0].classList.contains("ach-high")).toBe(true);
-    expect(staticChips[0].querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:fan-plus");
+    expect(staticChips[0].querySelector("ha-icon")?.getAttribute("icon")).toBe(
+      "mdi:arrow-up-circle-outline",
+    );
 
     // Enabling room navigation turns ACH chips into clickable navigation buttons.
     card.setConfig({ show_header: true, room_navigation_enabled: true });

@@ -1011,7 +1011,7 @@ export const HOUSE_CARD_STYLES = css`
   }
 
   .hc-din-ach-chip.ach-high ha-icon {
-    color: var(--mv-intensive-accent);
+    color: var(--mv-outdoor-accent);
   }
 
   .hc-din-meta {

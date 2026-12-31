@@ -1925,11 +1925,11 @@ describe("house-logic pure helpers", () => {
     expect(classifyRoomAirChangeRate(0.5)).toBe("nominal");
     expect(classifyRoomAirChangeRate(0.8)).toBe("nominal");
     expect(classifyRoomAirChangeRate(1.0)).toBe("high");
-    expect(roomAirChangeBandIcon("off")).toBe("mdi:fan-off");
-    expect(roomAirChangeBandIcon("low")).toBe("mdi:alert-outline");
-    expect(roomAirChangeBandIcon("reduced")).toBe("mdi:weather-windy");
+    expect(roomAirChangeBandIcon("off")).toBe("mdi:minus-circle-outline");
+    expect(roomAirChangeBandIcon("low")).toBe("mdi:arrow-down-circle-outline");
+    expect(roomAirChangeBandIcon("reduced")).toBe("mdi:chevron-down-circle-outline");
     expect(roomAirChangeBandIcon("nominal")).toBe("mdi:check-circle-outline");
-    expect(roomAirChangeBandIcon("high")).toBe("mdi:fan-plus");
+    expect(roomAirChangeBandIcon("high")).toBe("mdi:arrow-up-circle-outline");
     expect(roomAirChangeBandLabel("nominal", deHouse)).toContain("Zielbereich");
     expect(roomAirChangeBandLabel("high", enHouse)).toContain("Elevated");
 
