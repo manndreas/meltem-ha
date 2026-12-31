@@ -1266,6 +1266,20 @@ class TestRoomOverviewWidget:
                 "Expected 0\u00a0m³/h, unit reported Intensive.",
             ),
             ("operation_mode", "off", "intensive", "de", "Erwartet: Aus, Gerät meldet: Intensiv."),
+            (
+                "preset_mode",
+                "medium",
+                "inactive",
+                "en",
+                "Expected Medium, unit reported No quick mode.",
+            ),
+            (
+                "preset_mode",
+                "medium",
+                "inactive",
+                "de",
+                "Erwartet: Mittel, Gerät meldet: Kein Schnellmodus.",
+            ),
         ],
     )
     async def test_write_mismatch_detail_synthesis(

@@ -37,6 +37,8 @@ from .const import (
     TARGET_OPTIMISTIC_SECONDS,
     TRANSPORT_READ_RECOVERY_SECONDS,
     WRITE_KEY_TIME_PROGRAM,
+    WRITE_MISMATCH_GRACE_SECONDS,
+    WRITE_RETRY_READBACK_DELAY_SECONDS,
     WRITE_SETTLE_SECONDS,
     Direction,
     LevelSource,
@@ -90,6 +92,8 @@ from .write_confirmation import (
     CONTROL_SETTING_WRITE_PREFIX,
     EXTERNAL_INPUT_WRITE_PREFIX,
     WriteConfirmations,
+    is_stale_pre_write_readback,
+    readback_value,
     write_group,
 )
 
@@ -114,6 +118,16 @@ class _RefreshAfterWrite(Protocol):
         refresh_plan: RefreshPlan = ...,
         connection_error: MeltemConnectionError | None = ...,
     ) -> bool: ...
+
+
+class _RescheduleReadback(Protocol):
+    def __call__(
+        self,
+        room_key: str,
+        refresh_plan: RefreshPlan,
+        *,
+        delay: float | None = ...,
+    ) -> None: ...
 
 
 def _normalize_expected(normalizer: Callable[[str, int], int], setting_key: str, value: int) -> int:
@@ -270,7 +284,7 @@ class WriteController:
         on_transport_success: Callable[[], None],
         wait_for_read_slot: Callable[[], Awaitable[None]],
         refresh_after_write: _RefreshAfterWrite,
-        reschedule_readback: Callable[[str, RefreshPlan], None],
+        reschedule_readback: _RescheduleReadback,
         on_issue: Callable[[str, str, WriteStatus], None] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         device_setting_value: Callable[[str, str], DeviceSettingValue | None] | None = None,
@@ -381,6 +395,12 @@ class WriteController:
 
         expectation = self._preset_levels_expectation.get(room_key)
         if expectation is None or state is None or state.external_override_active:
+            return False
+        confirm_key = "intensive" if expectation.expected_intensive else "preset_mode"
+        confirmation = self.confirmations.get(room_key, confirm_key)
+        if confirmation is not None and is_stale_pre_write_readback(
+            state, confirm_key, confirmation
+        ):
             return False
         intensive_read = read_health.read_since(state, "intensive", expectation.intensive_baseline)
         flow_control_read = read_health.read_since(
@@ -529,6 +549,18 @@ class WriteController:
             ):
                 runtime.level_fallback = None
                 changed = True
+            for write_key, confirmation in self.confirmations.for_room(room_key).items():
+                if (
+                    write_key in self._overlays or write_key == "operation_mode"
+                ) and is_stale_pre_write_readback(state, write_key, confirmation):
+                    fc_health = state.read_health_for("flow_control")
+                    if fc_health.last_attempt is not None and fc_health != confirmation.baseline:
+                        self._reschedule_readback(
+                            room_key,
+                            AIRFLOW_REFRESH_PLAN,
+                            delay=WRITE_RETRY_READBACK_DELAY_SECONDS,
+                        )
+                        break
         return changed
 
     async def async_set_airflow(self, room_key: str, supply_level: int, extract_level: int) -> None:
@@ -1277,6 +1309,19 @@ class WriteController:
                 return cached
         return _DEFAULT_EXIT_PROGRAM_AIRFLOW
 
+    def _pre_write_grace(self, room_key: str, write_key: str) -> tuple[WriteValue | None, float]:
+        """Return pre-write readback value and mismatch grace window for ``flow_control`` writes."""
+
+        if write_key not in self._overlays and write_key != "operation_mode":
+            return None, 0.0
+        pre_state = self._state_fn(room_key)
+        if pre_state is None or not read_health.group_fresh(pre_state, "flow_control"):
+            return None, 0.0
+        pre_value = readback_value(pre_state, write_key)
+        if pre_value is None:
+            return None, 0.0
+        return pre_value, WRITE_MISMATCH_GRACE_SECONDS
+
     async def _async_send_write_locked(
         self,
         room: RoomConfig,
@@ -1294,6 +1339,7 @@ class WriteController:
         """Send one write under the gateway lock and record its pending or error outcome."""
 
         overlay = self._overlays.get(write_key)
+        pre_write_value, mismatch_grace_seconds = self._pre_write_grace(room.key, write_key)
         extra_supersede: tuple[str, ...] = (
             *(("intensive",) if clears_intensive else ()),
             *(tuple(BASE_MODE_WRITES) if supersede_base_modes else ()),
@@ -1338,7 +1384,12 @@ class WriteController:
         )
         self.confirmations.supersede(room.key, write_key, extra_keys=extra_supersede)
         self.confirmations.record_pending(
-            room.key, write_key, confirmed_expected, baseline=baseline
+            room.key,
+            write_key,
+            confirmed_expected,
+            baseline=baseline,
+            pre_write_value=pre_write_value,
+            mismatch_grace_seconds=mismatch_grace_seconds,
         )
         clear_overlays = (
             BASE_MODE_WRITES if write_key in BASE_MODE_WRITES else frozenset[str]()
@@ -1439,6 +1490,14 @@ class WriteController:
             raise
         if not attempted:
             self._reschedule_readback(room.key, readback_plan)
+            return
+        confirmation = self.confirmations.get(room.key, write_key)
+        if confirmation is not None and is_stale_pre_write_readback(
+            self._state_fn(room.key), write_key, confirmation
+        ):
+            self._reschedule_readback(
+                room.key, readback_plan, delay=WRITE_RETRY_READBACK_DELAY_SECONDS
+            )
             return
         if self.confirmations.mark_unconfirmed(
             room.key, write_key, "No matching device readback was received"

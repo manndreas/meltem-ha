@@ -187,6 +187,11 @@ READ_FAILURE_THRESHOLD: Final = 3
 # The status map already shows a committed mode write at the first read (HW-2),
 # so this is a margin; the regular polls confirm a write the readback misses.
 WRITE_SETTLE_SECONDS: Final = 0.5
+# Grace window during which an unchanged pre-write gateway cache read keeps a
+# mode write pending (instead of flashing a transient mismatch while 868 MHz RF
+# settles after startup or a radio retry) and schedules a follow-up poll.
+WRITE_MISMATCH_GRACE_SECONDS: Final = 4.0
+WRITE_RETRY_READBACK_DELAY_SECONDS: Final = 2.0
 # Not measured: no -F or -FC unit was available for HW-2.
 CONTROL_SETTING_SETTLE_SECONDS: Final = 1.5
 WRITE_CONFIRMATION_TIMEOUT_SECONDS: Final = 30.0
@@ -1254,6 +1259,8 @@ __all__ = [
     "WRITE_CONFIRMATION_TIMEOUT_SECONDS",
     "WRITE_HEALTH_RETENTION_SECONDS",
     "WRITE_KEY_TIME_PROGRAM",
+    "WRITE_MISMATCH_GRACE_SECONDS",
+    "WRITE_RETRY_READBACK_DELAY_SECONDS",
     "WRITE_SETTLE_SECONDS",
     "ConnectionType",
     "Direction",

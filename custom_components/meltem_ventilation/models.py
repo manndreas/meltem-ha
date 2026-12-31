@@ -344,6 +344,10 @@ class WriteConfirmation:
     baseline: ReadHealth = EMPTY_READ_HEALTH
     # ``time.monotonic()`` when the write was recorded; ages it across wall-clock jumps.
     started_monotonic: float | None = None
+    # Pre-write readback value and short grace window so a single stale gateway
+    # cache read right after APPLY does not flash a false-positive mismatch.
+    pre_write_value: WriteValue | None = None
+    mismatch_grace_seconds: float = 0.0
 
 
 @dataclass(slots=True, frozen=True)

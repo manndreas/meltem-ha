@@ -242,7 +242,7 @@ _WRITE_STRING_VALUE_KEYS: Final[Mapping[str, str]] = MappingProxyType(
         "medium": "common_ui.preset_medium",
         "high": "common_ui.preset_high",
         PRESET_MODE_INTENSIVE: "common_ui.intensive",
-        PRESET_MODE_INACTIVE: "write_status.value_off",
+        PRESET_MODE_INACTIVE: "write_status.value_no_quick_mode",
     }
 )
 

@@ -1179,9 +1179,20 @@ class MeltemDataUpdateCoordinator(DataUpdateCoordinator[dict[str, RoomState]]):
         """Copy weekly schedule from one room to target rooms safely."""
         return await self._device_config.async_copy_schedule(source_room_key, target_room_keys)
 
-    def _reschedule_readback_job(self, room_key: str, refresh_plan: RefreshPlan) -> None:
-        """Run a skipped readback's poll job once the unit's read pause ends."""
-        if self._scheduler.reschedule_readback_job(room_key, refresh_plan):
+    def _reschedule_readback_job(
+        self,
+        room_key: str,
+        refresh_plan: RefreshPlan,
+        *,
+        delay: float | None = None,
+    ) -> None:
+        """Run a skipped or grace-deferred readback's poll job earlier."""
+        moved = (
+            self._scheduler.reschedule_readback_job(room_key, refresh_plan)
+            if delay is None
+            else self._scheduler.reschedule_readback_job(room_key, refresh_plan, delay=delay)
+        )
+        if moved:
             self._schedule_next_tick()
 
     def update_request_rate(self, max_requests_per_second: float) -> None:

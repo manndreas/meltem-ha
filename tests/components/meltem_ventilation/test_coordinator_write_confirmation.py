@@ -588,6 +588,18 @@ class TestOptimisticPresetOverlay:
         await coordinator.async_set_preset_mode("unit_1", "low")
 
         assert coordinator.optimistic_preset_mode("unit_1") == "low"
+        # Inside the short stale-cache grace window, an unchanged pre-write read stays pending.
+        confirmation = _confirmation(coordinator, "preset_mode")
+        assert confirmation.status == "pending"
+
+        # Once the grace window has elapsed, still reporting intensive becomes a real mismatch.
+        coordinator.write_confirmations.by_room["unit_1"]["preset_mode"] = replace(
+            confirmation, started_monotonic=(confirmation.started_monotonic or 0.0) - 5.0
+        )
+        coordinator.data = _fresh(
+            RoomState(operation_mode="manual", preset_mode="low", intensive_active=True)
+        )
+        confirm_pending_writes(coordinator, coordinator.data)
         confirmation = _confirmation(coordinator, "preset_mode")
         assert confirmation.status == "mismatch"
         assert confirmation.actual_value == "intensive"
@@ -598,6 +610,78 @@ class TestOptimisticPresetOverlay:
         confirm_pending_writes(coordinator, coordinator.data)
         assert coordinator.optimistic_preset_mode("unit_1") is None
         assert _confirmation(coordinator, "preset_mode").status == "confirmed"
+
+    async def test_stale_pre_write_gateway_cache_stays_pending_and_keeps_preset_bars(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """A single stale pre-write readback at 0.5 s stays pending without clearing bars."""
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator._writes._device_setting_value = lambda _key, setting: (
+            30 if setting == "keypad_medium_airflow" else None
+        )
+        coordinator.data = _fresh(
+            RoomState(
+                operation_mode="manual",
+                preset_mode=None,
+                supply_air_flow=10,
+                extract_air_flow=10,
+            )
+        )
+        # Simulate a slow 868 MHz RF propagation: 0.5 s readback still returns pre-write cache.
+        client.next_read_state = RoomState(
+            operation_mode="manual",
+            preset_mode=None,
+            supply_air_flow=10,
+            extract_air_flow=10,
+        )
+
+        with patch.object(
+            coordinator._scheduler,
+            "reschedule_readback_job",
+            wraps=coordinator._scheduler.reschedule_readback_job,
+        ) as reschedule:
+            await coordinator.async_set_preset_mode("unit_1", "medium")
+
+        assert _confirmation(coordinator, "preset_mode").status == "pending"
+        assert coordinator.data_health_stale("unit_1") is False
+        assert coordinator.effective_levels("unit_1") == (30, 30)
+        assert coordinator.level_source("unit_1") == "target"
+        assert reschedule.call_count >= 1
+        assert reschedule.call_args.kwargs.get("delay") is not None
+
+        # Follow-up poll arrives with the RF-updated mode -> confirmed smoothly, bars stay at 30.
+        coordinator.data = _fresh(
+            RoomState(
+                operation_mode="manual",
+                preset_mode="medium",
+                supply_air_flow=10,
+                extract_air_flow=10,
+            )
+        )
+        confirm_pending_writes(coordinator, coordinator.data)
+        assert _confirmation(coordinator, "preset_mode").status == "confirmed"
+        assert coordinator.effective_levels("unit_1") == (30, 30)
+
+        # Conversely, a *different* third mode (e.g. wall keypad switched to "high") mismatches immediately.
+        coordinator.data = _fresh(
+            RoomState(
+                operation_mode="manual",
+                preset_mode="low",
+                supply_air_flow=10,
+                extract_air_flow=10,
+            )
+        )
+        client.next_read_state = RoomState(
+            operation_mode="manual",
+            preset_mode="high",
+            supply_air_flow=60,
+            extract_air_flow=60,
+        )
+        await coordinator.async_set_preset_mode("unit_1", "medium")
+        assert _confirmation(coordinator, "preset_mode").status == "mismatch"
+        assert _confirmation(coordinator, "preset_mode").actual_value == "high"
+        assert coordinator.effective_levels("unit_1") == (60, 60)
 
     async def test_preset_intensive_write_settles_overlay_once_intensive_is_reported(
         self,

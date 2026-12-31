@@ -48,6 +48,8 @@ __all__ = [
     "WriteConfirmations",
     "confirmation_status",
     "is_recent",
+    "is_stale_pre_write_readback",
+    "readback_value",
     "write_group",
 ]
 
@@ -139,6 +141,8 @@ class WriteConfirmations:
         expected_value: WriteValue,
         *,
         baseline: ReadHealth = EMPTY_READ_HEALTH,
+        pre_write_value: WriteValue | None = None,
+        mismatch_grace_seconds: float = 0.0,
     ) -> None:
         """Record a write the transport accepted, awaiting its readback.
 
@@ -153,6 +157,8 @@ class WriteConfirmations:
             started_at=dt_util.utcnow(),
             baseline=baseline,
             started_monotonic=time.monotonic(),
+            pre_write_value=pre_write_value,
+            mismatch_grace_seconds=mismatch_grace_seconds,
         )
 
     def supersede(
@@ -410,7 +416,13 @@ class WriteConfirmations:
             if state is None:
                 continue
             for write_key, confirmation in tuple(confirmations.items()):
-                checked = _checked_confirmation(state, write_key, confirmation)
+                checked = _checked_confirmation(
+                    state,
+                    write_key,
+                    confirmation,
+                    now=now,
+                    now_monotonic=now_monotonic,
+                )
                 if checked is not None:
                     issue_status = (
                         checked.status
@@ -555,8 +567,41 @@ def _balanced_readback_superseded_by_flow(state: RoomState, readback: int) -> bo
     )
 
 
+def is_stale_pre_write_readback(
+    state: RoomState | None,
+    write_key: str,
+    confirmation: WriteConfirmation,
+    *,
+    now: datetime | None = None,
+    now_monotonic: float | None = None,
+) -> bool:
+    """Return whether ``state`` still shows the pre-write cache value within grace."""
+
+    if (
+        state is None
+        or confirmation.status != WriteStatus.PENDING
+        or confirmation.mismatch_grace_seconds <= 0
+        or confirmation.pre_write_value is None
+    ):
+        return False
+    if (
+        _age_seconds(confirmation, now=now, now_monotonic=now_monotonic)
+        >= confirmation.mismatch_grace_seconds
+    ):
+        return False
+    actual = readback_value(state, write_key)
+    if actual is None or _values_match(write_key, confirmation.expected_value, actual):
+        return False
+    return _values_match(write_key, confirmation.pre_write_value, actual)
+
+
 def _checked_confirmation(
-    state: RoomState, write_key: str, confirmation: WriteConfirmation
+    state: RoomState,
+    write_key: str,
+    confirmation: WriteConfirmation,
+    *,
+    now: datetime | None = None,
+    now_monotonic: float | None = None,
 ) -> WriteConfirmation | None:
     """Return the new outcome of one write after a readback, or ``None`` if unchanged."""
 
@@ -585,17 +630,21 @@ def _checked_confirmation(
             confirmation, status=WriteStatus.UNVERIFIABLE, actual_value=None, last_error=None
         )
 
-    actual = _readback_value(state, write_key)
+    actual = readback_value(state, write_key)
     if actual is None:
         return None
     matches = _values_match(write_key, confirmation.expected_value, actual)
+    if not matches and is_stale_pre_write_readback(
+        state, write_key, confirmation, now=now, now_monotonic=now_monotonic
+    ):
+        return None
     status = WriteStatus.CONFIRMED if matches else WriteStatus.MISMATCH
     if confirmation.status == status and confirmation.actual_value == actual:
         return None
     return replace(confirmation, status=status, actual_value=actual, last_error=None)
 
 
-def _readback_value(state: RoomState, write_key: str) -> WriteValue | None:
+def readback_value(state: RoomState, write_key: str) -> WriteValue | None:
     if write_key in BASE_MODE_WRITES and state.intensive_active:
         # While intensive is active, 41100..41102 report the override rather
         # than the preserved base mode, preset, or targets.

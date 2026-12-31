@@ -38,7 +38,8 @@
     "mismatch_detail": "Expected {expected}, unit reported {actual}.",
     "unconfirmed_timeout": "No confirming readback received in time.",
     "value_on": "On",
-    "value_off": "Off"
+    "value_off": "Off",
+    "value_no_quick_mode": "No quick mode"
   },
   "ws_errors": {
     "unauthorized": "Unauthorized",
