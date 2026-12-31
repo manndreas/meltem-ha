@@ -11,9 +11,9 @@
 import { defaultErrorFallback, extractHaErrorMessage } from "./errors.ts";
 import { defineElementOnce } from "./registry.ts";
 import { detectLang, isGermanLang, ownGet } from "./shared/format.ts";
+import { WS_COMMANDS } from "./shared/ws_commands.ts";
 import type { HassWebSocketMessage, HomeAssistant } from "./types.ts";
 
-const _WS_TYPE_DASHBOARD_CONFIG = "meltem_ventilation/dashboard_config";
 const _DEFAULT_VIEW = "overview";
 const _DEFAULT_SECTION = "house";
 const _MIN_COLUMN_SPAN = 1;
@@ -262,7 +262,7 @@ async function _fetchDashboardConfig(
     };
   }
   const wsMsg: HassWebSocketMessage = {
-    type: _WS_TYPE_DASHBOARD_CONFIG,
+    type: WS_COMMANDS.dashboardConfig,
   };
   if (target.view) wsMsg.view = target.view;
   if (target.section) wsMsg.section = target.section;

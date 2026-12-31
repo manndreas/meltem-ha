@@ -1086,7 +1086,7 @@ describe("MeltemScheduleCard rendering, permissions & interactions", () => {
     expect(root.querySelector(".sc-header-trailing .mv-chip.is-muted")?.textContent).toContain(
       "Gateway offline",
     );
-    expect(root.querySelector<HTMLButtonElement>(".sc-switch")?.disabled).toBe(true);
+    expect(root.querySelector<HTMLButtonElement>(".mv-switch")?.disabled).toBe(true);
     expect(root.querySelector<HTMLButtonElement>(".sc-add-btn")?.disabled).toBe(true);
     expect(root.querySelector<HTMLButtonElement>(".sc-copy-btn")?.disabled).toBe(true);
     expect(root.querySelector<HTMLButtonElement>(".sc-clear-btn")?.disabled).toBe(true);
@@ -1109,7 +1109,7 @@ describe("MeltemScheduleCard rendering, permissions & interactions", () => {
     const chip = root.querySelector(".sc-header-trailing .mv-chip.is-muted");
     expect(chip?.textContent).toContain("Initializing…");
     expect(chip?.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:progress-clock");
-    expect(root.querySelector<HTMLButtonElement>(".sc-switch")?.disabled).toBe(true);
+    expect(root.querySelector<HTMLButtonElement>(".mv-switch")?.disabled).toBe(true);
     expect(root.querySelector<HTMLButtonElement>(".sc-add-btn")?.disabled).toBe(true);
     expect(root.querySelector<HTMLButtonElement>(".sc-copy-btn")?.disabled).toBe(true);
     expect(root.querySelector<HTMLButtonElement>(".sc-clear-btn")?.disabled).toBe(true);

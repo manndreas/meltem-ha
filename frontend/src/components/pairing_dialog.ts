@@ -40,6 +40,8 @@ import type {
 } from "../generated/ws_types.ts";
 import { defineElementOnce } from "../registry.ts";
 import { formatInteger } from "../shared/format.ts";
+import { WS_COMMANDS } from "../shared/ws_commands.ts";
+import { MV_DIALOG_STYLES } from "../styles/card_patterns.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -51,11 +53,6 @@ import {
 } from "../styles/tokens.ts";
 import { showToast } from "../toast.ts";
 import type { HomeAssistant } from "../types.ts";
-
-const _WS_START_PAIRING = "meltem_ventilation/start_unit_pairing";
-const _WS_CANCEL_PAIRING = "meltem_ventilation/cancel_unit_pairing";
-const _WS_COMPLETE_PAIRING = "meltem_ventilation/complete_unit_pairing";
-const _WS_UNBIND_UNIT = "meltem_ventilation/unbind_unit";
 
 const _COUNTDOWN_TICK_MS = 1000;
 
@@ -81,46 +78,12 @@ const PAIRING_DIALOG_STYLES = css`
   }
 
   dialog.mv-pd-dialog {
-    padding: 0;
-    border: none;
-    background: transparent;
-    color: var(--primary-text-color, #212121);
-    max-width: min(520px, calc(100vw - 24px));
-    max-height: calc(100dvh - 24px);
-    width: min(520px, calc(100vw - 24px));
-    overflow: auto;
-    border-radius: var(--mv-radius-l);
-    box-shadow: var(--mv-shadow-popover);
-  }
-
-  dialog.mv-pd-dialog[open] {
-    display: flex;
-    flex-direction: column;
-  }
-
-  dialog.mv-pd-dialog:modal {
-    overscroll-behavior: contain;
-  }
-
-  dialog.mv-pd-dialog::backdrop {
-    background: rgba(0, 0, 0, 0.52);
-    backdrop-filter: blur(2px);
-    overflow: hidden;
-    overscroll-behavior: contain;
+    --mv-dialog-max-width: 520px;
   }
 
   .mv-pd-surface {
-    box-sizing: border-box;
     container-type: inline-size;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    padding: 18px;
-    border-radius: var(--mv-radius-l);
-    background: var(--mv-surface-card);
-    color: var(--primary-text-color, #212121);
-    border: 1px solid var(--mv-border-strong);
-    min-width: 0;
+    --mv-dialog-gap: 14px;
   }
 
   .mv-pd-header {
@@ -417,7 +380,7 @@ const PAIRING_DIALOG_STYLES = css`
     from,
     to {
       inline-size: var(--mv-pd-indet-size);
-      margin-right: auto;
+      margin-inline-end: auto;
     }
     from {
       translate: -100%;
@@ -425,16 +388,6 @@ const PAIRING_DIALOG_STYLES = css`
     to {
       translate: 100cqi;
     }
-  }
-
-  .mv-pd-actions {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding-block-start: 6px;
-    border-block-start: 1px solid var(--mv-divider);
   }
 
   .mv-pd-actions-split {
@@ -472,12 +425,6 @@ const PAIRING_DIALOG_STYLES = css`
   }
 
   @media (forced-colors: active) {
-    .mv-pd-surface {
-      background: Canvas;
-      color: CanvasText;
-      border: 2px solid CanvasText;
-    }
-
     .mv-pd-step {
       border: 1px dashed CanvasText;
       background: Canvas;
@@ -539,6 +486,7 @@ export class MeltemPairingDialog extends LitElement {
     MV_CHIP_STYLES,
     MV_SEGMENTED_STYLES,
     MV_SELECT_STYLES,
+    MV_DIALOG_STYLES,
     PAIRING_DIALOG_STYLES,
   ];
 
@@ -758,11 +706,11 @@ export class MeltemPairingDialog extends LitElement {
           ? "#mv-pd-code"
           : ".mv-pd-mode-group .mv-seg-btn.is-active"
         : this._step === 2
-          ? ".mv-pd-actions .mv-btn-primary"
+          ? ".mv-dialog-actions .mv-btn-primary"
           : this._step === 3
             ? isPairingActive(this.pairing)
-              ? '.mv-pd-actions [data-action="minimize"]'
-              : ".mv-pd-actions .mv-btn-primary"
+              ? '.mv-dialog-actions [data-action="minimize"]'
+              : ".mv-dialog-actions .mv-btn-primary"
             : "#mv-pd-name";
     root.querySelector<HTMLElement>(selector)?.focus();
   }
@@ -880,7 +828,7 @@ export class MeltemPairingDialog extends LitElement {
     this._activeCloseNotice = false;
 
     const msg: Record<string, unknown> = {
-      type: _WS_START_PAIRING,
+      type: WS_COMMANDS.startUnitPairing,
       mode: this._mode,
       series: this._series,
       language: this.lang,
@@ -923,7 +871,7 @@ export class MeltemPairingDialog extends LitElement {
     this._submitting = true;
     this._actionError = null;
     const msg: Record<string, unknown> = {
-      type: _WS_CANCEL_PAIRING,
+      type: WS_COMMANDS.cancelUnitPairing,
       language: this.lang,
     };
     if (this.entryId) msg.entry_id = this.entryId;
@@ -996,7 +944,7 @@ export class MeltemPairingDialog extends LitElement {
     this._actionError = null;
 
     const msg: Record<string, unknown> = {
-      type: _WS_COMPLETE_PAIRING,
+      type: WS_COMMANDS.completeUnitPairing,
       name: cleanedName,
       profile: this._unitProfile,
       language: this.lang,
@@ -1046,7 +994,7 @@ export class MeltemPairingDialog extends LitElement {
     this._actionError = null;
 
     const msg: Record<string, unknown> = {
-      type: _WS_UNBIND_UNIT,
+      type: WS_COMMANDS.unbindUnit,
       slave,
       remove_from_ha: false,
       language: this.lang,
@@ -1323,7 +1271,7 @@ export class MeltemPairingDialog extends LitElement {
             : nothing
         }
 
-        <div class="mv-pd-actions">
+        <div class="mv-dialog-actions">
           <button
             type="button"
             class="mv-btn-secondary"
@@ -1361,7 +1309,7 @@ export class MeltemPairingDialog extends LitElement {
               `
         }
 
-        <div class="mv-pd-actions mv-pd-actions-split">
+        <div class="mv-dialog-actions mv-pd-actions-split">
           <button
             type="button"
             class="mv-btn-secondary"
@@ -1469,7 +1417,7 @@ export class MeltemPairingDialog extends LitElement {
             : nothing
         }
 
-        <div class="mv-pd-actions mv-pd-actions-split">
+        <div class="mv-dialog-actions mv-pd-actions-split">
           ${
             active
               ? html`
@@ -1632,7 +1580,7 @@ export class MeltemPairingDialog extends LitElement {
           </select>
         </div>
 
-        <div class="mv-pd-actions mv-pd-actions-split">
+        <div class="mv-dialog-actions mv-pd-actions-split">
           <button
             type="button"
             class="mv-btn-secondary is-danger"
@@ -1666,12 +1614,12 @@ export class MeltemPairingDialog extends LitElement {
 
     return html`
       <dialog
-        class="mv-pd-dialog"
+        class="mv-dialog mv-pd-dialog"
         aria-labelledby="mv-pd-title"
         @cancel=${(ev: Event) => this._onDialogCancel(ev)}
         @close=${() => this._onDialogClose()}
       >
-        <div class="mv-pd-surface">
+        <div class="mv-dialog-surface mv-pd-surface">
           <div class="mv-pd-header">
             <div class="mv-pd-title-wrap">
               <span class="mv-icon-badge" aria-hidden="true">

@@ -26,7 +26,16 @@ import type {
   FilterReferenceItemPayload,
   UnitSeriesKind,
 } from "../../generated/ws_types.ts";
-import { formatInteger, formatPercent, ownGet, ownSet } from "../../shared/format.ts";
+import {
+  cleanEntityId,
+  formatInteger,
+  formatPercent,
+  isFiniteNumber,
+  ownGet,
+  ownSet,
+  safeDomId,
+} from "../../shared/format.ts";
+import { WS_COMMANDS } from "../../shared/ws_commands.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -92,7 +101,7 @@ interface HeaderBadgeSpec {
 
 interface HoursMetaSpec {
   readonly hours: number | null;
-  readonly entityId: string | null;
+  readonly entityId: string | undefined;
   readonly exactKey: "filter_hours" | "filter_motor_hours";
   readonly exactVar: "op" | "fan";
   readonly yearsKey: "filter_hours_years" | "filter_motor_hours_years";
@@ -104,9 +113,6 @@ interface RowStatusSpec {
   readonly accessibleText: string;
 }
 
-const _WS_TYPE = "meltem_ventilation/filter_maintenance";
-const _WS_SUB_TYPE = "meltem_ventilation/subscribe_filter_maintenance";
-const _WS_ACK_CHECK_TYPE = "meltem_ventilation/acknowledge_filter_check";
 const _DEFAULT_CHECK_THRESHOLD_DAYS = 182;
 
 const _POSITION_I18N: Readonly<Record<FilterPositionKind, FilterMaintenanceCardI18nKey>> = {
@@ -126,32 +132,13 @@ const _NOTE_I18N: Readonly<Record<FilterNoteKeyKind, FilterMaintenanceCardI18nKe
 
 let _cardInstanceSeq = 0;
 
-function _cleanEntityId(entityId: string | null | undefined): string | null {
-  if (typeof entityId !== "string") return null;
-  const trimmed = entityId.trim();
-  return trimmed || null;
-}
-
 function _finiteNonNegativeHours(hours: number | null | undefined): number | null {
-  if (typeof hours !== "number" || !Number.isFinite(hours) || hours < 0) return null;
+  if (!isFiniteNumber(hours) || hours < 0) return null;
   return hours;
 }
 
-function _isFiniteDays(value: number | null | undefined): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
 function _isCustomCheckThreshold(days: number | null | undefined): days is number {
-  return (
-    typeof days === "number" &&
-    Number.isFinite(days) &&
-    days > 0 &&
-    Math.round(days) !== _DEFAULT_CHECK_THRESHOLD_DAYS
-  );
-}
-
-function _sanitizeIdSegment(raw: string): string {
-  return raw.replace(/[^a-zA-Z0-9_-]/g, "_");
+  return isFiniteNumber(days) && days > 0 && Math.round(days) !== _DEFAULT_CHECK_THRESHOLD_DAYS;
 }
 
 export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
@@ -191,8 +178,8 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
 
   constructor() {
     super({
-      subscribeType: _WS_SUB_TYPE,
-      fallbackType: _WS_TYPE,
+      subscribeType: WS_COMMANDS.subscribeFilterMaintenance,
+      fallbackType: WS_COMMANDS.filterMaintenance,
       initialConfig: {},
     });
     this._ackBusyUnits = new Set();
@@ -372,7 +359,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     this._setAckBusy(item.unit_key, true);
     try {
       const msg: HassWebSocketMessage = {
-        type: _WS_ACK_CHECK_TYPE,
+        type: WS_COMMANDS.acknowledgeFilterCheck,
         unit: item.unit_key,
         language: lang,
       };
@@ -634,7 +621,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     const formattedDate = formatFilterChangeDate(item.last_changed_at, lang);
     if (!formattedDate) return null;
     const dateText = this._t("filter_last_changed", { date: formattedDate });
-    const entityId = _cleanEntityId(item.last_change_entity_id);
+    const entityId = cleanEntityId(item.last_change_entity_id);
     if (entityId) {
       return html`
         <button
@@ -653,7 +640,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
   private _renderHistoryEntry(entry: FilterHistoryEntryPayload, lang: string): TemplateResult {
     const dateLabel = formatFilterChangeDate(entry.changed_at, lang) ?? entry.changed_at;
     const hasJump =
-      _isFiniteDays(entry.previous_remaining_days) && _isFiniteDays(entry.new_remaining_days);
+      isFiniteNumber(entry.previous_remaining_days) && isFiniteNumber(entry.new_remaining_days);
     const jumpText = hasJump
       ? this._t("filter_history_days_jump", {
           prev: formatInteger(entry.previous_remaining_days, lang),
@@ -731,10 +718,10 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
     const urgency = filterUrgency(item, gatewayOffline);
     const pct = filterBarPercent(item);
     const status = this._buildRowStatus(item, urgency, nowMs, lang, gatewayOffline);
-    const daysEntityId = _cleanEntityId(item.days_entity_id);
-    const filterEntityId = _cleanEntityId(item.filter_entity_id);
-    const opEntityId = _cleanEntityId(item.operating_hours_entity_id);
-    const fanEntityId = _cleanEntityId(item.fan_motor_hours_entity_id);
+    const daysEntityId = cleanEntityId(item.days_entity_id);
+    const filterEntityId = cleanEntityId(item.filter_entity_id);
+    const opEntityId = cleanEntityId(item.operating_hours_entity_id);
+    const fanEntityId = cleanEntityId(item.fan_motor_hours_entity_id);
     const targetEntity = daysEntityId ?? filterEntityId;
     const fallbackNameEntity = targetEntity ?? opEntityId ?? fanEntityId;
     const opHours = _finiteNonNegativeHours(item.operating_hours);
@@ -782,7 +769,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
 
     const showHistoryToggle = item.history.length >= 2;
     const isHistoryOpen = showHistoryToggle && this._openHistoryUnits.has(item.unit_key);
-    const historyPanelId = `fm-${this._instanceId}-hist-${_sanitizeIdSegment(item.unit_key)}`;
+    const historyPanelId = `fm-${this._instanceId}-hist-${safeDomId(item.unit_key)}`;
     const hasMetaRow = textMetaNodes.length > 0 || showCheckedBadge || showHistoryToggle;
 
     const canNav = canNavigateRoom(item.navigation_path, this._config.room_navigation_enabled);
@@ -841,7 +828,7 @@ export class MeltemFilterMaintenanceCard extends MeltemWidgetCard<
                   `
                 : html`<span class="fm-filter-name-static">${nameText}</span>`
           }
-          ${this._renderRowStatusControl(urgency, status, targetEntity, unitLabel)}
+          ${this._renderRowStatusControl(urgency, status, targetEntity ?? null, unitLabel)}
         </div>
         <div
           class="fm-bar-track"

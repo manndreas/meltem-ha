@@ -1058,7 +1058,7 @@ describe("All-profile Room Detail composition (Room + Unit Settings + Schedule)"
           await settings.updateComplete;
           const curves = settingsRoot.querySelectorAll(".us-curve-svg");
           expect(curves.length).toBe(CO2_PROFILES.has(profile) ? 2 : 1);
-          const vocSwitch = settingsRoot.querySelector('button.us-switch-btn[role="switch"]');
+          const vocSwitch = settingsRoot.querySelector('button.mv-switch[role="switch"]');
           if (VOC_PROFILES.has(profile)) {
             expect(vocSwitch).not.toBeNull();
           } else {

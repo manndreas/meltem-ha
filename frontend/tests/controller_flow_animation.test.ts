@@ -10,7 +10,6 @@ import {
   FAN_BASE_DURATION_MS,
   FLOW_BASE_DURATION_MS,
   fanPlaybackRate,
-  flowAnimationDurationSeconds,
   flowPlaybackRate,
   MAX_SAFE_FAN_RATE,
 } from "../src/shared/flow_motion.ts";
@@ -196,11 +195,10 @@ describe("flow_motion helpers", () => {
     expect(MAX_SAFE_FAN_RATE).toBe(2.5);
     expect(4 / (FAN_BASE_DURATION_MS / 1000 / MAX_SAFE_FAN_RATE)).toBeLessThan(3);
 
-    // Non-positive, null, undefined, and non-finite inputs yield 0 / null.
+    // Non-positive, null, undefined, and non-finite inputs yield 0.
     for (const bad of [null, undefined, 0, -10, Number.NaN, Number.POSITIVE_INFINITY] as const) {
       expect(fanPlaybackRate(bad, 100)).toBe(0);
       expect(flowPlaybackRate(bad, 100)).toBe(0);
-      expect(flowAnimationDurationSeconds(bad, 100)).toBeNull();
     }
 
     // Monotonic scaling and strict MAX_SAFE_FAN_RATE cap even above nominal maxAirflow.
@@ -220,12 +218,9 @@ describe("flow_motion helpers", () => {
     expect(flowPlaybackRate(100, 100)).toBe(2.5);
     expect(flowPlaybackRate(200, 100)).toBe(2.5);
 
-    // Default maxAirflow parameter and legacy quantized buckets remain intact.
+    // Default maxAirflow parameter remains intact.
     expect(fanPlaybackRate(100)).toBe(MAX_SAFE_FAN_RATE);
     expect(flowPlaybackRate(100)).toBe(2.5);
-    expect(flowAnimationDurationSeconds(10, 100)).toBe(2.8);
-    expect(flowAnimationDurationSeconds(100, 100)).toBe(0.8);
-    expect(flowAnimationDurationSeconds(50, 0)).toBe(1.8);
   });
 });
 

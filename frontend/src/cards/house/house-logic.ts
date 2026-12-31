@@ -14,6 +14,7 @@ import type {
 import {
   formatDecimal,
   formatPercent,
+  isFiniteNumber,
   isGermanLang,
   ownGet,
   resolveIntlLocale,
@@ -23,6 +24,7 @@ import {
   type CardTone,
   type ChipTone,
   DEFAULT_BALANCED_RETURN_AIRFLOW,
+  interpolateTemplate,
   isAutomatedOperationMode,
   isSensorCapableUnit,
   isSensorControlledOperationMode,
@@ -213,10 +215,6 @@ const _ALERT_SEVERITY_RANK: Readonly<Record<AlertItemPayload["severity"], number
 export type HouseLabels = Readonly<Record<HouseCardI18nKey, string>>;
 export type CommonLabels = Readonly<Record<CommonUiI18nKey, string>>;
 
-function _isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
 function _isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -228,11 +226,11 @@ function _cleanId(value: string | null | undefined): string | null {
 }
 
 function _sanitizeCount(value: number): number {
-  return _isFiniteNumber(value) ? Math.max(0, Math.round(value)) : 0;
+  return isFiniteNumber(value) ? Math.max(0, Math.round(value)) : 0;
 }
 
 function _positiveRoundedInt(value: number): number | null {
-  if (!_isFiniteNumber(value)) return null;
+  if (!isFiniteNumber(value)) return null;
   const rounded = Math.round(value);
   return rounded > 0 ? rounded : null;
 }
@@ -255,10 +253,10 @@ function _isUnitZeroOrOff(unit: Readonly<HouseUnitSummaryPayload>): boolean {
 
 function _isUnitOneSided(unit: Readonly<HouseUnitSummaryPayload>): boolean {
   return (
-    (_isFiniteNumber(unit.supply_air_flow) &&
+    (isFiniteNumber(unit.supply_air_flow) &&
       unit.supply_air_flow > 0 &&
       unit.extract_air_flow === 0) ||
-    (_isFiniteNumber(unit.extract_air_flow) &&
+    (isFiniteNumber(unit.extract_air_flow) &&
       unit.extract_air_flow > 0 &&
       unit.supply_air_flow === 0)
   );
@@ -286,8 +284,8 @@ function _hasCompleteFlowTotals(
 } {
   return (
     data.totals_complete &&
-    _isFiniteNumber(data.total_supply_air_flow) &&
-    _isFiniteNumber(data.total_extract_air_flow)
+    isFiniteNumber(data.total_supply_air_flow) &&
+    isFiniteNumber(data.total_extract_air_flow)
   );
 }
 
@@ -592,8 +590,8 @@ export function areMissingTotalsInitializingOnly(data: Readonly<HouseOverviewPay
   for (const unit of data.units) {
     const missingFlow =
       !unit.available ||
-      !_isFiniteNumber(unit.supply_air_flow) ||
-      !_isFiniteNumber(unit.extract_air_flow);
+      !isFiniteNumber(unit.supply_air_flow) ||
+      !isFiniteNumber(unit.extract_air_flow);
     if (missingFlow && !unit.initializing) {
       return false;
     }
@@ -699,14 +697,10 @@ export function computeHouseStatusPill(
   const total = _sanitizeCount(data.configured_unit_count);
   const available = Math.min(total, _sanitizeCount(data.available_unit_count));
   if (isHouseInitializingCalmly(data) && available < total) {
-    const readyLabel = labels.units_ready
-      .replaceAll("{available}", String(available))
-      .replaceAll("{total}", String(total));
+    const readyLabel = interpolateTemplate(labels.units_ready, { available, total });
     return { label: readyLabel, tone: "muted", icon: "mdi:progress-clock" };
   }
-  const label = labels.units_online
-    .replaceAll("{available}", String(available))
-    .replaceAll("{total}", String(total));
+  const label = interpolateTemplate(labels.units_online, { available, total });
   if (total > 0 && available === 0) {
     return { label, tone: "error", icon: "mdi:alert-circle-outline" };
   }
@@ -779,11 +773,11 @@ export function computeEffectiveHouseTotals(
   const configuredCount = _sanitizeCount(data.configured_unit_count);
   const totalCount = Math.max(configuredCount, data.units.length);
   if (data.totals_complete) {
-    const supply = _isFiniteNumber(data.total_supply_air_flow) ? data.total_supply_air_flow : null;
-    const extract = _isFiniteNumber(data.total_extract_air_flow)
+    const supply = isFiniteNumber(data.total_supply_air_flow) ? data.total_supply_air_flow : null;
+    const extract = isFiniteNumber(data.total_extract_air_flow)
       ? data.total_extract_air_flow
       : null;
-    const balance = _isFiniteNumber(data.total_airflow_balance) ? data.total_airflow_balance : null;
+    const balance = isFiniteNumber(data.total_airflow_balance) ? data.total_airflow_balance : null;
     const complete = supply !== null && extract !== null && balance !== null;
     return {
       complete,
@@ -802,11 +796,11 @@ export function computeEffectiveHouseTotals(
   let extractCount = 0;
   for (const unit of data.units) {
     if (!unit.available) continue;
-    if (_isFiniteNumber(unit.supply_air_flow)) {
+    if (isFiniteNumber(unit.supply_air_flow)) {
       supplySum += Math.max(0, unit.supply_air_flow);
       supplyCount += 1;
     }
-    if (_isFiniteNumber(unit.extract_air_flow)) {
+    if (isFiniteNumber(unit.extract_air_flow)) {
       extractSum += Math.max(0, unit.extract_air_flow);
       extractCount += 1;
     }
@@ -859,7 +853,7 @@ export function computeHouseAirflowCapacity(
     };
   }
   const calc = (flow: number | null): { readonly pct: number | null; readonly fillPct: number } => {
-    if (!_isFiniteNumber(flow)) {
+    if (!isFiniteNumber(flow)) {
       return { pct: null, fillPct: 0 };
     }
     const clampedFlow = Math.max(0, flow);
@@ -892,7 +886,7 @@ export function computeHouseFilterSoon(
   const soonUnits = data.units.filter(
     (u): u is HouseUnitSummaryPayload & { readonly days_until_filter_change: number } =>
       u.filter_change_due !== true &&
-      _isFiniteNumber(u.days_until_filter_change) &&
+      isFiniteNumber(u.days_until_filter_change) &&
       u.days_until_filter_change <= _HOUSE_FILTER_SOON_DAYS,
   );
   if (soonUnits.length === 0) {
@@ -1085,7 +1079,7 @@ export function loadHouseCrossVentFavorites(
     if (!id || seenIds.has(id) || !name || supplyUnits.length === 0 || extractUnits.length === 0) {
       continue;
     }
-    const airflow = _isFiniteNumber(item.airflow)
+    const airflow = isFiniteNumber(item.airflow)
       ? Math.min(_CV_MAX_AIRFLOW, Math.max(1, Math.round(item.airflow)))
       : _CV_DEFAULT_AIRFLOW;
     const balanceAirflow = typeof item.balance_airflow === "boolean" ? item.balance_airflow : true;
@@ -1195,10 +1189,10 @@ export function resolveHouseCrossVentFavorite(
 
   const airflow = Math.max(1, Math.round(favorite.airflow));
   const supplyCaps = supply.units.map((u) =>
-    _isFiniteNumber(u.max_airflow) ? Math.floor(u.max_airflow) : 0,
+    isFiniteNumber(u.max_airflow) ? Math.floor(u.max_airflow) : 0,
   );
   const extractCaps = extract.units.map((u) =>
-    _isFiniteNumber(u.max_airflow) ? Math.floor(u.max_airflow) : 0,
+    isFiniteNumber(u.max_airflow) ? Math.floor(u.max_airflow) : 0,
   );
 
   let fitsCapacity: boolean;
@@ -1251,7 +1245,7 @@ export function dinLevelTone(level: VentilationLevelReached | null): ChipTone {
 export function dinStageSegmentFills(
   concept: Readonly<VentilationConceptPayload>,
 ): readonly [number, number, number, number] {
-  if (!_isFiniteNumber(concept.current_airflow_m3h) || concept.current_airflow_m3h <= 0) {
+  if (!isFiniteNumber(concept.current_airflow_m3h) || concept.current_airflow_m3h <= 0) {
     return [0, 0, 0, 0];
   }
   const current = concept.current_airflow_m3h;
@@ -1265,7 +1259,7 @@ export function dinStageSegmentFills(
   let prev = 0;
   for (let i = 0; i < 4; i += 1) {
     const hi = thresholds[i];
-    if (!_isFiniteNumber(hi) || hi < 0) {
+    if (!isFiniteNumber(hi) || hi < 0) {
       fills[i] = 0;
       continue;
     }
@@ -1295,13 +1289,13 @@ export function formatDinTargetRatio(
   common: CommonLabels,
   lang: string,
 ): string | null {
-  if (!_isFiniteNumber(concept.current_airflow_m3h)) {
+  if (!isFiniteNumber(concept.current_airflow_m3h)) {
     return null;
   }
   const current = `${Math.round(concept.current_airflow_m3h)}\u00a0${common.m3h_unit}`;
-  if (_isFiniteNumber(concept.nominal_m3h) && concept.nominal_m3h >= 0) {
+  if (isFiniteNumber(concept.nominal_m3h) && concept.nominal_m3h >= 0) {
     const target = `${_formatCompactDinNumber(concept.nominal_m3h, lang)}\u00a0${common.m3h_unit}`;
-    return labels.din_target_ratio.replaceAll("{current}", current).replaceAll("{target}", target);
+    return interpolateTemplate(labels.din_target_ratio, { current, target });
   }
   return current;
 }
@@ -1316,22 +1310,21 @@ export function formatDinHouseAirChange(
   lang: string,
 ): DinHouseAirChangeSummary | null {
   if (
-    !_isFiniteNumber(concept.house_air_change_rate) ||
+    !isFiniteNumber(concept.house_air_change_rate) ||
     concept.house_air_change_rate < 0 ||
-    !_isFiniteNumber(concept.total_room_volume_m3) ||
+    !isFiniteNumber(concept.total_room_volume_m3) ||
     concept.total_room_volume_m3 <= 0
   ) {
     return null;
   }
   const rate = formatDecimal(concept.house_air_change_rate, 2, lang);
   const volume = _formatCompactDinNumber(concept.total_room_volume_m3, lang);
-  const label = labels.din_house_ach_summary
-    .replaceAll("{rate}", rate)
-    .replaceAll("{volume}", volume);
-  const tooltip = _isFiniteNumber(concept.current_airflow_m3h)
-    ? labels.din_house_ach_tooltip
-        .replaceAll("{flow}", String(Math.round(concept.current_airflow_m3h)))
-        .replaceAll("{volume}", volume)
+  const label = interpolateTemplate(labels.din_house_ach_summary, { rate, volume });
+  const tooltip = isFiniteNumber(concept.current_airflow_m3h)
+    ? interpolateTemplate(labels.din_house_ach_tooltip, {
+        flow: Math.round(concept.current_airflow_m3h),
+        volume,
+      })
     : null;
   return { label, tooltip };
 }
@@ -1386,7 +1379,7 @@ export function computeDinCoverage(
   labels: HouseLabels,
   lang: string,
 ): DinCoverageSummary {
-  if (_isFiniteNumber(concept.nominal_coverage_pct)) {
+  if (isFiniteNumber(concept.nominal_coverage_pct)) {
     const rawPct = Math.max(0, concept.nominal_coverage_pct);
     const rounded = Math.round(rawPct);
     const pct = formatPercent(rounded, 0, lang);
@@ -1398,7 +1391,7 @@ export function computeDinCoverage(
       progressMax: 100,
     };
   }
-  if (_isFiniteNumber(concept.moisture_protection_coverage_pct)) {
+  if (isFiniteNumber(concept.moisture_protection_coverage_pct)) {
     const rawPct = Math.max(0, concept.moisture_protection_coverage_pct);
     const rounded = Math.round(rawPct);
     const pct = formatPercent(rounded, 0, lang);
@@ -1467,7 +1460,7 @@ export function buildDinTargetStages(
   ];
   const stages: DinTargetStage[] = [];
   for (const spec of specs) {
-    if (!_isFiniteNumber(spec.value) || spec.value < 0) continue;
+    if (!isFiniteNumber(spec.value) || spec.value < 0) continue;
     stages.push({
       key: spec.key,
       code: spec.code,
@@ -1491,7 +1484,7 @@ export function formatDinSourceLabel(
     return labels.din_source_planner;
   }
   const area =
-    _isFiniteNumber(concept.living_area_m2) && concept.living_area_m2 > 0
+    isFiniteNumber(concept.living_area_m2) && concept.living_area_m2 > 0
       ? _formatCompactDinNumber(concept.living_area_m2, lang)
       : "—";
   const template = concept.source === "mixed" ? labels.din_source_mixed : labels.din_source_formula;
@@ -1506,7 +1499,7 @@ export function formatDinUnderVentBanner(
 ): string | null {
   if (
     !concept.under_ventilation_hint ||
-    !_isFiniteNumber(concept.below_moisture_protection_hours) ||
+    !isFiniteNumber(concept.below_moisture_protection_hours) ||
     concept.below_moisture_protection_hours < 0
   ) {
     return null;
@@ -1522,7 +1515,7 @@ export function collectRoomAirChangeRates(
 ): DinRoomAirChangeItem[] {
   const items: DinRoomAirChangeItem[] = [];
   for (const unit of units) {
-    if (!_isFiniteNumber(unit.air_change_rate) || unit.air_change_rate < 0) continue;
+    if (!isFiniteNumber(unit.air_change_rate) || unit.air_change_rate < 0) continue;
     const formattedRate = `${formatDecimal(unit.air_change_rate, 2, lang)}\u00a0h⁻¹`;
     items.push({
       key: unit.key,

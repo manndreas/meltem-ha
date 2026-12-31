@@ -125,7 +125,7 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
     expect(mustQuery(dlg, ".mv-pd-instructions").textContent).toContain("5 min");
 
     // Back returns to Step 1 preserving inputs; Continue returns to Step 2.
-    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-secondary").click();
+    mustQuery<HTMLButtonElement>(dlg, ".mv-dialog-actions .mv-btn-secondary").click();
     await dlg.updateComplete;
     expect(mustQuery<HTMLInputElement>(dlg, "#mv-pd-code").value).toBe("R000001");
     mustQuery<HTMLFormElement>(dlg, "form").dispatchEvent(
@@ -134,7 +134,7 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
     await dlg.updateComplete;
 
     // Start pairing -> calls WS and advances to Step 3.
-    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-primary").click();
+    mustQuery<HTMLButtonElement>(dlg, ".mv-dialog-actions .mv-btn-primary").click();
     await vi.waitFor(() => {
       expect(callWS).toHaveBeenCalledWith({
         type: "meltem_ventilation/start_unit_pairing",
@@ -201,7 +201,7 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
 
     // Simulate start_unit_pairing error -> dismissible error alert appears.
     failNext = true;
-    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-primary").click();
+    mustQuery<HTMLButtonElement>(dlg, ".mv-dialog-actions .mv-btn-primary").click();
     await vi.waitFor(() => {
       expect(mustQuery(dlg, ".mv-error-box").textContent).toContain("Gateway busy");
     });
@@ -211,7 +211,7 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
 
     // Start succeeds -> Step 3 shows Pass 1 auto label, determinate 45 s pass progress, and countdown.
     failNext = false;
-    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-primary").click();
+    mustQuery<HTMLButtonElement>(dlg, ".mv-dialog-actions .mv-btn-primary").click();
     await vi.waitFor(() => {
       expect(mustQuery(dlg, ".mv-pd-countdown").textContent).toContain("35 s remaining");
     });
@@ -253,13 +253,13 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
 
     // Cancel pairing error path, then success path.
     failNext = true;
-    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-secondary.is-danger").click();
+    mustQuery<HTMLButtonElement>(dlg, ".mv-dialog-actions .mv-btn-secondary.is-danger").click();
     await vi.waitFor(() => {
       expect(mustQuery(dlg, ".mv-error-box").textContent).toContain("Gateway busy");
     });
 
     failNext = false;
-    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-secondary.is-danger").click();
+    mustQuery<HTMLButtonElement>(dlg, ".mv-dialog-actions .mv-btn-secondary.is-danger").click();
     await vi.waitFor(() => {
       expect(mustQuery(dlg, ".mv-pd-status-row").textContent).toContain("Cancelled");
     });
@@ -321,7 +321,7 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
     });
     await dlg.updateComplete;
     expect(mustQuery(dlg, ".mv-alert-row").textContent).toContain("M-WRG-S");
-    const retrySBtn = mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-primary");
+    const retrySBtn = mustQuery<HTMLButtonElement>(dlg, ".mv-dialog-actions .mv-btn-primary");
     expect(retrySBtn.textContent).toContain("Retry as M-WRG-S");
     retrySBtn.click();
     await dlg.updateComplete;
@@ -338,7 +338,7 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
       slave: 6,
     });
     await dlg.updateComplete;
-    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-primary").click();
+    mustQuery<HTMLButtonElement>(dlg, ".mv-dialog-actions .mv-btn-primary").click();
     await dlg.updateComplete;
     expect(query(dlg, ".mv-pd-instructions")).not.toBeNull();
 
@@ -407,13 +407,13 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
     expect(mustQuery(dlg, ".mv-pd-chip-row").textContent).toContain("2326");
 
     failUndo = true;
-    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-secondary.is-danger").click();
+    mustQuery<HTMLButtonElement>(dlg, ".mv-dialog-actions .mv-btn-secondary.is-danger").click();
     await vi.waitFor(() => {
       expect(mustQuery(dlg, ".mv-error-box").textContent).toContain("Unbind error");
     });
 
     failUndo = false;
-    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-secondary.is-danger").click();
+    mustQuery<HTMLButtonElement>(dlg, ".mv-dialog-actions .mv-btn-secondary.is-danger").click();
     await vi.waitFor(() => {
       expect(undoneEvents.events).toHaveLength(1);
     });
@@ -486,7 +486,7 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
     expect(idleCancel.defaultPrevented).toBe(false);
 
     // Step 1 Cancel button closes dialog.
-    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-secondary").click();
+    mustQuery<HTMLButtonElement>(dlg, ".mv-dialog-actions .mv-btn-secondary").click();
     await dlg.updateComplete;
     expect(nativeDialog.open).toBe(false);
     expect(closeEvents.events).toHaveLength(1);
@@ -505,7 +505,10 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
     dlg.open = true;
     await dlg.updateComplete;
     expect(mustQuery(dlg, ".mv-pd-body .mv-pd-hint").textContent).toContain("M-WRG-II");
-    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-secondary:not(.is-danger)").click();
+    mustQuery<HTMLButtonElement>(
+      dlg,
+      ".mv-dialog-actions .mv-btn-secondary:not(.is-danger)",
+    ).click();
     await dlg.updateComplete;
     expect(nativeDialog.open).toBe(false);
 
@@ -547,7 +550,7 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
     mustQuery<HTMLFormElement>(dlg, "form").dispatchEvent(
       new Event("submit", { cancelable: true }),
     );
-    mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-secondary.is-danger").click();
+    mustQuery<HTMLButtonElement>(dlg, ".mv-dialog-actions .mv-btn-secondary.is-danger").click();
     await dlg.updateComplete;
     expect(callWS).not.toHaveBeenCalled();
 
@@ -564,7 +567,7 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
       new Event("submit", { cancelable: true }),
     );
     await dlgStart.updateComplete;
-    mustQuery<HTMLButtonElement>(dlgStart, ".mv-pd-actions .mv-btn-primary").click();
+    mustQuery<HTMLButtonElement>(dlgStart, ".mv-dialog-actions .mv-btn-primary").click();
     dlgStart.remove();
     startDeferred.resolve(makeGatewayPairingPayload({ status: "awaiting_completion", slave: 4 }));
     await Promise.resolve();
@@ -575,7 +578,10 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
       open: true,
     });
     await dlgCancel.updateComplete;
-    mustQuery<HTMLButtonElement>(dlgCancel, ".mv-pd-actions .mv-btn-secondary.is-danger").click();
+    mustQuery<HTMLButtonElement>(
+      dlgCancel,
+      ".mv-dialog-actions .mv-btn-secondary.is-danger",
+    ).click();
     dlgCancel.remove();
     cancelDeferred.reject(new Error("late cancel"));
     await Promise.resolve();
@@ -602,7 +608,7 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
       open: true,
     });
     await dlgUndo.updateComplete;
-    mustQuery<HTMLButtonElement>(dlgUndo, ".mv-pd-actions .mv-btn-secondary.is-danger").click();
+    mustQuery<HTMLButtonElement>(dlgUndo, ".mv-dialog-actions .mv-btn-secondary.is-danger").click();
     dlgUndo.remove();
     undoDeferred.reject(new Error("late undo"));
     await Promise.resolve();
@@ -621,10 +627,10 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
       new Event("submit", { cancelable: true }),
     );
     await dlgNull.updateComplete;
-    mustQuery<HTMLButtonElement>(dlgNull, ".mv-pd-actions .mv-btn-primary").click();
+    mustQuery<HTMLButtonElement>(dlgNull, ".mv-dialog-actions .mv-btn-primary").click();
     dlgNull.pairing = makeGatewayPairingPayload({ status: "running", slave: 4 });
     await dlgNull.updateComplete;
-    mustQuery<HTMLButtonElement>(dlgNull, ".mv-pd-actions .mv-btn-secondary.is-danger").click();
+    mustQuery<HTMLButtonElement>(dlgNull, ".mv-dialog-actions .mv-btn-secondary.is-danger").click();
     await dlgNull.updateComplete;
     dlgNull.remove();
 
@@ -651,7 +657,7 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
     await d1.updateComplete;
     mustQuery<HTMLFormElement>(d1, "form").dispatchEvent(new Event("submit", { cancelable: true }));
     await d1.updateComplete;
-    mustQuery<HTMLButtonElement>(d1, ".mv-pd-actions .mv-btn-primary").click();
+    mustQuery<HTMLButtonElement>(d1, ".mv-dialog-actions .mv-btn-primary").click();
     d1.remove();
     startErrDef.reject(new Error("late start err"));
 
@@ -662,7 +668,7 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
       open: true,
     });
     await d2.updateComplete;
-    mustQuery<HTMLButtonElement>(d2, ".mv-pd-actions .mv-btn-secondary.is-danger").click();
+    mustQuery<HTMLButtonElement>(d2, ".mv-dialog-actions .mv-btn-secondary.is-danger").click();
     d2.remove();
     cancelOkDef.resolve(makeGatewayPairingPayload({ status: "cancelled", slave: 4 }));
 
@@ -687,7 +693,7 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
       open: true,
     });
     await d4.updateComplete;
-    mustQuery<HTMLButtonElement>(d4, ".mv-pd-actions .mv-btn-secondary.is-danger").click();
+    mustQuery<HTMLButtonElement>(d4, ".mv-dialog-actions .mv-btn-secondary.is-danger").click();
     d4.remove();
     undoOkDef.resolve({ slave: 4, removed_from_ha: false, reloading: false });
 
@@ -765,7 +771,7 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
     );
     await dlg.updateComplete;
     expect(mustQuery(dlg, ".mv-alert-row").textContent).toContain("Power-cycle M-WRG-S");
-    const startBtn = mustQuery<HTMLButtonElement>(dlg, ".mv-pd-actions .mv-btn-primary");
+    const startBtn = mustQuery<HTMLButtonElement>(dlg, ".mv-dialog-actions .mv-btn-primary");
     expect(dlg.shadowRoot?.activeElement).toBe(startBtn);
 
     // Press Escape while submitting on Step 2 -> shared #mv-pd-active-notice is rendered outside Step 3!
@@ -854,7 +860,7 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
       new Event("submit", { cancelable: true }),
     );
     await dlgP2p.updateComplete;
-    mustQuery<HTMLButtonElement>(dlgP2p, ".mv-pd-actions .mv-btn-secondary").click();
+    mustQuery<HTMLButtonElement>(dlgP2p, ".mv-dialog-actions .mv-btn-secondary").click();
     await dlgP2p.updateComplete;
     expect(dlgP2p.shadowRoot?.activeElement?.classList.contains("is-active")).toBe(true);
 

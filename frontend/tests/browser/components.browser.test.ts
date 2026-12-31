@@ -13,7 +13,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, page, userEvent } from "vitest/browser";
 
 import { renderCardHeader, renderMenuPanel } from "../../src/cards/chrome.ts";
-import { MV_SELECT_STYLES } from "../../src/cards/climate_chart/climate-chart-styles.ts";
 import {
   type AirflowSliderTone,
   MeltemAirflowSlider,
@@ -26,6 +25,7 @@ import {
   MV_CHIP_STYLES,
   MV_MENU_STYLES,
   MV_SEGMENTED_STYLES,
+  MV_SELECT_STYLES,
   MV_TOKENS,
 } from "../../src/styles/tokens.ts";
 import {

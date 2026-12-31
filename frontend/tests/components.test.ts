@@ -10,6 +10,7 @@ import {
   handleMenuKeydown,
   type IconBadgeTone,
   iconBadgeToneClass,
+  renderActionErrorBox,
   renderAlertRow,
   renderCardChromeState,
   renderCardHeader,
@@ -20,7 +21,6 @@ import {
   renderEntityChip,
   renderErrorBox,
   renderExternalLink,
-  renderFanIcon,
   renderLiveRegion,
   renderMenuPanel,
   renderPostLoadErrorBanner,
@@ -2335,48 +2335,69 @@ describe("shared card chrome templates", () => {
     ).toBe(nothing);
   });
 
-  it("renders decorative fan rotor icons for spinning, paused, and static states", () => {
+  it("renders action error boxes with optional retry and text or icon-only dismiss controls", () => {
+    expect(
+      renderActionErrorBox({
+        message: "   ",
+        dismissLabel: "Close",
+        onDismiss: vi.fn(),
+      }),
+    ).toBe(nothing);
+
     const host = document.createElement("div");
     document.body.appendChild(host);
+    const onRetry = vi.fn();
+    const onDismiss = vi.fn();
 
-    // Spinning icon applies --mv-fan-dur and optional extraClass cleanly.
     render(
-      renderFanIcon({
-        icon: "mdi:fan",
-        spinDurationS: 4.4,
-        paused: false,
-        extraClass: "custom-rotor",
+      renderActionErrorBox({
+        message: "Write failed",
+        actionsClass: "us-error-actions",
+        retry: {
+          label: "Retry",
+          onRetry,
+          busy: true,
+          disabled: false,
+          extraClass: "mv-house-retry-remaining",
+          dataAction: "retry-remaining",
+        },
+        dismissLabel: "Close",
+        onDismiss,
+        dismissIconOnly: true,
+        dismissDataAction: "dismiss-error",
       }),
       host,
     );
-    const spinIcon = queryRequired<HTMLElement>(host, "ha-icon.mv-fan-rotor");
-    expect(spinIcon.getAttribute("icon")).toBe("mdi:fan");
-    expect(spinIcon.getAttribute("aria-hidden")).toBe("true");
-    expect(spinIcon.classList.contains("is-spinning")).toBe(true);
-    expect(spinIcon.classList.contains("is-paused")).toBe(false);
-    expect(spinIcon.classList.contains("custom-rotor")).toBe(true);
-    expect(spinIcon.getAttribute("style")).toBe("--mv-fan-dur: 4.4s;");
 
-    // Paused spinning icon attaches .is-paused while keeping its spin duration.
-    render(renderFanIcon({ icon: "mdi:fan", spinDurationS: 2.3, paused: true }), host);
-    expect(spinIcon.classList.contains("is-spinning")).toBe(true);
-    expect(spinIcon.classList.contains("is-paused")).toBe(true);
-    expect(spinIcon.getAttribute("style")).toBe("--mv-fan-dur: 2.3s;");
+    const box = queryRequired<HTMLElement>(host, ".mv-error-box");
+    expect(box.getAttribute("role")).toBeNull();
+    expect(box.textContent).toContain("Write failed");
+    const retryBtn = queryRequired<HTMLButtonElement>(box, 'button[data-action="retry-remaining"]');
+    expect(retryBtn.classList.contains("mv-house-retry-remaining")).toBe(true);
+    expect(retryBtn.getAttribute("aria-busy")).toBe("true");
+    retryBtn.click();
+    expect(onRetry).toHaveBeenCalledTimes(1);
 
-    // Sub-floor positive durations clamp to 1.6s so rotation stays under WCAG 2.3.1 (3 Hz).
-    render(renderFanIcon({ icon: "mdi:fan", spinDurationS: 0.2 }), host);
-    expect(spinIcon.classList.contains("is-spinning")).toBe(true);
-    expect(spinIcon.getAttribute("style")).toBe("--mv-fan-dur: 1.6s;");
+    const dismissBtn = queryRequired<HTMLButtonElement>(box, 'button[data-action="dismiss-error"]');
+    expect(dismissBtn.getAttribute("aria-label")).toBe("Close");
+    expect(dismissBtn.querySelector('ha-icon[icon="mdi:close"]')).not.toBeNull();
+    dismissBtn.click();
+    expect(onDismiss).toHaveBeenCalledTimes(1);
 
-    // Static, non-positive, or non-finite durations omit .is-spinning, .is-paused, and inline duration style.
-    for (const dur of [null, 0, -1.5, Number.NaN, Number.POSITIVE_INFINITY] as const) {
-      render(
-        renderFanIcon({ icon: "mdi:fan-off", spinDurationS: dur, paused: true, extraClass: "   " }),
-        host,
-      );
-      expect(spinIcon.getAttribute("icon")).toBe("mdi:fan-off");
-      expect(spinIcon.className).toBe("mv-fan-rotor");
-      expect(spinIcon.hasAttribute("style")).toBe(false);
-    }
+    // Text-button variant without retry and with explicit role="alert".
+    render(
+      renderActionErrorBox({
+        message: "Partial failure",
+        role: "alert",
+        dismissLabel: "Dismiss",
+        onDismiss,
+      }),
+      host,
+    );
+    expect(queryRequired<HTMLElement>(host, ".mv-error-box").getAttribute("role")).toBe("alert");
+    expect(host.querySelectorAll("button.mv-retry-btn")).toHaveLength(1);
+    expect(queryRequired<HTMLButtonElement>(host, "button.mv-retry-btn").textContent).toContain(
+      "Dismiss",
+    );
   });
 });

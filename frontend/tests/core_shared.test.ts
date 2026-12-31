@@ -12,6 +12,7 @@ import {
   formatDehumTooltip,
   handleRovingTabKeydown,
   handleSpaLinkClick,
+  interpolateTemplate,
   isSensorCapableUnit,
   isSensorControlledOperationMode,
   isTerminalWriteIssue,
@@ -29,8 +30,10 @@ import {
 } from "../src/cards/shared.ts";
 import { COMMON_UI_I18N } from "../src/generated/i18n/common.ts";
 import {
+  cleanEntityId,
   convertTemperature,
   detectLang,
+  finiteNumber,
   formatAirflow,
   formatDashSep,
   formatDateTime,
@@ -40,12 +43,18 @@ import {
   formatSignedDecimal,
   formatSignedTemperatureDelta,
   formatTemperature,
+  isFiniteNumber,
   isGermanLang,
   resolveIntlLocale,
   resolveTemperatureUnit,
+  safeDomId,
 } from "../src/shared/format.ts";
 import { type TimerHandle, unrefTimer } from "../src/shared/timer.ts";
-import { DEVICE_CONFIG_SELECT_UNIT_EVENT, WS_COMMANDS } from "../src/shared/ws_commands.ts";
+import {
+  CLIMATE_CHART_SELECT_UNIT_EVENT,
+  DEVICE_CONFIG_SELECT_UNIT_EVENT,
+  WS_COMMANDS,
+} from "../src/shared/ws_commands.ts";
 import { dismissFallbackToast, showToast } from "../src/toast.ts";
 import type { HomeAssistant } from "../src/types.ts";
 import type { HomeAssistantShellEl } from "./helpers/core.ts";
@@ -300,10 +309,27 @@ describe("format & shared utilities", () => {
     expect(resolveNavigationPath("/a/b", "/abs/path")).toBe("/abs/path");
     expect(resolveNavigationPath("/a/b", "  ")).toBe("/a/b");
 
+    expect(CLIMATE_CHART_SELECT_UNIT_EVENT).toBe("meltem-climate-chart-select-unit");
     expect(DEVICE_CONFIG_SELECT_UNIT_EVENT).toBe("meltem-device-config-select-unit");
     expect(Object.values(WS_COMMANDS).every((cmd) => cmd.startsWith("meltem_ventilation/"))).toBe(
       true,
     );
+    expect(isFiniteNumber(42)).toBe(true);
+    expect(isFiniteNumber(Number.NaN)).toBe(false);
+    expect(isFiniteNumber("42")).toBe(false);
+    expect(finiteNumber(12.5)).toBe(12.5);
+    expect(finiteNumber(Number.POSITIVE_INFINITY)).toBeNull();
+    expect(finiteNumber(null)).toBeNull();
+    expect(cleanEntityId("  sensor.meltem_temp  ")).toBe("sensor.meltem_temp");
+    expect(cleanEntityId("   ")).toBeUndefined();
+    expect(cleanEntityId(null)).toBeUndefined();
+    expect(safeDomId("slave:2/foo bar")).toBe("slave_2_foo_bar");
+    expect(
+      interpolateTemplate("{a} -> {b} ({constructor}) {missing}", {
+        a: "{b}",
+        b: 42,
+      }),
+    ).toBe("{b} -> 42 ({constructor}) {missing}");
     expect(resolveNavigationPath("/a/b", "///abs/path")).toBe("/a/b");
 
     const nav = captureEvents<{ replace: boolean }>(window, "location-changed");

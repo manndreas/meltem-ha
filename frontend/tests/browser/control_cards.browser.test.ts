@@ -1917,8 +1917,8 @@ describe("Meltem control cards in real Chromium", () => {
 
       // Switch thumb stays strictly inside its track in both ON and OFF states (no sleep needed)
       const balanceBtn = requireEl<HTMLButtonElement>(card.shadowRoot, ".mv-cv-balance-btn");
-      const track = requireEl(card.shadowRoot, ".mv-cv-switch-track");
-      const thumb = requireEl(card.shadowRoot, ".mv-cv-switch-thumb");
+      const track = requireEl(card.shadowRoot, ".mv-switch.is-compact");
+      const thumb = requireEl(card.shadowRoot, ".mv-switch-thumb");
       thumb.style.transition = "none";
       const assertThumbInsideTrack = (): void => {
         const trackRect = track.getBoundingClientRect();
@@ -2369,7 +2369,7 @@ describe("Meltem control cards in real Chromium", () => {
         await assertHoverPreservesStyles(supplyBtn, "Light active supply role");
 
         // Standalone IACVT resilience: removing --primary-text-color keeps OFF & ON switch track visible
-        const swTrack = requireEl(card.shadowRoot, ".mv-cv-switch-track");
+        const swTrack = requireEl(card.shadowRoot, ".mv-switch.is-compact");
         swTrack.style.transition = "none";
         await withRemovedCssVar("--primary-text-color", async () => {
           expect(parseRgba(getComputedStyle(swTrack).borderColor)[3]).toBeGreaterThan(0);

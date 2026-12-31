@@ -746,53 +746,8 @@ export const UNIT_SETTINGS_STYLES = css`
     overflow-wrap: anywhere;
   }
 
-  .us-switch-btn {
-    appearance: none;
-    box-sizing: border-box;
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    width: 44px;
-    height: 26px;
-    padding: 3px;
-    margin: 0;
-    border-radius: var(--mv-radius-pill);
-    border: 1.5px solid var(--mv-control-border);
-    background: var(--mv-surface-recessed);
-    cursor: pointer;
-    flex-shrink: 0;
-    transition:
-      background-color var(--mv-dur-normal) var(--mv-ease-standard),
-      border-color var(--mv-dur-normal) var(--mv-ease-standard);
-  }
-
-  .us-switch-btn[aria-checked="true"] {
-    background: var(--mv-primary-fill);
-    border-color: var(--mv-primary-fill);
-  }
-
-  .us-switch-btn:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-  }
-
-  .us-switch-thumb {
-    width: 18px;
-    height: 18px;
-    border-radius: 50%;
-    background: var(--primary-text-color, #212121);
-    transition:
-      transform var(--mv-dur-normal) var(--mv-ease-standard),
-      background-color var(--mv-dur-normal) var(--mv-ease-standard);
-  }
-
-  .us-switch-btn[aria-checked="true"] .us-switch-thumb {
-    transform: translateX(18px);
-    background: #ffffff;
-  }
-
-  :host(:dir(rtl)) .us-switch-btn[aria-checked="true"] .us-switch-thumb {
-    transform: translateX(-18px);
+  .us-switch-row .mv-switch {
+    --mv-switch-disabled-opacity: 0.45;
   }
 
   /* ── Visual Control Curve SVG (Side-by-Side inside Sensors Section) ─────── */
@@ -956,11 +911,6 @@ export const UNIT_SETTINGS_STYLES = css`
 
   .us-copy-chip {
     min-height: 28px;
-  }
-
-  .us-copy-chip.is-selected {
-    background: var(--mv-active-fill);
-    box-shadow: inset 0 0 0 1.5px var(--mv-primary-accent);
   }
 
   .us-copy-foot {
@@ -1237,34 +1187,10 @@ export const UNIT_SETTINGS_STYLES = css`
       background: Highlight;
     }
 
-    .us-switch-btn {
-      border-color: ButtonBorder;
-      background: Canvas;
-    }
-
-    .us-switch-btn[aria-checked="true"] {
-      border-color: Highlight;
-      background: Highlight;
-    }
-
-    .us-switch-thumb {
-      background: ButtonText;
-    }
-
-    .us-switch-btn[aria-checked="true"] .us-switch-thumb {
-      background: HighlightText;
-    }
-
-    .us-switch-btn:disabled {
-      border-color: GrayText;
-      opacity: 1;
-    }
-
     .us-unsaved-chip,
     .us-quick-chip.is-active,
     .us-toolbar-btn.is-active,
-    .us-prog-start-btn,
-    .us-copy-chip.is-selected {
+    .us-prog-start-btn {
       border: 1px solid Highlight;
     }
 
@@ -1286,9 +1212,7 @@ export const UNIT_SETTINGS_STYLES = css`
     .us-disclosure-btn,
     .us-chevron,
     .us-step-btn,
-    .us-num-wrap,
-    .us-switch-btn,
-    .us-switch-thumb {
+    .us-num-wrap {
       transition: none;
     }
 

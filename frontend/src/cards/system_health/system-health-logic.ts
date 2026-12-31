@@ -25,7 +25,7 @@ import type {
   UnitSeriesKind,
   WriteStatusKind,
 } from "../../generated/ws_types.ts";
-import { formatDateTime, formatInteger, ownGet } from "../../shared/format.ts";
+import { formatDateTime, formatInteger, isFiniteNumber, ownGet } from "../../shared/format.ts";
 import type { IconBadgeTone } from "../chrome.ts";
 import {
   computeWriteStatusBadge,
@@ -207,12 +207,8 @@ const _EXTERNAL_INPUT_LABEL_MAP: Readonly<Record<string, CommonUiI18nKey>> = {
   external_input_run_on: "field_external_input_run_on",
 };
 
-function _isFiniteNumber(value: number | null | undefined): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
 function _isPositiveFinite(value: number | null | undefined): boolean {
-  return _isFiniteNumber(value) && value > 0;
+  return isFiniteNumber(value) && value > 0;
 }
 
 function _hasNonEmptyText(value: string | null | undefined): value is string {
@@ -450,8 +446,8 @@ export function overallSystemHealth(data: Readonly<SystemHealthPayload>): Overal
   const rateTone = successRateTone(gw.request_success_rate);
   const hasLowSuccess = rateTone === "warn" || rateTone === "error";
   const hasCountMismatch =
-    _isFiniteNumber(gw.reported_device_count) &&
-    _isFiniteNumber(gw.configured_unit_count) &&
+    isFiniteNumber(gw.reported_device_count) &&
+    isFiniteNumber(gw.configured_unit_count) &&
     gw.reported_device_count !== gw.configured_unit_count;
   const calmStartup = gw.initializing === true && !_isPositiveFinite(gw.backoff_seconds);
   if (
@@ -490,7 +486,7 @@ export function systemHealthBadgeTone(overall: OverallHealthKind): IconBadgeTone
 
 /** Map the 5-minute Modbus request success rate (%) to a semantic badge tone. */
 export function successRateTone(rate: number | null | undefined): BadgeTone {
-  if (!_isFiniteNumber(rate)) return "muted";
+  if (!isFiniteNumber(rate)) return "muted";
   if (rate >= _SUCCESS_RATE_OK_MIN) return "ok";
   if (rate >= _SUCCESS_RATE_WARN_MIN) return "warn";
   return "error";
@@ -659,7 +655,7 @@ export function formatAgeSeconds(
   seconds: number | null | undefined,
   lang: string | null | undefined,
 ): string {
-  if (!_isFiniteNumber(seconds) || seconds < 0) return "—";
+  if (!isFiniteNumber(seconds) || seconds < 0) return "—";
   const totalSeconds = Math.round(seconds) || 0;
   return _formatDurationBuckets(totalSeconds, lang, _AGE_DURATION_KEYS);
 }
@@ -760,7 +756,7 @@ export function selfTestProgress(st: Readonly<SystemHealthSelfTestPayload>): {
 } {
   const totalUnits = _isPositiveFinite(st.total_units) ? Math.trunc(st.total_units) : 1;
   const totalSteps = totalUnits * _SELFTEST_STEPS_PER_UNIT;
-  const completedUnits = _isFiniteNumber(st.completed_units)
+  const completedUnits = isFiniteNumber(st.completed_units)
     ? Math.max(0, Math.min(totalUnits, Math.trunc(st.completed_units)))
     : 0;
   const stepOffset = st.current_step ? (_ownLookup(_SELFTEST_STEP_ORDER, st.current_step) ?? 0) : 0;
@@ -787,7 +783,7 @@ export function formatSignedDeviation(
   deviation: number | null | undefined,
   lang: string | null | undefined,
 ): string {
-  if (!_isFiniteNumber(deviation)) return "";
+  if (!isFiniteNumber(deviation)) return "";
   const rounded = Math.round(deviation) || 0;
   if (rounded === 0) return formatInteger(0, lang);
   if (rounded > 0) return `+${formatInteger(rounded, lang)}`;

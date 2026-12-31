@@ -13,7 +13,7 @@ import type {
   CrossVentilationPayload,
   CrossVentilationUnitPayload,
 } from "../../generated/ws_types.ts";
-import { ownGet, ownSet } from "../../shared/format.ts";
+import { isFiniteNumber, ownGet, ownSet } from "../../shared/format.ts";
 import {
   type CardTone,
   type ChipTone,
@@ -150,10 +150,6 @@ function _isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function _isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
 function _safeCapacity(value: number): number {
   return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
 }
@@ -183,7 +179,7 @@ function _normalizeStringRefList(raw: unknown): string[] | undefined {
 function _inspectOneSidedFlow(unit: CrossVentilationUnitPayload): OneSidedFlow {
   const s = unit.supply_air_flow;
   const e = unit.extract_air_flow;
-  if (!_isFiniteNumber(s) || !_isFiniteNumber(e)) return { role: "neutral", flow: 0 };
+  if (!isFiniteNumber(s) || !isFiniteNumber(e)) return { role: "neutral", flow: 0 };
   if (s > 0 && e === 0) return { role: "supply", flow: s };
   if (e > 0 && s === 0) return { role: "extract", flow: e };
   return { role: "neutral", flow: 0 };
@@ -207,9 +203,7 @@ export function normalizeCrossVentConfig(config: unknown): CrossVentCardConfig {
         name: item.name.trim(),
         ...(supplyUnits !== undefined ? { supply_units: supplyUnits } : {}),
         ...(extractUnits !== undefined ? { extract_units: extractUnits } : {}),
-        ...(_isFiniteNumber(item.airflow)
-          ? { airflow: _clampConfiguredAirflow(item.airflow) }
-          : {}),
+        ...(isFiniteNumber(item.airflow) ? { airflow: _clampConfiguredAirflow(item.airflow) } : {}),
         ...(typeof item.balance_airflow === "boolean"
           ? { balance_airflow: item.balance_airflow }
           : {}),
@@ -220,7 +214,7 @@ export function normalizeCrossVentConfig(config: unknown): CrossVentCardConfig {
   return {
     ...(typeof config.type === "string" && config.type.trim() ? { type: config.type.trim() } : {}),
     ...(typeof config.show_header === "boolean" ? { show_header: config.show_header } : {}),
-    ...(_isFiniteNumber(config.default_airflow)
+    ...(isFiniteNumber(config.default_airflow)
       ? { default_airflow: _clampConfiguredAirflow(config.default_airflow) }
       : {}),
     ...(typeof config.default_balance_airflow === "boolean"
@@ -303,17 +297,6 @@ export function matchUnitReference(unit: CrossVentilationUnitPayload, ref: unkno
   return unit.key.toLowerCase() === lowered || unit.name.toLowerCase() === lowered;
 }
 
-/** Derive initial unit roles from live one-sided opposing airflows, if active. */
-export function rolesFromActiveCrossVent(
-  units: readonly CrossVentilationUnitPayload[],
-): Record<string, CrossVentRole> {
-  const roles: Record<string, CrossVentRole> = {};
-  for (const unit of units) {
-    ownSet(roles, unit.key, _inspectOneSidedFlow(unit).role);
-  }
-  return roles;
-}
-
 /**
  * Derive initial roles, per-unit airflow, and auto-balance flag from live active
  * cross-ventilation so the studio mirrors running state instead of dropping back
@@ -342,11 +325,11 @@ export function draftFromActiveCrossVent(
   }
 
   const supplyTotal =
-    _isFiniteNumber(activeCv.supply_flow) && activeCv.supply_flow > 0
+    isFiniteNumber(activeCv.supply_flow) && activeCv.supply_flow > 0
       ? activeCv.supply_flow
       : supplyUnitTotal;
   const extractTotal =
-    _isFiniteNumber(activeCv.extract_flow) && activeCv.extract_flow > 0
+    isFiniteNumber(activeCv.extract_flow) && activeCv.extract_flow > 0
       ? activeCv.extract_flow
       : extractUnitTotal;
 
@@ -435,8 +418,8 @@ function _isSuggestionEligible(unit: CrossVentilationUnitPayload): boolean {
 
 function _isAirQualityBurdened(unit: CrossVentilationUnitPayload): boolean {
   return (
-    (_isFiniteNumber(unit.co2_extract_air) && unit.co2_extract_air >= _AIR_QUALITY_CO2_THRESHOLD) ||
-    (_isFiniteNumber(unit.humidity_extract_air) &&
+    (isFiniteNumber(unit.co2_extract_air) && unit.co2_extract_air >= _AIR_QUALITY_CO2_THRESHOLD) ||
+    (isFiniteNumber(unit.humidity_extract_air) &&
       unit.humidity_extract_air >= _AIR_QUALITY_HUMIDITY_THRESHOLD)
   );
 }
@@ -452,11 +435,11 @@ function _computeSummerCoolingSuggestion(
   eligible: readonly CrossVentilationUnitPayload[],
   outdoor: number | null,
 ): CrossVentSuggestion | null {
-  if (!_isFiniteNumber(outdoor) || outdoor < _SUMMER_COOLING_MIN_OUTDOOR_TEMP) return null;
+  if (!isFiniteNumber(outdoor) || outdoor < _SUMMER_COOLING_MIN_OUTDOOR_TEMP) return null;
   // Only consider rooms warmer than outdoor air so one-sided supply never warms a cooler room.
   const tempUnits = eligible.filter(
     (u): u is CrossVentilationUnitPayload & { extract_air_temperature: number } =>
-      _isFiniteNumber(u.extract_air_temperature) && u.extract_air_temperature > outdoor,
+      isFiniteNumber(u.extract_air_temperature) && u.extract_air_temperature > outdoor,
   );
   if (tempUnits.length < 2) return null;
 
@@ -507,21 +490,21 @@ function _computeAirQualitySuggestion(
   if (burdened.length === 0 || unburdened.length === 0) return null;
 
   const unburdenedWithSensors = unburdened.filter(
-    (u) => _isFiniteNumber(u.co2_extract_air) || _isFiniteNumber(u.humidity_extract_air),
+    (u) => isFiniteNumber(u.co2_extract_air) || isFiniteNumber(u.humidity_extract_air),
   );
   const supplyUnits = unburdenedWithSensors.length > 0 ? unburdenedWithSensors : unburdened;
   let peakCo2: number | undefined;
   let peakHumidity: number | undefined;
   for (const unit of burdened) {
     if (
-      _isFiniteNumber(unit.co2_extract_air) &&
+      isFiniteNumber(unit.co2_extract_air) &&
       unit.co2_extract_air >= _AIR_QUALITY_CO2_THRESHOLD &&
       (peakCo2 === undefined || unit.co2_extract_air > peakCo2)
     ) {
       peakCo2 = unit.co2_extract_air;
     }
     if (
-      _isFiniteNumber(unit.humidity_extract_air) &&
+      isFiniteNumber(unit.humidity_extract_air) &&
       unit.humidity_extract_air >= _AIR_QUALITY_HUMIDITY_THRESHOLD &&
       (peakHumidity === undefined || unit.humidity_extract_air > peakHumidity)
     ) {
@@ -637,7 +620,7 @@ export function sanitizeLocalFavorites(raw: unknown): CrossVentLocalFavorite[] {
     if (!id || seenIds.has(id) || !name || supplyUnits.length === 0 || extractUnits.length === 0) {
       continue;
     }
-    const airflow = _isFiniteNumber(item.airflow)
+    const airflow = isFiniteNumber(item.airflow)
       ? _clampConfiguredAirflow(item.airflow)
       : DEFAULT_CROSS_VENT_AIRFLOW;
     const balanceAirflow = typeof item.balance_airflow === "boolean" ? item.balance_airflow : true;
@@ -731,7 +714,7 @@ export function createLocalFavorite(
   const extractUnits = units.filter((u) => ownGet(roles, u.key) === "extract").map((u) => u.key);
   if (supplyUnits.length === 0 || extractUnits.length === 0) return null;
 
-  const safeAirflow = _isFiniteNumber(airflow)
+  const safeAirflow = isFiniteNumber(airflow)
     ? _clampConfiguredAirflow(airflow)
     : DEFAULT_CROSS_VENT_AIRFLOW;
 
@@ -857,7 +840,7 @@ export function computeCrossVentPlan(
   const supplyUnits = units.filter((u) => ownGet(roles, u.key) === "supply");
   const extractUnits = units.filter((u) => ownGet(roles, u.key) === "extract");
   const assigned = [...supplyUnits, ...extractUnits];
-  const safeAirflow = _isFiniteNumber(airflow)
+  const safeAirflow = isFiniteNumber(airflow)
     ? Math.max(_MIN_CROSS_VENT_AIRFLOW, Math.round(airflow))
     : _MIN_CROSS_VENT_AIRFLOW;
 

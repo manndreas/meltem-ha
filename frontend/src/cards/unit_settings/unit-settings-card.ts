@@ -24,6 +24,7 @@ import { live } from "lit/directives/live.js";
 import "../../components/airflow_slider.ts";
 import type { AirflowSliderTone } from "../../components/airflow_slider.ts";
 import "../../components/tooltip.ts";
+import { DeviceConfigUnitSyncController } from "../../controllers/device_config_unit_sync.ts";
 import { extractHaErrorMessage } from "../../errors.ts";
 import { COMMON_UI_I18N, type CommonUiI18nKey } from "../../generated/i18n/common.ts";
 import {
@@ -31,6 +32,7 @@ import {
   type UnitSettingsCardI18nKey,
 } from "../../generated/i18n/unit_settings.ts";
 import {
+  finiteNumber,
   formatDashSep,
   formatDecimal,
   formatInteger,
@@ -38,14 +40,11 @@ import {
   isGermanLang,
   ownGet,
   ownSet,
+  safeDomId,
 } from "../../shared/format.ts";
 import { unrefTimer } from "../../shared/timer.ts";
-import {
-  DEVICE_CONFIG_SELECT_UNIT_EVENT,
-  DEVICE_CONFIG_SIBLING_READY_EVENT,
-  type DeviceConfigSelectUnitDetail,
-  WS_COMMANDS,
-} from "../../shared/ws_commands.ts";
+import { WS_COMMANDS } from "../../shared/ws_commands.ts";
+import { MV_SWITCH_STYLES } from "../../styles/card_patterns.ts";
 import {
   MV_ALERT_STYLES,
   MV_BUTTON_STYLES,
@@ -70,6 +69,7 @@ import {
 } from "../base_card.ts";
 import {
   type IconBadgeTone,
+  renderActionErrorBox,
   renderAlertRow,
   renderCardChromeState,
   renderCardHeader,
@@ -280,14 +280,6 @@ const _PERCENT_AIRFLOW_KEYS = new Set([
   "external_input_level",
 ]);
 
-function _safeDomId(key: string): string {
-  return key.replace(/[^a-zA-Z0-9_-]/g, "_");
-}
-
-function _finiteOrNull(value: number | null | undefined): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
 export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   UnitSettingsCardConfig,
   UnitSettingsPayload
@@ -302,6 +294,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     MV_CHIP_STYLES,
     MV_CONFIRM_BAR_STYLES,
     MV_DISCLOSURE_STYLES,
+    MV_SWITCH_STYLES,
     UNIT_SETTINGS_STYLES,
   ];
 
@@ -324,12 +317,10 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
   };
 
   private readonly _uid = `us${++_cardInstanceCounter}`;
+  private readonly _unitSync: DeviceConfigUnitSyncController;
   private _sectionsUserToggled = false;
   private _lastDefaultExpandCurves: boolean | undefined;
   private _lastUnitKey: string | null = null;
-  private _syncedUnitKey: string | null = null;
-  private _syncedEntryId: string | null = null;
-  private _selectListenerAttached = false;
   private _appliedExpiryTimer: ReturnType<typeof setTimeout> | null = null;
   private _saveGen = 0;
   private _refreshGen = 0;
@@ -356,8 +347,8 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
 
   constructor() {
     super({
-      subscribeType: "meltem_ventilation/subscribe_unit_settings",
-      fallbackType: "meltem_ventilation/unit_settings",
+      subscribeType: WS_COMMANDS.subscribeUnitSettings,
+      fallbackType: WS_COMMANDS.unitSettings,
       initialConfig: {},
     });
     this._drafts = {};
@@ -375,53 +366,20 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     this._copyDone = 0;
     this._copyTotal = 0;
     this._actionError = null;
+    this._unitSync = new DeviceConfigUnitSyncController(this, {
+      isEnabled: () => this._config.sync_selected_unit === true,
+      getConfigEntryId: () => this._config.entry_id,
+      getConfigUnitKey: () => this._config.unit,
+      getDataEntryId: () => this._widget.data?.entry_id,
+      getDataUnitKey: () => this._widget.data?.unit_key,
+      getDataUnitName: () => this._widget.data?.name,
+      isBlocked: () => this._hasUnsavedDrafts() || this._copying || this._saving,
+      onUnitChanged: () => {
+        this._cancelTransientState(true);
+        this._widget.resetForConfig(true);
+      },
+    });
   }
-
-  private readonly _onSelectUnitEvent = (ev: Event): void => {
-    if (this._config.sync_selected_unit !== true || !(ev instanceof CustomEvent)) return;
-    const detail = ev.detail as Partial<DeviceConfigSelectUnitDetail> | null | undefined;
-    const nextUnitKey = cleanConfigString(detail?.unitKey);
-    if (!nextUnitKey) return;
-    const nextEntryId = cleanConfigString(detail?.entryId) ?? null;
-    const ownEntryId =
-      this._config.entry_id ?? this._syncedEntryId ?? this._widget.data?.entry_id ?? null;
-    if (nextEntryId !== null && ownEntryId !== null && nextEntryId !== ownEntryId) {
-      return;
-    }
-    if (detail) {
-      detail.handled = true;
-    }
-    const currentUnitKey =
-      this._syncedUnitKey ?? this._widget.data?.unit_key ?? this._config.unit ?? null;
-    const currentEntryId =
-      this._syncedEntryId ?? this._config.entry_id ?? this._widget.data?.entry_id ?? null;
-    if (
-      nextUnitKey === currentUnitKey &&
-      (nextEntryId === null || nextEntryId === currentEntryId)
-    ) {
-      return;
-    }
-
-    const isBlocked = this._hasUnsavedDrafts() || this._copying || this._saving;
-    if (isBlocked && detail?.force !== true) {
-      if (detail) {
-        detail.blockedByUnitName ??=
-          cleanConfigString(this._widget.data?.name) ??
-          cleanConfigString(currentUnitKey) ??
-          undefined;
-      }
-      ev.preventDefault();
-      return;
-    }
-    if (detail?.checkOnly === true) {
-      return;
-    }
-
-    this._cancelTransientState(true);
-    this._syncedUnitKey = nextUnitKey;
-    this._syncedEntryId = nextEntryId;
-    this._widget.resetForConfig(true);
-  };
 
   private _hasIncompleteRawEdit(): boolean {
     for (const raw of Object.values(this._editingRaw)) {
@@ -437,20 +395,6 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     return data?.found
       ? computeDirtyKeys(data, this._drafts, this._appliedValues()).length > 0
       : false;
-  }
-
-  private _syncSelectUnitListener(): void {
-    const win = this.ownerDocument?.defaultView ?? window;
-    const shouldAttach = this.isConnected && this._config.sync_selected_unit === true;
-    if (shouldAttach && !this._selectListenerAttached) {
-      win.addEventListener(DEVICE_CONFIG_SELECT_UNIT_EVENT, this._onSelectUnitEvent);
-      this._selectListenerAttached = true;
-      win.dispatchEvent(new CustomEvent(DEVICE_CONFIG_SIBLING_READY_EVENT));
-    } else if (!shouldAttach && this._selectListenerAttached) {
-      win.removeEventListener(DEVICE_CONFIG_SELECT_UNIT_EVENT, this._onSelectUnitEvent);
-      this._selectListenerAttached = false;
-      win.dispatchEvent(new CustomEvent(DEVICE_CONFIG_SIBLING_READY_EVENT));
-    }
   }
 
   protected override _onPayload(payload: UnitSettingsPayload): void {
@@ -635,13 +579,11 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
 
   override connectedCallback(): void {
     super.connectedCallback();
-    this._syncSelectUnitListener();
     this._pruneExpiredApplied();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    this._syncSelectUnitListener();
     this._cancelTransientState(false);
   }
 
@@ -685,32 +627,22 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       prevConfig.entry_id !== nextConfig.entry_id;
     const nextDefault = Boolean(nextConfig.default_expand_curves);
     if (targetChanged) {
-      this._syncedUnitKey = null;
-      this._syncedEntryId = null;
+      this._unitSync.clear();
       this._cancelTransientState(true);
       this._lastDefaultExpandCurves = nextDefault;
     } else if (!this._sectionsUserToggled || nextDefault !== this._lastDefaultExpandCurves) {
       this._expandedSections = this._defaultExpandedSections(nextDefault);
       this._lastDefaultExpandCurves = nextDefault;
     }
-    const wasAttached = this._selectListenerAttached;
-    this._syncSelectUnitListener();
-    if (
-      wasAttached &&
-      this._selectListenerAttached &&
-      prevConfig.entry_id !== nextConfig.entry_id
-    ) {
-      const win = this.ownerDocument?.defaultView ?? window;
-      win.dispatchEvent(new CustomEvent(DEVICE_CONFIG_SIBLING_READY_EVENT));
-    }
+    this._unitSync.sync({ notifyIfEntryChanged: prevConfig.entry_id !== nextConfig.entry_id });
   }
 
   protected override _wsParams(): Record<string, unknown> {
     const params = super._wsParams();
-    const entryId = this._syncedEntryId ?? this._config.entry_id;
+    const entryId = this._unitSync.entryId ?? this._config.entry_id;
     if (entryId) params.entry_id = entryId;
-    if (this._config.sync_selected_unit === true && this._syncedUnitKey) {
-      params.unit = this._syncedUnitKey;
+    if (this._config.sync_selected_unit === true && this._unitSync.unitKey) {
+      params.unit = this._unitSync.unitKey;
       return params;
     }
     if (this._config.unit) params.unit = this._config.unit;
@@ -1659,7 +1591,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
       : formatInteger(field.max_value, lang);
     const rangeText = `${fmtMin}–${fmtMax}${unitSep}${displayUnit}`;
     const inputCh = Math.min(_MAX_INPUT_CH, Math.max(2, displayValue.length)) + 0.8;
-    const footId = `${this._uid}-foot-${_safeDomId(field.key)}`;
+    const footId = `${this._uid}-foot-${safeDomId(field.key)}`;
     const describedBy = isInvalid ? `${footId} ${alertId}` : footId;
 
     return html`
@@ -1763,8 +1695,8 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const desc = descKey ? this._t(descKey) : "";
     const writable = isSwitchFieldWritable(data, field, applied);
     const isDisabled = !writable || this._saving;
-    const labelId = `${this._uid}-sw-lbl-${_safeDomId(field.key)}`;
-    const descId = `${this._uid}-sw-desc-${_safeDomId(field.key)}`;
+    const labelId = `${this._uid}-sw-lbl-${safeDomId(field.key)}`;
+    const descId = `${this._uid}-sw-desc-${safeDomId(field.key)}`;
 
     return html`
       <div class="us-switch-row" data-field-key=${field.key}>
@@ -1779,14 +1711,14 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
         <button
           type="button"
           role="switch"
-          class="us-switch-btn"
+          class="mv-switch"
           aria-checked=${val === true ? "true" : "false"}
           aria-labelledby=${labelId}
           aria-describedby=${desc ? descId : nothing}
           ?disabled=${isDisabled}
           @click=${() => this._onSwitchToggle(field)}
         >
-          <span class="us-switch-thumb" aria-hidden="true"></span>
+          <span class="mv-switch-thumb" aria-hidden="true"></span>
         </button>
       </div>
     `;
@@ -2170,7 +2102,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     const startVal = startField ? effectiveSettingValue(startField, this._drafts, applied) : null;
     const minVal = minField ? effectiveSettingValue(minField, this._drafts, applied) : null;
     const maxVal = maxField ? effectiveSettingValue(maxField, this._drafts, applied) : null;
-    const finiteLive = _finiteOrNull(liveValue);
+    const finiteLive = finiteNumber(liveValue);
     const geom = buildControlCurveGeometry(kind, startVal, minVal, maxVal, finiteLive);
     const curveActive =
       this._isEffectiveAvailable(data) && isCurveModeActive(kind, data.operation_mode);
@@ -2544,7 +2476,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
             return html`
               <button
                 type="button"
-                class="mv-chip us-copy-chip ${selected ? "is-selected" : ""}"
+                class="mv-chip us-copy-chip ${selected ? "is-active" : ""}"
                 data-copy-target=${target.key}
                 aria-pressed=${selected ? "true" : "false"}
                 ?disabled=${this._copying || !target.available}
@@ -2567,7 +2499,7 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
                     return html`
                       <button
                         type="button"
-                        class="mv-chip us-copy-chip ${selected ? "is-selected" : ""}"
+                        class="mv-chip us-copy-chip ${selected ? "is-active" : ""}"
                         data-copy-group=${opt.id}
                         aria-pressed=${selected ? "true" : "false"}
                         ?disabled=${this._copying}
@@ -2801,41 +2733,21 @@ export class MeltemUnitSettingsCard extends MeltemWidgetCard<
     hasDirty: boolean,
     canSave: boolean,
   ): TemplateResult | typeof nothing {
-    if (!this._actionError) return nothing;
-    return html`
-      <div class="mv-error-box">
-        <span class="mv-error-msg">
-          <ha-icon icon="mdi:alert-circle-outline" aria-hidden="true"></ha-icon>
-          <span>${this._actionError}</span>
-        </span>
-        <span class="us-error-actions">
-          ${
-            hasDirty
-              ? html`
-                  <button
-                    type="button"
-                    class="mv-retry-btn"
-                    aria-busy=${this._saving ? "true" : nothing}
-                    ?disabled=${this._saving || !canSave}
-                    @click=${() => void this._saveChanges()}
-                  >
-                    <ha-icon icon="mdi:refresh" aria-hidden="true"></ha-icon>
-                    <span>${this._common("retry")}</span>
-                  </button>
-                `
-              : nothing
+    return renderActionErrorBox({
+      message: this._actionError,
+      actionsClass: "us-error-actions",
+      retry: hasDirty
+        ? {
+            label: this._common("retry"),
+            onRetry: () => void this._saveChanges(),
+            disabled: this._saving || !canSave,
+            busy: this._saving,
           }
-          <button
-            type="button"
-            class="mv-retry-btn"
-            aria-label=${this._common("close")}
-            @click=${this._dismissActionError}
-          >
-            <ha-icon icon="mdi:close" aria-hidden="true"></ha-icon>
-          </button>
-        </span>
-      </div>
-    `;
+        : null,
+      dismissLabel: this._common("close"),
+      onDismiss: this._dismissActionError,
+      dismissIconOnly: true,
+    });
   }
 
   private _renderSaveBar(

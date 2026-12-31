@@ -19,6 +19,13 @@ export {
   resolveNextTabIndex,
 } from "../controllers/roving_tab.ts";
 export { type CardLocale, SUPPORTED_CARD_LOCALES } from "../generated/i18n/common.ts";
+export {
+  cleanEntityId,
+  finiteNumber,
+  isFiniteNumber,
+  safeDomId,
+} from "../shared/format.ts";
+export { CLIMATE_CHART_SELECT_UNIT_EVENT } from "../shared/ws_commands.ts";
 
 import type {
   HassEntities,
@@ -34,9 +41,6 @@ export type ChipTone = "neutral" | "ok" | "warn" | "error" | "info";
 
 /** Default airflow (m³/h) restored when returning from cross-ventilation to balanced mode. */
 export const DEFAULT_BALANCED_RETURN_AIRFLOW = 35;
-
-/** Window CustomEvent dispatched by HRV cards to focus the top climate chart on a specific unit. */
-export const CLIMATE_CHART_SELECT_UNIT_EVENT = "meltem-climate-chart-select-unit";
 
 const _SENSOR_CONTROL_MODES: ReadonlySet<string> = new Set([
   "humidity_control",
@@ -171,7 +175,13 @@ export function computeWriteStatusBadge(
   return null;
 }
 
-function _interpolateTemplate(
+/**
+ * Single-pass, prototype-safe `{param}` template interpolation.
+ *
+ * Unknown placeholders are left untouched; substituted values are never
+ * re-scanned for subsequent placeholder tokens.
+ */
+export function interpolateTemplate(
   template: string,
   params: Readonly<Record<string, string | number>>,
 ): string {
@@ -194,7 +204,7 @@ export function formatDehumTooltip(
     extract: formatDecimal(extractAbs, 1, lang),
   };
   if (customTemplate !== undefined) {
-    return _interpolateTemplate(customTemplate, params);
+    return interpolateTemplate(customTemplate, params);
   }
   return tCard(
     COMMON_UI_I18N,
@@ -441,7 +451,7 @@ export function tCard<K extends string>(
 ): string {
   const labels = catalog[normalizeCardLocale(lang)];
   const text = ownGet(labels, key) ?? "";
-  return params ? _interpolateTemplate(text, params) : text;
+  return params ? interpolateTemplate(text, params) : text;
 }
 
 export function resolveCardLabels<K extends string>(
