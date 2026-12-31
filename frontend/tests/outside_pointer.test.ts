@@ -5,9 +5,14 @@ import { clampPopoutToBounds } from "../src/cards/popout_position.ts";
 import { OutsidePointerController } from "../src/controllers/outside_pointer.ts";
 
 class StubHost {
-  public isConnected = true;
-  public readonly ownerDocument = document;
+  public isConnected: boolean | undefined;
+  public ownerDocument: Document | null | undefined;
   private readonly _controllers: ReactiveController[] = [];
+
+  constructor(opts?: { isConnected?: boolean | undefined; ownerDocument?: Document | null }) {
+    this.isConnected = opts && "isConnected" in opts ? opts.isConnected : true;
+    this.ownerDocument = opts && "ownerDocument" in opts ? opts.ownerDocument : document;
+  }
 
   addController(controller: ReactiveController): void {
     this._controllers.push(controller);
@@ -48,6 +53,11 @@ describe("OutsidePointerController", () => {
     expect(ctrl.active).toBe(true);
     expect(addSpy).toHaveBeenCalledWith("pointerdown", expect.any(Function));
 
+    // Re-syncing while already attached to the same document is a no-op for listener registration.
+    const countBefore = addSpy.mock.calls.length;
+    ctrl.sync(true, onOutside, (path) => path.includes(insideEl));
+    expect(addSpy.mock.calls.length).toBe(countBefore);
+
     // Events whose composedPath includes the anchor are ignored.
     const insideEv = new Event("pointerdown", { bubbles: true, composed: true });
     Object.defineProperty(insideEv, "composedPath", { value: () => [insideEl, document.body] });
@@ -83,6 +93,82 @@ describe("OutsidePointerController", () => {
 
     addSpy.mockRestore();
     removeSpy.mockRestore();
+  });
+
+  it("handles omitted isConnected, sync(false), missing composedPath, fallback document, and document switching", () => {
+    // Host without boolean isConnected defaults to connected=true and falls back to global document.
+    const host = new StubHost({ isConnected: undefined, ownerDocument: null });
+    const ctrl = new OutsidePointerController(host);
+    const onOutside = vi.fn();
+
+    ctrl.sync(true, onOutside);
+    expect(ctrl.active).toBe(true);
+
+    // sync(false) stops and detaches cleanly.
+    ctrl.sync(false);
+    expect(ctrl.active).toBe(false);
+
+    // sync(true, undefined) also stops cleanly.
+    (ctrl.sync as (enabled: boolean, cb?: (ev: PointerEvent) => void) => void)(true, undefined);
+    expect(ctrl.active).toBe(false);
+
+    // Custom mock documents to test document switching, missing composedPath, and stale callback after stop().
+    const captured: {
+      a: ((ev: PointerEvent) => void) | null;
+      b: ((ev: PointerEvent) => void) | null;
+    } = { a: null, b: null };
+    const docA = {
+      addEventListener: vi.fn((_type: string, cb: (ev: PointerEvent) => void) => {
+        captured.a = cb;
+      }),
+      removeEventListener: vi.fn(),
+    } as unknown as Document;
+
+    const docB = {
+      addEventListener: vi.fn((_type: string, cb: (ev: PointerEvent) => void) => {
+        captured.b = cb;
+      }),
+      removeEventListener: vi.fn(),
+    } as unknown as Document;
+
+    host.ownerDocument = docA;
+    const isInside = vi.fn((path: readonly EventTarget[]) => path.length > 0);
+    ctrl.sync(true, onOutside, isInside);
+    expect(docA.addEventListener).toHaveBeenCalledTimes(1);
+    expect(captured.a).not.toBeNull();
+
+    // Event without composedPath passes an empty path array.
+    captured.a?.({} as PointerEvent);
+    expect(isInside).toHaveBeenCalledWith([], {});
+    expect(onOutside).toHaveBeenCalledTimes(1);
+
+    // Switching ownerDocument detaches from docA and attaches to docB.
+    host.ownerDocument = docB;
+    ctrl.sync(true, onOutside);
+    expect(docA.removeEventListener).toHaveBeenCalledTimes(1);
+    expect(docB.addEventListener).toHaveBeenCalledTimes(1);
+
+    // Calling a previously captured listener after stop() is a no-op.
+    ctrl.stop();
+    expect(docB.removeEventListener).toHaveBeenCalledTimes(1);
+    captured.b?.({} as PointerEvent);
+    expect(onOutside).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays inactive when neither ownerDocument nor global document exists", () => {
+    const host = new StubHost({ isConnected: false, ownerDocument: null });
+    const ctrl = new OutsidePointerController(host);
+    const onOutside = vi.fn();
+
+    expect(ctrl.active).toBe(false);
+    vi.stubGlobal("document", undefined);
+    try {
+      host.connect();
+      ctrl.sync(true, onOutside);
+      expect(ctrl.active).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

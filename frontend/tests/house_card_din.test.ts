@@ -645,4 +645,60 @@ describe("<meltem-house-control-card> DIN 1946-6 ventilation concept", () => {
     expect(window.localStorage.getItem("meltem_disclosure_v1:house:din")).toBe("0");
     expect(queryEl(card2, "#mv-house-din-confirm-bar")).toBeNull();
   });
+
+  it("reconciles open DIN stage confirmations on live payload updates and closes on outside pointerdown", async () => {
+    const baseConcept = makeVentilationConcept();
+    const { hass, push } = makeSubHass(makeHousePayload({ ventilation_concept: baseConcept }));
+    const card = mountHouse({ show_header: true }, hass);
+    await vi.waitFor(() => {
+      expect(queryEl(card, "details.hc-din-disclosure")).not.toBeNull();
+    });
+
+    const details = requireEl<HTMLDetailsElement>(card, "details.hc-din-disclosure");
+    details.open = true;
+    details.dispatchEvent(new Event("toggle"));
+    await card.updateComplete;
+
+    // 1) Each of the 4 stages (fl, rl, nl, il) reconciles to stay open when threshold remains positive.
+    for (const stage of ["fl", "rl", "nl", "il"] as const) {
+      requireButton(card, `.hc-din-stage[data-stage="${stage}"]`).click();
+      await card.updateComplete;
+      expect(queryEl(card, "#mv-house-din-confirm-bar")).not.toBeNull();
+
+      push(makeHousePayload({ ventilation_concept: { ...baseConcept } }));
+      await card.updateComplete;
+      expect(queryEl(card, "#mv-house-din-confirm-bar")).not.toBeNull();
+    }
+
+    // 2) Inside pointerdown keeps DIN stage confirm open; outside pointerdown closes it.
+    const bar = requireEl<HTMLElement>(card, "#mv-house-din-confirm-bar");
+    bar.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(queryEl(card, "#mv-house-din-confirm-bar")).not.toBeNull();
+
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(queryEl(card, "#mv-house-din-confirm-bar")).toBeNull();
+
+    // 3) Reconcile closes open DIN confirm when threshold drops to 0 or ventilation_concept disappears.
+    requireButton(card, '.hc-din-stage[data-stage="fl"]').click();
+    await card.updateComplete;
+    expect(queryEl(card, "#mv-house-din-confirm-bar")).not.toBeNull();
+    push(
+      makeHousePayload({
+        ventilation_concept: { ...baseConcept, moisture_protection_m3h: 0 },
+      }),
+    );
+    await card.updateComplete;
+    expect(queryEl(card, "#mv-house-din-confirm-bar")).toBeNull();
+
+    push(makeHousePayload({ ventilation_concept: baseConcept }));
+    await card.updateComplete;
+    requireButton(card, '.hc-din-stage[data-stage="nl"]').click();
+    await card.updateComplete;
+    expect(queryEl(card, "#mv-house-din-confirm-bar")).not.toBeNull();
+    push(makeHousePayload({ ventilation_concept: null }));
+    await card.updateComplete;
+    expect(queryEl(card, "#mv-house-din-confirm-bar")).toBeNull();
+  });
 });

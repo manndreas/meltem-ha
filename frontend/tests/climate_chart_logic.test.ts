@@ -1665,4 +1665,228 @@ describe("climate chart pure logic", () => {
       statisticsUnitsForMetric("airflow", airflowOnlyHouse, mixedUnitStates, "rh", "rooms"),
     ).toEqual({ volume_flow_rate: "ft³/min" });
   });
+
+  it("covers combineUnitAirflowSeries, parseBinaryOnIntervals, deriveCrossVentIntervals, and multi-room airflow/exhaust edge branches", () => {
+    const t0 = TEST_NOW_MS - 3_600_000;
+    const t1 = t0 + 600_000;
+    const t2 = t0 + 1_200_000;
+    const t3 = t0 + 1_800_000;
+
+    // 1) combineUnitAirflowSeries edge cases: empty, single-sided, gaps, envelopes, linear past-end.
+    expect(combineUnitAirflowSeries(undefined, undefined)).toEqual([]);
+    expect(combineUnitAirflowSeries([], [])).toEqual([]);
+    expect(combineUnitAirflowSeries([{ t: t0, v: 20 }], [])).toEqual([{ t: t0, v: 20 }]);
+    expect(combineUnitAirflowSeries([], [{ t: t0, v: 30 }])).toEqual([{ t: t0, v: 30 }]);
+
+    // Envelopes: sup-only before ext starts, both present, ext-only after sup ends in linear mode, and gapBefore/gapAfter.
+    const combined = combineUnitAirflowSeries(
+      [
+        { t: t0, v: 20, min: 15, max: 25, gapAfter: true },
+        { t: t2, v: 40, min: 35, max: 45, gapBefore: true, gapAfter: true },
+      ],
+      [
+        { t: t1, v: 30, min: 25, max: 35, gapAfter: true },
+        { t: t2, v: 50, min: 45, max: 55, gapBefore: true },
+        { t: t3, v: 10, min: 8, max: 12, gapAfter: true },
+      ],
+      "linear",
+    );
+    expect(combined.find((p) => p.t === t0)).toMatchObject({ v: 20, min: 15, max: 25 });
+    expect(combined.find((p) => p.t === t1)).toMatchObject({ v: 30, min: 25, max: 35 });
+    expect(combined.find((p) => p.t === t2)).toMatchObject({
+      v: 50,
+      min: 45,
+      max: 55,
+      gapBefore: true,
+    });
+    expect(combined.find((p) => p.t === t3)).toMatchObject({
+      v: 10,
+      min: 8,
+      max: 12,
+      gapAfter: true,
+    });
+
+    // Mid-gap where both series have gapAfter before resuming -> sets gapBefore on next combined point.
+    const gapped = combineUnitAirflowSeries(
+      [
+        { t: t0, v: 20, gapAfter: true },
+        { t: t2, v: 30, gapBefore: true, gapAfter: true },
+      ],
+      [
+        { t: t0, v: 25, gapAfter: true },
+        { t: t2, v: 35, gapBefore: true, gapAfter: true },
+      ],
+      "step-after",
+    );
+    expect(gapped[1]?.gapBefore).toBe(true);
+    expect(gapped[1]?.gapAfter).toBe(true);
+
+    // 2) parseBinaryOnIntervals: invalid args, non-array, non-object, fallback timestamp/state fields, clamped tail.
+    expect(parseBinaryOnIntervals(null, "switch.x", t0, t3)).toEqual([]);
+    expect(parseBinaryOnIntervals({ "switch.x": [] }, "switch.x", t3, t0)).toEqual([]);
+    expect(parseBinaryOnIntervals({ "switch.x": "bad" }, "switch.x", t0, t3)).toEqual([]);
+    const parsedIntervals = parseBinaryOnIntervals(
+      {
+        "switch.x": [
+          null,
+          { s: "on" },
+          { lc: (t0 - 10_000) / 1000, state: "ON" },
+          { last_updated: new Date(t1).toISOString(), state: "off" },
+          { last_changed: new Date(t2).toISOString(), s: "on" },
+        ],
+      },
+      "switch.x",
+      t0,
+      t3,
+    );
+    expect(parsedIntervals).toEqual([
+      { startMs: t0, endMs: t1 },
+      { startMs: t2, endMs: t3 },
+    ]);
+
+    // 3) deriveCrossVentIntervals: empty/invalid windows, supply-only, extract-only, and gap skipping.
+    expect(deriveCrossVentIntervals(undefined, [], t0, t3)).toEqual([]);
+    expect(deriveCrossVentIntervals([{ t: t0, v: 30 }], [{ t: t0, v: 0 }], t3, t0)).toEqual([]);
+    const cvIntervals = deriveCrossVentIntervals(
+      [
+        { t: t0, v: 40 },
+        { t: t1, v: 0 },
+        { t: t2, v: 0, gapAfter: true },
+      ],
+      [
+        { t: t0, v: 0 },
+        { t: t1, v: 40 },
+        { t: t2, v: 30, gapAfter: true },
+      ],
+      t0,
+      t3,
+    );
+    expect(cvIntervals).toEqual([{ kind: "cross_vent", startMs: t0, endMs: t2 }]);
+
+    // 4) House airflow rooms view: extract-only unit, sup-only/ext-only/null live fallbacks, >8 units palette wrap, and resolveSeriesLiveValue partial availability.
+    const manyFlowUnits = Array.from({ length: 10 }, (_, idx) =>
+      makeClimateCompareUnit({
+        key: `f${idx}`,
+        name: `Room ${idx}`,
+        available: idx !== 3,
+        entities:
+          idx === 0
+            ? { supply_air_flow: "sensor.f0_sup" }
+            : idx === 1
+              ? { extract_air_flow: "sensor.f1_ext" }
+              : {
+                  supply_air_flow: `sensor.f${idx}_sup`,
+                  extract_air_flow: `sensor.f${idx}_ext`,
+                },
+        live:
+          idx === 0
+            ? { supply_air_flow: 30 }
+            : idx === 1
+              ? { extract_air_flow: 25 }
+              : idx === 2
+                ? {}
+                : { supply_air_flow: 20, extract_air_flow: 35 },
+      }),
+    );
+    const manyFlowMeta = makeHouseClimateHistoryMeta({ compare_units: manyFlowUnits });
+    const manyFlowSeries = seriesForMetric("airflow", manyFlowMeta, "rh", "summary", "rooms");
+    expect(manyFlowSeries).toHaveLength(10);
+    expect(manyFlowSeries[0].liveFallback).toBe(30);
+    expect(manyFlowSeries[1].liveFallback).toBe(25);
+    expect(manyFlowSeries[2].liveFallback).toBeNull();
+    expect(manyFlowSeries[3].liveFallback).toBe(35);
+    // Palette wraps past 8 items and alternates dash styles.
+    expect(manyFlowSeries[8].dash).toBeDefined();
+    expect(manyFlowSeries[9].dash).toBeDefined();
+
+    // resolveSeriesLiveValue on a unit with both supply & extract when only supply, only extract, or neither is available.
+    const dualDesc = manyFlowSeries[3];
+    expect(
+      resolveSeriesLiveValue(
+        dualDesc,
+        {
+          "sensor.f3_sup": { state: "42" },
+          "sensor.f3_ext": { state: "unavailable" },
+        },
+        manyFlowMeta,
+        "airflow",
+      ),
+    ).toEqual({ value: 42, unavailable: false });
+    expect(
+      resolveSeriesLiveValue(
+        dualDesc,
+        {
+          "sensor.f3_sup": { state: "unavailable" },
+          "sensor.f3_ext": { state: "28" },
+        },
+        manyFlowMeta,
+        "airflow",
+      ),
+    ).toEqual({ value: 28, unavailable: false });
+    expect(
+      resolveSeriesLiveValue(
+        dualDesc,
+        {
+          "sensor.f3_sup": { state: "unavailable" },
+          "sensor.f3_ext": { state: "unavailable" },
+        },
+        manyFlowMeta,
+        "airflow",
+      ),
+    ).toEqual({ value: null, unavailable: true });
+
+    // 5) Exhaust-only house temperature rooms mode (1 unit and >8 units) + defaultHiddenSeries.
+    const singleExhaustMeta = makeHouseClimateHistoryMeta({
+      entities: { outdoor_air_temperature: "sensor.ext_out" },
+      live: { outdoor_air_temperature: 8 },
+      compare_units: [
+        makeClimateCompareUnit({
+          key: "ex0",
+          name: "Solo Exhaust",
+          entities: { exhaust_temperature: "sensor.ex0" },
+          live: { exhaust_temperature: 20 },
+        }),
+      ],
+    });
+    expect(defaultHiddenSeries("temp", singleExhaustMeta, "rooms")).toEqual([
+      HOUSE_OUTDOOR_TEMP_KEY,
+    ]);
+    expect(defaultHiddenSeries("temp", null, "rooms")).toEqual([]);
+    const singleExhSeries = seriesForMetric("temp", singleExhaustMeta, "rh", "rooms");
+    expect(singleExhSeries.map((s) => s.key)).toEqual(["room_ex0", HOUSE_OUTDOOR_TEMP_KEY]);
+    expect(singleExhSeries[0].dash).toBeUndefined();
+
+    const manyExhaustMeta = makeHouseClimateHistoryMeta({
+      entities: {},
+      live: {},
+      compare_units: Array.from({ length: 10 }, (_, idx) =>
+        makeClimateCompareUnit({
+          key: `ex${idx}`,
+          name: `Exhaust ${idx}`,
+          entities: { exhaust_temperature: `sensor.ex${idx}` },
+          live: { exhaust_temperature: 19 + idx * 0.2 },
+        }),
+      ),
+    });
+    const manyExhRooms = seriesForMetric("temp", manyExhaustMeta, "rh", "rooms");
+    expect(manyExhRooms).toHaveLength(10);
+    expect(manyExhRooms[8].dash).toBeDefined();
+    expect(manyExhRooms[9].dash).toBeDefined();
+
+    // Multi-room CO2 with >8 rooms also wraps palette dash styles.
+    const manyCo2Meta = makeHouseClimateHistoryMeta({
+      compare_units: Array.from({ length: 10 }, (_, idx) =>
+        makeClimateCompareUnit({
+          key: `c${idx}`,
+          name: `CO2 ${idx}`,
+          entities: { co2_extract_air: `sensor.c${idx}` },
+          live: { co2_extract_air: 600 + idx * 10 },
+        }),
+      ),
+    });
+    const manyCo2Series = seriesForMetric("co2", manyCo2Meta);
+    expect(manyCo2Series).toHaveLength(10);
+    expect(manyCo2Series[8].dash).toBeDefined();
+    expect(manyCo2Series[9].dash).toBeDefined();
+  });
 });

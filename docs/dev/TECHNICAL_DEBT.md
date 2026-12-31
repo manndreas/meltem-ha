@@ -42,10 +42,10 @@ review debt (`TD-xx`) as well as verified UI/UX defects (`UX-xx`).
 1. **HA Core compatibility & remaining `M-WRG-S` / sensor-unit verification (`S`–`M`):**
    Cloud-free local app parity (`40911`/`40949` 33-tag allowlist + read-only
    `Tag 33`, local app programs, `490xx`/`41126` weekly schedule CRUD,
-   `System` → `device-config` subview, offline RF pairing/unbinding, EU-DST
+   the split-pane `Settings` workspace, offline RF pairing/unbinding, EU-DST
    sync, soft-reboot, and streamlined default entities) has shipped and passed
    live `M-WRG-II` acceptance
-   ([ADR-6](ADRS.md#adr-6-three-tab-dashboard-architecture-and-system-device-config-subview),
+   ([ADR-6](ADRS.md#adr-6-four-tab-dashboard-architecture-and-split-pane-settings-workspace),
    [ADR-10](ADRS.md#adr-10-strict-persistent-device-settings-tag-allowlist-separate-config-store-and-two-tier-paced-sync),
    [ADR-11](ADRS.md#adr-11-local-on-device-weekly-schedule-crud-41126-sticky-latch-handling-and-canonical-native-unit-settings-save),
    [ADR-12](ADRS.md#adr-12-local-100-offline-commissioning-slave-1-transport-guardrails-eu-dst-winter-offset-sync-and-shadow-dom-native-dialogs),

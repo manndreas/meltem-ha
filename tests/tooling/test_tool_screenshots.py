@@ -1024,7 +1024,7 @@ class TestCaptureScreenshots:
             "cross-vent",
             "climate",
             "maintenance",
-            "device-config",
+            "settings",
         ]
         assert default_views[0].required_tags == (
             "meltem-house-control-card",
@@ -1049,30 +1049,22 @@ class TestCaptureScreenshots:
             "meltem-filter-maintenance-card",
             "meltem-system-health-card",
         )
-        assert default_views[5].rel_url == "/meltem-ventilation/device-config"
-        assert default_views[5].required_tags == (
-            "meltem-device-config-hub-card",
-            "meltem-unit-settings-card",
-            "meltem-schedule-card",
-        )
+        assert default_views[5].rel_url == "/meltem-ventilation/settings"
+        assert default_views[5].required_tags == ("meltem-integration-settings-card",)
 
         # Single-unit minimal preset skips room, cross-vent, and climate cleanly,
-        # while still mounting unit-settings + schedule on overview and device-config subview.
+        # while still mounting unit-settings + schedule on overview and the settings workspace.
         minimal_views = capture_screenshots._responsive_views_for_preset(
             fixtures.get_fixture_preset("minimal"), meta
         )
-        assert [v.slug for v in minimal_views] == ["overview", "maintenance", "device-config"]
+        assert [v.slug for v in minimal_views] == ["overview", "maintenance", "settings"]
         assert minimal_views[0].required_tags == (
             "meltem-room-card",
             "meltem-climate-chart-card",
             "meltem-unit-settings-card",
             "meltem-schedule-card",
         )
-        assert minimal_views[2].required_tags == (
-            "meltem-device-config-hub-card",
-            "meltem-unit-settings-card",
-            "meltem-schedule-card",
-        )
+        assert minimal_views[2].required_tags == ("meltem-integration-settings-card",)
 
         # Full preset requires climate matrix card alongside chart and HRV cards on climate view.
         full_preset = fixtures.get_fixture_preset("full")
@@ -1083,7 +1075,7 @@ class TestCaptureScreenshots:
             "cross-vent",
             "climate",
             "maintenance",
-            "device-config",
+            "settings",
         ]
         assert full_views[3].required_tags == (
             "meltem-climate-chart-card",
@@ -1114,7 +1106,7 @@ class TestCaptureScreenshots:
             "meltem-schedule-card",
         )
         assert all_plain_views[3].required_tags == ("meltem-climate-chart-card",)
-        assert all_plain_views[5].slug == "device-config"
+        assert all_plain_views[5].slug == "settings"
 
         # Multi-unit history curves on full preset include VOC, supply CO2, thermal power, and 5-unit totals.
         full_curves = seeding.build_fixture_history_curves(full_preset, meta, 49)
@@ -1367,9 +1359,9 @@ class TestCaptureScreenshots:
         from tools._screenshots import fixtures
         from tools.mock_gateway import RtuTcpMockGateway
 
-        assert "dashboard-device-config" in capture_screenshots.ALL_SHOT_NAMES
-        assert capture_screenshots._resolve_selected_shots(["dashboard-device-config"]) == {
-            "dashboard-device-config"
+        assert "dashboard-settings" in capture_screenshots.ALL_SHOT_NAMES
+        assert capture_screenshots._resolve_selected_shots(["dashboard-settings"]) == {
+            "dashboard-settings"
         }
         assert capture_screenshots.apply_fixture_device_config is (
             fixtures.apply_fixture_device_config
@@ -1497,36 +1489,35 @@ class TestCaptureScreenshots:
                 timeout_s=0.05,
             )
 
-    async def test_prepare_device_config_view_expands_collapsed_sections_idempotently(self) -> None:
+    async def test_prepare_settings_view_expands_first_room_idempotently(self) -> None:
         from unittest.mock import MagicMock
 
-        class _FakeToggle:
-            def __init__(self, *, present: bool, expanded: str | None) -> None:
+        class _FakeNode:
+            def __init__(self, *, present: bool, visible: bool, expanded: str | None) -> None:
                 self._present = present
+                self._visible = visible
                 self._expanded = expanded
                 self.click = AsyncMock()
+                self.wait_for = AsyncMock()
 
             async def count(self) -> int:
                 return 1 if self._present else 0
 
+            async def is_visible(self) -> bool:
+                return self._visible
+
             async def get_attribute(self, _name: str) -> str | None:
                 return self._expanded
 
-        toggles = {
-            "meltem-unit-settings-card button.us-disclosure-btn[data-section='keypad']": _FakeToggle(
-                present=True, expanded="false"
-            ),
-            "meltem-unit-settings-card button.us-disclosure-btn[data-section='sensors']": _FakeToggle(
-                present=True, expanded="true"
-            ),
-            "meltem-unit-settings-card button.us-disclosure-btn[data-section='missing']": _FakeToggle(
-                present=False, expanded=None
-            ),
-        }
+        room_btn = _FakeNode(present=True, visible=True, expanded="false")
+        section_node = _FakeNode(present=True, visible=True, expanded=None)
 
         def _locator(selector: str) -> MagicMock:
             loc = MagicMock()
-            loc.first = toggles[selector]
+            if ".ig-ws-room-btn" in selector:
+                loc.first = room_btn
+            else:
+                loc.first = section_node
             return loc
 
         fake_page = MagicMock()
@@ -1534,25 +1525,17 @@ class TestCaptureScreenshots:
         blur_mock = AsyncMock()
 
         with patch.object(capture_screenshots, "_blur_and_reset_pointer", blur_mock):
-            await capture_screenshots._prepare_device_config_view(
-                fake_page, expand_sections=("keypad", "sensors", "missing")
-            )
-            toggles[
-                "meltem-unit-settings-card button.us-disclosure-btn[data-section='keypad']"
-            ].click.assert_awaited_once()
-            toggles[
-                "meltem-unit-settings-card button.us-disclosure-btn[data-section='sensors']"
-            ].click.assert_not_awaited()
-            toggles[
-                "meltem-unit-settings-card button.us-disclosure-btn[data-section='missing']"
-            ].click.assert_not_awaited()
+            await capture_screenshots._prepare_settings_view(fake_page)
+            room_btn.click.assert_awaited_once()
+            section_node.wait_for.assert_awaited_once_with(state="visible", timeout=15000)
             blur_mock.assert_awaited_once_with(fake_page)
 
-            # No toggle clicked when all requested sections are already expanded or absent.
+            # Idempotent when first room is already expanded.
+            room_btn._expanded = "true"
+            room_btn.click.reset_mock()
             blur_mock.reset_mock()
-            await capture_screenshots._prepare_device_config_view(
-                fake_page, expand_sections=("sensors", "missing")
-            )
+            await capture_screenshots._prepare_settings_view(fake_page)
+            room_btn.click.assert_not_awaited()
             blur_mock.assert_not_awaited()
 
     async def test_demo_client_ws_command_reconnects_after_idle_transport_reset(self) -> None:

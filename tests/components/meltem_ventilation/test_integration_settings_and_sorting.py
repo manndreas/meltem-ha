@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 import voluptuous as vol
@@ -26,14 +26,12 @@ from custom_components.meltem_ventilation.filter_maintenance import (
     CONF_FILTER_CHECK_MODE,
     CONF_FILTER_HEATING_SEASON_HINT,
 )
-from custom_components.meltem_ventilation.frontend import (
-    build_integration_settings_response,
-    register_ws_commands,
-)
+from custom_components.meltem_ventilation.frontend import build_integration_settings_response
 from custom_components.meltem_ventilation.frontend.const import (
     WS_TYPE_INTEGRATION_SETTINGS,
     WS_TYPE_SET_INTEGRATION_SETTINGS,
 )
+from custom_components.meltem_ventilation.frontend.ws_api import register_ws_commands
 from custom_components.meltem_ventilation.identifiers import room_identifier
 from custom_components.meltem_ventilation.integration_settings import (
     apply_integration_settings_patch,
@@ -114,7 +112,9 @@ class TestRoomSorting:
                 room_identifier(room_key), entry.entry_id
             )
             assert device is not None
-            return dev_reg.async_update_device(device.id, area_id=area_id)
+            updated = dev_reg.async_update_device(device.id, area_id=area_id)
+            assert updated is not None
+            return updated
 
         dev_basement = _assign("slave_5", area_cellar.id)
         dev_living = _assign("slave_2", area_ground.id)
@@ -366,7 +366,6 @@ class TestIntegrationSettingsWidgetAndWs:
     ) -> None:
         register_ws_commands(hass)
         entry, coord = attach_loaded_entry(hass, rooms=_sample_rooms(), states={})
-        coord.update_request_rate = MagicMock(wraps=coord.update_request_rate)
 
         handler, schema = hass.data["websocket_api"][WS_TYPE_SET_INTEGRATION_SETTINGS]
 
@@ -395,54 +394,57 @@ class TestIntegrationSettingsWidgetAndWs:
                 ),
             )
 
-        # Valid admin update persists options and applies request rate live.
-        admin_conn = FakeWsConnection(is_admin=True)
-        handler(
-            hass,
-            admin_conn,
-            schema(
-                {
-                    "id": 3,
-                    "type": WS_TYPE_SET_INTEGRATION_SETTINGS,
-                    "language": "de",
-                    "settings": {
-                        CONF_ROOM_SORT_MODE: "slave",
-                        CONF_MAX_REQUESTS_PER_SECOND: 2.0,
-                        CONF_LIVING_AREA_M2: 110.0,
-                    },
-                }
-            ),
-        )
-        await hass.async_block_till_done()
-        assert admin_conn.errors == []
-        result = admin_conn.results[0][1]
-        assert result["changed"] is True
-        assert result["dashboard_reload_recommended"] is True
-        assert result["settings"]["room_sort_mode"] == "slave"
-        assert result["settings"]["max_requests_per_second"] == 2.0
-        assert entry.options[CONF_ROOM_SORT_MODE] == "slave"
-        coord.update_request_rate.assert_called_once_with(2.0)
+        with patch.object(
+            coord, "update_request_rate", wraps=coord.update_request_rate
+        ) as rate_mock:
+            # Valid admin update persists options and applies request rate live.
+            admin_conn = FakeWsConnection(is_admin=True)
+            handler(
+                hass,
+                admin_conn,
+                schema(
+                    {
+                        "id": 3,
+                        "type": WS_TYPE_SET_INTEGRATION_SETTINGS,
+                        "language": "de",
+                        "settings": {
+                            CONF_ROOM_SORT_MODE: "slave",
+                            CONF_MAX_REQUESTS_PER_SECOND: 2.0,
+                            CONF_LIVING_AREA_M2: 110.0,
+                        },
+                    }
+                ),
+            )
+            await hass.async_block_till_done()
+            assert admin_conn.errors == []
+            result = admin_conn.results[0][1]
+            assert result["changed"] is True
+            assert result["dashboard_reload_recommended"] is True
+            assert result["settings"]["room_sort_mode"] == "slave"
+            assert result["settings"]["max_requests_per_second"] == 2.0
+            assert entry.options[CONF_ROOM_SORT_MODE] == "slave"
+            rate_mock.assert_called_once_with(2.0)
 
-        # Second identical call is a no-op (changed=False, no second update_request_rate call).
-        noop_conn = FakeWsConnection(is_admin=True)
-        handler(
-            hass,
-            noop_conn,
-            schema(
-                {
-                    "id": 4,
-                    "type": WS_TYPE_SET_INTEGRATION_SETTINGS,
-                    "settings": {
-                        CONF_ROOM_SORT_MODE: "slave",
-                        CONF_MAX_REQUESTS_PER_SECOND: 2.0,
-                    },
-                }
-            ),
-        )
-        await hass.async_block_till_done()
-        assert noop_conn.errors == []
-        assert noop_conn.results[0][1]["changed"] is False
-        assert coord.update_request_rate.call_count == 1
+            # Second identical call is a no-op (changed=False, no second update_request_rate call).
+            noop_conn = FakeWsConnection(is_admin=True)
+            handler(
+                hass,
+                noop_conn,
+                schema(
+                    {
+                        "id": 4,
+                        "type": WS_TYPE_SET_INTEGRATION_SETTINGS,
+                        "settings": {
+                            CONF_ROOM_SORT_MODE: "slave",
+                            CONF_MAX_REQUESTS_PER_SECOND: 2.0,
+                        },
+                    }
+                ),
+            )
+            await hass.async_block_till_done()
+            assert noop_conn.errors == []
+            assert noop_conn.results[0][1]["changed"] is False
+            assert rate_mock.call_count == 1
 
         # Validation error maps cleanly to invalid_input WS error.
         bad_conn = FakeWsConnection(is_admin=True)

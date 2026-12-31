@@ -1286,4 +1286,119 @@ describe("MeltemScheduleCard rendering, permissions & interactions", () => {
     expect(el.shadowRoot?.querySelector("form.sc-form-panel")).toBeNull();
     removeSpy.mockRestore();
   });
+
+  it("handles inside/outside pointerdown across all popouts, toggles Add/Edit triggers closed, and ignores Escape while busy", async () => {
+    const saveGate = createDeferred<unknown>();
+    const { hass } = makeSubHass(makeUnitSchedulePayload(), {
+      callWS: async (msg) => {
+        if (msg.type === WS_COMMANDS.saveSchedulePoint) {
+          await saveGate.promise;
+          return { ok: true };
+        }
+        return { ok: true };
+      },
+    });
+    const el = mountScheduleCard({ unit: "slave_2", language: "en" }, hass);
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.querySelector(".sc-add-btn")).not.toBeNull();
+    });
+    const root = el.shadowRoot!;
+
+    // 1) Copy popout: inside pointerdown keeps open; outside closes.
+    root.querySelector<HTMLButtonElement>(".sc-copy-btn")!.click();
+    await el.updateComplete;
+    root
+      .querySelector<HTMLElement>(".sc-copy-panel")!
+      .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await el.updateComplete;
+    expect(root.querySelector(".sc-copy-panel")).not.toBeNull();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await el.updateComplete;
+    expect(root.querySelector(".sc-copy-panel")).toBeNull();
+
+    // 2) Clear-all confirm popout: inside pointerdown keeps open; outside closes.
+    root.querySelector<HTMLButtonElement>(".sc-clear-btn")!.click();
+    await el.updateComplete;
+    root
+      .querySelector<HTMLElement>(".mv-confirm-bar")!
+      .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await el.updateComplete;
+    expect(root.querySelector(".mv-confirm-bar")).not.toBeNull();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await el.updateComplete;
+    expect(root.querySelector(".mv-confirm-bar")).toBeNull();
+
+    // 3) Toolbar Add form: second click toggles closed; inside pointerdown keeps open; outside closes.
+    const addBtn = root.querySelector<HTMLButtonElement>(".sc-add-btn")!;
+    addBtn.click();
+    await el.updateComplete;
+    expect(root.querySelector("form.sc-form-panel")).not.toBeNull();
+    addBtn.click();
+    await el.updateComplete;
+    expect(root.querySelector("form.sc-form-panel")).toBeNull();
+
+    addBtn.click();
+    await el.updateComplete;
+    root
+      .querySelector<HTMLElement>("form.sc-form-panel")!
+      .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await el.updateComplete;
+    expect(root.querySelector("form.sc-form-panel")).not.toBeNull();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await el.updateComplete;
+    expect(root.querySelector("form.sc-form-panel")).toBeNull();
+
+    // 4) Day Add form: inside pointerdown keeps open; outside closes.
+    root.querySelector<HTMLButtonElement>(".sc-day-add-btn")!.click();
+    await el.updateComplete;
+    root
+      .querySelector<HTMLElement>("form.sc-form-panel")!
+      .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await el.updateComplete;
+    expect(root.querySelector("form.sc-form-panel")).not.toBeNull();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await el.updateComplete;
+    expect(root.querySelector("form.sc-form-panel")).toBeNull();
+
+    // 5) Row Edit form: second click toggles closed; inside pointerdown keeps open; outside closes.
+    const rowEditBtn = root.querySelector<HTMLButtonElement>(".sc-point-edit")!;
+    rowEditBtn.click();
+    await el.updateComplete;
+    expect(root.querySelector("form.sc-form-panel")).not.toBeNull();
+    rowEditBtn.click();
+    await el.updateComplete;
+    expect(root.querySelector("form.sc-form-panel")).toBeNull();
+
+    rowEditBtn.click();
+    await el.updateComplete;
+    root
+      .querySelector<HTMLElement>("form.sc-form-panel")!
+      .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await el.updateComplete;
+    expect(root.querySelector("form.sc-form-panel")).not.toBeNull();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await el.updateComplete;
+    expect(root.querySelector("form.sc-form-panel")).toBeNull();
+
+    // 6) While saving (busy), Escape does not close the open form.
+    addBtn.click();
+    await el.updateComplete;
+    const timeInput = root.querySelector<HTMLInputElement>("input.sc-time-input")!;
+    timeInput.value = "14:15";
+    timeInput.dispatchEvent(new Event("input", { bubbles: true }));
+    await el.updateComplete;
+    root
+      .querySelector<HTMLFormElement>("form.sc-form-panel")!
+      .dispatchEvent(new Event("submit", { cancelable: true }));
+    await el.updateComplete;
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await el.updateComplete;
+    expect(root.querySelector("form.sc-form-panel")).not.toBeNull();
+
+    saveGate.resolve({ ok: true });
+    await vi.waitFor(() => {
+      expect(root.querySelector("form.sc-form-panel")).toBeNull();
+    });
+  });
 });

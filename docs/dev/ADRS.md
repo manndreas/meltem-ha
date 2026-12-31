@@ -18,7 +18,7 @@ graduate any lasting architectural rationale here before retiring the plan.
 | [ADR-3](#adr-3-thin-js-and-fat-python-frontend-with-typed-websocket-contracts-and-lazy-chunks) | Thin-JS / Fat-Python Frontend & Lazy Chunks | Zero-Modbus-I/O WS builders, generated TS contracts & i18n, code-split chunks, zero private `<ha-*>` |
 | [ADR-4](#adr-4-material-3-tonal-surfaces-borderless-primitives-and-forced-colors-accessibility) | Material 3 Tonal Surfaces & Forced Colors | Theme-derived tonal ramp, HA radii, `36 px` icon badges, WCAG 2.2 AA, centralized Forced Colors |
 | [ADR-5](#adr-5-interactive-controls-waapi-motion-and-architectural-house-flow) | Controls, WAAPI Motion & House Flow | Unified room header/mode menu, borderless slider + `Linked` chip, WAAPI motion, 5-pill house row |
-| [ADR-6](#adr-6-three-tab-dashboard-architecture-and-system-device-config-subview) | Dashboard IA & Device-Config Subview | 3 top-level tabs (`Overview`, `Climate`/`History`, `System`), all-profile Room detail, `System` → `device-config` sibling subview, 11 lazy cards |
+| [ADR-6](#adr-6-four-tab-dashboard-architecture-and-split-pane-settings-workspace) | Dashboard IA & Settings Workspace | 4 top-level tabs (`Overview`, `Climate`/`History`, `System`, `Settings` with `device-config` alias), all-profile Room detail, split-pane auto-collapse Settings tree, 12 lazy cards |
 | [ADR-7](#adr-7-top-layer-popover-api-for-inter-card-tooltips) | Top-Layer Popover Tooltips | Render `<mv-tooltip>` via `popover="manual"` to prevent Sections-grid inter-card clipping |
 | [ADR-8](#adr-8-repo-local-pure-stdlib-tooling-core-with-deterministic-drift-check) | Repo-Local Pure-Stdlib Tooling Core | Converged `Spec`-driven stdlib `tools/` + drift check instead of external package/Copier/reusable release |
 | [ADR-9](#adr-9-scoped-frontend-custom-elements-and-three-tier-cross-repo-parity) | Scoped Frontend Elements & 3-Tier Parity | `<mv-*>`/`--mv-*` scoping, byte-identical headless controllers, prefix-normalized M3 `tokens.ts` |
@@ -76,7 +76,7 @@ graduate any lasting architectural rationale here before retiring the plan.
 
 ### ADR-3: Thin-JS and Fat-Python Frontend with Typed WebSocket Contracts and Lazy Chunks
 
-- **Context:** The built-in sidebar dashboard and 11 custom cards must operate
+- **Context:** The built-in sidebar dashboard and 12 custom cards must operate
   100% locally with zero extra Modbus traffic, full bilingual (`en` / `de`)
   parity, standalone Lovelace composability, and minimal maintenance risk
   across Home Assistant frontend releases.
@@ -129,7 +129,7 @@ graduate any lasting architectural rationale here before retiring the plan.
   left sensor-mode exits hard to discover on touch/compact screens, jumped
   rotation phase whenever fan speeds changed, hardcoded dark hex colors in the
   house graphic, and allowed redundant or unsafe 868.3 MHz bulk writes.
-- **Decision:** Standardize the 11 cards around these durable interaction rules:
+- **Decision:** Standardize the 12 cards around these durable interaction rules:
   - **Clean room header & unified control bar:** circular `36 px` fan icon badge
     honoring `--state-fan-active-color` via WCAG-mixed tokens, clickable title
     and inline chevron (with `dispatchMoreInfo()` fallback on standalone
@@ -172,16 +172,19 @@ graduate any lasting architectural rationale here before retiring the plan.
   write confirmation, consistent mobile/touch ergonomics, and fewer unnecessary
   or partially applied 868.3 MHz radio writes.
 
-### ADR-6: Three-Tab Dashboard Architecture and System Device-Config Subview
+### ADR-6: Four-Tab Dashboard Architecture and Split-Pane Settings Workspace
 
 - **Context:** Multi-unit installations need whole-house control, climate
-  comparison, filter/Modbus diagnostics, and local device-setting / weekly
-  schedule management without overflowing `360 px` mobile tab bars, nesting
-  Shadow-DOM `<ha-card>` elements, or duplicating Home Assistant's native
-  integration configuration flows.
-- **Decision:** Preserve the **3 top-level tabs** (`Overview`, `Climate` /
-  `History`, `System`) across **11 lazy-loaded custom cards** and expand the
-  subview hierarchy to three subviews:
+  comparison, filter/Modbus diagnostics, live integration options (unified room
+  sorting, DIN 1946-6 building physics, filter reminders, Modbus throttling),
+  and local device-setting / weekly schedule management in one cohesive place
+  without forcing users to hunt across two separate settings surfaces or
+  stacking nested accordions inside device panels.
+- **Decision:** Structure the built-in dashboard around **4 top-level tabs**
+  (`Overview`, `Climate` / `History`, `System`, `Settings` — preserving
+  `device-config` as a backwards-compatible path alias) across **12 lazy-loaded
+  custom cards**, plus two subviews (`cross-ventilation` and
+  `room-<unit-slug>`):
   1. **Cross-ventilation** (`cross-ventilation`, `back_path: overview`,
      `>= 2` units).
   2. **Room detail** (`room-<unit-slug>`, `>= 2` units, or directly on
@@ -189,26 +192,25 @@ graduate any lasting architectural rationale here before retiring the plan.
      `meltem-heat-recovery-card` (climate profiles), `meltem-climate-chart-card`,
      `meltem-unit-settings-card`, and `meltem-schedule-card` across **all
      profiles** (live telemetry ahead of settings and schedule on mobile).
-  3. **Device Settings & Schedules** (`device-config`, `subview: true`,
-     `back_path: maintenance`, emitted under `System` whenever `len(rooms) >= 1`
-     so single-unit installs never receive a dead navigation link): composed as
-     **3 event-coordinated sibling sections** (`max_columns: 2`) with **zero
-     nested `<ha-card>`s** — full-width `meltem-device-config-hub-card`
-     (`column_span: 2`) above side-by-side `meltem-unit-settings-card`
-     (`column_span: 1`, `sync_selected_unit: true`) and `meltem-schedule-card`
-     (`column_span: 1`, `sync_selected_unit: true`), coordinated atomically via
-     two-phase cancelable `DEVICE_CONFIG_SELECT_UNIT_EVENT`
-     (`checkOnly` probe → commit) with unsaved-draft cancellation protection.
+  3. **Settings workspace** (`settings`, `mdi:cog-outline`, with `device-config`
+     alias): mounts one full-width `meltem-integration-settings-card`
+     (`layout: "workspace"`) combining a shared-validator **Integration &
+     dashboard** editor (unified `room_sort_mode` / `room_order`, DIN 1946-6
+     building physics & external outdoor sensor, filter reminders, live request
+     rate) with **Devices & schedules** (`meltem-device-config-hub-card` and an
+     auto-collapsing per-room tree opening each `meltem-unit-settings-card`
+     category via flat `active_section` mode plus `meltem-schedule-card`,
+     borderlessly embedded via `data-mv-embedded` without double card chrome or
+     nested accordions).
   Keep 2×2 room grids for 4 units, `meltem-climate-matrix-card` from `>= 2`
   climate units (omitting the redundant HRV card wall at `>= 4` climate units),
   and Home Assistant's 24 h `logbook` below Filters and System Health.
-  Integration options (`options_flow.py`), gateway/unit setup, and rescans
-  remain exclusively in native Home Assistant flows.
-- **Consequences:** Prevents mobile tab clipping at `360 px`, avoids double
-  Forced-Colors borders and crushed mobile widths from nested cards, ensures
-  every unit profile has full local settings and schedule editors both inline
-  and house-wide, and keeps gateway-sensitive options on one authoritative
-  native HA path.
+  Gateway/unit commissioning and destructive rescans remain anchored in native
+  Home Assistant flows (with direct admin links from Settings/System).
+- **Consequences:** Consolidates everyday integration and per-device settings
+  into one predictable split-pane workspace (collapsing to a 2-select bar on
+  mobile `< 740 px`), keeps standalone cards intact for custom dashboards, and
+  guarantees consistent room ordering across every tab and flow.
 
 ### ADR-7: Top-Layer Popover API for Inter-Card Tooltips
 

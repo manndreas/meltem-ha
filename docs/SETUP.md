@@ -150,26 +150,36 @@ a trusted local network. Reports from users who test real bridges are welcome.
 
 ## Integration options
 
-Open the options via **Settings** → **Devices & services** → **Meltem Modbus** →
-**Configure**.
+All everyday integration options can be edited live either directly in the
+built-in dashboard under **Meltem → Settings** (**Integration & dashboard**) or
+via Home Assistant's **Settings** → **Devices & services** → **Meltem Modbus** →
+**Configure** (both share the same backend validation and apply immediately
+without reloading the Modbus link):
 
 - **Change request rate** adjusts the shared read-request cap immediately
   without reloading. It defaults to **4 requests per second** and can be set
   from **0.5 to 10** in steps of **0.5**. See
   [polling and diagnostics](./DIAGNOSTICS.md) for details.
-- **Dashboard settings** toggles the built-in **Meltem** Lovelace sidebar
-  dashboard on or off immediately without reloading the Modbus connection. See
-  [Dashboard](./DASHBOARD.md) for details.
+- **Dashboard & room order** (*Configure → Dashboard settings* or *Meltem →
+  Settings → Dashboard & room order*) toggles the built-in **Meltem** Lovelace
+  sidebar dashboard on or off and chooses the unified room ordering applied
+  across **Overview**, **Climate**, **System**, **Settings**, and all widgets:
+  **Floor & Name** (default, using Home Assistant floor levels and area/device
+  names), **Alphabetical**, **Modbus ID**, or **Custom** order (reorderable via
+  up/down controls). Applies immediately without reloading the Modbus
+  connection. See [Dashboard](./DASHBOARD.md) for details.
 - **Building physics & ventilation concept** applies immediately without
   reloading the Modbus connection and adds zero extra Modbus traffic. It opens
   two sub-steps:
   - **Dwelling ventilation concept (DIN 1946-6):** enter the dwelling living
-    area (`10–1000 m²`; standard DIN 1946-6 formula range `30–210 m²`) and
+    area (`10–1000 m²`; standard DIN 1946-6 formula range `30–210 m²`),
     thermal insulation level (**High** from 1995 / WSchV 95, `f_WS = 0.30`, or
     **Low** for older buildings, `f_WS = 0.40`) to compute moisture-protection
     (`FL`), reduced (`RL`), nominal (`NL`), and intensive (`IL`) airflow
-    targets, with optional **Specialist planner targets** (`FL ≤ RL ≤ NL ≤ IL`).
-    Clear all numeric fields to disable.
+    targets, optional **Specialist planner targets** (`FL ≤ RL ≤ NL ≤ IL`), and
+    an optional **External outdoor temperature sensor** (used as fallback for
+    the whole-house outdoor chip and temperature history curves when no Meltem
+    outdoor sensor is present). Clear all numeric fields to disable.
   - **Room volumes & surface temperature sensors:** enter per-room volumes in
     `m³` (for room and whole-house air change rate estimation in `h⁻¹`) and, on
     humidity-capable units, optional external temperature sensors mounted on an

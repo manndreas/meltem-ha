@@ -2674,4 +2674,55 @@ describe("MeltemSystemHealthCard rendering & diagnostics", () => {
       vi.useRealTimers();
     }
   });
+
+  it("restores disclosure states from localStorage, closes reset confirm on outside pointerdown, and closes open confirm dialog on live revocation", async () => {
+    window.localStorage.setItem("meltem_disclosure_v1:system_health:cumulative", "1");
+    window.localStorage.setItem("meltem_disclosure_v1:system_health:gateway_mgmt", "1");
+    window.localStorage.setItem("meltem_disclosure_v1:system_health:selftest", "1");
+
+    const payload = makePayload({
+      can_manage_gateway: true,
+      units: [makeUnit({ key: "slave_2", name: "Living", slave: 2 })],
+      cumulative: makeResetCumulative({
+        modbus_attempts_total: 100,
+        modbus_failures_total: 2,
+      }),
+      self_test: makeSystemHealthSelfTest({ status: "idle", can_run: true }),
+    });
+    const { hass, push } = makeSubHass(payload);
+    const card = mountHealthCard({ show_header: true }, hass);
+    await vi.waitFor(() => {
+      expect(query(card, ".sh-reset-trigger")).not.toBeNull();
+    });
+
+    // All three disclosures restored expanded from localStorage.
+    expect(mustQuery(card, ".sh-cumulative-toggle").getAttribute("aria-expanded")).toBe("true");
+    expect(mustQuery(card, ".sh-gw-mgmt-toggle").getAttribute("aria-expanded")).toBe("true");
+    expect(mustQuery(card, ".sh-selftest-toggle").getAttribute("aria-expanded")).toBe("true");
+
+    // Open reset confirm popout: pointerdown inside keeps it open, pointerdown outside closes it.
+    mustQuery<HTMLButtonElement>(card, ".sh-reset-trigger").click();
+    await card.updateComplete;
+    const resetBar = mustQuery<HTMLElement>(card, "#sh-reset-confirm-bar");
+    resetBar.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(query(card, "#sh-reset-confirm-bar")).not.toBeNull();
+
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(query(card, "#sh-reset-confirm-bar")).toBeNull();
+
+    // Open gateway confirm modal, then revoke can_manage_gateway -> closes open <dialog> cleanly.
+    mustQuery<HTMLButtonElement>(card, '[data-action="reboot"]').click();
+    await card.updateComplete;
+    const dialog = mustQuery<HTMLDialogElement>(card, "dialog.sh-confirm-dialog");
+    expect(dialog.open).toBe(true);
+
+    push({ ...payload, can_manage_gateway: false });
+    await card.updateComplete;
+    expect(dialog.open).toBe(false);
+
+    card.remove();
+    window.localStorage.clear();
+  });
 });

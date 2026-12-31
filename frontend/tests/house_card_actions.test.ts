@@ -1417,4 +1417,115 @@ describe("<meltem-house-control-card> whole-house actions", () => {
     );
     expect(checkedRadios?.length ?? 0).toBe(0);
   });
+
+  it("handles inside/outside pointerdown across preset, cross-vent, custom, all-off, and intensive-partial popouts and custom uncoupled preview", async () => {
+    window.localStorage.clear();
+    seedCrossVentFavorites("entry_1", [
+      {
+        id: "fav_1",
+        name: "Night flush",
+        supply_units: ["slave_2"],
+        extract_units: ["slave_3"],
+        airflow: 50,
+        balance_airflow: true,
+      },
+    ]);
+    const payload = makeHouseWithUnits(
+      [
+        makeHouseUnit({
+          key: "slave_2",
+          name: "Living",
+          intensive_active: true,
+          intensive_entity_id: "switch.slave_2_intensive",
+        }),
+        makeHouseUnit({
+          key: "slave_3",
+          name: "Bedroom",
+          intensive_active: false,
+          intensive_entity_id: "switch.slave_3_intensive",
+        }),
+      ],
+      { entry_id: "entry_1" },
+    );
+    const { hass } = makeSubHass(payload);
+    const card = mountHouse(
+      { show_header: true, cross_ventilation_path: "cross-ventilation" },
+      hass,
+    );
+    await vi.waitFor(() => {
+      expect(queryEl(card, ".mv-preset-menu-trigger")).not.toBeNull();
+    });
+
+    // 1) Preset menu: inside pointerdown keeps open; outside closes.
+    requireButton(card, ".mv-preset-menu-trigger").click();
+    await card.updateComplete;
+    requireEl<HTMLElement>(card, ".mv-house-mode-menu").dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, composed: true }),
+    );
+    await card.updateComplete;
+    expect(queryEl(card, ".mv-house-mode-menu")).not.toBeNull();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(queryEl(card, ".mv-house-mode-menu")).toBeNull();
+
+    // 2) Cross-vent favorites menu: inside keeps open; outside closes.
+    requireButton(card, ".mv-preset-cv").click();
+    await card.updateComplete;
+    requireEl<HTMLElement>(card, ".mv-house-fav-menu").dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, composed: true }),
+    );
+    await card.updateComplete;
+    expect(queryEl(card, ".mv-house-fav-menu")).not.toBeNull();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(queryEl(card, ".mv-house-fav-menu")).toBeNull();
+
+    // 3) Custom drawer: uncouple, fire non-finite preview (ignored) & extract preview, inside keeps open, outside closes.
+    requireButton(card, ".mv-preset-custom").click();
+    await card.updateComplete;
+    requireButton(card, ".mv-custom-bracket").click();
+    await card.updateComplete;
+    const sliders = queryAll<MeltemAirflowSlider>(card, ".mv-custom-panel mv-airflow-slider");
+    expect(sliders.length).toBeGreaterThanOrEqual(2);
+    sliders[0].dispatchEvent(
+      new CustomEvent("airflow-input", { detail: { value: Number.NaN }, bubbles: true }),
+    );
+    sliders[1].dispatchEvent(
+      new CustomEvent("airflow-input", { detail: { value: 45 }, bubbles: true }),
+    );
+    await card.updateComplete;
+    requireEl<HTMLElement>(card, ".mv-custom-panel").dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, composed: true }),
+    );
+    await card.updateComplete;
+    expect(queryEl(card, ".mv-custom-panel")).not.toBeNull();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(queryEl(card, ".mv-custom-panel")).toBeNull();
+
+    // 4) All-off confirm popout: inside keeps open; outside closes.
+    requireButton(card, ".mv-preset-off").click();
+    await card.updateComplete;
+    requireEl<HTMLElement>(card, "#mv-house-confirm-bar").dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, composed: true }),
+    );
+    await card.updateComplete;
+    expect(queryEl(card, "#mv-house-confirm-bar")).not.toBeNull();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(queryEl(card, "#mv-house-confirm-bar")).toBeNull();
+
+    // 5) Intensive-partial confirm popout: inside keeps open; outside closes.
+    requireButton(card, ".mv-preset-intensive").click();
+    await card.updateComplete;
+    requireEl<HTMLElement>(card, "#mv-house-intensive-confirm-bar").dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, composed: true }),
+    );
+    await card.updateComplete;
+    expect(queryEl(card, "#mv-house-intensive-confirm-bar")).not.toBeNull();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    await card.updateComplete;
+    expect(queryEl(card, "#mv-house-intensive-confirm-bar")).toBeNull();
+    window.localStorage.clear();
+  });
 });

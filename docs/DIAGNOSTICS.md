@@ -279,12 +279,13 @@ per-unit self-test has been run since the last reload, its latest results are
 also included under `coordinator.self_test`. Under
 `coordinator.building_physics`, the download includes a compact summary of the
 DIN 1946-6 configuration (living area, insulation level, planner targets,
-`room_volume_count`, `surface_sensor_count`, and any active
-under-ventilation tracking state) without raw room names, entity IDs, or
-secrets (`surface_temperature_entities` is redacted in `entry.options`). Under
-`coordinator.filter_maintenance`, the download includes a per-unit automatic
-filter lifecycle summary (`last_observed_days`, `check_acknowledged_at`,
-`history_count`, and `last_changed_at`).
+`room_volume_count`, `surface_sensor_count`, whether an external outdoor
+temperature sensor is configured, and any active under-ventilation tracking
+state) without raw room names, entity IDs, or secrets
+(`surface_temperature_entities` and `outdoor_temperature_entity` are redacted
+in `entry.options`). Under `coordinator.filter_maintenance`, the download
+includes a per-unit automatic filter lifecycle summary (`last_observed_days`,
+`check_acknowledged_at`, `history_count`, and `last_changed_at`).
 
 ### Reporting a problem
 

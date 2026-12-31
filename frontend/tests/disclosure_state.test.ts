@@ -48,4 +48,57 @@ describe("disclosure_state localStorage helpers", () => {
       storageGetterSpy.mockRestore();
     }
   });
+
+  it("resolves host ownerDocument storage and falls back to null when storage is undefined", () => {
+    const store = new Map<string, string>();
+    const customStorage = {
+      getItem: vi.fn((key: string) => store.get(key) ?? null),
+      setItem: vi.fn((key: string, value: string) => {
+        store.set(key, value);
+      }),
+    };
+    const fakeHost = {
+      ownerDocument: {
+        defaultView: {
+          localStorage: customStorage,
+        },
+      },
+    } as unknown as Node;
+
+    saveDisclosureOpen("host:key", true, fakeHost);
+    expect(customStorage.setItem).toHaveBeenCalledWith("meltem_disclosure_v1:host:key", "1");
+    expect(loadDisclosureOpen("host:key", fakeHost)).toBe(true);
+
+    // When both host defaultView storage and globalThis.localStorage are absent, resolve null cleanly.
+    const hostWithoutStorage = {
+      ownerDocument: {
+        defaultView: {},
+      },
+    } as unknown as Node;
+    const origDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const winDesc = Object.getOwnPropertyDescriptor(window, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+    if (window !== globalThis) {
+      Object.defineProperty(window, "localStorage", {
+        value: undefined,
+        configurable: true,
+        writable: true,
+      });
+    }
+    try {
+      expect(loadDisclosureOpen("host:key", hostWithoutStorage)).toBeNull();
+      expect(() => saveDisclosureOpen("host:key", false, hostWithoutStorage)).not.toThrow();
+    } finally {
+      if (origDesc) {
+        Object.defineProperty(globalThis, "localStorage", origDesc);
+      }
+      if (window !== globalThis && winDesc) {
+        Object.defineProperty(window, "localStorage", winDesc);
+      }
+    }
+  });
 });
