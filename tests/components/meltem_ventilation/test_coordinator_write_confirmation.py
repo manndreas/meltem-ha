@@ -1273,3 +1273,156 @@ class TestStaleIntensiveRegisters:
                 _UNIT_F,
                 40,
             )
+
+
+class TestPresetOptimisticLevelsOverlay:
+    """Verify optimistic target airflow overlays for preset and intensive writes."""
+
+    async def test_preset_write_exposes_synced_target_until_measured_flow_ramps_up(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        coordinator.data = _fresh(
+            RoomState(
+                operation_mode="manual",
+                preset_mode="low",
+                supply_air_flow=10,
+                extract_air_flow=10,
+            )
+        )
+        # Seed synced keypad_medium_airflow = 30 m³/h.
+        coordinator._writes._device_setting_value = lambda _key, setting: (
+            30 if setting == "keypad_medium_airflow" else None
+        )
+        # Gateway readback confirms preset_mode="medium", while fans are still physically at 10 m³/h.
+        client.next_read_state = RoomState(
+            operation_mode="manual",
+            preset_mode="medium",
+            supply_air_flow=10,
+            extract_air_flow=10,
+        )
+
+        await coordinator.async_set_preset_mode("unit_1", "medium")
+
+        assert coordinator.effective_levels("unit_1") == (30, 30)
+        assert coordinator.level_source("unit_1") == "target"
+        assert coordinator.safe_data["unit_1"].supply_air_flow == 10
+
+        # External override suppresses the preset target overlay cleanly.
+        coordinator.data = {
+            "unit_1": _with_fresh_read_groups(
+                RoomState(
+                    operation_mode="manual",
+                    preset_mode="medium",
+                    external_override_active=True,
+                    supply_air_flow=60,
+                    extract_air_flow=60,
+                ),
+                "flow",
+                "flow_control",
+            )
+        }
+        assert coordinator.effective_levels("unit_1") == (60, 60)
+
+        # Fresh post-write flow poll with missing flows keeps overlay active; reaching 30/30 settles it.
+        empty_flow_state = _with_fresh_read_groups(
+            RoomState(
+                operation_mode="manual",
+                preset_mode="medium",
+                supply_air_flow=None,
+                extract_air_flow=None,
+            ),
+            "flow",
+            "flow_control",
+        )
+        coordinator.data = {"unit_1": empty_flow_state}
+        assert coordinator._writes.confirm_pending_writes(coordinator.safe_data) is False
+        assert "unit_1" in coordinator._writes.preset_levels_overlay
+
+        ramped_state = _with_fresh_read_groups(
+            RoomState(
+                operation_mode="manual",
+                preset_mode="medium",
+                supply_air_flow=30,
+                extract_air_flow=30,
+            ),
+            "flow",
+            "flow_control",
+        )
+        coordinator.data = {"unit_1": ramped_state}
+        assert coordinator._writes.confirm_pending_writes(coordinator.safe_data) is True
+        assert "unit_1" not in coordinator._writes.preset_levels_overlay
+        assert coordinator.effective_levels("unit_1") == (30, 30)
+
+    async def test_intensive_activate_deactivate_and_clear_edge_cases(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, client = _build_coordinator(hass, [_UNIT_1])
+        synced: dict[str, int] = {
+            "keypad_medium_airflow": 30,
+            "intensive_airflow": 80,
+        }
+        coordinator._writes._device_setting_value = lambda _key, setting: synced.get(setting)
+        coordinator.data = _fresh(
+            RoomState(
+                operation_mode="manual",
+                preset_mode="medium",
+                intensive_active=False,
+                supply_air_flow=30,
+                extract_air_flow=30,
+            )
+        )
+        client.next_read_state = RoomState(
+            operation_mode="manual",
+            preset_mode="medium",
+            intensive_active=True,
+            supply_air_flow=30,
+            extract_air_flow=30,
+        )
+
+        # Activating intensive immediately shows 80/80 target while measured flow is still 30.
+        await coordinator.async_activate_intensive("unit_1")
+        assert coordinator.effective_levels("unit_1") == (80, 80)
+        assert coordinator.level_source("unit_1") == "target"
+
+        # Deactivating intensive with base preset "medium" immediately shows 30/30 target while spinning down.
+        client.next_read_state = RoomState(
+            operation_mode="manual",
+            preset_mode="medium",
+            intensive_active=False,
+            supply_air_flow=80,
+            extract_air_flow=80,
+        )
+        await coordinator.async_deactivate_intensive("unit_1")
+        assert coordinator.effective_levels("unit_1") == (30, 30)
+
+        # Deactivating intensive when base preset has no synced value clears the overlay.
+        synced.pop("keypad_medium_airflow")
+        await coordinator.async_deactivate_intensive("unit_1")
+        assert "unit_1" not in coordinator._writes.preset_levels_overlay
+
+        # Unknown preset key & unset lookup callback return None safely.
+        assert coordinator._writes._cached_preset_levels(_UNIT_1, "unknown_preset") is None
+        coordinator._writes._device_setting_value = None
+        assert coordinator._writes._cached_preset_levels(_UNIT_1, "medium") is None
+
+        # Failed and cancelled preset writes clear any active preset_levels_overlay.
+        coordinator._writes.preset_levels_overlay.set("unit_1", (30, 30))
+        with (
+            patch.object(
+                client, "write_preset_mode", AsyncMock(side_effect=HomeAssistantError("err"))
+            ),
+            pytest.raises(HomeAssistantError),
+        ):
+            await coordinator.async_set_preset_mode("unit_1", "medium")
+        assert "unit_1" not in coordinator._writes.preset_levels_overlay
+
+        coordinator._writes.preset_levels_overlay.set("unit_1", (30, 30))
+        with (
+            patch.object(
+                client, "write_preset_mode", AsyncMock(side_effect=asyncio.CancelledError)
+            ),
+            pytest.raises(asyncio.CancelledError),
+        ):
+            await coordinator.async_set_preset_mode("unit_1", "medium")
+        assert "unit_1" not in coordinator._writes.preset_levels_overlay
