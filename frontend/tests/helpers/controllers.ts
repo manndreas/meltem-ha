@@ -34,7 +34,7 @@ export class TestHost implements ReactiveControllerHost {
   }
 }
 
-export type ElementControllerHost = HTMLElement &
+type ElementControllerHost = HTMLElement &
   ReactiveControllerHost & {
     controllers: ReactiveController[];
     updates: number;
