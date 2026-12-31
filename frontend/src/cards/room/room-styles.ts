@@ -673,7 +673,7 @@ export const ROOM_CARD_STYLES = css`
   }
 
   .mv-intensive-btn.is-active:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--mv-intensive-color, #ef6c00) 22%, var(--mv-surface-card));
+    background: color-mix(in srgb, var(--mv-intensive-color, #e64a19) 22%, var(--mv-surface-card));
   }
 
   .mv-intensive-btn.is-active ha-icon {

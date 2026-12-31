@@ -870,7 +870,7 @@ export const CLIMATE_CHART_STYLES = css`
   }
 
   .mc-swatch-status.is-intensive {
-    background: var(--mv-intensive-accent, #ef6c00);
+    background: var(--mv-intensive-accent, #e64a19);
   }
 
   .mc-swatch-status.is-frost {

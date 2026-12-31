@@ -682,7 +682,7 @@ function _statusBandLabel(kind: StatusBandKind, text: ChartTextHelper): string {
 function _statusBandColor(kind: StatusBandKind): string {
   switch (kind) {
     case "intensive":
-      return "var(--mv-intensive-accent, #ef6c00)";
+      return "var(--mv-intensive-accent, #e64a19)";
     case "frost":
       return "var(--mv-supply-accent, #0288d1)";
     case "cross_vent":
