@@ -1173,6 +1173,74 @@ class TestGatewayPairingRunner:
         assert ("remove_node", 2) in client.calls
         assert runner.pending_completion is None
 
+    async def test_pairing_clock_and_runner_edge_branches(
+        self, pairing_clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        del pairing_clock
+        # 1) Naive datetime offset helper and out-of-range gateway TZ offset.
+        assert gp._offset_minutes(datetime(2026, 7, 15, 12, 0)) == 0
+        monkeypatch.setattr(gp, "MAX_GATEWAY_TZ_OFFSET_MINUTES", 600)
+        with pytest.raises(ValueError, match="outside gateway range"):
+            resolve_gateway_time_settings(
+                "Etc/GMT-14", now=datetime(2026, 7, 15, 12, 0, tzinfo=UTC)
+            )
+
+        # 2) evaluate_gateway_clock with utc_timestamp set and local_timestamp=None.
+        now = datetime(2026, 7, 15, 12, 0, tzinfo=UTC)
+        eval_no_local = evaluate_gateway_clock(
+            GatewayClockStatus(
+                utc_timestamp=round(now.timestamp()),
+                local_timestamp=None,
+                uptime_seconds=100,
+                dst_type=0,
+                tz_offset_minutes=0,
+            ),
+            tz_name="UTC",
+            now_utc=now,
+        )
+        assert eval_no_local.state == "synced"
+        assert eval_no_local.observed_offset_minutes is None
+
+        # 3) is_binding property and idle request_cancel no-op.
+        client = _FakePairingClient()
+        runner = GatewayPairingRunner(client)
+        assert runner.is_binding is False
+        runner.request_cancel()
+        assert runner.snapshot.status == "idle"
+
+        # 4) _poll_binding_pass and _verify_bound_unit honor pre-set _cancel_requested.
+        runner._cancel_requested = True
+        with pytest.raises(asyncio.CancelledError):
+            await runner._poll_binding_pass(deadline=2000.0)
+        with pytest.raises(asyncio.CancelledError):
+            await runner._verify_bound_unit(2)
+        runner._cancel_requested = False
+
+        # 5) _verify_bound_unit caches received_pid across retries and survives transient sw_version error.
+        ver_calls = 0
+
+        async def _flaky_sw_version(slave: int) -> int | None:
+            nonlocal ver_calls
+            ver_calls += 1
+            if ver_calls == 1:
+                raise MeltemModbusError("transient sw read")
+            return 2584
+
+        client.received_product_ids = [PRODUCT_ID_M_WRG_II]
+        client.async_read_unit_software_version = _flaky_sw_version  # type: ignore[method-assign]
+        pid, ver = await runner._verify_bound_unit(2)
+        assert (pid, ver) == (PRODUCT_ID_M_WRG_II, 2584)
+        assert ver_calls == 2
+
+        # 6) Unexpected non-Modbus exception inside _run_session runs cleanup without terminal_snapshot emit.
+        client_boom = _FakePairingClient()
+        client_boom.discover_error = RuntimeError("unexpected boom")
+        runner_boom = GatewayPairingRunner(client_boom)
+        await runner_boom.start(mode="broadcast", series="m_wrg_ii")
+        with pytest.raises(RuntimeError, match="unexpected boom"):
+            await runner_boom.wait_for_completion()
+        assert ("abort", None) in client_boom.calls
+
 
 # ---------------------------------------------------------------------------
 #  Ghost node probe detection

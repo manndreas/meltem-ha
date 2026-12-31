@@ -133,8 +133,33 @@ jobs:
         if: ${{ steps.playwright-cache.outputs.cache-hit != 'true' }}
         run: ./node_modules/.bin/playwright install --only-shell chromium
 
+      - name: Install deterministic Linux fonts
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            fonts-liberation \
+            fonts-noto-core
+          if command -v fc-cache >/dev/null 2>&1; then
+            sudo fc-cache -f
+          fi
+
       - name: Run real-Chromium Vitest Browser Mode suite
+        id: browser-tests
         run: npm run test:browser
+
+      - name: Upload visual regression diff artifacts
+        if: ${{ failure() && steps.browser-tests.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-regression-diffs
+          path: |
+            .vitest/attachments/**/*.png
+            frontend/tests/browser/__screenshots__/**/*-diff*.png
+            frontend/tests/browser/__screenshots__/**/*-actual*.png
+            frontend/tests/browser/__screenshots__/**/*-reference*.png
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
 
   pytest-beta:
     name: Pytest (HA Beta)

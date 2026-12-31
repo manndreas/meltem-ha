@@ -1746,7 +1746,7 @@ def _run_demo_hass(config_dir: str, iso_timestamp: str) -> int:
     except ImportError:
         print(
             "ERROR: time-machine is required for deterministic screenshots. "
-            "Install via: .venv-screenshots/bin/uv pip install "
+            "Install via: uv pip install "
             "--python .venv-screenshots/bin/python time-machine",
             file=sys.stderr,
         )

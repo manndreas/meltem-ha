@@ -130,11 +130,6 @@ def gateway_fixture() -> MockModbusUnit:
     return MockModbusConnection().for_unit(1)
 
 
-@pytest.fixture(name="unit")
-def unit_fixture() -> MockModbusUnit:
-    return MockModbusConnection().for_unit(4)
-
-
 async def _discover(gateway: MockModbusUnit) -> list[int]:
     return await discover_gateway_nodes(gateway, _PORT, start=2, end=16)
 

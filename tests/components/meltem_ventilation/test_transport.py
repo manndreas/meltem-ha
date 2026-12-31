@@ -78,20 +78,15 @@ def quiet_policy_fixture(clock: SimpleNamespace) -> TransportPolicy:
     return _policy(link_quiet_seconds=10)
 
 
-@pytest.fixture(name="unit")
-def unit_fixture() -> AsyncMock:
-    return AsyncMock()
-
-
 async def _run(
-    policy: TransportPolicy, unit: AsyncMock, operation: Callable[..., Awaitable[object]]
+    policy: TransportPolicy, async_unit: AsyncMock, operation: Callable[..., Awaitable[object]]
 ) -> object:
-    return await policy.run(unit, 2, operation, 41020, 2, is_read=True)
+    return await policy.run(async_unit, 2, operation, 41020, 2, is_read=True)
 
 
 async def _run_failing(
     policy: TransportPolicy,
-    unit: AsyncMock,
+    async_unit: AsyncMock,
     operation: AsyncMock,
     *,
     times: int = 1,
@@ -100,7 +95,7 @@ async def _run_failing(
 ) -> None:
     for offset in range(times):
         with pytest.raises(expected):
-            await policy.run(unit, start_unit_id + offset, operation, 41020, 2, is_read=True)
+            await policy.run(async_unit, start_unit_id + offset, operation, 41020, 2, is_read=True)
 
 
 class TestRetry:
@@ -113,11 +108,11 @@ class TestRetry:
         ids=["gateway-path-unavailable", "silent-unit-behind-the-gateway"],
     )
     async def test_an_unanswered_request_is_retried_once(
-        self, policy: TransportPolicy, unit: AsyncMock, error: Exception
+        self, policy: TransportPolicy, async_unit: AsyncMock, error: Exception
     ) -> None:
         operation = AsyncMock(side_effect=[error, [30, 30]])
 
-        assert await _run(policy, unit, operation) == [30, 30]
+        assert await _run(policy, async_unit, operation) == [30, 30]
         assert operation.await_count == 2
 
     @pytest.mark.parametrize(
@@ -129,47 +124,49 @@ class TestRetry:
         ids=["gateway-path-unavailable", "silent-unit-behind-the-gateway"],
     )
     async def test_an_unanswered_request_raises_after_single_retry(
-        self, policy: TransportPolicy, unit: AsyncMock, error: Exception
+        self, policy: TransportPolicy, async_unit: AsyncMock, error: Exception
     ) -> None:
         operation = AsyncMock(side_effect=[error, error])
 
         with pytest.raises(type(error)):
-            await _run(policy, unit, operation)
+            await _run(policy, async_unit, operation)
         assert operation.await_count == 2
 
-    async def test_a_timeout_is_not_retried(self, policy: TransportPolicy, unit: AsyncMock) -> None:
+    async def test_a_timeout_is_not_retried(
+        self, policy: TransportPolicy, async_unit: AsyncMock
+    ) -> None:
         operation = AsyncMock(side_effect=_SILENT)
 
-        await _run_failing(policy, unit, operation)
+        await _run_failing(policy, async_unit, operation)
 
         assert operation.await_count == 1
 
     async def test_a_lost_read_link_is_not_retried(
-        self, policy: TransportPolicy, unit: AsyncMock, sleeps: list[float]
+        self, policy: TransportPolicy, async_unit: AsyncMock, sleeps: list[float]
     ) -> None:
         operation = AsyncMock(side_effect=[ModbusConnectionError("gone"), [1]])
 
         with pytest.raises(ModbusConnectionError):
-            await _run(policy, unit, operation)
+            await _run(policy, async_unit, operation)
         assert sleeps == []
         assert operation.await_count == 1
 
     async def test_a_lost_write_link_is_retried_once_after_connection_delay(
-        self, policy: TransportPolicy, unit: AsyncMock, sleeps: list[float]
+        self, policy: TransportPolicy, async_unit: AsyncMock, sleeps: list[float]
     ) -> None:
         operation = AsyncMock(side_effect=[ModbusConnectionError("gone"), None])
 
-        await policy.run(unit, 2, operation, 41120, 3, is_read=False)
+        await policy.run(async_unit, 2, operation, 41120, 3, is_read=False)
         assert sleeps == [_RETRY_DELAY]
         assert operation.await_count == 2
 
     async def test_a_lost_write_link_raises_after_single_retry(
-        self, policy: TransportPolicy, unit: AsyncMock, sleeps: list[float]
+        self, policy: TransportPolicy, async_unit: AsyncMock, sleeps: list[float]
     ) -> None:
         operation = AsyncMock(side_effect=ModbusConnectionError("gone"))
 
         with pytest.raises(ModbusConnectionError):
-            await policy.run(unit, 2, operation, 41120, 3, is_read=False)
+            await policy.run(async_unit, 2, operation, 41120, 3, is_read=False)
         assert sleeps == [_RETRY_DELAY]
         assert operation.await_count == 2
 
@@ -179,22 +176,22 @@ class TestRetry:
         ids=["timeout", "protocol-error"],
     )
     async def test_an_unanswered_write_is_retried_once(
-        self, policy: TransportPolicy, unit: AsyncMock, sleeps: list[float], error: Exception
+        self, policy: TransportPolicy, async_unit: AsyncMock, sleeps: list[float], error: Exception
     ) -> None:
         operation = AsyncMock(side_effect=[error, None])
 
-        await policy.run(unit, 2, operation, 41120, 3, is_read=False)
+        await policy.run(async_unit, 2, operation, 41120, 3, is_read=False)
         assert sleeps == []
         assert operation.await_count == 2
 
         failing = AsyncMock(side_effect=error)
         with pytest.raises(type(error)):
-            await policy.run(unit, 2, failing, 41120, 3, is_read=False)
+            await policy.run(async_unit, 2, failing, 41120, 3, is_read=False)
         assert sleeps == []
         assert failing.await_count == 2
 
     async def test_shutdown_fails_fast_and_unblocks_queued_callers(
-        self, policy: TransportPolicy, unit: AsyncMock
+        self, policy: TransportPolicy, async_unit: AsyncMock
     ) -> None:
         assert not policy.closed
         in_flight = asyncio.Event()
@@ -205,20 +202,20 @@ class TestRetry:
             await release.wait()
             return [1]
 
-        first = asyncio.create_task(_run(policy, unit, _slow_read))
+        first = asyncio.create_task(_run(policy, async_unit, _slow_read))
         queued: asyncio.Task[object] | None = None
         try:
             await asyncio.wait_for(in_flight.wait(), 5)
 
             queued_op = AsyncMock(return_value=[2])
-            queued = asyncio.create_task(_run(policy, unit, queued_op))
+            queued = asyncio.create_task(_run(policy, async_unit, queued_op))
             await asyncio.sleep(0)
 
             policy.shutdown()
             assert policy.closed
             # A new caller fails immediately without waiting for the in-flight request.
             with pytest.raises(ClientClosedError):
-                await asyncio.wait_for(_run(policy, unit, AsyncMock(return_value=[3])), 1)
+                await asyncio.wait_for(_run(policy, async_unit, AsyncMock(return_value=[3])), 1)
 
             release.set()
             assert await asyncio.wait_for(first, 1) == [1]
@@ -238,7 +235,7 @@ class TestRetry:
     async def test_sleep_error_propagates_without_leaking_tasks(
         self,
         policy: TransportPolicy,
-        unit: AsyncMock,
+        async_unit: AsyncMock,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         async def _broken_sleep(_seconds: float) -> None:
@@ -251,14 +248,14 @@ class TestRetry:
         tasks_before = asyncio.all_tasks()
 
         with pytest.raises(RuntimeError, match="sleep failed"):
-            await policy.run(unit, 2, operation, 41120, 3, is_read=False)
+            await policy.run(async_unit, 2, operation, 41120, 3, is_read=False)
         assert operation.await_count == 1
         assert asyncio.all_tasks() == tasks_before
 
     async def test_write_retry_delay_wakes_immediately_on_shutdown(
         self,
         policy: TransportPolicy,
-        unit: AsyncMock,
+        async_unit: AsyncMock,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         sleeping = asyncio.Event()
@@ -273,7 +270,7 @@ class TestRetry:
         )
         operation = AsyncMock(side_effect=[ModbusConnectionError("gone"), None])
         tasks_before = asyncio.all_tasks()
-        task = asyncio.create_task(policy.run(unit, 2, operation, 41120, 3, is_read=False))
+        task = asyncio.create_task(policy.run(async_unit, 2, operation, 41120, 3, is_read=False))
         try:
             await asyncio.wait_for(sleeping.wait(), 5)
             policy.shutdown()
@@ -288,7 +285,7 @@ class TestRetry:
 
     async def test_write_retry_skips_delay_when_shutdown_during_failed_attempt(
         self,
-        unit: AsyncMock,
+        async_unit: AsyncMock,
         sleeps: list[float],
     ) -> None:
         outcomes: list[str] = []
@@ -302,7 +299,7 @@ class TestRetry:
             raise ModbusConnectionError("gone")
 
         with pytest.raises(ClientClosedError):
-            await policy.run(unit, 2, _fail_and_shutdown, 41120, 3, is_read=False)
+            await policy.run(async_unit, 2, _fail_and_shutdown, 41120, 3, is_read=False)
         assert attempts == 1
         assert sleeps == []
         assert outcomes == []
@@ -315,7 +312,7 @@ class TestRetry:
     async def test_read_is_not_retried_even_if_clock_passes_recovery_window(
         self,
         policy: TransportPolicy,
-        unit: AsyncMock,
+        async_unit: AsyncMock,
         clock: SimpleNamespace,
         monkeypatch: pytest.MonkeyPatch,
         error: Exception,
@@ -335,18 +332,18 @@ class TestRetry:
         operation = AsyncMock(side_effect=error)
 
         with pytest.raises(type(error)):
-            await _run(policy, unit, operation)
+            await _run(policy, async_unit, operation)
 
         assert operation.await_count == 1
         assert policy.read_quarantined(2)
         assert not policy.read_delayed(2)
 
     async def test_a_closed_link_is_not_retried(
-        self, policy: TransportPolicy, unit: AsyncMock, sleeps: list[float]
+        self, policy: TransportPolicy, async_unit: AsyncMock, sleeps: list[float]
     ) -> None:
         operation = AsyncMock(side_effect=ClientClosedError("closed"))
 
-        await _run_failing(policy, unit, operation, expected=ClientClosedError)
+        await _run_failing(policy, async_unit, operation, expected=ClientClosedError)
 
         assert operation.await_count == 1
         assert sleeps == []
@@ -357,47 +354,47 @@ class TestRetry:
         ids=["illegal-address", "busy"],
     )
     async def test_an_exception_response_is_not_retried(
-        self, policy: TransportPolicy, unit: AsyncMock, error: Exception
+        self, policy: TransportPolicy, async_unit: AsyncMock, error: Exception
     ) -> None:
         operation = AsyncMock(side_effect=error)
 
-        await _run_failing(policy, unit, operation, expected=type(error))
+        await _run_failing(policy, async_unit, operation, expected=type(error))
 
         assert operation.await_count == 1
 
 
 class TestDelayedReadResponses:
     async def test_unanswered_read_recovers_after_a_bounded_pause(
-        self, policy: TransportPolicy, unit: AsyncMock, clock: SimpleNamespace
+        self, policy: TransportPolicy, async_unit: AsyncMock, clock: SimpleNamespace
     ) -> None:
         operation = AsyncMock(side_effect=[_SILENT, [60]])
         with pytest.raises(ModbusTimeoutError):
-            await policy.run(unit, 2, operation, 41121, 1, is_read=True)
+            await policy.run(async_unit, 2, operation, 41121, 1, is_read=True)
         assert operation.await_count == 1
         clock.now += TRANSPORT_READ_RECOVERY_SECONDS - 0.1
         with pytest.raises(ReadQuarantinedError, match="quarantined"):
-            await policy.run(unit, 2, operation, 41027, 1, is_read=True)
+            await policy.run(async_unit, 2, operation, 41027, 1, is_read=True)
         assert operation.await_count == 1
         neighbour = AsyncMock(return_value=[90])
-        assert await policy.run(unit, 3, neighbour, 41027, 1, is_read=True) == [90]
+        assert await policy.run(async_unit, 3, neighbour, 41027, 1, is_read=True) == [90]
         assert policy.read_quarantined(2)
         assert policy.read_delayed(2)
         clock.now += 0.1
         assert policy.read_quarantined(2)
         assert not policy.read_delayed(2)
-        assert await policy.run(unit, 2, operation, 41027, 1, is_read=True) == [60]
+        assert await policy.run(async_unit, 2, operation, 41027, 1, is_read=True) == [60]
         assert not policy.read_quarantined(2)
 
     async def test_writes_and_bridge_rf_reads_do_not_clear_read_quarantine(
-        self, policy: TransportPolicy, unit: AsyncMock, clock: SimpleNamespace
+        self, policy: TransportPolicy, async_unit: AsyncMock, clock: SimpleNamespace
     ) -> None:
         with pytest.raises(ModbusTimeoutError):
-            await policy.run(unit, 2, AsyncMock(side_effect=_SILENT), 41121, 1, is_read=True)
+            await policy.run(async_unit, 2, AsyncMock(side_effect=_SILENT), 41121, 1, is_read=True)
         assert policy.read_delayed(2)
 
         # Writes are neither blocked by read quarantine nor clear it.
         write_op = AsyncMock(return_value=None)
-        await policy.run(unit, 2, write_op, 41120, 3, is_read=False)
+        await policy.run(async_unit, 2, write_op, 41120, 3, is_read=False)
         write_op.assert_awaited_once()
         assert policy.read_quarantined(2)
         assert policy.read_delayed(2)
@@ -406,39 +403,39 @@ class TestDelayedReadResponses:
         clock.now += TRANSPORT_READ_RECOVERY_SECONDS
         assert not policy.read_delayed(2)
         assert await policy.run(
-            unit, 2, AsyncMock(return_value=[0]), REGISTER_RF_COMM_STATUS, 1, is_read=True
+            async_unit, 2, AsyncMock(return_value=[0]), REGISTER_RF_COMM_STATUS, 1, is_read=True
         ) == [0]
         assert policy.read_quarantined(2)
         assert policy.seconds_since_read_answer(2) is None
 
     async def test_gateway_target_error_is_retried_after_recovery_pause_expires(
-        self, policy: TransportPolicy, unit: AsyncMock, clock: SimpleNamespace
+        self, policy: TransportPolicy, async_unit: AsyncMock, clock: SimpleNamespace
     ) -> None:
         with pytest.raises(ModbusTimeoutError):
-            await policy.run(unit, 2, AsyncMock(side_effect=_SILENT), 41121, 1, is_read=True)
+            await policy.run(async_unit, 2, AsyncMock(side_effect=_SILENT), 41121, 1, is_read=True)
         clock.now += TRANSPORT_READ_RECOVERY_SECONDS
         assert policy.read_quarantined(2)
         assert not policy.read_delayed(2)
         operation = AsyncMock(side_effect=[GatewayTargetError(), [60]])
 
-        assert await policy.run(unit, 2, operation, 41027, 1, is_read=True) == [60]
+        assert await policy.run(async_unit, 2, operation, 41027, 1, is_read=True) == [60]
         assert operation.await_count == 2
         assert not policy.read_quarantined(2)
 
     async def test_repeated_timeout_restarts_recovery_pause(
-        self, policy: TransportPolicy, unit: AsyncMock, clock: SimpleNamespace
+        self, policy: TransportPolicy, async_unit: AsyncMock, clock: SimpleNamespace
     ) -> None:
         operation = AsyncMock(side_effect=[_SILENT, _SILENT, [90]])
         with pytest.raises(ModbusTimeoutError):
-            await policy.run(unit, 2, operation, 41027, 1, is_read=True)
+            await policy.run(async_unit, 2, operation, 41027, 1, is_read=True)
         clock.now += TRANSPORT_READ_RECOVERY_SECONDS
         with pytest.raises(ModbusTimeoutError):
-            await policy.run(unit, 2, operation, 41027, 1, is_read=True)
+            await policy.run(async_unit, 2, operation, 41027, 1, is_read=True)
         with pytest.raises(ReadQuarantinedError, match="quarantined"):
-            await policy.run(unit, 2, operation, 41027, 1, is_read=True)
+            await policy.run(async_unit, 2, operation, 41027, 1, is_read=True)
         assert operation.await_count == 2
         clock.now += TRANSPORT_READ_RECOVERY_SECONDS
-        assert await policy.run(unit, 2, operation, 41027, 1, is_read=True) == [90]
+        assert await policy.run(async_unit, 2, operation, 41027, 1, is_read=True) == [90]
         assert not policy.read_quarantined(2)
 
     @pytest.mark.parametrize(
@@ -451,50 +448,55 @@ class TestDelayedReadResponses:
         ],
     )
     async def test_failed_or_cancelled_read_quarantines_unit(
-        self, policy: TransportPolicy, unit: AsyncMock, error: BaseException
+        self, policy: TransportPolicy, async_unit: AsyncMock, error: BaseException
     ) -> None:
         failing = AsyncMock(side_effect=error)
         with pytest.raises(type(error)):
-            await policy.run(unit, 2, failing, 41121, 1, is_read=True)
+            await policy.run(async_unit, 2, failing, 41121, 1, is_read=True)
         assert failing.await_count == 1
         operation = AsyncMock(return_value=[90])
         with pytest.raises(ReadQuarantinedError, match="quarantined"):
-            await policy.run(unit, 2, operation, 41027, 1, is_read=True)
+            await policy.run(async_unit, 2, operation, 41027, 1, is_read=True)
         operation.assert_not_awaited()
         assert policy.read_quarantined(2)
         assert policy.read_delayed(2)
 
     async def test_cancelled_write_does_not_quarantine_reads(
-        self, policy: TransportPolicy, unit: AsyncMock
+        self, policy: TransportPolicy, async_unit: AsyncMock
     ) -> None:
         with pytest.raises(asyncio.CancelledError):
             await policy.run(
-                unit, 2, AsyncMock(side_effect=asyncio.CancelledError()), 41120, 3, is_read=False
+                async_unit,
+                2,
+                AsyncMock(side_effect=asyncio.CancelledError()),
+                41120,
+                3,
+                is_read=False,
             )
         assert not policy.read_quarantined(2)
-        assert await policy.run(unit, 2, AsyncMock(return_value=[90]), 41027, 1, is_read=True) == [
-            90
-        ]
+        assert await policy.run(
+            async_unit, 2, AsyncMock(return_value=[90]), 41027, 1, is_read=True
+        ) == [90]
 
     async def test_read_delayed_handles_negative_monotonic_clock(
-        self, policy: TransportPolicy, unit: AsyncMock, clock: SimpleNamespace
+        self, policy: TransportPolicy, async_unit: AsyncMock, clock: SimpleNamespace
     ) -> None:
         clock.now = -10.0
         assert not policy.read_delayed(2)
-        assert await policy.run(unit, 2, AsyncMock(return_value=[42]), 41027, 1, is_read=True) == [
-            42
-        ]
+        assert await policy.run(
+            async_unit, 2, AsyncMock(return_value=[42]), 41027, 1, is_read=True
+        ) == [42]
 
     async def test_shutdown_before_synchronization_keeps_previous_success_time(
-        self, policy: TransportPolicy, unit: AsyncMock, clock: SimpleNamespace
+        self, policy: TransportPolicy, async_unit: AsyncMock, clock: SimpleNamespace
     ) -> None:
-        await policy.run(unit, 2, AsyncMock(return_value=[60]), 41121, 1, is_read=True)
+        await policy.run(async_unit, 2, AsyncMock(return_value=[60]), 41121, 1, is_read=True)
         clock.now += 1
         with pytest.raises(ModbusTimeoutError):
-            await policy.run(unit, 2, AsyncMock(side_effect=_SILENT), 41121, 1, is_read=True)
+            await policy.run(async_unit, 2, AsyncMock(side_effect=_SILENT), 41121, 1, is_read=True)
         policy.shutdown()
         with pytest.raises(ClientClosedError):
-            await policy.run(unit, 2, AsyncMock(return_value=[90]), 41027, 1, is_read=True)
+            await policy.run(async_unit, 2, AsyncMock(return_value=[90]), 41027, 1, is_read=True)
         assert policy.seconds_since_read_answer(2) == 1
         assert policy.read_quarantined(2)
 
@@ -504,7 +506,7 @@ class TestCommunicationMetrics:
     async def test_last_answer_timestamp_tracks_valid_replies_only(
         self,
         policy: TransportPolicy,
-        unit: AsyncMock,
+        async_unit: AsyncMock,
         clock: SimpleNamespace,
         exception_reply: bool,
     ) -> None:
@@ -513,17 +515,17 @@ class TestCommunicationMetrics:
         if exception_reply:
             await _run_failing(
                 policy,
-                unit,
+                async_unit,
                 AsyncMock(side_effect=IllegalDataAddressError()),
                 expected=IllegalDataAddressError,
             )
         else:
-            await _run(policy, unit, AsyncMock(return_value=[1]))
+            await _run(policy, async_unit, AsyncMock(return_value=[1]))
         timestamp = policy.diagnostics()["last_answer_timestamp"]
         assert timestamp is not None
         assert before <= timestamp <= datetime.now(UTC).timestamp()
         clock.now += 60
-        await _run_failing(policy, unit, AsyncMock(side_effect=_SILENT))
+        await _run_failing(policy, async_unit, AsyncMock(side_effect=_SILENT))
         diagnostics = policy.diagnostics()
         assert diagnostics["last_answer_timestamp"] == timestamp
         assert diagnostics["seconds_since_any_answer"] == 60.0
@@ -531,7 +533,7 @@ class TestCommunicationMetrics:
     async def test_retries_count_separately_without_rate_wait_in_latency(
         self,
         policy: TransportPolicy,
-        unit: AsyncMock,
+        async_unit: AsyncMock,
         clock: SimpleNamespace,
         sleeps: list[float],
     ) -> None:
@@ -546,7 +548,7 @@ class TestCommunicationMetrics:
                 raise GatewayTargetError()
             return [1]
 
-        assert await _run(policy, unit, read) == [1]
+        assert await _run(policy, async_unit, read) == [1]
         assert sleeps == [2.0]
         diagnostics = policy.diagnostics()
         assert diagnostics["request_sample_count"] == 2
@@ -559,13 +561,13 @@ class TestCommunicationMetrics:
         ids=["gateway-target", "gateway-path-unavailable"],
     )
     async def test_request_observer_sees_each_retry_outcome(
-        self, unit: AsyncMock, error: Exception
+        self, async_unit: AsyncMock, error: Exception
     ) -> None:
         outcomes: list[str] = []
         policy = _policy(0, on_request=outcomes.append)
         operation = AsyncMock(side_effect=[error, [1]])
 
-        assert await _run(policy, unit, operation) == [1]
+        assert await _run(policy, async_unit, operation) == [1]
 
         assert outcomes == ["modbus_exception", "success"]
         assert operation.await_count == 2
@@ -582,14 +584,14 @@ class TestCommunicationMetrics:
         ids=["modbus-exception", "timeout", "protocol-error", "connection-error", "other"],
     )
     async def test_request_observer_classifies_error_outcomes(
-        self, unit: AsyncMock, error: Exception, expected_outcome: str
+        self, async_unit: AsyncMock, error: Exception, expected_outcome: str
     ) -> None:
         outcomes: list[str] = []
         policy = _policy(0, on_request=outcomes.append)
 
         await _run_failing(
             policy,
-            unit,
+            async_unit,
             AsyncMock(side_effect=error),
             expected=type(error),
         )
@@ -597,22 +599,22 @@ class TestCommunicationMetrics:
         assert outcomes == [expected_outcome]
 
     async def test_request_observer_failure_does_not_change_transport_result(
-        self, unit: AsyncMock
+        self, async_unit: AsyncMock
     ) -> None:
         def fail_observer(_outcome: str) -> None:
             raise RuntimeError("diagnostics unavailable")
 
         policy = _policy(0, on_request=fail_observer)
 
-        assert await _run(policy, unit, AsyncMock(return_value=[1])) == [1]
+        assert await _run(policy, async_unit, AsyncMock(return_value=[1])) == [1]
 
     async def test_exception_reply_proves_connectivity_but_is_not_success(
-        self, policy: TransportPolicy, unit: AsyncMock
+        self, policy: TransportPolicy, async_unit: AsyncMock
     ) -> None:
         assert policy.answered_requests == 0
         await _run_failing(
             policy,
-            unit,
+            async_unit,
             AsyncMock(side_effect=IllegalDataAddressError()),
             expected=IllegalDataAddressError,
         )
@@ -623,10 +625,10 @@ class TestCommunicationMetrics:
         assert diagnostics["seconds_since_any_answer"] == 0.0
 
     async def test_window_expires_without_new_requests(
-        self, policy: TransportPolicy, unit: AsyncMock, clock: SimpleNamespace
+        self, policy: TransportPolicy, async_unit: AsyncMock, clock: SimpleNamespace
     ) -> None:
         assert policy.diagnostics()["request_success_rate"] is None
-        await _run(policy, unit, AsyncMock(return_value=[1]))
+        await _run(policy, async_unit, AsyncMock(return_value=[1]))
         clock.now += COMMUNICATION_WINDOW_SECONDS - 0.1
         assert policy.diagnostics()["request_sample_count"] == 1
         clock.now += 0.1
@@ -638,12 +640,12 @@ class TestCommunicationMetrics:
 
     @pytest.mark.parametrize("error", [asyncio.CancelledError(), ClientClosedError("closed")])
     async def test_shutdown_and_cancellation_do_not_create_samples(
-        self, unit: AsyncMock, error: BaseException
+        self, async_unit: AsyncMock, error: BaseException
     ) -> None:
         outcomes: list[str] = []
         policy = _policy(0, on_request=outcomes.append)
         with pytest.raises(type(error)):
-            await _run(policy, unit, AsyncMock(side_effect=error))
+            await _run(policy, async_unit, AsyncMock(side_effect=error))
         assert policy.diagnostics()["request_sample_count"] == 0
         assert outcomes == []
 
@@ -651,7 +653,7 @@ class TestCommunicationMetrics:
 class TestReadRequestRate:
     @pytest.mark.parametrize("rate", [0.5, 3.0, 10.0])
     async def test_reads_share_one_limit_across_slaves(
-        self, policy: TransportPolicy, unit: AsyncMock, clock: SimpleNamespace, rate: float
+        self, policy: TransportPolicy, async_unit: AsyncMock, clock: SimpleNamespace, rate: float
     ) -> None:
         policy.update_request_rate(rate)
         starts: list[float] = []
@@ -661,7 +663,7 @@ class TestReadRequestRate:
             return [30, 30]
 
         for slave in (2, 3, 2):
-            await policy.run(unit, slave, _read, 41020, 2, is_read=True)
+            await policy.run(async_unit, slave, _read, 41020, 2, is_read=True)
 
         assert starts == pytest.approx([100.0, 100.0 + 1 / rate, 100.0 + 2 / rate])
 
@@ -675,7 +677,7 @@ class TestReadRequestRate:
     async def test_retries_also_take_a_read_slot(
         self,
         policy: TransportPolicy,
-        unit: AsyncMock,
+        async_unit: AsyncMock,
         clock: SimpleNamespace,
         error: Exception,
         second_start: float,
@@ -689,11 +691,11 @@ class TestReadRequestRate:
                 raise error
             return [1]
 
-        assert await policy.run(unit, 2, _read, 41020, 1, is_read=True) == [1]
+        assert await policy.run(async_unit, 2, _read, 41020, 1, is_read=True) == [1]
         assert starts == pytest.approx([100.0, second_start])
 
     async def test_slow_connect_does_not_allow_a_wire_burst(
-        self, policy: TransportPolicy, unit: AsyncMock, clock: SimpleNamespace
+        self, policy: TransportPolicy, async_unit: AsyncMock, clock: SimpleNamespace
     ) -> None:
         policy.update_request_rate(2.0)
         completions: list[float] = []
@@ -703,13 +705,13 @@ class TestReadRequestRate:
             completions.append(clock.now)
             return [1]
 
-        await policy.run(unit, 2, _read, 41020, 1, is_read=True)
-        await policy.run(unit, 3, _read, 41020, 1, is_read=True)
+        await policy.run(async_unit, 2, _read, 41020, 1, is_read=True)
+        await policy.run(async_unit, 3, _read, 41020, 1, is_read=True)
 
         assert completions == pytest.approx([101.0, 102.5])
 
     async def test_concurrent_reads_do_not_claim_the_same_slot(
-        self, policy: TransportPolicy, unit: AsyncMock, clock: SimpleNamespace
+        self, policy: TransportPolicy, async_unit: AsyncMock, clock: SimpleNamespace
     ) -> None:
         policy.update_request_rate(2.0)
         starts: list[float] = []
@@ -721,7 +723,10 @@ class TestReadRequestRate:
 
         await asyncio.wait_for(
             asyncio.gather(
-                *(policy.run(unit, slave, _read, 41020, 1, is_read=True) for slave in (2, 3, 4))
+                *(
+                    policy.run(async_unit, slave, _read, 41020, 1, is_read=True)
+                    for slave in (2, 3, 4)
+                )
             ),
             5,
         )
@@ -731,28 +736,28 @@ class TestReadRequestRate:
     async def test_writes_do_not_wait_for_read_slots(
         self,
         policy: TransportPolicy,
-        unit: AsyncMock,
+        async_unit: AsyncMock,
         sleeps: list[float],
     ) -> None:
         policy.update_request_rate(0.5)
-        await _run(policy, unit, AsyncMock(return_value=[1]))
+        await _run(policy, async_unit, AsyncMock(return_value=[1]))
         for register in (41120, 41121, 41132):
-            await policy.run(unit, 2, AsyncMock(), register, 0, is_read=False)
+            await policy.run(async_unit, 2, AsyncMock(), register, 0, is_read=False)
         assert sleeps == []
 
-        await _run(policy, unit, AsyncMock(return_value=[1]))
+        await _run(policy, async_unit, AsyncMock(return_value=[1]))
 
         assert sleeps == [2.0]
 
     async def test_rate_change_is_applied_to_an_already_waiting_read(
         self,
         policy: TransportPolicy,
-        unit: AsyncMock,
+        async_unit: AsyncMock,
         clock: SimpleNamespace,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         policy.update_request_rate(2.0)
-        await _run(policy, unit, AsyncMock(return_value=[1]))
+        await _run(policy, async_unit, AsyncMock(return_value=[1]))
         waits: list[float] = []
 
         async def _sleep(seconds: float) -> None:
@@ -764,7 +769,7 @@ class TestReadRequestRate:
             "custom_components.meltem_ventilation.device.transport.async_sleep", _sleep
         )
 
-        await _run(policy, unit, AsyncMock(return_value=[1]))
+        await _run(policy, async_unit, AsyncMock(return_value=[1]))
 
         assert waits == [0.5, 1.5]
         assert clock.now == 102.0
@@ -773,13 +778,13 @@ class TestReadRequestRate:
     async def test_waiting_read_does_not_run_after_cancellation_or_shutdown(
         self,
         policy: TransportPolicy,
-        unit: AsyncMock,
+        async_unit: AsyncMock,
         clock: SimpleNamespace,
         monkeypatch: pytest.MonkeyPatch,
         shutdown: bool,
     ) -> None:
         policy.update_request_rate(2.0)
-        await _run(policy, unit, AsyncMock(return_value=[1]))
+        await _run(policy, async_unit, AsyncMock(return_value=[1]))
         waiting = asyncio.Event()
         resume = asyncio.Event()
 
@@ -793,7 +798,7 @@ class TestReadRequestRate:
         )
         operation = AsyncMock(return_value=[1])
         tasks_before = asyncio.all_tasks()
-        task = asyncio.create_task(_run(policy, unit, operation))
+        task = asyncio.create_task(_run(policy, async_unit, operation))
         try:
             await asyncio.wait_for(waiting.wait(), 5)
             if shutdown:
@@ -808,7 +813,7 @@ class TestReadRequestRate:
                     await asyncio.wait_for(task, 5)
                 assert asyncio.all_tasks() == tasks_before
                 clock.now += 1.0
-                assert await _run(policy, unit, AsyncMock(return_value=[1])) == [1]
+                assert await _run(policy, async_unit, AsyncMock(return_value=[1])) == [1]
         finally:
             resume.set()
             task.cancel()
@@ -828,126 +833,128 @@ class TestLinkRecycling:
         ids=["timeout", "protocol-error"],
     )
     async def test_consecutive_timeouts_drop_the_link(
-        self, policy: TransportPolicy, unit: AsyncMock, error: Exception
+        self, policy: TransportPolicy, async_unit: AsyncMock, error: Exception
     ) -> None:
         operation = AsyncMock(side_effect=error)
 
-        await _run_failing(policy, unit, operation, times=3, expected=type(error))
-        unit.disconnect.assert_awaited_once()
+        await _run_failing(policy, async_unit, operation, times=3, expected=type(error))
+        async_unit.disconnect.assert_awaited_once()
         diagnostics = policy.diagnostics()
         assert diagnostics["consecutive_timeouts"] == 0
         assert diagnostics["link_recycles"] == 1
 
     async def test_an_answer_resets_the_timeout_count(
-        self, policy: TransportPolicy, unit: AsyncMock
+        self, policy: TransportPolicy, async_unit: AsyncMock
     ) -> None:
         for slave in (2, 4, 6):
             with pytest.raises(ModbusTimeoutError):
                 await policy.run(
-                    unit, slave, AsyncMock(side_effect=_SILENT), 41020, 2, is_read=True
+                    async_unit, slave, AsyncMock(side_effect=_SILENT), 41020, 2, is_read=True
                 )
-            await policy.run(unit, slave + 1, AsyncMock(return_value=[1]), 41020, 2, is_read=True)
+            await policy.run(
+                async_unit, slave + 1, AsyncMock(return_value=[1]), 41020, 2, is_read=True
+            )
 
-        unit.disconnect.assert_not_awaited()
+        async_unit.disconnect.assert_not_awaited()
         assert policy.diagnostics()["consecutive_timeouts"] == 0
 
     async def test_an_answering_gateway_does_not_count_as_a_dead_link(
-        self, policy: TransportPolicy, unit: AsyncMock
+        self, policy: TransportPolicy, async_unit: AsyncMock
     ) -> None:
         operation = AsyncMock(side_effect=GatewayTargetError())
 
-        await _run_failing(policy, unit, operation, times=3, expected=GatewayTargetError)
+        await _run_failing(policy, async_unit, operation, times=3, expected=GatewayTargetError)
 
-        unit.disconnect.assert_not_awaited()
+        async_unit.disconnect.assert_not_awaited()
         assert policy.diagnostics()["consecutive_timeouts"] == 0
 
     async def test_a_failing_disconnect_is_not_raised(
-        self, policy: TransportPolicy, unit: AsyncMock
+        self, policy: TransportPolicy, async_unit: AsyncMock
     ) -> None:
-        unit.disconnect.side_effect = ModbusConnectionError("already gone")
+        async_unit.disconnect.side_effect = ModbusConnectionError("already gone")
         operation = AsyncMock(side_effect=[_SILENT] * 3 + [[1]])
 
-        await _run_failing(policy, unit, operation, times=3)
+        await _run_failing(policy, async_unit, operation, times=3)
 
-        unit.disconnect.assert_awaited_once()
+        async_unit.disconnect.assert_awaited_once()
         assert policy.diagnostics()["link_recycles"] == 1
-        assert await policy.run(unit, 5, operation, 41020, 2, is_read=True) == [1]
+        assert await policy.run(async_unit, 5, operation, 41020, 2, is_read=True) == [1]
 
     async def test_timeout_after_shutdown_does_not_recycle_the_link(
-        self, policy: TransportPolicy, unit: AsyncMock
+        self, policy: TransportPolicy, async_unit: AsyncMock
     ) -> None:
-        await _run_failing(policy, unit, AsyncMock(side_effect=_SILENT), times=2)
+        await _run_failing(policy, async_unit, AsyncMock(side_effect=_SILENT), times=2)
 
         async def _timeout_after_shutdown(*_args: object) -> list[int]:
             policy.shutdown()
             raise _SILENT
 
         with pytest.raises(ModbusTimeoutError):
-            await policy.run(unit, 4, _timeout_after_shutdown, 41020, 2, is_read=True)
+            await policy.run(async_unit, 4, _timeout_after_shutdown, 41020, 2, is_read=True)
 
-        unit.disconnect.assert_not_awaited()
+        async_unit.disconnect.assert_not_awaited()
         assert policy.diagnostics()["link_recycles"] == 0
 
 
 class TestQuietWindow:
     async def test_a_recent_answer_keeps_the_link_up(
-        self, quiet_policy: TransportPolicy, unit: AsyncMock, clock: SimpleNamespace
+        self, quiet_policy: TransportPolicy, async_unit: AsyncMock, clock: SimpleNamespace
     ) -> None:
         """Other units answered a moment ago, so the silent one is the problem."""
-        await _run(quiet_policy, unit, AsyncMock(return_value=[1]))
+        await _run(quiet_policy, async_unit, AsyncMock(return_value=[1]))
         clock.now += 9.9
 
-        await _run_failing(quiet_policy, unit, AsyncMock(side_effect=_SILENT), times=3)
+        await _run_failing(quiet_policy, async_unit, AsyncMock(side_effect=_SILENT), times=3)
 
-        unit.disconnect.assert_not_awaited()
+        async_unit.disconnect.assert_not_awaited()
         assert quiet_policy.diagnostics()["consecutive_timeouts"] == 3
         assert quiet_policy.diagnostics()["link_recycles"] == 0
 
     async def test_a_fresh_link_is_not_recycled_at_once(
-        self, quiet_policy: TransportPolicy, unit: AsyncMock, clock: SimpleNamespace
+        self, quiet_policy: TransportPolicy, async_unit: AsyncMock, clock: SimpleNamespace
     ) -> None:
         clock.now += 9.9
-        await _run_failing(quiet_policy, unit, AsyncMock(side_effect=_SILENT), times=3)
+        await _run_failing(quiet_policy, async_unit, AsyncMock(side_effect=_SILENT), times=3)
 
-        unit.disconnect.assert_not_awaited()
+        async_unit.disconnect.assert_not_awaited()
         assert quiet_policy.diagnostics()["consecutive_timeouts"] == 3
         assert quiet_policy.diagnostics()["link_recycles"] == 0
 
     async def test_a_link_quiet_for_the_whole_window_is_recycled_once(
-        self, quiet_policy: TransportPolicy, unit: AsyncMock, clock: SimpleNamespace
+        self, quiet_policy: TransportPolicy, async_unit: AsyncMock, clock: SimpleNamespace
     ) -> None:
         clock.now += 10.0
 
-        await _run_failing(quiet_policy, unit, AsyncMock(side_effect=_SILENT), times=3)
+        await _run_failing(quiet_policy, async_unit, AsyncMock(side_effect=_SILENT), times=3)
 
-        unit.disconnect.assert_awaited_once()
+        async_unit.disconnect.assert_awaited_once()
         assert quiet_policy.diagnostics()["link_recycles"] == 1
         assert quiet_policy.diagnostics()["consecutive_timeouts"] == 0
 
         # Recycling starts a new quiet window, so the next timeouts wait for it.
         clock.now += 9.9
         await _run_failing(
-            quiet_policy, unit, AsyncMock(side_effect=_SILENT), times=3, start_unit_id=5
+            quiet_policy, async_unit, AsyncMock(side_effect=_SILENT), times=3, start_unit_id=5
         )
-        unit.disconnect.assert_awaited_once()
+        async_unit.disconnect.assert_awaited_once()
         assert quiet_policy.diagnostics()["link_recycles"] == 1
         assert quiet_policy.diagnostics()["consecutive_timeouts"] == 3
 
     async def test_link_recycle_observer_is_notified_once(
-        self, unit: AsyncMock, clock: SimpleNamespace
+        self, async_unit: AsyncMock, clock: SimpleNamespace
     ) -> None:
         recycles: list[int] = []
         policy = _policy(10, on_link_recycle=lambda: recycles.append(1))
         clock.now += 10.0
 
-        await _run_failing(policy, unit, AsyncMock(side_effect=_SILENT), times=3)
+        await _run_failing(policy, async_unit, AsyncMock(side_effect=_SILENT), times=3)
 
-        unit.disconnect.assert_awaited_once()
+        async_unit.disconnect.assert_awaited_once()
         assert recycles == [1]
         assert policy.diagnostics()["link_recycles"] == 1
 
     async def test_link_recycle_observer_failure_does_not_prevent_disconnect(
-        self, unit: AsyncMock, clock: SimpleNamespace
+        self, async_unit: AsyncMock, clock: SimpleNamespace
     ) -> None:
         def fail_observer() -> None:
             raise RuntimeError("diagnostics unavailable")
@@ -955,13 +962,13 @@ class TestQuietWindow:
         policy = _policy(10, on_link_recycle=fail_observer)
         clock.now += 10.0
 
-        await _run_failing(policy, unit, AsyncMock(side_effect=_SILENT), times=3)
+        await _run_failing(policy, async_unit, AsyncMock(side_effect=_SILENT), times=3)
 
-        unit.disconnect.assert_awaited_once()
+        async_unit.disconnect.assert_awaited_once()
         assert policy.diagnostics()["link_recycles"] == 1
 
     async def test_an_exception_response_proves_the_link_is_alive(
-        self, quiet_policy: TransportPolicy, unit: AsyncMock, clock: SimpleNamespace
+        self, quiet_policy: TransportPolicy, async_unit: AsyncMock, clock: SimpleNamespace
     ) -> None:
         clock.now += 10.0
         operation = AsyncMock(
@@ -970,35 +977,35 @@ class TestQuietWindow:
 
         await _run_failing(
             quiet_policy,
-            unit,
+            async_unit,
             operation,
             times=7,
             expected=(ModbusTimeoutError, IllegalDataAddressError),
         )
 
         assert operation.await_count == 7
-        unit.disconnect.assert_not_awaited()
+        async_unit.disconnect.assert_not_awaited()
         assert quiet_policy.diagnostics()["link_recycles"] == 0
 
 
 class TestReadAnswerAge:
     async def test_only_answered_reads_count(
-        self, policy: TransportPolicy, unit: AsyncMock, clock: SimpleNamespace
+        self, policy: TransportPolicy, async_unit: AsyncMock, clock: SimpleNamespace
     ) -> None:
         assert policy.seconds_since_read_answer(2) is None
         assert policy.diagnostics()["seconds_since_any_answer"] is None
 
-        await policy.run(unit, 2, AsyncMock(), 41120, 1, is_read=False)
+        await policy.run(async_unit, 2, AsyncMock(), 41120, 1, is_read=False)
         assert policy.seconds_since_read_answer(2) is None
         assert policy.diagnostics()["seconds_since_any_answer"] == 0.0
 
         await policy.run(
-            unit, 2, AsyncMock(return_value=[0]), REGISTER_RF_COMM_STATUS, 1, is_read=True
+            async_unit, 2, AsyncMock(return_value=[0]), REGISTER_RF_COMM_STATUS, 1, is_read=True
         )
         assert policy.seconds_since_read_answer(2) is None
         assert policy.diagnostics()["seconds_since_any_answer"] == 0.0
 
-        await _run(policy, unit, AsyncMock(return_value=[1, 2]))
+        await _run(policy, async_unit, AsyncMock(return_value=[1, 2]))
         assert policy.seconds_since_read_answer(2) == 0.0
         clock.now += 2.5
         assert policy.seconds_since_read_answer(2) == 2.5
@@ -1043,17 +1050,17 @@ class TestPolicyUnit:
     async def test_no_retry_suppresses_retries_and_sleeps_on_write(
         self,
         policy: TransportPolicy,
-        unit: AsyncMock,
+        async_unit: AsyncMock,
         sleeps: list[float],
         error: Exception,
     ) -> None:
-        unit.write_register = AsyncMock(side_effect=error)
-        policy_unit = PolicyUnit(unit, 2, policy)
+        async_unit.write_register = AsyncMock(side_effect=error)
+        policy_unit = PolicyUnit(async_unit, 2, policy)
 
         with pytest.raises(type(error)):
             await policy_unit.write_register(41120, 3, no_retry=True)
 
-        assert unit.write_register.await_count == 1
+        assert async_unit.write_register.await_count == 1
         assert sleeps == []
 
     async def test_write_registers_paces_when_touching_paced_registers(
@@ -1073,15 +1080,15 @@ class TestPolicyUnit:
         assert link.for_unit(1).holding[43003] == 0x0000
 
     async def test_clear_read_quarantine_and_clear_unit_state(
-        self, policy: TransportPolicy, unit: AsyncMock, clock: SimpleNamespace
+        self, policy: TransportPolicy, async_unit: AsyncMock, clock: SimpleNamespace
     ) -> None:
         # Quarantine two units and record a last-read answer on unit 2.
-        await policy.run(unit, 2, AsyncMock(return_value=[10]), 41020, 1, is_read=True)
+        await policy.run(async_unit, 2, AsyncMock(return_value=[10]), 41020, 1, is_read=True)
         assert policy.seconds_since_read_answer(2) == 0.0
         with pytest.raises(ModbusTimeoutError):
-            await policy.run(unit, 1, AsyncMock(side_effect=_SILENT), 41019, 2, is_read=True)
+            await policy.run(async_unit, 1, AsyncMock(side_effect=_SILENT), 41019, 2, is_read=True)
         with pytest.raises(ModbusTimeoutError):
-            await policy.run(unit, 2, AsyncMock(side_effect=_SILENT), 41020, 1, is_read=True)
+            await policy.run(async_unit, 2, AsyncMock(side_effect=_SILENT), 41020, 1, is_read=True)
         assert policy.read_quarantined(1)
         assert policy.read_quarantined(2)
 
@@ -1097,9 +1104,9 @@ class TestPolicyUnit:
 
         # clear_read_quarantine(None) clears every quarantined unit at once.
         with pytest.raises(ModbusTimeoutError):
-            await policy.run(unit, 1, AsyncMock(side_effect=_SILENT), 41019, 2, is_read=True)
+            await policy.run(async_unit, 1, AsyncMock(side_effect=_SILENT), 41019, 2, is_read=True)
         with pytest.raises(ModbusTimeoutError):
-            await policy.run(unit, 3, AsyncMock(side_effect=_SILENT), 41020, 1, is_read=True)
+            await policy.run(async_unit, 3, AsyncMock(side_effect=_SILENT), 41020, 1, is_read=True)
         policy.clear_read_quarantine()
         assert not policy.read_quarantined(1)
         assert not policy.read_quarantined(3)
