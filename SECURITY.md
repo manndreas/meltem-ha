@@ -196,15 +196,17 @@ security issues.
   (`no_retry=True`) on `41107`. Destructive gateway factory reset (`56789`) is
   permanently blocked across transport, component, client, and mock layers.
   Persistent per-unit settings are likewise restricted to the compile-time
-  33-tag `ALLOWED_USER_TAG_IDS` allowlist (`device_settings.py`, keeping
-  service, calibration, and factory-reset tags unreachable) plus the disjoint
-  read-only diagnostic `Tag 33` (`READ_ONLY_DIAGNOSTIC_TAG_IDS`).
+  33-tag `ALLOWED_USER_TAG_IDS` allowlist (`const.py`, enforced in
+  `device/device.py` and `device_settings.py`, keeping service, calibration,
+  and factory-reset tags unreachable) plus the disjoint read-only diagnostic
+  `Tag 33` (`READ_ONLY_DIAGNOSTIC_TAG_IDS`).
 - **Pairing-code input scrubbing:** `meltem_ventilation/start_unit_pairing`
-  (`frontend/ws_api.py`) and `gateway_pairing.py` reject non-string, oversized
-  (`> 256` characters), or control-character-containing inputs
-  (`[\x00-\x1f\x7f]`), reject `R000000` and gateway QR codes, and return
-  localized validation errors without ever echoing or logging raw user pairing
-  strings.
+  (`frontend/ws_api.py`) rejects non-string, oversized (`> 256` characters), or
+  control-character-containing WebSocket payloads (`[\x00-\x1f\x7f]`), while
+  `parse_pairing_code()` (`gateway_pairing.py`) strips ASCII control characters
+  from scanner inputs, rejects empty strings, `R000000`, and gateway QR codes,
+  and returns localized validation errors without ever echoing or logging raw
+  user pairing strings.
 - The admin-only prefilled **Report a problem** GitHub issue link
   (`issue_report.py`) uses the same recursive redaction rules, anonymizes unit
   names (`Unit 1`, `Unit 2`, ...), omits hosts, ports, serial device paths, app

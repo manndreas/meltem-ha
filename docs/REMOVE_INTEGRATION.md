@@ -51,7 +51,7 @@ endpoints, and service actions. Remove any remaining user-created items
 manually:
 
 - **Blueprints:** If you imported any Meltem automation blueprints (via My Home
-  Assistant, manual copy, or `tools/deploy_ha.py --blueprints`), delete any
+  Assistant or manual copy), delete any
   automations created from them and remove the blueprint files under
   **Settings** → **Automations & scenes** → **Blueprints** (or
   `blueprints/automation/meltem_ventilation/` in your Home Assistant

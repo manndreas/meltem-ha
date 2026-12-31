@@ -906,4 +906,52 @@ describe("MeltemPairingDialog (<mv-pairing-dialog>)", () => {
     dlgP2p.remove();
     dlg.remove();
   });
+
+  it("accepts 2D DataMatrix control characters in Step 1 and sends a sanitized pairing_code in start_unit_pairing", async () => {
+    const startSnap = makeGatewayPairingPayload({
+      status: "running",
+      mode: "p2p",
+      series_choice: "auto",
+      current_pass: 1,
+      total_passes: 2,
+      slave: 4,
+    });
+    const callWS = mockCallWS(async () => startSnap);
+    const dlg = mountDialog({
+      hass: makeMockHass({ callWS }),
+      open: true,
+    });
+    await dlg.updateComplete;
+
+    const codeInput = mustQuery<HTMLInputElement>(dlg, "#mv-pd-code");
+    codeInput.value = "VMD-22RES22?R00FF11\x1d\t";
+    codeInput.dispatchEvent(new Event("input"));
+    await dlg.updateComplete;
+
+    expect(codeInput.getAttribute("aria-invalid")).toBe("false");
+    expect(mustQuery(dlg, "#mv-pd-code-feedback").textContent).toContain("M-WRG-S");
+    expect(mustQuery(dlg, "#mv-pd-code-feedback").textContent).toContain("R00FF11");
+
+    // Step 1 submits cleanly to Step 2.
+    mustQuery<HTMLFormElement>(dlg, "form").dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    await dlg.updateComplete;
+    expect(query(dlg, ".mv-pd-instructions")).not.toBeNull();
+
+    // Step 2 starts pairing with ASCII control characters stripped before WS submission.
+    mustQuery<HTMLButtonElement>(dlg, ".mv-dialog-actions .mv-btn-primary").click();
+    await vi.waitFor(() => {
+      expect(callWS).toHaveBeenCalledWith({
+        type: "meltem_ventilation/start_unit_pairing",
+        mode: "p2p",
+        pairing_code: "VMD-22RES22?R00FF11",
+        series: "auto",
+        entry_id: "e1",
+        language: "en",
+      });
+    });
+
+    dlg.remove();
+  });
 });

@@ -70,13 +70,7 @@
     "percent": "{value} %",
     "decimal_sep": ",",
     "thousands_sep": ".",
-    "percent_space": " ",
-    "unit_h": "Std.",
-    "unit_min": "Min.",
-    "unit_d": "T.",
-    "unit_s": "s",
-    "unit_min_per_day": "Min./T.",
-    "unit_s_per_day": "s/T."
+    "percent_space": " "
   },
   "common_ui": {
     "retry": "Erneut versuchen",

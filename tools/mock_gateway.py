@@ -1250,7 +1250,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--no-units",
         action="store_true",
         help=(
-            "Report zero configured units so the setup flow shows no_devices_found; "
+            "Report zero configured units so the setup flow enters empty-gateway onboarding; "
             "requests to unit addresses then time out."
         ),
     )

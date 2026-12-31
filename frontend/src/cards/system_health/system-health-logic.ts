@@ -926,11 +926,19 @@ const _S_PROFILE_OPTIONS: readonly PairingProfileOption[] = [
 ];
 
 /**
+ * Strip ASCII control characters (`[\x00-\x1f\x7f]`) and surrounding whitespace
+ * from a scanned or pasted pairing code without altering case.
+ */
+export function sanitizePairingCodeInput(raw: string): string {
+  return _stripAsciiControlChars(raw).trim();
+}
+
+/**
  * Parse a Meltem ventilation unit DataMatrix string or 6-digit hex R-code.
  * Maintains strict 1:1 parity with Python `parse_pairing_code`, never echoing raw input.
  */
 export function parsePairingCode(raw: string): ParsedPairingCodeResult {
-  const cleaned = _stripAsciiControlChars(raw).trim().toUpperCase();
+  const cleaned = sanitizePairingCodeInput(raw).toUpperCase();
   if (!cleaned) {
     return { ok: false, errorCode: "empty" };
   }

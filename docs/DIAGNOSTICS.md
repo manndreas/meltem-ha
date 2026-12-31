@@ -180,7 +180,7 @@ must follow the unit manual and be handled by a qualified installer.
 The `-FC` profiles provide extract-air CO2 and the `O/VOC-AUL` profile also
 supply-air VOC. Both use ppm and the Home Assistant CO2 or VOC device class,
 and are enabled by default on the profiles that carry the sensor. The
-`O/VOC-AUL` profile additionally offers **Supply air CO2** and **Extract air
+`O/VOC-AUL` profile additionally offers **Supply air CO₂** and **Extract air
 VOC**. Only the Meltem app documentation lists these two sensors, and no unit
 has yet reported a value for them, so both sensors are disabled by default and
 never raise a repair issue. They come from the same request as the other

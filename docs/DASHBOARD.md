@@ -428,7 +428,7 @@ admin clutter:
 
 - **Urgency-sorted countdowns & reminders:** clean empty state when `0` units
   are paired, header urgency summary (*All OK* / *check recommended* / *due
-  soon* / *due*), remaining-life bars (`100 %` fresh → `0 %` due, `≤ 30 d`
+  soon* / *due*), filter wear bars (`0 %` fresh → `100 %` due, `≤ 30 d`
   warning, healthy) with 2-line healthy readouts (days left + estimated due
   date), subtle DIN 1946-6 half-year check reminders (default `≤ 182` days
   remaining, or custom `30–330` days under **Configure** → **Filter maintenance
@@ -448,7 +448,7 @@ admin clutter:
 - **Compact Meltem filter & maintenance reference guide (collapsed by
   default):** filtered to the Meltem series installed in your setup
   (`M-WRG-II` and/or `M-WRG-S / M-WRG-K`, with series tabs when mixed), listing
-  permitted filter article numbers, filter classes, `M-WRG-II` end-disc colour
+  permitted filter article numbers, filter classes, `M-WRG-II` end-disc color
   coding (turquoise outdoor / yellow extract), recommended standard kits,
   direct links to the official
   [Meltem Online Shop](https://shop.meltem.com/), DIN 1946-6 / annual
